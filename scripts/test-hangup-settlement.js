@@ -49,6 +49,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 const { costsOrStandIn } = await import("./lib/stand-in-costs.js");
 const COSTS = costsOrStandIn("test-hangup-settlement");
 import { join } from "node:path";
@@ -566,7 +567,9 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     const awaitAt = server.indexOf("try { await reserveHangupForgiveness(");
     const mwStart = server.lastIndexOf("app.use(async (req, res, next) => {", awaitAt);
     const ticketMw = mwStart >= 0 && awaitAt > mwStart ? server.slice(mwStart, awaitAt) : "";
-    const early = /\n {4}if \(req\.tempoSettled((?: \|\| [A-Za-z]+\(req\))*)\) return next\(\);/.exec(ticketMw);
+    // An MPP session call is the one Tempo-paid request that does take a
+    // ticket: its price is held on a channel, not settled on chain.
+    const early = /\n {4}if \(\(req\.tempoSettled && !mppSessionCallOf\(req\)\)((?: \|\| [A-Za-z]+\(req\))*)\) return next\(\);/.exec(ticketMw);
     const tempoAt = early ? mwStart + early.index : -1;
     const closeAt = server.indexOf("res.once(\"close\", () => {\n      closed = true;\n      if (!reserved) return;", tempoAt);
     const outcomeAt = server.indexOf("onResponseEnd(req, res, () => { decided = true; if (late) { clearTimeout(late); late = null; } if (reserved) settle(); });", tempoAt);
@@ -577,7 +580,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     ok(/reserved = true;\s*\n\s*if \(decided\) settle\(\);\s*\n\s*if \(closed \|\| res\.destroyed\) \{\s*\n\s*settle\(\);/.test(tail), "the ticket is settled once the response ended, including a close during the read");
     // A close settles a channel's ticket at once and any other once the
     // outcome is known (scripts/test-hangup-claim-wait.js drives it).
-    ok(/if \(decided \|\| isBatchSettlementRequest\(req\)\) \{ settle\(\); return; \}\s*\n\s*late = setTimeout\(contained\("hangup-ticket-late-settle", settle\), HANGUP_INFLIGHT_WINDOW_MS\(\)\);/.test(server.slice(closeAt, closeAt + 400)), "a close settles a payment channel's ticket at once, any other at its outcome (or one in-flight window later, inside contained())");
+    ok(/if \(decided \|\| isBatchSettlementRequest\(req\) \|\| mppSessionCallOf\(req\)\) \{ settle\(\); return; \}\s*\n\s*late = setTimeout\(contained\("hangup-ticket-late-settle", settle\), HANGUP_INFLIGHT_WINDOW_MS\(\)\);/.test(server.slice(closeAt, closeAt + 400)), "a close settles a channel's ticket at once (an x402 payment channel, an MPP session), any other at its outcome (or one in-flight window later, inside contained())");
     ok(outcomeAt > 0, "the outcome listener clears the late settle timer, so a buyer who left mid-run does not hold the request for the in-flight window");
     // What `settle()` passes as `abandoned` is pinned AFTER the booted cases
     // (b, b3, b4 drive the behavior), so a mutation there fails on behavior
@@ -810,9 +813,8 @@ const hangUpMidRun = async (t, payer, ip, { counter = "images", delayMs = 150 } 
 };
 
 try {
-  let up = false;
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${B}/health`)).ok) { up = true; break; } } catch { /* booting */ } await sleep(500); }
-  ok(up, "paid server booted with the OpenRouter stub preload");
+  const up = await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; /* booting */ } }, { deadlineMs: 120_000, stepMs: 500 });
+  ok(up, "paid server booted inside the 120 s deadline with the OpenRouter stub preload");
 
   // The lasting-effect list against the BOOTED catalog: every slug on it is a
   // live route, every route-execute tier is on it, and every memory route is
@@ -898,8 +900,9 @@ try {
       const Database = (await import("better-sqlite3")).default;
       const sales = new Database(join(TMP, "sales.db"), { readonly: true });
       let sale = null;
-      for (let i = 0; i < 60 && !sale; i++) { sale = sales.prepare("SELECT slug, tx FROM sales WHERE tx = ?").get(fac.lastTx) || null; if (!sale) await sleep(100); }
+      await waitUntil(() => (sale = sales.prepare("SELECT slug, tx FROM sales WHERE tx = ?").get(fac.lastTx) || null), { stepMs: 100 });
       sales.close();
+      ok(sale, "b. the sale row lands inside the 60 s deadline");
       ok(sale?.slug === "uuid", `b. a settle sent while the buyer was connected that succeeds records the sale beside the debt (${JSON.stringify(sale)})`);
     }
     // The charge went out before the close: it is the refund ledger's, so
@@ -1358,9 +1361,8 @@ try {
     ok(await Promise.race([exited.then(() => true), sleep(90_000).then(() => false)]), "m. the first server exits on SIGTERM");
     const logAt = serverLog.length;
     await startServer();
-    let back = false;
-    for (let i = 0; i < 120; i++) { try { if ((await fetch(`${B}/health`)).ok) { back = true; break; } } catch { /* booting */ } await sleep(500); }
-    ok(back, "m. the second server booted on the same forgiveness file");
+    const back = await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; /* booting */ } }, { deadlineMs: 120_000, stepMs: 500 });
+    ok(back, "m. the second server booted inside the 120 s deadline on the same forgiveness file");
     ok(/\[hangup\] forgiveness records restored: \d+ service-wide, \d+ keys/.test(logSince(logAt)), "m. the boot log says the records were restored");
     const after = (await refundsDoc()).hangupForgiveness;
     ok(after.abandonedInWindow === before.abandonedInWindow && Math.abs(after.abandonedUsdInWindow - before.abandonedUsdInWindow) < 1e-9 && after.keysTracked === before.keysTracked && after.inflightUsd === 0, `m. the budget in use is the same after the restart (${before.abandonedInWindow}/${before.keysTracked} -> ${after.abandonedInWindow}/${after.keysTracked})`);

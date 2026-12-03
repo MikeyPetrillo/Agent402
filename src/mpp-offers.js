@@ -14,6 +14,8 @@
 //      (PAYMENT_NETWORKS) and challenge-enabled (MPP_CHALLENGE_NETWORKS).
 //   3. stripe/charge - on routes whose price clears the card minimum, never
 //      on identity-bound routes.
+//   4. lightning/charge - sats over Lightning, paid before the tool runs, on
+//      our own tools at or above the Lightning floor (src/lightning-rail.js).
 //
 // A client whose tempo credential the relay just refused sees evm first for a
 // while (src/mpp-tempo.js tempoLeads); discovery documents the default order.
@@ -23,6 +25,21 @@ import { tempoTokenLabel, TEMPO_OUSD_ADDRESS } from "./tempo-currencies.js";
 import { mppEvmDiscoveryRails } from "./mpp-shim.js";
 import { stripeDiscoveryInfo } from "./mpp-stripe.js";
 import { mppOfferGateClause, mppOfferGateSentence } from "./mpp-offer-gate.js";
+import { mppLightningEnabled, lightningMinPriceUsd, lightningNetwork } from "./lightning-config.js";
+import { hasLastingEffect } from "./lasting-effect-slugs.js";
+import { mppSessionRouteOffers } from "./mpp-sessions.js";
+
+/** The Lightning method's discovery metadata, or null unless it is switched on
+ *  (src/lightning-config.js, the same switch src/server.js mounts it on). */
+export function lightningDiscoveryInfo() {
+  if (!mppLightningEnabled()) return null;
+  return { minUsd: lightningMinPriceUsd(), network: lightningNetwork(), currency: "sat" };
+}
+/** True when a route's 402 carries the lightning challenge (src/lightning-rail.js lightningOfferRefusal). */
+export function lightningOfferedFor(item = {}) {
+  const ln = lightningDiscoveryInfo();
+  return !!ln && !item.identityBound && !item.longRunning && !item.paysThirdParty && !item.metered && !(item.slug && hasLastingEffect(item.slug)) && Number(item.priceUsd) >= ln.minUsd;
+}
 
 /** A readable name for a Tempo TIP-20 currency address. */
 export function tempoCurrencyLabel(address) {
@@ -57,6 +74,12 @@ export function mppOffersFor(item = {}) {
   if (stripe && !item.identityBound && Number(item.priceUsd) >= stripe.minUsd) {
     out.push({ method: "stripe", intent: "charge", currency: "usd", decimals: 2, rail: "card", description: "Card via Stripe" });
   }
+  if (lightningOfferedFor(item)) {
+    out.push({ method: "lightning", intent: "charge", currency: "sat", decimals: 0, rail: "Lightning", description: "Sats over Lightning, paid before the tool runs" });
+  }
+  // MPP sessions (src/mpp-sessions.js), last as in the 402, where the caller
+  // passes the catalog definition (`def`) the route's eligibility is read from.
+  if (item.def) out.push(...mppSessionRouteOffers(item.def, item.priceUsd));
   return out;
 }
 
@@ -74,12 +97,15 @@ export function mppMethodsSummary() {
   const tempo = tempoDiscoveryInfo();
   const evm = mppEvmDiscoveryRails();
   const stripe = stripeDiscoveryInfo();
+  const lightning = lightningDiscoveryInfo();
   return {
-    enabled: !!(tempo || evm.length || stripe),
-    order: [...(tempo ? ["tempo"] : []), ...(evm.length ? ["evm"] : []), ...(stripe ? ["stripe"] : [])],
+    enabled: !!(tempo || evm.length || stripe || lightning),
+    order: [...(tempo ? ["tempo"] : []), ...(evm.length ? ["evm"] : []), ...(stripe ? ["stripe"] : []), ...(lightning ? ["lightning"] : [])],
     tempo: tempo ? { currencies: tempo.currencies.map((c) => ({ address: c, label: tempoCurrencyLabel(c) })), chainId: 4217, withheldOn: ["identity-bound routes", "long-running routes"] } : null,
     evm: evm.length ? { rails: evm.map((r) => ({ chain: r.name, chainId: r.chainId, asset: r.asset, currency: r.currency })) } : null,
     stripe: stripe ? { minUsd: stripe.minUsd } : null,
+    // Named only while it is on, so an instance without it never mentions it.
+    ...(lightning ? { lightning: { minUsd: lightning.minUsd, currency: "sat", network: lightning.network, paidBeforeRun: true, withheldOn: ["identity-bound routes", "routes that buy from outside sellers", "routes whose effect outlives the answer", "long-running and metered routes"] } } : {}),
   };
 }
 
@@ -101,6 +127,7 @@ export function mppMethodsProse() {
   if (s.tempo) parts.push(`\`tempo\` charge (${listOr(s.tempo.currencies.map((c) => c.label))} on Tempo, settled natively via Tempo's own relay; not offered on identity-bound or long-running routes)`);
   if (s.evm) parts.push(`\`evm\` charge (USDC on ${listOr(s.evm.rails.map((r) => r.chain))}, EIP-3009, settles on-chain identically to x402)`);
   if (s.stripe) parts.push(`\`stripe\` charge (card, on routes priced $${s.stripe.minUsd.toFixed(2)} or more)`);
+  if (s.lightning) parts.push(`\`lightning\` charge (sats over Lightning on our own tools priced $${s.lightning.minUsd.toFixed(3)} or more; paid before the tool runs, and a run that then fails is repaid in sats on your claim)`);
   return parts.join(", then ");
 }
 
@@ -114,5 +141,6 @@ export function mppOfferShortProse() {
   if (s.tempo) parts.push(`${listOr(s.tempo.currencies.map((c) => c.label))} natively on Tempo`);
   if (s.evm) parts.push(`USDC on ${listOr(s.evm.rails.map((r) => r.chain))}`);
   if (s.stripe) parts.push(`a card on routes priced $${s.stripe.minUsd.toFixed(2)} or more`);
+  if (s.lightning) parts.push(`sats over Lightning, paid before the tool runs`);
   return parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")}, or ${parts.at(-1)}`;
 }

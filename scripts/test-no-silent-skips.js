@@ -124,7 +124,6 @@ const WHOLE_SKIP_WITHOUT_TABLE = new Map([
   ["test-llm-gateway.js", "its clamp checks read which link of a chain is dearer; the rest of the file builds on those clamps"],
   ["test-llm-kit-spend.js", "its expectations are computed from the table's own rows for named models"],
   ["test-metered-uncapped-reasoning.js", "a quote against the table-rate bill of one named model's row"],
-  ["test-ox-tier.js", "reads the real row of one model and the clamp that row produces"],
   ["test-server-tools.js", "whether a body fits a tier's price is decided by the real rates of its representative models"],
   ["test-x-data-kit.js", "its spend ceilings are sized from the real per-read rates"],
 ]);

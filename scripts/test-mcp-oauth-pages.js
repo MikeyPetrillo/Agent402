@@ -18,6 +18,7 @@ import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { guardsTable, useGuardsTable } from "./lib/credits-guards-table.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -150,12 +151,9 @@ const mailSink = createServer((req, res) => {
 });
 await new Promise((r) => mailSink.listen(0, "127.0.0.1", r));
 const waitCode = async (to, n) => {
-  for (let i = 0; i < 100; i++) {
-    const got = mails.filter((m) => m.to === to && /sign-in code/.test(m.subject || ""));
-    if (got.length >= n) return (/\b(\d{6})\b/.exec(got[n - 1].text || "") || [])[1];
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  return null;
+  let got = [];
+  if (!await waitUntil(() => (got = mails.filter((m) => m.to === to && /sign-in code/.test(m.subject || ""))).length >= n, { stepMs: 50 })) return null;
+  return (/\b(\d{6})\b/.exec(got[n - 1].text || "") || [])[1];
 };
 
 // One code's tries outnumber the address bound, so the lockout always lands

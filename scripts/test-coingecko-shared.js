@@ -32,6 +32,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 // Each server keeps its own stores (bootServer's own stores): only Redis is shared.
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -81,9 +82,8 @@ if (!REDIS_URL) {
   const sock = join(redisDir, "redis.sock");
   redisChild = spawn(bin, ["--port", "0", "--unixsocket", sock, "--unixsocketperm", "700", "--save", "", "--appendonly", "no", "--dir", redisDir], { stdio: "ignore" });
   REDIS_URL = `unix://${sock}`;
-  let up = false;
-  for (let i = 0; i < 50 && !up; i++) { await wait(100); up = await redisPing(); }
-  if (!up) { console.error("FAIL: redis-server did not answer"); done(1); }
+  const up = await waitUntil(() => redisPing(), { deadlineMs: 120_000, stepMs: 100 });
+  if (!up) { console.error("FAIL: redis-server did not answer inside the 120 s deadline"); done(1); }
   console.log(`# started redis-server on ${sock}`);
 }
 
@@ -137,10 +137,10 @@ async function boot(n, env) {
   })));
   const servers = booted.filter((b) => b.status === "fulfilled").map((b) => ({ port: b.value.port, child: b.value.child, url: b.value.url, log: b.value.log }));
   for (const s of servers) children.push(s.child);
-  if (servers.length !== n) { for (const b of booted) if (b.status === "rejected") console.error(String(b.reason?.message || b.reason).slice(-1500)); ok(false, "servers booted"); done(1); }
+  if (servers.length !== n) { for (const b of booted) if (b.status === "rejected") { const m = String(b.reason?.message || b.reason); console.error(m.length > 1800 ? `${m.slice(0, 400)}\n...\n${m.slice(-1400)}` : m); } ok(false, "servers booted"); done(1); }
   if (env.redis) {
     // The store answers before the first request is counted on it.
-    const word = async (s) => { for (let i = 0; i < 80; i++) { const j = await (await fetch(`${s.url}/api/gateway-status`)).json(); if (j.sharedLimits?.status === "on") return "on"; await wait(250); } const d = await (await fetch(`${s.url}/api/gateway-status`, { headers: { "x-operator-token": OPERATOR_TOKEN } })).json().catch(() => ({})); return `not on: ${JSON.stringify(d.sharedLimits)} ${s.log().split("\n").filter((l) => /shared-limit/.test(l)).slice(0, 4).join(" | ")}`; };
+    const word = async (s) => { if (await waitUntil(async () => (await (await fetch(`${s.url}/api/gateway-status`)).json()).sharedLimits?.status === "on", { stepMs: 250 })) return "on"; const d = await (await fetch(`${s.url}/api/gateway-status`, { headers: { "x-operator-token": OPERATOR_TOKEN } })).json().catch(() => ({})); return `not on inside the 60 s deadline: ${JSON.stringify(d.sharedLimits)} ${s.log().split("\n").filter((l) => /shared-limit/.test(l)).slice(0, 4).join(" | ")}`; };
     const words = await Promise.all(servers.map(word));
     ok(words.every((w) => w === "on"), `every server reads the shared store (${words.join(", ")})`);
   }
@@ -190,11 +190,15 @@ const okCount = (rs) => rs.filter((r) => r.status === 200).length;
   const b1 = await search(B, "cached-q");
   ok(b1.status === 200 && b1.body?.cached === true && upstream === 1, `crypto-markets-kit: the same read on B is served from A's answer with zero upstream requests (cached ${b1.body?.cached}, upstream ${upstream})`);
   ok(b1.body?.fetchedAt === a1.body?.fetchedAt, "and B reports when the upstream actually answered");
+  // What the shared cache serves: each row's id, price and upstream timestamp.
+  // The check fields beside them are computed per call (the age, and the
+  // second source's own read), so they are not part of the comparison.
+  const cachedPart = (body) => body?.prices?.map(({ id, price, lastUpdated }) => ({ id, price, lastUpdated }));
   const p1 = await pricePf(A, ["bitcoin"]);
   ok(p1.status === 200 && upstream === 2, `price-feed-kit: the first read on A goes upstream (${p1.status}, upstream ${upstream})`);
   await wait(150);
   const p2 = await pricePf(B, ["bitcoin"]);
-  ok(p2.status === 200 && upstream === 2 && JSON.stringify(p2.body?.prices) === JSON.stringify(p1.body?.prices), `price-feed-kit: B is served from A's answer with zero upstream requests (upstream ${upstream})`);
+  ok(p2.status === 200 && upstream === 2 && JSON.stringify(cachedPart(p2.body)) === JSON.stringify(cachedPart(p1.body)), `price-feed-kit: B is served from A's answer with zero upstream requests (upstream ${upstream})`);
   const c1 = await priceCk(A, "BTC");
   ok(c1.status === 200 && upstream === 3, `crypto-kit: the first read on A goes upstream (${c1.status}, upstream ${upstream})`);
   await wait(150);

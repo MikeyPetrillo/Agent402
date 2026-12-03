@@ -29,6 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { STUB_ANSWER, STUB_CITATIONS } from "./lib/brave-answer-stub-preload.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const SHARE_DIR = mkdtempSync(join(tmpdir(), "answer-share-"));
 process.env.ANSWER_SHARE_DIR = SHARE_DIR;
@@ -286,8 +287,9 @@ const DATA = { query: "q", answer: "a", citations: [] };
   AS.mountAnswerShares(express(), { baseUrl: "http://share.test", notFoundPage: () => {}, rasterizeSvg: async () => null, brand: {}, sweepEveryMs: 0, countEveryMs: 3_600_000, countRetryMs: 30, log: (l) => logs.push(l) });
   await sleep(5);
   ok(calls === 1 && AS.sharePagesMayBeLive() && logs.length === 1, "a boot count that fails leaves the pages may-be-live and is logged");
-  for (let i = 0; i < 40 && calls < 2; i++) await sleep(10);
+  const retried = await waitUntil(() => calls >= 2, { stepMs: 10 });
   await sleep(5);
+  ok(retried, `the failed boot count is retried inside the 60 s deadline (count calls ${calls})`);
   ok(calls === 2 && !AS.sharePagesMayBeLive(), `the failed boot count is retried and its zero applied (count calls ${calls})`);
   process.env.ANSWER_SHARE = "on";
   AS.__setShareStore(AS.__createFileStore(SHARE_DIR));
@@ -354,7 +356,7 @@ let payerN = 0;
 const pay = async (path) => fetch(`${B}${path}`, { headers: { "payment-signature": credential(await acceptFor(path), `0x${(++payerN).toString(16).padStart(40, "0")}`) } });
 
 try {
-  const waitUp = async () => { for (let i = 0; i < 120; i++) { try { if ((await fetch(`${B}/health`)).ok) return; } catch { /* booting */ } await sleep(500); } fail("server did not boot"); };
+  const waitUp = async () => { if (!(await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; /* booting */ } }, { deadlineMs: 120_000, stepMs: 500 }))) fail("server did not boot inside the 120 s deadline"); };
   await waitUp();
   // The tool as /openapi.json publishes it (description and parameters).
   const answerDesc = async () => { const o = await (await fetch(`${B}/openapi.json`)).json(); const op = o.paths?.["/api/answer"]; if (!op) fail("/openapi.json lists /api/answer"); return JSON.stringify(op); };
@@ -400,7 +402,8 @@ try {
     const body = await r.json();
     link = body.share;
     ok(r.status === 200 && link && link.url.startsWith(`${SITE}/answers/`) && link.cardUrl === `${link.url}/card.png` && Date.parse(link.expiresAt) > Date.now() + 29 * 86_400_000, `a settled share call answers share { url, cardUrl, expiresAt } (${JSON.stringify(link)})`);
-    for (let i = 0; i < 20 && !files().length; i++) await sleep(100);
+    const wrote = await waitUntil(() => files().length > 0, { stepMs: 100 });
+    ok(wrote, "the settled 200 writes a share inside the 60 s deadline");
     ok(files().length === 1, "the settled 200 wrote exactly one share");
   }
   {

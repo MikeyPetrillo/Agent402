@@ -25,6 +25,7 @@ import { join } from "node:path";
 import express from "express";
 import { stubGuardResolver } from "./lib/guard-resolver-stub.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
@@ -220,7 +221,7 @@ function recorder(status = 200) {
     const r = await post({ "X-Agent402-Notify-Url": "https://hooks.receiver.test/jobs" });
     const j = await r.json();
     ok(r.status === 202 && j.notify?.secret === notifySecretFor(KEY, j.jobId), `the 202 hands back the notice's secret (HTTP ${r.status})`);
-    for (let i = 0; i < 100 && rec.calls.length === 0; i++) await new Promise((res) => setTimeout(res, 20));
+    await waitUntil(() => rec.calls.length > 0, { stepMs: 20 });
     const body = rec.calls[0] ? JSON.parse(rec.calls[0].body) : {};
     ok(rec.calls.length === 1 && body.id === j.jobId && body.status === "completed" && body.statusUrl === `/api/jobs/${j.jobId}` && verifySignature(j.notify.secret, rec.calls[0].headers[SIGNATURE_HEADER], rec.calls[0].body), "the job's notice is sent once, signed, naming its status link");
     const plain = await post({});
@@ -238,14 +239,24 @@ function recorder(status = 200) {
   const mails = [];
   const mk = (o = {}) => createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: KEY, mailEnabled: async () => true, sendMail: async (m) => { mails.push(m); return true; }, log: capture, ...o });
   const n = mk();
+  const acct = { accountEmail: ADDR };
   for (const [raw, why] of [["a@x.test,b@y.test", "two addresses"], ["not an address", "no @"], ["a@b", "no domain dot"], [{ toString() { return ADDR; } }, "not a string"], ["x".repeat(250) + "@inbox.test", "too long"]]) {
-    let status = 0; try { n.validateEmail(raw); } catch (e) { status = e.statusCode; }
+    let status = 0; try { n.validateEmail(raw, "notifyEmail", acct); } catch (e) { status = e.statusCode; }
     ok(status === 400, `an address refused: ${why}`);
   }
-  let offStatus = 0; try { createJobNotices({ env: {}, signingKey: KEY }).validateEmail(ADDR); } catch (e) { offStatus = e.statusCode; }
+  let offStatus = 0; try { createJobNotices({ env: {}, signingKey: KEY }).validateEmail(ADDR, "notifyEmail", acct); } catch (e) { offStatus = e.statusCode; }
   ok(offStatus === 400, "JOB_NOTIFY unset: an address is refused (400)");
+  // Only the proven address: the email on the credits balance paying the call.
+  const refusedText = (raw, o) => { try { n.validateEmail(raw, "notifyEmail", o); return null; } catch (e) { return { status: e.statusCode, text: e.message }; } };
+  const noAcct = refusedText(ADDR, {});
+  ok(noAcct?.status === 400 && /card-credits balance that pays this call/.test(noAcct.text) && !noAcct.text.includes("receiver.test"), "no proven address (a wallet, proof of work, a task): a typed address is refused, unechoed");
+  const other = refusedText("stranger@elsewhere.test", acct);
+  ok(other?.status === 400 && !other.text.includes("elsewhere.test") && !other.text.includes("receiver.test"), "a typed address that is not the balance's own is refused, naming neither address");
+  ok(refusedText(true, {})?.status === 400, "true with no proven address is refused");
+  ok(n.validateEmail(true, "notifyEmail", acct) === ADDR && n.validateEmail("account", "X-Agent402-Notify-Email header", acct) === ADDR && n.validateEmail(" TRUE ", "h", acct) === ADDR, "true (or \"account\") asks for the balance's own address");
+  ok(n.validateEmail("Someone@Inbox.Receiver.test", "notifyEmail", acct) === ADDR, "the balance's own address, typed in any case, is accepted");
   const id = "f".repeat(48);
-  const told = await n.registerEmail(id, n.validateEmail(` ${ADDR.toUpperCase()} `), { kind: "job", statusUrl: `/api/jobs/${id}`, ttlMs: 60_000, client: "198.51.100.7" });
+  const told = await n.registerEmail(id, n.validateEmail(` ${ADDR.toUpperCase()} `, "notifyEmail", acct), { kind: "job", statusUrl: `/api/jobs/${id}`, ttlMs: 60_000, client: "198.51.100.7" });
   ok(told.email === "will-send" && !JSON.stringify(told).toLowerCase().includes(ADDR), "registration says a mail will be sent and never echoes the address");
   n.admit(id);
   ok((await n.finishedMail(id, "completed")) === "sent" && (await n.finishedMail(id, "completed")) === "none" && mails.length === 1, `one message on the final state (${mails.length})`);
@@ -311,7 +322,7 @@ function recorder(status = 200) {
     await nf.registerEmail(a.taskId, ADDR, { ttlMs: store.TTL_MS, client: "192.0.2.1" });
     nf.admit(a.taskId);
     const done = await store.complete(a.taskId, { content: [{ type: "text", text: "the result" }] });
-    for (let i = 0; i < 50 && nf.hasEmail(a.taskId); i++) await new Promise((r) => setTimeout(r, 10));
+    await waitUntil(() => !nf.hasEmail(a.taskId), { stepMs: 10 });
     const recd = await store.get(a.taskId);
     ok(done === true && recd?.status === "completed" && tries === 2 && !nf.hasEmail(a.taskId), `a failing mail (two tries) leaves the job completed and the address gone (tries ${tries})`);
     const files = readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => readFileSync(join(dir, f), "utf8"));
@@ -327,26 +338,41 @@ function recorder(status = 200) {
     app.use(express.json());
     let port = 0;
     const seen = [];
-    const jobs = createAsyncJobs({ port: () => port, asyncRouteOf: (req) => (req.path === "/slow" ? { slug: "slow-tool", price: "$0.01" } : null), store: jstore, notices: nj, log: capture });
+    // A credits key stands for its balance; its checkout email is the proven address.
+    const KEYS = { [`a402_ck_${"a".repeat(40)}`]: ADDR, [`a402_ck_${"b".repeat(40)}`]: ADDR.replace("someone", "other") };
+    const keyOf = (req) => (/^Bearer (a402_\S+)$/.exec(String(req.headers.authorization || "")) || [])[1];
+    const jobs = createAsyncJobs({ port: () => port, asyncRouteOf: (req) => (req.path === "/slow" ? { slug: "slow-tool", price: "$0.01" } : null), store: jstore, notices: nj, log: capture, accountEmailOf: async (req) => KEYS[keyOf(req)] || null });
     app.use(jobs.middleware);
     app.post("/slow", (req, res) => { seen.push(JSON.stringify(req.body)); setTimeout(() => res.json({ done: true }), 20); });
     const server = await new Promise((r) => { const sv = app.listen(0, "127.0.0.1", () => r(sv)); });
     port = server.address().port;
     try {
-      const post = (body, headers = {}) => fetch(`http://127.0.0.1:${port}/slow`, { method: "POST", headers: { "Content-Type": "application/json", Prefer: "respond-async", "X-Pow-Solution": "x", ...headers }, body: JSON.stringify(body) });
+      const [K1, K2] = Object.keys(KEYS);
+      const post = (body, headers = {}) => fetch(`http://127.0.0.1:${port}/slow`, { method: "POST", headers: { "Content-Type": "application/json", Prefer: "respond-async", Authorization: `Bearer ${K1}`, ...headers }, body: JSON.stringify(body) });
       const badMail = await post({ q: 1, notifyEmail: "a@x.test, b@y.test" });
       ok(badMail.status === 400 && !(await badMail.text()).includes("y.test"), `two addresses are a 400 that does not echo them (HTTP ${badMail.status})`);
-      const r = await post({ q: 1, notifyEmail: ADDR });
+      const seenBefore = seen.length;
+      const powMail = await fetch(`http://127.0.0.1:${port}/slow`, { method: "POST", headers: { "Content-Type": "application/json", Prefer: "respond-async", "X-Pow-Solution": "x" }, body: JSON.stringify({ q: 1, notifyEmail: "stranger@elsewhere.test" }) });
+      const powText = await powMail.text();
+      ok(powMail.status === 400 && /notify_email_refused/.test(powText) && !powText.includes("elsewhere.test"), `a call not paid by a credits key cannot name an address: a 400 before any job (HTTP ${powMail.status})`);
+      const strangerMail = await post({ q: 1, notifyEmail: "stranger@elsewhere.test" });
+      const strangerText = await strangerMail.text();
+      ok(strangerMail.status === 400 && !strangerText.includes("elsewhere.test") && !strangerText.includes("receiver.test"), "a credits key naming another address is refused, naming neither");
+      await new Promise((res) => setTimeout(res, 60));
+      ok(seen.length === seenBefore && sent.length === 0, "a refused email request runs nothing and mails nobody");
+      const r = await post({ q: 1, notifyEmail: true });
       const text = await r.text();
       const j = JSON.parse(text);
       ok(r.status === 202 && j.notify?.email === "will-send" && !text.toLowerCase().includes("inbox.receiver.test"), "the 202 says a mail will be sent and never shows the address");
-      for (let i = 0; i < 100 && sent.length === 0; i++) await new Promise((res) => setTimeout(res, 20));
+      await waitUntil(() => sent.length > 0, { stepMs: 20 });
       ok(sent.length === 1 && sent[0].to === ADDR && sent[0].text.includes(j.jobId), "the job's message is sent once to the address");
       ok(seen.length === 1 && seen[0] === JSON.stringify({ q: 1 }), `the tool's input never carries the address (${seen[0]})`);
       const status = await (await fetch(`http://127.0.0.1:${port}/api/jobs/${j.jobId}`)).text().catch(() => "");
       ok(!status.toLowerCase().includes("inbox.receiver.test"), "the job's status answer never shows the address");
-      const r2 = await post({ q: 2 }, { "X-Agent402-Notify-Email": ADDR.replace("someone", "other") });
+      const r2 = await post({ q: 2 }, { Authorization: `Bearer ${K2}`, "X-Agent402-Notify-Email": "account" });
       ok(r2.status === 202 && (await r2.json()).notify?.email === "will-send", "the header form is accepted too");
+      await waitUntil(() => sent.length > 1, { stepMs: 20 });
+      ok(sent.length === 2 && sent[1].to === KEYS[K2], "the header form mails that key's own balance address");
     } finally { await new Promise((r) => server.close(r)); rmSync(jdir, { recursive: true, force: true }); }
   } finally {
     console.log = realLog; console.error = realErr; console.warn = realWarn;
@@ -376,7 +402,10 @@ function recorder(status = 200) {
   app.use(express.json());
   app.use(progressMiddleware());
   let port = 0;
-  const jobs = createAsyncJobs({ port: () => port, asyncRouteOf: (req) => (/^\/(refused|ran-failed)$/.test(req.path) ? { slug: "slow-tool", price: "$0.01" } : null), store, notices: n, log: () => {} });
+  // Each credits key stands for a balance whose checkout email is the proven address.
+  const acctOf = (req) => { const m = /^Bearer a402_ck_(\S+)$/.exec(String(req.headers.authorization || "")); return m ? `${m[1].replace(/x+$/, "")}@inbox.receiver.test` : null; };
+  const keyFor = (local) => `a402_ck_${local}${"x".repeat(40)}`;
+  const jobs = createAsyncJobs({ port: () => port, asyncRouteOf: (req) => (/^\/(refused|ran-failed)$/.test(req.path) ? { slug: "slow-tool", price: "$0.01" } : null), store, notices: n, log: () => {}, accountEmailOf: async (req) => acctOf(req) });
   app.use(jobs.middleware);
   app.post("/refused", (req, res) => res.status(402).json({ error: "payment_invalid" }));
   // The gate passed (the handler started), then the run failed.
@@ -384,12 +413,12 @@ function recorder(status = 200) {
   const server = await new Promise((r) => { const sv = app.listen(0, "127.0.0.1", () => r(sv)); });
   port = server.address().port;
   const post = (path, body, headers = {}) => fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Prefer: "respond-async", "X-Pow-Solution": "bogus", ...headers }, body: JSON.stringify(body) });
-  const waitDone = async (id) => { for (let i = 0; i < 100; i++) { const j = await (await fetch(`http://127.0.0.1:${port}/api/jobs/${id}`).catch(() => null))?.json?.().catch(() => null); if (!j || j.status !== "working") break; await new Promise((r) => setTimeout(r, 20)); } await new Promise((r) => setTimeout(r, 30)); };
+  const waitDone = async (id) => { await waitUntil(async () => { const j = await (await fetch(`http://127.0.0.1:${port}/api/jobs/${id}`).catch(() => null))?.json?.().catch(() => null); return !j || j.status !== "working"; }, { stepMs: 20 }); await new Promise((r) => setTimeout(r, 30)); };
   app.get("/api/jobs/:id", jobs.statusHandler);
   try {
     let accepted = 0;
     for (let i = 0; i < 6; i++) {
-      const r = await post("/refused", { notifyEmail: `v${i}@inbox.receiver.test` }, { "X-Agent402-Notify-Url": "https://hooks.receiver.test/forged", "X-Forwarded-For": `2001:db8:1:2::${i + 1}` });
+      const r = await post("/refused", { notifyEmail: true }, { Authorization: `Bearer ${keyFor(`v${i}`)}`, "X-Agent402-Notify-Url": "https://hooks.receiver.test/forged", "X-Forwarded-For": `2001:db8:1:2::${i + 1}` });
       const j = await r.json();
       if (r.status === 202 && j.notify?.email === "will-send") accepted++;
       await waitDone(j.jobId);
@@ -401,10 +430,10 @@ function recorder(status = 200) {
     for (let i = 0; i < 11; i++) { const rid = `${i}`.padStart(48, "7"); const out = (await nc.registerEmail(rid, `q${i}@inbox.receiver.test`, { ttlMs: 60_000, client: `2001:db8:5:6::${(i + 1).toString(16)}` })).email; nc.admit(rid); outs.push(out === "will-send" && nc.hasEmail(rid) ? "will-send" : "not-sent"); }
     ok(outs.slice(0, 10).every((x) => x === "will-send") && outs[10] === "not-sent", `the per-client bound counts an IPv6 /64 as one client (${outs.filter((x) => x === "not-sent").length} not sent)`);
     // The gate passed and the run failed: the mail is sent.
-    const r = await post("/ran-failed", { notifyEmail: ADDR }, { "X-Forwarded-For": "198.51.100.40" });
+    const r = await post("/ran-failed", { notifyEmail: ADDR }, { Authorization: `Bearer ${keyFor("victim")}`, "X-Forwarded-For": "198.51.100.40" });
     const j = await r.json();
     await waitDone(j.jobId);
-    for (let i = 0; i < 50 && mails.length === 0; i++) await new Promise((res) => setTimeout(res, 20));
+    await waitUntil(() => mails.length > 0, { stepMs: 20 });
     ok(r.status === 202 && mails.length === 1 && mails[0].to === ADDR && /status: failed/.test(mails[0].text), `a run whose handler started and then failed is mailed (${mails.length})`);
   } finally { await new Promise((r) => server.close(r)); __setJobNoticesForTest(null); rmSync(dir, { recursive: true, force: true }); }
 
@@ -555,6 +584,16 @@ function recorder(status = 200) {
   ok(nd.counterKeys() === 2, `an admitted send holds one key per address and per client (${nd.counterKeys()})`);
   t += 24 * 3600_000 + 1;
   ok(nd.counterKeys() === 0, `a day later the sweep has deleted both counters (${nd.counterKeys()})`);
+}
+
+// The server hands the async jobs the proven address from the presented
+// credits key, and from nothing the caller types.
+{
+  const { serverSource } = await import("./lib/server-source.js");
+  const src = serverSource();
+  const at = src.indexOf("const asyncJobs = createAsyncJobs({");
+  const wiring = at >= 0 ? src.slice(at, src.indexOf("\n});", at)) : "";
+  ok(/accountEmailOf: async \(req\) => \{[\s\S]*?Bearer[\s\S]*?req\.headers\?\.authorization[\s\S]*?_credits\.emailOfKey\(m\[1\]\)/.test(wiring) && !/notifyEmail|notify-email/i.test(wiring.slice(wiring.indexOf("accountEmailOf"))), "server.js: a job's proven address is read from the presented credits key only");
 }
 
 restoreResolver();

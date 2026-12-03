@@ -29,6 +29,7 @@ import { isMeterable, mediaMeterEnabled } from "../src/gateway-meter.js";
 import { BATCH_ACCEPT_JSON_BYTES, acceptsForItem } from "../src/payments.js";
 import { setBatchOffer, creditHungUpBatchCall, batchNetworksListed, batchSettlementRequested } from "../src/batch-settlement.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -512,14 +513,16 @@ try {
 
   // The claim and the idle refund run on the server's own timers.
   let claimed = false, refunded = false;
-  for (let i = 0; i < 60 && !(claimed && refunded); i++) {
-    await wait(500);
+  await wait(500);
+  await waitUntil(() => {
     claimed = fac.calls.some((c) => c.op === "settle" && c.type === "claim");
     refunded = fac.calls.some((c) => c.op === "settle" && c.type === "refund");
-  }
+    return claimed && refunded;
+  }, { stepMs: 500 });
   const claim = fac.calls.find((c) => c.op === "settle" && c.type === "claim");
+  ok(claimed, "the server's own timers make the claim inside the 60 s deadline");
   ok(claimed && claim.payload.claims.some((c) => c.totalClaimed === String(buyer.charged)), `the server claims the charged total in a batch (${claim?.payload?.claims?.map((c) => c.totalClaimed)})`);
-  ok(refunded, "and refunds the idle channel's remainder");
+  ok(refunded, "and refunds the idle channel's remainder inside the 60 s deadline");
   const id = buyer.channelIdFor(ch);
   ok(fac.channels.get(id)?.balance === buyer.charged && fac.channels.get(id)?.totalClaimed === buyer.charged, "the escrow ends holding exactly what was charged, all of it claimed");
   ok(fac.calls.some((c) => c.op === "settle" && c.type === "settle"), "the claimed funds are settled to payTo");

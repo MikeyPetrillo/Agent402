@@ -552,8 +552,8 @@ export async function declaredSourceVerdict({ slug, error = null, read = directR
 //   1. the answer names a resolver failure, in node's words
 //      (`query<Type> <CODE> <name>`, CODE one of DNS_RESOLVER_FAILURES); a
 //      parse error, a 500 or any other answer of such a tool is ours;
-//   2. the failed query is a declared name or a name under one (an answer
-//      that names no query is read by the declared names themselves);
+//   2. the answer names the failed query, and it is a declared name or a
+//      name under one (an answer that names no query fails);
 //   3. the runner's own read of that query, right now, through the resolvers
 //      the tool asks (the host's own resolver and the public ones,
 //      RUNNER_PUBLIC_RESOLVERS), each held to DNS_READ_MS, gets a resolver
@@ -605,11 +605,15 @@ export async function dnsSourceVerdict({ slug, error = null, resolve = runnerDns
   const q = DNS_QUERY_ERROR.exec(msg);
   const code = q ? q[2] : DNS_CODE.exec(msg)?.[1];
   if (!code || !DNS_RESOLVER_FAILURES.has(code)) return { verdict: "fail", reason: `${slug} declares a DNS source and its answer is no resolver failure (ours): ${msg.slice(0, 100)}` };
-  const type = q ? q[1].toUpperCase() : "TXT";
-  const name = q ? q[3].toLowerCase().replace(/\.$/, "") : null;
-  const zone = name ? [...zones].find((z) => name === z || name.endsWith(`.${z}`)) : null;
-  if (name && !zone) return { verdict: "fail", reason: `the failed query ${name} is under no DNS source ${slug} declares` };
-  const queries = name ? [{ name, zone }] : [...zones].map((z) => ({ name: z, zone: z }));
+  // A resolver failure that names no query cannot be tied to the declared
+  // source: the tool names the query it made in every failure it reports, so
+  // a bare code is some other lookup's (ours), and it fails.
+  if (!q) return { verdict: "fail", reason: `${slug} declares a DNS source and its ${code} names no query, so it is not read as that source's failure (ours): ${msg.slice(0, 100)}` };
+  const type = q[1].toUpperCase();
+  const name = q[3].toLowerCase().replace(/\.$/, "");
+  const zone = [...zones].find((z) => name === z || name.endsWith(`.${z}`)) || null;
+  if (!zone) return { verdict: "fail", reason: `the failed query ${name} is under no DNS source ${slug} declares` };
+  const queries = [{ name, zone }];
   const seen = [];
   for (const { name: n, zone: z } of queries) {
     const rows = await resolve({ type, name: n });
@@ -646,6 +650,17 @@ export async function dnsSourceVerdict({ slug, error = null, resolve = runnerDns
  *  { verdict: "upstream", hosts, evidence } or { verdict: "fail", reason }. */
 export function serverLogStepVerdict({ slug, statusCode, error, packHosts = null, t0, t1, logPath = upstreamFailureLogPath(), root = ROOT }) {
   if (!Number.isFinite(t0) || !Number.isFinite(t1)) return null;
+  // The DNS case. The log's rows are HTTP reads, and a DNS-sourced tool's source
+  // is a zone it queries: no row speaks for it, whatever host its kit names. Its
+  // failure is judged by the runner's read of the query its error names
+  // (dnsSourceVerdict); an error that names no query is refused here, never
+  // read against the zone's top name or a host row.
+  if (declaresUpstreamDns(slug, root)) {
+    const q = DNS_QUERY_ERROR.exec(String(error || ""));
+    return { verdict: "fail", reason: q
+      ? `server log not read: ${slug} declares a DNS source, so its ${q[2]} on ${q[3]} is judged by the runner's read of that query (dnsSourceVerdict)`
+      : `${slug} declares a DNS source and its error names no query: refused, never read against the zone's top name or a host the server log holds` };
+  }
   const body = { error: String(error || "") };
   const status = Number(statusCode);
   const shaped = isUpstreamErrorShape(status, body);

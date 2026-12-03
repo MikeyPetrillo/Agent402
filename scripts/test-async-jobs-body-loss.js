@@ -9,6 +9,7 @@ import { createAsyncJobs, LOOPBACK_HEADER } from "../src/async-jobs.js";
 import { DOSSIER_TOOLS } from "../src/tools/dossier-kit.js";
 import { readFileSync } from "node:fs";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -44,7 +45,7 @@ async function run(fetchImpl, wiring = {}) {
   const req = { method: "POST", headers: { prefer: "respond-async", "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453" }, payload: {} })).toString("base64") }, body: {}, ip: "1.2.3.4", originalUrl: "/api/slow" };
   const res = { statusCode: 0, status(c) { this.statusCode = c; return this; }, set() { return this; }, json(b) { this.body = b; return this; } };
   await jobs.middleware(req, res, () => {});
-  for (let i = 0; i < 100 && !store.failed.length && !store.completed.length; i++) await new Promise((r) => setTimeout(r, 10));
+  await waitUntil(() => store.failed.length || store.completed.length, { stepMs: 10 });
   return { res, store, booked };
 }
 

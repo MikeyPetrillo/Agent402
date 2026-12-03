@@ -24,6 +24,7 @@ import "./lib/file-mode.js";
 import { mkdtempSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -99,7 +100,7 @@ const stored = () => (existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) 
   // P1, P2 and P3 are read; P4's account read then hangs for good, which is
   // the scan as a restart leaves it: the refresh promise never settles. The
   // backfill allowance (4,000 a scan) is shared: P1's 30 reads leave 3,970 for P2.
-  for (let i = 0; i < 400 && calls.hung < 1; i++) await sleep(25);
+  ok(await waitUntil(() => calls.hung >= 1, { stepMs: 25 }), "the scan reaches P4's hung account read inside the 60 s deadline");
   await sleep(50);
   ok(calls.hung === 1 && calls.acct === 4 && calls.tx === 4000, `three payTos read before the cut (${calls.tx} transaction reads: P1's 30 and 3,970 of P2's 5,000)`);
   const doc = stored();
@@ -152,7 +153,7 @@ const stored = () => (existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) 
   const { fn, calls } = chainRpc({ hang: new Set([P4]) });
   const before = stored().stateAt;
   const running = lb.refreshSolanaLeaderboard({ listPayTos, rpc: fn, creditFromTx, prime: () => {}, windowHours: 168 });
-  for (let i = 0; i < 400 && calls.hung < 1; i++) await sleep(25);
+  ok(await waitUntil(() => calls.hung >= 1, { stepMs: 25 }), "the second scan reaches P4's hung account read inside the 60 s deadline");
   await sleep(5);
   const saved = checkpoint();
   ok(calls.hung === 1 && saved !== false && (await saved) === true && stored().stateAt > before, "during a scan the drain checkpoint writes the cursors and resolves once they are stored");

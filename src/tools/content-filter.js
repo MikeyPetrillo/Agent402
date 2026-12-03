@@ -13,6 +13,8 @@
 // ("retry", "try again") and words a quoted prompt can hold ("busy", a bare
 // number) are not such markers: a moderation signal stands beside them.
 // Bounded patterns only: the text is the upstream's and can quote the prompt.
+import { redactSecrets } from "./redact.js";
+
 export const CONTENT_FILTER_CODES = new Set(["content_filter", "content_filtered", "content_policy_violation", "moderation_blocked", "safety_violation", "safety_violations", "responsible_ai_policy_violation"]);
 const FILTER_TEXT_RE = /\bcontent (?:may have been |was |has been )?(?:filtered|moderated)\b|\bcontent[ _-]polic(?:y|ies) violation\b|\bmoderation[ _-]blocked\b|\bsafety violations?\b|\b(?:blocked|flagged|rejected|refused) (?:by|as a result of) (?:the |our |its )?(?:safety|moderation|content) (?:filter|system|check|policy)\b/i;
 // An outage worded as a rejection ("Request rejected by the moderation
@@ -36,4 +38,15 @@ export function providerBodyContentFiltered(text) {
   let error = raw;
   try { const j = JSON.parse(raw); if (j && typeof j === "object") error = j.error ?? ""; } catch { /* raw text */ }
   return providerContentFiltered(error);
+}
+
+/** Keep the provider's own refusal text on a content-filter error, redacted
+ *  and bounded, as a NON-enumerable property: it is never serialized into an
+ *  answer or an event; only the child-safety intake reads its categories
+ *  (src/child-safety-events.js refusalNamesMinors). Answers the error. */
+export function withProviderRefusal(err, text) {
+  if (!err || typeof err !== "object") return err;
+  const raw = typeof text === "string" ? text : (() => { try { return JSON.stringify(text ?? ""); } catch { return ""; } })();
+  Object.defineProperty(err, "providerRefusal", { value: redactSecrets(String(raw || "")).slice(0, 4000), enumerable: false, configurable: true, writable: true });
+  return err;
 }

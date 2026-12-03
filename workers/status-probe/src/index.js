@@ -35,15 +35,35 @@ import { REOPEN_WINDOW_MS, reopenCandidate } from "./reopen-window.js";
 const REQUIRED_NETWORK = "eip155:8453"; // Base is always expected in the offer
 const CATALOG_FLOOR = 400; // matches the heartbeat + sync-count floor
 
-/** Fetch with a hard timeout so one hung endpoint can't stall the whole run. */
+/** Fetch with a hard timeout so one hung endpoint can't stall the whole run.
+ *  A redirect is never followed unless the caller asks (`redirect: "follow"`):
+ *  the answer read is the one the probed address gave. Followed, a redirect
+ *  would be graded as the page it led to, a POST behind a 301 would arrive as
+ *  a GET, and the token header a probe carries would go to wherever the
+ *  redirect pointed. A 3xx therefore reads as that check's failure. */
 async function grab(url, init = {}, ms = 15000) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), ms);
   try {
-    return await fetch(url, { ...init, signal: ctl.signal });
+    return await fetch(url, { redirect: "manual", ...init, signal: ctl.signal });
   } finally {
     clearTimeout(t);
   }
+}
+
+export const DEFAULT_PROD = "https://agent402.tools";
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+/** The origin a run probes, from the PROD variable. Plain http is read as
+ *  https (the probe's token never leaves in the clear, and no check starts on
+ *  the address that only redirects), except to a loopback host, which is a
+ *  local stub. Anything that is not an http(s) URL reads as the default. */
+export function probeTarget(raw) {
+  let u;
+  try { u = new URL(String(raw || DEFAULT_PROD)); } catch { return DEFAULT_PROD; }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return DEFAULT_PROD;
+  if (u.username || u.password) return DEFAULT_PROD;
+  if (u.protocol === "http:" && !LOOPBACK_HOSTS.has(u.hostname)) u.protocol = "https:";
+  return u.origin + u.pathname.replace(/\/+$/, "");
 }
 
 // ---------------------------------------------------------------------------
@@ -362,6 +382,8 @@ export const MAX_ISSUE_WRITES = 16;
 
 async function gh(path, token, init = {}) {
   return grab(`https://api.github.com${path}`, {
+    // The issues API answers a moved repository with a redirect on its own host.
+    redirect: "follow",
     ...init,
     headers: {
       Accept: "application/vnd.github+json",
@@ -532,6 +554,18 @@ export const ALARMS = [
       `/api/gateway-status reports operatorAuth.status=elevated: ${b.operatorAuth?.failures1h ?? "?"} wrong operator credentials in the last hour (threshold OPERATOR_AUTH_FAIL_ALERT). The per-IP limiter caps each source; this is the aggregate. If it persists, rotate AGENT402_OPERATOR_TOKEN on Railway and in Actions secrets. Auto-closes when the rate drops.`,
   },
   {
+    // MPP session payments (src/mpp-sessions.js): the word is present only
+    // while the switch is set. attention pages; ok, and the word's absence on
+    // a status document that was read, clear.
+    title: "Scheduled check needs review: mpp-sessions",
+    verdict: ({ gateway: b }) => {
+      const w = b.mppSessions?.status;
+      if (w === "attention") return "bad";
+      return w === "ok" || (b.mppSessions === undefined && b.tweetQueue !== undefined) ? "good" : "quiet";
+    },
+    body: () => "/api/gateway-status reports mppSessions.status=attention: session channels need a look (a sweep overdue or failing, settlements failing, the operator's fee funds low, spend withdrawn before it was captured, signing halted, or the switch set without the rest of its configuration). The operator view of /api/gateway-status lists the reasons, and the server log carries a [mpp-session] line for each. A payer's close request matures 900 seconds after it is made, so a sweep that stays down loses unsettled spend. Auto-closes when the word is ok.",
+  },
+  {
     // The server posts the approved tweet queue itself (src/tweet-queue.js),
     // and a post that fails loses an approved slot for good unless someone
     // looks. One word on /api/gateway-status: these four page, ok and off
@@ -643,8 +677,23 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
       : "/api/gateway-status reports sanctionsReport.status=due: an event in the private sanctions store needs a report within ten business days. Read /__operator/sanctions-events.json, file it as the private procedure says, then mark it filed (POST /__operator/sanctions-events/filed). Auto-closes when the word reads clear."),
   },
   {
+    // A child-safety event awaiting review (childSafetyReport on
+    // /api/gateway-status, operator-only: answered to this Worker's probe
+    // token, src/child-safety-events.js): pending (under a day
+    // old) and due (older) page until an operator marks it; clear closes;
+    // unknown or absent does neither. Same title as heartbeat.yml.
+    title: "Scheduled check needs review: child-safety-report",
+    verdict: ({ gateway: b }) => {
+      const w = b.childSafetyReport?.status;
+      if (w === "pending" || w === "due") return "bad";
+      return w === "clear" ? "good" : "quiet";
+    },
+    body: ({ gateway: b }) => `/api/gateway-status reports childSafetyReport.status=${b.childSafetyReport?.status === "due" ? "due" : "pending"}: an event in the private child-safety store awaits review. Read /__operator/child-safety-events.json, follow the private procedure, then mark it (POST /__operator/child-safety-events/mark: reported with the report id, or not-reportable with a reason). Auto-closes when the word reads clear.`,
+  },
+  {
     // Owed refunds and unspent credit balances an unclaimed-property report
-    // lists (unclaimedReport on /api/gateway-status, src/refund-dormancy.js):
+    // lists (unclaimedReport on /api/gateway-status, operator-only: answered
+    // to this Worker's probe token, src/refund-dormancy.js):
     // due (listed from July 1, not yet remitted, its report's November 1 due
     // date still ahead) and overdue (one was first listed by a report whose
     // due date has passed, an earlier year's included) page; ok clears;
@@ -657,7 +706,7 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
     },
     body: ({ gateway: b }) => (b.unclaimedReport?.status === "overdue"
       ? "/api/gateway-status reports unclaimedReport.status=overdue: an owed refund or an unspent credit balance was listed by an unclaimed-property report whose November 1 due date has passed (it may be an earlier year's report) and is not recorded as remitted. File that report late and pay the state, then record each one with its report reference and a note: refunds with POST /__operator/refunds/update action remit, credit balances with POST /__operator/credits/remit (/__operator/refunds/dormant.json lists them). refund-run holds these refunds meanwhile. Auto-closes when the word is ok."
-      : "/api/gateway-status reports unclaimedReport.status=due: an owed refund or an unspent credit balance is presumed abandoned by the last June 30 cutoff, and its unclaimed-property report is due before that year's November 1. Read /__operator/refunds/dormant.json, file the report and pay the state, then record each one with its report reference and a note: refunds with POST /__operator/refunds/update action remit, credit balances with POST /__operator/credits/remit. refund-run holds these refunds meanwhile. Auto-closes when the word is ok."),
+      : "/api/gateway-status reports unclaimedReport.status=due: an owed refund or an unspent credit balance has had no activity for three years by the last June 30 cutoff, and its unclaimed-property report is due before that year's November 1. Read /__operator/refunds/dormant.json, file the report and pay the state, then record each one with its report reference and a note: refunds with POST /__operator/refunds/update action remit, credit balances with POST /__operator/credits/remit. refund-run holds these refunds meanwhile. Auto-closes when the word is ok."),
   },
   {
     // Money we owe a buyer (refundsOwed on /api/gateway-status). The refund
@@ -850,6 +899,28 @@ Auto-closes when nothing is owed.`,
     title: "Scheduled check needs review: cashcat-quote",
     verdict: ({ gateway: b }) => wordVerdict(b.cashcatQuote?.status, ["stale", "refused", "paused"], ["ok", "off"]),
     body: ({ gateway: b } = {}) => `/api/gateway-status reports cashcatQuote.status=${b?.cashcatQuote?.status === "refused" ? "refused" : b?.cashcatQuote?.status === "paused" ? "paused" : "stale"}. The detail is on the operator read of /api/gateway-status (operator token). Auto-closes when the word is ok or off. stale means ROBINHOOD_CASHCAT_ACCEPT is on and no current pool quote has held for 15 minutes, so the CASHCAT accept is out of every 402 (USDG is unchanged); refused means the switch is on and the boot gate refused it; paused means failed CASHCAT settles spent the gas breaker's bound for everyone, so the CASHCAT accept is out of every 402 until the window moves past them (USDG is unchanged). The server log has the [cashcat] line.`,
+  },
+  {
+    // The Lightning wallet (src/lightning-rail.js), only while a Lightning
+    // surface is on: attention (mints failing) and unavailable (the wallet did
+    // not load) page, ok clears; absent or unknown does neither.
+    title: "Scheduled check needs review: lightning-wallet",
+    verdict: ({ gateway: b }) => wordVerdict(b.lightning?.status, ["attention", "unavailable"], ["ok"]),
+    body: ({ gateway: b } = {}) => `/api/gateway-status reports lightning.status=${b?.lightning?.status === "unavailable" ? "unavailable" : "attention"}. The detail is on the operator read of /api/gateway-status (operator token). Auto-closes when the word is ok. unavailable means a Lightning surface is switched on and the wallet did not load (its SDK package missing, or the seed refused), so Lightning is out of every 402; attention means invoices have failed to mint for ten minutes with none minted, so Lightning is out of those 402s. Every other way to pay is unchanged. The server log has the [lightning] line.`,
+  },
+  {
+    // The BTC/USD rate Lightning prices at (src/btc-usd-rate.js): stale pages,
+    // fresh clears; absent or unknown does neither.
+    title: "Scheduled check needs review: lightning-rate",
+    verdict: ({ gateway: b }) => wordVerdict(b.lightningRate?.status, ["stale"], ["fresh"]),
+    body: () => `/api/gateway-status reports lightningRate.status=stale: no current BTC/USD rate, so Lightning is out of every 402 until one is read (every other way to pay is unchanged). The operator read names the last error. Auto-closes when the word is fresh.`,
+  },
+  {
+    // The Lightning receive wallet's balance (src/lightning-rail.js):
+    // sweep_due pages (past LIGHTNING_SWEEP_HIGH_USD), ok clears.
+    title: "Scheduled check needs review: lightning-balance",
+    verdict: ({ gateway: b }) => wordVerdict(b.lightningBalance?.status, ["sweep_due"], ["ok"]),
+    body: () => `/api/gateway-status reports lightningBalance.status=sweep_due: the Lightning receive wallet holds more than LIGHTNING_SWEEP_HIGH_USD at the current rate. Convert it by hand. Auto-closes when the word is ok.`,
   },
   {
     // A wallet-billed monitor renewal unconfirmed (its send's landing
@@ -1496,19 +1567,48 @@ export const withoutClearingMark = (body) => { const s = String(body || ""); con
 // subrequests are counted); a write that fails is tried again next run, and
 // the issue is listed under the current title either way.
 export const ADOPT_WRITES_PER_RUN = 5;
+// The open list is read per author on GitHub's side (`creator`), so issues
+// anyone else opens never push an alarm's issue off the page, and each
+// author's list is followed page by page. At most ISSUE_LIST_MAX_READS reads
+// a run; a list longer than that is an error (the alarms wait a run) rather
+// than a partial view that would file duplicates or never close a recovered
+// alarm. Every read past the first is taken from the run's write budget
+// (`listReads`), so the run's subrequest count does not grow.
+export const ISSUE_LIST_PAGE = 100;
+export const ISSUE_LIST_MAX_READS = 4;
+async function openIssueRows(token, creators) {
+  const rows = [];
+  let reads = 0;
+  for (const creator of creators) {
+    for (let page = 1; ; page++) {
+      if (reads >= ISSUE_LIST_MAX_READS) throw new Error("issue list longer than one run reads");
+      reads++;
+      const r = await gh(`/repos/${ISSUES_REPO}/issues?state=open&creator=${encodeURIComponent(creator)}&per_page=${ISSUE_LIST_PAGE}&page=${page}`, token);
+      if (!r.ok) throw new Error(`issue list failed (${r.status})`);
+      const batch = await r.json();
+      if (!Array.isArray(batch)) throw new Error("issue list unreadable");
+      rows.push(...batch);
+      if (batch.length < ISSUE_LIST_PAGE) break;
+    }
+  }
+  return { rows, reads };
+}
 export async function openIssues(token, env = {}) {
   const self = (await issuesLogin(token, env)).toLowerCase();
-  const r = await gh(`/repos/${ISSUES_REPO}/issues?state=open&per_page=100`, token);
-  if (!r.ok) throw new Error(`issue list failed (${r.status})`);
-  const rows = await r.json();
+  const { rows, reads } = await openIssueRows(token, self === WORKFLOW_BOT_LOGIN ? [self] : [self, WORKFLOW_BOT_LOGIN]);
   const byTitle = new Map();
   byTitle.bodies = new Map(); // title -> issue body, for the closeAfterTwoOk mark
+  byTitle.listReads = reads;
   const ours = [];
-  for (const x of Array.isArray(rows) ? rows : []) {
+  const seen = new Set();
+  for (const x of rows) {
     // Pull requests come back on this endpoint too; they are not alarms.
     if (!x || x.pull_request) continue;
+    // The author is checked here as well: the filter is GitHub's, the rule is ours.
     const author = String(x.user?.login || "").toLowerCase();
     if (author !== self && author !== WORKFLOW_BOT_LOGIN) continue;
+    if (seen.has(x.number)) continue;
+    seen.add(x.number);
     ours.push(x);
     if (!byTitle.has(x.title)) { byTitle.set(x.title, x.number); byTitle.bodies.set(x.title, typeof x.body === "string" ? x.body : ""); }
   }
@@ -1545,7 +1645,9 @@ export async function recentlyClosed(token, env = {}, now = Date.now()) {
   try {
     const self = await issuesLogin(token, env);
     const since = new Date(now - REOPEN_WINDOW_MS).toISOString();
-    const r = await gh(`/repos/${ISSUES_REPO}/issues?state=closed&sort=updated&direction=desc&per_page=100&since=${encodeURIComponent(since)}`, token);
+    // Only this Worker's own closed issues can be reopened (trusted below), so
+    // the read asks GitHub for them alone: other authors' closes never fill the page.
+    const r = await gh(`/repos/${ISSUES_REPO}/issues?state=closed&creator=${encodeURIComponent(self)}&sort=updated&direction=desc&per_page=100&since=${encodeURIComponent(since)}`, token);
     if (!r.ok) return null;
     const rows = await r.json();
     if (!Array.isArray(rows)) return null;
@@ -1579,15 +1681,19 @@ async function openOrReopen(token, title, now, closedList) {
 export async function syncAlarms(env, { fetchStatus, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), confirmDelayMs = CONFIRM_DELAY_MS, openList = null, maxWrites = MAX_ISSUE_WRITES, probe = null } = {}) {
   const token = env.GITHUB_ISSUES_TOKEN;
   if (!token) return { opened: [], closed: [], bad: [], error: "no GITHUB_ISSUES_TOKEN (alarms disabled)" };
-  const prod = env.PROD || "https://agent402.tools";
+  const prod = probeTarget(env.PROD);
   // Two endpoints, one reading. /api/status is fetched alongside because the
   // settlement alarm lives there; a failure to read it is NOT fatal - the
   // gateway alarms are still judgeable, and an absent status simply makes the
   // settlement verdict "quiet".
   // This run's own probe facts (the paywall read observed or not) ride with
   // every reading, so the confirm read judges them the same way.
+  // The probe token rides the gateway read: the server answers the
+  // operator-only words (unclaimedReport, childSafetyReport) to it and to
+  // nobody else.
+  const statusToken = probeToken(env);
   const readOnce = fetchStatus || (async () => {
-    const r = await grab(`${prod}/api/gateway-status`, {}, 15000);
+    const r = await grab(`${prod}/api/gateway-status`, statusToken ? { headers: { "X-Operator-Token": statusToken } } : {}, 15000);
     if (!r.ok) throw new Error(`gateway-status ${r.status}`);
     const gateway = await r.json();
     let status = null;
@@ -1634,6 +1740,8 @@ export async function syncAlarms(env, { fetchStatus, sleep = (ms) => new Promise
     }
   }
 
+  // List reads past the first come out of the write budget (see openIssues).
+  if (Number.isInteger(open.listReads) && open.listReads > 1) maxWrites = Math.max(1, maxWrites - (open.listReads - 1));
   const opened = [];
   const closed = [];
   const bad = [];
@@ -1712,7 +1820,7 @@ export const DOWN_TITLE = "Scheduled check needs review: availability";
 export async function syncOutage(env, { apiFailed, detail = "", sleep = (ms) => new Promise((r) => setTimeout(r, ms)), confirmDelayMs = 45000, healthRead, openList = null } = {}) {
   const token = env.GITHUB_ISSUES_TOKEN;
   if (!token) return { action: "none", error: "no GITHUB_ISSUES_TOKEN" };
-  const prod = env.PROD || "https://agent402.tools";
+  const prod = probeTarget(env.PROD);
   const read = healthRead || (async () => { try { return (await grab(`${prod}/health`, {}, 15000)).ok; } catch { return false; } });
   let down = false;
   if (apiFailed) {
@@ -1756,7 +1864,7 @@ export function tokenEquals(got, want) {
 // `timing` exists for the tests (no real 20 s / 30 s pauses); the scheduler and
 // /run pass nothing.
 export async function run(env, timing = {}) {
-  const prod = env.PROD || "https://agent402.tools";
+  const prod = probeTarget(env.PROD);
   const token = probeToken(env);
   if (!token) {
     // Fail loudly in the log rather than posting unauthenticated: a silent skip

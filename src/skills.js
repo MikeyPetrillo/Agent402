@@ -28,26 +28,26 @@ export const PACK_PRICE_TABLE = {
   // advertised tools' prices minus the 10% bundle discount, rounded up to $0.001,
   // never below $0.001. CI recomputes it (pack-prices.js in check mode) and fails
   // on drift, so do not hand-edit a number here - reprice the tool, then --write.
-  "earnings-deep-dive": 0.027, // 4 tools, parts $0.029
-  "options-analytics": 0.017, // 4 tools, parts $0.018
+  "earnings-deep-dive": 0.026, // 4 tools, parts $0.028
+  "options-analytics": 0.016, // 4 tools, parts $0.017
   "fixed-income-desk": 0.013, // 5 tools, parts $0.014
-  "defi-protocol-scanner": 0.02, // 4 tools, parts $0.022
+  "defi-protocol-scanner": 0.019, // 4 tools, parts $0.021
   "security-audit": 0.012, // 7 tools, parts $0.013
   "email-deliverability": 0.008, // 6 tools, parts $0.008
   "market-brief": 0.005, // 3 tools, parts $0.005
   "financial-analysis": 0.019, // 3 tools, parts $0.021
-  "financial-research": 0.018, // 6 tools, parts $0.02
+  "financial-research": 0.017, // 6 tools, parts $0.018
   "macro-economics": 0.024, // 6 tools, parts $0.026
   "macro-dashboard": 0.042, // 13 tools, parts $0.046
   "dns-network-ops": 0.006, // 6 tools, parts $0.006
-  "crypto-research": 0.031, // 7 tools, parts $0.034
-  "content-extraction": 0.017, // 6 tools, parts $0.018
-  "sec-filings-deep-dive": 0.027, // 7 tools, parts $0.029
+  "crypto-research": 0.03, // 7 tools, parts $0.033
+  "content-extraction": 0.014, // 6 tools, parts $0.015
+  "sec-filings-deep-dive": 0.024, // 7 tools, parts $0.026
   "structured-scrape": 0.009, // 7 tools, parts $0.009
   "decode-blob": 0.007, // 7 tools, parts $0.007
   "trend-analysis": 0.014, // 11 tools, parts $0.015
   "forecasting-bake-off": 0.01, // 7 tools, parts $0.011
-  "document-intel": 0.019, // 7 tools, parts $0.021
+  "document-intel": 0.018, // 7 tools, parts $0.019
   "document-brief": 0.031, // 3 tools, parts $0.034
   "fraud-signals": 0.01, // 7 tools, parts $0.011
   "api-investigation": 0.009, // 7 tools, parts $0.009
@@ -55,25 +55,27 @@ export const PACK_PRICE_TABLE = {
   "user-onboarding": 0.008, // 7 tools, parts $0.008
   "trip-planner": 0.007, // 6 tools, parts $0.007
   "macro-context": 0.028, // 7 tools, parts $0.031
-  "regulatory-watch": 0.021, // 5 tools, parts $0.023
-  "search-and-cite": 0.093, // 5 tools, parts $0.103
+  "regulatory-watch": 0.019, // 5 tools, parts $0.021
+  "search-and-cite": 0.091, // 5 tools, parts $0.101
   "media-pipeline": 0.028, // 6 tools, parts $0.031
   "schema-evolution": 0.008, // 6 tools, parts $0.008
-  "link-preview": 0.007, // 5 tools, parts $0.007
-  "any-to-markdown": 0.014, // 6 tools, parts $0.015
+  "link-preview": 0.006, // 5 tools, parts $0.006
+  "any-to-markdown": 0.012, // 6 tools, parts $0.013
   "status-snapshot": 0.007, // 5 tools, parts $0.007
   "weather-brief": 0.006, // 3 tools, parts $0.006
+  "energy-weather": 0.016, // 4 tools, parts $0.017
+  "marine-weather": 0.007, // 3 tools, parts $0.007
   "price-monitor": 0.021, // 5 tools, parts $0.023
   "wallet-readiness": 0.003, // 3 tools, parts $0.003
   "onchain-analyst": 0.03, // 3 tools, parts $0.033
-  "seo-audit": 0.009, // 6 tools, parts $0.009
+  "seo-audit": 0.008, // 6 tools, parts $0.008
   "cheapest-rail": 0.005, // 4 tools, parts $0.005
-  "company-dossier": 0.031, // 5 tools, parts $0.034
+  "company-dossier": 0.029, // 5 tools, parts $0.032
   "domain-intel": 0.008, // 6 tools, parts $0.008
-  "crypto-dossier": 0.028, // 6 tools, parts $0.031
-  "earnings-watch": 0.013, // 3 tools, parts $0.014
-  "insider-alert": 0.009, // 3 tools, parts $0.009
-  "ipo-watch": 0.023, // 3 tools, parts $0.025
+  "crypto-dossier": 0.027, // 6 tools, parts $0.03
+  "earnings-watch": 0.012, // 3 tools, parts $0.013
+  "insider-alert": 0.008, // 3 tools, parts $0.008
+  "ipo-watch": 0.021, // 3 tools, parts $0.023
   "yield-dashboard": 0.01, // 3 tools, parts $0.011
   "inflation-check": 0.018, // 4 tools, parts $0.02
   "fx-monitor": 0.008, // 3 tools, parts $0.008
@@ -83,23 +85,23 @@ export const PACK_PRICE_TABLE = {
   "gas-optimizer": 0.003, // 3 tools, parts $0.003
   "ssl-audit": 0.005, // 3 tools, parts $0.005
   "email-security": 0.006, // 4 tools, parts $0.006
-  "brand-protection": 0.014, // 4 tools, parts $0.015
-  "competitor-scan": 0.007, // 4 tools, parts $0.007
-  "page-audit": 0.008, // 5 tools, parts $0.008
-  "article-digest": 0.09, // 3 tools, parts $0.1
+  "brand-protection": 0.013, // 4 tools, parts $0.014
+  "competitor-scan": 0.006, // 4 tools, parts $0.006
+  "page-audit": 0.007, // 5 tools, parts $0.007
+  "article-digest": 0.089, // 3 tools, parts $0.098
   "pdf-pipeline": 0.007, // 3 tools, parts $0.007
-  "url-inspector": 0.004, // 3 tools, parts $0.004
+  "url-inspector": 0.003, // 3 tools, parts $0.003
   "content-grade": 0.004, // 3 tools, parts $0.004
   "api-health": 0.005, // 3 tools, parts $0.005
   "world-data": 0.005, // 1 tools, parts $0.005
   "macro-snapshot": 0.001, // 1 tools, parts $0.001
   "contact-verify": 0.003, // 3 tools, parts $0.003
   "domain-age": 0.003, // 3 tools, parts $0.003
-  "contract-audit": 0.021, // 5 tools, parts $0.023
-  "tx-forensics": 0.009, // 5 tools, parts $0.01
+  "contract-audit": 0.02, // 5 tools, parts $0.022
+  "tx-forensics": 0.008, // 5 tools, parts $0.008
   "entity-enrich": 0.01, // 6 tools, parts $0.011
   "feed-watch": 0.005, // 4 tools, parts $0.005
-  "subtitle-pipeline": 0.03, // 3 tools, parts $0.033
+  "subtitle-pipeline": 0.028, // 3 tools, parts $0.031
   "locale-brief": 0.004, // 4 tools, parts $0.004
   "jwt-toolkit": 0.003, // 3 tools, parts $0.003
   "text-analyze": 0.004, // 3 tools, parts $0.004
@@ -116,13 +118,13 @@ export const PACK_PRICE_TABLE = {
 export const PACK_PRICES_WITHOUT_STOCK = {
   // GENERATED by scripts/pack-prices.js --write: the same rule over the tools a
   // pack keeps when no stock provider is active (its stock step removed).
-  "earnings-deep-dive": 0.026, // without the stock step: 3 tools, parts $0.028
-  "financial-research": 0.013, // without the stock step: 4 tools, parts $0.014
+  "earnings-deep-dive": 0.025, // without the stock step: 3 tools, parts $0.027
+  "financial-research": 0.011, // without the stock step: 4 tools, parts $0.012
   "trend-analysis": 0.009, // without the stock step: 10 tools, parts $0.01
   "forecasting-bake-off": 0.006, // without the stock step: 6 tools, parts $0.006
-  "company-dossier": 0.03, // without the stock step: 4 tools, parts $0.033
-  "earnings-watch": 0.012, // without the stock step: 2 tools, parts $0.013
-  "insider-alert": 0.008, // without the stock step: 2 tools, parts $0.008
+  "company-dossier": 0.028, // without the stock step: 4 tools, parts $0.031
+  "earnings-watch": 0.011, // without the stock step: 2 tools, parts $0.012
+  "insider-alert": 0.007, // without the stock step: 2 tools, parts $0.007
 };
 // The price each listed pack sells at: the table above, and the packs listed
 // without their stock step at the rule's price for the tools they keep. With
@@ -212,21 +214,21 @@ const SKILL_PACKS_ALL = [
     slug: "defi-protocol-scanner",
     title: "DeFi protocol scanner",
     tagline:
-      "Due-diligence a DeFi protocol in one workflow: live token price, market context, the token's fundamentals (supply, valuation, all-time high and low, links), and recent news - the market and off-chain picture together.",
+      "Due-diligence a DeFi protocol in one workflow: checked token price, its place on the market board, the token's market position (dilution, circulating share, distance below the all-time high, links), and recent news - the market and off-chain picture together.",
     useCase:
-      "Evaluating a DeFi protocol or its token before allocating - you want the token price, its scale in the broader market, the token's supply and valuation profile, and the latest news, without hopping between explorers and aggregators.",
+      "Evaluating a DeFi protocol or its token before allocating - you want the token price, its scale in the broader market, the token's dilution and supply profile, and the latest news, without hopping between explorers and aggregators.",
     promptArgs: [
       { name: "protocol", description: "The protocol token's coin id (e.g. aave, uniswap)", required: true, substitute: "aave" },
     ],
     toolSlugs: ["crypto-price", "crypto-market", "coin-profile", "search"],
     workflow: [
-      "Get the token's live price with crypto-price - the current quote and 24h move.",
-      "Pull crypto-market for market cap, volume, and rank so you know the token's scale and liquidity.",
-      "Read the token's fundamentals from coin-profile - circulating, total and max supply, fully diluted value, all-time high and low, categories and project links.",
+      "Get the token's checked price with crypto-price - the current quote, its gap to a second source, and the 24h move as a band.",
+      "Pull crypto-market for the board of the largest coins - rank, share of market cap and volume, and turnover - so you know the scale and liquidity the token is measured against.",
+      "Read the token's market position from coin-profile - rank, turnover, fully diluted value over market cap, the circulating share of supply, the distance below the all-time high as a band, categories and project links.",
       "Search the web for recent news, audits, or incidents the price and the profile don't yet reflect.",
     ],
     claudePrompt:
-      "Scan the aave DeFi protocol using Agent402's defi-protocol-scanner skill pack. (1) Get the token's live price, (2) pull market cap and volume, (3) read the token's supply and valuation profile, (4) search for recent news or security incidents. Summarize as a due-diligence note: price and momentum, market scale, token fundamentals, and any risk flags from the news.",
+      "Scan the aave DeFi protocol using Agent402's defi-protocol-scanner skill pack. (1) Get the token's checked price, (2) pull the market board for scale (rank, cap share, turnover), (3) read the token's dilution and supply profile, (4) search for recent news or security incidents. Summarize as a due-diligence note: price and momentum, market scale, token fundamentals, and any risk flags from the news.",
   },
   {
     slug: "security-audit",
@@ -291,7 +293,7 @@ const SKILL_PACKS_ALL = [
     slug: "market-brief",
     title: "Crypto market brief",
     tagline:
-      "Quick crypto market snapshot: price for a specific coin, trending coins, and global market stats (total cap, BTC dominance, volume) - one call.",
+      "Quick crypto market snapshot: checked price for a specific coin, the trending attention board, and global market structure (BTC dominance, breadth, turnover) - one call.",
     useCase:
       "An agent needs to answer 'what's happening in crypto right now?' without making 3 separate calls. Covers the price-check + market-context combo agents buy most.",
     promptArgs: [
@@ -303,12 +305,12 @@ const SKILL_PACKS_ALL = [
       "crypto-global",
     ],
     workflow: [
-      "Get the live price, 24h change, market cap, and volume for the requested coin via crypto-price.",
-      "Pull the top trending coins from crypto-trending - what the market is paying attention to right now.",
-      "Get global market stats from crypto-global - total market cap, BTC dominance, 24h volume, active coins.",
+      "Get the checked price for the requested coin via crypto-price - the price, its gap to a second source, and the 24h move, turnover and size as bands.",
+      "Pull the trending attention board from crypto-trending - what the market is paying attention to right now, and whether that attention is large-cap-led.",
+      "Get global market structure from crypto-global - BTC and ETH dominance, the stablecoin share, breadth and whole-market turnover.",
     ],
     claudePrompt:
-      "Give me a quick crypto market brief focused on bitcoin. Use Agent402's market-brief skill pack to get the current BTC price, today's trending coins, and global market stats. Summarize in bullet points.",
+      "Give me a quick crypto market brief focused on bitcoin. Use Agent402's market-brief skill pack to get the current BTC price, today's trending coins, and global market structure (dominance, breadth, turnover). Summarize in bullet points.",
   },
   {
     slug: "financial-analysis",
@@ -416,7 +418,7 @@ const SKILL_PACKS_ALL = [
     workflow: [
       "Pull the four macro indicators: fed funds rate (30 days, New York Fed EFFR), CPI year-over-year and unemployment rate (12 months), both from BLS, and the Sahm Rule recession indicator computed from the BLS unemployment rate.",
       "Read the Treasury complex: full yield curve, 90 days of yield history, the 10y-2y spread, total public debt, and average interest rates on the debt.",
-      "Snapshot crypto: top coins by market cap, trending coins, and global market stats (total cap, BTC dominance, volume).",
+      "Snapshot crypto: the board of the largest coins (cap share, turnover, move bands), trending coins, and global market structure (BTC dominance, breadth, turnover).",
       "Read live Base gas via gas-estimate so onchain execution cost rides the same refresh.",
     ],
     claudePrompt:
@@ -455,9 +457,9 @@ const SKILL_PACKS_ALL = [
     slug: "crypto-research",
     title: "Crypto research",
     tagline:
-      "Pull live price, market structure, look-back return and risk statistics, trending status, global market context, and recent news for a single coin in one pass.",
+      "Pull checked price, market structure, look-back return and risk statistics, trending status, global market context, and recent news for a single coin in one pass.",
     useCase:
-      "Building a one-pager on a token, prepping for a positioning decision, or monitoring a new listing - you want price, supply, sentiment, and headlines without leaving the agent loop.",
+      "Building a one-pager on a token, prepping for a positioning decision, or monitoring a new listing - you want price, market structure, attention, and headlines without leaving the agent loop.",
     promptArgs: [
       { name: "coin", description: "Coin ticker or coin id (e.g. BTC, ETH, bitcoin)", required: true, substitute: "BTC" },
     ],
@@ -471,16 +473,16 @@ const SKILL_PACKS_ALL = [
       "extract",
     ],
     workflow: [
-      "Get the live quote from crypto-price - last price, 24h change, 24h volume, and market cap.",
-      "Pull the market overview from crypto-market - circulating supply, max supply, ATH, ATH date, and 7d/30d performance for the deep dive.",
+      "Get the checked quote from crypto-price - last price, its gap to a second source, and the 24h move, turnover and size as bands.",
+      "Pull the market board from crypto-market - rank, share of market cap and volume, turnover, 24h and 7-day move bands with percentiles, and the distance below the all-time high as a band, for the deep dive.",
       "Read the return, annualized volatility, and max drawdown over a chosen window from crypto-history, which computes them (it answers statistics, not a price series).",
       "Check crypto-trending to see whether the coin is on the market-data index's most-searched list - a fast read on retail attention.",
-      "Pull crypto-global for total market cap, BTC dominance, and 24h volume - contextualizes the coin's move against the broader market.",
+      "Pull crypto-global for BTC dominance, breadth, and whole-market turnover - contextualizes the coin's move against the broader market.",
       "Pull the last week of search-news headlines for the coin - catalysts, partnerships, exploit reports.",
       "For the top 2–3 headlines, use extract to convert the article to clean markdown for the brief.",
     ],
     claudePrompt:
-      "Build a one-page research brief on BTC. Use Agent402 to pull: (1) live quote (price, 24h change, volume), (2) market overview (supply, ATH, 30d performance), (3) the 90-day return, volatility and max drawdown, (4) whether BTC is in the trending list, (5) Bitcoin dominance and total market cap context from crypto-global, (6) the last 7 days of news headlines via search-news, (7) clean markdown of the top 2–3 articles via extract. Output a clean markdown brief.",
+      "Build a one-page research brief on BTC. Use Agent402 to pull: (1) checked quote (price, gap to a second source, 24h move band), (2) market board (rank, cap share, turnover, move percentiles), (3) the 90-day return, volatility and max drawdown, (4) whether BTC is in the trending list, (5) Bitcoin dominance and breadth context from crypto-global, (6) the last 7 days of news headlines via search-news, (7) clean markdown of the top 2–3 articles via extract. Output a clean markdown brief.",
   },
   {
     slug: "content-extraction",
@@ -1360,6 +1362,78 @@ const SKILL_PACKS_ALL = [
   },
 
   {
+    slug: "energy-weather",
+    title: "Energy weather",
+    tagline:
+      "Energy weather for a location in one call: heating, cooling and growing degree days for the last two weeks and the week ahead, the seasonal outlook, and 7-day solar PV and wind power forecasts.",
+    useCase:
+      "An agent pricing energy demand or supply for a place needs the weather in energy terms, not a forecast to read: degree days drive heating and cooling load, the seasonal anomaly says whether the coming weeks run warm or cold, plane-of-array irradiation says what a solar array will make, and hub-height wind says what a turbine will. Common triggers: a utility or retail energy desk sizing next week's load, a solar or wind operator planning output, or an agriculture agent tracking growing degree days. The four tools run independently on the same coordinates and come back in one envelope.",
+    toolSlugs: [
+      "degree-days",
+      "seasonal-outlook",
+      "solar-forecast",
+      "wind-power-forecast",
+    ],
+    workflow: [
+      "Call degree-days with lat and lon from 14 days ago to 7 days ahead: each day's high, low, mean and heating (HDD), cooling (CDD) and growing (GDD) degree days, labeled past or forecast, with totals. Compare the past and forecast halves: a forecast HDD total per day well above the past one means rising heating load.",
+      "Call seasonal-outlook with the same lat and lon (period weekly) for about 6 weeks of mean temperature and precipitation, each with its anomaly against the model's own climate. Count the weeks with a positive temperature anomaly to call the outlook warm, cold or near normal.",
+      "Call solar-forecast with the same lat and lon (days 7, a 1 kW system at 30 degrees tilt facing south unless the caller gives its own) for daily plane-of-array irradiation, expected energy and the peak hour.",
+      "Call wind-power-forecast with the same lat and lon (days 7, 120 m hub height and the generic power curve unless the caller gives its own) for daily energy, capacity factor and the hours above cut-out. Final payload: { location: {lat, lon}, degreeDays: {totals, days}, outlook: [{start, tempMean, tempAnomaly, precipitation, precipitationAnomaly}], solar: {totals, days}, wind: {totals, days}, warnings: [<string flags>] }.",
+    ],
+    claudePrompt:
+      "Build an energy weather view for coordinates lat=41.8781, lon=-87.6298 using Agent402. Initialize warnings = [].\n\n(1) degree-days with lat=41.8781, lon=-87.6298, start=<14 days ago, YYYY-MM-DD>, end=<7 days ahead> - returns {totals: {hdd, cdd, gdd, pastDays, forecastDays}, days: [{date, kind, tMean, hdd, cdd, gdd}]}. Average HDD per day over the past days and over the forecast days; if the forecast average is more than 25% above the past one, push 'Heating load rising'. Do the same for CDD and push 'Cooling load rising'.\n\n(2) seasonal-outlook with lat=41.8781, lon=-87.6298, period=weekly - returns {periods: [{start, tempMean, tempAnomaly, precipitation, precipitationAnomaly}]}. If 4 or more weeks have tempAnomaly > 1, push 'Warm weeks ahead'; if 4 or more have tempAnomaly < -1, push 'Cold weeks ahead'.\n\n(3) solar-forecast with lat=41.8781, lon=-87.6298, days=7 - returns {system, totals: {irradiationKwhM2, energyKwh, days}, days: [{date, irradiationKwhM2, energyKwh, peakWm2, peakHour}]}. If any day's energyKwh is under half the 7-day mean, push 'Low solar on {date}'.\n\n(4) wind-power-forecast with lat=41.8781, lon=-87.6298, days=7 - returns {turbine, totals: {energyKwh, capacityFactor, hours, hoursAboveCutOut}, days: [{date, energyKwh, capacityFactor, meanWindMs}]}. If totals.capacityFactor < 0.15, push 'Low wind week'; if totals.hoursAboveCutOut > 0, push 'Wind above cut-out'.\n\nFinal return: {location: {lat: 41.8781, lon: -87.6298}, degreeDays: <step 1 totals and days>, outlook: <step 2 periods>, solar: <step 3 totals and days>, wind: <step 4 totals and days>, warnings}. Budget: $" + fmtPackUsd(PACK_PRICES["energy-weather"]) + " for the one pack call (the price /api/pricing lists); all 4 tools are wallet-only (external weather API calls).",
+    promptArgs: [
+      {
+        name: "lat",
+        description: "Latitude of the location (e.g. 41.8781 for Chicago)",
+        required: true,
+        substitute: "41.8781",
+      },
+      {
+        name: "lon",
+        description: "Longitude of the location (e.g. -87.6298 for Chicago)",
+        required: true,
+        substitute: "-87.6298",
+      },
+    ],
+  },
+
+  {
+    slug: "marine-weather",
+    title: "Marine weather",
+    tagline:
+      "Marine weather for a point at sea in one call: the Douglas sea state, swell, sea temperature, wind at sea and the stretches of hours inside your limits, with the land forecast and today's daylight.",
+    useCase:
+      "An agent planning time on the water needs a yes or no with hours attached, not a wave chart: whether the sea and the wind stay inside the crew's limits, and when. Common triggers: a sailing or charter agent picking a departure, a dive or fishing trip planner, a marine works scheduler, or a coastal event checking the sea. The three tools run independently on the same coordinates and come back in one envelope. For planning, not navigation.",
+    toolSlugs: [
+      "marine-forecast",
+      "weather-daily",
+      "sun-times",
+    ],
+    workflow: [
+      "Call marine-forecast with lat and lon of a point at sea (days 5, limits 1.5 m waves and 18 kn wind unless the caller gives its own) for each day's highest wave and swell, sea state, sea temperature and wind, and every window inside the limits, longest first.",
+      "Call weather-daily with the same lat and lon (days 5) for each day's high, low, rain chance and gusts ashore.",
+      "Call sun-times with the same lat and lon for today's sunrise, sunset and twilight. Final payload: { location: {lat, lon}, sea: {daily, windows}, land: [<days>], daylight: {sunrise, sunset}, warnings: [<string flags>] }.",
+    ],
+    claudePrompt:
+      "Build a marine weather view for the point lat=43.65, lon=7.3 using Agent402. Initialize warnings = [].\n\n(1) marine-forecast with lat=43.65, lon=7.3, days=5 - returns {daily: [{date, waveMaxM, swellMaxM, seaState, seaStateLabel, seaTemperatureC, windMaxKt, gustMaxKt, hoursInsideLimits}], windows: [{start, end, hours, waveMaxM, windMaxKt}], found}. If found is false, push 'No sea window in 5 days'. For each day with seaState >= 5, push 'Rough sea on {date} ({waveMaxM} m)'.\n\n(2) weather-daily with lat=43.65, lon=7.3, days=5 - returns {days: [{date, high, low, precipProbability, maxGust, condition}]}. For each day with precipProbability > 70, push 'Rain likely on {date}'.\n\n(3) sun-times with lat=43.65, lon=7.3, date=<today> - returns {sunrise, sunset, dayLength}.\n\nFinal return: {location: {lat: 43.65, lon: 7.3}, sea: <step 1 daily and windows>, land: <step 2 days>, daylight: <step 3>, warnings}. Budget: $" + fmtPackUsd(PACK_PRICES["marine-weather"]) + " for the one pack call (the price /api/pricing lists); marine-forecast and weather-daily are wallet-only (external weather API calls). For planning, not navigation.",
+    promptArgs: [
+      {
+        name: "lat",
+        description: "Latitude of a point at sea or on the open coast (e.g. 43.65 off Nice)",
+        required: true,
+        substitute: "43.65",
+      },
+      {
+        name: "lon",
+        description: "Longitude of the point (e.g. 7.3 off Nice)",
+        required: true,
+        substitute: "7.3",
+      },
+    ],
+  },
+
+  {
     slug: "price-monitor",
     title: "Cross-asset price monitor",
     tagline:
@@ -1377,11 +1451,11 @@ const SKILL_PACKS_ALL = [
       "Call date-format with datetime='now' (or the current ISO timestamp) to get a formatted snapshot timestamp - ISO, date-only, and day of week. This anchors the comparison to a specific point in time so the caller can track changes across repeated runs. The unix timestamp is useful as a cache key or filename.",
       "Call stock-quote with symbol=<ticker> to get the equity's latest close: price, previousClose, changeAbs, changePct, dayHigh, dayLow and volume. This is end-of-day, not an intraday print; volume is the consolidated market total (null, with coverage three-venue, when a read fell back to three venues) - note the timestamp from step 1 so the caller knows which session it is.",
       "Call stock-history with symbol=<ticker> and days=250 to get a trailing-year price series (250 sessions is the maximum this endpoint serves). Extract the first and last data points to compute the year-over-year return: ((last - first) / first * 100). This is the equity's trailing-12-month performance.",
-      "Call crypto-price with coins=<coin> and currency=usd to get the live crypto price: price, market_cap, 24h_volume, 24h_change. This is the 'right now' read for the crypto side.",
+      "Call crypto-price with coins=<coin> and currency=usd to get the checked crypto price: coins.<id>.price, with referenceChange24hPct (a 24h change computed from a second source), the 24h move as a band, turnover and a size band. This is the 'right now' read for the crypto side.",
       "Call crypto-history with coin=<coin>, days=365, and currency=usd and read summary.changePct: the coin's one-year return, computed by the tool (it answers statistics, not a price series). Then return { timestamp: <step 1>, stock: { symbol, price, change, changePercent, yearReturn }, crypto: { coin, price, change24h, yearReturn }, comparison: { stockOutperforms: stockYearReturn > cryptoYearReturn, spreadPct: Math.abs(stockYearReturn - cryptoYearReturn) } } as the final payload.",
     ],
     claudePrompt:
-      "Build a cross-asset price comparison for ticker=AAPL vs coin=bitcoin using Agent402.\n\n(1) date-format with datetime=new Date().toISOString() - returns {iso, date, dayOfWeek, unix}. Save as snapshot timestamp.\n\n(2) stock-quote with symbol=AAPL - returns {price, previousClose, changeAbs, changePct, dayHigh, dayLow, volume, venueVolume, coverage}.\n\n(3) stock-history with symbol=AAPL, days=250 - returns {bars: [{day, close}]}. Compute stockYearReturn = ((bars[last].close - bars[0].close) / bars[0].close * 100).toFixed(2).\n\n(4) crypto-price with coins=bitcoin, currency='usd' - returns [{price, market_cap, change_24h}].\n\n(5) crypto-history with coin=bitcoin, days='365', currency='usd' - returns {summary: {changePct, volatilityPct, maxDrawdownPct}} (computed statistics, no price series). Take cryptoYearReturn = summary.changePct.toFixed(2).\n\nFinal return: {timestamp: {iso: <step 1 iso>, date: <step 1 date>, dayOfWeek: <step 1 dayOfWeek>}, stock: {symbol: 'AAPL', price: <step 2 price>, change: <step 2 change>, changePercent: <step 2 changePercent>, yearReturn: stockYearReturn}, crypto: {coin: 'bitcoin', price: <step 4 price>, change24h: <step 4 change_24h>, yearReturn: cryptoYearReturn}, comparison: {stockOutperforms: parseFloat(stockYearReturn) > parseFloat(cryptoYearReturn), spreadPct: Math.abs(parseFloat(stockYearReturn) - parseFloat(cryptoYearReturn)).toFixed(2)}}. Budget: $" + fmtPackUsd(PACK_PRICES["price-monitor"]) + " for the one pack call (the price /api/pricing lists); 4 of 5 tools are wallet-only (external API calls); date-format is pure-CPU.",
+      "Build a cross-asset price comparison for ticker=AAPL vs coin=bitcoin using Agent402.\n\n(1) date-format with datetime=new Date().toISOString() - returns {iso, date, dayOfWeek, unix}. Save as snapshot timestamp.\n\n(2) stock-quote with symbol=AAPL - returns {price, previousClose, changeAbs, changePct, dayHigh, dayLow, volume, venueVolume, coverage}.\n\n(3) stock-history with symbol=AAPL, days=250 - returns {bars: [{day, close}]}. Compute stockYearReturn = ((bars[last].close - bars[0].close) / bars[0].close * 100).toFixed(2).\n\n(4) crypto-price with coins=bitcoin, currency='usd' - returns {coins: {bitcoin: {price, referenceChange24hPct, move24h, turnoverPct}}}.\n\n(5) crypto-history with coin=bitcoin, days='365', currency='usd' - returns {summary: {changePct, volatilityPct, maxDrawdownPct}} (computed statistics, no price series). Take cryptoYearReturn = summary.changePct.toFixed(2).\n\nFinal return: {timestamp: {iso: <step 1 iso>, date: <step 1 date>, dayOfWeek: <step 1 dayOfWeek>}, stock: {symbol: 'AAPL', price: <step 2 price>, change: <step 2 change>, changePercent: <step 2 changePercent>, yearReturn: stockYearReturn}, crypto: {coin: 'bitcoin', price: <step 4 coins.bitcoin.price>, change24h: <step 4 coins.bitcoin.referenceChange24hPct>, yearReturn: cryptoYearReturn}, comparison: {stockOutperforms: parseFloat(stockYearReturn) > parseFloat(cryptoYearReturn), spreadPct: Math.abs(parseFloat(stockYearReturn) - parseFloat(cryptoYearReturn)).toFixed(2)}}. Budget: $" + fmtPackUsd(PACK_PRICES["price-monitor"]) + " for the one pack call (the price /api/pricing lists); 4 of 5 tools are wallet-only (external API calls); date-format is pure-CPU.",
     promptArgs: [
       {
         name: "ticker",
@@ -1596,7 +1670,7 @@ const SKILL_PACKS_ALL = [
     slug: "crypto-dossier",
     title: "Crypto dossier",
     tagline:
-      "Everything about a cryptocurrency in one call: live price, 90-day return and risk statistics, trending status, global market context, news search, and top article extraction.",
+      "Everything about a cryptocurrency in one call: checked price, 90-day return and risk statistics, trending status, global market context, news search, and top article extraction.",
     useCase:
       "Building a one-pager on a token for a portfolio decision, writing a research note, or monitoring a new listing - price, look-back statistics, market context, and headlines in a single payment.",
     promptArgs: [
@@ -1611,15 +1685,15 @@ const SKILL_PACKS_ALL = [
       "extract",
     ],
     workflow: [
-      "Get the live price from crypto-price - last price, 24h change, market cap, and volume.",
+      "Get the checked price from crypto-price - last price, its gap to a second source, and the 24h move, turnover and size as bands.",
       "Read the 90-day return, annualized volatility, and max drawdown from crypto-history, which computes them (statistics, not a price series).",
       "Check crypto-trending to see whether the coin is on the most-searched list - a fast read on retail attention.",
-      "Pull crypto-global for total market cap, BTC dominance, and 24h volume - contextualizes the coin's move.",
+      "Pull crypto-global for BTC dominance, breadth, and whole-market turnover - contextualizes the coin's move.",
       "Search the web for recent cryptocurrency news about the coin to catch catalysts and red flags.",
       "Extract the top news article as clean markdown for the brief's headline analysis.",
     ],
     claudePrompt:
-      "Build a comprehensive crypto dossier on bitcoin using Agent402's crypto-dossier skill pack: (1) live price + 24h change, (2) the 90-day return, volatility and drawdown, (3) trending status, (4) global market context (BTC dominance, total cap), (5) recent news search, (6) full text of the top article. Output a structured brief with sections for price action, market context, and news catalyst.",
+      "Build a comprehensive crypto dossier on bitcoin using Agent402's crypto-dossier skill pack: (1) checked price + 24h move band, (2) the 90-day return, volatility and drawdown, (3) trending status, (4) global market context (BTC dominance, breadth), (5) recent news search, (6) full text of the top article. Output a structured brief with sections for price action, market context, and news catalyst.",
   },
 
   {
@@ -1764,9 +1838,9 @@ const SKILL_PACKS_ALL = [
     slug: "defi-dashboard",
     title: "DeFi dashboard",
     tagline:
-      "DeFi market overview: DeFi market cap and dominance, ETH price, Base gas, and global crypto stats in one call.",
+      "DeFi market overview: DeFi's share of the market and its turnover, ETH price, Base gas, and global crypto structure in one call.",
     useCase:
-      "Quick DeFi health check - DeFi market cap, its share of the whole market and 24h volume, ETH price context, gas costs, and market-wide metrics.",
+      "Quick DeFi health check - DeFi's share of the whole market, its ratio to ETH and its turnover, ETH price context, gas costs, and market-wide structure.",
     promptArgs: [],
     toolSlugs: [
       "global-defi",
@@ -1775,13 +1849,13 @@ const SKILL_PACKS_ALL = [
       "crypto-global",
     ],
     workflow: [
-      "Pull the DeFi market cap, its dominance of the whole market and 24h DeFi volume.",
+      "Pull DeFi's share of the whole market cap, its ratio to ETH, and DeFi turnover against the whole market's.",
       "Get the live ETH price as the reference asset for DeFi.",
       "Check Base gas for current transaction costs.",
-      "Pull global crypto market stats for total cap and dominance context.",
+      "Pull global crypto market structure for dominance and breadth context.",
     ],
     claudePrompt:
-      "Give me a DeFi market overview using Agent402's defi-dashboard skill pack. Get (1) DeFi market cap, dominance and 24h volume, (2) ETH price, (3) Base gas tiers, (4) global crypto stats. Summarize the health of DeFi right now.",
+      "Give me a DeFi market overview using Agent402's defi-dashboard skill pack. Get (1) DeFi's share of the market, its ratio to ETH and its turnover, (2) ETH price, (3) Base gas tiers, (4) global crypto structure. Summarize the health of DeFi right now.",
   },
 
   {
@@ -2784,7 +2858,7 @@ const SKILLS_CSS = `
 ${sepRowCss(".sk-flagship-tools", 6)}
 .sk-flagship-cta { font-family:var(--font-mono); font-size:var(--fs-xs); color:var(--accent); }
 /* Equal columns on wide screens, so how many chips share a row does not hang on font metrics. */
-@media (min-width:641px){ .sk-rest-grid { display:grid !important; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); } .sk-rest-grid .sk-rest-chip { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } }
+@media (min-width:641px){ .sk-rest-grid { display:grid !important; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); grid-auto-flow:dense; } .sk-rest-grid .sk-rest-wide { grid-column:span 2; } .sk-rest-grid .sk-rest-chip { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } }
 .sk-rest-chip { display:inline-block; border:1px solid var(--hairline); padding:7px 11px; font-family:var(--font-mono); font-size:var(--fs-xs); color:var(--muted); text-decoration:none; }
 .sk-rest-chip:hover { border-color:var(--accent); color:var(--ink); }
 .sk-scroll { overflow-x:auto; }
@@ -2856,12 +2930,26 @@ function freePackSentence() {
 }
 
 const SKILLS_FAQS = [
-  { q: "What is a skill pack?", a: "A multi-tool workflow that runs server-side in a single request. Instead of your agent calling seven tools in sequence - seven payments, seven round trips, seven things to handle when one fails - you make one call to POST /api/skill/{slug}, pay once, and get every step back in one response." },
-  { q: "What happens if one step fails?", a: "You get a partial-success envelope rather than an error. Every step that succeeded returns its result, the failed step is marked with its reason, and the response is still usable. That is the real difference from orchestrating the sequence yourself, where a failure mid-chain leaves you holding partial state you have already paid for and have to reconcile." },
-  { q: "How is a pack priced?", a: `Never more than its parts. A pack costs the sum of the tools it runs minus a 10% bundle discount, rounded up to the $0.001 settlement floor, so a pack of the cheapest tools can land at the sum itself - ${PACK_PRICE_RANGE.text} today, recomputed from the live catalog whenever a tool is repriced. One payment instead of several, and no orchestration code to write or maintain.` },
-  { q: "Can I see which tools a pack will run before paying?", a: "Yes. Every pack publishes its tool sequence up front, on its own page and in /api/skill-packs.json. Packs are fixed sequences, not an agent improvising - the same inputs run the same steps in the same order every time." },
+  { q: "What is a skill pack?", a: "A multi-tool workflow that runs server-side in one request: one call to POST /api/skill/{slug}, one payment, every step back in one response." },
+  { q: "What happens if one step fails?", a: "You get a partial-success envelope rather than an error: every step that succeeded returns its result, and the failed step is marked with its reason." },
+  { q: "How is a pack priced?", a: `A pack costs the sum of the tools it runs minus a 10% bundle discount, rounded up to the $0.001 settlement floor, so a pack of the cheapest tools can land at the sum itself - ${PACK_PRICE_RANGE.text} today, recomputed from the live catalog whenever a tool is repriced.` },
+  { q: "Can I see which tools a pack will run before paying?", a: "Yes. Every pack publishes its fixed tool sequence on its own page and in /api/skill-packs.json: the same inputs run the same steps in the same order." },
   { q: "Which chains can I pay a pack on?", a: `The same rails as any other call: ${RAILS_SHORT}. Gas is sponsored on EVM chains, so you need only the stablecoin. ${freePackSentence()}` },
 ];
+
+// The "N more" chip grid (.sk-rest-grid) lays out 2, 3 or 4 columns from
+// 641px up (230px minimum columns inside the 1180px section). A count that
+// leaves one chip alone on the last row at any of those is evened out by
+// letting the fewest longest slugs (never one of the last four, so a wide
+// chip never ends the grid) span two cells, with dense placement filling any
+// gap: the cells then total a count no column choice leaves a lone chip in.
+export const REST_GRID_COLUMNS = [2, 3, 4];
+export function restWideSlugs(slugs) {
+  const fits = (n) => REST_GRID_COLUMNS.every((c) => n % c !== 1);
+  const pool = slugs.slice(0, Math.max(0, slugs.length - 4)).map((s, i) => [s, i]).sort((a, b) => b[0].length - a[0].length || a[1] - b[1]);
+  for (let k = 0; k <= pool.length; k++) if (fits(slugs.length + k)) return new Set(pool.slice(0, k).map(([s]) => s));
+  return new Set();
+}
 
 export function skillsIndex(baseUrl) {
   const e = ledgerEsc;
@@ -2891,10 +2979,11 @@ export function skillsIndex(baseUrl) {
   ).join("");
 
   const flagshipCardsHtml = flagship.map((p) =>
-    `<a class="sk-flagship" href="/skills/${e(p.slug)}"><span class="sk-flagship-slug">${e(p.slug)}</span><span class="sk-flagship-body">${e(p.tagline)}</span><span class="sk-flagship-tools">${p.toolSlugs.map((t) => `<span>${e(t)}</span>`).join("")}</span><span class="sk-flagship-cta">${p.toolSlugs.length} tools · one payment →</span></a>`
+    `<a class="sk-flagship" href="/skills/${e(p.slug)}"><span class="sk-flagship-slug">${e(p.slug)}</span><span class="sk-flagship-body">${e(packPageCopy(p).lead)}</span><span class="sk-flagship-tools">${p.toolSlugs.map((t) => `<span>${e(t)}</span>`).join("")}</span><span class="sk-flagship-cta">${p.toolSlugs.length} tools · one payment →</span></a>`
   ).join("");
 
-  const restChipsHtml = rest.map((p) => `<a class="sk-rest-chip" href="/skills/${e(p.slug)}">${e(p.slug)}</a>`).join("");
+  const wideRest = restWideSlugs(rest.map((p) => p.slug));
+  const restChipsHtml = rest.map((p) => `<a class="sk-rest-chip${wideRest.has(p.slug) ? " sk-rest-wide" : ""}" href="/skills/${e(p.slug)}">${e(p.slug)}</a>`).join("");
 
   const faqHtml = SKILLS_FAQS.map((f) => `<article style="padding:22px 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 10px;color:var(--ink);">${e(f.q)}</h3><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${e(f.a)}</p></article>`).join("");
 
@@ -2909,8 +2998,8 @@ export function skillsIndex(baseUrl) {
     <div class="sk-hero" style="grid-template-columns:1.05fr .95fr;gap:50px;align-items:start;">
       <div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 20px;color:var(--ink);">Skill packs</h1>
-        <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 16px;">A real job is never one call. Auditing a domain takes seven tools; run them yourself and that is seven payments, seven round trips, seven failure modes and the code that holds them together.</p>
-        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--faint);margin:0 0 30px;">A skill pack runs the sequence server-side. One request, one settlement, one response with every step in it. <strong style="color:var(--ink);font-weight:700;">${packCount} packs, ${PACK_PRICE_RANGE.text}, none priced above the sum of its tools.</strong></p>
+        <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 16px;">Auditing a domain takes seven tools: run them yourself and that is seven payments, seven round trips and seven failure modes.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--faint);margin:0 0 30px;">A skill pack runs the sequence server-side: one request, one settlement, one response with every step in it. <strong style="color:var(--ink);font-weight:700;">${packCount} packs, ${PACK_PRICE_RANGE.text}, none priced above the sum of its tools.</strong></p>
         <div style="display:flex;flex-wrap:wrap;gap:11px;">
           <a class="btn btn-secondary ml-cta" href="#packs">Browse the packs →</a>
         </div>
@@ -2921,7 +3010,6 @@ export function skillsIndex(baseUrl) {
           <thead><tr style="border-bottom:1px solid var(--panel-rule);color:var(--on-panel-faint);"><th scope="col" style="text-align:left;font-weight:400;padding:10px 18px;"></th><th scope="col" style="text-align:right;font-weight:400;padding:10px 18px;">yourself</th><th scope="col" style="text-align:right;font-weight:700;padding:10px 18px;color:var(--accent-lit);">one pack</th></tr></thead>
           <tbody>${comparisonRowsHtml}</tbody>
         </table>
-        <div style="padding:12px 18px;border-top:1px solid var(--panel-rule-2);font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-faint);">The pack still runs all seven tools; you just stop managing them.</div>
       </div>
     </div>
   </div>
@@ -2930,7 +3018,7 @@ export function skillsIndex(baseUrl) {
 <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">$ POST /api/skill/security-audit</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 14px;color:var(--ink);">When a step fails</h2>
-  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:740px;margin:0 0 28px;">Run seven calls yourself and a failure on step six leaves five paid results and a broken chain to retry. A pack returns the whole ledger in one response: what succeeded, what did not, and why.</p>
+  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:740px;margin:0 0 28px;">A pack returns the whole ledger in one response: what succeeded, what did not, and why.</p>
   <div class="sk-scroll" style="border:1px solid var(--hairline);background:var(--panel);">
     <table style="font-family:var(--font-body);font-size:var(--fs-md);">
       <caption style="text-align:left;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--on-panel-faint);padding:14px 18px;border-bottom:1px solid var(--panel-rule);">One run · a step failed · the response is still usable</caption>
@@ -2950,10 +3038,10 @@ export function skillsIndex(baseUrl) {
     <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">Every pack, and what it runs.</h2>
     <a href="/api/skill-packs.json" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding-bottom:1px;">the machine-readable list →</a>
   </div>
-  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:700px;margin:0 0 28px;">Every pack publishes its tool sequence before you pay: the same inputs run the same steps in the same order. Six are set out in full below; the rest of the ${packCount} follow.</p>
+  <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:700px;margin:0 0 28px;">Every pack publishes its tool sequence before you pay: the same inputs run the same steps in the same order.</p>
   <div class="sk-cardgrid">${flagshipCardsHtml}</div>
   <div style="border:1px solid var(--hairline);border-top:none;background:var(--footer-bg);padding:22px 24px;">
-    <div class="ml-meta" style="font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:0 0 14px;"><span>${rest.length} more</span><span>each links to its own steps</span></div>
+    <div class="ml-meta" style="font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin:0 0 14px;"><span>${rest.length} more</span></div>
     <div class="sk-rest-grid" style="display:flex;flex-wrap:wrap;gap:8px;">${restChipsHtml}</div>
   </div>
 </section>
@@ -2973,7 +3061,7 @@ export function skillsIndex(baseUrl) {
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">IN CLAUDE</div>
       <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">One tool call, payment handled</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 16px;">Through MCP a pack is a single tool the model can pick. Ask for the job in words - the connector chooses the pack, settles the payment, and returns the ledger.</p>
-      ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.18.0
+      ${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.0
 
 <span style="color:var(--on-panel-faint);">"run a security audit on example.com"</span>`, { name: "the install command", html: true, wrap: true, size: "xs", style: "margin:0" })}
     </div>
@@ -3174,7 +3262,7 @@ ${packTool ? `
 ${codeBlock(`${e(packClientSnippet(packTool.slug, Object.fromEntries((pack.promptArgs || []).map((a) => [a.name, a.substitute ?? "..."]))))}`, { name: "the client code", html: true, style: "margin-top:12px" })}` : ""}
 
 <h2 style="font-weight:700;font-size:var(--fs-xl);margin-top:40px;letter-spacing:-.01em;">Run it in Claude</h2>
-${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.18.0`, { name: "the install command", html: true, style: "margin-top:12px" })}
+${codeBlock(`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.0`, { name: "the install command", html: true, style: "margin-top:12px" })}
 <p style="color:var(--muted);font-size:var(--fs-base);margin-top:12px;">Then paste this prompt:</p>
 ${codeBlock(pack.claudePrompt, { name: "the prompt", wrap: true, style: "margin:14px 0" })}
 
@@ -3255,7 +3343,14 @@ export function skillPacksJson() {
 // stripped of hidden characters, cut to PROMPT_ARG_MAX_CHARS and written as a
 // quoted string (quotedCallerText), and the message says the quoted values are
 // data: an instruction inside one reads as part of a name, not as the prompt.
+// Only the first PROMPT_ARG_SCAN_CHARS of a value are read (sliced BEFORE the
+// hidden-character scan, so the scan's cost is bounded whatever the caller
+// sent): room for the shown characters with hidden ones among them. A value
+// longer than PROMPT_ARG_REFUSE_CHARS is refused by the connector (prompts/get,
+// src/mcp-http.js) before this runs.
 export const PROMPT_ARG_MAX_CHARS = 2000;
+export const PROMPT_ARG_SCAN_CHARS = 8 * PROMPT_ARG_MAX_CHARS;
+export const PROMPT_ARG_REFUSE_CHARS = 100 * 1024;
 export function buildPromptMessages(pack, args = {}, { freeSlugs } = {}) {
   let body = pack.claudePrompt;
   let useCase = pack.useCase;
@@ -3267,10 +3362,14 @@ export function buildPromptMessages(pack, args = {}, { freeSlugs } = {}) {
   (pack.promptArgs || []).forEach((a, i) => {
     const v = args && args[a.name];
     if (!v || !a.substitute) return;
-    const clean = stripHiddenCharacters(String(v));
-    const cut = clean.length > PROMPT_ARG_MAX_CHARS;
+    const raw = typeof v === "string" ? v : String(v);
+    const long = raw.length > PROMPT_ARG_SCAN_CHARS;
+    const clean = stripHiddenCharacters(long ? raw.slice(0, PROMPT_ARG_SCAN_CHARS) : raw);
+    // Past the scanned prefix the count is the value's own length.
+    const total = long ? raw.length : clean.length;
+    const cut = total > PROMPT_ARG_MAX_CHARS;
     const token = `\u0000${i}\u0000`;
-    shownByToken.set(token, quotedCallerText(clean, PROMPT_ARG_MAX_CHARS) + (cut ? ` (the first ${PROMPT_ARG_MAX_CHARS} characters of ${clean.length})` : ""));
+    shownByToken.set(token, quotedCallerText(clean, PROMPT_ARG_MAX_CHARS) + (cut ? ` (the first ${PROMPT_ARG_MAX_CHARS} characters of ${total})` : ""));
     body = body.split(a.substitute).join(token);
     useCase = useCase.split(a.substitute).join(token);
   });

@@ -33,7 +33,8 @@ export { sqliteReplayStore, redisReplayStore } from "./replay.js";
 export { challengesFromPaymentRequired, translateCredential, receiptFromPaymentResponse, DEFAULT_MPP_CHAIN_IDS } from "./mpp.js";
 export { tempoConfig, mintTempoChallenges, parseTempoCredential, checkTempoBinding, tempoRelay, toBaseUnits, TEMPO_USDC_E, TEMPO_PATHUSD, TEMPO_MAINNET_CHAIN_ID } from "./tempo.js";
 
-const VERIFY_TIMEOUT_MS = Number(process.env.TOLLBOOTH_VERIFY_TIMEOUT_MS) || 10_000;
+// Read at use, so a value from a --config file (read after import) applies.
+const verifyTimeoutMs = () => Number(process.env.TOLLBOOTH_VERIFY_TIMEOUT_MS) || 10_000;
 
 // P1.5 / FR4-10: a first-party `verifyX402` built from a standard @x402/express
 // payment middleware, that OWNS timeout + cancellation. The gate calls
@@ -605,7 +606,7 @@ export function createTollbooth(config = {}) {
         // charged denial). A pure-verification callback may ignore the signal; a
         // settling one MUST cancel/drain in-flight work on it before returning.
         const ac = new AbortController();
-        const timeout = new Promise((resolve) => setTimeout(() => { ac.abort(); resolve(false); }, VERIFY_TIMEOUT_MS));
+        const timeout = new Promise((resolve) => setTimeout(() => { ac.abort(); resolve(false); }, verifyTimeoutMs()));
         return Promise.race([Promise.resolve(verifyX402(req, { price, network, asset, payTo, resource, signal: ac.signal })), timeout])
           .then((ok) => {
             ac.abort(); // verification resolved: cancel anything still in flight
@@ -926,7 +927,27 @@ async function startCli() {
   const { default: express } = await import("express");
   const app = express();
   const x402mw = await buildCliX402Middleware();
-  const gate = createTollbooth({ resourceBaseUrl: process.env.TOLLBOOTH_RESOURCE_BASE || upstream || "", replayStore, ...(x402mw ? { x402: x402mw } : {}) });
+  // Listing (init.js): a discovery document at /.well-known/x402 naming
+  // TOLLBOOTH_LIST_PATHS at the gate's own price, served only while the gate
+  // settles, and an x402 index's paywall probe and router are charged like any
+  // other agent, so the listed price is the one a buyer is asked.
+  const { discoveryDocument, DISCOVERY_PATH, LISTING_AGENT_TOKENS } = await import("./init.js");
+  const listPaths = String(process.env.TOLLBOOTH_LIST_PATHS || "").split(",").map((s) => s.trim()).filter((p) => p.startsWith("/") && p !== "/");
+  const listed = listPaths.length > 0 && !!x402mw;
+  if (listPaths.length && !x402mw) console.warn(`⚠ TOLLBOOTH_LIST_PATHS is set but this gate does not settle payments (set TOLLBOOTH_PAYTO and TOLLBOOTH_FACILITATOR_URL), so ${DISCOVERY_PATH} is not served and the site is not listable.`);
+  const gate = createTollbooth({ resourceBaseUrl: process.env.TOLLBOOTH_RESOURCE_BASE || upstream || "", replayStore, ...(x402mw ? { x402: x402mw } : {}), ...(listed ? { botUserAgents: [...AI_BOTS, ...LISTING_AGENT_TOKENS] } : {}) });
+  if (listed) {
+    app.get(DISCOVERY_PATH, (req, res) => {
+      // The published origin is the operator's configured base. Without one,
+      // the document names the host this request reached; that copy is the
+      // caller's own view, so a shared cache never keeps it (no-store).
+      const configured = String(process.env.TOLLBOOTH_RESOURCE_BASE || "").trim();
+      const base = configured || `${req.protocol}://${String(req.headers.host || "").toLowerCase()}`;
+      res.set("Cache-Control", configured ? "public, max-age=300" : "no-store");
+      if (!configured) res.set("Vary", "Host");
+      res.json(discoveryDocument({ base, paths: listPaths, price: process.env.TOLLBOOTH_PRICE || "$0.001", network: process.env.TOLLBOOTH_NETWORK || "base", payTo: process.env.TOLLBOOTH_PAYTO, asset: (process.env.TOLLBOOTH_ASSET || "USDC").toUpperCase() }));
+    });
+  }
   // Operator analytics, aggregate counts only (no per-request data), mounted
   // before the gate so they're always reachable and never themselves charged.
   // Two opt-in admin tokens (legacy `TOLLBOOTH_STATS_TOKEN` covers /stats only;
@@ -989,6 +1010,7 @@ async function startCli() {
     const bound = server.address()?.port ?? port;
     console.log(`agent402-tollbooth listening on :${bound}, charging AI bots via ${rails || "proof-of-work"}`);
     if (upstream) console.log(`  proxying → ${upstream}`);
+    if (listed) console.log(`  listing ${listPaths.join(", ")} at ${DISCOVERY_PATH}`);
   });
   // Evidence for a process that leaves without being told to. Four times
   // (2026-08-19, 08-22, 08-26, 08-27; CI only, never locally) the CLI printed the
@@ -1043,7 +1065,16 @@ async function startCli() {
 function invokedDirectly() {
   try { return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href; } catch { return false; }
 }
-const CLI_USAGE = `Usage: agent402-tollbooth [--help] [--version]
+const CLI_USAGE = `Usage: agent402-tollbooth [--config <file>] [--help] [--version]
+       agent402-tollbooth init [--upstream <url>] [--public-url <url>] [--payto <0x...> --facilitator <url>]
+                               [--price <$0.001>] [--network <base>] [--mode <bots>] [--port <4021>]
+                               [--list </path,...>] [--out <tollbooth.env>] [--force]
+
+init writes a working config file for one site (a fresh TOLLBOOTH_SECRET and
+TOLLBOOTH_ADMIN_TOKEN, mode 0600); --config <file> (or TOLLBOOTH_CONFIG) starts
+the gate from it, a setting already in the environment winning over the file.
+--list serves /.well-known/x402 naming those paths so an x402 index can list
+the site (only while the gate settles payments).
 
 Runs the tollbooth as a reverse proxy (or a bare gate) configured from the
 environment: AI crawlers pay per request, humans browse free.
@@ -1059,8 +1090,28 @@ environment: AI crawlers pay per request, humans browse free.
 The README lists every setting: https://www.npmjs.com/package/agent402-tollbooth`;
 
 /** The CLI's flags, answered before anything starts; false when none was given. */
-function answerCliFlags(argv = process.argv.slice(2)) {
+async function answerCliFlags(argv = process.argv.slice(2)) {
   if (argv.some((a) => a === "--help" || a === "-h")) { process.stdout.write(`${CLI_USAGE}\n`); return true; }
+  if (argv[0] === "init") {
+    const { runInit } = await import("./init.js");
+    try {
+      const { lines } = runInit(argv.slice(1));
+      process.stdout.write(`${lines.join("\n")}\n`);
+    } catch (e) {
+      process.stderr.write(`✖ ${e?.message || e}\n`);
+      process.exitCode = 2;
+    }
+    return true;
+  }
+  // --config <file> (or TOLLBOOTH_CONFIG): read the file into the environment
+  // before anything reads it; a setting already set wins.
+  const at = argv.indexOf("--config");
+  const configPath = at >= 0 ? argv[at + 1] : process.env.TOLLBOOTH_CONFIG;
+  if (at >= 0 && (!configPath || configPath.startsWith("--"))) { process.stderr.write("✖ --config needs a file path\n"); process.exitCode = 2; return true; }
+  if (configPath) {
+    const { loadConfigInto } = await import("./init.js");
+    try { loadConfigInto(configPath); } catch (e) { process.stderr.write(`✖ the config file ${configPath} could not be read (${String(e?.code || e?.message || e)}). Refusing to start.\n`); process.exitCode = 1; return true; }
+  }
   if (argv.some((a) => a === "--version" || a === "-v")) {
     const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
     process.stdout.write(`${version}\n`);
@@ -1070,6 +1121,5 @@ function answerCliFlags(argv = process.argv.slice(2)) {
 }
 
 if (process.argv[1] && invokedDirectly()) {
-  if (answerCliFlags()) process.exit(0);
-  startCli();
+  answerCliFlags().then((answered) => { if (answered) process.exit(process.exitCode || 0); else startCli(); });
 }

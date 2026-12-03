@@ -4,6 +4,7 @@
 // footer, tokens, fonts and SEO head like every other page; the page-level
 // classes below are consumed by assets/js/reports.js and report-view.js
 // (keep the class names stable - the scripts select on them).
+import { monitorSalesEnabled } from "./wind-down.js";
 import { HUMAN_PRODUCTS } from "./human-checkout.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
 import { sampleLinkFor, SAMPLES } from "./sample-reports.js";
@@ -15,6 +16,7 @@ import { monitorMapJson } from "./report-upgrade.js";
 import { priceUsdFor } from "./report-tiers.js";
 import { INSIDER_TIERS, INSIDER_DEFAULT_DAYS } from "./tools/insider-flow-kit.js";
 import { RECALL_TIERS } from "./tools/recall-report-kit.js";
+import { CONTRACTOR_TIERS, NOT_AFFILIATED } from "./tools/contractor-report-kit.js";
 import { REPORT_MODEL_NOTE, CODE_WRITTEN_REPORT_KINDS } from "./report-disclosure.js";
 import { reportDoneHtml } from "./report-prerender.js";
 
@@ -36,6 +38,7 @@ export const NO_SCRIPT_CHECKOUT = `<noscript><p class="note">Checkout opens with
 export const REPORT_TURNAROUND = "one to three minutes, the deepest up to five";
 const INSIDER_MAX_FILINGS = INSIDER_TIERS["insider-report"].maxFilings;
 const RECALL_PER_FEED = RECALL_TIERS["recall-report"].perFeed;
+const CONTRACTOR_TOP_AWARDS = CONTRACTOR_TIERS["contractor-report"].topAwards;
 
 // Shared by /reports, /r/:id, /m/:id and the monitors pages.
 export const REPORTS_CSS = `
@@ -71,6 +74,7 @@ export const REPORTS_CSS = `
   .field input{flex:1;min-height:32px;border:0;background:transparent;color:var(--ink);font-family:var(--font-body);font-size:var(--fs-lg);min-width:0}
   .field input::placeholder{text-transform:none;color:var(--faint)}
   .field:has(input[aria-invalid="true"]){border-color:var(--bad)}
+  input.field{color:var(--ink);font-family:var(--font-body);font-size:var(--fs-md)}
   .gets{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0 0 6px}.gets b{color:var(--ink);font-weight:500}
   .note{font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin-top:16px}.pcard .note a{white-space:nowrap;margin-right:12px;display:inline-flex;align-items:center;min-height:24px}.note a{white-space:nowrap}
   .err{color:var(--bad);font-size:var(--fs-md);margin-top:8px;min-height:18px}
@@ -96,6 +100,8 @@ export const REPORTS_CSS = `
   .rpt-brand{display:flex;align-items:baseline;gap:9px;font-family:var(--font-mono);margin-bottom:14px}
   .rpt-brand .n{font-weight:500;color:var(--ink);font-size:var(--fs-base)}.rpt-brand .s{font-size:var(--fs-2xs);letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
   .rpt-title{font-weight:500;font-size:var(--fs-3xl);letter-spacing:-.03em;line-height:1.08;margin:0;color:var(--ink);text-wrap:balance}
+  .rpt-rest{margin-top:26px;border-top:1px solid var(--hairline)}
+  .rpt-rest>summary{cursor:pointer;padding:14px 0;min-height:44px;font-weight:600;color:var(--accent)}
   .cite-run{white-space:nowrap}
   @media (max-width:600px){.cite-run{white-space:normal}.cite-gap::after{content:"\\200b"}}
   .report .rpt-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:12px 0 0;max-width:76ch}.report .rpt-note+.rpt-note{margin-top:4px}
@@ -155,10 +161,10 @@ export function humanReportsPage(baseUrl) {
   <section class="hero">
     <div class="eyebrow eyebrow-tags"><span>one price per report</span></div>
     <h1>Cited reports</h1>
-    <p class="lede">Deep research on any question, due diligence on any public company, a 13F breakdown of any fund, a graded audit of any domain: built from live data, research and filing reports cited to their sources, delivered in ${REPORT_TURNAROUND}. <b>Pay once by card at checkout, nothing recurring.</b> Agents pay per call over x402 or MPP.</p>
+    <p class="lede">Research, company due diligence, 13F breakdowns and domain audits from live data, cited to their sources, in ${REPORT_TURNAROUND}. <b>Pay once by card, nothing recurring.</b></p>
     <div class="trust"><span><span class="dot"></span> Auto-refunded if a report fails</span><span><span class="dot"></span> Secure card checkout</span><span><span class="dot"></span> PDF and data tables</span></div>
     <p class="note" id="model-note" style="margin-top:12px;max-width:76ch;">${esc(REPORT_MODEL_NOTE)}</p>
-    <div class="mon-offer"><p><b>Need it again when something changes?</b> A monitor watches one target and re-runs the report when the facts move. ${esc(monitorPriceLabel())}, cancel anytime.</p><a class="btn btn-secondary btn-sm" href="/monitors">See monitors →</a></div>
+    ${monitorSalesEnabled() ? `<div class="mon-offer"><p><b>Need it again when something changes?</b> A monitor watches one target and re-runs the report when the facts move. ${esc(monitorPriceLabel())}, cancel anytime.</p><a class="btn btn-secondary btn-sm" href="/monitors">See monitors →</a></div>` : ""}
     <div class="samples-strip" style="margin-top:18px;padding:14px 16px;border:1px solid var(--hairline);background:var(--card);">
     <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-bottom:8px;">read a real one first</div>
     <ul class="samples-list">${Object.values(SAMPLES).map((x) => `<li><a href="/reports/sample/${esc(x.product)}"><b>${esc(x.label)}:</b> ${esc(shortInput(x.input))} →</a></li>`).join("")}</ul>
@@ -270,6 +276,26 @@ ${R["token-brief"] ? `
         ${buyBtn("recall", "recall-report", "Get report")}</form>
         <div class="note" style="margin-top:10px;">${sampleLink("recall-report")}<a href="/tools/recall-report" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
+      ${R["contractor-report"] ? `<div class="pcard receipt" data-kind="contractor">
+        <div class="k">Federal contractor report</div>
+        <h3>Who pays this contractor?</h3>
+        <p>US federal awards for a company name or UEI: contract obligations by fiscal year, the awarding agencies and the ${CONTRACTOR_TOP_AWARDS} largest contract awards. Written by a language model from USAspending.gov records and cited to them. ${NOT_AFFILIATED}</p>
+        <form class="pcard-form" data-kind="contractor" novalidate>${cardField("contractor", "Company name or UEI", "e.g. Lockheed Martin")}
+        <div class="gets"><b>What you get:</b> totals by year and agency, the largest awards and sub-award records with links to each record, and the rows to download. A name can match more than one organization; a UEI is exact. Exclusion records are not included.</div>
+        ${cardError("contractor")}
+        ${buyBtn("contractor", "contractor-report", "Get report")}</form>
+        <div class="note" style="margin-top:10px;">${sampleLink("contractor-report")}<a href="/tools/contractor-report" style="color:var(--muted);">Sample output + API docs →</a></div>
+      </div>` : ""}
+      ${R["climate-risk"] ? `<div class="pcard receipt" data-kind="climate">
+        <div class="k">Site climate risk</div>
+        <h3>How exposed is this place?</h3>
+        <p>One report for a city, town or region: the last 12 months against the 1991-2020 normal with heating and cooling degree days, the 30-day river flood outlook against the river's own return levels, and the 2041-2050 climate model projection. Written by code from the data, no language model.</p>
+        <form class="pcard-form" data-kind="climate" novalidate>${cardField("climate", "City, town or region", "e.g. Cologne")}
+        <div class="gets"><b>What you get:</b> the monthly anomaly and degree-day table, the flood outlook word with return levels, the projected change in highs, hot days and heavy-rain days, and the figures to download.</div>
+        ${cardError("climate")}
+        ${buyBtn("climate", "climate-risk", "Get report")}</form>
+        <div class="note" style="margin-top:10px;"><a href="/tools/climate-risk-report" style="color:var(--muted);">Sample output + API docs →</a></div>
+      </div>` : ""}
       <div class="pcard receipt" data-kind="domain">
         <div class="k">Domain audit</div>
         <h3>Is your domain secure?</h3>
@@ -281,7 +307,7 @@ ${R["token-brief"] ? `
         <div class="note" style="margin-top:10px;">${sampleLink("domain-audit")}<a href="/tools/domain-audit" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>
     </div>
-    <p class="note">One-time charge · card · no subscription, no auto-renew · agents buy the same reports over x402 / MPP in USDC · want it re-run on change? <a href="/monitors" style="color:var(--ink);">Monitors</a></p>
+    <p class="note">One-time charge · card · no subscription, no auto-renew · agents buy the same reports over x402 / MPP in USDC${monitorSalesEnabled() ? ' · want it re-run on change? <a href="/monitors" style="color:var(--ink);">Monitors</a>' : ""}</p>
     <p class="note">Free SEC filing pages, no card needed: <a href="/reports/insider" style="color:var(--ink);">insider filings by ticker</a> · <a href="/reports/fund" style="color:var(--ink);">13F holdings by fund</a> · <a href="/reports/dossier" style="color:var(--ink);">company profiles by ticker</a></p>
   </section>
 </div>

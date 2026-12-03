@@ -151,11 +151,14 @@ const listPriceUsd = (def) => Number(String(def?.price ?? "").replace(/[^0-9.]/g
  *   made, so the booked debt is the price the buyer paid, not the catalog's.
  * @param {(o) => number} [o.paidOf]  the USD that quote came to on the chain
  *   the receipt names (premium, floor) or that the meter settled.
+ * @param {(req) => Promise<string|null>} [o.accountEmailOf]  the email on the
+ *   card-credits balance whose key this request presents, or null: the only
+ *   address a job-done email may go to (src/job-notify.js).
  */
 /** Jobs one client address may have running at once (the default below). */
 export const ASYNC_JOBS_PER_CLIENT = 4;
 export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store, fetchImpl = fetch, maxPerIp = ASYNC_JOBS_PER_CLIENT, basePath = "/api/jobs", log = console.log, onChargedFailure = null, profileOfSlug = () => null, pushException = (req, message) => message,
-  quoteOf = listPriceUsd, paidOf = ({ basePriceUsd, meteredUsd }) => (Number(meteredUsd) > 0 ? Number(meteredUsd) : basePriceUsd), notices = null }) {
+  quoteOf = listPriceUsd, paidOf = ({ basePriceUsd, meteredUsd }) => (Number(meteredUsd) > 0 ? Number(meteredUsd) : basePriceUsd), notices = null, accountEmailOf = async () => null }) {
   if (!port || !store || typeof asyncRouteOf !== "function") throw new Error("createAsyncJobs: port, store and asyncRouteOf are required");
   const loopbackToken = randomBytes(24).toString("hex");
   liveLoopbackTokens.add(loopbackToken);
@@ -210,12 +213,16 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
       catch (e) { return res.status(e.statusCode || 400).set("Cache-Control", "no-store").json({ error: "notify_url_refused", hint: pushException(req, `${e.message} ${NOT_CHARGED}`) }); }
     }
     // An email notice: the body field (taken out before the tool sees its
-    // input) or the header; one address, never echoed.
+    // input) or the header. It goes only to the proven address: the email on
+    // the credits balance whose key pays this call (accountEmailOf, read only
+    // when an email is asked for); never echoed.
     const bodyObj = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : null;
     const emailRaw = bodyObj && Object.hasOwn(bodyObj, NOTIFY_EMAIL_FIELD) ? bodyObj[NOTIFY_EMAIL_FIELD] : req.headers[NOTIFY_EMAIL_HEADER];
     let notifyEmail = null;
     if (emailRaw !== undefined) {
-      try { notifyEmail = (notices || defaultJobNotices()).validateEmail(emailRaw, bodyObj && Object.hasOwn(bodyObj, NOTIFY_EMAIL_FIELD) ? NOTIFY_EMAIL_FIELD : "X-Agent402-Notify-Email header"); }
+      let accountEmail = null;
+      try { accountEmail = await accountEmailOf(req); } catch { accountEmail = null; }
+      try { notifyEmail = (notices || defaultJobNotices()).validateEmail(emailRaw, bodyObj && Object.hasOwn(bodyObj, NOTIFY_EMAIL_FIELD) ? NOTIFY_EMAIL_FIELD : "X-Agent402-Notify-Email header", { accountEmail }); }
       catch (e) { return res.status(e.statusCode || 400).set("Cache-Control", "no-store").json({ error: "notify_email_refused", hint: pushException(req, `${e.message} ${NOT_CHARGED}`) }); }
     }
     const ctl = new AbortController();

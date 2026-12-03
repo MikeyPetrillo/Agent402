@@ -59,6 +59,7 @@ globalThis.fetch = async (input) => {
 };
 
 const S = await import("../src/sanctions-screen.js");
+const W = await import("../src/wallet-blocklist-extra.js");
 const {
   createMppSubscriptions, periodMs, PERIOD_COUNT, PERIOD_UNIT, TEMPO_MAINNET_CHAIN_ID, SCREEN_ENDED_REASON,
 } = await import("../src/mpp-subscriptions.js");
@@ -230,6 +231,44 @@ const listed = newAccount();
   ok(await engine.refreshStatus(c.sub.subId) === "active" && calls.charge === 3 && events.join(",") === "screen,send", "control: the clean wallet's renewal in the same tick is sent once");
   const cv = engine.publicView(await engine._readRec(c.sub.subId));
   ok(cv.canceledReason === null && cv.notice === undefined && cv.status === "active", "and its status answer carries no reason and no notice");
+}
+
+// A wallet this server blocked (a reported child-safety event, at run time) is
+// refused before its first payment and ended before a renewal, as the x402
+// settle hook refuses it; nothing is sent.
+{
+  const blockedNew = newAccount(), renewing = newAccount();
+  await loadList([listed.address]);
+  const { engine, calls } = makeEngine("blocked");
+  W.addBlockedWallet(blockedNew.address);
+  const sentBefore = calls.activate;
+  const r = await tryActivate(engine, (await credentialFor(engine, blockedNew, { target: "blocked.example" })).header);
+  ok(r.err && r.err.statusCode === 403 && /blocked/.test(r.err.message) && calls.activate === sentBefore, `a blocked wallet's first payment is refused and nothing is sent (${r.err?.statusCode}, sends ${calls.activate - sentBefore})`);
+  const ok2 = await tryActivate(engine, (await credentialFor(engine, renewing, { target: "renews.example" })).header);
+  ok(ok2.sub && calls.activate === sentBefore + 1, "CONTROL: a wallet that is not blocked activates");
+  W.addBlockedWallet(renewing.address);
+  const charged = calls.charge;
+  advance(PERIOD + 1000);
+  const st = await engine.refreshStatus(ok2.sub.subId);
+  ok(st === "canceled" && calls.charge === charged, `a wallet blocked between renewals is not charged: the subscription ends (${st}, sends ${calls.charge - charged})`);
+  W.__resetRuntimeBlockedWallets();
+}
+
+// The emergency stop (SIGNING_HALTED): an activation signs and sends nothing
+// and answers 503, never a failed settlement; the same credential activates
+// once signing resumes.
+{
+  const halted = newAccount();
+  await loadList([listed.address]);
+  const { engine, calls } = makeEngine("halted");
+  const header = (await credentialFor(engine, halted, { target: "halted.example" })).header;
+  const sent = calls.activate;
+  process.env.SIGNING_HALTED = "1";
+  let r;
+  try { r = await tryActivate(engine, header); } finally { delete process.env.SIGNING_HALTED; }
+  ok(r.err && r.err.statusCode === 503 && /SIGNING_HALTED/.test(r.err.message) && calls.activate === sent, `a halted server signs and sends no activation (${r.err?.statusCode}, sends ${calls.activate - sent})`);
+  const again = await tryActivate(engine, header);
+  ok(again.sub && calls.activate === sent + 1, `CONTROL: the same credential activates once signing resumes (${again.err?.message || "ok"})`);
 }
 
 // ---------------------------------------------------------------------------

@@ -17,11 +17,11 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 
-const COPIES = ["client/known-assets.js", "mcp/known-assets.js", "openclaw/known-assets.js"];
+const COPIES = ["client/known-assets.js", "mcp/known-assets.js", "openclaw/known-assets.js", ...["langchain", "ai-sdk", "google-adk", "openai-agents"].map((a) => `adapters/${a}/known-assets.js`)];
 const texts = COPIES.map((p) => readFileSync(join(ROOT, p), "utf8"));
 for (let i = 1; i < COPIES.length; i++) ok(texts[i] === texts[0], `${COPIES[i]} is byte-identical to ${COPIES[0]}`);
 for (const p of COPIES) {
-  const pkg = JSON.parse(readFileSync(join(ROOT, p.split("/")[0], "package.json"), "utf8"));
+  const pkg = JSON.parse(readFileSync(join(ROOT, p.slice(0, p.lastIndexOf("/")), "package.json"), "utf8"));
   ok((pkg.files || []).includes("known-assets.js"), `${pkg.name} ships known-assets.js in its "files"`);
 }
 // The proof-of-work solver ships the same way in the client and the MCP server.
@@ -36,6 +36,14 @@ for (const p of COPIES) {
 }
 
 const { KNOWN_ASSETS, acceptUsd, knownAsset } = await import(join(ROOT, "client/known-assets.js"));
+// The Python adapters price a 402 the same way, from their own copy of the
+// table (each is published on its own); each copy equals this one.
+for (const p of ["adapters/langchain-py/agent402_structured_tools/__init__.py", "adapters/virtuals-game-py/agent402_worker_functions/__init__.py"]) {
+  const m = readFileSync(join(ROOT, p), "utf8").match(/^_KNOWN_ASSETS = _json\.loads\("""([\s\S]*?)"""\)$/m);
+  let table = null;
+  try { table = m && JSON.parse(m[1]); } catch { table = null; }
+  ok(table !== null && JSON.stringify(table) === JSON.stringify(KNOWN_ASSETS), `${p} carries the same known-asset table as client/known-assets.js`);
+}
 const { RAILS } = await import(join(ROOT, "src/rails.js"));
 for (const r of RAILS) {
   const list = KNOWN_ASSETS[r.caip2] || [];
@@ -165,6 +173,23 @@ ok(knownAsset("eip155:8453", BASE.toLowerCase()) && !knownAsset("stellar:pubnet"
   } finally { rpc.close(); }
 }
 
+// The adapters price an MPP tempo/charge challenge from Tempo's dollar tokens:
+// each copy of that list names exactly the server's own (src/tempo-currencies.js).
+{
+  const { TEMPO_DOLLAR_TOKENS: SERVER_TEMPO } = await import(join(ROOT, "src/tempo-currencies.js"));
+  const want = SERVER_TEMPO.map((t) => t.address.toLowerCase()).sort().join();
+  ok(SERVER_TEMPO.every((t) => t.decimals === 6), "every Tempo dollar token the server names has 6 decimals, the decimals the adapters price it at");
+  for (const a of ["langchain", "ai-sdk", "google-adk", "openai-agents"]) {
+    const mod = await import(join(ROOT, `adapters/${a}/index.js`));
+    ok([...mod.TEMPO_DOLLAR_TOKENS].map((x) => x.toLowerCase()).sort().join() === want, `adapters/${a} prices MPP tempo challenges from the server's Tempo dollar tokens`);
+  }
+  for (const p of ["adapters/langchain-py/agent402_structured_tools/__init__.py", "adapters/virtuals-game-py/agent402_worker_functions/__init__.py"]) {
+    const m = readFileSync(join(ROOT, p), "utf8").match(/^_TEMPO_DOLLAR_TOKENS = \(([^)]*)\)$/m);
+    const got = m ? [...m[1].matchAll(/"(0x[0-9a-fA-F]{40})"/g)].map((x) => x[1].toLowerCase()).sort().join() : null;
+    ok(got === want, `${p} prices MPP tempo challenges from the server's Tempo dollar tokens`);
+  }
+}
+
 // A table change ships only with a version bump: scripts/known-assets-pins.json
 // holds the table's sha256 at the package version it was pinned at (no
 // network: the published tarball is not read). A table that differs from its
@@ -175,7 +200,7 @@ ok(knownAsset("eip155:8453", BASE.toLowerCase()) && !knownAsset("stellar:pubnet"
   const { writeFileSync } = await import("node:fs");
   const PINS = join(ROOT, "scripts/known-assets-pins.json");
   const pins = JSON.parse(readFileSync(PINS, "utf8"));
-  const current = Object.fromEntries(COPIES.map((p, i) => [p.split("/")[0], { version: JSON.parse(readFileSync(join(ROOT, p.split("/")[0], "package.json"), "utf8")).version, sha256: createHash("sha256").update(texts[i]).digest("hex") }]));
+  const current = Object.fromEntries(COPIES.map((p, i) => [p.slice(0, p.lastIndexOf("/")), { version: JSON.parse(readFileSync(join(ROOT, p.slice(0, p.lastIndexOf("/")), "package.json"), "utf8")).version, sha256: createHash("sha256").update(texts[i]).digest("hex") }]));
   if (process.argv.includes("--write")) { writeFileSync(PINS, JSON.stringify(current, null, 2) + "\n"); Object.assign(pins, current); console.log(`wrote ${PINS}`); }
   for (const [dir, now] of Object.entries(current)) {
     const pin = pins[dir] || {};

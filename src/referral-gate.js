@@ -102,6 +102,7 @@ import { DEFAULT_KEY_BUDGET_USD, DEFAULT_GLOBAL_BUDGET_USD } from "./hangup-forg
 import { SWEEP_CHAIN_BUDGET_MS, SWEEP_UNCONFIRMED_BUDGET_SHARE } from "./referral-book.js";
 import { cdnSyncLeftMs } from "./cdn-sync-window.js";
 import { resaleClearanceRefusal, refAnswerOf } from "./resale-terms.js";
+import { saleLocationOf } from "./buyer-location.js";
 
 export const REFERRAL_NETWORK = "eip155:8453";
 export const REFERRAL_CHAIN_ID = 8453;
@@ -698,19 +699,23 @@ export function referralOffered(env = process.env) {
 export const REFERRAL_PARITY_GRANDFATHERED = Object.freeze([]);
 /** True when a definition's published example, example output or input
  *  schema text names one of `hosts` (compared in lower case). */
+/** A per-request priced tool's smallest request: its declared
+ *  `discovery.startingInput`, else its `fromInput` (the body its 402 quotes
+ *  at the list price, checked at boot in server.js). undefined when neither. */
+const startingInputOf = (def) => def?.discovery?.startingInput ?? def?.fromInput;
 /** The input a request with no input runs: a per-request priced tool's
- *  declared `discovery.startingInput` (its smallest request, the one quoted
- *  at its list price), else the published example. null when the tool has
- *  neither as a non-empty object. */
+ *  smallest request (startingInputOf: the one quoted at its list price),
+ *  else the published example. null when the tool has neither as a
+ *  non-empty object. */
 export function bareInputOf(def) {
   const usable = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length > 0;
-  const starting = def?.discovery?.startingInput;
+  const starting = startingInputOf(def);
   if (priceFnOf(def) && usable(starting)) return starting;
   const example = def?.discovery?.input;
   return usable(example) ? example : null;
 }
-/** True when the bare-request input is the declared starting input (not the example). */
-export const bareInputIsStarting = (def) => { const b = bareInputOf(def); return b !== null && b === def?.discovery?.startingInput; };
+/** True when the bare-request input is the tool's smallest request (not the example). */
+export const bareInputIsStarting = (def) => { const b = bareInputOf(def); return b !== null && b === startingInputOf(def); };
 export function namesOwnHost(def, hosts = []) {
   const list = (hosts || []).map((h) => String(h || "").trim().toLowerCase()).filter(Boolean);
   if (!list.length || !def || typeof def !== "object") return false;
@@ -771,7 +776,7 @@ export function referralIneligibility(def, { identityBound = false, lastingEffec
   // must be exactly that, or the listing would show a price no call is sold at.
   if (bareInputIsStarting(def)) {
     let quoted = null;
-    try { const usd = Number(priceFnOf(def)(structuredClone(def.discovery.startingInput))); quoted = Number.isFinite(usd) && usd > 0 ? baseUnitsOf(priceForNetwork(usdText(usd), REFERRAL_NETWORK)) : null; } catch { quoted = null; }
+    try { const usd = Number(priceFnOf(def)(structuredClone(startingInputOf(def)))); quoted = Number.isFinite(usd) && usd > 0 ? baseUnitsOf(priceForNetwork(usdText(usd), REFERRAL_NETWORK)) : null; } catch { quoted = null; }
     if (quoted === null || quoted !== listed) return "its starting input is not quoted at its list price";
   }
   return null;
@@ -2193,6 +2198,8 @@ export function createReferralGate({
         payer, tx, synthetic: req ? !!isSynthetic(req) : false, responseSha256: sha, via: req ? salePathOf(req) : null,
         // The buyer's gross in USDC base units (the price_usd above is our net).
         asset: REFERRAL_ASSET, tokenAmount: String(money.grossUnits),
+        // The buyer's proven country and region, for tax records.
+        ...(req ? saleLocationOf(req) : {}),
       });
     } catch { return false; }
     if (entry) entry.saleBooked = true;

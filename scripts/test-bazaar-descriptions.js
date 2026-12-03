@@ -16,6 +16,7 @@ const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++;
 const res = await fetch(`${process.env.TARGET_URL || "http://127.0.0.1:3000"}/api/pricing`).then((r) => r.json()).catch(() => null);
 const slugs = new Set((res?.endpoints || []).map((e) => e.slug));
 ok(slugs.size > 400, `live catalog readable (${slugs.size} slugs) - boot the server or set TARGET_URL`);
+console.log(`catalog read: token-brief ${slugs.has("token-brief") ? "listed" : "not listed"}`);
 for (const [slug, text] of Object.entries(BAZAAR_DESCRIPTIONS)) {
   // A tool switched off on this boot keeps its copy for when it is listed again.
   const gatedOff = (!rugcheckEnabled() && RUGCHECK_SLUGS.has(slug)) || (!judgeEnabled() && JUDGE_TOOLS.some((t) => t.slug === slug)) || (STOCK_SLUGS.has(slug) && !stockToolServed(slug)) || (!kalshiToolsEnabled() && KALSHI_SLUGS.has(slug));
@@ -138,7 +139,7 @@ ok(bazaarCapDescription("Series data. ?id=GDPC1&units=pc1. This product is not e
 // sentences of every source its tools serve; and text that ends with a
 // sentence belongs to a tool marked with it.
 {
-  const { ATTRIBUTIONS, attributionTailOf } = await import("../src/data-attribution.js");
+  const { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, attributionTailOf } = await import("../src/data-attribution.js");
   const { readdir } = await import("node:fs/promises");
   const { buildSkillTools } = await import("../src/tools/skill-runner.js");
   const { SKILL_PACKS } = await import("../src/skills.js");
@@ -208,8 +209,11 @@ ok(bazaarCapDescription("Series data. ?id=GDPC1&units=pc1. This product is not e
     packsWithSources++;
     // A combined key's sentence holds a shorter key's (open-meteo-cams holds
     // open-meteo's): the pack carries the longer one only, once.
+    // Two combined Open-Meteo keys (open-meteo-c3s and open-meteo-ecmwf) share
+    // the Open-Meteo sentence: it is printed once, before each key's own part.
     const all = keys.map((k) => ATTRIBUTIONS[k]);
-    const want = all.filter((x) => !all.some((y) => y !== x && y.includes(x)));
+    const lead = `${OPEN_METEO_ATTRIBUTION} `;
+    const want = all.filter((x) => !all.some((y) => y !== x && y.includes(x))).map((x, i, a) => (x.startsWith(lead) && a.slice(0, i).some((y) => y.startsWith(lead)) ? x.slice(lead.length) : x));
     ok(!/Open-Meteo\.com \(CC BY 4\.0\)\..*Open-Meteo\.com \(CC BY 4\.0\)\./.test(tail), `skill-${pack.slug}: no attribution sentence is repeated`);
     ok(want.every((w) => tail.includes(w)) && tail.length === want.join(" ").length, `skill-${pack.slug}: the pack text ends with the ${keys.join(" + ")} attribution`);
     const r = listingEnds(def.slug, def.description, want);
@@ -434,6 +438,24 @@ ok(live.length > 0, "catalog descriptions readable");
     ok(/expected = await expectedServiceNamesByPath\(/.test(src.slice(src.indexOf("async function loadStaleRoutes"))), "the stale scan reads expectedServiceNamesByPath");
   }
   ok(x402ServiceNames(["Chat completions - metered (pay what the call costs)"]).get("Chat completions - metered (pay what the call costs)") === "Chat completions - metered", "a name with no sibling keeps its whole-clause cut");
+}
+// The catalog differs with RUGCHECK_TOOLS (the token brief, a slow route with
+// a source credit, is listed only when it is on), and this run read one state.
+// The same checks run once more, in a second process, against a server booted
+// here with the switch the other way.
+if (!process.env.BAZAAR_DESCRIPTIONS_SECOND_STATE) {
+  const { bootServer } = await import("./lib/boot-server.js");
+  const { execFile } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const other = rugcheckEnabled() ? "" : "on";
+  const srv = await bootServer({ stores: "bazaar-descriptions", env: { FREE_MODE: "true", RUGCHECK_TOOLS: other, X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off" } });
+  try {
+    const run = await new Promise((resolve) => execFile(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, RUGCHECK_TOOLS: other, TARGET_URL: srv.url, BAZAAR_DESCRIPTIONS_SECOND_STATE: "1" }, maxBuffer: 64 * 1024 * 1024 }, (err, stdout) => resolve({ code: err ? (err.code ?? 1) : 0, stdout: String(stdout || "") })));
+    const failed = run.stdout.split("\n").filter((l) => l.startsWith("FAIL"));
+    const listed = /^catalog read: token-brief listed$/m.test(run.stdout);
+    ok(run.code === 0 && failed.length === 0, `the same checks pass with RUGCHECK_TOOLS ${other || "unset"} (${failed.slice(0, 5).join(" | ") || run.stdout.trim().split("\n").pop()})`);
+    ok(listed === (other === "on") && slugs.has("token-brief") !== listed, `that run read the other catalog: the token brief ${other === "on" ? "listed" : "not listed"}`);
+  } finally { await srv.stop(); }
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

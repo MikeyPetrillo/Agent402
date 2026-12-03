@@ -2,15 +2,15 @@
 // that loads the real Algorand sub-cent gate with the parent's REDIS_URL, runs
 // one named operation from argv (JSON: { op, payTo, req }) and prints its
 // result as the last JSON line. The parent passes data only, never code.
+import { waitUntil } from "./wait-until.js";
 const m = await import("../../src/avm-sponsorship.js");
 const { shared } = await import("../../src/shared-limits.js");
 
 const { op, payTo, req } = JSON.parse(process.argv[2] || "{}");
 m._resetAvmSponsorshipForTest({ logger: () => {}, installed: true });
 const pair = () => [req, { ...req, network: "eip155:8453" }];
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// Bounded polling: a cold Redis connection can take longer than any fixed sleep.
-const until = async (fn) => { for (let i = 0; i < 100; i++) { if (await fn()) return true; await sleep(100); } return false; };
+// Polling under a deadline: a cold Redis connection can take longer than any fixed sleep.
+const until = (fn) => waitUntil(fn, { deadlineMs: 60_000, stepMs: 100 });
 
 async function run() {
   switch (op) {

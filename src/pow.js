@@ -15,8 +15,10 @@
 // (for replay protection), so an attacker must burn CPU before costing us any
 // storage. Tunable difficulty makes spam uneconomic while staying trivial for a
 // one-off legitimate call.
+import { dataRoot } from "./data-root.js";
 import { FREE_TIER_SLUGS } from "./free-tier.js";
 import Database from "better-sqlite3";
+import { openPrivateDatabase } from "./private-file.js";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join, basename } from "node:path";
@@ -48,10 +50,10 @@ if (!HAS_DATA_DIR && !ALLOW_EPHEMERAL && !PG) {
   );
   process.exit(1);
 }
-const DATA_DIR = HAS_DATA_DIR ? "/data" : "/tmp";
+const DATA_DIR = dataRoot();
 // POW_DB_PATH names the local file (tests give each simulated container its own).
 const POW_DB_PATH = process.env.POW_DB_PATH || join(DATA_DIR, "agent402-pow.db");
-const db = new Database(POW_DB_PATH);
+const db = openPrivateDatabase(Database, POW_DB_PATH);
 enableWal(db);
 db.exec("CREATE TABLE IF NOT EXISTS pow_used (challenge TEXT PRIMARY KEY, exp INTEGER NOT NULL)");
 db.exec("CREATE INDEX IF NOT EXISTS pow_used_exp ON pow_used (exp)");
@@ -209,7 +211,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   // node otherwise) - egress, so never free-tier.
   "chain-nonce", "chain-storage", "chain-pending", "chain-total-supply", "chain-erc1155-balance",
   "coin-price-by-contract", "coin-profile", "coin-history", "coin-ohlc", "coin-market-chart-range", "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search",
-  "rwa-list", "rwa-markets", "rwa-asset", "rwa-issuers", "rwa-issuer",  // crypto-markets-kit.js (egress)
+  "rwa-markets", "rwa-asset", "rwa-issuer",  // crypto-markets-kit.js (egress)
   "attest",  // attest-kit.js (writes an EAS attestation on Base from the spending wallet: gas, never free)
   // sanctions-kit.js. Not upstream COST - the lists are free - but a free tier
   // here is a free bulk-screening service against a copy of a government list
@@ -331,6 +333,10 @@ export const WALLET_ONLY_SLUGS = new Set([
   // argument as bestsellers: the inputs cost us to collect, so the read is
   // metered rather than proof-of-work farmable.
   "seller-dossier", "seller-payability",
+  // seller-reputation is the measured detail behind the free summary on
+  // /api/reputation (scores, samples, latency, per-route history): the paid
+  // tier of a free/paid split, so never proof-of-work farmable.
+  "seller-reputation",
   // flights-kit.js pays outside sellers from our wallet per call.
   "flight-search", "flight-status",
   // B20 kit — RPC egress against Base (b20-feature-id is pure CPU and stays PoW-eligible).
@@ -388,6 +394,13 @@ export const WALLET_ONLY_SLUGS = new Set([
   "weather-current", "weather-daily", "weather-hourly", "weather-history", "weather-air-quality",
   "place-lookup", "weather-probability", "weather-market-brackets", "weather-market-board",
   "weather-window", "weather-thresholds",
+  // Weather energy and climate kit (src/tools/weather-energy-kit.js): every one reads Open-Meteo.
+  "degree-days", "weather-anomaly", "forecast-skill", "seasonal-outlook", "solar-forecast", "solar-history", "wind-power-forecast",
+  "climate-projection",
+  // Weather hazard and site kit (src/tools/weather-hazard-kit.js): every one reads Open-Meteo.
+  "marine-forecast", "flood-outlook", "air-quality-forecast", "elevation-profile", "forecast-accuracy",
+  // Weather report kit (src/tools/weather-report-kit.js): reads the archive, flood and climate hosts.
+  "climate-risk-report",
   // OCR-kit: image-ocr conditionally fetches external URLs (url param).
   "image-ocr",
   // Skill packs (bundled execution endpoints) — premium + standard tiers
@@ -431,6 +444,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   "skill-trip-planner",       // calls place-lookup and weather-daily (wallet-only)
   "skill-user-onboarding",   // calls email-validate (wallet-only)
   "skill-weather-brief",     // calls weather-current/daily/air-quality (all wallet-only)
+  "skill-energy-weather",    // calls degree-days, seasonal-outlook, solar-forecast, wind-power-forecast (all wallet-only)
+  "skill-marine-weather",    // calls marine-forecast, weather-daily (wallet-only) and sun-times
   "skill-price-monitor",     // calls stock-quote/history + crypto-price/history (all wallet-only — the exact tools buyers pay for)
   // Standard-tier batch 2 packs that call wallet-only tools in-process:
   "skill-article-digest",    // calls search + answer (both wallet-only)
@@ -455,7 +470,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   // PoW would let one client farm our API keys for free.
   "llm", "llm-pro", "llm-premium",
   // OpenAI-compatible gateway (OpenRouter upstream) — same reasoning.
-  "v1-chat-nano", "v1-chat-auto", "v1-chat-grounded", "v1-chat-ox", "v1-chat", "v1-chat-pro", "v1-chat-premium", "v1-chat-metered", "v1-embeddings", "v1-rerank", "v1-images", "v1-audio-speech",
+  "v1-chat-nano", "v1-chat-auto", "v1-chat-grounded", "v1-chat", "v1-chat-pro", "v1-chat-premium", "v1-chat-metered", "v1-embeddings", "v1-rerank", "v1-images", "v1-audio-speech",
   "v1-chat-nano-messages", "v1-chat-auto-messages", "v1-chat-messages", "v1-chat-pro-messages", "v1-chat-premium-messages", "v1-chat-metered-messages",
   // Google's native generateContent wire (llm-gemini-kit): same tiers, same
   // upstream spend, so wallet-only for the same reason as every other wire.
@@ -472,6 +487,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   // recall-report (src/tools/recall-report-kit.js): free openFDA probes + Opus synthesis;
   // ipo-report (src/tools/ipo-report-kit.js): EDGAR egress, deterministic.
   "recall-report", "ipo-report",
+  // contractor-report (src/tools/contractor-report-kit.js): USAspending.gov reads + Opus synthesis.
+  "contractor-report",
   // insider-report (EDGAR Form 4 XML + Opus synthesis); market-brief (research pipeline).
   "insider-report", "market-brief",
   // ticker-pack (src/tools/ticker-pack-kit.js): runs the dossier + insider

@@ -1,7 +1,7 @@
 import { RAILS_AMP, RAILS_OS, RAILS, railKey } from "./rails.js";
 import { metaTitle, metaDescription } from "./seo-meta.js";
 import { ogSectionFor } from "./og-cards.js";
-import { REPO_URL } from "./repo-link.js";
+import { REPO_URL, runningSourceUrl } from "./repo-link.js";
 import { GUIDE_SITE, GUIDE_SITE_NAME } from "./ask402-links.js";
 import { siteOrgLd, siteOrgId, mppOffered } from "./site-org.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -70,10 +70,12 @@ const GITHUB_ICON_SVG = `<svg width="19" height="19" viewBox="0 0 16 16" fill="c
 // the ?v= literal whenever the logo art changes or old marks linger for weeks.
 // ---------------------------------------------------------------------------
 
+// Preloads name only the faces the first screen of every page sets: body 400,
+// the 500 of the nav and buttons, the mono of labels and the display serif.
+// The heavier heading weights load when a heading asks for them (swap), so
+// they do not compete with the stylesheet and the first image for priority.
 export const LEDGER_HEAD = `<link rel="preload" href="/fonts/geist-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/geist-500-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/geist-600-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/geist-700-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/geist-mono-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/instrument-serif-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -112,7 +114,8 @@ export const LEDGER_HEAD = `<link rel="preload" href="/fonts/geist-400-latin.wof
 <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=${FAVICON_VERSION}">
 <link rel="icon" type="image/png" sizes="512x512" href="/favicon.ico?v=${FAVICON_VERSION}">
 <link rel="shortcut icon" href="/favicon.ico?v=${FAVICON_VERSION}">
-<link rel="apple-touch-icon" href="/logo.png?v=3">`;
+<link rel="apple-touch-icon" href="/logo.png?v=3">
+<link rel="manifest" href="/manifest.webmanifest">`;
 
 // ---------------------------------------------------------------------------
 // Design-token CSS + base reset + keyframes + shared chrome styles
@@ -132,6 +135,8 @@ export function sepRowCss(sel, pad = 10) {
 }
 
 export const LEDGER_CSS = `
+/* <small> takes a step of the scale, not the browser's relative "smaller". */
+small{font-size:var(--fs-sm)}
 /* A heading that exists for structure rather than for the eye. A screen reader
    announces heading LEVEL as structure, so h1 straight to h3 tells a listener
    there is a section title they have missed. Where a visual design genuinely
@@ -1093,6 +1098,9 @@ function nav(activePath, credits = true) {
 
 // `credits` false drops the credits link on a page whose route credits do
 // not pay (a route that buys from an outside seller, an identity-bound route).
+// The commit this server was built from, linked in the footer as the source
+// of the running version (read once: a build's commit does not change).
+const RUNNING_SOURCE = runningSourceUrl();
 export function ledgerFooterCompact({ credits = true } = {}) {
   // Three rows, deliberately. The previous compact footer carried 31 links in
   // one undifferentiated wall, which is the same failure as labelling eight
@@ -1112,11 +1120,11 @@ export function ledgerFooterCompact({ credits = true } = {}) {
   <div style="max-width:1180px;margin:0 auto;padding:26px 30px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
       <a href="/" class="ml-foot-brand" style="display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--ink);">${brandMark(20, "f")}<span style="font-weight:600;font-size:var(--fs-md);font-family:var(--font-body);letter-spacing:-.01em;">Agent402</span></a>
-      <span class="ml-foot-links"><a href="/reports" style="color:var(--muted);text-decoration:none;">reports</a><a href="/monitors" style="color:var(--muted);text-decoration:none;">monitors</a><a href="/tools" style="color:var(--muted);text-decoration:none;">tools</a>${DECIDE_LIVE ? `<a href="/decide" style="color:var(--muted);text-decoration:none;">decide</a>` : ""}${credits && creditsSalesEnabled() ? `<a href="/credits" style="color:var(--muted);text-decoration:none;">credits</a>` : ""}<a href="/pricing" style="color:var(--muted);text-decoration:none;">pricing</a><a href="/marketplace" style="color:var(--muted);text-decoration:none;">marketplace</a><a href="/revenue" style="color:var(--muted);text-decoration:none;">transactions</a><a href="/sell" style="color:var(--muted);text-decoration:none;">sell</a><a href="/docs" style="color:var(--muted);text-decoration:none;">docs</a></span>
+      <span class="ml-foot-links"><a href="/reports" style="color:var(--muted);text-decoration:none;">reports</a><a href="/monitors" style="color:var(--muted);text-decoration:none;">monitors</a><a href="/tools" style="color:var(--muted);text-decoration:none;">tools</a>${DECIDE_LIVE ? `<a href="/decide" style="color:var(--muted);text-decoration:none;">decide</a>` : ""}${credits && creditsSalesEnabled() ? `<a href="/credits" style="color:var(--muted);text-decoration:none;">credits</a>` : ""}<a href="/pricing" style="color:var(--muted);text-decoration:none;">pricing</a><a href="/marketplace" style="color:var(--muted);text-decoration:none;">marketplace</a><a href="/revenue" style="color:var(--muted);text-decoration:none;">transactions</a><a href="/sell" style="color:var(--muted);text-decoration:none;">sell</a><a href="/docs" style="color:var(--muted);text-decoration:none;">docs</a><a href="/search" style="color:var(--muted);text-decoration:none;">search</a></span>
     </div>
     <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--hairline);">
       <span class="ml-foot-legal"><span>© 2026 <a href="https://havok.holdings" rel="noopener" style="color:var(--muted);text-decoration:underline;">Havok Holdings LLC</a></span></span>
-      <span class="ml-foot-links"><a href="mailto:help@agent402.tools" style="color:var(--muted);text-decoration:none;">contact</a><a href="/status" style="color:var(--muted);text-decoration:none;">status</a><a href="/scorecard" style="color:var(--muted);text-decoration:none;">scorecard</a><a href="/security" style="color:var(--muted);text-decoration:none;">security</a><a href="/trust" style="color:var(--muted);text-decoration:none;">trust</a><a href="/transparency" style="color:var(--muted);text-decoration:none;">transparency</a><a href="/privacy" style="color:var(--muted);text-decoration:none;">privacy</a><a href="/terms" style="color:var(--muted);text-decoration:none;">terms</a><a href="/terms#trademarks" style="color:var(--muted);text-decoration:none;">trademarks</a><a href="/accessibility" style="color:var(--muted);text-decoration:none;">accessibility</a><a href="${REPO_URL}" rel="noopener" aria-label="GitHub" title="GitHub" style="display:inline-flex;align-items:center;color:var(--muted);text-decoration:none;">${GITHUB_ICON_SVG}</a><a href="https://x.com/Agent402Tools" rel="noopener" aria-label="X" title="X" style="display:inline-flex;align-items:center;color:var(--muted);text-decoration:none;">${X_ICON_SVG}</a><button type="button" data-analytics-choices hidden>analytics choices</button></span>
+      <span class="ml-foot-links"><a href="mailto:help@agent402.tools" style="color:var(--muted);text-decoration:none;">contact</a><a href="/support" style="color:var(--muted);text-decoration:none;">support</a><a href="/refunds" style="color:var(--muted);text-decoration:none;">refunds</a><a href="/status" style="color:var(--muted);text-decoration:none;">status</a><a href="/scorecard" style="color:var(--muted);text-decoration:none;">scorecard</a><a href="/security" style="color:var(--muted);text-decoration:none;">security</a><a href="/trust" style="color:var(--muted);text-decoration:none;">trust</a><a href="/transparency" style="color:var(--muted);text-decoration:none;">transparency</a><a href="/privacy" style="color:var(--muted);text-decoration:none;">privacy</a><a href="/terms" style="color:var(--muted);text-decoration:none;">terms</a><a href="/terms#trademarks" style="color:var(--muted);text-decoration:none;">trademarks</a><a href="/accessibility" style="color:var(--muted);text-decoration:none;">accessibility</a>${RUNNING_SOURCE ? `<a href="${RUNNING_SOURCE}" rel="noopener" title="Source of this version" aria-label="Source of this version" style="color:var(--muted);text-decoration:none;">source</a>` : ""}<a href="${REPO_URL}" rel="noopener" aria-label="GitHub" title="GitHub" style="display:inline-flex;align-items:center;color:var(--muted);text-decoration:none;">${GITHUB_ICON_SVG}</a><a href="https://x.com/Agent402Tools" rel="noopener" aria-label="X" title="X" style="display:inline-flex;align-items:center;color:var(--muted);text-decoration:none;">${X_ICON_SVG}</a><button type="button" data-analytics-choices hidden>analytics choices</button></span>
     </div>
     <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:10px;">
       <span style="letter-spacing:.1em;text-transform:uppercase;">for agents</span>
@@ -1255,7 +1263,9 @@ export function gaSnippet(canonical) {
 // ready when either loader reads it. No counter configured, no module.
 export function analyticsSnippets(baseUrl, canonical) {
   const counters = posthogSnippet(baseUrl) + gaSnippet(canonical);
-  return counters ? `<script src="${jsSrc("analytics-consent.js")}" defer></script>${counters}` : "";
+  // The referrer class (assets/js/referrer-class.js) runs before either
+  // counter reads it; it sends nothing itself.
+  return counters ? `<script src="${jsSrc("analytics-consent.js")}" defer></script><script src="${jsSrc("referrer-class.js")}" defer></script>${counters}` : "";
 }
 
 /** The visible trail from the same [name, path] pairs breadcrumbLd reads, so

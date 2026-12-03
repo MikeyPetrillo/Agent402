@@ -22,76 +22,76 @@ import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 // description in JSON-LD, so no markup.
 export const GLOSSARY = [
   { id: "agentic-finance", name: "Agentic Finance (AIFI)", alt: ["AIFI", "agentic finance"],
-    def: "Software agents transacting on their own: discovering a service, reading a machine-readable price, paying per request from a non-custodial wallet over an open protocol such as x402 or MPP, receiving a verifiable receipt, and, on the other side, earning per request for what they serve. Agentic payments are the wire; agentic finance is the economy that forms on top of it - discovery, routing, pricing, reliability, receipts and transparency. Agent402 is its applied layer.",
+    def: "Software agents transacting on their own: finding a service, reading its price, paying per request from a non-custodial wallet over x402 or MPP, and getting a verifiable receipt. Agent402 is its applied layer.",
     see: [["/agentic-finance", "the category page"]] },
   { id: "agentic-payments", name: "Agentic payments", alt: ["machine payments", "machine-to-machine payments"],
-    def: "The plumbing that lets one program pay another per request without an account: an HTTP 402 response names a price, the client answers with a signed stablecoin payment, and the server verifies, settles and delivers. x402 and MPP are the two open, HTTP-native standards for it. It is the wire under agentic commerce, the wider market of agents paying for goods, services, tools and data.",
+    def: "The plumbing that lets one program pay another per request without an account: a 402 response names a price, the client answers with a signed stablecoin payment, and the server verifies, settles and delivers. x402 and MPP are its two open standards.",
     see: [["/what-is-x402", "x402 and MPP on Agent402"], ["/what-is-mpp", "MPP on Agent402"]] },
   { id: "agentic-commerce", name: "Agentic commerce", alt: ["agent commerce"],
-    def: "Agents paying for what they use: goods, services, tools and data, from a checkout a person asked for to a single tool call paid per request. Agentic payments are its wire, and Agentic Finance (AIFI) is its applied finance layer, where agents pay and get paid per request over x402 or MPP. Agent402 serves the per-call part: tools and data paid for one request at a time.",
+    def: "Agents paying for what they use, from a checkout a person asked for to a single tool call. Agentic payments are its wire and Agentic Finance (AIFI) its applied finance layer; Agent402 serves the per-call part.",
     see: [["/blog/what-is-agentic-finance-aifi", "agentic commerce, payments and finance"], ["/agentic-finance", "the category page"]] },
   { id: "x402", name: "x402", alt: ["x402 protocol", "HTTP 402 payments"],
-    def: "An open protocol, originally from Coinbase, that turns HTTP 402 Payment Required into a working payment flow: the server sends machine-readable payment requirements (price, asset, chain, recipient) in a PAYMENT-REQUIRED header, the client retries with a signed authorization in a PAYMENT-SIGNATURE (formerly X-PAYMENT) header, a facilitator verifies and settles it in USDC, and the response carries a PAYMENT-RESPONSE receipt.",
+    def: "An open protocol, originally from Coinbase, that turns HTTP 402 Payment Required into a payment flow: the server quotes a price in a PAYMENT-REQUIRED header, the client retries with a signed authorization in PAYMENT-SIGNATURE (formerly X-PAYMENT), and a facilitator settles it in USDC.",
     see: [["/what-is-x402", "x402 and MPP on Agent402"], ["/marketplace", "the x402 index"]] },
   { id: "mpp", name: "MPP (Machine Payments Protocol)", alt: ["Machine Payments Protocol", "Payment HTTP authentication scheme"],
-    def: "An open protocol, published as an IETF Internet-Draft, that carries pay-per-request payments through HTTP's standard authentication headers: a 402 response challenges with WWW-Authenticate: Payment, the client pays with an Authorization: Payment credential, and the settled response returns a signed Payment-Receipt. Its evm method settles like x402 (EIP-3009 via a facilitator); its tempo method settles natively on Tempo.",
+    def: "An open protocol, published as an IETF Internet-Draft, that carries pay-per-request payments in HTTP's authentication headers: a 402 challenges with WWW-Authenticate: Payment and the client pays with an Authorization: Payment credential. Its evm method settles like x402; its tempo method settles on Tempo.",
     see: [["/what-is-mpp", "MPP on Agent402"], ["/mpp-marketplace", "the MPP index"]] },
   { id: "http-402", name: "HTTP 402 Payment Required", alt: ["402"],
-    def: "The HTTP status code reserved since 1997 for exactly this and left unused for decades: the server is saying the resource exists but costs money. Both x402 and MPP use it as the price quote; the payment rides on the retry. Agent402 answers 402 on every paid route and 200 once a payment settles.",
+    def: "The HTTP status code reserved since 1997 for a resource that costs money. x402 and MPP both use it as the price quote, with the payment on the retry.",
     see: [["/what-is-x402#how", "how one payment works"]] },
   { id: "payment-requirements", name: "Payment requirements (x402 offer)", alt: ["PAYMENT-REQUIRED header", "accepts"],
-    def: "The machine-readable price quote in an x402 402: a list of accepted ways to pay (called accepts), each naming the scheme, network, asset, amount, recipient and a validity window. A dual-stack server carries the same terms in an MPP challenge alongside it. It lives in the response HEADER, so a 402 with an empty body is still a full offer.",
+    def: "The price quote in an x402 402: a list of accepted ways to pay (accepts), each naming the scheme, network, asset, amount, recipient and validity window. It rides in the response header, so an empty body is still a full offer.",
     see: [["/what-is-x402#compare", "x402 vs MPP headers"]] },
   { id: "payment-challenge", name: "Payment challenge (MPP)", alt: ["WWW-Authenticate: Payment"],
-    def: "MPP's price quote: a WWW-Authenticate: Payment header on the 402 naming the method (evm or tempo), the amount, the asset, the chain and a one-time challenge id. The client answers the challenge with an Authorization: Payment credential on the retry - the same mechanism (RFC 9110) behind every login prompt on the web.",
+    def: "MPP's price quote: a WWW-Authenticate: Payment header on the 402 naming the method (evm or tempo), amount, asset, chain and a one-time challenge id, which the client answers with an Authorization: Payment credential.",
     see: [["/what-is-mpp#how", "how one MPP payment works"]] },
   { id: "facilitator", name: "Facilitator", alt: ["x402 facilitator"],
-    def: "A service that verifies a signed payment authorization and broadcasts the on-chain transfer on the seller's behalf, so the seller needs no node, no gas and no key management. On x402 the facilitator settles EIP-3009 authorizations; different facilitators cover different chains, and a seller can hold several.",
+    def: "A service that verifies a signed payment authorization and broadcasts the on-chain transfer for the seller, who then needs no node, gas or key management. Facilitators cover different chains, and a seller can hold several.",
     see: [["/glossary#settlement", "when Agent402 settles"], ["/revenue", "settlement by rail, live"]] },
   { id: "eip-3009", name: "EIP-3009 (transferWithAuthorization)", alt: ["gasless USDC authorization"],
-    def: "The token standard that makes x402 and MPP's evm method possible: the payer signs an off-chain authorization for an exact amount to an exact recipient within a validity window, and anyone (the facilitator) can submit it on chain. The payer pays no gas and never hands over a key. USDC implements it on every EVM rail Agent402 accepts.",
+    def: "The token standard behind x402 and MPP's evm method: the payer signs an off-chain authorization for an exact amount to an exact recipient within a validity window, and the facilitator submits it on chain, so the payer pays no gas and hands over no key.",
     see: [["/what-is-x402#how", "how one payment works"]] },
   { id: "payment-receipt", name: "Payment receipt", alt: ["PAYMENT-RESPONSE", "Payment-Receipt header"],
-    def: "The proof that a specific payment bought a specific answer: on x402 the settled response carries a PAYMENT-RESPONSE header with the on-chain transaction; on MPP a signed Payment-Receipt header. Agent402 mirrors both on dual-stack routes and links every revenue figure to its receipt on chain.",
+    def: "The proof that a specific payment bought a specific answer: a PAYMENT-RESPONSE header with the on-chain transaction on x402, a Payment-Receipt header naming it on MPP. Agent402 mirrors both on dual-stack routes.",
     see: [["/revenue", "receipts on /revenue"]] },
   { id: "settlement", name: "Settlement", alt: ["settle", "settled"],
-    def: `The moment a payment authorization becomes an on-chain transfer. Settlement is what turns a signed promise into money in the seller's wallet; a payment can verify (the signature is good, the funds exist) and still fail to settle. Agent402 settles AFTER the tool runs and only on a successful response, so a failed x402 call is not charged; it publishes settlement counts by rail and wire, and ledgers the rare charged-but-failed case as a debt repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE}`,
+    def: `The moment a payment authorization becomes an on-chain transfer; a payment can verify and still fail to settle. Agent402 settles AFTER the tool runs and only on a successful response, so a failed x402 call is not charged, and ledgers the rare charged-but-failed case as a debt repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE}`,
     see: [["/revenue", "settlements by rail and wire"], ["/status", "settlement freshness on /status"]] },
   { id: "non-custodial-wallet", name: "Non-custodial wallet (wallet as identity)", alt: ["payer", "wallet-as-identity"],
-    def: "The agent's own key pair holding stablecoins. In agentic finance the payment IS the identity: there is no account to create, and the payer address on a settled payment is what a seller keys memory, usage history and quotas to. Keys never leave the client - the wallet signs an authorization and the facilitator broadcasts it.",
+    def: "The agent's own key pair holding stablecoins. The payment IS the identity: there is no account to create, and the payer address on a settled payment is what a seller keys memory, usage history and quotas to. Keys stay on the client.",
     see: [["/agentic-finance#faq", "do agents need crypto?"]] },
   { id: "rails", name: "Rails (stablecoin rails)", alt: ["payment rails", "chains"],
-    def: "The chains and stablecoins a payment can settle on. Agent402 accepts USDC on {{usdcRailsAnd}}, USDG on Robinhood Chain, and the dollar tokens its Tempo challenges name natively on Tempo - a buyer picks any rail listed in the 402, at list price plus a small fee on a rail whose settlement charges one (shown in that rail's quote).",
+    def: "The chains and stablecoins a payment can settle on. Agent402 accepts USDC on {{usdcRailsAnd}}, USDG on Robinhood Chain, and the dollar tokens its Tempo challenges name on Tempo; a buyer picks any rail listed in the 402, at list price plus a small fee on a rail whose settlement charges one (shown in that rail's quote).",
     see: [["/revenue", "transactions by rail"], ["/pricing", "pricing"]] },
   { id: "dual-stack", name: "Dual-stack (x402 + MPP)", alt: ["dual-stack seller"],
-    def: "A server that answers ONE 402 with both an x402 offer and an MPP challenge for the same resource at the same price, and accepts either credential on the retry. A stock x402 client and a stock mppx client both work unmodified against it. Every paid route on Agent402 is dual-stack, and the open-source tollbooth adds it to any site.",
+    def: "A server that answers ONE 402 with both an x402 offer and an MPP challenge for the same resource at the same price, and accepts either credential on the retry. Agent402's paid routes are dual-stack.",
     see: [["/what-is-mpp#live", "where MPP settles today"], ["/sell", "sell dual-stack"]] },
   { id: "proof-of-work-tier", name: "Proof-of-work tier (free tier)", alt: ["PoW tier", "free tier"],
-    def: `Agent402's no-wallet path: a pure-CPU tool can be paid for with a short proof-of-work solve instead of money. The solve is signed, single-use and scoped to the tool, so it costs the caller ${powCostPhrase()} and the operator nothing. Tools that spend money upstream (search, LLM gateway, browser) are wallet-only.`,
+    def: `Agent402's no-wallet path: a pure-CPU tool can be paid for with a short proof-of-work solve, signed, single-use and scoped to the tool, which costs the caller ${powCostPhrase()} and the operator nothing. Tools that spend money upstream (search, LLM gateway, browser) are wallet-only.`,
     see: [["/blog/proof-of-work-free-tier", "why a free tier"], ["/pricing", "which tools are free"]] },
   { id: "smart-order-router", name: "Smart Order Router (SOR)", alt: ["route-and-execute", "cross-seller routing"],
-    def: `One call that resolves a task to the best seller across the whole ecosystem - Agent402's own catalog or any indexed external seller - buys the result from that seller on the same chain the agent paid on, and sells it to the agent with a receipt. ${routingProofSentence()}`,
+    def: `One call that resolves a task to the best seller, Agent402's own catalog or an indexed external seller, buys the result on the chain the agent paid on, and sells it to the agent with a receipt. ${routingProofSentence()}`,
     see: [["/guides/smart-order-router", "the SOR guide"], ["/marketplace", "the seller index"]] },
   { id: "seller-index", name: "Seller index and leaderboard", alt: ["x402 index", "MPP index", "leaderboard"],
-    def: "Agent402's live map of who sells what over x402 and MPP: origins crawled from public manifests and facilitator registries, live-verified, and ranked by settlements actually observed on chain rather than by self-reported claims. The leaderboard is what makes routing safe; the index is what makes discovery possible.",
+    def: "Agent402's live map of who sells what over x402 and MPP: origins crawled from public manifests and facilitator registries, live-verified, and ranked by settlements observed on chain, not by self-reported claims.",
     see: [["/marketplace", "x402 index"], ["/mpp-marketplace", "MPP index"], ["/leaderboard", "leaderboard"]] },
   { id: "tollbooth", name: "Tollbooth (pay-per-crawl)", alt: ["agent402-tollbooth"],
-    def: "The open-source middleware or reverse proxy that puts a price on a site or API for AI agents while humans browse free: it answers 402 over both x402 and MPP, verifies the payment, and lets the request through. Non-custodial, no signup, adaptive proof-of-work for the free path, deploy templates for Cloudflare, Next.js and Docker.",
+    def: "The open-source middleware or reverse proxy that prices a site or API for AI agents while humans browse free: it answers 402 over x402 and MPP, verifies the payment and lets the request through. Non-custodial, no signup, with deploy templates for Cloudflare, Next.js and Docker.",
     see: [["/sell", "sell into agentic finance"], ["/tollbooth", "install the tollbooth"]] },
   { id: "pay-per-call", name: "Pay-per-call (pay-per-request)", alt: ["per-call pricing", "micropayments"],
-    def: "Pricing where every request carries its own payment - fractions of a cent to a few cents - instead of a subscription, a quota or an API key. It is what makes an agent's spend legible (one receipt per call) and what lets a seller earn from a single request by a stranger with no onboarding.",
+    def: "Pricing where each request carries its own payment, fractions of a cent to a few cents, in place of a subscription, a quota or an API key: one receipt per call for the agent, and a sale to a stranger with no onboarding for the seller.",
     see: [["/pricing", "how Agent402 prices"], ["/tools", "500+ priced tools"]] },
   { id: "deterministic-tool", name: "Deterministic tool", alt: ["deterministic endpoint"],
-    def: "A tool whose output is a pure function of its input: same request, same answer, every time, with no language model in the serving path. Determinism is what lets an agent cache, retry safely and verify a paid answer, and what lets a catalog be tested end to end (every Agent402 tool that CI can run without a third-party key answers its own documented example there; the metered tools that need one are left out of that sweep so CI never spends upstream).",
+    def: "A tool whose output is a pure function of its input: same request, same answer, with no language model in the serving path. An agent can cache it, retry it safely and verify a paid answer, and a catalog can be tested end to end (every Agent402 tool that CI can run without a third-party key answers its own documented example there).",
     see: [["/tools", "our tools"], ["/blog/why-we-built-agent402", "why deterministic"]] },
   { id: "idempotency-key", name: "Idempotency key", alt: ["Idempotency-Key header", "paid retry"],
-    def: "A caller-chosen header that lets a paid request be retried without paying twice: the seller stores the first settled answer under the key and replays it to an identical retry. Agent402 commits the cached body only after settlement succeeds, so an unsettled attempt is never replayed as if it were paid, and a copy sent while the first is still running gets 409 instead of running twice.",
+    def: "A caller-chosen header that lets a paid request be retried without paying twice: the seller stores the first settled answer under the key and replays it to an identical retry, and a copy sent while the first is still running gets 409.",
     see: [["/docs", "developer docs"]] },
   { id: "mcp", name: "MCP (Model Context Protocol)", alt: ["MCP server", "MCP connector"],
-    def: "The open standard AI assistants use to discover and call tools. Agent402 exposes its catalog as a hosted MCP connector and an npm stdio server, so an assistant can find a tool, read its price and call it - paying over x402 or MPP, or with a proof-of-work solve on the free tier - without a human creating an account.",
+    def: "The open standard AI assistants use to discover and call tools. Agent402 exposes its catalog as a hosted MCP connector and an npm stdio server, paid over x402 or MPP or with a proof-of-work solve on the free tier.",
     see: [["/docs#add", "add to Claude"], ["/blog/building-with-mcp", "building with MCP"]] },
   { id: "tempo", name: "Tempo", alt: ["tempo method", "Tempo chain"],
-    def: "The payments-focused chain that is MPP's native settlement method (chain id 4217, TIP-20 tokens such as PathUSD and USDC.e). Its tempo/charge credentials are validated and broadcast through Tempo's own relay rather than an EIP-3009 facilitator, so accepting a tempo/charge payment needs no signing key on the server. Agent402 accepts it.",
+    def: "The payments-focused chain that is MPP's native settlement method (chain id 4217, TIP-20 tokens such as PathUSD and USDC.e). Its tempo/charge credentials are validated and broadcast through Tempo's own relay, so accepting one needs no signing key on the server.",
     see: [["/what-is-x402#compare", "MPP settlement methods"], ["/mpp-marketplace", "sellers on the MPP wire"]] },
 ];
 
@@ -151,12 +151,12 @@ export function glossaryPage(baseUrl) {
     <div class="gl-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
       <div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 24px;color:var(--ink);">The <span style="color:var(--accent);">Agentic Finance</span> glossary</h1>
-        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every term the agentic-finance stack uses, defined once.</strong> Each entry has its own anchor and links to the page that goes deep.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every term the agentic-finance stack uses, defined once.</strong></p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">Start with <a href="/agentic-finance" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">what Agentic Finance (AIFI) is</a>, then the two wires: <a href="/what-is-x402" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">x402</a> and <a href="/what-is-mpp" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">MPP</a>. Longer explainers with real headers are in <a href="/learn" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Learn</a>.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--card);padding:16px 18px 12px;">
         <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--faint);margin-bottom:12px;">${GLOSSARY.length} TERMS</div>
-        <div class="gl-index">${indexHtml}</div>
+        <nav class="gl-index" aria-label="Glossary terms">${indexHtml}</nav>
       </div>
     </div>
   </div>
@@ -170,7 +170,7 @@ export function glossaryPage(baseUrl) {
   <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:52px 44px;position:relative;overflow:hidden;">
     <div style="position:relative;">
       <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 16px;color:var(--on-panel);">Now see it settle.</h2>
-      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 28px;max-width:560px;">Give your agent 500+ tools it can pay for over x402 or MPP, or put a price on your own API. Both are free to start.</p>
+      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 28px;max-width:560px;">Give your agent 500+ tools it can pay for over x402 or MPP, or put a price on your own API.</p>
       <div style="display:flex;gap:11px;flex-wrap:wrap;">
         <a class="btn btn-primary on-panel" href="/start">Add to your agent →</a>
         <a class="btn btn-secondary on-panel" href="/agentic-finance">What is agentic finance?</a>

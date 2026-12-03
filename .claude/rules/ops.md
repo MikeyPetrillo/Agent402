@@ -174,8 +174,8 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   one word. `src/upstream-call-days.js` keeps, for the on-chain data provider, each day's calls by
   caller (the label a module set with `egressCaller`, else the first file of ours on the stack)
   in the `upstream-call-days` state document (without a state database the file
-  `UPSTREAM_CALL_DAYS_FILE`, default `/data/upstream-call-days.json`, or the temp directory without
-  a volume), eight days, folded every `UPSTREAM_CALL_DAYS_FLUSH_MS` (default 60000) and at the drain; the
+  `UPSTREAM_CALL_DAYS_FILE`, default `/data/upstream-call-days.json`, or the data root without
+  a volume: `src/data-root.js`, `AGENT402_DATA_DIR` else the temp directory), eight days, folded every `UPSTREAM_CALL_DAYS_FLUSH_MS` (default 60000) and at the drain; the
   operator view carries `callersToday` and `history` on that budget's row
   (`scripts/test-upstream-budgets-shared-redis.js`, `scripts/test-upstream-call-days.js`).
 - **Store deadlines:** `src/loop-deadline.js` (`withLoopTimeout`, `withLoopDeadline`, `loopDeadline`)
@@ -700,6 +700,14 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   Operator only: `splitLegs` on `/__operator/referral.json` (counts and the latest 20) and
   `/__operator/referral-legs.json?year=YYYY` (per recipient address: units and transfers in that
   UTC year). A failed write is counted, never thrown (`scripts/test-referral-legs.js`).
+  Each record's recipients are read against the sanctions list after the fact (the contract picks
+  them inside the settlement): at record time, five minutes after boot and at every list refresh
+  interval over every stored row, and on `POST /__operator/referral-legs/rescreen`. A listed
+  recipient is written once per payment and address as a sanctions event of kind
+  `split-leg-listed` (`report: "review"`, so `sanctionsReport` reads `due` until an operator files
+  the review), the row keeps the finding (`screened`), and the sale stands as booked. No list
+  loaded leaves the row `unscreened` for the next pass; a screen or report that throws never
+  fails the record.
 - **Referral gate, standing facts (measured 2026-11-14, stubs for the facilitator and the chain):**
   one paid `/ref` call makes 1 `/verify`, 1 `/settle`, 1 receipt read, 4 book writes, and writes and
   removes one answer file. The book is ONE document rewritten whole by each write, so a write costs
@@ -783,3 +791,32 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
 ## Ledger retention
 - `LEDGER_RETENTION`: unset is a daily leased dry run (counts only), `apply` deletes, `off` skips the money records (the 90-day refusal-record prune still runs). `LEDGER_RETENTION_SALES_YEARS` and `LEDGER_RETENTION_REFUND_YEARS` (default 7, never under 7). Only resolved refunds (paid, void) are pruned; an owed, sending or blocked row stays at any age (`scripts/test-ledger-retention-pg.js` on real Postgres). Sanctions events follow `SANCTIONS_EVENTS_RETENTION_YEARS` (payments.md).
 - **Payment refusal record** (`src/payment-refusals.js`, read on `/__operator/refusals.json` with `payer`, `slug`, `reason`, `since`, `limit`): each refused paid attempt (a credential answered 402 by any gate, or a 4xx a gate marked with `markPaymentRefusal`, `src/refusal-mark.js`; the hook is registered before every payment gate, one record per request), one row per UTC day and payer, reason, slug, route class, rail, network and status with a count; the payer only from `verifiedPayerOf`, never the unverified header; at most 2,000 new rows a process a day, the rest in the day's overflow row; written behind (records table, or `PAYMENT_REFUSALS_FILE`); the retention pass always deletes rows past 90 days, the period /privacy prints (`scripts/test-payment-refusals.js`, `scripts/test-payment-refusals-gates.js`, `scripts/test-payment-refusals-pg.js`).
+
+## Operator records without a state database
+- **Payee yearly totals** (`src/payee-totals.js`, `/__operator/payee-totals`, `scripts/payee-yearly-totals.js`):
+  progress in the state database, else `PAYEE_TOTALS_FILE` (server default `/data/payee-totals.json` when a
+  /data volume exists, else this process only; the script's default `payee-totals-progress.json` in the
+  working directory). `PAYEE_TOTALS_MARK_USD` (default 2000) is where a recipient's yearly total is marked.
+  The spending wallets read are named by `TEMPO_UPSTREAM_BUYER_ADDRESS` and `SOLANA_UPSTREAM_BUYER_ADDRESS`
+  (unset by default: the address is derived from `TEMPO_UPSTREAM_BUYER_KEY` or `SOLANA_UPSTREAM_BUYER_KEY`),
+  so a run that holds no key can still read them.
+- **Child safety events** (`src/child-safety-events.js`): the records table, else `CHILD_SAFETY_EVENTS_FILE`
+  (default `/data/agent402-child-safety-events.json` when a /data volume exists, else this process only).
+
+## Rolling back past batch 14
+A build from before batch 14 does not read several records batch 14 writes. Before rolling back:
+- **Child-safety wallet blocks:** a wallet blocked from a reported child-safety event lives only in
+  memory (`src/wallet-blocklist-extra.js`, refilled at boot from the `child-safety-events` store,
+  listed on `/__operator/child-safety-events.json`). An older build never reads that store, so copy
+  every such wallet into the `WALLET_BLOCKLIST` variable first, or those wallets can pay again.
+- **Router people-delivery bars:** a seller barred for delivering person-shaped data
+  (`src/router-people-delivery.js`, read by `src/dispatch-eligibility.js`) is ignored by batch 13,
+  which may buy from it again. Fix forward instead, or accept that exposure for the rollback.
+- **Lightning and sessions:** with the Lightning rail or MPP sessions on, settle and close every
+  open session channel (`settleMppSessionChannel`, then the close sweep) and reconcile every
+  unconsumed Lightning invoice (`/__operator/lightning/held.json`) before the rollback; an older
+  build has no sweep for either, so spend left on a channel or a paid unconsumed invoice is
+  stranded.
+- **Wind-down refunds settled `returned`:** a wind-down refund the operator returned to the credits
+  balance reads as still owed on batch 13, so `refundsOwed` pages. That page is expected after the
+  rollback: do not refund those rows again (the money is already on the balance).

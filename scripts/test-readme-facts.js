@@ -57,9 +57,65 @@ for (const line of readme.split("\n").filter((l) => /per report over x402|finish
 // --- Decide self-hosting ---
 const decideKit = read("src/tools/decide-kit.js");
 const decideVars = [...decideKit.matchAll(/process\.env\.(DECIDE_[A-Z_]+)/g)].map((m) => m[1]);
-const decideSection = readme.slice(readme.indexOf("## Decide"), readme.indexOf("\n## ", readme.indexOf("## Decide") + 5));
-ok(decideVars.length >= 2 && decideVars.every((v) => decideSection.includes(`\`${v}\``)), `the README's Decide section names ${decideVars.join(" and ")}`);
+// The README's Decide section moved to the wiki's Decide page (the README links it).
+const decidePage = read("wiki/Decide.md");
+const decideAt = decidePage.indexOf("## Decide - describe the job");
+const decideNext = decidePage.indexOf("\n## ", decideAt + 5);
+const decideSection = decideAt < 0 ? "" : decidePage.slice(decideAt, decideNext < 0 ? undefined : decideNext);
+ok(decideVars.length >= 2 && decideVars.every((v) => decideSection.includes(`\`${v}\``)), `the Decide section the README links (wiki/Decide.md) names ${decideVars.join(" and ")}`);
 ok(/start:decide/.test(decideSection) && /404/.test(decideSection), "it names the service's start script and what the route answers without them");
+
+// --- contents line ---
+// The first screen ends with one line of links to the README's main sections:
+// each is a real heading of this file, in the order the sections appear.
+{
+  const { headingSlugs } = await import("./doc-links.js");
+  const firstSection = readme.indexOf("\n## ");
+  const line = readme.slice(0, firstSection).split("\n").find((l) => l.startsWith("**Contents:**")) || "";
+  const anchors = [...line.matchAll(/\]\(#([^)]+)\)/g)].map((m) => m[1]);
+  const slugs = headingSlugs(readme);
+  ok(anchors.length >= 8, `the README's first screen has a contents line (${anchors.length} sections)`);
+  const dead = anchors.filter((a) => !slugs.has(a));
+  ok(dead.length === 0, `every contents link is a heading of the README${dead.length ? `; dead: ${dead.join(", ")}` : ""}`);
+  const order = [...slugs].filter((x) => anchors.includes(x));
+  ok(JSON.stringify(order) === JSON.stringify(anchors), "the contents line follows the order of the sections");
+}
+
+// --- the README stays short: reference sections live in the wiki ---
+// The README keeps the first screen, the quick start, the payments summary and
+// the independent records; each long reference section is one line under
+// "## Reference" that links the wiki page holding it. A section that grows back
+// trips the line budget; a link to a page or heading that does not exist fails.
+{
+  const { headingSlugs } = await import("./doc-links.js");
+  const README_MAX_LINES = 340;
+  const lineCount = readme.replace(/\n$/, "").split("\n").length;
+  ok(lineCount <= README_MAX_LINES, `README.md is ${lineCount} lines, within its budget of ${README_MAX_LINES} (move a long section to the wiki and link it under "## Reference")`);
+  const headings = readme.split("\n").filter((l) => l.startsWith("## ")).map((l) => l.slice(3));
+  for (const keep of ["Receipts and verification", "Run it yourself in 30 seconds", "Pay per call from a wallet", "Reference", "Independent records", "Official packages and endpoints"]) ok(headings.includes(keep), `the README keeps "${keep}"`);
+  const at = readme.indexOf("\n## Reference\n");
+  const section = at < 0 ? "" : readme.slice(at, readme.indexOf("\n## ", at + 5));
+  const bullets = section.split("\n").filter((l) => l.startsWith("- **"));
+  const links = bullets.map((l) => /\]\(https:\/\/github\.com\/MikeyPetrillo\/Agent402\/wiki\/([A-Za-z0-9-]+)(?:#([^)]+))?\)\.$/.exec(l));
+  ok(bullets.length >= 14 && links.every(Boolean), `each of the ${bullets.length} reference lines ends with its wiki link`);
+  const dead = [];
+  for (const m of links.filter(Boolean)) {
+    let page = null;
+    try { page = read(`wiki/${m[1]}.md`); } catch { /* reported below */ }
+    if (page === null) dead.push(`wiki/${m[1]}.md is missing`);
+    else if (m[2] && !headingSlugs(page).has(m[2])) dead.push(`wiki/${m[1]}.md has no heading #${m[2]}`);
+  }
+  ok(dead.length === 0, `every reference link resolves to a wiki file and a heading in it${dead.length ? `: ${dead.join("; ")}` : ""}`);
+  // Moved sections stay moved: the heading is on the wiki page, not here.
+  const MOVED = { "What's in the catalog": "Tool-Catalog", "LLM gateway (`/v1`)": "LLM-Gateway", "For humans: reports and monitors": "Reports-and-Monitors", "Decide - describe the job": "Decide", "Skill packs - ": "Skill-Packs", "x402 Index - Find": "x402-Index-and-Router", "Live payments view": "Architecture", "Plug into your agent framework": "Adapters", "Add your own tool": "Contributing", "Optional: charge per call with x402": "Self-Hosting", "Why it's solid": "Security-Model", "Agent402 in the x402 ecosystem": "Payments-and-x402", "Repository map": "Architecture" };
+  for (const [head, page] of Object.entries(MOVED)) {
+    ok(!headings.some((h) => h.startsWith(head)) && read(`wiki/${page}.md`).split("\n").some((l) => l.startsWith(`## ${head}`)), `"${head}..." lives on wiki/${page}.md and the README links it`);
+  }
+  // The independent records are bare badge lines.
+  const rec = readme.slice(readme.indexOf("\n## Independent records\n"), readme.indexOf("\n## ", readme.indexOf("\n## Independent records\n") + 5)).split("\n").filter((l) => l.startsWith("[!["));
+  ok(rec.length >= 5 && rec.every((l) => /^\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)$/.test(l)), `Independent records holds ${rec.length} bare badge lines`);
+  ok("a\nb\n".replace(/\n$/, "").split("\n").length === 2, "control: the line count ignores the final newline");
+}
 
 // --- wiki Home and orphans ---
 const wikiLinks = (t) => [...t.matchAll(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g)].map((m) => (m[2] || m[1]).trim().replace(/ /g, "-"));

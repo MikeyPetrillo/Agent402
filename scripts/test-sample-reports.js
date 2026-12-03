@@ -12,6 +12,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import { SAMPLES, SAMPLE_PRODUCTS, sampleLinkFor, samplePaths, endsMidSentence, midSentence } from "../src/sample-reports.js";
 import { HUMAN_PRODUCTS } from "../src/human-checkout.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 let proc = null;
@@ -57,6 +58,9 @@ ok(SAMPLE_PRODUCTS.length === onSale.length, `every fixture for a product on sal
   const bad = [/<script/i, /<img\b/i, /<svg\b/i, /<b onclick/i, /<[^>]*\son[a-z]+\s*=/i, /href\s*=\s*["']?\s*javascript:/i];
   const hit = bad.filter((re) => re.test(html)).map(String);
   ok(hit.length === 0, `a hostile record draws no tag, event attribute or script URL (${hit.join(", ") || "none"})`);
+  // Only a sample is folded: a delivered report reads whole.
+  const long = { status: "done", title: "T", report: "## A\na\n## B\nb\n## C\nc\n## D\nd" };
+  ok(!reportDoneHtml(long, {}).includes("<details class=\"rpt-rest\">") && /<details class="rpt-rest"><summary>Rest of this sample: 2 more sections<\/summary>\s*<h2>C<\/h2>/.test(reportDoneHtml({ ...long, sample: true }, {})), "a delivered report is never folded; a sample folds after its second section");
   ok(html.includes("Title &quot;&gt;&lt;script&gt;") && html.includes("Body &lt;script&gt;alert(3)&lt;/script&gt;") && html.includes("&lt;img src=x onerror=alert(9)&gt;"), "control: the hostile title, body and table cell are drawn as escaped text");
   ok(/<a href="https:\/\/evil\.example\/&quot;onmouseover=alert\(5"/.test(html), "control: a cited-host link is drawn with its quote escaped inside href");
 }
@@ -116,6 +120,17 @@ try {
     ok(html.includes('"@type":"Report"') && html.includes('"isAccessibleForFree":true') && html.includes('"@type":"Product"'), `${product}: Report + Product JSON-LD`);
     ok(html.includes('data-api="/api/reports/sample/"') && html.includes("/js/report-view.js"), `${product}: renders through the shared viewer`);
     ok(!/<meta name="robots" content="noindex/.test(html), `${product}: meta robots allows indexing`);
+    // The page shows the report's first two sections and keeps the rest, whole, behind one control.
+    {
+      const body = html.slice(html.indexOf('id="report-body"'));
+      const fold = body.indexOf('<details class="rpt-rest">');
+      const sections = (s.report.match(/^## /gm) || []).length;
+      const h2 = (t) => (t.match(/<h2>/g) || []).length;
+      if (sections > 2) {
+        const rest = body.slice(fold, body.indexOf("</details>", fold));
+        ok(fold > 0 && h2(body.slice(0, fold)) === 2 && h2(rest) === sections - 2 && rest.includes(`${sections - 2} more section`), `${product}: two sections shown, the other ${sections - 2} folded and all in the page`);
+      } else ok(fold < 0, `${product}: a report of two sections or fewer is not folded`);
+    }
     const j = await (await fetch(`${B}/api/reports/sample/${product}`)).json();
     ok(j.status === "done" && j.sample === true && j.report === s.report && j.product === product, `${product}: JSON is the done bundle the viewer expects`);
     // Served already drawn: the report's own title as the page's one h1, its body, no loading spinner.
@@ -138,7 +153,7 @@ try {
       prep(dom.window.document.getElementById("app"));
       dom.window.fetch = async (u, o) => { calls.push([String(u), o && o.method]); return { ok: true, json: async () => (String(u).includes("/api/buy") ? {} : drawnPage.j) }; };
       dom.window.eval(viewerJs);
-      for (let i = 0; i < 20 && calls.length === 0; i++) await sleep(10);
+      await waitUntil(() => calls.length > 0, { stepMs: 10 });
       await sleep(30);
       return { dom, calls, app: dom.window.document.getElementById("app") };
     };

@@ -26,11 +26,11 @@ import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { copyModuleTree } from "./lib/tree-copy.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = realpathSync(join(dirname(fileURLToPath(import.meta.url)), ".."));
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CAP = 5000;
 process.env.INDEX_SELLER_TOOL_CAP = String(CAP);
 const { SELLER_TOOL_CAP, capSellerTools, capSellerEntry, sellerToolsTotal, isDescribedTool } = await import("../src/seller-tool-cap.js");
@@ -102,14 +102,14 @@ proc.on("exit", (code, signal) => { exited = { code, signal }; });
 const getJson = async (base, path, init) => { const r = await fetch(`${base}${path}`, init); return { status: r.status, body: await r.json().catch(() => null) }; };
 try {
   let base = null;
-  for (let i = 0; i < 240 && !base && !exited; i++) { const m = log.match(/listening on :(\d+)/); if (m) base = `http://127.0.0.1:${m[1]}`; else await sleep(250); }
-  if (!base) throw new Error(`server never came up${exited ? ` (exited ${JSON.stringify(exited)})` : ""}:\n${log.slice(-800)}`);
+  await waitUntil(() => { const m = log.match(/listening on :(\d+)/); if (m) base = `http://127.0.0.1:${m[1]}`; return !!base || !!exited; }, { deadlineMs: 120_000, stepMs: 250 });
+  if (!base) throw new Error(`server never came up inside the 120 s deadline${exited ? ` (exited ${JSON.stringify(exited)})` : ""}:\n${log.slice(-800)}`);
   let sellers = 0;
-  for (let i = 0; i < 120 && sellers < 2 && !exited; i++) {
+  await waitUntil(async () => {
     try { sellers = (await getJson(base, "/api/index?limit=1")).body?.sellerCount || 0; } catch { /* warming */ }
-    if (sellers < 2) await sleep(500);
-  }
-  ok(sellers >= 2, `the index warm-started with both seeded sellers (${sellers})`);
+    return sellers >= 2 || !!exited;
+  }, { stepMs: 500 });
+  ok(sellers >= 2, `the index warm-started with both seeded sellers inside the 60 s deadline (${sellers})`);
 
   const detail = (await getJson(base, "/api/index?seller=big.example")).body;
   ok(detail?.toolCount === CAP && detail.toolsTotal === N && detail.toolsCapped === true, `?seller= detail: toolCount ${detail?.toolCount}, toolsTotal ${detail?.toolsTotal}, toolsCapped ${detail?.toolsCapped}`);

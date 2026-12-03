@@ -42,6 +42,12 @@
 
   // The pack chosen on /credits (?pack=), carried through the sign-in.
   var chosenPack = new URLSearchParams(location.search).get("pack") || "";
+  // The utm_source this page was opened with, in the shape src/sale-source.js
+  // keeps (the server drops any name not on its list); never stored.
+  var saleSource = (function () { try { var v = new URLSearchParams(location.search).get("utm_source") || ""; return /^[a-z0-9][a-z0-9_-]{0,31}$/.test(v) ? v : ""; } catch (e) { return ""; } })();
+  // Both ride the sign-in, so the emailed link (opened with neither in its
+  // address) lands in a session that still holds them.
+  function signInBody(email) { var b = { email: email }; if (chosenPack) b.pack = chosenPack; if (saleSource) b.source = saleSource; return b; }
   // ---- signed out: the email form, then the code form, from the page's templates
   function signInForm() {
     var tpl = document.getElementById("acct-signin");
@@ -57,7 +63,7 @@
       err.className = "err";
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { input.setAttribute("aria-invalid", "true"); err.textContent = "Enter your email address."; input.focus(); return; }
       input.removeAttribute("aria-invalid"); btn.disabled = true;
-      post("/sign-in", chosenPack ? { email: email, pack: chosenPack } : { email: email }).then(function (j) {
+      post("/sign-in", signInBody(email)).then(function (j) {
         btn.disabled = false;
         if (j._status === 200) { codeForm(j.message); return; }
         err.textContent = j.error || "Something went wrong. Please try again.";
@@ -235,7 +241,7 @@
   function startCheckout(card, btn, pack) {
     if (btn) btn.disabled = true;
     msg(card, "Opening checkout...");
-    post("/buy", { pack: pack }).then(function (j) {
+    post("/buy", saleSource ? { pack: pack, source: saleSource } : { pack: pack }).then(function (j) {
       if (j.url) { location.href = j.url; return; }
       if (btn) btn.disabled = false; msg(card, j.error || "Could not start checkout.", true);
     }).catch(function () { if (btn) btn.disabled = false; msg(card, "Could not start checkout.", true); });
@@ -327,7 +333,7 @@
     root.appendChild(list);
     if (!s.balances.length) list.appendChild(h("p", { class: "lede", text: "No balance is on this email yet." }));
     s.balances.forEach(function (b) { list.appendChild(balanceCard(b, s.packs || [], s.lowNoticeUsd)); });
-    root.appendChild(h("p", { class: "note", text: "Each balance holds at most " + usd(s.capUsd) + ". Credits never expire and carry no fees." }));
+    root.appendChild(h("p", { class: "note", text: "Each balance holds at most " + usd(s.capUsd) + ". Credits never expire and carry no fees. " + (s.inactiveNote || "") }));
     bind(root);
   }
   function load() {

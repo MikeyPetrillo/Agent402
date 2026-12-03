@@ -37,6 +37,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { sellerListedOnly, hostOf, __digestForTests } from "../src/router-listed-only.js";
 import { dispatchEligibility, DISPATCH_REASONS } from "../src/dispatch-eligibility.js";
 import { buildRouteExecuteTool } from "../src/tools/route-execute.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 // Every public sentence about a listed-only seller, collected as the sections run and read in (f).
@@ -189,13 +190,13 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
     ok(c && c.routerDispatchEligible === true && c.tools?.[0]?.routerDispatchEligible === true, `the control seller with the same evidence is eligible (${c?.routerDispatchReason})`);
     ok(x.legend?.routerDispatchReason?.listed_only === DISPATCH_REASONS.listed_only, "the legend served beside the rows explains listed_only");
     let routed = null;
-    for (let i = 0; i < 60 && !routed; i++) {
+    await waitUntil(async () => {
       const r = await fetch(`${base}/api/route?q=${encodeURIComponent("stock prices fundamentals")}&include=external&top=10`);
       if (r.ok) { const j = await r.json(); if (!j.indexing && (j.results || []).some((t) => t.seller === CONTROL)) routed = j; }
-      if (!routed) await new Promise((r) => setTimeout(r, 500));
-    }
+      return Boolean(routed);
+    }, { stepMs: 500 });
     const xr = (routed?.results || []).find((t) => t.seller === EXCLUDED);
-    ok(xr && xr.routerDispatchEligible === false && xr.routerDispatchReason === "listed_only", `/api/route?include=external still lists the excluded seller for a direct buy, labeled listed_only (${xr?.routerDispatchReason})`);
+    ok(xr && xr.routerDispatchEligible === false && xr.routerDispatchReason === "listed_only", `/api/route?include=external still lists the excluded seller for a direct buy, labeled listed_only, inside the 60 s deadline (${xr?.routerDispatchReason})`);
     const cr = routed.results.find((t) => t.seller === CONTROL);
     ok(cr && cr.executeViaCallableNow === true, "the control seller's row is callable now");
     const page = await (await fetch(`${base}/api/index?limit=50&page=0`)).json();
@@ -221,7 +222,12 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
   PUBLIC_TEXT.push(["the legend", DISPATCH_REASONS.listed_only]);
   ok(DISPATCH_REASONS.listed_only === "the router lists this seller and does not buy from it; a buyer can pay it directly", "the legend is the neutral sentence");
   ok(PUBLIC_TEXT.length >= 11 && PUBLIC_TEXT.every(([, t]) => typeof t === "string" && t.length > 20), `every public text was collected (${PUBLIC_TEXT.length})`);
-  for (const [where, text] of PUBLIC_TEXT) {
+  // Field names that are a price breakdown, not a reason: the route-execute
+  // quote's resale margin (src/tools/route-execute.js resaleMarginFields) on any
+  // seller the router could buy from once eligible.
+  const PRICE_FIELDS = /"resaleMarginUsd":/g;
+  for (const [where, raw] of PUBLIC_TEXT) {
+    const text = raw.replace(PRICE_FIELDS, '"":');
     const hit = text.match(REASON_WORDS);
     ok(!hit && !text.includes(OLD_CODE), `${where} gives no reason for the listing-only status${hit ? ` (found ${JSON.stringify(hit[0])})` : ""}`);
   }

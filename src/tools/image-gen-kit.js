@@ -41,7 +41,7 @@ import { ourKeyRefusedError, readUpstreamBody } from "../upstream-deadline.js";
 import { settleBeforeUpstreamHolding } from "../settle-first.js";
 import { hardCapHold } from "../upstream-hard-caps.js";
 import { notChargedHere } from "../not-charged.js";
-import { providerContentFiltered } from "./content-filter.js";
+import { providerContentFiltered, withProviderRefusal } from "./content-filter.js";
 
 const OPENAI_KEY = () => (process.env.OPENAI_API_KEY || "").trim();
 
@@ -256,9 +256,9 @@ async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATIO
     if (isSafetyRefusal(error, msg)) {
       moderationStats.refusals[sentLevel]++;
       const cats = refusalCategories(msg);
-      throw markFiltered(bad(`The model's content check refused this prompt.${notChargedHere()} Rephrase the prompt and try again.`
+      throw withProviderRefusal(markFiltered(bad(`The model's content check refused this prompt.${notChargedHere()} Rephrase the prompt and try again.`
         + (cats ? ` Flagged: ${cats}.` : "")
-        + (moderation === "auto" && !fellBack ? ' This call chose moderation "auto", the stricter level; "low" is the default level.' : ""), 422));
+        + (moderation === "auto" && !fellBack ? ' This call chose moderation "auto", the stricter level; "low" is the default level.' : ""), 422)), text);
     }
     // Reaching here means a remaining 4xx - the REQUEST was invalid (bad
     // temperature, unknown language code, oversized input), not the upstream.

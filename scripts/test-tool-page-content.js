@@ -13,7 +13,7 @@
 //   node scripts/test-tool-page-content.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
-import { paramLimits, toolPage, toolTitle, toolMetaDescription, relatedTools, powSnippetRequest, displayPrice, categoryPage, objectFieldsSample } from "../src/pages.js";
+import { paramLimits, toolPage, toolTitle, titleName, toolMetaDescription, relatedTools, powSnippetRequest, displayPrice, categoryPage, objectFieldsSample } from "../src/pages.js";
 import { mppOffersFor, mppRailsPhrase } from "../src/mpp-offers.js";
 import { creditsSalesEnabled } from "../src/credits-sales.js";
 import { stripScripts, stripTags as stripTagsWith } from "./lib/html-text.js";
@@ -139,6 +139,11 @@ for (const computePayable of [true, false]) {
 ok(toolTitle({ name: "A very long tool name that goes on (with a parenthetical) and on and on", price: "$0.001" }).length <= 60, "toolTitle trims long names to 60");
 ok(toolTitle({ name: "Hash", price: "$0.001" }) === "Hash API - $0.001/call | Agent402", "toolTitle keeps the short form");
 ok(/\$0\.002\/call/.test(toolTitle({ name: "An extremely long name for a tool that will not fit anywhere at all", price: "$0.002" })), "toolTitle never drops the price");
+// A cut name backs off past a word that only reads with what was cut.
+const DANGLING_END = /\s(?:a|an|the|and|or|of|to|for|in|on|at|by|from|with|vs|against|than|per|via|[$]?\d[\d.,:/%-]*)$/i;
+ok(titleName("Weather anomaly against the 1991-2020 normal", 34) === "Weather anomaly", `titleName backs off a preposition, article and number (${titleName("Weather anomaly against the 1991-2020 normal", 34)})`);
+ok(titleName("Climate model projection by year, 1950-2050", 27) === "Climate model projection", `titleName backs off a cut that ends on "by" (${titleName("Climate model projection by year, 1950-2050", 27)})`);
+ok(titleName("Hash", 2) === "Ha" && titleName("One two", 5) === "One", "titleName keeps a one-word cut");
 {
   const d = toolMetaDescription({ ...hostile, description: "Convert JSON to YAML." }, { computePayable: true });
   ok(d.length >= 120 && d.length <= 155, `short description padded into range (${d.length})`);
@@ -308,6 +313,10 @@ try {
     const title = titleOf(html), desc = descOf(html);
     ok(h1Count(html) === 1, `/tools/${t.slug}: one <h1>`);
     ok(title.length > 0 && title.length <= 60, `/tools/${t.slug}: title <= 60 (${title.length}: ${title})`);
+    {
+      const shown = title.split(" API - ")[0];
+      ok(shown === t.name || !DANGLING_END.test(shown), `/tools/${t.slug}: a cut title name ends on a whole word group (${shown})`);
+    }
     ok(desc.length >= 120 && desc.length <= 155, `/tools/${t.slug}: description 120-155 (${desc.length})`);
     ok(!seen.has(desc), `/tools/${t.slug}: description not shared with /tools/${seen.get(desc)}`);
     seen.set(desc, t.slug);

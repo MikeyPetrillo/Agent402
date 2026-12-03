@@ -52,7 +52,7 @@ ok(txLink("solana", "sig") === "https://solscan.io/tx/sig" && txLink("unknown", 
   // they are on sale, and internal tooling is not named.
   const page = proofPage("https://agent402.tools", { external: { count: 0, latest: null }, internal: { count: 0, latest: null } });
   ok(/Never above the ceiling you saw first\./.test(page) && !/Settled under the ceiling/.test(page) && /never above the quoted ceiling/.test(page), "headline says never above the quote, not 'under' it");
-  ok(/pay for what the call used, up to the quote/.test(page) && /an <code>exact<\/code> payment settles the quote itself/.test(page), "upto is explained and exact is stated");
+  ok(/settles what the call used plus the per-request fixed part the quote carries/.test(page) && /an <code>exact<\/code> payment settles the quote itself/.test(page), "upto is explained and exact is stated");
   const { creditsSalesEnabled } = await import("../src/credits-sales.js");
   ok(creditsSalesEnabled() ? /prepaid credits/.test(page) : !/credits/.test(page.split("</h1>")[1].split("</p>")[0]), "credits named as a payment path only while credit sales are on");
   ok(!/\bCI canary\b|burner wallet/.test(page) && /our own test wallet buys this route every day/.test(page), "no internal tooling names on the page");

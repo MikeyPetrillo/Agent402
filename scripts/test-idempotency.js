@@ -178,19 +178,17 @@ try {
   // unfunded agents learn the compute path at the moment of rejection; a
   // wallet-only tool's 402 must NOT advertise it.
   r = await fetch(`${B}/api/hash`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "hi" }) });
-  if (r.status === 402) {
-    const body = await r.json().catch(() => ({}));
-    ok(body.altPayment?.protocol === "proof-of-work" && String(body.altPayment?.challengeUrl || "").includes("slug=hash"), "402 for a PoW-eligible tool advertises the free proof-of-work path");
-    const w = await fetch(`${B}/api/stock-quote?symbol=AAPL`);
-    const wb = w.status === 402 ? await w.json().catch(() => ({})) : {};
-    ok(!wb.altPayment, `wallet-only tool's 402 does not advertise PoW (got ${w.status})`);
-  } else if (process.env.CI) {
-    // Under CI a skipped check is not coverage: the paywall must answer 402.
-    ok(false, `402 for a PoW-eligible tool advertises the free proof-of-work path (paywall returned ${r.status}, no 402 body to inspect)`);
-  } else {
-    // Facilitator host unreachable in this sandbox → the paywall 5xxes before
-    // building a challenge; the hint can't be exercised here. Skip honestly.
-    console.log(`skip - altPayment hint (paywall returned ${r.status}, no 402 body to inspect)`);
+  // The paywall here runs against this suite's own stub facilitator, so it
+  // always builds a challenge: anything but a 402 is a failure on every
+  // machine, never a check to skip.
+  {
+    const body = r.status === 402 ? await r.json().catch(() => ({})) : {};
+    ok(r.status === 402 && body.altPayment?.protocol === "proof-of-work" && String(body.altPayment?.challengeUrl || "").includes("slug=hash"), `402 for a PoW-eligible tool advertises the free proof-of-work path (status ${r.status})`);
+    // A wallet-only tool that is on sale here: its own 402 is read, so the
+    // absence of the hint is observed, not assumed from another status.
+    const w = await fetch(`${B}/api/extract`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: "https://example.com" }) });
+    const wb = await w.json().catch(() => null);
+    ok(w.status === 402 && wb && typeof wb === "object" && !wb.altPayment, `a wallet-only tool answers 402 and its body does not advertise PoW (got ${w.status})`);
   }
 
   // 7. SECURITY REGRESSION: the cache key must bind to the credential the

@@ -14,6 +14,7 @@ import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { childJson } from "./lib/child-json.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 if (!String(process.env.REDIS_URL || "").trim()) {
   const msg = "test-settle-first-meter-redis: no REDIS_URL; start a local redis and export REDIS_URL=redis://127.0.0.1:6379";
@@ -47,7 +48,8 @@ ok(A !== B, "two separate module instances (two containers)");
   const first = G.settleFirstMeterStatus({ now: Date.now() });
   ok(first.budgetMode === "not-read" && first.why === "not-read-yet" && first.lastReadAgoMs === null, `a meter not read yet reads not-read in the operator view, never on (${first.budgetMode}, ${first.why})`);
   let later = first;
-  for (let i = 0; i < 50 && later.lastReadAgoMs === null; i++) { await sleep(20); later = G.settleFirstMeterStatus({ now: Date.now() }); }
+  const readLanded = await waitUntil(() => (later = G.settleFirstMeterStatus({ now: Date.now() })).lastReadAgoMs !== null, { stepMs: 20 });
+  ok(readLanded, "the read asking for the view started lands inside the 60 s deadline");
   ok(later.budgetMode === "off" && later.why === "under-budget" && later.lastReadAgoMs !== null, `asking for the view started the read: it now holds a reading (${later.budgetMode}, ${later.why})`);
   const H = await import("../src/settle-first-meter.js?container=h");
   const read = await H.settleFirstMeterRead({ now: Date.now() });

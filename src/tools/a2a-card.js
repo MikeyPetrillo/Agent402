@@ -159,7 +159,7 @@ export function buildOurAgentCard({ baseUrl, version, toolCount } = {}) {
       {
         id: "llm-gateway",
         name: "Model calls priced per request",
-        description: "OpenAI, Anthropic Messages and Responses wires over one endpoint, quoted per request and settled at actual usage.",
+        description: "OpenAI, Anthropic Messages and Responses wires over one endpoint, quoted per request; an upto payment settles actual usage plus the per-request fixed part the quote carries.",
         tags: ["llm", "inference", "gateway", "metered"],
       },
       {
@@ -291,7 +291,7 @@ export function validateAgentCard(card) {
 export const SAMPLE_AGENT_CARD = {
   protocolVersion: "0.3.0",
   name: "Sample Weather Agent",
-  description: "A sample A2A Agent Card served as a static example for card tooling. This describes a fictional weather agent, not a live A2A endpoint.",
+  description: "A sample A2A Agent Card for card tooling: a fictional weather agent, not a live A2A endpoint.",
   url: "https://example.com/a2a/v1",
   preferredTransport: "JSONRPC",
   version: "1.0.0",

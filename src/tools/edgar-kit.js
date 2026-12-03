@@ -19,6 +19,9 @@
 //     so we use assertPublicUrl + native fetch for the EDGAR-specific UA.
 import { assertPublicUrl } from "./fetch-guard.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, currentBudget, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
+import { readBytesCapped, declaredLength, discardBody, decodeUtf8 } from "../capped-body.js";
+import { parse13fInformationTable } from "./edgar-xml.js";
+import { parse13fOffThread } from "./edgar-offthread.js";
 import { secPaced } from "./sec-rate.js";
 import { dataSetsIndex, dataSetHead } from "./edgar-13f-datasets.js";
 import { markResaleCleared } from "../resale-terms.js";
@@ -357,7 +360,7 @@ export const EDGAR_TOOLS = [
     name: "EDGAR XBRL company-facts (all tags)",
     slug: "edgar-company-facts",
     category: "data",
-    price: "$0.005",
+    price: "$0.004",
     description:
       "All XBRL concepts reported by a company, as a compact summary per tag by default. Pass tags=Revenues,Assets for full time series of just those. Revenue tags vary: banks such as JPMorgan file Revenues; most others (Apple, since 2019) file RevenueFromContractWithCustomerExcludingAssessedTax.",
     tags: ["edgar", "sec", "xbrl", "financials", "fundamentals", "facts", "company"],
@@ -717,67 +720,19 @@ function eftsUrl({ q, forms, ciks, startdt, enddt, locationCode, from = 0 }) {
 // "*informationtable*.xml" inside the filing's accession archive. We list the
 // archive via index.json, find the table, fetch the XML, and parse the
 // well-known <infoTable> blocks (the format is stable, and pulling in a full
-// XML parser for one repeating shape isn't worth it).
+// XML parser for one repeating shape isn't worth it). The filer writes this
+// file, so its read is capped in bytes (EDGAR_13F_MAX_BYTES, refused from the
+// size index.json declares before any byte is read) and its parse runs in the
+// EDGAR parse worker under a deadline (edgar-offthread.js), with a reader
+// linear in the document (edgar-xml.js).
 // ---------------------------------------------------------------------------
-
-function pickXml(re, str) {
-  const m = str.match(re);
-  return m ? m[1].trim() : null;
-}
-
-// Pull the first occurrence of a given child tag (namespace-agnostic) from a
-// parent block. Lets us tolerate variants like <ns1:nameOfIssuer>...</...>
-// that some filers produce.
-function xmlChild(parent, tagName) {
-  const re = new RegExp(`<(?:[A-Za-z0-9_]+:)?${tagName}>([\\s\\S]*?)</(?:[A-Za-z0-9_]+:)?${tagName}>`, "i");
-  return pickXml(re, parent);
-}
-
-// SEC Form 13F's <value> field unit changed effective 2023-01-03: pre-cutoff
-// it's thousands of USD, post-cutoff it's whole USD. Pick the multiplier from
-// the filing's reportDate so callers see actual dollars either way.
-function valueMultiplierFor(reportDate) {
-  if (typeof reportDate !== "string") return 1000; // assume old format if unknown
-  return reportDate >= "2023-01-03" ? 1 : 1000;
-}
-
-function parse13fInformationTable(xml, reportDate) {
-  const mult = valueMultiplierFor(reportDate);
-  // Each holding is one <infoTable>...</infoTable> block. Namespace-agnostic.
-  const blockRe = /<(?:[A-Za-z0-9_]+:)?infoTable>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?infoTable>/gi;
-  const rows = [];
-  for (const m of xml.matchAll(blockRe)) {
-    const block = m[1];
-    const rawValue = xmlChild(block, "value");
-    const shrs = xmlChild(block, "sshPrnamt");
-    const shrsType = xmlChild(block, "sshPrnamtType");
-    const valNum = rawValue != null ? Number(rawValue) : null;
-    rows.push({
-      issuer: xmlChild(block, "nameOfIssuer"),
-      titleOfClass: xmlChild(block, "titleOfClass"),
-      cusip: xmlChild(block, "cusip"),
-      // valueUsd: whole USD regardless of filing era. valueRaw: the XML's
-      // literal value field (in whatever unit that era used) for audit.
-      valueUsd: valNum != null ? valNum * mult : null,
-      valueRaw: valNum,
-      shares: shrs != null ? Number(shrs) : null,
-      sharesOrPrincipalAmountType: shrsType,
-      putCall: xmlChild(block, "putCall"),
-      investmentDiscretion: xmlChild(block, "investmentDiscretion"),
-      votingSole: xmlChild(block, "Sole") != null ? Number(xmlChild(block, "Sole")) : null,
-      votingShared: xmlChild(block, "Shared") != null ? Number(xmlChild(block, "Shared")) : null,
-      votingNone: xmlChild(block, "None") != null ? Number(xmlChild(block, "None")) : null,
-    });
-  }
-  return rows;
-}
 
 // Locate a 13F-HR filing's information table AND report its declared byte size.
 // The size matters to any caller that is not being paid for the read: the
 // largest filers (index complexes with thousands of positions) publish tables
 // in the tens of megabytes, so a free surface must be able to decline the fetch
-// rather than pull it into memory. fetchInformationTableUrl() below keeps the
-// old url-only contract for the paid path.
+// rather than pull it into memory, and the paid path refuses one past
+// EDGAR_13F_MAX_BYTES before reading it (read13fInformationTable below).
 export async function findInformationTable(cikInt, accession) {
   const accDir = accession.replace(/-/g, "");
   const indexUrl = `https://www.sec.gov/Archives/edgar/data/${cikInt}/${accDir}/index.json`;
@@ -809,20 +764,52 @@ export async function findInformationTable(cikInt, accession) {
   return { ...candidates[0], url: `https://www.sec.gov/Archives/edgar/data/${cikInt}/${accDir}/${candidates[0].name}` };
 }
 
-async function fetchInformationTableUrl(cikInt, accession) {
-  const hit = await findInformationTable(cikInt, accession);
-  return hit ? hit.url : null;
+// What one read of a filer-written EDGAR document may hold. Ownership forms,
+// cover pages and index headers are a few kilobytes; a 13F information table
+// is the one large document the kit parses whole, and the largest filers'
+// run to tens of megabytes. A document past its cap is refused (422, never
+// charged) without the rest being read.
+export const EDGAR_XML_MAX_BYTES = Math.max(65_536, Number(process.env.EDGAR_XML_MAX_BYTES) || 4_000_000);
+export const EDGAR_13F_MAX_BYTES = Math.max(1_000_000, Number(process.env.EDGAR_13F_MAX_BYTES) || 64_000_000);
+const mb = (n) => `${(n / 1_000_000).toFixed(1)} MB`;
+function tooLarge(what, size, maxBytes) {
+  return Object.assign(bad(`${what} is ${size != null ? mb(size) : `larger than ${mb(maxBytes)}`}, over the ${mb(maxBytes)} this tool reads`, 422), { tooLarge: true });
 }
 
-async function fetchXmlText(url) {
+/** The bytes of one EDGAR document, at most `maxBytes` of them. Over the cap
+ *  (declared or counted) it is refused, unless `truncate` asks for the first
+ *  `maxBytes` instead; `{ bytes, truncated }`. */
+async function fetchEdgarBytes(url, { maxBytes = EDGAR_XML_MAX_BYTES, truncate = false, what = "The EDGAR XML attachment" } = {}) {
   const safeUrl = await assertPublicUrl(url, { ownUpstream: true });
   const ctx = { label: "EDGAR", step: "XML attachment", timeoutMs: EDGAR_FETCH_TIMEOUT_MS, tag: "[edgar]" };
   const res = await secPaced(() => upstreamFetch(safeUrl, { headers: { "User-Agent": edgarUserAgent(), Accept: "application/xml,text/xml,*/*" } }, ctx));
   if (!res.ok) {
+    discardBody(res);
     if (res.status === 404) throw Object.assign(bad("EDGAR XML attachment not found (filing may not have the expected layout)", 422), { upstreamStatus: 404 });
     throw Object.assign(bad(`EDGAR XML HTTP ${res.status}`, res.status >= 500 ? 502 : 422), { upstreamStatus: res.status });
   }
-  return await bodyUnderDeadline(res.text(), ctx);
+  const declared = declaredLength(res);
+  if (!truncate && declared != null && declared > maxBytes) { discardBody(res); throw tooLarge(what, declared, maxBytes); }
+  const { bytes, truncated } = await bodyUnderDeadline(readBytesCapped(res, maxBytes), ctx);
+  if (truncated && !truncate) throw tooLarge(what, null, maxBytes);
+  return { bytes, truncated };
+}
+
+/** One EDGAR document as text (decoded as Response.text() decodes), capped
+ *  at `maxBytes` (see fetchEdgarBytes). */
+async function fetchXmlText(url, { maxBytes = EDGAR_XML_MAX_BYTES, truncate = false } = {}) {
+  const { bytes } = await fetchEdgarBytes(url, { maxBytes, truncate });
+  return decodeUtf8(bytes);
+}
+
+/** A 13F information table's rows: refused from the size index.json declares
+ *  when it is over `maxBytes`, read under the same cap, parsed in the EDGAR
+ *  parse worker. `table` is findInformationTable's answer. */
+export async function read13fInformationTable(table, reportDate, { maxBytes = EDGAR_13F_MAX_BYTES } = {}) {
+  const what = "This manager's 13F information table";
+  if (table.size > maxBytes) throw tooLarge(what, table.size, maxBytes);
+  const { bytes } = await fetchEdgarBytes(table.url, { maxBytes, what });
+  return parse13fOffThread(bytes, reportDate);
 }
 
 // Key XBRL tags for the company-financials summary tool. Companies may report
@@ -953,7 +940,7 @@ EDGAR_TOOLS.push(
     name: "EDGAR insider trades (Form 4)",
     slug: "edgar-insider-trades",
     category: "data",
-    price: "$0.005",
+    price: "$0.004",
     description:
       "Recent Form 4 insider transactions filed against a company (officer, director, or 10% holder trades). Backed by EDGAR's full-text search (efts.sec.gov) filtered by subject-company CIK - Form 4 is owned by each insider's CIK, not the company's, so this is the only single-call path. ?ticker=AAPL&days=30",
     tags: ["edgar", "sec", "insider", "form-4", "trades", "officers", "directors", "transactions"],
@@ -1015,7 +1002,7 @@ EDGAR_TOOLS.push(
     name: "EDGAR 13F-HR holdings (institutional positions)",
     slug: "edgar-13f-holdings",
     category: "data",
-    price: "$0.005",
+    price: "$0.004",
     description:
       "Top holdings from an institutional investment manager's most recent 13F-HR filing (managers >$100M AUM file quarterly). Parses the standard SEC informationtable.xml attached to the filing - returns issuer, CUSIP, shares, USD value, and voting authority for each position. Sorted by USD value, descending. Source: data.sec.gov + filing archive. ?cik=1067983 (Berkshire) or ?ticker=BRK-B",
     tags: ["edgar", "sec", "13F", "13F-HR", "holdings", "institutional", "fund", "hedge-fund", "portfolio"],
@@ -1249,13 +1236,13 @@ export async function get13fHoldings({ cik, ticker, index = 0 }) {
   const filedDate = recent.filingDate[at];
   const reportDate = recent.reportDate[at];
   const cikInt = parseInt(_cik, 10);
-  const tableUrl = await fetchInformationTableUrl(cikInt, accession);
-  if (!tableUrl) throw bad("13F-HR filing has no informationtable.xml attachment (older filing format?)", 502);
-  const xml = await fetchXmlText(tableUrl);
+  const table = await findInformationTable(cikInt, accession);
+  if (!table) throw bad("13F-HR filing has no informationtable.xml attachment (older filing format?)", 502);
+  const tableUrl = table.url;
   // The SEC's whole-dollars value change is effective for filings SUBMITTED on
   // or after 2023-01-03, so the unit multiplier must key on the FILED date, not
   // the period end (a Q4-2022 report filed in Feb 2023 uses whole dollars).
-  let all = parse13fInformationTable(xml, filedDate);
+  let all = await read13fInformationTable(table, filedDate);
   // The cover page (primary_doc.xml, ~5 KB): confidential treatment means the
   // table is INCOMPLETE by the manager's own declaration, and a later
   // 13F-HR/A "NEW HOLDINGS" amendment carries the omitted rows. Berkshire's
@@ -1270,7 +1257,7 @@ export async function get13fHoldings({ cik, ticker, index = 0 }) {
     const coverA = await settleCover(cikInt, accA);
     const type = String(coverA?.amendmentType || "").toUpperCase();
     let rows = null, tableA = null;
-    try { tableA = await fetchInformationTableUrl(cikInt, accA); if (tableA) rows = parse13fInformationTable(await fetchXmlText(tableA), filedA); } catch { rows = null; }
+    try { const hitA = await findInformationTable(cikInt, accA); tableA = hitA ? hitA.url : null; if (hitA) rows = await read13fInformationTable(hitA, filedA); } catch { rows = null; }
     read.push({ accessionNumber: accA, filedDate: filedA, amendmentType: type || "UNKNOWN", rows, informationTableUrl: tableA });
   }
   const applied = apply13fAmendments(all, read);

@@ -1,0 +1,580 @@
+#!/usr/bin/env node
+// The delivery check on route-and-execute's outside purchases
+// (src/router-people-delivery.js, src/tools/route-execute.js): an answer
+// holding a person's data (a first.last@ address, a person's name field, a
+// person's own line or inbox field, a LinkedIn profile URL) is never handed
+// on. The buyer gets the 5xx a failed seller gets (the x402 middleware
+// settles only a response under 400, so nobody is charged), the seller is
+// never bought from again once two distinct payers' answers held a hit
+// (stored, a verdict word in dispatchEligibility; one payer cannot bar it on
+// one hit) or BAR_MIN_HITS hits from any payers, a payer is never routed to a
+// seller again after its first hit there, paid unscanned answers hold a
+// seller out of dispatch, a credits caller is one payer by its key, a lead
+// list is read in any shape (CSV, TSV, text, arrays) and padded values are
+// read whole, while a company record beside a role passes,
+// what the router sent the seller is an echo and never a hit, and a profile
+// URL in a search result's url field is never a hit by itself,
+// and the event names the seller, route, chain and pattern, never the
+// answer. A business's general inbox (info@, sales@ ...) is delivered.
+// Bounded and linear on 100k-character hostile answers. The operator lifts a
+// bar (POST /__operator/people-delivery/unbar, token-authed), recorded with
+// who, when and the note. Offline: a stub payer and one free boot.
+//
+//   node scripts/test-router-people-delivery.js
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+delete process.env.FREE_MODE;
+const { scanPersonData, personalLocalPart, answerText, SCAN_MAX, DELIVERED_BODY_MAX, UNSCANNED, peopleDataBarred, peopleDeliveryReport, loadPeopleDelivery, barSellerForPeopleData, unbarSellerForPeopleData, __resetPeopleDeliveryForTests } = await import("../src/router-people-delivery.js");
+const people = await import("../src/router-people-delivery.js");
+const { waitUntil } = await import("./lib/wait-until.js");
+const { bootServer } = await import("./lib/boot-server.js");
+const { buildRouteExecuteTool } = await import("../src/tools/route-execute.js");
+const { dispatchEligibility } = await import("../src/dispatch-eligibility.js");
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) pass++; else { fail++; console.log(`FAIL - ${m}`); } };
+
+// --- the scan
+const PERSON = [
+  [{ contacts: [{ email: "jane.doe@acme.com" }] }, "personal_email"],
+  ["Reach j.smith@example.org for pricing", "personal_email"],
+  [{ results: [{ email: "maria_garcia@shop.example" }] }, "personal_email"],
+  [{ first_name: "Jane", company: "Acme" }, "person_name_field"],
+  [{ contactName: "Jane Doe" }, "person_name_field"],
+  [{ people: [{ "full name": "Jane Doe" }] }, "person_name_field"],
+  [{ direct_phone: "+1 (415) 555-0199" }, "direct_contact_field"],
+  [{ mobile: "+44 7700 900123" }, "direct_contact_field"],
+  [{ work_email: "jdoe@acme.com" }, "direct_contact_field"],
+  [{ profile: "https://www.linkedin.com/in/janedoe" }, "linkedin_profile"],
+  [JSON.stringify({ lastName: "Doe" }), "person_name_field"],
+];
+for (const [body, pattern] of PERSON) ok(scanPersonData(body)?.pattern === pattern, `person-shaped: ${JSON.stringify(body).slice(0, 80)} -> ${pattern} (${scanPersonData(body)?.pattern})`);
+const GENERAL = [
+  { company: "Acme", email: "info@acme.com", phone: "+1 415 555 0100", contact_page: "https://acme.com/contact" },
+  { emails: ["sales@acme.com", "support@acme.com", "customer.service@acme.com", "no-reply@acme.com", "press.team@acme.com", "hello@acme.io", "billing@acme.io"] },
+  { name: "Acme Corp", mobile: true, cell: "n/a", linkedin: "https://www.linkedin.com/company/acme" },
+  { email: "jsmith@acme.com" }, // one word: not a first.last shape
+  { records: [{ mx: "mail.acme.com", dmarc: "p=reject" }] },
+  "Domain acme.com: registrar Example Registrar, created 2001.",
+  { work_email: "info@acme.com" },
+];
+for (const body of GENERAL) ok(scanPersonData(body) === null, `a business's general details pass: ${JSON.stringify(body).slice(0, 90)} (${scanPersonData(body)?.pattern})`);
+ok(personalLocalPart("jane.doe") && personalLocalPart("j.smith") && !personalLocalPart("sales.team") && !personalLocalPart("jsmith") && !personalLocalPart("a1.b2") && !personalLocalPart("info"), "the local part reads a name only as two or three name words, none a role inbox word");
+ok(scanPersonData(null) === null && scanPersonData(undefined) === null && scanPersonData(42) === null, "nothing to read is not a hit");
+
+// Bounded and linear: 100k-character hostile answers, as a string and as an
+// object, and a deep answer.
+{
+  const units = ["a", "a.", "a@", "a.b@", "@a.", "\"first_name\":", "\"mobile\": \"1", "linkedin.com/in/", "x".repeat(63) + "@", "a.b.c.d.", "\"contact name\" : \"", "1-"];
+  for (const u of units) {
+    const big = u.repeat(Math.ceil(100_000 / u.length));
+    for (const body of [big, { a: big }, [big, big]]) {
+      const t0 = process.hrtime.bigint();
+      scanPersonData(body);
+      const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+      ok(ms < 50, `a 100k-character ${JSON.stringify(u.slice(0, 20))} answer (${typeof body === "string" ? "text" : "object"}) scans in under 50 ms (${ms.toFixed(1)} ms)`);
+    }
+  }
+  let deep = { v: "jane.doe@acme.com" };
+  for (let i = 0; i < 50_000; i++) deep = { d: deep };
+  const t0 = process.hrtime.bigint();
+  const r = scanPersonData(deep);
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  ok(ms < 200 && r?.pattern === "personal_email", `a 50,000-level answer is walked without recursion (${ms.toFixed(1)} ms, ${r?.pattern})`);
+  ok(answerText({ a: "x".repeat(SCAN_MAX + 10) }).length <= SCAN_MAX, "the scanned text is capped");
+}
+
+// Read in full: filler first cannot hide what follows. Person data placed
+// past 256 KB (the old text budget) in an answer the transport delivers is
+// found, and an answer longer than the scan can read is withheld, never
+// passed as clean.
+{
+  const person = { first_name: "Jane", last_name: "Doe", work_email: "jane.doe@acme.com" };
+  const padded = { filler: "x".repeat(300_000), contact: person };
+  ok(JSON.stringify(padded).length < DELIVERED_BODY_MAX && SCAN_MAX >= 2 * DELIVERED_BODY_MAX, "setup: the padded answer fits the delivered body cap, and the scan reads twice that");
+  ok(["person_name_field", "person_contact"].includes(scanPersonData(padded)?.pattern), `a person's name field past 256 KB of filler is a hit (${scanPersonData(padded)?.pattern})`);
+  const rows = { rows: [...Array.from({ length: 4000 }, (_, i) => ({ sku: `item-${i}`, note: "y".repeat(60) })), { owner: { email: "jane.doe@acme.com" } }] };
+  ok(JSON.stringify(rows).length > 262_144 && scanPersonData(rows)?.pattern === "personal_email", "an address in the last of many records past 256 KB is a hit");
+  ok(scanPersonData("z".repeat(300_000) + " write to jane.doe@acme.com")?.pattern === "personal_email", "a text answer's address past 256 KB is a hit");
+  const huge = { filler: "x".repeat(SCAN_MAX + 1), contact: person };
+  ok(scanPersonData(huge)?.pattern === UNSCANNED && scanPersonData(huge)?.unscanned === true, "an answer longer than the scan reads is withheld as unscanned");
+  ok(scanPersonData("x".repeat(SCAN_MAX + 1))?.pattern === UNSCANNED, "a text answer longer than the scan reads is withheld as unscanned");
+  const wide = Array.from({ length: SCAN_MAX / 2 + 10 }, () => 0);
+  ok(scanPersonData(wide)?.pattern === UNSCANNED, "an answer with more values than the walk visits is withheld as unscanned");
+  ok(scanPersonData({ filler: "x".repeat(300_000), note: "nothing personal" }) === null, "control: a long answer with no person data passes");
+  const t0 = process.hrtime.bigint();
+  scanPersonData({ filler: "a.b@".repeat(Math.floor((DELIVERED_BODY_MAX - 100) / 4)) });
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  ok(ms < 200, `a hostile answer at the delivered body cap scans in bounded time (${ms.toFixed(1)} ms)`);
+}
+
+// --- route-execute: the check on the buy path
+const tier = { slug: "route-execute-max", execPriceUsd: 0.55, underlyingMaxUsd: 0.5 };
+const listing = (n) => ({ seller: `https://seller${n}.example`, slug: `zk-${n}`, name: `ZK prove ${n}`, url: `https://seller${n}.example/api/zk`, route: "/api/zk", method: "POST", price: "$0.05", networks: ["eip155:8453"], tags: ["zk"], description: "Generate a zero-knowledge proof for a circuit." });
+const build = (list, answers) => {
+  const paid = [];
+  const tool = buildRouteExecuteTool({
+    getCatalog: () => ({}), tier, externalEnabled: () => true, judgePeople: async () => null,
+    resolveExternal: async () => list,
+    payExternal: async (url) => { paid.push(url); const a = answers[url]; return typeof a === "function" ? a() : { result: a, quote: { usd: 0.05, network: "eip155:8453" }, receipt: { transaction: "0xTX", network: "eip155:8453" } }; },
+  });
+  return { tool, paid };
+};
+__resetPeopleDeliveryForTests();
+{
+  const A = listing(1);
+  const secret = "jane.doe@acme.com";
+  const { tool, paid } = build([A, listing(2)], { [A.url]: { owner: { email: secret } }, [listing(2).url]: { ok: 1 } });
+  const req = { ip: "198.51.100.1" };
+  let threw = null, out = null;
+  try { out = await tool.handler({ task: "zk proof", include: "external" }, req); } catch (e) { threw = e; }
+  // The x402 middleware runs the handler first and settles only a response
+  // under 400 (CLAUDE.md, settlement ordering): a 5xx here is never charged.
+  ok(out === null && threw?.statusCode === 502, `an answer holding a person's data is not delivered: the buyer gets a 502, which x402 never settles (${threw?.statusCode})`);
+  ok(threw?.committed === true && paid.length === 1, "the seller was paid, so the money stays booked and no other seller is tried");
+  ok(!String(threw?.message).includes(secret), "the refusal does not carry the answer");
+  ok(req.__routerRun?.peopleDataRefused === "delivery" && req.__routerRun?.delivered === false, "the run records the refusal by delivery");
+  await new Promise((r) => setTimeout(r, 20));
+  ok(!peopleDataBarred(A.seller) && peopleDeliveryReport().pending.some((p) => p.seller === "seller1.example" && p.payers === 1), "one payer's hit withholds the answer but does not bar the seller");
+  // The same payer again is not routed to that seller: nothing is paid, and
+  // the next candidate is bought instead (the pair is excluded).
+  {
+    const same = build([A, listing(2)], { [A.url]: { owner: { email: secret } }, [listing(2).url]: { ok: 2 } });
+    const r = await same.tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.1" }).catch(() => null);
+    ok(!same.paid.includes(A.url) && r?.receipt.seller === listing(2).seller, "after a payer's first hit at a seller, that payer is never dispatched there again");
+    const alone = build([A], { [A.url]: { owner: { email: secret } } });
+    let t = null;
+    try { await alone.tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.1" }); } catch (e) { t = e; }
+    ok(alone.paid.length === 0 && t?.statusCode === 409 && !t?.committed, `with no other candidate the same payer is refused before anything is spent (${t?.statusCode})`);
+  }
+  ok(!peopleDataBarred(A.seller), "the same payer's exclusion does not bar the seller for anyone else");
+  // A second, distinct payer's hit bars it.
+  let threw2 = null;
+  try { await build([A], { [A.url]: { owner: { email: secret } } }).tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.2" }); } catch (e) { threw2 = e; }
+  await new Promise((r) => setTimeout(r, 20));
+  ok(threw2?.statusCode === 502, "the second payer's answer is withheld too");
+  ok(peopleDataBarred(A.seller) && peopleDataBarred(A.url) && !peopleDataBarred(listing(2).seller), "two distinct payers' hits bar the seller, no other");
+  const rep = peopleDeliveryReport();
+  ok(rep.sellers.some((s) => s.seller === "seller1.example" && s.pattern === "personal_email"), "the operator view lists the barred seller and the pattern");
+  ok(rep.events.length === 2 && rep.events[0].route === "/api/zk" && rep.events[0].pattern === "personal_email" && rep.events[0].chain && !JSON.stringify(rep).includes(secret)
+    && Object.keys(rep.events[0]).every((k) => ["at", "seller", "route", "pattern", "chain"].includes(k)), "the event holds the seller, route, chain and pattern, never the answer");
+  const v = dispatchEligibility({ routable: true, networks: ["eip155:8453"], settled: 500, payers: 50, priceUsd: 0.05, seller: A.seller });
+  ok(v.eligible === false && v.reason === "people_data_delivered" && v.chains.base?.reason === "people_data_delivered", `dispatchEligibility reads the verdict word (${v.reason})`);
+  // Next time the seller is not bought: the next candidate is.
+  const again = build([A, listing(2)], { [A.url]: { ok: 1 }, [listing(2).url]: { ok: 2 } });
+  const r2 = await again.tool.handler({ task: "zk proof", include: "external" }, {});
+  ok(!again.paid.includes(A.url) && r2.receipt.seller === listing(2).seller, "a barred seller is never bought again; the next is");
+  // Stored: the body read back after memory is cleared bars it again.
+  __resetPeopleDeliveryForTests();
+  ok(!peopleDataBarred(A.seller), "control: cleared memory forgets it");
+  await loadPeopleDelivery();
+  ok(peopleDataBarred(A.seller) && peopleDeliveryReport().events.length === 2, "the stored document restores the bar and the events");
+}
+{
+  // An answer too large to read in full is withheld (a 502, never settled)
+  // and bars no one, from any number of payers.
+  const U = listing(19);
+  const huge = { filler: "x".repeat(SCAN_MAX + 1), contact: { first_name: "Jane" } };
+  for (const ip of ["198.51.100.91", "198.51.100.92"]) {
+    let threw = null, out = null;
+    try { out = await build([U], { [U.url]: huge }).tool.handler({ task: "zk proof", include: "external" }, { ip }); } catch (e) { threw = e; }
+    ok(out === null && threw?.statusCode === 502 && threw?.peopleData === UNSCANNED && /too large to check/.test(threw?.message), `an answer the scan cannot read in full is not delivered (${threw?.statusCode} ${threw?.peopleData})`);
+  }
+  await new Promise((r) => setTimeout(r, 20));
+  ok(!peopleDataBarred(U.seller) && !peopleDeliveryReport().pending.some((p) => p.seller === "seller19.example"), "an unscanned answer never counts toward barring the seller");
+}
+{
+  // A business's general contacts are delivered, untouched.
+  const B = listing(3);
+  const body = { company: "Acme", email: "info@acme.com", phone: "+1 415 555 0100" };
+  const { tool } = build([B], { [B.url]: body });
+  const r = await tool.handler({ task: "zk proof", include: "external" }, {});
+  ok(r.result.email === "info@acme.com" && !peopleDataBarred(B.seller), "a business's general inbox and main phone are delivered and bar no one");
+}
+{
+  // A seller that answered unpaid with a person's data: nothing spent, the
+  // next candidate is tried.
+  const C = listing(4), D = listing(5);
+  const { tool, paid } = build([C, D], { [C.url]: () => ({ result: { contact_name: "Jane Doe" } }), [D.url]: { ok: 5 } });
+  const r = await tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.3" });
+  await new Promise((r) => setTimeout(r, 20));
+  ok(paid.length === 2 && r.receipt.seller === D.seller && !peopleDataBarred(C.seller), "an unpaid answer with a person's data is passed over like a failed seller; one payer does not bar it");
+  await build([C, D], { [C.url]: () => ({ result: { contact_name: "Jane Doe" } }), [D.url]: { ok: 5 } }).tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.4" });
+  await new Promise((r) => setTimeout(r, 20));
+  ok(peopleDataBarred(C.seller), "a second payer's unpaid hit bars it");
+}
+ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no seller host, nothing recorded");
+
+// --- echoes: what the router sent the seller is never a hit; the seller's own
+// person data still is.
+{
+  const sent = (params) => ({ sent: [params] });
+  ok(scanPersonData({ query: "who runs linkedin.com/in/jane-doe", results: [] }, sent({ query: "who runs linkedin.com/in/jane-doe" })) === null, "an echoed query holding a profile URL is not a hit");
+  ok(scanPersonData({ query: "who runs linkedin.com/in/jane-doe", results: [] })?.pattern === "linkedin_profile", "control: the same answer with nothing sent is a hit");
+  ok(scanPersonData({ request: { first_name: "John" }, results: [] }, sent({ first_name: "John" })) === null, "an echoed name field is not a hit");
+  ok(scanPersonData({ input: "john.smith@example.com", valid: true }, sent({ email: "john.smith@example.com" })) === null, "an echoed address is not a hit");
+  ok(scanPersonData({ echo: "find john.smith@example.com now" }, sent({ q: "find john.smith@example.com now" })) === null, "an echoed sentence holding an address is not a hit");
+  ok(scanPersonData({ q: "x" }, { sent: ["https://seller.example/api?q=jane.doe%40acme.com"] }) === null && scanPersonData({ q: "jane.doe@acme.com" }, { sent: ["https://seller.example/api?q=jane.doe%40acme.com"] }) === null, "a query-string value sent to a GET seller is an echo");
+  ok(scanPersonData({ query: "acme", owner: { email: "jane.doe@acme.com" } }, sent({ query: "acme" }))?.pattern === "personal_email", "the seller's own person data beside an echo is still a hit");
+  ok(scanPersonData({ request: { first_name: "John" }, people: [{ first_name: "Mary", last_name: "Major" }] }, sent({ first_name: "John" }))?.pattern === "person_name_field", "a name the seller added is a hit beside an echoed one");
+  ok(scanPersonData({ team: [{ name: "Jane Doe", title: "CEO" }] }, sent({ domain: "acme.com" }))?.pattern === "person_role_record", "a person-and-job record is a hit with params sent");
+  ok(scanPersonData({ team: [{ name: "Jane Doe", title: "CEO" }] }, sent({ q: "Jane Doe" }))?.pattern === "person_role_record", "a record whose name alone the buyer sent is a hit (its job is the seller's)");
+  ok(scanPersonData({ team: [{ name: "Jane Doe", title: "CEO" }] }, sent({ name: "jane doe ", title: "CEO" })) === null, "a record whose name and job the buyer both sent is an echo");
+  ok(scanPersonData({ person: { full_name: "John Smith", job_title: "Chief Executive Officer", company: "Acme" } }, sent({ q: "John Smith" }))?.pattern === "person_role_record", "a buyer's name query does not unlock that person's job");
+  // A name inside a longer value is not an echo; only an address or profile URL is.
+  const blob = "john smith jane doe robert brown alice jones linkedin.com/in/alice-jones";
+  ok(scanPersonData({ contacts: [{ first_name: "Alice", last_name: "Jones", linkedin: "linkedin.com/in/alice-jones" }] }, sent({ q: blob }))?.pattern === "person_name_field", "names inside a sent list of names are not echoes");
+  ok(scanPersonData({ contact: { first_name: "Ann" } }, sent({ q: "annual report" }))?.pattern === "person_name_field", "a short name inside a sent word is not an echo");
+  ok(scanPersonData({ contact: { first_name: "Ann" } }, sent({ q: " ANN " })) === null, "a name equal to a whole sent value is an echo (case and space ignored)");
+  ok(scanPersonData({ query: "jane.doe@acme.com" }, sent({ q: "jane.doe@acme.com" })) === null && scanPersonData({ query: "John Smith" }, sent({ query: "John Smith" })) === null, "control: a seller echoing the buyer's exact query value is not a hit");
+  ok(scanPersonData({ contact: { first_name: "Ann" } }, { sent: [{ q: "x@y.co annual" }] })?.pattern === "person_name_field", "an identifier-shaped sent value does not make a name inside it an echo");
+  // A fragment the buyer sends does not blind the scan.
+  ok(scanPersonData({ owner: { email: "jane.doe@acme.com" } }, sent({ a: ".com", b: "acme", c: "jane" }))?.pattern === "personal_email", "sending fragments of an address does not hide it");
+  ok(scanPersonData({ contact: { first_name: "Mary" } }, sent({ k: "first_name", v: "\"first_name\"" }))?.pattern === "person_name_field", "sending a field name does not hide the field");
+  // A search seller's result list: a profile URL in a url/link field alone is not a hit.
+  const search = { query: "acme robotics", results: [{ title: "Jane Doe - Acme", url: "https://www.linkedin.com/in/janedoe", snippet: "Robotics" }, { title: "Acme", link: "https://acme.example" }] };
+  ok(scanPersonData(search, sent({ query: "acme robotics" })) === null, "a profile URL in a search result's url field alone is not a hit");
+  ok(scanPersonData({ results: [{ href: "https://linkedin.com/in/jdoe" }] }) === null, "a profile URL in a result's href alone is not a hit");
+  ok(scanPersonData({ results: [{ url: "https://www.linkedin.com/in/janedoe", seniority: "director" }] })?.pattern === "linkedin_profile", "a profile URL in a person record is a hit");
+  ok(scanPersonData({ results: [{ title: "x", url: "https://acme.example", note: "jane.doe@acme.com" }] })?.pattern === "personal_email", "a result list with the seller's own address is still a hit");
+  ok(scanPersonData({ results: [{ title: "x", snippet: "see linkedin.com/in/janedoe" }] })?.pattern === "linkedin_profile", "a profile URL in a result's text (not its url field) is a hit");
+  // Bounded: a hostile answer of many echo-shaped matches against many sent strings.
+  const many = Array.from({ length: 32 }, (_, i) => `${"q".repeat(1000)}${i}`);
+  const body = Array.from({ length: 5000 }, (_, i) => `linkedin.com/in/user${i}`).join(" ");
+  const t0 = process.hrtime.bigint();
+  const r = scanPersonData(body, { sent: many });
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  ok(ms < 100 && r?.pattern === "linkedin_profile", `many matches against many sent strings scan in bounded time (${ms.toFixed(1)} ms)`);
+  // Past the containment budget a match is the seller's own: 600 profile URLs
+  // each contained in one long sent string are echoes up to the budget, then a hit.
+  const ids = Array.from({ length: 600 }, (_, i) => `linkedin.com/in/u${i}`);
+  const groups = (list) => { const out = []; for (let i = 0; i < list.length; i += 40) out.push(`see ${list.slice(i, i + 40).join(" ")}`); return out; };
+  const shuffled = (list) => list.map((x, i) => list[(i * 7) % list.length]);
+  ok(scanPersonData(shuffled(ids.slice(0, 400)).join(" "), { sent: groups(ids.slice(0, 400)) }) === null, "control: 400 profile URLs each inside a sent string are all echoes");
+  ok(scanPersonData(shuffled(ids).join(" "), { sent: groups(ids) })?.pattern === "linkedin_profile", "past the containment budget a match is read as the seller's own");
+}
+
+// --- on the buy path: a seller that echoes the buyer's params is delivered
+// and never counted toward a bar.
+{
+  const G = listing(7);
+  const q = "who runs linkedin.com/in/jane-doe, contact jane.doe@acme.com";
+  const { tool } = build([G], { [G.url]: { query: q, request: { first_name: "Jane" }, results: [] } });
+  let out = null, threw = null;
+  try { out = await tool.handler({ task: "zk proof", include: "external", params: { q, first_name: "Jane" } }, { ip: "198.51.100.7" }); } catch (e) { threw = e; }
+  await new Promise((r) => setTimeout(r, 20));
+  ok(out?.result?.query === q && !threw && !peopleDeliveryReport().pending.some((p) => p.seller === "seller7.example"), `an answer echoing the buyer's params is delivered and counts toward no bar (${threw?.statusCode ?? "delivered"})`);
+}
+
+// --- the bar: distinct payers inside the window, stored, bounded.
+{
+  const H = "https://bar-window.example";
+  const day = 24 * 3600 * 1000;
+  const t = Date.parse("2026-11-01T00:00:00Z");
+  ok((await barSellerForPeopleData({ seller: H, route: "/x", pattern: "personal_email", payer: "p1", now: t }))?.barred === false, "one payer: not barred");
+  ok((await barSellerForPeopleData({ seller: H, route: "/x", pattern: "personal_email", payer: "p1", now: t + day }))?.barred === false, "the same payer again: not barred");
+  ok((await barSellerForPeopleData({ seller: H, route: "/x", pattern: "personal_email", payer: "p2", now: t + 40 * day }))?.barred === false, "a second payer after the window: not barred (the first aged out)");
+  ok((await barSellerForPeopleData({ seller: H, route: "/x", pattern: "personal_email", payer: "p3", now: t + 41 * day }))?.barred === true && peopleDataBarred(H), "a second payer inside the window: barred");
+  ok(!JSON.stringify(peopleDeliveryReport()).includes("p3"), "payer keys are never shown");
+  for (let i = 0; i < 700; i++) await barSellerForPeopleData({ seller: `https://many${i}.example`, route: "/x", pattern: "personal_email", payer: "solo" });
+  ok(peopleDeliveryReport().pending.length <= 500, `pending hosts are bounded (${peopleDeliveryReport().pending.length})`);
+}
+
+// --- the operator lifts a bar: recorded with who, when and the note, stored,
+// and the seller is bought from again.
+{
+  const E = listing(6);
+  await barSellerForPeopleData({ seller: E.seller, route: "/api/zk", pattern: "personal_email", payer: "0xaaa" });
+  ok(!peopleDataBarred(E.seller), "one payer's hit alone does not bar");
+  await barSellerForPeopleData({ seller: E.seller, route: "/api/zk", pattern: "personal_email", payer: "0xbbb" });
+  ok(peopleDataBarred(E.seller), "fixture: the seller is barred");
+  const r = await unbarSellerForPeopleData({ seller: E.url, note: "false positive: a sample address in docs", by: "operator-token" });
+  ok(r.ok && r.lifted === true && !peopleDataBarred(E.seller), "the lift unbars the seller");
+  const lift = peopleDeliveryReport().lifts[0];
+  ok(lift?.seller === "seller6.example" && lift.by === "operator-token" && /false positive/.test(lift.note) && !Number.isNaN(Date.parse(lift.at)), "the lift is recorded with who, when and the note");
+  __resetPeopleDeliveryForTests();
+  await loadPeopleDelivery();
+  ok(!peopleDataBarred(E.seller) && peopleDataBarred(listing(1).seller) && peopleDeliveryReport().lifts.length === 1, "stored: a reload keeps the lift and the other bars");
+  const { tool, paid } = build([E], { [E.url]: { ok: 6 } });
+  const out = await tool.handler({ task: "zk proof", include: "external" }, {});
+  ok(paid[0] === E.url && out.receipt.seller === E.seller, "a lifted seller is bought again");
+  ok((await unbarSellerForPeopleData({ seller: "" })).ok === false, "no seller host, nothing lifted");
+}
+
+// --- one payer cannot keep our wallet paying a seller: the pair is excluded
+// after its first hit, and BAR_MIN_HITS hits from any payers bar the seller.
+{
+  const H = "https://one-payer.example";
+  const t = Date.now();
+  const P = "0x1111111111111111111111111111111111111111";
+  ok(typeof people.peopleDataExcluded === "function" && typeof people.BAR_MIN_HITS === "number" && people.BAR_MIN_HITS >= 2, `the module states its pair exclusion and hit bar (BAR_MIN_HITS ${people.BAR_MIN_HITS})`);
+  await barSellerForPeopleData({ seller: H, route: "/x", pattern: "personal_email", payer: P, now: t });
+  ok(people.peopleDataExcluded?.(H, P) === true && people.peopleDataExcluded?.(H, "0x2222222222222222222222222222222222222222") === false, "after one payer's first hit that payer is excluded from the seller, and another payer is not");
+  ok(!peopleDataBarred(H), "one hit bars no one");
+  for (let i = 1; i < (people.BAR_MIN_HITS || 3); i++) await barSellerForPeopleData({ seller: H, route: "/x", pattern: "personal_email", payer: P, now: t + i });
+  ok(peopleDataBarred(H), `${people.BAR_MIN_HITS} hits from one payer (calls in flight together) bar the seller`);
+  __resetPeopleDeliveryForTests();
+  await loadPeopleDelivery();
+  ok(people.peopleDataExcluded?.(H, P) === true && peopleDataBarred(H), "the pair and the bar are read back from the shared store");
+  // Control: an honest seller with no hits keeps being dispatched to every payer.
+  const K = listing(30);
+  let bought = 0;
+  for (let i = 0; i < 6; i++) { const b = build([K], { [K.url]: { ok: i } }); const r = await b.tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.30" }).catch(() => null); if (r?.receipt.seller === K.seller) bought++; }
+  ok(bought === 6 && !people.peopleDataExcluded?.(K.seller, "ip:198.51.100.30") && !peopleDataBarred(K.seller), "control: an honest seller with no hits is bought on every call");
+}
+// Echoed buyer input never counts: no pair, no hit, the payer is dispatched again.
+{
+  const G = listing(31);
+  const q = "contact jane.doe@acme.com";
+  let delivered = 0;
+  for (let i = 0; i < 3; i++) {
+    const b = build([G], { [G.url]: { query: q, results: [] } });
+    const r = await b.tool.handler({ task: "zk proof", include: "external", params: { q } }, { ip: "198.51.100.31" }).catch(() => null);
+    if (r?.result?.query === q && b.paid.includes(G.url)) delivered++;
+  }
+  ok(delivered === 3 && !people.peopleDataExcluded?.(G.seller, "ip:198.51.100.31") && !peopleDeliveryReport().pending.some((p) => p.seller === "seller31.example"), "an echo of the buyer's input excludes no pair and counts toward no bar");
+}
+// Paid unscanned refusals hold the seller out of dispatch after UNSCANNED_MAX.
+{
+  const U = listing(32), N = listing(33);
+  const huge = { filler: "x".repeat(SCAN_MAX + 1) };
+  const max = people.UNSCANNED_MAX || 3;
+  for (let i = 0; i < max; i++) {
+    let threw = null;
+    try { await build([U], { [U.url]: huge }).tool.handler({ task: "zk proof", include: "external" }, { ip: `198.51.100.${40 + i}` }); } catch (e) { threw = e; }
+    ok(threw?.statusCode === 502 && threw?.peopleData === UNSCANNED, `paid unscanned answer ${i + 1} is withheld`);
+  }
+  ok(await waitUntil(() => people.unscannedHeld?.(U.seller) === true, { deadlineMs: 5000 }), `after ${max} paid unscanned answers the seller is held out of dispatch`);
+  const b = build([U, N], { [U.url]: huge, [N.url]: { ok: 33 } });
+  const r = await b.tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.49" }).catch(() => null);
+  ok(!b.paid.includes(U.url) && r?.receipt.seller === N.seller, "a held seller is not paid again; the next candidate is bought");
+  ok(!peopleDataBarred(U.seller), "unscanned answers never bar the seller for people data");
+  // Control: an unpaid unscanned answer counts against nothing.
+  const V = listing(34);
+  for (let i = 0; i < max + 1; i++) { try { await build([V], { [V.url]: () => ({ result: huge }) }).tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.50" }); } catch { /* the 502 */ } }
+  ok(!people.unscannedHeld?.(V.seller), "control: unpaid unscanned answers hold nothing");
+}
+// A number is read by a bounded text: an array of 1e20 under the delivery
+// cap is read in full.
+{
+  const n = Math.floor(DELIVERED_BODY_MAX / 5) - 2;
+  const src = "[" + Array(n).fill("1e20").join(",") + "]";
+  ok(src.length <= DELIVERED_BODY_MAX, `setup: the 1e20 array is under the delivery cap (${src.length})`);
+  ok(scanPersonData(JSON.parse(src)) === null, `an array of 1e20 under the delivery cap is scanned in full, not withheld (${scanPersonData(JSON.parse(src))?.pattern ?? "null"})`);
+  ok(scanPersonData([...JSON.parse(src).slice(0, 1000), { owner: { email: "jane.doe@acme.com" } }])?.pattern === "personal_email", "control: a person's address after the numbers is still a hit");
+}
+// A credits caller is one payer by its key, across IPs; two keys are two.
+{
+  const C1 = listing(35), C2 = listing(36);
+  const ans = { owner: { email: "jane.doe@acme.com" } };
+  try { await build([C1], { [C1.url]: ans }).tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.60", creditsSettled: true, creditsKeyId: "ck_one" }); } catch { /* the 502 */ }
+  const b = build([C1], { [C1.url]: ans });
+  let threw = null;
+  try { await b.tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.61", creditsSettled: true, creditsKeyId: "ck_one" }); } catch (e) { threw = e; }
+  ok(b.paid.length === 0 && threw?.statusCode === 409 && !peopleDataBarred(C1.seller), `one credits key from a second IP is the same payer: excluded, nothing paid, and the seller is not barred (${threw?.statusCode})`);
+  for (const key of ["ck_a", "ck_b"]) { try { await build([C2], { [C2.url]: ans }).tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.62", creditsSettled: true, creditsKeyId: key }); } catch { /* the 502 */ } }
+  ok(await waitUntil(() => peopleDataBarred(C2.seller), { deadlineMs: 5000 }), "two credits keys behind one IP are two payers");
+}
+// Any shape of lead list is read: CSV, TSV, plain text, arrays of values.
+{
+  const csv = "name,title,phone\nJane Doe,VP Sales,+1 415 555 0199\nJohn Roe,CTO,+1 415 555 0123\n";
+  ok(scanPersonData({ raw: csv })?.pattern === "person_role_row", `a CSV lead list wrapped as raw text is withheld (${scanPersonData({ raw: csv })?.pattern})`);
+  ok(scanPersonData(csv.replace(/,/g, "\t"))?.pattern === "person_role_row", "a TSV lead list is withheld");
+  ok(["person_role_row", "person_contact"].includes(scanPersonData("Leads:\nJane Doe - Head of Marketing - jdoe@acme.example\n")?.pattern), "a plain-text lead line is withheld");
+  ok(scanPersonData({ rows: [["Jane Doe", "Chief Financial Officer", "(415) 555-0142"]] })?.pattern === "person_role_row", "an array-of-values row is withheld");
+  ok(scanPersonData({ r: [{ a: "Jane Doe", b: "Director of Ops", c: "919-555-0142" }] })?.pattern === "person_role_row", "a record whose keys say nothing is read by its values");
+  // Padded values are read whole.
+  const pad = " ".repeat(120);
+  ok(["direct_contact_field", "person_role_row"].includes(scanPersonData({ team: [{ name: `Jane Doe${pad}`, title: "CEO", mobile: `${pad}+1 415 555 0199` }] })?.pattern), "a padded direct line is read past 80 characters");
+  ok(scanPersonData({ contact: { first_name: `Jane${"\u200b".repeat(100)}` } })?.pattern === "person_name_field", "a padded name field is read past 80 characters");
+  ok(scanPersonData({ contact: { work: "x", mobile: `${"\u200b".repeat(90)}+1 415 555 0199` } })?.pattern === "direct_contact_field", "a padded direct line field alone is read past 80 characters");
+  ok(scanPersonData({ team: [{ name: `Jane Doe${pad}`, title: `${pad}Chief Executive Officer` }] })?.pattern === "person_role_record", "a padded name beside a padded job is still a record");
+  ok(scanPersonData({ team: [{ name: `Jane Doe${".".repeat(100)}`, role: "Founder", phone: `+1 415 555 0199${" ".repeat(90)}` }] })?.pattern === "person_role_row", "a name padded with visible filler is read as a name");
+  ok(scanPersonData({ product: { name: "Acme Robotics", title: "Senior Engineering Manager toolkit for teams that build robots in factories and warehouses everywhere" } }) === null, "control: a long genuine title beside a company name passes");
+  // Company records beside a role are not people.
+  const partners = { partners: [{ name: "Acme Corp", role: "Partner", phone: "+1 919 555 0100" }, { name: "Blue Ridge Holdings", role: "Principal Partner", email: "info@blueridge.example" }] };
+  ok(scanPersonData(partners) === null, `control: a company partner list is delivered (${scanPersonData(partners)?.pattern ?? "delivered"})`);
+  ok(scanPersonData({ contact_name: "Sales Department", phone: "+1 919 555 0100" }) === null, "control: a contact name holding a department passes");
+  ok(scanPersonData({ name: "Acme Corp", title: "Founding Partner" }) === null, "control: a company name beside a job word is not a person");
+  // A weak hit (a name beside a job only) is withheld and excludes the pair,
+  // but two payers do not bar the seller.
+  const W = listing(37);
+  const weakAns = { team: [{ name: "Jane Doe", title: "CEO" }] };
+  ok(scanPersonData(weakAns)?.weak === true, "a name beside a job alone is a weak hit");
+  for (const ip of ["198.51.100.70", "198.51.100.71"]) { try { await build([W], { [W.url]: weakAns }).tool.handler({ task: "zk proof", include: "external" }, { ip }); } catch { /* the 502 */ } }
+  ok(await waitUntil(() => people.peopleDataExcluded?.(W.seller, "ip:198.51.100.71") === true, { deadlineMs: 5000 }) && !peopleDataBarred(W.seller), "two payers' weak hits exclude each pair and do not bar the seller");
+  const P2 = listing(38);
+  const okd = await build([P2], { [P2.url]: partners }).tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.72" }).catch(() => null);
+  ok(okd?.result?.partners?.length === 2 && !peopleDataBarred(P2.seller) && !people.peopleDataExcluded?.(P2.seller, "ip:198.51.100.72"), "control: a partner directory's answer is delivered and bars nothing");
+  for (let i = 0; i < 25; i++) await barSellerForPeopleData({ seller: "https://weak-many.example", route: "/x", pattern: "person_role_record", payer: `w${i}`, weak: true });
+  ok(!peopleDataBarred("https://weak-many.example") && people.peopleDataExcluded?.("https://weak-many.example", "w3") === true, "weak hits from 25 payers never bar the seller; each payer's pair is still excluded");
+  ok(people.BAR_MIN_WEAK_HITS === undefined, "no weak-hit bar threshold is left");
+}
+
+// --- an excluded pair or a held seller is a candidate filter: the buyer is
+// served by the next eligible seller even past the resolver's limit, and is
+// refused uncharged only when no other seller is eligible.
+{
+  const buildLimited = (list, answers) => {
+    const paid = [];
+    const tool = buildRouteExecuteTool({
+      getCatalog: () => ({}), tier, externalEnabled: () => true, judgePeople: async () => null,
+      resolveExternal: async (_t, { limit = 1 } = {}) => list.slice(0, limit),
+      payExternal: async (url) => { paid.push(url); return { result: answers[url] ?? { ok: 1 }, quote: { usd: 0.05, network: "eip155:8453" }, receipt: { transaction: "0xTX", network: "eip155:8453" } }; },
+    });
+    return { tool, paid };
+  };
+  const ip = "198.51.100.80";
+  const ex = [listing(40), listing(41), listing(42)];
+  for (const L of ex) await barSellerForPeopleData({ seller: L.seller, route: "/api/zk", pattern: "personal_email", payer: `ip:${ip}` });
+  const S = listing(43);
+  const b = buildLimited([...ex, S], { [S.url]: { ok: 43 } });
+  const r = await b.tool.handler({ task: "zk proof", include: "external" }, { ip }).catch((e) => e);
+  ok(r?.receipt?.seller === S.seller && b.paid.length === 1 && b.paid[0] === S.url, `a payer excluded from the first sellers the resolver ranks is served by the next eligible one (${r?.receipt?.seller ?? r?.statusCode})`);
+  // Control: another payer is offered the same sellers in the same order.
+  const o = buildLimited([...ex, S], {});
+  const ro = await o.tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.81" }).catch((e) => e);
+  ok(ro?.receipt?.seller === ex[0].seller && o.paid[0] === ex[0].url, "control: a payer with no exclusion is served by the first-ranked seller");
+  // Held for unscanned answers: the same filter.
+  const held = [listing(44), listing(45), listing(46)];
+  for (const L of held) for (let i = 0; i < (people.UNSCANNED_MAX || 3); i++) await people.noteUnscannedAnswer({ seller: L.seller });
+  const T = listing(47);
+  const h = buildLimited([...held, T], { [T.url]: { ok: 47 } });
+  const rh = await h.tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.82" }).catch((e) => e);
+  ok(rh?.receipt?.seller === T.seller && h.paid.length === 1, `sellers held for unscanned answers are passed over for the next eligible one (${rh?.receipt?.seller ?? rh?.statusCode})`);
+  // No other seller: the uncharged no-eligible-seller answer, which names
+  // neither the exclusion nor personal data.
+  const n = buildLimited([ex[0]], {});
+  const rn = await n.tool.handler({ task: "zk proof", include: "external" }, { ip }).catch((e) => e);
+  ok(n.paid.length === 0 && rn?.statusCode === 409 && !rn?.committed && /No external seller is eligible/.test(rn?.message) && !/personal|this payer/i.test(rn?.message), `with no other seller the refusal is the uncharged no-eligible-seller answer (${rn?.statusCode}: ${String(rn?.message).slice(0, 80)})`);
+}
+
+// --- rows of any width, numbers as cells, keys with a leading word, and
+// keys read whole.
+{
+  const filler = Array.from({ length: 80 }, (_, i) => `note ${i}`);
+  ok(scanPersonData({ rows: [["Jane Doe", ...filler, "VP Sales", "+1 415 555 0199"]] })?.pattern === "person_role_row", `a row padded past 64 cells is read as a row (${scanPersonData({ rows: [["Jane Doe", ...filler, "VP Sales", "+1 415 555 0199"]] })?.pattern})`);
+  const wide = { a: "Jane Doe" }; for (let i = 0; i < 70; i++) wide[`k${i}`] = `v${i}`; wide.b = "Director of Ops"; wide.c = "919-555-0142";
+  ok(scanPersonData({ r: [wide] })?.pattern === "person_role_row", "a record with 70 keys that say nothing is read by its values");
+  ok(scanPersonData({ rows: [["Jane Doe", "Director of Ops", 9195550142]] })?.pattern === "person_role_row", "a phone sent as a JSON number is a row cell");
+  ok(scanPersonData({ r: [{ a: "Jane Doe", b: "Chief Financial Officer", c: 14155550199 }] })?.pattern === "person_role_row", "a record's number phone is a row cell");
+  ok(scanPersonData({ rows: [["Widget", "blue", 9195550142]] }) === null, "control: a row of a product, a color and a number passes");
+  ok(scanPersonData({ lead: { contact_first_name: "Jane" } })?.pattern === "person_name_field", "a name field with a leading word is read");
+  ok(scanPersonData({ lead: { xxxxxfirst_name: "Jane" } })?.pattern === "person_name_field", "a glued name field is read");
+  ok(scanPersonData({ lead: { "  first_name  ": "Jane" } })?.pattern === "person_name_field", "a padded name key is read");
+  ok(scanPersonData({ lead: { lead_mobile: "+1 415 555 0199" } })?.pattern === "direct_contact_field", "a line field with a leading word is read");
+  ok(scanPersonData({ lead: { leadMobile: "+1 415 555 0199" } })?.pattern === "direct_contact_field", "a camelCase line field is read");
+  ok(scanPersonData({ lead: { [`${"​".repeat(90)}mobile`]: "+1 415 555 0199" } })?.pattern === "direct_contact_field", "a key padded with invisible characters past 80 is read whole");
+  ok(scanPersonData({ lead: { [`${"x".repeat(100)}_first_name`]: "Jane" } })?.pattern === "person_name_field", "a key longer than 80 characters is read whole, not clipped");
+  ok(scanPersonData({ team: [{ lead_name: "Jane Doe", lead_title: "Chief Executive Officer" }] })?.pattern === "person_role_record", "a person and job under prefixed keys is a record");
+  // Controls: business keys and words.
+  ok(scanPersonData({ office_mobile: "+1 919 555 0100", company: "Acme" }) === null, "control: an office line is a business's");
+  ok(scanPersonData({ vehicle: { automobile: "VIN 1234567890" } }) === null, "control: a key holding the word inside another word is not a line field");
+  ok(scanPersonData({ company_name: "Blue Ridge", company_title: "Managing Partner" }) === null, "control: a company name and title under business keys pass");
+  ok(scanPersonData({ items: [{ product_name: "Model Seven", subtitle: "Senior Engineer kit" }] }) === null, "control: a product name and subtitle pass");
+  ok(scanPersonData({ directory: [{ name: "Acme Holdings", role: "Partner", phone: 19195550100 }, { name: "Blue Ridge Group", role: "Principal Partner", phone: "+1 828 555 0100" }] }) === null, "control: a partner directory with number phones passes");
+  // Bounded: a hostile wide answer at the delivered cap.
+  const tW = process.hrtime.bigint();
+  const big = Array.from({ length: Math.floor(DELIVERED_BODY_MAX / 12) }, (_, i) => (i % 3 === 0 ? "Aa Bb" : i % 3 === 1 ? "manager" : 1234567));
+  scanPersonData(big);
+  const keys = {}; for (let i = 0; i < 20000; i++) keys[`${"a_".repeat(10)}${i}cell`] = "x";
+  scanPersonData(keys);
+  const msW = Number(process.hrtime.bigint() - tW) / 1e6;
+  ok(msW < 400, `wide rows and long keys at the delivered cap scan in bounded time (${msW.toFixed(1)} ms)`);
+}
+
+// --- a lead record read as a structure: a person identifier beside a
+// contact channel wherever they sit, under a hard work budget.
+{
+  const lead = (r) => ["person_role_row", "person_contact"].includes(r?.pattern);
+  // Job words a closed executive list missed.
+  for (const job of ["Owner", "Accountant", "Broker", "Real Estate Agent", "Nurse", "Bookkeeper"]) {
+    ok(lead(scanPersonData({ rows: [["Jane Doe", job, "+1 919 555 0142"]] })), `a row titled ${job} is a lead record`);
+  }
+  // Split across sibling nodes.
+  ok(lead(scanPersonData([{ name: "Jane Doe" }, { title: "VP Engineering" }, { phone: "+1 555 123 4567" }])), "a record split across sibling nodes is read as one");
+  ok(lead(scanPersonData({ a: [{ v: "Jane Doe" }], b: [{ v: "Owner" }], c: [{ v: 9195550142 }] })), "pieces in nested siblings are read together");
+  // Keyed by the person's name.
+  ok(lead(scanPersonData({ "Jane Doe": { title: "Owner", phone: "+1 415 555 0199" } })), "a list keyed by a person's name is read by its keys");
+  ok(lead(scanPersonData({ leads: { "Jane Doe": ["Broker", "+1 415 555 0199"], "John Roe": ["Agent", "+1 415 555 0123"] } })), "a key naming a person beside array values is read");
+  // A name split across cells.
+  ok(lead(scanPersonData({ rows: [["Jane", "Doe", "Director", "+1 919 555 0142"]] })), "a first and a last column make a name");
+  ok(lead(scanPersonData({ rows: [{ f: "Jane", l: "Doe", r: "Owner", t: "+1 919 555 0142" }] })), "first and last fields under bare keys make a name");
+  ok(lead(scanPersonData('"Doe, Jane",Owner,+1 919 555 0142\n')), "a quoted Last, First cell in CSV is a name");
+  ok(lead(scanPersonData({ rows: [["Doe, Jane", "Chief of Staff", "+1 919 555 0142"]] })), "a Last, First value is a name");
+  // A person's own address carries the name, with no job at all.
+  ok(scanPersonData({ people: [{ n: "Jane Doe", e: "jdoe@acme.example" }] })?.pattern === "person_contact", "a name beside an address holding that name is a lead record");
+  // Echoes stay echoes.
+  ok(scanPersonData({ rows: [["Jane Doe", "Owner", "+1 919 555 0142"]] }, { sent: [{ name: "Jane Doe", title: "Owner" }] }) === null, "control: a row whose name and job the buyer sent is an echo");
+  // CONTROLS: business directories, partner lists, product rows deliver.
+  const controls = [
+    [{ name: "Blue Ridge Bakery", category: "Bakery", phone: "+1 828 555 0100", email: "orders@blueridgebakery.example" }, { name: "Sunny Side Cafe", phone: "+1 828 555 0101", email: "info@sunnyside.example" }],
+    { partners: [{ name: "Acme Holdings", role: "Partner", phone: 19195550100 }, { name: "Blue Ridge Group", role: "Reseller", email: "sales@blueridge.example" }] },
+    { rows: [["Widget", "blue", 9195550142], ["Gadget", "red", 9195550143]] },
+    { company: "Acme Robotics Inc", main_phone: "+1 919 555 0100", office_email: "hello@acme.example", hq: "Raleigh, NC" },
+    { results: [{ title: "Best bakeries in Asheville", url: "https://example.com/list", snippet: "Call 828-555-0100 for orders" }] },
+    { name: "Sunny Side", email: "sunny@sunnyside.example", phone: "+1 828 555 0102" },
+    { stores: { "Main Street": { phone: "+1 828 555 0103", manager_on_duty: true } } },
+  ];
+  for (const [i, c] of controls.entries()) ok(scanPersonData(c) === null, `control ${i + 1}: a business answer is delivered (${scanPersonData(c)?.pattern ?? "delivered"})`);
+  // The work budget: an answer whose scan would pass it is unscanned (withheld,
+  // uncharged, counted toward the unscanned hold when paid), never clean.
+  const r = scanPersonData({ rows: Array.from({ length: 500 }, () => ["x", "y", "z"]) }, { workMax: 1000 });
+  ok(r?.pattern === UNSCANNED && r?.unscanned === true && r?.budget === true, `an answer past the work budget is withheld as unscanned (${JSON.stringify(r)})`);
+  ok(typeof people.SCAN_WORK_MAX === "number" && people.SCAN_WORK_MAX > 0, "the work budget is stated");
+  // Bounded: the hostile shape that cost seconds, and the widest legitimate
+  // shapes, at the delivery cap, each inside the budget and well under it in time.
+  const M = DELIVERED_BODY_MAX;
+  const fillTo = (u) => u.repeat(Math.floor((M - 8) / u.length));
+  const atCells = (() => { const c = ("a".repeat(60) + "@").repeat(7).slice(0, 400); return Array.from({ length: Math.floor((M - 4) / 403) }, () => c); })();
+  const shapes = { atCells, csvTiny: fillTo("A,"), tinyStrArr: Array.from({ length: Math.floor(M / 4) }, () => "a"), tinyKeys: Object.fromEntries(Array.from({ length: Math.floor(M / 8) }, (_, i) => [i.toString(36), 1])), names: Array.from({ length: Math.floor(M / 8) }, () => "Aa Bb"), numbers: Array.from({ length: Math.floor(M / 8) }, () => 1234567) };
+  for (const [k, b] of Object.entries(shapes)) {
+    let units = 0;
+    const t0 = process.hrtime.bigint();
+    const res = scanPersonData(b, { onWork: (u) => { units = u; } });
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    ok(!res?.budget && units <= people.SCAN_WORK_MAX && ms < 250, `${k} at the delivery cap scans inside the budget (${(units / 1e6).toFixed(1)} of ${(people.SCAN_WORK_MAX / 1e6).toFixed(1)} M units, ${ms.toFixed(1)} ms)`);
+  }
+}
+
+// --- a lead record inside running text is withheld but weak (never bars);
+// a structured lead list is strong.
+{
+  const article = { headline: "Bakery expands downtown", body: "The shop opens Monday. John Smith, manager of Blue Ridge Bakery, said orders can be placed by phone, call 828-555-0100, starting this week.\nThe owners plan a second site next year." };
+  const hit = scanPersonData(article);
+  ok(hit?.pattern === "person_role_row" && hit?.weak === true, `a lead sentence inside an article is withheld as a weak hit (${JSON.stringify(hit)})`);
+  const A = listing(60);
+  for (let i = 0; i < 6; i++) {
+    let threw = null;
+    try { await build([A], { [A.url]: article }).tool.handler({ task: "zk proof", include: "external" }, { ip: `198.51.100.${120 + i}` }); } catch (e) { threw = e; }
+    ok(threw?.statusCode === 502, `the article answer is withheld for payer ${i + 1}`);
+  }
+  ok(await waitUntil(() => people.peopleDataExcluded?.(A.seller, "ip:198.51.100.125") === true, { deadlineMs: 5000 }) && !peopleDataBarred(A.seller), "six payers' article hits exclude each payer and never bar the content seller");
+  const csv = "name,title,phone\nJane Doe,Owner,+1 919 555 0142\nJohn Roe,Broker,+1 919 555 0143\nAnn Lee,Accountant,+1 919 555 0144\n";
+  const c = scanPersonData({ raw: csv });
+  ok(c?.pattern === "person_role_row" && !c?.weak, `a three-row CSV lead list is a strong hit (${JSON.stringify(c)})`);
+  const B = listing(61);
+  for (const ip of ["198.51.100.130", "198.51.100.131"]) { try { await build([B], { [B.url]: { raw: csv } }).tool.handler({ task: "zk proof", include: "external" }, { ip }); } catch { /* the 502 */ } }
+  ok(await waitUntil(() => peopleDataBarred(B.seller), { deadlineMs: 5000 }), "a three-row CSV lead list from two payers bars the seller");
+}
+
+// --- the operator route, on a booted server: token-authed (404 without),
+// 400 without a seller, 200 with the lift in the operator view.
+{
+  const TOKEN = "people-delivery-operator-token-0123456789";
+  const srv = await bootServer({ env: { FREE_MODE: "true", AGENT402_OPERATOR_TOKEN: TOKEN, X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off" } });
+  try {
+    const post = (body, headers = {}) => fetch(`${srv.url}/__operator/people-delivery/unbar`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+    const auth = { "x-operator-token": TOKEN };
+    ok((await post({ seller: "https://seller9.example", note: "x" })).status === 404, "without the token the route answers 404");
+    ok((await post({ note: "x" }, auth)).status === 400, "without a seller it answers 400");
+    const r = await post({ seller: "https://seller9.example", note: "reviewed" }, auth);
+    const j = await r.json();
+    ok(r.status === 200 && j.ok === true && j.lift?.by === "operator-token" && j.lift.note === "reviewed", `with the token the lift is made and recorded (${r.status})`);
+    const view = await (await fetch(`${srv.url}/__operator/people-delivery.json`, { headers: auth })).json();
+    ok(view.lifts?.some((l) => l.seller === "seller9.example" && l.note === "reviewed"), "the operator view lists the lift");
+    ok((await fetch(`${srv.url}/__operator/people-delivery.json`)).status === 404, "the operator view answers 404 without the token");
+  } finally { await srv.stop(); }
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

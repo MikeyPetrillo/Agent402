@@ -29,6 +29,7 @@ import dnsPromises from "node:dns/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { stubGuardResolver, oneV4 } from "./lib/guard-resolver-stub.js";
 import { isHost } from "./lib/url-host.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 process.env.DATABENTO_API_KEY = "db-test-key-not-real";
 process.env.STOCK_DATA_PROVIDER = "databento";
@@ -110,9 +111,8 @@ try {
   up.rangeFail = 1;
   const r0 = up.range;
   ok(db.startQuoteWarmer() === true, "the warmer starts");
-  let retried = false;
-  for (let i = 0; i < 100 && !retried; i++) { await sleep(50); const st = db.quoteWarmerStatus(); retried = up.range - r0 >= 2 && st.range != null && st.lastTick && st.lastTick.skipped === null; }
-  ok(retried, `a failed boot read is retried within the retry delay and lands (range reads ${up.range - r0}, last tick ${JSON.stringify(db.quoteWarmerStatus().lastTick)})`);
+  const retried = await waitUntil(() => { const st = db.quoteWarmerStatus(); return !!(up.range - r0 >= 2 && st.range != null && st.lastTick && st.lastTick.skipped === null); }, { stepMs: 50 });
+  ok(retried, `a failed boot read is retried within the retry delay and lands inside the 60 s deadline, far under the 15-minute refresh (range reads ${up.range - r0}, last tick ${JSON.stringify(db.quoteWarmerStatus().lastTick)})`);
   db.stopQuoteWarmer();
   up.rangeFail = 0;
 

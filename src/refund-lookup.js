@@ -24,7 +24,7 @@
 // own status and amount, and leads with the one furthest from repaid. The
 // nonce is never shown and is never a lookup key: the buyer holds the tx.
 import { refundsByTransaction } from "./refund-ledger.js";
-import { publicRefundStatus } from "./refund-status-word.js";
+import { publicRefundStatus, REFUND_LEAD_ORDER, PUBLIC_REFUND_STATUSES } from "./refund-status-word.js";
 
 const KEYED_EVIDENCE = /^(0x[0-9a-fA-F]{64})#0x[0-9a-fA-F]{64}$/;
 /** The settlement transaction a ledger row's evidence names: the evidence
@@ -142,12 +142,10 @@ export function publicRefundView(tx, row, rows = row ? [row] : []) {
   };
 }
 
-// The row an answer leads with: the one furthest from repaid, so a
-// transaction with a debt still owed never reads as settled.
-const LEAD_ORDER = ["owed", "sending", "blocked", "remitted", "paid", "void"];
-/** Every status a lookup answer can carry for a recorded refund, as the
- *  answer names it (`none` aside): the list every published surface gives. */
-export const PUBLIC_REFUND_STATUSES = Object.freeze(LEAD_ORDER.map(publicStatusOf));
+// The row an answer leads with, and the public status list, live in
+// src/refund-status-word.js (an import-free leaf the FAQ page reads too).
+const LEAD_ORDER = REFUND_LEAD_ORDER;
+export { PUBLIC_REFUND_STATUSES };
 
 /** Look one presented transaction up. Throws a 400 for input that is not one
  *  transaction hash; otherwise always answers the same shape. */

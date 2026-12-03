@@ -24,6 +24,13 @@ if (!process.env.REDIS_URL) {
 }
 
 const { createReplayGuard, paymentReplayKey } = await import("../src/replay-guard.js");
+// The earlier key names end on dates (LEGACY_NONCE_TWIN_ENDS,
+// LEGACY_BARE_ENTRY_ENDS). This suite's deploy-window cases read them
+// against a clock before both (scripts/test-replay-guard.js drives it across each).
+{
+  const { setLegacyNameClockForTest, LEGACY_NONCE_TWIN_ENDS } = await import("../src/replay-guard.js");
+  setLegacyNameClockForTest(() => Date.parse(LEGACY_NONCE_TWIN_ENDS) - 1);
+}
 const { getSharedRedisClient, __setTestClient } = await import("../src/shared-limit.js");
 
 let pass = 0, fail = 0;

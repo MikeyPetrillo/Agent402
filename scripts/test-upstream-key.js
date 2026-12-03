@@ -40,6 +40,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { servedChangelogText, CHANGELOG_PATHS } from "./lib/changelog-text.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -86,7 +87,7 @@ const uk = await import("../src/upstream-key.js");
   const serverSrc = serverSource();
   const mounts = [...serverSrc.matchAll(/^(?:if \([A-Z_]+\) )?app\.use\(([^\n]*)$/gm)].map((m) => m[1]);
   const at = mounts.findIndex((m) => m.startsWith("upstreamKeyIntake()"));
-  ok(at >= 1 && mounts[at - 1].startsWith("stripMcpMarker)") && mounts.slice(0, at).every((m) => m.startsWith("stripMcpMarker)") || m.startsWith("paymentRequiredCompactMiddleware()")), `server.js removes the key right after the connector's marker strip: nothing else is mounted before it but the compact-header hook (${mounts.slice(0, at + 1).map((m) => m.slice(0, 32)).join(" | ")})`);
+  ok(at >= 1 && mounts[at - 1].startsWith("stripMcpMarker)") && mounts.slice(0, at).every((m) => m.startsWith("stripMcpMarker)") || m.startsWith("paymentRequiredCompactMiddleware()") || m.startsWith("offerSignerMiddleware(")), `server.js removes the key right after the connector's marker strip: nothing else is mounted before it but the two response-header hooks, the compact header and the offer signer, which read no request header (${mounts.slice(0, at + 1).map((m) => m.slice(0, 32)).join(" | ")})`);
   // Neither of the two reads a request's headers as a whole, names this header, or logs.
   for (const f of ["../src/mcp-loopback.js", "../src/payment-required-compact.js"]) {
     const code = readFileSync(new URL(f, import.meta.url), "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
@@ -298,7 +299,7 @@ const boot = (st, state) => bootServer({ stores: false, readyPath: "/health", ar
 try {
   srv = await boot(stores, "on");
   const B = srv.url;
-  for (let i = 0; i < 120; i++) { const r = await fetch(`${B}/api/hash`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null); if (r?.status === 402) break; await sleep(250); }
+  await waitUntil(async () => (await fetch(`${B}/api/hash`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null))?.status === 402, { stepMs: 250 });
   const pricing = await fetch(`${B}/api/pricing`).then((r) => r.json());
   const rows = Array.isArray(pricing.endpoints) ? pricing.endpoints : [];
   const micro = (p) => String(Math.round(Number(String(p).replace(/^\$/, "")) * 1e6));
@@ -439,7 +440,7 @@ try {
   const ghCalls = (egress.hosts || []).find((h) => h.host === "api.github.com")?.calls || 0;
   ok(ghCalls === 4, `the egress count (what the budgets read) holds the two list-price calls' reads only, two each (${ghCalls})`);
   // The analytics client sends its batch on its 10 s interval.
-  for (let i = 0; i < 30 && !analytics.length; i++) await sleep(500);
+  await waitUntil(() => analytics.length > 0, { stepMs: 500 });
 } finally {
   if (srv) await srv.stop();
 }
@@ -453,7 +454,7 @@ const stored = files.map((p) => { try { return readFileSync(p).toString("latin1"
 const leaks = (text) => [BUYER, REFUSED, LONG.slice(0, 60)].filter((k) => text.includes(k));
 ok(log.length > 0 && leaks(log).length === 0, `no log line carries a buyer's key (${log.length} log bytes)`);
 ok(leaks(bodies.join("\n")).length === 0, `no answer body or header carries it (${bodies.length / 2} answers)`);
-ok(analytics.length > 0 && leaks(analytics.join("\n")).length === 0, `no analytics event carries it (${analytics.length} batches)`);
+ok(analytics.length > 0 && leaks(analytics.join("\n")).length === 0, `no analytics event carries it (${analytics.length} batches sent inside the 60 s deadline)`);
 ok(files.length > 0 && leaks(stored).length === 0, `no stored record carries it (${files.length} files)`);
 
 // ---------------- Part 3: the switch off (the default) ----------------
@@ -464,7 +465,7 @@ ok(files.length > 0 && leaks(stored).length === 0, `no stored record carries it 
   try {
     off = await boot(offStores, "");
     const B = off.url;
-    for (let i = 0; i < 120; i++) { const r = await fetch(`${B}/api/hash`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null); if (r?.status === 402) break; await sleep(250); }
+    await waitUntil(async () => (await fetch(`${B}/api/hash`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null))?.status === 402, { stepMs: 250 });
     const BODY = JSON.stringify({ owner: "expressjs", repo: "express" });
     const call = async (path, headers = {}, body = BODY) => {
       const r = await fetch(`${B}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });

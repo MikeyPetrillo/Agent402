@@ -322,12 +322,42 @@ Loaded when an index, discovery, router or buyer file is read.
   `hand_off_only` 404 before any seller is resolved and skips a listing named for
   either at buy time, and `src/route-category.js` reads every name those families accept
   (identifiers split at case boundaries) as personal data, so neither layer rests on the
-  other's wording (the cross-check in `scripts/test-capability-gaps.js`). The hosted
+  other's wording (the cross-check in `scripts/test-capability-gaps.js`); the one exception is a
+  lead's or a LinkedIn page's enrichment whose listing states company outputs and no person's data
+  (`leadExempt`), which neither layer refuses. The hosted
   connector's `catalog.find` runs the same outside-seller check `/api/find` does (`externalServes`,
   passed to `mountMcp`): a weak answer that an indexed seller serves carries `routeAcross` and
   `/api/find`'s hint, every row weak, and records no wish (`scripts/test-mcp-find-route-across.js`).
   A new family adds `asks`, `covers`, `terms` and a case with controls in
   `scripts/test-capability-gaps.js`.
+- **People data at buy time:** route-execute reads `peopleDataVerdict` on every outside candidate
+  before any booking or signature. The personal-data rule (`src/route-category.js`) decides first and
+  alone refuses. It reads products (people search, a background check, a skip trace ...; a channel
+  lookup or an enrichment never from a tag alone) and what a listing OUTPUTS (`personOutput`): a
+  person's or a lead's inbox, number, address or profile, contact names, contacts and contact details
+  (a company's too, bundled into a profile, record, dossier or lead list: a general inbox cannot be
+  told from a person's by a listing's words), decision makers, a vehicle's or a number's owner. A mention the
+  listing takes in (validate, verify, parse, from, by, given text) or denies ("no owner data") is not
+  an output, and no business word, tag, "detector" or "PII-free" lifts a stated one. The real-listing
+  corpus (`scripts/test-route-category-corpus.js`) reviews every verdict that differs from main. A listing the rule passes whose words touch people (`peopleAdjacent`) is asked of the
+  people-data judge (`judgePeopleData`, `src/tool-judge.js`: the screened listing as one JSON object,
+  a noul read back, cached per listing text, the shared daily token ceiling); at or over
+  `ROUTER_PEOPLE_JUDGE_PROBABILITY` (0.8) it is not bought (`peopleDataRefused: "judge"` on the run);
+  the judgment waits at most `ROUTER_PEOPLE_JUDGE_TIMEOUT_MS` (3000).
+  No judgment (FREE_MODE, `ROUTER_PEOPLE_JUDGE=off`, no backend, a timeout) leaves the rule's verdict:
+  the judge only adds refusals (`scripts/test-router-people-judge.js`). After a purchase the answer
+  itself is scanned before it is handed on (`src/router-people-delivery.js`, bounded and linear): a
+  first.last@ address, a person's name field, a person's own line or inbox field or a LinkedIn
+  profile URL is not delivered (a 502, so an x402 buyer is never charged). Only the seller's own
+  content counts: a match whose person part equals or occurs in what the router sent (params, the
+  URL's query) is an echo; a profile URL in a results list item's
+  url/link field (an item with no person key) is weak and never a hit alone. The seller is barred
+  (`people_data_delivered` in dispatchEligibility, stored in the `router-people-delivery` document)
+  only once hits came from `BAR_MIN_PAYERS` (2) distinct payer keys (hashed, bounded) inside
+  `BAR_WINDOW_MS` (30 days), so one buyer cannot bar a seller; every hit's event is kept for `/__operator/people-delivery.json` (host, route, chain, pattern; never
+  the answer). A role inbox (info@, sales@ ...) passes. The operator lifts a bar with
+  `POST /__operator/people-delivery/unbar` `{seller, note}`, recorded with who, when and the note
+  (`scripts/test-router-people-delivery.js`).
 - **Phrase aliases and arithmetic in words:** `src/phrase-aliases.js` is an opt-in table
   (`PHRASE_ALIASES`, slug to phrases) beside the curated `aliases`, read by `/api/find` and
   `/api/route` for this host's own rows only. A phrase scores each of its words like a covered name

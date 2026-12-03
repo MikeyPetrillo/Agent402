@@ -9,6 +9,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootPaidWires, tallyOf, sleep } from "./paid-wires-rig.js";
+import { waitUntil } from "./wait-until.js";
 
 const CHAT = { method: "POST", path: "/v1/chat/completions", body: { messages: [{ role: "user", content: "hi" }] } };
 const STREAM = { method: "POST", path: "/v1/chat/completions", body: { messages: [{ role: "user", content: "hi" }], stream: true } };
@@ -50,7 +51,7 @@ export async function run({ ok, parts, setRig }) {
   };
   const upstreamSince = (from) => rig.st.events.slice(from).filter((e) => e.t === "upstream").length;
   const refunds = async () => (await rig.operator("/__operator/refunds.json?status=all&limit=500"))?.refunds || [];
-  const refundOf = async (pred, tries = 30) => { for (let i = 0; i < tries; i++) { const r = (await refunds()).find(pred); if (r) return r; await sleep(100); } return null; };
+  const refundOf = async (pred, deadlineMs = 60_000) => { let r = null; await waitUntil(async () => (r = (await refunds()).find(pred) || null), { deadlineMs, stepMs: 100 }); return r; };
   const status = () => rig.operator("/api/gateway-status");
   const fresh = async (wire, calls = 10, route = CHAT) => { const w = await rig.wallet(wire); const price = await rig.priceOf(w, route); rig.fund(w, price * BigInt(calls)); return { w, price }; };
   /** A wallet with a paid sale on the books: one settled call on a route that never settles first. */
@@ -102,7 +103,8 @@ export async function run({ ok, parts, setRig }) {
     const upto = await rig.send(CHAT, await rig.credentialFor(u, CHAT, { scheme: "upto" }));
     const uptoOrder = orderOf(u, from3);
     // (Each boot's stubs make their own Solana, Stellar and Algorand payTo and fee payer.)
-    const offerMasked = JSON.stringify(offer, (k, v) => (k === "payTo" || k === "feePayer" ? "<per-boot>" : v));
+    // A port-0 boot names its own bound port in the addresses it prints.
+    const offerMasked = JSON.stringify(offer, (k, v) => (k === "payTo" || k === "feePayer" ? "<per-boot>" : v)).split(new URL(rig.url).host).join("<per-boot host>");
     return { offer: offerMasked, served: JSON.stringify(shapeOf(served)), servedOrder, unpaid: JSON.stringify(shapeOf(unpaid)), unpaidOrder, upto: JSON.stringify(shapeOf(upto)), uptoOrder };
   }
 
@@ -224,7 +226,12 @@ export async function run({ ok, parts, setRig }) {
           const w = await rig.wallet("evm");
           rig.fund(w, 10n ** 9n);
           const from = mark();
-          const cred = await rig.credentialFor(w, METERED);
+          // The payment is built from the offer for the body it is sent with,
+          // as a buyer builds it (a body the route cannot price is quoted the
+          // from price); a body refused before any offer is paid with the offer
+          // for a well-formed one. A payment at another amount is answered the
+          // mismatch 402, which is a different check.
+          const cred = await rig.credentialFor(w, { ...METERED, body }).catch(() => null) || await rig.credentialFor(w, METERED);
           const r = await rig.send({ ...METERED, body }, cred);
           await ok((r.status === 400 || r.status === 413) && rig.outcomesOf(w).attempts === 0 && orderOf(w, from) === "nothing", `refused before any payment is taken: ${name} (${r.status}; no settle call, no model call)`);
         }
@@ -292,7 +299,7 @@ export async function run({ ok, parts, setRig }) {
         await sleep(800); // the settle call (250 ms) is done, the model call is still out
         ctl.abort(); await p;
         llm(null);
-        const row = await refundOf((x) => x.payer === w.address.toLowerCase(), 60);
+        const row = await refundOf((x) => x.payer === w.address.toLowerCase());
         const o = rig.outcomesOf(w);
         const after = (await rig.operator("/__operator/refunds.json"))?.hangupForgiveness;
         await ok(orderOf(w, from) === "settle-first" && o.attempts === 1 && o.settled === 1 && owedShape(row, { status: 499, usd: 0.02 }) && row.note === `${CLASS}: answer not delivered`,
@@ -322,7 +329,7 @@ export async function run({ ok, parts, setRig }) {
         const p = rig.send(IMAGE, cred, { signal: ctl.signal }).catch(() => null);
         await sleep(800);
         ctl.abort(); await p;
-        const row = await refundOf((x) => x.payer === w.address.toLowerCase(), 60);
+        const row = await refundOf((x) => x.payer === w.address.toLowerCase());
         rig.st.llmDelayMs = 0;
         await sleep(300);
         const again = await rig.send(IMAGE, cred);

@@ -1,4 +1,5 @@
 import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
+import { monitorSalesEnabled } from "./wind-down.js";
 import { readOnLargePath } from "./mcp-large-body.js";
 import { frontDoorJson } from "./front-door.js";
 import { emptyWalletGuide } from "./next-step.js";
@@ -74,7 +75,7 @@ import { recordWish } from "./wish.js";
 import { capturePostHogDiscovery, capturePostHogToolGone, toolGoneSourceOf } from "./posthog.js";
 import { retiredEntryForSlug } from "./retired-tools.js";
 import { rankBy as rankLeaderboard } from "./leaderboard.js";
-import { SKILL_PACKS, PACK_PRICE_RANGE, buildPromptMessages, rankSkillPacks } from "./skills.js";
+import { SKILL_PACKS, PACK_PRICE_RANGE, buildPromptMessages, rankSkillPacks, PROMPT_ARG_MAX_CHARS, PROMPT_ARG_REFUSE_CHARS } from "./skills.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { meteredFromPrice, meteredQuoteSentence, flatTiersLine } from "./metered-lead.js";
@@ -125,6 +126,7 @@ import { mppMethodsSummary, mppOfferGateClauseIfOffered } from "./mpp-offers.js"
 import { decideUpgradeOffer } from "./tools/decide-kit.js";
 import { networkFloorUsd, ROBINHOOD_CAIP2 } from "./network-floors.js";
 import { needsAsyncOrWait } from "./slow-sync-window.js";
+import { MCP_REQ_DEADLINE_MS, PAID_LOOPBACK_TIMEOUT_MS, isLongConnectorCall } from "./mcp-paid-wait.js";
 import { PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { publicPremiumClause as premiumClause } from "./public-networks.js";
 import { paidPriceUsd } from "./paid-price.js";
@@ -134,6 +136,7 @@ import { attributionOf, notCallersInput, faultAdvice } from "./tool-error-fields
 import { redactSecrets } from "./tools/redact.js";
 import { STOCK_SLUGS, stockNotOffered } from "./tools/stock-provider.js";
 import { KALSHI_SLUGS, kalshiNotOffered } from "./kalshi-switch.js";
+import { CONTRACTOR_REPORT_SLUGS } from "./contractor-report-switch.js";
 import {
   FLAGSHIP_SLUGS,
   FLAGSHIP_MCP_NAMES,
@@ -261,15 +264,14 @@ const OFFER_CACHE_TTL_MS = 30_000;
 const OFFER_CACHE_MAX = 256;
 const reqLimitText = (path, retryAfterSeconds) => `Too many requests to ${path} from this address; the limit resets in ${waitInWords(retryAfterSeconds)}.`;
 const MCP_MAX_CONCURRENT = Number(process.env.AGENT402_MCP_MAX_CONCURRENT) || 64;
-const MCP_REQ_DEADLINE_MS = Number(process.env.AGENT402_MCP_REQ_DEADLINE_MS) || 30_000;
 // After the deadline fires (or the client disconnects) we abort + close the
 // transport, then wait up to this long for the underlying handler to actually
 // terminate before releasing its in-flight slot (audit F14). Bounds a wedged
 // handler so it can't hold a slot forever.
 const MCP_DRAIN_MS = Number(process.env.AGENT402_MCP_DRAIN_MS) || 5_000;
-// A blocking paid call's loopback ends this long before the request deadline,
-// so the tool result (not a transport error) is what the caller sees.
-const PAID_LOOPBACK_TIMEOUT_MS = Math.max(1_000, MCP_REQ_DEADLINE_MS - 2_500);
+// A blocking paid call's loopback ends PAID_LOOPBACK_TIMEOUT_MS after it
+// starts, before the request deadline MCP_REQ_DEADLINE_MS (src/mcp-paid-wait.js,
+// which /tools reads for Works on phone).
 // What a caller is told when a PAID call was cut off on this connector. When
 // the connector stops waiting it closes its loopback request, and a paid
 // request whose connection closes before the first response byte is not
@@ -481,6 +483,20 @@ export const SERVER_CARD_META_KEY = "tools.agent402/catalog";
 // The per-request revision /mcp serves beside the 2025-era ones the SDK lists
 // (SUPPORTED_PROTOCOL_VERSIONS, negotiated at initialize).
 export const MODERN_PROTOCOL_VERSION = "2026-07-28";
+// The cache fields the 2026-07-28 revision requires on its cacheable results
+// (`ttlMs`, `cacheScope`): the four list results, resources/read and
+// server/discover. Stated here per operation so the values are this server's
+// decision and not a library default. `private`: a listing can differ by the
+// request's authorization (a connector grant, a profile, the capabilities a
+// client declares), so no shared cache may serve one caller's answer to
+// another. `ttlMs` 0: a listing follows the running build and its switches,
+// so a client reads it again when it needs it. The SDK writes these on a
+// 2026-07-28 answer only; a 2025-era answer never carries them.
+const PRIVATE_NO_REUSE = Object.freeze({ ttlMs: 0, cacheScope: "private" });
+export const MCP_CACHE_HINTS = Object.freeze({
+  "tools/list": PRIVATE_NO_REUSE, "prompts/list": PRIVATE_NO_REUSE, "resources/list": PRIVATE_NO_REUSE,
+  "resources/templates/list": PRIVATE_NO_REUSE, "resources/read": PRIVATE_NO_REUSE, "server/discover": PRIVATE_NO_REUSE,
+});
 export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402", toolCount, mpp = mppMethodsSummary().enabled }) {
   const site = baseUrl || MCP_SERVER_WEBSITE;
   return {
@@ -623,7 +639,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // blocking only, so a long call is paid in the call over MPP (as a task).
   /** True when this tool's run can outlast the blocking wait: the x402 wire
    *  refuses its signed retry (payOverX402), so no x402 offer is made for it. */
-  const isLongCall = (def) => needsAsyncOrWait(def?.asyncProfile, PAID_LOOPBACK_TIMEOUT_MS / 1000);
+  const isLongCall = isLongConnectorCall;
   // Whether the credits connector (/mcp/credits) would pay for this tool: the
   // credits gate refuses wallet-identity routes and routes that buy from an
   // outside seller (src/credits.js, on the same two readings server.js hands
@@ -846,6 +862,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         websiteUrl: baseUrl || MCP_SERVER_WEBSITE,
       },
       {
+        cacheHints: MCP_CACHE_HINTS,
         capabilities: {
           tools: {},
           prompts: {},
@@ -895,7 +912,17 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     server.setRequestHandler("prompts/get", async (req) => {
       const { name, arguments: args = {} } = req.params;
       const pack = SKILL_PACKS.find((p) => p.slug === name);
-      if (!pack) throw new Error(`Unknown prompt ${quotedEcho(name)}. List available with prompts/list.`);
+      // A name the caller got wrong is the caller's error (-32602), not a
+      // server fault (-32603): a client retries one and corrects the other.
+      if (!pack) throw new McpError(ErrorCode.InvalidParams, `Unknown prompt ${quotedEcho(name)}. List available with prompts/list.`);
+      // A prompt shows the first PROMPT_ARG_MAX_CHARS of an argument; one far
+      // past that is refused before any of it is read (src/skills.js).
+      for (const a of pack.promptArgs || []) {
+        const v = args && typeof args === "object" ? args[a.name] : undefined;
+        if (typeof v === "string" && v.length > PROMPT_ARG_REFUSE_CHARS) {
+          throw new McpError(ErrorCode.InvalidParams, `Prompt argument ${quotedEcho(a.name)} is ${v.length} characters; a prompt shows the first ${PROMPT_ARG_MAX_CHARS} of an argument and takes up to ${PROMPT_ARG_REFUSE_CHARS}.`);
+        }
+      }
       return buildPromptMessages(pack, args, { freeSlugs });
     });
 
@@ -1753,7 +1780,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               // A caller that passed no query is told which argument to pass,
               // not shown an empty string in quotes.
               message: q
-                ? `No tools matched "${q}". Full catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`
+                ? `No tools matched ${quotedEcho(q, 200)}. Full catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`
                 : `catalog.search needs a "query" argument: what the tool should do (for example "convert miles to kilometers"). Full catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
               hint: WISH_HINT_TEXT,
             });
@@ -1849,7 +1876,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             return mcpJsonResult({
               task: taskStr,
               results: [],
-              message: routeAcross ? `No tool here does "${taskStr}"; an indexed outside seller does: ${routeAcross}` : `No tool matched "${taskStr}". Browse the catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
+              message: routeAcross ? `No tool here does ${quotedEcho(taskStr, 200)}; an indexed outside seller does: ${routeAcross}` : `No tool matched ${quotedEcho(taskStr, 200)}. Browse the catalog: ${baseUrl}/tools. ${WISH_HINT_TEXT}`,
               ...(routeFields || (weak && !relatedSellers ? { hint: WISH_HINT_TEXT } : {})),
             });
           }
@@ -2055,7 +2082,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             // agent budgeting from a machine surface under-budgets, pays, and
             // is refused. llms.txt was right the whole time because it derives
             // its numbers; this does the same now.
-            reports: { what: `finished, cited report products with a data appendix - ${reportLadder().agentLadder} - the same endpoints over x402/MPP or by card`, human: `${baseUrl}/reports`, humanPricing: `people pay ${reportLadder().cardLadder} by card; the card price includes payment processing, so an agent paying per call pays the lower tool price above for the same report`, monitors: `${baseUrl}/monitors`, monitorPricing: reportLadder().monthlySentence },
+            reports: { what: `finished, cited report products with a data appendix - ${reportLadder().agentLadder} - the same endpoints over x402/MPP or by card`, human: `${baseUrl}/reports`, humanPricing: `people pay ${reportLadder().cardLadder} by card; the card price includes payment processing, so an agent paying per call pays the lower tool price above for the same report`, ...(monitorSalesEnabled() ? { monitors: `${baseUrl}/monitors`, monitorPricing: reportLadder().monthlySentence } : {}) },
             freeTier: {
               pureCpuToolsFree: freeCount,
               how: [
@@ -2117,7 +2144,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           return { content: [{ type: "text", text: `${stockNotOffered().message} (${unlistedStock})` }], isError: true };
         }
         // Same for a Kalshi tool while KALSHI_TOOLS is off (src/kalshi-switch.js).
-        const unlistedKalshi = name === "catalog.call" && !entry && KALSHI_SLUGS.has(resolvedSlug) ? resolvedSlug : null;
+        const unlistedKalshi = name === "catalog.call" && !entry && (KALSHI_SLUGS.has(resolvedSlug) || CONTRACTOR_REPORT_SLUGS.has(resolvedSlug)) ? resolvedSlug : null;
         if (unlistedKalshi) {
           return { content: [{ type: "text", text: `${kalshiNotOffered().message} (${unlistedKalshi})` }], isError: true };
         }

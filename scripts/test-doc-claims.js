@@ -29,11 +29,20 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const read = (rel) => { try { return readFileSync(join(root, rel), "utf8"); } catch { return null; } };
 const engines = (rel) => { try { return JSON.parse(read(rel) || "{}").engines?.node || null; } catch { return null; } };
 const major = (spec) => { const m = String(spec || "").match(/(\d+)/); return m ? Number(m[1]) : null; };
+// The Node floor every published package declares (engines.node), in one place.
+const PACKAGE_NODE_FLOOR = ">=22";
 
 // --- every published package declares a runtime it supports ----------------
 {
-  const dirs = ["mcp", "client", "tollbooth", "openclaw", ...readdirSync(join(root, "adapters"), { withFileTypes: true })
+  // Derived, never a hand list: every top-level folder with its own
+  // package.json (a new package is held to the floor the day it lands) and
+  // every adapter. Private ones (the facilitator) are skipped below.
+  const topLevel = readdirSync(root, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && d.name !== "node_modules" && !d.name.startsWith(".") && read(`${d.name}/package.json`))
+    .map((d) => d.name);
+  const dirs = [...topLevel, ...readdirSync(join(root, "adapters"), { withFileTypes: true })
     .filter((d) => d.isDirectory()).map((d) => `adapters/${d.name}`)];
+  ok(["mcp", "client", "tollbooth", "openclaw", "receipt-verify"].every((d) => dirs.includes(d)), `the package list is derived and holds every known package (${topLevel.join(", ")})`);
   const missing = [];
   for (const d of dirs) {
     const pkg = read(`${d}/package.json`);
@@ -44,12 +53,78 @@ const major = (spec) => { const m = String(spec || "").match(/(\d+)/); return m 
   }
   ok(missing.length === 0,
      `every published package declares engines.node${missing.length ? ` - MISSING: ${missing.join(", ")}` : ""}`);
+
+  // One floor for every published package: the oldest Node line still
+  // maintained when the release went out. A package that names an older line
+  // installs without a warning on a runtime nobody tests it on. The earlier
+  // names' forwarding releases under renamed/ are final and keep their own.
+  const off = [], unstated = [], lockOff = [];
+  let seen = 0;
+  for (const d of dirs) {
+    const pkg = read(`${d}/package.json`);
+    if (!pkg) continue;
+    const j = JSON.parse(pkg);
+    if (j.private) continue;
+    seen++;
+    if (j.engines?.node !== PACKAGE_NODE_FLOOR) off.push(`${j.name} (${j.engines?.node})`);
+    if (!(read(`${d}/README.md`) || "").includes(`Node.js ${major(PACKAGE_NODE_FLOOR)} or later`)) unstated.push(d);
+    const lock = read(`${d}/package-lock.json`);
+    if (lock && JSON.parse(lock).packages?.[""]?.engines?.node !== PACKAGE_NODE_FLOOR) lockOff.push(d);
+  }
+  ok(seen >= 15, `the floor check read every published package (${seen})`);
+  ok(off.length === 0, `every published package declares engines.node ${PACKAGE_NODE_FLOOR}${off.length ? ` - OFF: ${off.join(", ")}` : ""}`);
+  ok(unstated.length === 0, `every published package's README states the floor ("Node.js ${major(PACKAGE_NODE_FLOOR)} or later")${unstated.length ? ` - MISSING: ${unstated.join(", ")}` : ""}`);
+  ok(lockOff.length === 0, `a published package's own lockfile records the same floor${lockOff.length ? ` - OFF: ${lockOff.join(", ")}` : ""}`);
+  // Prose and messages inside a published package never name an older line.
+  const older = [];
+  const walk = (rel) => readdirSync(join(root, rel), { withFileTypes: true }).flatMap((e) => (e.name === "node_modules" || e.name.startsWith(".") ? [] : e.isDirectory() ? walk(`${rel}/${e.name}`) : [`${rel}/${e.name}`]));
+  const texts = dirs.flatMap(walk);
+  ok(texts.length > 100, `the prose scan reads the packages' own files (${texts.length})`);
+  for (const f of texts) {
+    if (!/\.(js|mjs|ts|md|json)$/.test(f) || /package-lock\.json$/.test(f)) continue;
+    const text = read(f) || "";
+    for (const m of text.matchAll(/\bNode(?:\.js)? ?(?:>= ?)?(\d{2})(?:\.\d+)*\+|\bNode(?:\.js)? >= ?(\d{2})\b/g)) {
+      const n = Number(m[1] || m[2]);
+      if (n < major(PACKAGE_NODE_FLOOR)) older.push(`${f}: ${m[0]}`);
+    }
+  }
+  ok(older.length === 0, `no published package's text names a Node line under the floor${older.length ? ` - ${older.slice(0, 6).join("; ")}` : ""}`);
+}
+
+// --- CI runs the packages' standalone suites on the floor itself -----------
+// The lanes run on the server's Node; one step of the unit lane switches to
+// the packages' floor, runs their suites, and switches back.
+{
+  const { load } = await import("js-yaml");
+  const { expandedDeployWorkflow } = await import("./lib/ci-workflow.js");
+  const floorMajor = major(PACKAGE_NODE_FLOOR);
+  const jobs = load(expandedDeployWorkflow()).jobs || {};
+  const hits = [];
+  for (const [id, job] of Object.entries(jobs)) {
+    const steps = job.steps || [];
+    steps.forEach((st, i) => { if (/^Published packages on their Node floor/.test(st.name || "")) hits.push({ id, job, st, before: steps[i - 1], after: steps[i + 1], first: steps.find((x) => /actions\/setup-node@/.test(x.uses || "")) }); });
+  }
+  ok(hits.length === 1, `one CI step runs the published packages on their Node floor (${hits.length})`);
+  const h = hits[0];
+  if (h) {
+    const nodeOf = (st) => (/actions\/setup-node@/.test(st?.uses || "") ? Number(st.with?.["node-version"]) : null);
+    ok(nodeOf(h.before) === floorMajor, `the step before it sets Node ${floorMajor}, the floor (got ${nodeOf(h.before)})`);
+    ok(nodeOf(h.after) !== null && nodeOf(h.after) === nodeOf(h.first), `the step after it restores the lane's own Node (${nodeOf(h.after)} vs ${nodeOf(h.first)})`);
+    const run = String(h.st.run || "");
+    ok(run.includes(`grep -q '^v${floorMajor}\\.'`), "the step fails unless the running Node is on the floor line");
+    for (const t of ["tollbooth/test.js", "tollbooth/edge.test.js", "tollbooth/features.test.js", "tollbooth/tempo.test.js", "mcp/test-init.js", "mcp/test-first-run.js", "openclaw/test.js", "receipt-verify/test.js", "scripts/test-tls-distrust.js"]) {
+      ok(run.includes(`node ${t}`), `the floor step runs ${t}`);
+    }
+    ok(!/npm (ci|i|install)\b|npx /.test(run) && !h.st.env, "the floor step installs nothing and takes no credential");
+    ok([].concat(jobs.deploy?.needs || []).includes(h.id) && [].concat(jobs.publish?.needs || []).includes(h.id), `its lane (${h.id}) gates deploy and publish`);
+  }
 }
 
 // --- prose version claims match the engines that enforce them --------------
 // [doc, regex capturing the stated major, package whose engines it describes]
 const CLAIMS = [
   ["wiki/Self-Hosting.md", /Node\.js >= *(\d+)/, "package.json", "the server's own prerequisites"],
+  ["README.md", /Clone and host the whole thing\*\*[^\n]*Node\.js (\d+)[.\d]* or later/, "package.json", "the README's clone-and-host option"],
   ["wiki/Pay-per-crawl-Walkthrough.md", /Node (\d+)\+ runtime/, "tollbooth/package.json", "the tollbooth a reader installs"],
 ];
 // Control first: a doc claiming a lower major than its package must be caught.

@@ -118,5 +118,48 @@ for (const pin of ["own-stats.js", "offline-stores.js", "file-mode.js"]) {
   }
 }
 
+// --- 4. no store defaults to the shared temp directory -------------------------
+// A store or switch whose file falls back to /tmp (or os.tmpdir()) is shared by
+// every process on the machine: one suite's write is every later boot's state
+// (a stored wind-down switch left one machine's boots winding down). A store
+// follows the state database, its own *_FILE variable (which ownStoreEnv points
+// into the suite's own directory) or the data root (src/data-root.js:
+// AGENT402_DATA_DIR, which ownStoreEnv and every suite's own-stats set to a
+// directory of their own, else /data, else /tmp). Only these modules may name
+// the temp directory, each for the reason written beside it.
+{
+  const TMP_DEFAULT = /"\/tmp"|"\/tmp\/|tmpdir\(\)/;
+  const ALLOWED = new Map([
+    ["src/data-root.js", "the one fallback every store reads; AGENT402_DATA_DIR overrides it and every suite sets that"],
+    ["src/backup.js", "a fresh mkdtemp directory per backup run, removed after it: scratch, never state"],
+    ["src/gateway-nanopayments.js", "a fresh mkdtemp directory per process for lost-transfer scratch files: never shared"],
+    ["src/router-pool.js", "a fresh mkdtemp scratch directory per worker pool: never shared"],
+    ["src/tools/media-kit.js", "a fresh mkdtemp directory per media call, removed after it: scratch, never state"],
+    ["src/tools/ocr-kit.js", "a read-only cache of the OCR language data downloaded once: the same bytes for every reader, no suite's state"],
+    ["src/server.js", "names /tmp only inside a comment's example input, never as a store"],
+  ]);
+  const SRC = join(DIR, "..", "src");
+  const walkSrc = (d) => readdirSync(join(SRC, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walkSrc(join(d, e.name)) : e.name.endsWith(".js") ? [join(d, e.name)] : []));
+  const found = walkSrc("").map((f) => `src/${f}`).filter((f) => TMP_DEFAULT.test(readFileSync(join(DIR, "..", f), "utf8")));
+  const added = found.filter((f) => !ALLOWED.has(f));
+  ok(TMP_DEFAULT.test('const DATA_ROOT = () => (existsSync("/data") ? "/data" : "/tmp");') && !TMP_DEFAULT.test('existsSync("/data") ? "/data/wind-down.json" : null'), "control: a /tmp fallback is seen and a /data-or-nothing default is not");
+  ok(found.length > 0 && added.length === 0, `no src/ module outside the written list names the shared temp directory${added.length ? ` (${added.join(", ")})` : ""}`);
+  ok([...ALLOWED.values()].every((why) => typeof why === "string" && why.length > 20), "every allowed module carries its written reason");
+  const stale = [...ALLOWED.keys()].filter((f) => !found.includes(f));
+  ok(!stale.length, `the list holds no module that no longer names it${stale.length ? ` (${stale.join(", ")})` : ""}`);
+  const scratch = [...ALLOWED.keys()].filter((f) => /mkdtemp/.test(ALLOWED.get(f)));
+  ok(scratch.every((f) => /mkdtemp(?:Sync)?\(/.test(readFileSync(join(DIR, "..", f), "utf8"))), "a module allowed as scratch does make a fresh directory");
+  ok(!ALLOWED.has("src/wind-down.js") && !TMP_DEFAULT.test(readFileSync(join(DIR, "..", "src/wind-down.js"), "utf8")), "the wind-down switch has no temp default");
+  // The data root is each suite's own: ownStoreEnv names one per server it
+  // boots, and own-stats (imported by every offline suite) names one per process.
+  const { ownStoreEnv } = await import("./lib/own-stores.js");
+  const e1 = ownStoreEnv("hyg-a"), e2 = ownStoreEnv("hyg-b");
+  ok(e1.AGENT402_DATA_DIR && e2.AGENT402_DATA_DIR && e1.AGENT402_DATA_DIR !== e2.AGENT402_DATA_DIR && e1.AGENT402_DATA_DIR !== TMP && e1.AGENT402_DATA_DIR !== "/tmp", "two booted servers get two data roots");
+  for (const e of [e1, e2]) rmSync(e.AGENT402_DATA_DIR, { recursive: true, force: true });
+  const { dataRoot } = await import("../src/data-root.js");
+  ok(dataRoot({ AGENT402_DATA_DIR: "/x/y" }) === "/x/y" && ["/data", "/tmp"].includes(dataRoot({})), "the data root reads AGENT402_DATA_DIR first, then the volume, then /tmp");
+  ok(typeof process.env.AGENT402_DATA_DIR === "string" && process.env.AGENT402_DATA_DIR === process.env.STATS_DB_DIR && process.env.AGENT402_DATA_DIR !== "/tmp", "this suite (own-stats) has a data root of its own");
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

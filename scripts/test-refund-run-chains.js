@@ -655,5 +655,25 @@ const planOptions = { senders: ALL_SENDERS, maxEachUsd: 0.25, maxTotalUsd: 2, ma
   ok(/if \(family === "stellar"\) return sendStellar\(row, prep\);/.test(src) && /if \(family === "algorand"\) return sendAlgorand\(row, prep\);/.test(src), "and sends them from what prepare read");
 }
 
+// An MPP session row (src/mpp-sessions.js: a hold its channel could not take
+// back, owed under `mpp-session-credit:<call id>`) is planned exactly as an
+// x402 channel (batch) row is: repaid to the payer on its chain's family, held
+// with no payer recorded, and held by the same caps.
+{
+  const P = "0x" + "12".repeat(20);
+  const session = (o = {}) => ({ id: 901, status: "owed", evidence: "mpp-session-credit:00000000-0000-4000-8000-000000000001", wire: "mpp-session", network: "tempo", payer: P, priceUsd: 0.05, slug: "s", ...o });
+  const batch = (o = {}) => ({ id: 902, status: "owed", evidence: "batch-hangup:00000000-0000-4000-8000-000000000002", wire: "x402-batch", network: "eip155:8453", payer: P, priceUsd: 0.05, slug: "s", ...o });
+  const plan = (rows, opts = {}) => planRefunds(rows, { senders: ALL_SENDERS, maxEachUsd: 0.25, maxTotalUsd: 2, maxPerPayerUsd: 0.5, ...opts });
+  const both = plan([session(), batch({ payer: "0x" + "34".repeat(20) })]);
+  ok(both.send.length === 2 && familyOf(both.send.find((r) => r.id === 901).network) === "tempo" && familyOf(both.send.find((r) => r.id === 902).network) === "evm", "a session row is planned as a batch row is: to its payer, on its chain's family (Tempo for a session)");
+  const noPayer = plan([session({ payer: null }), batch({ payer: null })]);
+  const why = Object.entries(noPayer.held).filter(([, v]) => v.some((r) => r.id === 901 || r.id === 902)).map(([k, v]) => [k, v.map((r) => r.id).sort().join()]);
+  ok(noPayer.send.length === 0 && why.length === 1 && why[0][1] === "901,902" && /no payer/.test(why[0][0]), `a row with no payer is held the same way for both (${JSON.stringify(why)})`);
+  const capped = plan([session({ priceUsd: 0.3 }), batch({ priceUsd: 0.3 })]);
+  ok(capped.send.length === 0 && Object.keys(capped.held).some((k) => /per-refund cap/.test(k) && capped.held[k].length === 2), "and both are held by the per-refund cap");
+  const noTempo = plan([session()], { senders: { evm: true } });
+  ok(noTempo.send.length === 0 && Object.keys(noTempo.held).some((k) => /no sender\/key for tempo/.test(k)), "a session row with no Tempo sender stays on the ledger");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

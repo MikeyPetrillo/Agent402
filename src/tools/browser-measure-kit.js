@@ -406,6 +406,7 @@ export const BROWSER_MEASURE_TOOLS = [
     // so that body is quoted at twice the listed price; every other body,
     // including a compare by baseline stills, is quoted at the listed price.
     quote: (body) => (htmlFramesRendersBaseline(body) ? 2 : 1) * FRAMES_PRICE_USD,
+    quoteBasis: (body) => ({ renders: htmlFramesRendersBaseline(body) ? 2 : 1 }),
     quoteMaxUsd: 2 * FRAMES_PRICE_USD,
     // A body quoted at the listed price (no baselineUrl); the keep-alive buys it.
     fromInput: { html: FRAMES_EXAMPLE_HTML, times: [0, 1, 2], width: 320, height: 180 },

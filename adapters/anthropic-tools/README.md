@@ -21,6 +21,8 @@ Formerly `agent402-anthropic-tools`: the same API under a new name. Change the d
 npm install @anthropic-ai/sdk agent402-messages-tools @x402/fetch @x402/core @x402/evm viem
 ```
 
+Requires Node.js 22 or later.
+
 The `@x402/*` and `viem` packages pay wallet-only tools from your wallet; the free tier needs only the first two.
 
 ## Use with the Messages API
@@ -94,7 +96,7 @@ const { tools, execute } = await agent402Tools({
 ## Self-hosted Agent402
 
 ```js
-const { tools, execute } = await agent402Tools({ baseUrl: "https://agent402.example.com" });
+const { tools, execute } = await agent402Tools({ baseUrl: "https://agent402.example.com", slugs: ["hash", "uuid"] });
 ```
 
 ## Trust & `baseUrl`
@@ -104,3 +106,5 @@ The catalog server you point `baseUrl` at controls the **name, description, and 
 ## License
 
 MIT
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

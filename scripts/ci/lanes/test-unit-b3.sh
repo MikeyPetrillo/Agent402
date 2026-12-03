@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (10 scripts, one process each)
+# @step 1: Offline suites (13 scripts, one process each)
 # /api/skill-packs.json shape (what stdio agent402-mcp consumes at startup)
 t node scripts/test-skill-packs-json.js
 # /api/stats envelope (M2M economy counters — rail breakdown, revenue proof, tools floor)
@@ -21,10 +21,16 @@ t node scripts/test-tool-page-content.js
 t node scripts/test-tool-page-mpp.js
 # Tool pages keep to a word budget: lead 45 prose words, body 250 (code, tables and the tool's own description left out; boots FREE_MODE with MPP and Tempo configured, offline)
 t node scripts/test-tool-page-words.js
+# A directory row shows a tool's one line: a whole sentence within the word budget, never a cut ending in an ellipsis (category pages, /markets; boots FREE_MODE)
+t node scripts/test-tool-lines.js
+# No page module or wiki page puts a wallet key on a command line; the seven that did show the setup command (offline)
+t node scripts/test-no-key-on-command-line.js
+# Explainers, guides, /crawler, /contribute and /markets keep to a prose word budget under their count before the trim (boots FREE_MODE)
+t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (32 scripts, one process each)
+# @step 2: Offline suites (38 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
 # Home, /sell and /docs read as short answers first: at most 50 words of paragraph above the first h2 and 700 words in view (boots FREE_MODE, offline)
@@ -51,6 +57,10 @@ t env TARGET_URL=http://127.0.0.1:3000 node scripts/test-doc-snippets.js
 t node scripts/test-og-cards.js
 # SEO meta ratchet: title <= 70, description <= 165, exactly one H1, canonical on every hand-written page (reader pass 2026-09-08)
 t node scripts/test-seo-meta.js
+# The /search page: a GET form over tools, guides and docs rendered without script; a hostile query echoed escaped and cut to the cap; results noindex and canonical to the bare page; the sitemap holds /search once and no result URL; a search records no wish and spends the uncached-search allowance (boots a FREE_MODE server)
+t node scripts/test-search-page.js
+# Thin pages: a chain page with no outside seller and no settled outside call names /marketplace as canonical and leaves the sitemap, one with its own data keeps its own; a sample of every sitemap family is its own canonical (boots a FREE_MODE server)
+t node scripts/test-thin-canonical.js
 # Operator auth (A402-07 no ?token= query; session cookie + header; hardened cookie flags — spawns child)
 t node scripts/test-operator-auth.js
 # Every route the booted router registers under /__operator refuses a caller without the token
@@ -84,3 +94,11 @@ t node scripts/test-stellar-facilitator-status.js
 t node scripts/test-ci-facilitator-scope.js
 # A composite report is refused (503, not charged) while draining - a late request on a busy keep-alive socket must not start a 4-minute run into the deadline
 t node scripts/test-drain-refuses-composites.js
+# the Python packages ship py.typed and keep test.py out of the sdist (offline)
+t node scripts/test-python-package-contents.js
+# site surfaces from one free-mode boot: distinct tool names, feeds, manifest, page headers (port 0, no network)
+t node scripts/test-site-surfaces.js
+# per-package version tags at the publish commit (stub gh and stub registry on port 0)
+t node scripts/test-package-tags.js
+# wiki reference pages (model provider, Stellar facilitator, glossary) match the code (offline)
+t node scripts/test-wiki-reference-pages.js

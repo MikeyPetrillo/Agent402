@@ -19,8 +19,17 @@
 // pack was bought with, and a per-call card payment carries its own. Prices
 // are tax-included and the same everywhere (G.S. 105-164.7(2) allows this
 // when a statement says the price includes the tax; the terms, the checkout
-// and each taxable tool's page say so). Wallet payments carry no address and
-// are not sourced here.
+// and each taxable tool's page say so).
+//
+// A wallet payment carries no address. A network region is not an address,
+// so G.S. 105-164.4B(a)(5) sources such a sale to where the answer was first
+// available for transmission (our hosting region, outside North Carolina).
+// Conservatively, a wallet sale of a taxable route whose proven region (the
+// CDN's own location header on a request proven to come through it, the
+// sales ledger's buyer_region, src/buyer-location.js) is US-NC is treated as
+// sourced to North Carolina and its tax is remitted from our net: the
+// report's walletSalesFromNc line. A wallet sale with no proven region stays
+// unsourced and is counted (walletSalesWithoutRegion), never dropped.
 //
 // The report is built from the sales ledger, which every server shares, so
 // it holds every replica's sales and survives restarts: per calendar month
@@ -65,9 +74,48 @@ export function monthBounds(month) {
   return [Date.UTC(y, m - 1, 1), Date.UTC(y, m, 1)];
 }
 
+// A credits sale booked before the ledger kept the key (its credits_key
+// column) names no key, so it has no billing address to source it by. The
+// credits store still holds each key's own record of its charges (the tool,
+// the amount and the time). A keyless row is given a key only where that
+// link is proven: charges of the same tool and amount, within
+// KEY_MATCH_WINDOW_MS of the sale, exist on exactly ONE key. Charges on two
+// keys that both fit prove neither, and the row stays without a key (the
+// report lists it, never drops it). Each charge backs one row at most.
+export const KEY_MATCH_WINDOW_MS = 30_000;
+const microOf = (usd) => Math.round(Number(usd) * 1e6);
+const keylessCredits = (r) => r?.rail === "credits" && !(typeof r.creditsKey === "string" && r.creditsKey) && !(typeof r.payer === "string" && r.payer);
 /**
- * Build the report from ledger rows ({ ts, slug, priceUsd, payer, tx }).
- * A row with a credits key id as payer and no tx is a credits charge; a row
+ * @param {Array} rows     ledger rows (as ncTaxReport reads them)
+ * @param {Array<{keyId:string,t:number,slug:string,usd:number}>} charges  the keys' own charge records
+ * @returns {{ rows: Array, keyed: number, unproven: number }} the rows, a proven one carrying its key and `creditsKeyFrom: "key-history"`
+ */
+export function keyCreditsRowsFromHistory(rows, charges, { windowMs = KEY_MATCH_WINDOW_MS } = {}) {
+  const list = Array.isArray(rows) ? rows : [];
+  const bySlug = new Map();
+  for (const c of Array.isArray(charges) ? charges : []) {
+    if (!c || typeof c.keyId !== "string" || !c.keyId || typeof c.slug !== "string" || !Number.isFinite(Number(c.t)) || !(Number(c.usd) > 0)) continue;
+    const k = `${c.slug}|${microOf(c.usd)}`;
+    if (!bySlug.has(k)) bySlug.set(k, []);
+    bySlug.get(k).push({ keyId: c.keyId, t: Number(c.t), used: false });
+  }
+  let keyed = 0, unproven = 0;
+  const out = list.map((r) => {
+    if (!keylessCredits(r)) return r;
+    const fits = (bySlug.get(`${r.slug}|${microOf(r.priceUsd)}`) || []).filter((c) => !c.used && Math.abs(c.t - Number(r.ts)) <= windowMs);
+    const keysThatFit = new Set(fits.map((c) => c.keyId));
+    if (keysThatFit.size !== 1) { unproven++; return r; }
+    fits.sort((a, b) => Math.abs(a.t - Number(r.ts)) - Math.abs(b.t - Number(r.ts)))[0].used = true;
+    keyed++;
+    return { ...r, creditsKey: fits[0].keyId, creditsKeyFrom: "key-history" };
+  });
+  return { rows: out, keyed, unproven };
+}
+
+/**
+ * Build the report from ledger rows ({ ts, slug, priceUsd, payer, tx, rail, creditsKey }).
+ * A credits row (rail "credits") names its key in creditsKey (an older
+ * hand-built row: a key id as payer and no tx); a row
  * whose tx is a PaymentIntent (pi_...) is a per-call card payment.
  *   billingForKey(keyId)      -> the key's billing address or null
  *   billingForPayment(piId)   -> the payment's billing address or null (may be async)
@@ -80,18 +128,41 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
     const z = (m.byZip[zip] ||= { grossReceiptsUsd: 0, calls: 0 });
     z.grossReceiptsUsd += gross; z.calls += 1;
   };
-  let unknownAddress = 0;
+  let unknownAddress = 0, walletWithoutRegion = 0, keyedFromHistory = 0;
+  const walletNc = {};
+  // Credits sales that name no key (booked before the ledger kept it, with
+  // no proven link to one): listed by month, since no address can source them.
+  const noKey = {};
   for (const r of Array.isArray(rows) ? rows : []) {
     if (!ncTaxableKind(r?.slug) || !(Number(r.priceUsd) > 0)) continue;
     const tx = typeof r.tx === "string" ? r.tx : "";
     let billing = null, source = null;
     // Classified by the ledger's rail when the row carries it; older rows by shape.
     const rail = typeof r.rail === "string" ? r.rail : null;
-    const isCredits = rail ? rail === "credits" : !tx && typeof r.payer === "string" && !!r.payer;
+    // A credits row names its key in creditsKey (the ledger's credits_key);
+    // payer holds wallet addresses only, so it is null on a credits row
+    // recorded by the server and read only for older hand-built rows.
+    const keyId = typeof r.creditsKey === "string" && r.creditsKey ? r.creditsKey : typeof r.payer === "string" && r.payer ? r.payer : null;
+    const isCredits = rail ? rail === "credits" : !tx && !!keyId;
     const isCard = rail ? rail === "card" && /^pi_/.test(tx) : /^pi_/.test(tx);
-    if (isCredits && typeof r.payer === "string" && r.payer) { source = "credits"; billing = billingForKey(r.payer); }
+    if (isCredits && !keyId) {
+      unknownAddress++;
+      const k = (noKey[monthOf(r.ts)] ||= { grossReceiptsUsd: 0, calls: 0 });
+      k.grossReceiptsUsd += Number(r.priceUsd); k.calls += 1;
+      continue;
+    }
+    if (isCredits && r.creditsKeyFrom === "key-history") keyedFromHistory++;
+    if (isCredits) { source = "credits"; billing = billingForKey(keyId); }
     else if (isCard) { source = "card"; billing = await billingForPayment(tx); }
-    else continue; // a wallet payment: no billing address
+    else {
+      // A wallet payment: no billing address; sourced to NC only on a proven US-NC region.
+      const region = typeof r.buyerRegion === "string" ? r.buyerRegion.toUpperCase() : "";
+      if (!region) { walletWithoutRegion++; continue; }
+      if (region !== "US-NC") continue;
+      const w = (walletNc[monthOf(r.ts)] ||= { grossReceiptsUsd: 0, calls: 0 });
+      w.grossReceiptsUsd += Number(r.priceUsd); w.calls += 1;
+      continue;
+    }
     if (!billing) { unknownAddress++; continue; }
     if (!isNcBilling(billing)) continue;
     add(monthOf(r.ts), zip5(billing.postal), Number(r.priceUsd), source);
@@ -101,5 +172,7 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
     m.grossReceiptsUsd = round(m.grossReceiptsUsd);
     m.byZip = Object.fromEntries(Object.entries(m.byZip).sort().map(([z, v]) => [z, { grossReceiptsUsd: round(v.grossReceiptsUsd), calls: v.calls }]));
   }
-  return { months, cardFundedSalesWithoutAddress: unknownAddress };
+  for (const w of Object.values(walletNc)) w.grossReceiptsUsd = round(w.grossReceiptsUsd);
+  for (const k of Object.values(noKey)) k.grossReceiptsUsd = round(k.grossReceiptsUsd);
+  return { months, cardFundedSalesWithoutAddress: unknownAddress, creditsSalesWithoutKey: noKey, creditsSalesKeyedFromHistory: keyedFromHistory, walletSalesFromNc: walletNc, walletSalesWithoutRegion: walletWithoutRegion };
 }

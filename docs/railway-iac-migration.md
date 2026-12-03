@@ -2,7 +2,7 @@
 
 `agent402-facilitator` and `agent402-worker` hold their build and deploy
 settings on the service itself. Railway stops reading Config as Code files on
-2026-12-01, and the repository no longer carries one; the table below is the
+2027-01-01, and the repository no longer carries one; the table below is the
 record of what each service is set to. `.railway/railway.ts` declares the same
 settings as Infrastructure as Code. Nothing in CI reads or applies it: an
 owner plans and applies it by hand with the steps below.
@@ -27,11 +27,12 @@ though the file does not mention it. Variables are unmanaged
 or deleted. `scripts/test-railway-iac.js` keeps this table in step with the
 IaC file and keeps the retired config files out of the repository.
 
-## Owner steps before 2026-12-01
+## Owner steps before 2027-01-01
 
 Run from a clone of `main` linked to the production environment
-(`railway link`), with the Railway CLI 5.71.0 or newer (`railway --version`;
-it has `railway config migrate status` and `cutover`). Every
+(`railway link`), with the Railway CLI 5.76.2 or newer (`railway --version`;
+it has `railway config migrate status` and `cutover`, and its cutover keeps a
+cleared build command and the stored config path). Every
 command below up to step 5 only reads; steps 5 and 6 write. Do the writes right
 after a merge has deployed, never while a deploy.yml run is in progress.
 

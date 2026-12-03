@@ -11,7 +11,8 @@
 // therefore exact for this process's own writes as soon as they land and at
 // most one refresh interval behind another container's.
 import Database from "better-sqlite3";
-import { existsSync, statSync, readFileSync, writeFileSync, appendFileSync, renameSync, mkdirSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { privateAppend, privateReadText, privateWriteAtomic, ensurePrivateDir, openPrivateDatabase } from "./private-file.js";
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { createRedisJournal, redisJournalConfigured, journalRedisGateStatus, JOURNAL_LEASE_MS } from "./ledger-journal-redis.js";
@@ -81,7 +82,7 @@ export function sqliteFileRows(file, table, { where = "", params = [] } = {}) {
   const t = ident(table);
   let db;
   try { db = new Database(file, { readonly: true, fileMustExist: true }); }
-  catch { db = new Database(file, { fileMustExist: true }); } // a WAL file whose -shm cannot be made read-only
+  catch { db = openPrivateDatabase(Database, file, { fileMustExist: true }); } // a WAL file whose -shm cannot be made read-only
   try {
     const has = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
     if (!has) return { rows: [], bytes: statSync(file).size };
@@ -206,6 +207,23 @@ export function journalStates() {
   }
   return out;
 }
+// A journal file holds payer and buyer detail and is replayed into the
+// record, so it is private to this process's user (src/private-file.js):
+// created 0600 with O_EXCL, never through a link, and an existing one is used
+// only when it is a regular file this user owns (then made 0600). Anything
+// else at the path is refused: a write returns null (the caller's existing
+// failure path) and a read finds no entries, each logged.
+const appendJournal = (file, text) => privateAppend(file, text);
+/** The journal's text, "" when absent; throws on a refused file. */
+const readJournal = (file) => privateReadText(file) ?? "";
+/** Replace the journal through a private temp file renamed over it (a link at either path is replaced, never followed). */
+const rewriteJournal = (file, text) => privateWriteAtomic(file, text, { tmp: `${file}.tmp` });
+const journalWarned = new Set();
+function warnJournal(file, e, once) {
+  const msg = `[ledger-journal] ${String(e?.message || e).slice(0, 200)}`;
+  if (once) { const k = `${file}\u0000${e?.code || ""}`; if (journalWarned.has(k)) return; journalWarned.add(k); }
+  console.error(msg);
+}
 /** `name`: the journal's name on the dead-letter word (see journalStates). */
 function createLocalDeadLetter({ db = null, file = "" } = {}) {
   let sqlite = null;
@@ -225,22 +243,23 @@ function createLocalDeadLetter({ db = null, file = "" } = {}) {
   // entry appends a line instead of rewriting the file on every landed write);
   // the file is rewritten without the dead lines once enough have gathered.
   let tombstones = 0;
-  const readNd = () => {
+  // `strict`: a file that cannot be read throws (the compaction must not rewrite from nothing).
+  const readNd = (strict = false) => {
     try {
       const out = new Map();
-      for (const l of readFileSync(file, "utf8").split("\n")) {
+      let text;
+      try { text = readJournal(file); } catch (e) { warnJournal(file, e, true); if (strict) throw e; return []; }
+      for (const l of text.split("\n")) {
         if (!l) continue;
         let e; try { e = JSON.parse(l); } catch { continue; }
         if (e && e.removed) out.delete(e.removed);
         else if (e && e.id && e.kind) out.set(e.id, e);
       }
       return [...out.values()];
-    } catch { return []; }
+    } catch (e) { if (strict) throw e; return []; }
   };
   const rewriteNd = (keep) => {
-    const tmp = `${file}.tmp`;
-    writeFileSync(tmp, keep.map((e) => JSON.stringify(e) + "\n").join(""));
-    renameSync(tmp, file);
+    rewriteJournal(file, keep.map((e) => JSON.stringify(e) + "\n").join(""));
     tombstones = 0;
   };
   const pending = new Set();
@@ -257,9 +276,10 @@ function createLocalDeadLetter({ db = null, file = "" } = {}) {
         let id;
         if (sqlite) id = Number(sqlite.add.run(String(kind), JSON.stringify(payload), Date.now()).lastInsertRowid);
         else if (file) {
-          mkdirSync(dirname(file), { recursive: true });
+          ensurePrivateDir(dirname(file)); // a directory made here is private; an existing one is left as it is
           id = `${Date.now()}-${randomBytes(4).toString("hex")}`;
-          appendFileSync(file, JSON.stringify({ id, kind: String(kind), payload, at: Date.now() }) + "\n");
+          try { appendJournal(file, JSON.stringify({ id, kind: String(kind), payload, at: Date.now() }) + "\n"); }
+          catch (e) { warnJournal(file, e, false); return null; }
         } else return null;
         if (isPending) pending.add(key(id));
         return id;
@@ -274,8 +294,8 @@ function createLocalDeadLetter({ db = null, file = "" } = {}) {
       try {
         if (sqlite) { sqlite.remove.run(id); return; }
         if (!file) return;
-        appendFileSync(file, JSON.stringify({ removed: id }) + "\n");
-        if (++tombstones >= 200) rewriteNd(readNd());
+        appendJournal(file, JSON.stringify({ removed: id }) + "\n");
+        if (++tombstones >= 200) rewriteNd(readNd(true));
       } catch { /* replayed again; the replay is insert-if-absent */ }
     },
     /** Every entry on disk, pending ones included. */

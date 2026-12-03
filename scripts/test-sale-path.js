@@ -30,10 +30,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const TMP = mkdtempSync(join(tmpdir(), "sale-path-"));
 const FILE = join(TMP, "sales.db");
 const GW_TEST_BUYER = "0x80665a362793b4b67b2ec58f5dd8f0006e5560c7";
@@ -227,11 +227,10 @@ try {
   const r3 = await buy("0x00000000000000000000000000000000000b0003", { "user-agent": "curl/8.7.1", "x-agent402-via-run": RUN });
   ok(r1.status === 200 && r2.status === 200 && r3.status === 200, `three paid calls answered 200 (${r1.status}, ${r2.status}, ${r3.status})`);
   let rows = [];
-  for (let i = 0; i < 40; i++) {
+  await waitUntil(() => {
     try { const d = new Database(BOOT_DB, { readonly: true }); rows = d.prepare("SELECT payer, via, run_key FROM sales WHERE slug = 'uuid' ORDER BY id").all(); d.close(); } catch { rows = []; }
-    if (rows.length >= 3) break;
-    await sleep(100);
-  }
+    return rows.length >= 3;
+  }, { stepMs: 100 });
   const viaOf = (p) => rows.find((r) => r.payer === p)?.via;
   const runOf = (p) => rows.find((r) => r.payer === p)?.run_key;
   ok(runOf("0x00000000000000000000000000000000000b0001") === RUN, `the loopback call books its task run's key (${runOf("0x00000000000000000000000000000000000b0001")})`);

@@ -138,7 +138,7 @@ globalThis.fetch = async (url, opts = {}) => {
 // Catalog envelope
 // ----------------------------------------------------------------------------
 const EXPECTED = {
-  "perp-markets": "$0.003", "perp-funding": "$0.002", "perp-funding-screener": "$0.002", "perp-open-interest": "$0.001",
+  "perp-markets": "$0.003", "perp-funding": "$0.001", "perp-funding-screener": "$0.001", "perp-open-interest": "$0.001",
   "perp-klines": "$0.001", "perp-orderbook": "$0.002", "perp-basis": "$0.002",
   "perp-dexs": "$0.002", "perp-dex-markets": "$0.003", "perp-dex-limits": "$0.002",
 };

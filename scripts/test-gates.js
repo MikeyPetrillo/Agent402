@@ -25,6 +25,7 @@ import { execFileSync, execSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGET = (process.env.TARGET_URL || "http://127.0.0.1:3000").replace(/\/+$/, "");
@@ -50,7 +51,7 @@ const GATES = [
     gate: "test-docs-truth.js",
     needsServer: true,
     file: "wiki/Tool-Catalog.md",
-    from: "| `search` | $0.01 |",
+    from: "| `search` | $0.009 |",
     to: "| `search` | $0.99 |",
     defect: "a documented price that disagrees with the catalog",
   },
@@ -66,7 +67,7 @@ const GATES = [
     gate: "test-docs-truth.js",
     needsServer: true,
     file: "docs/base-mcp-plugin.md",
-    from: "4. User approves the ~$0.01 USDC payment",
+    from: "4. User approves the ~$0.009 USDC payment",
     to: "4. User approves the ~$0.10 USDC payment",
     defect: "a walkthrough's approval step quoting another price than the route its block calls (no route on its own line)",
   },
@@ -159,12 +160,10 @@ for (const g of GATES) {
         env: { ...process.env, FREE_MODE: "true", PORT: String(port), X402_INDEX_CRAWL: "off",
                AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999" },
       });
-      let up = false;
-      for (let i = 0; i < 80; i++) {
-        try { if ((await fetch(`${mutantTarget}/health`)).ok) { up = true; break; } } catch { /* booting */ }
-        await sleep(500);
-      }
-      if (!up) throw new Error("mutated server never came up");
+      const up = await waitUntil(async () => {
+        try { return (await fetch(`${mutantTarget}/health`)).ok; } catch { return false; /* booting */ }
+      }, { deadlineMs: 120_000, stepMs: 500 });
+      if (!up) throw new Error("mutated server never came up inside the 120 s deadline");
     }
 
     try {

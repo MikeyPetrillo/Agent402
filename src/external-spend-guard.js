@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { privateReadFile, privateWriteAtomic, privateLockSync } from "./private-file.js";
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { createJsonDocument, documentNameOf } from "./json-document.js";
@@ -267,7 +268,7 @@ const freshRows = (rows, now) => (Array.isArray(rows) ? rows : []).filter(
 
 function loadChainLedger() {
   try {
-    const raw = JSON.parse(readFileSync(CHAIN_LEDGER_FILE, "utf8"));
+    const raw = JSON.parse(privateReadFile(CHAIN_LEDGER_FILE));
     const now = Date.now();
     let restored = 0;
     for (const [chain, rows] of Object.entries(raw?.chains || {})) {
@@ -306,7 +307,7 @@ async function loadChainLedgerPg() {
     // The written-through file is the next best record of the day; without
     // one, chain spends are refused until a read of the row succeeds.
     try {
-      const raw = JSON.parse(readFileSync(CHAIN_LEDGER_FILE, "utf8"));
+      const raw = JSON.parse(privateReadFile(CHAIN_LEDGER_FILE));
       adoptStoredBody(raw);
       chainLedgerLoaded = true;
       console.warn(`[spend-guard] could not read the ${DOC_NAME} document (${chainDoc.lastError}); the day's spend is read from ${CHAIN_LEDGER_FILE} until the database answers`);
@@ -348,9 +349,7 @@ async function refreshFromPg() {
 function writeFileThrough(body) {
   try {
     if (!existsSync(dirname(CHAIN_LEDGER_FILE))) return;
-    const tmp = `${CHAIN_LEDGER_FILE}.tmp`;
-    writeFileSync(tmp, JSON.stringify(body));
-    renameSync(tmp, CHAIN_LEDGER_FILE);
+    privateWriteAtomic(CHAIN_LEDGER_FILE, JSON.stringify(body), { tmp: `${CHAIN_LEDGER_FILE}.tmp` });
   } catch { /* best effort; the row is what a load reads */ }
 }
 
@@ -415,20 +414,148 @@ function writeChainLedgerPg() {
   return pgWriting;
 }
 
+// --- several processes on one ledger file (no state database) ---------------
+//
+// Without STATE_DATABASE_URL the file is the one record every process on this
+// data directory shares, so it is kept the way the database row is: every row
+// carries the tag of the process that booked it (`o`), a write reads the file
+// and merges this process's rows into it (another process's rows are kept,
+// never replaced), and a chain decision first folds the file in, so another
+// process's spend counts against the same ceiling. A booking is written at
+// once, before the buy; a lowering waits for the short debounce.
+let fileWarnAt = 0;
+function fileWarn(msg) {
+  const t = Date.now();
+  if (t - fileWarnAt < 60_000) return;
+  fileWarnAt = t;
+  console.warn(msg);
+}
+/** The stored file's chains: the body, null when absent, UNREADABLE when it
+ *  is there and cannot be read (refused, a link, not JSON). */
+const UNREADABLE = Symbol("unreadable");
+function readChainFile() {
+  try {
+    const raw = JSON.parse(privateReadFile(CHAIN_LEDGER_FILE));
+    if (raw && typeof raw === "object") return raw;
+    throw new Error("not a ledger object");
+  } catch (e) {
+    if (e?.code === "ENOENT") return null;
+    fileWarn(`[spend-guard] could not read ${CHAIN_LEDGER_FILE} (${e?.code || e?.message}); chain spends are refused until it can be read`);
+    return UNREADABLE;
+  }
+}
+/** File mode: fold the stored file (other processes' bookings) into memory.
+ *  False when the file is there and cannot be read: the other processes'
+ *  spend is unknown, so a chain spend is refused (fail closed, as the lock). */
+function refreshFromFile(now = Date.now()) {
+  if (PG) return true;
+  const body = readChainFile();
+  if (body === UNREADABLE) return false;
+  if (body) adoptStoredBody(body, now);
+  return true;
+}
+// The read-decide-write of a chain booking, and every merge into the file,
+// run under one cross-process lock file beside the ledger
+// (src/private-file.js privateLockSync): two processes can neither both pass
+// a ceiling with room for one, nor write over each other's rows. A lock still
+// held by a live process past FILE_LOCK_WAIT_MS refuses the spend (fail
+// closed); a lock left by a dead process, or older than FILE_LOCK_STALE_MS,
+// is taken over. No ledger directory at all: nothing is shared, so the
+// in-memory ledger decides alone, as it always has.
+const FILE_LOCK = `${CHAIN_LEDGER_FILE}.lock`;
+// The wait blocks this process's event loop (privateLockSync waits
+// synchronously in short slices), so it is kept short: a holder keeps the
+// lock only around a few file calls. Database mode never takes this lock.
+const FILE_LOCK_WAIT_MS = Math.max(50, Number(process.env.WALLET_DAILY_LEDGER_LOCK_WAIT_MS) || 250);
+const FILE_LOCK_STALE_MS = 10_000;
+let fileLockDepth = 0;
+let fileLockHeld = null; // the current take's held() while fn runs under the lock
+/** False when the lock this process took has been taken over since (a
+ *  stale-takeover race): the decision or write in hand is abandoned. */
+function fileLockStillOurs() {
+  if (fileLockHolderHook) { const h = fileLockHolderHook; fileLockHolderHook = null; h(FILE_LOCK); }
+  return !fileLockHeld || fileLockHeld() === true;
+}
+let fileLockHolderHook = null;
+/** Test hook: `fn(lockPath)` runs once, under the lock, right before the next check that it is still this process's. */
+export function __onFileLockCheck(fn) { fileLockHolderHook = typeof fn === "function" ? fn : null; }
+/** `fn()` under the ledger file's lock: { ok: true, value } or { ok: false, why }. */
+function underFileLock(fn) {
+  if (PG || fileLockDepth > 0) return { ok: true, value: fn() };
+  let release = null;
+  try { release = privateLockSync(FILE_LOCK, { waitMs: FILE_LOCK_WAIT_MS, staleMs: FILE_LOCK_STALE_MS }); }
+  catch (e) {
+    if (e?.code === "ENOENT") return { ok: true, value: fn() };
+    fileWarn(`[spend-guard] could not take ${FILE_LOCK} (${e?.code || e?.message}); chain spends are refused until it can be taken`);
+    return { ok: false, why: e?.code || "error" };
+  }
+  if (!release) {
+    fileWarn(`[spend-guard] ${FILE_LOCK} is held by another process past ${FILE_LOCK_WAIT_MS} ms; this chain spend is refused`);
+    return { ok: false, why: "busy" };
+  }
+  fileLockDepth++;
+  fileLockHeld = typeof release.held === "function" ? release.held : null;
+  try { return { ok: true, value: fn() }; } finally { fileLockDepth--; fileLockHeld = null; release(); }
+}
+/** File mode: a chain spend whose ledger lock could not be taken. */
+function lockedRefusal(ck) {
+  return {
+    ok: false, code: "spend_ledger_unreadable", chain: ck,
+    reason: `the ${ck} spending wallet's daily ledger is held by another process on this server, so its ceiling cannot be checked;` +
+      ` external routing on ${ck} is paused for every buyer until it can.`,
+  };
+}
+/** File mode: the shared ledger file is there and cannot be read. */
+function unreadableFileRefusal(ck) {
+  return {
+    ok: false, code: "spend_ledger_unreadable", chain: ck,
+    reason: `the ${ck} spending wallet's daily ledger could not be read, so its ceiling cannot be checked;` +
+      ` external routing on ${ck} is paused for every buyer until it can.`,
+  };
+}
+/** File mode, under the lock: the decision `d` for chain `ck`, refused when the
+ *  lock was lost before the booking (the booking is not made). */
+function keepIfStillLocked(d, ck) {
+  if (!d?.ok || fileLockStillOurs()) return d;
+  fileWarn(`[spend-guard] ${FILE_LOCK} was taken over during a decision; this chain spend is refused`);
+  return lockedRefusal(ck);
+}
+/** File mode: decide and book `fn` under the lock when the spend books against a chain. */
+function chainDecision(opts, fn) {
+  const ck = chainKeyOf(opts?.chain);
+  if (PG || !ck) return fn();
+  const r = underFileLock(fn);
+  return r.ok ? r.value : lockedRefusal(ck);
+}
+
+/** File mode: merge this process's rows into the stored file (atomic, private). */
+function writeChainFile(now = Date.now()) {
+  const r = underFileLock(() => writeChainFileLocked(now));
+  // Not written (the lock was held past its wait): the rows count here, and
+  // the next write merges them.
+  if (!r.ok) persistChainLedgerSoon();
+}
+function writeChainFileLocked(now) {
+  try {
+    // The lock was taken over since it was taken: never write over the new
+    // holder's file; the rows count here and the next write merges them.
+    if (!fileLockStillOurs()) { persistChainLedgerSoon(); return; }
+    // An unreadable file keeps the other processes' rows this process last read.
+    const body = readChainFile();
+    const stored = (body && body !== UNREADABLE ? body.chains : null) || Object.fromEntries([...chainLedger.entries()]);
+    // Private to this user, never through a link, a temp per process (src/private-file.js).
+    privateWriteAtomic(CHAIN_LEDGER_FILE, JSON.stringify(mergedChainBody(stored, now)));
+  } catch (e) {
+    // Bookkeeping must never break a spend decision that already happened.
+    fileWarn(`[spend-guard] persist failed (${e?.code || e?.message}) - the in-memory ceiling still holds`);
+  }
+}
 function persistChainLedgerSoon() {
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
     if (PG) { void writeChainLedgerPg(); return; }
-    try {
-      const chains = Object.fromEntries([...chainLedger.entries()]);
-      const tmp = `${CHAIN_LEDGER_FILE}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ chains, at: Date.now() }));
-      renameSync(tmp, CHAIN_LEDGER_FILE);
-    } catch (e) {
-      // Bookkeeping must never break a spend decision that already happened.
-      console.warn(`[spend-guard] persist failed (${e?.code || e?.message}) - the in-memory ceiling still holds`);
-    }
+    writeChainFile();
   }, 2000);
   persistTimer.unref?.();
 }
@@ -540,11 +667,16 @@ export function payerExposureUsd(payer, now = Date.now()) {
  * per-payer debt ceiling, not an identity requirement.
  */
 export function maySpend(payer, usd, opts = {}) {
-  if (!PG && !SHARED) return decideSpend(payer, usd, opts);
-  if (!PG) return withSharedExposure(payer, opts).then((o) => decideSpend(payer, usd, o));
+  if (!PG && !SHARED) return foldFileFor(opts) ? decideSpend(payer, usd, opts) : unreadableFileRefusal(chainKeyOf(opts.chain));
+  if (!PG) return withSharedExposure(payer, opts).then((o) => (foldFileFor(o) ? decideSpend(payer, usd, o) : unreadableFileRefusal(chainKeyOf(opts.chain))));
   // With the state database: the stored body (both containers' bookings) is
   // read before the ceiling is applied. One small read per spend decision.
   return refreshFromPg().then(() => withSharedExposure(payer, opts)).then((o) => unreadableRefusal(o) || decideSpend(payer, usd, o));
+}
+/** File mode: a decision on a chain reads the shared ledger file first; false when it is there and unreadable. */
+function foldFileFor(opts = {}) {
+  if (!PG && chainKeyOf(opts.chain)) return refreshFromFile(Number.isFinite(opts.now) ? opts.now : Date.now());
+  return true;
 }
 /** `opts` with the payer's shared exposure folded in (unchanged without a shared store). */
 async function withSharedExposure(payer, opts = {}) {
@@ -585,8 +717,11 @@ function unreadableRefusal(opts = {}) {
 export function reserveSpend(payer, usd, opts = {}) {
   if (!PG) {
     if (!SHARED) {
-      const d = decideSpend(payer, usd, opts);
-      return d.ok ? { ...d, handle: noteSpend(payer, usd, opts) } : d;
+      return chainDecision(opts, () => {
+        if (!foldFileFor(opts)) return unreadableFileRefusal(chainKeyOf(opts.chain));
+        const d = keepIfStillLocked(decideSpend(payer, usd, opts), chainKeyOf(opts.chain));
+        return d.ok ? { ...d, handle: noteSpend(payer, usd, opts) } : d;
+      });
     }
     return (async () => {
       const now = Number.isFinite(opts.now) ? opts.now : Date.now();
@@ -595,9 +730,15 @@ export function reserveSpend(payer, usd, opts = {}) {
       // Reserved: the window holds it, so the payer check below reads only
       // this process's rows. Not reserved (store away): the read-then-book path.
       const o = pre?.reserved ? await withSharedGlobal({ ...opts, now }) : await withSharedExposure(payer, { ...opts, now });
-      const d = decideSpend(payer, usd, o);
-      if (!d.ok) { releasePayerShared(pre); return d; }
-      return { ...d, handle: bookLocal(keyOf(payer), chainKeyOf(opts.chain), Number(usd) || 0, now, pre) };
+      // No await from the fold to the booking (which writes the file), all
+      // under the ledger file's lock.
+      const out = chainDecision(opts, () => {
+        if (!foldFileFor(o)) return unreadableFileRefusal(chainKeyOf(opts.chain));
+        const d = keepIfStillLocked(decideSpend(payer, usd, o), chainKeyOf(opts.chain));
+        return d.ok ? { ...d, handle: bookLocal(keyOf(payer), chainKeyOf(opts.chain), Number(usd) || 0, now, pre) } : d;
+      });
+      if (!out.ok) releasePayerShared(pre);
+      return out;
     })();
   }
   return reserveSpendPg(payer, usd, opts);
@@ -767,9 +908,9 @@ function bookLocal(k, ck, amount, now, pre = null) {
   }
   if (ck) {
     const rows = pruneChain(ck, now);
-    rows.push(PG ? { id, usd: amount, at: now, o: PROC } : { id, usd: amount, at: now });
+    rows.push({ id, usd: amount, at: now, o: PROC });
     chainLedger.set(ck, rows);
-    if (!PG) persistChainLedgerSoon();
+    if (!PG) writeChainFile(now);
   }
   return { payer: k, id, chain: ck, global };
 }
@@ -805,8 +946,8 @@ export function adjustSpend(handle, usd) {
     }
   }
   const lower = (rows, own = false) => {
-    // On the database every process numbers its own rows, so a chain row is
-    // matched by this process's tag as well as its id.
+    // Every process numbers its own rows (the database row and the shared file
+    // hold several processes'), so a chain row is matched by this process's tag as well as its id.
     const row = rows?.find((r) => r.id === handle.id && (!own || r.o === PROC));
     if (row && actual < row.usd) row.usd = actual;
   };
@@ -821,7 +962,7 @@ export function adjustSpend(handle, usd) {
         .then(() => sharedWrite(CONTROL, shared.windowAdd("esg-payer", handle.payer, { windowMs: STALE_MS, member, weight: microOf(actual), now: Date.now(), score: row.at })));
     }
   }
-  if (handle.chain) { lower(chainLedger.get(handle.chain), PG); persistChainLedgerSoon(); }
+  if (handle.chain) { lower(chainLedger.get(handle.chain), true); persistChainLedgerSoon(); }
 }
 
 /**
@@ -870,6 +1011,7 @@ export function exposureSnapshot(now = Date.now()) {
  *  against its ceiling. Built for the status reporters (x402-buyer's
  *  `avmBuyerStatus` and friends could carry it); never a payer, never a key. */
 export function walletDailyStatus(now = Date.now()) {
+  refreshFromFile(now);
   const chains = {};
   for (const k of new Set([...WALLET_CHAINS, ...chainLedger.keys()])) {
     const rows = pruneChain(k, now);

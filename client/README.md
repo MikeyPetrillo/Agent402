@@ -18,6 +18,8 @@ paths (the wallet path is different: see "Retries and double charges").
 npm install agent402-client
 ```
 
+Requires Node.js 22 or later.
+
 Runnable copy of the free-tier quickstart below: [`examples/hello-agent402.js`](https://github.com/MikeyPetrillo/Agent402/blob/main/examples/hello-agent402.js) - discover a tool and call it in ~15 lines, no wallet.
 
 ## Free tier (proof-of-work, no wallet)
@@ -102,6 +104,14 @@ try { await new Agent402().call("extract", { url: "https://example.com" }); }
 catch (e) { if (e instanceof WalletRequiredError) console.log("pass { fetch } (x402 or MPP) or { creditsKey }"); }
 ```
 
+Every error the SDK throws by name extends `Agent402Error` and carries a
+stable `code` (`ERROR_CODES` lists them: `WALLET_REQUIRED`, `SPENDING_LIMIT`,
+`PAYMENT_REDIRECT`, `RESPONSE_TOO_LARGE`, `OUTPUT_VALIDATION`,
+`GATEWAY_PENDING`, `REQUEST_TIMEOUT`, `ASYNC_JOB_PENDING`), so one
+`instanceof Agent402Error` catches the family and a `switch (e.code)` tells
+them apart. A failure passed through from a server answer stays a plain
+`Error` with `status`.
+
 A paid call the built-in host (`DEFAULT_BASE_URL`) serves free under its
 first-call allowance (the answer carries `X-Agent402-Allowance: first-call` and
 no settlement receipt, and the JSON body a `firstCallAllowance` field) is not
@@ -119,7 +129,9 @@ the routes that buy from an outside seller: the route-execute tiers,
 `seller-payability`, `decide-execute` and the flight routes); the server authorizes
 against the key's balance before the handler runs and debits the list price only
 on a successful (200) response (the `X-Credits-Balance` header carries what is
-left; credits never expire). A refused call throws with the balance; nothing is
+left; credits never expire, and a balance with no activity for three years is
+paid to North Carolina's unclaimed property program, where the owner can claim
+it). A refused call throws with the balance; nothing is
 debited.
 
 ```js
@@ -663,6 +675,44 @@ const v = await verifyStreamedReceipt(bytes, {
 The keys come from `/.well-known/agent402-receipt-key.json` (pass `keys` to
 check offline). A retired key still verifies receipts dated inside its
 `validFrom`/`validUntil` window.
+
+## Checking a signed offer (`verifyOffer`)
+
+When the server signs offers, a 402 that carries `PAYMENT-REQUIRED` also
+carries an `Agent402-Offer` header: a compact JWS (EdDSA, Ed25519, typ
+`agent402-offer+jws`) over the resource, the method, the issue and expiry
+times, one digest per accept (scheme, network, asset, payTo, amount) and
+each accept's payment window (`maxTimeoutSeconds`). It
+covers the x402 accepts only. The client never checks it on its own; call
+`verifyOffer` before you pay when you want proof that the server quoted that
+price, to that payTo, for that resource:
+
+```js
+import { verifyOffer } from "agent402-client";
+
+const offer = res402.headers.get("agent402-offer");
+const paymentRequired = JSON.parse(atob(res402.headers.get("payment-required")));
+const v = await verifyOffer(offer, { method: "POST", paymentRequired, accept: paymentRequired.accepts[0] });
+// v.valid, v.reason ("expired", "accept_not_in_offer", "bad_signature", ...), v.record.exp
+```
+
+A `paymentRequired` that names no resource is refused (`resource_missing`), and
+so is an accept whose `amount` and `maxAmountRequired` both appear and differ
+(`amount_fields_disagree`). A `method`, `resource`, `accept` or
+`paymentRequired` that is supplied but is not of its type is refused
+(`binding_unreadable`). The accept digest does not cover `maxTimeoutSeconds`:
+an accept that asks for a longer payment window than `MAX_VALIDITY_SECONDS`
+(a week and an hour for a Circle Gateway batched accept), or than the window
+the offer signed for it, is refused (`timeout_too_long`). Where two accepts
+share a digest, the full signed list in order is held position by position,
+and a single accept or a shortened list to the shortest window signed for
+that digest.
+
+The offer keys are their own key set, published at
+`/.well-known/agent402-offer-jwks.json` (pass `keys` to check offline), under
+the same rules as the receipt keys: a key verifies only offers issued inside
+its `validFrom`/`validUntil` window. An offer is valid from `iat` to `exp`,
+30 seconds of clock skew either side (`clockSkewSeconds`).
 
 ## Legal
 

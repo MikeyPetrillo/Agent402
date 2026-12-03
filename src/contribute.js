@@ -53,7 +53,7 @@ export function contributePage(baseUrl) {
 <p>A tool kit is a JavaScript file in <code>src/tools/</code> that exports an array of tool objects. Each utility tool is a self-contained, deterministic function - no LLM in the serving path (the model-backed gateway and report kits are the exception and say so on their tool page).</p>
 
 <h3>Step 1 - Create the file</h3>
-<p>Add a new file in <code>src/tools/</code>, for example <code>my-kit.js</code>. Export a named array of tool objects:</p>
+<p>Add a file in <code>src/tools/</code> that exports a named array of tool objects:</p>
 
 <span class="ct-label">src/tools/my-kit.js</span>
 <div class="ml-code" style="margin:0 0 24px"><pre><code>// my-kit.js - example tool kit
@@ -103,7 +103,7 @@ export const MY_TOOLS = [
 const ALL_KIT = [...KIT, ...KIT2, /* ... existing kits ... */ ...MY_TOOLS];</code></pre></div>
 
 <h3>Step 3 - Test</h3>
-<p>Every tool must pass the "answers its own example" CI check. Run the test suite locally:</p>
+<p>Every tool must answer its own example in CI. Run the suite locally:</p>
 
 <div class="ml-code" style="margin:0 0 24px"><pre><code># Boot the server in free mode
 FREE_MODE=true PORT=3000 node src/server.js
@@ -112,18 +112,17 @@ FREE_MODE=true PORT=3000 node src/server.js
 TARGET_URL=http://localhost:3000 node scripts/test-all.js</code></pre></div>
 
 <h3>Step 4 - Record the route</h3>
-<p>Every route ever published is recorded so a retired one can answer 410 with its replacement. Record the new route (the script boots its own free server), then run the two guards CI runs on it.</p>
+<p>Every route ever published is recorded so a retired one can answer 410 with its replacement. Record the new route, then run the two guards CI runs on it.</p>
 
 <div class="ml-code" style="margin:0 0 24px"><pre><code>node scripts/published-slugs.js --write
 node scripts/sync-count.js --check
 node scripts/test-retired-routes.js</code></pre></div>
 
 <div class="ct-note">
-<strong>Key rules:</strong> Utility tools must be deterministic - same input, same output, every time. No LLM calls, no non-deterministic dependencies. New tools are wallet-only by default. To offer a pure-CPU tool free (no network, no API key, no model), add its slug to <code>FREE_TIER_SLUGS</code> in <code>src/free-tier.js</code>; <code>scripts/test-free-tier-egress.js</code> proves it makes no outbound calls. <code>WALLET_ONLY_SLUGS</code> in <code>src/pow.js</code> is a reviewed override that keeps a listed slug wallet-only.
+<strong>Key rules:</strong> Utility tools must be deterministic: same input, same output. New tools are wallet-only by default. To offer a pure-CPU tool free (no network, no API key, no model), add its slug to <code>FREE_TIER_SLUGS</code> in <code>src/free-tier.js</code>; <code>scripts/test-free-tier-egress.js</code> proves it makes no outbound calls. <code>WALLET_ONLY_SLUGS</code> in <code>src/pow.js</code> is a reviewed override that keeps a listed slug wallet-only.
 </div>
 
 <h3>Tool object shape</h3>
-<p>Every tool in the array needs these fields:</p>
 <ul>
   <li><code>route</code> - HTTP method and path, e.g. <code>"POST /api/my-tool"</code></li>
   <li><code>name</code> - human-readable name</li>
@@ -143,15 +142,12 @@ node scripts/test-retired-routes.js</code></pre></div>
 <!-- Section 2: Write a guide -->
 <div class="ct-section">
 <h2>Write a guide</h2>
-<p>Guides are Markdown files that get rendered as pages on the site and synced to the GitHub wiki. They target humans searching for topics like "x402 payment example" or "AI agent tool payments."</p>
-
-<h3>Where guides live</h3>
-<p>Guides are defined in <code>src/guides.js</code>. Each guide has a <code>slug</code>, <code>title</code>, <code>description</code>, and <code>md</code> (Markdown content). The wiki directory (<code>wiki/</code>) contains the GitHub wiki source files, which CI syncs automatically.</p>
+<p>A guide is an entry in <code>src/guides.js</code> with a <code>slug</code>, <code>title</code>, <code>description</code>, and <code>md</code> (Markdown content), rendered as a page on the site. The <code>wiki/</code> directory holds the GitHub wiki source, which CI syncs.</p>
 
 <h3>Adding a guide</h3>
 <ol>
-  <li>Add a new entry to the <code>GUIDES</code> array in <code>src/guides.js</code> with your slug, title, description, and Markdown content.</li>
-  <li>If you want it in the GitHub wiki too, create a matching <code>wiki/Your-Guide-Title.md</code> file and add it to <code>wiki/_Sidebar.md</code>.</li>
+  <li>Add an entry to the <code>GUIDES</code> array in <code>src/guides.js</code>.</li>
+  <li>For the GitHub wiki too, create a matching <code>wiki/Your-Guide-Title.md</code> file and add it to <code>wiki/_Sidebar.md</code>.</li>
   <li>Use standard Markdown: headings, code blocks (with language tags), inline code, lists, links.</li>
   <li>Link to tools by path: <code>/tools/hash</code>. Link to other guides: <code>/guides/your-slug</code>.</li>
 </ol>
@@ -194,13 +190,12 @@ Use ## for top-level sections within the guide.
 <!-- Section 3: Submit a skill pack -->
 <div class="ct-section">
 <h2>Submit a skill pack</h2>
-<p>A skill pack is a curated, multi-tool workflow that solves a job no single tool covers. Instead of guessing which tools to call, the agent gets a ready-to-run plan with the right tools wired in the right order.</p>
+<p>A skill pack is a curated, multi-tool workflow that solves a job no single tool covers.</p>
 
 <h3>How skill packs work</h3>
 <p>Skill packs are defined in <code>src/skills.js</code> in the <code>SKILL_PACKS</code> array. Each pack works three ways: a server-rendered page at <code>/skills/&lt;slug&gt;</code>; an MCP prompt template that agents discover via <code>prompts/list</code>, which is free, with each tool the agent then calls paid on its own; and a server-side run at <code>POST /api/skill/&lt;slug&gt;</code>, where <code>src/tools/skill-runner.js</code> runs every step for one payment. That price is generated, never typed: it is the sum of the pack's tools less a bundle discount, written into <code>PACK_PRICES</code> by <code>scripts/pack-prices.js</code>.</p>
 
 <h3>Pack shape</h3>
-<p>A skill pack has these fields:</p>
 <ul>
   <li><code>slug</code> - URL-safe identifier, e.g. <code>"security-audit"</code></li>
   <li><code>title</code> - human-readable name</li>
@@ -252,7 +247,7 @@ TARGET_URL=http://localhost:3000 node scripts/pack-prices.js --write
 node scripts/published-slugs.js --write</code></pre></div>
 
 <div class="ct-note">
-<strong>Tip:</strong> Every tool slug in <code>toolSlugs</code> must exist in the catalog. The page renderer shows a "missing" placeholder for dead references, and CI will catch it. Use <code>/api/find?q=&lt;task&gt;</code> to discover existing tool slugs.
+<strong>Tip:</strong> Every tool slug in <code>toolSlugs</code> must exist in the catalog. CI fails a dead reference. Use <code>/api/find?q=&lt;task&gt;</code> to discover existing tool slugs.
 </div>
 </div>
 
@@ -262,7 +257,6 @@ node scripts/published-slugs.js --write</code></pre></div>
 <div class="ct-bottom">
 <h3>Questions?</h3>
 <p>Open an issue on <a href="${repoUrl("issues")}">GitHub Issues</a> for bugs, feature requests, or contribution questions.</p>
-<p>Browse the <a href="/guides">Guides</a> for walkthroughs, or check the <a href="/docs">Docs</a> for the full API reference.</p>
 </div>
 
 </div>

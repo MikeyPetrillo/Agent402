@@ -61,10 +61,12 @@
 // new one booted). In that mode create/get/complete/fail/cancel/settle/sweep
 // return promises (documented at each); atCapacity and activeCount stay
 // synchronous and count this process's own live runs.
+import { dataRoot } from "./data-root.js";
 import { PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, unlinkSync, readdirSync } from "node:fs";
+import { unlinkSync, readdirSync } from "node:fs";
+import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { basename, join, resolve, sep } from "node:path";
 import { stateDbEnabled, stateDbSchema, stateQuery, records, leases, importOnce, trackStoreReady } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
@@ -105,7 +107,7 @@ const BOOT_ID = randomBytes(8).toString("hex");
 const DATA_ROOT = () => {
   const own = String(process.env.AGENT402_TASK_DATA_DIR || "").trim();
   if (own) return own;
-  return existsSync("/data") ? "/data" : "/tmp";
+  return dataRoot();
 };
 const DEFAULT_DIR = () => join(DATA_ROOT(), "mcp-tasks");
 /** A sibling store directory on the same volume (the HTTP async jobs use "async-jobs"). */
@@ -166,13 +168,11 @@ const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 export const isTerminal = (s) => TERMINAL.has(String(s || ""));
 
 function readJson(path) {
-  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+  try { return JSON.parse(privateReadFile(path)); } catch { return null; }
 }
 function writeJsonAtomic(path, obj) {
   try {
-    const tmp = `${path}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(obj));
-    renameSync(tmp, path);
+    privateWriteAtomic(path, JSON.stringify(obj)); // private to this user, never through a link (src/private-file.js)
     return true;
   } catch { return false; }
 }
@@ -303,7 +303,7 @@ export function taskRetentionPublic() {
 }
 export function createTaskStore({ dir, now = () => Date.now(), log = console.log, onChargedFailure = null, chargeOf = salesLedgerChargeOf, bootId = BOOT_ID, limits = {}, label = "mcp-tasks", freeMode = process.env.FREE_MODE === "true" } = {}) {
   const root = dir || DEFAULT_DIR();
-  try { mkdirSync(root, { recursive: true }); } catch { /* writes fail loudly below */ }
+  try { ensurePrivateDir(root); } catch { /* writes fail loudly below */ }
 
   // Bounds. TTL is deliberately short: with no auth context the id IS the
   // credential, so the exposure window is part of the security posture.
@@ -318,8 +318,11 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
 
   const runs = new Map(); // taskId -> AbortController for the live loopback
   const expired = (rec) => rec.ttlMs != null && now() - (rec.createdAtMs || 0) > rec.ttlMs;
-  const ORPHAN_MESSAGE = `This run did not survive a server restart and was not completed. You were not charged: payment settles only on a delivered result${PUSH_EXCEPTION}. ${SETTLE_FIRST_SENTENCE} Please call again.`.replace("  ", " ");
-  const ORPHAN_ERROR = () => ({ code: TASK_INTERNAL_ERROR, message: `Task run interrupted by a server restart; not charged${PUSH_EXCEPTION}.` });
+  // No sale under the run's key. The words state what the books hold, not
+  // what the chain holds: a settlement sent just before the restart can land
+  // with its sale never booked, so they also say where a payment is checked.
+  const ORPHAN_MESSAGE = `This run did not survive a server restart and was not completed. No charge for it is on our books: payment settles only on a delivered result${PUSH_EXCEPTION}. If your wallet shows a payment for this call, check it, free, by its transaction at GET /api/refunds/lookup?tx=<hash>. ${SETTLE_FIRST_SENTENCE} Please call again.`.replace("  ", " ");
+  const ORPHAN_ERROR = () => ({ code: TASK_INTERNAL_ERROR, message: `Task run interrupted by a server restart; no charge on our books${PUSH_EXCEPTION}.` });
   // Charged before the restart (a sale on the books for this run).
   const ORPHAN_CHARGED_MESSAGE = (tx) => `This run did not survive a server restart and was not completed, but its payment settled before the restart${tx ? ` (transaction ${tx})` : ""}. The charge is recorded as owed in our refund ledger and repaid after review.${tx ? ` Check it, free, at GET /api/refunds/lookup?tx=${tx}.` : ""} A new call is a new paid call.`;
   const ORPHAN_CHARGED_ERROR = () => ({ code: TASK_INTERNAL_ERROR, message: "Task run interrupted by a server restart after its payment settled; the charge is recorded as owed and repaid after review." });

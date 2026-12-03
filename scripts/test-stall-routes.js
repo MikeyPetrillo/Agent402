@@ -17,6 +17,7 @@
 //      serve equal a direct read of the ledger.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import assert from "node:assert/strict";
+import { schedstatRequired } from "./lib/ours-clock.js"; // under CI on Linux only (see the file)
 import { mkdtempSync, readFileSync as readProcFile, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,6 +30,7 @@ import Database from "better-sqlite3";
 import { bootServer } from "./lib/boot-server.js";
 import { buildRoutePerfFixture } from "./lib/route-perf-fixture.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -50,7 +52,7 @@ const queuedMs = () => Number(readProcFile(SCHEDSTAT, "utf8").split(" ")[1]) / 1
 const oursMs = SCHEDSTAT ? () => performance.now() - queuedMs() : threadCpuMs;
 const HOLD_READING = SCHEDSTAT ? "wall time less run-queue wait" : "thread CPU";
 console.log(`# loop holds read as ${HOLD_READING}${SCHEDSTAT ? "" : " (no schedstat here: a blocking wait reads as 0)"}`);
-if (process.env.CI) assert.ok(SCHEDSTAT, "under CI the main thread's schedstat must be readable, so a blocking wait is measured");
+if (schedstatRequired()) assert.ok(SCHEDSTAT, "under CI the main thread's schedstat must be readable, so a blocking wait is measured");
 // Same-machine baseline: a fixed job of the kind the builders do (objects
 // built, serialized, parsed, sorted), the fastest of three runs so one
 // collector pause does not decide it. Every loop-hold bound below is the
@@ -731,22 +733,23 @@ const serverHold = (cmd) => new Promise((resolve, reject) => {
 try {
   ok((await fetch(`${base}/health`)).ok, "server booted");
   let sellers = 0;
-  for (let i = 0; i < 240 && sellers < 5700; i++) {
+  await waitUntil(async () => {
     try { sellers = (await (await fetch(`${base}/__operator/heap.json`, op)).json()).index?.entries || 0; } catch { /* warming */ }
-    if (sellers < 5700) await sleep(500);
-  }
-  ok(sellers >= 5700, `the index warm-started at production size (${sellers} sellers)`);
+    return sellers >= 5700;
+  }, { deadlineMs: 120_000, stepMs: 500 });
+  ok(sellers >= 5700, `the index warm-started at production size inside the 120 s deadline (${sellers} sellers)`);
   // Boot work (the route index, the warmers) finishes before the routes are
   // measured: wait for three quiet seconds in a row.
   let quiet = 0;
   // Read on the probe's ours clock, as the routes are: the server's own wall
   // figure never reads quiet on a host busy with other work.
-  for (let i = 0; i < 120 && quiet < 3; i++) {
+  await waitUntil(async () => {
     await serverHold("hold:reset");
     await sleep(1000);
     quiet = (await serverHold("hold:read")).worstMs < 40 ? quiet + 1 : 0;
-  }
-  ok(quiet >= 3, "boot work settled before the routes are measured");
+    return quiet >= 3;
+  }, { deadlineMs: 180_000, stepMs: 0 });
+  ok(quiet >= 3, "boot work settled before the routes are measured, inside the 180 s deadline");
   // Bounded: the routes whose first request built a ledger or index figure
   // in its own turn (measured here before the change: 200-370 ms on a chain
   // page, 800 ms on the directory, 220 ms on /leaderboard). The rest are read

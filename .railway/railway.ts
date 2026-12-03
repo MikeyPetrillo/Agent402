@@ -1,6 +1,6 @@
 // Railway Infrastructure as Code for the facilitator and worker services.
 // Their settings live on the services themselves (Railway stops reading
-// Config as Code files on 2026-12-01, and the repo no longer carries one);
+// Config as Code files on 2027-01-01, and the repo no longer carries one);
 // this file declares the same settings so a plan can show any drift.
 //
 // Applied by hand, never from CI. The owner runbook is

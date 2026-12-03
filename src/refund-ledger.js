@@ -45,7 +45,9 @@
 // the file exists its rows are reconciled into the table per row
 // (reconcileFile: insert-if-absent by evidence, forward-only status). A debt
 // Postgres refuses is kept in a local dead-letter and replayed.
+import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
+import { openPrivateDatabase } from "./private-file.js";
 import { randomUUID, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -57,18 +59,18 @@ import { enableWal } from "./sqlite-wal.js";
 import { dormancyStart, forgetUnclaimedReportWord } from "./refund-dormancy.js";
 
 const HAS_DATA_DIR = existsSync("/data");
-const DATA_DIR = process.env.REFUND_DB_DIR || (HAS_DATA_DIR ? "/data" : "/tmp");
+const DATA_DIR = process.env.REFUND_DB_DIR || dataRoot();
 const DB_FILE = join(DATA_DIR, "agent402-refunds.db");
 const IMPORT_NAME = "agent402-refunds.db";
 const USE_PG = stateDbEnabled();
 /** "pg" when the ledger lives in the state database, "file" when it is the SQLite file. */
 export const refundLedgerBackend = USE_PG ? "pg" : "file";
-const db = new Database(USE_PG ? ":memory:" : DB_FILE);
+const db = openPrivateDatabase(Database, USE_PG ? ":memory:" : DB_FILE);
 if (!USE_PG) enableWal(db);
 // Write-through (database mode): while the volume is still mounted, every
 // landed write is also applied to the file, so a rollback to the previous
 // build reads a current ledger. Best effort, never the verdict, logged once.
-const fileDb = USE_PG && existsSync(DATA_DIR) ? (() => { try { const f = new Database(DB_FILE); enableWal(f); return f; } catch { return null; } })() : null;
+const fileDb = USE_PG && existsSync(DATA_DIR) ? (() => { try { const f = openPrivateDatabase(Database, DB_FILE); enableWal(f); return f; } catch { return null; } })() : null;
 
 for (const h of [db, fileDb]) if (h) h.exec(`
   CREATE TABLE IF NOT EXISTS refunds (

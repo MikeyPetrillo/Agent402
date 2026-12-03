@@ -93,7 +93,8 @@ seen = [];
 await bySlug("v1-chat-nano-responses").handler({ model: "google/gemini-3.1-flash-lite", input: "hi", max_output_tokens: 64 }, fakeReq);
 ok(seen[0].b.reasoning?.effort === "minimal" && seen[0].b.provider?.sort === "price" && seen[0].b.service_tier === "flex", "nano + gemini-3.1-flash-lite: default reasoning effort minimal, price sort, flex-first");
 seen = [];
-const rFits = await bySlug("v1-chat-nano-responses").handler({ model: "google/gemini-3.1-flash-lite", input: "hi", max_output_tokens: TIERS["v1-chat-nano"].maxTokens, reasoning: { effort: "high" } }, fakeReq);
+// The default model takes the tier's full output cap (the clamp's budget holds a settlement, so a dearer model's cap is lower).
+const rFits = await bySlug("v1-chat-nano-responses").handler({ model: "openai/gpt-6-luna", input: "hi", max_output_tokens: TIERS["v1-chat-nano"].maxTokens, reasoning: { effort: "high" } }, fakeReq);
 ok(seen[0].b.reasoning?.effort === "high" && rFits.agent402_reasoning_adjusted === undefined, "a buyer reasoning effort that fits its cap is sent as given, with no adjustment field");
 seen = [];
 const rSmall = await bySlug("v1-chat-nano-responses").handler({ model: "google/gemini-3.1-flash-lite", input: "hi", max_output_tokens: 64, reasoning: { effort: "high" } }, fakeReq);

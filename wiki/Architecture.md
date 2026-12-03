@@ -107,3 +107,40 @@ packs while `CREDITS_SALES=on` (off by default; existing keys spend either way).
 - **Settlement evidence comes from the chain, never from a registry.** Before the router pays an outside seller from our wallet, it wants evidence that others already pay them. That evidence is read from the chain on every rail we can spend on: Base and Solana from their own USDC transfers, Tempo from its own, Algorand from inbound USDC-ASA transfers to the payTo the seller advertises. Third-party registries (Coinbase's Bazaar, a facilitator's catalog) are a source of CANDIDATES and never the only source, so a seller indexed only by our own crawl is judged on its chain history like any other. An unreadable chain is a refusal, not evidence, and evidence a seller inherits from a wallet it does not itself pay to is refused outright.
 - **Payment is identity.** No accounts means no credential database, no signup abuse surface, and memory ownership falls out of the payment protocol for free.
 - **Charge-then-fail is unacceptable.** Get the ordering right: the installed `@x402/express` runs the **handler first and settles afterwards**, and it settles **only** a response whose `statusCode` is `< 400`. Any `4xx`/`5xx` (a bad input, a capacity `503`, an upstream `502`) **cancels settlement**, so the x402 buyer is not charged for a failure. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded. A `200` is charged only if settlement then succeeds; if settlement of a `200` fails, the buffered body is discarded and the caller gets a `402` instead. Two consequences the code depends on: anything that caches, credits, or bills must key off the **final, post-settlement** response (`res.on("finish")` with `statusCode === 200`), never the handler's own status; and a tool that cannot be served reliably (e.g. upstreams that block datacenter IPs) gets removed from the catalog rather than monetized, because a steady stream of canceled settlements is a broken product even though nobody was billed.
+
+## Live payments view (`services/live`)
+
+A separate, read-only service that draws x402 payments on Base and MPP payments on Tempo as they settle. It reads public chain RPCs and public discovery listings, holds the last hour in memory, and fans out to browsers over one server-sent event stream; it shares no process, database or key with the API. Hosted at https://live.agent402.tools.
+
+Run it locally (Node 24+, no dependencies):
+
+```bash
+cd services/live
+PORT=8090 node server.js      # then open http://localhost:8090
+node test.js                  # offline tests
+```
+
+Optional settings: `LIVE_BASE_RPCS` and `LIVE_TEMPO_RPCS` (comma-separated RPC URLs), `LIVE_INCLUDE_UNLISTED=1` (also count Base payments to wallets no discovery listing names), `LIVE_INTERNAL_PAYERS` (payer wallets to label as test traffic), `LIVE_MAX_PAYMENT_USD` (default 50), `LIVE_REFERRAL_ROUTERS` (comma-separated split-contract addresses a referral network pays sellers through; a settlement to one is drawn as a payment to the seller it paid in that transaction; none by default).
+
+## Repository map
+
+| Path | What |
+|---|---|
+| `src/server.js` | Express app + the tool catalog (routes, prices, schemas, discovery) |
+| `src/tools/` | The tool kits (web, PDF, media, images, live data, crypto/x402, 150+ pure-CPU utilities) - **add tools here** |
+| `src/mcp-http.js` | Hosted MCP connector (streamable HTTP, authless free tier) |
+| `src/pow.js` | Proof-of-work tier (signed, single-use, slug-scoped challenges) |
+| `src/payments.js` | Optional x402 v2 wiring: USDC on Base/Solana/Polygon/Arbitrum One/Monad/Celo/Avalanche C-Chain/Sei/OP Mainnet/Arc/Ink/Stellar/Algorand + USDG on Robinhood Chain (14 chains), CDP facilitator, Bazaar discovery |
+| `src/mpp-shim.js`, `src/mpp-tempo.js`, `src/mpp-stripe.js` | MPP on the same routes: `Payment` challenges/credentials translated to x402 (evm), native Tempo settlement via Tempo's relay, and Stripe cards over MPP |
+| `src/x402-index.js` | x402 Index + Smart Order Router: cross-seller crawl, auto-discovery, health-aware routing, per-chain marketplace pages (`/stellar`, `/algorand`) |
+| `src/sell.js` | `/sell` - the seller front door: free self-serve listing (`POST /api/index/register`), or pay-per-crawl with `agent402-tollbooth` |
+| `src/human-checkout.js` | Card front door for the report products: `/reports` (page in `src/human-reports-page.js`), `POST /api/buy`, delivery at `/r/:sessionId` (Stripe Checkout, generate-once, auto-refund on failure) |
+| `src/stripe-subscriptions.js` | `/monitors` - $5/month monitor subscriptions (`MONITOR_PRODUCTS`: domain, filing, token, fund, recall, insider, research, ipo), signature-verified webhook, Customer Portal |
+| `src/monitor-scheduler.js` | Fulfillment for the monitors: cheap daily probes, paid re-runs on change, email delivery, reports at `/m/:id` |
+| `src/credits.js` | Prepaid credits (a key issued after a card payment): `/credits`, `a402_` bearer keys, the authorize-then-debit gate in front of every priced route |
+| `mcp/` | The `agent402-mcp` npm package (stdio MCP server) |
+| `client/` | The `agent402-client` buyer SDK (`find()` + `call()` with auto-payment) |
+| `tollbooth/` | The `agent402-tollbooth` pay-per-crawl gate (Express / edge / proxy) |
+| `adapters/` | Drop-in tools for every framework in the adapter table on the [[Adapters]] page (npm, plus `langchain-py` on PyPI for LangChain/CrewAI Python) |
+| `wiki/` | Source for the [GitHub wiki](https://github.com/MikeyPetrillo/Agent402/wiki) (CI-synced) |
+| `scripts/` | Tests, demos, ops tooling |

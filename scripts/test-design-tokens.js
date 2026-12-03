@@ -37,6 +37,7 @@
 //      node scripts/test-design-tokens.js --self-test (proves it can fail)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync, readdirSync } from "node:fs";
+import { stripTags } from "./lib/html-text.js";
 
 const ROOT = new URL("../", import.meta.url);
 const TOKEN_FILE = "src/ledger-chrome.js";
@@ -271,6 +272,17 @@ function checkControlsAndFocus() {
   ok(/window\.a402CodeBlocks=function/.test(chromeJs) && /setAttribute\('aria-live','polite'\)/.test(chromeJs) && /btn\.type='button'/.test(chromeJs), "site-chrome.js adds a real copy button and a polite live region to every code block");
 }
 
+// DESIGN.md, Voice: no taglines, helper text or secondary labels. A label
+// written as a code comment above a heading (a block whose whole text is
+// "// ...") is one; a comment inside a code sample (a span in a code block)
+// is not.
+const PSEUDO_LABEL_RE = /<(?:div|p|h[1-6])\b[^>]*>\s*\/\/ [^<\n]{1,80}<\/(?:div|p|h[1-6])>/g;
+function pseudoLabelProblems(rel, text) {
+  const out = [];
+  for (const m of text.matchAll(PSEUDO_LABEL_RE)) out.push(`${rel}: a label written as a code comment (${stripTags(m[0], "").trim().slice(0, 60)})`);
+  return out;
+}
+
 function pageModules() {
   const out = [];
   for (const f of readdirSync(new URL("src/", ROOT))) if (f.endsWith(".js")) out.push(`src/${f}`);
@@ -298,6 +310,8 @@ if (process.argv.includes("--self-test")) {
   ok(scan("src/x.js", `x // design-tokens: off-start (svg)\nfill="#123456"\n// design-tokens: off-end`).length === 0, "an off region is exempt");
   ok(scan("src/x.js", `html: \`<p style="color:#0F5E43">\`, // design-tokens: literal`).length === 0, "a literal-pragma line takes palette values");
   ok(PALETTE.has("#0f5e43") && PALETTE.has("#34a877") && SCALE_PX.has(13), "palette and scale are read from the token file");
+  ok(pseudoLabelProblems("src/x.js", `<div style="font-family:var(--font-mono);color:var(--accent);">// from-price by category</div>\n<h2>What each call costs.</h2>`).length === 1, "a label written as a code comment above a heading is caught");
+  ok(pseudoLabelProblems("src/x.js", `<span style="color:var(--on-panel-faint);">// your own code bounds spend</span>`).length === 0 && pseudoLabelProblems("src/x.js", `<p>See https://example.com for more</p>`).length === 0, "a comment inside a code sample, and a URL in prose, are not labels");
   ok(!PALETTE.has("#4ade80"), "the retired Tailwind green is not in the palette");
   ok(scan("src/x.js", `.card{border-radius:12px}`).length === 1, "a literal radius is caught");
   ok(scan("src/x.js", `.chip{border-radius:var(--radius-pill)}`).length === 1, "a pill outside the primary button is caught");
@@ -314,6 +328,7 @@ if (process.argv.includes("--self-test")) {
   const problems = [];
   for (const rel of pageModules()) problems.push(...scan(rel, readFileSync(new URL(rel, ROOT), "utf8")));
   for (const rel of pageModules()) problems.push(...controlRuleProblems(rel, readFileSync(new URL(rel, ROOT), "utf8")));
+  for (const rel of pageModules()) problems.push(...pseudoLabelProblems(rel, readFileSync(new URL(rel, ROOT), "utf8")));
   checkControlsAndFocus();
   ok(SCALE_PX.size >= 8, `the token file defines a type scale (${SCALE_PX.size} steps)`);
   ok(PALETTE.size >= 20, `the token file defines a palette (${PALETTE.size} values)`);

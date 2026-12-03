@@ -4,7 +4,9 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (21 scripts, one process each)
+# @step 1: Offline suites (32 scripts, one process each)
+# CLAUDE.md's repository map: every src path or glob it names exists, and every Lightning wire module (the rail, L402, x402 lnbtc, MPP lightning) is named there, pointing to the payments rules (offline)
+t node scripts/test-claude-md-map.js
 # Offsite backup (stub S3 — consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, retention prunes date prefixes — offline)
 t node scripts/test-backup.js
 # backup-restore.js gives back every object shape the nightly run writes (offline)
@@ -15,6 +17,12 @@ t node scripts/test-price-parse.js
 t node scripts/test-receipts.js
 # The receipt-verify tool and the free receipt check give one verdict: a minted receipt verifies, a tampered field, an unpublished key id and a changed answer or request fail with the reason, oversized or malformed fields are refused naming the field, and receipt queries find it first (boots a free-mode server - offline)
 t node scripts/test-receipt-verify-tool.js
+# The offline receipt verifier package (receipt-verify/) and the server give one verdict over a corpus (tampered payload and signature, unknown key id, a retired key inside and after its window, another answer or request); a route-and-execute purchase receipt verifies; the CLI checks a pinned file offline; after a rotation POST /api/receipts/verify still verifies the retired key id (boots a free-mode server)
+t node scripts/test-receipt-verify-package.js
+# The package's own standalone checks (no repo imports, no network)
+t node receipt-verify/test.js
+# The router's chain join reads further down the merchant ranking the published top twelve come from (SOR_CHAIN_JOIN_MERCHANTS, default 500, one query), never serializes those rows with the public snapshot, and credits a lower-ranked seller only by the same rules: its own payTo, enough distinct payers, no shared payTo (offline)
+t node scripts/test-chain-join-wider.js
 # The audit report: the paying wallet's rows on every rail and nobody else's, kept receipts that verify, a summary receipt over the report and the CSV that fails on tamper, caps and cursors, receipts kept on a final 200 only and swept (offline)
 t node scripts/test-audit-report.js
 t node scripts/test-feedback-kit.js
@@ -35,8 +43,22 @@ t node scripts/test-upstream-deadline.js
 t node scripts/test-error-attribution.js
 t node scripts/test-solana-kit-deps.js
 t node scripts/test-workflow-client-pins.js
+# Lightning, MPP method: whole-sat challenge under our HMAC, one preimage sent twice gives one 200, an expired invoice's proof is spent and owed, a short quote is refused unspent, a 500 after the charge is owed with the not-charged sentence dropped, the withhold list (identity-bound, outside seller, lasting effect, long-running, /ref, under the floor), the sale record's country, no preimage in any log (offline)
+t node scripts/test-mpp-lightning.js
+# Lightning parts: BOLT11 spec vectors and refusals, the BTC/USD rate (median, spread, staleness, step, ceil), the switch (names only, test wallet refused in production), the wallet adapter, refund claims and sends, the refund run's family, the canary leg, the read-back of unspent invoices (offline)
+t node scripts/test-lightning-units.js
+# The paid canary's MPP session leg: skips with no session challenge or no key, pages and signs nothing on a wrong recipient, escrow, chain or a call or deposit over its caps, pays two calls on one channel with an exact statement and a close, pages on an accepted voucher answered 402 or 5xx (offline stubs)
+t node scripts/test-canary-session-leg.js
+# Lightning on a booted paid server: absent from every surface when off; when on, offered on own tools only (not my-usage, not route-execute), paid once, a failed run owed, the buyer's claim and the operator send (offline, test wallet)
+t node scripts/test-lightning-surfaces.js
+# Lightning phase 2: the x402 lnbtc scheme's own vectors and error strings, our L402 macaroons, and both on a booted mainnet server beside the MPP method (one invoice, L402 first, MPP clients still parse every challenge, each proof served once) (offline, test wallet)
+t node scripts/test-lightning-phase2.js
+# Lightning wallet service (services/lightning-wallet): unsigned, forged, tampered, stale and replayed requests refused 401 before the wallet, answers signed to their request (a changed or replayed answer is not read), bounded JSON bodies, no CORS, send ceilings, the entry never prints the seed or secret; driven by the main server's own client (offline, port 0)
+t node services/lightning-wallet/test.js
+# The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
+t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (101 scripts, one process each)
+# @step 2: Offline suites (104 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Image to video: inputs, SSRF and pixel-bomb refusals, filter 422, parked resend (offline)
@@ -96,6 +118,12 @@ t node scripts/test-health-router-warming.js
 t node scripts/test-plan-sketch.js
 # Report synthesis: a length stop is retried once, then trimmed to a complete block and marked (offline)
 t node scripts/test-report-synthesis.js
+# Report synthesis model: the newer model only with its own cost row, else the prior one; every kit reads the one decision (offline)
+t node scripts/test-report-synth-model.js
+# Images route: a link that joins the walk only with its own cost row; every image call names response_format (offline)
+t node scripts/test-images-row-gated-link.js
+# Live speech list: bounded read, fail-open to the voice tables; the speech routes leave out a link it rules out (offline)
+t node scripts/test-speech-live-voices.js
 # boundedSchema: a 402's discovery input schema trimmed to a byte budget, descriptions first (offline)
 t node scripts/test-bounded-schema.js
 # MTA-STS policy text is well-formed for any configuration (offline)
@@ -315,7 +343,7 @@ t node scripts/test-tempo-gas-sponsorship.js
 # Tempo buyer: a minted credential must move exactly the capped quote to the checked recipient, refused before it is sent; our paying scripts sign tempo/charge under the per-call
 t node scripts/test-tempo-credential-check.js
 
-# @step 4: Offline suites (48 scripts, one process each)
+# @step 4: Offline suites (49 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -338,6 +366,8 @@ t node scripts/test-reliability-claims.js
 t node scripts/test-copy-absolutes.js
 # Class guard, claims broader than the code: each registered public claim about charging, refunds, caps, receipts and limits checked against the code fact it states, and no new unscoped absolute or free paid route on a public surface (baseline only shrinks; offline)
 t node scripts/test-claim-registry.js
+# Upto settlement copy names the per-request fixed part the quote carries
+t node scripts/test-upto-settle-copy.js
 # The router and decide execute are described as buying from sellers and reselling (copy, tags, terms; offline)
 t node scripts/test-resale-copy.js
 t node scripts/test-mcp-dockerfiles.js

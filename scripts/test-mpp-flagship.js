@@ -10,7 +10,8 @@
 //   - every surface carries exactly the list, in order, and every price it
 //     shows is the catalog's (/api/pricing);
 //   - each surface module builds from mpp-flagship.js rather than a copy.
-// Boots its own FREE_MODE server on a free port (or reads TARGET_URL).
+// Boots its own FREE_MODE server on a free port (or reads MPP_FLAGSHIP_TARGET_URL,
+// a server started with tempo, judge and kalshi on).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -50,7 +51,9 @@ ok(/tempoOfferedFor\(def\)/.test(src("src/mpp-flagship.js")), "rows are filtered
 // ---------------------------------------------------------------- boot
 const TREASURY = "0x1111111111111111111111111111111111111111";
 async function boot() {
-  if (process.env.TARGET_URL) return { base: process.env.TARGET_URL.replace(/\/$/, ""), child: null };
+  // Its own name, not TARGET_URL: a shared lane server (scripts/ci/run-test-job.js
+  // names one in TARGET_URL for every step) runs with tempo, judge and kalshi off.
+  if (process.env.MPP_FLAGSHIP_TARGET_URL) return { base: process.env.MPP_FLAGSHIP_TARGET_URL.replace(/\/$/, ""), child: null };
   const srv = await bootServer({
     stores: "mpp-flagship",
     env: {

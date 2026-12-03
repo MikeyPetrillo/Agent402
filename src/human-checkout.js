@@ -51,8 +51,10 @@
 // database on imports the directory once. While the directory exists, every
 // row write is also written to its file (best effort, never the verdict), so
 // a rollback to the previous build reads current claims and reports.
+import { dataRoot } from "./data-root.js";
 import Stripe from "stripe";
-import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, unlinkSync, readdirSync, statSync } from "node:fs";
+import { existsSync, unlinkSync, readdirSync, statSync } from "node:fs";
+import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { createHash } from "node:crypto";
 import { join, basename } from "node:path";
 import { sendReportReadyEmail } from "./email.js";
@@ -83,9 +85,12 @@ import { createDeadLetter, everyMs } from "./ledger-mirror.js";
 import { priceUsdFor as agentPriceUsdFor } from "./report-tiers.js";
 import { randomBytes } from "node:crypto";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
+import { contractorReportEnabled } from "./contractor-report-switch.js";
+import { weatherCardProductsEnabled } from "./weather-card-switch.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { createWithConsent, REPORT_REFUND_LINE, FOLLOWUPS_FIELD, START_NOW_FIELD, followupsOptedOut, startNowAgreed, consentRecordOf } from "./checkout-consent.js";
 import { REPORT_MODEL_NOTE, reportIsModelWritten } from "./report-disclosure.js";
+import { checkoutTaxFields, lineTaxFields, productTaxFields } from "./checkout-tax.js";
 
 // ---- Public reports -------------------------------------------------------
 // A buyer may make a delivered report public: it gets a second, unguessable
@@ -183,10 +188,12 @@ export const HUMAN_PRODUCTS = {
   "filing-report": { label: "SEC filing report", price: 200, kind: "filing", slug: "filing-report", inputField: "ticker", inputLabel: "a US stock ticker" },
   "token-brief": { label: "Solana token due-diligence brief", price: 200, kind: "token", slug: "token-brief", inputField: "mint", inputLabel: "a Solana token mint address" },
   "recall-report": { label: "FDA recall report", price: 200, kind: "recall", slug: "recall-report", inputField: "query", inputLabel: "a drug, food, brand or device, e.g. losartan" },
+  "contractor-report": { label: "Federal contractor report", price: 200, kind: "contractor", slug: "contractor-report", inputField: "recipient", inputLabel: "a company or recipient name, or a 12-character UEI" },
   "insider-report": { label: "Insider flow report (Form 4)", price: 200, kind: "insider", slug: "insider-report", inputField: "ticker", inputLabel: "a US stock ticker" },
   "market-brief": { label: "Market / competitor brief", price: 200, kind: "research", slug: "market-brief", inputField: "query", inputLabel: "a market, category or company" },
   "ticker-pack": { label: "Ticker pack: dossier, insider flow and holders", price: 400, kind: "ticker", slug: "ticker-pack", inputField: "ticker", inputLabel: "a US stock ticker" },
   "linkedin-article": { label: "Professional article, ready to publish", price: 400, kind: "linkedin", slug: "linkedin-article", inputField: "topic", inputLabel: "the topic of your article" },
+  "climate-risk": { label: "Site climate risk report", price: 200, kind: "climate", slug: "climate-risk-report", inputField: "place", inputLabel: "a city, town or region, e.g. Cologne" },
 };
 
 // Applied at module load: each product's card price comes from its agent tier,
@@ -211,6 +218,12 @@ export function isReportPurchase(session) {
   return typeof product === "string" && REPORT_PRODUCT_KEYS.has(product) && !session.metadata.credits_pack;
 }
 if (!rugcheckEnabled()) delete HUMAN_PRODUCTS["token-brief"];
+// The federal contractor report is sold only with CONTRACTOR_REPORT=on
+// (src/contractor-report-switch.js); off, a session for it finds no product.
+if (!contractorReportEnabled()) delete HUMAN_PRODUCTS["contractor-report"];
+// The site climate-risk report is sold by card only with WEATHER_CARD_PRODUCTS=on
+// (src/weather-card-switch.js); off, a session for it finds no product.
+if (!weatherCardProductsEnabled()) delete HUMAN_PRODUCTS["climate-risk"];
 
 // Stripe metadata: <= 50 keys, value <= 500 chars. Inputs are capped at 2000
 // chars (createSession), so four 500-char chunks always suffice.
@@ -280,19 +293,17 @@ const FAIL_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MEM_CACHE_MAX = 500;
 const SESSION_RE = /^cs_[A-Za-z0-9_]+$/;
 
-const DATA_ROOT = () => (existsSync("/data") ? "/data" : "/tmp");
+const DATA_ROOT = () => dataRoot();
 // HUMAN_CHECKOUT_DIR points the record files elsewhere (a test server keeps its
 // own).
 const DEFAULT_DIR = () => String(process.env.HUMAN_CHECKOUT_DIR || "").trim() || join(DATA_ROOT(), "human-checkout");
 
 function readJson(path) {
-  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
+  try { return JSON.parse(privateReadFile(path)); } catch { return null; }
 }
 function writeJsonAtomic(path, obj) {
   try {
-    const tmp = `${path}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(obj));
-    renameSync(tmp, path);
+    privateWriteAtomic(path, JSON.stringify(obj)); // private to this user, never through a link (src/private-file.js)
     return true;
   } catch { return false; }
 }
@@ -453,7 +464,7 @@ if (USE_PG) {
  */
 export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSale, signDelivery = null, onDelivered = null, onFailed = null, now = () => Date.now(), log = console.log, owedResolveTimeoutMs = OWED_RESOLVE_TIMEOUT_MS, owedResolveRetryMs = OWED_RESOLVE_RETRY_MS, owedListWaitMs = OWED_LIST_WAIT_MS, owedRetryWaitMs = OWED_RETRY_WAIT_MS, owedRetryAbandonMs = OWED_RETRY_ABANDON_MS, sessionReadWaitMs = SESSION_READ_WAIT_MS, sessionReadAbandonMs = SESSION_READ_ABANDON_MS, readbackCallTimeoutMs = READBACK_CALL_TIMEOUT_MS, indexDelayMs = 60_000 }) {
   const dir = storeDir || DEFAULT_DIR();
-  try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort; writes will fail loudly below */ }
+  try { ensurePrivateDir(dir); } catch { /* best-effort; writes will fail loudly below */ }
   const INFLIGHT = join(dir, "_inflight.json");   // sessionId -> claimedAt (ms)
   const ISSUES = join(dir, "_issues.json");       // sessionId -> { kind, at, ... } (owed refunds etc.)
   const FAILURES = join(dir, "_failures.json");   // sha256(buyer email) prefix -> [failure ms] inside FAIL_WINDOW_MS
@@ -718,7 +729,7 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
     const input = String(inputValue ?? "").trim();
     if (!input) { const e = new Error(`Please provide ${p.inputLabel}.`); e.statusCode = 400; throw e; }
     if (input.length > 2000) { const e = new Error("Input is too long."); e.statusCode = 400; throw e; }
-    // The buyer accepts the terms (checkbox, naming arbitration and the class
+    // The buyer accepts the terms (checkbox, naming the courts and the class
     // waiver), sees the refund rule above the pay button, asks for the report
     // to start at once (the withdrawal acknowledgment), and may turn the
     // follow-up emails off (src/checkout-consent.js).
@@ -729,13 +740,16 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
       // Promotion codes are created in the Stripe dashboard (a first-report
       // code, a partner code); the one-shot flow accepted none until 2026-08-28.
       allow_promotion_codes: true,
-      ...(String(process.env.STRIPE_AUTOMATIC_TAX || "").toLowerCase() === "true" ? { automatic_tax: { enabled: true } } : {}),
+      // Billing address, tax ID, a saved Customer, and the computed tax only
+      // while STRIPE_AUTOMATIC_TAX=true (src/checkout-tax.js).
+      ...checkoutTaxFields({ mode: "payment" }),
       line_items: [{
         quantity: 1,
         price_data: {
           currency: "usd",
           unit_amount: p.price,
-          product_data: { name: p.label, description: `On: ${input.slice(0, 120)}` },
+          ...lineTaxFields(),
+          product_data: { name: p.label, description: `On: ${input.slice(0, 120)}`, ...productTaxFields() },
         },
       }],
       // The report input rides in metadata - we NEVER trust the client for it on
@@ -744,7 +758,7 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
       metadata: { product: productKey, ...chunkInput(input), ...(from ? { source: from } : {}) },
       success_url: `${baseUrl}/r/{CHECKOUT_SESSION_ID}`,
       cancel_url: `${baseUrl}/reports?canceled=1`,
-      // No customer account created; a one-off charge.
+      // A one-off charge; the saved Customer holds the billing address and tax ID.
       payment_intent_data: { description: `Agent402 ${p.label}` },
     }, baseUrl);
     return { id: session.id, url: session.url };
@@ -1072,7 +1086,7 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
     if (email) { try { onDelivered?.({ sessionId, email, product: p.slug, kind: p.kind, label: p.label, input, followupsOptOut: followupsOptedOut(session) }); } catch { /* follow-ups never break delivery */ } }
     // Book what Stripe actually collected (a promotion code lowers it), never the list price.
     const paidUsd = Number.isFinite(Number(session.amount_total)) ? Number(session.amount_total) / 100 : p.price / 100;
-    try { onSale?.({ sessionId, product: p.slug, priceUsd: paidUsd, listPriceUsd: p.price / 100, paymentIntent: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null, source: cleanSaleSource(session.metadata?.source) }); } catch { /* accounting never breaks delivery */ }
+    try { onSale?.({ sessionId, product: p.slug, priceUsd: paidUsd, listPriceUsd: p.price / 100, paymentIntent: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null, source: cleanSaleSource(session.metadata?.source), billing: session.customer_details?.address || null }); } catch { /* accounting never breaks delivery */ }
   }
   // The same, for a record a replay booked: the session (the address, what
   // was paid) is read again from Stripe, never kept in the journal.

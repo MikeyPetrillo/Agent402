@@ -11,6 +11,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -127,14 +128,15 @@ let exited = null;
 proc.on("exit", (code, signal) => { exited = { code, signal }; });
 try {
   let base = null;
-  for (let i = 0; i < 240 && !base && !exited; i++) { const m = log.match(/listening on :(\d+)/); if (m) base = `http://127.0.0.1:${m[1]}`; else await sleep(250); }
-  if (!base) throw new Error(`server never came up${exited ? ` (exited ${JSON.stringify(exited)})` : ""}:\n${log.slice(-800)}`);
+  await waitUntil(() => { if (exited) return true; const m = log.match(/listening on :(\d+)/); if (m) base = `http://127.0.0.1:${m[1]}`; return Boolean(base); }, { deadlineMs: 120_000, stepMs: 250 });
+  if (!base) throw new Error(`server never came up inside the 120 s deadline${exited ? ` (exited ${JSON.stringify(exited)})` : ""}:\n${log.slice(-800)}`);
   let sellers = 0;
-  for (let i = 0; i < 120 && sellers < lines.length && !exited; i++) {
+  await waitUntil(async () => {
+    if (exited) return true;
     try { sellers = (await (await fetch(`${base}/api/index?limit=1`)).json()).sellerCount || 0; } catch { /* warming */ }
-    if (sellers < lines.length) await sleep(500);
-  }
-  ok(sellers >= lines.length, `the index warm-started with every seeded seller (${sellers} of ${lines.length})`);
+    return sellers >= lines.length;
+  }, { stepMs: 500 });
+  ok(sellers >= lines.length, `the index warm-started with every seeded seller inside the 60 s deadline (${sellers} of ${lines.length})`);
 
   const reads = [
     ["GET", "/api/index"], ["GET", "/api/index?limit=50"], ["GET", "/api/index?seller=odd-0.example"], ["GET", "/api/index?seller=odd-1.example"],

@@ -15,6 +15,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { costsOrStandIn } from "./lib/stand-in-costs.js";
+import { waitUntil } from "./lib/wait-until.js";
 const COSTS = costsOrStandIn("test-upstream-refusal");
 
 process.env.OPENROUTER_API_KEY = "test-key";
@@ -76,7 +77,7 @@ const proc = spawn(process.execPath, ["--import", stub, "src/server.js"], {
 });
 const B = `http://127.0.0.1:${PORT}`;
 try {
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${B}/health`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
+  await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
   const post = (content) => fetch(`${B}/v1/nano/chat/completions`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ ...body({ model_fallback: false }), messages: [{ role: "user", content }] }) });
   const r = await post("list files");

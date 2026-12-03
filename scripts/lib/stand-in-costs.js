@@ -79,7 +79,7 @@ export async function catalogStandInRows() {
   const tts = await import("../../src/tools/tts-kit.js");
   const stt = await import("../../src/tools/stt-kit.js");
   const media = [];
-  for (const t of Object.values(img.IMAGE_TIERS)) for (const l of t.chain) media.push([l.model, t.price]);
+  for (const t of Object.values(img.IMAGE_TIERS)) for (const l of [...t.chain, ...(t.rowGated || [])]) media.push([l.model, t.price]);
   media.push([img.VIDEOS_MODEL, img.VIDEOS_PRICE]);
   media.push([img.ANIMATE_COST_KEY, img.ANIMATE_PRICE]);
   const speech = [];

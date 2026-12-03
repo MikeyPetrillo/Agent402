@@ -18,7 +18,7 @@ import { onGatedRailOffered } from "./gated-rails.js";
 import { CATEGORIES } from "./pages.js";
 import { CHAIN_ORDER, chainChipTitle } from "./chain-logos.js";
 import { discoveryNote } from "./discovery-note.js";
-import { sellerReputation, METRIC_LABELS, WINDOW_DAYS as REPUTATION_WINDOW_DAYS } from "./seller-reputation.js";
+import { sellerReputation, reputationSummaryOf, METRIC_LABELS, WINDOW_DAYS as REPUTATION_WINDOW_DAYS } from "./seller-reputation.js";
 import { hostCardHtml, hostCardNotes } from "./host-entry.js";
 import { standingCountsExcludingHost } from "./standing.js";
 import { ALGORAND_MAINNET_CAIP2 } from "./avm-network.js";
@@ -432,6 +432,37 @@ export function catalogPayableOn(defs, caip2) {
   return { payable, total: list.length, excluded: { evmOnly, pinned: [...pinned].map(([networks, count]) => ({ networks, count })) } };
 }
 
+/** Whether a chain page is thin (the rule in programmatic-pages.js: a body
+ *  that differs from its parent's template only by a parameter, here the
+ *  chain). A chain page holds data of its own when an outside seller
+ *  advertises the chain or this host has settled an outside call on it. It
+ *  is thin only when both are read and both are empty: an index with no
+ *  outside seller at all has not been read, and figures that are missing or
+ *  not this chain's decide nothing, so the page keeps its own canonical. Pure. */
+export function chainPageThin(chainKey, snapshot, host) {
+  const C = CHAIN_PAGES[chainKey];
+  if (!C || !Array.isArray(snapshot?.sellers)) return false;
+  const outside = snapshot.sellers.filter((s) => s && s.local !== true);
+  if (!outside.length) return false;
+  if (outside.some((s) => (s.networks || []).some(C.isNetwork))) return false;
+  if (!host || host.network !== chainKey) return false;
+  return !(Number(host.externalAllTime?.settlements) > 0);
+}
+/** The parent a thin chain page names as its canonical: the all-chains directory. */
+export const CHAIN_PAGE_PARENT = "/marketplace";
+// What the sitemap reads to leave thin chain pages out: the server hands in a
+// reader of the same snapshot and host figures its chain routes render from
+// (it sits above this module in the import graph). Unset, no chain is thin.
+let chainFactsReader = null;
+export function setChainPageFactsReader(fn) { chainFactsReader = typeof fn === "function" ? fn : null; }
+/** The chain keys whose page is thin right now. */
+export function thinChainKeys() {
+  if (!chainFactsReader) return [];
+  return Object.keys(CHAIN_PAGES).filter((key) => {
+    try { const f = chainFactsReader(key) || {}; return chainPageThin(key, f.snapshot, f.host); } catch { return false; }
+  });
+}
+
 /** Sellers with a rail on this chain: the local catalog always qualifies
  *  (every local tool's 402 offers this chain); remote sellers qualify when
  *  their crawled 402s advertise a matching network. */
@@ -714,7 +745,7 @@ export function sellerCardHtml(chainKey, seller, sel, activity, stat, payTo, win
   const vol = Number(fromLb ? stat.usd : t.usd ?? 0);
   const buyers = Number(fromLb ? stat.buyers : t.buyers ?? 0);
   const winLabel = fromLb ? (windowLabel || "7d") : `${activity?.days || 30}d`;
-  const toolN = seller.toolCount || 0;
+  const toolN = Number(seller.toolCount) || 0; // a count is rendered as a number, whatever the record holds
   // Three states, not two. A registry-only record (the origin never answered
   // us) is neither "healthy" nor proven dead: we hold a third party's listing
   // and nothing from the seller. Calling that "healthy" is what put ~32% of the
@@ -759,18 +790,17 @@ export function sellerCardHtml(chainKey, seller, sel, activity, stat, payTo, win
 }
 
 // The seller's reputation, one line: what this server's own crawl and the
-// router's own paid calls measured (src/seller-reputation.js). Scores as
-// percentages with their sample size; a metric under its minimum sample reads
-// "not enough data". Nothing on it counts payments or buyers.
+// router's own paid calls measured (src/seller-reputation.js), as the free
+// summary: one word per metric (high, medium, low), "not enough data" under
+// its minimum sample. No score, sample size or count is on it.
 export function sellerReputationLineHtml(seller, host) {
   if (!seller?.origin) return "";
-  const rep = sellerReputation(seller.origin);
-  const pct = (m) => `${Math.round(m.score * 100)}%`;
+  const rep = reputationSummaryOf(sellerReputation(seller.origin));
   const parts = Object.entries(METRIC_LABELS).map(([k, label]) => {
     const m = rep.metrics[k];
-    return m.status === "scored" ? `${esc(label)} ${pct(m)} (n=${m.sampleSize})` : `${esc(label)}: not enough data (n=${m.sampleSize})`;
+    return m?.status === "scored" ? `${esc(label)} ${esc(m.level)}` : `${esc(label)}: not enough data`;
   });
-  const overall = rep.overall.status === "scored" ? `overall ${pct(rep.overall)}` : "overall: not enough data";
+  const overall = rep.verdict !== "not-enough-data" ? `overall ${esc(rep.verdict)}` : "overall: not enough data";
   const issue = rep.measurementIssue ? ` &middot; ${rep.measurementIssue.days.length} day(s) left out: ${esc(rep.measurementIssue.status)}` : "";
   const rechecked = ` &middot; last re-checked ${rep.lastRecheckedAt ? esc(rep.lastRecheckedAt.slice(0, 10)) : "never"}`;
   return `<div id="seller-reputation" style="padding:10px 16px;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);line-height:1.7;border-top:1px solid var(--panel-rule-2);overflow-wrap:anywhere;">reputation, our own measurements over ${REPUTATION_WINDOW_DAYS} days &middot; ${overall} &middot; ${parts.join(" &middot; ")}${issue}${rechecked} &middot; <a href="/api/reputation?seller=${encodeURIComponent(host)}" rel="nofollow" style="color:var(--accent-lit);text-decoration:none;">method and data &rarr;</a></div>`;
@@ -1104,7 +1134,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
   // on-chain columns come from (or why they are empty on a rail the
   // leaderboard does not measure), and the cap with its ?all=1 escape.
   const terminalCaption = `
-  <p style="font-size:var(--fs-sm);color:var(--faint);margin:10px 0 0;">pick a seller to scope the activity panel · the host row is ours and says so · every other seller is independent, found by the open crawl · ${measured ? `calls = settled calls on ${esc(C.chainName)}${lbWindow ? `, last ${esc(lbWindow)}` : ""}, from the seller leaderboard` : `per-seller settlement counts are measured on ${esc(CHAIN_PAGES[LEADERBOARD_CHAIN].chainName)} only, so the calls, volume and buyers columns show none for ${esc(C.chainName)}; pick a seller to scan its ${esc(C.chainName)} wallet`}</p>`;
+  <p style="font-size:var(--fs-sm);color:var(--faint);margin:10px 0 0;">${measured ? `Calls are settled calls on ${esc(C.chainName)}${lbWindow ? `, last ${esc(lbWindow)}` : ""}, from the seller leaderboard.` : `Per-seller settlement counts are measured on ${esc(CHAIN_PAGES[LEADERBOARD_CHAIN].chainName)} only; pick a seller to scan its ${esc(C.chainName)} wallet.`} Every seller but this host is independent, found by the open crawl.</p>`;
   const terminalCapNote = terminalCapped
     ? `<p class="chips-note ml-meta" style="font-size:var(--fs-xs);">${[`showing the top ${TERMINAL_ROW_CAP} of ${independentSellers.length} sellers`, `<a href="/${chainKey}?all=1" style="color:var(--muted);">show all &rarr;</a>`].map((t) => `<span>${t}</span>`).join("")}</p>`
     : "";
@@ -1161,7 +1191,8 @@ ${ledgerFooterCompact()}`;
     // A long chain name takes the shorter form rather than a clamp mid-phrase.
     title: fitTitle([`Agent402 on ${C.chainName}: pay-per-call tools for AI agents`, `Agent402 on ${C.chainName}: tools for AI agents`], META_TITLE_MAX),
     description: `Agent402 on ${C.chainName}: ${tools.length} pay-per-call tools for AI agents, settled in ${C.asset} on ${C.chainName}.${C.mpp ? " x402 and MPP (Machine Payments Protocol) both accepted." : ""} ${noSignupSentence("No signup, no API keys - the wallet is the account.")}`,
-    canonical: `${baseUrl}/${chainKey}`,
+    // A thin chain page names the all-chains directory (chainPageThin).
+    canonical: chainPageThin(chainKey, snapshot, host) ? `${baseUrl}${CHAIN_PAGE_PARENT}` : `${baseUrl}/${chainKey}`,
     baseUrl,
     activePath: `/${chainKey}`,
     jsonLd,
@@ -1297,7 +1328,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   // "42 tools · 21 paid" when the seller's document distinguishes paid from
   // free: total surface stays honest (x402scan parity) without letting a
   // padded free surface read as paid depth. Absent when the split is unknown.
-  const paidSuffix = (s) => (s.paidToolCount != null && s.paidToolCount !== s.toolCount ? ` &middot; ${s.paidToolCount} paid` : "");
+  const paidSuffix = (s) => (s.paidToolCount != null && s.paidToolCount !== s.toolCount ? ` &middot; ${(Number(s.paidToolCount) || 0).toLocaleString("en-US")} paid` : "");
 
   // Most settled calls, then healthy, then tool-rich - same ordering rationale
   // as the per-chain roster. THIS HOST is NOT pinned: the neutral-index claim
@@ -1463,7 +1494,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
         <a href="#sellers" style="color:var(--muted);text-decoration:none;">browse all sellers</a>
       </div>
     </div>
-    <p style="font-size:var(--fs-sm);color:var(--faint);margin:10px 0 0;">Describe the job, not the tool name: FIND searches every indexed tool and shows live results. Resolving is free (<span style="color:var(--muted);">GET /api/find</span>); you pay only to execute. This is the neutral x402 index: every seller, not just ours.</p>
+    <p style="font-size:var(--fs-sm);color:var(--faint);margin:10px 0 0;">Describe the job, not the tool name: FIND searches every indexed tool. Resolving is free (<span style="color:var(--muted);">GET /api/find</span>); you pay only to execute. This is the neutral x402 index: every seller, not just ours.</p>
     ${statsHtml}
   </div>`;
 
@@ -1527,11 +1558,11 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   </div>`;
 
   const MARKET_FAQS = [
-    { q: "What is an x402 marketplace?", a: "A directory of services that accept x402 payments, so an AI agent can find something to buy and pay for it in one round trip without an account. This index lists every seller it can crawl, not only our own tools, and publishes the tool counts, settlement chains and crawl health it observes." },
-    { q: "How does a seller get listed?", a: `By serving x402 challenges and registering its origin with POST /api/index/register, which crawls it at once, or by appearing in the x402 Bazaar discovery listing, which the crawler re-reads ${discoveryIntervalLabel()}. Listing is free, there is no review queue, and there is no pay-for-placement.` },
-    { q: "What does crawl health mean?", a: "A rolling success rate across recent crawls of a seller's manifest and 402 challenge. One bad hour does not delist anyone, and a new seller is not penalised for having no history. The Smart Order Router uses it to break ties and to route around sellers that are down." },
+    { q: "What is an x402 marketplace?", a: "A directory of services that accept x402 payments, so an AI agent can find something to buy and pay for it in one round trip. This index lists every seller it can crawl, not only our own tools." },
+    { q: "How does a seller get listed?", a: `By registering its origin with POST /api/index/register, which crawls it at once, or by appearing in the x402 Bazaar discovery listing, which the crawler re-reads ${discoveryIntervalLabel()}. Listing is free, with no review queue and no pay-for-placement.` },
+    { q: "What does crawl health mean?", a: "A rolling success rate across recent crawls of a seller's manifest and 402 challenge. One bad hour does not delist anyone, a new seller is not marked down for having no history, and the Smart Order Router uses it to route around sellers that are down." },
     { q: "My listing is wrong. How do I correct or remove it?", a: "Write to help@agent402.tools. Every figure here is a reading of public data - the seller's own manifest and 402 challenges, plus on-chain settlements - taken at the scan time shown, so it can go stale or fold to the wrong operator. We re-scan and correct or withdraw a row on request." },
-    { q: "Why do tool counts and settled volume disagree?", a: "Tool counts are what a seller advertises; settled volume is what buyers actually paid for. A large catalog with no settlements has not found buyers yet, and a small catalog with heavy volume has found exactly the right one. Both numbers are shown so you can see the difference." },
+    { q: "Why do tool counts and settled volume disagree?", a: "Tool counts are what a seller advertises; settled volume is what buyers actually paid for. Both are shown so you can see the difference." },
   ];
   const faqHtml = MARKET_FAQS.map((f) => `<article style="padding:22px 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 10px;color:var(--ink);">${esc(f.q)}</h3><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${esc(f.a)}</p></article>`).join("");
   const faqSection = `

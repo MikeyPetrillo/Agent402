@@ -18,8 +18,10 @@
 // database on imports the directory's files once (insert-if-absent) and
 // records the import under the directory's basename. Without a database
 // nothing here changes: the files are read and written as before.
+import { dataRoot } from "./data-root.js";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { basename, join } from "node:path";
 import { railOf } from "./payment-rail.js";
 import { importOnce, records, stateDbEnabled, stateDbSchema, stateQuery, trackStoreReady, withStateTx } from "./state-db.js";
@@ -85,7 +87,7 @@ export const DISCOVERY_PATHS = new Set([
 
 const HAS_DATA_DIR = existsSync("/data");
 export const DEFAULTS = Object.freeze({
-  dir: process.env.TRAFFIC_DIR || join(HAS_DATA_DIR ? "/data" : "/tmp", "traffic"),
+  dir: process.env.TRAFFIC_DIR || join(dataRoot(), "traffic"),
   crawlerDistinctPaths: Number(process.env.TRAFFIC_CRAWLER_PATHS || 25),   // distinct /api paths inside the window
   windowMs: Number(process.env.TRAFFIC_WINDOW_MS || 10 * 60 * 1000),
   persistMs: Number(process.env.TRAFFIC_PERSIST_MS || 60 * 1000),
@@ -178,8 +180,8 @@ export function createTrafficStore(opts = {}) {
     try {
       if (!existsSync(o.dir)) return;
       for (const f of readdirSync(o.dir)) {
-        if (/^\d{4}-\d{2}-\d{2}\.json$/.test(f)) { try { const d = JSON.parse(readFileSync(join(o.dir, f), "utf8")); if (d?.day && !expired(d.day, now)) days.set(d.day, d); } catch { /* a torn file is skipped */ } }
-        if (f === "payers.json") { try { for (const [k, v] of Object.entries(JSON.parse(readFileSync(join(o.dir, f), "utf8")))) payers.set(k, Number(v) || 0); } catch { /* same */ } }
+        if (/^\d{4}-\d{2}-\d{2}\.json$/.test(f)) { try { const d = JSON.parse(privateReadFile(join(o.dir, f))); if (d?.day && !expired(d.day, now)) days.set(d.day, d); } catch { /* a torn file is skipped */ } }
+        if (f === "payers.json") { try { for (const [k, v] of Object.entries(JSON.parse(privateReadFile(join(o.dir, f))))) payers.set(k, Number(v) || 0); } catch { /* same */ } }
       }
     } catch { /* unreadable dir: start cold */ }
   }
@@ -194,10 +196,10 @@ export function createTrafficStore(opts = {}) {
     for (const f of readdirSync(o.dir)) {
       const file = join(o.dir, f);
       if (/^\d{4}-\d{2}-\d{2}\.json$/.test(f)) {
-        let d; try { d = JSON.parse(readFileSync(file, "utf8")); } catch { continue; }
+        let d; try { d = JSON.parse(privateReadFile(file)); } catch { continue; }
         if (d?.day && DAY_RE.test(d.day) && !expired(d.day, now)) await put(d.day, d, file);
       } else if (f === "payers.json") {
-        let j; try { j = JSON.parse(readFileSync(file, "utf8")); } catch { continue; }
+        let j; try { j = JSON.parse(privateReadFile(file)); } catch { continue; }
         if (j && typeof j === "object") await put(PAYERS_ID, j, file);
       }
     }
@@ -245,11 +247,10 @@ export function createTrafficStore(opts = {}) {
   // The file writes (the file backend's persist, and the database backend's
   // write-through while the volume is there so a rollback reads current files).
   function writeFiles(bodies) {
-    mkdirSync(o.dir, { recursive: true });
-    for (const r of bodies.days) {
-      const tmp = join(o.dir, `${r.day}.json.tmp`); writeFileSync(tmp, JSON.stringify(r)); renameSync(tmp, join(o.dir, `${r.day}.json`));
-    }
-    const tmp = join(o.dir, "payers.json.tmp"); writeFileSync(tmp, JSON.stringify(bodies.payers)); renameSync(tmp, join(o.dir, "payers.json"));
+    // Payer keys: private to this user, never through a link (src/private-file.js).
+    ensurePrivateDir(o.dir);
+    for (const r of bodies.days) privateWriteAtomic(join(o.dir, `${r.day}.json`), JSON.stringify(r), { tmp: join(o.dir, `${r.day}.json.tmp`) });
+    privateWriteAtomic(join(o.dir, "payers.json"), JSON.stringify(bodies.payers), { tmp: join(o.dir, "payers.json.tmp") });
   }
   const bodiesNow = (now) => {
     const today = dayOf(now);
@@ -470,7 +471,7 @@ export function trafficMiddleware(store, { payerOf = () => null, log = console.l
       try {
         const hadPayment = !!(req.headers["payment-signature"] || req.headers["x-payment"] || /^(Payment|Bearer a402_)/i.test(String(req.headers.authorization || "")));
         const hadPow = !!req.headers["x-pow-solution"];
-        const paidReceipt = res.statusCode < 300 && !!(res.getHeader("payment-response") || res.getHeader("payment-receipt") || res.getHeader("x-credits-balance") || req.creditsSettled || req.mppTempoCredential || req.stripeSettled);
+        const paidReceipt = res.statusCode < 300 && !!(res.getHeader("payment-response") || res.getHeader("payment-receipt") || res.getHeader("x-credits-balance") || req.creditsSettled || req.mppTempoCredential || req.stripeSettled || req.lightningSettled);
         let payer = null; try { payer = paidReceipt ? payerOf(req, res) : null; } catch { payer = null; }
         store.record({ ip: req.ip, ua: req.headers["user-agent"], path: req.originalUrl || req.url, method: req.method, status: res.statusCode, accept: req.headers.accept, hadPayment, hadPow, paidReceipt, payer, rail: railOf(req), powAccepted: res.getHeader("x-pow-accepted") === "true" });
       } catch { /* classification never breaks a response */ }

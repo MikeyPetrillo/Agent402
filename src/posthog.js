@@ -119,6 +119,17 @@ const active = () => TEST_MODE || (enabled && client);
 // (src/posthog-observability.js) send through this same capture.
 registerObservabilitySink((event, props) => capture(event, props), () => !!active());
 
+/** The release every event is stamped with ($release_id): POSTHOG_RELEASE_ID
+ *  when the host sets one, else the build this process runs, in the short form
+ *  /health reports (RAILWAY_GIT_COMMIT_SHA, or GIT_COMMIT_SHA off-platform), so
+ *  errors and model-call events break down by deploy. Empty when neither is
+ *  known. posthog-node reads POSTHOG_RELEASE_ID when its client is built. */
+export function posthogReleaseId(env = process.env) {
+  const set = String(env.POSTHOG_RELEASE_ID || "").trim();
+  if (set) return set;
+  return String(env.RAILWAY_GIT_COMMIT_SHA || env.GIT_COMMIT_SHA || "").trim().slice(0, 7);
+}
+
 export function initPostHog() {
   if (initialized) return { ok: enabled, reason: enabled ? undefined : "no-key" };
   initialized = true;
@@ -132,6 +143,8 @@ export function initPostHog() {
     return { ok: false, reason: "non-production (NODE_ENV != production; set POSTHOG_FORCE=true to override)" };
   }
   try {
+    const release = posthogReleaseId();
+    if (release) process.env.POSTHOG_RELEASE_ID = release;
     client = new PostHog(API_KEY, {
       host: HOST,
       // Modest batching — small bursts ship quickly without DDoSing PostHog
@@ -144,6 +157,11 @@ export function initPostHog() {
   } catch (err) {
     return { ok: false, reason: err.message };
   }
+}
+
+/** The release id the client stamps on events (a test reads it). */
+export function _posthogClientReleaseIdForTest() {
+  return client?._releaseId ?? null;
 }
 
 export function posthogEnabled() {

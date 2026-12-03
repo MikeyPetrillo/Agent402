@@ -2,6 +2,7 @@
 // over Ed25519) against the server's published keys, offline once the keys
 // are in hand. Optional: the client never calls it on its own.
 import { createHash, createPublicKey, verify as edVerify } from "node:crypto";
+import { MAX_VALIDITY_SECONDS } from "./known-assets.js";
 
 export const RECEIPT_HEADER = "Agent402-Receipt";
 export const RECEIPT_KEYS_PATH = "/.well-known/agent402-receipt-key.json";
@@ -88,4 +89,137 @@ export async function verifyStreamedReceipt(streamed, opts = {}) {
   const { body, receipt } = splitStreamedReceipt(streamed);
   if (!receipt) return { valid: false, reason: "no_stream_receipt" };
   return verifyReceipt(receipt, { ...opts, body });
+}
+
+// verifyOffer(): check an Agent402-Offer header (a signed 402 quote: a compact
+// JWS, EdDSA over Ed25519, typ agent402-offer+jws) against the server's
+// published OFFER keys, a key set of their own, offline once the keys are in
+// hand. Same key rules as verifyReceipt. Optional: the client never calls it
+// on its own.
+export const OFFER_HEADER = "Agent402-Offer";
+export const OFFER_KEYS_PATH = "/.well-known/agent402-offer-jwks.json";
+const OFFER_TYP = "agent402-offer+jws";
+const OFFER_MAX_CHARS = 4096;
+const OFFER_ACCEPTS_MAX = 64;
+const str = (v) => (typeof v === "string" ? v : v == null ? "" : String(v));
+
+/** The digest an offer lists for one accept: 16 bytes (base64url) of sha256
+ *  over scheme "\n" network "\n" asset "\n" payTo "\n" amount. */
+export function offerAcceptDigest(accept) {
+  const a = accept && typeof accept === "object" ? accept : {};
+  const canonical = [str(a.scheme), str(a.network), str(a.asset), str(a.payTo), str(a.amount ?? a.maxAmountRequired)].join("\n");
+  return createHash("sha256").update(canonical, "utf8").digest().subarray(0, 16).toString("base64url");
+}
+// An accept whose amount and v1 maxAmountRequired are both present and differ:
+// the digest reads amount, a v1 payer pays maxAmountRequired, so it never verifies.
+const offerAmountsDisagree = (accept) => {
+  const a = accept && typeof accept === "object" ? accept : {};
+  return a.amount != null && a.maxAmountRequired != null && str(a.amount) !== str(a.maxAmountRequired);
+};
+// The longest payment window (maxTimeoutSeconds) an offer check admits: a
+// day, the ceiling the buyer client signs under (MAX_VALIDITY_SECONDS), or a
+// week and an hour for a Circle Gateway batched accept (GatewayWalletBatched).
+// The digest does not cover the window, so an offer that also signs it per
+// accept (the record's optional maxTimeoutSeconds list, index-aligned with
+// accepts) holds each accept to the window it was quoted with.
+const OFFER_MAX_TIMEOUT_SECONDS = MAX_VALIDITY_SECONDS;
+const OFFER_GATEWAY_MAX_TIMEOUT_SECONDS = 7 * 24 * 3600 + 3600;
+const signedTimeoutsReadable = (r) => r.maxTimeoutSeconds === undefined
+  || (Array.isArray(r.maxTimeoutSeconds) && r.maxTimeoutSeconds.length === r.accepts.length && r.maxTimeoutSeconds.every((t) => t === null || (Number.isInteger(t) && t >= 0)));
+// `position` is the accept's index in the signed list when the list checked is
+// that list in full and in order; otherwise (one accept, or a shortened list)
+// the accept is held to the SHORTEST window signed for its digest, so two
+// accepts that share a digest never lend each other the longer window.
+function offerTimeoutProblem(a, record, position = null) {
+  const raw = a?.maxTimeoutSeconds;
+  if (raw == null) return null;
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+  if (!Number.isFinite(n) || n < 0) return "binding_unreadable";
+  const gateway = a.extra && typeof a.extra === "object" && a.extra.name === "GatewayWalletBatched";
+  if (n > (gateway ? OFFER_GATEWAY_MAX_TIMEOUT_SECONDS : OFFER_MAX_TIMEOUT_SECONDS)) return "timeout_too_long";
+  if (Array.isArray(record.maxTimeoutSeconds)) {
+    const d = offerAcceptDigest(a);
+    let bound = null;
+    if (position != null && record.accepts[position] === d) {
+      if (Number.isInteger(record.maxTimeoutSeconds[position])) bound = record.maxTimeoutSeconds[position];
+    } else {
+      record.accepts.forEach((x, i) => { if (x === d && Number.isInteger(record.maxTimeoutSeconds[i])) bound = Math.min(bound ?? Infinity, record.maxTimeoutSeconds[i]); });
+    }
+    if (bound != null && n > bound) return "timeout_too_long";
+  }
+  return null;
+}
+const isPlainObject = (v) => v != null && typeof v === "object" && !Array.isArray(v);
+const offerResourceOf = (pr) => (typeof pr?.resource === "string" ? pr.resource : typeof pr?.resource?.url === "string" ? pr.resource.url : null);
+
+/**
+ * @param {string} offer  the Agent402-Offer header value
+ * @param {object} [opts]
+ * @param {Array}  [opts.keys]      the `keys` of the published offer key set
+ * @param {string} [opts.baseUrl]   fetch the key set from here when `keys` is absent
+ * @param {Function} [opts.fetchImpl]
+ * @param {string} [opts.method]    checked against the signed method
+ * @param {string} [opts.resource]  checked against the signed resource
+ * @param {object} [opts.accept]    the accept about to be paid: it must be one the offer lists
+ * @param {object} [opts.paymentRequired]  the decoded PAYMENT-REQUIRED: it must name a resource, and that resource and every accept must match
+ * An accept whose amount and maxAmountRequired both appear and differ is refused (amount_fields_disagree).
+ * @param {number} [opts.now]  ms; [opts.clockSkewSeconds] default 30
+ * @returns {Promise<{valid:boolean, reason:string|null, kid?:string, record?:object, checks?:object}>}
+ */
+export async function verifyOffer(offer, { keys = null, baseUrl = "https://agent402.tools", fetchImpl = globalThis.fetch, method, resource, accept, paymentRequired, now = Date.now(), clockSkewSeconds = 30 } = {}) {
+  const no = (reason, extra = {}) => ({ valid: false, reason, ...extra });
+  if (typeof offer !== "string" || !offer || offer.length > OFFER_MAX_CHARS) return no("not_an_offer");
+  const parts = offer.trim().split(".");
+  if (parts.length !== 3 || parts.some((p) => !/^[A-Za-z0-9_-]+$/.test(p))) return no("not_a_compact_jws");
+  let head, record;
+  try { head = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8")); record = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")); } catch { return no("unreadable"); }
+  if (!head || head.alg !== "EdDSA" || head.typ !== OFFER_TYP || typeof head.kid !== "string") return no("unexpected_header");
+  if (!record || typeof record !== "object" || Array.isArray(record) || record.v !== 1 || !Array.isArray(record.accepts) || !Number.isInteger(record.iat) || !Number.isInteger(record.exp) || !signedTimeoutsReadable(record)) return no("unexpected_record", { kid: head.kid });
+  if (!keys) {
+    let base = String(baseUrl);
+    while (base.endsWith("/")) base = base.slice(0, -1);
+    const r = await fetchImpl(`${base}${OFFER_KEYS_PATH}`);
+    if (!r.ok) return no("keys_unavailable", { kid: head.kid, record });
+    keys = (await r.json())?.keys || [];
+  }
+  const key = (Array.isArray(keys) ? keys : []).find((k) => k && k.kid === head.kid && (k.crv == null || k.crv === "Ed25519") && typeof k.x === "string");
+  if (!key) return no("unknown_kid", { kid: head.kid, record });
+  let ok = false;
+  try { ok = edVerify(null, Buffer.from(`${parts[0]}.${parts[1]}`), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: key.x }, format: "jwk" }), Buffer.from(parts[2], "base64url")); } catch { ok = false; }
+  if (!ok) return no("bad_signature", { kid: head.kid, record });
+  const issued = record.iat * 1000;
+  const checks = { signature: true, keyValidAtIssue: (!key.validFrom || issued >= Date.parse(key.validFrom)) && (!key.validUntil || issued < Date.parse(key.validUntil)) };
+  const fail = (reason) => no(reason, { kid: head.kid, record, checks });
+  if (!checks.keyValidAtIssue) return fail("key_not_valid_at_issue");
+  const skew = Math.max(0, Number(clockSkewSeconds) || 0) * 1000;
+  checks.notExpired = now <= record.exp * 1000 + skew;
+  if (!checks.notExpired) return fail("expired");
+  checks.issued = now >= issued - skew;
+  if (!checks.issued) return fail("not_yet_valid");
+  if ((method != null && typeof method !== "string") || (resource != null && typeof resource !== "string") || (accept != null && !isPlainObject(accept)) || (paymentRequired != null && !isPlainObject(paymentRequired))) return fail("binding_unreadable");
+  if (method != null) { checks.method = method.toUpperCase() === record.method; if (!checks.method) return fail("method_mismatch"); }
+  const pr = paymentRequired != null ? paymentRequired : null;
+  const prResource = pr ? offerResourceOf(pr) : null;
+  if (pr && !prResource) { checks.resource = false; return fail("resource_missing"); }
+  if (resource != null || prResource != null) {
+    checks.resource = (resource == null || resource === record.resource) && (prResource == null || prResource === record.resource);
+    if (!checks.resource) return fail("resource_mismatch");
+  }
+  const listed = new Set(record.accepts);
+  if (accept != null) {
+    if (offerAmountsDisagree(accept)) { checks.accept = false; return fail("amount_fields_disagree"); }
+    checks.accept = listed.has(offerAcceptDigest(accept)); if (!checks.accept) return fail("accept_not_in_offer");
+    const late = offerTimeoutProblem(accept, record);
+    if (late) { checks.accept = false; return fail(late); }
+  }
+  if (pr) {
+    const all = Array.isArray(pr.accepts) ? pr.accepts : [];
+    if (all.some(offerAmountsDisagree)) { checks.accepts = false; return fail("amount_fields_disagree"); }
+    checks.accepts = all.length > 0 && all.length <= OFFER_ACCEPTS_MAX && all.every((a) => listed.has(offerAcceptDigest(a)));
+    if (!checks.accepts) return fail("accept_not_in_offer");
+    const inOrder = all.length === record.accepts.length && all.every((a, i) => offerAcceptDigest(a) === record.accepts[i]);
+    const late = all.map((a, i) => offerTimeoutProblem(a, record, inOrder ? i : null)).find(Boolean);
+    if (late) { checks.accepts = false; return fail(late); }
+  }
+  return { valid: true, reason: null, kid: head.kid, record, checks };
 }

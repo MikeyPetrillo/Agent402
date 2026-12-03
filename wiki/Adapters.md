@@ -18,6 +18,7 @@ If your agent isn't an MCP client, there's an npm package that turns the Agent40
 | Strands Agents | [`agent402-agent-loop-tools`](https://www.npmjs.com/package/agent402-agent-loop-tools) | `StrandsTool[]` for `new Agent({ tools })` |
 | Google ADK (Agent Development Kit) | [`agent402-dev-kit-tools`](https://www.npmjs.com/package/agent402-dev-kit-tools) | `FunctionTool[]` (four meta tools) |
 | OpenAI Agents SDK | [`agent402-runner-tools`](https://www.npmjs.com/package/agent402-runner-tools) | `tool()` instances for `new Agent({ tools })` (four meta tools) |
+| LangChain **Python** / CrewAI | [`agent402-structured-tools`](https://pypi.org/project/agent402-structured-tools/) (PyPI) | `StructuredTool[]` from `Agent402Toolkit.get_tools()` - four meta-tools (find / route / call / about), not one per slug |
 
 Renamed packages (same API; each earlier name's last release forwards to its new name): `agent402-openai-tools` is now `agent402-function-calling`, `agent402-anthropic-tools` is now `agent402-messages-tools`, `agent402-ai-sdk` is now `agent402-stream-tools`, `agent402-langchain` is now `agent402-structured-tools` (npm and PyPI), `agent402-llamaindex` is now `agent402-function-tools`, `agent402-google-adk` is now `agent402-dev-kit-tools`, `agent402-strands` is now `agent402-agent-loop-tools`, `agent402-agentkit` is now `agent402-action-provider`, `agent402-openai-agents` is now `agent402-runner-tools`, `elizaos-plugin-agent402` is now `agent402-actions-plugin`, `agent402-openclaw` is now `agent402-model-provider`.
 
@@ -52,14 +53,19 @@ With the default `freeOnly: true`, a wallet-only slug in `slugs` (such as `extra
 agent402Tools(opts?: {
   baseUrl?: string;       // default "https://agent402.tools"
   fetch?: typeof fetch;   // an @x402/fetch-wrapped fetch; only needed for wallet-only tools
+  x402Client?: x402Client; // recommended: the @x402/core client that fetch wraps, so the spending caps hold to what it signs
+  maxPerCallUsd?: number | "off"; // ceiling on one paid call (default 5; 0 or "off" turns it off)
+  dailyLimitUsd?: number; // opt-in rolling 24-hour total for paid calls
 }): Promise<<framework-shape>>   // the tools themselves: an object keyed by name (AI SDK) or an array
 ```
+
+The meta-tool adapters hold every paid call to their spending caps (`maxPerCallUsd` is set by default). Passing `x402Client` beside `fetch` (recommended) holds the caps to the amount signed. Without it, as with a plain payment fetch or an `mppx` fetch, they hold to the amount the call's 402 quotes: its dearest payment option, x402 accepts and MPP challenges alike, checked before the payment fetch runs, and a quote over the caps, or one with an option that cannot be priced, is refused with `code: "SPENDING_LIMIT"`. `maxPerCallUsd: "off"` (or `0`) with no `dailyLimitUsd` turns the caps off.
 
 `agent402ToolSpecs(opts)` returns the same four entries as framework-agnostic specs (plain JSON Schema plus an `execute`).
 
 ## Pay with a wallet
 
-Every example below runs a web search (`search`) and then a cited answer (`answer`), two wallet-only tools paid per call in USDC. Wrap `fetch` once with `@x402/fetch` and pass it in as `fetch` (the meta-tool adapters take the same option):
+Every example below runs a web search (`search`) and then a cited answer (`answer`), two wallet-only tools paid per call in USDC. Wrap `fetch` once with `@x402/fetch` and pass it in as `fetch` (the meta-tool adapters take the same option, plus the `client` it wraps as `x402Client`):
 
 ```js
 import { wrapFetchWithPayment } from "@x402/fetch";
@@ -131,7 +137,7 @@ import { generateText, stepCountIs } from "ai";
 import { openai } from "@ai-sdk/openai";
 import { agent402Tools } from "agent402-stream-tools";
 
-const tools = await agent402Tools({ fetch: payFetch });   // agent402Tools() alone: the proof-of-work free tier
+const tools = await agent402Tools({ fetch: payFetch, x402Client: client });   // agent402Tools() alone: the proof-of-work free tier
 const { text } = await generateText({
   model: openai("gpt-6-luna"),
   tools,
@@ -147,7 +153,7 @@ import { createReactAgent } from "@langchain/langgraph/prebuilt";
 import { ChatOpenAI } from "@langchain/openai";
 import { agent402Tools } from "agent402-structured-tools";
 
-const tools = await agent402Tools({ fetch: payFetch });   // agent402Tools() alone: the proof-of-work free tier
+const tools = await agent402Tools({ fetch: payFetch, x402Client: client });   // agent402Tools() alone: the proof-of-work free tier
 const agent = createReactAgent({
   llm: new ChatOpenAI({ model: "gpt-6-luna" }),
   tools,
@@ -187,7 +193,7 @@ const worker = await agent402Worker({ walletKey: process.env.AGENT402_WALLET_KEY
 const agent = new GameAgent(process.env.GAME_API_KEY, { name: "Researcher", goal: "Answer with live web data", description: "Finds and runs Agent402 tools", workers: [worker] });
 ```
 
-Four catalog functions, `agent402_search`, `agent402_find`, `agent402_call` and `agent402_about`, plus one function per flagship tool the server lists. Free-tier tools run by proof-of-work with no key; wallet-only tools are paid over x402 in USDC from a fresh spending key made for the agent alone and holding a small balance, under a $5 per-call ceiling by default (checked on the payment that is signed) and the optional daily ceiling. Works with the GAME framework; Agent402 is not affiliated with or endorsed by Virtuals Protocol. The Python SDK (`game-sdk`) gets the same functions from the PyPI package: `pip install "agent402-worker-functions[game]"`, then `agent402_worker_config()` in an `Agent`'s `workers`, paying wallet-only tools through an `x402_fetch` you pass in.
+Four catalog functions, `agent402_search`, `agent402_find`, `agent402_call` and `agent402_about`, plus one function per flagship tool the server lists. Free-tier tools run by proof-of-work with no key; wallet-only tools are paid over x402 in USDC from a fresh spending key made for the agent alone and holding a small balance, under a $5 per-call ceiling by default (checked on the payment that is signed) and the optional daily ceiling. Works with the GAME framework; Agent402 is not affiliated with or endorsed by Virtuals Protocol. The Python SDK (`game-sdk`) gets the same functions from the PyPI package: `pip install "agent402-worker-functions[game]"`, then `agent402_worker_config()` in an `Agent`'s `workers`, paying wallet-only tools through an `x402_fetch` you pass in. Its ceilings hold to the signed amount when you pass `x402_client`, the x402 client that `x402_fetch` signs with (recommended), and otherwise to the amount each call's 402 quotes, checked before `x402_fetch` runs (`max_per_call_usd=0` with no `daily_limit_usd` turns the ceilings off).
 
 ## Coinbase AgentKit
 
@@ -222,7 +228,7 @@ On the catalog-tools adapters, `freeOnly: true` (the default) restricts to compu
 const { tools, execute } = await agent402Tools({ slugs: ["hash", "uuid", "json-to-csv"] });
 ```
 
-On the meta-tool adapters, `agent402Tools()` with no `fetch` gives the same four tools; `agent402_call` then pays the pure-CPU tools with proof-of-work. The rest of the wallet-only catalog (browser, network, memory) is reached the same way as the examples above: `freeOnly: false` plus a paying `fetch`.
+On the meta-tool adapters, `agent402Tools()` with no `fetch` gives the same four tools; `agent402_call` then pays the pure-CPU tools with proof-of-work. The rest of the wallet-only catalog (browser, network, memory) is reached the same way as the examples above: `freeOnly: false` plus a paying `fetch` on the catalog-tool adapters, and a paying `fetch` plus its `x402Client` on the meta-tool adapters.
 
 ## Self-hosted catalog
 
@@ -237,3 +243,22 @@ const { tools } = await agent402Tools({ baseUrl: "https://agent402.example.com" 
 The catalog server you point `baseUrl` at controls the **name, description, and JSON Schema** of every generated catalog tool, and the results the meta tools return - and both reach your LLM. Only point `baseUrl` at an Agent402 instance you operate or trust. The default (`https://agent402.tools`) is the maintained, open-source hosted instance. On the catalog-tools adapters, the catalog and pricing fetches are bounded by a 15s `AbortSignal.timeout()` to cap the discovery hang if a misconfigured `baseUrl` is unreachable.
 
 See also: [[Security Model]] · [[Getting Started]] · [[Paying with x402]] · [[Paying with Compute]].
+
+## Plug into your agent framework (zero-dep adapters)
+
+If you're already on one of the stacks in the table at the top of this page - OpenAI, Anthropic, the Vercel AI SDK, LangChain (JS or Python), LlamaIndex, Strands, Google ADK, or the OpenAI Agents SDK - skip the wiring: there's a drop-in package that turns the Agent402 catalog into native tool objects for your framework, with payment handled underneath (proof-of-work for free tools, x402+USDC when you pass an `@x402/fetch`).
+
+```js
+// e.g. OpenAI - every adapter has the same surface.
+import OpenAI from "openai";
+import { agent402Tools } from "agent402-function-calling";
+
+const openai = new OpenAI();
+const { tools, execute } = await agent402Tools({ slugs: ["extract", "hash", "render"] });
+const res = await openai.chat.completions.create({ model: "gpt-6-luna", tools, messages: [...] });
+// when the model returns a tool call: await execute(call.function.name, JSON.parse(call.function.arguments));
+```
+
+Already a Claude/MCP user? `agent402-mcp` is still the better path - paste `https://agent402.tools/mcp` into your client. The adapters are for direct API integrations where MCP isn't available. Sources: [`adapters/`](https://github.com/MikeyPetrillo/Agent402/tree/main/adapters).
+
+**OpenClaw agents:** drop in [`skills/openclaw/agent402/SKILL.md`](https://github.com/MikeyPetrillo/Agent402/blob/main/skills/openclaw/agent402/SKILL.md) - teaches an OpenClaw agent to find, pay (x402 USDC on Base, twelve other chains accepted, or free proof-of-work), and call any of the 500+ tools and packs.

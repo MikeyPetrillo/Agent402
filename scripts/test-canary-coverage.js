@@ -135,18 +135,11 @@ if (sq) ok(sq.priceUsd === advertised(FINANCE_TOOLS, "stock-quote"), `stock-quot
 const tr = CANARY_LEGS.find((l) => l.kit === "transcribe");
 const STT_EXAMPLE_URL = STT_TOOLS.find((t) => t.slug === "transcribe")?.discovery?.input?.url;
 const trExample = STT_EXAMPLE_URL;
-ok(!!tr && tr.priceUsd === 0.03 && tr.body?.url === trExample, `transcribe leg exists at $0.03 and buys the tool's own documented example, a spoken clip (got ${tr ? `$${tr.priceUsd} ${tr.body?.url}` : "no leg"})`);
+ok(!!tr && tr.priceUsd === advertised(STT_TOOLS, "transcribe") && tr.body?.url === trExample, `transcribe leg exists at the kit's advertised price and buys the tool's own documented example, a spoken clip (got ${tr ? `$${tr.priceUsd} ${tr.body?.url}` : "no leg"})`);
 
-// The Ox leg is the only standing proof of two things a stub cannot show: that
-// our `provider.max_price` bound admits a $0-priced endpoint (if it refused the
-// bound, every call would 502), and that the stealth model is still listed at
-// all. When the preview ends, this leg is the alarm.
-// Ox Alpha: the stealth upstream model left OpenRouter's catalog (the route
-// answers 503 "no longer served" and drops from /v1/models), so the canary
-// carries NO leg for it any more - a leg that can only warn is noise, and
-// its 2026-08-27 warning was one of five nobody read. Retiring the route
-// itself (OX_ALPHA_ENABLED=off) is a Railway variable, the operator's call.
-ok(!legFor("/v1/ox/chat/completions"), "no Ox Alpha leg while the stealth model is gone upstream");
+// The Ox Alpha preview route is retired (410, src/retired-tools.js): the canary
+// buys nothing there.
+ok(!legFor("/v1/ox/chat/completions"), "no canary leg on the retired preview chat route");
 
 // The render leg is the only one that exercises the secretless browser/media
 // worker (F02/F04/F06) on the paid path — lock it so it can't silently drop.

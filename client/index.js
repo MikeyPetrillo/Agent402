@@ -27,7 +27,16 @@ export { resetRetryFetch, isConnectionReset } from "./reset-retry.js";
 import { resetRetryFetch, isConnectionReset } from "./reset-retry.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS } from "./async-job.js";
 export { AsyncJobPendingError } from "./async-job.js";
-export { verifyReceipt, verifyStreamedReceipt, splitStreamedReceipt, receiptRequestDigest, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_SSE_COMMENT } from "./receipt.js";
+import { Agent402Error, ERROR_CODES } from "./errors.js";
+export { Agent402Error, ERROR_CODES } from "./errors.js";
+// AsyncJobPendingError lives in async-job.js, a file kept identical to the
+// MCP package's copy, so it joins the family here: its class and prototype
+// are parented to Agent402Error (its constructor's super call then runs the
+// base constructor) and its code rides the prototype.
+Object.setPrototypeOf(AsyncJobPendingError, Agent402Error);
+Object.setPrototypeOf(AsyncJobPendingError.prototype, Agent402Error.prototype);
+Object.defineProperty(AsyncJobPendingError.prototype, "code", { value: ERROR_CODES.AsyncJobPendingError, writable: true, configurable: true, enumerable: false });
+export { verifyReceipt, verifyStreamedReceipt, splitStreamedReceipt, receiptRequestDigest, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_SSE_COMMENT, verifyOffer, offerAcceptDigest, OFFER_HEADER, OFFER_KEYS_PATH } from "./receipt.js";
 import { solvePowSync, solvePowAsync, checkPowChallenge } from "./pow-solver.js";
 // An EVM private key read with or without its 0x prefix, surrounding
 // whitespace or quotes: privateKeyToAccount(normalizeEvmKey(process.env.AGENT_KEY)).
@@ -38,7 +47,7 @@ export { MAX_POW_DIFFICULTY, MAX_POW_TRIES_FACTOR, solvePowAsync } from "./pow-s
 // `User-Agent: agent402-client/<version>` - a standard header, no extra
 // network calls - so a seller can attribute traffic (and settled payments)
 // to this SDK. Product token only; nothing about the caller rides along.
-const VERSION = "0.12.2";
+const VERSION = "0.13.0";
 const USER_AGENT = `agent402-client/${VERSION}`;
 // A package built on this SDK (an adapter) names itself first: its own
 // product token, then this one. Anything that is not one well-formed token
@@ -205,14 +214,18 @@ function isDefaultOrigin(url) { try { return new URL(url).origin === DEFAULT_ORI
  *  (the seller holds a signed authorization it may still redeem) and
  *  `heldUsd`, the amount held against the caps for it. An Agent402 refusal
  *  also says so in its message. */
-function markOutcomeUnknown(e, slug, heldUsd, { seen = true } = {}) {
+function markOutcomeUnknown(e, slug, heldUsd, { seen = true, credits = false } = {}) {
   if (!e || typeof e !== "object") return e;
   try {
     const own = e.paid === false && e.slug === slug;
     e.paid = "unknown";
     e.heldUsd = heldUsd;
     if (own && typeof e.message === "string" && !/spending caps/.test(e.message)) {
-      e.message += seen
+      // A message that already ends its sentence is not given a second stop.
+      if (e.message.endsWith(".")) e.message = e.message.slice(0, -1);
+      e.message += credits
+        ? `. The request carried the credits key, so its outcome is unknown: its amount stays held against this client's spending caps (spendingSummary().heldUsd).`
+        : seen
         ? `. A payment was sent, so its outcome is unknown: its signed amount stays held against this client's spending caps (spendingSummary().heldUsd).`
         : `. This client cannot see whether its payment fetch sent a payment (pass x402Client to let it see), so the amount stays held against its spending caps (spendingSummary().heldUsd).`;
     }
@@ -887,20 +900,32 @@ export class Agent402 {
         const usd = await this._quotedUsd(paidSend, listUsd, { slug, mode: "credits", limits });
         const reservation = this._spendReserve(host, usd, slug, listUsd, { limits });
         let settled = false;
+        // The gate debits a key only on a final 200, but once the key left
+        // this process an answer that never arrived (a dropped connection, a
+        // timeout, a redirect), a job still running, or a 5xx that does not
+        // say charged: false may stand for a debit, so its amount is held.
+        // Only a definite answer (a 4xx, or a 5xx with charged: false) gives
+        // the reservation back.
+        let answered = false;
         try {
           const r = await collect(await paidSend({ Authorization: `Bearer ${this.creditsKey}`, ...asyncHeaders }));
           if (r.status === 402) {
+            answered = true;
             const body = await r.json().catch(() => ({}));
             throw this._fail(slug, r, `call "${slug}" refused by credits: ${body.error || "payment required"}${body.balanceUsd != null ? ` (balance $${body.balanceUsd})` : ""} ${body.topup ? ` - top up at ${body.topup}` : body.topupNote ? ` - ${body.topupNote}` : ""}`);
           }
-          if (!r.ok) throw this._fail(slug, r, await this._failureDetail(slug, r));
+          if (!r.ok) {
+            answered = r.status < 500 || (await notChargedOf(r));
+            throw this._fail(slug, r, await this._failureDetail(slug, r));
+          }
           this._spendSettle(reservation);
           settled = true;
           return await this._deliverResponse(slug, r, cacheKey, caching, validator, { maxResponseBytes, paid: true });
         } catch (e) {
-          // A job still running may yet be debited, so its amount is held.
-          if (e instanceof AsyncJobPendingError) markOutcomeUnknown(e, slug, this._spendHold(reservation));
-          else if (!settled) this._spendRelease(reservation);
+          if (!settled) {
+            if (answered && !(e instanceof AsyncJobPendingError)) this._spendRelease(reservation);
+            else markOutcomeUnknown(e, slug, this._spendHold(reservation), { credits: true });
+          }
           throw e;
         }
       }
@@ -1300,12 +1325,13 @@ function firstCallGrantOf(r, baseUrl) {
 /** A request that could carry a payment was answered with a redirect, which
  *  is never followed. `location` is where it pointed (null when the runtime
  *  hides it, as a browser does for a manual redirect). */
-export class PaymentRedirectError extends Error {
+export class PaymentRedirectError extends Agent402Error {
   constructor(slug, url, r) {
     const location = r?.headers?.get?.("location") || null;
     const to = location ? new URL(location, url).href : null;
     super(`refusing to follow a redirect on a paid call to "${slug}": ${url} answered HTTP ${r?.status || "redirect"}${to ? ` pointing to ${to}` : ""}. Paid requests never follow redirects${to ? `; if that is the address you meant, set baseUrl to ${new URL(to).origin}` : ""}.`);
     this.name = "PaymentRedirectError";
+    this.code = ERROR_CODES.PaymentRedirectError;
     this.slug = slug;
     this.status = r?.status ?? null;
     this.location = to;
@@ -1313,20 +1339,22 @@ export class PaymentRedirectError extends Error {
   }
 }
 
-export class ResponseTooLargeError extends Error {
+export class ResponseTooLargeError extends Agent402Error {
   constructor(size, cap, { slug, paid, source } = {}) {
     super(`response for "${slug}" is ${size} bytes, over the ${cap}-byte ceiling (${source}) - refused before parsing${paid ? "; this call WAS paid" : ""}`);
     this.name = "ResponseTooLargeError";
     Object.assign(this, { size, cap, slug, paid: Boolean(paid), source });
+    this.code = ERROR_CODES.ResponseTooLargeError;
   }
 }
 
 /** A buyer-owned output validator refused a delivered body. `paid` says
  *  whether this invocation had already paid before the check ran. */
-export class OutputValidationError extends Error {
+export class OutputValidationError extends Agent402Error {
   constructor(message, { slug, contractId, paid, cacheHit, cause } = {}) {
     super(message, cause === undefined ? undefined : { cause });
     this.name = "OutputValidationError";
+    this.code = ERROR_CODES.OutputValidationError;
     this.slug = slug;
     this.contractId = contractId;
     this.paid = Boolean(paid);
@@ -1339,22 +1367,23 @@ const WALLET_REQUIRED_HINT = "construct with { fetch: payFetch } (a fetch that p
 /** A wallet-only tool was called with no way to pay: no `fetch` that pays over
  *  x402 or MPP and no `creditsKey`. Nothing was signed and nothing was charged.
  *  `code` is "WALLET_REQUIRED", so a caller can branch without reading the text. */
-export class WalletRequiredError extends Error {
+export class WalletRequiredError extends Agent402Error {
   constructor(slug) {
     super(`call "${slug}" needs payment: HTTP 402 - wallet-only tool; ${WALLET_REQUIRED_HINT}`);
     this.name = "WalletRequiredError";
-    this.code = "WALLET_REQUIRED";
+    this.code = ERROR_CODES.WalletRequiredError;
     this.slug = slug;
     this.status = 402;
     this.paid = false;
   }
 }
 
-export class SpendingLimitError extends Error {
+export class SpendingLimitError extends Agent402Error {
   constructor(message, details = {}) {
     super(message);
     this.name = "SpendingLimitError";
     Object.assign(this, details);
+    this.code = ERROR_CODES.SpendingLimitError;
   }
 }
 
@@ -1363,10 +1392,11 @@ export class SpendingLimitError extends Error {
  *  with it as PAYMENT-SIGNATURE to be served once Gateway confirms it, with
  *  no new charge. Never sign a new authorization for the same request. The
  *  amount counts against the caps (Gateway may settle it). */
-export class GatewayPendingError extends Error {
+export class GatewayPendingError extends Agent402Error {
   constructor(slug, paymentHeader, body = null) {
     super(`"${slug}" is paid on the Circle Gateway batched option and Gateway had not confirmed the payment after ${GATEWAY_PENDING_RESENDS} resends; resend the same request with the same PAYMENT-SIGNATURE header (paymentHeader) after a short wait, never a new signature${body?.hint ? ` - ${body.hint}` : ""}`);
     this.name = "GatewayPendingError";
+    this.code = ERROR_CODES.GatewayPendingError;
     this.slug = slug;
     this.paymentHeader = paymentHeader;
     this.status = 402;
@@ -1381,6 +1411,16 @@ const NO_GATEWAY_ACCEPT = Symbol("no-gateway-accept");
 /** The body of a failed paid answer when it says the payment was settled
  *  before the call ran (charged: true, retry: "same-payment"), or null. Read
  *  from a copy, so the answer's own body is still there for its message. */
+/** True when a failed answer says in its body that nothing was charged
+ *  (charged: false). Read from a copy. */
+async function notChargedOf(r) {
+  try {
+    const copy = typeof r?.clone === "function" ? r.clone() : null;
+    if (!copy) return false;
+    const body = await copy.json();
+    return !!body && typeof body === "object" && body.charged === false;
+  } catch { return false; }
+}
 async function settledFirstFailureOf(r) {
   try {
     const copy = typeof r?.clone === "function" ? r.clone() : null;
@@ -1553,10 +1593,11 @@ function acceptsOf(obj) {
 /** A request the SDK abandoned after its timeout. `timeoutMs` is the wait it
  *  was given. On a paid call the paid path marks it `paid: "unknown"`: the
  *  payment may have been sent before the wait ran out. */
-export class RequestTimeoutError extends Error {
+export class RequestTimeoutError extends Agent402Error {
   constructor(timeoutMs, slug = null, cause = undefined) {
     super(`${slug ? `call "${slug}"` : "request"} gave no answer within ${timeoutMs} ms and was abandoned (timeoutMs)`, cause === undefined ? undefined : { cause });
     this.name = "RequestTimeoutError";
+    this.code = ERROR_CODES.RequestTimeoutError;
     this.timeoutMs = timeoutMs;
     this.slug = slug;
     this.paid = false;

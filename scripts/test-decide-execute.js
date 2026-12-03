@@ -123,6 +123,7 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
   ok(rcall && rcall.include === "external" && rcall.target === "https://seller.example/x" && rcall.params.q === "given", "the external step is pinned to the planned endpoint and gets the caller's params");
   ok(out.steps[1].costUsd === 0.0189 && out.steps[1].routingFeeUsd === 0.0009 && out.steps[0].costUsd === 0.01, "cost = seller's actual price + disclosed fee on third-party steps; list price, no fee, on first-party");
   ok(out.creditAppliedUsd === 0.02 && out.paidUsd === 0.011 && out.budgetUsd === 0.031, "the credit is redeemed against the run");
+  ok(out.charges.resaleMarginUsd === out.charges.routingFeesUsd && out.steps[1].resaleMarginUsd === out.steps[1].routingFeeUsd && out.steps[1].receipt.resaleMarginUsd === out.steps[1].receipt.routingFeeUsd && out.resaleMarginPct === out.routingFeePct && out.resaleMarginPct > 0, "the margin is published as resaleMargin*, with the routing fee names as deprecated aliases");
   ok(out.charges.firstPartyUsd === 0.01 && out.charges.passThroughUsd === 0.018 && out.charges.routingFeesUsd === 0.0009 && out.charges.uncertainUsd === 0, `charges on separate lines: our tool, pass-through to the seller, routing fee (${JSON.stringify(out.charges)})`);
   ok(out.leftoverCredit === null && out.unspent?.amountUsd === 0.0021 && out.unspent.handling === "refund-owed" && out.chargedUsd === 0.0089, `no part of the payment is held as a credit: spend draws on the execution credit first, and the unspent rest is owed back (${JSON.stringify(out.unspent)}, charged ${out.chargedUsd})`);
   ok(!JSON.stringify(out).includes("dc_") && Object.keys(out).every((k) => k !== "__actualChargeUsd"), "the answer carries no credit token and no internal charge figure");
@@ -899,6 +900,16 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
   const out = await exec({ steps: ["s1", "s2"], params: { 1: { text: "hi" } } }, req);
   ok(out.status === "complete" && out.decisionId.startsWith("skt_") && out.steps.length === 2, `a sketch runs end to end (${out.status}, ${out.decisionId})`);
   ok(out.steps[1].result?.s2 === "hi-s1", "step 2 takes its one required input from step 1's output");
+  // The keep-alive's buy (scripts/refresh-bazaar.js): the published sketch with
+  // maxBudgetUsd at the route's list price. It is quoted there, runs what that
+  // budget covers and answers 200, so the listing's settlement goes through.
+  {
+    const kreq = mkReq("0xkeepalive");
+    const kbody = { steps: ["s1", "s2"], params: { 1: { text: "ka" } }, maxBudgetUsd: 0.004 };
+    ok(executeQuoteUsd(kbody, { ledger, now: clock, getCatalog, fixed: true }) === 0.004, "the capped sketch's exact quote is the cap");
+    const ka = await exec(kbody, kreq);
+    ok(ka.steps[0].status === "ok" && ka.steps[1].status !== "ok" && Number(ka.spentUsd) <= 0.004 + 1e-9, `a sketch capped at its first step's price runs that step and answers (${ka.status}, spent ${ka.spentUsd}, step 2 ${ka.steps[1].status})`);
+  }
   ok(out.paidUsd === 0.01 && out.spentUsd === 0.01 && out.creditAppliedUsd === 0 && out.charges.firstPartyUsd === 0.01, `priced at list, nothing else (${out.paidUsd}/${out.spentUsd})`);
   const d2 = ledger.getDecision(out.decisionId);
   ok(d2 && d2.depth === "sketch" && d2.priceUsd === 0 && d2.settled && d2.plan[1].tool.exampleParams.q === "{{step 1}}", "the sketch is kept as a free, settled decision whose later step references the one before");

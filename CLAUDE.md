@@ -27,8 +27,18 @@ LLC: credit the entity, never a personal name.
 - `src/mcp-mpp.js`, `src/mcp-tasks.js`, `src/mcp-skills.js`, `src/mcp-x402.js`, `src/mcp-x402-routes.js`:
   connector payments, long calls as tasks, skill packs, the x402 MCP codec and the internal x402 twins of
   flagships (both wired to `/mcp` through `x402Loopback`, off in FREE_MODE; see `.claude/rules/mcp.md`).
+- `src/lightning-*.js`, `src/l402.js`, `src/x402-lnbtc.js`, `src/mpp-lightning.js`: the Lightning rail and
+  its wires (MPP `lightning`, L402, x402 `lnbtc`), off unless every switch in `src/lightning-config.js`
+  is set (`.claude/rules/payments.md`).
 - `src/mpp-shim.js`, `src/mpp-tempo.js`, `src/mpp-stripe.js`, `src/mpp-subscriptions.js`: MPP
   wire support. x402 keeps sole settlement authority on the evm path; the shim only translates.
+- `src/offer-signing.js`: signed offers (an `Agent402-Offer` JWS on every 402 that carries
+  PAYMENT-REQUIRED, one digest per accept; keys as a JWK Set and a did:web document; off unless
+  `OFFER_SIGNING_KEY`; `.claude/rules/payments.md`).
+- `src/mpp-sessions.js`, `src/mpp-session-store.js`: MPP session payments (`tempo` `session`: a
+  deposit in a channel, a signed voucher per call, settled in aggregate; off unless
+  `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final 200;
+  `.claude/rules/payments.md`).
 - `src/credits.js`: prepaid card credits (hold at authorize, debit on a final 200).
 - `src/human-checkout.js`, `src/stripe-subscriptions.js`, `src/monitor-scheduler.js`: card
   report products and recurring monitors.
@@ -49,6 +59,10 @@ LLC: credit the entity, never a personal name.
   `REFERRAL_PAY_TO`, `REFERRAL_FACILITATOR_URL`, `REFERRAL_SIGNER_KEY`, `REFERRAL_SLUGS`,
   `REFERRAL_SETUP_URL`, `REFERRAL_COMMISSION_BPS`, `REFERRAL_MERCHANT_ID` and
   `REFERRAL_PAYOUT_ADDRESS`; `.claude/rules/payments.md`).
+- `src/child-safety-events.js` (`/__operator/child-safety-events.json`): private events from provider
+  refusals that name minors and from abuse reports, kept a year, never media; `childSafetyReport` (operator-only on
+  `/api/gateway-status`, like `unclaimedReport`) reads pending or due until the operator marks each one, and reported blocks the wallet
+  (`src/wallet-blocklist-extra.js`, read beside `WALLET_BLOCKLIST`).
 - `src/refund-ledger.js` + `scripts/refund-run.js`: charged-but-failed is recorded as a debt and
   repaid only after on-chain proof (`src/payment-verify.js`).
 - `src/settle-first.js`, `src/settle-first-body.js`, `src/settle-first-meter.js`,
@@ -61,6 +75,9 @@ LLC: credit the entity, never a personal name.
   kept only when its call settles; `.claude/rules/cdn.md`),
   `src/router-benchmarks.js` (`/api/router-benchmarks`, aggregates over the reputation records),
   `src/speech-additions.js` (named speech and transcription models, each gated on its cost row),
+  `src/speech-live-voices.js` (the upstream's live speech model and voice list: a bounded hourly read
+  that fails open to the voice tables), `src/report-synth-model.js` (the report kits' synthesis
+  model, the newer one only with its own cost row),
   `src/feature-flags.js` (runtime switches: a flag provider, then the variable, then the default).
 - `src/returning-wallet.js` (a lower x402 EVM `exact` quote for the wallet a request names in
   `X-Agent402-Wallet` and proves in `X-Agent402-Wallet-Proof`, off unless `RETURNING_WALLET_PRICE=on`;
@@ -123,6 +140,8 @@ LLC: credit the entity, never a personal name.
   `src/upstream-call-days.js` (per-caller daily call counts); detail in `.claude/rules/ops.md`.
 - `src/stats.js`, `src/sales-ledger.js`, `src/seo.js`, `src/pages.js`, `src/guides.js`,
   `src/privacy.js`, `src/terms.js`, `src/security-page.js`, `src/company.js`.
+- `services/lightning-wallet/`: the Lightning wallet service (the seed and wallet SDK live only there;
+  the main server signs requests to it over private networking; `.claude/rules/payments.md`).
 - `facilitator/`: self-hosted Stellar facilitator (own lockfile; redeploys only on
   `facilitator/**` changes).
 - `scripts/`: tests and ops (canaries, sweeps, corpus, refunds, backups).
@@ -321,9 +340,10 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   `MCP_REGISTRY_PRIVATE_KEY` (environment `agent402 / production`); the earlier name is marked
   moved there (`scripts/test-registry-name.js`, `scripts/test-ci-gating.js`).
 - The deploy job's "Bazaar listing validation on the new build" step (after Verify, keys blanked)
-  runs `scripts/bazaar-validate.js` against production up to three times a minute apart: a clean
-  run passes, an INVALID run with no clean run fails the job, three unreadable runs warn
-  (`scripts/test-deploy-release-order.js` pins the step).
+  runs `scripts/bazaar-validate.js` against production up to three times a minute apart and
+  grades the runs per route (`scripts/bazaar-gate.js`): a route valid on any run passes, a route
+  read INVALID and valid on no run fails the job, a route no run could read warns
+  (`scripts/test-deploy-release-order.js` pins the step; `scripts/test-bazaar-gate.js` runs it).
 - `heartbeat.yml` probes prod on a schedule and opens issues for outages and low balances; a
   daily paid canary (`scripts/paid-canary.js`) buys across every rail. No open issues = healthy.
 - An issue a scheduled check opens is public, so it carries fixed neutral text: the title
@@ -534,7 +554,9 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 (for example `MPP_SECRET_KEY`, `TEMPO_API_KEY`, `STRIPE_SECRET_KEY`, `OPENROUTER_API_KEY`,
 `X_BEARER_TOKEN`). `STOCK_DATA_PROVIDER` (`off` default, `databento`) selects the stock data adapter
 (`src/tools/stock-provider.js`); it is active only with its own key, else the stock tools and packs are unlisted. `KALSHI_TOOLS=on`
-(`src/kalshi-switch.js`) lists the Kalshi tools; unset, they are unlisted and answer 503. `HEIC_DECODE=on`
+(`src/kalshi-switch.js`) lists the Kalshi tools; unset, they are unlisted and answer 503. `CONTRACTOR_REPORT=on`
+(`src/contractor-report-switch.js`) offers the federal contractor report; unset, it is unlisted, unsold and answers 503. `WEATHER_CARD_PRODUCTS=on`
+(`src/weather-card-switch.js`) sells the site climate report and the weather watch by card; unset, neither is on /reports or /monitors and no copy offers them. `HEIC_DECODE=on`
 (`src/heic-switch.js`) decodes HEIC photos for the image tools when the optional decoder package is installed; unset, no HEVC decoder runs, a HEIC photo
 answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `UPSTREAM_KEY=on`
 (`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `COINGECKO_API_TIER` (`demo`, the default, or `pro`) picks the CoinGecko
@@ -545,6 +567,10 @@ hosts; unset = its public hosts. Per-variable notes and thresholds live in `CLAU
 bucket credentials (`BACKUP_S3_*`) live on Railway only, shown by `railway bucket credentials` and pasted by the operator
 into the service variables, never in Actions: the deploy job's variable upsert must not name a
 variable whose source of truth is Railway (`scripts/test-ci-secretless-install.js`).
+`PRIVACY_EU_REPRESENTATIVE` and `PRIVACY_UK_REPRESENTATIVE` (JSON: name, address, email, optional
+since) name our data protection representatives on `/privacy` and `/dpa` (`src/privacy-representatives.js`):
+unset prints nothing (never a placeholder) and the operator view of `/api/gateway-status` reads
+`privacyRepresentatives` attention.
 The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_ALERT_USD`
 (Railway; `0` or `off` turns it off; `src/direct-upstream-spend.js`): an alarm only, it never
 refuses, caps or reroutes a call.

@@ -12,10 +12,35 @@ export interface Agent402ToolOptions {
   fetch?: FetchLike;
   /** Plain fetch for unpaid lookups (default: the global fetch). */
   fetchImpl?: FetchLike;
-  /** Ceiling on one paid call in USD, checked on the tool's listed price before the payment fetch runs (default 5; 0, "off" or null turns it off). */
+  /**
+   * Ceiling on what one paid call signs, in USD (default 5; 0, "off" or null
+   * turns it off). With `x402Client` (recommended), the caps hold to the
+   * amount signed, and every payment the call signs counts toward it. Without
+   * it, they hold to the amount the call's 402 quotes: its dearest payment
+   * option, x402 accepts and MPP challenges alike, checked before the payment
+   * fetch runs (a 402 with an option that cannot be priced is refused).
+   */
   maxPerCallUsd?: number | string | null;
-  /** Opt-in rolling 24-hour total for paid calls, in USD. */
+  /** Opt-in rolling 24-hour total of what paid calls sign (with `x402Client`) or are quoted (without it), in USD. */
   dailyLimitUsd?: number | null;
+  /**
+   * The @x402/core x402Client the payment fetch wraps (recommended). With a
+   * cap set, a guard is registered on it once: it drops every payment option it cannot
+   * price or that asks more than the caps leave (less what the call already
+   * signed), aborts before signing when the selected one does, checks the
+   * signed payload before it is sent, and records what each call signed.
+   */
+  x402Client?: X402ClientLike;
+}
+
+/** The hooks of an @x402/core x402Client the signing guard registers on. */
+export interface X402ClientLike {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  registerPolicy(policy: (x402Version: number, accepts: any[]) => any[]): unknown;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  onBeforePaymentCreation(hook: (context: any) => Promise<void | { abort: true; reason: string }>): unknown;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  onAfterPaymentCreation(hook: (context: any) => Promise<void>): unknown;
 }
 
 /** A framework-agnostic tool: a JSON Schema and a plain async execute. */
@@ -35,8 +60,14 @@ export interface SpendingLimitError extends Error {
   priceUsd?: number;
   cap?: number;
   spent?: number;
+  /** What the call had already signed when a later payment was refused. */
+  signedUsd?: number;
 }
 
+/** Tempo's dollar tokens, the currencies an MPP tempo challenge is priced in. */
+export const TEMPO_DOLLAR_TOKENS: readonly string[];
+/** The USD value of one MPP charge challenge ({ method, intent, request }), or null when it cannot be priced. */
+export function mppChallengeUsd(challenge: { method?: string; intent?: string; request?: string }): number | null;
 /** The default per-call ceiling in USD (agent402-client's default). */
 export const DEFAULT_MAX_PER_CALL_USD: number;
 /** The largest proof-of-work difficulty, in bits, this package solves. */

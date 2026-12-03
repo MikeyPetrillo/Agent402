@@ -1,14 +1,15 @@
 // The strict sweep's upstream-refusal rule (scripts/test-non-metered-examples.js),
-// on the real route: a listed keyless upstream that refuses with a 5xx is
-// reported, our own 5xx is a failure.
-//   - the classifier: the tool's own "<Label> upstream error (HTTP 5xx)" 502
-//     for a listed upstream is a refusal; a 500, a 502 in other words, an
-//     upstream 4xx and an unlisted upstream are not;
-//   - the caller path: the server booted with Jupiter answering 503 (stubbed
-//     at the fetch layer, the risk summary beside it answering clean) answers
-//     POST /api/sol-token-safety with exactly the body the rule recognizes;
-//     with Jupiter answering garbage, the tool's own 502 is NOT recognized,
-//     so the sweep fails it.
+// on the real route. The rule excuses only an upstream on its list, and the
+// list is empty, so a relayed upstream 5xx fails the sweep like our own:
+//   - the classifier: with a list that names an upstream, the tool's own
+//     "<Label> upstream error (HTTP 5xx)" 502 is a refusal; a 500, a 502 in
+//     other words, an upstream 4xx and an unlisted upstream are not; with
+//     the shipped (empty) list nothing is;
+//   - the caller path: the server booted with the token report summary
+//     answering 503 (stubbed at the fetch layer, the chain lane beside it
+//     answering clean) answers POST /api/sol-token-safety with exactly the
+//     shape the rule reads, and the shipped list does not excuse it; with the
+//     summary answering garbage, the tool's own 502 is not that shape at all.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
@@ -16,20 +17,22 @@ import { upstreamRefusalOf, SHARED_IP_LIMITED_UPSTREAMS } from "./test-non-meter
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const PRELOAD = fileURLToPath(new URL("./lib/stub-jupiter-fetch.mjs", import.meta.url));
+const PRELOAD = fileURLToPath(new URL("./lib/stub-summary-refusal-fetch.mjs", import.meta.url));
+const LISTED = new Set(["RugCheck"]);
 
-ok(SHARED_IP_LIMITED_UPSTREAMS.has("Jupiter") && SHARED_IP_LIMITED_UPSTREAMS.size <= 3, `the list is short and names Jupiter (${[...SHARED_IP_LIMITED_UPSTREAMS].join(", ")})`);
-ok(upstreamRefusalOf(502, { error: "Jupiter upstream error (HTTP 503)" })?.upstreamStatus === 503, "a Jupiter 503 relayed as the tool's 502 is a refusal");
-ok(upstreamRefusalOf(500, { error: "internal" }) === null, "our own 500 is not");
-ok(upstreamRefusalOf(502, { error: "Jupiter returned non-JSON" }) === null, "our own 502 in our words is not");
-ok(upstreamRefusalOf(502, { error: "Jupiter upstream error (HTTP 404)" }) === null, "an upstream 4xx is not");
-ok(upstreamRefusalOf(502, { error: "DexScreener upstream error (HTTP 503)" }) === null, "an unlisted upstream is not");
+ok(SHARED_IP_LIMITED_UPSTREAMS.size === 0, `the shipped list excuses no upstream (${[...SHARED_IP_LIMITED_UPSTREAMS].join(", ") || "empty"})`);
+ok(upstreamRefusalOf(502, { error: "RugCheck upstream error (HTTP 503)" }, LISTED)?.upstreamStatus === 503, "a listed upstream's 503 relayed as the tool's 502 is a refusal");
+ok(upstreamRefusalOf(502, { error: "RugCheck upstream error (HTTP 503)" }) === null, "the same answer under the shipped list is not");
+ok(upstreamRefusalOf(500, { error: "internal" }, LISTED) === null, "our own 500 is not");
+ok(upstreamRefusalOf(502, { error: "RugCheck returned non-JSON" }, LISTED) === null, "our own 502 in our words is not");
+ok(upstreamRefusalOf(502, { error: "RugCheck upstream error (HTTP 404)" }, LISTED) === null, "an upstream 4xx is not");
+ok(upstreamRefusalOf(502, { error: "DexScreener upstream error (HTTP 503)" }, LISTED) === null, "an unlisted upstream is not");
 
 async function callWith(mode) {
   const srv = await bootServer({
     stores: "sweep-refusal",
     args: ["--import", PRELOAD],
-    env: { FREE_MODE: "true", X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", STATE_DATABASE_URL: "", STUB_JUPITER_MODE: mode, JUPITER_API_BASE: "", POSTHOG_API_KEY: "", RUGCHECK_TOOLS: "on" },
+    env: { FREE_MODE: "true", X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", STATE_DATABASE_URL: "", STUB_SUMMARY_MODE: mode, SOLANA_RPC_URL: "", POSTHOG_API_KEY: "", RUGCHECK_TOOLS: "on" },
   });
   const base = srv.url;
   try {
@@ -41,9 +44,10 @@ async function callWith(mode) {
 }
 
 const refused = await callWith("503");
-ok(refused.status === 502 && upstreamRefusalOf(refused.status, refused.body)?.label === "Jupiter", `the route's answer to a Jupiter 503 is recognized as a refusal (${refused.status} ${JSON.stringify(refused.body).slice(0, 120)})`);
+ok(refused.status === 502 && upstreamRefusalOf(refused.status, refused.body, LISTED)?.label === "RugCheck", `the route's answer to an upstream 503 has the shape the rule reads (${refused.status} ${JSON.stringify(refused.body).slice(0, 120)})`);
+ok(upstreamRefusalOf(refused.status, refused.body) === null, "and the shipped list does not excuse it, so the sweep fails it");
 const ours = await callWith("garbage");
-ok(ours.status >= 500 && upstreamRefusalOf(ours.status, ours.body) === null, `the route's own 5xx is not recognized, so the sweep fails it (${ours.status} ${JSON.stringify(ours.body).slice(0, 120)})`);
+ok(ours.status >= 500 && upstreamRefusalOf(ours.status, ours.body, LISTED) === null, `the route's own 5xx is not that shape under any list (${ours.status} ${JSON.stringify(ours.body).slice(0, 120)})`);
 
 console.log(`\ntest-sweep-upstream-refusal: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

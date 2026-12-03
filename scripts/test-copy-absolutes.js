@@ -1001,16 +1001,16 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/hangup-settlement.js", [2, "the x402 before-settle refusal (x402 only), and the client-gone text, written to a closed connection where the charge was cancelled; a push transfer in that state is booked as owed by the hang-up recorder and no buyer reads the body"]],
     ["src/server.js", [9, "the exact sentence passed through withPushException (drain middleware, drain abort, composite restart, replay-store outage), the option-A 402 for an upto or batched payment, and the 499 bodies written to a closed connection; a settle-first run's failure is restated after the claim (src/settle-first-body.js)"]],
     ["src/mcp-http.js", [8, "the connector's own summary of an HTTP answer, with the push clause where Tempo is offered and none on a body that says it settled before the run (settledBeforeRun), and its own refusals before any call"]],
-    ["src/mcp-tasks.js", [2, "a task's restart notice when the sales ledger holds no sale for the run, with the push exception and the settle-first sentence"]],
+    ["src/mcp-tasks.js", [2, "a task's restart notice when the sales ledger holds no sale for the run: it says what the books hold and where a payment the wallet shows is checked, with the push exception and the settle-first sentence"]],
     ["src/mcp-oauth.js", [2, "the connector's sign-in refusal: no tool call is made"]],
-    ["src/credits.js", [2, "the credits gate when no hold could be placed: credits only, nothing held"]],
+    ["src/credits.js", [1, "the credits gate when no hold could be placed (one shared answer): credits only, nothing held"]],
     ["src/credits-account.js", [2, "a prepaid credits notice: credits only"]],
     ["src/first-call-allowance.js", [1, "the note on a served first call: x402 EVM exact only, and the before-settle hook skips settlement"]],
     ["src/gateway-settle-breaker.js", [3, "a refusal keyed on the paying request's own key (a request-less step holds none and is never refused); a claimed push reads it through the push gate's rewrite"]],
     ["src/gateway-wire.js", [1, "Circle Gateway reported the batched payment failed: that rail only, nothing settled to us"]],
     ["src/mpp-stripe.js", [6, "the card gate before any capture (card only), and log lines"]],
     ["src/mpp-subscriptions.js", [2, "a subscription's first pull payment that did not settle, and a log line"]],
-    ["src/mpp-tempo.js", [14, "the Tempo gate's own refusals before the credential is checked, each with a push form the gate substitutes (TEMPO_PUSH_NOT_CHECKED), the pull-signature refusals, and log lines"]],
+    ["src/mpp-tempo.js", [15, "the Tempo gate's own refusals before the credential is checked, each with a push form the gate substitutes (TEMPO_PUSH_NOT_CHECKED), the pull-signature refusals (a retired original key among them: pull only, refused before any broadcast), and log lines"]],
     ["src/payment-reject.js", [10, X402]],
     ["src/payments.js", [6, X402]],
     ["src/settle-compliance.js", [2, "a settlement refused by the compliance check or our own screen: nothing was submitted, and the 402 says charged: false"]],
@@ -1046,7 +1046,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/tools/redact-chat-kit.js", [2, POLICY_AND_SUMMARY]],
     ["src/tools/search.js", [1, POLICY]],
     ["src/tools/decide-kit.js", [2, "the decide-execute description (scoped to x402; Tempo is not offered for a long-running route) and UNKNOWN_DECISION_MESSAGE, the exact sentence, also the pre-payment 404 server.js answers"]],
-    ["src/tools/llm-gateway-kit.js", [4, "three descriptions scoped to x402 or carrying the Tempo exception, and inputTooLargeError's metered branch: the exact sentence, never a step (dispatchable refuses a def.quote tool), also the pre-payment refusal answered through withPushException"]],
+    ["src/tools/llm-gateway-kit.js", [3, "two descriptions scoped to x402 or carrying the Tempo exception, and inputTooLargeError's metered branch: the exact sentence, never a step (dispatchable refuses a def.quote tool), also the pre-payment refusal answered through withPushException"]],
   ]);
   // file -> digest of its kept lines (digestOf below): the lines KEEP counts.
   const KEEP_TEXT = {
@@ -1056,7 +1056,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/challenge-life.js": "49662e5b39dd",
     "src/conformance.js": "16f4212b1d19",
     "src/credits-account.js": "6d9e5be31612",
-    "src/credits.js": "e55688fadbae",
+    "src/credits.js": "28c9ea17a39c",
     "src/discovery.js": "a7fd1cfbd6f1",
     "src/evm-validity.js": "faeb2c9d2597",
     "src/first-call-allowance.js": "e3fa889310ca",
@@ -1069,11 +1069,11 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/ledger-catalog.js": "ad7b15abca2d",
     "src/mcp-http.js": "5315d5b9dffe",
     "src/mcp-oauth.js": "d6e99eb92b8e",
-    "src/mcp-tasks.js": "a5c50e019ed3",
+    "src/mcp-tasks.js": "b47407f605f5",
     "src/model-catalog.js": "f96f3dd01c15",
     "src/mpp-stripe.js": "1d2acf78f02b",
     "src/mpp-subscriptions.js": "016e6171f1ea",
-    "src/mpp-tempo.js": "9fe94d0f1e45",
+    "src/mpp-tempo.js": "797013141e0e",
     "src/not-charged.js": "fc818bcb71aa",
     "src/og-cards.js": "46909f1e756d",
     "src/payment-reject.js": "c121513e5fd1",
@@ -1087,7 +1087,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/returning-wallet.js": "608dd5b31b28",
     "src/sanctions-screen.js": "b85694d37ee4",
     "src/search-landings.js": "1f5673d60270",
-    "src/server.js": "ec5a19844841",
+    "src/server.js": "78a9651a38cf",
     "src/settle-compliance.js": "681d7db3bda8",
     "src/settlement-footnote.js": "ea911a42a05a",
     "src/stripe-unconfirmed-readback.js": "0d1626729a57",
@@ -1099,7 +1099,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/tools/decide-kit.js": "c75892754664",
     "src/tools/dub-kit.js": "1dd69d7461ab",
     "src/tools/image-gen-kit.js": "9d54f4f59a97",
-    "src/tools/llm-gateway-kit.js": "fecc02fa0e5c",
+    "src/tools/llm-gateway-kit.js": "71fef294fd20",
     "src/tools/llm-images-fast-kit.js": "c2200acafd8f",
     "src/tools/price-webhook-kit.js": "55e2ba78b2cf",
     "src/tools/redact-chat-kit.js": "ba08a3d3c1a1",
@@ -1252,7 +1252,8 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     && /authorizationValidBefore/.test(UNC) && /lastValidRound/.test(UNC) && /expirationLedger/.test(UNC) && /names none, before the paying wallet shows/.test(UNC)
     && /settled_refund_owed was charged/.test(UNC) && /booked as owed/.test(UNC) && /refundStatusUrl/.test(UNC),
     "the shared clause names the unconfirmed and the owed receipts, the instruction scoped to the answer's expiry or the wallet, and both retry verbs");
-  ok(claims >= 8, `the success:false not-charged claim is found where it is made (${claims} places)`);
+  // Seven places: the README's own copy of the failed-call point is gone (it links wiki/Why-Pay-Here.md, read here).
+  ok(claims >= 7, `the success:false not-charged claim is found where it is made (${claims} places)`);
   ok(bare.length === 0, `every success:false not-charged claim carries the unconfirmed-receipt clause${bare.length ? ` (missing: ${bare.join(", ")})` : ""}`);
   ok("a PAYMENT-RESPONSE with success: false means settlement was refused, you were not charged on x402.".match(CLAIM) && !carries("receipt success:false, safe to retry."),
     "control: the unscoped sentence is matched and is not taken as carrying the clause");
@@ -1442,7 +1443,8 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
         if (!/A call paid before it ran answers (?:\\?`)?(?:\$\{C\("charged: true"\)\}|charged: true)/.test(text.slice(m.index, m.index + 1600))) missing.push(`${rel}:${text.slice(0, m.index).split("\n").length}`);
       }
     }
-    ok(n >= 4 && missing.length === 0, `every "no receipt, or success:false" claim says a call paid before it ran answers charged: true (${n} places${missing.length ? `; missing: ${missing.join(", ")}` : ""})`);
+    // Three places since the README links the wiki page for this point and no longer repeats it.
+    ok(n >= 3 && read("wiki/Why-Pay-Here.md").match(RECEIPT) && missing.length === 0, `every "no receipt, or success:false" claim says a call paid before it ran answers charged: true (${n} places${missing.length ? `; missing: ${missing.join(", ")}` : ""})`);
   }
 
   // Served surfaces print the sentence only while runs can settle first: no

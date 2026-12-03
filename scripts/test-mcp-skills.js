@@ -236,6 +236,10 @@ try {
   const gOn = await rpc("/mcp", "prompts/get", { name: PACK.slug, arguments: {} });
   const gOff = await rpc("/mcp-off", "prompts/get", { name: PACK.slug, arguments: {} });
   ok(gOn.result?.messages?.length && JSON.stringify(gOn.result) === JSON.stringify(gOff.result), "prompts/get identical with skills on and off");
+  // A prompt name that does not exist is the caller's error: Invalid params
+  // (-32602), never an internal error (-32603).
+  const gBad = await rpc("/mcp", "prompts/get", { name: "no-such-prompt-here", arguments: {} });
+  ok(gBad.error?.code === -32602 && /Unknown prompt/.test(gBad.error?.message || ""), `prompts/get with an unknown name answers -32602 (got ${JSON.stringify(gBad.error || gBad.result).slice(0, 160)})`);
 
   // ---- switch off and scoped mounts
   for (const [path, label] of [["/mcp-off", "switch off"], ["/mcp-scoped", "scoped profile"]]) {
@@ -266,6 +270,19 @@ try {
     ok(!dPlain.result?.capabilities?.extensions?.[SKILLS_EXTENSION] && !dPlain.result?.capabilities?.resources, "2026-07-28: a request that does not declare skills is not shown them");
     ok(JSON.stringify(dPlain.result?.capabilities) === JSON.stringify(dOff.result?.capabilities), "2026-07-28: an undeclared discover equals the switch-off discover");
     ok(dPlain.result?.instructions === plain.result?.instructions, "2026-07-28: discover carries the initialize instructions");
+    // The revision's cache fields: on resources/list, resources/read and
+    // server/discover here, at the values the connector states; never on the
+    // 2025-era answers read above.
+    {
+      const { MCP_CACHE_HINTS } = await import("../src/mcp-http.js");
+      const cached = (r, m) => r?.ttlMs === MCP_CACHE_HINTS[m].ttlMs && r?.cacheScope === MCP_CACHE_HINTS[m].cacheScope;
+      const mRes = await mrpc("/mcp", "resources/list", {}, DECLARE);
+      const mRead = await mrpc("/mcp", "resources/read", { uri: packUri }, DECLARE, packUri);
+      ok(mRes.result?.resources?.length === SKILL_PACKS.length && cached(mRes.result, "resources/list"), `2026-07-28: resources/list carries ttlMs and cacheScope (${mRes.result?.ttlMs}, ${mRes.result?.cacheScope})`);
+      ok(mRead.result?.contents?.[0]?.text && cached(mRead.result, "resources/read"), "2026-07-28: resources/read carries ttlMs and cacheScope");
+      ok(cached(dOn.result, "server/discover"), "2026-07-28: server/discover carries ttlMs and cacheScope");
+      ok(!("ttlMs" in rlist.result) && !("cacheScope" in rlist.result) && !("ttlMs" in plain.result) && !("cacheScope" in plain.result), "the 2025-era resources/list and initialize answers carry neither field");
+    }
     const mList = await mrpc("/mcp", "skills/list", {}, DECLARE);
     ok(JSON.stringify(mList.result) === JSON.stringify(list.result), "2026-07-28: skills/list answers the 2025-era listing byte for byte");
     // The standard headers and the envelope are checked on skills/* as on

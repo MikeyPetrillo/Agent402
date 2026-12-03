@@ -22,7 +22,7 @@ ok(typeof bySlug("v1-chat-metered-messages").quote === "function" && LLM_MESSAGE
   // A card on a quoted route is charged the quote grossed up for the
   // processor fee (server.js cardPriceUsd), never settled at actual usage.
   const d = bySlug("v1-chat-metered-messages").description;
-  ok(!/card[^.;]*settle actual usage/i.test(d) && /upto or credits and settle actual usage/.test(d) && /card payment is charged the quote plus the processor fee/.test(d), "the metered Messages description scopes settle-actual to upto and credits and says what a card pays");
+  ok(!/card[^.;]*settle actual usage/i.test(d) && /over upto and settle actual usage plus the per-request fixed part the quote carries/.test(d) && /credits key is debited actual usage/.test(d) && /card payment is charged the quote plus the processor fee/.test(d), "the metered Messages description scopes settle-actual to upto and credits and says what a card pays");
 }
 ok(MESSAGES_TIER_BY_PATH["/v1/messages"] === "v1-chat" && MESSAGES_TIER_BY_PATH["/v1/pro/messages"] === "v1-chat-pro", "path -> tier map");
 

@@ -68,6 +68,9 @@ ok(!html.includes("—"), "no em dashes anywhere in the page copy");
   ok(ctaHrefs.length > 0 && new Set(ctaHrefs).size === ctaHrefs.length, `one call to action per target (${ctaHrefs.join(", ")})`);
   ok(page.includes('id="agentic"') && page.includes("could the software complete the purchase with no human awake"), "#agentic keeps the practical test the AIFI post links to");
 }
+// The free-tier answer promises no more than the allowlist, and does not say a
+// wallet is the only way to pay the rest (a credits key pays most paid tools).
+ok(/tools marked computePayable on \/api\/pricing; every other tool is paid per call/.test(html) && !/every other tool needs a wallet/.test(html), "the wallet FAQ scopes the free tier to computePayable tools and names no single way to pay the rest");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

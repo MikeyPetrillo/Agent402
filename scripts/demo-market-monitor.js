@@ -135,13 +135,13 @@ async function run() {
   // BTC
   const btc = prices.coins?.bitcoin;
   if (btc) {
-    log(`  ${bold("BTC")}  ${fmtPrice(btc.price)}  ${colorChange(btc.change24hPct)}  vol: ${fmtVol(btc.volume24h)}`);
+    log(`  ${bold("BTC")}  ${fmtPrice(btc.price)}  ${colorChange(btc.referenceChange24hPct)}  ${dim(`${btc.move24h ?? "?"} | turnover ${btc.turnoverBand ?? "?"}`)}`);
   }
 
   // ETH
   const eth = prices.coins?.ethereum;
   if (eth) {
-    log(`  ${bold("ETH")}  ${fmtPrice(eth.price)}  ${colorChange(eth.change24hPct)}  vol: ${fmtVol(eth.volume24h)}`);
+    log(`  ${bold("ETH")}  ${fmtPrice(eth.price)}  ${colorChange(eth.referenceChange24hPct)}  ${dim(`${eth.move24h ?? "?"} | turnover ${eth.turnoverBand ?? "?"}`)}`);
   }
 
   log();
@@ -151,7 +151,7 @@ async function run() {
     log(`  ${dim("  No trending data available")}`);
   } else {
     for (const c of coins) {
-      const rank = c.marketCapRank ? dim(`#${c.marketCapRank}`) : "";
+      const rank = c.capRank ? dim(`#${c.capRank}`) : "";
       log(`  ${yellow(c.symbol?.padEnd(8) || "?")} ${(c.name || "").padEnd(20)} ${rank}`);
     }
   }

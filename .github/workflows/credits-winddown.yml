@@ -1,0 +1,47 @@
+# Wind-down refund run: refunds every unspent prepaid credits balance to the
+# card that bought it and the unused part of each monitor period (the /terms
+# promise "If the service stops"; src/credits-winddown.js). The server does
+# the refunds through its own Stripe client; this job only drives the
+# operator routes (scripts/credits-winddown-refund.js).
+#
+# Dispatch-only and DRY BY DEFAULT: live=false prints the plan and moves
+# nothing. A live run is refused by the server unless the wind-down switch is
+# on. Never on a schedule. The log is public: it prints counts only, and
+# PUBLIC_LOG withholds the dollar totals (scripts/lib/public-log.js); the ids
+# of what could not be refunded are read by the operator from
+# /__operator/wind-down.json?list=needs-other-method.
+name: Wind-down refund run
+on:
+  workflow_dispatch:
+    inputs:
+      live:
+        description: "Actually refund (default is a dry run)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: credits-winddown
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PUBLIC_LOG: "1"
+
+jobs:
+  winddown:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # The same manual approval gate as the refund run.
+    environment: refund-approval
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Run the wind-down refunds
+        env:
+          AGENT402_OPERATOR_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          WINDDOWN_LIVE: ${{ inputs.live && 'true' || 'false' }}
+        run: node scripts/credits-winddown-refund.js

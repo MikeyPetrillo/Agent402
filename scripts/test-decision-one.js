@@ -669,6 +669,49 @@ const orModels = (s) => s.calls.filter((c) => c.host === OPENROUTER).map((c) => 
   toolJudge._jevReset();
 }
 
+// ---- the Decision-1 leg's successor model: a switch AND its own rate ------------
+{
+  const D = await import("../src/decision-one.js");
+  const NEXT = D.DECISION_ONE_SUCCESSOR_MODEL;
+  const withNext = (over = {}) => { const t = fullTable(); t.vendor.decisions.decisionOneSuccessor = RATE; Object.assign(t.vendor.decisions, over); return t; };
+  const legModel = async (input = { ...JUDGE_IN, model: DECISION_ONE }) => {
+    const s = stub({ [OPENROUTER]: reply(200, JEV_SHAPE(`${D.decisionOneModel()}-20261117`)) });
+    const r = await judge(input, { fetchImpl: s.fetchImpl });
+    return { sent: s.calls.map((c) => c.body.model).join(), body: s.calls[0].body, model: r.model };
+  };
+  delete process.env.DECISION_ONE_SUCCESSOR;
+  setUpstreamCostsForTest(withNext());
+  ok(D.decisionOneModel() === DECISION_ONE_MODEL && D.decisionOneRateKey() === "decisionOne", "by default the leg is the current model, with the rate present or not");
+  ok((await legModel()).sent === DECISION_ONE_MODEL, "/v1/judge sends the leg to the current model by default");
+
+  process.env.DECISION_ONE_SUCCESSOR = "on";
+  setUpstreamCostsForTest(fullTable());
+  ok(D.decisionOneModel() === DECISION_ONE_MODEL && D.decisionOneRateKey() === "decisionOne", "the switch on without the successor's rate: still the current model");
+  ok((await legModel()).sent === DECISION_ONE_MODEL, "/v1/judge keeps serving on the current model without the rate");
+  ok(upstreamCostsGaps().includes("vendor.decisions.decisionOneSuccessor"), "a table without the successor's rate reads a gap");
+
+  setUpstreamCostsForTest(withNext());
+  ok(D.decisionOneModel() === NEXT && D.decisionOneRateKey() === "decisionOneSuccessor" && !upstreamCostsGaps().includes("vendor.decisions.decisionOneSuccessor"), "the switch on with the rate: the successor, priced by its own key");
+  {
+    const r = await legModel();
+    ok(r.sent === NEXT && r.model === DECISION_ONE, `/v1/judge sends the leg to the successor; the answer keeps the buyer's model name (${r.sent}; ${r.model})`);
+    ok(r.body.provider?.zdr === true && r.body.provider?.data_collection === "deny", "the successor's body carries the same data policy");
+  }
+  ok(D.openRouterJudgeModels("jev-preview").join() === NEXT, "the internal judges' Decision-1 leg follows the same decision");
+  // The fit check reads the successor's own rate: a rate the request no longer
+  // fits under keeps the leg out, whatever the current model's rate says.
+  const edge = Math.floor((SHARE * JUDGE_PRICE_USD * 1e6) / RATE);
+  ok(decisionOneFits(edge) && !decisionOneFits(edge + 1), "control: at the placeholder rate the leg fits up to the share of the price");
+  setUpstreamCostsForTest(withNext({ decisionOneSuccessor: RATE * 2 }));
+  ok(decisionOneFits(Math.floor(edge / 2)) && !decisionOneFits(edge), "on the successor, the fit check reads the successor's rate, not the current model's");
+  process.env.DECISION_ONE = "off";
+  ok(!D.decisionOneEnabled() && D.openRouterJudgeModels("jev-preview").length === 0, "DECISION_ONE=off turns the leg off on the successor too");
+  delete process.env.DECISION_ONE;
+  delete process.env.DECISION_ONE_SUCCESSOR;
+  ok(D.decisionOneModel() === DECISION_ONE_MODEL, "the switch removed: the current model again");
+  setUpstreamCostsForTest(fullTable());
+}
+
 console.warn = quiet;
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

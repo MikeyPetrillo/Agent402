@@ -31,6 +31,9 @@ const KALSHI_ON = kalshiToolsEnabled();
  *  optional `note` (one sentence, plain text) is added to the 410's hint when
  *  a live tool answers a narrower question than the retired route did. */
 export const RETIRED_TOOLS = Object.freeze({
+  // 2026-12-01: the preview chat route, whose one model its provider withdrew.
+  // The standard chat route answers the same request shape on current models.
+  "v1-chat-ox": { retiredAt: "2026-12-01", replacement: "v1-chat", route: "/v1/ox/chat/completions" },
   // 2026-11-23: code execution is no longer offered.
   "code-run": { retiredAt: "2026-11-23", replacement: null, note: "Code execution is no longer offered." },
   "code-run-pro": { retiredAt: "2026-11-23", replacement: null, note: "Code execution is no longer offered." },
@@ -145,6 +148,11 @@ export const RETIRED_TOOLS = Object.freeze({
   // 2026-11-21: the whole upstream id list, paged, with nothing computed
   // here; coin-search resolves a name or ticker to its ids.
   "coins-list": { retiredAt: "2026-11-21", replacement: "coin-search" },
+  // 2026-12-01: each served one of the upstream's id lists with nothing
+  // computed here. rwa-markets finds an asset by name or symbol (`q`) and
+  // answers a computed board; rwa-issuer finds an issuer by `name`.
+  "rwa-list": { retiredAt: "2026-12-01", replacement: "rwa-markets" },
+  "rwa-issuers": { retiredAt: "2026-12-01", replacement: "rwa-issuer" },
   // 2026-09-11: a composite that never sold; the company-dossier pack runs the
   // same five calls.
   "research-company": { retiredAt: "2026-09-11", replacement: "skill-company-dossier" },

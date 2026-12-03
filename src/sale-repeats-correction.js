@@ -15,6 +15,7 @@
 // The summary for an answer (summaryOf) carries counts, dates and tools,
 // never a payer, a settlement id or an amount per payer.
 import { oneSaleScopeSql, repeatRowsSql } from "./sale-repeats.js";
+import { openPrivateDatabase } from "./private-file.js";
 
 export const SALE_COLS = ["id", "ts", "slug", "price_usd", "rail", "network", "payer", "tx", "internal", "wire", "quote_usd", "response_sha256", "attest_uid", "attest_tx", "via", "run_key"];
 const day = (ms) => new Date(Number(ms)).toISOString().slice(0, 10);
@@ -79,7 +80,7 @@ export function summaryOf(plan) {
  */
 export async function correctFile(path, { apply = false, expect = null, now = Date.now } = {}) {
   const { default: Database } = await import("better-sqlite3");
-  const db = new Database(path, { readonly: !apply, fileMustExist: true });
+  const db = openPrivateDatabase(Database, path, { readonly: !apply, fileMustExist: true });
   try {
     if (apply) db.pragma("busy_timeout = 5000");
     const read = () => {
@@ -113,16 +114,33 @@ export async function correctFile(path, { apply = false, expect = null, now = Da
   } finally { db.close(); }
 }
 
+/** How long the correction waits for the sales table's lock, and the longest one statement under it may run. */
+export const SALES_LOCK_WAIT_MS = 5_000;
+export const SALES_APPLY_STATEMENT_MS = 60_000;
+/** The error code (and the route's `busy` reason) when the lock was not granted in time. */
+export const SALES_LOCK_BUSY = "sales-table-busy";
+
 /**
  * The state database, on a client whose transaction the CALLER opened (BEGIN)
  * and closes (COMMIT, or ROLLBACK on a throw). A dry run makes the
  * transaction read-only before its first read; apply locks the sales table
  * against writers first. Same answer shape as correctFile.
  */
-export async function correctPgInTx(client, { schema, apply = false, expect = null, now = Date.now, schemaLockKey = null } = {}) {
+export async function correctPgInTx(client, { schema, apply = false, expect = null, now = Date.now, schemaLockKey = null, lockWaitMs = SALES_LOCK_WAIT_MS, statementMs = SALES_APPLY_STATEMENT_MS } = {}) {
   const T = (t) => `${schema}.${t}`;
   if (!apply) await client.query("SET TRANSACTION READ ONLY");
-  else await client.query(`LOCK TABLE ${T("sales")} IN SHARE ROW EXCLUSIVE MODE`);
+  else {
+    // The lock waits behind a writer's open transaction, and every sale
+    // written after it waits behind the lock. Both waits are bounded for
+    // this transaction only: the lock is given up after lockWaitMs (nothing
+    // moved, SALES_LOCK_BUSY), and no statement under it runs past statementMs.
+    await client.query(`SET LOCAL lock_timeout = ${Math.max(1, Math.floor(Number(lockWaitMs) || SALES_LOCK_WAIT_MS))}`);
+    await client.query(`SET LOCAL statement_timeout = ${Math.max(1, Math.floor(Number(statementMs) || SALES_APPLY_STATEMENT_MS))}`);
+    try { await client.query(`LOCK TABLE ${T("sales")} IN SHARE ROW EXCLUSIVE MODE`); } catch (e) {
+      if (e?.code === "55P03") throw Object.assign(new Error("the sales table was busy: its lock was not granted in time, and nothing was moved"), { code: SALES_LOCK_BUSY });
+      throw e;
+    }
+  }
   const repeats = (await client.query(`SELECT ${SALE_COLS.map((c) => `s.${c}`).join(", ")} FROM ${T("sales")} s WHERE s.id IN (${repeatRowsSql(T("sales"))}) ORDER BY s.id`)).rows;
   const firsts = (await client.query(`SELECT f.id, f.tx, f.slug, f.payer FROM ${T("sales")} f WHERE ${oneSaleScopeSql("f")} AND f.id = (SELECT MIN(m.id) FROM ${T("sales")} m WHERE m.tx = f.tx AND ${oneSaleScopeSql("m")}) AND f.tx IN (SELECT r2.tx FROM ${T("sales")} r2 WHERE r2.id IN (${repeatRowsSql(T("sales"))}))`)).rows;
   const named = new Set((await client.query(`SELECT sale_id FROM ${T("sale_feedback")} WHERE sale_id = ANY($1::bigint[])`, [repeats.map((r) => r.id)])).rows.map((r) => Number(r.sale_id)));
@@ -161,6 +179,6 @@ export async function correctServerLedger({ filePath, apply = false, expect = nu
     ? sdb.withStateTx((client) => correctPgInTx(client, { schema: sdb.stateDbSchema(), apply, expect, schemaLockKey: sdb.SCHEMA_LOCK_KEY }), { timeoutMs })
     : correctFile(filePath, { apply, expect }));
   if (!apply) return run();
-  const r = await sdb.withLease(SALE_REPEATS_LEASE, { ttlMs: Math.max(120_000, timeoutMs * 2), failOpen: false, log: () => {} }, run);
+  const r = await sdb.withLease(SALE_REPEATS_LEASE, { ttlMs: Math.max(120_000, timeoutMs * 2), failOpen: false, log: () => {} }, () => run().catch((e) => { if (e?.code === SALES_LOCK_BUSY) return { busy: SALES_LOCK_BUSY }; throw e; }));
   return r.ran ? r.result : { busy: r.reason };
 }

@@ -42,7 +42,9 @@
 // not take is kept in a bounded queue (RECEIPT_STORE_PENDING_MAX, default
 // 5000) and retried; past the bound the oldest pending receipt is dropped
 // and counted, never the serving path.
+import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
+import { openPrivateDatabase } from "./private-file.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { stateDbEnabled, stateDbSchema, stateQuery, withSchemaLock, leased } from "./state-db.js";
@@ -66,7 +68,7 @@ const FETCH_KEY_RE = /^[A-Za-z0-9_.:-]{16,200}$/;
 const SWEEP_MS = 60 * 60 * 1000;
 const RETRY_MS = 15_000;
 /** The rails whose receipts are kept (a wallet's audit report can name them). */
-export const STORED_RAILS = Object.freeze(["x402", "gateway-batched", "mpp-evm", "mpp-tempo"]);
+export const STORED_RAILS = Object.freeze(["x402", "gateway-batched", "mpp-evm", "mpp-tempo", "mpp-session"]);
 const EVM_RE = /^0x[0-9a-f]{40}$/;
 const JWS_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const JWS_MAX = 4096;
@@ -75,12 +77,12 @@ const TEXT_MAX = 200;
 const USE_PG = stateDbEnabled();
 export const receiptStoreBackend = USE_PG ? "pg" : "file";
 const HAS_DATA_DIR = existsSync("/data");
-const DB_PATH = process.env.RECEIPT_STORE_DB || join(HAS_DATA_DIR ? "/data" : "/tmp", "agent402-receipts.db");
+const DB_PATH = process.env.RECEIPT_STORE_DB || join(dataRoot(), "agent402-receipts.db");
 
 let fileDb = null;
 function file() {
   if (fileDb) return fileDb;
-  const db = new Database(DB_PATH);
+  const db = openPrivateDatabase(Database, DB_PATH);
   enableWal(db);
   db.exec(`
 CREATE TABLE IF NOT EXISTS issued_receipts (

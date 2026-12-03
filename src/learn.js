@@ -233,7 +233,7 @@ export const LEARN = [
     title: "MPP challenges and credentials: the Payment auth scheme by header",
     guide: ["mpp", "MPP", "What is MPP?"],
     description: "MPP on Agent402, header by header: WWW-Authenticate: Payment, Authorization: Payment and Payment-Receipt, with a real challenge and how to pay it.",
-    summary: "MPP (the Machine Payments Protocol) carries pay-per-request payments through HTTP's standard authentication headers: a 402 challenges with WWW-Authenticate: Payment, the client answers with an Authorization: Payment credential, and the settled response returns a signed Payment-Receipt. Its evm method settles USDC by EIP-3009; its tempo method settles natively on Tempo.",
+    summary: "MPP (the Machine Payments Protocol) carries pay-per-request payments through HTTP's standard authentication headers: a 402 challenges with WWW-Authenticate: Payment, the client answers with an Authorization: Payment credential, and the settled response returns a Payment-Receipt naming the settlement. Its evm method settles USDC by EIP-3009; its tempo method settles natively on Tempo.",
     sections: [
       ["Payment as an HTTP auth scheme", [
         P(`The web already has a way for a server to say "you need to present something before I answer": the ${C("WWW-Authenticate")} and ${C("Authorization")} headers defined in RFC 9110, the mechanism behind login prompts. MPP adds a scheme to it called ${C("Payment")}. A server challenges with ${C("WWW-Authenticate: Payment")}, the client answers with ${C("Authorization: Payment")}, and a successful answer carries a signed ${C("Payment-Receipt")}.`),
@@ -301,13 +301,13 @@ export const LEARN = [
       ["The price comes first", [
         P(`Every priced route answers an unpaid request with a 402 carrying its price, so a caller always knows the cost before paying. Catalogs list the same prices ahead of time: /api/pricing and /openapi.json on this server, and ${C("/api/find")} returns the price with each match.`),
         { code: PRICING_ENTRY },
-        P(`Some routes price a request by its size rather than a flat fee. The metered model routes quote each request from its body, and a buyer paying through a Permit2 allowance (or ${PREPAID}) settles at actual usage under that quote.`),
+        P(`Some routes price a request by its size rather than a flat fee. The metered model routes quote each request from its body, and a buyer paying through a Permit2 allowance settles actual usage plus the per-request fixed part the quote carries (${PREPAID} is debited actual usage), under that quote.`),
       ]],
       ["What is charged, and what is not", [
         `<ul><li>A successful answer is charged once, and carries a receipt.</li><li>A failed call (an error, a timeout, an upstream outage) is not charged on x402, because settlement runs after the tool and only on success; a Tempo transfer sent before the call is recorded as owed and repaid after on-chain proof. ${SETTLE_FIRST_SENTENCE}</li><li>A retry with the same ${C("Idempotency-Key")} and the same credential replays the first answer instead of paying again.</li><li>Reading the 402 quote is free.</li></ul>`,
       ]],
       ["Paying at volume", [
-        P(`Signing and settling every request on chain is the right shape for occasional calls and the wrong one for thousands. ${creditsSalesEnabled() ? "Two options avoid it: a prepaid credits key (one card purchase, then a Bearer header on each call, debited per success) or, with a wallet on Base, a one-time Permit2 approval so metered calls settle at actual usage. Both keep the per-request price; only the settlement changes." : "With a wallet on Base, a one-time Permit2 approval lets metered calls settle at actual usage under the quoted ceiling; the per-request price stays the same, only the settlement changes. A prepaid credits key bought earlier also avoids per-call signing (new keys are not on sale)."}`),
+        P(`Signing and settling every request on chain is the right shape for occasional calls and the wrong one for thousands. ${creditsSalesEnabled() ? "Two options avoid it: a prepaid credits key (one card purchase, then a Bearer header on each call, debited per success) or, with a wallet on Base, a one-time Permit2 approval so metered calls settle actual usage plus the per-request fixed part the quote carries. Both keep the per-request price; only the settlement changes." : "With a wallet on Base, a one-time Permit2 approval lets metered calls settle actual usage plus the per-request fixed part the quote carries, under the quoted ceiling; the per-request price stays the same, only the settlement changes. A prepaid credits key bought earlier also avoids per-call signing (new keys are not on sale)."}`),
       ]],
     ],
     links: [["/pricing", "How this server prices"], ["/api/pricing", "Machine-readable prices"], ["/tools", "Our tools"], ["/integrations/client", "agent402-client"], ["/integrations/tollbooth", "Sell your own API per call"]],
@@ -324,7 +324,7 @@ export const LEARN = [
     sections: [
       ["Two places payment can happen", [
         P(`The Model Context Protocol lets an assistant discover and call tools. It does not itself say how a tool gets paid for, so there are two practical patterns, and this server supports both.`),
-        `<ol><li><strong>A local MCP server pays underneath.</strong> The assistant talks to a stdio server on your machine (${C("npx -y agent402-mcp@0.18.0")}). When a tool call hits a 402, that server pays it with the key you configured and returns the result. The assistant never sees the payment.</li><li><strong>A hosted connector asks, and the client pays.</strong> The assistant talks to a remote MCP endpoint (${C("https://agent402.tools/mcp")}). A wallet-only tool answers with the payment offer attached, and a client that speaks ${CONNECTOR.phrase || "x402 or MPP, where the instance takes one in the call,"} pays and repeats the call.</li></ol>`,
+        `<ol><li><strong>A local MCP server pays underneath.</strong> The assistant talks to a stdio server on your machine (${C("npx -y agent402-mcp@0.19.0")}). When a tool call hits a 402, that server pays it with the key you configured and returns the result. The assistant never sees the payment.</li><li><strong>A hosted connector asks, and the client pays.</strong> The assistant talks to a remote MCP endpoint (${C("https://agent402.tools/mcp")}). A wallet-only tool answers with the payment offer attached, and a client that speaks ${CONNECTOR.phrase || "x402 or MPP, where the instance takes one in the call,"} pays and repeats the call.</li></ol>`,
       ]],
       ["The local server", [
         P(`Configure one of three things: ${C("AGENT_KEY")} (an EVM key holding USDC, signing x402 payments), ${C("AGENT402_CREDITS_KEY")} (${creditsSalesEnabled() ? "a prepaid card-credits key" : "a prepaid card-credits key bought earlier"}, sent as a Bearer token and debited only on success), or nothing, in which case the pure-CPU tools pay with proof-of-work. ${C("AGENT402_MAX_PER_CALL")} and ${C("AGENT402_BUDGET")} are checked before any payment is signed.`),
@@ -332,7 +332,7 @@ export const LEARN = [
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.18.0"],
+      "args": ["-y", "agent402-mcp@0.19.0"],
       "env": { "AGENT_KEY": "0xYOUR_FUNDED_KEY", "AGENT402_MAX_PER_CALL": "0.05" }
     }
   }

@@ -33,6 +33,7 @@
 // screens against the last good set), missing (never loaded: every screen
 // answers unavailable; direct mode offers no tempo challenge, and the x402
 // payer screen serves unscreened).
+import { dataRoot } from "./data-root.js";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { createJsonDocument } from "./json-document.js";
@@ -74,7 +75,7 @@ state = emptyState();
 
 function storeFile() {
   if (process.env.SANCTIONS_SCREEN_FILE) return process.env.SANCTIONS_SCREEN_FILE;
-  return join(existsSync("/data") ? "/data" : "/tmp", "sanctions-screen-evm.json");
+  return join(dataRoot(), "sanctions-screen-evm.json");
 }
 function getDoc() {
   if (!doc) doc = createJsonDocument({ name: "sanctions-screen-evm.json", file: storeFile(), log: (m) => console.warn(m) });

@@ -7,13 +7,14 @@
 //   node scripts/test-run-test-job.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import { expandedDeployWorkflow, rawDeployWorkflow } from "./lib/ci-workflow.js";
-import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv } from "./ci/run-test-job.js";
+import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv, laneJobs, jobShards, rewriteServices, parseGithubEnv, isServerStep, startServices, selectedRuns, localNodeBin, planJob, SKIP_RULES, CI_HOST } from "./ci/run-test-job.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const RUNNER = join(ROOT, "scripts", "ci", "run-test-job.js");
@@ -80,6 +81,110 @@ try {
   rmSync(tmp, { recursive: true, force: true });
 }
 
+
+// EVERY lane, every shard: --all-lanes --list plans each job publish-gate waits on
+// (read here from the workflow itself), once per matrix shard, and in each one every
+// run step that calls a test is planned to run with the workflow's own scripts.
+{
+  const wf = load(expandedDeployWorkflow()) || {};
+  const rawWf = load(rawDeployWorkflow()) || {};
+  const wantJobs = [].concat(rawWf.jobs["publish-gate"].needs).filter((n) => !["markers", "tree-gate"].includes(n));
+  ok(wantJobs.length >= 15 && JSON.stringify(laneJobs()) === JSON.stringify(wantJobs), `the lanes are publish-gate's test jobs (${wantJobs.length})`);
+  const r = spawnSync(process.execPath, [RUNNER, "--all-lanes", "--list", "--json"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 << 20 });
+  ok(r.status === 0, `--all-lanes --list --json exits 0${r.status ? `: ${r.stderr.slice(0, 300)}` : ""}`);
+  let all = { runs: [] };
+  try { all = JSON.parse(r.stdout); } catch { ok(false, "--all-lanes --list --json prints JSON"); }
+  const want = wantJobs.flatMap((j) => (rawWf.jobs[j].strategy?.matrix?.shard || [null]).map((shard) => `${j}#${shard}`));
+  const got = all.runs.map((p) => `${p.job}#${p.shard}`);
+  ok(JSON.stringify(got) === JSON.stringify(want), `every lane job is planned once per shard (${got.length} runs)`);
+  const bad = [];
+  for (const p of all.runs) {
+    const job = wf.jobs[p.job];
+    if (p.steps.length !== job.steps.length) bad.push(`${p.job}#${p.shard}: ${p.steps.length} of ${job.steps.length} steps`);
+    const wantSvc = Object.values(job.services || {}).map((x) => String(x.image).split(":")[0]).sort().join(",");
+    if ([...p.services].sort().join(",") !== wantSvc) bad.push(`${p.job}#${p.shard}: services ${p.services} vs ${wantSvc}`);
+    job.steps.forEach((ws, i) => {
+      const tests = testCalls(ws.run);
+      if (!tests.length) return;
+      const ps = p.steps.find((x) => x.index === i);
+      if (!ps || ps.action === "skip") bad.push(`${p.job}#${p.shard} [${i}] ${ws.name} is not planned to run`);
+      else if ([...tests].sort().join() !== [...ps.tests].sort().join()) bad.push(`${p.job}#${p.shard} [${i}] names other scripts`);
+    });
+    if (p.steps.filter((x) => x.action === "server").length > 1) bad.push(`${p.job}#${p.shard}: more than one server step`);
+  }
+  ok(!bad.length, `in every lane and shard, every test-calling step is planned to run with the workflow's scripts${bad.length ? `: ${bad.slice(0, 6).join("; ")}` : ""}`);
+  const skipIds = new Set(all.runs.flatMap((p) => p.steps.filter((x) => x.action === "skip").map((x) => x.rule)));
+  // linux-pinned-wheels applies off Linux only (CI_HOST): the hash-pinned wheels are the runner's platform's.
+  ok([...skipIds].every((id) => ["action", "install", "system-packages", "live-purchase", ...(CI_HOST ? [] : ["linux-pinned-wheels"])].includes(id)), `the lanes skip only actions, installs, system packages, the burner's live purchase and, off Linux, the Linux-pinned wheels (${[...skipIds].join(", ")})`);
+  { const rule = SKIP_RULES.find((r) => r.id === "linux-pinned-wheels");
+    const pinned = { run: 'python3 -m venv v\n"v/bin/python" -m pip install --quiet --no-deps --only-binary=:all: --require-hashes -r /dev/stdin' };
+    ok(!!rule && rule.match(pinned) === !CI_HOST && rule.match({ run: "python3 -m pip install --quiet requests" }) === false, "the Linux-pinned wheel step is skipped off Linux only, and an unpinned pip install never");
+  }
+  ok(!/job\.services\.[\w-]+\.id/.test(rawDeployWorkflow()), "no lane step needs a service container id (a local run has none): Redis is reached through REDIS_URL");
+  ok(JSON.stringify(selectedRuns({ allLanes: false, job: "test-unit-a2", shard: null })) === JSON.stringify([1, 2, 3].map((shard) => ({ job: "test-unit-a2", shard }))) && selectedRuns({ allLanes: false, job: "test-unit-a2", shard: "2" }).length === 1, "--job runs every shard of a matrix job; --shard narrows it to one");
+  ok(JSON.stringify(jobShards("test")) === "[null]", "a job with no matrix is one run");
+}
+
+// The pieces each lane run applies: shard conditions, service addresses, GITHUB_ENV, the server step.
+ok(evalIf("matrix.shard == 1", false, { shard: 1 }) === true && evalIf("matrix.shard == 1", false, { shard: 2 }) === false && evalIf("matrix.shard == 1", true, { shard: 1 }) === false && evalIf("matrix.shard == 1", false) === null, "matrix.shard == N reads the shard being run (and nothing failed); with no shard it is unknown");
+ok(fillExpressions("${{ matrix.shard }}", { shard: 3 }) === "3" && fillExpressions("${{ matrix.shard }}") === "", "${{ matrix.shard }} fills with the shard");
+ok(rewriteServices("redis://127.0.0.1:6379 postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable localhost:63790", { redisPort: 21001, postgresPort: 21002 }) === "redis://127.0.0.1:21001 postgres://postgres:postgres@127.0.0.1:21002/postgres?sslmode=disable localhost:63790", "service addresses point at the run's own, and only those ports");
+ok(rewriteServices("redis://127.0.0.1:6379", {}) === "redis://127.0.0.1:6379", "with no services nothing is rewritten");
+{
+  const e = parseGithubEnv("A=1\nB=x=y\nMULTI<<EOF\nl1\nl2\nEOF\n# not a var\nC=");
+  ok(e.A === "1" && e.B === "x=y" && e.MULTI === "l1\nl2" && e.C === "" && Object.keys(e).length === 4, "GITHUB_ENV lines (KEY=value and KEY<<DELIM) are read as a runner reads them");
+}
+ok(isServerStep("node src/server.js &\nsleep 1") && isServerStep("PORT=3000 node --import ./a.js --import ./b.js src/server.js > log 2>&1 &\nfor i in 1; do :; done") && !isServerStep("PORT=3001 node src/server.js &\ncurl x") && !isServerStep("PORT=3000 node src/server.js > l 2>&1 &\nPID=$!\nnode t.js; kill $PID") && !isServerStep("node scripts/x.js src/server.js"), "the server step is a background boot on the CI port left running; a boot on its own port, or one the step kills, is an ordinary step");
+{
+  const tmp = mkdtempSync(join(tmpdir(), "rtj-svc-plant-"));
+  try {
+    const raw = rawDeployWorkflow();
+    const p = join(tmp, "svc.yml");
+    writeFileSync(p, raw.replace("image: redis:7-alpine", "image: mysql:8"));
+    const x = spawnSync(process.execPath, [RUNNER, "--all-lanes", "--list", "--json", "--workflow", p], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 << 20 });
+    ok(raw.includes("image: redis:7-alpine") && x.status !== 0 && /cannot stand in for/.test(x.stderr), "control: a service the runner cannot stand in for stops the plan");
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+// startServices with the binaries stubbed: Redis with appendonly on, Postgres with
+// trust auth on loopback and a socket directory of its own, both stopped by stop().
+{
+  const { createServer } = await import("node:net");
+  const dir = mkdtempSync(join(tmpdir(), "rtj-svc-"));
+  const listeners = [], calls = [];
+  const listen = (port) => new Promise((res) => { const s = createServer(() => {}); s.listen(port, "127.0.0.1", res); listeners.push(s); });
+  try {
+    const spawnFn = (cmd, args) => { calls.push([cmd, ...args].join(" ")); listen(Number(args[args.indexOf("--port") + 1])); return { pid: 2 ** 22 + 1, kill() {} }; };
+    const run = (cmd, args) => { calls.push([cmd, ...args].join(" ")); return { status: 0, stderr: "" }; };
+    const svc = await startServices(["redis", "postgres"], dir, { spawnFn, run });
+    ok(svc.redisPort > 0 && svc.redisPort < 32768 && svc.postgresPort > 0 && svc.postgresPort < 32768, `both services on ports below 32768 (${svc.redisPort}, ${svc.postgresPort})`);
+    ok(calls.some((c) => /^redis-server .*--appendonly yes/.test(c) && /--bind 127\.0\.0\.1/.test(c)), "Redis starts on loopback with appendonly on");
+    ok(calls.some((c) => /^initdb .*-U postgres --auth=trust/.test(c)) && calls.some((c) => /^pg_ctl .*-c listen_addresses=127\.0\.0\.1/.test(c) && / -k \S+/.test(c)), "Postgres is a fresh cluster with user postgres, trust auth, loopback and its own socket directory");
+    svc.stop();
+    ok(calls.some((c) => /^pg_ctl .* stop$/.test(c)), "stop() stops Postgres");
+    calls.length = 0;
+    const svc2 = await startServices(["postgres"], dir, { spawnFn, run, serviceEnv: { postgres: { POSTGRES_USER: "decide", POSTGRES_DB: "decide_test" } } });
+    ok(calls.some((c) => /^initdb .*-U decide --auth=trust/.test(c)) && calls.some((c) => /^createdb -h 127\.0\.0\.1 -p \d+ -U decide decide_test$/.test(c)), "the image's POSTGRES_USER and POSTGRES_DB are made as the job names them");
+    svc2.stop();
+    const b4 = planJob("test-unit-b4", undefined, undefined, { shard: 1 });
+    ok(b4.serviceEnv?.postgres?.POSTGRES_USER === "decide" && b4.serviceEnv.postgres.POSTGRES_DB === "decide_test", "the plan carries a job's service settings");
+  } finally { for (const s of listeners) s.close(); rmSync(dir, { recursive: true, force: true }); }
+}
+
+// A setup-node step's version is carried, and the later steps run on a local
+// Node of that major (the package floor step checks `node --version`).
+{
+  const floors = planJob("test-unit-a").steps.filter((x) => x.nodeVersion);
+  const rawUa = (load(rawDeployWorkflow()) || {}).jobs["test-unit-a"].steps;
+  const want = rawUa.map((x, i) => [i, x]).filter(([, x]) => /^actions\/setup-node@/.test(String(x.uses || "")) && x.with?.["node-version"] !== undefined).map(([i, x]) => `${i}:${x.with["node-version"]}`);
+  ok(JSON.stringify(floors.map((x) => `${x.index}:${x.nodeVersion}`)) === JSON.stringify(want) && want.some((w) => w.endsWith(":22")), `every setup-node step's version is in the plan (${want.join(" ")})`);
+  const list = () => ["v22.1.0", "v22.10.2", "v22.9.9", "v20.0.0", "junk"];
+  ok(localNodeBin("22", { nvmDir: "/n", current: "v24.0.0", execPath: "/x/bin/node", list }) === "/n/v22.10.2/bin", "the newest local patch of the asked major is chosen");
+  ok(localNodeBin(24, { nvmDir: "/n", current: "v24.1.0", execPath: "/x/bin/node", list }) === "/x/bin", "the running Node's own major is the running Node");
+  ok(localNodeBin("18", { nvmDir: "/n", current: "v24.0.0", execPath: "/x/bin/node", list }) === null && localNodeBin("lts/*", { list }) === null, "a major with no local install, or no number, is null (the step then fails, naming it)");
+  ok(/no local Node \$\{s\.nodeVersion\}/.test(readFileSync(RUNNER, "utf8")), "the runner fails the setup-node step it cannot mirror rather than run the floor step on another Node");
+}
+
+ok(/const before = untracked\(\);/.test(readFileSync(RUNNER, "utf8")) && /filter\(\(f\) => !before\.has\(f\)\)/.test(readFileSync(RUNNER, "utf8")), "a run removes only the untracked files its steps wrote, never one that was there before");
 // Unit checks of the pieces the runner applies to each step.
 ok(evalIf(undefined, false) === true && evalIf(undefined, true) === false, "a step with no if: runs only while nothing has failed");
 ok(evalIf("failure()", true) === true && evalIf("failure()", false) === false && evalIf("${{ always() }}", true) === true, "failure() and always() read the job state");
@@ -105,8 +210,8 @@ ok(rewritePort("sudo dmesg | x || true\n  sudo -n ls", 1) === "sudo -n dmesg | x
     const bg = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8").trim()) : 0;
     const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
     let gone = false;
-    for (let i = 0; i < 50 && !gone; i++) { gone = bg > 0 && !alive(bg); if (!gone) await new Promise((r) => setTimeout(r, 100)); }
-    ok(bg > 0 && gone, `the step's background child dies with it (pid ${bg})`);
+    gone = await waitUntil(() => bg > 0 && !alive(bg), { stepMs: 100 });
+    ok(bg > 0 && gone, `the step's background child dies with it inside the 60 s deadline (pid ${bg})`);
     if (bg > 0 && alive(bg)) try { process.kill(bg, "SIGKILL"); } catch {}
     writeFileSync(join(dir, "quick.sh"), "exit 0\n");
     const quick = runBash(join(dir, "quick.sh"), { PATH: process.env.PATH }, { cwd: dir, logFd: "ignore" });
@@ -128,6 +233,38 @@ ok(rewritePort("sudo dmesg | x || true\n  sudo -n ls", 1) === "sudo -n dmesg | x
   for (const d of [a.STATS_DB_DIR, b.STATS_DB_DIR, dirname(c.TRAFFIC_DIR)]) if (d && d.startsWith(tmpdir())) rmSync(d, { recursive: true, force: true });
   const src = readFileSync(RUNNER, "utf8");
   ok(/s\.action === "server" \? serverStepEnv\(base, stepEnv\)/.test(src), "the runner boots the server step with serverStepEnv");
+}
+
+// A step that installs with pip runs against a Python environment of the
+// run's own: a system Python marked externally managed refuses the install.
+{
+  const { stepInstallsWithPip, pipStepEnv } = await import("./ci/run-test-job.js");
+  const pipSteps = Object.values((load(expandedDeployWorkflow()) || {}).jobs || {}).flatMap((j) => j.steps || []).filter((s) => stepInstallsWithPip(s.run));
+  ok(pipSteps.length >= 1 && stepInstallsWithPip("  python3 -m pip install --quiet requests\n") && !stepInstallsWithPip("node scripts/test-x.js\n# pip is not used here"), `the runner sees the steps that install with pip (${pipSteps.length} in the workflow's jobs)`);
+  const tmp = mkdtempSync(join(tmpdir(), "rtj-pip-"));
+  try {
+    const calls = [];
+    const made = pipStepEnv({ PATH: "/usr/bin:/bin" }, tmp, { run: (cmd, args) => { calls.push([cmd, ...args].join(" ")); mkdirSync(join(tmp, "python-venv", "bin"), { recursive: true }); writeFileSync(join(tmp, "python-venv", "bin", "python3"), ""); return { status: 0 }; } });
+    ok(calls.length === 1 && calls[0] === `python3 -m venv ${join(tmp, "python-venv")}` && made.PATH === `${join(tmp, "python-venv", "bin")}:/usr/bin:/bin` && made.VIRTUAL_ENV === join(tmp, "python-venv"), `the environment is made under the run's temp directory and put first on PATH (${calls[0]})`);
+    const again = pipStepEnv({ PATH: "/usr/bin:/bin" }, tmp, { run: () => { calls.push("again"); return { status: 0 }; } });
+    ok(calls.length === 1 && again.PATH === made.PATH, "a second pip step of the run uses the same environment");
+    const none = pipStepEnv({ PATH: "/usr/bin:/bin" }, join(tmp, "other"), { run: () => ({ status: 1 }) });
+    ok(Object.keys(none).length === 0, "a python3 that cannot make one leaves the step's environment as it was");
+    const src = readFileSync(RUNNER, "utf8");
+    ok(/if \(stepInstallsWithPip\(s\.run\)\) Object\.assign\(env, pipStepEnv\(env, tmp\)\);/.test(src), "the runner gives every such step that environment");
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// The timing clock (scripts/lib/ours-clock.js) requires the scheduler's own
+// reading under CI on Linux only: a local run of the gate with CI set on a
+// host with no such file reads thread CPU instead of throwing at import.
+{
+  const { schedstatRequired, OURS_READING } = await import("./lib/ours-clock.js");
+  ok(schedstatRequired({ ci: "true", platform: "linux" }) && !schedstatRequired({ ci: "true", platform: "darwin" }) && !schedstatRequired({ ci: "", platform: "linux" }) && !schedstatRequired({ ci: undefined, platform: "darwin" }), "the clock requires schedstat under CI on Linux, and nowhere else");
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", `const m = await import(${JSON.stringify(new URL("./lib/ours-clock.js", import.meta.url).href)}); console.log(m.OURS_READING);`], { env: { ...process.env, CI: "true" }, encoding: "utf8" });
+  ok(r.status === 0 && r.stdout.trim() === OURS_READING, `with CI set the clock loads on this host (${process.platform}) and reads ${r.stdout.trim() || r.stderr.slice(0, 120)}`);
+  const users = ["test-stall-routes.js", "test-route-query-async.js"].filter((f) => { const s = readFileSync(join(ROOT, "scripts", f), "utf8"); return /if \(schedstatRequired\(\)\) assert\.ok\(SCHEDSTAT/.test(s) && !/if \(process\.env\.CI\) assert\.ok\(SCHEDSTAT/.test(s); });
+  ok(users.length === 2, `the suites that read schedstat themselves follow the same rule (${users.join(", ")})`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

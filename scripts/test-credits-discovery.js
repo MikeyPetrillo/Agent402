@@ -91,7 +91,7 @@ try {
     if (sales) {
       const link = (hero.match(/<a id="hm-card-path" href="\/credits"[^>]*>([^<]*)<\/a>/) || [])[1];
       ok(link === "Prepaid credits by card", `${tag}: the home hero links /credits beside its primary action (${link})`);
-      ok((hero.match(/class="btn/g) || []).length === 1, `${tag}: the hero keeps one button; the credits path is a text link`);
+      ok((hero.match(/class="btn/g) || []).length === 2 && /class="btn btn-secondary" id="hm-new-here"/.test(hero) && !/class="btn[^"]*"[^>]*href="\/credits"/.test(hero), `${tag}: the hero's buttons are Add to your agent and New here; the credits path is a text link`);
       ok(/<a id="pricing-credits" href="\/credits"[^>]*>Prepaid credits, bought by card<\/a>/.test(r.pricing), `${tag}: /pricing links /credits from its credits line`);
       ok(/pay per call over x402, MPP or <a id="docs-credits" href="\/credits"[^>]*>card credits<\/a>\./.test(r.docs), `${tag}: the /docs lead names card credits, linking /credits`);
       const card = r.unpaid.body.cardCredits;

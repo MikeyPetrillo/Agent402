@@ -249,7 +249,7 @@ const listen = (app) => new Promise((res) => { const s = app.listen(0, "127.0.0.
     const { runHtml } = await import("../src/tools/html-pool.js");
     const { runOfficeOp } = await import("../src/tools/office-pool.js");
     const { validateXlsx } = await import("../src/tools/office-ops.js");
-    const { runPdfOp } = await import("../src/tools/pdf-offthread.js");
+    const { runPdfOp, runPdfText } = await import("../src/tools/pdf-offthread.js");
     const { runImageOffThread } = await import("../src/tools/image-pool.js");
     const { PDFDocument } = await import("pdf-lib");
     const { PNG } = await import("pngjs");
@@ -268,10 +268,22 @@ const listen = (app) => new Promise((res) => { const s = app.listen(0, "127.0.0.
     ok(!!xl && JSON.stringify(xl).length > 20, "office worker: a job answers as before");
     const info = await runPdfOp("info", [pdf]);
     ok((info?.pages ?? info?.pageCount) === 1, `pdf worker: a job answers as before (${JSON.stringify(info).slice(0, 80)})`);
+    const textOut = await runPdfText(pdf);
+    ok(textOut?.pages === 1 && textOut?.truncated === false, `pdf text worker: a job answers as before (${JSON.stringify(textOut).slice(0, 80)})`);
     const small = await runImageOffThread({ op: "resize", buffer: pngBuf, params: { width: 10 } });
     ok(!!small && JSON.stringify(small).length > 20, "image worker: a job answers as before");
+    const { probeAudioContainer } = await import("../src/tools/audio-probe.js");
+    const wavHead = Buffer.alloc(44);
+    wavHead.write("RIFF", 0); wavHead.writeUInt32LE(36 + 32000, 4); wavHead.write("WAVEfmt ", 8); wavHead.writeUInt32LE(16, 16); wavHead.writeUInt16LE(1, 20); wavHead.writeUInt16LE(1, 22);
+    wavHead.writeUInt32LE(16000, 24); wavHead.writeUInt32LE(32000, 28); wavHead.writeUInt16LE(2, 32); wavHead.writeUInt16LE(16, 34); wavHead.write("data", 36); wavHead.writeUInt32LE(32000, 40);
+    const probed = await probeAudioContainer(Buffer.concat([wavHead, Buffer.alloc(32000)]), "audio.wav");
+    ok(Math.abs((probed?.durationSec ?? 0) - 1) < 0.01, `audio probe worker: a job answers (${JSON.stringify(probed).slice(0, 80)})`);
 
-    const WORKERS = ["regex-worker.js", "markdown-worker.js", "html-worker.js", "office-worker.js", "pdf-worker.js", "image-worker.js"];
+    const { parse13fOffThread } = await import("../src/tools/edgar-offthread.js");
+    const rows13f = await parse13fOffThread(Buffer.from("<infoTable><nameOfIssuer>EXAMPLE CORP</nameOfIssuer><value>5</value></infoTable>"), "2025-01-01");
+    ok(rows13f?.length === 1 && rows13f[0].issuer === "EXAMPLE CORP" && rows13f[0].valueUsd === 5, `EDGAR parse worker: a job answers (${JSON.stringify(rows13f).slice(0, 80)})`);
+
+    const WORKERS = ["regex-worker.js", "markdown-worker.js", "html-worker.js", "office-worker.js", "pdf-worker.js", "pdf-text-worker.js", "image-worker.js", "audio-probe-worker.js", "edgar-parse-worker.js"];
     const ALLOWED = new Set(["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "LD_LIBRARY_PATH", "PLAYWRIGHT_BROWSERS_PATH", "FONTCONFIG_PATH", "FONTCONFIG_FILE",
       "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "NODE_ENV", "NODE_OPTIONS", "LAZY_DEPS_WARM_GAP_MS", "HTML_POOL_MAX", "HTML_POOL_QUEUE_MAX", "HTML_PARSE_TIMEOUT_MS"]);
     for (const name of WORKERS) {

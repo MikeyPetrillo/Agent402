@@ -31,6 +31,7 @@ import path from "node:path";
 import { load as yamlLoad } from "js-yaml";
 import { OPEN_BODY_RE, OPEN_BODY, OPENS_ISSUE_RE } from "./lib/monitor-issue-text.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 // A step files its issue through the shared opener (scripts/check-issue.js),
 // whose opening text is OPEN_BODY; a step with its own --body-file sends its
 // saved state instead, so it does not carry the Worker's body.
@@ -78,8 +79,9 @@ const MIN = 60_000;
       assert.equal(typeof full.pending, "number");
     });
     down = false;
-    for (let i = 0; i < 300 && replayGuardStoreStatus().status !== "ok"; i++) await new Promise((r) => setTimeout(r, 10));
+    const marked = await waitUntil(() => replayGuardStoreStatus().status === "ok", { stepMs: 10 });
     await check("replayStore: once the store takes the mark both words read ok, whatever the clock", () => {
+      assert.ok(marked, "the store takes the mark inside the 60 s deadline");
       assert.deepEqual(replayGuardStoreStatus({ now: t0 + 60 * MIN }), { status: "ok", alert: "ok" });
     });
     // A blip that cleared starts the clock again: a new miss is not sustained by the old one's age.
@@ -95,7 +97,7 @@ const MIN = 60_000;
       assert.equal(replayGuardStoreStatus({ now: t2 + 10 * MIN }).alert, "sustained");
     });
     down = false;
-    for (let i = 0; i < 300 && replayGuardStoreStatus().status !== "ok"; i++) await new Promise((r) => setTimeout(r, 10));
+    await waitUntil(() => replayGuardStoreStatus().status === "ok", { stepMs: 10 });
   } finally {
     __setTestClient(null);
   }
@@ -958,6 +960,7 @@ await rm(dir, { recursive: true, force: true });
     loopLag: "a flag ({ watching }), not a status word; event-loop stalls page through the heartbeat's serving health check on the operator surface",
     mppEvmDomainFallback: "a flag ({ enabled }), not a status word; its hold schedule stays on the operator view",
     inflightCover: "operator view only: the in-flight coverage counts behind coverageReads, which pages",
+    privacyRepresentatives: "operator view only: a setup reading (which representative setting is unset or unreadable, src/privacy-representatives.js); an unset one prints nothing on /privacy and /dpa, so no call or page fails while it reads attention",
     fundingRunway: "operator view only: a forecast from readings the low-water words already take, each of which pages on its own word (src/funding-runway.js)",
   };
   const server = serverSource();

@@ -48,6 +48,7 @@ import { FUND_MODELS } from "../src/tools/fund-report-kit.js";
 import { INSIDER_MODELS } from "../src/tools/insider-flow-kit.js";
 import { LINKEDIN_MODELS } from "../src/tools/linkedin-article-kit.js";
 import { RECALL_MODELS } from "../src/tools/recall-report-kit.js";
+import { CONTRACTOR_MODELS } from "../src/tools/contractor-report-kit.js";
 import { RESEARCH_MODELS } from "../src/tools/research-deep-kit.js";
 import { TICKER_PACK_MODELS } from "../src/tools/ticker-pack-kit.js";
 import { TOKEN_BRIEF_MODELS } from "../src/tools/token-brief-kit.js";
@@ -61,14 +62,12 @@ import { advertisedIds, advertisedExpiring } from "./lib/advertised-expiry.js";
 import { guardExitCode, STALE_HIGH_ONLY_EXIT, STALE_HIGH_ONLY_MARKER } from "./lib/model-drift-result.js";
 requireUpstreamCosts("test-gateway-model-ids");
 
-// STEALTH listings (stealth/ox-alpha) are the ONE id class this guard must not
+// STEALTH listings (none today: STEALTH_MODEL_IDS is empty) are the ONE id class this guard must not
 // fail on. A cloaked model is published under a pseudonym while a lab collects
 // traffic and is DELETED without notice the moment it is unmasked - that is
 // the expected end of its life, not a defect in our tables, and failing CI on
 // it would block every unrelated change on somebody else's release schedule.
-// Losing one is still reported loudly (and production drops the tier on its
-// own - see probeOxAlphaAvailability in llm-gateway-kit.js), just not as a
-// failure. Nothing else gets this treatment: every other dead id is a bug.
+// Losing one is still reported loudly, just not as a failure. Nothing else gets this treatment: every other dead id is a bug.
 const STEALTH = new Set(STEALTH_MODEL_IDS);
 const isStealth = (p) => STEALTH.has(p);
 const warn = (m) => console.log(`WARN - ${m}`);
@@ -149,7 +148,7 @@ for (const [slug, tier] of Object.entries(TIERS)) {
 //     image catalog, and the model /v1/models advertises for the images route
 //     is the first link.
 for (const [slug, t] of Object.entries(IMAGE_TIERS)) {
-  const dead = t.chain.filter((l) => !imageIds.has(l.model)).map((l) => l.model);
+  const dead = [...t.chain, ...(t.rowGated || [])].filter((l) => !imageIds.has(l.model)).map((l) => l.model);
   ok(dead.length === 0, `${slug}: every image link is live in the image catalog${dead.length ? ` (dead: ${dead.join(", ")})` : ""}`);
 }
 ok(IMAGE_TIERS["v1-images"]?.chain[0]?.model === IMAGES_MODEL, `/v1/models advertises the images route's first link (${IMAGES_MODEL})`);
@@ -279,10 +278,10 @@ for (const e of TTS_BACKUP_ENTRIES) {
 //     Decision-1 and the pinned Jev version over OpenRouter: the same rule,
 //     every endpoint each lists must be a ZDR endpoint.
 {
-  const { DECISION_ONE_MODEL, GEMINI_DECISION_MODEL, decisionsProviderPolicy, jevOpenRouterModel } = await import("../src/decision-one.js");
+  const { DECISION_ONE_MODEL, DECISION_ONE_SUCCESSOR_MODEL, GEMINI_DECISION_MODEL, decisionsProviderPolicy, jevOpenRouterModel } = await import("../src/decision-one.js");
   const { JEV_PINNED } = await import("../src/tools/judge-kit.js");
   const zdrNames = new Set(((await (await fetch("https://openrouter.ai/api/v1/endpoints/zdr", { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30_000) })).json().catch(() => null))?.data || []).map((e) => e.name));
-  for (const id of [DECISION_ONE_MODEL, jevOpenRouterModel(JEV_PINNED), GEMINI_DECISION_MODEL]) {
+  for (const id of [DECISION_ONE_MODEL, DECISION_ONE_SUCCESSOR_MODEL, jevOpenRouterModel(JEV_PINNED), GEMINI_DECISION_MODEL]) {
     const eps = (await (await fetch(`https://openrouter.ai/api/v1/models/${id}/endpoints`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30_000) })).json().catch(() => null))?.data?.endpoints || [];
     const nonZdr = eps.filter((e) => !zdrNames.has(e.name)).map((e) => e.name);
     if (decisionsProviderPolicy(id).zdr) ok(eps.length > 0 && nonZdr.length === 0, `${id}: every Decisions endpoint is ZDR, so zdr:true never narrows its routing${nonZdr.length ? ` (not ZDR: ${nonZdr.join(", ")})` : ""}`);
@@ -532,7 +531,7 @@ ok(expiring.length === 0, `no ranked/fallback model expires within 14 days${expi
 {
   const { TTS_TIERS, TTS_BACKUP_MODELS } = await import("../src/tools/tts-kit.js");
   const { VIDEOS_MODEL } = await import("../src/tools/llm-images-fast-kit.js");
-  const visualIds = new Set([...Object.values(IMAGE_TIERS).flatMap((t) => t.chain.map((l) => l.model)), VIDEOS_MODEL]);
+  const visualIds = new Set([...Object.values(IMAGE_TIERS).flatMap((t) => [...t.chain, ...(t.rowGated || [])].map((l) => l.model)), VIDEOS_MODEL]);
   const speechChainIds = new Set([
     ...SPEECH_MODELS.map((m) => m.id),
     ...Object.values(TTS_TIERS).flatMap((t) => t.chain || [t.model]),
@@ -600,7 +599,7 @@ for (const [id, r] of Object.entries(RETIRING_MODELS)) {
   const REPORT_MODELS = {
     "domain-audit": DOMAIN_AUDIT_MODELS, dossier: DOSSIER_MODELS, "filing-report": FILING_MODELS,
     "fund-report": FUND_MODELS, "insider-report": INSIDER_MODELS, "linkedin-article": LINKEDIN_MODELS,
-    "recall-report": RECALL_MODELS, research: RESEARCH_MODELS, "ticker-pack": TICKER_PACK_MODELS,
+    "recall-report": RECALL_MODELS, "contractor-report": CONTRACTOR_MODELS, research: RESEARCH_MODELS, "ticker-pack": TICKER_PACK_MODELS,
     "token-brief": TOKEN_BRIEF_MODELS, "token-risk": TOKEN_RISK_MODELS,
   };
   const reportIds = new Map();
@@ -671,6 +670,10 @@ for (const row of reasoningRows()) {
     // `adaptive` rows (Claude Haiku 5.5): the catalog lists a default effort
     // but neither flag; thinking is adaptive, on by default.
     ok(r.mandatory === true || r.default_enabled === true || (row.adaptive === true && typeof r.default_effort === "string"), `reasoning: ${m.id} still reasons by default (mandatory=${r.mandatory}, default_enabled=${r.default_enabled}) - else drop it from the table`);
+    // The `mandatory` flag picks what reasoningOffFor sends (the report kits'
+    // least-reasoning request): `enabled: false` on a mandatory model is a 400
+    // per call, the lowest effort on one that can switch off spends tokens.
+    ok((row.mandatory === true) === (r.mandatory === true), `reasoning: ${label} mandatory flag matches the live catalog for ${m.id} (row ${row.mandatory === true}, live ${r.mandatory === true})`);
   }
 }
 // Availability successors (AVAILABILITY_SUCCESSORS) stand in for a requested

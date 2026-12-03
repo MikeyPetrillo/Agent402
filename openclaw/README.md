@@ -20,11 +20,16 @@ Guide: https://agent402.tools/guides/openclaw-model-provider
 
 ```bash
 openclaw plugins install agent402-model-provider
-npx agent402-model-provider setup --write        # no key? it mints a wallet and prints the address to fund
+npm i @x402/fetch @x402/evm viem                 # wallet payment (optional peers; skip with a credits key)
+npx agent402-model-provider setup --write        # no key? with the wallet packages present it generates a wallet and prints the address to fund
 openclaw gateway restart
 ```
 
-With no credits key and no `AGENT402_WALLET_KEY`, `setup` generates an EVM
+Requires Node.js 22 or later.
+
+The wallet packages are optional peers, so nothing installs them for you:
+without them `setup` generates no wallet and prints what to install.
+With them, no credits key and no `AGENT402_WALLET_KEY`, `setup` generates an EVM
 wallet into `~/.openclaw/agent402/wallet.key` (0600, the only copy, never
 printed) and prints its address: send it USDC on Base and every call is paid
 from it over x402. `agent402-model-provider wallet` shows the address and balance;
@@ -83,9 +88,12 @@ claude --model claude-sonnet-5
 
 ```bash
 npm i @x402/fetch @x402/evm viem
-export AGENT402_WALLET_KEY=0x...     # an EVM key holding USDC on Base
+npx agent402-model-provider setup    # makes a wallet key file (0600) and prints the address to fund with USDC on Base
 export AGENT402_MAX_PER_CALL_USD=5   # per-call ceiling checked before signing (default 5; 0 or off turns it off)
 ```
+
+A wallet you already hold pays the same way: `read -rs AGENT402_WALLET_KEY && export AGENT402_WALLET_KEY`
+takes its key at a hidden prompt, so it is not kept in shell history.
 
 With no credits key present the proxy signs an x402 payment per call from that
 wallet. The key never leaves the machine. A $5 per-call ceiling protects the
@@ -115,7 +123,7 @@ Two ways the wallet can pay a metered call:
 
 - **exact** (default): the 402 quotes the call from its body (input + your
   `max_tokens`) and the wallet pays that quote.
-- **upto, actual usage**: run `agent402-model-provider permit2-approve` once (one USDC
+- **upto, actual usage plus the per-request fixed part the quote carries**: run `agent402-model-provider permit2-approve` once (one USDC
   approval transaction on Base; the wallet needs a little ETH for gas). From
   then on the proxy authorizes the quote as a CEILING and the gateway settles
   what the call actually used, so a short answer costs a fraction of the
@@ -155,7 +163,7 @@ error is logged and answered (the 502 body) with the key cut out as
 - `agent402-model-provider proxy [--port N] [--upstream URL]`
 - `agent402-model-provider doctor`
 - `agent402-model-provider wallet [--rpc URL]` (address + USDC balance of the wallet the proxy pays from)
-- `agent402-model-provider permit2-approve [--rpc URL]` (one-time USDC approval so the wallet pays actual usage over upto)
+- `agent402-model-provider permit2-approve [--rpc URL]` (one-time USDC approval so the wallet pays actual usage plus the per-request fixed part the quote carries over upto)
 
 ## What else the same key buys
 
@@ -174,3 +182,5 @@ debited twice, and uptime and transactions are published from outside
 production.
 
 Zero dependencies. MIT. Maintained by Havok Holdings LLC.
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

@@ -20,6 +20,7 @@
 //
 // A MISS IS NEVER A CLEARANCE - see src/tools/sanctions-core.js for why the
 // verdict vocabulary has no word in it that reads as permission.
+import { dataRoot } from "../data-root.js";
 import { sdnCryptoAddressSteps, sdnNameSteps, screenName, normalizeAddress, lookupAddress, SANCTIONS_VERDICTS } from "./sanctions-core.js";
 import { loadSdnList, onSdnList, runSliced, storedBodySteps } from "../ofac-sdn.js";
 import { join } from "node:path";
@@ -59,7 +60,7 @@ let payoutStoreError = null;
 
 function payoutStoreFile() {
   if (process.env.SANCTIONS_PAYOUT_FILE) return process.env.SANCTIONS_PAYOUT_FILE;
-  return join(existsSync("/data") ? "/data" : "/tmp", "sanctions-payout-addresses.json");
+  return join(dataRoot(), "sanctions-payout-addresses.json");
 }
 function getPayoutDoc() {
   if (!payoutDoc) payoutDoc = createJsonDocument({ name: "sanctions-payout-addresses.json", file: payoutStoreFile(), log: (m) => console.warn(m) });
@@ -308,7 +309,7 @@ export const SANCTIONS_TOOLS = [
     name: "Sanctions screening - name",
     slug: "sanctions-name",
     category: "chain",
-    price: "$0.005",
+    price: "$0.004",
     description: "Screen a person or company name against the OFAC SDN list. Returns exact and substring matches with the SDN entry id and type, so every hit can be checked against the published list itself. Matching is exact, substring, or all-tokens (every word of your query appears as a whole word in the entry, in any order - so 'Vladimir Putin' finds 'PUTIN, Vladimir Vladimirovich'). Never a fuzzy similarity score, because a confident near-miss on a common surname is a liability rather than an answer; each hit says which of the three it was. A miss is 'not on the lists checked, as of this date', never a clearance.",
     tags: ["sanctions", "ofac", "compliance", "screening", "kyc", "aml"],
     discovery: {

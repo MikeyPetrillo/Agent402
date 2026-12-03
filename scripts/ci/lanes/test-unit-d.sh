@@ -4,7 +4,13 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (252 scripts, one process each)
+# @step 1: Offline suites (268 scripts, one process each)
+# The example sweeps wait a browser-pool call out to the pool's own bound (offline)
+t node scripts/test-browser-call-budget.js
+# Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
+t node scripts/test-buyer-contacts.js
+# Spending wallets' yearly totals per recipient: stub chain reads, bounded resumable steps, operator routes (offline)
+t node scripts/test-payee-totals.js
 # Scripts read src/server.js and src/x402-index.js through serverSource()/indexSource(), so a moved module is inlined back at its marker (offline)
 t node scripts/test-server-source-readers.js
 # Client route discovery and output validation (clean-room behavior test, offline)
@@ -115,6 +121,8 @@ t node scripts/test-credits.js
 t node scripts/test-credits-terms.js
 # A refund retry racing its own refund.failed never records the older refund over a newer one; a success settles once.
 t node scripts/test-credits-refund-race.js
+# Claim-once on the file store: racing claims (two buyers, a refusal, a top-up, two processes sharing the directory) keep every index entry; one session mints one key.
+t node scripts/test-credits-claim-race.js
 # Purchase checks: card authentication and neutral tags on every checkout, checkout and purchase counts, failed payments, a flagged charge, the freeze and refund on a fraud warning, spending limits, revoke by key, the key format (offline)
 t node scripts/test-credits-purchase-checks.js
 # The private credits table: no defaults in code; without it nothing is sold and the word reads attention.
@@ -127,6 +135,16 @@ t node scripts/test-credits-code-sign-in.js
 t node scripts/test-credits-spend.js
 # The credits figures (sign-in link life, session life, low-balance threshold) are read by every sentence that states them: changing one changes the copy (offline)
 t node scripts/test-credits-figures.js
+# The wind-down (the /terms "If the service stops" path): a dry run moves nothing, a pass refunds a balance across its packs newest first and never twice, a refused card is listed for another method, disputed and in-flight balances are skipped, monitor periods refunded or booked once, the switch closes every credit and monitor offer (offline, Stripe stub)
+t node scripts/test-credits-winddown.js
+# An unfinished holder refund on a disputed charge: an open dispute is skipped by the wind-down and the holder, a lost share is never refunded again (resend clamped), an undisputed one is resent.
+t node scripts/test-credits-winddown-dispute.js
+# The wind-down switch never stores in the shared temp directory: with no store it is env-only, a fresh boot is not winding down (offline, one FREE_MODE boot)
+t node scripts/test-wind-down-store.js
+# "Credits never expire" carries the unclaimed-property sentence on every surface; the FAQ lists every refund status; the unclaimed-refunds changelog entry and comments carry no legal framing or statute (offline)
+t node scripts/test-credits-inactive-copy.js
+# The unclaimedReport and childSafetyReport words are operator-only on /api/gateway-status (operator and probe tokens, private); the Worker and the heartbeat read it with a token; the wind-down operator routes (one FREE_MODE boot)
+t node scripts/test-gateway-status-operator-words.js
 # CAN-SPAM: every outbound email carries the physical postal address
 t node scripts/test-email-postal-address.js
 # List-Unsubscribe headers reach both email providers (ZeptoMail mime_headers, Resend headers)
@@ -139,6 +157,8 @@ t node scripts/test-credits-discovery.js
 t node scripts/test-retry-after-429.js
 # Every Stripe client sends the pinned API version, never the SDK default
 t node scripts/test-stripe-api-version.js
+# The Stripe webhook reads both releases' event shapes, verifies either endpoint's secret, and applies an event once
+t node scripts/test-stripe-webhook-versions.js
 # Fetch-guard error attribution (upstream 4xx→422, 5xx→502; media Content-Type fail-fast)
 t node scripts/test-fetch-guard.js
 t node scripts/test-ssrf-literal-ip.js
@@ -195,6 +215,8 @@ t node scripts/test-builder-attribution.js
 t node scripts/test-usage.js
 # STT margin cap (duration enforced locally before any OpenAI spend — offline)
 t node scripts/test-stt-cap.js
+# The transcription probe: a crafted container never reaches the header parser; the parse runs off the event loop (offline)
+t node scripts/test-audio-probe-bound.js
 # TTS lite tier (Kokoro over OpenRouter): contract parity, the margin bound, refusals (offline)
 t node scripts/test-tts-lite.js
 t node scripts/test-tts-elevenlabs.js
@@ -206,6 +228,8 @@ t node scripts/test-answer-charges.js
 t node scripts/test-answer-charges-paid.js
 # The Data Processing Addendum: offered on request, entity, roles, SCC modules and UK Addendum by reference, the /trust sub-processors, other recipients, breach notice, links, sitemap and date
 t node scripts/test-dpa-page.js
+# EU and UK representatives on /privacy and /dpa: printed only while set, escaped, never a placeholder; the operator word and the date
+t node scripts/test-privacy-representatives.js
 # TTS per-request quote: anchors, round-up, floor, the served body, refusals before any spend (offline); the margin at every length against the private rows
 t node scripts/test-tts-quote.js
 t node scripts/test-tts-margins.js
@@ -229,6 +253,10 @@ t node scripts/test-refund-ledger.js
 t node scripts/test-refund-dormancy.js
 # Money records past retention (sales and resolved refunds 7 years, sanctions 10; dry run unless LEDGER_RETENTION=apply; owed and blocked refunds never removed - offline)
 t node scripts/test-ledger-retention.js
+# Every local money journal file is private: created 0600, an existing one made 0600, a link or FIFO at the path refused (target untouched), the compaction temp 0600; rows unchanged (offline)
+t node scripts/test-journal-file-mode.js
+# Every local state file is private: src/ writes a ledger, store, journal or book only through src/private-file.js (a raw fs write outside it and its exact list fails); the helper creates 0600, refuses a link, FIFO or another user's file, rewrites through a private temp; the outbound, MPP and sanctions stores through their modules (offline)
+t node scripts/test-private-file-writes.js
 # Outbound new-destination watch (first sighting per chain+recipient, ok/new/burst words, window expiry, file-mode persistence across a restart, word-only public field - offline +
 t node scripts/test-outbound-destinations.js
 # Refund lookup (exact tx only, unknown == no refund, no payer leak, own rows on my-usage, rate limited - boots its own server)
@@ -384,6 +412,7 @@ t node scripts/test-sale-source.js
 t node scripts/test-funnel.js
 # Funnel sources: User-Agent family, Referer class, the discovery document a caller read last (keyed hash, window, cap), no-payment reasons, next-step and timeout counts on a real traffic store
 t node scripts/test-funnel-sources.js
+t node scripts/test-ai-referrers.js
 # Paying wallets to operators on public evidence only: forward-checked ENS and Base names, a single-origin payTo, failed lookups never cached, deadline, concurrency, cache cap (stub clients)
 t node scripts/test-payer-operators.js
 # nextStep on a refused payment whose wallet cannot cover the call (state, who acts, command, wait) and emptyWallet on payment.info (FREE_MODE boot)
@@ -487,6 +516,8 @@ t node scripts/test-long-running-parity.js
 t node scripts/test-client-caps.js
 # PDF toolkit tests (merge/split/rotate/info/images-to-pdf)
 t node scripts/test-pdf.js
+# PDF text extraction runs pdf.js in a worker; a spinning PDF never holds the loop (offline)
+t node scripts/test-pdf-text-offthread.js
 # Demand-kit tests (pdf-to-markdown)
 t node scripts/test-demand.js
 # Media-kit tests (ffprobe, mp4-to-mp3, loudnorm — real ffmpeg)
@@ -499,7 +530,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (49 scripts, one process each)
+# @step 2: Offline suites (48 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -528,8 +559,6 @@ t node scripts/test-x-data-ceilings.js
 t node scripts/test-router-spend-window.js
 # b2b-enrich kit (offline)
 t node scripts/test-b2b-enrich-kit.js
-# Ox Alpha free-trial safety (fails closed on a repriced upstream, offline)
-t node scripts/test-ox-trial.js
 # OpenRouter attribution + composite accounting guard (offline)
 t node scripts/test-openrouter-attribution.js
 # alchemy-data kit (offline)

@@ -8,7 +8,9 @@
 //   - from TEXT_PARITY_FROM on, each item says the same thing in both files:
 //     the markdown item under its "Category:" line, read as "Category: item",
 //     equals the page's item once wrapping, backquotes and the case of the
-//     item's first letter are set aside.
+//     item's first letter are set aside;
+//   - from 2026-11-09 to 2026-11-30 an item is one sentence, but for a counted
+//     few (pinned records, retirements, legal items), under a word ceiling.
 // Groups dated before PARITY_FROM predate this check and are not compared.
 //
 //   node scripts/test-changelog-parity.js [CHANGELOG.md] [src/changelog.js]
@@ -108,6 +110,25 @@ for (const date of [...new Set([...mdBy.keys(), ...jsBy.keys()])].sort().reverse
   ok(compared > 0 && diffs.length === 0, `items dated ${TEXT_PARITY_FROM} or later read the same in both files (${compared} compared)${diffs.length ? `:\n    ${diffs.join("\n    ")}` : ""}`);
 }
 
+// 4. One sentence an item. From ONE_SENTENCE_FROM to ONE_SENTENCE_TO the page's
+// items were rewritten to one sentence each. The items left whole are the ones
+// another suite pins or that are a record in their own right: a retirement or
+// removed-field list, a dated legal item, a disclaimer sentence, the lead
+// line, a sentence read from another module. Their count and the range's word
+// count are held here: an item that grows a second sentence, or text added
+// back, fails. A new exception lowers nothing; it replaces one on the list.
+{
+  const ONE_SENTENCE_FROM = "2026-11-09", ONE_SENTENCE_TO = "2026-11-30";
+  const WHOLE_MAX = 41, WORDS_MAX = 28400; // 220 items and 30,358 words before the rewrite
+  const sentences = (s) => String(s).split(/(?<=[a-z0-9`)"']\.|[?!])\s+(?=\S)/).length;
+  ok(sentences("Tools: a.b reads v2.1 of the U.S. list; it answers 200.") === 1 && sentences("Tools: one ends `here`. Two starts.") === 2 && sentences("Site: /a moved. /b answers.") === 2, "control: a sentence ends at a period after a word or a code span, never inside a version, a path or an initialism");
+  const inRange = js.filter((e) => e.date >= ONE_SENTENCE_FROM && e.date <= ONE_SENTENCE_TO).flatMap((e) => (e.items || []).map((i) => ({ date: e.date, text: String(i) })));
+  const whole = inRange.filter((i) => sentences(i.text) > 1);
+  const words = inRange.reduce((n, i) => n + i.text.trim().split(/\s+/).length, 0);
+  ok(inRange.length > 500 && whole.length <= WHOLE_MAX, `items dated ${ONE_SENTENCE_FROM} to ${ONE_SENTENCE_TO} are one sentence each: ${whole.length} of ${inRange.length} hold more (at most ${WHOLE_MAX})${whole.length > WHOLE_MAX ? `:\n    ${whole.slice(0, 12).map((i) => `${i.date} "${i.text.slice(0, 70)}"`).join("\n    ")}` : ""}`);
+  ok(words <= WORDS_MAX, `items dated ${ONE_SENTENCE_FROM} to ${ONE_SENTENCE_TO} hold ${words} words (at most ${WORDS_MAX})`);
+}
+
 // A release heading ("## vX.Y.Z - date") sits above the groups it shipped:
 // no dated group under "## Unreleased" is dated on or before the newest
 // release heading's date (the release would leave its own changes unlisted).
@@ -121,6 +142,29 @@ for (const date of [...new Set([...mdBy.keys(), ...jsBy.keys()])].sort().reverse
     ? lines.slice(unrelAt, relAt).map((l) => /^### (\d{4}-\d{2}-\d{2})\b/.exec(l)?.[1]).filter((d) => d && d <= rel[2])
     : [];
   ok(!!rel && stranded.length === 0, `the newest release heading (v${rel?.[1]} - ${rel?.[2]}) sits above every group it shipped (${stranded.length} group(s) dated on or before it left under Unreleased)`);
+}
+
+// A dated group sits under the release that shipped it: no group under a
+// "## vX.Y.Z - date" heading dated PARITY_FROM or later is dated later than
+// that release (earlier releases predate this check and are not read).
+{
+  const later = (text) => {
+    let rel = null;
+    const out = [];
+    for (const line of text.split("\n")) {
+      const r = /^## v(\d+\.\d+\.\d+) - (\d{4}-\d{2}-\d{2})\b/.exec(line);
+      if (r) { rel = r[2] >= PARITY_FROM ? { v: r[1], date: r[2] } : null; continue; }
+      if (/^## /.test(line)) { rel = null; continue; }
+      const g = /^### (\d{4}-\d{2}-\d{2})\b(.*)/.exec(line);
+      if (g && rel && g[1] > rel.date) out.push(`"${line.slice(4, 70)}" under v${rel.v} (${rel.date})`);
+    }
+    return out;
+  };
+  ok(later("## v9.1.0 - 2099-01-02\n### 2099-01-03 (a)\n## v9.0.0 - 2099-01-01\n### 2099-01-01 (b)\n").length === 1
+     && later("## Unreleased\n### 2099-01-09 (a)\n## v9.0.0 - 2099-01-01\n### 2099-01-01 (b)\n").length === 0,
+     "control: a group dated after its release is found, an unreleased one is not");
+  const found = later(readFileSync(mdPath, "utf8"));
+  ok(found.length === 0, `no dated group is later than the release it sits under${found.length ? `: ${found.join("; ")}` : ""}`);
 }
 
 console.log(`\ntest-changelog-parity: ${pass} passed, ${fail} failed`);

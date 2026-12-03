@@ -172,6 +172,12 @@ jobs:
         env:
           BURNER_KEY: ${{ secrets.BURNER_KEY }}
           SOLANA_BURNER_KEY: ${{ secrets.SOLANA_BURNER_KEY }}
+          # The Lightning leg's own payer wallet (scripts/canary-lightning-leg.js);
+          # unset skips the leg. Never printed.
+          LIGHTNING_CANARY_MNEMONIC: ${{ secrets.LIGHTNING_CANARY_MNEMONIC }}
+          # The MPP session leg's own Tempo key (scripts/canary-session-leg.js);
+          # unset skips the leg. Never printed.
+          TEMPO_SESSION_CANARY_KEY: ${{ secrets.TEMPO_SESSION_CANARY_KEY }}
           STELLAR_BURNER_SECRET: ${{ secrets.STELLAR_BURNER_SECRET }}
           ALGORAND_BURNER_MNEMONIC: ${{ secrets.ALGORAND_BURNER_MNEMONIC }}
           POW_SECRET: ${{ secrets.POW_SECRET }}
@@ -197,6 +203,8 @@ jobs:
           # pure-CPU, no upstream cost). Informational (warns, never pages);
           # silently skipped when the SOLANA_BURNER_KEY secret is unset.
           [ -n "$SOLANA_BURNER_KEY" ] && echo "::add-mask::$SOLANA_BURNER_KEY"
+          [ -n "$LIGHTNING_CANARY_MNEMONIC" ] && echo "::add-mask::$LIGHTNING_CANARY_MNEMONIC"
+          [ -n "$TEMPO_SESSION_CANARY_KEY" ] && echo "::add-mask::$TEMPO_SESSION_CANARY_KEY"
           if node scripts/paid-canary.js; then echo "result=ok" >> "$GITHUB_OUTPUT"
           else
             CODE=$?

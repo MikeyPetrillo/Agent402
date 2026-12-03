@@ -31,6 +31,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { personalDataMatch, routeExcludedCategory, PERSONAL_DATA_PATTERNS, segmentWords } from "../src/route-category.js";
 import { dispatchEligibility, DISPATCH_REASONS } from "../src/dispatch-eligibility.js";
 import { buildRouteExecuteTool } from "../src/tools/route-execute.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 const procs = new Set();
@@ -72,6 +73,10 @@ const POSITIVES = [
   { route: "/v1/x", name: "x", description: "Lead enrichment for a CRM record." },
   { route: "/api/leadEnrichment", name: "x", description: "Returns it." },
   { route: "/v1/x", name: "x", description: "Find a person's work email from a name and a company." },
+  // A company's published emails and phones read off its website: a contact
+  // scraper, refused by owner decision (2026-11-30) on its stated outputs.
+  { route: "/contacts", name: "Website contacts", description: "Extract public business emails, phone numbers and social profiles from a website. Batch-safe contact enrichment for agents." },
+  { route: "/v1/x", name: "x", description: "Research a person before a meeting: background, roles and public footprint." },
 ];
 const CONTROLS = [
   { route: "/api/company-enrich", name: "Company enrich", description: "Org enrich / company enrichment by domain or name. Firmographics pack: name, employees, country, industry, website." },
@@ -95,7 +100,6 @@ const CONTROLS = [
   { route: "/v1/fake/person", name: "Fake person generator", description: "A random fake person (name, address, phone) for test fixtures." },
   { route: "/v1/vision/detect", name: "Object detection", description: "Detect people and person bounding boxes in an image." },
   { route: "/entity-extract", name: "Entity extract", description: "Extract named entities from text: people, organizations, locations, dates and emails." },
-  { route: "/contacts", name: "Website contacts", description: "Extract public business emails, phone numbers and social profiles from a website. Batch-safe contact enrichment for agents." },
   { route: "/extract/resume", name: "Resume parser", description: "Extract structured data from resume text: name, contact info, skills and work experience, so agents can automate applicant screening." },
   { route: "/api/ip-lookup", name: "IP lookup", description: "IP geolocation, ASN, and proxy detection for any address." },
 ];
@@ -352,12 +356,12 @@ const pool = await import("../src/router-pool.js");
 
     // /api/route: never ranked; the business route is.
     let people = null;
-    for (let i = 0; i < 60 && !people; i++) {
+    await waitUntil(async () => {
       const r = await fetch(`${base}/api/route?q=${encodeURIComponent("people search")}&include=external&top=10`);
       if (r.ok) { const j = await r.json(); if (!j.indexing) people = j; }
-      if (!people) await new Promise((r) => setTimeout(r, 500));
-    }
-    ok(people && !(people.results || []).some((r) => r.slug === "people-search") && people.categoryExcluded >= 1, `/api/route never ranks the people-search route and says one was left out (categoryExcluded ${people?.categoryExcluded})`);
+      return Boolean(people);
+    }, { stepMs: 500 });
+    ok(people && !(people.results || []).some((r) => r.slug === "people-search") && people.categoryExcluded >= 1, `/api/route answers inside the 60 s deadline, never ranks the people-search route and says one was left out (categoryExcluded ${people?.categoryExcluded})`);
     const firms = await (await fetch(`${base}/api/route?q=${encodeURIComponent("company enrichment")}&include=external&top=10`)).json();
     const fRow = (firms.results || []).find((r) => r.seller === ORIGIN && r.slug === "company-enrich");
     ok(fRow && fRow.routerDispatchEligible === true && fRow.executeViaCallableNow === true, "/api/route ranks the same seller's company-enrichment route as callable now");

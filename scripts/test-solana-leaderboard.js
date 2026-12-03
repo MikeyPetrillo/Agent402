@@ -195,6 +195,11 @@ const idx = await import("../src/x402-index.js");
     const { solanaSectionHtml } = await import("../src/ledger-leaderboard.js");
     const html = solanaSectionHtml({ window: "7d", rows: [{ payTo: "X".repeat(44), origins: ["https://x.example"], inboundTransfers: 7, uniqueBuyers: 2, totalUsd: 1 }] });
     ok(/<span class="lb-num">7<\/span>/.test(html), "the /leaderboard Solana table reads inboundTransfers (no callsSettled on the row)");
+    // The page reads the one field: a row carrying only the deprecated alias is not a row of the table.
+    const aliasOnly = solanaSectionHtml({ window: "7d", rows: [{ payTo: "Y".repeat(44), origins: ["https://y.example"], callsSettled: 9, uniqueBuyers: 2, totalUsd: 1 }] });
+    ok(!/y\.example/.test(aliasOnly) && !/<span class="lb-num">9<\/span>/.test(aliasOnly), "the /leaderboard Solana table does not fall back to the callsSettled alias");
+    // And every row the board hands the page carries the field.
+    ok(v7.rows.length > 0 && v7.rows.every((r) => Number.isFinite(r.inboundTransfers)), "every row of the board's view carries inboundTransfers");
   }
   lb.__resetSolanaLeaderboardForTest();
 }

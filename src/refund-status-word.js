@@ -27,3 +27,11 @@ export function refundAnswerStatus(status) {
 /** The sentence every refused payment's answer gives for a `remitted` row:
  *  the amount is no longer ours to pay; the state program holds it. */
 export const REMITTED_ANSWER = "Its refund went unclaimed for three years and was reported and paid to the North Carolina unclaimed property program, where the owner can claim it; it is no longer paid by us.";
+
+// The row an answer leads with: the one furthest from repaid, so a
+// transaction with a debt still owed never reads as settled.
+export const REFUND_LEAD_ORDER = Object.freeze(["owed", "sending", "blocked", "remitted", "paid", "void"]);
+/** Every status a lookup answer can carry for a recorded refund, as the
+ *  answer names it (`none` aside): the list every published surface gives
+ *  (the FAQ, /openapi.json, /llms-full.txt). */
+export const PUBLIC_REFUND_STATUSES = Object.freeze(REFUND_LEAD_ORDER.map(publicRefundStatus));

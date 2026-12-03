@@ -24,6 +24,7 @@ import { isDeepStrictEqual } from "node:util";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { paymentGuide, quoteInputs, usdText, HOW_TO_PAY_PATH, HOW_SENTENCE, PAY_HEADING } from "../src/payment-guide.js";
 import { REFUND_TERMS_PATH } from "../src/refund-terms-path.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BASE_TREE = process.env.PAYMENT_GUIDE_BASE_TREE ? resolve(process.env.PAYMENT_GUIDE_BASE_TREE) : "";
@@ -105,7 +106,7 @@ async function boot(label, extra, cwd = ROOT) {
     child.on("exit", (c) => { clearInterval(tick); clearTimeout(t); rej(new Error(`${label} exited ${c}: ${log.slice(-800)}`)); });
   });
   const url = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 240; i++) { try { if ((await fetch(`${url}/health`)).ok) break; } catch { /* booting */ } await new Promise((r) => setTimeout(r, 250)); }
+  await waitUntil(async () => { try { return (await fetch(`${url}/health`)).ok; } catch { return false; /* booting */ } }, { deadlineMs: 120_000, stepMs: 250 });
   bootLogs.set(url, () => log);
   bootChildren.set(url, child);
   return url;

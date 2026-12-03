@@ -57,6 +57,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { generateKeyPairSync } from "node:crypto";
 import { verifyReceipt as verifySignedReceipt } from "../client/receipt.js";
 import { MCP_SIGNED_RECEIPT_META, lenientMcpAccept } from "../src/mcp-http.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const MCP_CLIENT_VERSION = "2.32.0";
 let x402MCPClient;
@@ -940,11 +941,10 @@ try {
 
   // 10. A twin's sale books x402-mcp, its slug and the x402 wire.
   let rows = [];
-  for (let i = 0; i < 40; i++) {
+  await waitUntil(() => {
     try { const d = new Database(SALES_DB, { readonly: true }); rows = d.prepare("SELECT payer, via, slug, wire FROM sales ORDER BY id").all(); d.close(); } catch { rows = []; }
-    if (rows.some((r) => r.slug === "memory-read")) break;
-    await sleep(100);
-  }
+    return rows.some((r) => r.slug === "memory-read");
+  }, { stepMs: 100 });
   const twinRow = rows.find((r) => r.slug === "memory-read");
   const writeRow = rows.find((r) => r.slug === "memory-write");
   ok(twinRow?.via === "x402-mcp" && twinRow.wire === "x402" && String(twinRow.payer).toLowerCase() === A.address.toLowerCase(), `memory.read paid on the twin books slug memory-read, wire x402, path x402-mcp (${JSON.stringify(twinRow)})`);

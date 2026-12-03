@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { visiblePageWords as pageWords, countVisibleWords as countWords } from "./lib/page-words.js";
 import { ownStoreEnv } from "./lib/own-stores.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TOP_MAX = { "/": 110, "/sell": 80, "/docs": 50 };
@@ -37,7 +38,6 @@ const PAGES = ["/", "/sell", "/docs"];
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // --- the counter itself ---------------------------------------------------
 {
@@ -65,12 +65,12 @@ if (!BASE) {
   });
   let log = "";
   proc.stdout.on("data", (d) => { if (!BASE) log = (log + d).slice(-20_000); });
-  for (let i = 0; i < 180 && !BASE; i++) { const m = log.match(/listening on :(\d+)/); if (m) BASE = `http://127.0.0.1:${m[1]}`; else await sleep(500); }
+  await waitUntil(() => { const m = log.match(/listening on :(\d+)/); if (m) BASE = `http://127.0.0.1:${m[1]}`; return !!m; }, { deadlineMs: 120_000, stepMs: 500 });
   if (!BASE) { console.error(`FAIL - the server never printed its port:\n${log.slice(-600)}`); proc.kill("SIGKILL"); process.exit(1); }
 }
 
 try {
-  for (let i = 0; i < 60; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
   for (const path of PAGES) {
     const res = await fetch(`${BASE}${path}`);
     const html = await res.text();

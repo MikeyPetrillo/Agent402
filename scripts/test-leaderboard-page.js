@@ -160,7 +160,9 @@ const SELF_WALLET = "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0";
 // organic), our own payTo left out, a partial scan and a still-loading window
 // said, hostile origin text escaped, a javascript: origin never linked.
 {
-  const w = (calls, usd, buyers) => ({ callsSettled: calls, totalUsd: usd, uniqueBuyers: buyers });
+  // inboundTransfers is the field the table reads (src/ledger-leaderboard.js); the
+  // API's callsSettled alias is not.
+  const w = (calls, usd, buyers) => ({ inboundTransfers: calls, totalUsd: usd, uniqueBuyers: buyers });
   const sol = {
     window: "7d", windowComplete: false, stale: false, scanned: 600, scanCandidates: 700, scanCoversAll: false,
     rows: [

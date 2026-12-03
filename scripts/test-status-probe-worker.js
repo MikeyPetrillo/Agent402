@@ -13,11 +13,14 @@ import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
-import { probe, observe, run, solvePow, checkPaidCall, PAID_CALL_MAX_DIFFICULTY, SOLVE_CAP_FACTOR } from "../workers/status-probe/src/index.js";
+import { probe, observe, run, solvePow, checkPaidCall, probeTarget, DEFAULT_PROD, PAID_CALL_MAX_DIFFICULTY, SOLVE_CAP_FACTOR } from "../workers/status-probe/src/index.js";
+import { createServer } from "node:http";
 import { OPEN_BODY } from "./lib/monitor-issue-text.js";
+import { isHost } from "./lib/url-host.js";
 const OPENER_CALL = 'node scripts/check-issue.js --title "$TITLE"';
 
 const PROD = "https://prod.test";
+const NATIVE_FETCH = globalThis.fetch;
 let failures = 0;
 const check = (name, fn) => {
   try { fn(); console.log(`  ok   ${name}`); }
@@ -441,7 +444,7 @@ for (const [name, over, detail] of failCases) {
   const HEALTHY_GW = { status: "ok", revenueLive: { status: "fresh" }, upstreamBuyer: { status: "low", trend: "ok" }, upstreamBuyerAvm: { status: "ok" }, upstreamBuyerEvm: { status: "ok" }, upstreamBuyerTempo: { status: "ok" }, subscriptionFeePayer: { status: "ok", ceiling: "ok" }, databases: { leads: { status: "ok" }, analytics: { status: "ok" } }, operatorAuth: { status: "ok" }, tweetQueue: { status: "ok" }, circlePending: { status: "ok" }, gatewayPending: { status: "ok" }, lateSettlements: { status: "ok" }, chargedFailures: { status: "ok", windowHours: 6 }, refundsOwed: { status: "ok" }, ledgerDeadLetter: { status: "none" }, redisPersistence: { status: "on" }, backup: { status: "ok" }, outboundDestinations: { status: "ok" },
     upstreamBuyerSvm: { status: "ok" }, stellarFacilitator: { status: "ok" }, upstreamBudgets: { status: "ok" }, upstreamHardCaps: { status: "ok" }, xDataSpend: { status: "ok" }, routerSpendWindow: { status: "ok" }, gatewayBalance: { status: "ok" }, sharedLimits: { status: "on", alert: "ok" }, replayStore: { status: "ok", alert: "ok" }, jevSpend: { status: "ok" }, externalSpendGlobal: { status: "ok" }, solanaHistory: { status: "publics" }, evmLogs: { status: "publics" }, speechUpstream: { status: "ok" }, firstCallAllowance: { status: "on" }, xSearchAuthors: { status: "ok" }, mppSubscriptions: { status: "off" }, openMeteo: { status: "ok" }, crawlParse: { status: "ok" }, referralSettlement: { status: "ok" }, coverageReads: { status: "ok", alert: "ok" }, stateDb: { status: "on" }, sanctions: { status: "ok" }, sanctionsScreen: { status: "fresh" }, email: { status: "ok" }, upstreamCosts: { status: "ok" },
     mppReconcile: { status: "ok", window7d: "ok", chargedFailedStatus: "ok", run: "ok" },
-    toolFailures: { status: "ok" }, upstreamHealth: { status: "ok" }, facilitatorFunds: { status: "ok" }, toolAnswers: { status: "ok" }, containedTurns: { status: "ok" }, brokenListings: { status: "ok" }, topBuyerFailures: { status: "ok" }, onchainSqlBusy: { status: "ok" }, buyerRefusals: { status: "ok" }, settleFailures: { status: "ok" }, unsettledReports: { status: "ok" }, robinhoodSettler: { status: "ok" }, cashcatQuote: { status: "off" }, subscriptionRenewals: { status: "ok" }, directUpstream: { status: "ok" }, directUpstreamSpend: { status: "ok" }, directUpstreamBalance: { status: "ok" }, creditsRefunds: { status: "ok" }, creditsGuards: { status: "ok" }, cdnOrigin: { status: "ok" }, sanctionsReport: { status: "clear" }, unclaimedReport: { status: "ok" }, upstreamCaps: "ok", stockTokenHistory: { status: "ok" } };
+    toolFailures: { status: "ok" }, upstreamHealth: { status: "ok" }, facilitatorFunds: { status: "ok" }, toolAnswers: { status: "ok" }, containedTurns: { status: "ok" }, brokenListings: { status: "ok" }, topBuyerFailures: { status: "ok" }, onchainSqlBusy: { status: "ok" }, buyerRefusals: { status: "ok" }, settleFailures: { status: "ok" }, unsettledReports: { status: "ok" }, robinhoodSettler: { status: "ok" }, cashcatQuote: { status: "off" }, lightning: { status: "ok" }, lightningRate: { status: "fresh" }, lightningBalance: { status: "ok" }, subscriptionRenewals: { status: "ok" }, directUpstream: { status: "ok" }, directUpstreamSpend: { status: "ok" }, directUpstreamBalance: { status: "ok" }, creditsRefunds: { status: "ok" }, creditsGuards: { status: "ok" }, cdnOrigin: { status: "ok" }, sanctionsReport: { status: "clear" }, childSafetyReport: { status: "clear" }, unclaimedReport: { status: "ok" }, upstreamCaps: "ok", stockTokenHistory: { status: "ok" } };
   const { ALARMS, MAX_ISSUE_WRITES } = await import("../workers/status-probe/src/index.js");
   let extractReads = 0;
   stub({
@@ -469,9 +472,10 @@ for (const [name, over, detail] of failCases) {
     // writes than one run may make, so the scenario reaches the write cap.
     assert.ok(ALARMS.length > MAX_ISSUE_WRITES, "the scenario must exceed the write cap");
     assert.deepEqual(out.alarms.opened, ["Scheduled check needs review: buyer-wallet"], "the open goes first");
-    // One write's room is the closed-issue read a run takes before it opens (reopen window).
-    assert.equal(out.alarms.closed.length, MAX_ISSUE_WRITES - 2, "closes fill the rest of the cap");
-    assert.equal(out.alarms.deferred.length, ALARMS.length - MAX_ISSUE_WRITES + 1, "the remainder waits for the next run");
+    // One write's room is the closed-issue read a run takes before it opens
+    // (reopen window), one is the second author's open-issue list read.
+    assert.equal(out.alarms.closed.length, MAX_ISSUE_WRITES - 3, "closes fill the rest of the cap");
+    assert.equal(out.alarms.deferred.length, ALARMS.length - MAX_ISSUE_WRITES + 2, "the remainder waits for the next run");
     assert.ok(calls <= 40, `${calls} subrequests`);
   });
   // The README states the figure this scenario measures; a change that moves
@@ -617,6 +621,67 @@ for (const [name, over, detail] of failCases) {
     assert.equal(calls.filter((c) => c.startsWith("PATCH")).length, ADOPT_WRITES_PER_RUN);
     for (const x of many) assert.equal(open.get(TITLE_PREFIX + x.check), x.number, `${x.check} is listed under its current title`);
     assert.ok(!many.some((x) => open.has(x.title)), "no previous title is left in the list");
+  });
+
+  // A GitHub that pages and filters by creator as the issues API does: outside
+  // issues fill page 1 of the unfiltered list and the alarm's issue is on page 2.
+  const pagedGh = (all) => {
+    created = []; closed = []; comments = []; calls = []; patched = [];
+    globalThis.fetch = async (url, init = {}) => {
+      const u = new URL(String(url)); const m = (init.method || "GET").toUpperCase();
+      calls.push(`${m} ${u.pathname}${u.search}`);
+      if (u.pathname === "/user") return Response.json({ login: "probe-bot" });
+      if (m === "GET" && /\/issues$/.test(u.pathname)) {
+        const state = u.searchParams.get("state"); const creator = u.searchParams.get("creator");
+        const per = Number(u.searchParams.get("per_page") || 30); const page = Number(u.searchParams.get("page") || 1);
+        const rows = all.filter((x) => x.state === state && (!creator || x.user.login.toLowerCase() === creator.toLowerCase()));
+        return Response.json(rows.slice((page - 1) * per, page * per));
+      }
+      if (m === "POST" && /\/issues$/.test(u.pathname)) { created.push(JSON.parse(init.body)); return new Response("{}", { status: 201 }); }
+      if (m === "PATCH" && /\/issues\/\d+$/.test(u.pathname)) { closed.push(String(url)); patched.push({ number: Number(u.pathname.split("/").pop()), ...JSON.parse(init.body) }); return new Response("{}", { status: 200 }); }
+      return new Response("{}", { status: 200 });
+    };
+  };
+  const BUYER = "Scheduled check needs review: buyer-wallet";
+  const outside = (n, from = 1000) => Array.from({ length: n }, (_, i) => ({ number: from + i, title: `Question ${i}`, state: "open", user: { login: `visitor-${i}` } }));
+  await acheck("a hundred outside issues on page 1 do not hide the alarm's own issue: no duplicate on a bad read, closed on a good one", async () => {
+    const all = [...outside(100), { number: 7, title: BUYER, state: "open", user: { login: "probe-bot" } }];
+    pagedGh(all);
+    const low = withGateway({ upstreamBuyer: { status: "low", trend: "ok" } });
+    const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(low, low) });
+    assert.deepEqual(r.opened, [], "the open issue is found, no duplicate is filed");
+    assert.equal(created.length, 0, `created: ${JSON.stringify(created)}`);
+    pagedGh(all);
+    const ok = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(HEALTHY) });
+    assert.deepEqual(ok.closed, [BUYER], "the recovered alarm closes");
+    assert.ok(calls.some((c) => c.includes("creator=probe-bot")), `the list is filtered by author on GitHub's side: ${calls}`);
+  });
+  await acheck("the Worker's own list is followed to page 2 within the read cap", async () => {
+    const { ISSUE_LIST_PAGE } = await import("../workers/status-probe/src/index.js");
+    const mine = Array.from({ length: ISSUE_LIST_PAGE }, (_, i) => ({ number: 2000 + i, title: `Older note ${i}`, state: "open", user: { login: "probe-bot" } }));
+    pagedGh([...mine, { number: 8, title: BUYER, state: "open", user: { login: "probe-bot" } }]);
+    const ok = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(HEALTHY) });
+    assert.deepEqual(ok.closed, [BUYER]);
+    assert.ok(calls.some((c) => c.includes("creator=probe-bot") && c.includes("page=2")), `calls: ${calls}`);
+  });
+  await acheck("a list longer than the read cap writes nothing (an error, never a partial view)", async () => {
+    const { ISSUE_LIST_PAGE, ISSUE_LIST_MAX_READS } = await import("../workers/status-probe/src/index.js");
+    const mine = Array.from({ length: ISSUE_LIST_PAGE * ISSUE_LIST_MAX_READS }, (_, i) => ({ number: 3000 + i, title: `Older note ${i}`, state: "open", user: { login: "probe-bot" } }));
+    pagedGh([...mine, { number: 9, title: BUYER, state: "open", user: { login: "probe-bot" } }]);
+    const low = withGateway({ upstreamBuyer: { status: "low", trend: "ok" } });
+    const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(low, low) });
+    assert.match(String(r.error), /longer than one run reads/);
+    assert.equal(created.length + patched.length, 0);
+    assert.equal(calls.filter((c) => c.startsWith("GET /repos/")).length, ISSUE_LIST_MAX_READS);
+  });
+  await acheck("the reopen read asks GitHub for the Worker's own closed issues only", async () => {
+    const closedMine = { number: 11, title: BUYER, state: "closed", closed_at: new Date(Date.now() - 3600e3).toISOString(), user: { login: "probe-bot" } };
+    const closedOutside = Array.from({ length: 100 }, (_, i) => ({ number: 4000 + i, title: `Question ${i}`, state: "closed", closed_at: new Date().toISOString(), user: { login: `visitor-${i}` } }));
+    pagedGh([...closedOutside, closedMine]);
+    const low = withGateway({ upstreamBuyer: { status: "low", trend: "ok" } });
+    const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(low, low) });
+    assert.deepEqual(r.reopened, [BUYER], "its own closed issue is reopened, not a new number filed");
+    assert.equal(created.length, 0);
   });
 
   await acheck("an issue another account opened under an alarm title is not an alarm: never closed, never suppresses a page", async () => {
@@ -910,6 +975,26 @@ for (const [name, over, detail] of failCases) {
     assert.match(a.body({ gateway: { tweetQueue: { status: "<script>" } } }), /tweetQueue\.status=unknown/);
   });
 
+  // MPP sessions: attention pages; ok and the word's absence (off) clear; unknown is quiet.
+  {
+    const MS = "Scheduled check needs review: mpp-sessions";
+    await acheck("mppSessions attention opens the mpp-sessions issue", async () => {
+      mkGh([]);
+      const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(withGateway({ mppSessions: { status: "attention" } })) });
+      assert.ok(r.opened.includes(MS), JSON.stringify(r.opened));
+    });
+    await acheck("mppSessions ok closes it, off closes it, unknown leaves it, and off never opens it", async () => {
+      mkGh([{ number: 43, title: MS }]);
+      const q = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(withGateway({ mppSessions: { status: "unknown" } })) });
+      assert.ok(!q.closed.includes(MS) && !q.opened.includes(MS));
+      mkGh([{ number: 43, title: MS }]);
+      const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(withGateway({ mppSessions: { status: "ok" } })) });
+      assert.ok(r.closed.includes(MS), JSON.stringify(r.closed));
+      mkGh([{ number: 43, title: MS }]);
+      const off = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(withGateway({ tweetQueue: { status: "ok" } })) });
+      assert.ok(off.closed.includes(MS) && !off.opened.includes(MS), JSON.stringify(off.closed));
+    });
+  }
   // Our own upstream caps: reached pages, ok clears, unknown is quiet.
   {
     const UC = "Scheduled check needs review: upstream-caps";
@@ -933,14 +1018,15 @@ for (const [name, over, detail] of failCases) {
   await acheck("issue writes are capped per run: opens first, the rest wait for the next run", async () => {
     const titles = ALARMS.map((a) => a.title);
     const allOpen = titles.filter((t) => t !== "Scheduled check needs review: buyer-wallet").map((title, i) => ({ number: i + 1, title }));
-    const everythingHealthy = { gateway: { ...HEALTHY_GATEWAY, upstreamBuyer: { status: "low", trend: "ok" }, tweetQueue: { status: "ok" }, circlePending: { status: "ok" }, gatewayPending: { status: "ok" }, lateSettlements: { status: "ok" }, chargedFailures: { status: "ok" }, refundsOwed: { status: "ok" }, ledgerDeadLetter: { status: "none" }, redisPersistence: { status: "on" }, backup: { status: "ok" }, outboundDestinations: { status: "new" }, upstreamBuyerSvm: { status: "ok" }, stellarFacilitator: { status: "ok" }, upstreamBudgets: { status: "ok" }, upstreamHardCaps: { status: "ok" }, xDataSpend: { status: "ok" }, routerSpendWindow: { status: "ok" }, gatewayBalance: { status: "ok" }, sharedLimits: { status: "on", alert: "ok" }, replayStore: { status: "ok", alert: "ok" }, jevSpend: { status: "ok" }, externalSpendGlobal: { status: "ok" }, solanaHistory: { status: "publics" }, evmLogs: { status: "publics" }, speechUpstream: { status: "ok" }, firstCallAllowance: { status: "on" }, xSearchAuthors: { status: "ok" }, mppSubscriptions: { status: "off" }, openMeteo: { status: "ok" }, crawlParse: { status: "ok" }, referralSettlement: { status: "ok" }, coverageReads: { status: "ok", alert: "ok" }, stateDb: { status: "on" }, sanctions: { status: "ok" }, sanctionsScreen: { status: "fresh" }, email: { status: "ok" }, upstreamCosts: { status: "ok" }, mppReconcile: { status: "ok", window7d: "ok", chargedFailedStatus: "ok", run: "ok" }, toolFailures: { status: "ok" }, upstreamHealth: { status: "ok" }, facilitatorFunds: { status: "ok" }, toolAnswers: { status: "ok" }, containedTurns: { status: "ok" }, brokenListings: { status: "ok" }, topBuyerFailures: { status: "ok" }, onchainSqlBusy: { status: "ok" }, buyerRefusals: { status: "ok" }, settleFailures: { status: "ok" }, unsettledReports: { status: "ok" }, robinhoodSettler: { status: "ok" }, cashcatQuote: { status: "off" }, subscriptionRenewals: { status: "ok" }, directUpstream: { status: "ok" }, directUpstreamSpend: { status: "ok" }, directUpstreamBalance: { status: "ok" }, creditsRefunds: { status: "ok" }, creditsGuards: { status: "ok" }, cdnOrigin: { status: "ok" }, sanctionsReport: { status: "clear" }, unclaimedReport: { status: "ok" }, upstreamCaps: "ok", stockTokenHistory: { status: "ok" } }, status: HEALTHY_STATUS };
+    const everythingHealthy = { gateway: { ...HEALTHY_GATEWAY, upstreamBuyer: { status: "low", trend: "ok" }, tweetQueue: { status: "ok" }, circlePending: { status: "ok" }, gatewayPending: { status: "ok" }, lateSettlements: { status: "ok" }, chargedFailures: { status: "ok" }, refundsOwed: { status: "ok" }, ledgerDeadLetter: { status: "none" }, redisPersistence: { status: "on" }, backup: { status: "ok" }, outboundDestinations: { status: "new" }, upstreamBuyerSvm: { status: "ok" }, stellarFacilitator: { status: "ok" }, upstreamBudgets: { status: "ok" }, upstreamHardCaps: { status: "ok" }, xDataSpend: { status: "ok" }, routerSpendWindow: { status: "ok" }, gatewayBalance: { status: "ok" }, sharedLimits: { status: "on", alert: "ok" }, replayStore: { status: "ok", alert: "ok" }, jevSpend: { status: "ok" }, externalSpendGlobal: { status: "ok" }, solanaHistory: { status: "publics" }, evmLogs: { status: "publics" }, speechUpstream: { status: "ok" }, firstCallAllowance: { status: "on" }, xSearchAuthors: { status: "ok" }, mppSubscriptions: { status: "off" }, openMeteo: { status: "ok" }, crawlParse: { status: "ok" }, referralSettlement: { status: "ok" }, coverageReads: { status: "ok", alert: "ok" }, stateDb: { status: "on" }, sanctions: { status: "ok" }, sanctionsScreen: { status: "fresh" }, email: { status: "ok" }, upstreamCosts: { status: "ok" }, mppReconcile: { status: "ok", window7d: "ok", chargedFailedStatus: "ok", run: "ok" }, toolFailures: { status: "ok" }, upstreamHealth: { status: "ok" }, facilitatorFunds: { status: "ok" }, toolAnswers: { status: "ok" }, containedTurns: { status: "ok" }, brokenListings: { status: "ok" }, topBuyerFailures: { status: "ok" }, onchainSqlBusy: { status: "ok" }, buyerRefusals: { status: "ok" }, settleFailures: { status: "ok" }, unsettledReports: { status: "ok" }, robinhoodSettler: { status: "ok" }, cashcatQuote: { status: "off" }, lightning: { status: "ok" }, lightningRate: { status: "fresh" }, lightningBalance: { status: "ok" }, subscriptionRenewals: { status: "ok" }, directUpstream: { status: "ok" }, directUpstreamSpend: { status: "ok" }, directUpstreamBalance: { status: "ok" }, creditsRefunds: { status: "ok" }, creditsGuards: { status: "ok" }, cdnOrigin: { status: "ok" }, sanctionsReport: { status: "clear" }, childSafetyReport: { status: "clear" }, unclaimedReport: { status: "ok" }, upstreamCaps: "ok", stockTokenHistory: { status: "ok" } }, status: HEALTHY_STATUS };
     mkGh(allOpen);
     const r1 = await syncAlarms(ENV, { ...nosleep, maxWrites: 4, probe: { paywallObserved: true }, fetchStatus: feed(everythingHealthy, everythingHealthy) });
     assert.deepEqual(r1.opened, ["Scheduled check needs review: buyer-wallet"]);
-    // The closed-issue read the open needs (reopen window) takes one write's room.
-    assert.equal(r1.closed.length, 2);
-    assert.equal(created.length + closed.length, 3, "no more than the cap, the closed-issue read counted");
-    assert.equal(r1.deferred.length, allOpen.length - 2);
+    // The closed-issue read the open needs (reopen window) takes one write's
+    // room, and the second author's open-issue list read another.
+    assert.equal(r1.closed.length, 1);
+    assert.equal(created.length + closed.length, 2, "no more than the cap, the closed-issue and list reads counted");
+    assert.equal(r1.deferred.length, allOpen.length - 1);
     const stillOpen = allOpen.filter((x) => !r1.closed.includes(x.title));
     mkGh([...stillOpen, { number: 999, title: "Scheduled check needs review: buyer-wallet" }]);
     const r2 = await syncAlarms(ENV, { ...nosleep, maxWrites: 100, probe: { paywallObserved: true }, fetchStatus: feed(everythingHealthy, everythingHealthy) });
@@ -972,6 +1058,8 @@ for (const [name, over, detail] of failCases) {
       ["Scheduled check needs review: cost-table", "upstreamCosts", ["missing", "partial"], ["ok"]],
       // A sanctions event that needs a report and is not marked filed (src/sanctions-events.js).
       ["Scheduled check needs review: sanctions-report", "sanctionsReport", ["due", "attention"], ["clear"]],
+      // A child-safety event awaiting review (src/child-safety-events.js).
+      ["Scheduled check needs review: child-safety-report", "childSafetyReport", ["pending", "due"], ["clear"]],
       // Owed refunds the unclaimed-property report lists, not yet remitted (src/refund-dormancy.js).
       ["Scheduled check needs review: unclaimed-report", "unclaimedReport", ["due", "overdue"], ["ok"]],
       // The stock token swap reader (src/stock-swap-reader.js): stalled pages; behind (backfilling, still advancing) clears.
@@ -1441,6 +1529,80 @@ for (const [name, over, detail] of failCases) {
     assert.equal(judge({ status: both(40 * 60_000, 20 * 60_000), probe: { paywallObserved: false } })[T], "bad");
     const alarm = ALARMS.find((a) => a.title === T);
     assert.match(alarm.body({ status: both(40 * 60_000, 20 * 60_000), probe: { paywallObserved: false } }), /about 20 minutes/);
+  });
+}
+
+// ---- A probe reads the address it was given, never where it redirects ------
+console.log("status-probe worker - redirects and the probed origin");
+{
+  // Every read of production is sent with redirect "manual"; the issues API is the one host followed.
+  stub();
+  await probe(PROD, { paidCallToken: TOKEN });
+  check("every read of production is sent with redirect: manual", () => {
+    assert.ok(seen.length >= 6, `the probe made its reads (${seen.length})`);
+    for (const x of seen) assert.equal(x.init.redirect, "manual", `${x.u} is not followed`);
+  });
+  // A 3xx on a leg is that check's failure, by its status.
+  stub({ health: () => new Response("", { status: 301, headers: { location: "https://elsewhere.test/health" } }) });
+  const moved = await probe(PROD);
+  check("a redirect on a leg reads as that check's failure, named by its status", () => {
+    assert.equal(moved.components.api.ok, false);
+    assert.match(moved.components.api.detail, /health 301/);
+    assert.ok(!seen.some((x) => isHost(x.u, "elsewhere.test")), "nothing was asked of the redirect's target");
+  });
+
+  // Against real sockets: an origin that answers every request with a 301 to
+  // another host. The other host hears nothing, so the token it would have
+  // carried stays with the origin it was meant for.
+  const stubFetch = globalThis.fetch;
+  globalThis.fetch = NATIVE_FETCH;
+  const heard = [];
+  const target = createServer((req, res) => { heard.push({ url: req.url, method: req.method, token: req.headers["x-operator-token"] || null }); res.writeHead(200, { "content-type": "application/json" }); res.end("{}"); });
+  await new Promise((r) => target.listen(0, "127.0.0.1", r));
+  const asked = [];
+  const origin = createServer((req, res) => { asked.push(`${req.method} ${req.url}`); req.resume(); res.writeHead(301, { location: `http://127.0.0.1:${target.address().port}${req.url}` }); res.end(); });
+  await new Promise((r) => origin.listen(0, "127.0.0.1", r));
+  try {
+    const at = `http://127.0.0.1:${origin.address().port}`;
+    const paid = await checkPaidCall(at, TOKEN);
+    const all = await probe(at, { paidCallToken: TOKEN, sleep: async () => {} });
+    check("an origin that redirects everything: the redirect's target hears nothing, the token included", () => {
+      assert.ok(asked.length >= 5, `the origin was asked (${asked.join(", ")})`);
+      assert.deepEqual(heard, [], "no request reached the redirect's target");
+    });
+    check("and every check there reads as failed, never as the page behind the redirect", () => {
+      assert.equal(paid.ok, false);
+      assert.match(paid.detail, /challenge 301/);
+      for (const k of ["api", "catalog", "mcp"]) assert.equal(all.components[k]?.ok, false, `${k} is not operational`);
+      assert.ok(all.fails.length >= 3);
+    });
+  } finally {
+    await new Promise((r) => origin.close(r));
+    await new Promise((r) => target.close(r));
+    globalThis.fetch = stubFetch;
+  }
+
+  check("the probed origin: plain http is read as https, a loopback stub is left alone", () => {
+    assert.equal(probeTarget("http://agent402.tools"), "https://agent402.tools");
+    assert.equal(probeTarget("http://agent402.tools/"), "https://agent402.tools");
+    assert.equal(probeTarget("https://agent402.tools/"), "https://agent402.tools");
+    assert.equal(probeTarget("http://127.0.0.1:8080"), "http://127.0.0.1:8080");
+    assert.equal(probeTarget("http://localhost:8080/"), "http://localhost:8080");
+    assert.equal(probeTarget("http://[::1]:8080"), "http://[::1]:8080");
+    assert.equal(probeTarget("http://127.0.0.1.example.test"), "https://127.0.0.1.example.test");
+  });
+  check("the probed origin: unset, unparsable, another scheme or one carrying credentials reads as the default", () => {
+    assert.equal(DEFAULT_PROD, "https://agent402.tools");
+    for (const bad of [undefined, "", "not a url", "ftp://agent402.tools", "javascript:alert(1)", "https://user:pw@agent402.tools"]) assert.equal(probeTarget(bad), DEFAULT_PROD, String(bad));
+  });
+  // run() reads the variable through it: an http PROD is probed over https.
+  stub();
+  const prodStub = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => (isHost(url, "api.github.com", { scheme: "https" }) ? new Response("[]", { status: 200 }) : prodStub(url, init));
+  await run({ PROD: "http://prod.test", STATUS_PROBE_TOKEN: TOKEN }, { sleep: async () => {} });
+  check("run(): a PROD variable set to plain http is probed over https, token and all", () => {
+    assert.ok(seen.length >= 5 && seen.every((x) => isHost(x.u, "prod.test", { scheme: "https" })), `every read went to https (${seen.find((x) => !isHost(x.u, "prod.test", { scheme: "https" }))?.u || "all"})`);
+    assert.ok(seen.some((x) => x.init?.headers?.["X-Operator-Token"] === TOKEN), "the token was sent");
   });
 }
 

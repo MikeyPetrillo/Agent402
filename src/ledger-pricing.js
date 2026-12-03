@@ -2,9 +2,11 @@
 // Two-plan split (FREE / PAID), price-by-category receipt table, "beat the
 // token math" comparison card, CTA, compact footer.
 
+import { monitorSalesEnabled } from "./wind-down.js";
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum } from "./ledger-chrome.js";
 import { toolList } from "./pages.js";
 import { isComputePayable, powCostPhrase } from "./pow.js";
+import { isIdentityBoundRoute } from "./payments.js";
 import { RAILS_OR, RAILS_SHORT, RAILS_COUNT } from "./rails.js";
 import { tempoEnabled } from "./mpp-tempo.js";
 // Monitors cost what MONITOR_PRODUCTS says they cost. This page said "$3 a
@@ -39,6 +41,8 @@ export function ledgerPricingPage(baseUrl, catalog) {
   const floorPrices = tools.map(priceNum).filter((n) => Number.isFinite(n) && n > 0);
   const floor = floorPrices.length ? fmtUsd(Math.min(...floorPrices)) : "$0.001";
   const freeCount = tools.filter(isComputePayable).length;
+  // Tools keyed on the signed payer are sold on the EVM rails alone (src/payments.js).
+  const identityCount = tools.filter(isIdentityBoundRoute).length;
 
   const canonical = baseUrl + "/pricing";
   const title = `Pricing - x402 pay-per-call, ${fmtNum(totalCount)} tools | Agent402`;
@@ -71,7 +75,7 @@ export function ledgerPricingPage(baseUrl, catalog) {
   // its floor (the real price is quoted per request), hence "from".
   const gatewayPrice = (path, prefix = "") => { const p = priceLabel(tools, (t) => t.path === path); return p ? `${prefix}${p}` : null; };
   const gatewayRows = [
-    ["/v1/metered/chat/completions - quoted per request, settles actual usage under the quote", gatewayPrice("/v1/metered/chat/completions", "from ")],
+    ["/v1/metered/chat/completions - quoted per request; upto settles actual usage plus the quote's fixed part", gatewayPrice("/v1/metered/chat/completions", "from ")],
     ["/v1/metered/messages - Anthropic Messages wire, quoted per request", gatewayPrice("/v1/metered/messages", "from ")],
     ["/v1/embeddings - default-on cache, same payer's repeat free", gatewayPrice("/v1/embeddings")],
     ["/v1/nano/chat/completions - high-frequency agent loops", gatewayPrice("/v1/nano/chat/completions")],
@@ -104,7 +108,7 @@ export function ledgerPricingPage(baseUrl, catalog) {
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 30px;">
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:14px;">$ GET /pricing</div>
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;">Pricing</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;">Pay in compute with a proof-of-work puzzle, or settle micro-amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>. No minimum; card welcome at <a href="/reports" style="color:var(--ink);">/reports</a>, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime). The wallet is the identity.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;">Pay in compute with a proof-of-work puzzle, or settle micro-amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>. No minimum; card welcome at <a href="/reports" style="color:var(--ink);">/reports</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}. The wallet is the identity.</p>
   </section>
 
   <!-- TWO PLANS -->
@@ -138,8 +142,9 @@ export function ledgerPricingPage(baseUrl, catalog) {
         <p style="font-size:var(--fs-base);line-height:1.5;color:var(--on-panel-muted);margin:0 0 12px;">An x402 or MPP client signs the stablecoin payment from the agent's own wallet and retries, settling in seconds.</p>
         <p id="chains" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">x402 takes ${esc(RAILS_OR)}${tempoEnabled() ? "; MPP also settles natively on Tempo" : ""}.</p>
         <div style="display:flex;flex-direction:column;gap:10px;font-size:var(--fs-md);color:var(--on-panel);border-top:1px solid var(--panel-rule-2);padding-top:18px;">
-          ${check(`All ${fmtNum(totalCount)} tools, including browser & memory`)}
-          ${check("A fixed price per tool call; metered model calls settle actual usage under the quote")}
+          ${check(`All ${fmtNum(totalCount)} tools on an EVM chain, including browser & memory`)}
+          ${identityCount ? check(`${fmtNum(identityCount)} wallet-identity ${identityCount === 1 ? "tool takes" : "tools (memory among them) take"} an EVM payment only`) : ""}
+          ${check("A fixed price per tool call; an upto payment for a metered model call settles actual usage plus the per-request fixed part the quote carries")}
           ${check("Non-custodial on this rail - you sign, we hold no balance")}
           ${check("Spend caps refuse a runaway model before paying")}
         </div>
@@ -149,7 +154,6 @@ export function ledgerPricingPage(baseUrl, catalog) {
 
   <!-- PRICE BY CATEGORY -->
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">// from-price by category</div>
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 22px;">What each call costs.</h2>
     <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-md);">
       ${receiptRows.map((r, i) => receiptRow(r[0], r[1], i === receiptRows.length - 1)).join("\n      ")}
@@ -159,7 +163,6 @@ export function ledgerPricingPage(baseUrl, catalog) {
 
   <!-- LLM GATEWAY -->
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:12px;">// POST /v1/*</div>
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 12px;">The /v1 LLM gateway.</h2>
     <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 22px;">Point any OpenAI SDK at <code>base_url https://agent402.tools/v1/metered</code> and every request is quoted from its own body before payment, then settled at what the call actually used, under that quote. ${esc(meteredTimeoutSentence())} The flat tiers below stay for callers that want one fixed price; omit the model on the auto tier and the gateway picks one for the prompt.</p>
     <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-md);">
@@ -178,7 +181,7 @@ export function ledgerPricingPage(baseUrl, catalog) {
       <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 22px;">Paying exact over x402 signs one authorization and waits on one settlement per request: fine for ten calls, the wrong shape for ten thousand. On the metered gateway one approval turns each quote into a ceiling, still priced per request and settled only on a 200.</p>
       <div>
           <div style="font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:700;margin-bottom:6px;">Keep the wallet &middot; approve once</div>
-          <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 10px;">A one-time Permit2 approval for USDC on Base (one on-chain transaction, which needs a little ETH on Base for gas) lets the gateway settle the actual usage under each quote, with no fixed tier to overpay into. Non-custodial on this rail, and the approval is yours to revoke.</p>
+          <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 10px;">A one-time Permit2 approval for USDC on Base (one on-chain transaction, which needs a little ETH on Base for gas) lets the gateway settle actual usage plus the per-request fixed part the quote carries, under each quote, with no fixed tier to overpay into. Non-custodial on this rail, and the approval is yours to revoke.</p>
           <div style="overflow-x:auto;"><code style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);white-space:nowrap;background:transparent;">npx agent402-model-provider permit2-approve</code></div>
           <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:8px 0 0;">The approval belongs to the wallet, so it applies to any client that pays from it, not only OpenClaw.</p>
         </div>

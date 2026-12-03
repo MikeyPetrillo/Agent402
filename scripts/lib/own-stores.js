@@ -28,6 +28,8 @@ export function ownStoreEnv(label = "server") {
     ...storeEnv(dir),
     STATE_DATABASE_URL: "", LEDGER_JOURNAL_REDIS: "",
     TRAFFIC_DIR: join(dir, "traffic"),
+    // Every store that falls back to the data root (src/data-root.js).
+    AGENT402_DATA_DIR: dir,
     HANGUP_FORGIVE_FILE: join(dir, "hangup-forgiveness.json"),
     LATE_SETTLE_FILE: join(dir, "late-settlements.json"),
     // The per-call count documents (src/sql-query-stats.js, src/x-search-stats.js).
@@ -65,5 +67,9 @@ export function ownStoreEnv(label = "server") {
     // The issued receipts kept for audit reports (src/receipt-store.js).
     RECEIPT_STORE_DB: join(dir, "agent402-receipts.db"),
     HUMAN_CHECKOUT_DIR: join(dir, "human-checkout"),
+    WIND_DOWN_FILE: join(dir, "wind-down.json"),
+    PAYEE_TOTALS_FILE: join(dir, "payee-totals.json"),
+    CHILD_SAFETY_EVENTS_FILE: join(dir, "child-safety-events.json"),
+    WIND_DOWN_BOOK_FILE: join(dir, "wind-down-book.json"),
   };
 }

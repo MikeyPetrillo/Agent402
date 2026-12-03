@@ -6,20 +6,23 @@
 // internally, returning the tool result plus a receipt that itemizes the
 // underlying price vs. what was paid.
 //
-// v1 scope (deliberately): INTERNAL dispatch only — the resolved tool must be
-// in this host's own catalog, so there is no counterparty, no server-side
-// wallet, and no float. The route/quote/guard/receipt plumbing this validates
-// is the same shape a later cross-seller executor needs; only the dispatch
-// step changes.
+// Scope: a tool from this host's own catalog runs internally; with include
+// "external" the router picks a proven outside seller from the index, buys
+// the result with our own spending wallet for our own account, and resells
+// it. The buyer never names the seller, a payee or an amount past the tier's
+// ceiling (scripts/test-third-party-routes.js), and no buyer value is held or
+// forwarded: the buyer pays us, and we pay the seller from our own funds.
 //
-// Economics: flat $0.01 covers any underlying tool priced <= $0.005. We buy
-// the result for our own account and resell it; the spread is our margin as
-// the reseller (published as `routingFeeUsd`, a name kept for compatibility:
-// our price less the seller's price, not a fee for moving the buyer's money). Tools above the cap return a self-correcting 409
+// Economics: each tier is a flat price that covers any underlying tool up to
+// its ceiling. The spread is our margin as the reseller, published as
+// `resaleMarginUsd` (our price less the seller's price, not a fee for moving
+// the buyer's money); `routingFeeUsd` carries the same figure for one release
+// as a deprecated alias. Tools above the cap return a self-correcting 409
 // that names the tool and its direct route, so the buyer can call it at list
 // price instead.
 import { isOwnPayoutAddress } from "../own-wallets.js";
 import { sellerListedOnly } from "../router-listed-only.js";
+import { scanPersonData, peopleDataBarred, barSellerForPeopleData, peopleDataExcluded, unscannedHeld, noteUnscannedAnswer, excludedSellerCount, unscannedHeldCount } from "../router-people-delivery.js";
 import { createHash } from "node:crypto";
 import { paymentHeaderOf, payerFromRequest } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
@@ -30,7 +33,8 @@ import { nonEvmPayerFromRequest } from "../non-evm-payer.js";
 import { ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2 } from "../avm-network.js";
 import { findTools } from "../find.js";
 import { capabilityGap, gapNamedBy, capabilityGapLabel, handOffGap, handOffFamilyOf } from "../capability-gaps.js";
-import { judgeTool, decide, orderByJudgment, CRITERION_NAME_MAX, CRITERION_DESC_MAX, CRITERION_TAG_MAX, CRITERION_TAGS_MAX } from "../tool-judge.js";
+import { judgeTool, decide, orderByJudgment, judgePeopleData, peopleJudgeEnabled, PEOPLE_REFUSE_PROBABILITY, CRITERION_NAME_MAX, CRITERION_DESC_MAX, CRITERION_TAG_MAX, CRITERION_TAGS_MAX } from "../tool-judge.js";
+import { routeExcludedCategory, peopleAdjacent } from "../route-category.js";
 import { judgeReadableListing, looksLikeListingInjection } from "../listing-screen.js";
 import { stripHiddenCharacters } from "../hidden-chars.js";
 import { observeDelivery, unpaidNonAnswerReason } from "../response-observation.js";
@@ -93,14 +97,18 @@ export const EXEC_TIERS = [
 // sellers publish (lat and lon); the coordinates are a public city center.
 export const EXTERNAL_EXAMPLE_INPUT = Object.freeze({ task: "weather forecast", include: "external", params: Object.freeze({ lat: 40.7128, lon: -74.006 }) });
 const EXEC_SLUGS = new Set(EXEC_TIERS.map((t) => t.slug));
+/** Our margin as the reseller, under its name and its deprecated alias
+ *  (routingFeeUsd, kept for one release). */
+export const resaleMarginFields = (usd) => { const v = Number(Number(usd).toFixed(6)); return { resaleMarginUsd: v, routingFeeUsd: v }; };
 /** Which execution tier (if any) can run a tool at `underlyingUsd`, and the
  *  price to pay it. Used by /api/route to quote the buyer the exact tier.
  *  `underlyingPriceUsd` is the seller's price for the result we buy;
- *  `routingFeeUsd` is our resale price less it (our margin; the name is kept
- *  for compatibility). */
+ *  `resaleMarginUsd` is our resale price less it (our margin as the
+ *  reseller); `routingFeeUsd` is the same figure, a deprecated alias kept
+ *  for one release. */
 export function routeExecuteHint(underlyingUsd) {
   const tier = EXEC_TIERS.find((t) => underlyingUsd <= t.underlyingMaxUsd);
-  return tier ? { tool: tier.slug, price: `$${tier.execPriceUsd.toFixed(2)}`, underlyingPriceUsd: underlyingUsd, routingFeeUsd: Number((tier.execPriceUsd - underlyingUsd).toFixed(6)) } : null;
+  return tier ? { tool: tier.slug, price: `$${tier.execPriceUsd.toFixed(2)}`, underlyingPriceUsd: underlyingUsd, ...resaleMarginFields(tier.execPriceUsd - underlyingUsd) } : null;
 }
 
 // Optional recomputable call identity (issue #282): callRef = "sha256:" + hex
@@ -373,6 +381,26 @@ export function sellerJudgeListing(r) {
     tags: clean && Array.isArray(r?.tags) ? r.tags.filter((t) => typeof t === "string") : [],
   }, { links: false, max: CRITERION_DESC_MAX, nameMax: CRITERION_NAME_MAX, tagMax: CRITERION_TAG_MAX, shownTags: CRITERION_TAGS_MAX });
 }
+/** Whether the router may buy this outside listing, as people data goes.
+ *  The rule (src/route-category.js) decides first: a listing it refuses is
+ *  refused (`by: "rule"`) and no model is asked. A listing it passes whose
+ *  words touch people (peopleAdjacent) is asked of the people-data judge
+ *  (src/tool-judge.js judgePeopleData) over the screened listing
+ *  (sellerJudgeListing); a probability at or over PEOPLE_REFUSE_PROBABILITY
+ *  refuses it (`by: "judge"`). No judgment (unavailable, over the ceiling,
+ *  timed out, unreadable) leaves the rule's pass standing (`judged: false`):
+ *  the judge only ever adds a refusal, so seller text that steers it can at
+ *  most give back the rule's own verdict. Never throws. */
+export async function peopleDataVerdict(ext, { judge = judgePeopleData, timeoutMs } = {}) {
+  if (routeExcludedCategory(ext)) return { refuse: true, by: "rule" };
+  if (!peopleAdjacent(ext)) return { refuse: false, by: "rule" };
+  let j = null;
+  try { j = await judge(sellerJudgeListing(ext), { timeoutMs }); } catch { j = null; }
+  const p = j && typeof j.personal === "number" && Number.isFinite(j.personal) ? j.personal : null;
+  if (p == null) return { refuse: false, by: "rule", judged: false };
+  if (p >= PEOPLE_REFUSE_PROBABILITY()) return { refuse: true, by: "judge", p };
+  return { refuse: false, by: "judge", p };
+}
 /** What /api/route's judge reads of one row: the same screened listing
  *  (sellerJudgeListing; our own rows under the host "agent402"), and the
  *  price as a figure we format from the parsed number (priceUsd), never the
@@ -541,7 +569,7 @@ export function noteRouterRun(req, patch) {
   } catch { /* a note never changes a payment */ }
 }
 
-export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TIERS[0], resolveExternal = null, payExternal = null, externalEnabled = () => false, externalChains = () => ["base"], spendingWalletStatus = cachedSpendingWalletStatus, recordPurchase = recordRouterPurchase, retractPurchase = retractRouterPurchase }) {
+export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TIERS[0], resolveExternal = null, payExternal = null, externalEnabled = () => false, externalChains = () => ["base"], spendingWalletStatus = cachedSpendingWalletStatus, recordPurchase = recordRouterPurchase, retractPurchase = retractRouterPurchase, signPurchase = null, judgePeople = judgePeopleData }) {
   const EXEC_PRICE_USD = tier.execPriceUsd;
   const UNDERLYING_MAX_USD = tier.underlyingMaxUsd;
   const routeSuffix = tier.slug.replace("route-execute", "");
@@ -564,7 +592,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
     // when one is configured; the tool page says so (src/pages.js).
     judgedChoice: true,
     description:
-      `Describe a task (or name a slug) and the Smart Order Router resolves the best-matching tool and RUNS it in the same call - flat $${EXEC_PRICE_USD.toFixed(2)} covering any tool listed at $${UNDERLYING_MAX_USD} or less, from THIS host's catalog or any external seller in the open index - x402 sellers, or MPP sellers on Tempo (Agent402 buys the result over x402 or MPP and sells it to you). One payment, one request, result + receipt. /api/route quotes which tier a task needs; pricier tools return a self-correcting 409 with their direct route.`,
+      `Describe a task (or name a slug) and the Smart Order Router resolves the best-matching tool and RUNS it in the same call - flat $${EXEC_PRICE_USD.toFixed(2)} covering any tool listed at $${UNDERLYING_MAX_USD} or less, from THIS host's catalog or any external seller in the open index - x402 sellers, or MPP sellers on Tempo (Agent402 buys the result over x402 or MPP and sells it to you). One payment, one request, result + receipt. When this server signs receipts, an outside purchase's receipt also carries purchaseReceipt, a signed record of what the router bought (seller URL, price, chain, settlement transaction, request and result digests) that anyone can check at /api/receipts/verify. /api/route quotes which tier a task needs; pricier tools return a self-correcting 409 with their direct route.`,
     // Tags are the discoverability surface: a tag hit scores +3 in the ranker
     // (vs +1 for a description substring), and an audit on 2026-07-28 found
     // the natural phrasings agents actually use - "buy a tool from another
@@ -594,10 +622,10 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
       },
       output: {
         example: tier.externalExample ? {
-          receipt: { slug: "weather", route: "POST https://seller.example/weather", underlyingPriceUsd: 0.002, paidUsd: EXEC_PRICE_USD, routingFeeUsd: Number((EXEC_PRICE_USD - 0.002).toFixed(6)), seller: "https://seller.example", external: true, settleTx: "0x…", settleNetwork: "eip155:8453", wire: "x402", resolvedBy: "task-external", ts: "2026-07-10T00:00:00.000Z", callRef: "sha256:…  (recomputable: sha256 of {\"nonce\":<payment authorization nonce>,\"slug\":…,\"ts\":…} - null on nonce-less calls)" },
+          receipt: { slug: "weather", route: "POST https://seller.example/weather", underlyingPriceUsd: 0.002, paidUsd: EXEC_PRICE_USD, ...resaleMarginFields(EXEC_PRICE_USD - 0.002), seller: "https://seller.example", external: true, settleTx: "0x…", settleNetwork: "eip155:8453", wire: "x402", resolvedBy: "task-external", ts: "2026-07-10T00:00:00.000Z", callRef: "sha256:…  (recomputable: sha256 of {\"nonce\":<payment authorization nonce>,\"slug\":…,\"ts\":…} - null on nonce-less calls)" },
           result: { forecast: ["…"], untrustedContent: true },
         } : {
-          receipt: { "slug": "dns", route: "GET /api/dns", underlyingPriceUsd: 0.001, paidUsd: EXEC_PRICE_USD, routingFeeUsd: Number((EXEC_PRICE_USD - 0.001).toFixed(6)), seller: "internal", resolvedBy: "task", ts: "2026-07-10T00:00:00.000Z", callRef: "sha256:…  (recomputable: sha256 of {\"nonce\":<payment authorization nonce>,\"slug\":…,\"ts\":…} - null on nonce-less calls)" },
+          receipt: { "slug": "dns", route: "GET /api/dns", underlyingPriceUsd: 0.001, paidUsd: EXEC_PRICE_USD, ...resaleMarginFields(EXEC_PRICE_USD - 0.001), seller: "internal", resolvedBy: "task", ts: "2026-07-10T00:00:00.000Z", callRef: "sha256:…  (recomputable: sha256 of {\"nonce\":<payment authorization nonce>,\"slug\":…,\"ts\":…} - null on nonce-less calls)" },
           result: { name: "example.com", type: "A", records: ["…"] },
         },
       },
@@ -629,7 +657,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
       if (input.slug != null) {
         resolvedBy = "slug";
         def = bySlug.get(String(input.slug)) || null;
-        if (!def) throw bad(`Unknown slug ${JSON.stringify(stripHiddenCharacters(String(input.slug)).slice(0, 80))} - resolve one with /api/find?q=<task>`, 404);
+        if (!def) throw bad(`Unknown slug ${JSON.stringify(stripHiddenCharacters(String(input.slug).slice(0, 640)).slice(0, 80))} - resolve one with /api/find?q=<task>`, 404);
         const d = dispatchable(def);
         if (!d.ok) throw bad(`Tool "${def.slug}" is not dispatchable here: ${d.why}`, 409);
         if (toUsd(def.price) > cap) {
@@ -773,15 +801,36 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             // (src/route-category.js), so no pointer there is given for one.
             throw bad(`The router lists outside sellers for ${capabilityGapLabel(handOff.id)} and does not buy them: ${handOff.handOff}. A buyer can pay one directly. Nothing was bought.${notChargedOn(req)}${handOff.routeListed === false ? "" : " Try /api/route?q=<task>&include=external to see them."}`, 404);
           }
+          // The payer this call spends for (keyed as the debt ceiling below
+          // keys it), read once before resolution: a seller this payer is
+          // excluded from (its answer there held a person's data) or one held
+          // out for unscanned answers is filtered out of the candidates, and
+          // the resolver is asked for that many more, so the buyer is served
+          // by the next eligible seller as if the filtered one were not
+          // listed. With no exclusion and no hold the call is unchanged.
+          const routePayer = payerFromRequest(req)
+            || (req?.mppTempoSender ? `tempo:${req.mppTempoSender}` : null)
+            || (req ? await nonEvmPayerFromRequest(req) : null)
+            || (req?.creditsSettled === true && typeof req.creditsKeyId === "string" && req.creditsKeyId ? `credits:${req.creditsKeyId}` : null)
+            || (req?.ip ? `ip:${req.ip}` : null);
+          const notForThisPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer) || unscannedHeld(c?.url) || unscannedHeld(c?.seller);
+          const extraCandidates = Math.min(5, excludedSellerCount(routePayer) + unscannedHeldCount());
+          let filteredForPayer = 0;
           for (const c of chains) {
             // A seller list still loading (a cold catalog) is waited on for
             // at most what this payment's window has left less the reserve
             // the rest of the run needs; null (no window) waits as before.
             const catalogWaitMs = windowBudgetMs != null ? Math.max(0, remainingMs() - CATALOG_WAIT_RESERVE_MS) : null;
-            const found = await resolveExternal(input.task, { cap, baseUrl, chain: c, limit: MAX_CANDIDATES, wantModel, params, catalogWaitMs, ...(target ? { onlyUrl: target } : {}) });
+            const found = await resolveExternal(input.task, { cap, baseUrl, chain: c, limit: MAX_CANDIDATES + extraCandidates, wantModel, params, catalogWaitMs, ...(target ? { onlyUrl: target } : {}) });
             if (found && found.__gateDrops?.byReason?.catalog_warming) warmingChain = warmingChain || c;
             const named = gapNamedCandidates(input.task, Array.isArray(found) ? found : (found ? [found] : []));
-            const list = named.items;
+            let list = named.items;
+            if (extraCandidates > 0) {
+              const kept = list.filter((x) => !notForThisPayer(x)).slice(0, MAX_CANDIDATES);
+              filteredForPayer += list.filter(notForThisPayer).length;
+              if (list.__gateDrops) kept.__gateDrops = list.__gateDrops;
+              list = kept;
+            }
             if (named.gap) { gapAsked = named.gap; gapSetAside += named.dropped + Number(found?.__gateDrops?.byReason?.capability_gap || 0); }
             // Keep the tally from the LAST chain tried even when it resolved
             // nothing, or an all-empty run would report no reason at all.
@@ -855,6 +904,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // param name it quotes), so a refusal that was still cut is closed
           // at its last whole word first.
           if (!candidateList.length && Number(drops.byReason?.params_unbindable || 0) > 0 && drops.paramsRefusal) throw bad(`${closedSentence(drops.paramsRefusal)}${notChargedOn(req)}`, 400);
+          // Every matching seller was one this payer is not routed to: the
+          // same uncharged answer as a run with no eligible seller.
+          if (!candidateList.length && filteredForPayer > 0) throw bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}`, 409);
           if (!candidateList.length) throw bad(`No external ${chains.includes("tempo") && chains.length > 1 ? "x402 or MPP" : chains[0] === "tempo" ? "MPP" : "x402"} seller matched that task${chains[0] !== "base" || chains.length > 1 ? ` on ${chains.join("/")}` : ""}. Explore /api/route?q=<task>&include=external.`, 404);
           // Nothing is signed from an EVM wallet that reads low on the chain it
           // would pay from (a cached reading, never awaited on the network).
@@ -901,6 +953,39 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             traceStep(req, "skip", { origin: ext.seller, reason: "listed_only" });
             lastErr = bad(`The router lists that outside seller and does not buy from it; a buyer can pay it directly. Nothing was spent.${notChargedOn(req)}`, 409);
             if (hasNext) continue; throw lastErr;
+          }
+          // Never a seller whose answer, bought by this router, held a
+          // person's data (src/router-people-delivery.js).
+          if (peopleDataBarred(ext.url) || peopleDataBarred(ext.seller)) {
+            traceStep(req, "skip", { origin: ext.seller, reason: "people_data_delivered" });
+            lastErr = bad(`The router lists that outside seller and does not buy from it: an answer it bought there held personal data about an individual. A buyer can pay it directly. Nothing was spent.${notChargedOn(req)}`, 409);
+            if (hasNext) continue; throw lastErr;
+          }
+          // A seller filtered out above that became so while this call ran
+          // (another call's hit or hold landed): passed over the same way.
+          if (notForThisPayer(ext)) {
+            traceStep(req, "skip", { origin: ext.seller, reason: "not_for_payer" });
+            lastErr = bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}`, 409);
+            if (hasNext) continue; throw lastErr;
+          }
+          // Never a listing that sells personal data about a person
+          // (peopleDataVerdict: the rule, then the people-data judge for a
+          // people-adjacent listing the rule passed), read here at buy time
+          // before any booking or signature; the next candidate is tried. The
+          // judge waits at most what this call can spare beyond one seller
+          // leg; with no judgment the rule's verdict stands.
+          {
+            const left = callBudgetLeftMs();
+            const judgeMs = left == null ? undefined : Math.max(0, left - PAY_X402_MIN_LEG_MS);
+            const people = await peopleDataVerdict(ext, { judge: judgeMs === 0 ? async () => null : judgePeople, timeoutMs: judgeMs });
+            if (people.judged === false && (judgePeople !== judgePeopleData || peopleJudgeEnabled())) console.warn(`[sor] people-data judge gave no answer for ${chain} candidate ${ext.seller}; the rule's pass stands`);
+            if (people.refuse) {
+              if (people.by === "judge") console.warn(`[sor] refusing ${chain} candidate ${ext.seller}: judged to sell personal data about individuals (p=${people.p.toFixed(2)})`);
+              traceStep(req, "skip", { origin: ext.seller, reason: "category_excluded", by: people.by });
+              noteRouterRun(req, { peopleDataRefused: people.by });
+              lastErr = bad(`The router lists that outside seller and does not buy from it: routes that sell personal data about individuals are listed but not bought by the router. A buyer can pay it directly. Nothing was spent.${notChargedOn(req)}`, 409);
+              if (hasNext) continue; throw lastErr;
+            }
           }
           // Never our own wallet (ownPayoutOf above): refused before any
           // booking or signature, and the next candidate is tried.
@@ -988,10 +1073,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // its verified payload names (src/non-evm-payer.js), so a buyer on
           // those rails keeps one ceiling across IPs. The global ceiling in
           // external-spend-guard.js bounds every payer key together.
-          const spendPayer = payerFromRequest(req)
-            || (req?.mppTempoSender ? `tempo:${req.mppTempoSender}` : null)
-            || (req ? await nonEvmPayerFromRequest(req) : null)
-            || (req?.ip ? `ip:${req.ip}` : null);
+          // A credits caller is keyed on its credits key id (one buyer across
+          // IPs, never two buyers behind one IP). Read once above.
+          const spendPayer = routePayer;
           // Book the WORST CASE this call could cost, not the seller's declared
           // price. `cap` is what payExternal will refuse to exceed, so it is the
           // real exposure; the declared price is one seller-controlled document
@@ -1203,6 +1287,46 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             }
             throw lastErr;
           }
+          // THE ANSWER IS READ BEFORE IT IS HANDED ON. An answer holding a
+          // person's data (src/router-people-delivery.js scanPersonData) is
+          // not delivered: the event is recorded (never the answer), and the
+          // buyer gets the failure a failed seller gets, a 502, so an x402
+          // buyer's settlement is cancelled and nobody is charged. Only the
+          // seller's own content is read: what the router sent it (the
+          // params, the URL's query) is an echo, never a hit. The seller is
+          // never bought from again for people data once answers to two
+          // distinct payers held a hit (or three hits from any payers), so
+          // one buyer cannot bar it on one hit, and the payer is not routed
+          // to that seller again after its first hit. An unscanned answer the
+          // router paid for is counted against the seller. Money
+          // that left for it stays booked as spent; no other seller is tried
+          // after a paid one, and an unpaid one is passed over like a failed
+          // one.
+          {
+            const hit = scanPersonData(paid.result, { sent: [params, extBody, extUrl] });
+            if (hit) {
+              const unpaidHit = !paid.quote && !paid.receipt;
+              const spentUsd = unpaidHit ? 0 : (paid.quote ? paid.quote.usd : extUsd);
+              const sellerRef = ext.seller || ext.url;
+              // An answer too large to read in full is withheld, never a
+              // reason to bar the seller for people data (it may hold nothing
+              // personal); a paid one counts toward holding the seller out.
+              if (hit.unscanned) {
+                console.warn(`[sor] ${chain} seller ${ext.seller} answer could not be read in full for personal data: not delivered`);
+                if (!unpaidHit) void noteUnscannedAnswer({ seller: sellerRef }).catch(() => {});
+              } else void barSellerForPeopleData({ seller: sellerRef, route: ext.route || ext.url, pattern: hit.pattern, chain: chainCaip2, payer: spendPayer, weak: hit.weak === true })
+                .then((r) => console.warn(`[sor] ${chain} seller ${ext.seller} delivered personal data (${hit.pattern}): not delivered${r?.barred ? ", seller barred" : ""}`))
+                .catch(() => {});
+              traceStep(req, "outcome", { origin: ext.seller, ok: false, peopleData: hit.pattern, servedUnpaid: unpaidHit });
+              if (!unpaidHit) recordUnreported(paid.paidTo);
+              adjustSpend(spendHandle, spentUsd);
+              noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: false, sellerPaid: !unpaidHit, spentUsd, peopleDataRefused: "delivery" });
+              lastErr = Object.assign(bad(`External seller "${ext.seller}" failed: ${hit.unscanned ? "its answer was too large to check in full for personal data about an individual, so the router does not hand it on" : "its answer held personal data about an individual, which the router does not hand on"}. The answer was not delivered${unpaidHit ? "" : "; no other seller is tried for this request"}.`, 502), { attribution: "upstream", peopleData: hit.pattern });
+              if (!unpaidHit) { lastErr.committed = true; if (Number.isFinite(Number(spentUsd))) lastErr.signedUsd = Number(spentUsd); __paidAttempts++; }
+              if (unpaidHit && hasNext) continue;
+              throw lastErr;
+            }
+          }
           const ts = new Date().toISOString();
           // RUNTIME VERIFICATION. The seller's OpenAPI told us what a success
           // guarantees; this is the only moment anyone finds out whether that
@@ -1235,13 +1359,25 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // worst case against this payer.
           adjustSpend(spendHandle, underlyingUsd);
           noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: true, sellerPaid: !servedUnpaid, spentUsd: underlyingUsd });
+          // External result is attacker-influenceable content - mark it.
+          const relayed = (paid.result && typeof paid.result === "object" && !Array.isArray(paid.result)) ? { ...paid.result, untrustedContent: true } : paid.result;
+          // A signed receipt of the purchase itself (src/receipt-signing.js
+          // createPurchaseReceipt), when this server signs receipts and the
+          // seller was paid with a settlement on record: anyone holding the
+          // answer can check it at the receipt verifier without trusting us.
+          // Never fails the answer: the purchase already happened.
+          let purchaseReceipt = null;
+          const settleTx = paid.receipt?.transaction || null;
+          if (!servedUnpaid && settleTx && typeof signPurchase === "function") {
+            try { purchaseReceipt = signPurchase({ method: extMethod, url: extUrl, slug: ext.slug || null, requestBody: isQueryMethod(extMethod) ? null : extBody, result: relayed, priceUsd: underlyingUsd, network: chainCaip2, settlement: settleTx }) || null; } catch { purchaseReceipt = null; }
+          }
           return {
             receipt: {
               slug: ext.slug,
               route: `${ext.method || "POST"} ${ext.url}`,
               underlyingPriceUsd: underlyingUsd,
               paidUsd: EXEC_PRICE_USD,
-              routingFeeUsd: Number((EXEC_PRICE_USD - underlyingUsd).toFixed(6)),
+              ...resaleMarginFields(EXEC_PRICE_USD - underlyingUsd),
               seller: ext.seller,
               external: true,
               settleTx: paid.receipt?.transaction || null,
@@ -1256,9 +1392,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               ...(ext.unproven ? { sellerProof: "unproven" } : {}),
               ts,
               ...(callRefFrom(req, ext.slug, ts) ? { callRef: callRefFrom(req, ext.slug, ts) } : {}),
+              ...(purchaseReceipt ? { purchaseReceipt } : {}),
             },
-            // External result is attacker-influenceable content — mark it.
-            result: (paid.result && typeof paid.result === "object" && !Array.isArray(paid.result)) ? { ...paid.result, untrustedContent: true } : paid.result,
+            result: relayed,
           };
           } // end candidate loop
           // Every candidate failed with a fall-through-eligible error.
@@ -1349,7 +1485,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           route: def.route,
           underlyingPriceUsd: underlying,
           paidUsd: EXEC_PRICE_USD,
-          routingFeeUsd: Number((EXEC_PRICE_USD - underlying).toFixed(6)),
+          ...resaleMarginFields(EXEC_PRICE_USD - underlying),
           seller: "internal",
           resolvedBy,
           ...(selection ? { selection } : {}),

@@ -1,11 +1,12 @@
-// /start phone card (src/start-page.js): the address's copy button, and four
+// /start phone card (src/start-page.js): the address's copy button, and six
 // Google Analytics events for the phone setup path. External file because
 // the site-wide CSP drops 'unsafe-inline' from script-src.
 //
 // Events: phone_path_view (the phone card scrolled into view),
 // connector_url_copy (the address copied), connector_qr_view (the QR code
-// shown, on a desktop-width screen), test_prompt_copy (the first prompt's
-// copy button). Each carries the event name only: no text, no URL, no
+// shown, on a desktop-width screen), connector_add_click (the Add to Claude
+// button tapped), connector_test_view (the test prompt scrolled into view),
+// test_prompt_copy (the first prompt's copy button). Each carries the event name only: no text, no URL, no
 // parameter. Each is sent only while analytics consent is granted
 // (window.a402Consent, assets/js/analytics-consent.js) and Google's tag is
 // loaded (window.gtag, assets/js/ga-loader.js); a view seen before consent is
@@ -43,6 +44,10 @@
   }
   watch(card, "phone_path_view");
   watch(card.querySelector("[data-st-qr]"), "connector_qr_view");
+  watch(card.querySelector('.ml-code[data-name="the first prompt"]'), "connector_test_view");
+  // A tap on Add to Claude leaves for the app's own page: sent now (beacon) or never.
+  var add = card.querySelector("[data-st-install]");
+  if (add) add.addEventListener("click", function () { ga("connector_add_click"); });
 
   function copyText(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);

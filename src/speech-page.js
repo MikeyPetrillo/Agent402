@@ -135,8 +135,7 @@ export function speechPage(baseUrl, catalog = null) {
       <div>
         <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px;"><span>${chip("model-backed")}</span><span>${chip("pay per call")}</span><span>${chip("x402 or MPP")}</span></div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.94;margin:0 0 24px;color:var(--ink);text-wrap:balance;">Speech: <span style="color:var(--accent);">text to voice</span>, voice to text</h1>
-        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every tool on this page runs a speech model and is marked model-backed in the catalog.</strong> Send text and get audio back in the format you ask for; send audio and get a transcript, with speaker labels and word times when you want them. No API key and no account: each call is paid on its own 402 over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}.</p>
-        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">The models, caps, voices and formats below are read from the tools' own tables, and the prices from the catalog ${link("/api/pricing", "/api/pricing")} serves. ${link("/how-to-pay", "How to pay")} covers the wallet side.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0;"><strong style="color:var(--ink);font-weight:700;">Every tool on this page runs a speech model and is marked model-backed in the catalog.</strong> Send text and get audio back in the format you ask for; send audio and get a transcript, with speaker labels and word times when you want them. No API key and no account: each call is paid on its own 402 over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);">
         <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);${mono}font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
@@ -195,7 +194,7 @@ ${section("voices", `
 ${section("fallback", `
   ${eyebrow("03 / THE FALLBACK CHAIN")}
   ${h2("What a backup model means for a buyer.")}
-  ${p(`A tier is priced for its primary model, and that model serves the call whenever it can. When it is busy, throttling or answering with a server error, the call moves down a chain, and the answer's ${code("model")} field names whichever link spoke. The chain is read from the tier table:`)}
+  ${p(`A tier is priced for its primary model. When that model is busy, throttling or answering with a server error, the call moves down a chain, and the answer's ${code("model")} field names whichever link spoke:`)}
   ${table(["route", "primary, then its chain", "backups after the chain"], ttsRows.map(({ live, def }) => {
     const c = chainOf(def.slug);
     return row([
@@ -205,13 +204,13 @@ ${section("fallback", `
     ]);
   }).join(""))}
   ${p(`<strong style="color:var(--ink);font-weight:700;">One paid call is at most one generation.</strong> A link is skipped only after a failure that could not have been billed: a throttle, a server error, or a connection that never opened. A timeout or an empty answer may already have been generated, so it ends the call with an error instead of a second attempt (not charged on x402). ${SETTLE_FIRST_SENTENCE} The whole walk, backups included, runs inside ${Math.round(TTS_DEADLINE_MS / 1000)} seconds.`)}
-  ${p(`A backup can have fewer voices and languages than the primary: the standard name you asked for maps to its nearest voice, and a named voice maps back to its standard name first. The price does not change with the link that served you. Read ${code("model")} if your pipeline depends on a particular voice, and retry when it names a backup you would rather not keep.`)}
+  ${p(`A backup can have fewer voices and languages than the primary, so the name you asked for maps to its nearest voice; the price does not change with the link that served you. Read ${code("model")} if your pipeline depends on a particular voice.`)}
 `, true)}
 
 ${section("stt", `
   ${eyebrow("04 / AUDIO TO TEXT")}
   ${h2("Transcription, with speakers and word times on request.")}
-  ${p(`Send the URL of an audio file (${esc(listAnd(["mp3", "wav", "m4a", "ogg", "flac", "webm"]))}) and the answer is the transcript with the language detected and the duration read. Add ${code("diarize: true")} and the call runs on the ${esc(DIARIZE_MODEL.split("/").pop())} model instead, adding ${code("words")} (each with start, end and a speaker number), ${code("speakers")} and ${code("language_confidence")}, at the same price and cap.`)}
+  ${p(`Send the URL of an audio file (${esc(listAnd(["mp3", "wav", "m4a", "ogg", "flac", "webm"]))}) and the answer is the transcript with the language detected and the duration read. Add ${code("diarize: true")} and the call runs on the ${esc(DIARIZE_MODEL.split("/").pop())} model instead, adding ${code("words")} (each with start, end and a speaker number), ${code("speakers")} and ${code("language_confidence")}, at the same price and cap. Add ${code('format: "srt"')} and the answer also carries ${code("srt")}, the transcript as SubRip subtitles cut from those word times (the same model serves it, so it cannot be combined with ${code("model")}: that pair is refused with a 400).`)}
   ${sttTable}
   ${p(`The duration cap is enforced before any model is called, from the file's own headers: a recording over the cap is a 422 naming the tier that takes it, and a 422 is not charged on x402. ${proDef ? `${code(proDef.route)} is the same model on a longer cap, for recordings the shorter tier refuses.` : ""}`)}
   ${h3("Example call")}
@@ -240,7 +239,7 @@ ${section("wire", `
   -H "PAYMENT-SIGNATURE: <signed by your x402 client>" \\
   -d '${JSON.stringify(speechWire.discovery?.input || { input: "Hello from Agent402!", voice: "alloy" })}' \\
   --output hello.mp3`)}` : p(`The hosted service also serves ${code(`POST ${SPEECH_PATH}`)}, the OpenAI-shaped speech wire that answers raw audio bytes for up to ${fmtInt(SPEECH_MAX_CHARS)} characters behind a chain of ${SPEECH_MODELS.length} speech models; this instance does not have it switched on.`)}
-  ${transWire ? p(`${code(transWire.route)} is the matching transcription wire: ${code("multipart/form-data")} with a part named ${code("file")} (and an optional ${code("language")} or ${code("diarize")}), the same model and cap as ${code(sttDef ? sttDef.route : "/api/transcribe")}, at ${esc(transWire.price)}${transWirePro ? `; ${code(transWirePro.route)} takes a recording up to ${sttTierOf(transWirePro.slug).maxMinutes} minutes at ${esc(transWirePro.price)}` : ""}.`) : ""}
+  ${transWire ? p(`${code(transWire.route)} is the matching transcription wire: ${code("multipart/form-data")} with a part named ${code("file")} (and an optional ${code("language")}, ${code("diarize")} or ${code("format")}), the same model and cap as ${code(sttDef ? sttDef.route : "/api/transcribe")}, at ${esc(transWire.price)}${transWirePro ? `; ${code(transWirePro.route)} takes a recording up to ${sttTierOf(transWirePro.slug).maxMinutes} minutes at ${esc(transWirePro.price)}` : ""}.`) : ""}
   ${transWire ? pre("multipart upload, same wire", `curl -X POST ${baseUrl}${transWire.route.split(" ")[1]} \\
   -H "PAYMENT-SIGNATURE: <signed by your x402 client>" \\
   -F "file=@meeting.m4a" -F "language=en" -F "diarize=true"`) : ""}
@@ -249,8 +248,8 @@ ${section("wire", `
 ${section("pay", `
   ${eyebrow("06 / PAYING")}
   ${h2("Paid per call, and not for a call that failed.")}
-  ${p(`Every route here takes the same 402 handshake as the rest of the catalog: ask, get the price, pay with a wallet over x402 or MPP, and the identical request completes with a receipt header. The speech tools are wallet-only; there is no proof-of-work tier for a model call. ${link("/how-to-pay", "How to pay")} walks every rail with a snippet to paste.`)}
-  ${p(`The model runs first and the payment settles only after a response below 400 is ready, so on x402, on MPP's evm method and on a Tempo charge a 4xx or 5xx (a text over the cap, a format the tier does not serve, an upstream that could not answer) is not charged. ${SETTLE_FIRST_SENTENCE} A 200 is charged only if its settlement then succeeds. ${link("/proof", "/proof")} shows settled receipts against their quotes, and ${link("/status", "/status")} measures the paid path from outside.`)}
+  ${p(`Every route here takes the catalog's 402 handshake over x402 or MPP. The speech tools are wallet-only; there is no proof-of-work tier for a model call. ${link("/how-to-pay", "How to pay")} walks every rail.`)}
+  ${p(`The payment settles only after a response below 400 is ready, so on x402, on MPP's evm method and on a Tempo charge a 4xx or 5xx (a text over the cap, a format the tier does not serve, an upstream that could not answer) is not charged. ${SETTLE_FIRST_SENTENCE} A 200 is charged only if its settlement then succeeds. ${link("/proof", "/proof")} shows settled receipts against their quotes, and ${link("/status", "/status")} measures the paid path from outside.`)}
 `)}
 
 <section style="max-width:1180px;margin:0 auto;padding:56px 30px 56px;">

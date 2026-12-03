@@ -107,7 +107,7 @@ import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { chainOf, routeSellsOn, walkAgreed, BAZAAR_REGISTRY_URL } from "./listing-coverage.js";
 import { requestExampleOf, multipartBodyFrom, MULTIPART_TYPE } from "../src/openapi-request.js";
-import { usdMicros, passMicros, spendCapVerdict, fromInputOf, cleanupBuyOf } from "./lib/keepalive-plan.js";
+import { usdMicros, passMicros, spendCapVerdict, fromInputOf, cleanupBuyOf, batchSignCapMicros, stalestFirst } from "./lib/keepalive-plan.js";
 import { selectMcpListings, isMcpFeedRow, mcpOfferProblems, mcpListingSlugOf, publishedPayTo, usdText, MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { connectMcp, askMcpOffer, buyMcpListing } from "./lib/mcp-x402-client.js";
 import { slowPreferOf, RESPOND_ASYNC } from "./lib/slow-route-buy.js";
@@ -319,6 +319,7 @@ async function loadCatalog() {
     // A quoted route's published example can ask more than its list price,
     // which the buy never pays; its fromInput is quoted inside it.
     fromInput: fromInputOf(t),
+    quoted: t.quoted === true,
   }));
 }
 
@@ -355,12 +356,21 @@ export function freshnessOf(items, now = Date.now()) {
  *  the map's `multipart` (key -> its text fields): it is paid with a file
  *  part, since a JSON body is refused 400 before any payment and the route
  *  would never settle. */
+/** The body fields a request-priced route takes as the buyer's own spend
+ *  ceiling: its 402 quotes at most that figure (decide-execute's maxBudgetUsd). */
+export const SPEND_CEILING_FIELDS = Object.freeze(["maxBudgetUsd"]);
+
 export function examplesFromSpec(spec) {
   const out = new Map();
   out.multipart = new Map();
+  // key -> the spend-ceiling field its JSON body schema declares (SPEND_CEILING_FIELDS).
+  out.ceilings = new Map();
   for (const [p, methods] of Object.entries(spec?.paths || {})) {
     for (const [m, op] of Object.entries(methods || {})) {
       const key = `${m.toUpperCase()} ${p}`;
+      const props = op?.requestBody?.content?.["application/json"]?.schema?.properties || {};
+      const ceiling = SPEND_CEILING_FIELDS.find((f) => props[f]?.type === "number");
+      if (ceiling) out.ceilings.set(key, ceiling);
       const published = requestExampleOf(op);
       if (published?.contentType === MULTIPART_TYPE) {
         const fields = published.example && typeof published.example === "object" ? published.example : {};
@@ -413,7 +423,13 @@ export async function sweepRequest(t, examples, { target = TARGET, headers = {},
   if (t.prefer) headers = { ...headers, Prefer: t.prefer };
   const from = fromInputOf(t);
   if (from && t.method !== "GET") return { url: `${target}${t.path}`, init: { method: t.method, headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(from) } };
-  const example = from || examples.get(key) || {};
+  let example = from || examples.get(key) || {};
+  // A request-priced route with no fromInput whose body takes the buyer's own
+  // spend ceiling (decide-execute's maxBudgetUsd) is sent with that ceiling at
+  // its list price, so its 402 quotes the list price and the per-signature
+  // guard, which holds each signature to the list price, lets it through.
+  const ceiling = t.quoted && !from && t.method !== "GET" ? examples.ceilings?.get(key) : null;
+  if (ceiling && Number(t.priceUsd) > 0) example = { ...example, [ceiling]: Number(t.priceUsd) };
   if (t.method === "GET") return { url: `${target}${t.path}${Object.keys(example).length ? "?" + new URLSearchParams(example).toString() : ""}`, init: { method: "GET", headers: { ...headers } } };
   const fields = examples.multipart?.get(key);
   // No Content-Type on a multipart body: fetch writes it with the boundary.
@@ -475,6 +491,9 @@ export async function runMissingMode({ sweep = false } = {}) {
     .sort((a, b) => (sweep ? a.priceUsd - b.priceUsd : b.priceUsd - a.priceUsd))
     // Batch stride (applied after sort so each batch is a price-balanced slice).
     .filter((_, i) => inBatch(i, BATCH_COUNT, BATCH_INDEX));
+  // A sweep batch buys its stalest listings first: if it runs out of time or
+  // budget, what is left is the freshest, never a listing about to age out.
+  if (sweep && freshness.size) missing.splice(0, missing.length, ...stalestFirst(missing, (t) => freshness.get(t.path)));
   const batchNote = BATCH_INDEX >= BATCH_COUNT ? " · job past the batch count, nothing selected"
     : BATCH_COUNT > 1 ? ` · batch ${BATCH_INDEX + 1}/${BATCH_COUNT}` : "";
   const chainNote = MISSING_CHAIN ? ` (rows carrying ${MISSING_CHAIN.name}, ${catalog.filter((t) => t.onChain).length} routes sold there)` : "";
@@ -511,7 +530,11 @@ export async function runMissingMode({ sweep = false } = {}) {
   // MAX_SPEND_USD is refused before it is made, and each signature is held to
   // the route's planned list price, so a 402 asking more (a deploy that raised
   // the price mid-pass) is refused rather than paid.
-  const budget = signedSpendBudget(MAX_SPEND_USD);
+  // The in-pass budget is sized from this batch's own planned total with a
+  // margin (batchSignCapMicros), so a retry's signature does not starve the
+  // batch's last route, and it never passes MAX_SPEND_USD, the hard cap. The
+  // scheduled pass's cap (bazaar-keepalive.yml) leaves room for that margin.
+  const budget = signedSpendBudget(Math.min(usdMicros(MAX_SPEND_USD), batchSignCapMicros(missing.map((t) => ({ micros: usdMicros(t.priceUsd) })))) / 1e6);
   const payFetch = await buildPayFetch(budget);
   console.log(`Buying ${missing.length} routes …`);
 

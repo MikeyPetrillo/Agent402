@@ -11,8 +11,17 @@ import { readFileSync } from "node:fs";
 // input validation (400), and fixture output shapes per tool. Live coverage
 // is the examples themselves (every example answers live; see test-all).
 
-import { CRYPTO_MARKETS_TOOLS, clearCryptoMarketsCache, __test , resetCgRateLimit, ECB_CHECK } from "../src/tools/crypto-markets-kit.js";
+import { CRYPTO_MARKETS_TOOLS, clearCryptoMarketsCache, __test , resetCgRateLimit, ECB_CHECK, COMPUTED_MARKET_SLUGS, COMPUTED_HISTORY_SLUGS, COIN_PROFILE_LEG, matchOf, profileMarket, rwaComputed } from "../src/tools/crypto-markets-kit.js";
 import { COINGECKO_CREDIT } from "../src/data-attribution.js";
+import { RAW_SOURCE_FIELDS, RESALE_BARRED, RESALE_COMPUTED, MARKET_DATA_CLEARANCE } from "../src/resale-terms.js";
+import { resetPriceCheck } from "../src/tools/crypto-kit.js";
+import { __hlShared } from "../src/tools/hyperliquid-shared.js";
+// The source's own figures and series are never answered (src/resale-terms.js
+// RAW_SOURCE_FIELDS): every key of an answer, at any depth, that is on the
+// list. coin-price-by-contract keeps one: each token's price.
+const rawKeysOf = (v, path = "", acc = []) => { if (Array.isArray(v)) v.forEach((x) => rawKeysOf(x, `${path}[]`, acc)); else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { const at = path ? `${path}.${k}` : k; if (RAW_SOURCE_FIELDS.includes(k)) acc.push(at); rawKeysOf(x, at, acc); } return acc; };
+const rawOf = (slug, v) => rawKeysOf(v).filter((at) => !(slug === "coin-price-by-contract" && at === "tokens[].price"));
+const rawAnswers = [];
 import { RETIRED_TOOLS } from "../src/retired-tools.js";
 
 let pass = 0, fail = 0;
@@ -27,7 +36,7 @@ const h = (slug) => {
   const fn = CRYPTO_MARKETS_TOOLS.find((t) => t.slug === slug).handler;
   return (...args) => {
     resetCgRateLimit();
-    return fn(...args).then((r) => { answeredSlugs.add(slug); if (r?.credit !== COINGECKO_CREDIT) uncredited.push(slug); return r; });
+    return fn(...args).then((r) => { answeredSlugs.add(slug); if (r?.credit !== COINGECKO_CREDIT) uncredited.push(slug); for (const at of rawOf(slug, r)) rawAnswers.push(`${slug}: ${at}`); return r; });
   };
 };
 
@@ -67,9 +76,27 @@ const EXPECTED = {
   "coin-price-by-contract": "$0.005", "coin-profile": "$0.008", "coin-history": "$0.005", "coin-ohlc": "$0.003",
   "coin-market-chart-range": "$0.008", "coin-categories": "$0.005", "global-defi": "$0.005", "exchanges": "$0.003",
   "exchange-tickers": "$0.008", "exchange-rates": "$0.005", "coin-search": "$0.005",
-  "rwa-list": "$0.003", "rwa-markets": "$0.006", "rwa-asset": "$0.006", "rwa-issuers": "$0.003", "rwa-issuer": "$0.006",
+  "rwa-markets": "$0.006", "rwa-asset": "$0.006", "rwa-issuer": "$0.006",
 };
-ok(CRYPTO_MARKETS_TOOLS.length === 16, `16 tools exported (got ${CRYPTO_MARKETS_TOOLS.length})`);
+ok(CRYPTO_MARKETS_TOOLS.length === 14, `14 tools exported (rwa-list and rwa-issuers retired 2026-12-01; got ${CRYPTO_MARKETS_TOOLS.length})`);
+// The marks: one tool keeps a price and stays barred from resale; every other
+// is computed here and cleared over market data, with an example that carries
+// no source figure, a description that says so, and the source credit.
+{
+  const by = (slug) => CRYPTO_MARKETS_TOOLS.find((t) => t.slug === slug);
+  const barred = CRYPTO_MARKETS_TOOLS.filter((t) => t.resale === RESALE_BARRED).map((t) => t.slug);
+  ok(barred.join() === "coin-price-by-contract" && by("coin-price-by-contract").resaleCleared !== true, `only the tool that still answers a price is barred from resale, and it is never cleared (${barred.join()})`);
+  const computed = [...COMPUTED_HISTORY_SLUGS, ...COMPUTED_MARKET_SLUGS];
+  ok(computed.length === CRYPTO_MARKETS_TOOLS.length - 1 && computed.every((x) => by(x)?.resale === RESALE_COMPUTED && by(x).resaleCleared === true && by(x).resaleClearedBy === MARKET_DATA_CLEARANCE), "every other tool is marked computed and cleared over market data");
+  for (const t of CRYPTO_MARKETS_TOOLS) {
+    const hits = rawOf(t.slug, t.discovery.output.example);
+    ok(hits.length === 0, `${t.slug}: the published example carries no source figure${t.slug === "coin-price-by-contract" ? " beyond the price" : ""} (${hits.join(", ") || "none"})`);
+    ok(/Powered by CoinGecko \(https:\/\/www\.coingecko\.com\/en\/api\)\./.test(t.description), `${t.slug}: the description carries the source credit`);
+    ok(/not a (price|market-data) feed/.test(t.description), `${t.slug}: the description says the answer is computed, not a feed`);
+  }
+  ok(["rwa-list", "rwa-issuers"].every((x) => !by(x) && RETIRED_TOOLS[x]?.retiredAt === "2026-12-01" && by(RETIRED_TOOLS[x].replacement)), "rwa-list and rwa-issuers are retired, each with a live replacement in this kit");
+  ok(by("rwa-markets").aliases.includes("tokenized-assets-list"), "the retired list's search aliases moved to rwa-markets");
+}
 const slugs = new Set();
 for (const t of CRYPTO_MARKETS_TOOLS) {
   ok(EXPECTED[t.slug] === t.price, `${t.slug}: priced ${t.price}`);
@@ -90,17 +117,17 @@ for (const taken of ["crypto-price", "crypto-market", "crypto-history", "crypto-
 // Key header: sent when set, absent otherwise; read at call time
 // ----------------------------------------------------------------------------
 const stashed = process.env.COINGECKO_API_KEY;
-routes = { "/api/v3/global/decentralized_finance_defi": jsonRes(200, { data: { defi_market_cap: "1", eth_market_cap: "2", defi_to_eth_ratio: "50", trading_volume_24h: "3", defi_dominance: "4", top_coin_name: "X", top_coin_defi_dominance: 5 } }) };
+routes = { "/api/v3/global/decentralized_finance_defi": jsonRes(200, { data: { defi_market_cap: "1", eth_market_cap: "2", defi_to_eth_ratio: "50", trading_volume_24h: "3", defi_dominance: "4", top_coin_name: "X", top_coin_defi_dominance: 5 } }), "/api/v3/global": jsonRes(200, { data: { total_market_cap: { usd: 10 }, total_volume: { usd: 5 } } }) };
 delete process.env.COINGECKO_API_KEY;
 reset();
 await h("global-defi")({});
-ok(calls.length === 1 && !("x-cg-demo-api-key" in calls[0].headers), "no env key: header absent");
+ok(calls.length === 2 && calls.every((c) => !("x-cg-demo-api-key" in c.headers)), "no env key: header absent");
 ok(calls[0].headers.Accept === "application/json" && /Agent402/.test(calls[0].headers["User-Agent"]), "Accept + UA headers sent");
 ok(calls[0].signal && typeof calls[0].signal.aborted === "boolean", "AbortSignal attached");
 process.env.COINGECKO_API_KEY = " demo-key-123 ";
 reset();
 await h("global-defi")({});
-ok(calls.length === 1 && calls[0].headers["x-cg-demo-api-key"] === "demo-key-123", "env key: x-cg-demo-api-key sent (trimmed), read at call time");
+ok(calls.length === 2 && calls.every((c) => c.headers["x-cg-demo-api-key"] === "demo-key-123"), "env key: x-cg-demo-api-key sent (trimmed), read at call time");
 ok(calls[0].url.hostname === "api.coingecko.com" && calls[0].url.pathname === "/api/v3/global/decentralized_finance_defi", "fixed upstream host + path");
 if (stashed === undefined) delete process.env.COINGECKO_API_KEY; else process.env.COINGECKO_API_KEY = stashed;
 
@@ -114,18 +141,21 @@ const a1 = await h("exchange-rates")({});
 const a2 = await h("exchange-rates")({});
 ok(calls.length === 1, "cache: identical repeat makes no second fetch");
 ok(a1.cached === false && a2.cached === true && a1.fetchedAt === a2.fetchedAt, "cache: second answer flagged cached with the original fetchedAt");
-ok(a2.count === 3 && a2.rates.find((r) => r.code === "usd").perBtc === 77000, "exchange-rates: shape");
+ok(a2.base === "USD" && a2.count === 2 && a2.rates.map((r) => r.code).join() === "usd,xau" && a2.rates[0].rate === 1 && !a2.rates.some((r) => "perBtc" in r), "exchange-rates: fiat and commodity rows, each a cross per 1 USD; no per-BTC figure, no crypto row");
 const a3 = await h("exchange-rates")({ type: "fiat" });
 ok(calls.length === 1 && a3.count === 1 && a3.rates[0].code === "usd" && a3.cached === true, "exchange-rates: type filter projects from the same cached upstream answer");
 const a4 = await h("exchange-rates")({ currencies: "xau,btc" });
-ok(a4.count === 2 && a4.rates.map((r) => r.code).sort().join() === "btc,xau", "exchange-rates: currencies filter");
+ok(a4.count === 1 && a4.rates[0].code === "xau", "exchange-rates: currencies filter keeps fiat and commodity units only");
 await throws(h("exchange-rates")({ type: "metal" }), 400, "exchange-rates: bad type");
+await throws(h("exchange-rates")({ type: "crypto" }), 400, "exchange-rates: crypto rows are no longer answered", /crypto-price/);
+await throws(h("exchange-rates")({ currencies: "btc" }), 422, "exchange-rates: a list naming no fiat or commodity unit");
 clearCryptoMarketsCache();
 await h("exchange-rates")({});
 ok(calls.length === 2, "cache: cleared cache fetches again");
-// exchange-rates is computed here: every rate is quoted in the caller's base
-// through the table's BTC quotes, and a fiat pair is set against the ECB
-// reference cross (one USD-based table, kept for 30 minutes).
+// exchange-rates is computed here: every rate is a cross of two of the
+// table's quotes (the common unit cancels and is never answered), and a fiat
+// pair is set against the ECB reference cross (one USD-based table, kept for
+// 30 minutes).
 {
   const table = { rates: {
     btc: { name: "Bitcoin", unit: "BTC", value: 1, type: "crypto" }, eth: { name: "Ether", unit: "ETH", value: 32, type: "crypto" },
@@ -139,38 +169,30 @@ ok(calls.length === 2, "cache: cleared cache fetches again");
   const ecbCalls = () => calls.filter((c) => c.url.hostname === "api.frankfurter.dev");
   const row = (a, code) => a.rates.find((x) => x.code === code);
   reset(); setRoutes();
-  // No parameter: the answer this route gave before the computed fields, field
-  // for field (BTC as the base, each row's perBtc), with the new ones beside.
-  {
-    const d0 = await h("exchange-rates")({});
-    const OLD_TOP = ["source", "fetchedAt", "cached", "base", "count", "rates"], OLD_ROW = ["code", "name", "unit", "type", "perBtc"];
-    ok(OLD_TOP.every((k) => k in d0) && d0.source === "coingecko" && d0.base === "BTC" && d0.count === 7 && d0.rates.length === 7 && typeof d0.fetchedAt === "string" && d0.cached === false, `exchange-rates: with no base the answer keeps every old field, BTC as the base (${Object.keys(d0).join()})`);
-    ok(d0.rates.every((x) => OLD_ROW.every((k) => k in x) && Object.keys(x).slice(0, 5).join() === OLD_ROW.join()) && JSON.stringify(d0.rates.map((x) => [x.code, x.name, x.unit, x.type, x.perBtc])) === JSON.stringify(Object.entries(table.rates).map(([code, v]) => [code, v.name, v.unit, v.type, v.value])), "exchange-rates: each default row is the old row (code, name, unit, type, perBtc), in the table's order");
-    ok(d0.rates.every((x) => x.rate === x.perBtc) && row(d0, "btc").rate === 1, "exchange-rates: the default rate is the BTC cross, equal to perBtc");
-    ok(d0.check === "ecb-reference" && d0.referenceBase === "USD" && row(d0, "eur").referenceRate === 0.8 && row(d0, "eur").divergencePct === 6.25 && row(d0, "usd").referenceRate === 1 && row(d0, "eth").referenceRate === null, `exchange-rates: beside them, a fiat row's cross against USD is set against the ECB rate (${d0.referenceBase}, ${row(d0, "eur").divergencePct})`);
-    ok(JSON.stringify(await h("exchange-rates")({ base: "btc" })) === JSON.stringify({ ...d0, cached: true }), "exchange-rates: base=btc is the default answer");
-    reset(); setRoutes();
-  }
-  const x1 = await h("exchange-rates")({ base: "usd" });
-  ok(x1.base === "USD" && x1.referenceBase === "USD" && x1.count === 7 && row(x1, "usd").rate === 1 && row(x1, "eur").rate === 0.85 && row(x1, "eth").rate === 0.0004 && row(x1, "xau").rate === 0.00025 && row(x1, "btc").rate === 0.0000125, "exchange-rates: each rate is units of the code per 1 base (default usd), computed through the BTC quotes");
-  ok(row(x1, "eur").perBtc === 68000 && row(x1, "usd").perBtc === 80000, "exchange-rates: perBtc stays on every row");
+  const x1 = await h("exchange-rates")({});
+  ok(x1.base === "USD" && x1.referenceBase === "USD" && x1.count === 5 && row(x1, "usd").rate === 1 && row(x1, "eur").rate === 0.85 && row(x1, "xau").rate === 0.00025 && row(x1, "aed").rate === 3.6725, "exchange-rates: each rate is units of the code per 1 base (default usd), a cross of two of the table's quotes");
+  ok(!row(x1, "btc") && !row(x1, "eth") && rawKeysOf(x1).length === 0 && !/68000|80000|12000000|293800|perBtc":/.test(JSON.stringify(x1)), "exchange-rates: no crypto row and none of the table's own quotes is in the answer");
   ok(x1.check === ECB_CHECK && x1.check === "ecb-reference" && x1.referenceDate === "2026-11-20" && /European Central Bank/.test(x1.referenceSource), `exchange-rates: check names the reference, with its date and source (${x1.check})`);
-  ok(row(x1, "eur").referenceRate === 0.8 && row(x1, "eur").divergencePct === 6.25 && row(x1, "jpy").referenceRate === 160 && row(x1, "jpy").divergencePct === -6.25, `exchange-rates: a fiat row carries the ECB cross and the gap to it in percent (${row(x1, "eur").divergencePct}, ${row(x1, "jpy").divergencePct})`);
-  ok(row(x1, "usd").referenceRate === 1 && row(x1, "usd").divergencePct === 0, "exchange-rates: the base against itself is 1 with no gap");
-  ok(row(x1, "eth").referenceRate === null && row(x1, "eth").divergencePct === null && row(x1, "xau").divergencePct === null && row(x1, "aed").referenceRate === null && row(x1, "aed").rate === 3.6725, "exchange-rates: crypto, commodity and a fiat the ECB does not publish carry no reference, never a number");
+  ok(row(x1, "eur").referenceRate === 0.8 && row(x1, "eur").divergencePct === 6.25 && row(x1, "eur").agreement === "diverge" && row(x1, "jpy").referenceRate === 160 && row(x1, "jpy").divergencePct === -6.25, `exchange-rates: a fiat row carries the ECB cross, the gap to it in percent and the agreement word (${row(x1, "eur").divergencePct}, ${row(x1, "jpy").divergencePct})`);
+  ok(row(x1, "usd").referenceRate === 1 && row(x1, "usd").divergencePct === 0 && row(x1, "usd").agreement === "agree", "exchange-rates: the base against itself is 1 with no gap");
+  ok(row(x1, "xau").divergencePct === null && row(x1, "xau").agreement === null && row(x1, "aed").referenceRate === null, "exchange-rates: a commodity and a fiat the ECB does not publish carry no reference, never a number");
   ok(ecbCalls().length === 1 && ecbCalls()[0].url.searchParams.get("providers") === "ecb" && ecbCalls()[0].url.searchParams.get("base") === "USD" && !("x-cg-demo-api-key" in ecbCalls()[0].headers) && !("x-cg-pro-api-key" in ecbCalls()[0].headers), "exchange-rates: one ECB-scoped reference read, sent no market data key");
+  ok(JSON.stringify(await h("exchange-rates")({ base: "usd" })) === JSON.stringify({ ...x1, cached: true }), "exchange-rates: base=usd is the default answer");
   const x2 = await h("exchange-rates")({ base: "EUR", currencies: "usd,jpy,eth" });
-  ok(x2.base === "EUR" && x2.count === 3 && row(x2, "usd").rate === 1.1764706 && row(x2, "usd").referenceRate === 1.25 && row(x2, "jpy").referenceRate === 200 && row(x2, "jpy").divergencePct === -11.7647 && row(x2, "eth").referenceRate === null, `exchange-rates: another fiat base is crossed on both sides (${JSON.stringify(row(x2, "usd"))})`);
+  ok(x2.base === "EUR" && x2.count === 2 && row(x2, "usd").rate === 1.1764706 && row(x2, "usd").referenceRate === 1.25 && row(x2, "jpy").referenceRate === 200 && row(x2, "jpy").divergencePct === -11.7647, `exchange-rates: another fiat base is crossed on both sides (${JSON.stringify(row(x2, "usd"))})`);
   ok(calls.length === 2 && x2.cached === true, "exchange-rates: a second base reads neither upstream again");
-  const x3 = await h("exchange-rates")({ base: "eth" });
-  ok(x3.base === "ETH" && x3.check === "ecb-reference" && x3.referenceBase === "USD" && row(x3, "usd").rate === 2500 && row(x3, "eur").referenceRate === 0.8, "exchange-rates: a crypto base answers every cross, with the fiat rows checked against USD");
+  const x3 = await h("exchange-rates")({ base: "xau" });
+  ok(x3.base === "XAU" && x3.check === "ecb-reference" && x3.referenceBase === "USD" && row(x3, "usd").rate === 4000 && row(x3, "eur").referenceRate === 0.8, "exchange-rates: a commodity base answers every cross, with the fiat rows checked against USD");
   const x4 = await h("exchange-rates")({ base: "aed", type: "fiat" });
   ok(x4.check === "no-reference" && row(x4, "eur").referenceRate === null, "exchange-rates: a fiat base the ECB does not publish says no-reference");
-  await throws(h("exchange-rates")({ base: "zzz" }), 400, "exchange-rates: a base outside the table", /"base" must be a unit code/);
+  await throws(h("exchange-rates")({ base: "zzz" }), 400, "exchange-rates: a base outside the table", /"base" must be a fiat or commodity unit/);
+  await throws(h("exchange-rates")({ base: "btc" }), 400, "exchange-rates: the BTC base is withdrawn, with the tool that answers a coin's price", /crypto-price/);
+  await throws(h("exchange-rates")({ base: "BTC" }), 400, "exchange-rates: a btc base is refused with the exact fix and the accepted bases", /^use base=usd; btc is not offered as a base\. Accepted bases are fiat and commodity units \(usd, the default, eur, jpy, xau/);
+  await throws(h("exchange-rates")({ base: "eth" }), 400, "exchange-rates: a crypto base is refused");
   await throws(h("exchange-rates")({ base: "u s" }), 400, "exchange-rates: a malformed base");
   // No fiat row asked: no reference read at all.
   reset(); setRoutes();
-  const x5 = await h("exchange-rates")({ currencies: "eth,xau" });
+  const x5 = await h("exchange-rates")({ currencies: "xau" });
   ok(x5.check === "no-reference" && ecbCalls().length === 0, "exchange-rates: nothing to compare reads no reference");
   // The reference failing leaves the rates as they are, and is not retried at once.
   reset(); setRoutes(); ecb = () => jsonRes(500, "down");
@@ -182,8 +204,8 @@ ok(calls.length === 2, "cache: cleared cache fetches again");
   ok((await h("exchange-rates")({})).check === "unavailable", "exchange-rates: an empty reference answer is unavailable, never a comparison");
   const def = CRYPTO_MARKETS_TOOLS.find((t) => t.slug === "exchange-rates");
   const ex = def.discovery.output.example;
-  ok(ex.base === "BTC" && ex.referenceBase === "USD" && ex.rates.every((x) => x.rate === x.perBtc) && ex.check === "ecb-reference" && ex.rates.every((x) => "rate" in x && "referenceRate" in x && "divergencePct" in x) && ex.rates.some((x) => typeof x.divergencePct === "number"), "exchange-rates: the published example shows the computed fields");
-  ok(def.discovery.inputSchema.properties.base && /referenceRate/.test(def.description) && /European Central Bank/.test(def.description), "exchange-rates: schema lists base, description names the reference");
+  ok(ex.base === "USD" && ex.referenceBase === "USD" && ex.check === "ecb-reference" && ex.rates.every((x) => "rate" in x && "referenceRate" in x && "divergencePct" in x && "agreement" in x && x.type !== "crypto") && ex.rates.some((x) => typeof x.divergencePct === "number"), "exchange-rates: the published example shows the computed fields, fiat rows only");
+  ok(def.discovery.inputSchema.properties.base && /referenceRate/.test(def.description) && /European Central Bank/.test(def.description) && /rate:/.test(x1.method) && /perBtc/.test(x1.withdrawn), "exchange-rates: schema lists base, description names the reference, the answer states its method and what was withdrawn");
   reset();
 }
 // different query params -> different key
@@ -194,6 +216,17 @@ await h("coin-ohlc")({ coin: "bitcoin", days: 7 });
 ok(calls.length === 2 && calls[0].url.searchParams.get("days") === "1" && calls[1].url.searchParams.get("days") === "7", "cache: a different input is a different key");
 // TTL expiry honoured
 ok(__test.TTL.price === 60_000 && __test.TTL.list === 300_000 && __test.TTL.coinList === 600_000, "TTL classes: 60s prices, 5min lists, 10min coin list");
+// The source asks that a cache be refreshed at least every 24 hours: no
+// window a kit keeps one of its documents for is longer (the id lists, the
+// screens' documents and the no-data memo of coin-history included).
+{
+  const M = await import("../src/tools/crypto-markets-kit.js");
+  const S = await import("../src/tools/crypto-screens-kit.js");
+  const DAY = 86_400_000;
+  const windows = { ...__test.TTL, idList: M.ID_LIST_TTL_MS, historyMiss: M.HISTORY_MISS_TTL_MS, ...Object.fromEntries(Object.entries(S.SCREEN_TTL).map(([k, v]) => [`screen.${k}`, v])) };
+  const over = Object.entries(windows).filter(([, ms]) => !(ms > 0 && ms <= DAY));
+  ok(Object.keys(windows).length >= 12 && over.length === 0, `no cache window on the market source is longer than 24 hours (${over.map(([k, ms]) => `${k}: ${ms}`).join(", ") || `${Object.keys(windows).length} windows, longest ${Math.max(...Object.values(windows)) / 3_600_000} h`})`);
+}
 {
   reset();
   const realNow = Date.now;
@@ -216,29 +249,40 @@ ok(__test.TTL.price === 60_000 && __test.TTL.list === 300_000 && __test.TTL.coin
     "/api/v3/rwas/issuers/coinbase-ecosystem": jsonRes(200, { id: "coinbase-ecosystem", name: "Coinbase", market_cap: 9982908.5, market_cap_change_24h: 100918.3, volume_24h: 20001148, updated_at: "2026-09-02T17:00:00Z", tokens: [{ id: "nvidia-coinbase-tokenized-stock", symbol: "nvdac", name: "NVIDIA (Coinbase Tokenized Stock)", platforms: { base: "0xb20000000000000000000078ee7ce2fe4908108c", junk: null } }] }),
     "/api/v3/rwas/gold": jsonRes(200, { id: "gold", symbol: "xau", name: "Gold", asset_type: "commodity", image: { large: "https://img/gold-large.png" }, web_slug: "gold", last_updated: "2026-09-02T18:49:00Z" }),
   };
-  const l = await h("rwa-list")({ type: "commodity" });
-  ok(l.total === 3 && l.byType.stock === 1 && l.byType.etf === 1 && l.count === 1 && l.assets[0].id === "gold" && l.assets[0].symbol === "XAU", "rwa-list: type filter + counts by type + upper-cased symbol");
-  const lq = await h("rwa-list")({ q: "nvda" });
-  ok(calls.length === 1 && lq.count === 1 && lq.assets[0].id === "nvidia" && lq.cached === true, "rwa-list: q matches symbol, projected from the cached list");
-  await throws(h("rwa-list")({ type: "bond" }), 400, "rwa-list: unknown type");
+  // rwa-markets: a board computed over the rows read; `q` resolves a name or
+  // symbol against the asset list (never answered itself).
   const m = await h("rwa-markets")({ type: "stock", order: "volume_desc", perPage: 10, currency: "eur" });
   // The last markets read (a gold row also reads its reference, the exchange-rate table).
   const marketsCall = () => calls.filter((c) => c.url.pathname === "/api/v3/rwas/markets").at(-1);
   const mu = marketsCall().url.searchParams;
   ok(mu.get("vs_currency") === "eur" && mu.get("asset_type") === "stock" && mu.get("order") === "volume_desc" && mu.get("per_page") === "10" && mu.get("page") === "1", "rwa-markets: every filter rides as a query parameter");
-  ok(m.count === 1 && m.markets[0].price === 4376.6 && m.markets[0].change24hPct === 0.98698 && m.markets[0].symbol === "XAU" && m.markets[0].currency === "eur", "rwa-markets: tokenized_market_data flattened");
+  const m0 = m.markets[0];
+  ok(m.count === 1 && m0.symbol === "XAU" && m0.currency === "eur" && rawKeysOf(m).length === 0 && !/4376\.6|5219552133|557496353|4394\.94|4289\.36|42\.77|0\.98698|44135859|img\/gold/.test(JSON.stringify(m)), `rwa-markets: none of the row's own figures (price, cap, volume, range, changes, image) is in the answer (${rawKeysOf(m).join(", ") || "none"})`);
+  ok(m0.capRank === 1 && m0.capSharePct === 100 && m0.volumeSharePct === 100 && m0.turnoverPct === 10.6809 && m0.turnoverBand === "active" && m0.move24h === "flat", `rwa-markets: rank, shares of the rows read, turnover and the move band (${m0.turnoverPct}, ${m0.move24h})`);
+  ok(m0.rangePosition24hPct === 82.6 && m0.rangeWidth24hPct === 2.46 && m0.netIssuance24hPct === -0.13, `rwa-markets: the place in the 24h range, its width and net issuance (${m0.rangePosition24hPct}, ${m0.rangeWidth24hPct}, ${m0.netIssuance24hPct})`);
+  ok(m.summary.rowsRead === 1 && m.summary.hhi === 10000 && m.summary.topCapSharePct === 100 && m.summary.advancingSharePct === 100 && /netIssuance24hPct/.test(m.method) && /withdrawn/.test(m.withdrawn), "rwa-markets: the summary, the method and what was withdrawn");
   await throws(h("rwa-markets")({ order: "alphabetical" }), 400, "rwa-markets: unknown order");
   await throws(h("rwa-markets")({ perPage: 500 }), 400, "rwa-markets: perPage bound");
+  await throws(h("rwa-markets")({ type: "bond" }), 400, "rwa-markets: unknown type");
   const ids = await h("rwa-markets")({ ids: "gold,nvidia" });
   ok(marketsCall().url.searchParams.get("ids") === "gold,nvidia" && ids.ids.length === 2, "rwa-markets: ids list");
+  const mq = await h("rwa-markets")({ q: "NVDA" });
+  ok(marketsCall().url.searchParams.get("ids") === "nvidia" && mq.q === "nvda" && mq.ids.join() === "nvidia" && calls.filter((c) => c.url.pathname === "/api/v3/rwas/list").length === 1 && !("assets" in mq), "rwa-markets: q resolves a symbol to ids against the asset list (one read), and the list is not answered");
+  const mq2 = await h("rwa-markets")({ q: "gold", type: "etf" });
+  ok(marketsCall().url.searchParams.get("ids") === "spdr-gold" && mq2.ids.join() === "spdr-gold" && calls.filter((c) => c.url.pathname === "/api/v3/rwas/list").length === 1, "rwa-markets: q with a type keeps that type, from the cached list");
+  await throws(h("rwa-markets")({ q: "zzzz" }), 422, "rwa-markets: q that matches nothing", /No tokenized asset matches/);
   const a = await h("rwa-asset")({ id: "gold" });
-  ok(a.id === "gold" && a.webSlug === "gold" && a.image === "https://img/gold-large.png" && a.market?.price === 4376.6 && a.market.currency === "usd", "rwa-asset: metadata joined with its market row");
-  ok(calls.filter((c) => c.url.pathname === "/api/v3/rwas/gold").length === 1 && calls.filter((c) => c.url.pathname === "/api/v3/rwas/markets").length === 3, "rwa-asset: two upstream reads, both through the cache");
+  ok(a.id === "gold" && a.type === "commodity" && !("image" in a) && !("webSlug" in a) && a.market?.turnoverPct === 10.6809 && a.market.move24h === "flat" && a.market.netIssuance24hPct === -0.13 && Object.keys(a.market).join() === "turnoverPct,move24h,netIssuance24hPct,tracking" && rawKeysOf(a).length === 0, "rwa-asset: identity joined with a market block computed from its row; no image, no source figure");
+  ok(calls.filter((c) => c.url.pathname === "/api/v3/rwas/gold").length === 1, "rwa-asset: its metadata is read once");
   await throws(h("rwa-asset")({}), 400, "rwa-asset: id required");
-  const is = await h("rwa-issuers")({});
-  ok(is.count === 1 && is.issuers[0].id === "coinbase-ecosystem", "rwa-issuers: list");
   const one = await h("rwa-issuer")({ id: "coinbase-ecosystem" });
-  ok(one.name === "Coinbase" && one.marketCap === 9982908.5 && one.count === 1 && one.tokens[0].symbol === "NVDAC" && one.tokens[0].platforms.base === "0xb20000000000000000000078ee7ce2fe4908108c" && !("junk" in one.tokens[0].platforms), "rwa-issuer: aggregate + tokens with contracts, empty platforms dropped");
+  ok(one.name === "Coinbase" && one.count === 1 && one.tokens[0].symbol === "NVDAC" && one.tokens[0].platforms.base === "0xb20000000000000000000078ee7ce2fe4908108c" && !("junk" in one.tokens[0].platforms), "rwa-issuer: tokens with contracts, empty platforms dropped");
+  ok(rawKeysOf(one).length === 0 && !/9982908|100918|20001148/.test(JSON.stringify(one)) && one.turnoverPct === 200.3539 && one.turnoverBand === "heavy" && one.capChange24hPct === 1.02 && one.capMove24h === "up", `rwa-issuer: turnover and the cap change are computed; the totals are not answered (${one.turnoverPct}, ${one.capChange24hPct})`);
+  ok(one.platformMix.length === 1 && one.platformMix[0].platform === "base" && one.platformMix[0].tokens === 1 && one.platformMix[0].sharePct === 100 && one.multiPlatformSharePct === 0 && /platformMix/.test(one.method), "rwa-issuer: the platform mix and the method");
+  const byName = await h("rwa-issuer")({ name: "coinbase" });
+  ok(byName.id === "coinbase-ecosystem" && byName.cached === true && calls.filter((c) => c.url.pathname === "/api/v3/rwas/issuers/list").length === 1 && !("issuers" in byName), "rwa-issuer: a name resolves to its id against the issuer list (one read), and the list is not answered");
+  await throws(h("rwa-issuer")({ name: "nobody" }), 422, "rwa-issuer: a name that matches no issuer", /No issuer/);
+  await throws(h("rwa-issuer")({}), 400, "rwa-issuer: id or name required");
   routes["/api/v3/rwas/issuers/nope"] = jsonRes(404, {});
   await throws(h("rwa-issuer")({ id: "nope" }), 422, "rwa-issuer: unknown id -> 422");
   for (const t of CRYPTO_MARKETS_TOOLS.filter((x) => x.slug.startsWith("rwa-"))) ok(!/\u2014/.test(t.description) && t.discovery.output.example.source === "coingecko" && typeof t.discovery.output.example.fetchedAt === "string", `${t.slug}: description + example envelope`);
@@ -260,12 +304,13 @@ ok(__test.TTL.price === 60_000 && __test.TTL.list === 300_000 && __test.TTL.coin
   };
   const m = await h("rwa-markets")({});
   const [g, s, n] = m.markets;
-  ok(g.tracking?.reference === "XAU spot" && g.tracking.referencePrice === refOf(77000, 22.9) && g.tracking.premiumBps === premOf(3400, 77000, 22.9), `rwa-markets: tokenized gold against the troy-ounce spot rate (${JSON.stringify(g.tracking)})`);
+  ok(g.tracking?.reference === "XAU spot" && !("referencePrice" in g.tracking) && !JSON.stringify(m).includes(String(refOf(77000, 22.9))) && g.tracking.premiumBps === premOf(3400, 77000, 22.9), `rwa-markets: tokenized gold against the troy-ounce spot rate, the premium only (${JSON.stringify(g.tracking)})`);
+  ok(g.flags.includes("off-reference") && rawKeysOf(m).length === 0 && !/"price":/.test(JSON.stringify(m)), "rwa-markets: a row far from its reference is flagged; no price is answered");
   ok(s.tracking?.reference === "XAG spot" && s.tracking.premiumBps === premOf(49, 77000, 1540), `rwa-markets: tokenized silver against its spot rate (${JSON.stringify(s.tracking)})`);
   ok(n.tracking === null, "rwa-markets: a stock carries tracking null (no listed-share price is read)");
   ok(calls.filter((c) => c.url.pathname === "/api/v3/exchange_rates").length === 1, "rwa-markets: one reference read for the whole page");
   const eur = await h("rwa-markets")({ currency: "eur" });
-  ok(eur.markets[0].tracking.referencePrice === refOf(66000, 22.9) && calls.filter((c) => c.url.pathname === "/api/v3/exchange_rates").length === 1, "rwa-markets: the reference is quoted in the asked currency, from the cached table");
+  ok(eur.markets[0].tracking.premiumBps === premOf(3400, 66000, 22.9) && calls.filter((c) => c.url.pathname === "/api/v3/exchange_rates").length === 1, "rwa-markets: the reference is quoted in the asked currency, from the cached table");
   reset();
   routes = { "/api/v3/rwas/markets": jsonRes(200, [row("nvidia", "stock", 141.2)]), "/api/v3/exchange_rates": jsonRes(200, rates) };
   await h("rwa-markets")({ type: "stock" });
@@ -273,7 +318,7 @@ ok(__test.TTL.price === 60_000 && __test.TTL.list === 300_000 && __test.TTL.coin
   reset();
   routes = { "/api/v3/rwas/markets": jsonRes(200, [row("gold", "commodity", 3400)]), "/api/v3/exchange_rates": jsonRes(500, { error: "down" }) };
   const down = await h("rwa-markets")({});
-  ok(down.count === 1 && down.markets[0].price === 3400 && down.markets[0].tracking.reference === "XAU spot" && down.markets[0].tracking.referencePrice === null && down.markets[0].tracking.premiumBps === null, "rwa-markets: a reference that cannot be read leaves the market answer whole, with null figures");
+  ok(down.count === 1 && down.markets[0].turnoverPct === 100 && down.markets[0].tracking.reference === "XAU spot" && down.markets[0].tracking.premiumBps === null, "rwa-markets: a reference that cannot be read leaves the market answer whole, with null figures");
   ok(down.markets[0].tracking.referenceStatus === "rate_table_unreadable", `rwa-markets: a null reference states why (${JSON.stringify(down.markets[0].tracking)})`);
   ok(g.tracking.referenceStatus === "read" && s.tracking.referenceStatus === "read", "rwa-markets: a read reference says it was read");
   // The race that read null in a sweep: the market read takes the minute
@@ -289,7 +334,7 @@ ok(__test.TTL.price === 60_000 && __test.TTL.list === 300_000 && __test.TTL.coin
     if (prevMax == null) delete process.env.COINGECKO_MAX_PER_MIN; else process.env.COINGECKO_MAX_PER_MIN = prevMax;
     resetCgRateLimit();
     const t = raced.markets[0].tracking;
-    ok(raced.markets[0].price === 3400 && t.referencePrice === null && t.premiumBps === null && t.referenceStatus === "rate_table_unreadable", `rwa-markets: a reference read refused by the minute bucket reads null with its reason, never 0 (${JSON.stringify(t)})`);
+    ok(raced.markets[0].turnoverPct === 100 && t.premiumBps === null && t.referenceStatus === "rate_table_unreadable", `rwa-markets: a reference read refused by the minute bucket reads null with its reason, never 0 (${JSON.stringify(t)})`);
   }
   // A table row that is missing, zero or not a number is not a price.
   for (const [label, table] of [
@@ -302,9 +347,9 @@ ok(__test.TTL.price === 60_000 && __test.TTL.list === 300_000 && __test.TTL.coin
     reset();
     routes = { "/api/v3/rwas/markets": jsonRes(200, [row("gold", "commodity", 3400)]), "/api/v3/exchange_rates": jsonRes(200, table) };
     const t = (await h("rwa-markets")({})).markets[0].tracking;
-    ok(t.referencePrice === null && t.premiumBps === null && t.referenceStatus === "rate_not_listed", `rwa-markets: ${label} reads null with its reason, never 0 (${JSON.stringify(t)})`);
+    ok(t.premiumBps === null && t.referenceStatus === "rate_not_listed", `rwa-markets: ${label} reads null with its reason, never 0 (${JSON.stringify(t)})`);
   }
-  ok(rwaTracking({ id: "gold", price: 10 }, { xau: 0 }).referencePrice === null, "rwaTracking: a zero reference is no reference");
+  ok(rwaTracking({ id: "gold", price: 10 }, { xau: 0 }).premiumBps === null && rwaTracking({ id: "gold", price: 10 }, { xau: 0 }).referenceStatus === "rate_not_listed", "rwaTracking: a zero reference is no reference");
   reset();
   routes = {
     "/api/v3/rwas/gold": jsonRes(200, { id: "gold", symbol: "xau", name: "Gold", asset_type: "commodity" }),
@@ -313,7 +358,7 @@ ok(__test.TTL.price === 60_000 && __test.TTL.list === 300_000 && __test.TTL.coin
   };
   const a = await h("rwa-asset")({ id: "gold" });
   ok(a.market.tracking.premiumBps === premOf(3400, 77000, 22.9), "rwa-asset: the market row carries the same tracking");
-  ok(rwaTracking({ id: "gold", price: 10 }, null).referencePrice === null && rwaTracking({ id: "tesla", price: 10 }, { xau: 1 }) === null, "rwaTracking: no table -> null figures; no reference asset -> null");
+  ok(rwaTracking({ id: "gold", price: 10 }, null).premiumBps === null && rwaTracking({ id: "tesla", price: 10 }, { xau: 1 }) === null, "rwaTracking: no table -> null figures; no reference asset -> null");
   ok(["constructor", "toString", "__proto__"].every((id) => rwaTracking({ id, price: 10 }, { xau: 1 }) === null), "rwaTracking: an id named like an object property has no reference");
 }
 
@@ -439,8 +484,53 @@ routes = {
 };
 const tp = await h("coin-price-by-contract")({ platform: "Ethereum", contracts: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48, 0xdead", currency: "EUR" });
 ok(tp.platform === "ethereum" && tp.currency === "eur" && tp.count === 1 && tp.tokens.length === 2, "coin-price-by-contract: count = priced tokens, unknown kept as null row");
-ok(tp.tokens[0].contract === "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48" && tp.tokens[0].price === 0.91 && tp.tokens[0].change24hPct === 0.0123 && tp.tokens[0].lastUpdated === "2026-08-22T13:15:40.000Z", "coin-price-by-contract: checksummed input matches lowercase upstream key + fields");
-ok(tp.tokens[1].contract === "0xdead" && tp.tokens[1].price === null, "coin-price-by-contract: unknown contract -> null fields");
+ok(tp.tokens[0].contract === "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48" && tp.tokens[0].price === 0.91 && tp.tokens[0].lastUpdated === "2026-08-22T13:15:40.000Z", "coin-price-by-contract: checksummed input matches lowercase upstream key + fields");
+ok(tp.tokens[1].contract === "0xdead" && tp.tokens[1].price === null && tp.tokens[1].move24h === null && tp.tokens[1].stale === null, "coin-price-by-contract: unknown contract -> null fields");
+// The one figure of the source's own it keeps is the price: the market cap,
+// volume and 24h change are read into computed columns.
+ok(rawOf("coin-price-by-contract", tp).length === 0 && !/1000000000|200000000|0\.0123/.test(JSON.stringify(tp.tokens)), `coin-price-by-contract: no source figure beyond the price (${rawOf("coin-price-by-contract", tp).join(", ") || "none"})`);
+ok(tp.tokens[0].move24h === "flat" && tp.tokens[0].stale === true && Object.keys(tp.tokens[0]).join() === "contract,price,lastUpdated,stale,divergencePct,move24h", `coin-price-by-contract: the move band and staleness are computed; the row carries nothing else (${JSON.stringify(tp.tokens[0]).slice(0, 200)})`);
+ok(tp.check === "usd-only" && calls.length === 1 && /divergencePct/.test(tp.method) && /marketCap, volume24h and change24hPct/.test(tp.withdrawn) && !calls[0].url.searchParams.has("include_market_cap") && !calls[0].url.searchParams.has("include_24hr_vol"), "coin-price-by-contract: a non-USD answer says usd-only and reads no reference; the market cap and volume are no longer asked for; the method and what was withdrawn are stated");
+// In USD a token whose contract belongs to a coin the second source lists is
+// checked against that source's oracle price.
+{
+  const LINK = "0x514910771AF9Ca656af840dff83E8264EcF986CA";
+  const nowS = Math.floor(Date.now() / 1000);
+  let hlStatus = 200, listStatus = 200;
+  const setRoutes = () => { routes = {
+    "/api/v3/simple/token_price/ethereum": jsonRes(200, { [LINK.toLowerCase()]: { usd: 20.2, usd_market_cap: 1.2e10, usd_24h_vol: 6e8, usd_24h_change: 7.5, last_updated_at: nowS - 20 }, "0xbeef": { usd: 3, usd_market_cap: 5e7, usd_24h_vol: 1e5, usd_24h_change: -2, last_updated_at: nowS - 20 } }),
+    "/api/v3/coins/list": (u) => (u.searchParams.get("include_platform") === "true" && listStatus === 200 ? jsonRes(200, [{ id: "chainlink", symbol: "link", platforms: { ethereum: LINK.toLowerCase(), "": "" } }, { id: "unlisted-coin", symbol: "zz", platforms: { ethereum: "0xbeef" } }]) : jsonRes(listStatus === 200 ? 404 : listStatus, {})),
+    "/info": () => jsonRes(hlStatus, [{ universe: [{ name: "LINK" }] }, [{ oraclePx: "20", prevDayPx: "16" }]]),
+  }; };
+  const freshCheck = () => { reset(); resetPriceCheck(); __hlShared.clear(); setRoutes(); };
+  const raw = CRYPTO_MARKETS_TOOLS.find((t) => t.slug === "coin-price-by-contract").handler;
+  freshCheck();
+  resetCgRateLimit();
+  const c = await raw({ platform: "ethereum", contracts: `${LINK},0xbeef` });
+  const [link, other] = c.tokens;
+  ok(c.check === "hyperliquid-oracle" && link.divergencePct === 1 && !("coinId" in link) && !("agreement" in link) && !("referenceChange24hPct" in link) && !("ageSeconds" in link), `coin-price-by-contract: a token of a coin the second source lists is checked against its oracle price; the row carries the gap only (${c.check}, ${link.divergencePct})`);
+  ok(other.divergencePct === null && other.price === 3 && other.move24h === "down" && link.move24h === "sharp-up" && link.stale === false, "coin-price-by-contract: a token with no reference market keeps its price with a null gap");
+  ok(/^Powered by CoinGecko \(https:\/\/www\.coingecko\.com\/en\/api\)\./.test(c.credit) && /Hyperliquid/.test(c.credit) && rawOf("coin-price-by-contract", c).length === 0, `coin-price-by-contract: a checked answer credits the price source, then the second source (${c.credit})`);
+  freshCheck(); resetCgRateLimit();
+  const none = await raw({ platform: "ethereum", contracts: "0xbeef" });
+  ok(none.check === "no-reference" && none.credit === COINGECKO_CREDIT && !calls.some((x) => x.url.hostname === "api.hyperliquid.xyz"), "coin-price-by-contract: no token with a reference market reads no second source");
+  freshCheck(); listStatus = 500; setRoutes(); resetCgRateLimit();
+  const unread = await raw({ platform: "ethereum", contracts: LINK });
+  ok(unread.check === "unavailable" && unread.tokens[0].price === 20.2 && unread.tokens[0].divergencePct === null, "coin-price-by-contract: a contract list that cannot be read answers the price with check unavailable");
+  {
+    // Inside the back-off a second call (another contract, so its price is a
+    // new read) does not read the list again.
+    const listReads = () => calls.filter((x) => x.url.pathname === "/api/v3/coins/list").length;
+    const before = listReads();
+    resetCgRateLimit();
+    const again = await raw({ platform: "ethereum", contracts: "0xbeef" });
+    ok(before >= 1 && listReads() === before && again.check === "unavailable" && again.tokens[0].price === 3, `coin-price-by-contract: a contract list that could not be read is not read again inside its back-off (${before} -> ${listReads()})`);
+  }
+  freshCheck(); hlStatus = 500; setRoutes(); resetCgRateLimit();
+  const down = await raw({ platform: "ethereum", contracts: LINK });
+  ok(down.check === "unavailable" && down.tokens[0].price === 20.2 && down.credit === COINGECKO_CREDIT, "coin-price-by-contract: a second source that does not answer leaves the price whole, uncredited");
+  resetPriceCheck(); __hlShared.clear();
+}
 
 reset();
 routes = {
@@ -459,11 +549,24 @@ routes = {
 };
 const prof = await h("coin-profile")({ coin: "ethereum" });
 ok(prof.id === "ethereum" && prof.symbol === "ETH" && prof.rank === 2 && prof.currency === "usd", "coin-profile: identity");
-ok(prof.description.startsWith("Ethereum is a global, open-source platform.") && prof.description.length <= 600, "coin-profile: description whitespace-collapsed + trimmed to 600");
+ok(!("description" in prof) && !/open-source platform/.test(JSON.stringify(prof)), "coin-profile: the source's description text is not answered");
 ok(prof.categories.length === 2 && prof.platforms.length === 2 && prof.platforms.find((p) => p.platform === "base").contract === "0x42" && prof.platforms.find((p) => p.platform === "ethereum").contract === null, "coin-profile: categories filtered, platforms without the empty key");
 ok(prof.links.homepage === "https://www.ethereum.org/" && prof.links.explorers.length === 3 && prof.links.repos.length === 1 && prof.links.twitter === "ethereum" && prof.links.whitepaper === null, "coin-profile: links picked (first non-empty, top 3 explorers)");
-ok(prof.market.price === 2424.5 && prof.market.change24hPct === 1.2346 && prof.market.change7dPct === -3.1 && prof.market.ath === 4878.26 && prof.market.maxSupply === null && prof.market.lastUpdated === "2026-08-22T13:19:00.000Z", "coin-profile: market block (per-currency with scalar fallback)");
-ok(prof.sentimentUpPct === 71.4 && prof.watchlistUsers === 2200000, "coin-profile: sentiment + watchlist");
+ok(rawKeysOf(prof).length === 0 && !/2424\.5|290000000000|14000000000|2480\.1|2390\.2|1\.2346|4878\.26|0\.432979|120700000|-50\.3|71\.4|2200000/.test(JSON.stringify(prof)), `coin-profile: none of the snapshot's own figures (price, cap, volume, range, changes, ATH, ATL, supply, votes, watchers) is in the answer (${rawKeysOf(prof).join(", ") || "none"})`);
+const pm = prof.market;
+ok(pm.capTier === "top-10" && pm.sizeBand === "mega" && pm.turnoverPct === 4.8276 && pm.turnoverBand === "normal" && pm.fdvToCapRatio === 1 && pm.circulatingSharePct === 100 && pm.supplyCapped === false, `coin-profile: size, turnover, dilution and the circulating share are computed (${pm.turnoverPct}, ${pm.fdvToCapRatio}, ${pm.circulatingSharePct})`);
+ok(pm.rangePosition24hPct === 38.2 && pm.rangeWidth24hPct === 3.76 && pm.moves.d1 === "up" && pm.moves.d7 === "down" && pm.moves.d30 === "up" && pm.moves.y1 === "down" && pm.trend === "mixed", `coin-profile: the place in the 24h range and the moves as bands (${pm.rangePosition24hPct}, ${pm.rangeWidth24hPct}, ${JSON.stringify(pm.moves)})`);
+ok(pm.athDrawdownBand === "50-80% below" && pm.athAgeDays > 1700 && pm.atlMultiple === 5599.58 && pm.atlAgeDays > 3900 && pm.lastUpdated === "2026-08-22T13:19:00.000Z" && Array.isArray(pm.flags), `coin-profile: the distance below the high as a band, days since it, the multiple of the low (${pm.athDrawdownBand}, ${pm.atlMultiple})`);
+ok(prof.sentimentBand === "positive" && prof.ageDays > 4000 && /fdvToCapRatio/.test(prof.method) && /description/.test(prof.withdrawn), "coin-profile: the sentiment band, the age, the method and what was withdrawn");
+ok(profileMarket({ price: 1, marketCap: 100, fullyDilutedValuation: 300, volume24h: 0.5, ath: 20, circulatingSupply: 10, totalSupply: 40, maxSupply: 50 }).flags.join() === "dilution-overhang,thin-turnover,deep-drawdown" && profileMarket({}).turnoverPct === null && profileMarket({}).trend === null, "profileMarket: flags from the ratios; nothing known reads null, never a number");
+// The bundle's profile leg reads the same document for code in this process
+// (the figures token-diligence computes over); no route serves it.
+{
+  resetCgRateLimit();
+  const leg = await COIN_PROFILE_LEG.handler({ coin: "ethereum" });
+  ok(calls.length === 1 && leg.market.marketCap === 2.9e11 && leg.market.volume24h === 1.4e10 && leg.market.athChangePct === -50.3 && leg.symbol === "ETH" && leg.platforms.length === 2 && leg.links.homepage === "https://www.ethereum.org/", "the profile leg hands the bundle the market figures, from the cached read");
+  ok(COIN_PROFILE_LEG.price === "$0.008" && !CRYPTO_MARKETS_TOOLS.includes(COIN_PROFILE_LEG) && !("route" in COIN_PROFILE_LEG), "the profile leg is priced as coin-profile and is not a catalog entry");
+}
 
 // coin-history: one read of the series from the date to now, answered as
 // what changed since the date (no price, market cap or volume of the source).
@@ -620,25 +723,60 @@ routes = {
   },
 };
 const cats = await h("coin-categories")({ order: "MARKET_CAP_CHANGE_24H_DESC", limit: 2 });
-ok(cats.count === 2 && cats.totalCategories === 3 && cats.categories[0].rank === 1 && cats.categories[0].id === "meme-token" && cats.categories[0].marketCapChange24hPct === 7.1895 && cats.categories[0].topCoins.join() === "dogecoin,shiba-inu,memecore", "coin-categories: ranked rows, content stripped, top coin ids");
-ok(!("content" in cats.categories[0]) && cats.categories[1].topCoins.join() === "tao", "coin-categories: no content field; image-stem fallback for top coins");
+ok(cats.count === 2 && cats.totalCategories === 3 && cats.categories[0].rank === 1 && cats.categories[0].id === "meme-token" && !("topCoins" in cats.categories[0]) && !("updatedAt" in cats.categories[0]) && !/dogecoin|2026-08-22T13:18:16/.test(JSON.stringify(cats.categories)), "coin-categories: ranked rows, content stripped; the source's top-coin list and timestamp are not answered");
+ok(rawKeysOf(cats).length === 0 && !/33000000000|7\.1895|8500000000|marketCapChange24hPct":/.test(JSON.stringify(cats)), `coin-categories: no category's market cap, volume or percent change is in the answer (${rawKeysOf(cats).join(", ") || "none"})`);
+{
+  const [meme, ai] = cats.categories;
+  ok(meme.capVsLargestPct === 100 && ai.capVsLargestPct === 60.61 && meme.turnoverPct === 25.76 && meme.move24h === "sharp-up" && ai.move24h === "up", `coin-categories: size against the largest, turnover and the move band (${ai.capVsLargestPct}, ${meme.turnoverPct})`);
+  ok(meme.change24hPercentile === 100 && ai.change24hPercentile === 66.7 && meme.change24hVsMedianPct === 4.19 && ai.change24hVsMedianPct === 0, `coin-categories: percentile and gap to the median by 24h move (${meme.change24hVsMedianPct}, ${ai.change24hPercentile})`);
+  ok(meme.flags.join() === "leading" && ai.flags.join() === "leading" && /leading and lagging/.test(cats.method) && /topCoins and updatedAt/.test(cats.withdrawn), "coin-categories: the day's strongest categories are flagged; the method and what was withdrawn are stated");
+}
+ok(!("content" in cats.categories[0]) && Object.keys(cats.categories[1]).join() === "rank,id,name,capVsLargestPct,turnoverPct,move24h,change24hPercentile,change24hVsMedianPct,flags", "coin-categories: no content field; a row carries the computed columns only");
 const catsQ = await h("coin-categories")({ order: "market_cap_change_24h_desc", query: "LAYER" });
-ok(catsQ.cached === true && catsQ.count === 1 && catsQ.categories[0].id === "layer-2" && catsQ.categories[0].rank === 3 && catsQ.categories[0].topCoins.length === 0, "coin-categories: query filter keeps global rank, from cache");
+ok(catsQ.cached === true && catsQ.count === 1 && catsQ.categories[0].id === "layer-2" && catsQ.categories[0].rank === 3 && catsQ.categories[0].move24h === "flat", "coin-categories: query filter keeps global rank, from cache");
 
 reset();
-routes = { "/api/v3/global/decentralized_finance_defi": jsonRes(200, { data: { defi_market_cap: "112237506811.10075", eth_market_cap: "292876442962.28284", defi_to_eth_ratio: "38.331686303254564", trading_volume_24h: "10184726070.56023", defi_dominance: "4.156593154239217", top_coin_name: "Lido Staked Ether", top_coin_defi_dominance: 20.7086236328179 } }) };
+const defiBody = { data: { defi_market_cap: "100000000000.5", eth_market_cap: "250000000000", defi_to_eth_ratio: "39.999", trading_volume_24h: "8000000000", defi_dominance: "4.1717", top_coin_name: "Lido Staked Ether", top_coin_defi_dominance: 20.7086236328179 } };
+routes = { "/api/v3/global/decentralized_finance_defi": jsonRes(200, defiBody), "/api/v3/global": jsonRes(200, { data: { total_market_cap: { usd: 2_500_000_000_000 }, total_volume: { usd: 100_000_000_000 } } }) };
 const gd = await h("global-defi")({});
-ok(gd.defiMarketCapUsd === 112237506811.10075 && gd.defiToEthRatioPct === 38.3317 && gd.defiDominancePct === 4.1566 && gd.topCoin.name === "Lido Staked Ether" && gd.topCoin.defiDominancePct === 20.7086, "global-defi: numeric strings parsed, pcts rounded");
+ok(rawKeysOf(gd).length === 0 && !/100000000000\.5|250000000000|39\.999|4\.1717|20\.7086|defiMarketCapUsd":|defiDominancePct":/.test(JSON.stringify(gd)), `global-defi: none of the source's totals or ratios is in the answer (${rawKeysOf(gd).join(", ") || "none"})`);
+ok(gd.marketTotals === "read" && gd.defiSharePct === 4 && gd.defiToEthRatioPct === 40 && gd.defiTurnoverPct === 8 && gd.turnoverBand === "active" && gd.defiVolumeSharePct === 8 && gd.relativeTurnover === 2, `global-defi: the share of the whole market, the ETH ratio, turnover and its ratio to the market's are computed here (${gd.defiSharePct}, ${gd.defiToEthRatioPct}, ${gd.relativeTurnover})`);
+ok(gd.topCoin.name === "Lido Staked Ether" && gd.topCoin.concentration === "leading" && /defiSharePct/.test(gd.method) && /withdrawn/.test(gd.withdrawn), "global-defi: the top coin's concentration is a band; the method and what was withdrawn are stated");
+reset();
+routes = { "/api/v3/global/decentralized_finance_defi": jsonRes(200, defiBody), "/api/v3/global": jsonRes(500, {}) };
+const gdAlone = await h("global-defi")({});
+ok(gdAlone.marketTotals === "unavailable" && gdAlone.defiSharePct === null && gdAlone.relativeTurnover === null && gdAlone.defiToEthRatioPct === 40 && gdAlone.defiTurnoverPct === 8, "global-defi: without the whole-market totals the shares of the market are null and the DeFi-only figures stand");
 
 reset();
 routes = {
   "/api/v3/exchanges/kraken": jsonRes(200, { name: "Kraken", year_established: 2011, country: "United States", description: "Kraken   is\n an exchange.", url: "https://www.kraken.com/", centralized: true, trust_score: 10, trust_score_rank: 3, trade_volume_24h_btc: 31000.5, trade_volume_24h_btc_normalized: 30000.1, coins: 500, pairs: 1200, has_trading_incentive: false, twitter_handle: "krakenfx", facebook_url: "", reddit_url: null, telegram_url: "", tickers: [{}, {}, {}] }),
-  "/api/v3/exchanges": (u) => { ok(u.searchParams.get("per_page") === "2" && u.searchParams.get("page") === "3", "exchanges: per_page + page forwarded"); return jsonRes(200, [{ id: "gdax", name: "Coinbase Exchange", country: "United States", year_established: 2012, trust_score: 10, trust_score_rank: 1, trade_volume_24h_btc: 28651.7, trade_volume_24h_btc_normalized: 28651.7, centralized: true, url: "https://www.coinbase.com/" }, { id: "binance", name: "Binance", country: null, year_established: 2017, trust_score: 10, trust_score_rank: 2, trade_volume_24h_btc: 1e5, trade_volume_24h_btc_normalized: 9e4, centralized: true, url: "https://www.binance.com/" }]); },
+  "/api/v3/exchanges": (u) => { ok(u.searchParams.get("per_page") === "250" && u.searchParams.get("page") === "1", "exchanges: one read of the whole board"); return jsonRes(200, [{ id: "gdax", name: "Coinbase Exchange", country: "United States", year_established: 2012, trust_score: 10, trust_score_rank: 1, trade_volume_24h_btc: 30000.7, trade_volume_24h_btc_normalized: 30000.7, centralized: true, url: "https://www.coinbase.com/" }, { id: "binance", name: "Binance", country: null, year_established: 2017, trust_score: 7, trust_score_rank: 2, trade_volume_24h_btc: 100000.3, trade_volume_24h_btc_normalized: 60000.3, centralized: true, url: "https://www.binance.com/" }, { id: "kraken", name: "Kraken", country: "United States", year_established: 2011, trust_score: 4, trust_score_rank: 3, trade_volume_24h_btc: 31000.5, trade_volume_24h_btc_normalized: 10000, centralized: false, url: "https://www.kraken.com/" }]); },
 };
-const exl = await h("exchanges")({ limit: "2", page: "3" });
-ok(exl.mode === "list" && exl.page === 3 && exl.count === 2 && exl.exchanges[0].rank === 5 && exl.exchanges[1].rank === 6 && exl.exchanges[0].id === "gdax" && exl.exchanges[0].trustScore === 10 && exl.exchanges[1].country === null, "exchanges: list mode shape + absolute rank across pages");
+const exl = await h("exchanges")({ limit: "2", page: "1" });
+ok(exl.mode === "list" && exl.page === 1 && exl.count === 2 && exl.exchanges[0].rank === 1 && exl.exchanges[1].rank === 2 && exl.exchanges[0].id === "gdax" && exl.exchanges[1].country === null && Object.keys(exl.exchanges[0]).join() === "rank,id,name,country,yearEstablished,url,trustBand,volumeSharePct,flags", "exchanges: list mode shape, the top limit rows of the board, computed columns only");
+ok(rawKeysOf(exl).length === 0 && !/30000\.7|100000\.3|60000\.3|"trustScore":|"volume24hBtc":/.test(JSON.stringify(exl)), `exchanges: no venue's volume or trust score is in the answer (${rawKeysOf(exl).join(", ") || "none"})`);
+{
+  const [cb, bn] = exl.exchanges;
+  ok(cb.volumeSharePct === 30 && bn.volumeSharePct === 60 && !("volumeInflationPct" in bn) && bn.flags.length === 0, `exchanges: each venue's share of the board's volume (${cb.volumeSharePct}, ${bn.volumeSharePct})`);
+  ok(cb.trustBand === "high" && bn.trustBand === "medium" && cb.yearEstablished === 2012, "exchanges: the trust score is a band");
+  ok(exl.hhi === 4600 && /volumeSharePct/.test(exl.method) && /withdrawn/.test(exl.withdrawn), `exchanges: concentration over the board, the method and what was withdrawn (${exl.hhi})`);
+  const p2 = await h("exchanges")({ limit: 2, page: 2 });
+  ok(p2.count === 1 && p2.exchanges[0].id === "kraken" && p2.exchanges[0].rank === 3 && p2.exchanges[0].flags.join() === "low-trust" && p2.cached === true, "exchanges: the next page comes from the same cached board, with its absolute rank");
+}
+// The source's list carries the reported volume only (read 2026-12-01): the
+// shares are measured on it, never null for want of a normalized figure.
+{
+  const keep = routes["/api/v3/exchanges"];
+  routes["/api/v3/exchanges"] = () => jsonRes(200, [{ id: "a", name: "A", trust_score: 9, trade_volume_24h_btc: 300 }, { id: "b", name: "B", trust_score: 6, trade_volume_24h_btc: 100, trade_volume_24h_btc_normalized: null }]);
+  clearCryptoMarketsCache();
+  const rep = await h("exchanges")({ limit: 2 });
+  ok(rep.exchanges[0].volumeSharePct === 75 && rep.exchanges[1].volumeSharePct === 25 && rep.hhi === 6250 && rawKeysOf(rep).length === 0, `exchanges: a read with no normalized volume (the list as the source serves it) is measured on the reported volume, never null (${rep.exchanges[0].volumeSharePct}, ${rep.hhi})`);
+  routes["/api/v3/exchanges"] = keep;
+  clearCryptoMarketsCache();
+}
 const exp = await h("exchanges")({ exchange: "Kraken" });
-ok(exp.mode === "profile" && exp.exchange.id === "kraken" && exp.exchange.description === "Kraken is an exchange." && exp.exchange.tickerCount === 3 && exp.exchange.coinsCount === 500 && exp.exchange.links.twitter === "krakenfx" && exp.exchange.links.facebook === null && exp.exchange.volume24hBtcNormalized === 30000.1, "exchanges: profile mode shape");
+ok(exp.mode === "profile" && exp.exchange.id === "kraken" && !("description" in exp.exchange) && exp.exchange.tickerCount === 3 && exp.exchange.pairsPerCoin === 2.4 && exp.exchange.links.twitter === "krakenfx" && exp.exchange.links.facebook === null, "exchanges: profile mode shape, without the source's description");
+ok(exp.exchange.rank === 3 && exp.exchange.onBoard === true && exp.exchange.volumeSharePct === 30 && exp.exchange.centralized === true && exp.exchange.trustBand === "high" && rawKeysOf(exp).length === 0 && !/31000\.5|30000\.1/.test(JSON.stringify(exp)), `exchanges: a profile carries the venue's place on the board, computed; none of its own volume figures (${JSON.stringify(exp.exchange).slice(0, 240)})`);
 ok(!("tickers" in exp.exchange), "exchanges: profile does not relay the 70KB tickers array");
 
 reset();
@@ -648,19 +786,34 @@ routes = {
     return jsonRes(200, { name: "Binance", tickers: [
       { base: "ETH", target: "USDT", coin_id: "ethereum", target_coin_id: "tether", last: 2424.51, volume: 412000.5, converted_last: { btc: 0.0314, usd: 2424.6 }, converted_volume: { usd: 998000000 }, bid_ask_spread_percentage: 0.010004, trust_score: "green", is_anomaly: false, is_stale: false, trade_url: "https://www.binance.com/en/trade/ETH_USDT", last_traded_at: "2026-08-22T13:19:30+00:00" },
       { base: "BTC", target: "USDT", coin_id: "bitcoin", last: 77000, volume: 1, converted_last: {}, converted_volume: {}, trust_score: null, is_anomaly: true, is_stale: true },
+      { base: "ETH", target: "USDC", coin_id: "ethereum", last: 2449, volume: 800, converted_last: { usd: 2449.0 }, converted_volume: { usd: 2000000 }, bid_ask_spread_percentage: 0.5, trust_score: "yellow", is_anomaly: false, is_stale: false },
       { base: "X", target: "Y" },
     ] });
   },
 };
 const tk = await h("exchange-tickers")({ exchange: "binance", coins: "ethereum, bitcoin", page: 2, limit: 2 });
 ok(tk.exchangeName === "Binance" && tk.count === 2 && tk.coins.join() === "ethereum,bitcoin" && tk.page === 2, "exchange-tickers: limit trims, filters echoed");
-ok(tk.tickers[0].base === "ETH" && tk.tickers[0].lastUsd === 2424.6 && tk.tickers[0].lastBtc === 0.0314 && tk.tickers[0].spreadPct === 0.01 && tk.tickers[0].trustScore === "green" && tk.tickers[0].anomaly === false && tk.tickers[0].lastTradedAt === "2026-08-22T13:19:30.000Z", "exchange-tickers: ticker shape");
-ok(tk.tickers[1].lastUsd === null && tk.tickers[1].anomaly === true && tk.tickers[1].stale === true && tk.tickers[1].trustScore === null, "exchange-tickers: sparse ticker -> nulls, flags boolean");
+ok(tk.tickers[0].base === "ETH" && tk.tickers[0].trust === "green" && tk.tickers[0].anomaly === false && tk.tickers[0].lastTradedAt === "2026-08-22T13:19:30.000Z" && !("tradeUrl" in tk.tickers[0]) && !("targetCoinId" in tk.tickers[0]), "exchange-tickers: ticker shape, without the source's trade link");
+ok(tk.tickers[1].volumeSharePct === null && tk.tickers[1].anomaly === true && tk.tickers[1].stale === true && tk.tickers[1].trust === null && tk.tickers[1].flags.join() === "stale,anomaly", "exchange-tickers: sparse ticker -> nulls, flags boolean");
+ok(rawKeysOf(tk).length === 0 && !/2424\.51|412000\.5|2424\.6|998000000|0\.0314|0\.010004|77000|lastUsd":|spreadPct":/.test(JSON.stringify(tk)), `exchange-tickers: no market's price, volume or quoted spread is in the answer (${rawKeysOf(tk).join(", ") || "none"})`);
+ok(tk.tickers[0].volumeSharePct === 99.8 && tk.tickers[0].spreadBand === "tight" && tk.tickers[0].deviationVsCoinMedianBps === -50.1 && tk.tickers[0].flags.join() === "price-outlier", `exchange-tickers: share of the page's volume, the spread as a band, the price against the coin's median on the page (${tk.tickers[0].volumeSharePct}, ${tk.tickers[0].deviationVsCoinMedianBps})`);
+ok(tk.hhi === 9960 && tk.count === 2 && /deviationVsCoinMedianBps/.test(tk.method) && /withdrawn/.test(tk.withdrawn), `exchange-tickers: the concentration is computed over the whole page, not the rows returned (${tk.hhi})`);
 
 reset();
 routes = { "/api/v3/search": (u) => { ok(u.searchParams.get("query") === "usd coin", "coin-search: query forwarded (whitespace collapsed)"); return jsonRes(200, { coins: [{ id: "zzz-usdc", symbol: "zusdc", name: "Z", market_cap_rank: null }, { id: "usd-coin", symbol: "usdc", name: "USDC", market_cap_rank: 6 }, { id: "other", symbol: "o", name: "O", market_cap_rank: 900 }], exchanges: [{ id: "ex1", name: "Ex One", market_type: "spot" }], icos: [], categories: [{ id: "usdc-stablecoins", name: "USDC Stablecoins" }], nfts: [{ id: "n1", symbol: "N1", name: "NFT One" }] }); } };
 const srch = await h("coin-search")({ query: "  usd   coin ", limit: 2 });
-ok(srch.query === "usd coin" && srch.counts.coins === 2 && srch.coins[0].id === "usd-coin" && srch.coins[0].symbol === "USDC" && srch.coins[1].id === "other" && srch.counts.exchanges === 1 && srch.categories[0].id === "usdc-stablecoins" && srch.nfts[0].id === "n1", "coin-search: ranked coins (unranked last), per-group limit, groups shaped");
+ok(srch.query === "usd coin" && srch.counts.coins === 2 && srch.coins[0].id === "usd-coin" && srch.coins[0].symbol === "USDC" && srch.coins[0].capTier === "top-10" && srch.coins[0].matchType === "related" && srch.best.id === "usd-coin" && srch.best.confidence === "likely" && /matchScore/.test(srch.method) && rawKeysOf(srch).length === 0 && srch.coins[1].id === "other" && srch.counts.exchanges === 1 && srch.categories[0].id === "usdc-stablecoins" && srch.nfts[0].id === "n1", "coin-search: ranked coins (unranked last), per-group limit, groups shaped");
+
+// The match is scored here: an exact ticker outranks a larger namesake match,
+// and several coins sharing the ticker are called ambiguous.
+{
+  reset();
+  routes = { "/api/v3/search": jsonRes(200, { coins: [{ id: "pepe-fork", symbol: "pepe", name: "Pepe Fork", market_cap_rank: 800 }, { id: "pepecoin-big", symbol: "pepecoin", name: "Pepecoin", market_cap_rank: 40 }, { id: "pepe", symbol: "pepe", name: "Pepe", market_cap_rank: 30 }, { id: "x", symbol: "x", name: "The Pepe Index", market_cap_rank: 5 }], exchanges: [{ id: "pepe", name: "Pepe Swap", market_type: "spot" }] }) };
+  const s2 = await h("coin-search")({ query: "PEPE" });
+  ok(s2.coins.map((c) => c.id).join() === "pepe,pepe-fork,pepecoin-big,x" && s2.coins.map((c) => c.matchType).join() === "symbol,symbol,prefix,contains" && s2.coins[0].matchScore === 100, `coin-search: ordered by the match scored here, then by market-cap place (${s2.coins.map((c) => `${c.id}:${c.matchType}`).join()})`);
+  ok(s2.best.id === "pepe" && s2.best.confidence === "ambiguous" && s2.ambiguousSymbols === 2 && s2.exchanges[0].matchType === "id", "coin-search: several coins sharing the exact ticker read ambiguous, the largest named; other groups carry a match type");
+  ok(matchOf("usdc", { id: "usd-coin", symbol: "USDC", name: "USDC" }).matchType === "symbol" && matchOf("usd-coin", { id: "usd-coin", symbol: "USDC", name: "USDC" }).matchScore === 95 && matchOf("zzz", {}).matchType === "related", "matchOf: ticker, id and name matches, case-insensitive; nothing matching reads related");
+}
 
 // coins-list is retired (410 to coin-search, src/retired-tools.js): the kit
 // no longer serves the upstream's id list.
@@ -694,18 +847,23 @@ ok(calls.length === __test.MAX_ENTRIES + 6, "cache: bounded (oldest entry evicte
 
 // --- the coin profile does not depend on a block CoinGecko is removing --------
 // community_data and developer_data disappear from /coins/{id} on 2026-08-28.
-// Our two figures are top-level and survive; this pins that we neither ask for
+// The sentiment figure read into a band is top-level and survives; this pins that we neither ask for
 // the doomed block nor read from it.
 {
   const src = readFileSync(new URL("../src/tools/crypto-markets-kit.js", import.meta.url), "utf8");
   ok(!/community_data: "true"/.test(src), "the profile call does not request the community_data block");
   ok(!/\.community_data\b/.test(src), "no field is read out of community_data");
-  ok(/sentiment_votes_up_percentage/.test(src) && /watchlist_portfolio_users/.test(src),
-    "sentiment and watchlist come from the TOP-LEVEL fields that survive the removal");
+  ok(/sentiment_votes_up_percentage/.test(src) && !/watchlist_portfolio_users/.test(src),
+    "the sentiment band comes from the TOP-LEVEL field that survives the removal; the watchlist count is no longer read");
 }
 
 ok(answeredSlugs.size === CRYPTO_MARKETS_TOOLS.length, `every tool answered at least once here (${answeredSlugs.size}/${CRYPTO_MARKETS_TOOLS.length})`);
 ok(uncredited.length === 0, `every answer carries the CoinGecko credit with its link (${[...new Set(uncredited)].join(", ") || "all credited"})`);
+// Every answer a handler gave in this suite was read for a source figure or
+// series field, at any depth (coin-price-by-contract's price excepted).
+ok(rawAnswers.length === 0, `no handler answered a source figure or series field (${[...new Set(rawAnswers)].slice(0, 8).join("; ") || "none"})`);
+ok(rawKeysOf({ a: [{ price: 1 }], b: { marketCap: 2, deep: { bars: [] } } }).join() === "a[].price,b.marketCap,b.deep.bars", "CONTROL: the reader finds a planted source figure at its path");
+ok(rwaComputed({ id: "x", price: 1, marketCap: 100, volume24h: 0.5, change24hPct: 0, marketCapChange24hPct: 2 }, null).flags.join() === "thin-turnover,net-minting", "rwaComputed: flags from the ratios");
 for (const t of CRYPTO_MARKETS_TOOLS) ok(t.discovery.output.example.credit === COINGECKO_CREDIT, `${t.slug}: published example carries the credit`);
 
 console.log(`\n${pass} passed, ${fail} failed`);

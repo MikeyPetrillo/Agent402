@@ -36,16 +36,17 @@ export const LAZY_PACKAGES = [
   "write-excel-file", "docx", "pptxgenjs",
 ];
 
-/** The packages a tool loads on the server's MAIN thread: pdf-parse (pdf.js),
- *  music-metadata (stt-kit.js) and tesseract.js (ocr-kit.js, which starts its
- *  own workers). Every other package above is loaded only inside a worker pool
- *  (html-worker.js: jsdom, Readability, turndown; image-worker.js: jimp and the
- *  barcode decoders; pdf-worker.js: pdf-lib), each worker loading its own copy
+/** The packages a tool loads on the server's MAIN thread: tesseract.js
+ *  (ocr-kit.js, which starts its own workers). Every other package above is
+ *  loaded only inside a worker (html-worker.js: jsdom, Readability, turndown;
+ *  image-worker.js: jimp and the barcode decoders; pdf-worker.js: pdf-lib;
+ *  pdf-text-worker.js: pdf-parse with pdf.js; audio-probe-worker.js:
+ *  music-metadata), each worker loading its own copy
  *  at start, so importing one on the main thread would be a synchronous turn
  *  of the loop (jsdom alone: about 200 ms on a laptop) bought for nothing.
  *  scripts/test-lazy-deps.js checks both halves on a booted server. */
-export const MAIN_THREAD_PACKAGES = ["pdf-parse", "music-metadata", "tesseract.js"];
-const WARMERS = [loadPdfParse, loadMusicMetadata, loadTesseract];
+export const MAIN_THREAD_PACKAGES = ["tesseract.js"];
+const WARMERS = [loadTesseract];
 
 /** Load the main thread's lazy packages in the background, one at a time
  *  with a pause between them (`gapMs`, LAZY_DEPS_WARM_GAP_MS, default 1 s):

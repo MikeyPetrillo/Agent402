@@ -12,7 +12,12 @@
 // market-data source's terms allow a product that incorporates its data and
 // bar passing its own figures on, so the page names no route that returns a
 // series, prints field names and formulas but no figure, and carries the
-// source's credit with its link beside the routes.
+// source's credit with its link beside the routes. A sixth,
+// /sec-filings-and-crypto-stats-for-claude, answers "SEC filings and crypto
+// prices in Claude with no subscription" with the hosted connector and the
+// routes whose data terms clear them: the SEC filing routes and the two
+// computed crypto statistics routes above. No route that answers a market
+// price is named, so the page says statistics, not prices.
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, codeBlock } from "./ledger-chrome.js";
 import { articleDates } from "./page-dates.js";
 import { toolList } from "./pages.js";
@@ -24,17 +29,19 @@ import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { receiptsServed } from "./receipt-signing.js";
 import { connectorWires, connectorPayText } from "./connector-pay.js";
 import { FLAGSHIP_MCP_NAMES, AGENT402_MCP_VERSION } from "./mcp-flagship.js";
-import { getWalletHtml } from "./get-a-wallet.js";
+import { getWalletHtml, WALLET_SETUP_COMMAND, CLAUDE_CODE_ADD_COMMAND } from "./get-a-wallet.js";
 import { WHY_COMPARE, WHY_POINTS } from "./why.js";
 import { siteOrgRef, mppOffered } from "./site-org.js";
 import { asyncProfileOf } from "./slow-routes.js";
 import { needsAsyncOrWait } from "./slow-sync-window.js";
 import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
 import { COINGECKO_API_URL } from "./data-attribution.js";
+import { CLAUDE_NAME_NOTICE } from "./mark-notices.js";
 
 export const INSIDER_TRADES_PATH = "/insider-trades-api";
 export const CRYPTO_HISTORY_STATS_PATH = "/crypto-history-stats-api";
-export const SEARCH_LANDING_PATHS = ["/pay-per-call-api", "/paid-mcp-tools", "/compare", INSIDER_TRADES_PATH, CRYPTO_HISTORY_STATS_PATH];
+export const CLAUDE_FILINGS_PATH = "/sec-filings-and-crypto-stats-for-claude";
+export const SEARCH_LANDING_PATHS = ["/pay-per-call-api", "/paid-mcp-tools", "/compare", INSIDER_TRADES_PATH, CRYPTO_HISTORY_STATS_PATH, CLAUDE_FILINGS_PATH];
 
 const CSS = `
 .sl-wrap{max-width:900px;margin:0 auto;padding:50px 30px 64px}
@@ -135,7 +142,8 @@ ${pre(`claude mcp add --transport http agent402 ${baseUrl}/mcp`)}
 <p>In Cursor's ${c("mcp.json")}:</p>
 ${pre(`{ "mcpServers": { "agent402": { "url": "${baseUrl}/mcp" } } }`)}
 <p>The local server pays from a wallet you give it. Use a new wallet holding a few dollars of USDC, never your main wallet:</p>
-${pre(`claude mcp add agent402 -s user -e AGENT_KEY=0xYOUR_FUNDED_KEY -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`)}
+${pre(`${WALLET_SETUP_COMMAND}   # asks for the key once (hidden), stores it in the OS keychain
+${CLAUDE_CODE_ADD_COMMAND}`)}
 <p>${getWalletHtml()}</p>
 <h2>What the agent sees</h2>
 <p>${c("catalog.search")}, ${c("catalog.find")} and ${c("catalog.call")} reach every tool by task or slug, and ${c("payment.info")} says how to pay.${named.length ? ` Common tools also have their own names: ${named.length > 1 ? `${named.slice(0, -1).map(c).join(", ")} and ${c(named[named.length - 1])}` : c(named[0])}.` : ""}</p>
@@ -185,7 +193,7 @@ const routeParts = (def) => { const [method, path] = String(def.route).split(" "
 
 /** /insider-trades-api: SEC Form 4 insider trades by API, with the cheapest
  *  route that lists them and the report product that reads them. */
-export function insiderTradesApiPage(baseUrl, catalog, { storefront = humanCheckoutEnabled() } = {}) {
+export function insiderTradesApiPage(baseUrl, catalog, { storefront = humanCheckoutEnabled(), mpp = mppOffered() } = {}) {
   const list = defOf(catalog, "edgar-insider-trades");
   const report = defOf(catalog, "insider-report");
   if (!list) throw new Error("insider-trades-api: edgar-insider-trades is not in the catalog");
@@ -221,7 +229,7 @@ ${byCard ? `<p>People can buy the same report by card at <a href="/reports">Repo
 <h2>List the Form 4 filings against a company</h2>
 <p>${c(`${l.method} ${l.path}`)} costs ${esc(list.price)} a call. It takes ${or(inputFields)}, and returns the Form 4 filings where the company is the issuer.</p>
 ${pre(`curl -i "${baseUrl}${l.path}?${query}"`)}
-<p>The first answer is HTTP 402 with the price and the ways to pay. An x402 client signs the payment and sends the same request again; the answer is the list below.</p>
+<p>The first answer is HTTP 402 with the price and the ways to pay. An x402 client signs the payment and sends the same request again${mpp ? ", and an MPP client answers the same 402 with its Payment credential" : ""}; the answer is the list below.${mpp ? ` <a href="/what-is-mpp">MPP on Agent402</a> covers that path.` : ""}</p>
 ${example ? `<h2>What comes back</h2>
 <p>The top-level fields, ${or(topFields)}, name the company, the window and the source. Each row in ${c("trades")} carries ${or(rowFields)}: ${c("url")} is the filing on sec.gov, and ${c("cik")} there is the insider's own filer number. ${example.trades && Number(example.returned) > example.trades.length ? `The published example, shortened to ${example.trades.length === 1 ? "one row" : `${example.trades.length} rows`}, uses a made-up issuer, filer and accession number; a live answer names the company asked for:` : "The published example uses a made-up issuer, filer and accession number; a live answer names the company asked for:"}</p>
 ${pre(JSON.stringify(example, null, 2))}` : ""}
@@ -232,7 +240,7 @@ ${reportBlock}
 <p>Form 4 filings are public records published by the U.S. Securities and Exchange Commission on EDGAR; each row of a live answer links the filing itself, so every figure can be checked at the source. Agent402 reads them with a declared User-Agent, as SEC's access rules ask. Agent402 is not affiliated with or endorsed by the SEC.</p>
 <p>Information only, not investment advice. A Form 4 reports a trade after it happened, and says nothing about why it was made.</p>
 <h2>More</h2>
-${links([[`/tools/${list.slug}`, "Insider trades tool"], ...(report ? [[`/tools/${report.slug}`, "Insider flow report"]] : []), ...(byCard ? [["/reports", "Reports by card"]] : []), [CRYPTO_HISTORY_STATS_PATH, "Crypto history statistics"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
+${links([[`/tools/${list.slug}`, "Insider trades tool"], ...(report ? [[`/tools/${report.slug}`, "Insider flow report"]] : []), ...(byCard ? [["/reports", "Reports by card"]] : []), [CRYPTO_HISTORY_STATS_PATH, "Crypto history statistics"], [CLAUDE_FILINGS_PATH, "SEC filings in Claude"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
   return page(baseUrl, {
     path: INSIDER_TRADES_PATH,
     title: "Insider trades API: SEC Form 4 data for agents | Agent402",
@@ -316,13 +324,71 @@ ${pegBlock}${lookbackBlock}
 <p>The figures are computed from market data. Powered by <a href="${esc(COINGECKO_API_URL)}" rel="noopener">CoinGecko</a>; every answer carries the same credit. Agent402 is not affiliated with or endorsed by CoinGecko.</p>
 <p>Information only, not investment advice. A past return, drawdown or volatility describes what happened, and says nothing about what happens next.</p>
 <h2>More</h2>
-${links([[`/tools/${year.slug}`, "Token diligence tool"], ...(peg ? [[`/tools/${peg.slug}`, "Stablecoin depeg watch"]] : []), [INSIDER_TRADES_PATH, "Insider trades by API"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
+${links([[`/tools/${year.slug}`, "Token diligence tool"], ...(peg ? [[`/tools/${peg.slug}`, "Stablecoin depeg watch"]] : []), [INSIDER_TRADES_PATH, "Insider trades by API"], [CLAUDE_FILINGS_PATH, "Crypto stats in Claude"], ["/start", "First call"], ["/how-to-pay", "How to pay"]])}`;
   return page(baseUrl, {
     path: CRYPTO_HISTORY_STATS_PATH,
     title: "Crypto history stats API: return and drawdown | Agent402",
     description: "Crypto history statistics by API: one-year return, drawdown and volatility per coin, computed from a year of candles. Not a price feed. Information only.",
     h1: "Crypto history statistics by API",
     crumb: "Crypto history statistics",
+    body: bodyHtml,
+  });
+}
+
+/** /sec-filings-and-crypto-stats-for-claude: the hosted connector in Claude,
+ *  then the SEC filing routes and the computed crypto statistics routes it
+ *  reaches, each priced from the catalog. A route this boot does not serve is
+ *  left out; the page needs edgar-filings. */
+export function claudeFilingsPage(baseUrl, catalog) {
+  const filings = defOf(catalog, "edgar-filings");
+  if (!filings) throw new Error("sec-filings-and-crypto-stats-for-claude: edgar-filings is not in the catalog");
+  const c = (s) => `<code>${esc(s)}</code>`;
+  const payText = esc(connectorPayText({ code: (s) => `\u0001${s}\u0002` })).replace(/\u0001([^\u0002]*)\u0002/g, "<code>$1</code>");
+  const row = (slug, ask, what) => {
+    const d = defOf(catalog, slug);
+    if (!d) return "";
+    const r = routeParts(d);
+    return `<tr><td>${esc(ask)}</td><td data-col="Route">${c(`${r.method} ${r.path}`)}</td><td data-col="Price">${esc(d.price)}${slug === "token-diligence" ? " a coin" : ""}</td><td data-col="Answers">${esc(what)}</td></tr>`;
+  };
+  const table = (rows) => `<div style="overflow-x:auto"><table class="sl-table"><thead><tr><th scope="col">Ask Claude</th><th scope="col">Route</th><th scope="col">Price</th><th scope="col">Answers</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+  const secRows = [
+    row("edgar-filings", "The latest 10-K filings for a ticker", "recent filings by form type, newest first, each linked to its document on sec.gov"),
+    row("company-financials", "Revenue and net income for a ticker", "the latest annual and quarterly figures from its XBRL filings"),
+    row("edgar-company-facts", "A company's reported revenue over the years", "every XBRL concept it reported, or full series for the tags asked"),
+    row("edgar-insider-trades", "Insider trades for a ticker", "the Form 4 filings where the company is the issuer"),
+  ].filter(Boolean);
+  const cryptoRows = [
+    row("token-diligence", "One-year return and drawdown for a few coins", "return, largest drawdown and annualized volatility over a year, ranked"),
+    row("stablecoin-depeg-watch", "Which stablecoins left their peg this week", "distance from the peg now and the widest over 24 hours and 7 days, in basis points"),
+  ].filter(Boolean);
+  const credit = `<p class="sl-credit">Crypto statistics powered by <a href="${esc(COINGECKO_API_URL)}" rel="noopener">CoinGecko</a>.</p>`;
+  const bodyHtml = `
+<p class="sl-lead">Add one connector to Claude and ask for a company's SEC filings and financials, or a coin's one-year statistics. Each answer is one call, priced in the 402 before it runs and paid from a wallet, with no subscription and no API key.</p>
+<h2>Add the connector</h2>
+<p>In Claude Code:</p>
+${pre(`claude mcp add --transport http agent402 ${baseUrl}/mcp`)}
+<p>In Claude's apps, add a custom connector with the address ${c(`${baseUrl}/mcp`)}.</p>
+<h2>How a call is paid</h2>
+<p>${payText}</p>
+<p>${getWalletHtml()}</p>
+<h2>SEC filings</h2>
+${table(secRows)}
+<p>Claude finds each route with ${c("catalog.find")} and runs it with ${c("catalog.call")}. For Form 4 detail, see <a href="${INSIDER_TRADES_PATH}">insider trades by API</a>.</p>
+<h2>Crypto statistics</h2>
+${credit}
+${cryptoRows.length ? table(cryptoRows) : ""}
+<p>These routes answer figures computed here from market data: returns, drawdowns, volatility and deviations. They do not return a live price or a price series. The method behind each figure is on <a href="${CRYPTO_HISTORY_STATS_PATH}">crypto history statistics</a>.</p>
+<h2>Source and use</h2>
+<p>Filings are public records published by the U.S. Securities and Exchange Commission on EDGAR, read with a declared User-Agent as SEC's access rules ask; each filing row links its document on sec.gov. Agent402 is not affiliated with or endorsed by the SEC. The crypto figures are computed from market data powered by <a href="${esc(COINGECKO_API_URL)}" rel="noopener">CoinGecko</a>; Agent402 is not affiliated with or endorsed by CoinGecko. ${esc(CLAUDE_NAME_NOTICE)}</p>
+<p>Information only, not investment advice.</p>
+<h2>More</h2>
+${links([["/paid-mcp-tools", "Paid MCP tools"], [INSIDER_TRADES_PATH, "Insider trades by API"], [CRYPTO_HISTORY_STATS_PATH, "Crypto history statistics"], ["/guides/pay-for-an-api-without-signing-up", "Pay without signing up"], ["/how-to-pay", "How to pay"]])}`;
+  return page(baseUrl, {
+    path: CLAUDE_FILINGS_PATH,
+    title: "SEC filings and crypto stats in Claude | Agent402",
+    description: "Give Claude SEC filings, company financials and computed crypto statistics through one connector: each call priced in the 402, no subscription or API key.",
+    h1: "SEC filings and crypto statistics in Claude, no subscription",
+    crumb: "SEC filings in Claude",
     body: bodyHtml,
   });
 }

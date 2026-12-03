@@ -9,7 +9,7 @@
 // Dependency-free: src/payments.js, src/skills.js and the tool kits import it.
 
 // The terms behind each sentence: CoinGecko in src/tools/coingecko-rate.js;
-// Jupiter in src/tools/solana-intel-kit.js; Open-Meteo and GeoNames in
+// Open-Meteo and GeoNames in
 // src/tools/weather-kit.js; NVD in
 // src/tools/cve-kit.js; the ECB's reuse terms, which ask that the ECB be
 // cited as the source of its reference rates
@@ -42,7 +42,6 @@ import { keepAnswerCharges } from "./answer-charges.js";
 export const COINGECKO_API_URL = "https://www.coingecko.com/en/api";
 export const COINGECKO_ATTRIBUTION = `Powered by CoinGecko (${COINGECKO_API_URL}).`;
 export const COINGECKO_CREDIT = COINGECKO_ATTRIBUTION;
-export const JUPITER_ATTRIBUTION = "Powered by Jupiter.";
 export const OPEN_METEO_ATTRIBUTION = "Weather data by Open-Meteo.com (CC BY 4.0).";
 // The licence (https://open-meteo.com/en/licence) asks for a link to
 // Open-Meteo and a link to the licence next to its data: every answer of a
@@ -110,6 +109,32 @@ export const BLS_SOURCE_SENTENCE = "Source: U.S. Bureau of Labor Statistics.";
 export const NYFED_SOURCE_SENTENCE = "Source: Federal Reserve Bank of New York. Agent402 is not affiliated with the New York Fed.";
 export const CAMS_ATTRIBUTION = "Contains modified Copernicus Atmosphere Monitoring Service information (CAMS ENSEMBLE data provider).";
 export const C3S_ATTRIBUTION = "Contains modified Copernicus Climate Change Service information.";
+// CMIP6 climate model output behind Open-Meteo's Climate API (CC BY 4.0;
+// open-meteo.com/en/docs/climate-api asks for "a clear attribution to the
+// CMIP6 program as well as a reference to Open-Meteo", and the CMIP6 terms of
+// use, pcmdi.llnl.gov/CMIP6/TermsOfUse, for an acknowledgement of the World
+// Climate Research Programme and the modeling groups, who give no warranty).
+// The answer's credit says the values are aggregates made here (CC BY: changes
+// indicated); each answer names the models and their institutions beside it.
+export const CMIP6_ATTRIBUTION = "Climate model data from the CMIP6 program (CC BY 4.0).";
+export const CMIP6_CREDIT = "Climate model data from the CMIP6 program of the World Climate Research Programme (HighResMIP runs by the modeling groups named in this answer, CC BY 4.0), downscaled by Open-Meteo and aggregated by year for this answer. The modeling groups and data providers make no warranty, express or implied.";
+// Open-Meteo's flood API serves GloFAS river discharge, a product of the
+// Copernicus Emergency Management Service (open-meteo.com/en/docs/flood-api).
+// Copernicus data is free and open, commercial reuse included, with the
+// credit "Contains modified Copernicus ... information" where it is processed
+// and the clause 5.1.3 disclaimer (COPERNICUS_DISCLAIMER below).
+export const CEMS_ATTRIBUTION = "Contains modified Copernicus Emergency Management Service information (GloFAS).";
+// The marine API docs (open-meteo.com/en/docs/marine-weather-api) ask every
+// user to credit the providers of the models they use: Meteo-France's MFWAM,
+// SMOC and sea temperature ("generated using E.U. Copernicus Marine Service
+// Information"), ECMWF WAM, NOAA NCEP GFS Wave and DWD EWAM/GWAM.
+export const MARINE_ATTRIBUTION = "Wave data from Meteo-France (E.U. Copernicus Marine Service Information), ECMWF, NOAA NCEP and DWD.";
+// Open-Meteo's elevation API reads the Copernicus DEM GLO-90, whose licence
+// allows commercial use with this attribution.
+// The description carries the short sentence; every answer carries the full
+// attribution the licence words (DEM_CREDIT).
+export const DEM_ATTRIBUTION = "Elevation from the Copernicus DEM GLO-90 (European Union and ESA).";
+const DEM_LICENCE_LINE = "Produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.";
 // GeoNames (CC BY 4.0, geonames.org: "give credit to GeoNames"), the place
 // data behind Open-Meteo's geocoding API (open-meteo.com/en/docs/geocoding-api).
 export const GEONAMES_ATTRIBUTION = "Place data from GeoNames (CC BY 4.0).";
@@ -133,6 +158,16 @@ export const COPERNICUS_DISCLAIMER = "Neither the European Commission nor ECMWF 
 /** The Copernicus credit an answer carries: its sentence, then the disclaimer. */
 export const CAMS_CREDIT = `${CAMS_ATTRIBUTION} ${COPERNICUS_DISCLAIMER}`;
 export const C3S_CREDIT = `${C3S_ATTRIBUTION} ${COPERNICUS_DISCLAIMER}`;
+export const CEMS_CREDIT = `${CEMS_ATTRIBUTION} ${COPERNICUS_DISCLAIMER}`;
+// Open-Meteo's seasonal API serves ECMWF's extended-range and seasonal
+// ensembles (open-meteo.com/en/docs/seasonal-forecast-api), and its docs ask
+// for this statement on any use of them, with ECMWF's liability disclaimer.
+// The catalog text carries the short sentence; every answer carries the full
+// statement (ECMWF_CREDIT), as with CMIP6.
+export const ECMWF_ATTRIBUTION = "Based on ECMWF data (www.ecmwf.int).";
+export const ECMWF_CREDIT = "This service is based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Source www.ecmwf.int. ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.";
+export const MARINE_CREDIT = "Wave data from Meteo-France MFWAM, SMOC and sea surface temperature (generated using E.U. Copernicus Marine Service Information), ECMWF WAM, NOAA NCEP GFS Wave and DWD EWAM and GWAM. " + COPERNICUS_DISCLAIMER;
+export const DEM_CREDIT = `${DEM_LICENCE_LINE} ${COPERNICUS_DISCLAIMER}`;
 /** Both Copernicus services in one sentence, for a description whose tool serves both. */
 export const CAMS_C3S_ATTRIBUTION = "Contains modified Copernicus CAMS and C3S information.";
 
@@ -191,7 +226,6 @@ export const SOURCIFY_SIGDB_ATTRIBUTION = "Signatures from the Sourcify signatur
 /** Source key (a tool's `attribution` field) -> the sentence its terms require. */
 export const ATTRIBUTIONS = Object.freeze({
   coingecko: COINGECKO_ATTRIBUTION,
-  jupiter: JUPITER_ATTRIBUTION,
   "open-meteo": OPEN_METEO_ATTRIBUTION,
   nvd: NVD_NOTICE,
   ecb: ECB_ATTRIBUTION,
@@ -201,6 +235,11 @@ export const ATTRIBUTIONS = Object.freeze({
   nyfed: NYFED_SOURCE_SENTENCE,
   "open-meteo-cams": `${OPEN_METEO_ATTRIBUTION} ${CAMS_CREDIT}`,
   "open-meteo-c3s": `${OPEN_METEO_ATTRIBUTION} ${C3S_CREDIT}`,
+  "open-meteo-cmip6": `${OPEN_METEO_ATTRIBUTION} ${CMIP6_ATTRIBUTION}`,
+  "open-meteo-cems": `${OPEN_METEO_ATTRIBUTION} ${CEMS_CREDIT}`,
+  "open-meteo-ecmwf": `${OPEN_METEO_ATTRIBUTION} ${ECMWF_ATTRIBUTION}`,
+  "open-meteo-marine": `${OPEN_METEO_ATTRIBUTION} ${MARINE_ATTRIBUTION} ${COPERNICUS_DISCLAIMER}`,
+  "open-meteo-dem": `${OPEN_METEO_ATTRIBUTION} ${DEM_ATTRIBUTION}`,
   "open-meteo-copernicus-geonames": `${OPEN_METEO_ATTRIBUTION} ${GEONAMES_ATTRIBUTION} ${CAMS_C3S_ATTRIBUTION} ${COPERNICUS_DISCLAIMER}`,
   geonames: GEONAMES_ATTRIBUTION,
   nager: NAGER_ATTRIBUTION,
@@ -209,7 +248,12 @@ export const ATTRIBUTIONS = Object.freeze({
 });
 
 /** Every sentence the listing cut keeps when a description ends with it. */
-export const ATTRIBUTION_TAILS = Object.freeze(Object.values(ATTRIBUTIONS));
+// What a combined Open-Meteo key adds after the Open-Meteo sentence: a skill
+// pack whose tools carry two such keys prints the Open-Meteo sentence once,
+// then each key's own part (packAttributions), so each part is a tail too.
+const OPEN_METEO_LEAD = `${OPEN_METEO_ATTRIBUTION} `;
+const OPEN_METEO_PARTS = Object.values(ATTRIBUTIONS).filter((x) => x.startsWith(OPEN_METEO_LEAD)).map((x) => x.slice(OPEN_METEO_LEAD.length));
+export const ATTRIBUTION_TAILS = Object.freeze([...Object.values(ATTRIBUTIONS), ...OPEN_METEO_PARTS]);
 // Credit sentences a source's terms had us print before their current wording,
 // each with the sentence that replaced it (CoinGecko's "Data provided by",
 // replaced by its section 4.3 "Powered by"): the listing parity check
@@ -255,7 +299,14 @@ export function packAttributions(toolSlugs, toolBySlug) {
   }
   const sentences = keys.map((k) => ATTRIBUTIONS[k]);
   // A combined key holds a shorter one's sentence: keep only the longer.
-  return sentences.filter((x) => !sentences.some((y) => y !== x && y.includes(x)));
+  const kept = sentences.filter((x) => !sentences.some((y) => y !== x && y.includes(x)));
+  // Two combined Open-Meteo keys share their lead: print it once, on the first.
+  let lead = false;
+  return kept.map((x) => {
+    if (!x.startsWith(OPEN_METEO_LEAD)) return x;
+    if (!lead) { lead = true; return x; }
+    return x.slice(OPEN_METEO_LEAD.length);
+  });
 }
 
 /** `text` followed by each of `sentences` it does not already end with. */
@@ -264,6 +315,17 @@ export function withAttributions(text, sentences) {
   const tail = attributionTailOf(s) || "";
   const missing = (sentences || []).filter((x) => !tail.includes(x));
   return missing.length ? `${s} ${missing.join(" ")}` : s;
+}
+
+/** `text` with `sentence` added before the run of attribution sentences it
+ *  ends with, or at the end when it ends with none: a sentence the server adds
+ *  to a description (a slow route's run-time note) leaves a source's credit
+ *  the last thing in it, where the listing cut keeps it whole. */
+export function beforeAttributions(text, sentence) {
+  const s = String(text ?? "").trim();
+  const tail = attributionTailOf(s);
+  if (!tail) return `${s} ${sentence}`;
+  return `${s.slice(0, s.length - tail.length).trimEnd()} ${sentence} ${tail}`;
 }
 
 /** `text` with every attribution sentence taken out: the text the catalog

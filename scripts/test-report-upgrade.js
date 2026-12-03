@@ -27,6 +27,7 @@ import { monitorsPage } from "../src/monitors-page.js";
 import { reportDeliveryPage } from "../src/human-reports-page.js";
 import { buildReportReadyEmail, buildMonitorEmail } from "../src/email.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? "ok" : "NOT OK") + " - " + m); };
@@ -140,7 +141,7 @@ async function renderReport(record) {
       };
     },
   });
-  for (let i = 0; i < 100 && !dom.window.document.getElementById("report-body"); i++) await new Promise((r) => setTimeout(r, 10));
+  await waitUntil(() => dom.window.document.getElementById("report-body"), { stepMs: 10 });
   return { dom, doc: dom.window.document, posts };
 }
 const doneDomain = { status: "done", kind: "domain", slug: "domain-audit", input: "example.com", title: "example.com", report: "# Audit\n\nGrade A. [1]", sources: [], tables: [], at: "2026-08-22T00:00:00Z" };

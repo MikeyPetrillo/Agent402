@@ -12,12 +12,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const MAX = 3;
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const tmp = mkdtempSync(join(tmpdir(), "frames-bound-"));
 const srv = spawn(process.execPath, ["src/server.js"], {
@@ -35,9 +35,9 @@ srv.stdout.on("data", (d) => { log += d; });
 srv.stderr.on("data", (d) => { log += d; });
 try {
   let B = null;
-  for (let i = 0; i < 180 && !B; i++) { const m = log.match(/listening on :(\d+)/); if (m) B = `http://127.0.0.1:${m[1]}`; else await sleep(500); }
+  await waitUntil(() => { const m = log.match(/listening on :(\d+)/); if (m) B = `http://127.0.0.1:${m[1]}`; return !!m; }, { deadlineMs: 120_000, stepMs: 500 });
   if (!B) throw new Error(`server never came up:\n${log.slice(-600)}`);
-  for (let i = 0; i < 60; i++) { try { if ((await fetch(`${B}/health`)).ok) break; } catch { /* not yet */ } await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   // A body the tool refuses before any browser work (no html).
   const post = (xff) => fetch(`${B}/api/html-frames`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": xff }, body: JSON.stringify({ html: "" }) })

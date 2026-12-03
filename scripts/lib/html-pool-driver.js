@@ -6,8 +6,9 @@ import { HTML_TOOLS } from "../../src/tools/html-kit.js";
 import { htmlPoolState } from "../../src/tools/html-pool.js";
 
 const strip = HTML_TOOLS.find((t) => t.slug === "html-strip");
-// Nested tables: the slowest shape per byte for the parser (a few seconds here).
-const DEEP = "<table><tr><td>".repeat(2500) + "x";
+// Blocks nested as deep as the tools read (src/tools/html-nesting.js), many
+// times over: slow to parse (a few seconds here) and under the large-page size.
+const DEEP = ("<div>".repeat(500) + "x" + "</div>".repeat(500)).repeat(170);
 const LARGE = "<p>" + "a".repeat(1_200_000) + "</p>";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const outcome = (p) => p.then((r) => ({ ok: true, chars: r.chars }), (e) => ({ ok: false, status: e.statusCode, message: String(e.message) }));
@@ -56,6 +57,19 @@ async function run() {
       await sleep(30);
       const state = htmlPoolState();
       return { state, results: await Promise.all([a, b, small]) };
+    }
+    // Markup nested past the bound: refused before the parse (plain
+    // elements), after a stack overflow or at the time limit (formatting
+    // elements), and never when the depth is within the bound.
+    case "nesting": {
+      const md = (await import("../../src/tools/kit.js")).KIT.find((t) => t.slug === "html-to-markdown");
+      const timed = async (p) => { const t0 = performance.now(); const r = await outcome(p); return { ...r, ms: Math.round(performance.now() - t0) }; };
+      const deepDivs = await timed(strip.handler({ html: "<div>".repeat(20_000) + "x" }));
+      const deepMarkdown = await timed(md.handler({ html: "<section>".repeat(9_000) + "x" }));
+      const deepBold = await timed(md.handler({ html: "<b>".repeat(30_000) + "x" }));
+      const atBound = await timed(strip.handler({ html: "<div>".repeat(500) + "x" + "</div>".repeat(500) }));
+      const boldWithin = await timed(md.handler({ html: "<p><b>bold".repeat(2_000) }));
+      return { deepDivs, deepMarkdown, deepBold, atBound, boldWithin, state: htmlPoolState() };
     }
     // One job, then return without process.exit: the parent checks that idle
     // workers never hold the process open.

@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOutboundDestinationStore, destinationKey, destinationWord, DEFAULT_WINDOW_HOURS, DEFAULT_BURST_OVER } from "../src/outbound-destinations.js";
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -139,8 +140,8 @@ const file = join(dir, "outbound-destinations.json");
   recordOutbound({ chain: "base", payTo: "0x" + "6".repeat(40), amountAtomic: "1000", asset: "USDC", usd: 0.001, slug: "s", origin: "https://seller-b.example/", result: "undelivered", tx: null });
   recordOutbound({ chain: "base", payTo: "0x" + "7".repeat(40), amountAtomic: "1000", asset: "USDC", usd: 0.001, slug: "s", origin: "https://seller-c.example/", result: "refused", tx: null });
   recordOutbound({ chain: "base", payTo: null, amountAtomic: "1000", asset: "USDC", usd: 0.001, slug: "s", origin: null, result: "delivered", tx: null });
-  for (let i = 0; i < 50 && store.size < 2; i++) await sleep(20);
-  ok(store.size === 2, `a delivered and an undelivered payment each reach the store (${store.size})`);
+  await waitUntil(() => store.size >= 2, { stepMs: 20 });
+  ok(store.size === 2, `a delivered and an undelivered payment each reach the store inside the 60 s deadline (${store.size})`);
   await sleep(100);
   const l = await store.list();
   ok(!l.recent.some((r) => r.payTo === "0x" + "7".repeat(40)), "a released credential (refused: no debit on chain) paid nobody and records no destination");

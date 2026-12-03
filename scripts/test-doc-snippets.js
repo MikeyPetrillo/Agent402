@@ -77,7 +77,7 @@ for (const d of readdirSync(join(ROOT, "adapters"))) if (existsSync(join(ROOT, "
 for (const d of ["client", "tollbooth"]) addPackage(d);
 ok(OURS.get("agent402-function-calling")?.shape === "per-slug" && OURS.get("agent402-structured-tools")?.shape === "array" && OURS.get("agent402-stream-tools")?.shape === "keyed",
   "control: the source reader classifies per-slug, array and keyed adapters");
-ok(OURS.get("agent402-function-calling").options.join() === "baseUrl,slugs,freeOnly,fetch,maxPerCallUsd,dailyLimitUsd,maxPerHostUsd,x402Client" && OURS.get("agent402-structured-tools").options.join() === "baseUrl,fetch,fetchImpl,maxPerCallUsd,dailyLimitUsd",
+ok(OURS.get("agent402-function-calling").options.join() === "baseUrl,slugs,freeOnly,fetch,maxPerCallUsd,dailyLimitUsd,maxPerHostUsd,x402Client" && OURS.get("agent402-structured-tools").options.join() === "baseUrl,fetch,fetchImpl,maxPerCallUsd,dailyLimitUsd,x402Client",
   "control: the source reader extracts each adapter's real option names");
 ok(OURS.get("agent402-client").ctor?.includes("creditsKey") && !OURS.get("agent402-client").ctor.includes("agentKey"), "control: the Agent402 constructor options are read from source");
 
@@ -107,7 +107,7 @@ const THIRD_PARTY = {
   "viem/accounts": ["privateKeyToAccount", "generatePrivateKey"],
   "mppx/client": ["Fetch", "evm", "tempo", "Mppx"],
   "express": ["default"],
-  "node:crypto": ["createHash", "randomBytes"],
+  "node:crypto": ["createHash", "randomBytes", "createPublicKey", "verify"],
   "@coinbase/agentkit": ["AgentKit", "CdpEvmWalletProvider", "ViemWalletProvider"],
   "@coinbase/cdp-sdk/x402": ["CdpX402Client"],
   "@coinbase/x402": ["createFacilitatorConfig", "facilitator"],
@@ -198,8 +198,9 @@ for (const page of pages) {
       }
     }
     // agent402Tools calls
-    for (const c of code.matchAll(/(?:const|let)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*await\s+agent402Tools\s*\(/g)) {
-      const pkg = bound.get("agent402Tools") || null;
+    for (const c of code.matchAll(/(?:const|let)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*await\s+(?:agent402Tools|agent402Toolkit)\s*\(/g)) {
+      // agent402Toolkit is agent402-function-calling's second name for the same function.
+      const pkg = bound.get("agent402Tools") || bound.get("agent402Toolkit") || null;
       const info = pkg && OURS.get(pkg);
       if (!info?.options) { ok(false, `${page}: agent402Tools is called without an import from one of our adapter packages in the same block`); continue; }
       toolCalls++;
@@ -230,9 +231,9 @@ for (const page of pages) {
     }
     // bare option examples: agent402Tools({ key: ... }) anywhere in the block
     {
-      const pkg = bound.get("agent402Tools");
+      const pkg = bound.get("agent402Tools") || bound.get("agent402Toolkit");
       const info = pkg && OURS.get(pkg);
-      if (info?.options) for (const c of code.matchAll(/agent402Tools\s*\(\s*\{([^}]*)\}/g)) {
+      if (info?.options) for (const c of code.matchAll(/(?:agent402Tools|agent402Toolkit)\s*\(\s*\{([^}]*)\}/g)) {
         for (const k of c[1].split(",").map((x) => x.trim().split(":")[0].trim()).filter((x) => /^[A-Za-z_$][\w$]*$/.test(x))) {
           ok(info.options.includes(k), `${page}: ${pkg} agent402Tools() has option "${k}" (it reads ${info.options.join(", ")})`);
         }

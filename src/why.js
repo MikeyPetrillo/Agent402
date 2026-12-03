@@ -8,6 +8,7 @@
 // surfaces (llms.txt, MCP instructions, package READMEs) point at it, so the
 // points live in ONE place and read the same everywhere. First-party
 // claims only: no comparisons, no third-party names, evergreen "500+" counts.
+import { monitorSalesEnabled } from "./wind-down.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { esc } from "./ledger-chrome.js";
 import { routingProofSentence } from "./routing-proof.js";
@@ -24,8 +25,8 @@ export const WHY_POINTS = [
     kicker: "01 / PRICE",
     t: "Pay for usage, under a quoted ceiling.",
     h: "Pay for what the model used, with the ceiling quoted first.",
-    s: "Metered calls quote a ceiling in the 402 and settle the actual usage under it, with a receipt on each settled call.",
-    p: "On the metered gateway every 402 quotes this exact request from its own body. A wallet that can pay with the upto scheme settles the actual usage under that ceiling; provider discounts such as prompt-cache reads pass through. Every settled x402 or MPP response carries a receipt. A JSON answer bought with an EVM wallet can then be attested on Base by that same wallet: POST /api/attest with the settlement transaction writes an Ethereum Attestation Service record of the tool, the response digest and the payment, from our wallet, so an agent can prove afterwards what it acted on. Streamed and binary answers carry no digest, and wallet-scoped routes such as memory are never attested.",
+    s: "Metered calls quote a ceiling; upto settles usage plus the quote's fixed part, with a receipt on each settled call.",
+    p: "On the metered gateway every 402 quotes this exact request from its own body. A wallet that can pay with the upto scheme settles actual usage plus the per-request fixed part the quote carries, under that ceiling; provider discounts such as prompt-cache reads pass through. Every settled x402 or MPP response carries a receipt. A JSON answer bought with an EVM wallet can then be attested on Base by that same wallet: POST /api/attest with the settlement transaction writes an Ethereum Attestation Service record of the tool, the response digest and the payment, from our wallet, so an agent can prove afterwards what it acted on. Streamed and binary answers carry no digest, and wallet-scoped routes such as memory are never attested.",
     links: [["/tools/v1-chat-metered", "the metered tier"], ["/guides/openclaw-model-provider", "OpenClaw setup"]],
     more: [],
   },
@@ -64,9 +65,10 @@ export const WHY_POINTS = [
     kicker: "05 / DELIVERABLES",
     t: "Finished work, ready to use.",
     h: "Finished work, ready to use.",
-    s: "Dossiers, 13F holdings, filing reports, domain audits and deep research from live sources; monitors re-run them on change.",
-    p: `Company dossiers, insider flow, 13F holdings, filing reports, IPO digests, domain audits, token risk, deep research, market briefs, recall watch and a professional article package, grounded in live sources, most with a downloadable data appendix. Monitors check for free on a schedule and re-run the paid report when the facts change, up to ${MAX_FULL_PER_SUB_30D} full reports in any 30 days; past that a change arrives as an alert.`,
-    links: [["/reports", "report products"], ["/monitors", "monitors"]],
+    // The monitor sentences and link read the wind-down switch at render time.
+    get s() { return `Dossiers, 13F holdings, filing reports, domain audits and deep research from live sources${monitorSalesEnabled() ? "; monitors re-run them on change" : ""}.`; },
+    get p() { return `Company dossiers, insider flow, 13F holdings, filing reports, IPO digests, domain audits, token risk, deep research, market briefs, recall watch and a professional article package, grounded in live sources, most with a downloadable data appendix.${monitorSalesEnabled() ? ` Monitors check for free on a schedule and re-run the paid report when the facts change, up to ${MAX_FULL_PER_SUB_30D} full reports in any 30 days; past that a change arrives as an alert.` : ""}`; },
+    get links() { return monitorSalesEnabled() ? [["/reports", "report products"], ["/monitors", "monitors"]] : [["/reports", "report products"]]; },
     more: [],
   },
   {

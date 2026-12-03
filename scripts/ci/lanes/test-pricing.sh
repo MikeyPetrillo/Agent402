@@ -4,14 +4,12 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (96 scripts, one process each)
+# @step 1: Offline suites (105 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
 # Deterministic correctness proofs run FIRST - a flaky live upstream
 # (e.g. data.gov downtime) must never mask whether the tools actually work.
-# Ox Alpha tier (locked stealth model, zdr refusal, zero-cost clamp, reasoning floor, vanish gate - offline)
-t node scripts/test-ox-tier.js
 # Macro-kit tests (Treasury yield curve, debt + avg rates, ECB FX series, World Bank - live keyless APIs)
 t node scripts/test-macro-kit.js
 # No macro tool serves FRED data; us-macro-series and the computed tools read BLS, the New York Fed and Treasury; third-party series screened by their notes (offline)
@@ -65,6 +63,12 @@ t node scripts/test-price-by-model.js
 t node scripts/test-tts-quote-paid.js
 # Every quoted route states one floor: /api/pricing, /openapi.json, /llms-full.txt and the 402's smallest quote agree (paid boot, stub facilitator).
 t node scripts/test-quoted-from-price.js
+# A quoted route's 402 speaks of the caller's own request: its price, what the quote read from the body, and a resend-this-request call with no example body; the Bazaar extension keeps the example (paid boot, stub facilitator).
+t node scripts/test-quoted-402-own-request.js
+# One image's input tokens by model family equal the provider's published rule (tile, patch budget, high-resolution), and the prompt estimate moves by that figure per image (offline)
+t node scripts/test-image-input-tokens.js
+# What a model call carries upstream about the buyer: a chat body's own identity fields are not forwarded, the one derived id is a keyed digest holding no wallet, address or credential, and the direct upstream gets none (offline)
+t node scripts/test-upstream-buyer-identity.js
 # Bundle products: price derived per unit from the leg tools by the pack rule, quote capped, inputs refused before any read, computed rows, no partial 200 (offline, legs stubbed)
 t node scripts/test-bundle-products.js
 # Wholesale surface: v1 fields and error codes pinned, reliability bounded and honest, prices are the public ones, no licensed data listed, errorCode on tool errors (boots FREE_MODE, offline)
@@ -75,6 +79,10 @@ t node scripts/test-attribution-wording.js
 t node scripts/test-sample-reports.js
 # openFDA 404 = no matches, an empty result: recall-report must not 502 on it (offline)
 t node scripts/test-recall-nomatch.js
+# Federal contractor report: inputs, six award searches with no DUNS or address kept, fenced records, refusals before the model, product wiring (offline)
+t node scripts/test-contractor-report.js
+# The contractor report switch: off (default) unlisted on every surface, unsold, 503 not-offered with no payment challenge; on, listed and served (offline)
+t node scripts/test-contractor-report-switch.js
 # Free email alerts engine: double opt-in, signed links, change-only daily email, caps (offline)
 t node scripts/test-free-alerts.js
 t node scripts/test-free-alert-probes.js
@@ -142,10 +150,18 @@ t node scripts/test-evm-buyer-chains.js
 t node scripts/test-evm-unproven-chains.js
 # Routes that sell personal data about individuals stay listed and are never ranked, labeled eligible or paid; worker thread agrees (in-process pool + a free boot, offline)
 t node scripts/test-router-people-data.js
+# The people-data judge on the buy path: asked only for a people-adjacent listing the rule passed, adds refusals only, the rule stands when it gives no answer (offline, stubbed)
+t node scripts/test-router-people-judge.js
+# An outside answer holding a person's data is never handed on: 502 (never settled), echoes of the request never a hit, the seller barred and stored after two distinct payers, the event without the answer; general business contacts delivered; 100k hostile answers in linear time; the operator's unbar route (offline, stub payer, one free boot)
+t node scripts/test-router-people-delivery.js
+# A lead list worded as company data: each listing passes the rule on its words, the judge is asked where its words touch people, and the delivery check withholds every such answer uncharged (offline)
+t node scripts/test-router-people-company-worded.js
 # Sellers whose terms forbid passing their data on stay listed and are never labeled eligible or paid, on any chain (synthetic digests, offline, one free boot)
 t node scripts/test-router-listed-only.js
-# The personal-data classifier refuses everything the frozen main copy refused, except a phrase a list separator parts outside brackets (offline, seeded corpus)
+# The personal-data classifier refuses everything the frozen main copy refused, except a phrase a list separator parts outside brackets or a lookup reached only through a tag; reported bypasses, a person-data output fuzz, the owner's buyable listings, denied owner outputs, linear time (offline, seeded corpus)
 t node scripts/test-route-category-differential.js
+# The personal-data rule and the hand-off families against real outside listing texts, scrubbed: every verdict frozen, every difference from main reviewed (offline fixture)
+t node scripts/test-route-category-corpus.js
 # The raw-text gate before the category patterns never skips text the normalized gate would pass (offline)
 t node scripts/test-route-category-gate.js
 t node scripts/test-unproven-lane-labels.js
@@ -202,5 +218,7 @@ t node scripts/test-accept-output-schema.js
 # moved off the critical path instead, where its duration stops mattering.
 # Pricing margin invariant (worst-case upstream < price on every gateway tier, failover links included; cap-before-spend; 410 tool_gone telemetry - offline)
 t node scripts/test-pricing-margin.js
+# Pro tier margin clamp when a model's output price equals the tier's price bound: priced at the bound, clamped to the last token (offline, own fixture)
+t node scripts/test-pro-clamp-at-cap.js
 # A model whose reasoning bills outside max_tokens is quoted and clamped for it: the metered quote covers the measured token mixes at the markup (private table, offline)
 t node scripts/test-metered-uncapped-reasoning.js

@@ -253,6 +253,7 @@ export function normalizeNetwork(network) {
 }
 
 export const TEMPO_NETWORK = "eip155:4217";
+export const LIGHTNING_NETWORK = "lightning";
 export const SOLANA_NETWORK = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const TEMPO_RPC = () => (process.env.REFUND_TEMPO_RPC || process.env.TEMPO_RPC_URL || "https://rpc.tempo.xyz").trim();
@@ -260,6 +261,8 @@ const SOLANA_RPC = () => (process.env.SOLANA_RPC_URL || "https://solana-rpc.publ
 
 export function familyOf(network) {
   const n = String(network || "");
+  // Repaid in sats by the server's wallet (src/lightning-refunds.js).
+  if (n === LIGHTNING_NETWORK) return "lightning";
   // Tempo is an EVM chain id, but its own family: TIP-20 tokens, fees paid in
   // a stablecoin, its own sender. Never the generic EVM sender.
   if (n === TEMPO_NETWORK) return "tempo";
@@ -297,6 +300,10 @@ export const evmEvidenceKey = (evidence) => {
   const t = String(evidence ?? "").trim();
   return EVM_HEX_EVIDENCE.test(t) ? t.toLowerCase() : null;
 };
+export const LIGHTNING_UNCLAIMED_HOLD =
+  "Lightning payment not claimed yet - the buyer gives an invoice with the payment's preimage (POST /api/lightning/refund-claim); stays owed until then";
+export const LIGHTNING_HELD_HOLD =
+  "Lightning payment held - its proof was refused by the region check; never repaid without a person's decision (GET /__operator/lightning/held.json lists it; a person decides)";
 export const DUPLICATE_EVIDENCE_HOLD =
   "same payment as an earlier owed row (its transaction hash in another case) - refunded once under the earliest row; void this one with a note";
 
@@ -345,6 +352,8 @@ export function planRefunds(rawRows, {
   includeRepeatHangups = false,
   includeReviewHolds = false,
   senders = {},              // family -> truthy when a key+implementation exists
+  lightningClaimed = null,   // Set of payment hashes a buyer has claimed (null: not read, every Lightning row is planned)
+  lightningHeld = null,      // Set of payment hashes the server holds (a proof the region check refused): never planned
   now = Date.now(),          // the unclaimed-property hold reads the last cutoff at this time
 } = {}) {
   // Normalized ONCE at intake so familyOf, the accepts lookup and the row the
@@ -397,7 +406,12 @@ export function planRefunds(rawRows, {
     // never released by the repeat hang-up switch; its own switch, or held.
     if (!includeReviewHolds && isReviewHold(row)) { hold(REVIEW_HOLD, row); continue; }
     if (!includeRepeatHangups && !isLastingEffectHangup(row) && isRepeatHangup(row) && !(includeReviewHolds && isReviewHold(row))) { hold(REPEAT_HANGUP_HOLD, row); continue; }
-    if (!row.payer) { hold("no payer recorded - resolve manually (void with a note)", row); continue; }
+    // A Lightning payment names no payer: the buyer's claim (an invoice given
+    // with the payment's preimage) is where it is repaid, keyed on the hash.
+    const lightningRow = familyOf(row.network) === "lightning";
+    if (!row.payer && !lightningRow) { hold("no payer recorded - resolve manually (void with a note)", row); continue; }
+    if (lightningRow && lightningHeld && lightningHeld.has(String(row.evidence || "").toLowerCase())) { hold(LIGHTNING_HELD_HOLD, row); continue; }
+    if (lightningRow && lightningClaimed && !lightningClaimed.has(String(row.evidence || "").toLowerCase())) { hold(LIGHTNING_UNCLAIMED_HOLD, row); continue; }
     const usd = Number(row.priceUsd) || 0;
     if (usd <= 0) { hold("zero amount - void with a note", row); continue; }
     if (!(usd <= maxEachUsd)) { hold(`over per-refund cap $${maxEachUsd}`, row); continue; }
@@ -418,10 +432,11 @@ export function planRefunds(rawRows, {
     // to bound how much one wallet can extract per run, making the loop
     // visible (rows pile up, held, under that payer) instead of draining a
     // burner one sponsored call at a time.
-    const already = perPayer.get(row.payer) || 0;
+    const payerKey = row.payer || `lightning:${row.evidence}`;
+    const already = perPayer.get(payerKey) || 0;
     if (!(already + usd <= maxPerPayerUsd)) { hold(`per-payer cap $${maxPerPayerUsd} reached for this wallet - review before repaying more`, row); continue; }
     if (!(total + usd <= maxTotalUsd)) { hold(`deferred - run total would exceed $${maxTotalUsd}`, row); continue; }
-    perPayer.set(row.payer, already + usd);
+    perPayer.set(payerKey, already + usd);
     total += usd;
     send.push(row);
   }
@@ -925,7 +940,8 @@ export async function executeRefunds(rows, {
         continue;
       }
       log.log(`      #${row.id} inbound payment confirmed on-chain`);
-      if (screen) {
+      // A Lightning refund pays the buyer's own invoice: no address exists to screen.
+      if (screen && familyOf(row.network) !== "lightning") {
         try { await screen(row); } catch (e) {
           // A fixed reason only: the screen's own message can name a listed
           // entity, and this log is published by the workflow run.
@@ -1149,6 +1165,27 @@ export async function blockListedRefund(row, { fetchImpl = fetch } = {}) {
   return BLOCK_UNRECORDED;
 }
 
+/** A Lightning row's proof: the server holds an invoice it issued under this
+ *  payment hash, spent or paid, and the buyer's refund claim on it. */
+export async function verifyLightningClaim(row, { fetchImpl = fetch } = {}) {
+  try {
+    const r = await fetchImpl(`${TARGET}/api/lightning/refund-claim?paymentHash=${encodeURIComponent(String(row.evidence || "").toLowerCase())}`);
+    const j = await r.json();
+    return j?.claimed === true && j?.refund === "owed" ? { verified: true } : { verified: false, reason: "no buyer claim on file" };
+  } catch { return { verified: false, reason: "the claim could not be read" }; }
+}
+/** Send one claimed Lightning refund from the server's receive wallet (the
+ *  run already moved the row to sending). Returns the send's proof. */
+export async function sendLightningThroughServer(row, { fetchImpl = fetch } = {}) {
+  const r = await fetchImpl(`${TARGET}/__operator/lightning/refund-send`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ id: row.id, claimed: true }) });
+  let j = {};
+  try { j = await r.json(); } catch { /* read below */ }
+  if (r.ok && j.paid === true && j.proof) return String(j.proof);
+  const e = new Error(`lightning refund send: HTTP ${r.status}${j.error ? ` (${String(j.error).slice(0, 80)})` : ""}`);
+  if (j.nothingSent === true || r.status === 404 || r.status === 409 || r.status === 503) markPreBroadcast(e);
+  throw e;
+}
+
 /**
  * The inbound proof for a row: the rail's own check, and on Robinhood Chain a
  * row it could not prove read again for a CASHCAT payment. A CASHCAT payment
@@ -1171,12 +1208,25 @@ async function main() {
     algorand: !!(process.env.REFUND_ALGORAND_MNEMONIC || "").trim(),
     tempo: !!(process.env.REFUND_TEMPO_KEY || "").trim(),
     solana: !!(process.env.REFUND_SOLANA_KEY || "").trim(),
+    // The server's receive wallet sends; the run needs only its operator token.
+    lightning: true,
   };
   const res = await fetch(`${TARGET}/__operator/refunds.json?status=owed`, {
     headers: { Authorization: `Bearer ${TOKEN}` },
   });
   if (!res.ok) { console.error(`refunds.json HTTP ${res.status}`); process.exit(2); }
   const { refunds, totals } = await res.json();
+  // Which Lightning debts a buyer has claimed (an unclaimed one is held), and
+  // which the server holds (a proof the region check refused: never planned).
+  const lightningClaimed = new Set();
+  const lightningHeld = new Set();
+  for (const r of (refunds || []).filter((x) => familyOf(normalizeNetwork(x.network)) === "lightning")) {
+    try {
+      const c = await (await fetch(`${TARGET}/api/lightning/refund-claim?paymentHash=${encodeURIComponent(String(r.evidence || "").toLowerCase())}`)).json();
+      if (c?.held === true || c?.refund === "held") lightningHeld.add(String(r.evidence).toLowerCase());
+      else if (c?.claimed === true) lightningClaimed.add(String(r.evidence).toLowerCase());
+    } catch { /* held as unclaimed */ }
+  }
 
   // The real steps, built only for a live run with something to send.
   const deps = async () => {
@@ -1187,7 +1237,7 @@ async function main() {
     const rpcFor = (n) => proofRpcsFor(n);
     return {
       deadlineAt: STARTED_AT + TIME_BUDGET_SECONDS * 1000,
-      verifyInbound: async (row) => withCashcatProof(row, await verifyInboundPayment({
+      verifyInbound: async (row) => (familyOf(row.network) === "lightning" ? verifyLightningClaim(row) : withCashcatProof(row, await verifyInboundPayment({
         network: row.network, payer: row.payer, amountUsd: row.priceUsd,
         tx: row.evidence, createdAt: row.createdAt,
         // gateway-batched rows are proven by Gateway's transfer record.
@@ -1207,7 +1257,7 @@ async function main() {
         let last = null;
         for (const url of [rpcFor(row.network)].flat().filter(Boolean)) { try { return await verifyRpc(url, "eth_getTransactionReceipt", [tx], fetch, 10_000); } catch (e) { last = e; } }
         throw last || new Error("no RPC");
-      } }),
+      } })),
       claim: claimForSend,
       release: releaseClaim,
       // record: false - this process holds no store; a listed payee is
@@ -1234,6 +1284,7 @@ async function main() {
         if (family === "algorand") return sendAlgorand(row, prep);
         if (family === "tempo") return sendTempo(row, prep);
         if (family === "solana") return sendSolana(row, prep);
+        if (family === "lightning") return sendLightningThroughServer(row);
         throw new Error(`no sender for ${family}`);
       },
       prove: (row, tx, prep) => proveRefundSent(row, tx, { ...prep, rpcUrl: prep?.rpcUrl || rpcFor(row.network) }, { verify: verifyInboundPayment }),
@@ -1253,6 +1304,8 @@ async function main() {
       includeRepeatHangups: /^(1|true|yes)$/i.test((process.env.REFUND_INCLUDE_REPEAT_HANGUPS || "").trim()),
       includeReviewHolds: /^(1|true|yes)$/i.test((process.env.REFUND_INCLUDE_REVIEW_HOLDS || "").trim()),
       senders,
+      lightningClaimed,
+      lightningHeld,
     },
   });
   if (!out.executed) return;

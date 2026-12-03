@@ -165,7 +165,7 @@ export const EXPENSIVE_COMPOSITE_SLUGS = new Set([
   "research", "research-pro", "research-max", "dossier", "dossier-max",
   "fund-report", "fund-report-max", "domain-audit", "domain-audit-pro",
   "token-risk", "token-risk-pro",
-  "recall-report", "insider-report", "market-brief", "token-brief",
+  "recall-report", "contractor-report", "insider-report", "market-brief", "token-brief",
   // ticker-pack bundles the dossier + insider composites in one run.
   "ticker-pack",
   // filing-report reads up to 3 EDGAR documents then synthesizes; minutes long.

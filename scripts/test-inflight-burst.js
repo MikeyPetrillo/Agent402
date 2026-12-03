@@ -34,6 +34,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
 import "./lib/file-mode.js";
 import { bootPaidWires, WIRES, tallyOf, sleep } from "./lib/paid-wires-rig.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, rig = null;
 const fail = async (m) => { console.error(`FAIL - ${m}`); for (const l of (rig?.log() || "").split("\n").filter(Boolean).slice(-25)) console.error("  server:", l.slice(0, 300)); await rig?.stop().catch(() => {}); process.exit(1); };
@@ -47,11 +48,10 @@ const HARD_MAX = 10, UNREAD_MAX = 4, N_BURST = 30, N_HONEST = 20;
 const BREAKER_ENV = { GATEWAY_SETTLE_BREAKER_HARD_MAX: String(HARD_MAX), GATEWAY_SETTLE_BREAKER_WINDOW_MS: "600000" };
 const idle = async () => {
   let s = null;
-  for (let i = 0; i < 100; i++) {
+  await waitUntil(async () => {
     s = await rig.operator("/api/gateway-status");
-    if (s?.inflightCover?.runsInFlight === 0 && s?.inflightCover?.walletsInFlight === 0 && s?.settleFailures?.runsInFlightCounted === 0) return s;
-    await sleep(200);
-  }
+    return s?.inflightCover?.runsInFlight === 0 && s?.inflightCover?.walletsInFlight === 0 && s?.settleFailures?.runsInFlightCounted === 0;
+  }, { stepMs: 200 });
   return s;
 };
 
@@ -158,12 +158,14 @@ try {
     const rStray = await rig.pay(stray, SQL);
     await ok(rStray.status === 402 && rStray.json?.details?.reason === "sender-unverified" && rig.outcomesOf(lone).attempts === 0, `tempo: an access key the chain holds no record of is refused before the handler (${rStray.status}, ${rStray.json?.details?.reason})`);
     const slowKey = await rig.wallet("tempo", { accessKeyOf: lone });
-    rig.st.keyReadDelayMs = 4000;
+    // The read answers 9 s late: an answer before that (took < 8 s) can only be
+    // the server's own timeout, with room for a loaded runner.
+    rig.st.keyReadDelayMs = 9000;
     const t0 = Date.now();
     const rSlow = await rig.pay(slowKey, SQL);
     const took = Date.now() - t0;
     rig.st.keyReadDelayMs = 0;
-    await ok(rSlow.status === 503 && rSlow.json?.details?.reason === "sender-check-unavailable" && rSlow.json?.details?.charged === false && rSlow.headers.get("retry-after") === "3" && rig.outcomesOf(lone).attempts === 0 && took < 3800, `tempo: a key read that does not answer within its timeout answers 503 with Retry-After before the handler, uncharged (${rSlow.status}, ${took} ms)`);
+    await ok(rSlow.status === 503 && rSlow.json?.details?.reason === "sender-check-unavailable" && rSlow.json?.details?.charged === false && rSlow.headers.get("retry-after") === "3" && rig.outcomesOf(lone).attempts === 0 && took < 8000, `tempo: a key read that does not answer within its timeout answers 503 with Retry-After before the handler, uncharged (${rSlow.status}, ${took} ms)`);
     // ...and the same key, sent again once the read answers, is admitted.
     const again = await rig.pay(slowKey, SQL);
     await ok(again.status === 200 && rig.outcomesOf(lone).settled === 1, `tempo: the same access key sent again with the chain answering is admitted and settles (${again.status})`);
@@ -184,7 +186,7 @@ try {
       const gcred = await rig.credentialFor(genuine, SQL);
       const r0 = rig.st.keyReads;
       const fp = Promise.all(fcreds.map((c) => rig.send(SQL, c)));
-      for (let i = 0; i < 100 && rig.st.keyReads - r0 < 16; i++) await sleep(10);
+      await waitUntil(() => rig.st.keyReads - r0 >= 16, { stepMs: 10 });
       const t1 = Date.now();
       const g = await rig.send(SQL, gcred);
       const gt = Date.now() - t1;
@@ -375,7 +377,7 @@ try {
       const o = rig.outcomesOf(w);
       await ok(o.attempts === 12 && o.refused === 11, `${wire}: 12 runs covered when admitted, 11 refused for funds at settlement (${JSON.stringify(o)}; ${JSON.stringify(tallyOf(rs))})`);
       let g = null;
-      for (let i = 0; i < 25; i++) { g = await rig.operator("/api/gateway-status"); if (g.settleFailures.overrunTrips > trips) break; await sleep(200); }
+      await waitUntil(async () => (g = await rig.operator("/api/gateway-status")).settleFailures.overrunTrips > trips, { stepMs: 200 });
       trips++;
       await ok(g.settleFailures.status === "burst" && g.settleFailures.overrunTrips === trips, `${wire}: settleFailures reads burst (${g.settleFailures.status}, trips ${g.settleFailures.overrunTrips})`);
       await ok((await rig.gatewayStatus()).settleFailures.status === "burst", `${wire}: the public word reads burst`);
@@ -395,11 +397,15 @@ try {
     if (paidFirst) await rig.pay(w, SQL);
     const creds = []; for (let i = 0; i < n; i++) creds.push(await rig.credentialFor(w, CHAT));
     rig.st.llmDelayMs = 3000;
+    rig.st.llmPeak = 0;
     const c0 = rig.st.completions, t0 = Date.now();
     const rs = await Promise.all(creds.map((c) => rig.send(CHAT, c)));
     const ms = Date.now() - t0;
     rig.st.llmDelayMs = 0;
-    await ok(tallyOf(rs)[200] === n && rig.st.completions - c0 === n && rig.outcomesOf(w).settled === n + (paidFirst ? 1 : 0) && ms < 3000 + 4500, `${wire}: a funded wallet ${paidFirst ? "with a paid call" : "that has never settled"}, ${n} chat calls at once on a 3 s route: all served and paid for, in one run's time (${JSON.stringify(tallyOf(rs))}, ${ms} ms)`);
+    // "One run's time" is read from the upstream, not the clock: every call of the
+    // burst was inside the 3 s upstream at once (llmPeak === n), so none waited for
+    // another. A wall-clock bound measured this only loosely and missed under load.
+    await ok(tallyOf(rs)[200] === n && rig.st.completions - c0 === n && rig.outcomesOf(w).settled === n + (paidFirst ? 1 : 0) && rig.st.llmPeak === n, `${wire}: a funded wallet ${paidFirst ? "with a paid call" : "that has never settled"}, ${n} chat calls at once on a 3 s route: all served and paid for, all ${n} in the upstream at once (${JSON.stringify(tallyOf(rs))}, peak ${rig.st.llmPeak}, ${ms} ms)`);
   }
   {
     const w = await rig.wallet("evm"); const price = await rig.priceOf(w, SQL);
@@ -583,7 +589,9 @@ try {
     rig.fund(good, price * 8n);
     const t0 = Date.now();
     const rs = await rig.burst(good, SQL, 8);
-    await ok(tallyOf(rs)[200] === 8 && rig.peakOf(good) === 8 && Date.now() - t0 < 2500, `stellar: beside an account whose balance cannot be read, a new funded wallet's 8 calls at once are all served together (${JSON.stringify(tallyOf(rs))}, ${rig.peakOf(good)} at once, ${Date.now() - t0} ms)`);
+    // Served together is the peak (8 settling at once); the clock bound only
+    // catches a hang behind the unreadable account, so it is generous.
+    await ok(tallyOf(rs)[200] === 8 && rig.peakOf(good) === 8 && Date.now() - t0 < 15_000, `stellar: beside an account whose balance cannot be read, a new funded wallet's 8 calls at once are all served together (${JSON.stringify(tallyOf(rs))}, ${rig.peakOf(good)} at once, ${Date.now() - t0} ms)`);
     // A Solana wallet's paid record is its authority's, whichever token account pays.
     const s1 = await rig.wallet("svm"); const sp = await rig.priceOf(s1, SQL);
     rig.fund(s1, sp);

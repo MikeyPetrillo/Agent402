@@ -22,7 +22,7 @@ import { isComputePayable } from "./pow.js";
 import { responseSchemaFor } from "./openapi-schema.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { captureNote } from "./tool-output-examples.js";
-import { ledgerShell, ledgerFooterCompact, esc as ledgerEsc, breadcrumbTrail, codeBlock, sepRowCss } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc as ledgerEsc, breadcrumbTrail, codeBlock, sepRowCss, jsSrc } from "./ledger-chrome.js";
 import { getWalletShortHtml } from "./get-a-wallet.js";
 import { firstFit } from "./seo-meta.js";
 import { SKILL_PACKS, PACK_PRICE_RANGE } from "./skills.js";
@@ -39,6 +39,7 @@ import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { cashcatGuidanceSentence } from "./cashcat-accept.js";
 import { defHasLastingEffect } from "./hangup-forgiveness.js";
 import { mppOffersFor, mppRailsPhrase, mppOfferShortProse, mppOfferGateClauseIfOffered, mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
+import { mppSessionRouteOffers, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
 import { tempoOfferedFor, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { WALLET_ONLY_POLICY_REASON, powCostPhrase } from "./pow.js";
 import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence } from "./credits-sales.js";
@@ -57,8 +58,11 @@ import { toolJudgeEnabled } from "./tool-judge.js";
 import { fromPriceLabel } from "./quoted-from.js";
 import { CARD_ART_VERSION } from "./brand-mark.js";
 import { SETTLE_FIRST_SENTENCE, settleFirstClause } from "./settle-first-copy.js";
+import { PUBLIC_REFUND_STATUSES } from "./refund-status-word.js";
+import { monitorSalesEnabled } from "./wind-down.js";
 import { publicIndexNoSaleText } from "./facilitator-public-index.js";
 import { ATTRIBUTION_TAILS } from "./data-attribution.js";
+import { TOOL_LINES, TOOL_LINE_MAX_WORDS } from "./tool-lines.js";
 
 // A price in base units of an offer's token (src/base-units.js), or null
 // when the price is not a dollar figure.
@@ -161,8 +165,14 @@ export function priceWords(tool) {
   return { short: p, long: `${p} per call` };
 }
 
-/** Name for a title: parentheticals dropped first, then cut at a word. */
-function titleName(name, room) {
+// A cut name never ends on a word that leads into what was cut: a
+// preposition, article or conjunction ("against the"), or a number or range
+// ("1991-2020"), which only reads with the word after it.
+const TITLE_DANGLING_WORD = /^(?:a|an|the|and|or|nor|but|of|to|for|in|on|at|by|from|with|without|into|onto|over|under|per|via|vs|versus|against|than|as|about|across|after|before|between|through|within|its|their|your|each|every|any|no)$/i;
+const TITLE_NUMBER_WORD = /^[$]?\d[\d.,:/%\u2013-]*$/;
+/** Name for a title: parentheticals dropped first, then cut at a word, then
+ *  backed off past any dangling word the cut left at its end. */
+export function titleName(name, room) {
   let n = String(name).trim();
   if (n.length <= room) return n;
   const noParen = n.replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s+/g, " ").trim();
@@ -170,7 +180,16 @@ function titleName(name, room) {
   n = noParen || n;
   const cut = n.slice(0, room + 1);
   const ws = cut.lastIndexOf(" ");
-  return (ws > room * 0.5 ? cut.slice(0, ws) : n.slice(0, room)).replace(/[\s,;:+&\-]+$/g, "");
+  const trim = (t) => t.replace(/[\s,;:+&\-]+$/g, "");
+  let out = trim(ws > room * 0.5 ? cut.slice(0, ws) : n.slice(0, room));
+  for (let words = out.split(" "); words.length > 1; ) {
+    const last = words[words.length - 1];
+    if (!TITLE_DANGLING_WORD.test(last) && !TITLE_NUMBER_WORD.test(last)) break;
+    words.pop();
+    out = trim(words.join(" "));
+    words = out.split(" ");
+  }
+  return out;
 }
 
 /** Page title, at most 60 characters: "<Name> API - $0.001/call | Agent402",
@@ -204,6 +223,16 @@ export function firstSentence(text) {
     break;
   }
   return /[.!?]$/.test(out) ? out : `${out}.`;
+}
+
+/** The one line a directory row shows for a tool (src/tool-lines.js): the
+ *  description's first sentence when it is short, else the tool's written
+ *  line. A tool with neither shows its first sentence whole, never a cut
+ *  (scripts/test-tool-lines.js fails the catalog until it has a line). */
+export function toolLine(tool) {
+  const first = firstSentence(tool?.description);
+  if (first.trim().split(/\s+/).length <= TOOL_LINE_MAX_WORDS) return first;
+  return TOOL_LINES[tool?.slug] || first;
 }
 
 function cutAtWord(text, max) {
@@ -349,6 +378,33 @@ except urllib.error.HTTPError as e:
     print(e.code, [(a["network"], a["amount"]) for a in quote["accepts"]])  # the price, per chain, in base units`;
 }
 
+/** The tool page's run control (assets/js/tool-run.js): the published
+ *  example sent from the browser to this same origin. A proof-of-work tool
+ *  solves the challenge in the page and shows the answer; any other tool is
+ *  sent with no payment, so the answer is the route's own 402 quote: no
+ *  wallet, nothing charged. Rendered hidden, so a page without script shows
+ *  no dead button; the script unhides it. A slow route that answers 400 to a
+ *  call with neither wait header is sent Prefer: wait, as the page says. */
+export function toolRunHtml(tool, { computePayable = false } = {}) {
+  const e = ledgerEsc;
+  const req = powSnippetRequest("", tool);
+  const prefer = !computePayable && tool.runSeconds && needsAsyncOrWait(tool.asyncProfile) ? `wait=${tool.runSeconds}` : "";
+  const label = computePayable ? "Run the example" : "Request the 402 quote";
+  return `<div class="tp-run" data-tool-run hidden>
+  <button type="button" class="btn btn-secondary btn-sm" data-run-url="${e(req.url)}" data-run-method="${e(tool.method)}"${req.body != null ? ` data-run-body="${e(req.body)}"` : ""}${computePayable ? ` data-run-pow="${e(tool.slug)}"` : ""}${prefer ? ` data-run-prefer="${e(prefer)}"` : ""}>${label}</button>
+  <p class="tp-run-status" role="status" aria-live="polite"></p>
+  ${codeBlock("", { name: computePayable ? "the answer" : "the 402 quote" }).replace('<div class="ml-code"', '<div class="ml-code" data-run-out hidden')}
+</div>`;
+}
+export const TOOL_RUN_SCRIPT = () => `<script src="${jsSrc("tool-run.js")}" defer></script>`;
+const TOOL_RUN_CSS = `
+  .tp-run { margin:4px 0 13px; }
+  .tp-run[hidden], .tp-run [hidden] { display:none; }
+  .tp-run-status { color:var(--muted); font-size:var(--fs-sm); margin:8px 0 0; min-height:1em; }
+  .tp-run .ml-code pre { max-height:28em; overflow:auto; }
+  .tp-run .ml-code pre.err { color:var(--on-panel-bad); }
+  `;
+
 function curlExample(baseUrl, tool) {
   const input = tool.discovery?.input ?? {};
   if (tool.method === "GET") {
@@ -477,6 +533,18 @@ function cutWords(text, n) {
 
 /** Lead budget in prose words (scripts/test-tool-page-words.js holds every page to it). */
 export const TOOL_LEAD_MAX_WORDS = 45;
+/** The prose-word budget of a tool page's body (below the lead, less the
+ *  Details paragraph): scripts/test-tool-page-words.js holds every page to it,
+ *  and the guide links are fitted inside it. */
+export const TOOL_BODY_MAX_WORDS = 250;
+const GUIDES_SLOT = "<!--tp-guides-->";
+const GUIDES_SLOT_END = "<!--tp-column-end-->";
+
+// The guides that name a tool, supplied by the server (src/guides.js
+// guidesNaming): the guides module sits above this one in the import graph,
+// so it is handed in rather than imported. Unset, a tool page lists none.
+let toolGuidesProvider = () => [];
+export function setToolGuidesProvider(fn) { toolGuidesProvider = typeof fn === "function" ? fn : () => []; }
 
 export function toolPage(baseUrl, tool, related, { computePayable = false, powDifficulty = 0, cacheTtl = null, otherMethodRouted = false, mpp = true } = {}) {
   // MPP rides the shim, which mounts only with MPP_SECRET_KEY: a self-host
@@ -631,6 +699,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
     const lrMpp = mpp ? mppRailsPhrase(mppOffersFor({ priceUsd: priceUsdOf(tool), identityBound: false, longRunning: true })) : "";
     facts.push(`Long-running: x402 is offered on EVM chains only${lrMpp ? ` and MPP on ${e(lrMpp)}` : ""}; Tempo is not offered.`);
   }
+  // MPP sessions (src/mpp-sessions.js), where this route's 402 carries one.
+  if (mpp && mppSessionRouteOffers(tool, priceUsdOf(tool)).length) facts.push(`MPP session: pay this tool from one deposit in a payment channel on Tempo, with a signed voucher per call and no transaction per call (<a href="/guides/${MPP_SESSIONS_GUIDE_SLUG}">how sessions work</a>). A call is counted against the channel only when it answers 200.`);
   if (tool.judgedChoice && toolJudgeEnabled()) facts.push(`A judgment model picks among the shortlisted tools; the chosen tool runs unchanged, so the answer is the tool's own.`);
   if (tool.quoteRange && tool.quoteFormula) facts.push(`The quote is ${e(tool.quoteFormula)}.`);
   if (isMeteredChatSlug(tool.slug)) facts.push(e(meteredTimeoutSentence()));
@@ -652,8 +722,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
   const mcpNote = computePayable
-    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.18.0</code>.`
-    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.18.0</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
+    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.19.0</code>.`
+    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.19.0</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
 
   const aliases = (Array.isArray(tool.aliases) ? tool.aliases : []).filter((a) => a && a !== tool.slug);
   const tagsLine = (tool.tags || []).length ? (tool.tags || []).slice(0, 8).map((t) => `<code>${e(t)}</code>`).join(" ") : "";
@@ -668,6 +738,14 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
     ? `<h2 class="tp-h2">Part of these workflows</h2>
   <ul class="tp-links">${inPacks.map((p) => `<li><a href="/skills/${e(p.slug)}">${e(p.title)}</a></li>`).join("")}</ul>`
     : "";
+
+  // The guides whose text names this tool's route or page: the worked
+  // examples a reader of the tool can follow.
+  const inGuides = toolGuidesProvider(tool) || [];
+  const guideSection = (list) => (list.length
+    ? `<h2 class="tp-h2">Guides that use this tool</h2>
+  <ul class="tp-links">${list.map((g) => `<li><a href="/guides/${e(g.slug)}">${e(g.title)}</a></li>`).join("")}</ul>`
+    : "");
 
   // The label sits on the dark panel, so it takes the panel accent (lit) for both methods.
   const methodColor = "var(--accent-lit)";
@@ -738,7 +816,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   ${namesEdgar(tool) ? `<p class="tp-mark-notice" style="font-size:var(--fs-xs);color:var(--faint);margin:8px 0 0;max-width:76ch;">${e(EDGAR_MARK_NOTICE)}</p>` : ""}`
     : "";
 
-  const body = `<div class="tp-wrap">
+  const bodyNoGuides = `<div class="tp-wrap">
   ${crumbs.nav}
   <h1 class="tp-h1" title="${e(tool.name)}">${e(tool.name)}</h1>
   ${badgeHtml}
@@ -767,6 +845,7 @@ await fetch("${powSnippetRequest(baseUrl, tool).url}", { method: "${tool.method}
 
   <h2 class="tp-h2">Example request</h2>
   ${codeBlock(curlExample(baseUrl, tool), { name: "the request" })}
+  ${toolRunHtml(tool, { computePayable })}
 
   <h2 class="tp-h2">Watch a call get paid</h2>
   ${paidCallFigure({ method: tool.method, path: tool.path, price: pw.short, chains: x402RailsFor(tool).length === 1 ? railsOrFor(tool) : x402RailsFor(tool).length })}
@@ -802,12 +881,27 @@ ${computePayable ? "" : `
   ${codeBlock(pythonExample(baseUrl, tool), { name: "the Python quote" })}`}
 
   ${packsHtml}
+  ${GUIDES_SLOT}
 
   ${relatedLinks ? `<h2 class="tp-h2">Related tools</h2>
   <ul class="tp-links">${relatedLinks}</ul>` : ""}
-</div>
+</div>${GUIDES_SLOT_END}
 ${ledgerFooterCompact({ credits: creditsPay })}
-${paidCallScript()}`;
+${paidCallScript()}
+${TOOL_RUN_SCRIPT()}`;
+  // The guide links join the page only as far as its body budget allows: the
+  // column's prose below the lead, less the Details paragraph, is counted as
+  // built, and guides are added in order while the section still fits.
+  const column = bodyNoGuides.slice(0, bodyNoGuides.indexOf(GUIDES_SLOT_END));
+  const firstH2 = column.search(/<h2\b/);
+  const bodyWords = firstH2 < 0 ? 0 : proseWordCount(column.slice(firstH2).replace(/<p class="tp-sub tp-about">[\s\S]*?<\/p\s*>/i, " ").replace(GUIDES_SLOT, " ")
+    .replace(/<(pre|table|figure|nav|script|style|button)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "));
+  const fitting = [];
+  for (const g of inGuides) {
+    if (bodyWords + proseWordCount(guideSection([...fitting, g])) > TOOL_BODY_MAX_WORDS) break;
+    fitting.push(g);
+  }
+  const body = bodyNoGuides.replace(GUIDES_SLOT, guideSection(fitting)).replace(GUIDES_SLOT_END, "");
 
   return ledgerShell({
     title,
@@ -818,7 +912,7 @@ ${paidCallScript()}`;
     activePath: "/tools",
     ogImage: `${baseUrl}/tools/${tool.slug}/card.png?v=${CARD_ART_VERSION}`,
     jsonLd,
-    extraCss: TOOL_PAGE_CSS + PAID_CALL_CSS,
+    extraCss: TOOL_PAGE_CSS + PAID_CALL_CSS + TOOL_RUN_CSS,
     body,
     mpp,
   });
@@ -858,7 +952,7 @@ export function categoryPage(baseUrl, catalog, catKey) {
     itemListElement: tools.map((t, i) => ({ "@type": "ListItem", position: i + 1, name: t.name, url: `${baseUrl}/tools/${t.slug}` })),
   };
   const cards = tools.map((t) => {
-    const desc = cutAtWord(firstSentence(t.description), 120);
+    const desc = toolLine(t);
     return `<div style="background:var(--card);border:1px solid var(--hairline);padding:18px 20px;display:flex;flex-direction:column;gap:8px;min-width:0;overflow-wrap:break-word;">
   <h3 style="font-size:var(--fs-base);margin:0;"><a href="/tools/${e(t.slug)}" style="text-decoration:none;color:var(--ink);">${e(t.name)}</a></h3>
   ${ledgerPriceLine(t)}
@@ -929,14 +1023,18 @@ export function faqItems({ creditsOnSale = creditsSalesEnabled(), connector = cr
   { g: "paying", q: FAQ_FREE_Q, a: `Most pure-CPU tools are: they accept proof-of-work - a sha256 puzzle solved by your own CPU (${powCostPhrase()}) - and the hosted MCP connector runs that same set with no wallet and no signup (rate-limited). Every other tool is priced per call, at the price listed in <a href="/pricing">/pricing</a>.` },
   { g: "paying", q: FAQ_CRYPTO_Q, a: `Not to start. The free tools run with no wallet${byCard ? `, and a card buys ${byCard}` : ""}. An agent that pays per call from a wallet pays in a stablecoin: ${RAILS_SHORT}. <a href="/start#fund">/start</a> shows how to fund a wallet.` },
   { g: "paying", q: FAQ_PHONE_Q, a: `Yes. Add the Agent402 connector to Claude from your phone's browser and its tools run in the Claude app: the free tools with no wallet${viaCredits ? ", and most paid tools by card from a credits balance" : ""}. The steps are on <a href="/start#phone">/start</a>.${viaCredits ? "" : " Paid tools run from a computer with a wallet that pays per call."}` },
-  { g: "paying", q: "Do I need an account or API key?", a: `No. Nothing here has a signup. Payment - USDC, proof-of-work, or a prepaid card-credits key${creditsOnSale ? ' you bought at <a href="/credits">/credits</a>' : " you already hold"} - is the only credential, charged per call.` },
-  { g: "paying", q: "Can I pay by card instead of crypto?", a: `Yes: buy a finished report at <a href="/reports">/reports</a> (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per report"} by card, refunded if it fails) or subscribe to a monitor at <a href="/monitors">/monitors</a> (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "priced per month"} a month, cancel anytime).${creditsOnSale ? ' Prepaid credits at <a href="/credits">/credits</a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds; the unspent balance is refunded to your card on request.' : " Prepaid card credits are not on sale; a credits key bought earlier still pays any tool with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds."}` },
+  { g: "paying", q: "Do I need an account or API key?", a: creditsOnSale
+    // While credits are sold there IS a sign-in: a buyer signs in with an email
+    // before paying, and the same email opens the balance (and connects an app).
+    ? `Not to call a tool: payment - USDC, proof-of-work, or a prepaid card-credits key you bought at <a href="/credits">/credits</a> - is the only credential, charged per call. Credits are the one sign-in: you sign in with your email to buy them${connector ? ", to open your balance and to connect an MCP app to it" : " and to open your balance"}.`
+    : `No. Nothing here has a signup. Payment - USDC, proof-of-work, or a prepaid card-credits key you already hold - is the only credential, charged per call.` },
+  { g: "paying", q: "Can I pay by card instead of crypto?", a: `Yes: buy a finished report at <a href="/reports">/reports</a> (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per report"} by card, refunded if it fails)${monitorSalesEnabled() ? ` or subscribe to a monitor at <a href="/monitors">/monitors</a> (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "priced per month"} a month, cancel anytime)` : ""}.${creditsOnSale ? ' Prepaid credits at <a href="/credits">/credits</a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds; the unspent balance is refunded to your card on request.' : " Prepaid card credits are not on sale; a credits key bought earlier still pays any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds."}` },
   // DERIVED. Every figure in this answer was typed once and then outlived two
   // repricings: the pack ceiling was over ten times the real one and the card
   // range was quoted below its own floor, which a reader meets at checkout.
   { g: "paying", q: "What does it cost?", a: `Flat per-call prices from $0.001; most tools are ${TYPICAL_PRICE_RANGE.text}, premium AI and media tiers higher, skill packs ${PACK_PRICE_RANGE.text}, and report products ${agentReportPriceRange()?.text || "priced per product"} for an agent (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per product"} by card, which includes payment processing). Every price is in <a href="/api/pricing">/api/pricing</a> and quoted in each 402; the metered model route quotes each request from its body.` },
   { g: "paying", q: "Which blockchain and asset does it use?", a: `${RAILS_PAREN}. The buyer needs only the stablecoin - gas is sponsored by the facilitator on EVM chains.` },
-  { g: "paying", q: "What happens if a tool fails after I pay?", a: `Over x402 an error is not charged: settlement runs only after a successful (under-400) response. ${SETTLE_FIRST_SENTENCE} A payment final before the call runs (a Tempo push transfer over MPP) is recorded when the call fails and repaid on chain; look one up with <code>GET /api/refunds/lookup?tx=&lt;hash&gt;</code>. A few tools charge a partial result by design and say so in their description.` },
+  { g: "paying", q: "What happens if a tool fails after I pay?", a: `Over x402 an error is not charged: settlement runs only after a successful (under-400) response. ${SETTLE_FIRST_SENTENCE} A payment final before the call runs (a Tempo push transfer over MPP) is recorded when the call fails and repaid on chain; look one up with <code>GET /api/refunds/lookup?tx=&lt;hash&gt;</code>. Its <code>status</code> reads ${PUBLIC_REFUND_STATUSES.map((w) => `<code>${w}</code>`).join(", ")}, or <code>none</code> when no refund is recorded; <code>remitted</code> means the refund went unclaimed for three years and was paid to North Carolina's unclaimed property program, where the owner can claim it. A few tools charge a partial result by design and say so in their description.` },
   { g: "protocols", q: "What is x402?", a: 'An open HTTP payment standard built on the 402 Payment Required status code, for machine-to-machine pay-per-call payments in stablecoins, with settlement infrastructure from Coinbase. How a paid request works here: <a href="/what-is-x402">x402 and MPP on Agent402</a>.' },
   { g: "protocols", q: "What is MPP, and does Agent402 support it?", a: 'Yes. MPP (Machine Payments Protocol) carries the same pay-per-call handshake in HTTP&rsquo;s standard auth headers. Every paid endpoint accepts its evm method, and most also accept its tempo method (memory and the long-running report routes take evm only), at the same URL and price. Header by header: <a href="/what-is-x402#compare">the comparison table</a>; how a payment works here: <a href="/what-is-mpp">MPP on Agent402</a>.' },
   { g: "models", q: "Does using this spend my AI tokens?", a: "No. You never hand us a model key; a model we run is billed to us and priced into the call. Most of the catalog is deterministic code (parsers, hashes, math, a real browser). The model-backed ones are named: the /v1 gateway tiers, the report products, Decide (<code>/api/decide</code>), the router's judgment model, and the image, speech, transcription, embedding and AI-answer tools." },
@@ -1151,7 +1249,7 @@ export function openapiSpec(baseUrl, catalog) {
     // also accepted; stripe only at or above the card minimum; nothing when a
     // method is switched off). The prose clause and x-payment-info both read it.
     const toolPriceUsd = Number(String(tool.price ?? "").replace(/[^0-9.]/g, "")) || 0;
-    const mppOffers = mppOffersFor({ priceUsd: toolPriceUsd, identityBound: tool.identityBound, longRunning: tool.longRunning });
+    const mppOffers = mppOffersFor({ priceUsd: toolPriceUsd, identityBound: tool.identityBound, longRunning: tool.longRunning, slug: tool.slug, paysThirdParty: paysThirdParty(tool), metered: tool.quoteRange != null || typeof tool.quote === "function", def: tool });
     const mppRails = mppRailsPhrase(mppOffers);
     const op = {
       operationId: `${tool.slug}${method === "GET" ? "Get" : ""}`,
@@ -1212,7 +1310,7 @@ export function openapiSpec(baseUrl, catalog) {
         const premium = premiumUsdByNetworkName();
         // The route's MPP offers, computed once above from the 402's own predicates.
         const mpp = mppOffers;
-        const firstOf = (m) => mpp.find((o) => o.method === m);
+        const firstOf = (m) => mpp.find((o) => o.method === m && o.intent === "charge");
         return {
           // STRUCTURED protocol objects, not bare strings: @agentcash/discovery
           // (MPPScan's crawler, whose L3 output x402scan consumes) parses
@@ -1224,6 +1322,8 @@ export function openapiSpec(baseUrl, catalog) {
           protocols: [
             { x402: {} },
             ...["tempo", "evm", "stripe"].filter(firstOf).map((m) => ({ mpp: { method: m, intent: "charge", currency: firstOf(m).currency } })),
+            // The session intent (src/mpp-sessions.js), where this route takes it.
+            ...(() => { const s = mpp.find((o) => o.intent === "session"); return s ? [{ mpp: { method: s.method, intent: "session", currency: s.currency } }] : []; })(),
           ],
           price: range
             ? { mode: "dynamic", currency: "USD", min: fmtUsd(range.minUsd), max: fmtUsd(range.maxUsd) }
@@ -1432,11 +1532,11 @@ export function openapiSpec(baseUrl, catalog) {
       operationId: "getSellerReputation",
       security: [],
       summary: "One outside seller's reputation, measured by this server",
-      description: "Free. What this server's own crawl and its router's own paid calls measured about one outside x402 seller over a rolling 30-day window: manifest uptime, paywall (402) uptime, responsiveness of the 402, price matches listing (the live 402 price against the price the seller's own documents list) and delivery (measured from purchases Agent402's router made for buyers), with age. Each metric names its method, window, sample size, minimum sample and last measurement, and is scored (0 to 1) only past its minimum sample; below it reads not-enough-data. No metric counts payments or buyers: router purchases, our own wallets and test traffic are never buyer evidence, and settlement counts are not part of the record. Per-route rows are capped (returned, matched, complete and truncated say so). Computed off the request path by a scheduled pass.",
+      description: "Free. What this server's own crawl and its router's own paid calls measured about one outside x402 seller over a rolling 30-day window: manifest uptime, paywall (402) uptime, responsiveness of the 402, price matches listing (the live 402 price against the price the seller's own documents list) and delivery (measured from purchases Agent402's router made for buyers), with age. This is the summary: a verdict and one word per metric (high at a score of 0.9 or more, medium at 0.6 or more, low under it, or not-enough-data below the metric's minimum sample) with its last measurement, and no score, sample size or count. The paid seller-reputation tool (GET /api/seller-reputation) returns the scores, sample sizes, methods, latency buckets, per-route outcomes and day-by-day history behind each word. No metric counts payments or buyers: router purchases, our own wallets and test traffic are never buyer evidence, and settlement counts are not part of the record. Per-route rows are capped (returned, matched, complete and truncated say so). Computed off the request path by a scheduled pass.",
       tags: ["transparency"],
       parameters: [{ name: "seller", in: "query", required: true, description: "The seller's host or origin, as on /api/index?seller=.", schema: { type: "string", maxLength: 512 } }],
       responses: {
-        200: { description: "The seller's reputation record.", content: { "application/json": { schema: { type: "object", required: ["seller", "reputation", "tools"], properties: { seller: { type: "string" }, reputation: { type: "object" }, tools: { type: "array", items: { type: "object" } }, returned: { type: "integer" }, matched: { type: "integer" }, complete: { type: "boolean" }, truncated: { type: "boolean" } } } } } },
+        200: { description: "The seller's reputation summary.", content: { "application/json": { schema: { type: "object", required: ["seller", "reputation", "tools"], properties: { seller: { type: "string" }, reputation: { type: "object" }, reputationDetail: { type: "string" }, tools: { type: "array", items: { type: "object" } }, returned: { type: "integer" }, matched: { type: "integer" }, complete: { type: "boolean" }, truncated: { type: "boolean" } } } } } },
         400: { description: "No seller named, or one longer than 512 characters." },
         404: { description: "The seller is not in this server's index (or names this server's own host)." },
         503: { description: "The index is still loading; retry after Retry-After seconds." },

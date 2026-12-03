@@ -5,7 +5,8 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync, readdirSync } from "node:fs";
 import { REPORT_TIERS } from "../src/report-tiers.js";
 import { LINKEDIN_WORDS } from "../src/tools/linkedin-article-kit.js";
-import { stoppedForLength, trimToCompleteBlock, completeSynthesis, proseOf, SHORTENED_NOTE, lengthRetryNote, settleWithin } from "../src/report-synthesis.js";
+import { stoppedForLength, trimToCompleteBlock, completeSynthesis, proseOf, SHORTENED_NOTE, lengthRetryNote, settleWithin, reportChat, reportReasoning, stripLeadingTitle } from "../src/report-synthesis.js";
+import { REPORT_SYNTH_MODEL, REPORT_SYNTH_PRIOR_MODEL } from "../src/report-synth-model.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const resp = (content, finish, cost = 0.01) => ({ choices: [{ message: { content }, finish_reason: finish }], usage: { cost } });
@@ -62,7 +63,11 @@ for (const [slug, t] of Object.entries(REPORT_TIERS)) {
 // t.synthMaxTokens or a literal on a grounded-search or planning call (a
 // non-synthesis model named in the kit).
 const SRC = new URL("../src/", import.meta.url);
-const registryKits = [...readFileSync(new URL("report-tiers.js", SRC), "utf8").matchAll(/from "\.\/tools\/([a-z0-9-]+)\.js"/g)].map((m) => m[1]);
+// A kit whose tiers are spread into CODE_REPORT_TIERS writes its report by
+// code (no model, no synthesis call) and is not read here.
+const tiersSrc = readFileSync(new URL("report-tiers.js", SRC), "utf8");
+const codeTierNames = (/CODE_REPORT_TIERS = \{([^}]*)\}/.exec(tiersSrc)?.[1] ?? "").match(/[A-Z_]+_TIERS/g) ?? [];
+const registryKits = [...tiersSrc.matchAll(/import \{ ([^}]+) \} from "\.\/tools\/([a-z0-9-]+)\.js"/g)].filter((m) => !m[1].split(",").map((x) => x.trim()).every((n) => codeTierNames.includes(n))).map((m) => m[2]);
 const helperKits = readdirSync(new URL("tools/", SRC)).filter((f) => f.endsWith(".js") && /report-synthesis\.js|synthMaxTokens/.test(readFileSync(new URL(`tools/${f}`, SRC), "utf8"))).map((f) => f.replace(/\.js$/, ""));
 ok(registryKits.length >= 11 && helperKits.every((k) => registryKits.includes(k)), `every kit with a synthesis cap is in the report-tier registry (${helperKits.filter((k) => !registryKits.includes(k)).join(", ") || "all"})`);
 const NON_SYNTH = new Set(["GROUND", "M.ground", "M.plan"]);
@@ -99,6 +104,47 @@ for (const kit of registryKits) {
   ok(sync.ok === false && sync.error === "bad input" && sync.status === 400 && timers() === before, "a function leg that throws synchronously is a failed leg");
   const plain = await settleWithin(Promise.reject("x"));
   ok(plain.ok === false && plain.error === "x" && plain.status === null, "a non-Error rejection reads as its string, with no status");
+}
+// Reasoning off where the model allows it: a model with reasoning mandatory
+// (the report model, Claude Opus 5.5) answers `reasoning: { enabled: false }`
+// with a 400, so it gets its lowest effort; a model that can switch reasoning
+// off keeps `enabled: false`. Read on the body reportChat actually sends.
+{
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  const hadKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "test-key-not-real";
+  globalThis.fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return new Response(JSON.stringify(resp("ok.", "stop")), { status: 200, headers: { "content-type": "application/json" } }); };
+  try {
+    for (const model of [REPORT_SYNTH_MODEL, REPORT_SYNTH_PRIOR_MODEL, "google/gemini-3.1-flash-lite", "google/gemini-3.6-flash"]) {
+      await reportChat({ model, messages: [{ role: "user", content: "x" }], max_tokens: 100, reasoning: reportReasoning(model) }, 5_000);
+      await reportChat({ model, messages: [{ role: "user", content: "x" }], max_tokens: 100, reasoning: { enabled: false } }, 5_000);
+    }
+  } finally { globalThis.fetch = realFetch; if (hadKey === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = hadKey; }
+  const of = (m) => sent.filter((b) => b.model === m).map((b) => JSON.stringify(b.reasoning));
+  ok(of(REPORT_SYNTH_MODEL).length === 2 && of(REPORT_SYNTH_MODEL).every((r) => r === JSON.stringify({ effort: "low" })), `the report model (reasoning mandatory) is sent its lowest effort, never enabled:false, both from the helper and from a body that still says enabled:false (${of(REPORT_SYNTH_MODEL).join(" ")})`);
+  ok(of("google/gemini-3.6-flash").every((r) => r === JSON.stringify({ effort: "minimal" })), `another mandatory model gets its own lowest effort (${of("google/gemini-3.6-flash").join(" ")})`);
+  ok([REPORT_SYNTH_PRIOR_MODEL, "google/gemini-3.1-flash-lite"].every((m) => of(m).length === 2 && of(m).every((r) => r === JSON.stringify({ enabled: false }))), `a model that can switch reasoning off keeps enabled:false (${of(REPORT_SYNTH_PRIOR_MODEL).join(" ")}; ${of("google/gemini-3.1-flash-lite").join(" ")})`);
+  ok(sent.every((b) => b.usage?.include === true), "every report call still asks for usage (the run is metered from it)");
+}
+// No kit writes the refused field itself: every report call asks through reportReasoning.
+for (const f of readdirSync(new URL("../src/tools/", import.meta.url)).filter((x) => x.endsWith(".js"))) {
+  const src = readFileSync(new URL(`../src/tools/${f}`, import.meta.url), "utf8");
+  if (!/report-synthesis\.js/.test(src)) continue;
+  ok(!/reasoning:\s*\{\s*enabled:\s*false/.test(src), `${f}: no call types reasoning enabled:false (it goes through reportReasoning)`);
+}
+// A kit that writes its own "# Title" header drops a title the model opens with.
+ok(stripLeadingTitle("# Insider Flow Report: X\n\n## Snapshot\nBody.") === "## Snapshot\nBody.", "a leading level-one title and the blank lines after it are dropped");
+ok(stripLeadingTitle("\n  # Title only") === "", "a title alone leaves nothing");
+ok(stripLeadingTitle("## Snapshot\n# Later\nBody.") === "## Snapshot\n# Later\nBody." && stripLeadingTitle("#hashtag first") === "#hashtag first", "control: a section heading, a later title and a hashtag are kept");
+// Every kit whose served report opens with a "# " header it builds in code runs
+// the model's prose through stripLeadingTitle.
+for (const f of readdirSync(new URL("../src/tools/", import.meta.url)).filter((x) => x.endsWith(".js"))) {
+  const src = readFileSync(new URL(`../src/tools/${f}`, import.meta.url), "utf8");
+  if (!/report-synthesis\.js/.test(src)) continue;
+  const ownHeader = /(?:const header = `# |^\s*\[?`# )/m.test(src);
+  if (!ownHeader) continue;
+  ok(/stripLeadingTitle\(/.test(src), `${f}: builds its own "# " title and strips the model's`);
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

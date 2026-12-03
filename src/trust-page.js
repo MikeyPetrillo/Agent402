@@ -23,6 +23,9 @@ import { REFUND_TERMS_PATH } from "./refund-terms-path.js";
 import { TOOL_RELIABILITY_PATH, TOOL_RELIABILITY_WINDOW_HOURS, TOOL_RELIABILITY_MIN_SAMPLE, toolReliabilityEnabled } from "./tool-reliability.js";
 import { receiptsServed, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH, RECEIPT_SSE_COMMENT, RECEIPT_URL_HEADER, RECEIPT_FETCH_PATH } from "./receipt-signing.js";
 import { referralOffered } from "./referral-gate.js";
+import { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } from "./operator-session-limits.js";
+import { BREACH_NOTICE_SENTENCE } from "./breach-notice.js";
+export { BREACH_NOTICE_SENTENCE };
 
 /** The processors the server sends buyer data to, as the privacy policy names
  *  them. `gets` is what each receives; the guard checks every entry of
@@ -53,6 +56,20 @@ export function trustSubprocessors() {
 function directInferenceRow(name) {
   return { category: "AI models (direct)", name: name || "A direct inference provider", providers: [name || "direct inference provider"], gets: "The messages and generation settings of a chat call to a listed model on the /v1 chat endpoints, served instead of OpenRouter, with zero data retention requested" };
 }
+
+/** True when every configured live store (the state database, Redis) is named
+ *  by a host on the hosting platform's private network (`*.railway.internal`),
+ *  which has no public route. The page says so only while this holds. */
+export function storesOnPrivateNetwork(env = process.env) {
+  const urls = [env.STATE_DATABASE_URL, env.REDIS_URL].map((u) => String(u || "").trim()).filter(Boolean);
+  if (!urls.length) return false;
+  return urls.every((u) => { try { return /\.railway\.internal$/i.test(new URL(u).hostname); } catch { return false; } });
+}
+
+/** Where a balance read or a payment check on an EVM chain or Solana goes:
+ *  recipients of a wallet address or a transaction id, not processors of a
+ *  customer's data, so they sit under the table and not in it. */
+export const CHAIN_NODE_SENTENCE = "To read a paying wallet's balance or to confirm a payment, the server sends the wallet address or the transaction id to a node of that chain: public RPC nodes (PublicNode among them) and, where a key is configured, Alchemy.";
 
 const HSTS = (ALWAYS_HEADERS.find(([k]) => k === "Strict-Transport-Security") || [])[1] || "";
 /** The HSTS max-age in whole years, read from the header every answer carries. */
@@ -101,6 +118,7 @@ export function trustPage(baseUrl) {
         `These providers receive buyer data, each only for the purpose listed. The privacy policy describes each in full.`,
         table(["Category", "Provider", "What it receives"], subs.map((s) => [esc(s.category), esc(s.name), esc(s.gets)])),
         `A tool that fetches a URL or reads a public data source sends that site what the lookup needs. When route-and-execute or a decision buys from an outside seller to resell its answer, that seller receives the request it needs to answer, sent and paid for by us.`,
+        CHAIN_NODE_SENTENCE,
       ],
       links: [["/privacy", "Privacy policy"]],
     },
@@ -113,6 +131,7 @@ export function trustPage(baseUrl) {
           ["Backups (separate object storage)", "A nightly copy of the state database", `${keep} days`],
           ["Operational logs", "Request paths and status codes", "The hosting platform's log retention"],
         ]),
+        `Operator surfaces answer only to the operator's token, and a browser operator session ends after ${durationWords(opSessionIdleMs())} without a request and after ${durationWords(OP_SESSION_TTL_MS)} at most. The addresses and credentials of the database and Redis are settings on the host, never in the repository.${storesOnPrivateNetwork() ? " The server reaches the live database and Redis over the hosting platform's private network." : ""}`,
         `${noAccountsSentence("No accounts and no passwords.")} Tool inputs are processed in memory and not stored, except where the privacy policy says otherwise.`,
       ],
       links: [["/privacy", "Retention"], [repoUrl("blob/main/src/ledger-journal-redis.js"), "Journal code"]],
@@ -138,6 +157,7 @@ export function trustPage(baseUrl) {
       p: [
         `${link("/status", "/status")} shows only what two observers outside production saw: a scheduled heartbeat and an outside probe that runs every five minutes. A day with no observation shows as no data. Service alarms are public words on ${link("/api/gateway-status", "/api/gateway-status")}, and the observers page the operator on the ones that need a person, one issue per alarm.`,
         `A paid call that was charged but failed is recorded as a debt in the refund ledger and repaid only after the charge is proven on chain. Once a debt has waited past a short grace period, the ${code("refundsOwed")} word reads ${code("owed")} and pages until it is repaid. A card report that fails to generate is refunded to the card.`,
+        `${BREACH_NOTICE_SENTENCE} We write to the email a buyer gave us (a card purchase, a monitor or an alert); a buyer who pays from a wallet gives us no contact address. The notice a business customer receives is set out in the ${link("/dpa", "data processing addendum")}.`,
         ...(toolReliabilityEnabled() ? [`${link(TOOL_RELIABILITY_PATH, code(TOOL_RELIABILITY_PATH))} lists every tool with its success rate and median and 95th percentile latency over the last ${words(Math.round(TOOL_RELIABILITY_WINDOW_HOURS / 24))} days, each marked measured or not enough data. A tool with fewer than ${TOOL_RELIABILITY_MIN_SAMPLE} calls in the window reads not enough data, with no figure; an input the caller got wrong is not counted against the tool.`] : []),
       ],
       links: [["/status", "Status"], ["/api/gateway-status", "Alarm words"], ...(toolReliabilityEnabled() ? [[TOOL_RELIABILITY_PATH, "Per-tool reliability"]] : [])],

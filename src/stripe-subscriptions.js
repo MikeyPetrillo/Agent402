@@ -12,17 +12,24 @@
 //   webhook keeps status/renewals/cancellations in sync (the reliable path).
 // - The webhook is only VERIFIED when STRIPE_WEBHOOK_SECRET is set; until then
 //   it refuses unverified events (never trusts an unsigned body).
+// - The handler reads every release of the pinned API's train: an endpoint's
+//   API version is set on Stripe's side, apart from the version our own
+//   requests send (src/stripe-api-version.js), and the two move at
+//   different moments.
 // Rollout switch = STRIPE_SECRET_KEY (same key as the one-shot checkout).
+import { dataRoot } from "./data-root.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { trackStoreReady, stateDbSchema, stateQuery } from "./state-db.js";
 import { createDeadLetter, everyMs } from "./ledger-mirror.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
+import { weatherCardProductsEnabled } from "./weather-card-switch.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { appendPeriodReceipt } from "./receipt-signing.js";
 import { shared } from "./shared-limits.js";
 import { createWithConsent, autoRenewField, START_NOW_FIELD, monitorRenewalStatement, consentRecordOf } from "./checkout-consent.js";
+import { checkoutTaxFields, lineTaxFields, productTaxFields } from "./checkout-tax.js";
 
 // The monitoring products. Each subscribes to a `target` (a domain, a fund,
 // etc.) and re-runs a report kind on a cadence (src/monitor-scheduler.js).
@@ -63,6 +70,11 @@ export const MONITOR_PRODUCTS_ALL = {
     inputField: "query", inputLabel: "your research question",
     blurb: "Your question researched again about once a week from live sources, within the monthly report cap: a fresh, fully cited deep-research report in your inbox, so you see what changed since last time. The same report sold at /reports, run on a schedule.",
   },
+  "weather-watch": {
+    label: "Weather watch", price: 500, kind: "weather", slug: "weather-watch-report",
+    inputField: "watch", inputLabel: 'a place and what to watch, e.g. Chicago, IL; frost (frost, heat, wind, rain or snow)',
+    blurb: "We check the forecast for your place every day and email you a 16-day report when a day ahead meets your rule: frost, heat, strong gusts, heavy rain or snow, at our default threshold or yours. Computed by code from the forecast; a forecast, not a warning.",
+  },
   "ipo-monitor": {
     label: "IPO pipeline watch", price: 500, kind: "ipo", slug: "ipo-report",
     inputField: "keyword", inputLabel: "a keyword in the filer's name, or \"all\"",
@@ -72,7 +84,9 @@ export const MONITOR_PRODUCTS_ALL = {
 // What is sold today. The token watch needs the RugCheck reads
 // (RUGCHECK_TOOLS=on); while they are off it takes no new subscribers, and
 // existing ones stay active and are looked up in MONITOR_PRODUCTS_ALL.
-export const MONITOR_PRODUCTS = Object.fromEntries(Object.entries(MONITOR_PRODUCTS_ALL).filter(([k]) => k !== "token-monitor" || rugcheckEnabled()));
+// The weather watch takes new subscribers only with WEATHER_CARD_PRODUCTS=on
+// (src/weather-card-switch.js), like the token watch with its switch.
+export const MONITOR_PRODUCTS = Object.fromEntries(Object.entries(MONITOR_PRODUCTS_ALL).filter(([k]) => (k !== "token-monitor" || rugcheckEnabled()) && (k !== "weather-watch" || weatherCardProductsEnabled())));
 
 // The renewal terms, one sentence, shown beside every Subscribe button on
 // /monitors and above the pay button on the Stripe Checkout page, so the two
@@ -118,9 +132,15 @@ export function publicReceipts(rec) {
 export function subscriptionsEnabled() {
   return Boolean((process.env.STRIPE_SECRET_KEY || "").trim());
 }
-const webhookSecret = () => (process.env.STRIPE_WEBHOOK_SECRET || "").trim();
+// The signing secrets a delivery may be verified with. Each webhook endpoint
+// on Stripe's side has its own secret and its own API version, and an
+// endpoint's version cannot be edited: moving it means a second endpoint
+// beside the first. While both deliver, STRIPE_WEBHOOK_SECRET_NEXT holds the
+// second endpoint's secret; once the first endpoint is disabled the second
+// secret moves into STRIPE_WEBHOOK_SECRET and the extra variable is unset.
+const webhookSecrets = () => [process.env.STRIPE_WEBHOOK_SECRET, process.env.STRIPE_WEBHOOK_SECRET_NEXT].map((s) => (s || "").trim()).filter(Boolean);
 
-const STORE_PATH = () => join(existsSync("/data") ? "/data" : "/tmp", "stripe-subscriptions.json");
+const STORE_PATH = () => join(dataRoot(), "stripe-subscriptions.json");
 const MAX_STORE = 20000;
 
 // Every record carries its own id: the map key is the id, and a record
@@ -174,7 +194,7 @@ const shapeTally = (t) => (t && typeof t === "object" ? { ...emptyTally(), ...t,
  *   while signing is off; called on invoice.paid with an amount paid, and the
  *   answer is kept on the record (`signedReceipts`, the newest last)
  */
-export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onChargeReversed, onDisputeClosed, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, signPeriod = null }) {
+export function createStripeSubscriptions({ stripe, baseUrl, storePath, validateTarget = {}, onInvoicePaid, onPaymentSession, onChargeReversed, onDisputeClosed, onRefundUpdated, onFraudWarning = null, onPaymentFailed = null, onTaxIdUpdated = null, signPeriod = null }) {
   const path = storePath || STORE_PATH();
   const doc = createJsonDocument({ file: path, log: () => {} });
   const tallyDoc = createJsonDocument({ file: path + TALLY_SUFFIX, log: () => {} });
@@ -409,14 +429,17 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     const session = await createWithConsent(stripe, {
       mode: "subscription",
       custom_fields: [autoRenewField(p.price), START_NOW_FIELD],
-      ...(String(process.env.STRIPE_AUTOMATIC_TAX || "").toLowerCase() === "true" ? { automatic_tax: { enabled: true } } : {}),
+      // Billing address, tax ID, and the computed tax only while
+      // STRIPE_AUTOMATIC_TAX=true (src/checkout-tax.js).
+      ...checkoutTaxFields({ mode: "subscription" }),
       line_items: [{
         quantity: 1,
         price_data: {
           currency: "usd",
           unit_amount: p.price,
           recurring: { interval: "month" },
-          product_data: { name: p.label, description: `Monitoring: ${target.slice(0, 120)}` },
+          ...lineTaxFields(),
+          product_data: { name: p.label, description: `Monitoring: ${target.slice(0, 120)}`, ...productTaxFields() },
         },
       }],
       // metadata rides on BOTH the session and the subscription, so either the
@@ -526,16 +549,20 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
   // secret it refuses (401), and a bad signature 400s.
   const seenEvents = new Map();
   async function handleWebhook(rawBody, signature) {
-    const secret = webhookSecret();
+    const secrets = webhookSecrets();
     const now = new Date().toISOString();
     bump("received");
-    if (!secret) { bump("unconfigured", { lastRejectAt: now, lastRejectReason: "unconfigured" }); const e = new Error("Webhook not configured (STRIPE_WEBHOOK_SECRET unset)"); e.statusCode = 401; throw e; }
-    let event;
-    try { event = stripe.webhooks.constructEvent(rawBody, signature, secret); }
+    if (!secrets.length) { bump("unconfigured", { lastRejectAt: now, lastRejectReason: "unconfigured" }); const e = new Error("Webhook not configured (STRIPE_WEBHOOK_SECRET unset)"); e.statusCode = 401; throw e; }
+    // A delivery is verified with the secret of the endpoint that sent it:
+    // each configured secret is tried, and the first that verifies wins.
+    let event, verified = false;
+    for (const secret of secrets) {
+      try { event = stripe.webhooks.constructEvent(rawBody, signature, secret); verified = true; break; } catch { /* the next secret */ }
+    }
     // A fixed answer: the library's own message can describe the signing
     // secret (its length and last characters), and this answer goes to
     // whoever sent the request.
-    catch { bump("rejected", { lastRejectAt: now, lastRejectReason: "bad-signature" }); const e = new Error("Webhook signature verification failed"); e.statusCode = 400; throw e; }
+    if (!verified) { bump("rejected", { lastRejectAt: now, lastRejectReason: "bad-signature" }); const e = new Error("Webhook signature verification failed"); e.statusCode = 400; throw e; }
     const type = String(event.type || "unknown").slice(0, 64);
     if (Object.hasOwn(tally.byType, type) || Object.keys(tally.byType).length < MAX_TYPES) { tally.byType[type] = (tally.byType[type] || 0) + 1; if (TPG) delta.byType[type] = (delta.byType[type] || 0) + 1; }
     bump("verified", { lastAt: now, lastType: type });
@@ -547,9 +574,20 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     const eventKey = event.id ? String(event.id).slice(0, 80) : null;
     if (eventKey) {
       if (seenEvents.has(eventKey)) return { received: true, type, duplicate: true };
-      const prior = await shared.flagGet("stripe-event", eventKey).catch(() => null);
-      if (prior?.ok && prior.until > Date.now()) return { received: true, type, duplicate: true };
+      // Remembered before the first wait: two endpoints (one per API version)
+      // deliver the same event id at the same moment, and the second one must
+      // find the first already here.
       seenEvents.set(eventKey, Date.now());
+      // Across servers the claim is ONE atomic step on the shared store (a
+      // counter the first claimant takes to 1), never a read and then a write:
+      // two replicas reading "unseen" together would both apply the event.
+      // An unreadable store falls back to this process's memory alone.
+      const claim = await shared.counterAdd("stripe-event-claim", eventKey, 1, 86_400_000).catch(() => null);
+      if (claim?.ok && claim.value > 1) return { received: true, type, duplicate: true };
+      // The flag a server of the earlier release reads and writes (a deploy's
+      // overlap): honored, and still written for it.
+      const prior = await shared.flagGet("stripe-event", eventKey).catch(() => null);
+      if (prior?.ok && prior.until > Date.now()) { if (claim?.ok) await shared.counterClear("stripe-event-claim", eventKey).catch(() => null); seenEvents.delete(eventKey); return { received: true, type, duplicate: true }; }
       await shared.flagSet("stripe-event", eventKey, Date.now() + 86_400_000).catch(() => null);
       if (seenEvents.size > 5000) for (const [k, t] of seenEvents) { if (Date.now() - t > 86_400_000 || seenEvents.size > 5000) seenEvents.delete(k); else break; }
     }
@@ -644,7 +682,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
             // The claim could not be read: not acknowledged, so Stripe delivers
             // the event again and the claim decides then.
             if (first === null) { stored = false; break; }
-            if (first) { try { onInvoicePaid({ invoiceId: inv.id, subId, product: (subId && store.get(subId)?.product) || null, amountUsd: inv.amount_paid / 100, customer: inv.customer, source: cleanSaleSource((inv.parent?.subscription_details?.metadata || inv.subscription_details?.metadata || {}).source) }); } catch { /* accounting never breaks the webhook */ } }
+            if (first) { try { onInvoicePaid({ invoiceId: inv.id, subId, product: (subId && store.get(subId)?.product) || null, amountUsd: inv.amount_paid / 100, customer: inv.customer, source: cleanSaleSource((inv.parent?.subscription_details?.metadata || inv.subscription_details?.metadata || {}).source), billing: inv.customer_address || null }); } catch { /* accounting never breaks the webhook */ } }
           }
           break;
         }
@@ -707,6 +745,14 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
           }
           break;
         }
+        case "customer.tax_id.updated": {
+          // A tax ID's check with the authority finished (verified or not):
+          // a credits session held for it is claimed again (the hook).
+          const obj = event.data.object;
+          const customer = idOf(obj?.customer);
+          if (customer && typeof onTaxIdUpdated === "function") { try { await onTaxIdUpdated(customer); } catch { /* never fail the webhook on a hook */ } }
+          break;
+        }
         case "charge.dispute.closed": {
           // The dispute ended. Won, or an inquiry closed without a chargeback
           // (warning_closed): the money stayed, so the hold on fulfillment ends
@@ -733,14 +779,14 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
         default: break; // ignore unrelated events
       }
     } catch (e) {
-      if (eventKey) { seenEvents.delete(eventKey); await shared.flagSet("stripe-event", eventKey, 0).catch(() => null); }
+      if (eventKey) { seenEvents.delete(eventKey); await shared.counterClear("stripe-event-claim", eventKey).catch(() => null); await shared.flagSet("stripe-event", eventKey, 0).catch(() => null); }
       throw e;
     }
     if (!stored) {
       // Database mode: a record waits in the local journal (a backstop). The
       // event is not acknowledged until the record is in the database, so
       // Stripe delivers it again; its id is forgotten so that retry is applied.
-      if (eventKey) { seenEvents.delete(eventKey); await shared.flagSet("stripe-event", eventKey, 0).catch(() => null); }
+      if (eventKey) { seenEvents.delete(eventKey); await shared.counterClear("stripe-event-claim", eventKey).catch(() => null); await shared.flagSet("stripe-event", eventKey, 0).catch(() => null); }
       const e = new Error("Webhook received; its record is not stored yet, retry later");
       e.statusCode = 503;
       throw e;
@@ -803,11 +849,21 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     return out;
   }
 
+  // One card subscription by id, when it can still be managed (the fresh-link
+  // action on an expired manage link). Stored records only, never Stripe;
+  // reloads when the id is not held, as the lookup by email does.
+  async function manageableById(subId) {
+    if (!subId) return null;
+    let rec = store.get(subId) || null;
+    if (!rec) { await reload().catch(() => 0); rec = store.get(subId) || null; }
+    return rec?.customer && MANAGEABLE.has(rec.status) ? { ...rec, subId } : null;
+  }
+
   // Operator surface: is Stripe delivering, and are we accepting? A snapshot
   // (never the live object), counts + timestamps only.
   function webhookStats() {
-    return { ...tally, byType: { ...tally.byType }, configured: Boolean(webhookSecret()) };
+    return { ...tally, byType: { ...tally.byType }, configured: webhookSecrets().length > 0 };
   }
 
-  return { createCheckout, recordFromSession, handleWebhook, portalSession, listActive, listDisputed, get, findManageableByEmail, refreshStatus, webhookStats, reload, replayPending, ready: () => ready, _store: store };
+  return { createCheckout, recordFromSession, handleWebhook, portalSession, listActive, listDisputed, get, findManageableByEmail, manageableById, refreshStatus, webhookStats, reload, replayPending, ready: () => ready, _store: store };
 }

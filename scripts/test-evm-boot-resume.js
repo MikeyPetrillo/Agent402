@@ -19,6 +19,7 @@ import { mkdtempSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootPaidServer } from "./lib/paid-boot.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 // The -pg suite names its database here (the pin above clears the variable).
 const PG = globalThis.__evmBootResumePg || null;
@@ -62,22 +63,20 @@ async function boot(n) {
   });
   try {
     // The revenue view's boot scan, then every chain page once.
-    for (let i = 0; i < 120; i++) {
+    await waitUntil(async () => {
       const r = await fetch(`${srv.url}/api/revenue`).catch(() => null);
       const j = r && r.ok ? await r.json().catch(() => null) : null;
-      if (Array.isArray(j?.rails) && j.rails.length >= 11) break;
-      await sleep(500);
-    }
+      return Array.isArray(j?.rails) && j.rails.length >= 11;
+    }, { deadlineMs: 120_000, stepMs: 500 });
     const pages = await Promise.all(CHART_CHAINS.map((c) => fetch(`${srv.url}/api/market/${c}/panel`).then((r) => r.status).catch(() => 0)));
     ok(pages.every((s) => s === 200), `boot ${n}: every chain panel answers (${pages.join(",")})`);
     // The scans finish behind the panels; the store's timer writes them.
     await sleep(4000);
     if (!PG) {
-      for (let i = 0; i < 40; i++) {
+      await waitUntil(() => {
         const body = existsSync(files.EVM_ACTIVITY_FILE) ? JSON.parse(readFileSync(files.EVM_ACTIVITY_FILE, "utf8") || "{}") : {};
-        if (Object.keys(body.wallets || {}).length >= CHART_CHAINS.length) break;
-        await sleep(250);
-      }
+        return Object.keys(body.wallets || {}).length >= CHART_CHAINS.length;
+      }, { stepMs: 250 });
     }
     // A Base board rebuild started at boot finishes before the stop.
     await sleep(2000);

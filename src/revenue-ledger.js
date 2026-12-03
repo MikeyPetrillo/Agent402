@@ -22,7 +22,9 @@
 // With STATE_DATABASE_URL set the transfers and cursors live in the state
 // database and the SQLite file is a local read mirror of them (see "The
 // ledger in the state database" below); without it nothing here changes.
+import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
+import { openPrivateDatabase } from "./private-file.js";
 import { leased, stateDbEnabled, stateQuery, stateDbSchema, withStateTx, importOnce, trackStoreReady, withSchemaLock } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
 import { existsSync, statSync } from "node:fs";
@@ -46,7 +48,7 @@ import { enableWal } from "./sqlite-wal.js";
 const ZERO_EVM_ADDRESS = "0x0000000000000000000000000000000000000000";
 
 const HAS_DATA_DIR = existsSync("/data");
-const DB_PATH = process.env.REVENUE_LEDGER_DB || join(HAS_DATA_DIR ? "/data" : "/tmp", "agent402-revenue.db");
+const DB_PATH = process.env.REVENUE_LEDGER_DB || join(dataRoot(), "agent402-revenue.db");
 const USE_PG = stateDbEnabled();
 export const ledgerPersistent = HAS_DATA_DIR || Boolean(process.env.REVENUE_LEDGER_DB) || USE_PG;
 
@@ -76,7 +78,7 @@ export const LEDGER_BLOCK_MS = Object.freeze(Object.defineProperties({}, Object.
 )));
 const msPerBlock = (chain) => blockMs(chain);
 
-const db = new Database(DB_PATH);
+const db = openPrivateDatabase(Database, DB_PATH);
 enableWal(db);
 db.exec(`
 CREATE TABLE IF NOT EXISTS transfers (

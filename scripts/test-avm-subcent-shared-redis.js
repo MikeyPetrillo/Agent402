@@ -45,7 +45,7 @@ ok(b0.n === 0 && b0.paused === false && b0.kept === 2, `before any refusal B off
 // a fixed time: a cold Redis connection can take longer than any fixed sleep.
 const a = await container("refuse");
 ok(a.p === true && a.paused === true, `A pauses on its own refusal (${JSON.stringify(a)})`);
-ok(a.landed === true, "A's refusal reaches the shared store");
+ok(a.landed === true, "A's refusal reaches the shared store inside the 60 s deadline");
 
 // ---- B, a separate process, reads it --------------------------------------------
 const b1 = await container("read");

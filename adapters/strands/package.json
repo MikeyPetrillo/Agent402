@@ -1,6 +1,6 @@
 {
   "name": "agent402-agent-loop-tools",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Agent402 tools for use with Strands Agents for TypeScript (Agentic Finance over x402 or MPP): turn tools from Agent402's catalog of 500+ pay-per-call tools and skill packs into tool() instances, one per catalog tool, with payment handled by agent402-client. Free via proof-of-work for the pure-CPU tools, or pay per call in USDC on 13 chains or USDG on Robinhood Chain. Formerly agent402-strands.",
   "type": "module",
   "main": "index.js",
@@ -17,7 +17,7 @@
     "README.md"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "scripts": {
     "test": "node test.js"

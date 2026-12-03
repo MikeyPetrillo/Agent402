@@ -1,4 +1,4 @@
-import { getWalletHtml } from "./get-a-wallet.js";
+import { getWalletHtml, WALLET_SETUP_COMMAND, CLAUDE_CODE_ADD_COMMAND } from "./get-a-wallet.js";
 import { ledgerShell, ledgerFooterCompact } from "./ledger-chrome.js";
 import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
 import { connectorWires } from "./connector-pay.js";
@@ -80,7 +80,8 @@ export function quickstartPage(baseUrl) {
 
 <span class="qs-label">3. Wallet (optional)</span>
 <p class="qs-oneliner"><strong>Use a new wallet holding only a few dollars of USDC. Never your main wallet.</strong></p>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>claude mcp add agent402 -s user -e AGENT_KEY=0xYOUR_NEW_FUNDED_KEY -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code></pre></div>
+<div class="ml-code" style="margin:0 0 20px"><pre><code>${WALLET_SETUP_COMMAND}   # asks for the key once (hidden), stores it in the OS keychain
+${CLAUDE_CODE_ADD_COMMAND}</code></pre></div>
 <p class="qs-oneliner">${getWalletHtml()}</p>
 
 <span class="qs-label">Then ask Claude</span>
@@ -111,15 +112,22 @@ curl -i "https://agent402.tools/api/answer?q=what+is+the+x402+payment+protocol"<
 
 <p class="qs-alt"><strong>No wallet yet?</strong> The pure-CPU tools (hash, uuid, base64, markdown-to-html, json-to-csv and more) run free with proof-of-work and no wallet:</p>
 <span class="qs-label">Pay with proof-of-work (free, no wallet)</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code># Grab a challenge: { "challenge", "difficulty", "token", ... }
-curl -s "https://agent402.tools/api/pow/challenge?slug=hash"
-
-# Find an integer nonce so sha256("&lt;challenge&gt;:&lt;nonce&gt;") has at least
-# &lt;difficulty&gt; leading zero bits, then send the TOKEN (not the challenge):
-curl -X POST https://agent402.tools/api/hash \\
-  -H "Content-Type: application/json" \\
-  -H "X-Pow-Solution: &lt;token&gt;:&lt;nonce&gt;" \\
-  -d '{"text":"hello world","algo":"sha256"}'</code></pre></div>
+<div class="ml-code" style="margin:0 0 20px"><pre><code id="qs-pow-run"># One command, no packages (Node 18+): fetch a challenge, solve it, call the tool.
+node -e '
+const { createHash } = require("node:crypto");
+const lz = (b) =&gt; { let t = 0; for (const x of b) { if (!x) { t += 8; continue; } t += Math.clz32(x) - 24; break; } return t; };
+(async () =&gt; {
+  const c = await (await fetch("https://agent402.tools/api/pow/challenge?slug=hash")).json();
+  let n = 0;
+  while (lz(createHash("sha256").update(c.challenge + ":" + n).digest()) &lt; c.difficulty) n++;
+  const r = await fetch("https://agent402.tools/api/hash", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Pow-Solution": c.token + ":" + n },
+    body: JSON.stringify({ text: "hello world", algo: "sha256" }),
+  });
+  console.log(r.status, await r.text());
+})();'</code></pre></div>
+<p class="qs-alt">The puzzle: an integer nonce so that sha256("&lt;challenge&gt;:&lt;nonce&gt;") has at least &lt;difficulty&gt; leading zero bits, sent as <code>X-Pow-Solution: &lt;token&gt;:&lt;nonce&gt;</code> (the token, not the challenge).</p>
 
 <div class="qs-next">
 <div class="qs-next-title">What to try next</div>
@@ -181,7 +189,7 @@ console.log(result);</code></pre></div>
 
 <span class="qs-label">Run the local wallet proxy (pays each call from your wallet over x402)</span>
 <div class="ml-code" style="margin:0 0 20px"><pre><code>npm i agent402-model-provider @x402/fetch @x402/evm viem   # in one folder
-export AGENT402_WALLET_KEY=0x...      # an EVM key holding USDC on Base
+npx agent402-model-provider setup     # makes a wallet key file (0600) and prints the address to fund with USDC on Base
 export AGENT402_MAX_PER_CALL_USD=5    # per-call ceiling checked before signing (the default; 0 or off turns it off)
 npx agent402-model-provider proxy           # run from that folder; serves http://127.0.0.1:8412/v1</code></pre></div>
 
@@ -212,8 +220,10 @@ const { tools, execute } = await agent402Tools({ slugs: ["search", "answer"], fr
 // for each tool_call it returns, run:
 const result = await execute(call.function.name, JSON.parse(call.function.arguments));
 
-// agent402-stream-tools returns four meta tools instead, keyed by name:
-// const tools = await agent402Tools({ fetch: payFetch }); await generateText({ model, tools, prompt });</code></pre></div>
+// agent402-stream-tools returns four meta tools instead, keyed by name. Passing the
+// x402Client payFetch wraps (client, in the Pay with USDC tab) is recommended: the
+// spending caps then hold to the amount signed; without it, to the amount each 402 quotes.
+// const tools = await agent402Tools({ fetch: payFetch, x402Client: client }); await generateText({ model, tools, prompt });</code></pre></div>
 
 <p class="qs-alt"><strong>No wallet yet?</strong> The pure-CPU tools (hash, uuid, base64, markdown-to-html, json-to-csv and more) run free with proof-of-work and no wallet:</p>
 <div class="ml-code" style="margin:0 0 20px"><pre><code>// free tier: every compute-payable tool, paid with proof-of-work

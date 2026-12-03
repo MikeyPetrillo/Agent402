@@ -213,7 +213,8 @@ function assertAccess(label, text, powCount, wires) {
   ok("so a response with no payment receipt, or a receipt marked success:false, moved no money.".match(CLAIM2) && "a response with no receipt header was not charged, and".match(CLAIM2),
     "control: both sentences that made the claim bare are matched");
   // A markdown file cannot interpolate the constant: the README carries its text word for word.
-  ok(readFileSync(join(ROOT, "README.md"), "utf8").includes(LATE_SETTLE_EXCEPTION), "README's failed-call point carries LATE_SETTLE_EXCEPTION word for word");
+  // The README links the wiki's Why-Pay-Here page for the seven points; the page carries the text word for word.
+  ok(readFileSync(join(ROOT, "wiki", "Why-Pay-Here.md"), "utf8").includes(LATE_SETTLE_EXCEPTION) && readFileSync(join(ROOT, "README.md"), "utf8").includes("https://github.com/MikeyPetrillo/Agent402/wiki/Why-Pay-Here)"), "the failed-call point the README links (wiki/Why-Pay-Here.md) carries LATE_SETTLE_EXCEPTION word for word");
   ok(readFileSync(join(ROOT, "wiki/Why-Pay-Here.md"), "utf8").includes(LATE_SETTLE_EXCEPTION), "the wiki's failed-call point carries LATE_SETTLE_EXCEPTION word for word");
 }
 

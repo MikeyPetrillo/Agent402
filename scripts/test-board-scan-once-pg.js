@@ -21,6 +21,7 @@
 //   STATE_DATABASE_URL=postgres://... node scripts/test-board-scan-once-pg.js
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { requireTestPg } from "./lib/test-pg.js";
+import { waitUntil } from "./lib/wait-until.js";
 requireTestPg({ label: "test-board-scan-once-pg" });
 import { createServer } from "node:http";
 import { mkdtempSync } from "node:fs";
@@ -49,7 +50,7 @@ delete process.env.ALCHEMY_API_KEY;
 const sdb = await import("../src/state-db.js");
 await sdb.stateDb();
 /** Wait for a queued document save to land (saveSync on Postgres queues the write). */
-const landed = async (name, pred) => { for (let i = 0; i < 200; i++) { const row = await sdb.documents.get(name).catch(() => null); if (row && pred(row.body)) return row.body; await sleep(50); } return null; };
+const landed = async (name, pred) => { let body = null; await waitUntil(async () => { const row = await sdb.documents.get(name).catch(() => null); if (row && pred(row.body)) { body = row.body; return true; } return false; }, { stepMs: 50 }); return body; };
 
 // ---- the Base board: a stub Bazaar + JSON-RPC, every call counted -----------
 const USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
@@ -152,7 +153,7 @@ try {
     await tick(A);
     const first = evm.calls, snapA = A.getLeaderboardSnapshot();
     ok(first > 0 && snapA?.leaderboard?.length > 0 && !snapA.adoptedFromPeer, `Base: the first container scans the stub chain (${first} RPC calls, ${snapA?.leaderboard?.length} sellers)`);
-    ok(await landed("leaderboard-snapshot.json", (b) => b?.asOf === snapA.asOf), "Base: the board is saved as a state document");
+    ok(await landed("leaderboard-snapshot.json", (b) => b?.asOf === snapA.asOf), "Base: the board is saved as a state document inside the 60 s deadline");
     evm.calls = 0;
     const rb = await tick(B);
     const snapB = B.getLeaderboardSnapshot();
@@ -168,7 +169,7 @@ try {
     const snapB2 = B.getLeaderboardSnapshot();
     ok(!rb2?.adopted && evm.calls > 0 && snapB2.asOf > snapA.asOf && !snapB2.adoptedFromPeer && snapB2.leaderboard.length === snapA.leaderboard.length, `Base: a saved board older than the one held is not adopted; the tick scans (${evm.calls} calls) and serves its own newer board (asOf ${snapB2.asOf})`);
     ok(evm.calls < first, `Base: that scan read only the blocks since the log cache's cursor (${evm.calls} calls, the first read of the window took ${first})`);
-    ok(await landed("leaderboard-snapshot.json", (b) => b?.asOf === snapB2.asOf), "Base: the second container's scan is saved");
+    ok(await landed("leaderboard-snapshot.json", (b) => b?.asOf === snapB2.asOf), "Base: the second container's scan is saved inside the 60 s deadline");
     // A saved board older than the freshness window is not this tick's answer.
     await sleep(20);
     evm.calls = 0;
@@ -197,7 +198,7 @@ try {
     await tick(A, rpcA);
     const sA = A.getSolanaLeaderboardSnapshot();
     ok(rpcA.calls.total > 0 && sA.rows.length === 3 && sA.scannedAt, `Solana: the first container scans every payTo (${rpcA.calls.total} RPC calls)`);
-    ok(await landed("solana-leaderboard.json", (b) => b?.at && new Date(b.at).toISOString() === sA.scannedAt), "Solana: the board and cursors are saved as a state document");
+    ok(await landed("solana-leaderboard.json", (b) => b?.at && new Date(b.at).toISOString() === sA.scannedAt), "Solana: the board and cursors are saved as a state document inside the 60 s deadline");
     const rpcB = solanaRpc();
     const rb = await tick(B, rpcB);
     const sB = B.getSolanaLeaderboardSnapshot();
@@ -215,7 +216,7 @@ try {
     const sB2 = B.getSolanaLeaderboardSnapshot();
     ok(!rb2?.adopted && rpcB2.calls.total > 0 && Date.parse(sB2.scannedAt) > Date.parse(sA.scannedAt) && sB2.rows.length === 3, `Solana: a saved board older than the one held is not adopted; the tick scans (${rpcB2.calls.total} calls) and serves its own newer board`);
     ok(rpcB2.calls.total < rpcA.calls.total, `Solana: that scan read from the saved cursors (${rpcB2.calls.total} calls, the first scan took ${rpcA.calls.total})`);
-    ok(await landed("solana-leaderboard.json", (b) => b?.at && new Date(b.at).toISOString() === sB2.scannedAt), "Solana: the second container's scan is saved");
+    ok(await landed("solana-leaderboard.json", (b) => b?.at && new Date(b.at).toISOString() === sB2.scannedAt), "Solana: the second container's scan is saved inside the 60 s deadline");
     await sleep(20);
     const rpcA3 = solanaRpc();
     const ra3 = await tick(A, rpcA3, { peerFreshMs: 10 });
@@ -233,7 +234,7 @@ try {
     await tick(A, rpcA);
     const mA = A.mppLeaderboardSnapshot();
     ok(rpcA.calls.total > 0 && mA.generatedAt > 0 && mA.rows.length === 2, `MPP: the first container rebuilds from the stub chain (${rpcA.calls.total} RPC calls)`);
-    ok(await landed("mpp-leaderboard-cache.json", (b) => b?.generatedAt === mA.generatedAt), "MPP: the board is saved as a state document");
+    ok(await landed("mpp-leaderboard-cache.json", (b) => b?.generatedAt === mA.generatedAt), "MPP: the board is saved as a state document inside the 60 s deadline");
     const rpcB = tempoRpc(TEMPO_USDC);
     const rb = await tick(B, rpcB);
     const mB = B.mppLeaderboardSnapshot();
@@ -248,7 +249,7 @@ try {
     const rb2 = await tick(B, rpcB2);
     const mB2 = B.mppLeaderboardSnapshot();
     ok(!rb2?.adopted && rpcB2.calls.total > 0 && mB2.generatedAt > mA.generatedAt && mB2.rows.length === 2, `MPP: a saved board older than the one held is not adopted; the tick rebuilds (${rpcB2.calls.total} calls) and serves its own newer board`);
-    ok(await landed("mpp-leaderboard-cache.json", (b) => b?.generatedAt === mB2.generatedAt), "MPP: the second container's rebuild is saved");
+    ok(await landed("mpp-leaderboard-cache.json", (b) => b?.generatedAt === mB2.generatedAt), "MPP: the second container's rebuild is saved inside the 60 s deadline");
     await sleep(20);
     const rpcA3 = tempoRpc(TEMPO_USDC);
     const ra3 = await tick(A, rpcA3, { peerFreshMs: 10 });

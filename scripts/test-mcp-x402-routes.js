@@ -40,6 +40,7 @@ import { randomBytes } from "node:crypto";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { validateDiscoveryExtension, validateDiscoveryExtensionSpec, extractDiscoveryInfoFromExtension } from "@x402/extensions/bazaar";
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const SECRET = (process.env.MCP_LOOPBACK_TEST_SECRET = "3c".repeat(24));
 const MARKER = { "x-agent402-via": `mcp;k=${SECRET}` };
@@ -54,7 +55,6 @@ const { x402HTTPResourceServer, x402ResourceServer } = await import("@x402/core/
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // ---- module half ------------------------------------------------------------------
@@ -376,11 +376,10 @@ try {
   ok(r4.status === 402 && counts.settle === s2, `a payment echoing the twin's extension is refused on the HTTP route (${r4.status})`);
 
   let rows = [];
-  for (let i = 0; i < 40; i++) {
+  await waitUntil(() => {
     try { const d = new Database(SALES_DB, { readonly: true }); rows = d.prepare("SELECT payer, via, slug, wire FROM sales ORDER BY id").all(); d.close(); } catch { rows = []; }
-    if (rows.length >= 2) break;
-    await sleep(100);
-  }
+    return rows.length >= 2;
+  }, { stepMs: 100 });
   const rowOf = (p) => rows.find((r) => String(r.payer).toLowerCase() === p);
   ok(rowOf(P1)?.via === "x402-mcp" && rowOf(P1)?.slug === "memory-read" && rowOf(P1)?.wire === "x402", `the twin's sale books slug memory-read, wire x402, path x402-mcp (${JSON.stringify(rowOf(P1))})`);
   ok(rowOf(P2)?.via === "http", `the HTTP route's sale books http (${rowOf(P2)?.via})`);
@@ -393,11 +392,11 @@ try {
   const r5 = await onTwin(await credential(twinChallenge, A4, { echo: true }));
   await r5.arrayBuffer();
   let lateRow = null;
-  for (let i = 0; i < 40 && !lateRow; i++) {
+  await waitUntil(async () => {
     const v = await (await fetch(`${B}/__operator/refunds.json`, { headers: { "x-operator-token": OP_TOKEN } })).json().catch(() => ({}));
     lateRow = (v.unconfirmedSettlements?.open || []).find((e) => String(e.tx || "").toLowerCase() === lateTx) || null;
-    if (!lateRow) await sleep(100);
-  }
+    return !!lateRow;
+  }, { stepMs: 100 });
   ok(r5.status !== 200 && lateRow?.slug === "memory-read", `a twin's settle failure naming a transaction is booked late under memory-read (${r5.status}, ${JSON.stringify(lateRow)})`);
 
   // respond-async: the twin answers its own 402 in the request.
@@ -465,12 +464,12 @@ try {
     ok(first.mcp && netsOf(first.mcp).has(BASE_NET) && !netsOf(first.mcp).has(CELO) && !netsOf(first.http).has(CELO), `restore leg: Celo fails its first /supported read, neither the twin nor the route offers it (${[...netsOf(first.mcp)].join(", ")})`);
     celo.up = true;
     let back = null;
-    for (let i = 0; i < 200; i++) {
+    await waitUntil(async () => {
       const o = await offers();
-      if (netsOf(o.http).has(CELO)) { back = o; break; }
-      await sleep(100);
-    }
-    ok(back && netsOf(back.http).has(CELO), "control: the HTTP route offers Celo again without a restart");
+      if (netsOf(o.http).has(CELO)) back = o;
+      return !!back;
+    }, { stepMs: 100 });
+    ok(back && netsOf(back.http).has(CELO), "control: the HTTP route offers Celo again without a restart, inside the 60 s deadline");
     ok(back && netsOf(back.mcp).has(CELO) && same(back.mcp.accepts, back.http.accepts), `the twin offers Celo again, every accept equal to the route's (${[...netsOf(back?.mcp)].join(", ")})`);
     ok(back?.mcp?.resource?.url === "https://agent402.tools/mcp", "and its resource is still /mcp");
   } catch (e) {

@@ -276,7 +276,7 @@ const decided = new WeakMap(); // request -> { slug, provider, key, price }
 // credential, a settlement in progress): the post-settle marks alone are not
 // yet set when this gate runs. `mppCredential` (the MPP evm translation) is
 // not one: it settles through the x402 paywall.
-const OTHER_RAIL_MARKS = Object.freeze(["mppTempoCredential", "tempoSettling", "tempoSettled", "mppStripeCredential", "stripeSettling", "stripeSettled", "creditsSettling", "creditsSettled"]);
+const OTHER_RAIL_MARKS = Object.freeze(["mppTempoCredential", "tempoSettling", "tempoSettled", "mppStripeCredential", "stripeSettling", "stripeSettled", "mppLightningCredential", "lightningSettling", "lightningSettled", "creditsSettling", "creditsSettled"]);
 const otherRail = (req) => OTHER_RAIL_MARKS.some((m) => req[m] === true);
 // Outcomes since boot: the totals, and the same per tool where a tool is
 // known. `applied` is a keyed request that went on to the paywall (an unpaid

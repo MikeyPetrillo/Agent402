@@ -13,6 +13,7 @@ import { TxEnvelopeTempo } from "ox/tempo";
 import { Secp256k1, Address } from "ox";
 import { encodeFunctionData, erc20Abi } from "viem";
 import { isHost } from "./lib/url-host.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -83,6 +84,13 @@ function header({ source = CLEAN, signature = "0x76" + "00".repeat(60), type = "
   const v = await T.validateTempoCredential(header());
   ok(v.ok === false && v.cls === "screen-unavailable", `with no list, direct-mode validate refuses fail-closed (${v.cls})`);
   ok(calls.length === 0, `and makes no network call (${calls.length})`);
+  // A wallet this server blocked is refused in direct mode as on every rail,
+  // ahead of the list check.
+  const W = await import("../src/wallet-blocklist-extra.js");
+  W.addBlockedWallet(CLEAN);
+  const blockedDirect = await T.validateTempoCredential(header());
+  ok(blockedDirect.ok === false && blockedDirect.cls === "wallet-blocked" && !String(blockedDirect.error).includes(CLEAN), `direct mode: a blocked wallet is refused (${blockedDirect.cls})`);
+  W.__resetRuntimeBlockedWallets();
   const c = T.TEMPO_REFUSAL_CLASSES["screen-unavailable"];
   ok(c.status === 503 && c.retryAfter > 0 && T.tempoRefusalProblem("screen-unavailable").details.charged === false, "screen-unavailable is a retryable 503 that says nothing was charged");
   const r = T.TEMPO_REFUSAL_CLASSES["screen-rejected"];
@@ -414,8 +422,8 @@ function header({ source = CLEAN, signature = "0x76" + "00".repeat(60), type = "
     ok(!(await tempoOffered(base)), "no tempo/charge challenge in the 402 while the list is missing");
     listUp = true;
     let fresh = false;
-    for (let i = 0; i < 40 && !fresh; i++) { await new Promise((r) => setTimeout(r, 250)); fresh = (await status(base))?.status === "fresh"; }
-    ok(fresh, "the retry tick loads the list once the source answers");
+    fresh = await waitUntil(async () => (await status(base))?.status === "fresh", { stepMs: 250 });
+    ok(fresh, "the retry tick loads the list once the source answers, inside the 60 s deadline");
     ok(await tempoOffered(base), "with the list loaded the 402 offers tempo/charge");
     // The restart reads the same store files: the first server is gone
     // (its exit seen) before the second opens them.

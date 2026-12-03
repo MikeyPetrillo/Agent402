@@ -30,6 +30,7 @@
 // The 13F information table is fetched only when its DECLARED SIZE is under a
 // cap: the largest index complexes publish tables in the tens of megabytes, and
 // a free page must be able to decline that read.
+import { monitorSalesEnabled } from "./wind-down.js";
 import { siteOrgRef } from "./site-org.js";
 import { createJsonDocument } from "./json-document.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNavFromLd, breadcrumbLd as sharedBreadcrumbLd, sepRowCss } from "./ledger-chrome.js";
@@ -39,7 +40,8 @@ import { INSIDER_TIERS, INSIDER_DEFAULT_DAYS, INSIDER_MAX_DAYS } from "./tools/i
 import { FUND_TIERS } from "./tools/fund-report-kit.js";
 import { DOSSIER_TIERS } from "./tools/dossier-kit.js";
 import { probeInsiderFilings, parseForm4 } from "./tools/insider-flow-kit.js";
-import { resolveCompany, resolveManager, edgarGetJson, fetchXmlText, findInformationTable, parse13fInformationTable, latest13fFiling } from "./tools/edgar-kit.js";
+import { resolveCompany, resolveManager, edgarGetJson, fetchXmlText, findInformationTable, latest13fFiling } from "./tools/edgar-kit.js";
+import { parse13fOffThread } from "./tools/edgar-offthread.js";
 import { SEED_TICKERS, SEED_MANAGERS, seededManager, isSeededTicker } from "./programmatic-seeds.js";
 import { alertFormHtml } from "./free-alerts.js";
 import { fitTitle, firstFit } from "./seo-meta.js";
@@ -174,11 +176,21 @@ function keepThin(path, thin) {
 export const entityDegraded = (path) => degradedEntities.has(path) || thinEntities.has(path);
 export function markEntityDegraded(kind, slug) { degradedEntities.add(`/reports/${kind}/${slug}`); }
 
+// THIN PAGES, the one rule (entity pages here, chain pages in market-page.js):
+// a page is thin when its body differs from its parent's template only by a
+// parameter substitution (the ticker, the manager, the chain) and holds no data
+// of its own. A thin page is still served (200) and still linked; its
+// rel=canonical names the parent, and it takes no sitemap slot, since a
+// sitemap lists only URLs whose canonical is themselves. A page with data of
+// its own keeps a canonical to itself.
+/** The parent of an entity page: its family hub (/reports/insider/AAPL -> /reports/insider). */
+export const entityParentUrl = (canonical) => String(canonical).replace(/\/[^/]+$/, "");
 /** A page whose free data stays too thin to stand on its own: an insider page
  *  with fewer than THIN_INSIDER_ROWS transactions (or detail EDGAR could not
  *  read), a fund page with no holdings table, a company page with no annual
- *  results and no filing activity. Such a page is still served, but noindex
- *  and out of the sitemap, until a build with the data replaces it. */
+ *  results and no filing activity. Such a page is still served, but noindex,
+ *  canonical to its hub and out of the sitemap, until a build with the data
+ *  replaces it. */
 export const THIN_INSIDER_ROWS = 3;
 export function entityThin(kind, data) {
   if (!data) return true;
@@ -357,8 +369,10 @@ export async function buildFundTeaser(slug, deps = {}) {
   const resolve = deps.resolveManager || resolveManager;
   const latest = deps.latest13fFiling || latest13fFiling;
   const findTable = deps.findInformationTable || findInformationTable;
-  const getXml = deps.fetchXmlText || fetchXmlText;
-  const parseTable = deps.parse13fInformationTable || parse13fInformationTable;
+  // The table is read under this page's own byte cap and parsed in the EDGAR
+  // parse worker (src/tools/edgar-offthread.js), never on the serving thread.
+  const getXml = deps.fetchXmlText || ((u) => fetchXmlText(u, { maxBytes: MAX_TABLE_BYTES }));
+  const parseTable = deps.parse13fInformationTable || parse13fOffThread;
   // An off-list fund slug would resolve through EDGAR FULL-TEXT SEARCH - one live
   // query per unique slug, on a slug space of [a-z0-9-]{2,60}. That is an
   // amplifier pointed at the same SEC egress our PAID report products use, so a
@@ -386,7 +400,7 @@ export async function buildFundTeaser(slug, deps = {}) {
     return { ...base, holdingsNote: `This manager's holdings table is ${(table.size / 1_000_000).toFixed(1)} MB, too large to summarize on a free page. The paid report reads all of it.` };
   }
   let rows;
-  try { rows = parseTable(await getXml(table.url), filing.filedDate); }
+  try { rows = await parseTable(await getXml(table.url), filing.filedDate); }
   catch { return { ...base, partial: true, holdingsNote: "The holdings table for this filing could not be read from EDGAR just now." }; }
   // An information table lists one ROW per (security, manager, discretion),
   // so the same holding legitimately appears several times. Ranking raw rows
@@ -611,7 +625,9 @@ function metaTags(items) {
 
 function shell({ title, description, canonical, baseUrl, body, jsonLd, degraded = false }) {
   return ledgerShell({
-    title, description, canonical, baseUrl, activePath: "/reports",
+    // A degraded or thin page is the family template with a name in it: its
+    // canonical is the hub (the thin-page rule above).
+    title, description, canonical: degraded ? entityParentUrl(canonical) : canonical, baseUrl, activePath: "/reports",
     // A degraded page states no numbers: its meta tag says noindex, matching
     // the X-Robots-Tag header the route sends with it.
     ...(degraded ? { robots: "noindex, follow" } : {}),
@@ -667,13 +683,13 @@ export function insiderPage({ ticker, data, baseUrl, degraded = false }) {
   ${(() => { const paras = insiderNarrative(name, ticker, data, insiderSummary(rows), { maxFilings: INSIDER_TIERS["insider-report"].maxFilings }); return paras.length ? `<div class="pg-glance"><h2>What the filings show</h2>${paras.map((p) => `<p>${esc(p)}</p>`).join("")}</div>` : ""; })()}
   ${byInsiderTable(rows)}
   ${rows.length ? `<div class="pg-meta">Transaction codes: P is an open-market purchase, S an open-market sale, A a grant or award, M an option exercise, F shares surrendered for tax. ${buys} open-market buy${buys === 1 ? "" : "s"} and ${sells} open-market sale${sells === 1 ? "" : "s"} in the rows above.</div>` : ""}
-  ${buySection({ family, alertKind: "insider", input: ticker, headline: `The Form 4 flow against ${name}, parsed and explained`, blurb: `The free view above is the newest few filings. The paid report reads the newest Form 4 filings of the last ${INSIDER_DEFAULT_DAYS} days (up to ${INSIDER_TIERS["insider-report"].maxFilings}), separates open-market buys and sales from awards, exercises and tax withholding, totals the flow per insider, flags 10b5-1 plans where the filing notes them, and hands you a cited write-up plus a downloadable transactions table.` })}
+  ${buySection({ family, alertKind: "insider", input: ticker, headline: `The Form 4 flow against ${name}, parsed and explained`, blurb: `The paid report reads the newest Form 4 filings of the last ${INSIDER_DEFAULT_DAYS} days (up to ${INSIDER_TIERS["insider-report"].maxFilings}): open-market buys and sales apart from awards, exercises and tax withholding, the flow per insider, 10b5-1 plans where a filing notes them, cited, with a transactions table.` })}
   ${crossLinks([
     { href: `/reports/dossier/${ticker}`, label: `${ticker} company profile` },
     { href: "/reports/insider", label: "All insider pages" },
     { href: "/reports/fund", label: "13F fund holdings" },
     { href: "/reports", label: "All reports" },
-    { href: "/monitors", label: `Watch ${ticker} for new filings` },
+    ...(monitorSalesEnabled() ? [{ href: "/monitors", label: `Watch ${ticker} for new filings` }] : []),
   ])}
   <p class="pg-note">${esc(DISCLAIMER)}</p>
 </section>`;
@@ -726,12 +742,12 @@ export function fundPage({ slug, data, baseUrl, degraded = false }) {
   ${(() => { const paras = fundNarrative(name, data); return paras.length ? `<div class="pg-glance"><h2>Portfolio shape</h2>${paras.map((p) => `<p>${esc(p)}</p>`).join("")}</div>` : ""; })()}
   ${table}
   ${holdings.length ? `<div class="pg-meta">Positions are folded by CUSIP: this filing lists ${esc(fmtInt(data.lineItems))} line items across ${esc(fmtInt(data.totalHoldings))} securities. A 13F reports long US-listed equity positions held at the period end, filed up to 45 days later. It is a snapshot, not a live portfolio, and it excludes shorts, cash and most non-US holdings.</div>` : ""}
-  ${buySection({ family, alertKind: "fund", input: name, headline: `What ${name} bought, added, trimmed and exited`, blurb: `The free view above is the top of one quarter's filing. The paid report diffs the two most recent 13F filings, so you see new positions, adds, trims and exits with the size of each move, a cited write-up, and the full holdings plus changes table to download.` })}
+  ${buySection({ family, alertKind: "fund", input: name, headline: `What ${name} bought, added, trimmed and exited`, blurb: `The paid report diffs the two most recent 13F filings: new positions, adds, trims and exits with the size of each move, cited, with the full holdings and changes table.` })}
   ${crossLinks([
     { href: "/reports/fund", label: "All 13F fund pages" },
     { href: "/reports/insider", label: "Insider filings by ticker" },
     { href: "/reports", label: "All reports" },
-    { href: "/monitors", label: "Watch this fund for new 13F filings" },
+    ...(monitorSalesEnabled() ? [{ href: "/monitors", label: "Watch this fund for new 13F filings" }] : []),
   ])}
   <p class="pg-note">${esc(DISCLAIMER)}</p>
 </section>`;
@@ -810,7 +826,7 @@ export function dossierPage({ ticker, data, baseUrl, degraded = false }) {
   ${dossierFinancials(data)}
   ${table}
   ${dossierActivity(data)}
-  ${buySection({ family, alertKind: "filing", input: ticker, headline: `The full due-diligence dossier on ${name}`, blurb: `The free view above is the filing record: identity, annual results and the last year of filings. The paid dossier reads the filings: business and segments, financial trend, insider and institutional activity, litigation and risk-factor themes, recent news, and the red flags, every claim cited and delivered with a data appendix.` })}
+  ${buySection({ family, alertKind: "filing", input: ticker, headline: `The full due-diligence dossier on ${name}`, blurb: `The paid dossier reads the filings: business and segments, financial trend, insider and institutional activity, litigation and risk-factor themes, recent news and red flags, every claim cited, with a data appendix.` })}
   ${crossLinks([
     { href: `/reports/insider/${ticker}`, label: `${ticker} insider filings` },
     { href: "/reports/dossier", label: "All company profiles" },
@@ -882,7 +898,7 @@ export function hubPage({ kind, baseUrl }) {
     <a class="btn btn-primary" href="/reports">Buy a report, $${esc(cardUsd(family.product))} →</a>
     <div class="pg-agent"><span>agents: ${esc(family.route)}</span> <span>with ${esc(family.agentBody(kind === "fund" ? "Berkshire Hathaway" : "AAPL"))}</span> <span>over x402 or MPP, ${esc(family.agentPrice())}</span></div>
   </div>
-  ${crossLinks([...others, ...(kind === "insider" ? [{ href: "/insider-trades-api", label: "Insider trades by API" }] : []), { href: "/reports", label: "All reports" }, { href: "/monitors", label: "Standing monitors" }])}
+  ${crossLinks([...others, ...(kind === "insider" ? [{ href: "/insider-trades-api", label: "Insider trades by API" }] : []), { href: "/reports", label: "All reports" }, ...(monitorSalesEnabled() ? [{ href: "/monitors", label: "Standing monitors" }] : [])])}
   <p class="pg-note">${esc(DISCLAIMER)}${h.offList ? ` ${esc(h.offList)}` : ""}</p>
 </section>`;
   return shell({

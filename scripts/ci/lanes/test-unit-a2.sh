@@ -61,6 +61,8 @@ t node scripts/test-shared-limits.js
 t node scripts/test-shared-limits-crossprocess.js
 # A flood of failed credits keys keeps one fixed counter per client on the store (REAL redis).
 t node scripts/test-credits-badkey-redis.js
+# MPP session payments with their channel state on a REAL redis (every scenario of the offline suite, the restart through a new store instance)
+t node scripts/test-mpp-sessions-redis.js
 # xDataSpend and routerSpendWindow in a new process
 t node scripts/test-spend-words-shared-redis.js
 # topBuyerFailures read the same on a container that served none of the failures; a refusing store leaves this process's own word.
@@ -103,9 +105,11 @@ t node scripts/test-replay-consumed-hold.js
 # @step 4: State database (REAL postgres: documents/records/log lines/leases; every migrated store imports its file once and reads the row; loops skip under another holder's lease; idempotency answers and claims shared over REAL redis)
 # The journals move to Redis only while its persistence reads on (src/redis-persistence.js);
 # the service image starts without append-only, so turn it on first.
-docker exec "$REDIS_CONTAINER_ID" redis-cli CONFIG SET appendonly yes
+node scripts/ci/redis-appendonly.js
 t node scripts/test-state-db.js
 t node scripts/test-stores-pg.js
+# MPP session payments with their channel state on a REAL postgres (every scenario of the offline suite, the restart through a new store instance)
+t node scripts/test-mpp-sessions-pg.js
 # The Solana activity scans' stored state: one row a wallet, written in chunks under a lease, read one wallet at a time, bounded.
 t node scripts/test-solana-activity-store-pg.js
 # The stock token swap reader on the database: one replica walks under the lease, a restart resumes from the row, a tick saves nothing over a newer row.
@@ -244,6 +248,13 @@ t node scripts/test-decide-ledger-pg.js
 # A paid step is never turned into a 500 by a later ledger failure; writes after a spend survive an exit.
 t node scripts/test-decide-ledger-failures-pg.js
 t node scripts/test-credits-pg.js
+# The Lightning invoice table on real Postgres: three containers racing one preimage, exactly one claim wins every round.
+t node scripts/test-lightning-invoices-pg.js
+# The Lightning wallet as a separate service, on a booted paid server and REAL postgres: invoices minted by the service and paid; a paid proof from a blocked region held (451, listed for the operator, never claimed, owed or planned for a refund); the service unreachable drops only the Lightning option and reads unavailable
+t node scripts/test-lightning-wallet-service-pg.js
+t node scripts/test-child-safety-events-pg.js
+# A wallet marked reported on one replica is refused on another within its re-read of the table; a failed boot read is retried (REAL postgres).
+t node scripts/test-child-safety-block-replicas-pg.js
 # A retried settle books what the first one took; another container's sweep leaves a live hold.
 t node scripts/test-credits-failures-pg.js
 # Erasure on request reaches the rows: alert, follow-up and subscription documents, credit keys and the card failure counter; a dry run writes nothing.
@@ -306,7 +317,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (45 scripts, one process each)
+# @step 6: Offline suites (50 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
@@ -349,6 +360,14 @@ t node scripts/test-seller-succession.js
 t node scripts/test-seller-remove.js
 t node scripts/test-third-party-routes.js
 t node scripts/test-nc-sales-tax.js
+# A sale's buyer country and region: the CDN's headers only on a proven request, the billing address on card and credits sales, no public reader
+t node scripts/test-buyer-location.js
+# The operator's EU and UK VAT report: card and wallet sales by buyer country and quarter, the tax inside the gross, what is left out
+t node scripts/test-vat-report.js
+# Child-safety events: a provider refusal naming minors writes one private row (a violence refusal writes none), no media kept, the word, reported blocks the wallet, the prune, /terms
+t node scripts/test-child-safety-events.js
+# A provider refusal that names minors writes its private row whether the paid call is answered in the request or run as a job, with the buyer's own address; another category writes none (paid boot, stub facilitator and image upstream)
+t node scripts/test-child-safety-async.js
 t node scripts/test-evidence-watch.js
 # Two surfaces that told a consumer something false (paging base, find-miss wish)
 t node scripts/test-index-paging-and-find-bridge.js
@@ -373,6 +392,8 @@ t node scripts/test-seller-memo-shared.js
 t node scripts/test-register-cooldown-shared.js
 # "External spend guard (per-payer debt ceiling: an UNSETTLED upstream spend keeps counting, so verify-then-fail-to-settle cannot drain the wallet — offline)"
 t node scripts/test-external-spend-guard.js
+# Two processes on one wallet-ledger file stay under one chain ceiling (no state database)
+t node scripts/test-external-spend-guard-file-procs.js
 # H-01/H-03: one halt reaches every signing path; the daily ceiling survives a restart
 t node scripts/test-signing-halt.js
 # A paid seller's rejection is logged with its reason, and none of their body reaches our buyer (source assertions, offline)

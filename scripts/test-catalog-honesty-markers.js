@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { bazaarCapDescription } from "../src/payments.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
@@ -26,9 +27,9 @@ const portFrom = (s) => { const m = /listening[^\n]*?(?:port\s*|:)(\d{2,5})/i.ex
 proc.stdout.on("data", (d) => portFrom(String(d)));
 proc.stderr.on("data", (d) => portFrom(String(d)));
 try {
-  for (let i = 0; i < 240 && !base; i++) await new Promise((r) => setTimeout(r, 250));
-  if (!base) throw new Error("server did not report its port");
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/health`)).ok) break; } catch { /* booting */ } await new Promise((r) => setTimeout(r, 500)); }
+  await waitUntil(() => base, { deadlineMs: 120_000, stepMs: 250 });
+  if (!base) throw new Error("server did not report its port inside the 120 s deadline");
+  await waitUntil(async () => { try { return (await fetch(`${base}/health`)).ok; } catch { return false; /* booting */ } }, { deadlineMs: 120_000, stepMs: 500 });
   const endpoints = (await (await fetch(`${base}/api/pricing`)).json()).endpoints || [];
   ok(endpoints.length >= 400, `the catalog is read (${endpoints.length} endpoints)`);
 

@@ -8,15 +8,15 @@
 // The rules (North Carolina, the holder's home state; a wallet buyer has no
 // last known address, so the debt is reported there):
 //   - money or credits owed to a customer are presumed abandoned three years
-//     after the obligation accrued (G.S. 116B-53(c)(7)); a debt accrues when
-//     the ledger books it (createdAt);
+//     after the obligation accrued; a debt accrues when the ledger books it
+//     (createdAt);
 //   - the report is due before November 1 and covers what became presumed
-//     abandoned in the 12 months before July 1 (G.S. 116B-60); a debt that
+//     abandoned in the 12 months before July 1; a debt that
 //     reached dormancy before that window and was never reported is listed
 //     too, marked late;
 //   - an owner's property under the aggregate threshold is reported in
-//     aggregate, without owner detail, and needs no owner notice
-//     (G.S. 116B-59, 116B-60): $50, and $25 for a report due on or after
+//     aggregate, without owner detail, and needs no owner notice: $50, and
+//     $25 for a report due on or after
 //     2026-12-01.
 // Nothing here changes a row: a row leaves the owed list only by the
 // operator's "remit" action, with the report reference and a note.

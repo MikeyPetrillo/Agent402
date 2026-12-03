@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (6 scripts, one process each)
+# @step 1: Offline suites (7 scripts, one process each)
 # upto scheme ships dark, refuses what it cannot price
 t node scripts/test-upto-scheme.js
 # upto gas sponsoring and Arc upto: declared only when switched on and listed by the facilitator
@@ -15,5 +15,7 @@ t node scripts/test-evm-preflight-inputs.js
 t node scripts/test-batch-settlement.js
 # x402 payment channels: a hung-up channel call is credited back only on a granted forgiveness ticket; past the budget, on a lasting effect or with no ticket it keeps its charge and is booked as owed, once per request (boots paid servers - offline)
 t node scripts/test-batch-hangup.js
+# MPP session payments (tempo/session): the real gate and mppx method paid by a stock client over a fake channel escrow; open, call, close, settle, a hold kept only on a final 200, replay, two calls at once, forged vouchers, caps that drop only the session offer, a payer's own close, a restart (offline)
+t node scripts/test-mpp-sessions.js
 # batch-settlement readiness: the /supported reader against a stub (its live probe is operator-run)
 t node scripts/test-batch-settle-harness.js

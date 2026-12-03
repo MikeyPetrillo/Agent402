@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { buildRoutePerfFixture, GOLDEN_QUERIES } from "./lib/route-perf-fixture.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const xi = await import("../src/x402-index.js");
 const pool = await import("../src/router-pool.js");
@@ -204,19 +205,18 @@ async function bootAndBurst(routerWorkers) {
     srv = await bootServer(bootOpts).catch((e) => { assert.fail(`server booted (ROUTER_WORKERS=${routerWorkers}): ${e.message}`); });
     base = srv.url;
     let sellers = 0;
-    for (let i = 0; i < 60 && sellers < 2900; i++) {
+    await waitUntil(async () => {
       try { sellers = (await (await fetch(`${base}/api/index?limit=1`)).json()).sellerCount || 0; } catch { /* warming */ }
-      if (sellers < 2900) await sleep(500);
-    }
-    assert.ok(sellers >= 2900, `the index warm-started at production size (${sellers} sellers)`);
+      return sellers >= 2900;
+    }, { stepMs: 500 });
+    assert.ok(sellers >= 2900, `the index warm-started at production size inside the 60 s deadline (${sellers} sellers)`);
     // The route index builds off the query path; with workers, wait for one.
     let perf = null;
-    for (let i = 0; i < 120; i++) {
+    await waitUntil(async () => {
       perf = await op();
-      if (routerWorkers === 0 || perf.routerPool?.loaded) break;
-      await sleep(250);
-    }
-    assert.ok(routerWorkers === 0 || perf.routerPool?.loaded, `a router worker loaded on the server (${JSON.stringify(perf.routerPool)})`);
+      return routerWorkers === 0 || Boolean(perf.routerPool?.loaded);
+    }, { stepMs: 250 });
+    assert.ok(routerWorkers === 0 || perf.routerPool?.loaded, `a router worker loaded on the server inside the 60 s deadline (${JSON.stringify(perf.routerPool)})`);
     await sleep(1500);
     await op("?reset=1");
     // The burst: 20 distinct uncached heavy queries at once, from loopback (no

@@ -18,6 +18,7 @@
 //   node scripts/test-static-pages.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
+import { ownStoreEnv } from "./lib/own-stores.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { WHY_POINTS, WHY_COMPARE, whyHomeClaims, whyJsonLd, whyDocsSectionHtml, whyTextHtml } from "../src/why.js";
@@ -28,6 +29,7 @@ import { esc } from "../src/ledger-chrome.js";
 import { REPO_SLUG } from "../src/repo-link.js";
 import { vendorHits, loadVendorData } from "./lib/vendor-names.js";
 import { stripScripts, stripTags } from "./lib/html-text.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // Port 0: the kernel assigns a free port, read back from the server's
@@ -37,7 +39,6 @@ let BASE = null;
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); try { proc.kill("SIGKILL"); } catch {} process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Each page is keyed by its path with the anchor string we expect to find
 // inside the served <title>. The anchor proves we got the right handler;
@@ -84,16 +85,18 @@ const PAGES = [
 
 const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
   cwd: ROOT,
-  env: { ...process.env, FREE_MODE: "true", PORT: "0", X402_SYNC_ON_START: "false" },
+  // Its own file stores: a switch another run left in a shared default file
+  // (the wind-down state among them) is never read by this server.
+  env: { ...process.env, ...ownStoreEnv("static-pages"), FREE_MODE: "true", PORT: "0", X402_SYNC_ON_START: "false" },
   stdio: ["ignore", "pipe", "ignore"],
 });
 let bootLog = "";
 proc.stdout.on("data", (d) => { if (!BASE) bootLog = (bootLog + d).slice(-20_000); });
 
 try {
-  for (let i = 0; i < 180 && !BASE; i++) { const m = bootLog.match(/listening on :(\d+)/); if (m) BASE = `http://127.0.0.1:${m[1]}`; else await sleep(500); }
-  if (!BASE) fail(`server never printed its port:\n${bootLog.slice(-600)}`);
-  for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(() => { const m = bootLog.match(/listening on :(\d+)/); if (m) BASE = `http://127.0.0.1:${m[1]}`; return !!BASE; }, { deadlineMs: 120_000, stepMs: 500 });
+  if (!BASE) fail(`server never printed its port inside the 120 s deadline:\n${bootLog.slice(-600)}`);
+  await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   for (const { path, titleSubstr } of PAGES) {
     const res = await fetch(`${BASE}${path}`);
@@ -385,7 +388,7 @@ try {
   // playground run for a tool the playground cannot run.
   const marketsHtml = await (await fetch(`${BASE}/markets`)).text();
   const blurbs = [...marketsHtml.matchAll(/<a class="mk-card"[\s\S]*?<p>([\s\S]*?)<\/p>/g)].map((m) => m[1].trim());
-  ok(blurbs.length > 5 && blurbs.every((b) => /[.…!?)]$/.test(b)), `/markets card blurbs end on a sentence or an ellipsis (${blurbs.filter((b) => !/[.…!?)]$/.test(b)).slice(0, 2).join(" | ")})`);
+  ok(blurbs.length > 5 && blurbs.every((b) => /[.!?)]$/.test(b) && !/(?:…|\.\.\.)$/.test(b)), `/markets card blurbs end on a sentence, never an ellipsis (${blurbs.filter((b) => !/[.!?)]$/.test(b) || /(?:…|\.\.\.)$/.test(b)).slice(0, 2).join(" | ")})`);
   const heroSlug = (marketsHtml.match(/href="\/tools\/([a-z0-9-]+)">Docs \+ sample output/) || [])[1];
   if (heroSlug && bySlug.get(heroSlug) && !bySlug.get(heroSlug).computePayable) ok(!marketsHtml.includes(`/playground?slug=${heroSlug}`), "/markets does not send a paid hero tool to the playground");
   // /monitors: the cap note names the research monitor's own behavior.
@@ -412,7 +415,7 @@ try {
   // The hero is the agent story: no report button, no card, one primary pill.
   const hero = (home.match(/<header[\s\S]*?<\/header>/) || [""])[0];
   ok(hero.includes('href="/start"') && /btn-primary" href="\/start">Add to your agent</.test(hero), "hero primary is Add to your agent, to /start");
-  ok((hero.match(/class="btn btn-[a-z]+"/g) || []).length === 1, "the hero carries one action (the nav links /tools)");
+  ok((hero.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary",class="btn btn-secondary"' && /btn-secondary" id="hm-new-here" href="\/start#new-here">New here\?</.test(hero), "the hero carries one primary action and one secondary, New here (the nav links /tools)");
   // "Add to your agent" lands on /docs#add, which leads with the no-terminal
   // path (a custom connector in the Claude app), then the terminal lines.
   {

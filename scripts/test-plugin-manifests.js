@@ -20,6 +20,27 @@ ok(lock.version === root && lock.packages?.[""]?.version === root, "package-lock
 for (const p of [".codex-plugin/plugin.json", ".cursor-plugin/plugin.json"]) {
   ok(read(p).version === root, `${p} version ${read(p).version} equals the release version ${root}`);
 }
+// The Base MCP plugin page (docs/base-mcp-plugin.md) is a manifest too: its
+// front matter's version is the same release version, and its `chains` field
+// is what the wallet it is written for pays on. That wallet is the Base MCP
+// wallet (the page's own onboarding asks for a funded Base wallet), so the
+// field is the server's primary rail and no more, while the prose may list
+// every chain the server accepts (scripts/test-chain-list-copy.js holds that
+// list to src/rails.js).
+{
+  const { RAILS, railKey } = await import("../src/rails.js");
+  const doc = readFileSync(new URL("../docs/base-mcp-plugin.md", import.meta.url), "utf8");
+  const front = doc.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "";
+  const field = (k) => front.match(new RegExp(`^${k}: (.*)$`, "m"))?.[1]?.trim();
+  ok(field("version") === root, `docs/base-mcp-plugin.md version ${field("version")} equals the release version ${root}`);
+  const chains = (field("chains") ?? "").replace(/^\[|\]$/g, "").split(",").map((c) => c.trim()).filter(Boolean);
+  const primary = RAILS.filter((r) => r.primary).map(railKey);
+  ok(primary.length === 1 && JSON.stringify(chains) === JSON.stringify(primary), `its chains field is the rail the Base MCP wallet pays on (${JSON.stringify(chains)} vs ${JSON.stringify(primary)})`);
+  ok(chains.every((c) => RAILS.some((r) => railKey(r) === c)), "every chain it lists is a rail the server settles (src/rails.js)");
+  const body = doc.slice(doc.indexOf("\n---\n", 4));
+  ok(/pays in USDC on Base \(the `chains` field\)/.test(body) && /funded Base wallet/.test(body), "the page says its own wallet pays on Base, apart from the chains the server accepts");
+  ok(!/^version: 0\.1\.0$/m.test(front), "control: the front matter no longer carries the first draft's version");
+}
 // The Claude Code marketplace (.claude-plugin/marketplace.json at the root)
 // lists one plugin whose manifest and MCP config live under plugins/agent402.
 // Its versions follow the same release version, and every source path it names

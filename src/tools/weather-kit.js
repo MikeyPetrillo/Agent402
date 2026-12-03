@@ -35,6 +35,16 @@ const OPEN_METEO_APIS = Object.freeze({
   airQuality: { host: "air-quality-api.open-meteo.com", keyed: true },
   geocoding: { host: "geocoding-api.open-meteo.com", keyed: true },
   ensemble: { host: "ensemble-api.open-meteo.com", keyed: true },
+  previousRuns: { host: "previous-runs-api.open-meteo.com", keyed: true },
+  seasonal: { host: "seasonal-api.open-meteo.com", keyed: true },
+  satellite: { host: "satellite-api.open-meteo.com", keyed: true },
+  climate: { host: "climate-api.open-meteo.com", keyed: true },
+  marine: { host: "marine-api.open-meteo.com", keyed: true },
+  flood: { host: "flood-api.open-meteo.com", keyed: true },
+  // Elevation is served by the forecast host under /v1/elevation; it has its
+  // own entry so its reads keep their own (long) cache life.
+  elevation: { host: "api.open-meteo.com", keyed: true },
+  historicalForecast: { host: "historical-forecast-api.open-meteo.com", keyed: true },
 });
 
 function openMeteoKey(env = process.env) {
@@ -184,7 +194,13 @@ export function scheduleOpenMeteoBootRead({ freeMode = false, env = process.env,
 //             models refresh hourly
 //   ensemble 15 minutes: the ensemble runs refresh every 6 to 12 hours
 //   archive  60 minutes: the archive gains a day at a time
-export const OPEN_METEO_CACHE_TTL_MS = Object.freeze({ forecast: 5 * 60_000, ensemble: 15 * 60_000, archive: 60 * 60_000 });
+//   previousRuns 15 minutes, seasonal and satellite 60 minutes: each gains a
+//             run or a day at a time
+//   marine   15 minutes: the wave models refresh every few hours
+//   flood    60 minutes: GloFAS runs once a day
+//   historicalForecast 60 minutes: gains a day at a time
+//   elevation 24 hours: the terrain model does not change
+export const OPEN_METEO_CACHE_TTL_MS = Object.freeze({ forecast: 5 * 60_000, ensemble: 15 * 60_000, archive: 60 * 60_000, previousRuns: 15 * 60_000, seasonal: 60 * 60_000, satellite: 60 * 60_000, marine: 15 * 60_000, flood: 60 * 60_000, historicalForecast: 60 * 60_000, elevation: 24 * 60 * 60_000 });
 export const OPEN_METEO_CACHE_MAX = 2000;
 export const OPEN_METEO_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 const readCache = new Map(); // key -> { at, ttl, html }
@@ -517,14 +533,14 @@ export const WEATHER_TOOLS = [
   },
   {
     route: "GET /api/weather-daily",
-    name: "Daily forecast (global)",
+    name: "Daily weather forecast (global)",
     slug: "weather-daily",
     attribution: "open-meteo",
     category: "data",
     price: "$0.002",
     description:
       `Weather forecast by day for any location, 7 days by default and up to 16: high/low temp, precipitation sum and probability, max wind, UV index, sunrise/sunset. Global coverage by coordinates or place name; no account needed. ${cacheNote("forecast")} ?lat=35.68&lon=139.69 or ?place=Tokyo. ${OPEN_METEO_ATTRIBUTION}`,
-    tags: ["weather", "forecast", "daily", "global"],
+    tags: ["weather-forecast", "weather", "forecast", "daily", "global"],
     discovery: {
       input: { lat: 35.6762, lon: 139.6503 },
       inputSchema: {
@@ -588,7 +604,7 @@ export const WEATHER_TOOLS = [
   },
   {
     route: "GET /api/weather-hourly",
-    name: "Hourly forecast (global)",
+    name: "Hourly weather forecast (global)",
     slug: "weather-hourly",
     attribution: "open-meteo",
     category: "data",

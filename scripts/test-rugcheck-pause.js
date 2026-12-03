@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
 import { createRugcheckPause, isRugcheckOutage, rugcheckFailureKind, rugcheckInputKey, rugcheckPauseMiddleware } from "../src/rugcheck-pause.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -147,7 +148,7 @@ ok(rugcheckInputKey("https://api.rugcheck.xyz/v1/tokens/MINTA/report/summary") =
     env: { TRUST_PROXY_HOPS: "1", FREE_MODE: "", WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base",
       FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`, AGENT402_BASE_RPC: `http://127.0.0.1:${FAC_PORT}/rpc`, PAYMENT_NETWORKS: "base",
       CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", MPP_SECRET_KEY: "", TEMPO_API_KEY: "", STRIPE_SECRET_KEY: "", POSTHOG_API_KEY: "", OPENROUTER_API_KEY: "",
-      RUGCHECK_TOOLS: "on", RUGCHECK_PAUSE: "", RUGCHECK_PAUSE_AFTER: "3", RUGCHECK_PAUSE_MS: "300000", SOLANA_RPC_URL: "", JUPITER_API_BASE: "",
+      RUGCHECK_TOOLS: "on", RUGCHECK_PAUSE: "", RUGCHECK_PAUSE_AFTER: "3", RUGCHECK_PAUSE_MS: "300000", SOLANA_RPC_URL: "",
       X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", HANGUP_FORGIVE_FILE: "off",
       REFUND_DB_DIR: TMP, SALES_LEDGER_DB: join(TMP, "sales.db") },
   };
@@ -167,8 +168,8 @@ ok(rugcheckInputKey("https://api.rugcheck.xyz/v1/tokens/MINTA/report/summary") =
 
     // The payment gate answers once the facilitator's supported kinds are read.
     let r;
-    for (let i = 0; i < 60; i++) { r = await post("/api/sol-token-report", { mint: mint("Bad", "A") }); if (r.status === 402) break; await new Promise((res) => setTimeout(res, 500)); }
-    ok(r.status === 402, `control: unpaid, the RugCheck route reaches the payment gate (${r.status})`);
+    await waitUntil(async () => (r = await post("/api/sol-token-report", { mint: mint("Bad", "A") })).status === 402, { stepMs: 500 });
+    ok(r.status === 402, `control: unpaid, the RugCheck route reaches the payment gate inside the 60 s deadline (${r.status})`);
     const req402 = JSON.parse(Buffer.from(r.headers.get("payment-required") || "", "base64").toString("utf8") || "{}");
     accept = (req402.accepts || []).find((a) => a.network === "eip155:8453" && a.scheme === "exact");
     ok(!!accept, "the 402 offers exact on Base");

@@ -18,6 +18,7 @@ import { SKILL_PACKS, buildPromptMessages, STOCK_TRIMMED_PACK_SLUGS, packServedI
 import { PACK_STEPS, __test as runnerTest } from "../src/tools/skill-runner.js";
 const { getStepConfig } = runnerTest;
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3098;
@@ -26,7 +27,6 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const fail = (m) => { console.error("FAIL:", m); proc.kill("SIGKILL"); process.exit(1); };
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
   cwd: ROOT,
@@ -35,7 +35,7 @@ const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
 });
 
 try {
-  for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   // 1. Live catalog slug truth.
   const pricing = await fetch(`${BASE}/api/pricing`).then((r) => r.json());

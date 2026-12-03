@@ -89,21 +89,59 @@ callable with the requests-style signature `(method, url, **kwargs) ->
 requests.Response` that signs the x402 payment with that key:
 
 ```python
-worker = agent402_worker_config(x402_fetch=my_signed_fetch, max_per_call_usd=0.05, daily_limit_usd=1)
+worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_client,
+                                max_per_call_usd=0.05, daily_limit_usd=1)
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
 | `base_url` | `https://agent402.tools` | self-hosters point this at their own instance |
 | `x402_fetch` | | your signing fetch; pays wallet-only tools over x402 |
-| `max_per_call_usd` | `5` | refuse a call whose listed price is above this (default $5), before `x402_fetch` is used; `0` or `off` turns it off |
-| `daily_limit_usd` | | refuse once the worker's rolling 24-hour total of listed prices would pass this |
+| `x402_client` | | recommended: the x402 SDK client `x402_fetch` signs with, so the ceilings hold to the amount it signs; without it they hold to the amount each call's 402 quotes |
+| `max_per_call_usd` | `5` | the most one call may sign, summed over its payments; `0` or `off` turns it off |
+| `daily_limit_usd` | | the most the worker's rolling 24-hour total may reach, counted the same way |
 | `slugs` | the flagship tools | catalog tools to expose as their own functions; `[]` for none |
 
-This package cannot see what `x402_fetch` signs, so its ceilings are checked
-against the tool's listed price, and every call sent through `x402_fetch` counts
-its listed price against the daily total whatever its outcome. A paid request
-never follows a redirect. On Agent402's x402 routes a payment settles only on a
+The ceilings hold paid calls with or without `x402_client`, the x402 SDK client
+your `x402_fetch` signs with. Passing it (recommended) holds them to the amount
+signed; without it they hold to the amount the call's 402 quotes:
+
+- **With `x402_client`, the ceilings bound the amount signed.** The worker
+  registers a policy on that client that drops every payment option it cannot
+  price, that asks more than the ceilings leave, or that asks to stay valid for
+  more than a day (`MAX_VALIDITY_SECONDS`); a hook, run before each payment is
+  created, that refuses the selected option on the same terms and otherwise
+  holds the signed amount against the daily total; and a hook, run after the
+  payment is created, that refuses a payload whose signed expiry is more than
+  a day away and otherwise confirms the held amount as spent (an amount held
+  for a payment that was never built is given back). The client must offer
+  `register_policy`, `on_before_payment_creation` and
+  `on_after_payment_creation` (the x402 SDK has all three from 2.0.0); one
+  without them raises `TypeError` when the worker is built. When the client
+  takes failure hooks (`on_payment_creation_failure`), the worker registers one
+  that re-raises every creation error and, where the SDK keeps those hooks in
+  a list, moves it ahead of the others, so a payment that did not pass the
+  after-creation check is not recovered. A call that signs more than
+  once (a seller answering the paid retry with another 402) is held to
+  `max_per_call_usd` by its total and counts once in the daily total. Every
+  payment that client signs counts, made through the worker or not. The client signs
+  only x402 payments, so a paid call first reads its 402 unpaid and prices its
+  MPP challenges: a 402 with MPP challenges and no x402 accepts is held to its
+  quote, and a call paid with no x402 signing is booked at its dearest MPP
+  challenge, after which that fetch's MPP challenges are held to the ceilings
+  before it pays.
+- **Without `x402_client`, the ceilings hold to the amount the call's 402
+  quotes.** A capped paid call first reads its 402 unpaid and is held to the
+  dearest payment option it names, x402 accepts and MPP challenges alike
+  (priced from a table of known assets; a Tempo challenge from Tempo's dollar
+  tokens). A 402 with an option that cannot be priced, or a quote over what
+  the ceilings leave, is refused before `x402_fetch` is used; a quote that fits
+  counts against the ceilings, and an unpaid 2xx answer is used with nothing
+  paid. A notice recommending `x402_client` is printed once per process. With
+  the ceilings off (`max_per_call_usd=0` or `"off"`, and `daily_limit_usd`
+  unset), `x402_fetch` pays what its own 402 asks.
+
+A paid request never follows a redirect. On Agent402's x402 routes a payment settles only on a
 delivered answer. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded.
 
 ## Verified against the real SDK
@@ -112,10 +150,12 @@ delivered answer. Some calls are paid before they run; a failed one can be retri
 `AGENT402_BASE_URL` names) and drives the functions through the SDK's own
 `Function.execute` with `game-sdk==0.1.5`: find, call by proof-of-work, a
 per-slug function, a malformed argument, about, and the `WorkerConfig`. A
-loopback stub serves wallet-only routes, so the no-wallet refusal and both
-ceilings are checked with nothing sent anywhere else. Under CI a missing
+loopback stub serves wallet-only routes, so the no-wallet refusal, the
+quote checks without `x402_client` and both ceilings are checked with nothing sent anywhere else. Under CI a missing
 `game-sdk` fails the test.
 
 ## License
 
 This package is **MIT** (Havok Holdings LLC) - see the [LICENSE](LICENSE) in this directory. It lives in the Agent402 monorepo, whose **server** is AGPL-3.0; GitHub's repository-level license badge reports that one, not the package's. `game-sdk` is MIT; its own dependencies are `pydantic` (MIT), `requests` (Apache-2.0) and `typing-extensions` (PSF-2.0).
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

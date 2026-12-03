@@ -33,9 +33,11 @@
 // source's host. The renderer below escapes everything and turns into a link
 // only an http(s) URL on a cited host, so a hostile answer, snippet or
 // question renders as text.
+import { dataRoot } from "./data-root.js";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { readFile, readdir } from "node:fs/promises";
+import { readdirSync, unlinkSync } from "node:fs";
+import { readdir } from "node:fs/promises";
+import { ensurePrivateDir, privateReadFile, privateReadFileAsync, privateWriteAtomic } from "./private-file.js";
 import { join } from "node:path";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { sanitizeReportProse } from "./report-grounding.js";
@@ -104,17 +106,15 @@ export function shareRecord({ id, query, answer, citations, now = Date.now() }) 
 
 const fileDir = () => {
   const own = String(process.env.ANSWER_SHARE_DIR || "").trim();
-  return own || join(existsSync("/data") ? "/data" : "/tmp", COLLECTION);
+  return own || join(dataRoot(), COLLECTION);
 };
 
 function createFileStore(dir) {
   const path = (id) => join(dir, `${id}.json`);
-  const read = (id) => { try { return JSON.parse(readFileSync(path(id), "utf8")); } catch { return null; } };
+  const read = (id) => { try { return JSON.parse(privateReadFile(path(id))); } catch { return null; } };
   const write = (rec) => {
-    mkdirSync(dir, { recursive: true });
-    const tmp = `${path(rec.id)}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(rec));
-    renameSync(tmp, path(rec.id));
+    ensurePrivateDir(dir);
+    privateWriteAtomic(path(rec.id), JSON.stringify(rec)); // private to this user, never through a link
   };
   return {
     backend: "file",
@@ -145,7 +145,7 @@ function createFileStore(dir) {
         const id = f.endsWith(".json") ? f.slice(0, -5) : "";
         if (!SHARE_ID_RE.test(id)) continue;
         let rec = null;
-        try { rec = JSON.parse(await readFile(path(id), "utf8")); } catch { continue; }
+        try { rec = JSON.parse(await privateReadFileAsync(path(id))); } catch { continue; }
         if (rec && !rec.gone && rec.expiresAt > now) live++;
       }
       return live;

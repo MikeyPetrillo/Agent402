@@ -30,6 +30,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 // ---- thresholds -----------------------------------------------------------
 // 30 buyers: the concurrency the service is asked to hold without a replica.
@@ -246,11 +247,11 @@ const SLOW_B = randomText(SLOW_INPUT_CHARS, 9);
 try {
   // ---- boot --------------------------------------------------------------
   let bound = null;
-  for (let i = 0; i < 1200 && !bound && proc.exitCode === null; i++) { bound = serverLog.match(/listening on :(\d+)/); if (!bound) await sleep(100); }
+  await waitUntil(() => !!(bound = serverLog.match(/listening on :(\d+)/)) || proc.exitCode !== null, { deadlineMs: 120_000, stepMs: 100 });
   port = Number(bound?.[1] || 0);
   base = `http://127.0.0.1:${port}`;
   let up = false;
-  for (let i = 0; i < 120 && !up && port; i++) { try { up = (await fetch(`${base}/health`)).ok; } catch { await sleep(500); } }
+  if (port) up = await waitUntil(async () => { try { return (await fetch(`${base}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
   ok(up, `server booted on :${port}`);
   ok(bound && port > 0, `the server reports the port it bound (${bound?.[1]}), and answers there`);
 

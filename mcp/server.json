@@ -3,7 +3,7 @@
   "name": "tools.agent402/agent402",
   "title": "Agent402.Tools: payments and trust for AI agents",
   "description": "Payment and trust layer for agentic commerce (Agentic Finance): pay and verify over x402 and MPP",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "repository": {
     "url": "https://github.com/MikeyPetrillo/Agent402",
     "source": "github"
@@ -20,7 +20,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "agent402-mcp",
-      "version": "0.18.0",
+      "version": "0.19.0",
       "transport": {
         "type": "stdio"
       },
@@ -60,6 +60,78 @@
           "description": "Optional: restrict and order the chains to pay on (e.g. \"base,solana\" or a CAIP-2 like eip155:4663).",
           "isRequired": false,
           "isSecret": false
+        },
+        {
+          "name": "AGENT402_KEY_STORE",
+          "description": "Where setup keeps the wallet key and the server reads it: auto (the platform keychain, else a file), macos, windows, secret-tool, file, or off (never read a stored key). Default auto.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_URL",
+          "description": "Target service (default https://agent402.tools; point at your own deployment). Paid calls never follow redirects.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_TOOLS",
+          "description": "Comma-separated slugs to expose as first-class tools (default: a curated set).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_MAX_USD_PER_DAY",
+          "description": "Optional cap on USD spent per UTC day, kept across restarts (unset or off = no cap).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_MAX_USD_PER_MONTH",
+          "description": "Optional cap on USD spent per UTC calendar month, kept across restarts (unset or off = no cap).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_CONFIG_DIR",
+          "description": "Folder for the spend record and, without a keychain, the key file (default: the per-user config folder).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_OUTPUT_DIR",
+          "description": "Where media answers are written (default ~/Downloads/agent402, else the OS temp folder).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_MEDIA_INLINE",
+          "description": "1 returns media answers inline instead of as files.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_MEDIA_INLINE_MAX_BYTES",
+          "description": "An image answer up to this size is also returned inline beside its file (default 1048576; 0 sends every image to the file only).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_SHOW_ROUTER",
+          "description": "1 lists router.execute and sellers.list even without a wallet key.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_ASYNC",
+          "description": "auto (default) pays slow routes as jobs and collects the result; off waits on the connection; always uses a job wherever the route offers one.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AGENT402_ASYNC_TIMEOUT_MS",
+          "description": "How long to poll a job before answering with its link (default 900000).",
+          "isRequired": false,
+          "isSecret": false
         }
       ]
     }
@@ -85,7 +157,7 @@
         "server.describe",
         "weather.current"
       ],
-      "toolsDigest": "sha256:d1dffc97c128c457eef0e0dc0af950813be5218af2cef2be9031725f41c6369b"
+      "toolsDigest": "sha256:6f5a61df6cc0a460bf04a3501a117bb65a45fb685c4d217792a789e4b31eeb91"
     }
   }
 }

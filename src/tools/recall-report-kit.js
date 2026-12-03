@@ -12,17 +12,17 @@
 // no LLM, with a fingerprint of the recall numbers seen - a NEW recall number
 // for the subscriber's query is what triggers a paid re-run + alert.
 import { stepProgress } from "../job-progress.js";
-import { completeSynthesis, proseOf, reportChat, costOf, settleWithin } from "../report-synthesis.js";
-import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_MATERIAL_RULE } from "../report-grounding.js";
+import { completeSynthesis, proseOf, reportChat, costOf, settleWithin, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
+import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_MATERIAL_RULE, sourceLine } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { GOV_TOOLS } from "./gov-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { notChargedHere } from "../not-charged.js";
 
+import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-const SYNTH = "anthropic/claude-opus-5";
-export const RECALL_MODELS = [SYNTH];
+export const RECALL_MODELS = [...REPORT_SYNTH_MODELS];
 // synthMaxTokens carries headroom over the word target (recall numbers, NDCs
 // and quoted reasons run ~3 output tokens per word; a 3,200 cap stopped for
 // length on both the first call and the retry).
@@ -172,15 +172,15 @@ Write a clear, well-structured report of up to ${t.words} words with these secti
 
     let spent = 0;
     steps.next("writing report");
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: SYNTH, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
-    const prose = sanitizeReportProse(proseOf(sd, cutShort), numbered);
+    const prose = sanitizeReportProse(stripLeadingTitle(proseOf(sd, cutShort)), numbered);
     if (!prose) throw bad(`Recall report synthesis produced nothing.${notChargedHere()}`, 502);
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
     const grounding = checkReportGrounding(prose, synthPrompt);
     const header = `# FDA Recall Report: ${query}\n\n**${pr.items.length} most recent of ${pr.totalAll} record${pr.totalAll === 1 ? "" : "s"}** (${pr.events} recall event${pr.events === 1 ? "" : "s"} among those shown) across ${Object.keys(pr.status).length} FDA enforcement feed${Object.keys(pr.status).length === 1 ? "" : "s"} · ${ongoing} of the shown records ongoing\n`;
-    const sourceList = numbered.map((s) => `[${s.n}] ${s.title} - ${s.url}`).join("\n");
+    const sourceList = numbered.map((s) => sourceLine(s)).join("\n");
     const report = `${header}\n${prose}\n\n## Sources\n${sourceList}`;
 
     // 4) DATA APPENDIX.
@@ -189,7 +189,7 @@ Write a clear, well-structured report of up to ${t.words} words with these secti
       columns: ["Feed", "Initiated", "Terminated", "Class", "Status", "Firm", "Product", "Reason", "Distribution", "Quantity", "Lots", "Recall number", "Event"],
       rows: pr.items.map((x) => [x.kind, x.recallInitiated || "", x.terminated || "", x.classification || "", x.status || "", x.firm || "", x.product || "", x.reason || "", x.distribution || "", x.quantity || "", x.lots || "", x.recallNumber || "", x.eventId || ""]),
     }];
-    const meta = { disclaimer: "A summary of public FDA enforcement records. Not medical advice and not a safety determination. Check the FDA record and the manufacturer before acting on it.", tier: tierSlug, query, scope, records: pr.items.length, records_total: pr.totalAll, totals_by_feed: pr.totals, events_shown: pr.events, by_feed: byKind, by_class: byClass, ongoing, feeds: pr.status, recall_numbers: pr.ids.length, sources_cited: numbered.length, synthesis_model: SYNTH,
+    const meta = { disclaimer: "A summary of public FDA enforcement records. Not medical advice and not a safety determination. Check the FDA record and the manufacturer before acting on it.", tier: tierSlug, query, scope, records: pr.items.length, records_total: pr.totalAll, totals_by_feed: pr.totals, events_shown: pr.events, by_feed: byKind, by_class: byClass, ongoing, feeds: pr.status, recall_numbers: pr.ids.length, sources_cited: numbered.length, synthesis_model: reportSynthModel(),
       disclaimer: "FDA enforcement records as published by openFDA; not medical or legal advice. Verify the named product and lot against the FDA record." };
     const out = { report, query, sources: numbered, tables, meta, grounding };
     recordCompositeUsage({ slug: tierSlug, upstreamUsd: spent, ok: true, priceUsd: priceUsdOf(RECALL_TIERS[tierSlug]) });
@@ -218,7 +218,7 @@ const OUT_EXAMPLE = {
   query: "losartan",
   sources: [{ n: 1, title: "FDA drug recalls matching \"losartan\" - openFDA enforcement", url: "https://api.fda.gov/drug/enforcement.json?search=product_description%3A%22losartan%22&limit=20" }],
   tables: [{ name: "recalls", label: "FDA recall records", columns: ["Feed", "Initiated", "Class", "Status", "Firm", "Product", "Reason", "Distribution", "Recall number"], rows: [["drug", "2019-11-08", "Class II", "Terminated", "Torrent Pharmaceuticals", "Losartan Potassium Tablets", "Presence of an impurity", "Nationwide", "D-123-2020"]] }],
-  meta: { tier: "recall-report", query: "losartan", scope: "all", records: 7, ongoing: 2, sources_cited: 3, synthesis_model: "anthropic/claude-opus-5" },
+  meta: { tier: "recall-report", query: "losartan", scope: "all", records: 7, ongoing: 2, sources_cited: 3, synthesis_model: "anthropic/claude-opus-5.5" },
 };
 
 export const RECALL_TOOLS = [

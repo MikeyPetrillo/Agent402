@@ -205,7 +205,7 @@ try {
   for (const [name, dflt, file, inSrc] of [
     ["SOLANA_ACTIVITY_STUCK_SCANS", "3", "src/revenue-live.js", /SOLANA_ACTIVITY_STUCK_SCANS\) \|\| 3\)/],
     ["UPSTREAM_CALL_DAYS_FLUSH_MS", "60000", "src/upstream-call-days.js", /UPSTREAM_CALL_DAYS_FLUSH_MS\) \|\| 60_000\)/],
-    ["UPSTREAM_CALL_DAYS_FILE", "/data/upstream-call-days.json", "src/upstream-call-days.js", /UPSTREAM_CALL_DAYS_FILE \|\| join\(existsSync\("\/data"\) \? "\/data" : tmpdir\(\), "upstream-call-days\.json"\)/],
+    ["UPSTREAM_CALL_DAYS_FILE", "/data/upstream-call-days.json", "src/upstream-call-days.js", /UPSTREAM_CALL_DAYS_FILE \|\| join\(dataRoot\(\), "upstream-call-days\.json"\)/],
   ]) {
     ok(inSrc.test(read(file)) && new RegExp(`\`${name}\`[^.;]{0,60}default \`?${dflt.replace(/[./]/g, (c) => `\\${c}`)}`).test(ops), `.claude/rules/ops.md names ${name} with the default ${file} holds (${dflt})`);
   }

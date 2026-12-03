@@ -7,7 +7,11 @@ transaction hash of the payment that bought it. The payment and the deployment
 reference each other on the same chain.
 
     npm install
-    AGENT_WALLET_KEY=0x... node agent.js
+    read -rs AGENT_WALLET_KEY && export AGENT_WALLET_KEY
+    node agent.js
+
+`read -rs` takes the wallet key at a hidden prompt, so it is not kept in shell
+history.
 
 The wallet needs a little USDC on Base for the data (the x402 payment is
 gasless for the buyer) and a little ETH on Base for the deployment gas

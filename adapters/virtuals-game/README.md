@@ -18,6 +18,8 @@ npm install agent402-worker-functions @virtuals-protocol/game@0.1.14
 npm install @x402/fetch @x402/evm viem
 ```
 
+Requires Node.js 22 or later.
+
 ## Quick start (no key, no wallet)
 
 Run a local server in free mode from a checkout of the Agent402 repository
@@ -131,3 +133,5 @@ checked with a freshly generated key that signs nothing.
 ## License
 
 This package is **MIT** (Havok Holdings LLC) - see the [LICENSE](LICENSE) in this directory, which is what npm's `license` field declares. It lives in the Agent402 monorepo, whose **server** is AGPL-3.0; GitHub's repository-level license badge reports that one, not the package's. `@virtuals-protocol/game` is MIT; its own dependencies are `axios` (MIT) and `dotenv` (BSD-2-Clause).
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

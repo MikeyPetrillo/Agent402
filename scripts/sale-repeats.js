@@ -29,7 +29,7 @@
 // database in a read-only transaction) and changes nothing. It prints counts
 // and dates, never a payer.
 import { writeFileSync } from "node:fs";
-import { correctFile, correctPgInTx } from "../src/sale-repeats-correction.js";
+import { correctFile, correctPgInTx, SALES_LOCK_BUSY } from "../src/sale-repeats-correction.js";
 
 const args = process.argv.slice(2);
 const has = (n) => args.includes(n);
@@ -87,7 +87,11 @@ async function runPg() {
     await client.query("BEGIN");
     r = await correctPgInTx(client, { schema, apply: APPLY, expect, schemaLockKey: SCHEMA_LOCK_KEY });
     await client.query(r.applied ? "COMMIT" : "ROLLBACK");
-  } catch (e) { try { await client.query("ROLLBACK"); } catch { /* closed */ } throw e; }
+  } catch (e) {
+    try { await client.query("ROLLBACK"); } catch { /* closed */ }
+    if (e?.code === SALES_LOCK_BUSY) { console.error(`${e.message}; run it again`); await client.end().catch(() => {}); process.exit(4); }
+    throw e;
+  }
   finally { await client.end(); }
   print(r.plan, `state database, schema ${schema}`);
   finish(r.plan);

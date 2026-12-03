@@ -52,5 +52,30 @@ const files = JSON.parse(readFileSync(join(ROOT, "mcp", "package.json"), "utf8")
 const notShipped = [...need].filter((f) => !files.includes(f));
 ok(notShipped.length === 0, `mcp/package.json "files" ships every imported file${notShipped.length ? ` (missing: ${notShipped.join(", ")})` : ""}`);
 
+// Every image says what license it is under (the package's own) and carries
+// the license text; each file it copies for that exists in the build context
+// and is not excluded from it.
+{
+  const { existsSync } = await import("node:fs");
+  const ignored = readFileSync(join(ROOT, ".dockerignore"), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  const IMAGES = [
+    ["Dockerfile", "package.json", ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"]],
+    ["Dockerfile.worker", "package.json", ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"]],
+    ["Dockerfile.mcp", "mcp/package.json", ["mcp/LICENSE"]],
+    ["mcp/Dockerfile", "mcp/package.json", ["mcp/LICENSE"]],
+    ["Dockerfile.facilitator", "facilitator/package.json", ["facilitator/LICENSE"]],
+    ["tollbooth/deploy/docker/Dockerfile", "tollbooth/package.json", []], // installs the published package, which ships its LICENSE
+  ];
+  for (const [df, pkg, texts] of IMAGES) {
+    const body = readFileSync(join(ROOT, df), "utf8");
+    const license = JSON.parse(readFileSync(join(ROOT, pkg), "utf8")).license;
+    ok(body.includes(`org.opencontainers.image.licenses="${license}"`) && /org\.opencontainers\.image\.vendor="Havok Holdings LLC"/.test(body), `${df} is labeled with ${pkg}'s license (${license}) and the vendor`);
+    const copied = texts.filter((t) => new RegExp(`^COPY [^\\n]*(?<![\\w./-])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "m").test(body));
+    const usable = texts.filter((t) => existsSync(join(ROOT, t)) && !ignored.some((i) => t === i || t.startsWith(`${i}/`)));
+    ok(copied.length === texts.length && usable.length === texts.length, `${df} copies its license text from the build context (${texts.join(", ") || "none: the installed package ships it"})`);
+  }
+  ok(JSON.parse(readFileSync(join(ROOT, "tollbooth/package.json"), "utf8")).files.includes("LICENSE") || existsSync(join(ROOT, "tollbooth/LICENSE")), "the tollbooth package has a LICENSE for its image to install");
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

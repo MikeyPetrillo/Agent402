@@ -105,7 +105,9 @@ Loaded when a gateway, metering, model-catalog or report file is read.
 - **Judgment over OpenRouter** (`src/decision-one.js`): Decision-1, Gemini Decision-1 and the
   pinned Jev version (`jevOpenRouterModel`) on OpenRouter's Decisions endpoint, each on while
   `OPENROUTER_API_KEY` is set and its own switch is not `off`: `DECISION_ONE`, `GEMINI_DECISION`,
-  `JEV_OPENROUTER` (`openRouterDecisionsEnabled`). Every body carries `data_collection: "deny"`, and
+  `JEV_OPENROUTER` (`openRouterDecisionsEnabled`). The Decision-1 leg goes to its successor model
+  (`decisionOneModel()`) only while `DECISION_ONE_SUCCESSOR=on` and the table has
+  `vendor.decisions.decisionOneSuccessor`, the rate that then prices the leg; otherwise the current model. Every body carries `data_collection: "deny"`, and
   `zdr: true` for a model whose every endpoint is ZDR (`DECISIONS_ZDR_MODELS`). /v1/judge walks its
   backends in `firstAnswer` (judge-kit); the internal judges (discovery rerank, wish classification,
   tool-judge, the decide planner) walk the OpenRouter legs in turn. /v1/judge stops at any leg that
@@ -114,7 +116,10 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   an OpenRouter leg that may have billed, but a TypeSafe-leg timeout or unusable 200 still goes on to
   OpenRouter: that spend is ours, bounded by the daily ceilings. Suite: `scripts/test-decision-one.js`.
 - **Report products:** kits under `src/tools/*-report-kit.js`, `src/report-tiers.js`,
-  house style in `src/house-style.js`, samples in `src/sample-reports.js`. Every kit that serves
+  house style in `src/house-style.js`, samples in `src/sample-reports.js`. The synthesis model is one
+  decision for every kit (`reportSynthModel()`, `src/report-synth-model.js`): the newer model while the
+  private table has a row of that exact id (in `REQUIRED_MODEL_ROWS`), the prior model otherwise
+  (`scripts/test-report-synth-model.js`). Every kit that serves
   model prose passes it through `sanitizeReportProse` (`src/report-grounding.js`: a link stays a
   link only to a listed source's host; images and raw HTML are removed) and wraps fetched text in
   `quotedMaterial`; `scripts/test-report-prose-filter.js` runs each kit.
@@ -250,9 +255,12 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   cost (direct: its own charge; OpenRouter: `usage.cost`, priority answers left out) over what that
   upstream's listed prices charge for the same prompt and completion tokens, a ratio per model per
   upstream; a side with the minimum sample scales its listed per-call figure by its ratio before the
-  comparison (unlike traffic on the two sides is never compared as is), and a call the scaled
-  comparison keeps on OpenRouter still goes direct on `DIRECT_UPSTREAM_MEASURE_PROBE_PCT` (default
-  2) so the direct ratio keeps its samples (bucket `measure_probe_sent`). Skips are bucketed on the A/B stats (`price_unreadable`, `price_unlisted`,
+  comparison (unlike traffic on the two sides is never compared as is). Once a side holds its sample
+  the scaled comparison decides both ways: a call the listing alone would keep on OpenRouter goes
+  direct when the scaled figures pass the threshold (bucket `measure_admit_sent`), and a call the
+  listing passes and the scaled comparison keeps on OpenRouter still goes direct on
+  `DIRECT_UPSTREAM_MEASURE_PROBE_PCT` (default 2) so the direct ratio keeps its samples (bucket
+  `measure_probe_sent`); a call neither passes is a `price_guard` skip and is never probed. Skips are bucketed on the A/B stats (`price_unreadable`, `price_unlisted`,
   `price_bad_price`, `price_request_fee`, `price_no_endpoint`, `price_estimate`, `price_guard`,
   `measured_guard`, `breaker_open`). Env: `DIRECT_UPSTREAM_PRICE_REFRESH_MS` (default one hour),
   `DIRECT_UPSTREAM_PRICE_TIMEOUT_MS` (default 15 s), `DIRECT_UPSTREAM_MIN_SAVING_PCT` (0 to below
@@ -291,6 +299,27 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   names, roles, security titles); the LinkedIn article quotes the research report and its source list. The IPO digest
   calls no model: each filer-written field reaches its markdown through `filerText` (one line, no link, tag or quote
   marker). `scripts/test-report-grounding.js` runs each with a planted directive.
+- **Image links** (`src/tools/llm-images-fast-kit.js`): a tier walks `tierLinks(tier)`: its `chain`, then each
+  `rowGated` link whose bounds are in the private table (`media.<id>`; the row is the switch, added after a
+  supervised call, and is not a required key); public copy and the wiki name the chain only. Every image call sends `response_format: "b64_json"`. Suite:
+  `scripts/test-images-row-gated-link.js`.
+- **Live speech list** (`src/speech-live-voices.js`): the upstream's speech model list, read hourly in production
+  (`speechListWanted`; `OPENROUTER_SPEECH_MODELS_URL` is a test stub), bounded in bytes, entries and voices. A fresh
+  read (under 6 hours old) lets `/v1/audio/speech` and the `/api/tts` backups leave out a link whose model or voice it
+  no longer names, and accept a native voice it names that the table lacks; with no fresh read, an unusable voice
+  list for a model, or a walk it would empty, the hand-written tables decide. Suite: `scripts/test-speech-live-voices.js`.
+- **Federal contractor report** (`src/tools/contractor-report-kit.js`, `POST /v1/contractor-report`): six keyless
+  reads of the USAspending.gov award search for one recipient name or UEI, totals summed in code, one synthesis
+  call behind the chat gateway's settle point. No DUNS number or address is requested or kept (the source's notice
+  restricts both), exclusion records are not read and the report says so, and every fetched name and description
+  reaches the model inside `quotedMaterial`. A read the source refuses as malformed is our 500. Not marked cleared
+  for resale. Suite: `scripts/test-contractor-report.js`; live probe leg in `scripts/test-report-probes.js`.
+  Off unless `CONTRACTOR_REPORT=on` (`src/contractor-report-switch.js`): unlisted, unsold on `/reports`, a free 503
+  on its route ahead of every gate, no upstream read; a markdown page names it only on a line that names the switch (the reports wiki page and
+  `mcp/README.md` each carry that line, with no typed price). A name search ranks the profiles of an organization
+  of exactly that name first (`recipientMatch`); a name that fits several organizations and none exactly is a 422
+  with `candidates` (names and UEIs) thrown before the synthesis call, unless the input says `match: "any"` (the
+  card path does: that buyer has paid). Suite: `scripts/test-contractor-report-switch.js`.
 - **Named speech and transcription models** (`src/speech-additions.js`): newer models from providers already
   sent to, reachable only by `model` on `POST /v1/audio/speech` (`speechAdditions()`, the whole chain behind
   the named one) and on the URL transcribe routes (`sttAdditions(tier)`, `sttModelOf`; over the transcription

@@ -47,6 +47,7 @@ import { fileURLToPath } from "node:url";
 import { createClient } from "redis";
 import { requireTestPg } from "./lib/test-pg.js";
 import { startPgRelay } from "./lib/pg-relay.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const SELF = fileURLToPath(import.meta.url);
 const MODE = process.argv[2] || "";
@@ -144,7 +145,7 @@ if (MODE === "hc-b") {
   await hc.ready();
   await gateOpen();
   await hc.fulfill(process.argv[3]);
-  let p; for (let i = 0; i < 40 + genDelay / 50; i++) { p = await hc.peek(process.argv[3]); if (p && p.status !== "generating") break; await wait(50); }
+  let p; await waitUntil(async () => (p = await hc.peek(process.argv[3])) && p.status !== "generating", { deadlineMs: 60_000 + genDelay, stepMs: 50 });
   console.log(JSON.stringify({ gens, refunds: refunds.length, sales: sales.length, status: p?.status, report: p?.report ?? null }));
   await sdb.closeStateDb();
   process.exit(0);
@@ -489,14 +490,15 @@ try {
   await A.hc.ready();
   const settleA = async (id) => { for (let i = 0; i < 40; i++) { const p = await A.hc.peek(id).catch(() => null); if (p && p.status !== "generating") return p; await wait(50); } return A.hc.peek(id).catch(() => null); };
   const healA = () => { pgRelay.heal(); redisRelay.heal(); };
-  const landedRow = async (id, pred) => { for (let i = 0; i < 60; i++) { const r = await rowOf(id); if (pred(r)) return r; await wait(100); } return rowOf(id); };
+  const landedRow = async (id, pred) => { let r = null; await waitUntil(async () => pred(r = await rowOf(id)), { stepMs: 100 }); return r; };
 
   // ---- 8. Redis up, A cut from Postgres past the window: B books A's record ----
   for (const takeovers of [0, 1]) {
     const id = `cs_jr8${takeovers}_${randomBytes(3).toString("hex")}`;
     A.sales.length = 0; A.cutRedis = false;
     await A.hc.fulfill(id);
-    const served = await settleA(id);
+    let served = null;
+    await waitUntil(async () => (served = await A.hc.peek(id).catch(() => null)) && served.status !== "generating", { stepMs: 50 });
     ok(served?.status === "done" && served.report === "# A" && A.sales.length === 1 && await hlen("checkoutFinals") >= 1, `Redis up, takeovers=${takeovers}: A's record is in Redis, so A answers the report (${served?.status}) and delivers it once (sales ${A.sales.length})`);
     await ageClaim(id, takeovers);
     const b = await child(["hc-b", id], { JR_HOLD_DRAIN: "1" });
@@ -505,7 +507,7 @@ try {
     ok(row?.status === "done" && row.report === "# A" && !row.refundId, `Redis up, takeovers=${takeovers}: the row holds A's report (${row?.status})`);
     await rd.del(`a402:journal:{${schema}:checkoutFinals}:drain`); // the stand-in drain holder lets go
     healA();
-    for (let i = 0; i < 40 && await hlen("checkoutFinals"); i++) await wait(100);
+    await waitUntil(async () => !(await hlen("checkoutFinals")), { stepMs: 100 });
     const after = await rowOf(id);
     ok(await hlen("checkoutFinals") === 0 && after?.report === "# A" && A.sales.length === 1 && A.refunds.length === 0, `Redis up, takeovers=${takeovers}: A's own replay afterwards books nothing new and delivers nothing twice (sales ${A.sales.length}, journal ${await hlen("checkoutFinals")})`);
   }
@@ -515,6 +517,7 @@ try {
     const id = `cs_jr9${takeovers}_${randomBytes(3).toString("hex")}`;
     A.sales.length = 0; A.refunds.length = 0; A.cutRedis = true;
     await A.hc.fulfill(id);
+    await waitUntil(() => ledgerDeadLetterStatus({ full: true }).checkoutFinals.onLocalDisk >= 1, { stepMs: 50 });
     await settleA(id);
     const answered = await A.hc.fulfill(id).catch(() => ({ status: "threw" }));
     const peeked = await A.hc.peek(id).catch(() => null);
@@ -524,9 +527,9 @@ try {
     // B's regeneration is slow, so A's replay runs while B's claim is live.
     const bP = child(["hc-b", id], { JR_GEN_DELAY_MS: takeovers === 0 ? "2500" : "0" });
     const before = await rowOf(id);
-    const taken = await landedRow(id, (r) => r && r.claimId && r.claimId !== before?.claimId);
+    const taken = await landedRow(id, (r) => r && r.claimId !== before?.claimId);
     healA();
-    for (let i = 0; i < 30 && ledgerDeadLetterStatus({ full: true }).checkoutFinals.onLocalDisk; i++) await wait(100);
+    await waitUntil(() => !ledgerDeadLetterStatus({ full: true }).checkoutFinals.onLocalDisk, { stepMs: 100 });
     const whileB = await rowOf(id);
     ok(taken?.claimId !== before?.claimId && ledgerDeadLetterStatus({ full: true }).checkoutFinals.onLocalDisk === 0 && whileB?.report !== "# A", `both down, takeovers=${takeovers}: A's late replay, under a claim B has taken over, books nothing (row ${whileB?.status}${whileB?.report ? ` "${whileB.report}"` : ""})`);
     const b = await bP;

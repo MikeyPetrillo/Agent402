@@ -299,6 +299,9 @@ try {
 {
   const d = DOMAIN_AVAILABILITY_TOOLS.find((t) => t.slug === "domain-availability").description;
   ok(d.includes("registered true, false, or null for a name under a registered domain (registeredParent names it)"), "the description names registered null and registeredParent");
+  // The reserved-name caveat is read before paying, not only in the answer's note.
+  const { RESERVED_CAVEAT, AVAILABILITY_NOTE } = await import("../src/tools/domain-availability-kit.js");
+  ok(d.includes(RESERVED_CAVEAT) && /reserves or blocks can read as not registered/.test(RESERVED_CAVEAT) && /reserves or blocks can read as not registered/.test(AVAILABILITY_NOTE) && !d.includes("`") && !d.includes("${"), "the description says a reserved or blocked name can read as not registered, as the answer's note does");
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

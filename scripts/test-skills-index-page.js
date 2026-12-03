@@ -3,7 +3,7 @@
 // data, since the page has no fixture-able inputs of its own (unlike the
 // other revamped pages, it takes only baseUrl).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { skillsIndex, SKILL_PACKS, ALL_SKILL_PACKS, PACK_PRICES, skillPackPage, skillPacksJson, PACK_PRICE_RANGE } from "../src/skills.js";
+import { skillsIndex, restWideSlugs, REST_GRID_COLUMNS, SKILL_PACKS, ALL_SKILL_PACKS, PACK_PRICES, skillPackPage, skillPacksJson, PACK_PRICE_RANGE } from "../src/skills.js";
 import { pageCtaHrefs, inPageHtml } from "./lib/page-ctas.js";
 
 let pass = 0, fail = 0;
@@ -50,7 +50,7 @@ ok(/failure paths<\/th><td[^>]*>7<\/td><td[^>]*>1 envelope</.test(html), "a pack
 const flagshipCount = (html.match(/class="sk-flagship"/g) || []).length;
 ok(flagshipCount === 6, `exactly 6 flagship cards render (got ${flagshipCount})`);
 
-const restChipCount = (html.match(/class="sk-rest-chip"/g) || []).length;
+const restChipCount = (html.match(/class="sk-rest-chip( sk-rest-wide)?"/g) || []).length;
 ok(restChipCount === SKILL_PACKS.length - 6, `the remaining ${SKILL_PACKS.length - 6} packs render as chips, matching SKILL_PACKS.length - 6 (got ${restChipCount})`);
 
 // Every flagship pack's REAL tool sequence must appear verbatim - this is
@@ -175,6 +175,25 @@ ok(/agent402.*our tools.*skill packs/is.test(html.split("<header")[1]?.slice(0, 
 
 // --- copy hygiene -----------------------------------------------------------
 ok(!html.includes("—"), "no em dashes anywhere in the page copy");
+
+// --- the "N more" chip grid never ends on one chip -------------------------------
+{
+  // Any count: the cells (a wide chip is two) leave no column count the grid
+  // can take with one chip alone on its last row, and the last four chips stay
+  // single, so a wide chip never ends the grid.
+  let bad = [];
+  for (let n = 1; n <= 200; n++) {
+    const slugs = Array.from({ length: n }, (_, i) => `pack-${"x".repeat((i * 7) % 11)}-${i}`);
+    const wide = restWideSlugs(slugs);
+    const cells = n + wide.size;
+    if (n > 5 && REST_GRID_COLUMNS.some((c) => cells % c === 1)) bad.push(`${n}: ${cells} cells`);
+    if (slugs.slice(-4).some((s) => wide.has(s))) bad.push(`${n}: a last-four chip is wide`);
+  }
+  ok(bad.length === 0, `every rest count from 6 to 200 fills its last row (${bad.slice(0, 3).join("; ") || "none"})`);
+  const restCount = (html.match(/class="sk-rest-chip/g) || []).length;
+  const wideCount = (html.match(/class="sk-rest-chip sk-rest-wide"/g) || []).length;
+  ok(restCount > 0 && REST_GRID_COLUMNS.every((c) => (restCount + wideCount) % c !== 1), `the rendered grid's ${restCount} chips (${wideCount} wide) leave no lone last chip at ${REST_GRID_COLUMNS.join(", ")} columns`);
+}
 
 // --- no template artifacts -----------------------------------------------------
 ok(!/undefined|NaN|\[object Object\]/.test(html), "no template artifacts leak into the render");

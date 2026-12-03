@@ -58,6 +58,9 @@ await new Promise((r) => relay.listen(0, "127.0.0.1", r));
 process.env.TEMPO_API_BASE_URL = `http://127.0.0.1:${relay.address().port}`;
 process.env.TEMPO_API_KEY = "test-key";
 process.env.WALLET_ADDRESS = "0x000000000000000000000000000000000000dEaD";
+// A confirmed push credential's sender is read from the chain (relay mode):
+// a closed local port, so the suite stays offline and that read names nobody.
+process.env.TEMPO_RPC_URL = "http://127.0.0.1:9";
 const { validateTempoCredential, broadcastTempoCredential, tempoEnabled } = await import("../src/mpp-tempo.js");
 ok(tempoEnabled(), "tempo enabled for the test (key + recipient set)");
 
@@ -149,6 +152,7 @@ ok(/relay \/v1\/mpp\/validate NETWORK ERROR after \d+ms/.test(e.error), `socket-
   const v = await validateTempoCredential(credentialFor("zeta.test"));
   ok(calls === 3, `validate: a dropped connection and a 503 are retried (relay saw ${calls} calls)`);
   ok(!/NETWORK ERROR/.test(String(v.error || "")), "validate: the final answer is the relay's, not the transient failure");
+  ok(v.ok === false && v.cls === "payer-unreadable", `validate: a push the relay confirmed whose sender the chain read cannot name is refused, not served unscreened (${v.cls})`);
   // Every attempt fails at the transport: bounded, then classified unreachable.
   calls = 0;
   const allDead = createServer((req) => { req.on("data", () => {}); req.on("end", () => { calls++; req.socket.destroy(); }); });

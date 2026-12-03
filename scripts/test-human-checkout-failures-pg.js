@@ -21,6 +21,7 @@ import { randomBytes } from "node:crypto";
 import { requireTestPg } from "./lib/test-pg.js";
 import { startPgRelay } from "./lib/pg-relay.js";
 import { hookStatements } from "./lib/pg-statement-hook.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 requireTestPg({ label: "test-human-checkout-failures-pg" });
 delete process.env.REDIS_URL;
@@ -75,7 +76,8 @@ try {
     // Armed once the report is generated, so it hits the delivered record's write.
     genHook = async () => { armed.push({ re: /INSERT INTO .*records/, id, left: 1 }); };
     await hc.fulfill(id);
-    const first = await settle(id);
+    let first = null;
+    await waitUntil(async () => (first = await hc.peek(id).catch(() => null)) && first.status !== "generating", { stepMs: 50 });
     genHook = null;
     await wait(500);
     const r = await row(id);
@@ -87,6 +89,7 @@ try {
     gens = 0; refunds.length = 0; sales.length = 0;
     genHook = async () => { relay.cut(); };
     await hc.fulfill(id);
+    await waitUntil(() => existsSync(join(DIR, "_pending-finals.ndjson")) && readFileSync(join(DIR, "_pending-finals.ndjson"), "utf8").includes(id), { stepMs: 50 });
     const first = await settle(id);
     genHook = null;
     const onDisk = existsSync(join(DIR, "_pending-finals.ndjson")) && readFileSync(join(DIR, "_pending-finals.ndjson"), "utf8").includes(id);
@@ -96,10 +99,10 @@ try {
     const polled = await hc.fulfill(id).catch(() => ({ status: "threw" }));
     ok(polled?.status === "generating", `${tag}: ...and a poll on it answers ${polled?.status} while the database is away`);
     relay.heal();
-    for (let i = 0; i < 40 && (await row(id))?.status !== "done"; i++) await wait(100);
+    await waitUntil(async () => (await row(id))?.status === "done", { stepMs: 100 });
     const r = await row(id);
-    ok(r?.status === "done" && r.report, `${tag}: the record lands once the database is back (${r?.status})`);
-    for (let i = 0; i < 20 && !sales.length; i++) await wait(50);
+    ok(r?.status === "done" && r.report, `${tag}: the record lands inside the 60 s deadline once the database is back (${r?.status})`);
+    await waitUntil(() => sales.length > 0, { stepMs: 50 });
     const servedNow = await hc.fulfill(id);
     ok(servedNow?.status === "done" && sales.length === 1, `${tag}: ...then the buyer is answered (${servedNow?.status}) and the sale is booked once, by the replay (${sales.length})`);
     ok(ledgerDeadLetterStatus({ full: true }).checkoutFinals?.onDisk === 0, `${tag}: ...and leaves the dead-letter count once it lands`);
@@ -118,17 +121,18 @@ try {
     failGen = true;
     genHook = async () => { relay.cut(); };
     await hc.fulfill(id);
+    await waitUntil(() => existsSync(join(DIR, "_pending-finals.ndjson")) && readFileSync(join(DIR, "_pending-finals.ndjson"), "utf8").includes(id), { stepMs: 50 });
     const first = await settle(id);
     genHook = null; failGen = false;
     ok(refunds.length === 0 && first?.status === "generating", `a failed report with the database away: no refund before its record (${refunds.length}), and the buyer reads ${first?.status} until it lands`);
     relay.heal();
-    for (let i = 0; i < 40 && (await row(id))?.status !== "error"; i++) await wait(100);
+    await waitUntil(async () => (await row(id))?.status === "error", { stepMs: 100 });
     const owed = await row(id);
-    ok(owed?.status === "error" && owed.refundOwed === true && owed.refundId === null, `...the owed record lands once the database is back (${owed?.status}, owed ${owed?.refundOwed})`);
+    ok(owed?.status === "error" && owed.refundOwed === true && owed.refundId === null, `...the owed record lands inside the 60 s deadline once the database is back (${owed?.status}, owed ${owed?.refundOwed})`);
     // The operator's index is written in a call of its own after the record.
     let issues = {};
-    for (let i = 0; i < 40 && (issues = (await row("_issues")) || {})[id]?.kind !== "refund-owed"; i++) await wait(100);
-    ok(issues[id]?.kind === "refund-owed", "...and is listed for the operator");
+    await waitUntil(async () => (issues = (await row("_issues")) || {})[id]?.kind === "refund-owed", { stepMs: 100 });
+    ok(issues[id]?.kind === "refund-owed", "...and is listed for the operator inside the 60 s deadline");
     const polled = await hc.fulfill(id);
     const r = await row(id);
     ok(refunds.length === 1 && polled?.refundId === "re_1" && r?.refundId === "re_1" && !(id in ((await row("_issues")) || {})), `...the next poll issues the refund once and records it (${refunds.length}, ${r?.refundId})`);
@@ -147,7 +151,7 @@ try {
     stripe.refunds.create = async (o, opts) => { rowAtRefund = await row(id); return create(o, opts); };
     await hc.fulfill(id);
     let fin = null;
-    for (let i = 0; i < 60 && !fin?.refundId; i++) { fin = await hc.peek(id); await wait(50); }
+    await waitUntil(async () => (fin = await hc.peek(id))?.refundId, { stepMs: 50 });
     stripe.refunds.create = create; failGen = false;
     ok(rowAtRefund?.status === "error" && rowAtRefund.refundOwed === true, `the owed record is on the row when the refund is issued (${rowAtRefund?.status})`);
     ok(fin?.status === "error" && fin.refundId === "re_1" && (await row(id))?.refundId === "re_1", `...then the refund id is recorded (${fin?.refundId})`);

@@ -27,7 +27,7 @@ import { REFUND_TERMS_PATH } from "./refund-terms-path.js";
 import { conformanceRails, repaymentFamilyOf, CONFORMANCE_PATH } from "./conformance.js";
 import { refundClauses, REPAYMENT_FAMILIES, OUTBOUND_PROOF_FAMILIES, LATE_LANDING_FAMILIES } from "./refund-terms.js";
 import { hangupForgivenessConfig, LASTING_EFFECT_SLUG_LIST } from "./hangup-forgiveness.js";
-import { creditsSalesEnabled, TERMS_VERSION } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsHoldersServed, TERMS_VERSION } from "./credits-sales.js";
 import { humanCheckoutEnabled } from "./human-checkout.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { OWED_REPAID } from "./tempo-push-debts.js";
@@ -65,6 +65,9 @@ export function refundTermsFullDocument(baseUrl = "", { freeMode = false, rails 
   const credits = rails.find((r) => r.id === "credits");
   const checkout = rails.find((r) => r.id === "card:checkout");
   const onSale = creditsSalesEnabled();
+  // The refund-on-request route serves a key already sold also while the
+  // service winds down (src/credits-sales.js creditsHoldersServed).
+  const served = creditsHoldersServed();
   return {
     document: "agent402-refund-terms",
     version: REFUND_TERMS_VERSION,
@@ -113,10 +116,10 @@ export function refundTermsFullDocument(baseUrl = "", { freeMode = false, rails 
         onSale: onSale,
         debitedOnlyOnFinal200: true,
         holdReleasedOtherwise: true,
-        refundOnRequest: onSale
+        refundOnRequest: served
           ? { method: "POST", url: `${baseUrl}/api/credits/refund`, auth: "Authorization: Bearer a402_<key>", returns: "the whole unspent balance to the card that bought the key; the key is disabled" }
           : null,
-        ...(onSale ? {} : { note: "Credits are not on sale, so the refund-on-request route is not served; a key already issued is still debited only on a final 200." }),
+        ...(served ? {} : { note: "Credits are not on sale, so the refund-on-request route is not served; a key already issued is still debited only on a final 200." }),
       },
       cardReport: {
         offered: !!checkout?.offered,

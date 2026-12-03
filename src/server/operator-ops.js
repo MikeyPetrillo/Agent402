@@ -20,8 +20,9 @@ import { backfillBrokenPackRefunds, backfillNamedSales } from "../refund-backfil
 import { backupPlan, backupStatus, runBackup } from "../backup.js";
 import { brokenListingsSummary, indexMemoryFigures, listSuccessions, quoteProbeStatsSnapshot, revokeSuccession, warmRoutableSellerSummaries } from "../x402-index.js";
 import { containedTurnsSummary } from "../contained-turn.js";
-import { correctServerLedger, summaryOf as saleRepeatsSummary } from "../sale-repeats-correction.js";
+import { correctServerLedger, summaryOf as saleRepeatsSummary, SALES_LOCK_BUSY } from "../sale-repeats-correction.js";
 import { createMppReconciler, fetchTransfersFromFeed, fetchTransfersFromRpc } from "../mpp-reconcile.js";
+import { mppSessionSettlements, SESSION_ESCROW } from "../mpp-sessions.js";
 import { createSearchData } from "../search-data.js";
 import { datasetRecorded, datasetStatus, runDatasetSnapshot } from "../dataset-snapshot.js";
 import { decideIndexExportHandler } from "../decide/index-export.js";
@@ -46,6 +47,7 @@ import { priceUsdOf } from "../price-usd.js";
 import { publicNetworks } from "../public-networks.js";
 import { quoteWarmerStatus } from "../tools/databento.js";
 import { receiptStoreCounts } from "../receipt-store.js";
+import { offerSigningCounts } from "../offer-signing.js";
 import { recentSlowPaidCalls, slowPaidMsFromEnv, slowPaidVerdict } from "../slow-paid-calls.js";
 import { redactSecrets } from "../tools/redact.js";
 import { reputationStatus } from "../seller-reputation.js";
@@ -153,8 +155,10 @@ app.get("/__operator/perf.json", (req, res) => {
   res.set("Cache-Control", "no-store").json({ stateQueries: stateQueryStats(), loop: loopLagStatus(), recentStalls: recentStalls(), activeJobs: activeJobs(), inFlight: inFlightCount(), shed: shedStatus(), chainSellerViews: chainSellerViewMemo.stats(), routerPool: routerPoolStatus(), discoveryCpuSpentMs: discoveryCpuBudget.spent(), discovery: discoveryGateStatus(), discoverySnapshots: DISCOVERY_SNAPSHOTS.status(), paidPhases: paidPhaseSummary(), slowPaid: { verdict: slowPaidVerdict(3600_000, Date.now(), SERVING.slowPaidMs), recent: recentSlowPaidCalls() }, stockQuoteWarmer: quoteWarmerStatus(), containedTurns: containedTurnsSummary(), brokenListings: brokenListingsSummary(),
     // Counts and labels only: the signed-receipt store's backend and its
     // stored, skipped, failed and dropped counts; the reputation pass's state;
-    // the Solana facilitator split's health (null when it is not configured).
-    receiptStore: receiptStoreCounts(), reputation: reputationStatus(), solanaFacilitatorSplit: svmSplitStatus(),
+    // the Solana facilitator split's health (null when it is not configured);
+    // the offer signer's cache hits, signatures, skips, failures, withheld
+    // headers and cache size (counts only, never a key).
+    receiptStore: receiptStoreCounts(), reputation: reputationStatus(), solanaFacilitatorSplit: svmSplitStatus(), offerSigning: offerSigningCounts(),
     routes: routeTimings({ top: Math.min(200, parseInt(req.query.top, 10) || 40), minSamples: Math.max(1, parseInt(req.query.min, 10) || 5) }) });
 });
 // One short CPU-profile window on demand (stall attribution without the
@@ -307,6 +311,9 @@ const mppReconciler = createMppReconciler({
   currencies: () => tempoDiscoveryInfo()?.currencies || [],
   premiumUsd: () => (parseNetworkPremiums().get("eip155:4217") || 0) / 1e6,
   isOwnWallet,
+  // The MPP session wire's settlements (src/mpp-sessions.js; null while off).
+  sessionSettlements: (since, until) => mppSessionSettlements(since, until),
+  sessionEscrow: SESSION_ESCROW,
   fetchTransfers: async ({ recipients, fromMs, toMs }) => {
     const rpcRead = () => fetchTransfersFromRpc({ rpcFn: (m, p) => tempoRpc(m, p, { timeoutMs: 20_000 }), recipients, fromMs, toMs });
     if (!tempoDataKey() || String(process.env.MPP_LB_SOURCE || "").toLowerCase() === "rpc") return rpcRead();
@@ -423,7 +430,7 @@ app.post("/__operator/sale-repeats/apply", async (req, res) => {
   if (!Number.isInteger(expect) || expect < 0) return res.status(400).json({ error: "expect must be the repeat-row count the dry run answered (an integer)" });
   try {
     const r = await correctServerLedger({ filePath: salesLedgerFilePath, apply: true, expect });
-    if (r.busy) return res.status(409).json({ error: "a correction is already running", reason: r.busy });
+    if (r.busy) return res.status(409).json({ error: r.busy === SALES_LOCK_BUSY ? "the sales table was busy and nothing was moved; send the correction again" : "a correction is already running", reason: r.busy });
     const summary = saleRepeatsSummary(r.plan);
     if (r.refused) return res.status(409).json({ error: `expect ${expect} but the ledger holds ${r.plan.rows} repeat row(s); read the dry run again`, applied: false, ...summary });
     res.json({ applied: true, moved: r.moved, ...summary, note: "a running server leaves the moved rows out of its own figures already; its in-memory copy drops them at its next restart, and they stay out after it (a boot never copies a moved row back from the ledger file)" });

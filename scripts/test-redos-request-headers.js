@@ -121,6 +121,7 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
   const walletSignIn = await import("../src/wallet-sign-in.js");
   const consentRegion = await import("../src/consent-region.js");
   const sanctionedRegions = await import("../src/sanctioned-regions.js");
+  const lightningHold = await import("../src/lightning-hold.js");
   const walletSvc = walletSignIn.createWalletSignIn({ env: { SIWE_SESSION_SECRET: "r".repeat(40) }, baseUrl: "https://redos.example.test" });
   const sources = await import("../src/funnel-sources.js");
   // Read only for a gated User-Agent (python-httpx/ by default), which the boots below never send.
@@ -178,10 +179,14 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
     "upstream-key arrivedInClear (x-forwarded-proto, forwarded, cf-visitor, x-forwarded-for)": (v) => upstreamKey.arrivedInClear({ headers: { "x-forwarded-proto": v, forwarded: v, "cf-visitor": v, "x-forwarded-for": v }, socket: { remoteAddress: "127.0.0.1" }, ip: "127.0.0.1" }, { hops: 1 }),
     "mcp-http lenientMcpAccept (accept)": (v) => mcpHttp.lenientMcpAccept(v),
     "job-notify checkedEmail (x-agent402-notify-email)": (v) => jobNotify.checkedEmail(v),
+    // The whole check an email request meets: true/"account", then the address against the proven one.
+    "job-notify validateEmail (x-agent402-notify-email)": (v) => { try { return jobNotify.createJobNotices({ env: { JOB_NOTIFY: "on" }, signingKey: "k" }).validateEmail(v, "h", { accountEmail: "a@b.test" }); } catch (e) { if (e?.statusCode === 400) return null; throw e; } },
     "job-notify URL rules (x-agent402-notify-url)": (v) => { try { return priceWebhooks.parseTarget(v); } catch (e) { if (e?.statusCode === 400) return null; throw e; } },
     "consent-region consentRegionRoute (cf-ipcountry)": (v) => consentRegion.consentRegionRoute({ get: () => v }, { set() { return this; }, json() { return this; } }),
     // Read only on the trusted CDN path (CDN_PROXY on), which the boots below run without.
     "sanctioned-regions sanctionedLocationOf (cf-ipcountry, cf-region-code, cf-region)": (v) => sanctionedRegions.sanctionedLocationOf({ headers: { "cf-ipcountry": v, "cf-region-code": v, "cf-region": v } }, { trusted: true }),
+    // Read only on the trusted CDN path for a refused location (the region block's Lightning hold).
+    "lightning-hold lightningProofOf (authorization as L402, Payment; payment-signature, x-payment)": (v) => [lightningHold.lightningProofOf({ headers: { authorization: v, "payment-signature": v, "x-payment": v } }), lightningHold.lightningProofOf({ headers: { authorization: `L402 ${v}` } }), lightningHold.lightningProofOf({ headers: { authorization: `Payment ${v}` } })],
   };
   for (const [name, fn] of Object.entries(traffic)) {
     // Every exported reader of the traffic classifier that takes one string.

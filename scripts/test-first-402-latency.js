@@ -28,6 +28,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { ownStoreEnv } from "./lib/own-stores.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const STELLAR = "stellar:pubnet";
 // A first 402 within this much of the baseline passes; a first 402 that
@@ -98,7 +99,7 @@ async function boot(label, stellarUrl, extra = {}) {
   });
   const base = port ? `http://127.0.0.1:${port}` : null;
   let up = false;
-  for (let i = 0; base && i < 2000 && !up; i++) { try { up = (await fetch(`${base}/health`)).ok; } catch {} if (!up) await sleep(10); }
+  if (base) await waitUntil(async () => { try { up = (await fetch(`${base}/health`)).ok; } catch {} return up; }, { deadlineMs: 120_000, stepMs: 10 });
   return { base, up, child, log: () => log };
 }
 
@@ -151,8 +152,8 @@ try {
     // The facilitator answers: the rail re-read restores Stellar live.
     stellar.release();
     let restored = false;
-    for (let i = 0; i < 100 && !restored; i++) { const r = await render402(s.base); restored = r.status === 402 && r.accepts.some((a) => a.network === STELLAR); if (!restored) await sleep(100); }
-    ok(restored, "B: once the facilitator answers, the rail re-read restores Stellar and the 402 offers it again");
+    await waitUntil(async () => { const r = await render402(s.base); restored = r.status === 402 && r.accepts.some((a) => a.network === STELLAR); return restored; }, { stepMs: 100 });
+    ok(restored, "B: once the facilitator answers, the rail re-read restores Stellar inside the 60 s deadline and the 402 offers it again");
     s.child.kill("SIGKILL");
   }
 

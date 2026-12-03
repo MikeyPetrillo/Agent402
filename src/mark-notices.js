@@ -13,3 +13,6 @@ export const namesEdgar = (tool) => /^edgar-/.test(String(tool?.slug || ""));
 // Anthropic's guidelines bar implied sponsorship: the Claude Managed Agents
 // page prints this under its H1.
 export const CLAUDE_MARK_NOTICE = "Claude and Claude Managed Agents are trademarks of Anthropic, PBC. Agent402 is not affiliated with or endorsed by Anthropic.";
+// A page that names Claude (not Managed Agents) in its address and title, such
+// as /sec-filings-and-crypto-stats-for-claude, prints this in its sources.
+export const CLAUDE_NAME_NOTICE = "Claude is a trademark of Anthropic, PBC. Agent402 is not affiliated with or endorsed by Anthropic.";

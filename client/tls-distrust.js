@@ -8,7 +8,8 @@
 // accepted, and a forged 402 could name a different payTo. The check is keyed
 // on the SubjectPublicKeyInfo sha256 of every certificate in the presented
 // chain. It can be removed once the Node releases this SDK supports ship a CA
-// store that no longer builds the path.
+// store that no longer builds the path: the supported floor is Node 22
+// (engines.node in package.json), so that is every release from 22.0 on.
 //
 // distrustFetch(baseFetch) returns a fetch that sends each request through a
 // dedicated undici Agent whose connect.checkServerIdentity refuses such a

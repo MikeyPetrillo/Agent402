@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { bootServer } from "./lib/boot-server.js";
 import { childJson } from "./lib/child-json.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const SELF = fileURLToPath(import.meta.url);
 const DAY = 86_400_000;
@@ -300,13 +301,14 @@ try {
   ok(bzPaid.status === 200, `a Bazaar-named payment -> 200 (${bzPaid.status})`);
   // The finish hook and the ledger write land after the answer.
   let j = null;
-  for (let i = 0; i < 40; i++) {
+  let i = 0;
+  const booked = await waitUntil(async () => {
     const r = await fetch(`${B}/__operator/funnel.json?days=3&fresh=${i}`, { headers: { "x-operator-token": OP } });
-    ok(i > 0 || (r.status === 200 && /no-store/.test(r.headers.get("cache-control") || "") && /private/.test(r.headers.get("cache-control") || "") && /x-operator-token/i.test(r.headers.get("vary") || "")), "funnel.json answers the operator, private, no-store, varying on the token");
+    ok(i++ > 0 || (r.status === 200 && /no-store/.test(r.headers.get("cache-control") || "") && /private/.test(r.headers.get("cache-control") || "") && /x-operator-token/i.test(r.headers.get("vary") || "")), "funnel.json answers the operator, private, no-store, varying on the token");
     j = await r.json();
-    if (j?.byDay?.[0]?.sales?.sales >= 3) break;
-    await new Promise((s) => setTimeout(s, 1100));
-  }
+    return j?.byDay?.[0]?.sales?.sales >= 3;
+  }, { stepMs: 1100 });
+  ok(booked, `the finish hook and the ledger write land inside the 60 s deadline (${j?.byDay?.[0]?.sales?.sales} sales)`);
   const today = j?.byDay?.[0];
   const dr = today?.requests?.byArrival?.direct, bzr = today?.requests?.byArrival?.bazaar, mr = today?.requests?.byArrival?.mcp;
   ok(dr && dr.probes >= 2 && dr.attempts === 3 && dr.settled === 1 && dr.refused === 2, `direct: probes, three attempts, one settled, two refused (${JSON.stringify(dr && { p: dr.probes, a: dr.attempts, s: dr.settled, r: dr.refused })})`);

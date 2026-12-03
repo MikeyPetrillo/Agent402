@@ -22,6 +22,7 @@ import { keccak256 } from "viem";
 import { Challenge, Credential } from "mppx";
 import { candidateTxIds, confirmTempoSettlement, tempoPushSender } from "../src/tempo-confirm.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
@@ -228,7 +229,7 @@ async function listen(app) {
   const res = await fetch(`${url}/paid`, { headers: { Authorization: buildCredential() } });
   ok(res.status === 402 && booked.length === 0 && reads.length === 1, `late: the request itself is answered 402 with nothing booked (${res.status})`);
   landed = true;
-  for (let i = 0; i < 50 && !booked.length; i++) await new Promise((r) => setTimeout(r, 20));
+  ok(await waitUntil(() => booked.length > 0, { stepMs: 20 }), "late: the landed pull transaction is booked inside the 60 s deadline");
   ok(booked.length === 1 && booked[0].hash === REAL_TXID.toLowerCase() && booked[0].cls === LATE_LANDED_CLASS && booked[0].amountAtomic === "1000" && booked[0].amountUsd === 0.001,
     `late: a pull transaction that lands after the 402 is booked owed, keyed on its transaction (${JSON.stringify(booked[0] || null, (_k, v) => (typeof v === "bigint" ? String(v) : v))})`);
   await new Promise((r) => setTimeout(r, 200));
@@ -528,8 +529,8 @@ async function listen(app) {
   ok(started.slice(0, 3).every(Boolean) && started[3] === false && _lateTempoWatchCount() === 3, `late: the fourth watch past a bound of 3 is refused (started ${started.join(",")}, running ${_lateTempoWatchCount()})`);
   ok(logs.some((m) => /per-process bound is reached/.test(m)), "late: and the refusal is logged");
   release();
-  for (let i = 0; i < 50 && _lateTempoWatchCount() > 0; i++) await new Promise((r) => setTimeout(r, 5));
-  ok(_lateTempoWatchCount() === 0, "late: the watches release their slots when they end");
+  await waitUntil(() => _lateTempoWatchCount() === 0, { stepMs: 5 });
+  ok(_lateTempoWatchCount() === 0, "late: the watches release their slots when they end, inside the 60 s deadline");
   delete process.env.TEMPO_LATE_CONFIRM_MAX_WATCHES;
 }
 

@@ -4,10 +4,10 @@
 // and the /mcp CORS stays wildcard-but-credential-free.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // PORT=0: the kernel picks the port and the child's listening line names it.
 let PORT = 0;
@@ -37,23 +37,23 @@ const done = (code) => { try { child.kill("SIGKILL"); } catch { /* */ } process.
 
 (async () => {
   let up = false;
-  // 60s, not 20s: the budget has to cover a cold boot on a loaded runner, and
-  // the old one was tight enough that ordinary contention read as a failure.
+  // A 120 s deadline of wall time, not 20s: it has to cover a cold boot on a
+  // loaded runner, and ordinary contention must not read as a failure.
   // Keep the LAST /health outcome: a 503 (health check false), a non-2xx, and
   // "connection refused" are different failures, and the old loop discarded
   // which one it saw - a run failed here once with the server log reading
   // "listening" and nothing to say whether /health answered 503 or nothing.
   let last = "no attempt";
   const t0 = Date.now();
-  for (let i = 0; i < 240; i++) {
+  up = await waitUntil(async () => {
     if (!PORT) {
       const m = /listening on :(\d+)/.exec(childLog);
       if (m) { PORT = Number(m[1]); base = `http://127.0.0.1:${PORT}`; }
-      else { last = "no listening line yet"; await wait(250); continue; }
+      else { last = "no listening line yet"; return false; }
     }
     try {
       const r = await fetch(`${base}/health`);
-      if (r.ok) { up = true; break; }
+      if (r.ok) return true;
       last = `HTTP ${r.status} ${(await r.text()).slice(0, 200)}`;
     } catch (e) {
       // The WHOLE cause, not just its code: CI run 33100641970 failed here with
@@ -66,8 +66,8 @@ const done = (code) => { try { child.kill("SIGKILL"); } catch { /* */ } process.
       const detail = c ? `${c.name || ""} ${c.code || ""} ${c.errno ?? ""} ${c.syscall || ""} ${c.address || ""}:${c.port ?? ""} ${c.message || ""}` : "";
       last = `fetch error: ${String(e?.message || e).slice(0, 80)} cause=[${detail.trim().slice(0, 200)}]`;
     }
-    await wait(250);
-  }
+    return false;
+  }, { deadlineMs: 120_000, stepMs: 250 });
   if (!up) {
     console.error(`--- last /health outcome after ${Math.round((Date.now() - t0) / 1000)}s: ${last} ---`);
     // Raw TCP: does the port accept a connection at all? Separates "nothing is

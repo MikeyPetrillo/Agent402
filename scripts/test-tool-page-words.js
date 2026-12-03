@@ -9,7 +9,8 @@
 // removed first: scripts and styles, every <pre> (the code blocks), every
 // <code> span (routes, field names, commands), every <table> (parameters and
 // response fields), the paid-call <figure> (a step diagram), the breadcrumb
-// <nav> and the <h1> (the tool's name). A word is a whitespace-separated token
+// <nav>, the <h1> (the tool's name) and every <button> (a control's label,
+// the run control's). A word is a whitespace-separated token
 // holding a letter or a digit. The same definition counts every page.
 //
 // Three counts per page, each with its budget, and together every prose word
@@ -40,7 +41,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { TOOL_LEAD_MAX as LEAD_MAX, TOOL_BODY_MAX as BODY_MAX, TOOL_ABOUT_MAX_SUMMARY as ABOUT_MAX_SUMMARY, TOOL_ABOUT_MAX_DESCRIPTION as ABOUT_MAX_DESCRIPTION, aboutMaxFor, toolProseWordList as proseWords, toolPageWords } from "./lib/page-words.js";
 import { leadFaults, toolPageLead, LEAD_END_WORDS } from "./lib/tool-page-lead.js";
 import { PAGE_SUMMARY } from "./lib/description-limits.js";
-import { TOOL_LEAD_MAX_WORDS, firstSentence } from "../src/pages.js";
+import { TOOL_LEAD_MAX_WORDS, TOOL_BODY_MAX_WORDS, firstSentence } from "../src/pages.js";
 
 let failed = 0, passed = 0;
 const ok = (c, m) => { if (c) passed++; else { failed++; console.error(`FAIL - ${m}`); } };
@@ -48,6 +49,7 @@ const REPORT = process.argv.includes("--report");
 
 // Controls, offline: the definition counts sentences and leaves code out.
 {
+  ok(TOOL_BODY_MAX_WORDS === BODY_MAX, `the template fits its guide links inside the body budget this test holds (${TOOL_BODY_MAX_WORDS} = ${BODY_MAX})`);
   ok(TOOL_LEAD_MAX_WORDS === LEAD_MAX, `the template sizes its lead to the budget this test holds (${TOOL_LEAD_MAX_WORDS} = ${LEAD_MAX})`);
   ok(proseWords("<p>One two three.</p><pre>a b c d</pre><code>x y</code><table><tr><td>p q</td></tr></table>").length === 3, "control: code, pre and tables are not prose");
   ok(proseWords('<nav>Home / Tools</nav><h1>Hash</h1><figure>1 2 3</figure><p>A - b</p>').length === 2, "control: the breadcrumb, the name and the figure are not prose, a lone dash is not a word");

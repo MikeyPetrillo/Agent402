@@ -99,7 +99,8 @@
 // MPP_SUBSCRIPTIONS=off to disarm it while the rest of the MPP stack stays up.
 // Deliberately NOT gated on TEMPO_API_KEY: that key is the relay credential for
 // tempo/charge, and no subscription call ever touches the relay.
-import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
+import { dataRoot } from "./data-root.js";
+import { privateReadText, privateWriteAtomic } from "./private-file.js";
 import { shortPayer } from "./verify-failure-log.js";
 import { assertSigningAllowed } from "./signing-halt.js";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
@@ -118,9 +119,11 @@ import { redactSecrets } from "./tools/redact.js";
 import { withSponsorCeiling, sponsorCeilingWord } from "./tempo-sponsor-ceiling.js";
 import { chargeSponsorReserveUsd, chargeSponsorshipWord } from "./tempo-charge-sponsor.js";
 import { screenAddresses, screenFunding, maskAddress, TEMPO_SCREEN_REFUSED_DETAIL } from "./sanctions-screen.js";
+import { blockedWalletAmong, WALLET_BLOCKED_DETAIL } from "./wallet-blocklist-extra.js";
 import { recordSanctionsEvent } from "./sanctions-events.js";
 import { TEMPO_PATH_USD_ADDRESS, resolveTempoCurrency } from "./tempo-currencies.js";
 import { noteFundingReading } from "./funding-runway.js";
+import { windDownOn } from "./wind-down.js";
 
 // Tempo mainnet. Same constant mpp-tempo.js pins; a subscription authorization
 // commits to the chain id, so a mismatch is a rejected signature, not a
@@ -664,10 +667,12 @@ export function periodMs(periodCount = PERIOD_COUNT, periodUnit = PERIOD_UNIT) {
 // first load, and the file is kept current by write-through. Prod runs one
 // replica, so this is single-writer in practice; it is written to survive two.
 // ---------------------------------------------------------------------------
-const STORE_PATH = () => join(existsSync("/data") ? "/data" : "/tmp", "mpp-subscriptions.json");
+const STORE_PATH = () => join(dataRoot(), "mpp-subscriptions.json");
 
 function readFile(path) {
-  try { const v = JSON.parse(readFileSync(path, "utf8")); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+  // Access-key private keys and payer addresses: read and written private to
+  // this user, never through a link (src/private-file.js; a refusal is logged).
+  try { const v = JSON.parse(privateReadText(path) ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
 /** An mppx Store.AtomicStore (get/put/delete/update) over a JSON file.
  *  `update` must be synchronous and side-effect free per mppx's contract; it is. */
@@ -679,9 +684,7 @@ export function createFileStore(path) {
       const disk = readFile(path);
       for (const k of dirty) { if (k in mem) disk[k] = mem[k]; else delete disk[k]; }
       dirty = new Set();
-      const tmp = `${path}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(disk));
-      renameSync(tmp, path);
+      privateWriteAtomic(path, JSON.stringify(disk));
       mem = disk;
     } catch { /* best effort, same posture as the other file stores here */ }
   };
@@ -1738,6 +1741,10 @@ export function createMppSubscriptions({
    * payment proceeds: counted, logged once a minute.
    */
   async function screenPayer(payer, phase) {
+    if (blockedWalletAmong([payer])) {
+      log(`[mpp-subs] subscription payer ${maskAddress(payer)} is blocked; refused ${phase}, nothing sent`);
+      return { reason: "blocked" };
+    }
     let v;
     try { v = screen.addresses([payer]); } catch { v = { ok: false, reason: "unavailable" }; }
     if (!v.ok && v.reason === "listed") {
@@ -1771,6 +1778,7 @@ export function createMppSubscriptions({
    *  access key and settles period 0 on-chain, then persists its own record.
    *  Injected in tests so the whole path is provable offline. */
   async function defaultActivate(authorizationHeader) {
+    assertSigningAllowed("a subscription activation");
     const receipt = await Method.broadcastCredential([method], authorizationHeader);
     return { receipt };
   }
@@ -1872,12 +1880,18 @@ export function createMppSubscriptions({
     // The payer screen, before anything is sent. A refused wallet gets the
     // per-call Tempo rail's answer; the offer's key is dropped at once, so the
     // authorization just signed for it can never be used.
-    if (await screenPayer(payer, "before the first payment")) {
+    const screened = await screenPayer(payer, "before the first payment");
+    if (screened) {
       await destroyAccessKey(b.accessKeyAddress);
-      const e = new Error(TEMPO_SCREEN_REFUSED_DETAIL);
-      e.statusCode = 402; e.screenRejected = true; throw e;
+      const blockedPayer = screened.reason === "blocked";
+      const e = new Error(blockedPayer ? WALLET_BLOCKED_DETAIL : TEMPO_SCREEN_REFUSED_DETAIL);
+      e.statusCode = blockedPayer ? 403 : 402; e.screenRejected = true; throw e;
     }
 
+    // The emergency stop: nothing is signed or sent while SIGNING_HALTED is
+    // set (a 503, outside the try below so it is never read as a failed
+    // settlement). The credential stays usable once signing resumes.
+    assertSigningAllowed("a subscription activation");
     const doActivate = injectedActivate || defaultActivate;
     let receipt = null;
     try {
@@ -2293,7 +2307,14 @@ export function createMppSubscriptions({
       if (rec.status !== "active") await writeRecKeepingCancel({ ...rec, status: "active" });
       return { status: "active" };
     }
-    // A new period is due.
+    // A new period is due. Winding down (src/wind-down.js): no new period is
+    // pulled; the subscription ends at the period already paid, and its
+    // unused part is refunded by the wind-down run (src/credits-winddown.js).
+    if (windDownOn() && !isCanaryProduct(rec.product)) {
+      await writeRecKeepingCancel({ ...rec, status: "canceled", canceledAt: rec.canceledAt || new Date(at).toISOString(), canceledReason: "winddown" });
+      log(`[mpp-subs] ${rec.subId || "subscription"}: winding down, period ${due} not pulled; ended at the period already paid`);
+      return { status: "canceled" };
+    }
     if (rec.cancelAtPeriodEnd) {
       await writeRecKeepingCancel({ ...rec, status: "canceled", canceledAt: rec.canceledAt || new Date(at).toISOString(), canceledReason: rec.canceledReason || "requested" });
       return { status: "canceled" };
@@ -2458,6 +2479,37 @@ export function createMppSubscriptions({
     else if (next.cancelAtPeriodEnd) await destroyAccessKey(next.accessKeyAddress || rec.accessKeyAddress, null, { mark: true });
     if (r.won) log(`[mpp-subs] canceled ${subId} (${stillPaid ? `active until ${new Date(endsAtNow).toISOString()}` : "immediately"})`);
     return publicView(cache.get(subId) || next);
+  }
+
+  /**
+   * Wind-down (src/credits-winddown.js): every subscriber's record still
+   * inside a period it paid for, with the unused part of that period. The
+   * rail canary's own records and disputed ones are left out. Changes nothing.
+   */
+  function windDownPeriods(at = now()) {
+    refreshMirror();
+    const out = [];
+    for (const rec of cache.values()) {
+      if (!rec?.subId || rec.tombstone || isCanaryProduct(rec.product) || rec.canary || rec.status === "expired") continue;
+      if (rec.windDownEndedAt) { out.push({ subId: rec.subId, ended: true }); continue; }
+      const end = paidThroughAt(rec);
+      const len = periodMs(rec.periodCount || PERIOD_COUNT, rec.periodUnit || PERIOD_UNIT);
+      if (!(end > at) || !(len > 0)) continue;
+      const fraction = Math.min(1, (end - at) / len);
+      out.push({ subId: rec.subId, product: rec.product || null, payer: rec.payer || null, tx: rec.lastChargeTx || null, network: `eip155:${rec.chainId || TEMPO_MAINNET_CHAIN_ID}`, priceUsd: Number(rec.priceUsd) || 0, fraction, paidThrough: new Date(end).toISOString() });
+    }
+    return out;
+  }
+  /** End one subscription now for the wind-down: canceled, never pulled
+   *  again, its private access key destroyed. Answers whether it changed. */
+  async function endForWindDown(subId) {
+    await ready;
+    const iso = new Date(now()).toISOString();
+    const r = await kv.compareAndSet(REC_KEY(subId), (cur) => (!cur || cur.tombstone || cur.windDownEndedAt ? null
+      : { ...cur, status: "canceled", cancelAtPeriodEnd: false, canceledAt: cur.canceledAt || iso, canceledReason: "winddown", windDownEndedAt: iso, updatedAt: iso }));
+    if (r.value) cache.set(subId, r.value);
+    if (r.won) { try { await finishEnded(subId, { at: now() }); } catch { /* the sweep reduces it */ } log(`[mpp-subs] ${subId}: ended for the wind-down`); }
+    return r.won === true;
   }
 
   /** Close every rail-canary subscription a canary run failed to close itself
@@ -2627,7 +2679,7 @@ export function createMppSubscriptions({
   }
 
   return {
-    offerInfo, mintOffer, activateFromCredential, refreshStatus, cancel, isCanarySub, sweepStaleCanaries,
+    offerInfo, mintOffer, activateFromCredential, refreshStatus, cancel, isCanarySub, windDownPeriods, endForWindDown, sweepStaleCanaries,
     sweepEnded, retryDueRenewals, _retryDueRenewalsUnleased: retryDueRenewalsUnleased, sweepOffers: sweepOffersLeased, _sweepOffers: sweepOffers, start, stop, _sweepEndedUnleased: sweepEndedUnleased, _finishEnded: finishEnded, payerScreenView,
     listActive, get, getFresh, isMine, status, renewalsStatus, warm, warmSync, refreshMirror, manageToken, manageTokenOk, publicView,
     ready: () => ready, flush: () => kv.flush(),

@@ -27,6 +27,7 @@ import { gateMounted } from "./gate-mounts.js";
 import { mppShimEnabled, challengeEnabledForChain } from "./mpp-shim.js";
 import { tempoEnabled, tempoSettlementMode } from "./mpp-tempo.js";
 import { stripeEnabled } from "./mpp-stripe.js";
+import { mppLightningEnabled, x402LnbtcEnabled, l402Enabled } from "./lightning-config.js";
 import { humanCheckoutEnabled } from "./human-checkout.js";
 import { subscriptionsEnabled } from "./stripe-subscriptions.js";
 import { creditsSalesEnabled, TERMS_VERSION } from "./credits-sales.js";
@@ -104,12 +105,17 @@ function liveState() {
     tempo: gateMounted("tempo") && tempoEnabled(),
     tempoMode: tempoSettlementMode(),
     stripe: gateMounted("stripe") && stripeEnabled(),
+    lightning: gateMounted("lightning") && mppLightningEnabled(),
+    lnbtc: gateMounted("lightning") && x402LnbtcEnabled(),
+    l402: gateMounted("lightning") && l402Enabled(),
     credits: gateMounted("credits"),
     checkout: humanCheckoutEnabled(),
     // Monitor subscriptions: by card (the Stripe key builds the engine) and
     // over MPP on Tempo (src/server.js marks it when the engine is built).
     cardSubscriptions: subscriptionsEnabled(),
     mppSubscriptions: gateMounted("mppSubscriptions"),
+    // MPP session payments (tempo/session over the channel escrow).
+    mppSession: gateMounted("mppSession"),
     pow: gateMounted("pow"),
     // Signed receipts: the signer is in the chain and a key is loaded.
     receiptSigner: receiptsServed(),
@@ -241,6 +247,27 @@ function tempoRow(L, push) {
   };
 }
 
+// MPP session payments (src/mpp-sessions.js): a deposit in a channel, then a
+// signed voucher per call, held and kept on a final 200, collected in aggregate.
+function mppSessionRow(L) {
+  return {
+    id: "mpp:tempo:session", protocol: "mpp", scheme: "tempo", kind: "session", network: TEMPO_CAIP2, ...chainOf(TEMPO_CAIP2), offered: L.mppSession === true,
+    features: {
+      settleAfterAnswer: cell(true, "Each call's price is held on the channel when its voucher is accepted and kept only on a final 200; any other answer gives the hold back to the channel. Kept spend is collected on chain in aggregate.", "src/mpp-sessions.js"),
+      idempotencyKey: cell(true, "Idempotency-Key header, bound to the channel, route, query and body: a key already served, or still running, on that channel is refused (409) before anything is held, so a repeat holds nothing a second time. A call that did not end 200 frees its key.", "src/mpp-sessions.js"),
+      paymentIdentifier: NA("An x402 extension; an MPP credential carries none."),
+      replayGuard: cell(true, "A voucher must raise the channel's accepted total, so a credential sent twice buys once; the hold is one atomic store update per channel across replicas.", "src/mpp-session-store.js"),
+      refundOnChargedFailure: cell(true, "A failed call's hold is credited back to the channel (nothing moves on chain); a credit the channel can no longer take is recorded as owed and repaid on Tempo by the refund run.", "src/mpp-sessions.js"),
+      hangupForgiveness: hangupCell(L, "The hold is credited back to the channel."),
+      sanctionsScreening: L.screenList === "missing"
+        ? screenCell(false, "The session payer screen is in place but no sanctions list is loaded right now, so it fails open: payers are served unscreened until the list loads.", "mpp-session")
+        : screenCell(true, "The channel's payer and voucher signer are checked before the voucher is validated, and again after the hold (a listed payer's hold is credited back and refused). While no list is loaded the screen fails open (served unscreened).", "mpp-session"),
+      receipt: cell(true, "Payment-Receipt (MPP session receipt) on a 200, naming the channel and its accepted total.", "src/mpp-sessions.js"),
+      signedReceipt: signedCell(L, "mpp-session", "Payment-Receipt"),
+    },
+  };
+}
+
 function stripeRow(L) {
   return {
     id: "mpp:stripe", protocol: "mpp", scheme: "stripe", kind: "card", network: null, chain: null, asset: "USD", offered: L.stripe,
@@ -254,6 +281,27 @@ function stripeRow(L) {
       sanctionsScreening: screenCell(false, NO_PAYER_ADDRESS("a card payment"), "mpp-stripe"),
       receipt: cell(true, "Payment-Receipt, naming the Stripe payment.", "src/mpp-receipt.js"),
       signedReceipt: signedCell(L, "mpp-stripe", "Payment-Receipt"),
+    },
+  };
+}
+
+// Lightning (MPP lightning; x402 lnbtc and L402 ride the same invoice and
+// claim): listed only while its gate is mounted (src/lightning-rail.js).
+function lightningRow(L, { id = "mpp:lightning", protocol = "mpp", scheme = "lightning", network = "lightning", offered = L.lightning, receipt = "Payment-Receipt (MPP), naming the payment hash.", signedRail = "mpp-lightning", receiptHeader = "Payment-Receipt", requests = null } = {}) {
+  return {
+    id, protocol, scheme, kind: "lightning", network, chain: "Lightning", asset: "BTC", offered,
+    // Which requests the row's 402 offers it on, where that is narrower than every priced call.
+    ...(requests ? { requests } : {}),
+    features: {
+      settleAfterAnswer: cell(false, "A Lightning payment is final before the tool runs (the preimage is the proof of payment); a run that then answers 400 or more, or a buyer who left before the first byte, is recorded as owed and repaid in sats on the buyer's claim.", "src/lightning-rail.js"),
+      idempotencyKey: cell(false, "An Idempotency-Key is not bound to a Lightning proof; a repeat is answered by the invoice claim instead.", "src/lightning-invoices.js"),
+      paymentIdentifier: NA("An x402 extension; a Lightning proof carries none."),
+      replayGuard: cell(true, "Each invoice pays for exactly one run: one atomic claim on its payment hash in the state database, across containers and restarts. Only invoices this server issued are accepted.", "src/lightning-invoices.js"),
+      refundOnChargedFailure: cell(true, "Recorded as owed in the refund ledger under the payment hash and repaid in sats to an invoice the buyer claims with the payment's preimage (POST /api/lightning/refund-claim).", "src/lightning-refunds.js"),
+      hangupForgiveness: cell(false, "The payment is final before the run, so no forgiveness applies: an undelivered answer is recorded as owed and repaid in sats on claim.", "src/lightning-rail.js"),
+      sanctionsScreening: screenCell(false, "A Lightning payment names no payer address, so this server runs no screen on this rail. Lightning pays for this server's own tools only, never an identity-bound route or one that pays an outside seller, and the regional block applies before every gate.", "lightning"),
+      receipt: cell(true, receipt, "src/lightning-rail.js"),
+      signedReceipt: signedCell(L, signedRail, receiptHeader),
     },
   };
 }
@@ -360,6 +408,8 @@ function powRow(L) {
 }
 
 /** Every rail row, from the live offer and mounts. */
+/** The requests the x402 lnbtc accept is offered on (src/x402-lnbtc.js). */
+export const LNBTC_REQUESTS = "GET requests with no body only. The scheme's http:1 profile binds the request's method, URL and body hash into the invoice, and this server offers lnbtc only where it binds no body; a POST's 402 offers the other methods, among them MPP lightning.";
 export function conformanceRails(L = liveState()) {
   const accepts = L.x402 && L.rails ? acceptsForItem(PROBE_ROUTE, L.rails) : [];
   const offered = accepts.map((a) => ({ scheme: a.scheme, network: a.network, batched: isGatewayBatchedPayment(a) }));
@@ -376,7 +426,11 @@ export function conformanceRails(L = liveState()) {
   }
   add(tempoRow(L, false));
   add(tempoRow(L, true));
+  add(mppSessionRow(L));
   add(stripeRow(L));
+  if (L.lightning) add(lightningRow(L));
+  if (L.lnbtc) add(lightningRow(L, { id: "x402:exact:lnbtc", protocol: "x402", scheme: "exact", network: "lnbtc:000000000019d6689c085ae165831e93", offered: true, receipt: "PAYMENT-RESPONSE, naming the payment hash and no payer (Lightning names none).", signedRail: "x402-lnbtc", receiptHeader: "PAYMENT-RESPONSE", requests: LNBTC_REQUESTS }));
+  if (L.l402) add(lightningRow(L, { id: "l402", protocol: "l402", scheme: "l402", offered: true, receipt: "None beyond the macaroon and preimage the buyer holds.", signedRail: "l402", receiptHeader: "the payment hash" }));
   add(creditsRow(L));
   add(checkoutRow(L));
   add(cardSubscriptionRow(L));

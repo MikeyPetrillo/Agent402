@@ -26,6 +26,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { SettleError } from "@x402/core/types";
 import { bootServer } from "./lib/boot-server.js";
 import { stubEip3009Chain, AUTH_TYPES, STUB_OTHER as OTHER } from "./lib/stub-eip3009-chain.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const RH = "eip155:4663";
 const CHAIN_ID = 4663;
@@ -524,19 +525,19 @@ async function bootAndPay({ withKey, primary = "revert", cdn = false, outageWait
     let sale = null;
     if (paid.status === 200) {
       const { default: Database } = await import("better-sqlite3");
-      for (let i = 0; i < 40 && !sale; i++) {
-        await sleep(100);
+      await waitUntil(() => {
         try { const db = new Database(join(tmp, "sales.db"), { readonly: true, fileMustExist: true }); sale = db.prepare("SELECT slug, price_usd AS priceUsd, network FROM sales ORDER BY id DESC LIMIT 1").get() || null; db.close(); } catch { /* not written yet */ }
-      }
+        return Boolean(sale);
+      }, { stepMs: 100 });
     }
     // A debt is written when the response closes; read the newest row.
     let owed = null;
     if (hangup || settledStatus) {
       const { default: Database } = await import("better-sqlite3");
-      for (let i = 0; i < 50 && !owed; i++) {
-        await sleep(100);
+      await waitUntil(() => {
         try { const db = new Database(join(tmp, "agent402-refunds.db"), { readonly: true, fileMustExist: true }); owed = db.prepare("SELECT slug, network, payer, priceUsd, httpStatus, status, evidence FROM refunds ORDER BY id DESC LIMIT 1").get() || null; db.close(); } catch { /* not written yet */ }
-      }
+        return Boolean(owed);
+      }, { stepMs: 100 });
     }
     return { status: paid.status, ownSends: st.sends.length - sends, ownAttempts: st.sendAttempts - attempts, treasuryGain: (st.balances.get(TREASURY.toLowerCase()) || 0n) - treasuryBefore, primarySettles: rhAsked.settle, log: srv.log(), sale, owed, signedUsd: Number(accepted.amount) / 1e6 };
   } finally {

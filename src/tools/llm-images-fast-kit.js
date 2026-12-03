@@ -57,7 +57,7 @@ import { payerFromRequest } from "../payer.js";
 import { reportProgress } from "../job-progress.js";
 import { cdnSyncLeftMs } from "../cdn-sync-window.js";
 import { notChargedHere } from "../not-charged.js";
-import { providerContentFiltered, providerBodyContentFiltered } from "./content-filter.js";
+import { providerContentFiltered, providerBodyContentFiltered, withProviderRefusal } from "./content-filter.js";
 import { safeFetch } from "./fetch-guard.js";
 import { assertPngHeader, assertJpegHeader, pngChunks } from "./image-headers.js";
 import { EVM_RUN_SECONDS, SETTLE_MARGIN_SECONDS, evmCredentialBudgetMs } from "../evm-validity.js";
@@ -171,8 +171,23 @@ export const IMAGE_TIERS = {
       { model: "microsoft/mai-image-2.6-flash", provider: "azure", params: { aspect_ratio: "1:1" },
         listed: { unit: "token" }, output: "png" },
     ],
+    // Links that join the walk, after the chain, only while the private table
+    // holds their own row (tierLinks below); without it the route is the chain
+    // above and nothing else. The successor of the token-priced link: the
+    // public listing gives it the same provider, billing unit and parameters.
+    // Its row is added after a supervised call has measured what it answers
+    // (container, size) and bills, so the row is the switch.
+    rowGated: [
+      { model: "microsoft/mai-image-2.7-flash", provider: "azure", params: { aspect_ratio: "1:1" },
+        listed: { unit: "token" }, output: "png" },
+    ],
   },
 };
+/** The links a tier walks on this call: its chain, then each row-gated link
+ *  whose bounds are in the table. */
+export function tierLinks(tier) {
+  return [...tier.chain, ...(tier.rowGated || []).filter((l) => linkBounds(l))];
+}
 
 export const VIDEOS_MODEL = "google/veo-3.1-lite";
 export const VIDEOS_PRICE = 0.25;
@@ -246,7 +261,7 @@ export function cdnLinkTimeoutMs(req, defaultMs, startedLinks, now = Date.now())
 export function mediaMarginTable() {
   const rows = [];
   for (const [tier, t] of Object.entries(IMAGE_TIERS)) {
-    for (const link of t.chain) rows.push({ tier, price: t.price, model: link.model, worst: linkBounds(link)?.worstCaseUsd ?? null });
+    for (const link of tierLinks(t)) rows.push({ tier, price: t.price, model: link.model, worst: linkBounds(link)?.worstCaseUsd ?? null });
   }
   rows.push({ tier: "v1-videos", price: VIDEOS_PRICE, model: VIDEOS_MODEL, worst: videosWorstCaseUsd() });
   rows.push({ tier: "image-animate", price: ANIMATE_PRICE, model: ANIMATE_COST_KEY, worst: animateWorstCaseUsd() });
@@ -400,7 +415,7 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
   let lastErr = null;
   let filtered = null;
   let started = 0;
-  for (const link of jimpDecodable ? tier.chain.filter((l) => JIMP_DECODABLE_OUTPUTS.has(l.output)) : tier.chain) {
+  for (const link of jimpDecodable ? tierLinks(tier).filter((l) => JIMP_DECODABLE_OUTPUTS.has(l.output)) : tierLinks(tier)) {
     // Through the CDN proxy the answer must start inside the proxy's wait
     // (src/cdn-sync-window.js): a fallback link that cannot finish in what is
     // left is not started, and the call ends with a 504 (not charged).
@@ -415,7 +430,10 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
       lastErr = bad("Image tier temporarily unavailable - upstream repriced above the bound; the operator has been notified", 503);
       continue;
     }
-    const body = { model: link.model, prompt, n: 1, ...link.params,
+    // The answer is read as inline base64 (`data[0].b64_json` below), so the
+    // request says so: the upstream also offers a hosted URL, and its default
+    // is not ours to rely on.
+    const body = { model: link.model, prompt, n: 1, response_format: "b64_json", ...link.params,
       ...(refs ? { input_references: refs.map((url) => ({ type: "image_url", image_url: { url } })) } : {}), provider: { only: [link.provider], ...(zdr ? { zdr: true } : {}) }, ...(user ? { user } : {}) };
     try {
       started++;
@@ -469,7 +487,7 @@ function imageFilteredError(bodyText) {
   let why = "";
   try { const e = JSON.parse(bodyText)?.error; why = typeof e === "string" ? e : (e?.message || ""); } catch { why = ""; }
   const quoted = why ? `: ${redactSecrets(String(why)).slice(0, 160)}` : "";
-  return Object.assign(bad(`The provider returned no image and says its content filter stopped this prompt${quoted}.${notChargedHere()} Rephrase the prompt and try again.`, 422), { contentFiltered: true });
+  return withProviderRefusal(Object.assign(bad(`The provider returned no image and says its content filter stopped this prompt${quoted}.${notChargedHere()} Rephrase the prompt and try again.`, 422), { contentFiltered: true }), bodyText);
 }
 
 // ---------------------------------------------------------------------------
@@ -676,7 +694,7 @@ function videoSubmitFilteredError(bodyText, tier) {
   let why = "";
   try { const e = JSON.parse(bodyText)?.error; why = typeof e === "string" ? e : (e?.message || ""); } catch { why = ""; }
   const quoted = why ? `: ${redactSecrets(String(why)).slice(0, 160)}` : "";
-  return Object.assign(bad(`The provider returned no video and says its content filter stopped this request${quoted}.${notChargedHere()} ${tier === "image-animate" ? "Change the prompt or the picture" : "Rephrase the prompt"} and try again.`, 422), { contentFiltered: true });
+  return withProviderRefusal(Object.assign(bad(`The provider returned no video and says its content filter stopped this request${quoted}.${notChargedHere()} ${tier === "image-animate" ? "Change the prompt or the picture" : "Rephrase the prompt"} and try again.`, 422), { contentFiltered: true }), bodyText);
 }
 
 async function openRouterGet(url, { timeoutMs = 30_000, accept } = {}) {
@@ -831,7 +849,7 @@ async function runVideoJob(body, req, { tier, priceUsd, worstCaseUsd, aspect_rat
       // has to change, so the answer is a 422 the caller can branch on
       // (reason content_filtered), not a 502 that reads as our failure.
       if (videoFailureFiltered(st)) {
-        throw Object.assign(bad(`The provider returned no video and says its content filter may have stopped it${quoted}.${notChargedHere()} ${tier === "image-animate" ? "Change the prompt or the picture" : "Rephrase the prompt"} and try again.`, 422), { contentFiltered: true });
+        throw withProviderRefusal(Object.assign(bad(`The provider returned no video and says its content filter may have stopped it${quoted}.${notChargedHere()} ${tier === "image-animate" ? "Change the prompt or the picture" : "Rephrase the prompt"} and try again.`, 422), { contentFiltered: true }), st?.error);
       }
       throw bad(`Video generation failed upstream${quoted}.${notChargedHere()}`, 502);
     }

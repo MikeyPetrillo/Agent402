@@ -32,10 +32,10 @@ import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { copyModuleTree } from "./lib/tree-copy.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const ROOT = realpathSync(join(dirname(fileURLToPath(import.meta.url)), ".."));
 const SRC = join(ROOT, "src");
@@ -204,13 +204,12 @@ try {
   proc.stdout.on("data", (d) => { stdout += d; });
   proc.stderr.on("data", (d) => { stderr += d; });
   let port = 0;
-  for (let i = 0; i < 600 && !port; i++) {
+  await waitUntil(() => {
     const m = stdout.match(/listening on :(\d+)/);
     if (m) port = Number(m[1]);
-    else if (proc.exitCode !== null) break;
-    else await sleep(100);
-  }
-  ok(port > 0, `server booted on port ${port}`);
+    return port > 0 || proc.exitCode !== null;
+  }, { deadlineMs: 120_000, stepMs: 100 });
+  ok(port > 0, `server booted inside the 120 s deadline on port ${port}`);
   const base = `http://127.0.0.1:${port}`;
   const op = { headers: { authorization: `Bearer ${TOKEN}` } };
   const alive = async () => { try { return (await fetch(`${base}/health`)).ok && proc.exitCode === null; } catch { return false; } };
@@ -300,14 +299,21 @@ try {
     `/__operator/perf.json carries the reputation pass's state (${JSON.stringify(rep)?.slice(0, 160)})`);
   ok(perfBody && Object.hasOwn(perfBody, "solanaFacilitatorSplit") && (perfBody.solanaFacilitatorSplit === null || Array.isArray(perfBody.solanaFacilitatorSplit.entries)),
     `/__operator/perf.json carries the Solana facilitator split's health (${JSON.stringify(perfBody?.solanaFacilitatorSplit)})`);
+  const os = perfBody?.offerSigning;
+  ok(os && ["hits", "signed", "skipped", "failed", "withheld", "cached"].every((k) => Number.isInteger(os[k])) && Object.keys(os).length === 6,
+    `/__operator/perf.json carries the offer signer's counts, counts only (${JSON.stringify(os)})`);
   const anon = await fetch(`${base}/__operator/perf.json`);
   const anonText = await anon.clone().text();
-  ok(!/receiptStore|solanaFacilitatorSplit|lastPass/.test(anonText), "none of them is answered without the token");
+  ok(!/receiptStore|solanaFacilitatorSplit|lastPass|offerSigning|withheld/.test(anonText), "none of them is answered without the token");
   ok(anon.status === 404, `the operator surface stays operator-only (${anon.status} without the token)`);
   const status = await fetch(`${base}/api/gateway-status`);
   const statusText = await status.text();
   ok(status.status === 200 && !/\d{3,}/.test(statusText.replace(/"[a-zA-Z]+":\s*"[^"]*"/g, "")), "/api/gateway-status still carries words only");
-  ok(!/receiptStore|solanaFacilitatorSplit|lastPass/.test(statusText), "the public status body carries none of the operator figures");
+  ok(!/receiptStore|solanaFacilitatorSplit|lastPass|offerSigning|withheld/.test(statusText), "the public status body carries none of the operator figures");
+  for (const path of ["/health", "/api/stats", "/api/status"]) {
+    const pub = await fetch(`${base}${path}`).then((r) => r.text()).catch(() => "");
+    ok(pub.length > 0 && !/offerSigning|"withheld"/.test(pub), `${path} carries none of the offer signer's counts`);
+  }
 
   // A code bug that breaks every listing: statics forced to throw for every
   // row, then fresh sellers planted. External routing empties and the public

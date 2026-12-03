@@ -61,6 +61,22 @@ const install = mcpInstallHints(ORIGIN);
 const range = cardReportPriceRange(HUMAN_PRODUCTS);
 
 const allOn = plain(startPage(ORIGIN, catalog, { credits: true, connector: true, storefront: true }));
+
+// ---- the newcomer's path: what it does, then three steps, before any card -----
+{
+  const { FOR_YOU_LINE } = await import("../src/positioning.js");
+  const { START_NEW_HERE_ID } = await import("../src/start-page.js");
+  for (const [label, opts] of [["sales off", { credits: false, connector: false, storefront: false }], ["credits on", { credits: true, connector: true, storefront: true }]]) {
+    const html = startPage(ORIGIN, catalog, opts);
+    const at = (needle) => html.indexOf(needle);
+    const sec = html.slice(at(`<section id="${START_NEW_HERE_ID}"`), at('<section id="apps"'));
+    ok(at(FOR_YOU_LINE) > at("<h1") && at(FOR_YOU_LINE) < at(`<section id="${START_NEW_HERE_ID}"`) && at(`<section id="${START_NEW_HERE_ID}"`) < at('<section id="apps"'), `${label}: the for-you line follows the h1, then New here, then the app cards`);
+    ok((sec.match(/<li\b/g) || []).length === 3, `${label}: New here is the three steps the home page's link promises`);
+    ok(/<h2[^>]*>New here\?<\/h2>/.test(sec) && sec.includes(`href="#${START_PHONE_ID}"`) && sec.includes('href="/recipes"') && sec.includes('href="/tools?phone=1#filter"') && sec.includes('href="/faq"'), `${label}: New here links the phone steps, things to try, phone tools and the answers`);
+    ok(!/\b(wallet|usdc|x402|mpp|crypto|stablecoins?|blockchain|on-?chain|tokens?|gas)\b/i.test(plain(sec)), `${label}: New here names no payment word (${(plain(sec).match(/\b(wallet|usdc|x402|mpp|crypto)\b/i) || ["none"])[0]})`);
+    ok(opts.credits ? /href="\/credits"[^>]*>card credits</.test(sec) && /sign in to the connector/.test(sec) : !/credit|card/i.test(plain(sec)) && sec.includes('href="#fund"'), `${label}: the pay step reads the credits switch`);
+  }
+}
 const allOff = plain(startPage(ORIGIN, catalog, { credits: false, connector: false, storefront: false }));
 const creditsOnly = plain(startPage(ORIGIN, catalog, { credits: true, connector: false, storefront: true }));
 const CONNECTOR_URL = `${ORIGIN}/mcp/credits`;
@@ -234,6 +250,17 @@ ok(allOn.includes(BASE_NO_GAS_PLAIN) && allOff.includes(BASE_NO_GAS_PLAIN) && !a
   ok(/most paid tools by card from a credits balance/.test(a(on, FAQ_PHONE_Q)) && !/card|credit/i.test(a(salesOnly, FAQ_PHONE_Q)) && /Paid tools run from a computer with a wallet/.test(a(salesOnly, FAQ_PHONE_Q)), "the phone answer says a card pays only with credits on sale and the connector sign-in on");
   ok([off, on].every((items) => a(items, FAQ_PHONE_Q).includes(`href="${START_PATH}#${START_PHONE_ID}"`)) && startPage(ORIGIN, catalog).includes(`id="${START_PHONE_ID}"`), "the phone answer links the phone card on /start");
   ok(!/\$\d/.test(a(off, FAQ_FREE_Q) + a(off, FAQ_CRYPTO_Q) + a(off, FAQ_PHONE_Q) + a(off, FAQ_DATA_Q)) && a(off, FAQ_FREE_Q).includes('href="/pricing"'), "the four answers type no price; the free answer links /pricing");
+  // The account answer: with credits on sale a buyer signs in with an email
+  // (/credits, the balance page, the connector sign-in), so "nothing here has a
+  // signup" is said only while nothing is sold that way.
+  const ACCOUNT_Q = "Do I need an account or API key?";
+  ok(/Nothing here has a signup/.test(a(off, ACCOUNT_Q)) && !/sign in/i.test(a(off, ACCOUNT_Q)), "credits off: the account answer says nothing has a signup");
+  ok(!/Nothing here has a signup/.test(a(on, ACCOUNT_Q)) && /you sign in with your email to buy them, to open your balance and to connect an MCP app to it/.test(a(on, ACCOUNT_Q)) && /is the only credential, charged per call/.test(a(on, ACCOUNT_Q)), "credits on sale with the connector sign-in: the account answer names the email sign-in and all three uses");
+  ok(!/Nothing here has a signup/.test(a(salesOnly, ACCOUNT_Q)) && /you sign in with your email to buy them and to open your balance\./.test(a(salesOnly, ACCOUNT_Q)) && !/MCP app/.test(a(salesOnly, ACCOUNT_Q)), "credits on sale, connector sign-in off: the account answer names no app");
+  // A credits key never pays a wallet-scoped route or one that buys from an
+  // outside seller (the credits gate refuses both), on sale or not.
+  const CARD_Q = "Can I pay by card instead of crypto?";
+  ok([off, on, salesOnly].every((items) => /pays? any paid tool except the wallet-scoped ones and the routes that buy from an outside seller/.test(a(items, CARD_Q)) && !/pays any tool\b/.test(a(items, CARD_Q))), "the card answer names what a credits key does not pay, in every state");
   // Both states of the facilitator public index disclosure: /privacy scopes its
   // no-sale sentence while the disclosure renders, and the FAQ says the same.
   const prevChains = process.env.FACILITATOR_PUBLIC_INDEX_CHAINS;
@@ -245,7 +272,7 @@ ok(allOn.includes(BASE_NO_GAS_PLAIN) && allOff.includes(BASE_NO_GAS_PLAIN) && !a
     const sentences = faqDataSentences();
     const label = chains ? "public index listed" : "public index unset";
     ok(sentences.length === 3 && sentences.every((s) => privacy.includes(s) && answer.includes(s)) && answer.includes('href="/privacy"'), `${label}: the data answer links /privacy and its sentences are on /privacy word for word`);
-    ok(chains ? /beyond what this list describes/.test(answer) : /or any other purpose\./.test(answer), `${label}: the data answer's no-sale sentence is /privacy's for that state`);
+    ok(/beyond what the Third parties list in the privacy policy describes/.test(answer) && !/or any other purpose\./.test(answer), `${label}: the data answer's no-sale sentence is /privacy's, scoped to its list`);
     ok(/AI model provider/.test(answer) && /forwarded to the upstream model\s+provider/.test(privacy) && answer.includes('href="/privacy#third-parties"'), `${label}: the data answer says model-backed tools forward input to the model provider, as /privacy does`);
   }
   if (prevChains === undefined) delete process.env.FACILITATOR_PUBLIC_INDEX_CHAINS; else process.env.FACILITATOR_PUBLIC_INDEX_CHAINS = prevChains;

@@ -40,7 +40,8 @@ Pass `x402_fetch` - a callable with the `requests`-style signature
 `(method, url, **kwargs) -> requests.Response` that signs the USDC payment:
 
 ```python
-toolkit = Agent402Toolkit(base_url="https://agent402.tools", x402_fetch=my_signed_fetch)
+toolkit = Agent402Toolkit(base_url="https://agent402.tools", x402_fetch=my_signed_fetch,
+                          x402_client=my_x402_client)
 ```
 
 The callable is passed `allow_redirects=False`: a paid call never follows a
@@ -50,16 +51,53 @@ at the address that serves the routes directly.
 Without it, calling a wallet-only tool raises a clear error naming what's needed;
 the free proof-of-work tier keeps working regardless.
 
-**Spending caps.** A paid call is checked before `x402_fetch` runs: a tool
-whose listed price is above `max_per_call_usd` (default 5, the same default as
-the JS client; `0` or `"off"` turns it off) is refused, and so is a call that
-would bring the rolling 24-hour total above `daily_limit_usd` (opt-in). Every
-call sent through `x402_fetch` counts its list price against that total,
-whatever its outcome. A refusal raises `SpendingLimitError` (its `limit` names
-the cap) and nothing is paid:
+**Spending caps.** `max_per_call_usd` (default 5, the same default as the JS
+client; `0` or `"off"` turns it off) and `daily_limit_usd` (opt-in, over a
+rolling 24 hours) hold paid calls, with or without `x402_client`, the x402 SDK
+client your `x402_fetch` signs with. Passing it (recommended) holds the caps to
+the amount signed; without it they hold to the amount the call's 402 quotes:
+
+- **With `x402_client`, the caps bound the amount signed.** The toolkit
+  registers a policy on that client that drops every payment option it cannot
+  price, that asks more than the caps leave, or that asks to stay valid for
+  more than a day (`MAX_VALIDITY_SECONDS`); a hook, run before each payment is
+  created, that refuses the selected option on the same terms and otherwise
+  holds the signed amount against the daily total; and a hook, run after the
+  payment is created, that refuses a payload whose signed expiry is more than
+  a day away and otherwise confirms the held amount as spent (an amount held
+  for a payment that was never built is given back). The client must offer
+  `register_policy`, `on_before_payment_creation` and
+  `on_after_payment_creation` (the x402 SDK has all three from 2.0.0); one
+  without them raises `TypeError` when the toolkit is built. When the client
+  takes failure hooks (`on_payment_creation_failure`), the toolkit registers one
+  that re-raises every creation error and, where the SDK keeps those hooks in
+  a list, moves it ahead of the others, so a payment that did not pass the
+  after-creation check is not recovered. A call that signs more than
+  once (a seller answering the paid retry with another 402) is held to
+  `max_per_call_usd` by its total and counts once in the daily total. Every
+  payment that client signs counts, made through the toolkit or not. The client signs
+  only x402 payments, so a paid call first reads its 402 unpaid and prices its
+  MPP challenges: a 402 with MPP challenges and no x402 accepts is held to its
+  quote, and a call paid with no x402 signing is booked at its dearest MPP
+  challenge, after which that fetch's MPP challenges are held to the caps
+  before it pays.
+- **Without `x402_client`, the caps hold to the amount the call's 402
+  quotes.** A capped paid call first reads its 402 unpaid and is held to the
+  dearest payment option it names, x402 accepts and MPP challenges alike
+  (priced from a table of known assets; a Tempo challenge from Tempo's dollar
+  tokens). A 402 with an option that cannot be priced, or a quote over what
+  the caps leave, is refused before `x402_fetch` is used; a quote that fits
+  counts against the caps, and an unpaid 2xx answer is used with nothing
+  paid. A notice recommending `x402_client` is printed once per process. With
+  the caps off (`max_per_call_usd=0` or `"off"`, and `daily_limit_usd`
+  unset), `x402_fetch` pays what its own 402 asks.
+
+A refusal raises `SpendingLimitError` (its `limit` names the cap) and nothing
+is paid:
 
 ```python
-toolkit = Agent402Toolkit(x402_fetch=my_signed_fetch, max_per_call_usd=0.05, daily_limit_usd=2)
+toolkit = Agent402Toolkit(x402_fetch=my_signed_fetch, x402_client=my_x402_client,
+                          max_per_call_usd=0.05, daily_limit_usd=2)
 ```
 
 A proof-of-work challenge above 28 bits (`MAX_POW_DIFFICULTY`) is refused
@@ -72,3 +110,5 @@ before any work.
 langchain-core needed.
 
 MIT © Havok Holdings LLC · [github.com/MikeyPetrillo/Agent402](https://github.com/MikeyPetrillo/Agent402)
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

@@ -73,6 +73,23 @@ for (const dir of dirs) {
   if (dir.startsWith("adapters/")) for (const m of text.matchAll(OPENAI_MODEL)) models.set(`${readme}:${m[1] || m[2] || m[3]}`, m[1] || m[2] || m[3]);
 }
 const distinct = [...new Set(models.values())];
+// 5. The model provider's setup generates a wallet only when viem resolves
+//    (an optional peer nothing installs): its README says so beside the
+//    setup line, and the code still has the branch that prints what to install.
+{
+  const readme = readFileSync(join(ROOT, "openclaw/README.md"), "utf8");
+  const cli = readFileSync(join(ROOT, "openclaw/cli.js"), "utf8");
+  const pkg = JSON.parse(readFileSync(join(ROOT, "openclaw/package.json"), "utf8"));
+  const optionalPeer = pkg.peerDependenciesMeta?.viem?.optional === true && !pkg.dependencies?.viem;
+  ok(optionalPeer && /import\("viem\/accounts"\)/.test(cli) && /install viem \+ @x402\/fetch \+ @x402\/evm and rerun/.test(cli), "control: viem is an optional peer of the model provider and setup names the packages when it is absent");
+  const install = readme.slice(readme.indexOf("## Install"), readme.indexOf("## Install") + 1400);
+  ok(!/it mints a wallet and prints/.test(readme) && /optional peers/.test(install) && /npm i @x402\/fetch @x402\/evm viem/.test(install) && /without them `setup` generates no wallet/.test(install.replace(/\n/g, " ")), "the model provider README says setup generates a wallet only with the optional wallet packages installed");
+  for (const f of ["src/guides.js", "src/shortlinks.js"]) {
+    const src = readFileSync(join(ROOT, f), "utf8");
+    const lines = src.split("\n").filter((l) => /agent402-model-provider setup/.test(l) && /\bmints? a wallet|generates a wallet/.test(l));
+    ok(!/mints a wallet/.test(src) && lines.every((l) => /wallet packages present|npm i @x402\/fetch @x402\/evm viem/.test(l)), `${f}: a setup line that promises a wallet names the wallet packages`);
+  }
+}
 ok(models.size >= 3, `the adapter READMEs' OpenAI examples are found (${models.size}): zero would mean the scan is blind`);
 ok(distinct.length === 1, `every adapter README's OpenAI example names one model (${distinct.join(", ")})${distinct.length > 1 ? `: ${[...models.keys()].join(", ")}` : ""}`);
 
@@ -90,6 +107,13 @@ ok(distinct.length === 1, `every adapter README's OpenAI example names one model
   const readme = read("mcp/README.md"), wiki = read("wiki/MCP-Connector.md");
   for (const [name, text] of [["mcp/README.md", readme], ["wiki/MCP-Connector.md", wiki]]) {
     ok(/No daily budget is written or applied by default|no daily budget is written or applied by default/.test(text) && !/suggested daily cap|suggested `20`|set to `20`/.test(text), `${name} says no daily budget is written or applied by default`);
+  }
+  // Where the stored key lives: mcp/key-store.js falls back to a 0600 file
+  // where no OS store is available, so a doc that says "keychain" says so too.
+  ok(/else\s+a file \(wallet-key, mode 0600\)/.test(read("mcp/key-store.js")), "control: mcp/key-store.js keeps a 0600 file where no OS store is available");
+  for (const [name, text] of [["mcp/README.md", readme], ["wiki/MCP-Connector.md", wiki]]) {
+    const said = text.split("\n").filter((l) => /\b(stays in|stores it in|read from)\b[^.]*\bkeychain\b/i.test(l));
+    ok(said.length > 0 && said.every((l) => /0600|readable only by your user/.test(l)), `${name}: each line that puts the key in the keychain names the file fallback (${said.length})`);
   }
   ok(!/AGENT402_MAX_USD_PER_DAY[^.|]{0,80}\bby default\b/.test(readme.replace(/No daily budget is written or applied by default/g, "")), "mcp/README.md never calls a daily cap a default");
   const { SETUP_DAY_CAP_SENTENCE, startPage } = await import("../src/start-page.js");
@@ -116,11 +140,14 @@ ok(distinct.length === 1, `every adapter README's OpenAI example names one model
 
 // 6. The GAME packages' release line says how each one pays: the JavaScript
 // package through agent402-client's spend caps, the Python one through the
-// caller's own x402 fetch with ceilings checked against listed prices (its
-// README and code: it cannot see what the fetch signs).
+// caller's own x402 fetch. The Python package's ceilings hold to the signed
+// amount through x402_client, and without it to the amount the call's 402
+// quotes; nothing is refused for the missing client (README and code).
 {
   const py = read("adapters/virtuals-game-py/README.md"), pyCode = read("adapters/virtuals-game-py/agent402_worker_functions/__init__.py");
-  ok(/checked\s+against the tool.s listed price/.test(py) && /_listed_usd/.test(pyCode), "the Python package checks its ceilings against listed prices (README and code)");
+  ok(/hold to the amount signed|holds them to the amount\s+signed/.test(py) && /Without `x402_client`, the ceilings hold to the amount the call's 402\s+quotes/.test(py) && /def _quoted_usd/.test(pyCode) && /self\._check_spend\(slug, self\._quoted_usd\(slug, pre\)\)/.test(pyCode)
+    && !/_unguarded_refusal/.test(pyCode) && !/a capped paid call is refused/.test(py) && !/checked\s+against the tool.s listed price/.test(py),
+    "the Python package holds its ceilings to the signed amount with x402_client and to the 402's quote without it, refusing nothing for the missing client (README and code)");
   for (const f of ["CHANGELOG.md", "src/changelog.js"]) {
     const t = read(f).replace(/\s+/g, " ");
     const line = (t.match(/agent402-worker-functions for JavaScript and Python[^"]{0,600}/) || [""])[0];

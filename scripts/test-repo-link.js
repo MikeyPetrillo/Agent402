@@ -54,6 +54,24 @@ ok(reread.REPO_NAMESPACE === "io.github.some-org", "the account namespace follow
 ok(reread.repoUrl("wiki/Security-Model") === `${OVERRIDE}/wiki/Security-Model`, "paths follow the override");
 delete process.env.AGENT402_REPO_URL;
 
+// The footer's "source" link: the repository tree at the commit this server
+// was built from, on every page, and absent when the build names no commit.
+{
+  const { runningSourceUrl } = await import("../src/repo-link.js");
+  const SHA = "0123456789abcdef0123456789abcdef01234567";
+  ok(runningSourceUrl({ RAILWAY_GIT_COMMIT_SHA: SHA }) === `${REPO_URL}/tree/${SHA}` && runningSourceUrl({ GIT_COMMIT_SHA: "ABCDEF1" }) === `${REPO_URL}/tree/abcdef1`, "the running source is the repository tree at the build's commit");
+  ok(runningSourceUrl({}) === null && runningSourceUrl({ RAILWAY_GIT_COMMIT_SHA: "main" }) === null && runningSourceUrl({ GIT_COMMIT_SHA: "abc/../../x" }) === null && runningSourceUrl({ GIT_COMMIT_SHA: "abc123" }) === null, "no commit, or a value that is not a commit id, links nothing");
+  const keep = [process.env.RAILWAY_GIT_COMMIT_SHA, process.env.GIT_COMMIT_SHA];
+  delete process.env.RAILWAY_GIT_COMMIT_SHA; delete process.env.GIT_COMMIT_SHA;
+  const off = (await import(`../src/ledger-chrome.js?source=off${Date.now()}`)).ledgerFooterCompact();
+  process.env.RAILWAY_GIT_COMMIT_SHA = SHA;
+  const on = (await import(`../src/ledger-chrome.js?source=on${Date.now()}`)).ledgerFooterCompact();
+  if (keep[0] === undefined) delete process.env.RAILWAY_GIT_COMMIT_SHA; else process.env.RAILWAY_GIT_COMMIT_SHA = keep[0];
+  if (keep[1] !== undefined) process.env.GIT_COMMIT_SHA = keep[1];
+  ok(on.includes(`<a href="${REPO_URL}/tree/${SHA}" rel="noopener" title="Source of this version"`) && />source<\/a>/.test(on), "a build that names its commit: the footer links the source of this version");
+  ok(!/Source of this version/.test(off) && !/\/tree\//.test(off), "a build that names none: the footer carries no such link");
+}
+
 // ---------------------------------------------------------------------------
 // The sweep. A served module may not spell the URL out again.
 // ---------------------------------------------------------------------------

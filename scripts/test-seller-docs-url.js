@@ -17,8 +17,8 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { setTimeout as sleep } from "node:timers/promises";
 import { ownStoreEnv } from "./lib/own-stores.js";
+import { waitUntil } from "./lib/wait-until.js";
 import {
   normaliseOpenapiTools, mergeOpenapiIntoBazaar, sellerDetail, screenSellerDetailForServe, sellerDocsUrlFor,
   routeQuery, allIndexedTools, indexSnapshot, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND,
@@ -215,16 +215,16 @@ const seeded = [
   proc.stdout.on("data", (d) => { log += d; }); proc.stderr.on("data", (d) => { log += d; });
   try {
     let B = null;
-    for (let i = 0; i < 480 && !B; i++) { const m = log.match(/listening on :(\d+)/); if (m) B = `http://127.0.0.1:${m[1]}`; else await sleep(250); }
-    ok(!!B, "server booted");
+    await waitUntil(() => { const m = log.match(/listening on :(\d+)/); if (m) B = `http://127.0.0.1:${m[1]}`; return Boolean(B); }, { deadlineMs: 120_000, stepMs: 250 });
+    ok(!!B, "server booted inside the 120 s deadline");
     if (!B) throw new Error(log.split("\n").slice(-30).join("\n"));
     let detail = null;
-    for (let i = 0; i < 120; i++) {
+    await waitUntil(async () => {
       const r = await fetch(`${B}/api/index?seller=docs-seller.example`);
-      if (r.status === 200) { detail = await r.json(); break; }
-      await sleep(250);
-    }
-    ok(detail?.tools?.[0]?.sellerDocsUrl === GOOD, `GET /api/index?seller= serves the link (${detail?.tools?.[0]?.sellerDocsUrl})`);
+      if (r.status === 200) { detail = await r.json(); return true; }
+      return false;
+    }, { stepMs: 250 });
+    ok(detail?.tools?.[0]?.sellerDocsUrl === GOOD, `GET /api/index?seller= serves the link inside the 60 s deadline (${detail?.tools?.[0]?.sellerDocsUrl})`);
     ok(detail?.sellerDocsUrlLegend === SELLER_DOCS_URL_LEGEND, "...with its legend");
     const fl = await (await fetch(`${B}/api/index?seller=flagged-docs.example`)).json();
     ok(fl?.tools?.[0]?.untrustedContent === true && !JSON.stringify(fl).includes(MARK), "the flagged seller's record carries no link");

@@ -40,6 +40,13 @@ const shapes = [
   { rec: { f: NOW - 40 * DAY, lc: NOW, lp: NOW, c: series(5, 20), p: series(5, 10), l: [], q: [4, 1, NOW] }, ourSideDays: [today, today - 1], recheck: { requestedAt: NOW } },
 ];
 for (const [i, sh] of shapes.entries()) check(`reputation record, shape ${i}`, JSON.stringify(R.reputationOf({ ...sh, now: NOW })));
+for (const [i, sh] of shapes.entries()) check(`reputation summary, shape ${i}`, JSON.stringify(R.reputationSummaryOf(R.reputationOf({ ...sh, now: NOW }))));
+check("summary legends", [R.REPUTATION_SUMMARY_LEGEND, R.TOOL_REPUTATION_SUMMARY_LEGEND].join(" | "));
+{
+  const { buildSellerReputationTool } = await import("../src/tools/seller-reputation-kit.js");
+  const t = buildSellerReputationTool({ resolveKey: () => null, getEntry: () => null, getDetail: () => ({}), getRoutes: () => null, routeUrl: () => null, isSelf: () => false, readiness: () => ({ ready: true }) });
+  check("the paid detail tool's name, description and example", [t.name, t.description, JSON.stringify(t.discovery.output.example)].join(" | "));
+}
 check("metric labels", Object.values(R.METRIC_LABELS).join(" | "));
 check("metric methods", Object.values(R.METHODS).join(" | "));
 check("legends and fixed phrases", [R.REPUTATION_LEGEND, R.TOOL_REPUTATION_LEGEND, R.DELIVERY_LABEL, R.OUR_SIDE_ISSUE].join(" | "));
@@ -51,7 +58,9 @@ check("seller card line", stripTags(sellerReputationLineHtml({ origin: "https://
 
 // The pages that describe it.
 check("wiki/Seller-Reputation.md", read("wiki/Seller-Reputation.md"));
-const reputationLines = (text) => text.split("\n").filter((l) => /reputation/i.test(l)).join("\n");
+// A line's link (its text and target) is an address, read as one: a published
+// page slug (/guides/x402-seller-reliability) is not wording about a seller.
+const reputationLines = (text) => text.split("\n").filter((l) => /reputation/i.test(l)).map((l) => l.replace(/\[[^\]]*\]\([^)]*\)/g, "[link]")).join("\n");
 check("llms.txt and llms-full.txt lines (src/seo.js)", reputationLines(read("src/seo.js")));
 check("wiki/x402-Index-and-Router.md reputation row", reputationLines(read("wiki/x402-Index-and-Router.md")));
 {
@@ -73,6 +82,22 @@ check("wiki/x402-Index-and-Router.md reputation row", reputationLines(read("wiki
   check("CHANGELOG.md seller reputation entry", cl.slice(from, cl.indexOf("\n### ", from)));
   const js = read("src/changelog.js");
   check("src/changelog.js reputation items", js.split("\n").filter((l) => /\/api\/reputation/.test(l)).join("\n"));
+}
+
+{
+  // The guide describes the free summary as it is served: one word per metric
+  // and a verdict, never a score, sample size or method; those are named as
+  // the paid tool's.
+  const { guidePage } = await import("../src/guides.js");
+  const html = String(guidePage("https://agent402.tools", "x402-seller-reliability") || "");
+  ok(html.includes("<h1"), "rendered the x402-seller-reliability guide");
+  const md = stripTags(html.replace(/<code>/g, "`").replace(/<\/code>/g, "`")).replace(/\s+/g, " ");
+  const free = md.slice(0, md.indexOf("seller-reputation"));
+  ok(!/scored from 0 to 1|overall score|carries\s+its\s+method|low `delivery` score/i.test(md), "the guide never says the free record carries a score, method or sample size");
+  ok(/`high`/.test(md) && /`medium`/.test(md) && /`low`/.test(md) && /`not-enough-data`/.test(md), "the guide names the four words");
+  ok(md.includes(`${R.LEVEL_BANDS.high} or more`) && md.includes(`${R.LEVEL_BANDS.medium} or more`), "the guide's thresholds are the served bands");
+  ok(/GET \/api\/seller-reputation/.test(md) && /scores, sample sizes, methods/.test(md), "the guide puts scores, sample sizes and methods in the paid tool");
+  ok(free.length > 0, "the guide describes the free answer before naming the paid tool");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -41,11 +41,21 @@ for (const d of pubDirs) {
   ok(/^agent402-/.test(name) && !markIn(name) && !/elizaos/.test(name), `${d} publishes ${name}: agent402- first, no other party's mark`);
 }
 
+/** a >= b for two plain x.y.z versions. */
+const atOrPast = (a, b) => {
+  const [x, y] = [a, b].map((v) => /^\d+\.\d+\.\d+$/.test(String(v)) ? String(v).split(".").map(Number) : null);
+  if (!x || !y) return false;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return true;
+};
+ok(atOrPast("0.4.0", "0.3.0") && atOrPast("0.3.0", "0.3.0") && atOrPast("0.10.0", "0.9.9") && !atOrPast("0.2.9", "0.3.0") && !atOrPast("0.4.0-claim.0", "0.3.0"), "control: a version is compared by its numbers, and one under the first version is refused");
 for (const r of PACKAGE_RENAMES) {
   const tag = `${r.registry} ${r.old} -> ${r.name}`;
   if (r.registry === "npm") {
     const p = json(`${r.dir}/package.json`);
-    ok(p.name === r.name && p.version === r.version, `${tag}: ${r.dir} publishes ${p.name}@${p.version}`);
+    // r.version is the name's FIRST version; the package moves on from it,
+    // while the forwarding release keeps the caret range of that first line.
+    ok(p.name === r.name && atOrPast(p.version, r.version), `${tag}: ${r.dir} publishes ${p.name}@${p.version}, at or past its first version ${r.version}`);
     ok(new RegExp(`Formerly ${r.old}\\.`).test(p.description) && /^Agent402 /.test(p.description), `${tag}: the description leads with Agent402 and names the earlier name`);
     ok(readFileSync(join(ROOT, r.dir, "README.md"), "utf8").startsWith(`# ${r.name}\n`), `${tag}: the README's heading is the new name`);
     const s = json(`${shimDir(r)}/package.json`);
@@ -58,7 +68,9 @@ for (const r of PACKAGE_RENAMES) {
   } else {
     const py = readFileSync(join(ROOT, r.dir, "pyproject.toml"), "utf8");
     const mod = r.name.replace(/-/g, "_");
-    ok(py.includes(`name = "${r.name}"`) && readFileSync(join(ROOT, r.dir, mod, "__init__.py"), "utf8").includes(`__version__ = "${r.version}"`), `${tag}: ${r.dir} builds ${r.name} ${r.version}`);
+    // As on npm, r.version is the name's FIRST version; the package moves on.
+    const built = (readFileSync(join(ROOT, r.dir, mod, "__init__.py"), "utf8").match(/^__version__ = "([^"]+)"/m) || [])[1];
+    ok(py.includes(`name = "${r.name}"`) && built && atOrPast(built, r.version), `${tag}: ${r.dir} builds ${r.name} ${built}, at or past its first version ${r.version}`);
     const s = readFileSync(join(ROOT, shimDir(r), "pyproject.toml"), "utf8");
     ok(s.includes(`name = "${r.old}"`) && s.includes(`version = "${r.shimVersion}"`) && s.includes(`"${r.name}>=${r.version},<`), `${tag}: the forwarding release ${r.old} ${r.shimVersion} depends on ${r.name}`);
     const init = readFileSync(join(ROOT, shimDir(r), r.old.replace(/-/g, "_"), "__init__.py"), "utf8");
@@ -163,7 +175,7 @@ for (const r of PACKAGE_RENAMES) {
   const run = String(steps[fwd]?.run || "");
   ok(/for DIR in renamed\/\*\/;/.test(run) && /npm publish --provenance --access public/.test(run) && /npm view "\$TARGET" version/.test(run), "that step publishes each renamed/ package with provenance, only once its target is on npm");
   const probe = String(steps.find((s) => /OIDC preflight/.test(String(s.name || "")))?.run || "");
-  ok(/for DIR in mcp tollbooth client openclaw adapters\/\*\/ renamed\/\*\/;/.test(probe), "the trusted-publisher probe reads renamed/ too");
+  ok(/for DIR in mcp tollbooth client openclaw receipt-verify adapters\/\*\/ renamed\/\*\/;/.test(probe), "the trusted-publisher probe reads renamed/ too");
   const py = load(readFileSync(join(ROOT, ".github/workflows/publish-langchain-py.yml"), "utf8"));
   const build = JSON.stringify(py.jobs?.build?.steps || []);
   ok(build.includes("adapters/langchain-py") && build.includes("renamed/agent402-langchain-py") && JSON.stringify(py.jobs?.publish?.steps || []).includes("skip-existing"), "the PyPI workflow builds both projects and skips a file PyPI already holds");

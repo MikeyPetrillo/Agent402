@@ -126,7 +126,9 @@ node demo.js
 <span style="color:var(--on-panel-faint);"># or settle USDC on Base with a funded EVM key (four packages, same file)
 </span>npm i @x402/core @x402/evm @x402/fetch viem
 <span style="color:var(--on-panel-faint);"># Use a new wallet holding only a few dollars of USDC. Never your main wallet.
-</span>AGENT_KEY=0xYOUR_FUNDED_KEY node demo.js`, { label: "terminal", name: "the terminal commands", html: true, wrap: true, style: "margin-bottom:14px" })}</div>
+# read -rs takes the key at a hidden prompt, so it is not kept in shell history
+</span>read -rs AGENT_KEY && export AGENT_KEY
+node demo.js`, { label: "terminal", name: "the terminal commands", html: true, wrap: true, style: "margin-bottom:14px" })}</div>
       ${P(`To pay on Solana, Stellar or Algorand, see ${DOC_LINK("/docs/Paying-with-x402", "Paying with x402")}.`, 44)}
       </section>
 
@@ -152,7 +154,9 @@ node demo.js
 
 <span style="color:var(--on-panel-faint);"># Claude Code - npm server with a funded EVM key (paid tools settle via x402)
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
-</span>claude mcp add agent402 -s user -e AGENT_KEY=0xYOUR_FUNDED_KEY -- npx -y agent402-mcp@0.18.0
+# setup asks for the key once (hidden) and stores it in the OS keychain
+</span>npx -y agent402-mcp@0.19.0 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.0
 
 <span style="color:var(--on-panel-faint);"># Cursor - ~/.cursor/mcp.json
 </span>{
@@ -212,7 +216,7 @@ ${gateway.rows}
       ${catalog["POST /api/decide"] ? (() => { const c = decideConfig(); return `<!-- DECIDE -->
       <section>
       ${H2("decide", "Decide - a plan for any job.")}
-      ${P(`Describe a job and get a call-ready plan, each step with its tool, price and fallbacks; third-party steps cost the seller's price plus a ${c.routingFeePct}% markup. Rules: ${DOC_LINK("/docs/Decide", "Decide")}.`)}
+      ${P(`Describe a job and get a call-ready plan, each step with its tool, price and fallbacks; third-party steps cost the seller's price plus a ${c.resaleMarginPct}% markup. Rules: ${DOC_LINK("/docs/Decide", "Decide")}.`)}
       <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-sm);margin-bottom:44px;">
         <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide</span><span style="color:var(--faint);">quick $${c.prices.quick} &middot; plan $${c.prices.plan} &middot; full $${c.prices.full}</span></div>
         <div class="ml-ref-row" style="border-bottom:1px solid var(--hairline);"><span style="color:var(--accent);font-weight:700;">POST</span><span>/api/decide/execute</span><span style="color:var(--faint);">plan budget less credit</span></div>

@@ -26,6 +26,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const SELF = fileURLToPath(import.meta.url);
 const TOKEN = "sale-repeats-routes-token-0123456789abcdef";
@@ -159,7 +160,7 @@ try {
       servers.push(srv);
       // The server made the tables at boot; the rows are written the way the old writer left them.
       const S = (t) => `"${schema}".${t}`;
-      for (let i = 0; i < 50 && !(await client.query("SELECT to_regclass($1) AS t", [`"${schema}".sale_feedback`])).rows[0].t; i++) await new Promise((r) => setTimeout(r, 200));
+      await waitUntil(async () => Boolean((await client.query("SELECT to_regclass($1) AS t", [`"${schema}".sale_feedback`])).rows[0].t), { stepMs: 200 });
       const ins = (ts, slug, network, payer, tx, attest = null) => client.query(`INSERT INTO ${S("sales")} (ts, slug, price_usd, rail, network, payer, tx, internal, wire, attest_uid) VALUES ($1, $2, 0.02, 'usdc', $3, $4, $5, 0, 'x402', $6)`, [ts, slug, network, payer, tx, attest]);
       const t0 = Date.now() - 86_400_000;
       await ins(t0, "web-search", "solana", SOL_A, SIG(1));

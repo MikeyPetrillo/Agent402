@@ -90,13 +90,17 @@ On the merged diff (`git diff main...HEAD`), in parallel, each in its own fresh 
 - `batch-reviewer` (merge integrity, whole-diff correctness).
 
 Alongside them:
-- The full suite mirroring every `deploy.yml` lane, in a fresh clone with its own `npm ci`,
-  each test given its CI step's environment (real Postgres and Redis where the lane has them).
-- The `test` job's own steps, which no lane file holds (kit suites, booted-server checks):
-  `bash scripts/ci/run-test-job.sh --keep-going` boots the free-mode server on a free port,
-  runs every step in order with its CI env (secrets blank, as a fork PR; `--with-secrets` with
-  `UPSTREAM_COSTS_JSON` exported runs as a push does) and exits nonzero with each failed step's
-  exit code; `--list` shows what it skips and why.
+- The full suite mirroring every `deploy.yml` lane, job by job and shard by shard:
+  `bash scripts/ci/run-test-job.sh --all-lanes --keep-going` reads every job publish-gate waits
+  on through `expandedDeployWorkflow()` (the lane files and the steps of each job's own: kit
+  suites, booted-server checks), runs each matrix shard in turn with its CI env (secrets blank,
+  as a fork PR; `--with-secrets` with `UPSTREAM_COSTS_JSON` exported runs as a push does), boots
+  the job's free-mode server on a free port, and gives a job that lists Redis or Postgres fresh
+  ones of its own (redis-server with appendonly on, initdb + pg_ctl; both on PATH). It ends with
+  a per-lane table and exits nonzero on any failed step. `--job <name>` (with `--shard N`) runs
+  one lane; `--list` shows each plan and what it skips and why (GitHub actions, installs through
+  the shared node_modules, the runner image's apt packages). Run it in a fresh clone with its
+  own `npm ci`.
 - Mutation re-checks of every fix in the batch, on copies.
 - Docker image build and smoke: `docker build` then boot the image as
   `.github/workflows/docker-build-check.yml` does and wait for `/health` 200.
@@ -153,7 +157,7 @@ Result: the log has one row per finding with its fixing commit and, for a repeat
 guard or skill step added.
 
 ## Common misses
-- A local full suite that runs only the lane files: the `test` job runs suites in steps of its own; run `bash scripts/ci/run-test-job.sh --keep-going` beside the lanes, and commit framing (`COMMIT_RANGE=origin/main..HEAD node scripts/test-commit-message-framing.js`).
+- A local full suite that runs only the lane files: every job runs suites in steps of its own; run `bash scripts/ci/run-test-job.sh --all-lanes --keep-going`, and commit framing (`COMMIT_RANGE=origin/main..HEAD node scripts/test-commit-message-framing.js`).
 - A dependency or version bump without regenerating what it feeds: THIRD_PARTY_NOTICES.txt, the plugin manifests' version, docs/configuration.md.
 - A piece that pins hashes or snapshots of shared chrome (nav, footer) before another piece changes that chrome: re-pin after the merge.
 - Commit trailers or footers naming an AI (the framing check refuses them).
@@ -162,8 +166,9 @@ guard or skill step added.
 - A test seeding past the per-seller cap without importing `uncapped-sellers.js`.
 - A Postgres URL without `sslmode=disable`.
 - `npm ci` run through a `node_modules` link.
-- A timing check that sleeps a fixed time and then counts: wait for the outcome with a
-  deadline, then confirm nothing more follows (a loaded host stretches every pause).
+- A timing check that sleeps a fixed time and then counts, or a loop that counts pauses: wait
+  for the outcome with `waitUntil` (`scripts/lib/wait-until.js`, a deadline of wall time), then
+  confirm nothing more follows (a loaded host stretches every pause; `test-wait-deadlines.js`).
 - An import added to a module that loads stores at import time: it moves their boot ahead
   of the state database's first read; keep shared constants in a module of their own.
 - A CodeQL-shaped substring check on URLs in a test (compare by equality).

@@ -1030,9 +1030,8 @@ jobs:
           FRED_API_KEY_V2: ""
           COINGECKO_API_KEY: ""
         run: node openclaw/test-real-install.js
-      # The pinned host (2026.9.x and later) requires Node >= 24.16; the lane itself
-      # stays on 22 (prod's floor), so Node 24 is scoped to this one step and
-      # the lane's version is restored right after.
+      # The pinned host (2026.9.x and later) requires Node >= 24.16, the line
+      # the lane itself runs, set again here before the steps that follow.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -1081,6 +1080,25 @@ jobs:
 
       - name: Tollbooth tests (pay-per-crawl gate — node + edge/Web-Crypto)
         run: node tollbooth/test.js && node tollbooth/edge.test.js && node tollbooth/features.test.js && node tollbooth/tempo.test.js
+      # The published packages' Node floor (engines.node, one value held by
+      # scripts/test-doc-claims.js): their standalone suites run once on that
+      # line, and the lane's own Node is restored right after. No install runs
+      # here; the suites read the node_modules the lane already has.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Published packages on their Node floor (tollbooth, MCP setup, OpenClaw plugin, receipt verifier, TLS distrust; offline)
+        run: |
+          node --version | grep -q '^v22\.'
+          node tollbooth/test.js && node tollbooth/edge.test.js && node tollbooth/features.test.js && node tollbooth/tempo.test.js
+          node mcp/test-init.js
+          node mcp/test-first-run.js
+          node openclaw/test.js
+          node receipt-verify/test.js
+          node scripts/test-tls-distrust.js
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Live visualizer tests (services/live, offline)
         run: node services/live/test.js
 
@@ -1207,6 +1225,33 @@ jobs:
           FRED_API_KEY_V2: ""
           COINGECKO_API_KEY: ""
         run: npm install --no-save --ignore-scripts --no-audit --no-fund @x402/mcp@2.32.0
+      # Owner decision (D15): one tiny live purchase per run through the hosted
+      # connector's x402 MCP wire, made by the official client installed above
+      # from the burner wallet (scripts/mcp-live-purchase.js): one listing, one
+      # signature, a hard per-run cap, never under the burner's low-water mark.
+      # Push runs of main or the dev branch in this repository only: never a
+      # pull_request run, never a fork. BURNER_KEY is in this step's env alone
+      # (scripts/test-mcp-live-purchase.js pins all of it).
+      - name: Connector live purchase (one buy from the burner, push runs only)
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/sweet-brown-i99jl3') && github.event.repository.fork == false
+        # A production probe, so it reports and never gates: a burner under its
+        # low-water mark or an unread reading must not hold back a fix's deploy.
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          BURNER_KEY: ${{ secrets.BURNER_KEY }}
+          POW_SECRET: ${{ secrets.POW_SECRET }}
+          REPO_IS_FORK: ${{ github.event.repository.fork }}
+          TARGET_URL: https://agent402.tools
+          LIVE_PURCHASE_MAX_USD: "0.01"
+          UPSTREAM_COSTS_JSON: ""
+          BRAVE_API_KEY: ""
+          FRED_API_KEY: ""
+          FRED_API_KEY_V2: ""
+        run: |
+          [ -n "$BURNER_KEY" ] && echo "::add-mask::$BURNER_KEY"
+          [ -n "$POW_SECRET" ] && echo "::add-mask::$POW_SECRET"
+          node scripts/mcp-live-purchase.js
       # NO Playwright in this lane on purpose: it runs no browser-driven
       # script. All eight (csp-violations, css-tokens-resolve, focus-visible,
       # the reveal suite, burger-aria-label, compare-scroll,
@@ -1221,10 +1266,10 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (24 scripts, one process each)
+      - name: Offline suites (25 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
-      - name: Offline suites (43 scripts, one process each)
+      - name: Offline suites (45 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 2
 
   test-unit-a2:
@@ -1352,7 +1397,6 @@ jobs:
 
       - name: "State database (REAL postgres: documents/records/log lines/leases; every migrated store imports its file once and reads the row; loops skip under another holder's lease; idempotency answers and claims shared over REAL redis)"
         env:
-          REDIS_CONTAINER_ID: ${{ job.services.redis.id }}
           REDIS_URL: redis://127.0.0.1:6379
           LEDGER_JOURNAL_REDIS: "on"
           STATE_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
@@ -1428,7 +1472,7 @@ jobs:
         if: matrix.shard == 1
         run: node scripts/test-payment-guide.js
 
-      - name: Offline suites (45 scripts, one process each)
+      - name: Offline suites (50 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 6
 
   test-unit-a4:
@@ -1565,14 +1609,14 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (21 scripts, one process each)
+      - name: Offline suites (32 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 1
 
       - name: x402 Bazaar discovery shape (POST→bodyType, GET→queryParams, example types match schema)
         if: matrix.shard == 1
         run: node scripts/check-bazaar.mjs
 
-      - name: Offline suites (101 scripts, one process each)
+      - name: Offline suites (104 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 2
 
       - name: Crawl backoff (stop re-probing an origin that keeps saying no)
@@ -1590,7 +1634,7 @@ jobs:
           SOCKET_API_TOKEN: ${{ secrets.SOCKET_API_TOKEN }}
         run: node scripts/socket-check.js
 
-      - name: Offline suites (48 scripts, one process each)
+      - name: Offline suites (49 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 4
 
   test-unit-b:
@@ -1740,7 +1784,7 @@ jobs:
         # event loop from inside the server.
         run: node scripts/test-redos-request-headers.js
 
-      - name: Offline suites (5 scripts, one process each)
+      - name: Offline suites (6 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -1859,13 +1903,13 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (10 scripts, one process each)
+      - name: Offline suites (13 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b3 1
 
       - name: Tool-count sync (static surfaces match the live catalog total — no count drift)
         run: node scripts/sync-count.js --check
 
-      - name: Offline suites (32 scripts, one process each)
+      - name: Offline suites (38 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b3 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -1965,7 +2009,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (38 scripts, one process each)
+      - name: Offline suites (40 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b2 1
 
   test-unit-b4:
@@ -2073,7 +2117,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (50 scripts, one process each)
+      - name: Offline suites (53 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 1
 
       - name: "Redis integration (the REAL client against a REAL server — cap-of-1, refund, cache round trip; the gap that made a redis major bump undecidable)"
@@ -2089,14 +2133,14 @@ jobs:
           STATE_DATABASE_URL: postgres://decide@127.0.0.1:5432/decide_test?sslmode=disable
         run: node scripts/test-databento-shared-cache.js
 
-      - name: Offline suites (12 scripts, one process each)
+      - name: Offline suites (13 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 2
 
       - name: Crawl honours robots.txt (explicit Disallow enforced, unreadable file fails OPEN, cached per origin - offline)
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (150 scripts, one process each)
+      - name: Offline suites (159 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -2181,7 +2225,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (252 scripts, one process each)
+      - name: Offline suites (268 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -2190,7 +2234,7 @@ jobs:
         env:
           BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
 
-      - name: Offline suites (49 scripts, one process each)
+      - name: Offline suites (48 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 2
 
       - name: Crawl revalidates instead of re-downloading (ETag/If-None-Match, 304 is success not an upstream error - offline)
@@ -2808,7 +2852,7 @@ jobs:
           node mcp/test.js
 
 
-      - name: Offline suites (35 scripts, one process each)
+      - name: Offline suites (38 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid2 1
 
 
@@ -3330,11 +3374,21 @@ jobs:
       - name: Phone path release check (375 px, real browser, its own port-0 boot and two drifted proxies; scripts/phone-path-check.js)
         run: node scripts/test-phone-path-check.js
 
+      - name: Tool page run control (free call solved in the page, a paid page shows its 402 quote; real browser, own paid-mode boot)
+        run: node scripts/test-tool-run-button.js
+
       - name: Input labels (every text input has an accessible name; session replay stays off)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-input-labels.js
 
       - name: Controls and focus in a browser (skip link, focus ring, control contrast, target size, code block copy, storefront labels)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-a11y-controls.js
+
+      # Computed styles, read in Chromium at 375 and 1440 px on every mapped page
+      # and one page of each generated family: each font size is a --fs-* step
+      # and each text and background color a token value, with the allowed sets
+      # read from the served stylesheet. One browser, pages in sequence.
+      - name: Rendered design tokens (computed font sizes and colors are token values, 375 + 1440 px; real browser)
+        run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-rendered-tokens.js
 
       - name: gov-data Catalog API v4 (retired CKAN v3 proxy 404s on catalog-old)
         run: node scripts/test-gov-data.js
@@ -3437,7 +3491,7 @@ jobs:
           COINGECKO_API_KEY: ""
         run: npm ci
 
-      - name: Offline suites (96 scripts, one process each)
+      - name: Offline suites (105 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-pricing 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -3593,7 +3647,7 @@ jobs:
           # a main push with no before): empty, so the gate runs (fail-open).
           DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && (github.ref == 'refs/heads/main' && github.event.before || github.ref != 'refs/heads/main' && 'main')) || '' }}
 
-      - name: Offline suites (6 scripts, one process each)
+      - name: Offline suites (7 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -3660,7 +3714,7 @@ jobs:
           for i in $(seq 1 40); do curl -sf http://127.0.0.1:3000/health >/dev/null 2>&1 && break; sleep 1; done
           curl -sf http://127.0.0.1:3000/health >/dev/null || { echo "server never became healthy"; tail -40 /tmp/unit-c-srv.log; exit 1; }
 
-      - name: Offline suites (32 scripts, one process each)
+      - name: Offline suites (34 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c2 1
 
   publish-gate:
@@ -3937,9 +3991,10 @@ jobs:
       #
       # If a publish ever fails auth: the trusted-publisher config for THAT
       # package is missing or its fields do not match exactly (the
-      # environment name includes the spaces around the slash). Rollback, if
-      # ever needed, is re-adding `env: NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}`
-      # to the publish steps - the token stays valid until ~January 2027.
+      # environment name includes the spaces around the slash). The fix is
+      # that package's trusted-publisher entry on npmjs.com (owner, repo,
+      # workflow file and environment, each spelled as above), then a re-run
+      # of this job. There is no token to fall back to.
       - name: Upgrade npm for trusted publishing (OIDC)
         run: |
           npm install -g npm@11.19.0 --ignore-scripts
@@ -4030,7 +4085,7 @@ jobs:
               echo "--- npm exchange verdict, every publishable package ---"
               UNMATCHED_PENDING=""
               # Every directory a publish step below enters (scripts/test-deploy-release-order.js holds the two lists equal).
-              for DIR in mcp tollbooth client openclaw adapters/*/ renamed/*/; do
+              for DIR in mcp tollbooth client openclaw receipt-verify adapters/*/ renamed/*/; do
                 [ -f "$DIR/package.json" ] || continue
                 PKG=$(node -p "const p=require('./$DIR/package.json'); p.private ? '' : (p.name || '')" 2>/dev/null || echo "")
                 [ -n "$PKG" ] || continue
@@ -4125,6 +4180,20 @@ jobs:
           else
             npm publish --provenance --access public
             echo "published agent402-client@$VERSION → https://www.npmjs.com/package/agent402-client"
+          fi
+
+      - name: Publish agent402-receipt-verify to npm
+        run: |
+          cd receipt-verify
+          VERSION=$(node -p "require('./package.json').version")
+          # Idempotent: a re-run after a successful publish is a no-op. The
+          # first version was published by hand to create the name; trusted
+          # publishing covers every later one.
+          if npm view "agent402-receipt-verify@$VERSION" version >/dev/null 2>&1; then
+            echo "agent402-receipt-verify@$VERSION is already on npm, nothing to do"
+          else
+            npm publish --provenance --access public
+            echo "published agent402-receipt-verify@$VERSION → https://www.npmjs.com/package/agent402-receipt-verify"
           fi
 
       - name: Publish agent402-model-provider to npm
@@ -4587,10 +4656,10 @@ jobs:
       contents: read
       actions: read
     # F01: bind the production-mutating job to the protected GitHub environment.
-    # Today this just associates the job; once the owner configures the
-    # environment with a required reviewer + deploy-branch policy, every deploy
-    # pauses for human approval and can read environment-scoped secrets. Repo
-    # secrets keep working until they are migrated to the environment.
+    # The environment carries a deploy-branch policy and nobody reviews a run:
+    # a run from a branch outside the policy cannot start this job, and a run
+    # on main starts it at once. The job reads repo-level secrets; an
+    # environment-scoped secret would reach it the same way.
     environment: "agent402 / production"
     env:
       RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
@@ -5464,9 +5533,13 @@ jobs:
           X_BEARER_TOKEN: ""
           WALLET_ADDRESS: ""
         run: |
-          BEST=9
-          INVALID=0
+          # Graded per route over the runs (scripts/bazaar-gate.js): a route
+          # passes when any run reads it valid, fails when a run reads it
+          # INVALID and none reads it valid, and is only warned about when no
+          # run could read it. A run's own exit code decides nothing.
+          GATE=9
           HINT=""
+          RUNS=""
           for i in 1 2 3; do
             set +e
             OUT=$(TARGET_URL=https://agent402.tools node scripts/bazaar-validate.js 2>&1); CODE=$?
@@ -5474,17 +5547,21 @@ jobs:
             echo "--- run $i: exit $CODE"
             echo "$OUT" | grep -E '^(FAIL|\?\?) |INVALID|UNREADABLE' || true
             echo "$OUT" | tail -40
-            if [ "$CODE" -lt "$BEST" ]; then BEST=$CODE; fi
-            if [ "$CODE" = "1" ]; then INVALID=$((INVALID + 1)); fi
+            printf '%s\n' "$OUT" > "$RUNNER_TEMP/bazaar-run-$i.txt"
+            RUNS="$RUNS $RUNNER_TEMP/bazaar-run-$i.txt"
             if echo "$OUT" | grep -q '^NONJSON-INVALID '; then HINT=" If the failing route is a binary listing, X402_BINARY_LISTINGS=off on the service returns every listing to its earlier shape."; fi
-            if [ "$CODE" = "0" ]; then break; fi
+            set +e
+            VERDICT=$(node scripts/bazaar-gate.js $RUNS); GATE=$?
+            set -e
+            echo "$VERDICT"
+            if [ "$GATE" = "0" ]; then break; fi
             if [ "$i" -lt 3 ]; then sleep 60; fi
           done
           echo "$OUT" | grep '^WARN not-indexed ' | while IFS= read -r LINE; do echo "::warning::Bazaar: $LINE"; done || true
-          case "$BEST" in
+          case "$GATE" in
             0) echo "Every checked route validates on the new build." ;;
-            2) echo "::warning::The Bazaar validator could not be read on any run (CDP-side); no listing verdict for this build." ;;
-            *) echo "::error::No Bazaar validator run was clean against the new build: $INVALID of $i run(s) read a checked route INVALID, the rest could not be read.$HINT"; exit 1 ;;
+            2) echo "::warning::The Bazaar validator could not read every checked route on any run (CDP-side); no listing verdict for those routes on this build." ;;
+            *) echo "::error::A checked route read INVALID against the new build and valid on no run (of $i); the routes are listed above. A route no run could read could not be read.$HINT"; exit 1 ;;
           esac
 
       # Every install line (README, guides, llms-install.md, the connector's
@@ -5834,3 +5911,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TARGET_SHA: ${{ github.sha }}
         run: node scripts/github-release.js
+      # Each published package's current version gets a tag at the commit npm
+      # records it was published from (scripts/package-tags.js). A read that
+      # fails is a warning: the next run makes the tag.
+      - name: Tag each published package version at its publish commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: node scripts/package-tags.js

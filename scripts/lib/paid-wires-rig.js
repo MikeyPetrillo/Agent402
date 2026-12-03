@@ -27,7 +27,8 @@ const { Challenge, Credential } = await import("mppx");
 const { privateKeyToAccount, generatePrivateKey } = await import("viem/accounts");
 const viemTempo = await import("viem/tempo");
 const TempoAccount = viemTempo.Account;
-const { keccak256, encodeFunctionResult, decodeFunctionData } = await import("viem");
+const { keccak256, toBytes, encodeFunctionResult, decodeFunctionData } = await import("viem");
+const { TRANSFER_WITH_MEMO_TOPIC } = await import("../../src/tempo-confirm.js");
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const SOL = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
@@ -69,7 +70,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
   // any other pair answers the empty record. st.keyReadDelayMs delays it
   // (st.keyReadDelayFor(pair), when set, per pair).
   const chainKeys = new Set();
-  const st = { keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, verifyDelayMs: 0, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
+  const st = { pushReceipts: new Map(), keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, codeReads: 0, tempoCodes: new Map(), verifyDelayMs: 0, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, llmInFlight: 0, llmPeak: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
   // What reached the stubs, in order: { t: "settle", id } when a settle call
   // arrives and { t: "upstream", path } when a model call does, so a test
   // can read which came first. st.settleAnswer (when set) answers a settle
@@ -113,6 +114,17 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
       if (j.method === "eth_call" && data.startsWith("0x70a08231")) {
         const v = await readOf(`${path === "/rpc" ? "evm" : "tempo"}:0x${data.slice(-40).toLowerCase()}`);
         return v == null ? reply(500, {}) : reply(200, { jsonrpc: "2.0", id: j.id ?? 1, result: "0x" + v.toString(16) });
+      }
+      // The account code the Tempo gate reads for a sender resting on its own
+      // key (T14): none unless a test sets one in st.tempoCodes (0xef: retired).
+      // The receipt of a push transfer a test placed on chain (pushTransfer):
+      // the gate reads its sender from the TransferWithMemo log.
+      if (path === "/tempo-rpc" && j.method === "eth_getTransactionReceipt") {
+        return reply(200, { jsonrpc: "2.0", id: j.id ?? 1, result: st.pushReceipts.get(String(j?.params?.[0] || "").toLowerCase()) ?? null });
+      }
+      if (path === "/tempo-rpc" && j.method === "eth_getCode") {
+        st.codeReads++;
+        return reply(200, { jsonrpc: "2.0", id: j.id ?? 1, result: st.tempoCodes.get(String(j?.params?.[0] || "").toLowerCase()) ?? "0x" });
       }
       if (path === "/tempo-rpc" && j.method === "eth_call" && String(j?.params?.[0]?.to || "").toLowerCase() === viemTempo.Addresses.accountKeychain.toLowerCase()) {
         st.keyReads++;
@@ -201,7 +213,11 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
       }
       if (req.method === "POST" && /chat\/completions/.test(path)) {
         st.completions++;
-        await sleep(st.llmDelayMs);
+        // The most chat calls the stub held at once (st.llmPeak, reset by the
+        // suite): a burst that reached the upstream together reads its size here.
+        st.llmInFlight++;
+        st.llmPeak = Math.max(st.llmPeak, st.llmInFlight);
+        try { await sleep(st.llmDelayMs); } finally { st.llmInFlight--; }
         if (st.llmStatus >= 400) return reply(st.llmStatus, { error: { message: "stub upstream error", code: st.llmStatus } });
         // A streamed call: st.llmStreamFrames(j) gives the SSE frames (strings).
         if (j.stream === true && typeof st.llmStreamFrames === "function") {
@@ -422,6 +438,18 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
   const peakOf = (w) => peak.get(w.id) || 0;
   const operator = async (path) => { const r = await fetch(`${url}${path}`, { headers: { "X-Operator-Token": operatorToken } }); return r.json().catch(() => null); };
   const gatewayStatus = async () => (await fetch(`${url}/api/gateway-status`)).json();
-  return { Challenge, Credential, child: srv.child, url, F, stop, log: srv.log, st, wallet, fund, priceOf, credentialFor, send, pay, burst, outcomesOf, peakOf, offerOf, operator, gatewayStatus, accounts, secret };
+  /** Place a push transfer on the stub chain: `hash` pays the challenge's
+   *  recipient its amount in its currency from `from`, with the MPP memo bound
+   *  to the challenge id, so the gate's on-chain sender read finds it. */
+  const pushTransfer = (hash, challenge, from) => {
+    const r = challenge.request || {};
+    const pad = (a) => "0x" + String(a).toLowerCase().replace(/^0x/, "").padStart(64, "0");
+    const memo = "0x" + keccak256(toBytes("mpp")).slice(2, 10) + "01" + "0".repeat(40) + keccak256(toBytes(challenge.id)).slice(2, 16);
+    st.pushReceipts.set(String(hash).toLowerCase(), {
+      status: "0x1", transactionHash: hash,
+      logs: [{ address: String(r.currency).toLowerCase(), topics: [TRANSFER_WITH_MEMO_TOPIC, pad(from), pad(r.recipient), memo], data: "0x" + BigInt(r.amount).toString(16).padStart(64, "0") }],
+    });
+  };
+  return { pushTransfer, Challenge, Credential, child: srv.child, url, F, stop, log: srv.log, st, wallet, fund, priceOf, credentialFor, send, pay, burst, outcomesOf, peakOf, offerOf, operator, gatewayStatus, accounts, secret };
 }
 export const tallyOf = (rs) => rs.reduce((m, r) => (m[r.status] = (m[r.status] || 0) + 1, m), {});

@@ -11,7 +11,7 @@ WORKDIR /app
 # Exact versions: the tollbooth release this tree builds and the x402 packages
 # the repository's lockfile tests it against (test-supply-chain-guards keeps
 # them equal), so a rebuild never picks up a release nobody here ran.
-RUN npm init -y >/dev/null 2>&1 && npm install agent402-tollbooth@0.13.2 @x402/express@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0
+RUN npm init -y >/dev/null 2>&1 && npm install agent402-tollbooth@0.14.0 @x402/express@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0
 ENV PORT=4021
 EXPOSE 4021
 # The packages are installed by root and only read at run time, so the proxy
@@ -24,6 +24,10 @@ EXPOSE 4021
 RUN apk add --no-cache su-exec && su-exec node true \
   && mkdir -p /var/lib/tollbooth && chown node:node /var/lib/tollbooth
 # Its own name: the node base image already has a docker-entrypoint.sh.
+# What the image is (OCI annotations); the package it installs carries its own LICENSE file.
+LABEL org.opencontainers.image.title="agent402-tollbooth" \
+      org.opencontainers.image.vendor="Havok Holdings LLC" \
+      org.opencontainers.image.licenses="MIT"
 COPY tollbooth-entrypoint.sh /usr/local/bin/tollbooth-entrypoint.sh
 RUN chmod 0755 /usr/local/bin/tollbooth-entrypoint.sh
 # No Dockerfile USER, on purpose: a replay record written by an earlier image

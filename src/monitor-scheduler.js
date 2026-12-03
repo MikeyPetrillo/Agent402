@@ -27,6 +27,7 @@
 // Nothing here charges the subscriber: billing is Stripe's recurring invoice;
 // this is fulfillment only. Rollout: mounts only when subscriptions are enabled;
 // MONITOR_SCHEDULER=off disables the timer (manual runs still work).
+import { dataRoot } from "./data-root.js";
 import { existsSync } from "node:fs";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { trackStoreReady, withLease } from "./state-db.js";
@@ -43,6 +44,7 @@ export const RECALL_CHECK_MS = DAY;
 export const TOKEN_CHECK_MS = DAY;
 export const FILING_CHECK_MS = DAY;
 export const INSIDER_CHECK_MS = DAY;
+export const WEATHER_CHECK_MS = DAY;
 export const IPO_DIGEST_MS = 7 * DAY;
 export const MIN_FULL_GAP_MS = 12 * HOUR;
 export const TLS_ALERT_DAYS = 14;
@@ -75,7 +77,7 @@ export function keepRuns(runs, nowMs) {
   return alerts <= MAX_ALERT_RUNS_KEPT ? out : out.filter((r) => !(r.alertOnly && alerts-- > MAX_ALERT_RUNS_KEPT));
 }
 
-const STORE_PATH = () => join(existsSync("/data") ? "/data" : "/tmp", "monitor-runs.json");
+const STORE_PATH = () => join(dataRoot(), "monitor-runs.json");
 
 const shapeStore = (j) => (j && typeof j === "object"
   ? { lock: j.lock || null, subs: j.subs || {}, reports: j.reports || {}, lastTickAt: j.lastTickAt || null, lastTick: j.lastTick || null }
@@ -113,6 +115,7 @@ function inputFor(kind, target, st) {
   if (kind === "ipo") return { days: 7, keyword: target === "all" ? "" : target };
   if (kind === "insider") return { ticker: target, days: 90 };
   if (kind === "token") return { mint: target };
+  if (kind === "weather") return { watch: target };
   if (kind === "filing") return { ticker: target, days: 30, allowEmpty: true, ...(st?.filingNew?.length ? { focus: st.filingNew } : {}) };
   return target;
 }
@@ -152,7 +155,7 @@ export function describeDomainChanges(prev, next) {
  * @param {(s:string)=>void} [deps.log]
  * @param {(ms:number)=>Promise<void>} [deps.sleep]
  */
-export function createMonitorScheduler({ subs, generate, probeDomain, normDomain, latestFiling, resolveManager, notify, baseUrl, storePath, now = () => Date.now(), ownerId, log = console.log, uptimeMs = () => process.uptime() * 1000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), manageUrlFor = () => `${baseUrl}/monitors`, billingFor = () => null, refreshStatus = null, probeRecalls = null, probeIpos = null, probeInsiderFilings = null, probeTokenBrief = null, describeTokenChanges = null, probeCompanyFilings = null, describeFilingChanges = null }) {
+export function createMonitorScheduler({ subs, generate, probeDomain, normDomain, latestFiling, resolveManager, notify, baseUrl, storePath, now = () => Date.now(), ownerId, log = console.log, uptimeMs = () => process.uptime() * 1000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), manageUrlFor = () => `${baseUrl}/monitors`, billingFor = () => null, refreshStatus = null, probeRecalls = null, probeIpos = null, probeInsiderFilings = null, probeTokenBrief = null, describeTokenChanges = null, probeCompanyFilings = null, describeFilingChanges = null, probeWeatherWatch = null, termsNoticeDate = () => process.env.MONITOR_TERMS_NOTICE_DATE }) {
   const path = storePath || STORE_PATH();
   const doc = createJsonDocument({ file: path, log });
   const usePg = doc.backend === "pg";
@@ -311,7 +314,14 @@ export function createMonitorScheduler({ subs, generate, probeDomain, normDomain
     let b = null;
     try { b = billingFor(rec.subId) || null; } catch { b = null; }
     const rail = b?.rail === "mpp" ? "mpp" : "card";
-    const manageUrl = b?.manageUrl || (reportId ? manageUrlFor(reportId) : `${baseUrl}/monitors#manage`);
+    // A keyed link that cannot be made never costs the subscriber the email:
+    // it then carries the page that emails a manage link.
+    let keyed = null;
+    if (!b?.manageUrl && reportId) {
+      try { keyed = manageUrlFor(reportId) || null; }
+      catch (e) { keyed = null; log(`[monitors] manage link for a report could not be made: ${String(e?.message || e).slice(0, 120)}`); }
+    }
+    const manageUrl = b?.manageUrl || keyed || `${baseUrl}/monitors#manage`;
     // The latest paid period's signed receipt rides in every email, so the
     // first one after a renewal carries that renewal's receipt.
     const kept = Array.isArray(rec?.signedReceipts) ? rec.signedReceipts.filter((r) => r && typeof r.receipt === "string" && typeof r.statement === "string") : [];
@@ -578,6 +588,36 @@ export function createMonitorScheduler({ subs, generate, probeDomain, normDomain
     } catch (e) { fail(st, e, rec); return "error"; }
   }
 
+  // weather: one forecast read a day (WEATHER_CHECK_MS) for the days in the
+  // next WATCH_DAYS that meet the watch's rule. First sight = welcome report;
+  // later, a report only when a day meets the rule that no earlier report
+  // named (a day keeps its place in weatherDays for 30 days, so the same
+  // frost night is reported once). A day that stops meeting it sends nothing.
+  async function processWeather(rec, st, { force, budget }) {
+    if (typeof probeWeatherWatch !== "function") return "skip";
+    const retryPending = (st.failures || 0) > 0;
+    const first = !st.weatherDays;
+    const checkDue = force || retryPending || first || !st.lastCheckAt || now() - st.lastCheckAt >= WEATHER_CHECK_MS;
+    if (!checkDue) return "skip";
+    let pr;
+    try { pr = await probeWeatherWatch(rec.target); }
+    catch (e) { fail(st, e, rec); return "error"; }
+    st.lastCheckAt = now();
+    const seen = new Set(st.weatherDays || []);
+    const fresh = first ? pr.hits : pr.hits.filter((h) => !seen.has(h.date));
+    const keepFrom = new Date(now() - 30 * DAY).toISOString().slice(0, 10);
+    const remember = () => { st.weatherDays = [...new Set([...(st.weatherDays || []), ...pr.ids])].filter((d) => d >= keepFrom).sort().slice(-60); };
+    if (!first && !fresh.length) { recovered(st); persist(); return "checked"; }
+    const changes = fresh.slice(0, 10).map((h) => `${h.date}: ${pr.rule} (${h.value} ${pr.unit})`);
+    if (!first && capReached(st)) { await alertOnly(rec, st, "weather", changes); remember(); recovered(st); persist(); return "alert"; }
+    if (!budget.allow()) { persist(); return "skip"; }
+    try {
+      await runFull(rec, st, first ? "welcome" : "weather", changes);
+      remember(); persist();
+      return "full";
+    } catch (e) { fail(st, e, rec); return "error"; }
+  }
+
   // ipo: a weekly digest (deterministic, cheap). First sight = welcome; then
   // every IPO_DIGEST_MS a "digest" run - only when the week had filings
   // matching the keyword (a no-filings week is a checked, no email).
@@ -664,6 +704,7 @@ export function createMonitorScheduler({ subs, generate, probeDomain, normDomain
     if (p.kind === "ipo") return processIpo(rec, st, opts);
     if (p.kind === "research") return processResearch(rec, st, opts);
     if (p.kind === "insider") return processInsider(rec, st, opts);
+    if (p.kind === "weather") return processWeather(rec, st, opts);
     return "skip";
   }
 
@@ -730,6 +771,66 @@ export function createMonitorScheduler({ subs, generate, probeDomain, normDomain
     return sent;
   }
 
+  // Two notices every subscriber gets, card or wallet, each sent by the
+  // tick and recorded in the subscription's state only when the mail went out
+  // (a send that did not is tried again next tick; one log line per tick).
+  //
+  // The yearly reminder: once in each year of a subscription's life, from
+  // RENEWAL_REMINDER_LEAD_MS (14 days) before the anniversary of its start,
+  // an email that names the monitor, the price and period, and how to cancel.
+  //
+  // The terms notice: MONITOR_TERMS_NOTICE_DATE (YYYY-MM-DD, set by the
+  // operator when the terms that cover subscriptions change in a way that
+  // matters to a subscriber) sends each subscription that began before that
+  // day one email naming the day and how to cancel. Unset, a day that is
+  // not a calendar day, or a day after today: nothing is sent. A subscription
+  // is told once per day value.
+  //
+  // No price notice exists because no price change does: a subscription is
+  // created with its price inline and nothing here or in the subscription
+  // modules updates it (scripts/test-monitor-scheduler.js reads for that).
+  const YEAR_MS = 365 * DAY;
+  const RENEWAL_REMINDER_LEAD_MS = 14 * DAY;
+  function termsNoticeDay() {
+    let v = "";
+    try { v = String(termsNoticeDate() || "").trim(); } catch { v = ""; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+    const ms = Date.parse(`${v}T00:00:00Z`);
+    if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== v || ms > now()) return null;
+    return { day: v, ms };
+  }
+  async function lifecycleNotices(active) {
+    const out = { reminders: 0, termsNotices: 0, unsent: 0 };
+    const terms = termsNoticeDay();
+    for (const rec of active) {
+      if (!rec?.email) continue;
+      const p = MONITOR_PRODUCTS[rec.product];
+      const born = Date.parse(rec.createdAt || "");
+      if (!p || !Number.isFinite(born)) continue;
+      if (!fence()) break;
+      const st = stateOf(rec.subId);
+      const base = { to: rec.email, label: p.label, target: rec.target, ...billingOf(rec, st.lastReportId), priceCents: Number.isFinite(rec?.renewalCents) && rec.renewalCents > 0 ? rec.renewalCents : p.price };
+      // Year n's reminder is due from 14 days before the nth anniversary.
+      const year = Math.floor((now() - born + RENEWAL_REMINDER_LEAD_MS) / YEAR_MS);
+      if (year >= 1 && !(Number(st.renewalReminderYear) >= year)) {
+        try {
+          const delivered = await notify({ ...base, reason: "renewal-reminder", reportUrl: st.lastReportId ? `${baseUrl}/m/${st.lastReportId}` : `${baseUrl}/monitors` });
+          if (delivered === false) throw new Error("the email was not sent");
+          st.renewalReminderYear = year; st.renewalReminderAt = now(); out.reminders++;
+        } catch { out.unsent++; }
+      }
+      if (terms && born < terms.ms && st.termsNoticeFor !== terms.day) {
+        try {
+          const delivered = await notify({ ...base, reason: "terms-updated", termsDate: terms.day, reportUrl: `${baseUrl}/terms` });
+          if (delivered === false) throw new Error("the email was not sent");
+          st.termsNoticeFor = terms.day; st.termsNoticeAt = now(); out.termsNotices++;
+        } catch { out.unsent++; }
+      }
+    }
+    if (out.unsent) log(`[monitors] ${out.unsent} renewal or terms notice(s) not sent; retried next tick`);
+    return out;
+  }
+
   async function runTick({ force, subId }) {
     const started = now();
     const summary = { full: 0, alert: 0, checked: 0, skip: 0, error: 0, deferred: 0, active: 0 };
@@ -746,7 +847,11 @@ export function createMonitorScheduler({ subs, generate, probeDomain, normDomain
     }
     const active = listed.filter((r) => typeof r?.subId === "string" && r.subId && (!subId || r.subId === subId));
     summary.active = active.length;
-    if (!subId) summary.trialNotices = await trialEndNotices(active);
+    if (!subId) {
+      summary.trialNotices = await trialEndNotices(active);
+      const sent = await lifecycleNotices(active);
+      summary.renewalReminders = sent.reminders; summary.termsNotices = sent.termsNotices;
+    }
     for (const rec of active) {
       // Fencing: a tick whose lease was lost stops here; the next holder
       // picks up the subscriptions not yet run.

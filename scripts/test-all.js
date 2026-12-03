@@ -9,6 +9,7 @@
 // CI has it). Memory tools get a demo namespace and accept their valid 4xx.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { shedWaitMs, SHED_MAX_ASKS, SHED_MAX_WAIT_MS } from "./lib/shed-answer.js";
+import { clientTimeoutMs, slugOfApiPath } from "./lib/browser-call-budget.js";
 import { missingDocumentedKeys, emptyPromisedArrays } from "./sweep-shape.js";
 import { requestExampleOf, multipartBodyFrom, MULTIPART_TYPE } from "../src/openapi-request.js";
 
@@ -62,7 +63,7 @@ const NETWORK = new Set([
   "/api/token-top-traders",  // token-traders-kit.js (keyed lane only; 503 without ALCHEMY_API_KEY)
    // farcaster-social-kit.js
   "/api/coin-price-by-contract", "/api/coin-profile", "/api/coin-history", "/api/coin-ohlc", "/api/coin-market-chart-range", "/api/coin-categories", "/api/global-defi", "/api/exchanges", "/api/exchange-tickers", "/api/exchange-rates", "/api/coin-search",
-  "/api/rwa-list", "/api/rwa-markets", "/api/rwa-asset", "/api/rwa-issuers", "/api/rwa-issuer",  // crypto-markets-kit.js
+  "/api/rwa-markets", "/api/rwa-asset", "/api/rwa-issuer",  // crypto-markets-kit.js
   "/api/attest",  // attest-kit.js (needs the spending wallet + Base gas; keyless CI answers 503)
   // sanctions-kit.js: both routes read a cached copy of the OFAC SDN export,
   // which the boot warmer downloads. In CI that download may not have landed
@@ -143,6 +144,11 @@ const NETWORK = new Set([
   "/api/weather-history", "/api/weather-air-quality",
   "/api/place-lookup", "/api/weather-probability", "/api/weather-market-brackets", "/api/weather-market-board",
   "/api/weather-window", "/api/weather-thresholds",
+  "/api/degree-days", "/api/weather-anomaly", "/api/forecast-skill", "/api/seasonal-outlook",
+  "/api/solar-forecast", "/api/solar-history", "/api/wind-power-forecast",
+  "/api/climate-projection",
+  "/api/marine-forecast", "/api/flood-outlook", "/api/air-quality-forecast", "/api/elevation-profile", "/api/forecast-accuracy",
+  "/api/climate-risk-report",
   // bundle-kit: the weather risk brief runs five Open-Meteo tools per site.
   "/api/weather-risk-brief",
   // B20 log scans: chunked eth_getLogs against public Base RPCs — flappy in CI.
@@ -302,14 +308,14 @@ const NETWORK = new Set([
   // set, but only these 6 reach the network. The other 17 are pure-CPU chains
   // with no upstream that could ever be slow, so they stay STRICT rather than
   // losing real coverage to a hedge they cannot need.
-  "/api/skill/price-monitor", "/api/skill/weather-brief", "/api/skill/seo-audit",
+  "/api/skill/price-monitor", "/api/skill/weather-brief", "/api/skill/energy-weather", "/api/skill/marine-weather", "/api/skill/seo-audit",
   "/api/skill/wallet-readiness", "/api/skill/onchain-analyst", "/api/skill/cheapest-rail",
   // LLM proxy kit: every call hits OpenAI upstream. Returns 503 without
   // OPENAI_API_KEY — the 502/503/504 tolerance below covers that.
   "/api/llm", "/api/llm-pro", "/api/llm-premium",
   // OpenAI-compatible gateway: every call hits OpenRouter upstream. Returns
   // 503 without OPENROUTER_API_KEY — same tolerance as the LLM proxy.
-  "/v1/nano/chat/completions", "/v1/auto/chat/completions", "/v1/grounded/chat/completions", "/v1/ox/chat/completions", "/v1/chat/completions", "/v1/pro/chat/completions", "/v1/premium/chat/completions", "/v1/metered/chat/completions",
+  "/v1/nano/chat/completions", "/v1/auto/chat/completions", "/v1/grounded/chat/completions", "/v1/chat/completions", "/v1/pro/chat/completions", "/v1/premium/chat/completions", "/v1/metered/chat/completions",
   // Embeddings wire path: hits OpenAI upstream. 503 without OPENAI_API_KEY —
   // same tolerance as the LLM proxy.
   "/v1/embeddings",
@@ -326,7 +332,7 @@ const NETWORK = new Set([
   "/v1/domain-audit", "/v1/domain-audit/pro",
   // recall-report (openFDA + synthesis, 503 without OPENROUTER_API_KEY) and the
   // deterministic ipo-report (EDGAR full-text search) - live upstreams.
-  "/v1/token-brief", "/v1/filing-report", "/v1/recall-report", "/v1/ipo-report", "/v1/insider-report", "/v1/research/market-brief", "/v1/linkedin-article",
+  "/v1/token-brief", "/v1/filing-report", "/v1/recall-report", "/v1/contractor-report", "/v1/ipo-report", "/v1/insider-report", "/v1/research/market-brief", "/v1/linkedin-article",
   // ticker-pack: the bundle - runs the dossier + insider composites in-process
   // plus live SEC EDGAR reads; 503 without OPENROUTER_API_KEY, same tolerance.
   "/v1/ticker-pack",
@@ -558,7 +564,8 @@ async function runTask(t) {
     // that is still there at the bound, is judged as before.
     let waited = 0;
     for (let ask = 1; ; ask++) {
-      const res = await fetch(t.url, { ...init, signal: AbortSignal.timeout(20000) });
+      // A browser-pool call is given the pool's own bound (scripts/lib/browser-call-budget.js).
+      const res = await fetch(t.url, { ...init, signal: AbortSignal.timeout(clientTimeoutMs(slugOfApiPath(t.path), 20000)) });
       status = res.status;
       const ct = res.headers.get("content-type") || "";
       body = ct.includes("application/json") ? await res.json() : (await res.arrayBuffer()).byteLength;

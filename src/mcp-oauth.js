@@ -55,7 +55,7 @@ import { SKIP_UPDATE } from "./json-document.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { envPositive } from "./env-num.js";
 import { escapeHtml, headerText } from "./email-text.js";
-import { creditsSalesEnabled, creditsSalesSwitch, creditsBalanceMaxCents, mcpOAuthSwitch, mcpOAuthGuards, CONNECTED_APP_KEEP_DAYS, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, creditsBalanceMaxCents, mcpOAuthSwitch, mcpOAuthGuards, CONNECTED_APP_KEEP_DAYS, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf } from "./rate-limit.js";
 import { sellablePacks } from "./credits.js";
 import { normEmail, validEmail, sameOriginWrite, readCookie, ACCOUNT_PATH, ACCOUNT_COOKIE } from "./credits-account.js";
@@ -168,14 +168,45 @@ export function coarseNetwork(ip) {
   return null;
 }
 
-/** A redirect URI a client may register: https, or http on this machine; no fragment. */
+/** The apps whose own link type (a private-use scheme) is a return address
+ *  here. Any program on a device can claim such a scheme, so the list is
+ *  closed: one entry per named app, matched whole (scheme, host and path), each
+ *  with the reason it is here. Every other return address is a web address
+ *  (https, or http on this machine). The code a listed app gets back is useless
+ *  without the PKCE verifier its sign-in started with (S256 is required of
+ *  every client), which is what makes a claimed scheme safe to return to.
+ *  An app joins only when its own documentation, or its own registration as
+ *  it arrives, shows a private-use scheme. Read 2026-12-01: VS Code and the
+ *  Claude apps return to https or loopback addresses, which every client may
+ *  already register; no documentation of their own showing a private-use
+ *  scheme was found for Zed or Windsurf, so neither is listed. */
+export const NATIVE_APP_RETURNS = Object.freeze([
+  Object.freeze({
+    app: "Cursor", scheme: "cursor:", host: "anysphere.cursor-mcp", path: "/oauth/callback",
+    reason: "The editor registers this address for every connector it adds, alone or beside its loopback one; refusing it refuses the editor's whole registration.",
+  }),
+]);
+
+/** The listed app a return address belongs to, or null: the address must be
+ *  the entry's whole address, with no query, fragment, port or credentials. */
+export function nativeAppReturn(u) {
+  if (typeof u !== "string" || u.length > 500) return null;
+  let url;
+  try { url = new URL(u); } catch { return null; }
+  if (url.hash || url.search || url.username || url.password || url.port) return null;
+  return NATIVE_APP_RETURNS.find((e) => url.protocol === e.scheme && url.host === e.host && url.pathname === e.path && u === `${e.scheme}//${e.host}${e.path}`) || null;
+}
+
+/** A redirect URI a client may register: https, http on this machine, or a
+ *  listed app's own return address (NATIVE_APP_RETURNS); no fragment. */
 export function redirectUriAllowed(u) {
   if (typeof u !== "string" || u.length > 500) return false;
   let url;
   try { url = new URL(u); } catch { return false; }
   if (url.hash || url.username || url.password) return false;
   if (url.protocol === "https:") return true;
-  return url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol === "http:") return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  return nativeAppReturn(u) !== null;
 }
 
 export function buildCodeEmail({ code, appName }) {
@@ -223,10 +254,13 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   // resource, read as the URL without the query.
   const PLAIN_QUERY = `?tool_names=${PLAIN_TOOL_NAMES_VALUE}`;
   const canonicalResource = (r) => (typeof r === "string" && r.endsWith(PLAIN_QUERY) ? r.slice(0, -PLAIN_QUERY.length) : r);
-  const enabled = () => mcpOAuthSwitch() && creditsSalesEnabled() && Boolean(secret);
+  // On while a key's holder is served (also while the service winds down, so
+  // a connected app keeps spending the balance); the purchase inside it reads
+  // creditsSalesEnabled itself.
+  const enabled = () => mcpOAuthSwitch() && creditsHoldersServed() && Boolean(secret);
   // Both switches set but the private table missing or incomplete: the
   // sign-in does not start, and its routes answer a generic 503.
-  const waiting = () => mcpOAuthSwitch() && creditsSalesSwitch() && !creditsSalesEnabled();
+  const waiting = () => mcpOAuthSwitch() && creditsSalesSwitch() && !creditsHoldersServed();
 
   // ---- limits: one hit on a shared fixed-window counter (local on a miss) ----
   // One key per counter, read and written through this one function.
@@ -538,8 +572,10 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
       return res;
     };
     const cookieOut = (v, maxAgeS) => `${CONSENT_COOKIE}=${v}; Path=/oauth; HttpOnly; SameSite=Lax; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
-    const originOf = (u) => { try { return new URL(u).origin; } catch { return null; } };
-    const hostOf = (u) => { try { return new URL(u).host; } catch { return "?"; } };
+    // A listed app's address has no web origin: its form-action source is the
+    // scheme alone, and the page names the app in place of a host.
+    const originOf = (u) => { const app = nativeAppReturn(u); if (app) return app.scheme; try { return new URL(u).origin; } catch { return null; } };
+    const hostOf = (u) => { const app = nativeAppReturn(u); if (app) return `the ${app.app} app on this device`; try { return new URL(u).host; } catch { return "?"; } };
     const errPage = (res, status, title, text) => pageHeaders(res).status(status).type("html").send(consentErrorPage(baseUrl, title, text));
     const redirectWith = (res, uri, params) => {
       const u = new URL(uri);
@@ -579,7 +615,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
       if (await over("register", netKey(clientIp(req)), cfg.registerPerIp())) return busy(res);
       const b = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
       const uris = Array.isArray(b.redirect_uris) ? b.redirect_uris : null;
-      if (!uris || !uris.length || uris.length > 5 || !uris.every(redirectUriAllowed)) return oauthErr(res, 400, "invalid_redirect_uri", "redirect_uris: one to five https addresses, or http on localhost, with no fragment.");
+      if (!uris || !uris.length || uris.length > 5 || !uris.every(redirectUriAllowed)) return oauthErr(res, 400, "invalid_redirect_uri", "redirect_uris: one to five https addresses, http on localhost, or a listed app's own return address, with no fragment.");
       if (b.token_endpoint_auth_method != null && b.token_endpoint_auth_method !== "none") return oauthErr(res, 400, "invalid_client_metadata", "Only public clients (token_endpoint_auth_method none) are registered.");
       const gts = b.grant_types == null ? ["authorization_code", "refresh_token"] : b.grant_types;
       if (!Array.isArray(gts) || !gts.every((g) => g === "authorization_code" || g === "refresh_token")) return oauthErr(res, 400, "invalid_client_metadata", "grant_types: authorization_code and refresh_token only.");

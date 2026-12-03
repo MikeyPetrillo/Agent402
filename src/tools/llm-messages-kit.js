@@ -32,6 +32,7 @@
 // supported (classifyPrompt reads text blocks). Buyer-settable OpenRouter
 // knobs are the same as the chat wire: zdr, cache_control (top-level, the
 // Anthropic-native per-block cache_control passes through untouched).
+import { imageProbeFields } from "./image-input-tokens.js";
 import { createHash } from "node:crypto";
 import {
   substitutedFrom, TIERS, AUTO_RANKINGS, classifyPrompt, canonicalModel, tierAllows, tierFor,
@@ -106,7 +107,7 @@ export function noForcedToolChoice(model) {
 
 /** Walk Anthropic content blocks: validate, count chars, count images, and
  *  build a token-estimate probe copy with image payloads replaced by a marker
- *  (a base64 image is not prompt text - it is billed flat per image). */
+ *  (a base64 image is not prompt text - it is billed per image at the model family's figure). */
 function probeContent(content, where, acc) {
   if (typeof content === "string") { acc.chars += content.length; return content; }
   if (!Array.isArray(content)) throw bad(`${where}.content must be a string or an array of content blocks`);
@@ -133,7 +134,8 @@ function probeContent(content, where, acc) {
           throw bad(`${where}.content[${i}].source.type must be "base64" or "url"`);
         }
         acc.images++;
-        return { type: "image" }; // probe marker: tokens billed flat
+        // Probe marker: the inline picture's size for the estimate, never the picture. This wire names no level.
+        return { type: "image", ...(src.type === "base64" ? imageProbeFields(`data:${src.media_type};base64,${src.data}`) : {}) };
       }
       case "tool_use":
         if (typeof b.id !== "string" || typeof b.name !== "string") throw bad(`${where}.content[${i}] tool_use needs id + name`);
@@ -751,7 +753,7 @@ function describe(tierSlug) {
   const dflt = t.defaultModel ? ` Omit "model" and the tier serves ${t.defaultModel} (named back in agent402_default_model); the price does not change.${compat ? ` ${compat}` : ""}` : "";
   const price = priceString(tierSlug);
   if (tierSlug === "v1-chat-metered") {
-    return `Anthropic Messages API priced per request from the request itself. The 402 quotes the input (system, messages and tools), estimated from its tokens with headroom, plus your max_tokens, from ${price} up to a $${t.maxQuoteUsd} per-call cap. Point the Anthropic SDK (or any Messages-format client) at base_url https://agent402.tools/v1/metered. Any model from the flat tiers (GET /v1/models). Pay the quote over x402 exact, or authorize it as a ceiling over upto or credits and settle actual usage; a card payment is charged the quote plus the processor fee. Up to ${t.maxInputChars.toLocaleString("en-US")} input chars and ${t.maxTokens} output tokens; streaming supported.${compat ? ` ${compat}` : ""}`;
+    return `Anthropic Messages API priced per request from the request itself. The 402 quotes the input (system, messages and tools), estimated from its tokens with headroom, plus your max_tokens, from ${price} up to a $${t.maxQuoteUsd} per-call cap. Point the Anthropic SDK (or any Messages-format client) at base_url https://agent402.tools/v1/metered. Any model from the flat tiers (GET /v1/models). Pay the quote over x402 exact, or authorize it as a ceiling over upto and settle actual usage plus the per-request fixed part the quote carries (a credits key is debited actual usage); a card payment is charged the quote plus the processor fee. Up to ${t.maxInputChars.toLocaleString("en-US")} input chars and ${t.maxTokens} output tokens; streaming supported.${compat ? ` ${compat}` : ""}`;
   }
   const base = `Messages-format chat over x402, compatible with the Anthropic Messages wire format: point the Anthropic SDK (or Claude Code / the Agent SDK) at base_url https://agent402.tools${MESSAGES_PATH_BY_TIER[tierSlug].replace(/\/messages$/, "")} and pay ${price} per call in USDC, no API key, no signup. Same models, caps and price as this tier's /chat/completions route; any model here is served through the Messages wire (Claude natively, others translated). Depth: \`effort\` (low..max) on Claude 4.7+ and Haiku 5.5, thinking.budget_tokens on older Claude. Up to ${t.maxInputChars.toLocaleString("en-US")} input chars and ${t.maxTokens} output tokens; streaming supported.`;
   return tierSlug === "v1-chat-auto"

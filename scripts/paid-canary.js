@@ -26,6 +26,8 @@ import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, KNOWN_EVM_NETWORKS
 import { isSponsorshipRowEvidence, sponsorshipRowMonth, sponsorshipRowUpdatedAt } from "../src/avm-sponsorship.js";
 import { subcentAcceptVerdict } from "./avm-canary-classify.js";
 import { runCashcatLeg, cashcatFundingLow, CASHCAT_LEG_PATH } from "./canary-cashcat-leg.js";
+import { runLightningLeg, canaryLightningWallet, canaryRateUsd, LIGHTNING_LEG_PATH } from "./canary-lightning-leg.js";
+import { runSessionLeg, SESSION_LEG_PATH } from "./canary-session-leg.js";
 import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHmac } from "node:crypto";
@@ -456,7 +458,7 @@ export const TOOLS = [
   },
   {
     // transcribe moved to gpt-transcribe with a 4-minute cap on 2026-09-18; the
-    // leg proves the model swap and the cap path live for $0.03 a day (the only
+    // leg proves the model swap and the cap path live for its list price a day (the only
     // STT proof before this was the local duration test). The input is the
     // tool's OWN documented example, our two-voice fixtures/sample-speech.wav:
     // fixtures/sample-audio.wav is a synthetic 2 s tone with no speech, and the
@@ -465,7 +467,7 @@ export const TOOLS = [
     path: "/api/transcribe",
     method: "POST",
     body: { url: "https://agent402.tools/fixtures/sample-speech.wav" },
-    priceUsd: 0.03,
+    priceUsd: 0.028,
     check: (r) =>
       (typeof r.text === "string" && r.text.trim().length > 0 && r.model === "gpt-transcribe") ||
       `expected a non-empty transcript from gpt-transcribe, got ${JSON.stringify(r).slice(0, 120)}`,
@@ -1243,6 +1245,41 @@ async function main() {
     } catch (e) {
       noteRail("robinhood-cashcat", false, `errored: ${errText(e)}`);
       console.warn(`\nWARN  robinhood-cashcat leg errored: ${errText(e)}`);
+    }
+  })();
+
+  // Lightning (scripts/canary-lightning-leg.js): the canary's own Lightning
+  // wallet (LIGHTNING_CANARY_MNEMONIC) pays one call over the MPP lightning
+  // method, only while production's 402 offers it. A skip records nothing; a
+  // paid proof the server refuses pages (the payment was final).
+  await (async () => {
+    try {
+      const out = await runLightningLeg({ target: TARGET, fetchImpl: synthFetch, walletOf: () => canaryLightningWallet(), rateUsd: canaryRateUsd });
+      if (out.kind === "skip") console.log(`\nSKIP  lightning  ${LIGHTNING_LEG_PATH}  (skipped: ${out.detail})`);
+      else if (out.kind === "ok") { console.log(`\nOK    lightning  ${LIGHTNING_LEG_PATH}  → ${out.detail}`); noteRail("lightning", true); }
+      else if (out.kind === "page") railFail("lightning", out.detail);
+      else { noteRail("lightning", false, out.detail); console.warn(`\nWARN  lightning leg: ${out.detail}`); }
+    } catch (e) {
+      noteRail("lightning", false, `errored: ${errText(e)}`);
+      console.warn(`\nWARN  lightning leg errored: ${errText(e)}`);
+    }
+  })();
+
+  // MPP sessions (scripts/canary-session-leg.js): the canary's own Tempo
+  // session key (TEMPO_SESSION_CANARY_KEY) opens a channel, pays two calls
+  // with vouchers, reads the statement and closes, only while production's
+  // 402 offers a tempo/session challenge. A skip records nothing; money asked
+  // for wrongly, or an accepted voucher refused its call, pages.
+  await (async () => {
+    try {
+      const out = await runSessionLeg({ target: TARGET, fetchImpl: synthFetch });
+      if (out.kind === "skip") console.log(`\nSKIP  mpp-session  ${SESSION_LEG_PATH}  (skipped: ${out.detail})`);
+      else if (out.kind === "ok") { console.log(`\nOK    mpp-session  ${SESSION_LEG_PATH}  → ${out.detail}`); noteRail("mpp-session", true); }
+      else if (out.kind === "page") railFail("mpp-session", out.detail);
+      else { noteRail("mpp-session", false, out.detail); console.warn(`\nWARN  mpp-session leg: ${out.detail}`); }
+    } catch (e) {
+      noteRail("mpp-session", false, `errored: ${errText(e)}`);
+      console.warn(`\nWARN  mpp-session leg errored: ${errText(e)}`);
     }
   })();
 

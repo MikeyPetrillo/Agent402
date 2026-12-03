@@ -19,6 +19,8 @@ Formerly `agent402-llamaindex`: the same API under a new name. Change the depend
 npm install llamaindex @llamaindex/workflow @llamaindex/openai agent402-function-tools @x402/fetch @x402/core @x402/evm viem
 ```
 
+Requires Node.js 22 or later.
+
 `llamaindex` is what this adapter builds its tools with; `@llamaindex/workflow`
 (the agent) and `@llamaindex/openai` (an LLM) are what the example below runs on,
 and the `@x402/*` and `viem` packages pay wallet-only tools from your wallet.
@@ -94,3 +96,5 @@ The catalog server you point `baseUrl` at controls the **name, description, and 
 ## License
 
 MIT
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

@@ -24,6 +24,10 @@ let EXEC_DEADLINE_MS = 60_000; // > NAV_TIMEOUT_MS; a backstop over fn(page) too
 // timed-out run to unwind before releasing its slot (audit R-09). Bound that
 // wait so a pathologically wedged run can't hold a slot forever.
 let CLEANUP_DEADLINE_MS = 10_000;
+/** The longest a browser-pool call can take before it answers: the admission
+ *  wait, then the in-slot run's ceiling. A client that gives up sooner reads a
+ *  slow but bounded call as a failure (the example sweeps read this). */
+export const browserCallBoundMs = () => QUEUE_DEADLINE_MS + EXEC_DEADLINE_MS;
 // Cap total bytes the page is allowed to download (sum of all subresources).
 // A page that tries to balloon Chromium with a multi-GB asset is treated like
 // a malicious upstream and aborted. 50 MB covers heavy real sites; anything

@@ -18,6 +18,7 @@ import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -82,7 +83,7 @@ try {
   ok(op.status === "owed" && op.cardOwedCount === 1 && op.cardAgingCount === 0, `the operator view counts it (${JSON.stringify(op)})`);
   // That record names no product, so its session read was started; Stripe
   // has not answered and will not. Two more reads of the word start none.
-  for (let i = 0; i < 100 && sessionReads("cs_test_owed") === 0; i++) await new Promise((r) => setTimeout(r, 50));
+  await waitUntil(() => sessionReads("cs_test_owed") > 0, { stepMs: 50 });
   ok(sessionReads("cs_test_owed") === 1, `CONTROL: the record's session read was started and Stripe holds it unanswered (${sessionReads("cs_test_owed")} request)`);
   const again = [await read(false), await read(false)];
   await new Promise((r) => setTimeout(r, 300));

@@ -60,7 +60,9 @@ Loaded when a connector or front-door file is read.
   `McpError`). The SDK lifts `io.modelcontextprotocol/*` keys out of `params._meta` before a handler runs, on both
   eras: read a per-request client capability from the raw body (`declaredCapabilities`), never from `req.params._meta`.
   Our own answers ahead of the SDK (tasks, skills, the deadline cutoff) carry `resultType` on a 2026-07-28 request, and a
-  missing client capability there is a 400. `scripts/mcp-client-check.js` reads both (`MCP_CHECK_PROTOCOL=2026-07-28`
+  missing client capability there is a 400. The revision's cacheable results (the four lists, resources/read,
+  server/discover) carry `ttlMs` and `cacheScope` at the values `MCP_CACHE_HINTS` states (the SDK writes them on a
+  2026-07-28 answer only; `scripts/test-mcp-protocol-versions.js`, `scripts/test-mcp-skills.js`). `scripts/mcp-client-check.js` reads both (`MCP_CHECK_PROTOCOL=2026-07-28`
   uses the v2 client). Neither connector imports SDK v1: `@modelcontextprotocol/sdk` stays a root devDependency only as
   the 2025-era reference CLIENT the interop suites and `mcp-client-check.js` drive (the v1 client is what most hosts
   run), and as mppx's optional peer.
@@ -78,8 +80,9 @@ Loaded when a connector or front-door file is read.
   on that sale's `run_key` (`saleRunKeyOf`, `src/sale-path.js`; read only beside its proof). An
   orphan is worded from the sales ledger by that key: a sale under it is charged and booked once
   through `onChargedFailure` to the sale's own payer (keyed `task-<taskId>` when it has no tx); none
-  under it and no sale of the tool in the window that names no run keeps the restart words it always
-  had (`ORPHAN_MESSAGE`, with the Tempo push exception); anything else
+  under it and no sale of the tool in the window that names no run says no charge is on our books and
+  where a payment the wallet shows is checked (`ORPHAN_MESSAGE`, with the Tempo push exception; it
+  states the books, never the chain, since a settlement sent just before the restart can land unbooked); anything else
   (an unkeyed sale of the tool in the window, a keyless record from before keys, an unreadable
   ledger) claims neither and books nothing. The ledger is read only once loaded (bounded wait and
   pull); the database sweep leaves an orphan working while it has not loaded, for up to
@@ -92,7 +95,8 @@ Loaded when a connector or front-door file is read.
   `POST /__operator/answer-shares/delete {id, note}` (410 removed).
 - **Connector sign-in (OAuth 2.1):** `src/mcp-oauth.js` (+ `src/mcp-oauth-page.js`), off unless `MCP_OAUTH=on`
   (exactly) and credits are on sale; off, every route falls through (404) and `/mcp` is untouched. Public clients
-  by dynamic registration (https or localhost redirect URIs), authorize with PKCE S256 only, exact redirect_uri,
+  by dynamic registration (https or localhost redirect URIs, or the whole return address of an app listed in
+  `NATIVE_APP_RETURNS` with its scheme and reason; any other scheme is refused), authorize with PKCE S256 only, exact redirect_uri,
   state required; the consent page (no framing, CSRF token plus same-origin on every form, its own CSP whose
   form-action names this site, the card checkout and the app's return origin) signs the person in with a code
   emailed to any address, as the balance page's link is (single use, tries, lockout), offers buying a pack by

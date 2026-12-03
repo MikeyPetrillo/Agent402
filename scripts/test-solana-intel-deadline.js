@@ -25,7 +25,7 @@ const SERVED = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
 const SLACK_MS = 3000;
 
 let srv = null;
-const bootEnv = { FREE_MODE: "true", X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", MPP_INDEX_CRAWL: "off", STATE_DATABASE_URL: "", JUPITER_API_BASE: "", POSTHOG_API_KEY: "", SOLANA_RPC_URL: "", RUGCHECK_TOOLS: "on" };
+const bootEnv = { FREE_MODE: "true", X402_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", MPP_INDEX_CRAWL: "off", STATE_DATABASE_URL: "", POSTHOG_API_KEY: "", SOLANA_RPC_URL: "", RUGCHECK_TOOLS: "on" };
 let base = "";
 const post = async (path, body) => {
   const t0 = Date.now();

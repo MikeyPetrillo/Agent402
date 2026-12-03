@@ -800,7 +800,7 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
         "Email (finder)", "Work email [lookup] by name", "(Email) finder", "Email (finder",
         // An aside of several words reads in line too.
         "Email (finder tool)", "Work email (lookup by name) API"],
-      "person-enrichment": ["person-enrich", "Person enrichment", "people-enrichment", "contact-enrichment", "Contact enrichment", "enrich-contacts", "leadEnrichment", "LeadEnrich", "enrich_lead", "enrich-person", "Prospect enrichment", "candidate-enrichment", "linkedin-enrich", "enrich_linkedin_profile", "enriched-contacts", "people's enrichment", "Individual enrichment API", "Company enrichment and lead scoring", "People: enrichment", "contact/enrichment",
+      "person-enrichment": ["person-enrich", "Person enrichment", "people-enrichment", "contact-enrichment", "Contact enrichment", "enrich-contacts", "leadEnrichment", "LeadEnrich", "enrich_lead", "enrich-person", "Prospect enrichment", "candidate-enrichment", "linkedin-enrich", "enrich_linkedin_profile", "enriched-contacts", "people's enrichment", "Individual enrichment API", "People: enrichment", "contact/enrichment",
         // A bracketed aside is cut out and read as its own segment.
         "Contact (enrichment) API", "Lead [enrichment] from name and company", "(People) enrichment", "Enrichment (person) API"],
     };
@@ -812,6 +812,22 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
           ok(handOffFamilyOf(row)?.id === id && routeExcludedCategory({ route: "/api/x", ...row, description: "Returns it." }) === "personal_data",
             `${id}: a listing named ${JSON.stringify(row)} is never bought (hand-off ${handOffFamilyOf(row)?.id ?? "none"}, category ${routeExcludedCategory({ route: "/api/x", ...row })})`);
         }
+      }
+    }
+    // A lead's enrichment named beside a company enrichment is refused only
+    // when its listing promises contacts or a person's data (owner decision
+    // 2026-12-01); a lead's enrichment alone ("LeadEnrich", above) is both
+    // hand-off and personal data unless it states company outputs.
+    {
+      const nm = "Company enrichment and lead scoring";
+      const at = (description) => ({ route: "/api/x", slug: "x", name: nm, description });
+      for (const d of ["Returns firmographics and a fit score for each company.", "Returns it."]) {
+        const row = at(d);
+        ok(handOffFamilyOf(row) === null && routeExcludedCategory(row) === null, `"${nm}" / ${JSON.stringify(d)} promises no contacts: neither hand-off nor personal data`);
+      }
+      for (const d of ["Returns firmographics plus contact emails and direct dials for each company.", "Company profile plus the work email of every decision maker.", "Firmographics, and the phone numbers of each lead."]) {
+        const row = at(d);
+        ok(handOffFamilyOf(row)?.id === "person-enrichment" && routeExcludedCategory(row) === "personal_data", `"${nm}" / ${JSON.stringify(d)} is never bought (hand-off ${handOffFamilyOf(row)?.id ?? "none"}, category ${routeExcludedCategory(row)})`);
       }
     }
     for (const nm of ["email-validate", "Email deliverability", "emailValidate", "mailbox-provider", "Email domain check", "company-enrich", "Wallet enrich", "phone-validate", "send-email", "Enrich JSON",

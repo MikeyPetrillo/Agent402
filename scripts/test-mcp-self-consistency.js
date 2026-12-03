@@ -26,6 +26,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CATALOG_FLOOR } from "./sync-count.js";
+import { referencedToolNames, referencedSlugs, referencedPaths, checkSurfaceRoutes } from "./lib/self-consistency-refs.js";
 
 const TARGET = process.env.TARGET_URL || "http://127.0.0.1:3000";
 
@@ -81,61 +82,9 @@ async function rpc(method, params) {
 // perfect consistency forever - the same way the free-tier egress probe once
 // reported a clean run while blind.
 
-// "Call request_tool", "run catalog.search", "the find_tool tool", `web.search`
-// in backticks. Accepts snake_case AND Smithery dotted names (domain.action).
-const TOOL_NAME = "[a-z][a-z0-9]*(?:[._][a-z0-9]+)+";
-function referencedToolNames(text) {
-  const out = new Set();
-  const patterns = [
-    new RegExp(`\\b(?:call|calls|calling|run|runs|running|invoke|use)\\s+\`?(${TOOL_NAME})\`?`, "gi"),
-    new RegExp(`\`(${TOOL_NAME})\`\\s+tool\\b`, "gi"),
-    new RegExp(`\\b(${TOOL_NAME})\\s+tool\\b`, "gi"),
-    new RegExp(`\\bname:\\s*['"](${TOOL_NAME})['"]`, "gi"),
-    // The service manifest advertises capabilities as mcpTool: "x". This is the
-    // exact field that promised top_x402_sellers while tools/list did not offer
-    // it - a third-party integrator reads the manifest, not our source.
-    new RegExp(`"?mcpTool"?:\\s*['"](${TOOL_NAME})['"]`, "gi"),
-  ];
-  for (const re of patterns) for (const m of text.matchAll(re)) out.add(m[1]);
-  return out;
-}
-
-// call_tool { slug: 'unit-convert' } / "slug: \"x\"" - a slug named in prose
-// must be a real catalog entry, or the worked example we hand an agent is dead.
-function referencedSlugs(text) {
-  const out = new Set();
-  for (const m of text.matchAll(/\bslug:\s*['"]([a-z0-9][a-z0-9-]*)['"]/gi)) out.add(m[1]);
-  return out;
-}
-
-// Absolute URLs on our own host, plus bare paths.
-//
-// Bare paths are restricted to the families we unambiguously own. /.well-known
-// is deliberately NOT among them: it is a shared standard namespace, and our
-// own tool descriptions legitimately name OTHER sites' well-known paths (the
-// A2A card fetcher documents /.well-known/agent-card.json on the site it is
-// pointed at, not on us). Our own well-known routes still get checked whenever
-// they appear as a full URL.
-//
-// A dot ends a path unless it begins a real file extension, so prose like
-// "/api/extract.body" yields /api/extract rather than a route that never was.
-const PATH_FAMILIES = "api|v1|mcp|tools|skills";
-const EXT = "txt|json|xml|html|md|ico|csv|yaml|js";
-function referencedPaths(text, baseUrl) {
-  const out = new Set();
-  const add = (p) => {
-    let clean = String(p).split(/[?#]/)[0].replace(/[.,)\]]+$/, "");
-    const dot = clean.indexOf(".");
-    if (dot > 0 && !new RegExp(`\\.(?:${EXT})$`, "i").test(clean)) clean = clean.slice(0, dot);
-    clean = clean.replace(/\/$/, "");
-    if (clean && clean.startsWith("/")) out.add(clean);
-  };
-  const host = baseUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
-  const esc = host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  for (const m of text.matchAll(new RegExp(`https?://${esc}(/[\\w\\-./:*{}]*)`, "gi"))) add(m[1]);
-  for (const m of text.matchAll(new RegExp(`(?:^|[\\s(\`"'])(/(?:${PATH_FAMILIES})[\\w\\-./:*]*)`, "gi"))) add(m[1]);
-  return out;
-}
+// referencedToolNames, referencedSlugs, referencedPaths and the route check
+// live in scripts/lib/self-consistency-refs.js, where an offline suite
+// (scripts/test-self-consistency-refs.js) drives them too.
 
 // ------------------------------------------------------- the server's truths
 // Handler branches in the CallTool dispatch, grouped PER BRANCH rather than per
@@ -346,11 +295,10 @@ for (const [surface, text] of surfaces) {
     assert(listedNames.has(name), `${surface} names tool "${name}" in a call-this position, but tools/list does not offer it`);
   }
   for (const slug of [...referencedSlugs(text)].sort()) {
-    assert(catalogSlugs.has(slug), `${surface} names catalog slug "${slug}", which exists`);
+    const has = catalogSlugs.has(slug);
+    assert(has, `${surface} names catalog slug "${slug}", which ${has ? "exists" : "is not in /api/pricing"}`);
   }
-  for (const path of [...referencedPaths(text, TARGET)].sort()) {
-    assert(await routeExists(path), `${surface} names route "${path}", which is registered`);
-  }
+  for (const r of await checkSurfaceRoutes(surface, text, TARGET, routeExists)) assert(r.ok, r.message);
 }
 
 console.log(`\n${passed} assertions passed, ${failures.length} failed`);

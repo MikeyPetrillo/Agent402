@@ -12,6 +12,7 @@
 // not coverage. Locally it prints how to point one at the test and exits 0.
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { randomBytes } from "node:crypto";
+import { waitUntil } from "./lib/wait-until.js";
 
 if (!String(process.env.REDIS_URL || "").trim()) {
   const msg = "test-upstream-budgets-shared-redis: no REDIS_URL; start a local redis and export REDIS_URL=redis://127.0.0.1:6379";
@@ -39,12 +40,11 @@ const row = (M, r, name) => M.upstreamBudgetStatus(r, T0).upstreams[name];
 // A's flush is fire and forget; a later sync reads the total once it lands.
 async function syncUntil(M, r, name, want) {
   let seen = 0;
-  for (let i = 0; i < 100; i++) {
+  if (!(await waitUntil(async () => {
     await M.syncUpstreamBudgets(T0, r);
     seen = row(M, r, name).callsToday;
-    if (seen >= want) break;
-    await sleep(20);
-  }
+    return seen >= want;
+  }, { stepMs: 20 }))) console.error(`${name}: the shared total did not reach ${want} inside the 60 s deadline`);
   return seen;
 }
 

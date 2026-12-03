@@ -87,7 +87,10 @@ Set these on your host. None are committed to the repo. This table is the common
 | `TEMPO_RELAY` | No | `off` settles Tempo payments in the server itself (verify, simulate, broadcast over `TEMPO_RPC_URL`) and screens every party to a per-call payment against OFAC's SDN list; unset uses Tempo's hosted relay |
 | `JEV_MODEL` | No | The Jev version the judgment routes pin to (default `jev-1.14.0`); `TYPESAFE_MODEL` overrides it for the internal callers |
 | `DECISION_ONE`, `GEMINI_DECISION`, `JEV_OPENROUTER` | No | `off` turns off one judgment model reached over OpenRouter (Decision-1, Gemini Decision-1, the pinned Jev version); each is on whenever `OPENROUTER_API_KEY` is set |
+| `DECISION_ONE_SUCCESSOR` | No | `on` sends the Decision-1 judgment leg to its successor model, only while the cost table has that model's own rate (`vendor.decisions.decisionOneSuccessor`); unset, the current model serves. The name a buyer sends does not change. |
 | `STOCK_DATA_PROVIDER` | No | The stock data provider behind `stock-history` and the packs that run it: `off` (default) or `databento`, which is active only with `DATABENTO_API_KEY` set and serves daily venue bars at least 24 hours old (not consolidated). `stock-quote` is never listed, with or without a provider. With no active provider those routes are not listed and answer 503. A new provider is one adapter file in `src/tools/` (see `src/tools/stock-provider.js`), its key and this setting |
+| `WEATHER_CARD_PRODUCTS` | No | `on` sells the site climate-risk report on `/reports` and the weather watch monitor on `/monitors` by card; unset (default), neither is on the storefronts and the `climate-risk-report` agent tool is listed either way |
+| `CONTRACTOR_REPORT` | No | `on` offers the federal contractor report (listed, sold by card on `/reports`, served); unset (default), it is unlisted and unsold and its route answers a free 503 |
 | `KALSHI_TOOLS` | No | `on` lists the tools that read the Kalshi API (`kalshi-markets`, `kalshi-event`, `kalshi-live-data`, `kalshi-weather-index`); unset (default), they are not listed and their routes answer 503 |
 | `GATEWAY_NANOPAYMENTS` | No | `on` adds the Circle Gateway batched option (below). Off by default |
 | `GATEWAY_NANOPAYMENT_NETWORKS` | No | Which networks carry the batched option: `arc`, `base` or both (default `arc,base`); a network must also be in the plain offer |
@@ -99,7 +102,7 @@ Set these on your host. None are committed to the repo. This table is the common
 | `STELLAR_HORIZON_URL` | No | The Horizon server asked first for a Stellar payer's balance by the check in the row above (an account address, `G...`; the built-in public Horizon servers are asked after it, and a contract address, `C...`, has no balance there and is judged as a balance that cannot be read). The same server confirms a Stellar payment on the ledger after a settle that did not answer. Default: `https://horizon.stellar.org` |
 | `COMPOSITE_GUARD_GLOBAL_MAX_FAILS`, `COMPOSITE_GUARD_GLOBAL_PAUSE_MS` | No | Report and media runs that spent upstream and then did not settle: at `_GLOBAL_MAX_FAILS` (default 12, each buyer counted for at most its own per-buyer limit) inside the guard window, `unsettledReports` reads `burst` on `/api/gateway-status` for `_GLOBAL_PAUSE_MS` (default 15 minutes) and a line is logged; no request is refused for it. The per-buyer block (`COMPOSITE_GUARD_MAX_FAILS` and its neighbors) is unchanged |
 | `X402_UPTO_NETWORKS` | No | `all` (never includes Arc) or a CSV of CAIP-2 ids that also offer the `upto` scheme, in the order the 402 lists them; a facilitator must advertise it for that network. Arc (`eip155:5042`) offers `upto` only when the list names it explicitly. Each `upto` network past the first is charged to a route's 402 budget, so turning Arc `upto` and sponsoring on shortens about 320 listings to fit; a route that still does not fit keeps every `exact` accept and one `upto` accept, on Base (the first listed network that is not Arc) whatever the list order, and declares no gas sponsoring |
-| `X402_UPTO_GAS_SPONSORING` | No | Permit2 gas sponsorship on the metered `/v1` routes that offer `upto`: `on` declares `eip2612GasSponsoring`, or a CSV names `eip2612GasSponsoring` and `erc20ApprovalGasSponsoring`; a key is declared only when the facilitator settling `upto` on every offered network advertises it. The facilitators' `/supported` answers are read at boot, so a change on their side takes effect at the next restart. Off by default |
+| `X402_UPTO_GAS_SPONSORING` | No | Permit2 gas sponsorship on the metered `/v1` routes that offer `upto`: `on` declares `eip2612GasSponsoring`, or a CSV names `eip2612GasSponsoring` and `erc20ApprovalGasSponsoring`; a key is declared only when the facilitator settling `upto` on every offered network advertises it. The facilitators' `/supported` answers are read at boot and again every ten minutes (`X402_UPTO_GAS_REFRESH_MS`): a key a settling facilitator stops advertising is withdrawn from the 402s and returns when it is advertised again, while a key first advertised after boot is declared from the next restart. Off by default |
 | `BASE_DENIM_ACTIVATION_TIMESTAMP` | No | When Base's shorter block time takes effect (ISO time); payment windows are counted in seconds either side of it |
 | `ANALYTICS_DATABASE_URL` | No | Postgres connection string for analytics; falls back to `DATABASE_URL` |
 | `GLAMA_MAINTAINER_EMAIL` | No | Email returned at `/.well-known/glama.json` |
@@ -116,7 +119,7 @@ Set these on your host. None are committed to the repo. This table is the common
 | `CREDITS_INDEXES`, `CREDITS_INDEX_DELAY_MS` | No | With `STATE_DATABASE_URL`, the prepaid credits balance page finds a balance by key id or email through two expression indexes on the `records` table, built `CONCURRENTLY` in the background `CREDITS_INDEX_DELAY_MS` (default 60000) after the store loads, by one container at a time; `CREDITS_INDEXES=off` leaves the build to an operator |
 | `STRIPE_WEBHOOK_SECRET` | With Stripe | Signing secret for the Stripe webhook endpoint (subscription status, invoices, credits purchases, refunds and disputes). The webhook is verified only when set |
 | `STRIPE_PROFILE_ID` | No | With `STRIPE_SECRET_KEY`, mounts cards over the MPP wire (`stripe/charge` via Shared Payment Tokens) on routes priced $0.50 or more |
-| `STRIPE_AUTOMATIC_TAX` | No | `true` adds Stripe Tax to every Checkout Session (enable Stripe Tax in the dashboard first) |
+| `STRIPE_AUTOMATIC_TAX` | No | `true` computes Stripe Tax on report and monitor checkouts, taken out of the tax-included price (enable Stripe Tax in the dashboard first) |
 | `EMAIL_FROM` | For emails | Verified sender address; with a provider key below, report links, monitor reports and credits keys are emailed |
 | `ZEPTOMAIL_TOKEN` | No | Zoho ZeptoMail send-mail token (with or without the `Zoho-enczapikey` prefix); `ZEPTOMAIL_URL` overrides the regional API base |
 | `RESEND_API_KEY` | No | Resend API key, the alternative email provider (ZeptoMail wins when both are set) |
@@ -173,3 +176,59 @@ TARGET_URL=http://localhost:3000 node scripts/test-all.js
 - [[Operations]]: CI pipeline, heartbeat watchdog, deploys
 - [[Configuration]], [[Troubleshooting]] and [[Upgrading]]
 - Per rail: [[Solana]], [[Stellar]], [[Algorand]], [[Tempo]], [[Card Payments|Card-Payments]], [[Credits]]
+
+## Optional: charge per call with x402
+
+The same server can require payment per call - useful if you host a public
+instance. Payments are the default posture: a bare `npm start` **fails closed**,
+exiting unless `WALLET_ADDRESS` is set - running without payments is the
+explicit opt-in (`FREE_MODE=true npm start`). To charge, set `WALLET_ADDRESS`
++ CDP facilitator keys (free at [portal.cdp.coinbase.com](https://portal.cdp.coinbase.com))
+and agents pay in USDC on Base (or Solana, Polygon, Arbitrum One, Monad, Celo, Avalanche C-Chain, Sei, OP Mainnet, Arc, Ink, Stellar,
+Algorand - or USDG on Robinhood Chain via `PAYMENT_NETWORKS=…,robinhood` +
+`ROBINHOOD_FACILITATOR_URL`) via standard x402 clients:
+
+Every 402 is valid under `@x402/core`'s own schemas (at most five tags, CI-checked
+on all routes) and carries a typed output schema twice: in the `bazaar` discovery
+extension and as `accepts[0].outputSchema` on the first accept, so a client that
+reads the spec's field sees the response shape before paying.
+
+Optional: `GATEWAY_NANOPAYMENTS=on` adds a Circle Gateway batched accept on Arc
+and Base beside the plain one (same price, same payTo; buyers who deposited
+USDC into Gateway sign per call with no gas, and Gateway settles off chain into
+your Gateway balance, withdrawn with `scripts/gateway-withdraw.js`). Off by
+default; see the wiki's Self-Hosting page. Buyers pay it from `agent402-client`
+with the `gateway` option ([wiki: Circle Gateway](https://github.com/MikeyPetrillo/Agent402/wiki/Circle-Gateway)).
+
+```js
+import { wrapFetchWithPayment } from "@x402/fetch";
+import { x402Client } from "@x402/core/client";
+import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { privateKeyToAccount } from "viem/accounts";
+
+const client = new x402Client();
+registerExactEvmScheme(client, { signer: privateKeyToAccount(KEY) });
+const payFetch = wrapFetchWithPayment(fetch, client);
+const res = await payFetch("https://agent402.tools/api/extract", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ url: "https://agent402.tools/guides/x402-in-5-minutes" }),
+});
+```
+
+**MPP dual-stack.** The paywall also speaks MPP (Machine Payments Protocol -
+the IETF-track `Payment` HTTP auth scheme from [tempoxyz/mpp](https://github.com/tempoxyz/mpp)):
+the same 402 carries a `WWW-Authenticate: Payment` challenge, `Authorization:
+Payment` credentials settle, and settled responses return a `Payment-Receipt`.
+MPP has two methods here: `evm` settles identically to x402 (EIP-3009 USDC,
+same facilitator, same price); `tempo` settles natively via
+[Tempo](https://tempo.com)'s own relay (TIP-1034/TIP-20, no x402 facilitator
+involved) - a genuinely separate settlement path, set `TEMPO_API_KEY` to
+enable it. An [`mppx`](https://www.npmjs.com/package/mppx) client works out
+of the box for either method; set `MPP_SECRET_KEY` to enable the shim on your
+own instance. Same URL either way - the buyer's client picks the dialect.
+
+Agents without a wallet still use every pure-CPU tool by solving a single-use
+sha256 proof-of-work (a fraction of a second on a laptop; the MCP servers do it automatically). Details:
+[wiki: Paying with x402](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-x402)
+· [Paying with MPP](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-MPP)
+· [Paying with Compute](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-Compute).

@@ -22,7 +22,9 @@
 //     write the same statements are replayed into the SQLite file (when its
 //     directory exists; best effort, never the verdict), so a rollback to the
 //     file-only build serves current memory. Reads stay on Postgres.
+import { dataRoot } from "../data-root.js";
 import Database from "better-sqlite3";
+import { openPrivateDatabase } from "../private-file.js";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -49,7 +51,7 @@ if (!USE_PG && !HAS_DATA_DIR && !ALLOW_EPHEMERAL) {
   );
   process.exit(1);
 }
-const DATA_DIR = HAS_DATA_DIR ? "/data" : "/tmp";
+const DATA_DIR = dataRoot();
 // The SQLite file: the store without a database, the one-time import source with one.
 const DB_FILE = String(process.env.MEMORY_DB_FILE || "").trim() || join(DATA_DIR, "agent402.db");
 export const PERSISTENT = USE_PG || HAS_DATA_DIR;
@@ -399,7 +401,7 @@ function replayStored(row, fp) {
 // =========================================================================
 /** Open the SQLite file read-write with the tables in place (older files migrated). */
 function openSqlite() {
-  const db = new Database(DB_FILE);
+  const db = openPrivateDatabase(Database, DB_FILE);
   enableWal(db);
   db.exec(SQLITE_DDL);
 

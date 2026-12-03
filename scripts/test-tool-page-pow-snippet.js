@@ -91,6 +91,25 @@ try {
     if (list.some((t) => t.slug === slug)) ok(withQuery.includes(slug), `/tools/${slug}: snippet sends the documented input as a query string`);
   }
 
+  // The quickstart's proof-of-work block is a command a reader can paste and
+  // run as printed: it is run here unchanged but for the host (the page
+  // names the public site), and it prints 200 and the tool's answer.
+  {
+    const { spawnSync } = await import("node:child_process");
+    const page = await (await fetch(`${BASE}/quickstart`)).text();
+    const block = (page.match(/<code id="qs-pow-run">([\s\S]*?)<\/code>/) || [])[1];
+    ok(!!block, "/quickstart carries the runnable proof-of-work command");
+    const command = decode(block || "");
+    ok(!/hand|your own solver|Find an integer nonce so/.test(command) && /^node -e '/m.test(command), "the block is a node command, not an instruction to write a solver");
+    const m = command.match(/node -e '([\s\S]*)'\s*$/);
+    ok(!!m && !m[1].includes("'"), "the command is one single-quoted argument with no quote inside it");
+    const PUBLIC = "https://agent402.tools";
+    ok((m?.[1] ?? "").split(PUBLIC).length - 1 === 2, "the command names the public site for the challenge and the call");
+    const run = spawnSync(process.execPath, ["-e", (m?.[1] || "").split(PUBLIC).join(BASE)], { encoding: "utf8", timeout: 60_000 });
+    const out = String(run.stdout || "").trim();
+    ok(run.status === 0 && out.startsWith("200 ") && out.includes("b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"), `the quickstart command, run as printed, answers 200 with the sha256 of its input (${out.slice(0, 120)}${run.stderr ? ` / ${String(run.stderr).slice(0, 200)}` : ""})`);
+  }
+
   console.log(`\n${pass} passed (${list.length} GET proof-of-work snippets sent)`);
   proc.kill("SIGKILL");
   process.exit(0);

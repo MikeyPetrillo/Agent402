@@ -98,9 +98,9 @@ function rankedRows(snapshot, walletAddress, limit = HTML_ROWS) {
 const SOLANA_ROWS = 12;
 export function solanaSectionHtml(sol) {
   if (!sol || !Array.isArray(sol.rows)) return "";
-  // inboundTransfers is the field's name; callsSettled is its deprecated alias
-  // and is read only as a fallback for a board built before the rename.
-  const transfersOf = (r) => Number(r.inboundTransfers ?? r.callsSettled) || 0;
+  // inboundTransfers is the field's name, set on every row when the board is
+  // read (solana-leaderboard.js); the API's callsSettled alias is not read here.
+  const transfersOf = (r) => Number(r.inboundTransfers) || 0;
   const rows = sol.rows.filter((r) => !r.self && transfersOf(r) > 0).slice(0, SOLANA_ROWS);
   const hostOf = (u) => { try { return new URL(u).host; } catch { return String(u || ""); } };
   const body = rows.length ? rows.map((r, i) => {
@@ -199,15 +199,15 @@ export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress,
   const faqs = [
     {
       q: "How is the x402 leaderboard calculated?",
-      a: "Sellers are discovered from the x402 Bazaar discovery listing plus Agent402's own crawl, their payTo addresses are read from their x402 manifests, and settlement transfers to those addresses are aggregated from Base event logs via eth_getLogs. A transfer counts when it matches a price that seller advertises, up to a price-match ceiling; a transfer matching none of their published prices is held to a lower per-call ceiling, so treasury movements, gift cards and stablecoin conversions do not inflate a seller. That ceiling used to be the whole rule, which made a seller priced just above it invisible here rather than ranked low. The snapshot refreshes " + leaderboardCadence() + " and the raw JSON is free at /api/leaderboard.",
+      a: "Sellers are discovered from the x402 Bazaar discovery listing plus Agent402's own crawl, their payTo addresses are read from their x402 manifests, and settlement transfers to those addresses are aggregated from Base event logs via eth_getLogs. A transfer counts when it matches a price that seller advertises, up to a price-match ceiling; a transfer matching none of their published prices is held to a lower per-call ceiling, so treasury movements, gift cards and stablecoin conversions do not inflate a seller. The snapshot refreshes " + leaderboardCadence() + " and the raw JSON is free at /api/leaderboard.",
     },
     {
       q: "Why is Agent402 excluded from its own leaderboard?",
-      a: "The table above excludes our own wallet, the same filter /api/leaderboard applies with include=external. An index that ranks itself first is not evidence of anything, so the neutral view excludes the operator by default. Our own figures are published separately in the panel below the table, read from our sales ledger and counting outside buyers only.",
+      a: "The table above excludes our own wallet, the same filter /api/leaderboard applies with include=external: an index that ranks itself first is not evidence of anything. Our own figures are published separately in the panel below the table, read from our sales ledger and counting outside buyers only.",
     },
     {
       q: "Can the leaderboard be gamed by self-dealing?",
-      a: "Volume alone, yes - paying yourself inflates totalUsd for free. That is exactly why each row also carries unique buyers and an organic ratio of buyers to calls. A seller with thousands of calls from two wallets reads very differently from one with hundreds of calls from hundreds of wallets, and both are visible here rather than averaged away.",
+      a: "Volume alone, yes: paying yourself inflates totalUsd for free. So each row also carries unique buyers and an organic ratio of buyers to calls, and thousands of calls from two wallets read very differently from hundreds of calls from hundreds of wallets.",
     },
   ];
 
@@ -245,7 +245,7 @@ export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress,
       <div class="lb-2col" style="display:grid;grid-template-columns:1.15fr .85fr;gap:50px;align-items:start;">
         <div>
           <h1 class="lb-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.95;margin:0 0 22px;color:var(--ink);">The <span style="color:var(--accent);">x402</span> seller leaderboard</h1>
-          <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 18px;">The x402 sellers we can crawl, ranked by <strong style="color:var(--ink);font-weight:700;">real Base USDC settled on chain</strong>, read from event logs, refreshed ${leaderboardCadence()} and free to query. The table below is the head of the board, and says how many rows of how many it is showing.</p>
+          <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 18px;">The x402 sellers we can crawl, ranked by <strong style="color:var(--ink);font-weight:700;">real Base USDC settled on chain</strong>, read from event logs, refreshed ${leaderboardCadence()} and free to query.</p>
           <p style="font-size:var(--fs-base);line-height:1.6;color:var(--faint);margin:0 0 24px;">Agent402 is excluded from this ranking by default; our own figures are published separately below.</p>
           ${partialNote ? `<p style="font-size:var(--fs-sm);font-family:var(--font-mono);color:var(--accent);max-width:76ch;margin:0 0 20px;">${esc(partialNote)}</p>` : ""}
           <div style="display:flex;flex-wrap:wrap;gap:11px;">
@@ -268,7 +268,7 @@ ${standingBand(standing || {})}
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
     <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">Ranked by USDC settled.</h2>
     <div class="ml-meta" style="margin:10px 0 16px;"><span>${esc(windowLabel)} window</span><span>top ${rows.length} of ${fmtNum(boardRows)} ranked rows</span><span>include=external</span></div>
-    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 26px;">Volume alone can be manufactured by paying yourself, so every row also carries distinct paying wallets and an organic ratio of buyers to calls. A thousand calls from two wallets reads very differently from a thousand from four hundred.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 26px;">Volume alone can be manufactured by paying yourself, so every row also carries distinct paying wallets and an organic ratio of buyers to calls.</p>
     ${hasData ? leaderboardChartHtml(snapshot, walletAddress) : ""}
     <div class="lb-scroll" style="border:1px solid var(--hairline);background:var(--panel);overflow-x:auto;">
       <div class="lb-head" style="display:grid;grid-template-columns:36px 1fr 100px 80px 64px 78px 64px;gap:12px;padding:12px 18px;min-width:820px;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--on-panel-faint);border-bottom:1.5px solid var(--panel-rule-2);white-space:nowrap;"><span>#</span><span>seller · payTo</span><span style="text-align:right;">usdc settled</span><span style="text-align:right;">calls</span><span style="text-align:right;">buyers</span><span style="text-align:right;">avg ticket</span><span style="text-align:right;">organic</span></div>

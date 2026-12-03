@@ -4,7 +4,7 @@
 // so this installs the current SDK into a scratch dir and drives it for real.
 // Needs a running Agent402 server (AGENT402_BASE_URL, default :3000).
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, copyFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, copyFileSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,11 @@ const dir = mkdtempSync(join(tmpdir(), "a402-oa-sdk-"));
 writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "oa-sdk-check", private: true, type: "module" }));
 execFileSync("npm", ["install", "--silent", "--ignore-scripts", "--no-audit", "--no-fund", "@openai/agents@latest"], { cwd: dir, stdio: "inherit" });
 copyFileSync(join(here, "index.js"), join(dir, "adapter.mjs"));
+// Every other module the package ships beside index.js (its package.json
+// "files"), so the copy resolves its own imports as the installed package does.
+for (const f of JSON.parse(readFileSync(join(here, "package.json"), "utf8")).files || []) {
+  if (f.endsWith(".js") && f !== "index.js") copyFileSync(join(here, f), join(dir, f));
+}
 
 const { agent402Tools } = await import(join(dir, "adapter.mjs"));
 const { Agent } = await import(join(dir, "node_modules", "@openai", "agents", "dist", "index.mjs")).catch(() => import(join(dir, "node_modules", "@openai", "agents", "dist", "index.js")));

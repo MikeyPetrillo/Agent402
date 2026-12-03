@@ -11,8 +11,10 @@
 //   network   the network that price is for, by its public name
 //   how       one sentence that holds on every accept
 //   quote     on a route quoted from its body: the model the caller named,
-//             the request size and the output cap the caller sent. Only the
-//             caller's own inputs and the total; no rate, cost or markup.
+//             the request size and the output cap the caller sent, and what
+//             the tool's own quote read from that body (its `quoteBasis`:
+//             characters, units, a tier or depth word). Only the caller's
+//             own inputs and the total; no rate, cost or markup.
 //   noWallet  on a proof-of-work tool: the free path and where its flow is
 //   docs, howToPay, mcp   the index, the pay section of /agents.md, and the
 //             hosted connector
@@ -41,13 +43,34 @@ const positiveInt = (v) => (Number.isSafeInteger(v) && v > 0 ? v : null);
 
 /** What the quote was computed from, in the caller's own terms. `input` is the
  *  object the handler would be served; `requestBytes` the request's length. */
-export function quoteInputs(input, requestBytes) {
+export function quoteInputs(input, requestBytes, basis = null) {
   const out = {};
   if (typeof input?.model === "string" && MODEL_RE.test(input.model)) out.model = input.model;
   const bytes = positiveInt(Number(requestBytes));
   if (bytes) out.requestBytes = bytes;
-  const cap = positiveInt(input?.max_tokens) ?? positiveInt(input?.max_completion_tokens) ?? positiveInt(input?.max_output_tokens);
+  const cap = positiveInt(input?.max_tokens) ?? positiveInt(input?.max_completion_tokens) ?? positiveInt(input?.max_output_tokens) ?? positiveInt(input?.generationConfig?.maxOutputTokens);
   if (cap) out.maxOutputTokens = cap;
+  return { ...out, ...quoteBasis(basis) };
+}
+
+// What a quoted tool says its quote read from the caller's body (its
+// `quoteBasis(input)`): counts and short option words only, so no text the
+// caller sent is echoed and the block stays inside its byte budget.
+const BASIS_KEY_RE = /^[a-z][A-Za-z]{0,23}$/;
+const BASIS_WORD_RE = /^[a-z0-9][a-z0-9-]{0,23}$/;
+const BASIS_RESERVED = new Set(["model", "requestBytes", "maxOutputTokens"]);
+export const MAX_BASIS_KEYS = 4;
+/** The fields of a tool's quote basis that are safe to state: at most
+ *  MAX_BASIS_KEYS, each a positive integer or a short lowercase word. */
+export function quoteBasis(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const k of Object.keys(raw)) {
+    if (Object.keys(out).length >= MAX_BASIS_KEYS) break;
+    if (!BASIS_KEY_RE.test(k) || BASIS_RESERVED.has(k)) continue;
+    const v = raw[k];
+    if (positiveInt(v) || (typeof v === "string" && BASIS_WORD_RE.test(v))) out[k] = v;
+  }
   return out;
 }
 

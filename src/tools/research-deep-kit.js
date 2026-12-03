@@ -10,8 +10,8 @@
 // deterministic (LLM + live web) → WALLET_ONLY, lenient
 // NETWORK test set, never cached (the web moves). Gated on OPENROUTER_API_KEY
 // (503 without it), independent of Stripe keys.
-import { completeSynthesis, proseOf, reportChat, costOf, textOf } from "../report-synthesis.js";
-import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_MATERIAL_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
+import { completeSynthesis, proseOf, reportChat, costOf, textOf, reportReasoning } from "../report-synthesis.js";
+import { checkReportGrounding, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, nameWithholder, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
 import { fetchOpenRouter, throwUpstreamError, RERANK_MODEL, bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { extractArticle } from "./extract.js";
 import { stepProgress } from "../job-progress.js";
@@ -23,6 +23,8 @@ import { notChargedHere } from "../not-charged.js";
 // account provider-blocked (matches every gateway tier). Never throws.
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
+import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
+
 const RERANK_URL = "https://openrouter.ai/api/v1/rerank";
 
 // Models: all already in the gateway's live-catalog guard tables (gemini flex
@@ -31,7 +33,9 @@ const M = {
   plan: "google/gemini-3.1-flash-lite",  // cheap planner (2.5-flash-lite expires upstream 2026-10-20)
   ground: "google/gemini-3.6-flash",     // grounded search + read; reasons by default, so the call passes reasoning:low
   synthStd: "anthropic/claude-sonnet-5", // circuit-breaker downgrade only (see below)
-  synthPrem: "anthropic/claude-opus-5",  // synthesis on ALL tiers
+  // Synthesis on ALL tiers: the shared report model, decided per call by the
+  // private table's row for it (src/report-synth-model.js).
+  get synthPrem() { return reportSynthModel(); },
 };
 
 // synthMaxTokens carries GENEROUS headroom over the word target, because the
@@ -49,17 +53,17 @@ const M = {
 // product is top-quality too. Tiers differentiate by research breadth
 // (searches/sources/length), not model.
 export const RESEARCH_TIERS = {
-  "research": { price: "$0.60", maxUpstreamUsd: 0.35, subQ: 3, searches: 3, topK: 15, bodies: 5, synth: M.synthPrem, synthMaxTokens: 6000, words: "~1,500" },
-  "research-pro": { price: "$0.85", maxUpstreamUsd: 0.5, subQ: 6, searches: 8, topK: 30, bodies: 8, synth: M.synthPrem, synthMaxTokens: 8800, words: "~2,200" },
-  "research-max": { price: "$1.10", maxUpstreamUsd: 0.65, subQ: 12, searches: 12, topK: 40, bodies: 10, synth: M.synthPrem, synthMaxTokens: 11200, words: "~2,800" },
+  "research": { price: "$0.60", maxUpstreamUsd: 0.35, subQ: 3, searches: 3, topK: 15, bodies: 5, synthMaxTokens: 6000, words: "~1,500" },
+  "research-pro": { price: "$0.85", maxUpstreamUsd: 0.5, subQ: 6, searches: 8, topK: 30, bodies: 8, synthMaxTokens: 8800, words: "~2,200" },
+  "research-max": { price: "$1.10", maxUpstreamUsd: 0.65, subQ: 12, searches: 12, topK: 40, bodies: 10, synthMaxTokens: 11200, words: "~2,800" },
   // Market / competitor brief: the research pipeline with a competitive-
   // intelligence PLAN frame and a fixed brief structure (thesis product #3).
-  "market-brief": { price: "$0.85", maxUpstreamUsd: 0.5, subQ: 6, searches: 8, topK: 30, bodies: 8, synth: M.synthPrem, synthMaxTokens: 8800, words: "~2,200",
+  "market-brief": { price: "$0.85", maxUpstreamUsd: 0.5, subQ: 6, searches: 8, topK: 30, bodies: 8, synthMaxTokens: 8800, words: "~2,200",
     planFrame: "You are a competitive-intelligence analyst planning a MARKET / COMPETITOR BRIEF. Cover, across the sub-questions: how the market is defined and sized; the key players and what each offers; pricing and packaging; recent moves (funding, launches, M&A, partnerships, exits); how the players differentiate and what switching costs exist; risks, regulation and open questions.",
     synthFrame: "Structure the brief as: MARKET AT A GLANCE (definition, size/growth only where sourced), KEY PLAYERS (one short grounded paragraph or bullet per player: what it does, who it serves, pricing where sourced), RECENT MOVES, HOW THEY DIFFER (positioning, moat, switching costs), RISKS & OPEN QUESTIONS, BOTTOM LINE (2-4 sentences). Only include a player or a number the sources support." },
 };
 // Models this kit routes to — exported so the live-catalog guard checks them.
-export const RESEARCH_MODELS = [M.plan, M.ground, M.synthStd, M.synthPrem];
+export const RESEARCH_MODELS = [M.plan, M.ground, M.synthStd, ...REPORT_SYNTH_MODELS];
 
 const MAX_QUERY_CHARS = 2000;
 // Page bodies for the top-ranked sources: the synthesis used to see 500-char
@@ -94,7 +98,8 @@ async function readBodies(sources, n, fetchBody = extractArticle) {
 // which sources the prose actually cites - `sources_cited` used to be the
 // LISTED count. Numeric claims: a sentence carrying [n] and a number whose
 // digits appear in neither source n's text nor the sub-answers is recorded
-// in meta (never silently rewritten).
+// in meta (never silently rewritten). A page's title is its publisher's
+// words about the page, not its text: it supports no number.
 export function auditCitations(prose, sources, subAnswersText = "") {
   const max = sources.length;
   const cited = new Set();
@@ -111,9 +116,10 @@ export function auditCitations(prose, sources, subAnswersText = "") {
   const pool = norm(subAnswersText);
   for (const sent of out.split(/(?<=[.!?])\s+/)) {
     const tags = [...sent.matchAll(/\[(\d{1,3})\]/g)].map((m) => Number(m[1]));
-    const nums = [...sent.matchAll(/\$?\d[\d,]*(?:\.\d+)?%?/g)].map((m) => m[0]).filter((x) => x.replace(/\D/g, "").length >= 2);
+    // A citation marker is not a claim: [12] would read as the number 12.
+    const nums = [...sent.replace(/\[\d{1,3}\]/g, " ").matchAll(/\$?\d[\d,]*(?:\.\d+)?%?/g)].map((m) => m[0]).filter((x) => x.replace(/\D/g, "").length >= 2);
     if (!tags.length || !nums.length) continue;
-    const hay = tags.map((n) => norm(`${sources[n - 1]?.body || ""} ${sources[n - 1]?.snippet || ""} ${sources[n - 1]?.title || ""}`)).join(" ") + " " + pool;
+    const hay = tags.map((n) => norm(`${sources[n - 1]?.body || ""} ${sources[n - 1]?.snippet || ""}`)).join(" ") + " " + pool;
     const missing = nums.filter((x) => !hay.includes(norm(x).replace(/^\$/, "").replace(/%$/, "")));
     if (missing.length && unverified.length < 40) unverified.push({ sentence: sent.trim().slice(0, 240), numbers: [...new Set(missing)].slice(0, 6), sources: tags });
   }
@@ -150,7 +156,7 @@ function makeResearchHandlerInner(tierSlug) {
     const planPrompt = `${t.planFrame || "You are a research planner."} Break this question into ${t.subQ} focused, non-overlapping web-search sub-questions that together fully answer it. Return ONLY a JSON object: {"sub_questions": ["…"], "outline": ["section titles for the final report"]}.\n\nQuestion: ${query}${focus.length ? `\nEmphasize: ${focus.join(", ")}` : ""}${recency !== "any" ? `\nPrefer sources from the last ${recency}.` : ""}`;
     let plan, planError = null;
     try {
-      const pd = await reportChat({ model: M.plan, messages: [{ role: "user", content: planPrompt }], max_tokens: 600, response_format: { type: "json_object" }, reasoning: { enabled: false } }, 45_000, user);
+      const pd = await reportChat({ model: M.plan, messages: [{ role: "user", content: planPrompt }], max_tokens: 600, response_format: { type: "json_object" }, reasoning: reportReasoning(M.plan) }, 45_000, user);
       spent += costOf(pd);
       plan = JSON.parse(textOf(pd) || "{}");
     } catch (e) {
@@ -232,8 +238,11 @@ function makeResearchHandlerInner(tierSlug) {
     // 4) SYNTHESIZE — cited long-form report. Downgrade to the cheaper model if
     // we've already spent past the tier's upstream cap (circuit breaker; the
     // fixed pipeline shape means this effectively never fires).
-    const synthModel = spent > t.maxUpstreamUsd ? M.synthStd : t.synth;
-    const sourceBlock = sources.map((s) => `[${s.n}] ${s.title} (${s.url})${s.body ? ` - FULL TEXT${s.bodyTruncated ? ` (first ${BODY_CHARS.toLocaleString("en-US")} of ${Number(s.bodyChars).toLocaleString("en-US")} chars)` : ""}` : " - EXCERPT ONLY (a short search snippet; the page says more than this)"}\n${quotedMaterial(`SOURCE [${s.n}]`, s.body || s.snippet)}`).join("\n\n");
+    const synthModel = spent > t.maxUpstreamUsd ? M.synthStd : M.synthPrem;
+    // A page's title and URL are its publisher's words: each sits inside the
+    // source's quoted block, and the copy of the prompt the grounding check
+    // reads withholds them (quotedSource).
+    const sourceBlockOf = (withheld) => sources.map((s) => `[${s.n}]${s.body ? ` FULL TEXT${s.bodyTruncated ? ` (first ${BODY_CHARS.toLocaleString("en-US")} of ${Number(s.bodyChars).toLocaleString("en-US")} chars)` : ""}` : " EXCERPT ONLY (a short search snippet; the page says more than this)"}\n${quotedSource(s, s.body || s.snippet, { withheld })}`).join("\n\n");
     // The search answers restate fetched pages, so they are quoted material too.
     const subAnswers = quotedMaterial("SUB-ANSWERS", good.map((r, i) => `Q${i + 1}: ${r.q}\n${stripInlineCites(r.answer)}`).join("\n\n"));
     // The model writes the PROSE only; we append the "## Sources" list in code
@@ -241,7 +250,7 @@ function makeResearchHandlerInner(tierSlug) {
     // every [n] title/url wastes output tokens (it truncated the list at [11]
     // of 13 in testing) and risks hallucinated URLs — the list we append is
     // always complete, correct, and matches the structured `sources` field.
-    const synthPrompt = `You are writing a research report that will be SOLD to a paying customer, so factual accuracy is paramount and fabrication is the worst possible failure. Answer: "${query}".
+    const promptOf = (sourceBlock) => `You are writing a research report that will be SOLD to a paying customer, so factual accuracy is paramount and fabrication is the worst possible failure. Answer: "${query}".
 
 === ABSOLUTE GROUNDING RULES (a fabricated or overstated fact fails the whole report) ===
 1. Use ONLY the information in the SUB-ANSWERS and SOURCES below. Treat them as your only knowledge on this topic.
@@ -250,15 +259,16 @@ function makeResearchHandlerInner(tierSlug) {
 4. PRECISION - do not overstate: state magnitudes, dates, and comparisons EXACTLY as the sources give them (if a source says "more than tripled", do not write "nearly quadrupled"; reproduce dates exactly as sourced). Do NOT add evaluative characterizations ("well-powered", "rigorous", "landmark", "well-conducted", "robust") unless a source explicitly makes that judgment. Present overlapping or uncertain ranges as uncertain, not as settled fact.
 5. STRUCTURE: only write a section or heading you can fill with grounded material - never create a heading (a region, subtopic, or comparison) you have no sources for and then leave it empty or padded.
 6. Where sources disagree or are silent, say so plainly. Being less specific is always better than stating something you cannot ground.
-8. ${QUOTED_MATERIAL_RULE}
+8. ${QUOTED_MATERIAL_RULE} ${SOURCE_METADATA_RULE}
 7. MATERIAL vs SUBJECT: what you were given is EVIDENCE COLLECTED, not the whole record. A source marked EXCERPT ONLY is a search snippet - you have a fragment of that page. If something is missing from the material, write "the material provided here does not include X" - NEVER "X is not disclosed", "unclear", "unexplained" or "could not be determined", and never list a gap in the material as a risk or a finding about the subject. Reserve those words for a FULL TEXT source that addresses the point and says it is unknown. Put unresolved gaps in one short "Not covered by the material" note at the end, not in the analysis.
 
 ${t.synthFrame ? `${t.synthFrame}\n\n` : ""}Write a thorough, well-structured, well-organized report of up to ${t.words} words${outline.length && !t.synthFrame ? `, following this outline where the material supports it: ${outline.join("; ")}` : ""}. Open with a short, direct answer to the question (the key takeaway in 2-3 sentences), then develop it. Go BEYOND summarizing each source in turn: compare and reconcile what the sources say, weigh the strength and limits of the evidence, draw out the implications, and make the trade-offs and disagreements explicit - this analytical synthesis is what the report is being paid for. Do NOT pad toward the word count with invented specifics - a shorter fully-grounded report is the goal, and the length is a ceiling, not a target. Prioritize COMPLETING the report (finish your final sentence and closing paragraph) over length. Do NOT write a "Sources" or "References" section - a complete source list is appended automatically, so end with your final analytical paragraph.\n\n=== SUB-ANSWERS ===\n${subAnswers}\n\n=== SOURCES ===\n${sourceBlock}`;
+    const synthPrompt = promptOf(sourceBlockOf(false));
     // reasoning OFF: the synthesis models (Claude Sonnet/Opus) reason by
     // default, and reasoning tokens would eat the max_tokens budget before the
     // report is written (smoke test 2026-08-20: a 76-char "I'll write the
     // report now…" stub that still 200'd). We want every token on the report.
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: synthModel, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: synthModel, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(synthModel) }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     const prose0 = proseOf(sd, cutShort);
     if (!prose0) throw bad(`Synthesis produced no report.${notChargedHere()}`, 502);
@@ -266,11 +276,12 @@ ${t.synthFrame ? `${t.synthFrame}\n\n` : ""}Write a thorough, well-structured, w
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     const prose = sanitizeReportProse(audit.prose, sources);
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const grounding = checkReportGrounding(prose, synthPrompt);
+    const wh = nameWithholder();
+    const grounding = checkReportGrounding(prose, promptOf(sourceBlockOf(wh)), { withheldNames: wh.names });
     // Append the complete, deterministic source list from the structured array
     // (the model was told not to write one). Always complete and correct, never
     // truncated by the token budget.
-    const sourceList = sources.map((s) => `[${s.n}] ${s.title}${s.body ? "" : " (excerpt only)"} - ${s.url}`).join("\n");
+    const sourceList = sources.map((s) => sourceLine(s, s.body ? "" : " (excerpt only)")).join("\n");
     const report = sourceList ? `${prose}\n\n## Sources\n${sourceList}` : prose;
 
     const meta = { disclaimer: "Research assembled from public sources and summarized by a model. Not investment, legal or professional advice. Check the cited sources before relying on any figure.", tier: tierSlug, searches_run: good.length, sources_consulted: byUrl.size, sources_listed: sources.length, sources_cited: audit.cited.length, sources_with_full_text: sources.filter((s) => s.body).length,
@@ -323,21 +334,21 @@ export const RESEARCH_DEEP_TOOLS = [
     route: "POST /v1/research/pro", name: "Deep research report - PRO (premium synthesis)", slug: "research-pro", category: "llm", price: RESEARCH_TIERS["research-pro"].price,
     description: "The deeper research tier: more sub-questions, more grounded searches, wider reranked source set, and a premium (Claude Opus class) synthesis into a ~2,200-word cited report with structured findings. For questions worth a real dossier. USDC or card (Stripe). Not cached. Information, not investment advice.",
     tags: ["llm", "research", "web-search", "grounded", "citations", "deep-research", "agent", "premium"],
-    discovery: { bodyType: "json", input: EXAMPLE, inputSchema: SCHEMA, output: { example: { ...OUT_EXAMPLE, meta: { ...OUT_EXAMPLE.meta, tier: "research-pro", synthesis_model: "anthropic/claude-opus-5" } } } },
+    discovery: { bodyType: "json", input: EXAMPLE, inputSchema: SCHEMA, output: { example: { ...OUT_EXAMPLE, meta: { ...OUT_EXAMPLE.meta, tier: "research-pro", synthesis_model: "anthropic/claude-opus-5.5" } } } },
     handler: makeResearchHandler("research-pro"),
   },
   {
     route: "POST /v1/research/max", name: "Deep research report - MAX (exhaustive)", slug: "research-max", category: "llm", price: RESEARCH_TIERS["research-max"].price,
     description: "The exhaustive tier: up to a dozen sub-questions and grounded searches, the widest reranked source set, premium synthesis into a ~2,800-word cited report with a full source table. Our most thorough single-call research report. USDC or card (Stripe). Not cached. Information, not investment advice.",
     tags: ["llm", "research", "web-search", "grounded", "citations", "deep-research", "agent", "premium"],
-    discovery: { bodyType: "json", input: EXAMPLE, inputSchema: SCHEMA, output: { example: { ...OUT_EXAMPLE, meta: { ...OUT_EXAMPLE.meta, tier: "research-max", synthesis_model: "anthropic/claude-opus-5" } } } },
+    discovery: { bodyType: "json", input: EXAMPLE, inputSchema: SCHEMA, output: { example: { ...OUT_EXAMPLE, meta: { ...OUT_EXAMPLE.meta, tier: "research-max", synthesis_model: "anthropic/claude-opus-5.5" } } } },
     handler: makeResearchHandler("research-max"),
   },
   {
     route: "POST /v1/research/market-brief", name: "Market / competitor brief (grounded)", slug: "market-brief", category: "llm", price: RESEARCH_TIERS["market-brief"].price,
     description: "Name a market, category or company and get one cited, model-backed MARKET / COMPETITOR BRIEF: how the market is defined and sized, the key players and what each offers, pricing, recent moves, how they differ, risks and a bottom line - every claim from live web research with citations, nothing from memory. The research pipeline with a competitive-intelligence plan. USDC (x402/MPP) or card (Stripe). Not cached. Information, not investment advice.",
     tags: ["llm", "research", "web-search", "grounded", "citations", "deep-research", "agent", "premium"],
-    discovery: { bodyType: "json", input: EXAMPLE, inputSchema: SCHEMA, output: { example: { ...OUT_EXAMPLE, meta: { ...OUT_EXAMPLE.meta, tier: "market-brief", synthesis_model: "anthropic/claude-opus-5" } } } },
+    discovery: { bodyType: "json", input: EXAMPLE, inputSchema: SCHEMA, output: { example: { ...OUT_EXAMPLE, meta: { ...OUT_EXAMPLE.meta, tier: "market-brief", synthesis_model: "anthropic/claude-opus-5.5" } } } },
     handler: makeResearchHandler("market-brief"),
   },
 ];

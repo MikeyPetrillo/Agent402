@@ -36,7 +36,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**domain-intel**](https://agent402.tools/skills/domain-intel) | $0.008 | Full domain security + SEO intel: WHOIS, DNS, TLS, headers, tech stack, robots. |
 | [**ssl-audit**](https://agent402.tools/skills/ssl-audit) | $0.005 | TLS/SSL posture: live certificate inspection, HTTP security headers, and CAA DNS records. |
 | [**email-security**](https://agent402.tools/skills/email-security) | $0.006 | Full email auth posture: SPF, DMARC, DKIM, and a composite deliverability score. |
-| [**brand-protection**](https://agent402.tools/skills/brand-protection) | $0.014 | Is this domain legitimate? WHOIS age, DNS, scam/phishing search, and HTTP headers for a trust read. |
+| [**brand-protection**](https://agent402.tools/skills/brand-protection) | $0.013 | Is this domain legitimate? WHOIS age, DNS, scam/phishing search, and HTTP headers for a trust read. |
 | [**domain-age**](https://agent402.tools/skills/domain-age) | $0.003 | How old and legit is this domain? WHOIS registration, DNS resolution, and TLS certificate in one pass. |
 
 ## Web extraction & document intelligence (12)
@@ -46,13 +46,13 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**markdown-convert**](https://agent402.tools/skills/markdown-convert) | $0.003 | Markdown to HTML and back, with a diff of the round trip. |
 | [**text-analyze**](https://agent402.tools/skills/text-analyze) | $0.004 | Word and sentence stats, keyword extraction and an exact token count in one call. |
 | [**text-hygiene**](https://agent402.tools/skills/text-hygiene) | $0.009 | Turn dirty text (chat logs, scraped pages) into clean lines: stats, redaction, dedupe, sort, entities, keywords, readability. |
-| [**content-extraction**](https://agent402.tools/skills/content-extraction) | $0.017 | Turn arbitrary URLs and PDFs into clean structured text - articles, page metadata, PDF pages, OCR. |
+| [**content-extraction**](https://agent402.tools/skills/content-extraction) | $0.014 | Turn arbitrary URLs and PDFs into clean structured text - articles, page metadata, PDF pages, OCR. |
 | [**structured-scrape**](https://agent402.tools/skills/structured-scrape) | $0.009 | Pull structured data out of any page deterministically - articles, tables, elements by CSS selector. |
-| [**any-to-markdown**](https://agent402.tools/skills/any-to-markdown) | $0.014 | "I have a URL but it might be HTML, PDF, or an image - give me clean markdown either way." |
-| [**document-intel**](https://agent402.tools/skills/document-intel) | $0.019 | Turn any PDF or image URL into structured data - metadata, text, page ranges, OCR, barcodes. |
-| [**link-preview**](https://agent402.tools/skills/link-preview) | $0.007 | Turn a URL into a card-shaped preview - OpenGraph/Twitter metadata + normalized social image + thumbnail. |
+| [**any-to-markdown**](https://agent402.tools/skills/any-to-markdown) | $0.012 | "I have a URL but it might be HTML, PDF, or an image - give me clean markdown either way." |
+| [**document-intel**](https://agent402.tools/skills/document-intel) | $0.018 | Turn any PDF or image URL into structured data - metadata, text, page ranges, OCR, barcodes. |
+| [**link-preview**](https://agent402.tools/skills/link-preview) | $0.006 | Turn a URL into a card-shaped preview - OpenGraph/Twitter metadata + normalized social image + thumbnail. |
 | [**pdf-pipeline**](https://agent402.tools/skills/pdf-pipeline) | $0.007 | Full PDF pipeline - metadata, markdown conversion, and first-page extraction in one call. |
-| [**url-inspector**](https://agent402.tools/skills/url-inspector) | $0.004 | Quick URL health + metadata - parse the structure, verify reachability, and pull page metadata. |
+| [**url-inspector**](https://agent402.tools/skills/url-inspector) | $0.003 | Quick URL health + metadata - parse the structure, verify reachability, and pull page metadata. |
 | [**content-grade**](https://agent402.tools/skills/content-grade) | $0.004 | Grade a page's content quality - extract the readable content then analyze keyword density. |
 | [**document-brief**](https://agent402.tools/skills/document-brief) | $0.031 | Metadata, an AI-written summary, and a preview of the opening pages of a PDF - understand what a document says without reading the whole thing. |
 
@@ -60,9 +60,9 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 
 | Pack | Price | What it solves |
 |---|---|---|
-| [**seo-audit**](https://agent402.tools/skills/seo-audit) | $0.009 | Can search engines and AI crawlers index this page? Reachability, TLS, robots, sitemap, meta/OG, link graph. |
-| [**page-audit**](https://agent402.tools/skills/page-audit) | $0.008 | Full page SEO + security audit: content, metadata, HTTP headers, robots policy, and sitemap health. |
-| [**competitor-scan**](https://agent402.tools/skills/competitor-scan) | $0.007 | What's a competitor running? Tech stack, HTTP headers, WHOIS, and page metadata in one call. |
+| [**seo-audit**](https://agent402.tools/skills/seo-audit) | $0.008 | Can search engines and AI crawlers index this page? Reachability, TLS, robots, sitemap, meta/OG, link graph. |
+| [**page-audit**](https://agent402.tools/skills/page-audit) | $0.007 | Full page SEO + security audit: content, metadata, HTTP headers, robots policy, and sitemap health. |
+| [**competitor-scan**](https://agent402.tools/skills/competitor-scan) | $0.006 | What's a competitor running? Tech stack, HTTP headers, WHOIS, and page metadata in one call. |
 | [**status-snapshot**](https://agent402.tools/skills/status-snapshot) | $0.007 | "Is this site healthy, addressable, and crawlable - right now?" DNS → HTTP → headers → TLS → robots. |
 
 ## Finance (6)
@@ -70,11 +70,11 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | Pack | Price | What it solves |
 |---|---|---|
 | [**loan-comparison**](https://agent402.tools/skills/loan-comparison) | $0.006 | Compare loan offers with different rates and terms: payment, amortization, compound interest, NPV, IRR. |
-| [**financial-research**](https://agent402.tools/skills/financial-research) | $0.013 | SEC filings, XBRL company facts, insider filings and macro context for a single ticker. |
-| [**company-dossier**](https://agent402.tools/skills/company-dossier) | $0.03 | Raw company data in one call: financials, recent SEC filings, 90 days of insider trades and recent news results, each as its own answer (no written report). |
-| [**earnings-watch**](https://agent402.tools/skills/earnings-watch) | $0.012 | Has this company just reported? Newest SEC filings and recent coverage of analyst expectations. |
-| [**earnings-deep-dive**](https://agent402.tools/skills/earnings-deep-dive) | $0.026 | Everything before a company reports: latest financials, recent filings and fresh news in one pass. |
-| [**insider-alert**](https://agent402.tools/skills/insider-alert) | $0.008 | Insider buying/selling for a stock: Form 4 trades and recent SEC filings. |
+| [**financial-research**](https://agent402.tools/skills/financial-research) | $0.011 | SEC filings, XBRL company facts, insider filings and macro context for a single ticker. |
+| [**company-dossier**](https://agent402.tools/skills/company-dossier) | $0.028 | Raw company data in one call: financials, recent SEC filings, 90 days of insider trades and recent news results, each as its own answer (no written report). |
+| [**earnings-watch**](https://agent402.tools/skills/earnings-watch) | $0.011 | Has this company just reported? Newest SEC filings and recent coverage of analyst expectations. |
+| [**earnings-deep-dive**](https://agent402.tools/skills/earnings-deep-dive) | $0.025 | Everything before a company reports: latest financials, recent filings and fresh news in one pass. |
+| [**insider-alert**](https://agent402.tools/skills/insider-alert) | $0.007 | Insider buying/selling for a stock: Form 4 trades and recent SEC filings. |
 
 ## Macro & SEC (12)
 
@@ -82,9 +82,9 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 |---|---|---|
 | [**macro-economics**](https://agent402.tools/skills/macro-economics) | $0.024 | Pull the canonical US macro dataset - yield curve, CPI, unemployment, fed funds, Sahm rule. |
 | [**macro-context**](https://agent402.tools/skills/macro-context) | $0.028 | "Is the economic backdrop you're modeling against still current?" - refresh the macro snapshot. |
-| [**sec-filings-deep-dive**](https://agent402.tools/skills/sec-filings-deep-dive) | $0.027 | Full EDGAR picture of one company: filings, key financial time series, insider trades, full-text search. |
-| [**regulatory-watch**](https://agent402.tools/skills/regulatory-watch) | $0.021 | "Who just filed / bought / IPO'd?" - EDGAR full-text search, recent filings, Form 4s, a reference 13F holdings report, IPO calendar. |
-| [**ipo-watch**](https://agent402.tools/skills/ipo-watch) | $0.023 | What's going public? Recent S-1/IPO filings from EDGAR plus a web search for IPO news. |
+| [**sec-filings-deep-dive**](https://agent402.tools/skills/sec-filings-deep-dive) | $0.024 | Full EDGAR picture of one company: filings, key financial time series, insider trades, full-text search. |
+| [**regulatory-watch**](https://agent402.tools/skills/regulatory-watch) | $0.019 | "Who just filed / bought / IPO'd?" - EDGAR full-text search, recent filings, Form 4s, a reference 13F holdings report, IPO calendar. |
+| [**ipo-watch**](https://agent402.tools/skills/ipo-watch) | $0.021 | What's going public? Recent S-1/IPO filings from EDGAR plus a web search for IPO news. |
 | [**yield-dashboard**](https://agent402.tools/skills/yield-dashboard) | $0.01 | Current yield-curve snapshot: full Treasury curve, key spreads, and average rates. |
 | [**fixed-income-desk**](https://agent402.tools/skills/fixed-income-desk) | $0.013 | Read the rate environment and price a bond in one workflow: live Treasury curve, the 2s10s and 3M-10Y spreads, inflation context, then bond price and yield at current rates. |
 | [**inflation-check**](https://agent402.tools/skills/inflation-check) | $0.018 | Four dated US series in one call: CPI, fed funds, unemployment and the Sahm Rule recession indicator. |
@@ -105,19 +105,19 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 
 | Pack | Price | What it solves |
 |---|---|---|
-| [**market-brief**](https://agent402.tools/skills/market-brief) | $0.005 | Quick crypto snapshot: price for a coin, trending coins, and global market stats in one call. |
-| [**crypto-research**](https://agent402.tools/skills/crypto-research) | $0.031 | Live price, market structure, look-back return and risk statistics, trending status, global context, and news for a coin. |
-| [**crypto-dossier**](https://agent402.tools/skills/crypto-dossier) | $0.028 | Everything about a coin: live price, 90-day return and risk statistics, trending status, market context, news + top article. |
-| [**defi-protocol-scanner**](https://agent402.tools/skills/defi-protocol-scanner) | $0.02 | Due-diligence a DeFi protocol: live token price, market context, the token's supply and valuation profile, and recent news. |
-| [**defi-dashboard**](https://agent402.tools/skills/defi-dashboard) | $0.009 | DeFi overview: DeFi market cap and dominance, ETH price, Base gas, and global crypto stats. |
+| [**market-brief**](https://agent402.tools/skills/market-brief) | $0.005 | Quick crypto snapshot: checked price for a coin, trending coins, and global market structure in one call. |
+| [**crypto-research**](https://agent402.tools/skills/crypto-research) | $0.03 | Live price, market structure, look-back return and risk statistics, trending status, global context, and news for a coin. |
+| [**crypto-dossier**](https://agent402.tools/skills/crypto-dossier) | $0.027 | Everything about a coin: live price, 90-day return and risk statistics, trending status, market context, news + top article. |
+| [**defi-protocol-scanner**](https://agent402.tools/skills/defi-protocol-scanner) | $0.019 | Due-diligence a DeFi protocol: live token price, market context, the token's supply and valuation profile, and recent news. |
+| [**defi-dashboard**](https://agent402.tools/skills/defi-dashboard) | $0.009 | DeFi overview: DeFi's share of the market and its turnover, ETH price, Base gas, and global crypto structure. |
 | [**nft-portfolio**](https://agent402.tools/skills/nft-portfolio) | $0.005 | NFT + wallet snapshot: NFT holdings, native balance, and ETH price for an address. |
 | [**wallet-audit**](https://agent402.tools/skills/wallet-audit) | $0.004 | Full wallet review: balance, recent transactions, and metadata for a token the wallet holds. |
 | [**wallet-readiness**](https://agent402.tools/skills/wallet-readiness) | $0.003 | "Can this wallet pay right now?" USDC on Base + Solana, live Base gas, and an Onramp funding link. |
 | [**onchain-analyst**](https://agent402.tools/skills/onchain-analyst) | $0.030 | Ask Base anything in SQL - your query runs against indexed, decoded chain data. |
 | [**gas-optimizer**](https://agent402.tools/skills/gas-optimizer) | $0.003 | Find the cheapest gas: Base gas, Ethereum gas, Base fee estimate, and ETH price for USD conversion. |
-| [**tx-forensics**](https://agent402.tools/skills/tx-forensics) | $0.009 | Explain what an EVM transaction actually did: confirmation status, the raw transaction, decoded calldata with typed parameters, resolved function signature, and labeled counterparties. |
+| [**tx-forensics**](https://agent402.tools/skills/tx-forensics) | $0.008 | Explain what an EVM transaction actually did: confirmation status, the raw transaction, decoded calldata with typed parameters, resolved function signature, and labeled counterparties. |
 | [**cheapest-rail**](https://agent402.tools/skills/cheapest-rail) | $0.005 | Where should an agent transact this minute? Live gas across L2s, a fee estimate, and ETH spot. |
-| [**contract-audit**](https://agent402.tools/skills/contract-audit) | $0.021 | Triage a smart contract before an agent touches it: verified source, heuristic vulnerability scan, known-address check, selector resolution, and a read-only dry-run of the exact call. |
+| [**contract-audit**](https://agent402.tools/skills/contract-audit) | $0.02 | Triage a smart contract before an agent touches it: verified source, heuristic vulnerability scan, known-address check, selector resolution, and a read-only dry-run of the exact call. |
 
 ## Network, DevOps & API work (7)
 
@@ -145,7 +145,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**contact-verify**](https://agent402.tools/skills/contact-verify) | $0.003 | Verify an email is deliverable - syntax validation plus MX record check on the domain. |
 | [**entity-enrich**](https://agent402.tools/skills/entity-enrich) | $0.01 | A company name to its public records: Wikidata facts, the LEI legal-entity record and the SEC filer record, plus, when a domain is given, its registration, tech stack and favicon. |
 
-## Location & time (5)
+## Location & time (7)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -153,6 +153,8 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**location-intel**](https://agent402.tools/skills/location-intel) | $0.009 | Name a place and assemble the brief - coords, US county and state, weather, NWS alerts, seismic. |
 | [**trip-planner**](https://agent402.tools/skills/trip-planner) | $0.007 | Plan a multi-stop journey - resolve each stop, sum pairwise distances, add travel time, pull weather. |
 | [**weather-brief**](https://agent402.tools/skills/weather-brief) | $0.006 | Full weather briefing for a location: current conditions, 7-day forecast, and air quality. |
+| [**energy-weather**](https://agent402.tools/skills/energy-weather) | $0.016 | Weather in energy terms for a location: degree days, the seasonal outlook and 7-day solar PV and wind power forecasts. |
+| [**marine-weather**](https://agent402.tools/skills/marine-weather) | $0.007 | Marine weather for a point at sea: sea state, sea temperature and sea windows, the land forecast and today's daylight. |
 | [**locale-brief**](https://agent402.tools/skills/locale-brief) | $0.004 | "Can I reach this counterparty this week?" Country facts, this year's public holidays, working days left this week, and the local time right now. |
 
 ## Media & accessibility (2)
@@ -160,14 +162,14 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | Pack | Price | What it solves |
 |---|---|---|
 | [**media-pipeline**](https://agent402.tools/skills/media-pipeline) | $0.028 | "User uploaded a thing, normalize it before storing." Probe → decode → resize → thumbnail → convert. |
-| [**subtitle-pipeline**](https://agent402.tools/skills/subtitle-pipeline) | $0.03 | Audio URL to finished subtitles: transcribe the audio, emit SRT/WebVTT/JSON cues, and report length, reading time, and word count. |
+| [**subtitle-pipeline**](https://agent402.tools/skills/subtitle-pipeline) | $0.028 | Audio URL to finished subtitles: transcribe the audio, emit SRT/WebVTT/JSON cues, and report length, reading time, and word count. |
 
 ## Search & citations (3)
 
 | Pack | Price | What it solves |
 |---|---|---|
-| [**search-and-cite**](https://agent402.tools/skills/search-and-cite) | $0.093 | A cited answer to a question (model-backed) beside web and news results, then the top citation fetched and its entities extracted, so a claim can be traced to a page. |
-| [**article-digest**](https://agent402.tools/skills/article-digest) | $0.09 | Quick research brief on any topic - web search results plus an AI-generated answer. |
+| [**search-and-cite**](https://agent402.tools/skills/search-and-cite) | $0.091 | A cited answer to a question (model-backed) beside web and news results, then the top citation fetched and its entities extracted, so a claim can be traced to a page. |
+| [**article-digest**](https://agent402.tools/skills/article-digest) | $0.089 | Quick research brief on any topic - web search results plus an AI-generated answer. |
 | [**feed-watch**](https://agent402.tools/skills/feed-watch) | $0.005 | Monitor an RSS/Atom feed: parse it, read the top story in full, extract the keywords driving the cycle, and diff the item list against your last run to isolate what is new. |
 
 ---
@@ -193,3 +195,26 @@ Packs live in [`src/skills.js`](https://github.com/MikeyPetrillo/Agent402/blob/m
 - [[MCP Connector]] - how to wire the connector into Claude / Cline / any MCP-aware client
 - [[Getting Started]] - your first call (free, no wallet) in 60 seconds
 - [[x402-Index-and-Router]] - what Agent402 looks like inside the wider x402 ecosystem
+
+## Skill packs - 80+ multi-tool workflows
+
+For jobs that span several tools - "audit a domain", "diagnose deliverability",
+"work up a time-series", "peel an opaque blob" - Agent402 ships curated
+**skill packs**: ordered, typed sequences of tool calls with a Claude-ready
+prompt template. Callable as **MCP prompts** (`prompts/list` → `prompts/get { name, arguments }`)
+or plain HTTP at `GET /api/skill-packs/{slug}/prompt` (every slug is listed in the
+free JSON index at [`/api/skill-packs.json`](https://agent402.tools/api/skill-packs.json)).
+A task-shaped query to `catalog.search` (the hosted connector's search tool; the older `search_tools` name still works as an alias) returns the matching pack alongside individual tools.
+
+| Featured pack | Chains | Use it for |
+|---|---|---|
+| [`security-audit`](https://agent402.tools/skills/security-audit) | cert-transparency · dns-lookup · spf-check · dmarc-check · http-headers · tls-cert · tech-stack | Domain security posture |
+| [`trend-analysis`](https://agent402.tools/skills/trend-analysis) | us-macro-series · stats-summary · moving-average · linear-regression · outliers · correlation · forecast-eval | Quant workup on any time series |
+| [`structured-scrape`](https://agent402.tools/skills/structured-scrape) | extract · render · html-select · html-table · html-strip · html-links · html-meta | Deterministic scraping decision tree |
+| [`decode-blob`](https://agent402.tools/skills/decode-blob) | jwt-decode · gunzip · brotli-decompress · base64 · hex · json-format · hash | Identify and peel any opaque string |
+| [`forecasting-bake-off`](https://agent402.tools/skills/forecasting-bake-off) | us-macro-series · forecast-eval · forecast-naive · forecast-ses · forecast-holt · forecast-holt-winters | Rank 4 forecasters by RMSE, pick the winner |
+| [`document-intel`](https://agent402.tools/skills/document-intel) | pdf-info · pdf-to-markdown · pdf-extract-pages · image-ocr · barcode-decode · pdf-merge · images-to-pdf | PDF/OCR/barcode pipeline |
+| [`status-snapshot`](https://agent402.tools/skills/status-snapshot) | dns-lookup · http-check · http-headers · tls-cert · robots-check | One-shot service-health sweep |
+
+All 80+ packs at [`/skills`](https://agent402.tools/skills) · JSON index at [`/api/skill-packs.json`](https://agent402.tools/api/skill-packs.json) ·
+on MCP the packs appear under `prompts/list` so any MCP-aware client picks them up automatically.

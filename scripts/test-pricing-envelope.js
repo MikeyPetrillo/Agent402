@@ -30,6 +30,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3095;
@@ -38,7 +39,6 @@ const BASE = `http://127.0.0.1:${PORT}`;
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); try { proc.kill("SIGKILL"); } catch {} process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
   cwd: ROOT,
@@ -47,10 +47,20 @@ const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
 });
 
 try {
-  for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   const res = await fetch(`${BASE}/api/pricing`);
   ok(res.status === 200, `/api/pricing → 200 (got ${res.status})`);
+  // The canonical address rides a Link header: the server's own BASE_URL,
+  // the same on a request with a query string.
+  {
+    const want = /^<(https?:\/\/[^>]+)\/api\/pricing>; rel="canonical"$/;
+    const link = String(res.headers.get("link") || "");
+    const withQuery = await fetch(`${BASE}/api/pricing?utm_source=x&page=2`);
+    const linkQ = String(withQuery.headers.get("link") || "");
+    const selfBase = (await withQuery.json()).baseUrl;
+    ok(want.test(link) && linkQ === link && link === `<${selfBase}/api/pricing>; rel="canonical"`, `/api/pricing names its canonical address (its own baseUrl) in a Link header, query or not (${link || "none"})`);
+  }
   ok((res.headers.get("content-type") || "").includes("application/json"), "content-type is application/json");
   const body = await res.json();
 

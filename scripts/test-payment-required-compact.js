@@ -36,6 +36,7 @@ import {
 import { HEADER_NOTE_KEY, withoutPaymentRequired } from "../src/payment-required-body.js";
 import { CORS_DEFAULT_ALLOW_HEADERS } from "../src/cors.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, proc = null, facilitator = null;
 const serverLog = [];
@@ -64,7 +65,7 @@ const FULL = {
     { ...evm("eip155:8453"), scheme: "upto", extra: { name: "USD Coin", version: "2", assetTransferMethod: "permit2", facilitatorAddress: "0x" + "c".repeat(40) } },
     { scheme: "exact", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", amount: "10000", asset: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", payTo: "S".repeat(44), maxTimeoutSeconds: 300, extra: { feePayer: "F".repeat(44) } },
     { scheme: "exact", network: "stellar:pubnet", amount: "100000", asset: "C".repeat(56), payTo: "G".repeat(56), maxTimeoutSeconds: 300, extra: { areFeesSponsored: true } },
-    { scheme: "exact", network: "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k", amount: "10000", asset: "31566704", payTo: "A".repeat(58), maxTimeoutSeconds: 300, extra: { tag: "x402-global-challenge", feePayer: "Z".repeat(58) } },
+    { scheme: "exact", network: "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k", amount: "10000", asset: "31566704", payTo: "A".repeat(58), maxTimeoutSeconds: 300, extra: { feePayer: "Z".repeat(58) } },
     { ...evm("eip155:8453"), extra: { name: "GatewayWalletBatched", version: "1", verifyingContract: "0x" + "7".repeat(40) } },
     { ...evm("eip155:5042"), extra: { name: "GatewayWalletBatched", version: "1", verifyingContract: "0x" + "7".repeat(40) } },
   ],
@@ -219,8 +220,7 @@ const boundBase = async (child) => {
   return port ? `http://127.0.0.1:${port}` : null;
 };
 const waitUp = async (base) => {
-  for (let i = 0; i < 240; i++) { try { if ((await fetch(`${base}/health`)).ok) return true; } catch { /* booting */ } await sleep(500); }
-  return false;
+  return waitUntil(async () => { try { return (await fetch(`${base}/health`)).ok; } catch { return false; /* booting */ } }, { deadlineMs: 120_000, stepMs: 500 });
 };
 
 const GW = JSON.stringify({ model: "openai/gpt-5", max_tokens: 300, messages: [{ role: "user", content: "Reply with the single word: settled" }] });
@@ -259,7 +259,7 @@ function projected(doc) {
   const add = [
     { scheme: "exact", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", amount: b.amount, asset: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", payTo: "S".repeat(44), maxTimeoutSeconds: 300, extra: { feePayer: "F".repeat(44), transactionVersions: [0, 1] } },
     { scheme: "exact", network: "stellar:pubnet", amount: b.amount + "0", asset: "C".repeat(56), payTo: "G".repeat(56), maxTimeoutSeconds: 300, extra: { areFeesSponsored: true } },
-    { scheme: "exact", network: "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k", amount: b.amount, asset: "31566704", payTo: "A".repeat(58), maxTimeoutSeconds: 300, extra: { tag: "x402-global-challenge", feePayer: "Z".repeat(58) } },
+    { scheme: "exact", network: "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k", amount: b.amount, asset: "31566704", payTo: "A".repeat(58), maxTimeoutSeconds: 300, extra: { feePayer: "Z".repeat(58) } },
     { ...b, network: "eip155:5042", asset: "0x3600000000000000000000000000000000000000", extra: { name: "USDC", version: "2" } },
     { ...b, extra: { name: "GatewayWalletBatched", version: "1", verifyingContract: "0x" + "7".repeat(40) } },
     { ...b, network: "eip155:5042", extra: { name: "GatewayWalletBatched", version: "1", verifyingContract: "0x" + "7".repeat(40) } },

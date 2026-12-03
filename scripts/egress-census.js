@@ -25,6 +25,7 @@ import { spawn } from "node:child_process";
 import { writeFileSync, readFileSync, unlinkSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 // Vendors that bill per request, and the env var that makes them reachable.
 const METERED = [
@@ -158,10 +159,11 @@ child.stderr.on("data", (d) => { childLog += d; });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const BOOT_TIMEOUT_S = Number(process.env.CENSUS_BOOT_TIMEOUT_S || 120);
 let up = false;
-for (let i = 0; i < BOOT_TIMEOUT_S && !up; i++) {
-  if (child.exitCode !== null) break;   // died - stop waiting on a corpse
-  try { await fetch(`http://127.0.0.1:${PORT}/health`); up = true; } catch { await wait(1000); }
-}
+await waitUntil(async () => {
+  if (child.exitCode !== null) return true;   // died - stop waiting on a corpse
+  try { await fetch(`http://127.0.0.1:${PORT}/health`); up = true; } catch { /* booting */ }
+  return up;
+}, { deadlineMs: BOOT_TIMEOUT_S * 1000, stepMs: 1000 });
 if (!up) {
   child.kill("SIGKILL");
   console.error(`server never came up (waited ${BOOT_TIMEOUT_S}s, exitCode=${child.exitCode})`);

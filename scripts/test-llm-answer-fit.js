@@ -8,7 +8,7 @@
 process.env.POSTHOG_TEST_CAPTURE = "1";
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import {
-  TIERS, LLM_GATEWAY_TOOLS, MARGIN, meteredQuoteUsd, validateRequest, tierAllows, reasoningProfile, worstCaseUpstreamCost,
+  TIERS, LLM_GATEWAY_TOOLS, marginBudgetUsd, meteredQuoteUsd, validateRequest, tierAllows, reasoningProfile, worstCaseUpstreamCost,
   smallBudgetEffort, smallBudgetThreshold, fitEffortToBudget, fitBudgetForAnswer, lowestEffortFor, lowestEffortRetry, reasoningForLink,
   recoveryRunAffordable, retryEmptyAtLowestEffort, timedOutBudget, REASONING_ADJUSTED_HEADER, EMPTY_LENGTH_MESSAGE, DEFAULT_MAX_TOKENS,
 } from "../src/tools/llm-gateway-kit.js";
@@ -226,7 +226,7 @@ for (const [name, w] of Object.entries(WIRES)) {
   const probe = { model: FLASH_LITE, max_tokens: 64, messages: msgs() };
   const tier = TIERS[NANO];
   const worst = worstCaseUpstreamCost(probe, tier, 0).totalUsd;
-  const budget = tier.price * MARGIN;
+  const budget = marginBudgetUsd(tier); // the clamp's own budget (the settlement held inside it on this tier)
   ok(recoveryRunAffordable(probe, tier, 0, 0) === (worst <= budget) && recoveryRunAffordable(probe, tier, 0, budget) === false && recoveryRunAffordable(probe, tier, 0, budget - worst + budget / 1e3) === false, "the price check is the margin clamp's own budget: the empty run's cost plus one worst-case run must fit under it");
   ok(recoveryRunAffordable(probe, tier, 0, undefined) === (2 * worst <= budget) && recoveryRunAffordable(probe, tier, 0, NaN) === (2 * worst <= budget) && recoveryRunAffordable(probe, tier, 0, -1) === (2 * worst <= budget), "an unreported cost counts as a worst-case run");
   const half = (budget - worst) / 2;

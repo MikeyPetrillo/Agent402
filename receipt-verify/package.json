@@ -1,0 +1,48 @@
+{
+  "name": "agent402-receipt-verify",
+  "version": "0.1.1",
+  "description": "Check an Agent402 signed receipt offline: Ed25519 (EdDSA) compact JWS against the published keys, fetched once and pinned. Retired keys keep verifying; a changed key is refused. Zero dependencies.",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "bin": {
+    "agent402-receipt-verify": "index.js"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node test.js"
+  },
+  "keywords": [
+    "agent402",
+    "x402",
+    "mpp",
+    "receipt",
+    "jws",
+    "ed25519",
+    "eddsa",
+    "verify",
+    "agentic-commerce"
+  ],
+  "author": "Havok Holdings LLC (formerly CardHavok LLC) <mike@agent402.tools> (https://agent402.tools)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MikeyPetrillo/Agent402.git",
+    "directory": "receipt-verify"
+  },
+  "homepage": "https://github.com/MikeyPetrillo/Agent402/tree/main/receipt-verify"
+}

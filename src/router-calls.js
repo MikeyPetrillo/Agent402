@@ -24,8 +24,7 @@
 // written yet are capped at MAX_PENDING (the oldest dropped and counted) and
 // retried with a doubling delay. A lost row only leaves a call out of the
 // report, so the write is best effort and never touches a payment.
-import { appendFile, readFile, rename, writeFile } from "node:fs/promises";
-import { mkdirSync } from "node:fs";
+import { ensurePrivateDir, privateAppendAsync, privateReadFileAsync, privateWriteAtomicAsync } from "./private-file.js";
 import { dirname } from "node:path";
 import { stateDbEnabled, stateDbSchema, stateQuery } from "./state-db.js";
 
@@ -60,7 +59,7 @@ const str = (v, max = 80) => (typeof v === "string" && v ? v.slice(0, max) : nul
 
 /** What the run did, from the final status and what the handler noted
  *  (`run`: { searched, kind: "own"|"external", ok, tool, seller, chain,
- *  spentUsd, delivered, sellerPaid, attempts }). A 404 is "no seller" only
+ *  spentUsd, delivered, sellerPaid, attempts, peopleDataRefused }). A 404 is "no seller" only
  *  for a task that was searched; an unknown slug is a refusal. Pure. */
 export function outcomeOf(status, run) {
   const s = Number(status) || 0;
@@ -89,6 +88,9 @@ export function rowOf({ at = Date.now(), slug, status, charged = false, priceUsd
     internal: Boolean(internal),
     outcome,
     ...(run?.kind === "own" ? { tool: str(run.tool, 80) } : {}),
+    // An outside listing set aside as personal data at buy time, and by what
+    // (the rule or the people-data judge; src/tools/route-execute.js).
+    ...(run?.peopleDataRefused === "rule" || run?.peopleDataRefused === "judge" || run?.peopleDataRefused === "delivery" ? { peopleDataRefused: run.peopleDataRefused } : {}),
     ...(external ? {
       seller: hostOf(run.seller) || str(run.seller, 120),
       chain: str(run.chain, 60),
@@ -206,8 +208,9 @@ export function createRouterCallStore({ file = null, now = Date.now, log = null,
       await stateQuery(`INSERT INTO ${LINES()} (stream, body) VALUES ${values.join(", ")}`, params);
     } else {
       await inTurn(async () => {
-        try { mkdirSync(dirname(file), { recursive: true }); } catch { /* the append fails below */ }
-        await appendFile(file, batch.map((r) => JSON.stringify(r)).join("\n") + "\n");
+        try { ensurePrivateDir(dirname(file)); } catch { /* the append fails below */ }
+        // Private to this user, never through a link (src/private-file.js).
+        await privateAppendAsync(file, batch.map((r) => JSON.stringify(r)).join("\n") + "\n");
       });
     }
     stats.writes++; stats.rowsWritten += batch.length;
@@ -227,13 +230,11 @@ export function createRouterCallStore({ file = null, now = Date.now, log = null,
       } else if (file) {
         gone = await inTurn(async () => {
           let text = "";
-          try { text = await readFile(file, "utf8"); } catch (e) { if (e?.code === "ENOENT") return 0; throw e; }
+          try { text = await privateReadFileAsync(file); } catch (e) { if (e?.code === "ENOENT") return 0; throw e; }
           const all = parseLines(text);
           const kept = prunedList(all, t);
           if (all.length === kept.length && text.split("\n").filter(Boolean).length === all.length) return 0;
-          const tmp = `${file}.${process.pid}.prune`;
-          await writeFile(tmp, kept.map((r) => JSON.stringify(r)).join("\n") + (kept.length ? "\n" : ""));
-          await rename(tmp, file);
+          await privateWriteAtomicAsync(file, kept.map((r) => JSON.stringify(r)).join("\n") + (kept.length ? "\n" : ""));
           return all.length - kept.length;
         });
       } else {
@@ -316,7 +317,7 @@ export function createRouterCallStore({ file = null, now = Date.now, log = null,
         stored = r.rows.map((x) => x.body);
       } else {
         let text = "";
-        try { text = await readFile(file, "utf8"); } catch (e) { if (e?.code !== "ENOENT") throw e; }
+        try { text = await privateReadFileAsync(file); } catch (e) { if (e?.code !== "ENOENT") throw e; }
         stored = parseLines(text).filter((r) => Number(r.at) >= floorOf(t)).sort((a, b) => a.at - b.at);
       }
     } catch (e) {

@@ -261,6 +261,43 @@ const mdItemAt = (needle) => {
   for (const [k, v] of [["STOCK_DATA_PROVIDER", saved.p], ["DATABENTO_API_KEY", saved.k]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 }
 
+// The 2026-12-02 entries about features that ship off: each reads the switch
+// that sells it, each of its items is scoped to a server that sets it (so
+// CHANGELOG.md reads true with it off), and with every switch at its default
+// (off here) neither /changelog nor /changelog.xml names the entry.
+{
+  const { mppSessionsConfigured } = await import("../src/mpp-sessions.js");
+  const { offerSigningEnabled } = await import("../src/offer-signing.js");
+  const { lightningAnyEnabled } = await import("../src/lightning-config.js");
+  const { weatherCardProductsEnabled } = await import("../src/weather-card-switch.js");
+  const { contractorReportEnabled } = await import("../src/contractor-report-switch.js");
+  const { rugcheckEnabled } = await import("../src/rugcheck-switch.js");
+  const OFF = [
+    ["MPP session payments", mppSessionsConfigured, "TEMPO_SESSION_OPERATOR_KEY"],
+    ["Signed offers", offerSigningEnabled, "OFFER_SIGNING_KEY"],
+    ["Lightning payments", lightningAnyEnabled, "MPP_LIGHTNING=on"],
+    ["Site climate report and weather watch", weatherCardProductsEnabled, "WEATHER_CARD_PRODUCTS=on"],
+    ["Federal contractor report", contractorReportEnabled, "CONTRACTOR_REPORT=on"],
+    ["Solana token safety from the chain", rugcheckEnabled, "RUGCHECK_TOOLS=on"],
+  ];
+  const out = render();
+  for (const [title, fn, setting] of OFF) {
+    const e = CHANGELOG_ENTRIES.find((x) => x.title === title);
+    ok(e && e.shownWhen === fn, `the "${title}" entry is shown only while its switch reads on (shownWhen)`);
+    ok(e && e.items.length > 0 && e.items.every((i, k) => /^[A-Za-z ]+: On (a|such a) server/.test(i) && (k > 0 || i.includes(setting))), `each "${title}" item is scoped to a server that sets its switch (${setting})`);
+    ok(md.includes(setting), `CHANGELOG.md names ${setting}`);
+    ok(!fn() && !out.includes(setting), `switch off: /changelog and /changelog.xml do not name ${setting}`);
+  }
+  // Control: a switch turned on shows its entry, so the off reads above can see one.
+  for (const [env, setting] of [["WEATHER_CARD_PRODUCTS", "WEATHER_CARD_PRODUCTS=on"], ["CONTRACTOR_REPORT", "CONTRACTOR_REPORT=on"]]) {
+    const was = process.env[env];
+    process.env[env] = "on";
+    const on = render();
+    ok(on.includes(setting), `control: ${env}=on: /changelog and /changelog.xml name ${setting}`);
+    if (was === undefined) delete process.env[env]; else process.env[env] = was;
+  }
+}
+
 // Control: an entry with no switch is always shown.
 ok(CHANGELOG_ENTRIES.some((e) => !e.shownWhen) && changelogPage("https://example.test").includes(CHANGELOG_ENTRIES.find((e) => !e.shownWhen).title.replace(/&/g, "&amp;").replace(/'/g, "&#39;").slice(0, 20)), "control: an entry without a switch renders");
 

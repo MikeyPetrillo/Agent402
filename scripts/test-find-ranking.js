@@ -19,6 +19,7 @@ import { STOCK_SLUGS, stockToolServed, stockQuoteEnabled } from "../src/tools/st
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3099;
@@ -27,7 +28,6 @@ const BASE = `http://127.0.0.1:${PORT}`;
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); proc.kill("SIGKILL"); process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
   cwd: ROOT,
@@ -76,6 +76,10 @@ const TOP1 = [
   // ...and a question several tools only share a word of stays the answer's.
   ["what is x402",                  "answer"],
   ["how do solar panels work",      "answer"],
+  // ...whatever the shared word scored: tools named for the word (two solar
+  // tools, three jwt tools) that miss what the question asks do not lead it.
+  ["how does a jwt work",           "answer"],
+  ["what is the solar forecast for phoenix", "solar-forecast"],
   ["geocode a city",                "place-lookup"],
   ["validate an email address",    "email-validate"],
   ["stock price for AAPL",         "stock-quote"],
@@ -275,7 +279,7 @@ const packSlugs = async (q) => {
 };
 
 try {
-  for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   // Sanity: catalog is loaded.
   const pricing = await fetch(`${BASE}/api/pricing`).then((r) => r.json());

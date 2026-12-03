@@ -35,6 +35,6 @@ ok(unpackRequestContract(forged)?.required?.body?.every((p) => !/__proto__|const
 
 // 4. the gate reads own, strictly-true flags only
 const src = serverSource();
-ok(/ownTrue\(req, "tempoSettling"\) \|\| ownTrue\(req, "stripeSettling"\) \|\| ownTrue\(req, "creditsSettling"\)/.test(src), "the payment gate checks own true flags");
-ok(!/if \(req\.tempoSettling \|\| req\.stripeSettling \|\| req\.creditsSettling\)/.test(src), "the inheritable truthy check is gone");
+ok(/ownTrue\(req, "tempoSettling"\) \|\| ownTrue\(req, "stripeSettling"\) \|\| ownTrue\(req, "lightningSettling"\) \|\| ownTrue\(req, "creditsSettling"\)/.test(src), "the payment gate checks own true flags (Tempo, Stripe, Lightning, credits)");
+ok(!/if \(req\.(?:tempo|stripe|lightning|credits)Settling\b/.test(src), "the inheritable truthy check is gone");
 console.log(`test-proto-pollution-guard: ${n} assertions ok`);

@@ -1,4 +1,5 @@
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
+import { monitorSalesEnabled } from "./wind-down.js";
 import { LEGAL_ENTITY_SENTENCE } from "./legal-entity.js";
 import { gatewayProductSentence } from "./gateway-product-copy.js";
 import { receiptsServed, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH, RECEIPT_SSE_COMMENT, RECEIPT_URL_HEADER, RECEIPT_FETCH_PATH } from "./receipt-signing.js";
@@ -17,6 +18,7 @@ import { toolList, CATEGORIES } from "./pages.js";
 import { isComputePayable, POW_DIFFICULTY } from "./pow.js";
 import { guideSlugs } from "./guides.js";
 import { skillSlugs, SKILL_PACKS, PACK_PRICES, PACK_PRICE_RANGE, skillPackOfToolSlug } from "./skills.js";
+import { tierBaseOf } from "./tier-canonical.js";
 import { BLOG_POSTS } from "./blog.js";
 import { integrationSlugs } from "./integration-pages.js";
 import { listedPlatformIntegrations } from "./platform-integrations.js";
@@ -25,7 +27,9 @@ import { RAILS, RAILS_OR, countWord } from "./rails.js";
 import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { batchOfferPublic } from "./batch-settlement.js";
-import { CHAIN_PAGES } from "./market-page.js";
+import { mppSessionOfferPublic, mppSessionsConfigured, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
+import { offersServed, OFFER_HEADER, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
+import { CHAIN_PAGES, thinChainKeys } from "./market-page.js";
 import { robinhoodAssetText } from "./cashcat-accept.js";
 import { EXEC_TIERS } from "./tools/route-execute.js";
 import { stripeEnabled } from "./mpp-stripe.js";
@@ -76,6 +80,7 @@ export function reportsParagraph(baseUrl, tools) {
     ["SEC filing report", ["filing-report"]],
     ["Domain security audit", ["domain-audit", "domain-audit-pro"]],
     ["FDA recall report", ["recall-report"]],
+    ["Federal contractor report", ["contractor-report"]],
     ["Insider flow report", ["insider-report"]],
     ["Market / competitor brief", ["market-brief"]],
     ["Solana token brief", ["token-brief"]],
@@ -92,7 +97,7 @@ export function reportsParagraph(baseUrl, tools) {
   const monitor = Math.min(...Object.values(MONITOR_PRODUCTS).map((m) => m.price / 100));
   const usd = (n) => `$${n.toFixed(2)}`;
   const range = (xs) => (xs.length ? (Math.min(...xs) === Math.max(...xs) ? usd(xs[0]) : `${usd(Math.min(...xs))} to ${usd(Math.max(...xs))}`) : "");
-  return `**Finished reports, for agents and people.** Cited, grounded report products with a data appendix - the same endpoint over x402/MPP or by card. An agent pays the tool price per call, ${range(agent)}. ${groups.map(([k, v]) => `${k}: ${v}.`).join(" ")} People buy the same reports by card at ${baseUrl}/reports for ${range(card)}: the card price includes payment processing, so an agent paying per call pays the lower tool price for the same report. Monitors (${usd(monitor)}/month by card at ${baseUrl}/monitors, or over MPP on Tempo) re-run a report on change and email the diff - domain security, SEC filings, ${MONITOR_PRODUCTS["token-monitor"] ? "Solana token risk, " : ""}fund 13F, FDA recall, insider flow, IPO pipeline.`;
+  return `**Finished reports, for agents and people.** Cited, grounded report products with a data appendix - the same endpoint over x402/MPP or by card. An agent pays the tool price per call, ${range(agent)}. ${groups.map(([k, v]) => `${k}: ${v}.`).join(" ")} People buy the same reports by card at ${baseUrl}/reports for ${range(card)}: the card price includes payment processing, so an agent paying per call pays the lower tool price for the same report.${monitorSalesEnabled() ? ` Monitors (${usd(monitor)}/month by card at ${baseUrl}/monitors, or over MPP on Tempo) re-run a report on change and email the diff - domain security, SEC filings, ${MONITOR_PRODUCTS["token-monitor"] ? "Solana token risk, " : ""}fund 13F, FDA recall, insider flow, IPO pipeline.` : ""}`;
 }
 
 // Every lastmod is per URL and comes from src/page-dates.js: the newest
@@ -242,6 +247,8 @@ export function robotsTxt(baseUrl) {
   // with a preselected tool (/playground?slug=<tool>) is the whole playground,
   // catalog included, once per tool: hundreds of copies of one large page
   // whose canonical is /playground. The bare /playground stays open.
+  // A search result (/search?q=<anything>) is not closed here: it answers
+  // noindex (meta and header), and a crawler has to fetch it to read that.
   const traps = ["Disallow: /playground?"];
   const priced = ["Disallow: /api/"];
   // Only the search engines and the unnamed crawler get the /api close: a
@@ -310,7 +317,13 @@ const skillUrls = (baseUrl) => [{ loc: `${baseUrl}/skills`, priority: "0.8" }, .
 // A skill pack's /tools/skill-<pack> page is canonical to /skills/<pack>
 // (listed with the skills), so it takes no sitemap slot of its own: a sitemap
 // lists only URLs whose canonical is themselves.
-const toolUrls = (baseUrl, catalog) => toolList(catalog).filter((t) => !skillPackOfToolSlug(t.slug)).map((t) => ({ loc: `${baseUrl}/tools/${t.slug}`, priority: "0.8" }));
+// A tier variant's page is canonical to its base tier's page
+// (src/tier-canonical.js) and takes no slot either.
+const toolUrls = (baseUrl, catalog) => {
+  const tools = toolList(catalog);
+  const live = new Set(tools.map((t) => t.slug));
+  return tools.filter((t) => !skillPackOfToolSlug(t.slug) && !tierBaseOf(t.slug, live)).map((t) => ({ loc: `${baseUrl}/tools/${t.slug}`, priority: "0.8" }));
+};
 /** The index dates each child sitemap by the newest entry inside it (the
  *  same lists the children serve), and leaves it undated when none is. */
 export function sitemapIndex(baseUrl, catalog = {}) {
@@ -327,6 +340,7 @@ export function sitemapIndex(baseUrl, catalog = {}) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries}\n</sitemapindex>`;
 }
 function pageUrls(baseUrl, catalog) {
+  const thinChains = new Set(thinChainKeys());
   return [
     { loc: `${baseUrl}/`, priority: "1.0" },
     { loc: `${baseUrl}/tools`, priority: "0.9" },
@@ -351,6 +365,10 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/trust`, priority: "0.6" },
     { loc: `${baseUrl}/crawler`, priority: "0.5" },
     { loc: `${baseUrl}/company`, priority: "0.7" },
+    { loc: `${baseUrl}/refunds`, priority: "0.5" },
+    { loc: `${baseUrl}/support`, priority: "0.5" },
+    // Not /search: an internal search box adds nothing to an index, and a
+    // result URL (?q=) is noindex.
     { loc: `${baseUrl}/press`, priority: "0.5" },
     { loc: `${baseUrl}/scorecard`, priority: "0.7" },
     { loc: `${baseUrl}/glossary`, priority: "0.8" },
@@ -368,8 +386,9 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/sell`, priority: "0.8" },
     { loc: `${baseUrl}/leaderboard`, priority: "0.8" },
     { loc: `${baseUrl}/docs`, priority: "0.8" },
-    // Every x402 marketplace page (one per CHAIN_PAGES entry).
-    ...Object.keys(CHAIN_PAGES).map((key) => ({ loc: `${baseUrl}/${key}`, priority: "0.8" })),
+    // Every x402 marketplace page (one per CHAIN_PAGES entry) that is its own
+    // canonical: a thin chain page names /marketplace and takes no slot.
+    ...Object.keys(CHAIN_PAGES).filter((key) => !thinChains.has(key)).map((key) => ({ loc: `${baseUrl}/${key}`, priority: "0.8" })),
     { loc: `${baseUrl}/revenue`, priority: "0.6" },
     { loc: `${baseUrl}/changelog`, priority: "0.7" },
     { loc: `${baseUrl}/changelog/archive`, priority: "0.4" },
@@ -391,6 +410,7 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/compare`, priority: "0.8" },
     { loc: `${baseUrl}/insider-trades-api`, priority: "0.8" },
     { loc: `${baseUrl}/crypto-history-stats-api`, priority: "0.8" },
+    { loc: `${baseUrl}/sec-filings-and-crypto-stats-for-claude`, priority: "0.8" },
     ...docsUrls(baseUrl),
     { loc: `${baseUrl}/privacy`, priority: "0.4" },
     { loc: `${baseUrl}/terms`, priority: "0.4" },
@@ -466,7 +486,7 @@ const fmtExecTierUsd = (n) => {
 
 import { decideConfig as _decideConfig } from "./decide/config.js";
 const decidePrices = () => _decideConfig().prices;
-const decideRoutingFeePct = () => _decideConfig().routingFeePct;
+const decideRoutingFeePct = () => _decideConfig().resaleMarginPct;
 const decideCreditHours = () => _decideConfig().credit.ttlHours;
 
 /** The Circle Gateway batched option, as one sentence for llms.txt, from the
@@ -492,6 +512,21 @@ function paymentChannelsLine() {
   const hours = Math.round(ch.idleRefundSeconds / 3600);
   const idle = hours >= 1 ? `${hours} hour${hours === 1 ? "" : "s"}` : `${ch.idleRefundSeconds} seconds`;
   return ` **Payment channels, one deposit for many calls (x402 \`batch-settlement\`).** On ${chains.join(" and ") || ch.networks.join(", ")} the 402 also carries a \`batch-settlement\` accept, last in \`accepts\`: the first call deposits USDC into the channel escrow, and each later call carries one signed cumulative voucher, with no transaction per call. Vouchers are claimed on chain in batches; an x402 channel call is charged to the channel only on its final 200, and a channel idle for ${idle} gets its unused deposit refunded. Identity-bound routes, routes with a lasting effect and the long-running reports offer the other accepts only. Machine-readable: \`/api/pricing\` (\`payment.acceptKinds\`, \`payment.paymentChannels\`) and \`/api/rails\`.`;
+}
+
+/** MPP session payments (src/mpp-sessions.js), as one sentence for llms.txt,
+ *  from the live offer; empty while off or withheld. */
+function mppSessionsLine(baseUrl) {
+  const s = mppSessionOfferPublic();
+  if (!s) return "";
+  return ` **MPP sessions, one deposit for many calls (\`tempo\` \`session\`).** On the tools that take them, the 402 also carries a \`tempo\` \`session\` challenge, last in \`WWW-Authenticate\`: the first call opens a payment channel on Tempo with a deposit in ${s.currencies.join(" or ")} (the challenge suggests one), and each later call sends a signed voucher instead of a transaction. A call is counted against the channel only when it answers 200; any other answer gives its amount back to the channel. This server collects what was spent on chain in aggregate, and a close returns the rest of the deposit. A stock MPP session client (\`mppx\`) pays it as is. Totals for a channel: \`GET ${baseUrl}${s.statement}\`. Not offered on wallet-identity routes, metered and model-backed routes, or routes that buy from an outside seller; where a session cannot carry a call, the 402 still lists every other way to pay.`;
+}
+
+/** Signed offers (src/offer-signing.js), as one sentence for llms.txt; empty
+ *  while no 402 carries one. */
+function signedOffersLine(baseUrl) {
+  if (!offersServed()) return "";
+  return ` **Signed offers.** Every 402 that carries \`PAYMENT-REQUIRED\` also carries \`${OFFER_HEADER}\`: a compact JWS (Ed25519) over the resource, the method, an expiry and one digest per accept (its scheme, network, asset, payTo and amount) with its payment window, so the quote can be checked before paying and shown to someone else afterwards. Keys: \`${baseUrl}${OFFER_JWKS_PATH}\` (a JWK Set) and \`${baseUrl}${OFFER_DID_PATH}\` (did:web). Free check: \`POST ${baseUrl}${OFFER_VERIFY_PATH}\` with \`{ offer, paymentRequired }\`.`;
 }
 
 /** The full llms text: every section, the skill packs and every tool category.
@@ -665,7 +700,7 @@ Determine it from the response you already hold, without asking us:
 
 ${PAYMENT_RETRY_VERBS_NOTE}
 
-Every x402 authorization is single-use, so a retry needs a fresh signature unless the refusal's retry is same-payment, watch-transaction or check-wallet. Send an \`Idempotency-Key\` header and a retry of an already-served paid call replays the original result instead of charging again.${sanctionsGeoBlockEnabled() ? " A request from a region this service does not serve is answered `451` (reason `unavailable_in_region`) before any payment is verified or settled: an x402 payment is not charged, and a Tempo push transfer it names is not claimed." : ""}${returningWalletSentence() ? ` ${returningWalletSentence()}` : ""} A request re-sent with the same signed EVM payment (same nonce, route and body) inside the replay window (answers up to ${IDEM_MAX_BODY_LABEL}) is answered from its first answer too, marked \`X-Replayed-Answer: 1\`, with no second settlement (identity-bound routes, routes with a lasting effect and streamed calls excepted). **Slow routes** (marked "slow" in the tool lines below, with their typical and maximum seconds; \`async\` on each /api/pricing row) run longer than many HTTP clients wait: send the paid call with \`Prefer: respond-async\` to get \`202\` and a job link at once, then poll \`GET /api/jobs/{id}\` (free, honor \`Retry-After\`) until \`status\` is \`completed\` or \`failed\`; \`state\` (queued, running, succeeded, failed), \`stage\`, \`progress\` and \`etaSeconds\` say where it is. Payment settles only on the delivered answer, except a Tempo transfer sent before the call, which is repaid after on-chain proof if the run fails; agent402-client and agent402-mcp do this on their own. **Making many calls? Pay once instead of signing each one.** Exact x402 is one signature and one settlement per request, which is the wrong shape at volume. On the metered gateway, a one-time Permit2 approval for USDC on Base makes the per-request quote a CEILING and the call settles at actual usage under it (\`npx agent402-model-provider permit2-approve\`); it stays per-request priced and settles only on a 200. A prepaid credits key${creditsKeyQualifier()} also skips the per-call signature.
+Every x402 authorization is single-use, so a retry needs a fresh signature unless the refusal's retry is same-payment, watch-transaction or check-wallet. Send an \`Idempotency-Key\` header and a retry of an already-served paid call replays the original result instead of charging again.${sanctionsGeoBlockEnabled() ? " A request from a region this service does not serve is answered `451` (reason `unavailable_in_region`) before any payment is verified or settled: an x402 payment is not charged, and a Tempo push transfer it names is not claimed." : ""}${returningWalletSentence() ? ` ${returningWalletSentence()}` : ""} A request re-sent with the same signed EVM payment (same nonce, route and body) inside the replay window (answers up to ${IDEM_MAX_BODY_LABEL}) is answered from its first answer too, marked \`X-Replayed-Answer: 1\`, with no second settlement (identity-bound routes, routes with a lasting effect and streamed calls excepted). **Slow routes** (marked "slow" in the tool lines below, with their typical and maximum seconds; \`async\` on each /api/pricing row) run longer than many HTTP clients wait: send the paid call with \`Prefer: respond-async\` to get \`202\` and a job link at once, then poll \`GET /api/jobs/{id}\` (free, honor \`Retry-After\`) until \`status\` is \`completed\` or \`failed\`; \`state\` (queued, running, succeeded, failed), \`stage\`, \`progress\` and \`etaSeconds\` say where it is. Payment settles only on the delivered answer, except a Tempo transfer sent before the call, which is repaid after on-chain proof if the run fails; agent402-client and agent402-mcp do this on their own. **Making many calls? Pay once instead of signing each one.** Exact x402 is one signature and one settlement per request, which is the wrong shape at volume. On the metered gateway, a one-time Permit2 approval for USDC on Base makes the per-request quote a CEILING and the call settles actual usage plus the per-request fixed part the quote carries, under it (\`npx agent402-model-provider permit2-approve\`); it stays per-request priced and settles only on a 200. A prepaid credits key${creditsKeyQualifier()} also skips the per-call signature.
 
 The settlement rule: on x402 a response of 400 or above is not settled, and each response shows whether anything settled, so you can check it yourself. ${SETTLE_FIRST_SENTENCE}
 
@@ -685,9 +720,9 @@ ${flatTiersLine()}
 ## Key machine surfaces
 - [/agents.md](${baseUrl}${AGENTS_MD_PATH}): the front door for an agent in markdown - the first call and its price, access with no account or API key, when to use the service and when not to, the recovery contract, then how to connect and pay
 - [/SKILL.md](${baseUrl}/SKILL.md): agent-onboarding skill sheet - setup (MCP server / SDK / plain HTTP), discover, pay (x402, MPP or proof-of-work), read the 402, common issues. Start here if you are setting Agent402 up for the first time
-- [/guides/buying-at-volume](${baseUrl}/guides/buying-at-volume): buying in bursts - the per-address limits and their \`Retry-After\`, retries that never pay twice, async jobs, spend caps and the errors to handle
-- [/guides/content-pipeline](${baseUrl}/guides/content-pipeline): a content pipeline from paid calls - research, script, voiceover, images, transcription, subtitles, dubbing and media checks from one wallet, with the stages that run as jobs and the rail to pay on
-- [/guides/agent-to-agent-payments](${baseUrl}/guides/agent-to-agent-payments): one agent paying another agent's HTTP endpoint over x402 - the 402 quote, the signed payment header, settlement, the receipt and how to verify it
+- [/guides](${baseUrl}/guides): every guide by task - paying, verifying, selling, crawlers and the model gateway
+- [/guides/pay-for-an-api-without-signing-up](${baseUrl}/guides/pay-for-an-api-without-signing-up): how an agent pays for an API with no account or key - the 402 quote, the wallet signature, the receipt, and proof-of-work for the pure-CPU tools
+- [/guides/verify-signed-receipts](${baseUrl}/guides/verify-signed-receipts): checking a paid call - what a signed receipt names, where it arrives, and how to verify it offline or with one free call.
 - [/insider-trades-api](${baseUrl}/insider-trades-api): SEC Form 4 filings against a US ticker by API, and the model-backed insider flow report; public SEC data, information only, not investment advice
 - [/crypto-history-stats-api](${baseUrl}/crypto-history-stats-api): a coin's past year as computed statistics by API (one-year return, largest drawdown, annualized volatility) and a stablecoin's worst distance from its peg over 24 hours and 7 days; computed figures, not a price series; Powered by CoinGecko (https://www.coingecko.com/en/api); information only, not investment advice
 - [/api/search](${baseUrl}/api/search): live web search (title, URL, snippet). Start here to discover pages; follow with extract or answer
@@ -697,7 +732,7 @@ ${flatTiersLine()}
 - [/api/route](${baseUrl}/api/route): Smart Order Router - rank tools across every x402 seller crawled from public registries; \`include:"external"\` excludes Agent402 for neutral cross-seller discovery
 - [/api/route/execute](${baseUrl}/api/route/execute): the SOR that also PAYS. Send a task, and Agent402 resolves the best-matching tool, buys the result from the seller over x402 (any proven seller in the open index, not just ours), and sells it to you with a receipt - one payment, one request, one wallet. You never hold a wallet on their chain or sign up with them. \`{"task":"...","include":"external"}\`. Proportional tiers: ${execTierSentence} - an over-cap task gets a self-correcting 409 naming the tier that fits${catalog["POST /api/decide"] ? `\n- [/api/decide](${baseUrl}/api/decide): a paid decision. Describe a job; get a call-ready plan over this catalog and outside x402 sellers with a recently verified 402: steps, fallbacks, params that validate against each tool's schema, cost and latency estimates. Depth quick $${decidePrices().quick} / plan $${decidePrices().plan} / full $${decidePrices().full}. The ranking formula has no first-party term and every tool carries firstParty. The fee returns as a ${decideCreditHours()}-hour credit toward \`POST /api/decide/execute\`, which runs the plan and is paid from a wallet on Base (it buys from outside sellers with our wallet, so a prepaid credits key or a card does not pay it; third-party steps at the seller's price plus a ${decideRoutingFeePct()}% markup). Its 402 lists \`upto\` first: sign the budget as a ceiling and only what the run spent is charged; \`exact\` follows at the plan's listed step prices, and any part a run does not spend is repaid on chain. A decisionId is kept 30 days; execute it again with \`"replan":true\` to plan the saved task again on current prices and reliability first (the decision price for its depth is added to the quote; the answer's \`replanned\` field lists each changed step). Report outcomes free at \`POST /api/decide/feedback\`.` : ""}
 - [/api/index](${baseUrl}/api/index): the seller index, PAGINATED - one page, 250 max, never the whole set. The response says so: complete false, a Link header with rel=next, and sellerCount for the total. For ONE origin use ?seller=<host>, which pages nothing and returns its full row with crawl history (toolCount is the routes held; toolsTotal and toolsCapped say when a listing was cut at the per-seller cap)
-- [/api/leaderboard](${baseUrl}/api/leaderboard): public on-chain ranking of x402 sellers by Base USDC settled volume, served as the TOP N and never the whole board - 25 rows by default, 50 the ceiling, and \`totalSellers\` carries how many are ranked in all, so a seller you cannot see in the rows may simply rank below them. Only sellers that SETTLED inside \`windowServed\` rank at all (pipeline: public x402 discovery registry → \`eth_getLogs\` on Base USDC → per-call ceiling filter, reported as \`maxCallUsd\` → aggregate by payTo; params \`?sort=usd|calls\`, \`?top=N\`, \`?include=external|all\`) - same data as the MCP tool \`sellers.list\` (listed when a wallet or credits key is set) and the \`agent402-client\` SDK method \`topSellers()\`
+- [/api/leaderboard](${baseUrl}/api/leaderboard): public on-chain ranking of x402 sellers by Base USDC settled volume, served as the TOP N and never the whole board - 25 rows by default, 50 the ceiling, and \`totalSellers\` carries how many are ranked in all, so a seller you cannot see in the rows may simply rank below them. Only sellers that SETTLED inside \`windowServed\` rank at all (pipeline: public x402 discovery registry → \`eth_getLogs\` on Base USDC → per-call ceiling filter, reported as \`maxCallUsd\` → aggregate by payTo; params \`?sort=usd|calls\`, \`?top=N\`, \`?include=external|all\`) - same data as the MCP tool \`sellers.list\` (${sellersListWhere()}) and the \`agent402-client\` SDK method \`topSellers()\`
 - [/api/mpp-index](${baseUrl}/api/mpp-index): the MPP seller index (live-verified WWW-Authenticate: Payment sellers with the payment offers their real 402 makes: method, recipient, currency, chain)
 - [/api/mpp-leaderboard](${baseUrl}/api/mpp-leaderboard): on-chain ranking of MPP sellers by inbound USDC.e transfers on Tempo to their live recipient (window, distinct payers, volume; \`routable\` = the router will pay them)
 - [/.well-known/x402](${baseUrl}/.well-known/x402): one-fetch service manifest (identity, payment options, capability map, MCP, trust signals)
@@ -714,6 +749,17 @@ ${flatTiersLine()}
 - [/terms](${baseUrl}/terms): terms of service + acceptable-use policy - using the service (including programmatically) constitutes acceptance
 - [/health](${baseUrl}/health): health check
 
+## More guides and task pages
+- [/guides/buying-at-volume](${baseUrl}/guides/buying-at-volume): buying in bursts - the per-address limits and their \`Retry-After\`, retries that never pay twice, async jobs, spend caps and the errors to handle
+- [/guides/weather-for-agents](${baseUrl}/guides/weather-for-agents): weather an agent can act on, one call per question - ensemble probabilities, degree days, solar and wind output, marine windows, river flood outlooks and site climate risk
+- [/guides/content-pipeline](${baseUrl}/guides/content-pipeline): a content pipeline from paid calls - research, script, voiceover, images, transcription, subtitles, dubbing and media checks from one wallet, with the stages that run as jobs and the rail to pay on
+- [/guides/agent-to-agent-payments](${baseUrl}/guides/agent-to-agent-payments): one agent paying another agent's HTTP endpoint over x402 - the 402 quote, the signed payment header, settlement, the receipt and how to verify it
+- [/guides/x402-seller-reliability](${baseUrl}/guides/x402-seller-reliability): judging an x402 seller before paying - the reputation record measured from crawls and paid calls, and the router's verdict
+- [/guides/charge-ai-crawlers](${baseUrl}/guides/charge-ai-crawlers): pay-per-crawl for site owners with agent402-tollbooth - people browse free, AI crawlers pay per request in USDC or with proof-of-work
+- [/guides/usdc-model-gateway](${baseUrl}/guides/usdc-model-gateway): the model gateway on the OpenAI-compatible wire format, paid per call in USDC from a wallet; model-backed
+- [/guides/x402-vs-mpp](${baseUrl}/guides/x402-vs-mpp): x402 vs MPP - use both; one 402 carries both offers and the client pays whichever it speaks
+${mppSessionsConfigured() ? `- [/guides/${MPP_SESSIONS_GUIDE_SLUG}](${baseUrl}/guides/${MPP_SESSIONS_GUIDE_SLUG}): MPP sessions on Tempo - one deposit in a payment channel, a signed voucher per call, open, top up and close, the limits and when a call is counted\n` : ""}- [/sec-filings-and-crypto-stats-for-claude](${baseUrl}/sec-filings-and-crypto-stats-for-claude): SEC filings, company financials and computed crypto statistics in Claude through one connector, each call priced in the 402; information only, not investment advice
+
 ## Connect via MCP
 - [Start here](${baseUrl}/start): connect Claude (computer or phone), Claude Code, Codex, Cursor or OpenCode
 - [Things you can do](${baseUrl}/recipes): prompts to copy, each with the tool it runs and its price
@@ -723,7 +769,7 @@ ${flatTiersLine()}
   - Codex: \`codex mcp add agent402 --url ${baseUrl}/mcp\`; OpenCode: ${baseUrl}/start#opencode
   - ${connectorPayShort()}
   - Every host, verified config blocks (Claude Code, Cursor, VS Code, Windsurf, Cline, Roo Code, OpenAI Codex CLI, Gemini CLI, Continue, ElizaOS, Bedrock AgentCore, any OpenAI or Anthropic SDK): [/guides/agent-hosts](${baseUrl}/guides/agent-hosts). Shortlinks: agent402.sh/claude, /cursor, /vscode, /windsurf, /cline, /roo, /codex, /gemini. Install script: \`curl -fsSL agent402.sh/install | sh\`
-- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@0.18.0\`; \`init\` sets up Claude Code, Codex, Cursor, OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.18.0\`
+- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@0.19.0\`; \`init\` sets up Claude Code, Codex, Cursor, OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.0\`
 ${listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug}): ${p.llms}`).join("\n")}
 
 ## Framework adapters (zero-dependency npm)
@@ -814,6 +860,17 @@ export function surfaceClause(text) {
 /** /llms.txt: the short index an agent reads first (about 16 KB). Its title,
  *  summary line and sections are taken from the full text, so they never drift;
  *  the skill-pack and per-category tool lists sit in /llms-full.txt. */
+/** Where the MCP tool sellers.list is listed, as a reader can act on it: the
+ *  npm server lists it for a wallet key (mcp/index.js SHOW_ROUTER); the hosted
+ *  connector lists it only while this server's own switch is on
+ *  (src/mcp-http.js), which is the operator's setting and never a caller's,
+ *  so the sentence names the state and not the variable. */
+export function sellersListWhere(env = process.env) {
+  return env.AGENT402_SHOW_ROUTER === "1"
+    ? "listed on the hosted connector, and by the npm server when a wallet key is set"
+    : "listed by the npm server when a wallet key is set";
+}
+
 export function llmsTxt(baseUrl, catalog) {
   const full = llmsFullBody(baseUrl, catalog).split("\n");
   const title = full[0];
@@ -881,7 +938,7 @@ export function llmsTxt(baseUrl, catalog) {
     [`- [/mcp/server-card](`, `- [/mcp/server-card](${baseUrl}/mcp/server-card): MCP server card`],
     [`- [/api/refunds](`, `- [/api/refunds](${baseUrl}/api/refunds?tx=): free refund status of one transaction's payments`],
     // The counting method, the filters and the SDK and MCP readers are in /llms-full.txt.
-    [`- [/api/leaderboard](`, `- [/api/leaderboard](${baseUrl}/api/leaderboard): x402 sellers ranked by Base USDC settled (\`eth_getLogs\`, \`?sort=usd|calls\`); SDK \`topSellers()\`, MCP \`sellers.list\` (listed on hosted /mcp only with \`AGENT402_SHOW_ROUTER=1\`)`],
+    [`- [/api/leaderboard](`, `- [/api/leaderboard](${baseUrl}/api/leaderboard): x402 sellers ranked by Base USDC settled (\`eth_getLogs\`, \`?sort=usd|calls\`); SDK \`topSellers()\`, MCP \`sellers.list\` (${sellersListWhere()})`],
   ];
   const surfaceBrief = (line) => {
     const hit = brief.find(([prefix]) => line.startsWith(prefix));
@@ -944,6 +1001,8 @@ ${[
     mppFlagshipLlmsBlock(catalog, { compact: true }).replace(" Prices are the catalog's; what each answers is in /llms-full.txt, and the list", " The list").replace(": a good first call for a new MPP client.", ": a first call for a new MPP client."),
     gatewayNanopaymentsLine(),
     paymentChannelsLine(),
+    mppSessionsLine(baseUrl),
+    signedOffersLine(baseUrl),
     upstreamKeyBrief(catalog),
     ...sections,
     identity,
@@ -975,7 +1034,7 @@ export function llmsFullTxt(baseUrl, catalog) {
 - Rail rules: ${baseUrl}${CONFORMANCE_PATH}, the row whose \`id\` names the rail and network paid on: \`receipt\`, \`settleAfterAnswer\`, \`idempotencyKey\`, \`replayGuard\` and \`refundOnChargedFailure\`. ${receiptsServed() ? `Where \`signedReceipt\` reads true, the answer also carries \`${RECEIPT_HEADER}\`, a compact JWS (EdDSA) this server signs over the route, the request digest, the answer's sha256, the price, the rail, the payer and the settlement, after settlement; a streamed answer ends with a \`: ${RECEIPT_SSE_COMMENT} <receipt>\` server-sent comment line (event-stream parsers skip it) over every byte streamed before it (an \`${RECEIPT_HEADER}\` trailer too with \`TE: trailers\`); every streamed paid answer's head names \`${RECEIPT_URL_HEADER}\`, and \`GET ${RECEIPT_FETCH_PATH}/<token>\` with the token that header names (free, for ${RECEIPT_FETCH_DAYS} days) answers the same receipt once the answer finished, so a client that reads neither still gets it; a credits call's receipt names the key's id and its debit, a card-bought report's receipt is on its page and in its email, a monitor subscription gets one per paid period (the first and every renewal) with its period statement on its confirmation page or status link and in its monitor emails, and a paid MCP result carries it in \`_meta["tools.agent402/receipt"]\` (a streamed one names its address in \`_meta["tools.agent402/receipt-url"]\`); keys at ${baseUrl}${RECEIPT_KEYS_PATH}, free check at \`POST ${RECEIPT_VERIFY_PATH}\`.` : "\`signedReceipt\` reads false on every paid rail: the receipt is the settlement's own record."}
 - Audit report: \`POST /api/audit-report\`, paid from the wallet it covers, returns that wallet's paid calls over a window of up to a year (time, tool, route, amount, rail, network, settlement, request and response digests${receiptsServed() ? ", and each call's signed receipt" : ""}) with totals by tool and by day, as JSON or CSV${receiptsServed() ? `, plus a summary receipt over the report that \`POST ${RECEIPT_VERIFY_PATH}\` checks` : ""}.
 - Outside sellers: ${baseUrl}/api/index?seller=<host> gives a seller's crawl history, the live probe of its paywall and the router's verdict on paying it.
-- Seller reputation: ${baseUrl}/api/reputation?seller=<host> gives one outside seller's reputation as this server measured it over 30 days: manifest and 402 uptime, responsiveness, the live 402 price against the listed price, delivery (measured from purchases Agent402's router made for buyers), and age; each metric with its method, sample size and last measurement, scored only past its minimum sample (else \`not-enough-data\`). It counts no payments or buyers. A day on which our own crawl cycle failed broadly on our side is left out of the crawl and paywall metrics and named under \`measurementIssue\` ("measurement issue on our side"). A seller asks for a fresh measurement with \`POST /api/reputation/recheck?seller=<host>\` (free; one accepted request per seller every 6 hours, a repeat answers the one scheduled; 202 with \`crawlBy\` and \`recordBy\`); the record shows \`lastRecheckedAt\`. Corrections: help@agent402.tools.
+- Seller reputation: ${baseUrl}/api/reputation?seller=<host> gives one outside seller's reputation as this server measured it over 30 days: manifest and 402 uptime, responsiveness, the live 402 price against the listed price, delivery (measured from purchases Agent402's router made for buyers), and age, as a free summary: a \`verdict\` and one word per metric (\`high\`, \`medium\`, \`low\`, or \`not-enough-data\` below its minimum sample), with no score, sample size or count. The paid detail at ${baseUrl}/api/seller-reputation?seller=<host> carries each metric's score, sample size and method, the paywall latency in buckets, each route's outcome and the day-by-day history. Neither counts payments or buyers. A day on which our own crawl cycle failed broadly on our side is left out of the crawl and paywall metrics and named under \`measurementIssue\` ("measurement issue on our side"). A seller asks for a fresh measurement with \`POST /api/reputation/recheck?seller=<host>\` (free; one accepted request per seller every 6 hours, a repeat answers the one scheduled; 202 with \`crawlBy\` and \`recordBy\`); the record shows \`lastRecheckedAt\`. Corrections: help@agent402.tools.
 - Router benchmarks: ${baseUrl}/api/router-benchmarks gives the same 30-day measurements in aggregate: the share of the router's recorded purchases a seller answered 200 after payment, and the uptime, responsiveness and price-match scores of the sellers the router bought from beside the indexed sellers it did not buy from. No seller is named, and a statistic is published only when at least five sellers are scored on it.
 - Walkthrough: ${baseUrl}/trust#verify
 

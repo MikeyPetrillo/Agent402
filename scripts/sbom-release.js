@@ -26,7 +26,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // The directories the publish job releases from. scripts/test-sbom-ci.js
 // holds this list equal to that job's `cd <dir>` lines.
 export const PACKAGE_DIRS = [
-  "mcp", "tollbooth", "client", "openclaw",
+  "mcp", "tollbooth", "client", "openclaw", "receipt-verify",
   "adapters/openai-tools", "adapters/anthropic-tools", "adapters/ai-sdk", "adapters/langchain",
   "adapters/openai-agents", "adapters/llamaindex", "adapters/strands", "adapters/agentkit",
   "adapters/eliza", "adapters/google-adk", "adapters/virtuals-game",

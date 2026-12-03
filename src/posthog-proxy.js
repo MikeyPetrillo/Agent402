@@ -14,10 +14,10 @@
 // Nothing else is relayed: any other path answers 404 before an upstream call.
 
 const STATIC_FILE = /^static\/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:js|css)$/;
-const REMOTE_CONFIG = /^array\/[A-Za-z0-9_-]{1,128}\/config(?:\.js)?$/;
+const REMOTE_CONFIG = /^array\/([A-Za-z0-9_-]{1,128})\/config(?:\.js)?$/;
 const INGEST = /^(?:e|i\/v0\/e|batch|capture|s|engage|track|flags|decide)\/?$/;
 const LIBRARY_API = /^api\/(?:surveys|early_access_features|web_experiments)\/?$/;
-const SITE_APP = /^site_app\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128}\/?$/;
+const SITE_APP = /^site_app\/[A-Za-z0-9_-]{1,64}\/([A-Za-z0-9_-]{1,128})\/[A-Za-z0-9_-]{1,128}\/?$/;
 
 /** Every path the browser library asks its api_host for, with the feature that
  *  asks. `used` marks the ones the site's own config (posthogSnippet) turns on,
@@ -63,11 +63,18 @@ export const POSTHOG_LIBRARY_PATHS = Object.freeze([
   { path: "site_app/1/phc_TOKEN/abc123/", feature: "site apps (off: opt_in_site_apps)", used: false },
 ]);
 
-/** True when `sub` (the path after /e/, no query string) is one the library uses. */
-export function posthogProxyPathAllowed(sub) {
+/** True when `sub` (the path after /e/, no query string) is one the library
+ *  uses. Two kinds of path name a project token (remote config, site apps).
+ *  Given `siteToken` (the route passes the site's own, "" when it has none),
+ *  such a path is relayed only for exactly that token, so this origin never
+ *  serves another project's config or scripts; left out, only the path's
+ *  shape is read. */
+export function posthogProxyPathAllowed(sub, siteToken) {
   const s = String(sub ?? "");
   if (s.length > 256 || s.includes("..") || s.includes("//") || s.includes("\\")) return false;
-  return STATIC_FILE.test(s) || REMOTE_CONFIG.test(s) || INGEST.test(s) || LIBRARY_API.test(s) || SITE_APP.test(s);
+  const named = REMOTE_CONFIG.exec(s) || SITE_APP.exec(s);
+  if (named) return siteToken === undefined || (typeof siteToken === "string" && siteToken !== "" && named[1] === siteToken);
+  return STATIC_FILE.test(s) || INGEST.test(s) || LIBRARY_API.test(s);
 }
 
 /** True when an upstream response of this content type may be relayed. A

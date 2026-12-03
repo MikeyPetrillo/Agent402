@@ -20,13 +20,16 @@ import { createHash } from "node:crypto";
 // buyer's own upstream key (UPSTREAM_KEY) does the same with
 // UPSTREAM_KEY_TERMS_DATE in src/upstream-key.js, where its text lives. While the public settlement index disclosure renders,
 // each page prints the later of this date and FACILITATOR_PUBLIC_INDEX_SINCE
-// (scripts/test-public-index-copy.js).
+// (scripts/test-public-index-copy.js). Our EU and UK representatives
+// (PRIVACY_EU_REPRESENTATIVE, PRIVACY_UK_REPRESENTATIVE) print only while set:
+// their sentences move the source sha, and while set each page prints the
+// later of its date and the appointment's "since" (src/privacy-representatives.js).
 const PINS = {
   // The refund sentences /terms prints live in src/refund-terms.js (the
   // conformance document reads them too), so that file is hashed with it.
   // Both print the credits figures (src/credits-figures.js), so it is hashed with them.
-  "src/terms.js": { date: "2026-12-01", sha: "3c2a09cf816cea98", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js"] },
-  "src/privacy.js": { date: "2026-12-01", sha: "1fb9da63f50da829", with: ["src/credits-figures.js"] },
+  "src/terms.js": { date: "2026-12-02", sha: "34e827b71d448f34", with: ["src/refund-terms.js", "src/credits-figures.js", "src/aws-unanswered-copy.js"] },
+  "src/privacy.js": { date: "2026-12-02", sha: "ab0bdae40c08ef32", with: ["src/credits-figures.js"] },
 };
 let pass = 0, fail = 0;
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -63,9 +66,9 @@ for (const [file, pin] of Object.entries(PINS)) {
 // the re-pinned hash is the off render's own (the text that date pinned),
 // and once a later row follows it, only as a row main already holds.
 const RENDERED = {
-  terms: { off: [["2026-11-23", "dedbcbe56eb589b9"], ["2026-11-24", "8fed2f147ef1ee84"], ["2026-11-25", "696c00279ca432d1"], ["2026-11-28", "30a6542d7c940d08"], ["2026-11-29", "268dbf8f2d3d7d3e"], ["2026-11-30", "de5d235f477f7bd2", "aside"], ["2026-12-01", "3be3e4c64e4e11cf", "aside"]], on: [["2026-11-23", "6907ed67b19327fe"], ["2026-11-24", "df3b68735a710e89"], ["2026-11-25", "61a8acc63764b77a"], ["2026-11-26", "58e3293b8fb4a807"], ["2026-11-28", "d4c4d34242fcf578"], ["2026-11-29", "6661b6f080742f15"], ["2026-11-30", "ec29b23e9066b10a", "aside"], ["2026-12-01", "0255ab7ec9142ecf", "aside"]] },
-  privacy: { off: [["2026-11-23", "8eb5da157cfca4c9"], ["2026-11-24", "0b275a7bdc3bc4ee"], ["2026-11-25", "cad695c8dc1c700d"], ["2026-11-26", "2910e5ab1b4758b6"], ["2026-11-27", "78ea72c6271c2e9b"], ["2026-11-28", "8663c916125e9b3c"], ["2026-11-29", "8f70a3e18ba26aa1"], ["2026-11-30", "f5cb1ba095258434", "aside"], ["2026-12-01", "e9321f66438688ea", "aside"]], on: [["2026-11-23", "3554b6aa8e5e5916"], ["2026-11-24", "e990e3381282fd66"], ["2026-11-25", "b24420d56f278b75"], ["2026-11-26", "d61fcb07d2c4efc0"], ["2026-11-27", "5216daa1f3d4fc2b"], ["2026-11-28", "5409296ed90bbc1e"], ["2026-11-29", "badaa1aa48e7082c"], ["2026-11-30", "c91b819f5e41250f", "aside"], ["2026-12-01", "4ef8254a25438119", "aside"]] },
-  dpa: { off: [["2026-11-25", "f2425114421ddfba"], ["2026-11-30", "4d9081a64430a054", "aside"]], on: [["2026-11-25", "f2425114421ddfba"], ["2026-11-30", "4d9081a64430a054", "aside"]] },
+  terms: { off: [["2026-11-23", "dedbcbe56eb589b9"], ["2026-11-24", "8fed2f147ef1ee84"], ["2026-11-25", "696c00279ca432d1"], ["2026-11-28", "30a6542d7c940d08"], ["2026-11-29", "268dbf8f2d3d7d3e"], ["2026-11-30", "de5d235f477f7bd2", "aside"], ["2026-12-01", "3be3e4c64e4e11cf", "aside"], ["2026-12-02", "2fb824ea122448d2", "aside"]], on: [["2026-11-23", "6907ed67b19327fe"], ["2026-11-24", "df3b68735a710e89"], ["2026-11-25", "61a8acc63764b77a"], ["2026-11-26", "58e3293b8fb4a807"], ["2026-11-28", "d4c4d34242fcf578"], ["2026-11-29", "6661b6f080742f15"], ["2026-11-30", "ec29b23e9066b10a", "aside"], ["2026-12-01", "0255ab7ec9142ecf", "aside"], ["2026-12-02", "a049e47edf7b9185", "aside"]], credits: [["2026-12-02", "befef3531b1b888a", "aside"]], "bot-auth": [["2026-12-02", "2fb824ea122448d2", "aside"]], "upstream-key": [["2026-12-02", "e8ed2bbe6c50647b", "aside"]], referral: [["2026-12-02", "3e6baa20be32837f", "aside"]], "on-referral": [["2026-12-02", "2586c86d2efa0f9f", "aside"]] },
+  privacy: { off: [["2026-11-23", "8eb5da157cfca4c9"], ["2026-11-24", "0b275a7bdc3bc4ee"], ["2026-11-25", "cad695c8dc1c700d"], ["2026-11-26", "2910e5ab1b4758b6"], ["2026-11-27", "78ea72c6271c2e9b"], ["2026-11-28", "8663c916125e9b3c"], ["2026-11-29", "8f70a3e18ba26aa1"], ["2026-11-30", "f5cb1ba095258434", "aside"], ["2026-12-01", "e9321f66438688ea", "aside"], ["2026-12-02", "b996a7a2c4ecbf1a", "aside"]], on: [["2026-11-23", "3554b6aa8e5e5916"], ["2026-11-24", "e990e3381282fd66"], ["2026-11-25", "b24420d56f278b75"], ["2026-11-26", "d61fcb07d2c4efc0"], ["2026-11-27", "5216daa1f3d4fc2b"], ["2026-11-28", "5409296ed90bbc1e"], ["2026-11-29", "badaa1aa48e7082c"], ["2026-11-30", "c91b819f5e41250f", "aside"], ["2026-12-01", "4ef8254a25438119", "aside"], ["2026-12-02", "bcf9889984a9c906", "aside"]], credits: [["2026-12-01", "17725f7ac869b7fc", "aside"], ["2026-12-02", "fbbf1e3f5756f3fd", "aside"]], "bot-auth": [["2026-12-01", "5c56b09f00ec3286", "aside"], ["2026-12-02", "85da508c2041950c", "aside"]], "upstream-key": [["2026-12-01", "f38f9cbae8b97e7b", "aside"], ["2026-12-02", "879dd0d5486cee69", "aside"]], referral: [["2026-12-01", "547028a3a0af9591", "aside"], ["2026-12-02", "02378f19936fbc14", "aside"]], "on-referral": [["2026-12-01", "fa389da0594542f4", "aside"], ["2026-12-02", "2cca03dc6faf4cd1", "aside"]] },
+  dpa: { off: [["2026-11-25", "f2425114421ddfba"], ["2026-11-30", "4d9081a64430a054", "aside"]], on: [["2026-11-25", "f2425114421ddfba"], ["2026-11-30", "4d9081a64430a054", "aside"]], credits: [["2026-11-30", "4d9081a64430a054", "aside"]], "bot-auth": [["2026-11-30", "4d9081a64430a054", "aside"]], "upstream-key": [["2026-11-30", "4d9081a64430a054", "aside"]], referral: [["2026-11-30", "4d9081a64430a054", "aside"]], "on-referral": [["2026-11-30", "4d9081a64430a054", "aside"]] },
 };
 {
   const { termsPage } = await import("../src/terms.js");
@@ -77,7 +80,20 @@ const RENDERED = {
   // holds one: without it the item is empty and its text is pinned by nothing.
   const { configureUpstreamKeys, upstreamKeyPrivacyItem } = await import("../src/upstream-key.js");
   configureUpstreamKeys({ catalog: { a: { slug: "github-repo", price: "$0.005" }, b: { slug: "hash", price: "$0.001" } } });
-  const keep = Object.fromEntries(SWITCHES.map((k) => [k, process.env[k]]));
+  // The renders pinned. Besides every switch off and the four above on
+  // together: each of the three that add text by themselves alone (the
+  // connector sign-in is sold only with credits, so it has no render of its
+  // own), and the referral channel (src/referral-gate.js referralOffered: all
+  // eight settings usable), alone and beside the four. A paragraph one
+  // switch shows and another hides is in a render here, so its text cannot
+  // change under a date that stays.
+  const REFERRAL_ON = { REFERRAL_PAY_TO: "0x00000000000000000000000000000000000000a1", REFERRAL_FACILITATOR_URL: "https://facilitator.example", REFERRAL_SIGNER_KEY: `0x${"11".repeat(32)}`, REFERRAL_SLUGS: "hash", REFERRAL_SETUP_URL: "https://setup.example/.well-known/referral", REFERRAL_COMMISSION_BPS: "default:1000", REFERRAL_MERCHANT_ID: "1", REFERRAL_PAYOUT_ADDRESS: "0x00000000000000000000000000000000000000b2" };
+  const ALL_ON = Object.fromEntries(SWITCHES.map((k) => [k, "on"]));
+  const VARIANTS = { off: {}, on: ALL_ON, credits: { CREDITS_SALES: "on" }, "bot-auth": { WEB_BOT_AUTH: "on" }, "upstream-key": { UPSTREAM_KEY: "on" }, referral: REFERRAL_ON, "on-referral": { ...ALL_ON, ...REFERRAL_ON } };
+  const VARIANT_KEYS = [...SWITCHES, ...Object.keys(REFERRAL_ON), "FREE_MODE"];
+  const keep = Object.fromEntries(VARIANT_KEYS.map((k) => [k, process.env[k]]));
+  const { referralOffered } = await import("../src/referral-gate.js");
+  const texts = {}; // page -> variant -> the main text rendered
   // Main's history, where git and main are at hand (a shallow checkout has none).
   const { execFileSync } = await import("node:child_process");
   let mainSrc = null;
@@ -94,15 +110,18 @@ const RENDERED = {
   };
   const renderHash = (html, aside = false) => createHash("sha256").update(mainText(html, { footer: !aside }).replace(DATE_LINE, "last updated <date>.")).digest("hex").slice(0, 16);
   const offRenders = {}; // page -> the off render (rendered first)
-  for (const variant of ["off", "on"]) {
-    for (const k of SWITCHES) { if (variant === "on") process.env[k] = "on"; else delete process.env[k]; }
-    if (variant === "on") {
+  for (const variant of Object.keys(VARIANTS)) {
+    for (const k of VARIANT_KEYS) delete process.env[k];
+    Object.assign(process.env, VARIANTS[variant]);
+    ok(referralOffered() === /referral/.test(variant), `${variant}: the referral channel reads ${/referral/.test(variant) ? "offered" : "not offered"} for this render`);
+    if (VARIANTS[variant].UPSTREAM_KEY === "on") {
       const item = mainText(upstreamKeyPrivacyItem());
-      ok(item.length > 100 && mainText(privacyPage("https://agent402.tools")).includes(item), `privacy (on): the render that is pinned holds the item about a buyer's own key (${item.length} characters)`);
-    } else ok(upstreamKeyPrivacyItem() === "" , "privacy (off): no item about a buyer's own key");
+      ok(item.length > 100 && mainText(privacyPage("https://agent402.tools")).includes(item), `privacy (${variant}): the render that is pinned holds the item about a buyer's own key (${item.length} characters)`);
+    } else ok(upstreamKeyPrivacyItem() === "" , `privacy (${variant}): no item about a buyer's own key`);
     for (const [page, fn] of [["terms", termsPage], ["privacy", privacyPage], ["dpa", dpaPage]]) {
       const html = fn("https://agent402.tools");
       const printed = (html.match(DATE_LINE) || [])[1];
+      (texts[page] ||= {})[variant] = mainText(html, { footer: false });
       const rows = RENDERED[page][variant];
       const last = rows.at(-1);
       const aside = last[2] === "aside";
@@ -132,6 +151,10 @@ const RENDERED = {
     }
   }
   for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  // Controls: each added render is a different page from the ones beside it,
+  // so its pin holds text the others do not.
+  ok(/Referral links\./.test(texts.terms.referral) && !/Referral links\./.test(texts.terms.off) && !/Referral links\./.test(texts.terms.on) && /Referral links\./.test(texts.terms["on-referral"]) && /referral link/i.test(texts.privacy.referral) && !/referral link/i.test(texts.privacy.off), "control: the referral renders carry the referral text, and the others none of it");
+  ok(texts.terms.credits !== texts.terms.off && texts.terms.credits !== texts.terms.on && texts.privacy["upstream-key"] !== texts.privacy.off && texts.privacy["upstream-key"] !== texts.privacy.on && texts.terms["on-referral"] !== texts.terms.on && texts.terms["on-referral"] !== texts.terms.referral, "control: a render with one switch on is neither the all-off page nor the all-on one");
   // Main's history, where git and main are at hand: every row main holds is
   // here unchanged, matched on its date AND its tag (a same-date re-pin is a
   // second row at that date, never a rewrite of the first).
@@ -153,7 +176,7 @@ const RENDERED = {
 // already authorized. So the page's source, its sub-processor list and its
 // rendered text are pinned to DPA_DATE: any change fails here until the date
 // moves (after the written request the addendum promises) and the pins with it.
-const DPA_PIN = { date: "2026-11-30", sha: "60d5ef9fb79a0535", subs: "803808ab1b084421" };
+const DPA_PIN = { date: "2026-11-30", sha: "6c058707d9a47fec", subs: "803808ab1b084421" };
 {
   const DPA_DATE_RE = /DPA_DATE = "(\d{4}-\d{2}-\d{2})"/;
   const src = readFileSync(new URL("../src/dpa.js", import.meta.url), "utf8");

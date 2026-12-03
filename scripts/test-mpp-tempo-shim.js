@@ -32,6 +32,7 @@ import { whenTempoLedgerPayerKnown } from "../src/tempo-push-debts.js";
 import { paymentRequiredBodyMiddleware, PAYMENT_REQUIRED_OFFER_KEYS } from "../src/payment-required-body.js";
 import { isDeepStrictEqual } from "node:util";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
@@ -76,11 +77,8 @@ const bootBaseEnv = {
 };
 
 async function waitHealthy() {
-  for (let i = 0; i < 120; i++) {
-    try { if ((await fetch(`${B}/health`)).ok) return; } catch {}
-    await sleep(500);
-  }
-  throw new Error("server never became healthy");
+  if (await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 })) return;
+  throw new Error("server did not become healthy inside the 120 s deadline");
 }
 
 // A stub Tempo relay that counts every call: a credential the binding check
@@ -92,9 +90,12 @@ const relayStub = createServer((req, res) => {
 });
 await new Promise((r) => relayStub.listen(0, "127.0.0.1", r));
 const RELAY_URL = `http://127.0.0.1:${relayStub.address().port}`;
+// Offline: the Tempo RPC (the gate's account-code read, T14) points at a
+// closed local port, so a read is "unreadable" and never leaves this machine.
+const NO_RPC_URL = "http://127.0.0.1:9";
 
 let proc = spawn(process.execPath, ["src/server.js"], {
-  env: { ...bootBaseEnv, TEMPO_API_KEY: "test-tempo-key", TEMPO_RECIPIENT_ADDRESS: TREASURY, TEMPO_CURRENCY, TEMPO_API_BASE_URL: RELAY_URL },
+  env: { ...bootBaseEnv, TEMPO_API_KEY: "test-tempo-key", TEMPO_RECIPIENT_ADDRESS: TREASURY, TEMPO_CURRENCY, TEMPO_API_BASE_URL: RELAY_URL, TEMPO_RPC_URL: NO_RPC_URL },
   stdio: "ignore",
 });
 // ok() exits the process on a failure, which skips every `finally` below: kill
@@ -1009,7 +1010,7 @@ async function withWarnings(fn) {
   const post = (cred, text, extra = {}) => fetch(`${url}/paid`, { method: "POST", headers: { "content-type": "application/json", Authorization: cred }, body: JSON.stringify(text === undefined ? {} : { text }), ...extra });
   const r1 = await post(buildTempoCredential({ push: true, source: "did:pkh:eip155:4217:0x1111111111111111111111111111111111111111" }), "x");
   ok(r1.status === 200 && !!r1.headers.get("payment-receipt") && isDeepOrderOk(order, ["validate", "broadcast", "handler"]) && seenSettled[0] === true, `case S: a push credential is finalized BEFORE the handler, which sees the request settled (order ${order.join(",")})`);
-  for (let i = 0; i < 50 && seenLedger.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  await waitUntil(() => seenLedger.length > 0, { stepMs: 10 });
   ok(seenLedger[0] === PUSH_FROM, `case S: a push sale is booked under the sender the chain reports, never the client-written source (${seenLedger[0]})`);
   order.length = 0;
   const r2 = await post(buildTempoCredential({ push: true }), "bad");

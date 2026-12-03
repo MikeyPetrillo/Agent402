@@ -99,7 +99,7 @@ async function main() {
           out(`  address: ${w.address}`);
           out(`  key:     ${WALLET_KEY_FILE()} (0600; back it up, it is the only copy)`);
           out(`fund it with USDC on Base (any amount; a call costs from $0.001), then every call is paid from it over x402.`);
-          out(`optional: \`agent402-model-provider permit2-approve\` once (needs a little ETH on Base for gas) to pay actual usage instead of the per-request quote.`);
+          out(`optional: \`agent402-model-provider permit2-approve\` once (needs a little ETH on Base for gas) to pay actual usage plus the per-request fixed part instead of the per-request quote.`);
           out(`holding a credits key? rerun with --credits-key a402_... instead`);
         } else {
           out(`no payment method yet: install viem + @x402/fetch + @x402/evm and rerun to generate a wallet, set AGENT402_WALLET_KEY, or rerun with --credits-key a402_... if you hold a credits key`);
@@ -156,13 +156,13 @@ async function main() {
       const rpc = (opt("--rpc") || process.env.AGENT402_BASE_RPC || DEFAULT_BASE_RPC).trim();
       const pub = createPublicClient({ chain: base, transport: http(rpc) });
       const read = () => pub.readContract(getPermit2AllowanceReadParams({ tokenAddress: USDC_BASE, ownerAddress: account.address }));
-      if (uptoReady(await read())) { out(`already approved: ${account.address} has a Permit2 allowance on USDC (Base); the proxy pays actual usage (upto)`); return 0; }
+      if (uptoReady(await read())) { out(`already approved: ${account.address} has a Permit2 allowance on USDC (Base); the proxy pays actual usage plus the per-request fixed part (upto)`); return 0; }
       const tx = createPermit2ApprovalTx(USDC_BASE);
       const wallet = createWalletClient({ account, chain: base, transport: http(rpc) });
       const hash = await wallet.sendTransaction({ to: tx.to, data: tx.data });
       out(`approval sent: ${hash} (waiting for confirmation)`);
       await pub.waitForTransactionReceipt({ hash, timeout: 120_000 });
-      out(uptoReady(await read()) ? `approved: ${account.address} can now pay actual usage over upto. Restart the gateway.` : "transaction confirmed but the allowance still reads low - check the wallet on basescan");
+      out(uptoReady(await read()) ? `approved: ${account.address} can now pay actual usage plus the per-request fixed part over upto. Restart the gateway.` : "transaction confirmed but the allowance still reads low - check the wallet on basescan");
       return 0;
     } catch (e) { console.error(`permit2-approve failed: ${String(e?.message || e).slice(0, 300)}`); return 1; }
   }
@@ -195,7 +195,7 @@ async function main() {
         const account = privateKeyToAccount(walletPk);
         const pub = createPublicClient({ chain: base, transport: http((process.env.AGENT402_BASE_RPC || DEFAULT_BASE_RPC).trim()) });
         const allowance = await pub.readContract(getPermit2AllowanceReadParams({ tokenAddress: USDC_BASE, ownerAddress: account.address }));
-        out(`wallet ${account.address}: ${uptoReady(allowance) ? "pays actual usage (upto; Permit2 approved)" : "pays the per-request quote (exact) - run permit2-approve once to pay actual usage"}`);
+        out(`wallet ${account.address}: ${uptoReady(allowance) ? "pays actual usage plus the per-request fixed part (upto; Permit2 approved)" : "pays the per-request quote (exact) - run permit2-approve once to pay actual usage plus the per-request fixed part"}`);
       } catch (e) { out(`wallet: allowance unreadable (${String(e?.message || e).slice(0, 80)})`); }
     }
     try { const r = await loadRoutes(upstream, fetch, { pricing }); out(`gateway: ok, ${r.size} models (${pricing} pricing: ${[...r.values()].filter((x) => x.metered).length} metered)`); } catch (e) { out(`gateway: unreachable (${e?.message || e})`); return 1; }

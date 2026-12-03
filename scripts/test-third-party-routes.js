@@ -6,6 +6,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { stripElements } from "./lib/html-text.js";
 import { paysThirdParty } from "../src/third-party-routes.js";
+import { serverSource } from "./lib/server-source.js";
 
 let failed = 0;
 const ok = (c, m) => { if (c) console.log("ok - " + m); else { failed++; console.log("FAIL - " + m); } };
@@ -78,13 +79,63 @@ ok(paysThirdParty({ slug: "attest", spendsOwnWallet: true }) === false, "attest'
     }
   }
   ok(defs >= 5, `the walk read the definitions (${defs})`);
+  // NO PAYEE, NO UNCAPPED AMOUNT. A route that buys from an outside seller
+  // chooses the seller and the price itself and pays from our own wallet for
+  // our own account: the buyer never names whom we pay, and any amount the
+  // buyer may set is clamped in code to the route's own ceiling. Read from
+  // every definition in the derived class: an input named for a payee (an
+  // address, a payTo, a wallet, a seller's URL) fails, and an amount input
+  // fails unless it is listed below with the code that clamps it.
+  const PAYEE_RE = /^(?:pay_?to|payee|recipients?|to_?address|address|wallet|destination|beneficiary|merchant|seller(?:_?url|_?address)?|url|endpoint|target)$/i;
+  const AMOUNT_RE = /(?:usd|amount|price|budget)$/i;
+  const propsOf = (text) => { const i = text.indexOf("inputSchema"); return i < 0 ? [] : [...text.slice(i).matchAll(/\n\s+([A-Za-z_]\w*):\s*\{\s*type:/g)].map((m) => m[1]); };
+  // The one route whose buyer names the seller: a payability check of that
+  // seller, a test buy at the seller's own price that our code caps at
+  // MAX_SPEND_USD from our wallet; the buyer sets neither payTo nor amount.
+  const NAMED_SELLER = { "seller-payability": "url" };
+  // Each amount a buyer may set, and the code that clamps it to the route's ceiling.
+  const CLAMPS = {
+    "route-execute.maxUsd": [src("tools/route-execute.js"), /const cap = Math\.min\(Number\(input\.maxUsd\) > 0 \? Number\(input\.maxUsd\) : UNDERLYING_MAX_USD, UNDERLYING_MAX_USD\);/],
+    "seller-payability.maxUsd": [src("tools/seller-payability-kit.js"), /if \(asked > MAX_SPEND_USD\) throw bad\(/],
+    "decide-execute.maxBudgetUsd": [src("tools/decide-kit.js"), /return roundUsd\(Math\.min\(base, Math\.max\(0, cfg\.execute\.perCallMaxUsd - /],
+  };
+  const guard = (kit, slug, props) => {
+    const name = slug || kit.replace(/\.js$/, "");
+    const payees = props.filter((p) => PAYEE_RE.test(p) && NAMED_SELLER[name] !== p);
+    const amounts = props.filter((p) => AMOUNT_RE.test(p));
+    const unclamped = amounts.filter((p) => { const c = CLAMPS[`${name}.${p}`]; return !c || !c[1].test(c[0]); });
+    return { name, payees, unclamped };
+  };
+  let read = 0;
+  for (const kit of kits) {
+    if (OWN_SERVICE_KITS[kit]) continue;
+    for (const o of toolDefObjects(src(`tools/${kit}`))) {
+      // The definition's own slug key: a literal, or (route-execute's tiers) a
+      // built one, which reads as the kit's name.
+      const m = /\bslug:\s*(?:"([^"]+)"|([\w.]+))/.exec(o.text) || [];
+      const slug = m[1] || null;
+      if (slug && NOT_BUYING[slug]) continue;
+      const props = propsOf(o.text);
+      if (props.length) read++;
+      const g = guard(kit, slug, props);
+      ok(g.payees.length === 0, `${g.name}: no input names a payee${g.payees.length ? ` (${g.payees.join(", ")})` : ""}`);
+      ok(g.unclamped.length === 0, `${g.name}: every amount the buyer sets is clamped in code${g.unclamped.length ? ` (${g.unclamped.join(", ")})` : ""}`);
+    }
+  }
+  ok(read >= 5, `the guard read the inputs of the routes that buy (${read})`);
+  // Controls: a payee field, an unlisted amount and a listed amount whose clamp is gone are each caught.
+  ok(guard("x.js", "new-buyer", ["task", "payTo"]).payees.join() === "payTo", "control: an input named payTo is caught");
+  ok(guard("x.js", "new-buyer", ["task", "sellerUrl"]).payees.join() === "sellerUrl", "control: an input naming a seller's URL is caught");
+  ok(guard("x.js", "new-buyer", ["amountUsd"]).unclamped.join() === "amountUsd", "control: an amount with no clamp is caught");
+  ok(guard("x.js", "route-execute", ["maxUsd"]).unclamped.length === 0, "control: route-execute's clamped maxUsd passes");
+  ok(guard("x.js", "flight-search", ["from", "to", "date"]).payees.length === 0, "control: an airport code named to is not a payee");
   // Control: a definition in such a kit with neither flag is caught.
   const control = toolDefObjects('export const T = [{ route: "POST /api/x", slug: "x", category: "agent", price: "$0.01", description: "a { brace } in text", handler: async () => ({}) }];');
   ok(control.length === 1 && !/paysThirdPartySeller:\s*true/.test(control[0].text) && !/spendsOwnWallet:\s*true/.test(control[0].text), "control: an unflagged definition is found and would fail");
 }
 
 // Both card-funded gates are handed the flag by the server.
-const server = src("server.js");
+const server = serverSource();
 {
   // Read inside the Stripe gate's own options, so a field added beside the
   // flag (longRunning) does not hide it and another gate's copy cannot pass.
@@ -157,5 +208,20 @@ ok(/except the ones that buy from an outside seller/.test(src("seo.js")), "llms.
 const mcpHttp = src("mcp-http.js");
 ok(/onSale: creditsSalesEnabled\(\)/.test(mcpHttp) && /the routes that buy from an outside seller/.test(mcpHttp), "payment.info reads the sales switch and names the excluded routes");
 
+// The router's margin is published as a resale margin (the buyer pays our
+// price; we buy from the seller for our own account), with the routing fee
+// names kept one release as deprecated aliases; a config override that names
+// only the old key still sets the margin.
+{
+  const { routeExecuteHint } = await import("../src/tools/route-execute.js");
+  const h = routeExecuteHint(0.002);
+  ok(h && h.resaleMarginUsd === h.routingFeeUsd && h.resaleMarginUsd > 0, "executeVia names resaleMarginUsd beside routingFeeUsd");
+  const { decideConfig } = await import("../src/decide/config.js");
+  ok(decideConfig({}).resaleMarginPct === decideConfig({}).routingFeePct, "decide's margin reads the same under both names");
+  ok(decideConfig({ DECIDE_CONFIG: '{"routingFeePct":7}' }).resaleMarginPct === 7, "an override naming only routingFeePct sets the margin");
+  const both = decideConfig({ DECIDE_CONFIG: '{"resaleMarginPct":6,"routingFeePct":9}' });
+  ok(both.resaleMarginPct === 6 && both.routingFeePct === 6, "resaleMarginPct wins and both names read it");
+  ok(!/no counterparty, no server-side\s*\/\/\s*wallet/.test(src("tools/route-execute.js")), "route-execute's header no longer says it has no counterparty");
+}
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

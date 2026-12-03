@@ -24,6 +24,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { createInterface } from "node:readline";
 // Each server keeps its own stores (lib/own-stores.js): only Redis is shared.
 import { ownStoreEnv } from "./lib/own-stores.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 if (!process.env.REDIS_URL) {
   console.error("FAIL: REDIS_URL is not set. This test needs a real redis (CI provides a service container). It deliberately does not skip.");
@@ -64,9 +65,9 @@ const done = (code) => { for (const c of children) { try { c.kill("SIGKILL"); } 
   const pa = A.port, pb = Bs.port, pr = R.port;
   const status = async (port, auth = false) => (await fetch(`http://127.0.0.1:${port}/api/gateway-status`, auth ? { headers: { "x-operator-token": TOKEN } } : {})).json();
   // Polled: the word is a measurement, and a boot-time miss clears once the hold ends.
-  const settled = async (port) => { let j = null; for (let i = 0; i < 80; i++) { j = await status(port); if (j.sharedLimits?.status === "on") break; await wait(250); } return j; };
+  const settled = async (port) => { let j = null; await waitUntil(async () => (j = await status(port)).sharedLimits?.status === "on", { stepMs: 250 }); return j; };
   const [sa, sb] = await Promise.all([settled(pa), settled(pb)]);
-  ok(sa.sharedLimits?.status === "on" && sb.sharedLimits?.status === "on", `both servers publish sharedLimits.status on (${sa.sharedLimits?.status}, ${sb.sharedLimits?.status})`);
+  ok(sa.sharedLimits?.status === "on" && sb.sharedLimits?.status === "on", `both servers publish sharedLimits.status on inside the 60 s deadline (${sa.sharedLimits?.status}, ${sb.sharedLimits?.status})`);
   ok(Object.keys(sa.sharedLimits).join() === "status,alert" && sa.sharedLimits.alert === "ok", `the public field is the two words alone (${JSON.stringify(sa.sharedLimits)})`);
   const opA = await status(pa, true);
   ok(opA.sharedLimits?.mode === "redis" && typeof opA.sharedLimits?.ops === "number", `the operator view carries the mode and counts (${JSON.stringify(opA.sharedLimits)})`);

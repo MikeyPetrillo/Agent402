@@ -41,8 +41,10 @@ const dateOf = (html) => (html.match(DATE_LINE) || [])[1];
 
 const FIELDS = "publishes each settlement it relays on its public index: payer and payee wallets, amount, time, transaction hash, the service name, and the endpoint host and price paid. It also keeps a page for each seller that lists that seller's frequent payers. Entries on that index are permanent and outside our control, and the data sent to it is processed where that facilitator operates. Pay on another chain to keep a payment off that index.";
 const TERMS = "On Robinhood Chain, the facilitator that settles a payment publishes it on its public index, as the privacy policy describes.";
+// The wording before the facilitator's own use of settlement data was stated: printed in no state.
 const NO_SALE_OFF = "We do not sell or share data with anyone for advertising or any other purpose.";
-const NO_SALE_ON = "We do not sell or share data with anyone for advertising, or for any purpose beyond what this list describes.";
+const FACILITATOR_USE = "it may use what it settles (the paying wallet, the amount, the route and the time) in its own analytics and data products, under its own terms.";
+const NO_SALE_ON = "We do not sell or share data with anyone for advertising, or for any purpose beyond what the Third parties list in the privacy policy describes.";
 const ANY = /public index/;
 
 // --- off: nothing anywhere ---------------------------------------------------
@@ -50,7 +52,7 @@ for (const value of [undefined, "", " , ", "base,stellar", "solana", "Solana"]) 
   const r = render({ FACILITATOR_PUBLIC_INDEX_CHAINS: value, ROBINHOOD_FACILITATOR_URL: "https://first.example.test", FACILITATOR_PUBLIC_INDEX_SINCE: "2026-11-05" });
   const tag = JSON.stringify(value ?? "unset");
   ok(!ANY.test(r.pt) && !r.p.includes('id="public-settlement-index"'), `privacy ${tag}: no paragraph`);
-  ok(r.pt.includes(NO_SALE_OFF) && !r.pt.includes(NO_SALE_ON), `privacy ${tag}: the no-sale line is unchanged`);
+  ok(r.pt.includes(NO_SALE_ON) && !r.pt.includes(NO_SALE_OFF) && r.pt.includes(FACILITATOR_USE), `privacy ${tag}: the no-sale line is scoped to the list, which states a facilitator's own use of what it settles`);
   ok(!ANY.test(r.tt) && !r.t.includes("/privacy#public-settlement-index"), `terms ${tag}: no sentence`);
   ok(!("publicSettlementIndex" in r.m.payment.dataHandling), `/.well-known/x402 ${tag}: no payment.dataHandling.publicSettlementIndex`);
   ok(!ANY.test(r.llms) && !/public index/.test(pageText(r.rail)), `llms.txt and /robinhood ${tag}: nothing said`);
@@ -200,7 +202,7 @@ for (const value of ["robinhood", " Robinhood ,solana", "robinhood,stellar"]) {
     const tag = `listed ${list}, offered [${offered.join(",")}]`;
     const idx = r.m.payment.dataHandling.publicSettlementIndex;
     if (!expect) {
-      ok(said(r).every((x) => !x) && r.pt.includes(NO_SALE_OFF) && dateOf(r.t) === TERMS_OWN, `${tag}: no surface discloses anything (${said(r)})`);
+      ok(said(r).every((x) => !x) && r.pt.includes(NO_SALE_ON) && !r.pt.includes(NO_SALE_OFF) && dateOf(r.t) === TERMS_OWN, `${tag}: no surface discloses anything (${said(r)})`);
     } else {
       const names = { robinhood: "Robinhood Chain", ink: "Ink" };
       const lead = `On ${expect.map((c) => names[c]).join(" and ")}, `;

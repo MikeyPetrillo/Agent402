@@ -15,21 +15,28 @@
 // chat handler is called. So a refused input or an unreadable page reaches no
 // settle point and no model.
 //
-// PRICE. pdf-summarize's list price, read from its definition, never typed.
+// PRICE. Its own list price, set on its definition below: a page or a text is
+// a lighter read than a PDF, and the two routes are priced apart.
+//
+// COST BOUND. The inner tier clamps a call to its OWN price, which is above
+// this route's. So the call is fitted here first (fitSummaryToPrice): an
+// explicit output cap, and the document cut until the worst-case upstream
+// bill on EVERY model the tier may serve it from (failoverChain) is at most
+// SUMMARY_COST_SHARE of this price less one settlement. The figures come from
+// the cost table through the tier's own pricing function, never typed here.
 //
 // HONESTY. The summary is model-generated; the description says so, and the
 // catalog marks the tool modelBacked.
 import { extractArticle } from "./extract.js";
-import { LLM_GATEWAY_TOOLS } from "./llm-gateway-kit.js";
-import { PDF_SUMMARIZE_TOOLS, SUMMARY_MODEL, summaryMaxWords, clipForSummary } from "./pdf-summarize-kit.js";
+import { LLM_GATEWAY_TOOLS, TIERS, costFor, failoverChain, worstCaseUpstreamCost } from "./llm-gateway-kit.js";
+import { upstreamCosts } from "../upstream-costs.js";
+import { SUMMARY_MODEL, summaryMaxWords, clipForSummary } from "./pdf-summarize-kit.js";
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
 
 export const SUMMARIZE_SLUG = "summarize";
-const pdfDef = PDF_SUMMARIZE_TOOLS.find((t) => t.slug === "pdf-summarize");
-if (!pdfDef) throw new Error("summarize-kit: pdf-summarize missing from PDF_SUMMARIZE_TOOLS - was it renamed?");
 const chatDef = LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-chat");
 if (!chatDef) throw new Error("summarize-kit: v1-chat tool missing from LLM_GATEWAY_TOOLS - was it renamed?");
 
@@ -47,6 +54,67 @@ export function __setStepsForTest({ read, chat } = {}) {
   steps.read = read || extractArticle;
   steps.chat = chat || chatDef.handler;
   return steps;
+}
+
+/** The output cap sent with every summary call: room for the longest summary
+ *  a caller may ask for (500 words) in any language. */
+export const SUMMARY_MAX_OUTPUT_TOKENS = 1024;
+/** The share of (list price less one settlement) the worst-case upstream bill may reach. */
+export const SUMMARY_COST_SHARE = 0.9;
+const CHAT_TIER = "v1-chat";
+
+/** The most one call may cost upstream, worst case, in USD. */
+export function summaryCostBudgetUsd() {
+  const price = Number(String(SUMMARIZE_TOOLS[0].price).replace("$", ""));
+  const fee = Number(upstreamCosts().fees?.settlementPerCall);
+  return (price - (Number.isFinite(fee) && fee > 0 ? fee : 0)) * SUMMARY_COST_SHARE;
+}
+
+const summaryBody = (document, maxWords) => ({
+  model: SUMMARY_MODEL,
+  max_tokens: SUMMARY_MAX_OUTPUT_TOKENS,
+  messages: [
+    { role: "system", content: FRAMING },
+    {
+      role: "user",
+      content: `Summarize the following document in about ${maxWords} words. Be factual and concise - do not add information that isn't in the text.\n\n${document}`,
+    },
+  ],
+});
+
+/** The models the tier may serve a summary from, in order. */
+export const summaryChain = () => failoverChain(SUMMARY_MODEL, CHAT_TIER);
+
+/** The dearest worst-case bill for this body across the models the tier may
+ *  serve it from, or null when no model has a cost row (no cost table: a
+ *  local boot; the tier's own clamp is then the only bound, as before). A
+ *  model without a row is left to that clamp; scripts/test-summarize-kit.js
+ *  fails a chain link the table does not price. */
+export function summaryWorstCase(body) {
+  let worst = null;
+  for (const model of summaryChain()) {
+    if (!costFor(model)) continue;
+    const w = worstCaseUpstreamCost({ ...body, model }, TIERS[CHAT_TIER], 0);
+    if (!worst || w.totalUsd > worst.totalUsd) worst = { ...w, model };
+  }
+  return worst;
+}
+
+/** The chat body for a document, the document cut until the worst case fits
+ *  the budget: { body, shrunk }. Dense text (many tokens a byte) is the only
+ *  kind that is cut. Throws a 503 when the output cap alone is over budget (a
+ *  cost row moved: a table or price matter, never the caller's). */
+export function fitSummaryToPrice(document, maxWords, budgetUsd = summaryCostBudgetUsd()) {
+  let doc = document;
+  for (let i = 0; i < 12; i++) {
+    const body = summaryBody(doc, maxWords);
+    const w = summaryWorstCase(body);
+    if (!w || w.totalUsd <= budgetUsd) return { body, shrunk: doc.length < document.length };
+    const room = budgetUsd - w.outUsd - w.fixedUsd;
+    if (!(room > 0) || !(w.inUsd > 0) || doc.length < 2) break;
+    doc = doc.slice(0, Math.floor(doc.length * Math.min(0.9, (room / w.inUsd) * 0.95))).replace(/[\uD800-\uDBFF]$/, "");
+  }
+  throw bad("Summarization is temporarily unavailable", 503);
 }
 
 const present = (v) => !(v === undefined || v === null || (typeof v === "string" && !v.trim()));
@@ -81,16 +149,8 @@ async function summarize(i) {
     body = source.text;
   }
   const { clipped, overCap } = clipForSummary(body);
-  const completion = await steps.chat({
-    model: SUMMARY_MODEL,
-    messages: [
-      { role: "system", content: FRAMING },
-      {
-        role: "user",
-        content: `Summarize the following document in about ${maxWords} words. Be factual and concise - do not add information that isn't in the text.\n\n${clipped}`,
-      },
-    ],
-  });
+  const { body: chatBody, shrunk } = fitSummaryToPrice(clipped, maxWords);
+  const completion = await steps.chat(chatBody);
   const summary = completion?.choices?.[0]?.message?.content?.trim();
   if (!summary) throw bad("Summarization produced no output", 502);
   return {
@@ -101,7 +161,7 @@ async function summarize(i) {
     summary,
     summaryWordCount: wordsIn(summary),
     model: completion.model,
-    truncatedInput: overCap,
+    truncatedInput: overCap || shrunk,
     ...(page ? { untrustedContent: true } : {}),
   };
 }
@@ -112,7 +172,7 @@ export const SUMMARIZE_TOOLS = [
     name: "Summarize a web page or text",
     slug: SUMMARIZE_SLUG,
     category: "web",
-    price: pdfDef.price,
+    price: "$0.009",
     modelBacked: true,
     description:
       "Summarize a web page, news article or blog post from its URL, or any text you send, and return a concise AI-generated summary; the model is told to add nothing beyond the source and can still make mistakes. Body: {\"url\":\"https://…\"} or {\"text\":\"…\"}, plus \"maxWords\":200?. The page is read as extract reads it (robots.txt honored, public addresses only). Model-backed: the summary is written by a model through the same OpenAI-compatible gateway as /v1/chat/completions, and the model that served is disclosed in the response. For a PDF use pdf-summarize.",

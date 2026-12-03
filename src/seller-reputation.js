@@ -363,6 +363,114 @@ export function reputationOf({ rec = null, delivery = null, since = null, update
   };
 }
 
+// ---------------------------------------------------------------- summary
+// The free summary (/api/reputation, /api/index?seller=, the seller card):
+// the record's verdict and each metric as a bucketed word, never a score, a
+// sample size or any other count. The paid detail (the seller-reputation
+// tool) carries the scores, sample sizes, latency buckets, per-route outcomes
+// and the day-by-day history behind these words.
+export const LEVEL_BANDS = Object.freeze({ high: 0.9, medium: 0.6 });
+/** The word for a 0 to 1 score: high, medium or low; null when unscored. */
+export function levelOf(score) {
+  const s = Number(score);
+  if (score === null || score === undefined || !Number.isFinite(s)) return null;
+  return s >= LEVEL_BANDS.high ? "high" : s >= LEVEL_BANDS.medium ? "medium" : "low";
+}
+export const REPUTATION_SUMMARY_LEGEND = `Measured by this server from its own crawl and from purchases its router made for buyers, over a rolling ${WINDOW_DAYS}-day window. Each metric reads a word: high (a score of ${LEVEL_BANDS.high} or more), medium (${LEVEL_BANDS.medium} or more), low (under ${LEVEL_BANDS.medium}), or not-enough-data below its minimum sample; verdict is the same word for the weighted overall score. This summary carries no scores, sample sizes, payments or buyers. The paid seller-reputation tool returns the scores, sample sizes, latency buckets, per-route outcomes and day-by-day history behind each word. A seller can ask for a fresh measurement with POST /api/reputation/recheck?seller=<host>.`;
+/** The free summary of a served record (reputationOf's output). */
+export function reputationSummaryOf(rep) {
+  const r = rep && typeof rep === "object" ? rep : reputationOf();
+  const metrics = {};
+  for (const [k, m] of Object.entries(r.metrics || {})) {
+    metrics[k] = {
+      status: m?.status === "scored" ? "scored" : "not-enough-data",
+      level: m?.status === "scored" ? levelOf(m.score) : null,
+      lastMeasuredAt: m?.lastMeasuredAt ?? null,
+      ...(k === "delivery" ? { label: DELIVERY_LABEL } : {}),
+    };
+  }
+  const scored = r.overall?.status === "scored";
+  return {
+    recordState: r.recordState ?? null,
+    verdict: scored ? levelOf(r.overall.score) : "not-enough-data",
+    metrics,
+    measurementIssue: r.measurementIssue ? { status: r.measurementIssue.status, days: Array.isArray(r.measurementIssue.days) ? r.measurementIssue.days.slice() : [] } : null,
+    lastRecheckedAt: r.lastRecheckedAt ?? null,
+    recheck: r.recheck ? { ...r.recheck } : null,
+    firstObservedAt: r.age?.firstObservedAt ?? null,
+    computedAt: r.computedAt ?? null,
+    windowDays: WINDOW_DAYS,
+    legend: REPUTATION_SUMMARY_LEGEND,
+    methodDoc: REPUTATION_METHOD_URL,
+  };
+}
+/** One route row's free summary: the price comparison's word and the
+ *  delivery metric's word, no prices read and no sample sizes. */
+export function toolReputationSummaryOf(t, opts = {}) {
+  const r = toolReputationOf(t, opts);
+  return {
+    price: { status: r.price.status },
+    delivery: { label: DELIVERY_LABEL, status: r.delivery.status, level: r.delivery.status === "scored" ? levelOf(r.delivery.score) : null },
+  };
+}
+export const TOOL_REPUTATION_SUMMARY_LEGEND = `Per route, measured by this server over a rolling ${WINDOW_DAYS}-day window. price: matches or differs compares the price this route's 402 asked on our last live read with the price the seller's own documents list; not-measured when no live read in the window has both. delivery, ${DELIVERY_LABEL}: high, medium or low as in the record's legend, not-enough-data below its minimum sample. The paid seller-reputation tool returns the prices read and the sample behind each word.`;
+
+// ---------------------------------------------------------------- detail
+// The paid detail's latency buckets: upper bounds in ms, the last open.
+export const LATENCY_BUCKETS_MS = Object.freeze([250, 500, 1000, RESPONSIVE_MS, 5000]);
+/** The paywall latencies in the window as buckets: [{ upToMs, samples }] with
+ *  a final { overMs } bucket, plus the median and 90th percentile. */
+export function latencyBucketsOf(l, now = Date.now(), skip = null) {
+  const from = dayOf(now) - WINDOW_DAYS + 1;
+  const ms = [];
+  if (Array.isArray(l)) for (let i = 0; i + 1 < l.length; i += 2) {
+    if (!(l[i] >= from) || !Number.isFinite(l[i + 1])) continue;
+    if (skip && skip.has(l[i])) continue;
+    ms.push(l[i + 1]);
+  }
+  const sorted = ms.slice().sort((a, b) => a - b);
+  const pick = (q) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * q))] : null);
+  const buckets = LATENCY_BUCKETS_MS.map((upToMs, i) => ({ upToMs, samples: sorted.filter((x) => x <= upToMs && (i === 0 || x > LATENCY_BUCKETS_MS[i - 1])).length }));
+  buckets.push({ overMs: LATENCY_BUCKETS_MS[LATENCY_BUCKETS_MS.length - 1], samples: sorted.filter((x) => x > LATENCY_BUCKETS_MS[LATENCY_BUCKETS_MS.length - 1]).length });
+  return { samples: sorted.length, medianMs: pick(0.5), p90Ms: pick(0.9), buckets, method: METHODS.responsiveness };
+}
+/** One day's delivery as a word, { status: "scored", level }, when the
+ *  day's sample reaches the delivery metric's minimum; else null, and the day
+ *  carries no delivery entry at all, so the history never shows whether the
+ *  router bought from the seller on a day it could not score. */
+export function deliveryDayWord(ok, n) {
+  const okN = Number(ok) || 0, total = Number(n) || 0;
+  if (!(total >= MIN_SAMPLES.delivery)) return null;
+  return { status: "scored", level: levelOf(Math.min(1, okN / total)) };
+}
+/** Day-by-day outcomes over the window, oldest first: one row per day with
+ *  a crawl or paywall sample or a scored delivery day. The crawl and paywall
+ *  rows are { ok, n }. The router's delivery row is a word only, present only
+ *  on a scored day (deliveryDayWord): no per-day purchase count. */
+export function historyOf({ rec = null, delivery = null, now = Date.now(), ourSideDays = [] } = {}) {
+  const from = dayOf(now) - WINDOW_DAYS + 1;
+  const skip = new Set(ourSideDaysIn(ourSideDays, now));
+  const days = new Map();
+  const fold = (series, key) => {
+    if (!Array.isArray(series)) return;
+    for (let i = 0; i + 2 < series.length; i += 3) {
+      const d = series[i];
+      if (!(d >= from) || d > dayOf(now)) continue;
+      const row = days.get(d) || { day: iso(d * DAY_MS).slice(0, 10) };
+      const okN = Number(series[i + 1]) || 0, n = Number(series[i + 2]) || 0;
+      const word = key === "delivery" ? deliveryDayWord(okN, n) : null;
+      if (key === "delivery" && !word) continue;
+      row[key] = key === "delivery" ? word : { ok: okN, n };
+      if (skip.has(d) && key !== "delivery") row.measurementIssue = OUR_SIDE_ISSUE;
+      days.set(d, row);
+    }
+  };
+  fold(rec?.c, "manifest");
+  fold(rec?.p, "paywall");
+  fold(delivery?.d, "delivery");
+  return [...days.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+}
+
 /** Short labels for the market page's reputation line, in display order. */
 export const METRIC_LABELS = Object.freeze({
   manifestUptime: "documents up",
@@ -785,3 +893,18 @@ export function __resetReputationForTest() {
   repDocument = null; delDocument = null; metaDocument = null;
 }
 export function __pendingDeliveryForTest() { return pending; }
+
+/** The paid detail's record parts for one seller key, from this process's
+ *  loaded state: the full scored record, the latency buckets and the
+ *  day-by-day history. Never a payment, buyer or settlement count. */
+export function sellerReputationDetail(origin, { now = Date.now() } = {}) {
+  const rec = state.body?.sellers?.[origin] || null;
+  const delivery = state.delivery?.o?.[origin] || null;
+  const ourSideDays = confirmedOurSideDays(state.meta);
+  const skip = new Set(ourSideDaysIn(ourSideDays, now));
+  return {
+    reputation: sellerReputation(origin, { now }),
+    latency: latencyBucketsOf(rec?.l, now, skip.size ? skip : null),
+    history: historyOf({ rec, delivery, now, ourSideDays }),
+  };
+}

@@ -103,6 +103,29 @@ export function spendCapVerdict(routes, capUsd) {
   return { ok, estUsd: microsToUsd(est), capUsd: microsToUsd(cap), reason: ok ? null : cap > 0 ? "estimate over the cap" : "no cap set" };
 }
 
+/** The signing budget one keep-alive batch gets: its planned total (the list
+ *  prices of the routes it will buy) plus a margin of the larger of its dearest
+ *  route and a quarter of the total. A buy that fails can still have signed
+ *  (each retry signs again, and every signature counts), so a budget equal to
+ *  the planned total starves the batch's last route after one retry. The
+ *  estimate itself is still held to the pass's MAX_SPEND_USD (spendCapVerdict),
+ *  and each signature to its route's list price. Micro-USD. */
+export function batchSignCapMicros(routes) {
+  const planned = passMicros(routes);
+  const largest = routes.reduce((m, r) => Math.max(m, r.micros || 0), 0);
+  return planned > 0 ? planned + Math.max(largest, Math.ceil(planned / 4)) : 0;
+}
+
+/** Routes in the order a keep-alive batch buys them: the stalest listing first
+ *  (no settlement on record counts as the stalest), so a batch that runs out
+ *  of time or budget leaves the freshest listings, never the ones about to
+ *  age out. `ageMsOf(route)` is the listing's age, undefined when unknown.
+ *  Stable: equal ages keep their order. */
+export function stalestFirst(routes, ageMsOf) {
+  const age = (r) => { const a = ageMsOf(r); return a === undefined || a === null || !Number.isFinite(a) ? Infinity : a; };
+  return routes.map((r, i) => [r, i]).sort((a, b) => (age(b[0]) - age(a[0])) || (a[1] - b[1])).map(([r]) => r);
+}
+
 /** The most routes one deploy's price-change buy takes (deploy.yml passes
  *  MAX_ROUTES): a deploy that changes more prices than this is a repricing,
  *  bought by a hand pass, not inside the deploy job. */

@@ -9,7 +9,7 @@ package manifest). Copyright and licensing of Agent402 itself: see NOTICE.
 Server image (Dockerfile, Dockerfile.worker)
 ============================================
 Installed by npm ci --omit=dev from package-lock.json.
-Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-Clause 6, 0BSD 2, BlueOak-1.0.0 2, (MIT AND Zlib) 1, (MIT OR GPL-3.0-or-later) 1, (Unlicense OR Apache-2.0) 1, LGPL-3.0 1, MIT (from its license file; the manifest names none) 1, PSF-2.0 1, Unlicense 1.
+Packages: 512. Licenses: MIT 388, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-Clause 6, 0BSD 2, BlueOak-1.0.0 2, (MIT AND Zlib) 1, (MIT OR GPL-3.0-or-later) 1, (Unlicense OR Apache-2.0) 1, LGPL-3.0 1, MIT (from its license file; the manifest names none) 1, PSF-2.0 1, Unlicense 1.
 
   @adraffy/ens-normalize@1.11.1  MIT
   @algorandfoundation/algokit-utils@10.0.0-alpha.46  MIT
@@ -35,34 +35,38 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   @exodus/bytes@1.16.0  MIT
   @graphql-typed-document-node/core@3.2.0  MIT
   @hono/node-server@2.1.6  MIT
-  @jimp/core@1.7.0  MIT
-  @jimp/diff@1.7.0  MIT
-  @jimp/file-ops@1.7.0  MIT
-  @jimp/js-bmp@1.7.0  MIT
-  @jimp/js-gif@1.7.0  MIT
-  @jimp/js-jpeg@1.7.0  MIT
-  @jimp/js-png@1.7.0  MIT
-  @jimp/js-tiff@1.7.0  MIT
-  @jimp/plugin-blit@1.7.0  MIT
-  @jimp/plugin-blur@1.7.0  MIT
-  @jimp/plugin-circle@1.7.0  MIT
-  @jimp/plugin-color@1.7.0  MIT
-  @jimp/plugin-contain@1.7.0  MIT
-  @jimp/plugin-cover@1.7.0  MIT
-  @jimp/plugin-crop@1.7.0  MIT
-  @jimp/plugin-displace@1.7.0  MIT
-  @jimp/plugin-dither@1.7.0  MIT
-  @jimp/plugin-fisheye@1.7.0  MIT
-  @jimp/plugin-flip@1.7.0  MIT
-  @jimp/plugin-hash@1.7.0  MIT
-  @jimp/plugin-mask@1.7.0  MIT
-  @jimp/plugin-print@1.7.0  MIT
-  @jimp/plugin-quantize@1.7.0  MIT
-  @jimp/plugin-resize@1.7.0  MIT
-  @jimp/plugin-rotate@1.7.0  MIT
-  @jimp/plugin-threshold@1.7.0  MIT
-  @jimp/types@1.7.0  MIT
-  @jimp/utils@1.7.0  MIT
+  @jimp/core@2.0.0  MIT
+  @jimp/diff@2.0.0  MIT
+  @jimp/file-ops@2.0.0  MIT
+  @jimp/js-bmp@2.0.0  MIT
+  @jimp/js-gif@2.0.0  MIT
+  @jimp/js-ico@2.0.0  MIT
+  @jimp/js-jpeg@2.0.0  MIT
+  @jimp/js-png@2.0.0  MIT
+  @jimp/js-tiff@2.0.0  MIT
+  @jimp/plugin-blit@2.0.0  MIT
+  @jimp/plugin-blur@2.0.0  MIT
+  @jimp/plugin-border@2.0.0  MIT
+  @jimp/plugin-circle@2.0.0  MIT
+  @jimp/plugin-color@2.0.0  MIT
+  @jimp/plugin-contain@2.0.0  MIT
+  @jimp/plugin-cover@2.0.0  MIT
+  @jimp/plugin-crop@2.0.0  MIT
+  @jimp/plugin-displace@2.0.0  MIT
+  @jimp/plugin-dither@2.0.0  MIT
+  @jimp/plugin-draw@2.0.0  MIT
+  @jimp/plugin-fisheye@2.0.0  MIT
+  @jimp/plugin-flip@2.0.0  MIT
+  @jimp/plugin-hash@2.0.0  MIT
+  @jimp/plugin-mask@2.0.0  MIT
+  @jimp/plugin-morphology@2.0.0  MIT
+  @jimp/plugin-print@2.0.0  MIT
+  @jimp/plugin-quantize@2.0.0  MIT
+  @jimp/plugin-resize@2.0.0  MIT
+  @jimp/plugin-rotate@2.0.0  MIT
+  @jimp/plugin-threshold@2.0.0  MIT
+  @jimp/types@2.0.0  MIT
+  @jimp/utils@2.0.0  MIT
   @mixmark-io/domino@2.2.0  BSD-2-Clause
   @modelcontextprotocol/core@2.4.0  Apache-2.0
   @modelcontextprotocol/node@2.1.2  Apache-2.0
@@ -105,8 +109,8 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   @payai/facilitator@2.4.6  Apache-2.0
   @pdf-lib/standard-fonts@1.0.0  MIT
   @pdf-lib/upng@1.0.1  MIT
-  @posthog/core@1.69.2  MIT
-  @posthog/types@1.427.1  MIT
+  @posthog/core@1.69.3  MIT
+  @posthog/types@1.428.0  MIT
   @redis/bloom@6.4.0  MIT
   @redis/client@6.4.0  MIT
   @redis/json@6.4.0  MIT
@@ -175,7 +179,6 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   @solana/transactions@8.6.0  MIT
   @stellar/js-xdr@5.0.0  Apache-2.0
   @stellar/stellar-sdk@17.4.0  Apache-2.0
-  @tokenizer/inflate@0.4.1  MIT
   @tokenizer/inflate@0.6.1  MIT
   @tokenizer/token@0.3.0  MIT
   @types/json-schema@7.0.15  MIT
@@ -236,7 +239,7 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   bignumber.js@11.1.5  MIT
   bignumber.js@9.3.1  MIT
   bmp-js@0.1.0  MIT
-  bmp-ts@1.1.2  MIT
+  bmp-ts@1.2.0  MIT
   bn.js@5.2.5  MIT
   body-parser@2.4.0  MIT
   bowser@2.15.1  MIT
@@ -263,7 +266,7 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   cookie-signature@1.2.2  MIT
   core-util-is@1.0.3  MIT
   cors@2.8.6  MIT  (optional)
-  cross-spawn@7.0.6  MIT  (optional)
+  cross-spawn@7.1.2  MIT  (optional)
   data-urls@8.0.0  MIT
   debug@2.6.9  MIT
   debug@4.4.3  MIT
@@ -273,7 +276,7 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   depd@2.0.0  MIT
   destroy@1.2.0  MIT
   dijkstrajs@1.0.3  MIT
-  docx@9.16.0  MIT
+  docx@9.16.2  MIT
   dotenv@16.6.1  BSD-2-Clause
   dunder-proto@1.0.1  MIT
   ee-first@1.1.1  MIT
@@ -297,7 +300,6 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   fast-uri@3.1.9  BSD-3-Clause
   feaxios@0.0.23  MIT
   fflate@0.8.3  MIT
-  file-type@21.3.4  MIT
   file-type@22.3.0  MIT
   finalhandler@2.1.1  MIT
   find-up@4.1.0  MIT
@@ -309,7 +311,6 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   get-caller-file@2.0.5  ISC
   get-intrinsic@1.3.0  MIT
   get-proto@1.0.1  MIT
-  gifwrap@0.10.1  MIT
   gopd@1.2.0  MIT
   gpt-tokenizer@4.1.2  MIT
   graphql@16.15.0  MIT
@@ -342,7 +343,7 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   isarray@1.0.0  MIT
   isexe@2.0.0  ISC  (optional)
   isows@1.0.7  MIT
-  jimp@1.7.0  MIT
+  jimp@2.0.0  MIT
   jose@5.10.0  MIT
   jose@6.2.3  MIT  (optional)
   jpeg-js@0.4.4  BSD-3-Clause
@@ -361,7 +362,7 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   lie@3.3.0  MIT
   locate-path@5.0.0  MIT
   lru-cache@11.5.3  BlueOak-1.0.0
-  marked@18.2.1  MIT
+  marked@18.3.0  MIT
   math-intrinsics@1.1.0  MIT
   media-typer@1.1.0  MIT
   media-typer@2.0.0  MIT
@@ -371,7 +372,7 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   mime-db@1.54.0  MIT
   mime-types@2.1.35  MIT
   mime-types@3.0.2  MIT
-  mppx@0.21.2  MIT
+  mppx@0.22.3  MIT
   ms@2.0.0  MIT
   ms@2.1.3  MIT
   music-metadata@12.8.1  MIT
@@ -387,7 +388,8 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   on-headers@1.1.0  MIT
   once@1.4.0  ISC
   opencollective-postinstall@2.0.3  MIT
-  ox@0.14.65  MIT
+  opentype.js@2.0.0  MIT
+  ox@0.14.67  MIT
   p-limit@2.3.0  MIT
   p-locate@4.1.0  MIT
   p-try@2.2.0  MIT
@@ -423,7 +425,7 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   postgres-bytea@1.0.1  MIT
   postgres-date@1.0.7  MIT
   postgres-interval@1.2.0  MIT
-  posthog-node@6.0.6  MIT
+  posthog-node@6.2.1  MIT
   pptxgenjs@4.0.1  MIT
   process-nextick-args@2.0.1  MIT
   proxy-addr@2.0.8  MIT
@@ -485,7 +487,7 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   type-is@2.1.0  MIT
   typescript@7.0.2  Apache-2.0  (optional)
   uint8array-extras@1.6.0  MIT
-  undici@8.13.1  MIT
+  undici@8.14.0  MIT
   undici-types@6.21.0  MIT
   undici-types@8.12.4  MIT
   undici-types@8.9.0  MIT
@@ -493,7 +495,7 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   utif2@4.1.0  MIT
   util-deprecate@1.0.2  MIT
   vary@1.1.2  MIT
-  viem@2.57.19  MIT
+  viem@2.58.8  MIT
   vlq@2.0.4  MIT
   w3c-xmlserializer@6.0.0  MIT
   wasm-feature-detect@1.8.0  Apache-2.0
@@ -508,7 +510,7 @@ Packages: 510. Licenses: MIT 386, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   wrap-ansi@6.2.0  MIT
   wrappy@1.0.2  ISC
   write-excel-file@4.1.1  MIT
-  ws@8.21.0  MIT
+  ws@8.23.0  MIT
   xml-name-validator@5.0.0  Apache-2.0
   xml-parse-from-string@1.0.1  MIT
   xml2js@0.5.0  MIT
@@ -648,49 +650,49 @@ Packages: 75. Licenses: MIT 62, Apache-2.0 13.
   @solana-program/token@0.17.0  Apache-2.0
   @solana-program/token-2022@0.19.0  Apache-2.0
   @solana-program/zk-elgamal-proof@0.4.0  Apache-2.0
-  @solana/accounts@8.4.0  MIT
-  @solana/addresses@8.4.0  MIT
-  @solana/assertions@8.4.0  MIT
-  @solana/codecs@8.4.0  MIT
-  @solana/codecs-core@8.4.0  MIT
-  @solana/codecs-data-structures@8.4.0  MIT
-  @solana/codecs-numbers@8.4.0  MIT
-  @solana/codecs-strings@8.4.0  MIT
-  @solana/errors@8.4.0  MIT
-  @solana/fast-stable-stringify@8.4.0  MIT
-  @solana/fixed-points@8.4.0  MIT
-  @solana/functional@8.4.0  MIT
-  @solana/instruction-plans@8.4.0  MIT
-  @solana/instructions@8.4.0  MIT
-  @solana/keys@8.4.0  MIT
-  @solana/kit@8.4.0  MIT
-  @solana/nominal-types@8.4.0  MIT
-  @solana/offchain-messages@8.4.0  MIT
-  @solana/options@8.4.0  MIT
-  @solana/plugin-core@8.4.0  MIT
-  @solana/plugin-interfaces@8.4.0  MIT
-  @solana/program-client-core@8.4.0  MIT
-  @solana/programs@8.4.0  MIT
-  @solana/promises@8.4.0  MIT
-  @solana/rpc@8.4.0  MIT
-  @solana/rpc-api@8.4.0  MIT
-  @solana/rpc-parsed-types@8.4.0  MIT
-  @solana/rpc-spec@8.4.0  MIT
-  @solana/rpc-spec-types@8.4.0  MIT
-  @solana/rpc-subscriptions@8.4.0  MIT
-  @solana/rpc-subscriptions-api@8.4.0  MIT
-  @solana/rpc-subscriptions-channel-websocket@8.4.0  MIT
-  @solana/rpc-subscriptions-spec@8.4.0  MIT
-  @solana/rpc-transformers@8.4.0  MIT
-  @solana/rpc-transport-http@8.4.0  MIT
-  @solana/rpc-types@8.4.0  MIT
-  @solana/signers@8.4.0  MIT
-  @solana/subscribable@8.4.0  MIT
-  @solana/sysvars@8.4.0  MIT
-  @solana/transaction-confirmation@8.4.0  MIT
-  @solana/transaction-introspection@8.4.0  MIT
-  @solana/transaction-messages@8.4.0  MIT
-  @solana/transactions@8.4.0  MIT
+  @solana/accounts@8.6.0  MIT
+  @solana/addresses@8.6.0  MIT
+  @solana/assertions@8.6.0  MIT
+  @solana/codecs@8.6.0  MIT
+  @solana/codecs-core@8.6.0  MIT
+  @solana/codecs-data-structures@8.6.0  MIT
+  @solana/codecs-numbers@8.6.0  MIT
+  @solana/codecs-strings@8.6.0  MIT
+  @solana/errors@8.6.0  MIT
+  @solana/fast-stable-stringify@8.6.0  MIT
+  @solana/fixed-points@8.6.0  MIT
+  @solana/functional@8.6.0  MIT
+  @solana/instruction-plans@8.6.0  MIT
+  @solana/instructions@8.6.0  MIT
+  @solana/keys@8.6.0  MIT
+  @solana/kit@8.6.0  MIT
+  @solana/nominal-types@8.6.0  MIT
+  @solana/offchain-messages@8.6.0  MIT
+  @solana/options@8.6.0  MIT
+  @solana/plugin-core@8.6.0  MIT
+  @solana/plugin-interfaces@8.6.0  MIT
+  @solana/program-client-core@8.6.0  MIT
+  @solana/programs@8.6.0  MIT
+  @solana/promises@8.6.0  MIT
+  @solana/rpc@8.6.0  MIT
+  @solana/rpc-api@8.6.0  MIT
+  @solana/rpc-parsed-types@8.6.0  MIT
+  @solana/rpc-spec@8.6.0  MIT
+  @solana/rpc-spec-types@8.6.0  MIT
+  @solana/rpc-subscriptions@8.6.0  MIT
+  @solana/rpc-subscriptions-api@8.6.0  MIT
+  @solana/rpc-subscriptions-channel-websocket@8.6.0  MIT
+  @solana/rpc-subscriptions-spec@8.6.0  MIT
+  @solana/rpc-transformers@8.6.0  MIT
+  @solana/rpc-transport-http@8.6.0  MIT
+  @solana/rpc-types@8.6.0  MIT
+  @solana/signers@8.6.0  MIT
+  @solana/subscribable@8.6.0  MIT
+  @solana/sysvars@8.6.0  MIT
+  @solana/transaction-confirmation@8.6.0  MIT
+  @solana/transaction-introspection@8.6.0  MIT
+  @solana/transaction-messages@8.6.0  MIT
+  @solana/transactions@8.6.0  MIT
   @x402/core@2.32.0  Apache-2.0
   @x402/evm@2.32.0  Apache-2.0
   @x402/fetch@2.32.0  Apache-2.0
@@ -700,11 +702,116 @@ Packages: 75. Licenses: MIT 62, Apache-2.0 13.
   commander@15.0.0  MIT
   eventemitter3@5.0.1  MIT
   isows@1.0.7  MIT
-  ox@0.14.59  MIT
-  undici-types@8.11.2  MIT
-  viem@2.57.16  MIT
-  ws@8.21.1  MIT
+  ox@0.14.67  MIT
+  undici-types@8.14.0  MIT
+  viem@2.58.8  MIT
+  ws@8.23.0  MIT
   zod@4.6.7  MIT
+
+Lightning wallet service image (services/lightning-wallet/Dockerfile)
+=====================================================================
+Installed by npm ci --omit=dev from services/lightning-wallet/package-lock.json.
+Packages: 99. Licenses: MIT 48, Apache-2.0 33, BSD-3-Clause 12, ISC 4, (Apache-2.0 AND BSD-3-Clause) 1, 0BSD 1.
+
+  @bufbuild/protobuf@2.17.0  (Apache-2.0 AND BSD-3-Clause)
+  @buildonspark/spark-sdk@0.16.0  Apache-2.0
+  @grpc/grpc-js@1.14.7  Apache-2.0
+  @grpc/proto-loader@0.8.1  Apache-2.0
+  @js-sdsl/ordered-map@4.4.2  MIT
+  @lightsparkdev/core@1.5.3  Apache-2.0
+  @noble/curves@1.9.7  MIT
+  @noble/hashes@1.8.0  MIT
+  @protobufjs/aspromise@1.1.2  BSD-3-Clause
+  @protobufjs/base64@1.1.2  BSD-3-Clause
+  @protobufjs/codegen@2.0.5  BSD-3-Clause
+  @protobufjs/eventemitter@1.1.1  BSD-3-Clause
+  @protobufjs/fetch@1.1.1  BSD-3-Clause
+  @protobufjs/float@1.0.2  BSD-3-Clause
+  @protobufjs/path@1.1.2  BSD-3-Clause
+  @protobufjs/pool@1.1.0  BSD-3-Clause
+  @protobufjs/utf8@1.1.2  BSD-3-Clause
+  @scure/base@1.1.1  MIT
+  @scure/base@1.2.6  MIT
+  @scure/bip32@1.7.0  MIT
+  @scure/bip39@1.6.0  MIT
+  @scure/btc-signer@1.8.1  MIT
+  @types/node@26.6.11  MIT
+  @types/zen-observable@0.8.3  MIT
+  abort-controller-x@0.4.3  MIT
+  abort-controller-x@0.5.0  MIT
+  abortcontroller-polyfill@1.7.8  MIT
+  ansi-regex@5.0.1  MIT
+  ansi-styles@4.3.0  MIT
+  async-mutex@0.5.0  MIT
+  b4a@1.9.0  Apache-2.0
+  bare-ansi-escapes@2.2.4  Apache-2.0
+  bare-assert@1.3.0  Apache-2.0
+  bare-buffer@3.7.4  Apache-2.0
+  bare-crypto@1.16.1  Apache-2.0
+  bare-dns@2.3.5  Apache-2.0
+  bare-events@2.10.3  Apache-2.0
+  bare-fetch@3.5.0  Apache-2.0
+  bare-form-data@1.2.2  Apache-2.0
+  bare-hrtime@2.1.2  Apache-2.0
+  bare-http-parser@2.1.4  Apache-2.0
+  bare-http1@4.6.3  Apache-2.0
+  bare-https@4.0.0  Apache-2.0
+  bare-inspect@3.1.11  Apache-2.0
+  bare-mime@1.0.0  Apache-2.0
+  bare-net@2.3.3  Apache-2.0
+  bare-path@3.1.3  Apache-2.0
+  bare-performance@2.1.2  Apache-2.0
+  bare-pipe@4.4.2  Apache-2.0
+  bare-stream@2.13.4  Apache-2.0
+  bare-tcp@2.6.1  Apache-2.0
+  bare-tls@4.2.0  Apache-2.0
+  bare-type@1.6.0  Apache-2.0
+  bare-url@2.5.8  Apache-2.0
+  bare-zlib@1.4.2  Apache-2.0
+  base64-js@1.5.1  MIT
+  buffer@6.0.3  MIT
+  cliui@8.0.1  ISC
+  color-convert@2.0.1  MIT
+  color-name@1.1.4  MIT
+  dayjs@1.11.23  MIT
+  emoji-regex@8.0.0  MIT
+  escalade@3.2.0  MIT
+  eventemitter3@5.0.4  MIT
+  events-universal@1.0.1  Apache-2.0
+  fast-fifo@1.3.2  MIT
+  get-caller-file@2.0.5  ISC
+  graphql@16.15.0  MIT
+  graphql-ws@5.16.2  MIT
+  ieee754@1.2.1  BSD-3-Clause
+  is-fullwidth-code-point@3.0.0  MIT
+  isomorphic-ws@5.0.0  MIT
+  js-base64@3.9.8  BSD-3-Clause
+  light-bolt11-decoder@3.2.0  MIT
+  lodash.camelcase@4.3.0  MIT
+  long@5.3.2  Apache-2.0
+  micro-packed@0.7.3  MIT
+  nice-grpc@2.2.0  MIT
+  nice-grpc-client-middleware-retry@3.1.18  MIT
+  nice-grpc-common@2.0.4  MIT
+  nice-grpc-web@3.3.13  MIT
+  protobufjs@7.6.6  BSD-3-Clause
+  require-directory@2.1.1  MIT
+  streamx@2.28.1  MIT
+  string-width@4.2.3  MIT
+  strip-ansi@6.0.1  MIT
+  teex@1.0.1  MIT
+  text-decoder@1.2.7  Apache-2.0
+  ts-error@1.0.6  MIT
+  tslib@2.9.1  0BSD
+  undici-types@8.9.0  MIT
+  uuidv7@1.2.1  Apache-2.0
+  wrap-ansi@7.0.0  MIT
+  ws@8.23.1  MIT
+  y18n@5.0.8  ISC
+  yargs@17.7.3  MIT
+  yargs-parser@21.1.1  ISC
+  zen-observable@0.8.15  MIT
+  zen-observable-ts@1.1.0  MIT
 
 Libraries under the GNU LGPL
 ============================
@@ -764,6 +871,9 @@ These bundle no third-party code. Their dependencies are installed by the user's
   agent402-model-provider (MIT)
     dependencies: none
     peer dependencies: @x402/evm >=2.20.0 <3, @x402/fetch >=2.20.0 <3, viem >=2.48.11 <3
+  agent402-receipt-verify (MIT)
+    dependencies: none
+    peer dependencies: none
   agent402-agentkit (MIT; renamed, now agent402-action-provider)
     dependencies: agent402-action-provider ^0.3.0
     peer dependencies: none

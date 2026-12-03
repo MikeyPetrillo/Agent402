@@ -320,6 +320,61 @@ const advisoryWarnings = [];
   ok(pkg.files.includes("receipt.js") && !/verifyReceipt\(/.test(src), "receipt.js ships, and the client never verifies on its own (no default behavior change)");
 }
 
+// Offline: verifyOffer checks an offer signed the way the server signs it
+// (src/offer-signing.js) against the published offer key set, never the
+// receipt keys, and the client never calls it on its own.
+{
+  const { verifyOffer, offerAcceptDigest, OFFER_KEYS_PATH } = await import("./index.js");
+  const srv = await import("../src/offer-signing.js");
+  const { generateKeyPairSync } = await import("node:crypto");
+  const pem = (kp) => Buffer.from(kp.privateKey.export({ format: "pem", type: "pkcs8" })).toString("base64");
+  const kp = generateKeyPairSync("ed25519"), other = generateKeyPairSync("ed25519");
+  const { signer, keys } = srv.loadOfferKeys({ OFFER_SIGNING_KEY: pem(kp), OFFER_SIGNING_KEY_ID: "o1" });
+  const { signer: otherSigner } = srv.loadOfferKeys({ OFFER_SIGNING_KEY: pem(other), OFFER_SIGNING_KEY_ID: "o1" });
+  const { signer: strangerSigner } = srv.loadOfferKeys({ OFFER_SIGNING_KEY: pem(other), OFFER_SIGNING_KEY_ID: "o9" });
+  const acc = { scheme: "exact", network: "eip155:8453", asset: "0xA0b8", payTo: "0xabc", amount: "1000" };
+  const pr = { resource: { url: "https://x.test/api/hash" }, accepts: [acc, { ...acc, network: "eip155:137" }] };
+  const now = Date.parse("2026-11-20T00:00:00.000Z");
+  const rec = srv.buildOfferRecord({ iss: "did:web:x.test", method: "POST", paymentRequired: pr, now, ttlSeconds: 300 });
+  const jws = srv.signOffer(rec, signer);
+  const doc = { keys: keys.map((k) => ({ kty: "OKP", crv: "Ed25519", alg: "EdDSA", use: "sig", kid: k.kid, x: k.x, status: k.status, validFrom: k.validFrom, validUntil: k.validUntil })) };
+  let fetchedUrl = null;
+  const fetchImpl = async (u) => { fetchedUrl = String(u); return { ok: String(u).endsWith(OFFER_KEYS_PATH), json: async () => doc }; };
+  const good = await verifyOffer(jws, { fetchImpl, baseUrl: "https://x.test/", now: now + 60_000, method: "POST", paymentRequired: pr, accept: acc });
+  ok(good.valid && good.checks.accepts && good.checks.accept && fetchedUrl === "https://x.test/.well-known/agent402-offer-jwks.json", "verifyOffer: a server-signed offer verifies against the fetched offer key set, method, accept and PAYMENT-REQUIRED");
+  ok((await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, accept: { ...acc, maxAmountRequired: "1000" }, paymentRequired: { ...pr, accepts: [{ ...acc, maxAmountRequired: "1000" }] } })).valid, "verifyOffer: an accept whose amount and maxAmountRequired agree verifies");
+  ok((await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, accept: { ...acc, maxAmountRequired: "999999" } })).reason === "amount_fields_disagree" && (await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, paymentRequired: { ...pr, accepts: [{ ...acc, maxAmountRequired: "999999" }] } })).reason === "amount_fields_disagree" && offerAcceptDigest({ ...acc, maxAmountRequired: "999999" }) === offerAcceptDigest(acc), "verifyOffer: an accept whose amount and maxAmountRequired disagree is refused (digest form unchanged)");
+  ok((await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, paymentRequired: pr })).valid && (await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, paymentRequired: { accepts: pr.accepts } })).reason === "resource_missing", "verifyOffer: a PAYMENT-REQUIRED with its resource stripped is refused; the intact one verifies");
+  ok((await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, method: "POST", paymentRequired: pr, accept: acc })).valid
+    && (await Promise.all([{ paymentRequired: [pr] }, { paymentRequired: 5 }, { method: ["POST"] }, { resource: {} }, { accept: [acc] }].map((o) => verifyOffer(jws, { keys: doc.keys, now: now + 60_000, ...o })))).every((v) => v.reason === "binding_unreadable"), "verifyOffer: binding material of the wrong type is refused; the readable forms verify");
+  const timedPr = { ...pr, accepts: pr.accepts.map((a) => ({ ...a, maxTimeoutSeconds: 300 })) };
+  const timedJws = srv.signOffer(srv.buildOfferRecord({ iss: "did:web:x.test", method: "POST", paymentRequired: timedPr, now, ttlSeconds: 300 }), signer);
+  ok((await verifyOffer(timedJws, { keys: doc.keys, now: now + 60_000, paymentRequired: timedPr })).valid
+    && (await verifyOffer(timedJws, { keys: doc.keys, now: now + 60_000, accept: { ...timedPr.accepts[0], maxTimeoutSeconds: 301 } })).reason === "timeout_too_long"
+    && (await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, accept: { ...acc, maxTimeoutSeconds: 86400 } })).valid
+    && (await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, accept: { ...acc, maxTimeoutSeconds: 86401 } })).reason === "timeout_too_long", "verifyOffer: the signed window holds, and past MAX_VALIDITY_SECONDS is refused");
+  const twinPr = { ...pr, accepts: [{ ...acc, maxTimeoutSeconds: 60 }, { ...acc, maxTimeoutSeconds: 600 }] };
+  const twinJws = srv.signOffer(srv.buildOfferRecord({ iss: "did:web:x.test", method: "POST", paymentRequired: twinPr, now, ttlSeconds: 300 }), signer);
+  const tv = (o) => verifyOffer(twinJws, { keys: doc.keys, now: now + 60_000, ...o });
+  ok((await tv({ paymentRequired: twinPr })).valid && (await tv({ accept: twinPr.accepts[0] })).valid
+    && (await tv({ paymentRequired: { ...twinPr, accepts: [twinPr.accepts[1], twinPr.accepts[0]] } })).reason === "timeout_too_long"
+    && (await tv({ accept: twinPr.accepts[1] })).reason === "timeout_too_long"
+    && (await tv({ paymentRequired: { ...twinPr, accepts: [twinPr.accepts[1]] } })).reason === "timeout_too_long", "verifyOffer: accepts sharing a digest are held to their own position's window, else the shortest");
+  ok(offerAcceptDigest(acc) === srv.acceptDigest(acc) && offerAcceptDigest({ ...acc, amount: undefined, maxAmountRequired: "7" }) === srv.acceptDigest({ ...acc, amount: undefined, maxAmountRequired: "7" }), "verifyOffer: the accept digest is the server's");
+  const [h, , s] = jws.split(".");
+  const tampered = `${h}.${Buffer.from(JSON.stringify({ ...rec, resource: "https://x.test/api/other" })).toString("base64url")}.${s}`;
+  ok((await verifyOffer(tampered, { keys: doc.keys, now: now + 60_000 })).reason === "bad_signature", "verifyOffer: a tampered field is bad_signature");
+  ok((await verifyOffer(srv.signOffer(rec, otherSigner), { keys: doc.keys, now: now + 60_000 })).reason === "bad_signature", "verifyOffer: another key under the published kid is bad_signature");
+  ok((await verifyOffer(srv.signOffer(rec, strangerSigner), { keys: doc.keys, now: now + 60_000 })).reason === "unknown_kid", "verifyOffer: an unpublished kid is unknown_kid");
+  ok((await verifyOffer(jws, { keys: doc.keys, now: now + 331_000 })).reason === "expired", "verifyOffer: an expired offer is refused");
+  ok((await verifyOffer(jws, { keys: doc.keys, now: now + 60_000, accept: { ...acc, payTo: "0xdef" } })).reason === "accept_not_in_offer", "verifyOffer: an accept the server never signed is refused");
+  ok((await verifyOffer(jws, { keys: doc.keys.map((k) => ({ ...k, validFrom: "2026-12-01T00:00:00.000Z" })), now: now + 60_000 })).reason === "key_not_valid_at_issue", "verifyOffer: a key not valid at issue is refused");
+  let fetched = 0;
+  ok((await verifyOffer(jws, { fetchImpl: async () => { fetched++; return { ok: false }; }, now: now + 60_000 })).reason === "keys_unavailable" && fetched === 1, "verifyOffer: an unreadable key set is keys_unavailable");
+  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "index.js"), "utf8");
+  ok(!/verifyOffer\(/.test(src), "the client never verifies an offer on its own (no default behavior change)");
+}
+
 // Offline: every request is given DEFAULT_REQUEST_TIMEOUT_MS, the published
 // client timeout for metered calls (src: meteredClientTimeoutMs), so the SDK
 // never hangs up before the server's own deadline and never waits forever.
@@ -556,6 +611,45 @@ const SOL_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
       const { c, counters } = mkFloored({ creditsKey: credits, dailyLimitUsd: 0.0505, fetch: undefined });
       for (let i = 0; i < 60; i++) { try { await c.call("cheap", {}); } catch { break; } }
       ok(counters.paid === 50, `credits: a $0.05 budget pays fifty $0.001 calls, not ten (${counters.paid})`);
+    }
+    {
+      // A parallel burst on credits: each call is checked and reserved with no
+      // await in between, so a $0.003 day pays three of eight $0.001 calls.
+      const { c, counters } = mkFloored({ creditsKey: credits, dailyLimitUsd: 0.0030001, fetch: undefined });
+      const out = await Promise.allSettled(Array.from({ length: 8 }, () => c.call("cheap", {})));
+      const refused = out.filter((o) => o.status === "rejected" && o.reason?.limit === "dailyLimitUsd").length;
+      ok(counters.paid === 3 && refused === 5, `credits: a parallel burst of 8 pays 3 under a $0.003 day and refuses 5 (paid ${counters.paid}, refused ${refused})`);
+    }
+    {
+      // An answer that never arrived after the key was sent, a redirect, or a
+      // 5xx that does not say charged: false may stand for a debit: held. A
+      // 4xx, or a 5xx with charged: false, gives the reservation back.
+      const mkCredits = (answer) => {
+        const counters = { sent: 0 };
+        const c = new Agent402({
+          baseUrl: "https://seller.example", cache: false, creditsKey: credits, dailyLimitUsd: 1,
+          fetchImpl: async (_url, init = {}) => {
+            if (init.headers?.Authorization) { counters.sent++; return answer(); }
+            return { ok: false, status: 402, headers: new Headers({ "payment-required": flooredHeader }), json: async () => ({}) };
+          },
+        });
+        c._catalog = new Map([["cheap", { method: "POST", path: "/api/cheap", computePayable: false, price: "$0.001" }]]);
+        return { c, counters };
+      };
+      const jsonResp = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+      const cases = [
+        ["a dropped connection", () => { throw new TypeError("fetch failed"); }, 0.001],
+        ["a redirect", () => new Response(null, { status: 307, headers: { location: "https://elsewhere.example/" } }), 0.001],
+        ["a 502", () => jsonResp(502, { error: "upstream failed" }), 0.001],
+        ["a 502 saying charged: false", () => jsonResp(502, { error: "upstream failed", charged: false }), 0],
+        ["a 400", () => jsonResp(400, { error: "bad input" }), 0],
+      ];
+      for (const [label, answer, heldUsd] of cases) {
+        const { c, counters } = mkCredits(answer);
+        let e = null; try { await c.call("cheap", {}); } catch (err) { e = err; }
+        const sum = c.spendingSummary();
+        ok(e && counters.sent === 1 && sum.heldUsd === heldUsd && (heldUsd ? e.paid === "unknown" : e.paid === false), `credits: ${label} after the key was sent ${heldUsd ? "is held against the caps" : "gives the reservation back"} (held ${sum.heldUsd}, paid ${e?.paid}: ${e?.message})`);
+      }
     }
     {
       const { c, counters } = mkFloored({ maxPerCallUsd: 0.004, payNetworks: ["base"] });
@@ -1784,6 +1878,37 @@ const fakeRouter = () => {
   let err2 = null;
   try { await c2.call("paid", { a: 1 }); } catch (e) { err2 = e; }
   ok(err2 && !(err2 instanceof WalletRequiredError) && err2.code !== "WALLET_REQUIRED" && err2.status === 500, `control: a 500 with no wallet is not a WalletRequiredError (${err2?.name}, ${err2?.status})`);
+  // Every named error is one family: an Agent402Error with a stable code, its
+  // own class and name kept, still an Error; a passed-through server failure
+  // is not in it.
+  {
+    const mod = await import("./index.js");
+    const { Agent402Error, ERROR_CODES } = mod;
+    ok(typeof Agent402Error === "function" && Object.isFrozen(ERROR_CODES), "Agent402Error and ERROR_CODES are exported");
+    ok(err instanceof Agent402Error && err.code === ERROR_CODES.WalletRequiredError, "a WalletRequiredError is an Agent402Error");
+    ok(err2 && !(err2 instanceof Agent402Error), "control: a passed-through 500 is not an Agent402Error");
+    const named = Object.keys(mod).filter((k) => /Error$/.test(k) && k !== "Agent402Error" && typeof mod[k] === "function");
+    ok(named.length === Object.keys(ERROR_CODES).length && named.every((k) => ERROR_CODES[k]), `every exported error class has a code (${named.join(", ")})`);
+    ok(new Set(Object.values(ERROR_CODES)).size === named.length, "the codes are distinct");
+    const made = {
+      WalletRequiredError: () => new mod.WalletRequiredError("extract"),
+      SpendingLimitError: () => new mod.SpendingLimitError("over the cap", { limit: "maxPerCallUsd", code: "SOMETHING_ELSE" }),
+      PaymentRedirectError: () => new mod.PaymentRedirectError("extract", "https://example.com/a", { status: 302, headers: new Headers({ location: "/b" }) }),
+      ResponseTooLargeError: () => new mod.ResponseTooLargeError(10, 5, { slug: "extract", paid: true, source: "maxResponseBytes" }),
+      OutputValidationError: () => new mod.OutputValidationError("refused", { slug: "extract", paid: true }),
+      GatewayPendingError: () => new mod.GatewayPendingError("extract", "header"),
+      RequestTimeoutError: () => new mod.RequestTimeoutError(1000, "extract"),
+      AsyncJobPendingError: () => new mod.AsyncJobPendingError("still running", { jobUrl: "https://example.com/job", slug: "extract" }),
+    };
+    for (const k of named) {
+      const e = made[k]?.();
+      ok(e instanceof mod[k] && e instanceof Agent402Error && e instanceof Error && e.name === k && e.code === ERROR_CODES[k] && typeof e.message === "string" && e.message.length > 0 && typeof e.stack === "string",
+        `${k}: an Agent402Error named ${k} with code ${ERROR_CODES[k]} (${e?.name}, ${e?.code})`);
+    }
+    const job = made.AsyncJobPendingError();
+    ok(job.jobUrl === "https://example.com/job" && job.mayBeCharged === true && job.slug === "extract", "AsyncJobPendingError keeps its own fields");
+    ok(made.SpendingLimitError().limit === "maxPerCallUsd", "SpendingLimitError keeps its details, and a detail named code does not replace the code");
+  }
 }
 
 // Offline: every request the SDK issues carries its own User-Agent product

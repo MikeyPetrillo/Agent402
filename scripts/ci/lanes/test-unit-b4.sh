@@ -4,13 +4,19 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (50 scripts, one process each)
+# @step 1: Offline suites (53 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
 t node scripts/test-data-kit.js
 # Holidays kit: public-holidays v4 contract, cache bounds, business-day math on published calendars, rails, exchanges (offline)
 t node scripts/test-holidays-kit.js
+# Dated rows: calendars that run out, paths that switch themselves off on a date, renewals; graded on both sides of each date (offline)
+t node scripts/test-dated-rows.js
+# Dependency holds: a version-range ignore starts after the installed line, no reason names another Node major, Socket accepts name held versions (offline)
+t node scripts/test-dependency-holds.js
+# Deploy job's Bazaar gate: validator runs graded per route, the step's own shell driven with canned runs (offline)
+t node scripts/test-bazaar-gate.js
 # id-validate, build-log-triage, json-repair vectors and bounds (offline)
 t node scripts/test-validate-more-kit.js
 # The sweeps' server answers examples naming its own /samples/ and /fixtures/ files from itself, never production (offline)
@@ -105,7 +111,7 @@ t node scripts/test-base-unit-parity.js
 # a payment header decoding to non-object JSON answers 4xx (real resource server + two paid boots)
 t node scripts/test-x402-hook-throws.js
 
-# @step 2: Offline suites (12 scripts, one process each)
+# @step 2: Offline suites (13 scripts, one process each)
 # "x402-audit grader (deterministic scoring: TLS, cache hygiene, terms, info-leak → letter grade)"
 t node scripts/test-x402-audit.js
 # Finance-kit tests (Yahoo chart quote+history, Nasdaq earnings calendar — keyless live APIs)
@@ -116,6 +122,8 @@ t node scripts/test-stock-provider.js
 t node scripts/test-stock-copy-off.js
 # Static copy (markdown trees, package READMEs, sample reports) names no Kalshi tool while KALSHI_TOOLS is off; the weather-market tools never name Kalshi
 t node scripts/test-kalshi-copy-off.js
+# Static copy names a RugCheck-backed tool or the token brief only on a line that names RUGCHECK_TOOLS
+t node scripts/test-rugcheck-copy-off.js
 t node scripts/test-databento-timeouts.js
 # stock-history reads DBEQ.BASIC alone, bars at least 24 hours old, every answer labeled with its venues and not consolidated; refused on /ref and /aws (offline, stubbed)
 t node scripts/test-stock-history-dbeq.js
@@ -128,9 +136,11 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (150 scripts, one process each)
+# @step 3: Offline suites (159 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
+# Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
+t node scripts/test-tollbooth-init.js
 # Tollbooth CLI stops cleanly on SIGTERM/SIGINT: a request in flight is answered, exit 0; past the grace period it is cut, exit 1 (real CLI process)
 t node scripts/test-tollbooth-sigterm.js
 # /tollbooth install snippet runs against the package for every mode (observe, bots, strict, all; PoW unlock, stock x402 buy vs stub facilitator)
@@ -323,6 +333,8 @@ t node scripts/test-x402-trending.js
 # ticker pack kit (offline)
 t node scripts/test-ticker-pack-kit.js
 t node scripts/test-ticker-pack-pace.js
+# filer-written EDGAR documents: byte caps, linear readers, the parse worker's deadline (offline)
+t node scripts/test-edgar-xml-bounds.js
 t node scripts/test-dossier-inputs.js
 t node scripts/test-report-inputs.js
 # The research plan must never collapse silently into a one-search report.
@@ -342,6 +354,8 @@ t node scripts/test-stt-billing-limit.js
 t node scripts/test-stt-retry.js
 # transcription answers carry a language: upstream, hint, or the transcript's words
 t node scripts/test-stt-language.js
+# format "srt" adds SubRip subtitles cut from the word timestamps: one upstream call, price and example unchanged (offline)
+t node scripts/test-stt-srt.js
 # rwa-asset joins only the requested asset's market row (offline)
 t node scripts/test-rwa-asset-own-row.js
 # filing-watch form filter reads the full recent list and older filing files, bounded reads (offline)
@@ -354,6 +368,13 @@ t node scripts/test-flights-local-date.js
 t node scripts/test-weather-null-precip.js
 # Place lookup and the place input, ensemble probabilities, market brackets and board (caller-sent prices only), forecast windows and thresholds (offline, stubbed fetch)
 t node scripts/test-weather-probability.js
+t node scripts/test-weather-energy.js
+# climate-projection: one read per call at the cell, kept yearly aggregates, refusals, upstream failures keep nothing (offline, stubbed fetch)
+t node scripts/test-climate-projection.js
+# Marine forecast and sea windows, flood outlook against return levels, air quality and pollen forecast, elevation profile, forecast accuracy (offline, stubbed fetch)
+t node scripts/test-weather-hazard.js
+# Site climate-risk report (past year, flood outlook, 2050 projection) and the weather watch monitor, both card products behind WEATHER_CARD_PRODUCTS (offline, stubbed fetch)
+t node scripts/test-weather-report.js
 # Weather calculators against published values: sun times, heat index and wind chill, EPA AQI breakpoints, degree days, WMO codes (offline, no fetch)
 t node scripts/test-weather-calc-kit.js
 # Parse kit: number-words, encoding-detect, log-timestamps, csv-aggregate, json-lint; time-convert zones; csv-to-json delimiters (offline)
@@ -364,6 +385,8 @@ t node scripts/test-ipo-dedupe.js
 t node scripts/test-13f-amendment-order.js
 # Insider reports keep only Form 4 filings whose issuer is the company (offline)
 t node scripts/test-insider-issuer-filter.js
+# Insider report holdings read the last trade of the latest day; totals name each buyer and seller with exact counts (offline)
+t node scripts/test-insider-report.js
 # EDGAR financials pick ~3- and ~12-month periods; fallback tags labeled as what they measure (offline)
 t node scripts/test-edgar-period-pick.js
 # 13G cover: an empty or absent tag falls through and reads as unknown, never 0 (offline)
@@ -376,6 +399,8 @@ t node scripts/test-load-shed-warmup.js
 t node scripts/test-discovery-snapshots.js
 # deploy job redeploys the render/media worker when a push changes its import closure or image inputs (offline)
 t node scripts/test-worker-deploy-step.js
+# Relay Workers: the caller's signal rides the upstream fetch; refusals before any upstream call; one compatibility date (offline)
+t node scripts/test-relay-workers.js
 t node scripts/test-decide-deploy-step.js
 # variable upsert never starts its own deploy; ClawHub publishes last (offline)
 t node scripts/test-deploy-release-order.js

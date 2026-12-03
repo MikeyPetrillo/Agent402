@@ -18,6 +18,8 @@ npm install agent402-stream-tools ai zod
 npm install @ai-sdk/openai
 ```
 
+Requires Node.js 22 or later.
+
 ## Quickstart
 
 ```js
@@ -29,8 +31,10 @@ import { openai } from "@ai-sdk/openai";
 const tools = await agent402Tools();
 
 // Or, for wallet-required tools (browser, search, memory), supply an
-// x402-wrapped fetch (e.g. @x402/fetch with your funded Base wallet):
-// const tools = await agent402Tools({ fetch: payFetch });
+// x402-wrapped fetch (e.g. @x402/fetch with your funded Base wallet). Passing
+// the x402Client it wraps (recommended) holds the spending caps to the amount
+// signed; without it they hold to the amount the call's 402 quotes:
+// const tools = await agent402Tools({ fetch: payFetch, x402Client: payClient });
 
 const { text } = await generateText({
   model: openai("gpt-6-luna"),
@@ -87,22 +91,46 @@ agent402Tools({
   baseUrl?: string,    // default: "https://agent402.tools"
   fetch?: typeof fetch, // x402-wrapped fetch for wallet-required tools
   fetchImpl?: typeof fetch, // base fetch for unpaid lookups (default: global fetch)
-  maxPerCallUsd?: number | "off", // ceiling on one paid call, checked on its list price (default 5; 0 or "off" turns it off)
-  dailyLimitUsd?: number,   // opt-in rolling 24-hour total for paid calls
+  x402Client?: x402Client,  // recommended: the @x402/core client your fetch wraps, so the caps hold to what it signs
+  maxPerCallUsd?: number | "off", // ceiling on what one paid call signs (default 5; 0 or "off" turns it off)
+  dailyLimitUsd?: number,   // opt-in rolling 24-hour total of what paid calls sign
 })
 ```
 
 ### Spending caps
 
-A paid call is checked before your payment `fetch` runs: a tool whose listed
-price is above `maxPerCallUsd` (default $5, agent402-client's default, which
-covers every fixed price in the catalog; `0` or `"off"` turns it off) is
-refused, and so is a call that would bring the rolling 24-hour total above
-`dailyLimitUsd` (opt-in). Every call sent through the payment `fetch` counts
-its list price against that total, whatever its outcome. A refusal throws an
-error with `code: "SPENDING_LIMIT"` and `limit` naming the cap; nothing is
-paid. These caps read the list price; to hold them on the payment that is
-signed, use agent402-client with its `x402Client` option.
+`maxPerCallUsd` (default $5, agent402-client's default; `0` or `"off"` turns it
+off) and `dailyLimitUsd` (opt-in, a rolling 24-hour total) apply to every paid
+call, with or without `x402Client`. Prices are read from a table of known
+assets (`known-assets.js`, the same file agent402-client ships), never from a
+decimals hint in the challenge. A tool's catalog price is a floor (a route
+priced by its request body asks more), so the caps do not read it.
+
+**With `x402Client` (recommended), the caps hold to the amount signed.** Pass
+the @x402/core client your payment `fetch` wraps. A guard registered on that
+client once drops every payment option it cannot price or that asks more than
+the caps leave, aborts before signing when the selected one does, and checks
+the signed payload before it is sent. Every payment one call signs counts: if
+a seller answers the paid retry with another 402, the second payment is held to
+what the first left of `maxPerCallUsd` and of the 24-hour total, and the ledger
+keeps one entry per call at the running total it signed. The guard sees only x402
+payments, so the 402's MPP challenges are priced too: a 402 with MPP
+challenges and no x402 accepts is held to its quote, and a call paid with no
+x402 signing (an MPP challenge) is booked at its dearest MPP challenge, after
+which that fetch's MPP challenges are held to the caps before it pays.
+
+**Without it, the caps hold to the amount the call's 402 quotes.** This is the
+mode for a plain payment `fetch`, or an `mppx` fetch paying over MPP. The quote
+is the dearest payment option the 402 names, x402 accepts and MPP challenges
+alike (an MPP challenge is priced from its method, chain and currency). A 402
+with an option that cannot be priced, or a quote over what the caps leave, is
+refused before your payment `fetch` runs; a quote that fits counts against the
+caps. A notice recommending `x402Client` is printed once per process.
+
+While a cap is set, a paid call first sends the same request unpaid. A 2xx
+answer (a free-mode server) is used as is and nothing is paid. A 402 that names
+no payment option is refused before your payment `fetch` runs. A refusal throws
+an error with `code: "SPENDING_LIMIT"` and `limit` naming the cap.
 
 A proof-of-work challenge above 28 bits (`MAX_POW_DIFFICULTY`) is refused
 before any work, and the search yields to the event loop while it runs.
@@ -110,3 +138,5 @@ before any work, and the search yields to the event loop while it runs.
 ## License
 
 MIT - part of [Agent402](https://github.com/MikeyPetrillo/Agent402).
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

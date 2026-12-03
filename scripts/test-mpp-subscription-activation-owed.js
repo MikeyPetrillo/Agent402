@@ -30,6 +30,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "a402-mppsubs-owed-"));
 process.env.REFUND_DB_DIR = tmp;
@@ -314,7 +315,7 @@ async function mintSigned(engine, target, email) {
   const sB = await mintSigned(engine, "privacy-b.example.org", "b@example.com");
   clock += OFFER_SWEEP_AFTER_MS + 1000;
   engine.start({ offerIntervalMs: 20, firstMs: 3_600_000 });
-  for (let i = 0; i < 100 && markersFor(engine, sB.addr).length; i++) await new Promise((r) => setTimeout(r, 20));
+  await waitUntil(() => markersFor(engine, sB.addr).length === 0, { stepMs: 20 });
   engine.stop();
   ok(markersFor(engine, sB.addr).length === 0 && !holdsKey(engine, sB.addr), "the timed sweep drops an expired offer's marker and key with no mint");
   ok(holdsKey(engine, sA.addr), "control: the timed sweep never destroys a key a subscription uses");
@@ -324,7 +325,7 @@ async function mintSigned(engine, target, email) {
   const sD = await mintSigned(engine, "privacy-d.example.org", "d@example.com");
   clock += OFFER_SWEEP_AFTER_MS + 1000;
   engine.start({ offerIntervalMs: 3_600_000, offerFirstMs: 20, firstMs: 3_600_000 });
-  for (let i = 0; i < 100 && markersFor(engine, sD.addr).length; i++) await new Promise((r) => setTimeout(r, 20));
+  await waitUntil(() => markersFor(engine, sD.addr).length === 0, { stepMs: 20 });
   engine.stop();
   ok(markersFor(engine, sD.addr).length === 0 && !holdsKey(engine, sD.addr), "the offer sweep's first run after a start drops an expired offer before the first interval");
   const sE = await mintSigned(engine, "privacy-e.example.org", "e@example.com");

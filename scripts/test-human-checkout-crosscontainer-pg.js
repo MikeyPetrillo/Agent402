@@ -32,6 +32,7 @@ import { fileURLToPath } from "node:url";
 import { requireTestPg } from "./lib/test-pg.js";
 import { startPgRelay } from "./lib/pg-relay.js";
 import { hookStatements } from "./lib/pg-statement-hook.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const SELF = fileURLToPath(import.meta.url);
 const stripeOf = (refunds) => ({
@@ -108,7 +109,7 @@ function containerA({ dir = mkdtempSync(join(tmpdir(), "hc-xc-A-")) } = {}) {
   st.hc = createHumanCheckout({ stripe: stripeOf(st.refunds), baseUrl: "https://example.test", storeDir: dir, log: () => {},
     // The job runs until its heartbeat is in the row (not a fixed time: a slow
     // runner can take longer than a few beat intervals to land the first one).
-    generate: async () => { st.gens++; await wait(450); for (let i = 0; i < 50 && st.cut; i++) { const r = await rowOf(st.current).catch(() => null); if (Number(r?.beatAt) > Number(r?.claimedAt)) break; await wait(100); } if (st.cut) relay.cut(); return { report: "# A delivered", title: "t", sources: [], tables: [] }; } });
+    generate: async () => { st.gens++; await wait(450); await waitUntil(async () => { if (!st.cut) return true; const r = await rowOf(st.current).catch(() => null); return Number(r?.beatAt) > Number(r?.claimedAt); }, { stepMs: 100 }); if (st.cut) relay.cut(); return { report: "# A delivered", title: "t", sources: [], tables: [] }; } });
   return st;
 }
 // A generates while connected, the database goes away as the report is made; A keeps it on its disk and answers "generating".
@@ -116,13 +117,13 @@ async function generateThenLoseDb(a, id) {
   a.cut = true;
   a.current = id;
   await a.hc.fulfill(id);
-  for (let i = 0; i < 80 && !(existsSync(join(a.dir, "_pending-finals.ndjson")) && readFileSync(join(a.dir, "_pending-finals.ndjson"), "utf8").includes(id)); i++) await wait(50);
+  await waitUntil(() => existsSync(join(a.dir, "_pending-finals.ndjson")) && readFileSync(join(a.dir, "_pending-finals.ndjson"), "utf8").includes(id), { stepMs: 50 });
   const p = await a.hc.peek(id).catch(() => null);
   a.cut = false;
   const kept = existsSync(join(a.dir, "_pending-finals.ndjson")) && readFileSync(join(a.dir, "_pending-finals.ndjson"), "utf8").includes(id);
   return { served: p?.status, kept };
 }
-const healAndLand = async (id) => { relay.heal(); for (let i = 0; i < 40; i++) { await wait(100); const r = await rowOf(id); if (r && r.status !== "generating") return r; } return rowOf(id); };
+const healAndLand = async (id) => { relay.heal(); await wait(100); let r = null; await waitUntil(async () => (r = await rowOf(id)) && r.status !== "generating", { stepMs: 100 }); return r; };
 
 const A = containerA();
 await A.hc.ready();
@@ -131,14 +132,14 @@ try {
   for (const takeovers of [0, 1]) {
     const id = `cs_xl${takeovers}_${randomBytes(3).toString("hex")}`;
     const a = await generateThenLoseDb(A, id);
-    ok(a.served === "generating" && a.kept, `live owner, takeovers=${takeovers}: A kept its record on local disk (${a.kept}) and answers ${a.served}, never the report from its disk alone`);
+    ok(a.served === "generating" && a.kept, `live owner, takeovers=${takeovers}: A kept its record on local disk inside the 60 s deadline (${a.kept}) and answers ${a.served}, never the report from its disk alone`);
     const r0 = await rowOf(id);
     ok(r0?.status === "generating" && Number(r0.beatAt) > Number(r0.claimedAt), `live owner, takeovers=${takeovers}: A beat its claim while the job ran (beatAt ${r0?.beatAt ?? "absent"}, claimedAt ${r0?.claimedAt})`);
     await ageClaim(id, { claimMs: 11 * 60_000, takeovers }); // a long generation; the last beat stays as A wrote it
     const b = runB(id);
     ok(b.gens === 0 && b.refunds === 0 && b.status === "generating", `live owner, takeovers=${takeovers}: B neither generates nor refunds a claim whose owner beat moments ago (B generations ${b.gens}, refunds ${b.refunds}, answers ${b.status})`);
     const row = await healAndLand(id);
-    ok(row?.status === "done" && row.report === "# A delivered" && !row.refundId, `live owner, takeovers=${takeovers}: A's record lands once the database is back (row ${row?.status}, refundId ${row?.refundId ?? null})`);
+    ok(row?.status === "done" && row.report === "# A delivered" && !row.refundId, `live owner, takeovers=${takeovers}: A's record lands inside the 60 s deadline once the database is back (row ${row?.status}, refundId ${row?.refundId ?? null})`);
   }
 
   // ---- 2. control: an owner silent past the window is taken over -------------
@@ -161,7 +162,7 @@ try {
     const id = `cs_xg_${randomBytes(3).toString("hex")}`;
     const a = await generateThenLoseDb(A2, id);
     relay.heal();
-    let r = null; for (let i = 0; i < 40; i++) { await wait(50); r = await rowOf(id); if (r?.generatedAt) break; }
+    let r = null; await wait(50); await waitUntil(async () => (r = await rowOf(id))?.generatedAt, { stepMs: 50 });
     ok(a.kept && r?.status === "generating" && Number(r.generatedAt) > 0, `generated mark: the first heartbeat that lands marks the claim generated while the record still waits (row ${r?.status}, generatedAt ${r?.generatedAt ?? "absent"})`);
     // A2's container is now gone for good (cut off, then silent past the window), its journal with it.
     relay.cut();

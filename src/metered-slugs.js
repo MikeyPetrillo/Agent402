@@ -30,7 +30,7 @@ export const METERED_SLUGS = new Set([
   "redact-chat", // redact-chat-kit.js: redact's patterns, then the v1-chat gateway tier in-process
   "embed", "embed-large", "moderate",
   // OpenRouter gateway
-  "v1-chat-nano", "v1-chat-auto", "v1-chat-grounded", "v1-chat-ox", "v1-chat", "v1-chat-pro", "v1-chat-premium", "v1-chat-metered",
+  "v1-chat-nano", "v1-chat-auto", "v1-chat-grounded", "v1-chat", "v1-chat-pro", "v1-chat-premium", "v1-chat-metered",
   "v1-embeddings", "v1-rerank", "v1-images", "v1-audio-speech",
   "v1-chat-nano-messages", "v1-chat-auto-messages", "v1-chat-messages", "v1-chat-pro-messages", "v1-chat-premium-messages", "v1-chat-metered-messages",
   "v1-chat-nano-gemini", "v1-chat-auto-gemini", "v1-chat-gemini", "v1-chat-pro-gemini", "v1-chat-premium-gemini", "v1-chat-metered-gemini",
@@ -49,6 +49,8 @@ export const METERED_SLUGS = new Set([
   // domain-audit composites — live probes + Opus synthesis over OpenRouter.
   "domain-audit", "domain-audit-pro",
   // recall-report - openFDA probes + Opus synthesis over OpenRouter.
+  // contractor-report - USAspending.gov probes + Opus synthesis over OpenRouter.
+  "contractor-report",
   "recall-report", "insider-report", "market-brief", "token-brief", "filing-report", "linkedin-article",
   // ticker-pack - runs the dossier + insider composites in-process.
   "ticker-pack",

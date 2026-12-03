@@ -185,7 +185,8 @@ const flat = (s) => { let out = "", inTag = false; for (const ch of s) { if (inT
     ok(row.length > 0 && /boot warning/.test(row) && /out of the 402s/.test(row), `Self-Hosting documents ${n} and what an unset one does`);
     ok(new RegExp(`${n} is unset - "\\s*\\+\\s*"the \\w+ payment option will be OMITTED from every 402`).test(read("src/payments.js")), `the server warns and omits the option when ${n} is unset`);
   }
-  const m = serverSource().match(/const BASE_URL = process\.env\.BASE_URL \|\| `(http:\/\/[0-9.]+):\$\{PORT\}`;/);
+  // The default port is PORT, or the port a PORT=0 boot bound first (EARLY_LISTENER).
+  const m = serverSource().match(/const BASE_URL = process\.env\.BASE_URL \|\| `(http:\/\/[0-9.]+):\$\{(?:EARLY_LISTENER \? EARLY_LISTENER\.address\(\)\.port : )?PORT\}`;/);
   const baseRow = wiki.split("\n").find((l) => l.startsWith("| `BASE_URL` |")) || "";
   ok(!!m && baseRow.includes(`\`${m[1]}:<PORT>\``), `Self-Hosting documents BASE_URL and its default (${m ? m[1] : "not found"})`);
   ok(!/payTo \/ facilitator settings \(see below\)/.test(wiki), "the PAYMENT_NETWORKS row no longer points at a section that does not exist");
@@ -194,7 +195,10 @@ const flat = (s) => { let out = "", inTag = false; for (const ch of s) { if (inT
 // --- README: the leaderboard's refresh cadence ----------------------------------
 {
   const { LEADERBOARD_DEFAULT_REFRESH_MS, cadenceWords } = await import("../src/refresh-cadence.js");
-  const readme = read("README.md");
+  // One line stays on the README's first screen; the index section's line
+  // moved with that section to the wiki's x402-Index-and-Router page.
+  const readme = `${read("README.md")}\n${read("wiki/x402-Index-and-Router.md").slice(read("wiki/x402-Index-and-Router.md").indexOf("## x402 Index - Find"))}`;
+  ok(read("README.md").split("\n").some((l) => l.includes("/api/leaderboard") && /snapshot/i.test(l)) && read("wiki/x402-Index-and-Router.md").includes("## x402 Index - Find"), "the README's first screen and the wiki's index section each carry a leaderboard line");
   const words = cadenceWords(LEADERBOARD_DEFAULT_REFRESH_MS);
   const lines = readme.split("\n").filter((l) => l.includes("/api/leaderboard") && /snapshot/i.test(l));
   ok(lines.length >= 2 && lines.every((l) => l.includes(`The snapshot refreshes ${words}`)), `README's leaderboard lines say the snapshot refreshes ${words} (${lines.length} lines)`);
@@ -245,7 +249,8 @@ const flat = (s) => { let out = "", inTag = false; for (const ch of s) { if (inT
 
 // --- README: tollbooth is described on its own terms -----------------------------
 {
-  const readme = read("README.md").replace(/\s+/g, " ");
+  // The tollbooth section moved from the README to the wiki's Payments-and-x402 page; both are read.
+  const readme = `${read("README.md")}\n${read("wiki/Payments-and-x402.md")}`.replace(/\s+/g, " ");
   const COMPARED = /crypto-native answer to|no CDN lock-in/;
   ok(COMPARED.test("The open, crypto-native answer to another product: no CDN lock-in"), "control: the comparison sentence is read");
   ok(!COMPARED.test(readme) && readme.includes("Open source and self-hosted: no platform lock-in, no card processor required"), "README describes tollbooth as open source and self-hosted, with no comparison to another product");

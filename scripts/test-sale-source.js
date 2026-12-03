@@ -21,6 +21,7 @@
 // no public surface names it.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/file-mode.js";
+import "./lib/credits-loose-checks.js"; // wide purchase checks for the credits checkout below (see the file)
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,6 +29,7 @@ import { join } from "node:path";
 import vm from "node:vm";
 import Database from "better-sqlite3";
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -49,6 +51,7 @@ const sl = await import("../src/sales-ledger.js");
 
 // ---- what counts as a source ----------------------------------------------------
 ok(KNOWN_SALE_SOURCES.includes("ask402") && cleanSaleSource("ask402") === "ask402", "a listed name is a source");
+for (const name of ["stripe-directory", "x", "aws", "circle"]) ok(cleanSaleSource(name) === name, `the ${name} channel is a listed source`);
 for (const bad of ["newsletter", "ASK402", " ask402", "ask402 ", "ask402<script>", "ask402\n", "a".repeat(33), "", "-ask402", "jane.doe@example.com", null, undefined, 7, ["ask402"], { toString: () => "ask402" }]) {
   ok(cleanSaleSource(bad) === null, `not a source: ${JSON.stringify(bad)}`);
 }
@@ -75,6 +78,34 @@ for (const bad of ["newsletter", "ASK402", " ask402", "ask402 ", "ask402<script>
   ok(detailed.cardBySource?.sources?.ask402?.sales === 3, "the detailed (operator) summary carries the count");
   ok(!JSON.stringify(brief).includes("ask402") && !("cardBySource" in brief), "the plain summary does not");
   ok(!JSON.stringify(sl.cardSales({ days: 30 })).includes("ask402"), "the /revenue card figures do not");
+  // A credit pack is cash received (rail card-prepaid): counted under its
+  // source in its own fields, never in the sales or revenue figures.
+  sl.recordSale({ slug: "credits:credits-5", priceUsd: 5, rail: "card-prepaid", network: "stripe", payer: "k1", tx: "pi_pack", wire: "stripe-checkout", source: "x" });
+  const by2 = sl.cardSalesBySource({ days: 30 });
+  ok(by2.sources.x?.creditPacks === 1 && by2.sources.x.creditPacksUsd === 5 && by2.sources.x.sales === 0 && by2.sources.x.revenueUsd === 0, `a credit pack counts under its source apart from sales (${JSON.stringify(by2.sources.x)})`);
+  ok(by2.sources.ask402.sales === 3 && by2.sources.ask402.creditPacks === 0, "the report and invoice counts are unchanged by a pack");
+}
+
+// ---- credits checkout: request -> session metadata -> the load hook ---------------
+{
+  const { createCredits } = await import("../src/credits.js");
+  const sessions = {
+    cs_pack_src: { id: "cs_pack_src", mode: "payment", payment_status: "paid", payment_intent: "pi_ps", customer_details: { email: "a@example.com" }, metadata: { credits_pack: "credits-5", source: "stripe-directory" } },
+    cs_pack_bad: { id: "cs_pack_bad", mode: "payment", payment_status: "paid", payment_intent: "pi_pb", customer_details: { email: "b@example.com" }, metadata: { credits_pack: "credits-5", source: "typed by a visitor" } },
+  };
+  const stripe = { checkout: { sessions: { create: async (a) => { stripe._last = a; return { id: "cs_new", url: "https://checkout.stripe.com/c/cs_new" }; }, retrieve: async (id) => { const s2 = sessions[id]; if (!s2) throw new Error("no"); return s2; } } } };
+  const loads = [];
+  const cr = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: join(TMP, "credits"), onDebit: () => {}, onLoad: (l) => loads.push(l), log: () => {} });
+  await cr.createCheckout("credits-5", { source: "aws" });
+  ok(stripe._last.metadata.source === "aws" && stripe._last.metadata.credits_pack === "credits-5", "a listed source rides in the credits session's metadata");
+  for (const bad of ["newsletter", "aws<script>", { a: 1 }, null]) {
+    await cr.createCheckout("credits-5", { source: bad });
+    ok(!("source" in stripe._last.metadata), `the credits session carries no source for ${JSON.stringify(bad)}`);
+  }
+  await cr.claim("cs_pack_src");
+  await cr.claim("cs_pack_bad");
+  ok(loads.find((l) => l.sessionId === "cs_pack_src")?.source === "stripe-directory", `the load hook reads the source from the paid session (${JSON.stringify(loads)})`);
+  ok(loads.find((l) => l.sessionId === "cs_pack_bad")?.source === null, "session metadata that is not a listed source books none");
 }
 
 // ---- report checkout: request -> session metadata -> the sale hook ----------------
@@ -102,7 +133,7 @@ for (const bad of ["newsletter", "ASK402", " ask402", "ask402 ", "ask402<script>
   }
   await hc.createSession("dossier", "AAPL");
   ok(!("source" in stripe._last.metadata), "a checkout that named none carries none");
-  const settle = async (id) => { for (let i = 0; i < 200; i++) { const r = await hc.fulfill(id); if (r.status === "done" || r.status === "error") return r; await new Promise((r2) => setTimeout(r2, 10)); } return { status: "timeout" }; };
+  const settle = async (id) => { let r = null; return (await waitUntil(async () => { r = await hc.fulfill(id); return r.status === "done" || r.status === "error"; }, { stepMs: 10 })) ? r : { status: "timeout" }; };
   for (const id of Object.keys(sessions)) ok((await settle(id)).status === "done", `${id}: the report is delivered`);
   const sold = (id) => sales.find((s) => s.sessionId === id);
   ok(sold("cs_src")?.source === "ask402", "the sale hook reads the source from the paid session");
@@ -153,6 +184,8 @@ const js = (f) => readFileSync(new URL(`../assets/js/${f}`, import.meta.url), "u
   const a = tagged("?utm_source=ask402&utm_medium=referral&utm_content=what-is-x402", HREFS);
   ok(a.source === "ask402", "the page's source is its utm_source");
   ok(JSON.stringify(a.hrefs) === JSON.stringify(["/reports?utm_source=ask402", "/monitors?utm_source=ask402#manage", "/reports/sample/dossier?utm_source=ask402", "/docs", "/reports?product=dossier&input=AAPL", "https://example.com/reports", "/reportsx", "/monitors/?utm_source=ask402"]), `storefront links carry it forward, nothing else changes (${JSON.stringify(a.hrefs)})`);
+  const cr = tagged("?utm_source=x", ["/credits", "/credits/account#buy", "/creditsx", "/credits?pack=credits-5"]);
+  ok(JSON.stringify(cr.hrefs) === JSON.stringify(["/credits?utm_source=x", "/credits/account?utm_source=x#buy", "/creditsx", "/credits?pack=credits-5"]), `credits storefront links carry it forward too (${JSON.stringify(cr.hrefs)})`);
   for (const bad of ["?utm_source=Ask402", "?utm_source=ask402%3Cscript%3E", "?utm_source=a%20b", "?utm_source=" + "a".repeat(40), "?utm_source=", "", "?source=ask402"]) {
     const b = tagged(bad, HREFS);
     ok(b.source === "" && JSON.stringify(b.hrefs) === JSON.stringify(HREFS), `no source, no link change: ${bad || "(no query)"}`);
@@ -180,6 +213,7 @@ const js = (f) => readFileSync(new URL(`../assets/js/${f}`, import.meta.url), "u
     "reports.js": () => { const btn = el(); const form = el({ dataset: { kind: "dossier" }, querySelector: (s) => (s === "[data-buy]" ? btn : null) }); return { ids: { "in-dossier": el({ value: "AAPL" }), "err-dossier": el() }, lists: { ".pcard-form": [form] }, drive: () => form.on.submit({ preventDefault() {} }), url: "/api/buy" }; },
     "monitors.js": () => { const btn = el(); const form = el({ dataset: { product: "domain-monitor" }, querySelector: (s) => (s === "[data-sub]" ? btn : null) }); return { ids: { "in-domain-monitor": el({ value: "example.com" }), "err-domain-monitor": el() }, lists: { ".pcard-form": [form] }, drive: () => form.on.submit({ preventDefault() {} }), url: "/api/subscribe" }; },
     "report-buy.js": () => { const btn = el({ dataset: { buyProduct: "insider-report", buyInput: "AAPL" } }); return { ids: { "err-buy": el() }, lists: { "[data-buy-product]": [btn] }, drive: () => btn.on.click(), url: "/api/buy" }; },
+    "credits.js": () => { const btn = el({ dataset: { packBuy: "credits-5" } }); return { ids: { "err-credits-5": el() }, lists: { "[data-pack-buy]": [btn] }, drive: () => btn.on.click(), url: "/credits/account/buy" }; },
   };
   for (const [file, make] of Object.entries(cases)) {
     const c = make();
@@ -192,6 +226,10 @@ const js = (f) => readFileSync(new URL(`../assets/js/${f}`, import.meta.url), "u
     const bare = await run(file, { ...c3 });
     ok(bare.length === 1 && !("source" in bare[0].body), `${file}: the checkout goes through before the page script has loaded`);
   }
+  const cjs = js("credits.js");
+  ok(cjs.includes('"/credits/account?pack=" + encodeURIComponent(pack) + (src ? "&utm_source=" + src : "")'), "credits.js: a buyer sent to sign in first keeps the page's source in the address");
+  const acct = readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
+  ok(acct.includes('post("/buy", saleSource ? { pack: pack, source: saleSource } : { pack: pack })') && acct.includes("/^[a-z0-9][a-z0-9_-]{0,31}$/") && !/localStorage|sessionStorage|document\.cookie/.test(acct), "the balance page sends the address's source with a purchase, in the listed shape, and stores nothing");
   const view = js("report-view.js");
   ok((view.match(/source: \(window\.a402Source && window\.a402Source\(\)\) \|\| undefined/g) || []).length === 2, "report-view.js: its report and monitor checkouts send the page's source");
 }

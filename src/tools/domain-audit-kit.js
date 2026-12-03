@@ -10,7 +10,7 @@
 // remediation plan. The probes are free (only the synthesis touches OpenRouter).
 // Settlement-safe (throws >=400 on failure), WALLET_ONLY, not cached. Gated on
 // OPENROUTER_API_KEY for the synthesis (503 without it).
-import { completeSynthesis, proseOf, reportChat, costOf, settleWithin } from "../report-synthesis.js";
+import { completeSynthesis, proseOf, reportChat, costOf, settleWithin, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
 import { stepProgress } from "../job-progress.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_DATA_RULE } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
@@ -24,10 +24,10 @@ import { testSeamOn } from "../test-seams.js";
 import { CRTSH_ATTRIBUTION, withCredit } from "../data-attribution.js";
 import { notChargedHere } from "../not-charged.js";
 
+import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-const SYNTH = "anthropic/claude-opus-5";
-export const DOMAIN_AUDIT_MODELS = [SYNTH];
+export const DOMAIN_AUDIT_MODELS = [...REPORT_SYNTH_MODELS];
 
 // synthMaxTokens carries headroom over the word target: a cited, tabled audit
 // runs ~2.5-3 output tokens per word and the model writes past the target, so
@@ -406,11 +406,11 @@ NOTE: a gap in this material is never a finding about the domain - a probe marke
 
     let spent = 0;
     steps.next("writing report");
-    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: SYNTH, messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: { enabled: false } }, SYNTH_TIMEOUT_MS, user), t.words);
+    const { sd, calls: synthCalls, cutShort } = await completeSynthesis((note) => reportChat({ model: reportSynthModel(), messages: [{ role: "user", content: synthPrompt + note }], max_tokens: t.synthMaxTokens, reasoning: reportReasoning(reportSynthModel()) }, SYNTH_TIMEOUT_MS, user), t.words);
     spent += synthCalls.reduce((a, c) => a + costOf(c), 0);
     // Links only to listed sources, no images or HTML (src/report-grounding.js).
     // The audited domain is the one source a link may name.
-    const prose = sanitizeReportProse(proseOf(sd, cutShort), [{ url: `https://${domain}/` }, { url: `https://www.${domain}/` }]);
+    const prose = sanitizeReportProse(stripLeadingTitle(proseOf(sd, cutShort)), [{ url: `https://${domain}/` }, { url: `https://www.${domain}/` }]);
     if (!prose) throw bad(`Domain audit synthesis produced nothing.${notChargedHere()}`, 502);
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
     const grounding = checkReportGrounding(prose, synthPrompt);
@@ -443,7 +443,7 @@ NOTE: a gap in this material is never a finding about the domain - a probe marke
       mx_provider: email?.mx?.provider || null,
       www: www ? { twin: www.twin, reachable: www.reachable, redirectsToOther: www.redirectsToOther, hsts: www.hsts } : null,
       probes: { email: emailR.ok, tls: tlsR.ok, headers: hdrR.ok, ...(t.pro ? { certTransparency: !!ct, techStack: !!tech, whois: !!whois } : {}) },
-      synthesis_model: SYNTH,
+      synthesis_model: reportSynthModel(),
     };
     // The certificate log crt.sh answered the pro tier's CT probe: its credit
     // rides the answer (never the description or the 402 sample).
@@ -468,7 +468,7 @@ const OUT_EXAMPLE = {
   domain: "example.com", grade: "B", composite: 82,
   sources: [],
   tables: [{ name: "email-checks", label: "Email authentication checks", columns: ["Check", "Status", "Detail"], rows: [["spf", "pass", "SPF record present, 1 DNS lookup, ~all qualifier"]] }],
-  meta: { tier: "domain-audit", domain: "example.com", grade: "B", composite: 82, email_score: 90, header_score: 70, tls_days_remaining: 204, synthesis_model: "anthropic/claude-opus-5" },
+  meta: { tier: "domain-audit", domain: "example.com", grade: "B", composite: 82, email_score: 90, header_score: 70, tls_days_remaining: 204, synthesis_model: "anthropic/claude-opus-5.5" },
 };
 
 export const DOMAIN_AUDIT_TOOLS = [

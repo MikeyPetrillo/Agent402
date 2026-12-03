@@ -18,9 +18,9 @@ import { isBillingRefusalReceipt, pendingSettleRefusal, withPendingSettleRefusal
 import { ExactEvmScheme } from "@x402/evm/exact/server";
 import { UptoEvmScheme } from "@x402/evm/upto/server";
 import { pinFacilitatorSigners } from "./upto-signer.js";
-import { attributionTailOf, ATTRIBUTIONS, COINGECKO_ATTRIBUTION, JUPITER_ATTRIBUTION, withoutLicenseFields, withoutAnswerOnlyFields } from "./data-attribution.js";
+import { attributionTailOf, ATTRIBUTIONS, COINGECKO_ATTRIBUTION, withoutLicenseFields, withoutAnswerOnlyFields } from "./data-attribution.js";
 import { isBinaryListing, listingMimeTypeOf, binaryOutputExample, binaryOutputSchema, binaryListingsEnabled, withBinaryOutputType, JSON_MIME } from "./tool-media-type.js";
-import { uptoNetworksWanted, uptoListedByName, gasSponsoringWanted, gasSponsoringKeys, gasSponsoringDeclarations, isMeteredGatewayRoute, uptoNetworkKept } from "./upto-gas-sponsoring.js";
+import { uptoNetworksWanted, uptoListedByName, gasSponsoringWanted, gasSponsoringKeys, gasSponsoringDeclarations, isMeteredGatewayRoute, uptoNetworkKept, uptoExtensionsByNetwork as uptoExtensionsOf, createGasSponsoringRefresher } from "./upto-gas-sponsoring.js";
 import { installSettlePreference, registerSettlePreference } from "./settle-preference.js";
 import { createSvmFacilitatorSplit, parseSvmShare, SOLANA_MAINNET as SVM_SPLIT_NETWORK, SVM_REQUOTE_SENTENCE } from "./svm-facilitator-split.js";
 import { ExactSvmScheme } from "@x402/svm/exact/server";
@@ -81,6 +81,7 @@ import { bootReadSettings, readSupportedAtBoot } from "./boot-supported-read.js"
 import { svmPaymentAuthority, isSvmNetwork } from "./svm-payer.js";
 import { mcpX402Dispatch, mcpX402Knows } from "./mcp-x402-routes.js";
 import { batchSettlementRequested, batchNetworksWanted, batchNetworksListed, batchStoreMode, makeBatchStores, selectBatchNetworks, newBatchScheme, setBatchOffer, startBatchManagers, batchIntervals } from "./batch-settlement.js";
+import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
 
 // Supported networks. EVM chains use eip155: CAIP-2 IDs; Solana uses the
 // solana: genesis-hash CAIP-2. Adding a chain = register its scheme + list
@@ -227,6 +228,9 @@ export function facilitatorUrlList(raw) {
 const ROBINHOOD_CAIP2 = "eip155:4663";
 // How often a listed Robinhood fallback that could not be reached is asked
 // for its /supported again before it is tried.
+// How often the facilitators' /supported is read again for the upto gas
+// sponsoring keys the 402s declare.
+const UPTO_GAS_REFRESH_MS = Math.max(250, Number(process.env.X402_UPTO_GAS_REFRESH_MS) || 10 * 60_000);
 const ROBINHOOD_FALLBACK_RECHECK_MS = Math.max(1000, Number(process.env.ROBINHOOD_FALLBACK_RECHECK_MS) || 120_000);
 // ROBINHOOD_FACILITATOR_URL is an ordered, comma-separated list. The first is
 // the facilitator every Robinhood payment settles through, exactly as a single
@@ -943,12 +947,10 @@ export function acceptsForItem(item, rails) {
     ...(uptoFirst ? [...upto, ...evm] : [...evm, ...upto]),
     ...(solanaWallet ? svmCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
     ...(stellarWallet ? stellarCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
-    // The Algorand accepts carry the x402 Global Challenge tag (Algorand
-    // Foundation's entry marker, per their 2026-07-21 checklist): GoPlausible's
-    // Bazaar + leaderboard attribute challenge entries by `extra.tag`, and the
-    // challenge-filtered views hide untagged merchants entirely. Scheme-level
-    // fields (decimals/feePayer) are merged in by the facilitator downstream.
-    ...(algorandWallet ? avmCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2, extra: { tag: "x402-global-challenge" } })) : []),
+    // The Algorand accept names the same four fields as the Solana and Stellar
+    // ones and no `extra` of its own: the scheme's fields (the facilitator's
+    // feePayer) are merged in downstream, and nothing else rides the offer.
+    ...(algorandWallet ? avmCaip2.map((caip2) => ({ scheme: "exact", payTo: payToFor(caip2), price: priceOf(caip2), network: caip2 })) : []),
     ...batched,
     ...channel,
     // CASHCAT on Robinhood Chain (src/cashcat-accept.js, off unless its boot
@@ -1492,7 +1494,7 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   "weather-risk-brief": `Ranked 7-day weather risk for up to 50 sites in one call: each site gets a 0-100 risk score from frost, heat, gust, heavy rain, snow and air-quality checks. Use it to triage many sites at once. ${ATTRIBUTIONS["open-meteo-copernicus-geonames"]}`,
   // 2026-09-22: the slugs buyers pay for most had catalog fallbacks; these
   // say what comes back and when to pick the tool.
-  "crypto-price": `Live spot price for one or many coins in any quote currency: last price, 24h change, 24h volume and market cap per coin, from a maintained market feed and answered in under a second. Use it when an agent needs a current crypto price to size, compare or display, or a cheap read to poll on a schedule. ${COINGECKO_ATTRIBUTION}`,
+  "crypto-price": `Checked live price for one or many coins in any quote currency: the last price with its age and a staleness flag, the gap to a second source in USD with an agree, drift or diverge word, and the 24h move, turnover and size as bands, answered in under a second. Use it when an agent needs a current crypto price it can trust to size, compare or display, or a cheap read to poll on a schedule. ${COINGECKO_ATTRIBUTION}`,
   "bestsellers": "What agents actually pay for across a 500+ tool x402 catalog: the tools ranked by settled calls, distinct buyers and dollars over a window you choose, read from the seller's own sales ledger rather than the chain. Use it when an agent is deciding what to build, what to buy, or what paying demand on x402 looks like this week.",
   "demand-radar": "What agents keep asking for that nobody serves yet: aggregated, qualified demand clusters from a live agent-demand board, with caller counts and how long each need has persisted. Use it when a seller or an agent is choosing what to build next and wants unmet demand with evidence instead of guesses.",
   "stock-quote": "End-of-day US equity quote from a licensed feed: last close, day range, consolidated volume, previous close and the change between them, from the consolidated end-of-day summary across all US exchanges and ATSs. Use it when an agent needs a current price for a US stock without an exchange account; indices, FX and crypto are not covered here.",
@@ -1504,9 +1506,9 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   // 2026-09-22: the metered wires. The feed shows the last buyer's quote as
   // if it were a fixed price, so the copy states the rule.
   "v1-chat-metered": "OpenAI-compatible chat completions priced from the request itself: the 402 quotes this exact body, from $0.001, and a buyer on the upto scheme settles the tokens actually used under that quote. Use it when an agent sends large or variable prompts and wants to pay for what it sends, not a flat tier.",
-  "v1-chat-metered-messages": "The Anthropic Messages wire priced from the request itself: the 402 quotes this exact body, from $0.001, with upto buyers settling actual usage under the quote. Use it when an agent built on the Anthropic SDK, or Claude Code, needs any supported model paid per call with no account.",
-  "v1-chat-metered-responses": "The OpenAI Responses wire priced from the request itself: each 402 quotes this exact body, from $0.001, and upto buyers settle actual usage under it. Use it when an agent built on the Responses API or the OpenAI Agents SDK wants per-call payment sized to what it sends.",
-  "v1-chat-metered-gemini": "Google's generateContent wire priced from the request itself: the 402 quotes this exact body, from $0.001, with upto buyers settling actual usage. Use it when an agent built on the Gemini SDK needs a supported model paid per call without an API key.",
+  "v1-chat-metered-messages": "The Anthropic Messages wire priced from the request itself: the 402 quotes this exact body, from $0.001, with upto buyers settling actual usage plus the per-request fixed part the quote carries. Use it when an agent built on the Anthropic SDK, or Claude Code, needs any supported model paid per call with no account.",
+  "v1-chat-metered-responses": "The OpenAI Responses wire priced from the request itself: each 402 quotes this exact body, from $0.001, and upto buyers settle actual usage plus the per-request fixed part the quote carries. Use it when an agent built on the Responses API or the OpenAI Agents SDK wants per-call payment sized to what it sends.",
+  "v1-chat-metered-gemini": "Google's generateContent wire priced from the request itself: the 402 quotes this exact body, from $0.001, with upto buyers settling actual usage plus the per-request fixed part the quote carries. Use it when an agent built on the Gemini SDK needs a supported model paid per call without an API key.",
   "x402-trending": "Momentum across x402 sellers: which sellers are gaining settlements and buyers hour over hour on Base, graded for wash-trade resistance from the on-chain leaderboard. Use it when an agent is routing spend, researching the ecosystem, or deciding which sellers are worth a look this week.",
   // Market-data front door (/markets), 2026-08-27: every keyless market tool gets purpose-written copy.
   "perp-funding-screener": "Every listed perpetual ranked by current funding rate, the most positive and most negative N with open interest and 24h volume beside each, from a live venue feed. Use it when an agent is screening for carry, basis or crowded positioning across the whole perp market in one call instead of polling each contract.",
@@ -1526,7 +1528,12 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   "dex-volume-board": `A network's decentralized exchanges ranked by share of 24h volume across its top pools, with liquidity share, turnover, pool count, buy share and a concentration index. Use it when an agent needs to know where on-chain spot volume trades on a network. ${COINGECKO_ATTRIBUTION}`,
   "chain-board": `Blockchains ranked by native asset: share of the whole crypto market cap, 24h move against the market, turnover, drawdown from the high and the chains each asset fuels with EVM chain ids. Use it when an agent compares chains by the market weight of their native asset. ${COINGECKO_ATTRIBUTION}`,
   "lending-rates": "Supply and borrow rates for the major assets on Aave v3 and Compound v3, read from the lending contracts on Ethereum, Base, Arbitrum One, OP Mainnet or Polygon at the latest block: APY and APR per market, utilization, and per asset which protocol pays more to suppliers and charges less to borrowers. Use it when an agent compares stablecoin or ETH lending yields across protocols from on-chain state.",
-  "search": "Web search: one call returns up to 20 ranked live web results as clean JSON (title, URL, snippet, age, publish date) from an independent search index, with an optional freshness filter. Use it when an agent needs current pages on a topic before reading one. Results are marked as untrusted external content.",
+  // 2026-12-01: the weekly listing check found our listing matched "web search"
+  // and "weather forecast" but none of our routes came back; these carry
+  // the words a buyer types. The search copy keeps its "one call returns" lead
+  // and stays short enough to ride the 402 header whole (scripts/test-front-door.js).
+  "search": "Web search: one call returns up to 20 ranked live web results as clean JSON (title, URL, snippet, age, publish date) from an independent search index, with an optional freshness filter. Use it as a web search API for AI agents that need current pages on a topic. Results are marked as untrusted external content.",
+  "weather-daily": `Weather forecast API for AI agents: the daily forecast for any place on Earth by coordinates or place name, 7 days by default and up to 16: high and low temperature, precipitation sum and probability, max wind, UV index, sunrise and sunset. Use it to plan a trip, an event or outdoor work. ${ATTRIBUTIONS["open-meteo"]}`,
   "search-lite": "A quick, low-cost web search sample as clean JSON: up to five ranked results with title, URL and snippet from an independent search index. Use it when an agent wants a first look at what a query returns, to check a topic has coverage or to pick one page to read, before paying for a full result page with freshness filtering. Each answer marks its results as untrusted external content.",
   "answer": "One call returns a direct answer to a natural-language question, written by a model from a live web search, with numbered source citations (URL, snippet) and a citation count. Use it when an agent needs a current answer plus the receipts to verify or follow up, instead of searching and reading several pages itself.",
   "search-news": "One call returns up to 50 recent news articles as clean JSON (title, URL, snippet, age, publish date, publisher, breaking flag). Use it for current events and headlines where a general web index lags.",
@@ -1556,7 +1563,9 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   // says what it answers and when to reach for it.
   "perp-funding": "Current and historical funding rate for one perpetual futures market, from a live derivatives venue: hourly rate, the 8-hour and annualized equivalents, the mark-vs-oracle premium, and a window of past prints with average, minimum, maximum and the share that were positive. Use it when an agent needs to know what holding a leveraged position costs right now, or wants to detect a funding regime flip before sizing a trade.",
   "perp-markets": "Every listed perpetual futures market in one call: mark, oracle and mid price, 24-hour change, funding (hourly, 8-hour, annualized), open interest in coins and dollars, 24-hour notional volume and max leverage, sortable by volume, open interest, funding or change. Use it as the one-shot market map before drilling into a single symbol.",
-  "sol-token-safety": `Risk facts for one Solana token mint: mint and freeze authority state, the share of the liquidity pool locked, the largest holders' share, dev balance and holder count. Each named fact found is listed with its value, what could not be checked is listed with why, and a notice says these are facts read from the chain and named public sources and not investment advice. Use it to read an unfamiliar token's facts or screen a list of mints. No verdict, rating or score. ${JUPITER_ATTRIBUTION}`,
+  "sol-price": "USD prices for up to 50 Solana token mints in one call, each computed here from a liquidity pool account read on chain, with the pool, quote token, decimals and slot, plus depth and 24h momentum bands. Use it to price a wallet or a watchlist; a mint that cannot be priced is listed with the reason.",
+  "sol-trending": "What Solana tokens are being pushed right now, computed over a public DEX pair index's top boosted tokens (paid promotion, a signal of marketing spend, not quality) and its newest token profiles, Solana only: each boost's rank, share of spend and band, link completeness, takeovers and overlap. Use it to find mints to check, then read their markets with sol-token-pairs.",
+  "sol-token-safety": "Risk facts for one Solana token mint, read from the mint account on chain and a public token report: mint and freeze authority state, the share of the liquidity pool locked and the largest token accounts' share of supply. Each named fact found is listed with its value, what could not be checked is listed with why, and a notice says these are facts and not investment advice. Use it to read an unfamiliar token's facts or screen a list of mints. No verdict, rating or score.",
   "v1-images-fast": "Generate an image from a text prompt at a flat price per picture, no token math and no subscription: the OpenAI images request shape in, base64 PNG, JPEG or WebP out, with an automatic fallback model so a provider outage does not become your error. Use it when an agent needs a picture cheaply and predictably.",
   "v1-videos": "Generate a short video clip from a text prompt at a flat price per clip: a four-second 720p clip returned inline as base64 MP4, with the duration and resolution locked so the price never moves. Use it when an agent needs motion rather than a still, and needs to know the cost before it calls.",
   "site-crawl": "Crawl a website from a starting URL and return each page as clean markdown: breadth-first over internal links, bounded by page count and depth, honouring robots.txt, with per-page title, status, depth and outbound links. Use it when an agent needs a whole section of a site rather than one known page.",
@@ -2659,13 +2668,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     const reads = await Promise.all(facilitatorClients.map(async (client) => {
       try { return await client.getSupported(); } catch { return null; /* a facilitator that cannot be reached advertises nothing */ }
     }));
-    for (const sup of reads) {
-      for (const k of sup?.kinds || []) {
-        if (String(k?.scheme || "").toLowerCase() !== "upto" || !k?.network) continue;
-        const net = String(k.network);
-        if (!advertised.has(net)) uptoExtensionsByNetwork.set(net, Array.isArray(sup?.extensions) ? sup.extensions : []);
-        advertised.add(net);
-      }
+    for (const [net, extensions] of uptoExtensionsOf(reads)) {
+      uptoExtensionsByNetwork.set(net, extensions);
+      advertised.add(net);
     }
     const claimed = wanted.filter((c) => advertised.has(c));
 
@@ -2714,10 +2719,12 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     }
     const { keys, refused: notHonored } = gasSponsoringKeys(wantedKeys, uptoCaip2, uptoExtensionsByNetwork);
     for (const { key: extension, networks } of notHonored) console.warn(`x402 upto gas sponsoring: REFUSING ${extension}, the facilitator settling upto on ${networks.join(", ")} does not advertise it.`);
-    if (keys.length) console.log(`x402 upto gas sponsoring: declaring ${keys.join(", ")} on the metered upto routes (${uptoCaip2.join(", ")}); read from /supported at boot only, so a facilitator change takes effect at the next restart`);
+    if (keys.length) console.log(`x402 upto gas sponsoring: declaring ${keys.join(", ")} on the metered upto routes (${uptoCaip2.join(", ")}); /supported is read again every ${Math.round(UPTO_GAS_REFRESH_MS / 60_000)} minutes and a key its settler stops listing is withdrawn; a key first listed after boot waits for the next restart`);
     return keys;
   })();
   const uptoGasDeclarations = uptoGasKeys.length ? gasSponsoringDeclarations(uptoGasKeys) : null;
+  // Each declaring route's extensions object, for the refresh below.
+  const uptoGasRouteExtensions = [];
 
   // x402 `batch-settlement` (payment channels; src/batch-settlement.js).
   // Unset X402_BATCH_SETTLEMENT_NETWORKS registers nothing and every 402 is
@@ -3230,7 +3237,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       acceptsBuilders.set(route, () => withOutputSchemaOnFirstAccept(acceptsFor(item), firstAcceptSchema));
       // Permit2 gas sponsorship: a metered /v1 route that offers upto
       // (src/upto-gas-sponsoring.js). Top level, one copy per 402.
-      if (declareGas) Object.assign(ext, uptoGasDeclarations);
+      if (declareGas) { Object.assign(ext, uptoGasDeclarations); uptoGasRouteExtensions.push(ext); }
       return [
         route,
         {
@@ -3377,6 +3384,18 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   const httpServer = httpServerOverCore(routes);
   installSettleFirst(httpServer);
   const vendorMw = withBazaarHidden(routes, () => paymentMiddlewareFromHTTPServer(httpServer, undefined, undefined, false));
+  // The sponsoring keys the 402s declare follow what the settling
+  // facilitators advertise now (src/upto-gas-sponsoring.js): read again on a
+  // timer that never holds the process open.
+  if (uptoGasKeys.length && uptoGasRouteExtensions.length) {
+    const sponsoring = createGasSponsoringRefresher({
+      bootKeys: uptoGasKeys, uptoCaip2, declarations: uptoGasDeclarations, routeExtensions: uptoGasRouteExtensions,
+      // A request of its own per client, past the 60 s memo (its answer becomes the memo).
+      readSupported: () => Promise.all(facilitatorClients.map(async (client) => { try { return await (typeof client.__a402FreshSupported === "function" ? client.__a402FreshSupported() : client.getSupported()); } catch { return null; } })),
+    });
+    const t = setInterval(() => { sponsoring.refresh().catch(() => {}); }, UPTO_GAS_REFRESH_MS);
+    if (typeof t.unref === "function") t.unref();
+  }
   scheduleBazaarRouteCheck(routes);
   if (mcpHttpServer) scheduleBazaarRouteCheck(mcpRouteConfigs);
   if (!syncOnStart) return withMcpTwins(vendorMw, mcpVendorMw);
@@ -3725,23 +3744,15 @@ function installSettleFirst(httpServer) {
  * and needs no external cache/keying).
  */
 export function blockedPayerFromPayload(paymentPayload) {
-  const raw = (process.env.WALLET_BLOCKLIST || "").trim();
-  if (!raw) return null;
-  const blocklist = new Set(
-    raw.split(",").map((s) => normalizePayerAddress(s.trim())).filter(Boolean)
-  );
-  if (!blocklist.size) return null;
-  const candidates = [
+  // WALLET_BLOCKLIST and the wallets blocked at run time
+  // (src/wallet-blocklist-extra.js: a wallet on a child-safety event the
+  // operator marked reported), read by the one helper every rail shares.
+  return blockedWalletAmong([
     paymentPayload?.payload?.authorization?.from, // EVM exact scheme (signature-covered)
     paymentPayload?.payload?.payer,
     paymentPayload?.payer,
     paymentPayload?.__verifiedPayer, // SVM/Stellar/AVM — see registerWalletBlocklistPayerEnrichment
-  ];
-  for (const c of candidates) {
-    const normalized = normalizePayerAddress(c);
-    if (normalized && blocklist.has(normalized)) return normalized;
-  }
-  return null;
+  ]);
 }
 
 /** Refuse an Arc contract-wallet signature on any route not in `okRoutes`

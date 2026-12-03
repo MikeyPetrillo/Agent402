@@ -1,8 +1,9 @@
 // Demand kit — tools built from observed agent demand (top unmet queries):
 //   pdf-to-markdown   ("pdf to markdown" / "convert pdf")
 // All deterministic, no AI, inputs SSRF-guarded via safeFetch.
-import { pdfToText } from "./pdf.js";
+import { pdfToText, PDF_FETCH_MAX_BYTES } from "./pdf.js";
 import { safeFetch } from "./fetch-guard.js";
+import { capText } from "./answer-cap.js";
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -49,12 +50,12 @@ export const DEMAND_TOOLS = [
   {
     route: "POST /api/pdf-to-markdown", name: "PDF to Markdown", slug: "pdf-to-markdown", category: "web", price: "$0.003",
     description:
-      "Convert a PDF to clean markdown: headings, paragraphs, and bullets reconstructed from the text layer - ready to drop into a model's context. Body: {\"url\":\"https://…/file.pdf\"}.",
+      `Convert a PDF to clean markdown: headings, paragraphs, and bullets reconstructed from the text layer - ready to drop into a model's context. The PDF is fetched from your URL and may be up to ${capText(PDF_FETCH_MAX_BYTES)}. Body: {"url":"https://…/file.pdf"}.`,
     tags: ["pdf", "markdown", "convert-pdf", "pdf-to-markdown", "documents"],
     discovery: {
       bodyType: "json",
       input: { url: "https://agent402.tools/fixtures/sample-invoice.pdf" },
-      inputSchema: { properties: { url: { type: "string", description: "Public URL of the PDF" } }, required: ["url"] },
+      inputSchema: { properties: { url: { type: "string", description: `Public URL of the PDF (max ${capText(PDF_FETCH_MAX_BYTES)})` } }, required: ["url"] },
       output: { example: { pages: 1, wordCount: 13, markdown: "Agent402 sample invoice. Invoice 402-0001. Total 12.34 USD.\n\n## -- 1 of 1 --" } },
     },
     handler: async (i) => {

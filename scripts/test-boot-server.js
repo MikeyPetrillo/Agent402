@@ -21,6 +21,15 @@ try {
   const [ra, rb] = await Promise.all([fetch(`${a.url}/health`), fetch(`${b.url}/health`)]);
   ok(ra.status === 200 && rb.status === 200, "both servers answer /health");
   ok(/listening on :\d+/.test(a.log()) && !/listening on :0\b/.test(a.log()), "the listening line names the bound port, not 0");
+  // A PORT=0 boot with no BASE_URL knows its own address from the start: no
+  // surface prints the port it asked with.
+  const surfaces = {};
+  for (const path of ["/.well-known/x402", "/openapi.json", "/llms.txt", "/api/pricing", "/sitemap.xml", "/robots.txt", "/"]) surfaces[path] = await (await fetch(a.url + path)).text();
+  const zero = Object.entries(surfaces).filter(([, text]) => /127\.0\.0\.1:0(?!\d)/.test(text)).map(([p]) => p);
+  const manifest = JSON.parse(surfaces["/.well-known/x402"]);
+  ok(zero.length === 0 && manifest.homepage === a.url && manifest.resources.length > 400 && manifest.resources.every((u) => u.startsWith(`${a.url}/`)) && surfaces["/sitemap.xml"].includes(`<loc>${a.url}/`), `every surface names the bound port (${zero.join(", ") || `homepage ${manifest.homepage}`})`);
+  const other = JSON.parse(await (await fetch(`${b.url}/.well-known/x402`)).text());
+  ok(other.homepage === b.url && other.homepage !== manifest.homepage, "and two boots name two addresses, each its own");
 } finally {
   await Promise.all([a.stop(), b.stop()]);
 }
@@ -28,6 +37,35 @@ ok(a.exited() !== null && b.exited() !== null, "stop() waits for the child to ex
 let refused = 0;
 try { await fetch(`${a.url}/health`, { signal: AbortSignal.timeout(2000) }); } catch { refused++; }
 ok(refused === 1, "nothing answers on the port after stop()");
+
+// A boot given a BASE_URL keeps it (it listens once everything is mounted, as
+// before), and a fixed PORT is listened on as asked.
+{
+  const c = await bootServer({ env: { ...env, BASE_URL: "http://named.test" }, stores: "boot-c" });
+  try {
+    const m = await (await fetch(`${c.url}/.well-known/x402`)).json();
+    ok(m.homepage === "http://named.test" && c.port > 0, `a boot with a BASE_URL names that one (${m.homepage})`);
+  } finally { await c.stop(); }
+}
+// The listener bound early (src/early-listener.js): which boots take it, what
+// it answers before the app is attached, and that the app takes every request after.
+{
+  const { wantsEarlyListener, bindEarlyListener, adoptEarlyListener } = await import("../src/early-listener.js");
+  ok(wantsEarlyListener({ PORT: "0" }) && wantsEarlyListener({ PORT: " 0 ", BASE_URL: " " }) && !wantsEarlyListener({ PORT: "0", BASE_URL: "http://x.test" }) && !wantsEarlyListener({ PORT: "3000" }) && !wantsEarlyListener({}) && !wantsEarlyListener({ PORT: "" }), "only a PORT=0 boot with no BASE_URL binds early");
+  const server = await bindEarlyListener();
+  try {
+    const port = server.address().port;
+    const before = await fetch(`http://127.0.0.1:${port}/health`);
+    const body = await before.json();
+    ok(port > 0 && before.status === 503 && before.headers.get("retry-after") === "1" && before.headers.get("x-content-type-options") === "nosniff" && Boolean(before.headers.get("strict-transport-security")) && Boolean(before.headers.get("referrer-policy")) && body.error === "starting", `before the app is attached a request is answered 503 with Retry-After and the always-on headers (${before.status})`);
+    let called = 0;
+    const adopted = adoptEarlyListener(server, (req, res) => { res.writeHead(200, { "content-type": "text/plain" }); res.end("app"); }, () => { called++; });
+    ok(adopted === server && called === 0, "the listening callback runs on a later turn, once the caller holds the server");
+    await new Promise((r) => setImmediate(r));
+    const after = await fetch(`http://127.0.0.1:${port}/health`);
+    ok(called === 1 && after.status === 200 && await after.text() === "app" && server.address().port === port && server.listenerCount("request") === 1, "after it the app answers every request on the same port");
+  } finally { await new Promise((r) => { server.closeAllConnections?.(); server.close(r); }); }
+}
 
 // A child that exits before it listens rejects fast, with its log in the error.
 const dir = mkdtempSync(join(tmpdir(), "a402-boot-crash-"));

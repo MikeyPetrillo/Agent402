@@ -26,6 +26,14 @@ for (const f of readdirSync(join(ROOT, "src", "tools")).filter((f) => f.endsWith
   const m = await import(pathToFileURL(join(ROOT, "src", "tools", f)).href);
   for (const v of Object.values(m)) if (Array.isArray(v)) for (const t of v) if (t && typeof t === "object" && typeof t.route === "string" && typeof t.slug === "string" && !C[t.route]) C[t.route] = t;
 }
+// seller-trust is built by a factory the server wires (its readers are not
+// called here): its definition joins the catalog the rules are checked against.
+{
+  const { buildSellerTrustTool } = await import("../src/tools/seller-trust.js");
+  const t = buildSellerTrustTool({ getSellerDetail: () => null, getSettledCalls: () => null, getGateEvidence: () => null, getPayToEvidence: () => null, getToolVerdicts: () => [], execTiers: [{ slug: "route-execute", maxUsd: 0.01 }] });
+  ok(t.slug === "seller-trust" && typeof t.route === "string" && !C[t.route], "the seller-trust definition is built for the catalog");
+  C[t.route] = t;
+}
 const names = new Set();
 for (const t of Object.values(C)) {
   names.add(t.slug);
@@ -64,6 +72,15 @@ for (const [q, want] of [
   ["convert measurement units", "unit-convert"],
   ["convert time zones", "timezone-convert"],
   ["count the rows and columns of a csv", "csv-lint"],
+  ["review a mutating sql statement before it runs", "sql-guard"],
+  ["approve mutating sql before we execute", "sql-guard"],
+  ["decode an x402 payment challenge", "x402-quote"],
+  ["look at an x402 challenge before paying for it", "x402-quote"],
+  ["validate an x402 offer before paying", "x402-audit"],
+  ["holiday calendar", "public-holidays"],
+  ["is this x402 seller trustworthy", "seller-trust"],
+  ["audit a seller for integrity", "seller-trust"],
+  ["holiday calendar for germany 2027", "public-holidays"],
 ]) ok(top(q) === want, `"${q}" -> ${want} (got ${top(q)})`);
 
 // Operation words: a top hit that never mentions the operation is not served.
@@ -92,6 +109,21 @@ ok(Object.isFrozen(FIND_OPERATION_WORDS) && FIND_OPERATION_WORDS.has("sum"), "th
   const log = { "POST /api/dedupe-lines": { name: "Dedupe lines", slug: "dedupe-lines", category: "text", price: "$0.001", description: "Remove duplicate lines.", tags: ["dedupe", "lines", "text"], discovery: { example: {} } } };
   const g = findTools(log, "clean up a log file and drop junk lines", {});
   ok(g.rarestTermCovered === false, `"clean up a log file" stays a miss on a tool that only removes duplicates (covered ${g.rarestTermCovered})`);
+}
+
+// The thin weather queries buyers send land on the tool that answers them,
+// against the whole kit catalog.
+{
+  const want = {
+    "weather probability": "weather-probability", "ensemble forecast": "weather-probability", "degree days": "degree-days",
+    "solar forecast": "solar-forecast", "climate risk": "climate-risk-report", "frost forecast": "weather-thresholds",
+    "marine forecast": "marine-forecast", "wave height forecast": "marine-forecast", "flood forecast": "flood-outlook",
+    "pollen forecast": "air-quality-forecast", "river flood outlook": "flood-outlook",
+  };
+  for (const [q, slug] of Object.entries(want)) {
+    const r = findTools(C, q, {});
+    ok(r.results[0]?.slug === slug, `"${q}" leads with ${slug} (got ${r.results.slice(0, 3).map((x) => x.slug).join(", ")})`);
+  }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -20,6 +20,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 process.env.STATS_DB_DIR = mkdtempSync(join(tmpdir(), "llm-kit-spend-"));
 
 delete process.env.POSTHOG_API_KEY; // telemetry off; the METER must still run
@@ -71,7 +72,7 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   ok(out.usage.prompt_tokens === 4000, "usage still rides to the buyer");
   // The capture is a lazy import that resolves off the handler's own promise:
   // wait for the row to move (bounded), never a fixed sleep.
-  for (let i = 0; i < 100 && spendOf() === before; i++) await new Promise((r) => setTimeout(r, 50));
+  await waitUntil(() => spendOf() !== before, { stepMs: 50 });
   const delta = spendOf() - before;
   // Expected from the private table through the kit's own pricing, never typed.
   const want = Math.round(openaiCostUsd("gpt-4o-2024-08-06", { prompt_tokens: 4000, completion_tokens: 300 }) * 1e6);

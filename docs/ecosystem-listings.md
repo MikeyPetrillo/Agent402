@@ -45,7 +45,9 @@ catalog without that check.
   free proof-of-work on the pure-CPU tools. A prepaid credits key, where sold or
   already issued (agent402.tools/credits says whether credits are on sale), pays Agent402's own
   services with `Authorization: Bearer a402_…`, debited only on a successful call,
-  and never expires; the wallet-identity-bound routes and the routes that buy from
+  and has no expiry date (a balance with no activity for three years is paid to
+  North Carolina's unclaimed property program, where the owner can claim it);
+  the wallet-identity-bound routes and the routes that buy from
   an outside seller (the route-execute tiers, `seller-payability`, `decide-execute` and the flight routes)
   need a wallet payment.
 - **Report products** ($0.60 to $2.00 over x402/MPP, or $2 to $5 by card at
@@ -56,7 +58,7 @@ catalog without that check.
   pack `/v1/ticker-pack`, 13F fund report `/v1/fund` (+ `/max`), SEC filing report
   `/v1/filing-report`, domain audit `/v1/domain-audit` (+ `/pro`), FDA recall
   `/v1/recall-report`, insider flow `/v1/insider-report`, Solana token brief
-  `/v1/token-brief` (available while its data source answers), token risk `/v1/token-risk` (+ `/pro`) - $0.60 to $2.00 per
+  `/v1/token-brief` (on a server that sets `RUGCHECK_TOOLS=on`, available while its data source answers), token risk `/v1/token-risk` (+ `/pro`) - $0.60 to $2.00 per
   call for an agent, $2 to $5 by card; current per-route prices at
   https://agent402.tools/pricing.
 - **Monitors** ($5/month each, card, https://agent402.tools/monitors): domain

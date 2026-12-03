@@ -2,9 +2,6 @@
 // layer that gates what reaches the paid OpenRouter upstream: model → tier
 // routing (incl. bare-name mapping and self-correcting cross-tier errors),
 // input/output caps, stream rejection, and the env-gated 503. No network.
-// The Ox Alpha tier is OFF by default since 2026-09-03 (dead upstream); this
-// suite exercises the full tier set, so switch it on before the kit loads.
-process.env.OX_ALPHA_ENABLED = "on";
 process.env.OPENROUTER_TTS_ENABLED = "true"; // modelsList lists the speech models only when the route is on (2026-09-06)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { TIERS, canonicalModel, PREFIX_CANONICAL, meteredQuoteUsd, METERED_MAX_QUOTE_USD, tierAllows, tierFor, validateRequest, modelsList, LLM_GATEWAY_TOOLS, stableStringify, promptCacheKey, promptCacheGet, promptCacheStore, GATEWAY_TIER_BY_PATH, AUTO_RANKINGS, classifyPrompt, validateEmbeddingsRequest, embeddingsCacheKey, EMBEDDINGS_PATH, isEmptyRefusal, tokenizerFactor, NEW_TOKENIZER_FACTOR, costFor, modelCostRows } from "../src/tools/llm-gateway-kit.js";
@@ -137,10 +134,10 @@ await gatewayTool.handler({ model: "gpt-4o-mini", messages: msg1(), max_tokens: 
 const list = modelsList();
 ok(list.object === "list" && Array.isArray(list.data) && list.data.length > 10, "models list has OpenAI shape");
 ok(list.data.every((m) => m.object === "model" && m.x402?.priceUsd > 0 && m.x402?.endpoint?.startsWith("/v1")), "every model entry carries x402 tier metadata");
-ok(new Set(list.data.map((m) => m.x402.tier)).size === 10, "all five chat tiers + grounded + ox + embeddings + images + speech represented");
+ok(new Set(list.data.map((m) => m.x402.tier)).size === 9, "all five chat tiers + grounded + embeddings + images + speech represented");
 
 // Catalog invariants: wallet-only-priced routes at OpenAI wire paths.
-ok(LLM_GATEWAY_TOOLS.length === 12, "twelve gateway routes (five chat tiers + grounded + ox + metered, embeddings, rerank, images, speech)");
+ok(LLM_GATEWAY_TOOLS.length === 11, "eleven gateway routes (five chat tiers + grounded + metered, embeddings, rerank, images, speech)");
 
 // Nano tier — priced for loops; nano models keep working on the base tier
 // (drop-in callers can overpay) but tierFor leads with the cheapest home.
@@ -212,7 +209,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   const nano = LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-chat-nano");
   const res = await nano.handler({ model: "openai/gpt-6-luna", messages: msg1("hi"), max_tokens: tier.maxTokens, n: 4, reasoning: { max_tokens: budget } });
   const first = outbound[0], served = outbound.find((b) => b.model === LOWER);
-  ok(res.model === LOWER && first?.model === "openai/gpt-6-luna" && first.reasoning?.max_tokens === budget && first.max_tokens === capRequested, `the requested link carries the buyer's budget under its own cap (${first?.reasoning?.max_tokens} under ${first?.max_tokens})`);
+  ok(res.model === LOWER && first?.model === "openai/gpt-6-luna" && first.reasoning?.max_tokens === budget && budget < first.max_tokens && first.max_tokens <= capRequested, `the requested link carries the buyer's budget under its own cap (${first?.reasoning?.max_tokens} under ${first?.max_tokens})`);
   // The served body's own cap (its normalized input estimate may land a token
   // off capOf's): lower than the requested link's, and at or under the budget,
   // so a budget sent unfitted would sit at or above it.
@@ -462,7 +459,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   ok(promptCacheGet(k3) === null, "different key misses");
 
   ok(GATEWAY_TIER_BY_PATH["/v1/nano/chat/completions"] === "v1-chat-nano", "path -> tier map covers nano");
-  ok(Object.keys(GATEWAY_TIER_BY_PATH).length === 8, "path -> tier map covers the five tiers + grounded + ox + metered");
+  ok(Object.keys(GATEWAY_TIER_BY_PATH).length === 7, "path -> tier map covers the five tiers + grounded + metered");
 
   // The handler writes the cache ONLY when the buyer opted in.
   process.env.OPENROUTER_API_KEY = "test-key";
@@ -734,7 +731,8 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   };
   await nano.handler({ model: "google/gemini-3.1-flash-lite", messages: msg1(), max_tokens: 64 }, fakeReqC);
   ok(seen.reasoning?.effort === "minimal", "gemini-3.1-flash-lite on nano gets reasoning.effort minimal by default");
-  const fitOut = await nano.handler({ model: "google/gemini-3.1-flash-lite", messages: msg1(), max_tokens: TIERS["v1-chat-nano"].maxTokens, reasoning: { effort: "high", exclude: true } }, fakeReqC);
+  // The default model takes the tier's full output cap (the clamp's budget holds a settlement, so a dearer model's cap is lower).
+  const fitOut = await nano.handler({ model: "openai/gpt-6-luna", messages: msg1(), max_tokens: TIERS["v1-chat-nano"].maxTokens, reasoning: { effort: "high", exclude: true } }, fakeReqC);
   ok(seen.reasoning?.effort === "high" && seen.reasoning?.exclude === true && fitOut.agent402_reasoning_adjusted === undefined, "a buyer reasoning object that fits its cap rides through unchanged, with no adjustment field");
   const smallOut = await nano.handler({ model: "google/gemini-3.1-flash-lite", messages: msg1(), max_tokens: 64, reasoning: { effort: "high", exclude: true } }, fakeReqC);
   ok(seen.reasoning?.effort === "low" && seen.reasoning?.exclude === true && seen.max_tokens === 64 && JSON.stringify(smallOut.agent402_reasoning_adjusted) === '{"field":"reasoning.effort","requested":"high","used":"low","reason":"max_tokens"}', `a buyer effort too high for a small cap is sent at the fitted effort and disclosed (${JSON.stringify(smallOut.agent402_reasoning_adjusted)})`);
@@ -819,7 +817,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   ok(h && h.endpoint === "/v1/metered/chat/completions" && h.wouldHaveCostUsd < h.youPaidUsd, "a small flat call discloses the metered quote, under what it paid");
   ok(h.youPaidUsd === 0.02 && h.wouldHaveCostUsd >= 0.001, "it names what the buyer actually paid and never quotes below the settlement floor");
   ok(/base URL/.test(h.note), "and says how to switch");
-  ok(!/body and settles actual usage/.test(h.note) && /upto or credits payer settles actual usage/.test(h.note) && /exact payer pays that quote/.test(h.note) && /card payment adds the processor fee/.test(h.note), "and scopes settle-actual to upto and credits, naming what exact and card pay");
+  ok(!/body and settles actual usage/.test(h.note) && /upto payer settles actual usage plus the per-request fixed part the quote carries/.test(h.note) && /credits key is debited actual usage/.test(h.note) && /exact payer pays that quote/.test(h.note) && /card payment adds the processor fee/.test(h.note), "and scopes settle-actual to upto and credits, naming what exact and card pay");
   ok(meteredHintFor(norm(200, 256), "v1-chat-metered") === null, "the metered tier never hints at itself");
   const big = validateRequest({ model: "gpt-4o-mini", messages: [{ role: "user", content: "x".repeat(20000) }], max_tokens: 1024 }, "v1-chat");
   ok(meteredHintFor(big, "v1-chat") === null, "a body over the size bound is skipped rather than doubling the tokenizer run - an absent field claims nothing");
@@ -1051,7 +1049,9 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
 // moved off google/gemini-2.5-flash-image, shut down upstream 2026-10-02).
 {
   const { validateImagesRequest, IMAGES_PATH, IMAGES_MODEL, LLM_GATEWAY_TOOLS: tools, FLEX_MODELS } = await import("../src/tools/llm-gateway-kit.js");
-  const { OPENROUTER_IMAGES_URL, _resetListingCacheForTest } = await import("../src/tools/llm-images-fast-kit.js");
+  const { OPENROUTER_IMAGES_URL, _resetListingCacheForTest, IMAGE_TIERS, tierLinks } = await import("../src/tools/llm-images-fast-kit.js");
+  // The walk is the chain plus each row-gated link the cost table holds a row for.
+  const imageLinks = tierLinks(IMAGE_TIERS["v1-images"]).length;
   ok(IMAGES_PATH === "/v1/images/generations", "images path constant");
   const imagesTool = tools.find((t) => t.slug === "v1-images");
   ok(imagesTool && imagesTool.route === "POST /v1/images/generations" && imagesTool.price === "$0.080", "images tool registered at the OpenAI wire path");
@@ -1102,7 +1102,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   seen = []; reply = () => ({ status: 200, json: { data: [] } });
   await imagesTool.handler({ prompt: "a fox" }).then(
     () => ok(false, "an imageless upstream response must not serve"),
-    (e) => ok(e.statusCode === 502 && /no image/i.test(e.message) && seen.length === 2, "imageless upstream on both links -> 502 (not charged)")
+    (e) => ok(e.statusCode === 502 && /no image/i.test(e.message) && seen.length === imageLinks, `imageless upstream on every link -> 502 (not charged; ${seen.length} of ${imageLinks} links asked)`)
   );
   _resetListingCacheForTest();
   globalThis.fetch = realFetch;
@@ -1510,6 +1510,19 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   const mid = meteredQuoteUsd({ model: "anthropic/claude-opus-5", messages: [{ role: "user", content: "write an essay" }], max_tokens: 2000 });
   const more = meteredQuoteUsd({ model: "anthropic/claude-opus-5", messages: [{ role: "user", content: "write an essay" }], max_tokens: 4000 });
   ok(mid.usd > M.price && more.usd > mid.usd, "the quote grows with max_tokens on a priced model");
+  { const streamed = meteredQuoteUsd({ model: "anthropic/claude-opus-5", messages: [{ role: "user", content: "write an essay" }], max_tokens: 2000, stream: true, stream_options: { include_usage: true } });
+    ok(streamed.usd === mid.usd, `a streamed request quotes what the same request unstreamed quotes (${streamed.usd} vs ${mid.usd})`); }
+  {
+    // Above the plateau the quote is the marked-up worst case plus the meter
+    // floor (one settlement), rounded up to a micro-dollar; on it, the from price.
+    const { worstCaseUpstreamCost: wcOf } = await import("../src/tools/llm-gateway-kit.js");
+    const { meterMarkup, METER_FLOOR_USD, METER_FROM_PLATEAU_USD } = await import("../src/gateway-meter.js");
+    const midBody = { model: "anthropic/claude-opus-5", messages: [{ role: "user", content: "write an essay" }], max_tokens: 2000 };
+    const cost = wcOf(validateRequest(midBody, "v1-chat-metered"), M, 0).totalUsd * meterMarkup();
+    ok(cost > METER_FROM_PLATEAU_USD && mid.usd === Math.ceil((cost + METER_FLOOR_USD) * 1e6) / 1e6 && mid.usd - cost >= M.price - 1e-9, "a priced quote is its marked-up worst case plus the meter floor: what is left over the model's cost is at least one settlement");
+    const tinyCost = wcOf(validateRequest({ model: "openai/gpt-5-nano", messages: [{ role: "user", content: "hi" }], max_tokens: 5 }, "v1-chat-metered"), M, 0).totalUsd * meterMarkup();
+    ok(tinyCost > 0 && tinyCost <= METER_FROM_PLATEAU_USD, "the nano \"hi\" sits on the plateau, which is why it quotes the from price");
+  }
   // claude-fable-5.1 is the priciest admitted row with no upstream expiration
   // date (gpt-5-pro, priced above it, retires 2026-12-11).
   const huge = meteredQuoteUsd({ model: "anthropic/claude-fable-5.1", messages: [{ role: "user", content: "x ".repeat(95000) }], max_tokens: 8192, n: 2 });
@@ -1659,9 +1672,9 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   ok(nano.tierQuote({ model: OPUS, messages: m }) === TIERS["v1-chat-premium"].price, "nano route + premium model quotes the premium price");
   ok(premium.tierQuote({ model: "gpt-5.6-luna", messages: m }) === TIERS["v1-chat-nano"].price, "premium route + a nano-home model quotes the nano price (served as nano)");
   ok(base.tierQuote({ model: `${OPUS}:online`, messages: m }) === TIERS["v1-chat"].price, "a refused cost variant never crosses tiers (the route's 400 answers it)");
-  ok(flatTierQuoteUsd("v1-chat", "stealth/ox-alpha") === TIERS["v1-chat"].price, "the stealth tier is never a destination (its provider keeps prompts)");
-  ok(flatTierQuoteUsd("v1-chat-auto", OPUS) === TIERS["v1-chat-auto"].price && !isFlatTier("v1-chat-auto") && !isFlatTier("v1-chat-grounded") && !isFlatTier("v1-chat-metered") && !isFlatTier("v1-chat-ox"), "router, grounded, stealth and metered tiers are neither routes nor homes");
-  ok(["v1-chat-auto", "v1-chat-grounded", "v1-chat-ox", "v1-chat-metered"].every((s) => !byS(s) || typeof byS(s).tierQuote !== "function"), "only the four flat chat routes carry tierQuote");
+  ok(flatTierQuoteUsd("v1-chat", "stealth/ox-alpha") === TIERS["v1-chat"].price && !("v1-chat-ox" in TIERS), "an id no tier homes quotes the route's own price (the retired preview model's id)");
+  ok(flatTierQuoteUsd("v1-chat-auto", OPUS) === TIERS["v1-chat-auto"].price && !isFlatTier("v1-chat-auto") && !isFlatTier("v1-chat-grounded") && !isFlatTier("v1-chat-metered"), "router, grounded and metered tiers are neither routes nor homes");
+  ok(["v1-chat-auto", "v1-chat-grounded", "v1-chat-metered"].every((s) => !byS(s) || typeof byS(s).tierQuote !== "function"), "only the four flat chat routes carry tierQuote");
   ok(["v1-chat-nano", "v1-chat", "v1-chat-pro", "v1-chat-premium"].every((s) => typeof byS(s).tierQuote === "function" && typeof byS(s).quote !== "function"), "no flat route carries `quote` (route-execute, /api/pricing and the card gross-up key on it)");
   ok(base.price === "$0.02" && premium.price === "$0.50" && nano.price === "$0.003", "static catalog prices are unchanged (/api/pricing, /openapi.json)");
   // the serving decision: only a request GATED at the home price crosses

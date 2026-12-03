@@ -64,7 +64,16 @@ FACILITATOR_STELLAR_SECRET=S... npm start
   refuses to start; set one of the two.
 - `FACILITATOR_ALLOW_OPEN`: optional. `1` opts in to an intentionally open
   mainnet facilitator (no token, no payTo allowlist), which otherwise refuses
-  to start. Leave it unset otherwise.
+  to start; on `pubnet` it also needs `FACILITATOR_RELAY_ONLY=on`. Leave it
+  unset otherwise.
+- `FACILITATOR_RELAY_ONLY`: optional, off by default. `on` runs the
+  facilitator as a relay only: `/verify` and `/settle` admit only a transfer
+  the buyer signed whose payee is the requested `payTo`, and refuse one whose
+  payer and payee are the same address, or where either party is the
+  facilitator's own signer, an address in `FACILITATOR_OWN_WALLETS`, or an
+  address in `FACILITATOR_SCREENED_ADDRESSES` (each a comma-separated list of
+  Stellar addresses). A settle is verified first, so a refused payment submits
+  nothing.
 - `FACILITATOR_LOW_BALANCE_XLM`: optional, default `1`. Threshold for the
   `low` flag on `GET /health`.
 - `FACILITATOR_INCLUSION_FEE_STROOPS`: optional, a whole number of stroops.
@@ -163,3 +172,5 @@ MIT
 - **Hedged reads** (`FACILITATOR_RPC_HEDGE_MS`, 3 s; `0` disables): a read still silent after the delay is also sent to the first fallback and the first answer wins. A node that answers slowly never trips the timeout, and a settlement is a chain of six to ten reads before submission, so without this a slow node burned the whole settle budget with no error anywhere (2026-08-28). `sendTransaction` is never hedged.
 - **Confirmation poll cap** (`FACILITATOR_MAX_POLL_ATTEMPTS`, 8): the vendor polls `getTransaction` once per `maxTimeoutSeconds` (the x402 server advertises 300); Stellar closes a ledger every ~5 s, so a submitted transaction is in the next two ledgers or it is not coming. Each poll is logged with the hash and elapsed time.
 - **Settle bound** (`FACILITATOR_SETTLE_TIMEOUT_MS`, 25 s): under the caller's 30 s, so a slow settlement reaches the caller as a real body carrying `payer` and, when something was submitted, `transaction`, which the caller's on-chain confirmation then checks.
+
+Calls to the hosted service at agent402.tools are subject to its [Terms of Service](https://agent402.tools/terms).

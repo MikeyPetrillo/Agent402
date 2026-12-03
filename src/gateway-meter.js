@@ -30,14 +30,27 @@ export function meterMarkup() {
 }
 // Every request carries a fixed overhead no percentage of a tiny call can cover
 // (the paywall, the settle, egress). This floor is what a request is worth
-// before any model runs.
+// before any model runs: the fixed part of a metered quote, added to the
+// worst-case model cost (meteredQuoteFromNormalized), and the least a metered
+// settle names.
 //
-// It is set by judgement, not measurement - we have never measured a per-request
-// fixed cost - so it is deliberately small enough that it stops mattering above
-// about a tenth of a cent of model spend, and large enough not to be dust a
-// facilitator would rather not move. If we ever measure the real number, move
-// this to it rather than defending the guess.
-export const METER_FLOOR_USD = 0.0002;
+// It is one settlement: the smallest amount the rail is proven to settle
+// (METER_MIN_SETTLE_USD's measured value, below). A settle is itself a unit of
+// work with a fixed price to whoever makes it, so a quote whose fixed part is
+// under one settle cannot carry its own settlement however small the call.
+// The catalog's "from" price and the route's listing are the tier's own
+// `price` (the smallest settle), not this constant: they do not move with it.
+// scripts/test-gateway-meter.js holds the floor at or above one settle.
+export const METER_FLOOR_USD = 0.001;
+
+// The one quote that does not carry the floor: a request whose worst-case
+// model cost (marked up) is at or under this is quoted at the smallest settle,
+// which is the tier's "from" price. That keeps the published "from" price a
+// quote a request can get, and it is the body the listing keep-alive pays
+// with at list price (each metered route's `fromInput`). It is a twentieth of
+// one settle: under it there is no model work to speak of.
+export const METER_FROM_PLATEAU_USD = 0.00005;
+
 
 // THE FACILITATOR HAS ITS OWN FLOOR, AND IT IS NOT OURS TO CHOOSE.
 //
@@ -78,15 +91,29 @@ export const METER_FLOOR_USD = 0.0002;
 export const METER_MIN_SETTLE_USD = Number(process.env.GATEWAY_METER_MIN_SETTLE_USD || 0.001);
 
 /**
+ * The metered quote (USD, before the micro-dollar rounding its caller does)
+ * for a request whose worst-case model cost, marked up, is `markedUpUsd`:
+ * that cost plus the floor, or the smallest settle on the plateau.
+ */
+export function meteredQuoteRawUsd(markedUpUsd) {
+  const cost = Number(markedUpUsd);
+  if (!Number.isFinite(cost) || cost < 0) return null;
+  if (cost <= METER_FROM_PLATEAU_USD) return METER_MIN_SETTLE_USD;
+  return Math.max(METER_MIN_SETTLE_USD, cost + METER_FLOOR_USD);
+}
+
+/**
  * What to settle for a metered call.
  *
  * @param {object} p
  * @param {number} p.upstreamUsd  what the call actually cost us upstream
  * @param {number} p.ceilingUsd   the tier price the buyer authorized
+ * @param {boolean} [p.settles]  true for an on-chain upto settle: the amount
+ *                               carries one settlement's fixed part
  * @returns {number|null} USD to settle, or null when it cannot be metered
  *                        (unknown cost, or nothing to bill against)
  */
-export function meteredUsd({ upstreamUsd, ceilingUsd }) {
+export function meteredUsd({ upstreamUsd, ceilingUsd, settles = false }) {
   const ceiling = Number(ceilingUsd);
   if (!Number.isFinite(ceiling) || ceiling <= 0) return null;
   // An unreported cost must NEVER silently become a cheap settle: without a
@@ -102,7 +129,17 @@ export function meteredUsd({ upstreamUsd, ceilingUsd }) {
   if (markup == null) return null;
   // Our floor (what a request is worth) and the rail's floor (what it will
   // accept) are different things and both apply.
-  const metered = Math.max(METER_FLOOR_USD, METER_MIN_SETTLE_USD, up * markup);
+  //
+  // An on-chain `upto` settle (`settles`) is itself one settlement, so it
+  // carries the fixed part the quote carries, by the quote's own rule
+  // (meteredQuoteRawUsd): usage marked up plus the floor, or the smallest
+  // settle on the plateau. Usage never exceeds the worst case the quote was
+  // built from, so this stays at or under the quote the buyer signed (the cap
+  // below holds it there whatever happens). A credits debit or a channel
+  // voucher is no settlement of its own and bills usage alone.
+  const metered = settles
+    ? meteredQuoteRawUsd(up * markup)
+    : Math.max(METER_FLOOR_USD, METER_MIN_SETTLE_USD, up * markup);
   // Never above what the buyer authorized. The margin clamp already bounds
   // upstream well under the tier price, so this cap should never bind - it is here because "should never" is not
   // an argument to skip the check on something that moves money.
@@ -261,7 +298,10 @@ export function applyMeteredSettlement({ result, req, tool, res, enabled, setOve
     // catalog floor. Flat tiers keep the tier price.
     const quoted = Number(req?.__meteredQuoteUsd);
     const ceilingUsd = Number.isFinite(quoted) && quoted > 0 ? quoted : Number(String(tool?.price ?? "").replace(/[^0-9.]/g, ""));
-    const amount = meteredUsd({ upstreamUsd: upstream, ceilingUsd });
+    // Only an x402 `upto` payment is settled on chain per call; a credits hold
+    // or a channel voucher is not, so neither carries a settlement's fixed part.
+    const settles = req?.creditsSettled !== true && paymentSchemeOf(req) === "upto";
+    const amount = meteredUsd({ upstreamUsd: upstream, ceilingUsd, settles });
     if (amount == null || res?.headersSent) return null;
     // Credits: no x402 middleware is settling this response, so no settlement
     // override; the credits gate reads X-Metered-Usd on finish and debits it.

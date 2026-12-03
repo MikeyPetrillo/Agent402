@@ -15,6 +15,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { waitUntil } from "./lib/wait-until.js";
 
 // Route PostHog captures to the in-memory test sink BEFORE anything imports
 // posthog.js (the module freezes its mode at import time).
@@ -22,6 +23,7 @@ process.env.POSTHOG_TEST_CAPTURE = "1";
 
 const {
   TIERS,
+  costFor,
   MARGIN,
   worstCaseUpstreamCost,
   clampToMargin,
@@ -262,14 +264,15 @@ console.log("\n# /v1/embeddings — token-density margin clamp");
 //    within MARGIN x the route price, like the fast/pro image tiers.
 console.log("\n# /v1/images/generations - per-link bounds");
 {
-  const { IMAGE_TIERS, withinMargin, linkBounds } = await import("../src/tools/llm-images-fast-kit.js");
+  const { IMAGE_TIERS, withinMargin, linkBounds, tierLinks } = await import("../src/tools/llm-images-fast-kit.js");
   const tier = IMAGE_TIERS["v1-images"];
   ok(tier && tier.price === IMAGES_PRICE && tier.chain.length >= 1, `images route price comes from the gateway constant ($${IMAGES_PRICE})`);
-  for (const link of tier.chain) {
+  // tierLinks: the chain, and a row-gated link once the table holds its row.
+  for (const link of tierLinks(tier)) {
     const b = linkBounds(link);
     ok(b && withinMargin(IMAGES_PRICE, b.worstCaseUsd) && b.listedMaxUsd > 0 && link.provider, `images link ${link.model}: bound within ${MARGIN} x $${IMAGES_PRICE}, provider-pinned, live price re-checked`);
   }
-  const worst = Math.max(...tier.chain.map((l) => linkBounds(l)?.worstCaseUsd ?? Infinity));
+  const worst = Math.max(...tierLinks(tier).map((l) => linkBounds(l)?.worstCaseUsd ?? Infinity));
   table.push({ tier: "v1-images", price: IMAGES_PRICE, worst, model: tier.chain[0].model });
 
   // Cap-before-spend: over-cap prompt throws with zero fetches.
@@ -474,54 +477,17 @@ const SQL_WORST_CASE_BOUND = 0.87;
 //     read its handler sends, at its largest page, one expanded author per
 //     post) comes from the kit's own estimator (xToolWorstCases) and must sit
 //     within the MARGIN bound of the tool's fixed price. Every X tool stays
-//     fixed-price. Figures stay in the process: only PASS/FAIL is printed.
-//
-//     OWNER-APPROVED EXCEPTION (2026-11-12), x-search-recent only. Its rows
-//     carry author usernames from the author expansion, and X bills each
-//     expanded user from 2026-11-22. The author expansion stays at the listed
-//     price; the daily X ceiling (X_DATA_DAILY_MAX_USD, whose meter counts
-//     expanded objects) bounds the day's whole X spend, and the xSearchAuthors
-//     word on /api/gateway-status (X_SEARCH_AUTHOR_DAILY_ALERT,
-//     src/x-search-stats.js) watches the day's author reads. For it the worst
-//     case without the author reads is held to MARGIN, and the output prints
-//     one fixed line naming the exception, never a verdict or a figure. The
-//     exception is permanent and names one tool: every other X tool's worst
-//     case is held to MARGIN with expansion billing on, and a second entry
-//     fails this test until it is reviewed here.
-const X_EXPANSION_OWNER_EXCEPTIONS = new Map([
-  ["x-search-recent", { decided: "2026-11-12", reason: "the author expansion stays at the listed price; the daily X ceiling bounds X spend; xSearchAuthors watches the day's author reads" }],
-]);
-/** The one line printed for an excepted tool: its slug and decision date only, so public CI logs carry no verdict or figure. */
-const xExceptionLine = (slug, decided) => `ok - ${slug}: owner exception applies (${decided})`;
-/** The margin verdict for one X worst case: an excepted tool is held to MARGIN on its reads without expansion billing; every other tool on its reads with expansion billing on. */
-function xMarginVerdict(slug, { usd, usdWithoutExpansions }, price) {
-  const exception = X_EXPANSION_OWNER_EXCEPTIONS.get(slug);
-  const held = exception ? usdWithoutExpansions : usd;
-  return { exception: !!exception, held, within: Number.isFinite(held) && held <= MARGIN * price + 1e-12 };
-}
-// The rule itself, on fixed figures (no rate from the table): only the named
-// tool is excepted, and any other tool under the margin with expansions billed
-// fails, whatever its worst case without them.
-{
-  ok(X_EXPANSION_OWNER_EXCEPTIONS.size === 1 && [...X_EXPANSION_OWNER_EXCEPTIONS.keys()][0] === "x-search-recent", "the expansion-billing exception names exactly one tool, x-search-recent");
-  const under = { usd: 2, usdWithoutExpansions: 0.01 };
-  for (const slug of ["x-user", "x-user-tweets", "x-tweet", "x-users-lookup", "x-search-recent-new"]) {
-    ok(xMarginVerdict(slug, under, 1).within === false, `${slug}: a worst case under the margin with expansions billed fails, though it passes without them`);
-  }
-  const line = xExceptionLine("x-search-recent", "2026-11-12");
-  ok(/^ok - [a-z0-9-]+: owner exception applies \(\d{4}-\d{2}-\d{2}\)$/.test(line), "the exception prints one neutral line: slug and decision date, no verdict");
-  // This file is run in public CI logs: no print in it may carry a cost
-  // verdict (outside, above or below a price, a margin figure).
-  {
-    const own = (await import("node:fs")).readFileSync(new URL(import.meta.url), "utf8");
-    const prints = own.split("\n").filter((l) => /console\.(log|info|warn|error)\(/.test(l));
-    const leaky = prints.filter((l) => /outside the margin|above the list|below (the )?(list|cost)|absorb|\bloses?\b/i.test(l));
-    ok(leaky.length === 0, `no print in this file states a cost verdict${leaky.length ? ": " + leaky.map((l) => l.trim().slice(0, 80)).join(" | ") : ""}`);
-  }
-  ok(xMarginVerdict("x-search-recent", under, 1).within === true && xMarginVerdict("x-search-recent", { usd: 2, usdWithoutExpansions: 2 }, 1).within === false, "x-search-recent: held to the margin on its reads without the author reads");
-}
+//     fixed-price, and none is excepted: x-search-recent's author expansion
+//     (an owner exception from 2026-11-12) was dropped on 2026-12-02 so its
+//     reads fit its price. Figures stay in the process: only PASS/FAIL prints.
 console.log("\n# X data tools: worst-case reads, expansions included, vs price");
 {
+  // This file is run in public CI logs: no print in it may carry a cost
+  // verdict (outside, above or below a price, a margin figure).
+  const own = (await import("node:fs")).readFileSync(new URL(import.meta.url), "utf8");
+  const prints = own.split("\n").filter((l) => /console\.(log|info|warn|error)\(/.test(l));
+  const leaky = prints.filter((l) => /outside the margin|above the list|below (the )?(list|cost)|absorb|\bloses?\b/i.test(l));
+  ok(leaky.length === 0, `no print in this file states a cost verdict${leaky.length ? ": " + leaky.map((l) => l.trim().slice(0, 80)).join(" | ") : ""}`);
   const { X_DATA_TOOLS, xToolWorstCases } = await import("../src/tools/x-data-kit.js");
   if (["postRead", "userRead"].some((k) => upstreamCosts().vendor?.x?.[k] == null)) {
     if (process.env.CI && process.env.UPSTREAM_COSTS_OPTIONAL !== "1") ok(false, "x data: the private table has no vendor.x rates (required under CI)");
@@ -533,22 +499,154 @@ console.log("\n# X data tools: worst-case reads, expansions included, vs price")
       const cases = xToolWorstCases(t.slug);
       ok(cases.length >= 1, `${t.slug}: at least one worst-case body`);
       for (const c of cases) {
-        const label = `${t.slug} ${JSON.stringify(c.body)}`;
-        const v = xMarginVerdict(t.slug, c, price);
-        if (v.exception) {
-          ok(Number.isFinite(c.usdWithoutExpansions) && c.usdWithoutExpansions < c.usd, `${label}: the worst case without expansion billing is computed`);
-          ok(v.within, `${label}: worst-case reads without the author expansion within the margin bound of the list price: ${v.within ? "PASS" : "FAIL"}`);
-          const decided = X_EXPANSION_OWNER_EXCEPTIONS.get(t.slug).decided;
-          console.log(xExceptionLine(t.slug, decided));
-          table.push({ tier: t.slug, price, worst: c.usdWithoutExpansions, model: "X reads, owner exception" });
-        } else {
-          ok(v.within, `${label}: worst-case reads, expansions included, within the margin bound of the list price: ${v.within ? "PASS" : "FAIL"}`);
-          table.push({ tier: t.slug, price, worst: c.usd, model: `X reads ${JSON.stringify(c.body)}` });
+        const within = Number.isFinite(c.usd) && c.usd <= MARGIN * price + 1e-12;
+        ok(within, `${t.slug} ${JSON.stringify(c.body)}: worst-case reads, expansions included, within the margin bound of the list price: ${within ? "PASS" : "FAIL"}`);
+        table.push({ tier: t.slug, price, worst: c.usd, model: `X reads ${JSON.stringify(c.body)}` });
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 5d. The floor rule: a repriced route is pinned to the lowest tenth of a
+//     cent at or above its worst case at its caps plus one settlement,
+//     divided by MARGIN.
+//     A route's floor is the lowest tenth of a cent at or above (its
+//     worst-case upstream cost at its own caps plus one facilitator
+//     settlement) / MARGIN, the share the clamp and the duration caps hold.
+//     Every route of the reprice set keeps worst case plus a settlement within
+//     MARGIN x its price. A route repriced to the rule is pinned EQUAL to its
+//     floor: a rate rise fails here instead of selling under cost, and a rate
+//     cut fails here so the price follows it down. Figures stay in the
+//     process: only the route and PASS/FAIL print.
+//
+//     FEE_SHARE_OPEN names the routes held under their floor: each one's worst case plus a settlement sits past MARGIN x the price
+//     and stays under the price itself. The set is frozen; a route leaves it
+//     by meeting the share.
+//
+//     answer is held at its price, not derived: the upstream bills the search
+//     context it adds as input tokens, with no documented maximum and no
+//     request option that caps it in single-search mode. The terms we bound
+//     (the request, our input, the output cap) plus a settlement must fit the
+//     share; the price may not move until the context term is bounded.
+const FEE_SHARE_OPEN = new Set(["x-user", "x-tweet", "search-lite"]);
+const ANSWER_HELD_PRICE = 0.08;
+console.log("\n# cost floor rule: worst case plus a settlement, within the margin share");
+{
+  ok(FEE_SHARE_OPEN.size <= 3 && [...FEE_SHARE_OPEN].every((s) => ["x-user", "x-tweet", "search-lite"].includes(s)), "cost floor: the frozen exception set never grows past x-user, x-tweet and search-lite");
+  const fee = upstreamCosts().fees.settlementPerCall;
+  ok(Number.isFinite(fee) && fee > 0, "cost floor: the private table holds the settlement fee");
+  const priceOf = (t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, ""));
+  const floorOf = (worst, share) => Math.ceil(((worst + fee) / share) * 1000 - 1e-9) / 1000;
+  const same = (a, b) => Math.abs(a - b) < 1e-9;
+  const verdict = (c) => (c ? "PASS" : "FAIL");
+  const fits = (slug, worst, price, share = MARGIN) => {
+    const inShare = Number.isFinite(worst) && worst + fee <= share * price + 1e-12;
+    if (FEE_SHARE_OPEN.has(slug)) {
+      ok(!inShare, `${slug}: still in the open set (it leaves the set once it meets the share)`);
+      ok(worst + fee < price, `${slug}: worst case plus a settlement under the list price: ${verdict(worst + fee < price)}`);
+    } else ok(inShare, `${slug}: worst case plus a settlement within the margin share of the list price: ${verdict(inShare)}`);
+  };
+  const pinned = (slug, price, worst, share = MARGIN) => {
+    const floor = floorOf(worst, share);
+    ok(same(price, floor), `${slug}: priced at its cost floor: ${verdict(same(price, floor))}`);
+    fits(slug, worst, price, share);
+  };
+
+  // X data tools: the kit's own worst cases, expansions billed.
+  const { X_DATA_TOOLS, xToolWorstCases } = await import("../src/tools/x-data-kit.js");
+  const xWorst = (slug) => Math.max(...xToolWorstCases(slug).map((c) => c.usd));
+  const xTool = (slug) => X_DATA_TOOLS.find((t) => t.slug === slug);
+  for (const slug of ["x-user-tweets", "x-users-lookup"]) pinned(slug, priceOf(xTool(slug)), xWorst(slug));
+  for (const slug of ["x-search-recent", "x-user", "x-tweet"]) fits(slug, xWorst(slug), priceOf(xTool(slug)));
+  {
+    const { X_SEARCH_MAX_RESULTS } = await import("../src/tools/x-data-kit.js");
+    const t = xTool("x-search-recent");
+    ok(X_SEARCH_MAX_RESULTS === 10 && t.discovery.inputSchema.properties.max_results.maximum === X_SEARCH_MAX_RESULTS && t.discovery.input.max_results <= X_SEARCH_MAX_RESULTS, "x-search-recent: its page cap is in the schema and its published example sits inside it");
+    process.env.X_MAX_POSTS_PER_CALL = "100";
+    const raised = xWorst("x-search-recent");
+    delete process.env.X_MAX_POSTS_PER_CALL;
+    ok(same(raised, xWorst("x-search-recent")), "x-search-recent: a raised X_MAX_POSTS_PER_CALL does not raise its page");
+  }
+
+  // Web search and answer: the search plan's rows (vendor.search).
+  {
+    const { SEARCH_TOOLS, searchWorstCaseUsd } = await import("../src/tools/search.js");
+    for (const slug of ["search", "search-news"]) {
+      const worst = searchWorstCaseUsd(slug);
+      ok(Number.isFinite(worst) && worst > 0, `${slug}: the table prices its upstream call`);
+      pinned(slug, priceOf(SEARCH_TOOLS.find((t) => t.slug === slug)), worst);
+    }
+    fits("search-lite", searchWorstCaseUsd("search-lite"), priceOf(SEARCH_TOOLS.find((t) => t.slug === "search-lite")));
+    const answerPrice = priceOf(SEARCH_TOOLS.find((t) => t.slug === "answer"));
+    ok(same(answerPrice, ANSWER_HELD_PRICE), "answer: held at its price while the upstream's search context has no bound");
+    const bounded = searchWorstCaseUsd("answer") + fee <= MARGIN * answerPrice + 1e-12;
+    ok(bounded, `answer: the bounded terms (request, input, output cap) plus a settlement within the margin share: ${verdict(bounded)}`);
+  }
+
+  // Transcription, four-minute tier, and its OpenAI-wire twin: the cap at the
+  // dearest model the tier serves (its own model, the diarize model, and every
+  // named addition admitted at the price, each at its own cap).
+  {
+    const S = await import("../src/tools/stt-kit.js");
+    const A = await import("../src/speech-additions.js");
+    const t = S.STT_TIERS.transcribe;
+    const admitted = A.admittedSttAdditions({ priceUsd: t.priceUsd, maxMinutes: t.maxMinutes, tierSlug: "transcribe", env: { NAMED_AUDIO_MODELS: "all" } });
+    const legs = [[t.model, t.maxMinutes], [t.diarizeModel, t.maxMinutes], ...admitted.map((m) => [m.id, A.sttMaxMinutesFor(m, "transcribe", t.maxMinutes)])];
+    const costs = legs.map(([m, cap]) => cap * S.upstreamUsdPerMinute(m));
+    ok(costs.every((r) => Number.isFinite(r) && r > 0), "transcribe: every model the tier serves has a per-minute row");
+    pinned("transcribe", t.priceUsd, Math.max(...costs), S.STT_MARGIN);
+    const allAdditions = A.STT_ADDITIONS.filter((m) => Number.isFinite(S.upstreamUsdPerMinute(m.id))).length;
+    ok(admitted.length === allAdditions, `transcribe: every named addition with a row is still admitted at the price (${admitted.length} of ${allAdditions})`);
+    for (const slug of ["transcribe", "v1-audio-transcriptions"]) {
+      const tool = S.STT_TOOLS.find((x) => x.slug === slug);
+      ok(same(priceOf(tool), t.priceUsd), `${slug}: the catalog price is the tier's price`);
+    }
+  }
+
+  // Nano chat tier and its three wire twins: a flat price under the margin
+  // clamp, whose budget holds one settlement (marginBudgetUsd, feeInMargin).
+  // Every model the tier admits, at the tier's caps (a full-size input, the
+  // output cap), is either clamped to fit the share or, when its input leaves
+  // no answer, served by the tier's default model, which fits the full caps.
+  {
+    const nano = TIERS["v1-chat-nano"];
+    const { RETIRING_MODELS, marginBudgetUsd, FIT_SUBSTITUTION_REASON } = await import("../src/tools/llm-gateway-kit.js");
+    ok(nano.feeInMargin === true && Math.abs(marginBudgetUsd(nano) - (nano.price * MARGIN - fee)) < 1e-12, "v1-chat-nano: the clamp's budget is the margin share less one settlement");
+    const keptOn = Object.entries(RETIRING_MODELS).filter(([, v]) => (v.keepOn || []).includes("v1-chat-nano")).map(([k]) => k);
+    const models = [...new Set([...nano.prefixes.filter((p) => !p.endsWith("/")), ...nano.fallbacks, nano.defaultModel, ...keptOn])];
+    const bodies = { plain: "the quick brown fox. ".repeat(Math.floor(nano.maxInputChars / 21)), dense: denseText(nano.maxInputChars) };
+    let served = 0, swapped = 0, worstServed = 0;
+    for (const model of models) {
+      for (const [kind, content] of Object.entries(bodies)) {
+        let v;
+        try { v = validateRequest({ model, messages: [{ role: "user", content }], max_tokens: nano.maxTokens }, "v1-chat-nano"); }
+        catch (e) { ok(kind === "dense" && e.statusCode === 400 && e.overBudget === true, `v1-chat-nano ${model} (${kind}): refused only when even the default model has no room (dense input)`); continue; }
+        served++;
+        if (v.__substitutedFrom === model) { swapped++; ok(v.model === nano.defaultModel && v.__substitutedReason === FIT_SUBSTITUTION_REASON, `v1-chat-nano ${model} (${kind}): served by the default model, the swap named`); }
+        const w = worstCaseUpstreamCost(v, nano, 0).totalUsd;
+        worstServed = Math.max(worstServed, w);
+        // A failover link is re-clamped with the same budget, so each fallback fits too.
+        for (const fb of nano.fallbacks) {
+          const a = { ...v, model: fb };
+          try { clampToMargin(a, nano, 0); } catch (e) { if (e.overBudget !== true) throw e; continue; }
+          worstServed = Math.max(worstServed, worstCaseUpstreamCost(a, nano, 0).totalUsd);
         }
       }
     }
-    // The exception names only a live X tool.
-    for (const slug of X_EXPANSION_OWNER_EXCEPTIONS.keys()) ok(X_DATA_TOOLS.some((t) => t.slug === slug), `expansion-billing exception names a live X tool (${slug})`);
+    ok(served >= models.length && swapped >= 1, `v1-chat-nano: every model the tier admits is served on a full-size input, clamped or by the default model (${served} served, ${swapped} by the default model)`);
+    fits("v1-chat-nano", worstServed, nano.price);
+    const def = validateRequest({ model: nano.defaultModel, messages: [{ role: "user", content: bodies.plain }], max_tokens: nano.maxTokens }, "v1-chat-nano");
+    ok(def.max_tokens === nano.maxTokens && !def.__substitutedFrom, "v1-chat-nano: the default model takes the full output cap on a full-size input");
+    let kept = null;
+    const named = models.find((m) => { try { return validateRequest({ model: m, messages: [{ role: "user", content: bodies.plain }], max_tokens: nano.maxTokens }, "v1-chat-nano").__substitutedFrom === m; } catch { return false; } });
+    if (named) { try { validateRequest({ model: named, messages: [{ role: "user", content: bodies.plain }], max_tokens: nano.maxTokens, model_fallback: false }, "v1-chat-nano"); } catch (e) { kept = e; } }
+    ok(!!named && kept?.statusCode === 400 && kept.overBudget === true, "v1-chat-nano: a model swapped on a full-size input, asked with model_fallback:false, keeps the refusal");
+    const { LLM_MESSAGES_TOOLS } = await import("../src/tools/llm-messages-kit.js");
+    const { LLM_GEMINI_TOOLS } = await import("../src/tools/llm-gemini-kit.js");
+    const { LLM_RESPONSES_TOOLS } = await import("../src/tools/llm-responses-kit.js");
+    const twins = [LLM_GATEWAY_TOOLS.find((x) => x.slug === "v1-chat-nano"), ...[...LLM_MESSAGES_TOOLS, ...LLM_GEMINI_TOOLS, ...LLM_RESPONSES_TOOLS].filter((x) => /^v1-chat-nano-/.test(x.slug))];
+    ok(twins.length === 4 && twins.every((x) => same(priceOf(x), nano.price)), `v1-chat-nano: the four wire routes carry the tier's price and the same clamp (${twins.map((x) => x?.slug).join(", ")})`);
   }
 }
 
@@ -582,8 +680,8 @@ console.log("\n# tool_gone — retired-route telemetry");
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   try {
     let up = false;
-    for (let i = 0; i < 120; i++) { try { if ((await fetch(`${B}/health`)).ok) { up = true; break; } } catch {} await sleep(500); }
-    ok(up, "free-mode server booted");
+    up = await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
+    ok(up, "free-mode server booted inside the 120 s deadline");
 
     // Retired routes we CAN answer are transparently served (200 + shim
     // markers) and emit NO event — tool_gone is reserved for the teaching
@@ -682,6 +780,54 @@ for (const r of table) {
   clampToMargin(probe, TIERS[servedTierFor("v1-chat", probe.model, { __meteredQuoteUsd: TIERS["v1-chat-premium"].price })], 0);
   const wc = worstCaseUpstreamCost(probe, TIERS["v1-chat-premium"], 0).totalUsd;
   ok(wc <= MARGIN * TIERS["v1-chat-premium"].price + 1e-9, `a premium model reached through the base route is clamped under the premium bound`);
+}
+
+// ---------------------------------------------------------------------------
+// Summarize: priced under the chat tier it calls in-process, so that tier's
+// clamp (sized to the tier's own price) does not bound it. The kit fits each
+// call itself; here every model the tier may serve a summary from is priced on
+// hostile full-size documents, with the kit's own body and the runtime's
+// pricing function. Messages carry no figure.
+console.log("\n# summarize - worst-case upstream vs its own price, per failover link");
+{
+  const S = await import("../src/tools/summarize-kit.js");
+  const { clipForSummary } = await import("../src/tools/pdf-summarize-kit.js");
+  const def = S.SUMMARIZE_TOOLS[0];
+  const price = Number(def.price.replace("$", ""));
+  const fee = upstreamCosts().fees.settlementPerCall;
+  const budget = S.summaryCostBudgetUsd();
+  const chain = S.summaryChain();
+  ok(Number.isFinite(fee) && fee > 0 && budget > 0 && budget <= (price - fee) * S.SUMMARY_COST_SHARE + 1e-12 && S.SUMMARY_COST_SHARE < 1, "summarize: the budget is a share under one of the list price less one settlement");
+  ok(chain.length >= 2 && chain.every((m) => costFor(m)), `summarize: the table prices every model the tier may serve it from (${chain.length} links)`);
+  ok(TIERS["v1-chat"].price > price, "summarize: control, the inner tier is priced above this route, so its clamp alone is not the bound");
+  const fill = (unit) => unit.repeat(Math.ceil(S.TEXT_MAX_CHARS / unit.length)).slice(0, S.TEXT_MAX_CHARS);
+  const docs = {
+    prose: fill("The quarterly report describes revenue, costs and the outlook for the year ahead. "),
+    "dense CJK": denseText(S.TEXT_MAX_CHARS),
+    punctuation: fill("!@#$%^&*()_+-=[]{}|;:,.<>?/~"),
+    emoji: fill("\u{1F9EA}\u{1F4A5}\u{1F300}\u{1F9FF}"),
+    "mixed digits": fill("7f3a9c1e-0b2d 48151623 42 x9Zq "),
+  };
+  for (const [name, text] of Object.entries(docs)) {
+    const { clipped } = clipForSummary(text);
+    let fit = null, err = null;
+    try { fit = S.fitSummaryToPrice(clipped, 500); } catch (e) { err = e; }
+    ok(fit && !err, `summarize: a full-size ${name} document is fitted, not refused`);
+    if (!fit) continue;
+    ok(fit.body.max_tokens === S.SUMMARY_MAX_OUTPUT_TOKENS && fit.body.max_tokens >= 1024, `summarize (${name}): the call carries the explicit output cap`);
+    for (const model of chain) {
+      const wc = worstCaseUpstreamCost({ ...fit.body, model }, TIERS["v1-chat"], 0).totalUsd;
+      ok(wc <= budget + 1e-12 && wc + fee < price, `summarize (${name}) on ${model}: worst-case upstream plus one settlement is under the list price, with the margin`);
+    }
+    if (name === "prose") ok(fit.shrunk === false, "summarize: ordinary prose at the full input size is not cut");
+  }
+  // The published example's size of call is far inside the budget on every link.
+  const small = S.fitSummaryToPrice("word ".repeat(1500), def.discovery.input.maxWords);
+  ok(small.shrunk === false && chain.every((m) => worstCaseUpstreamCost({ ...small.body, model: m }, TIERS["v1-chat"], 0).totalUsd <= budget / 2), "summarize: a page of the published example's size costs at most half the budget on every link, uncut");
+  // Control: with no output cap and no fit, the dearest link on the densest document is over the budget (the inequality above can fail).
+  const raw = { ...S.fitSummaryToPrice("x", 500).body, max_tokens: TIERS["v1-chat"].maxTokens };
+  raw.messages = [raw.messages[0], { role: "user", content: clipForSummary(docs.punctuation).clipped }];
+  ok(chain.some((m) => worstCaseUpstreamCost({ ...raw, model: m }, TIERS["v1-chat"], 0).totalUsd + fee > price), "summarize: control, the unfitted call at the tier's own cap is over this price on some link");
 }
 
 console.log(`\n${failed ? "FAILED" : "OK"}: ${passed} passed, ${failed} failed`);

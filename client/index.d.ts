@@ -181,16 +181,35 @@ export class Agent402 {
 }
 export default Agent402;
 
+/** The `code` of each named error, by class name. */
+export const ERROR_CODES: Readonly<{
+  WalletRequiredError: "WALLET_REQUIRED";
+  SpendingLimitError: "SPENDING_LIMIT";
+  PaymentRedirectError: "PAYMENT_REDIRECT";
+  ResponseTooLargeError: "RESPONSE_TOO_LARGE";
+  OutputValidationError: "OUTPUT_VALIDATION";
+  GatewayPendingError: "GATEWAY_PENDING";
+  RequestTimeoutError: "REQUEST_TIMEOUT";
+  AsyncJobPendingError: "ASYNC_JOB_PENDING";
+}>;
+/** The base class of every error this SDK throws by name: catch the family
+ *  with `instanceof Agent402Error` and branch on `code`. An error passed
+ *  through from a server answer (a plain Error with `status`) is not one. */
+export class Agent402Error extends Error {
+  constructor(message?: string, options?: { cause?: unknown });
+  code?: string;
+}
 /** A wallet-only tool was called with no way to pay (no `fetch` that pays
  *  over x402 or MPP, no `creditsKey`). Nothing was signed or charged. */
-export class WalletRequiredError extends Error {
+export class WalletRequiredError extends Agent402Error {
   name: "WalletRequiredError";
   code: "WALLET_REQUIRED";
   slug: string;
   status: 402;
   paid: false;
 }
-export class SpendingLimitError extends Error {
+export class SpendingLimitError extends Agent402Error {
+  code: "SPENDING_LIMIT";
   /** Which cap refused: "maxPerCallUsd", "dailyLimitUsd", "maxPerHostUsd", "knownAsset" or "signing". */
   limit: string;
   slug?: string;
@@ -218,26 +237,30 @@ export interface ChargedCallFailure extends Error {
   transaction?: string;
   refundStatusUrl?: string;
 }
-export class PaymentRedirectError extends Error {
+export class PaymentRedirectError extends Agent402Error {
+  code: "PAYMENT_REDIRECT";
   slug: string;
   status: number | null;
   location: string | null;
   paid: false;
 }
-export class ResponseTooLargeError extends Error {
+export class ResponseTooLargeError extends Agent402Error {
+  code: "RESPONSE_TOO_LARGE";
   size: number;
   cap: number;
   slug?: string;
   paid: boolean;
   source?: string;
 }
-export class OutputValidationError extends Error {
+export class OutputValidationError extends Agent402Error {
+  code: "OUTPUT_VALIDATION";
   slug?: string;
   contractId?: string;
   paid: boolean;
   cacheHit: boolean;
 }
-export class GatewayPendingError extends Error {
+export class GatewayPendingError extends Agent402Error {
+  code: "GATEWAY_PENDING";
   slug: string;
   /** The signed payment: resend it as PAYMENT-SIGNATURE, never a new signature. */
   paymentHeader: string;
@@ -245,12 +268,14 @@ export class GatewayPendingError extends Error {
   paid: "unknown";
   retryAfterSeconds: number | null;
 }
-export class RequestTimeoutError extends Error {
+export class RequestTimeoutError extends Agent402Error {
+  code: "REQUEST_TIMEOUT";
   timeoutMs: number;
   slug: string | null;
   paid: false | "unknown";
 }
-export class AsyncJobPendingError extends Error {
+export class AsyncJobPendingError extends Agent402Error {
+  code: "ASYNC_JOB_PENDING";
   jobUrl?: string;
   slug?: string;
   job: unknown;
@@ -331,6 +356,14 @@ export const RECEIPT_KEYS_PATH: string;
 export function receiptRequestDigest(method: string, pathWithQuery: string, body?: unknown): string;
 /** Check an Agent402-Receipt against the published keys (fetched from baseUrl when `keys` is absent). */
 export function verifyReceipt(receipt: string, opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike; body?: string | Uint8Array; request?: { method: string; path: string; body?: unknown } }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: ReceiptRecord }>;
+/** The record a signed Agent402-Offer carries: the 402's quote, one digest per accept. */
+export interface OfferRecord { v: 1; id: string; iss: string | null; iat: number; exp: number; method: string; resource: string; accepts: string[]; /** Each accept's signed payment window in seconds, index-aligned with accepts (absent on older offers). */ maxTimeoutSeconds?: (number | null)[] }
+export const OFFER_HEADER: "Agent402-Offer";
+export const OFFER_KEYS_PATH: string;
+/** The digest an offer lists for one accept (scheme, network, asset, payTo, amount). */
+export function offerAcceptDigest(accept: { scheme?: string; network?: string; asset?: string; payTo?: string; amount?: string; maxAmountRequired?: string }): string;
+/** Check an Agent402-Offer against the published offer keys (fetched from baseUrl when `keys` is absent), and, when given, the method, resource, the accept about to be paid and the decoded PAYMENT-REQUIRED. */
+export function verifyOffer(offer: string, opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike; method?: string; resource?: string; accept?: object; paymentRequired?: object; now?: number; clockSkewSeconds?: number }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: OfferRecord; checks?: Record<string, boolean> }>;
 /** The tag of the server-sent comment line (`: agent402-receipt <receipt>`) that ends a settled streamed answer with its receipt. */
 export const RECEIPT_SSE_COMMENT: "agent402-receipt";
 /** Split a streamed answer into the bytes its receipt covers and the receipt (null when it ends with none). */

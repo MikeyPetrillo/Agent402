@@ -41,6 +41,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
 import { OUR_EVM_WALLETS } from "../src/revenue-live.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REDIS = String(process.env.REDIS_URL || "").trim();
@@ -126,8 +127,8 @@ async function boot(extraEnv, { preload = null } = {}) {
   const B = srv.url;
   const quote = () => fetch(`${B}/api/hash`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "hello world" }) }).catch(() => null);
   let r = null;
-  for (let i = 0; i < 120; i++) { r = await quote(); if (r?.status === 402) break; await sleep(500); }
-  if (r?.status !== 402) { for (const l of log.slice(-30)) console.error("  server:", l); throw new Error(`server did not come up with a paywall (${r?.status})`); }
+  await waitUntil(async () => (r = await quote())?.status === 402, { deadlineMs: 120_000, stepMs: 500 });
+  if (r?.status !== 402) { for (const l of log.slice(-30)) console.error("  server:", l); throw new Error(`server did not come up with a paywall inside the 120 s deadline (${r?.status})`); }
   return { B, proc, log };
 }
 
@@ -190,7 +191,16 @@ try {
     ok(r.status === 200 && !granted(r) && settles === s0 + 1 && r.headers.get("payment-response"), `off: a new wallet's paid call settles as today (status ${r.status}, settles +${settles - s0})`);
     ok(!r.json?.firstCallAllowance, "off: no allowance field in the body");
     const gs = await (await fetch(`${A.B}/api/gateway-status`)).json();
-    ok(!("firstCallAllowance" in gs), "off: /api/gateway-status carries no allowance word");
+    // The wallet-free trial's shared counters key on the limiter's client key:
+    // an IPv6 /64 is one caller, so rotating addresses inside it gets no second trial.
+    const trial = (ip) => fetch(`${A.B}/api/hash?trial=1`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip }, body: JSON.stringify({ text: "trial" }) })
+      .then(async (r) => { await r.text().catch(() => ""); return r; });
+    const t1 = await trial("2001:db8:7:1::1");
+    ok(t1.headers.get("x-trial-accepted") === "true", `trial: the first call from an IPv6 /64 is a trial (${t1.status})`);
+    const t2 = await trial("2001:db8:7:1::beef");
+    ok(t2.headers.get("x-trial-exhausted") === "true" && t2.headers.get("x-trial-accepted") !== "true", `trial: another address in the same /64 gets no second trial of the tool (${t2.status})`);
+    const t3 = await trial("2001:db8:7:2::1");
+    ok(t3.headers.get("x-trial-accepted") === "true", `trial: CONTROL a different /64 is its own caller (${t3.status})`);
   }
   A.proc.kill("SIGKILL"); A = null;
 
@@ -251,7 +261,7 @@ try {
   const r4 = await payCall(B, "hashBad", wD, { ip: "10.4.0.1" });
   ok(r4.status === 400 && !granted(r4) && settles === s4, `a handler 400 under a claimed grant is not charged (status ${r4.status}, settles +${settles - s4})`);
   let after4 = null;
-  for (let i = 0; i < 20; i++) { after4 = (await opJson(B, "/__operator/refunds.json")).firstCallAllowance; if (after4?.processToday?.released > (before4?.processToday?.released || 0)) break; await sleep(100); }
+  ok(await waitUntil(async () => (after4 = (await opJson(B, "/__operator/refunds.json")).firstCallAllowance)?.processToday?.released > (before4?.processToday?.released || 0), { stepMs: 100 }), "the 400's grant release is counted inside the 60 s deadline");
   ok(after4?.processToday?.claimed === (before4?.processToday?.claimed || 0) + 1 && after4?.processToday?.released === (before4?.processToday?.released || 0) + 1 && after4?.today?.grants === before4?.today?.grants && after4?.today?.usd === before4?.today?.usd,
     `the 400 claimed and released its grant: today's count and USD unchanged (${JSON.stringify(after4?.processToday)}, today ${JSON.stringify(after4?.today)})`);
   const r4b = await payCall(B, "hash", wD, { ip: "10.4.0.1" });
@@ -279,7 +289,7 @@ try {
   const r4d = await payCall(B, "radar", wR, { ip: "10.4.0.3" });
   ok(r4d.status === 200 && !granted(r4d) && settles === s4c + 1, `its second call settles (status ${r4d.status})`);
   let okN = 0;
-  for (let i = 0; i < 20 && okN === 0; i++) { okN = await brk("gwb-ok", r4d.cred); if (!okN) await sleep(100); }
+  ok(await waitUntil(async () => (okN = await brk("gwb-ok", r4d.cred)) !== 0, { stepMs: 100 }), "the settled call's breaker outcome lands inside the 60 s deadline");
   const named4d = await brkNaming();
   ok(okN === 1 && await brk("gwb-fail", r4d.cred) === 0, `the settled call is the breaker's one outcome for the wallet (ok ${okN})`);
   ok(named4d.length === 1 && named4d[0] === `sl:${PREFIX}:gwb-ok:${brkKeyOf(r4d.cred)}` && brkKeyOf(r4d.cred) === brkKeyOf(r4c.cred), `control: the read that found nothing for the grant finds the settled call's window, under the module's own key (${named4d.length} window(s))`);
@@ -294,7 +304,7 @@ try {
   const r5b = await payCall(B, "base64", wallet(0xe2), { ip: "10.5.0.2" });
   ok(r5b.status === 200 && !granted(r5b) && settles === s5 + expect5 + 1, `a route not listed settles normally (status ${r5b.status})`);
   // r5b booked a sale for 0xe2: its first hash call is not new.
-  for (let i = 0; i < 20; i++) { const n = (await opJson(B, "/__operator/sales.json")).totals?.byRail?.["external:usdc"] ?? 0; if (n >= salesBase + (settles - settlesBase)) break; await sleep(100); }
+  ok(await waitUntil(async () => ((await opJson(B, "/__operator/sales.json")).totals?.byRail?.["external:usdc"] ?? 0) >= salesBase + (settles - settlesBase), { stepMs: 100 }), "r5b's sale is booked inside the 60 s deadline");
   const r5c = await payCall(B, "hash", wallet(0xe2), { ip: "10.5.0.3" });
   ok(r5c.status === 200 && !granted(r5c) && settles === s5 + expect5 + 2 && (await denied())["paid before"] === 1, `a wallet with a prior paid sale gets no grant (status ${r5c.status})`);
   const ours = [...OUR_EVM_WALLETS][0];
@@ -323,7 +333,8 @@ try {
     await fetch(`${B}${rt.path}`, { method: rt.method, headers: { "content-type": "application/json", "payment-signature": credential(accept, SLOW), "x-forwarded-for": "10.5.2.1" }, body: rt.body, signal: ac.signal }).then((x) => x.text()).catch(() => null);
     clearTimeout(t);
     let served = false;
-    for (let i = 0; i < 40 && !served; i++) { served = Bt.log.some((l) => /\[hangup\] (SETTLE WITHHELD|CHARGED-BUT-NOT-SERVED)/.test(l)); if (!served) await sleep(100); }
+    served = await waitUntil(() => Bt.log.some((l) => /\[hangup\] (SETTLE WITHHELD|CHARGED-BUT-NOT-SERVED)/.test(l)), { stepMs: 100 });
+    ok(served, "the hang-up is recorded inside the 60 s deadline");
     const c5 = await allowanceCounts(B, (p) => p.released === (before5.released || 0) + 1);
     const st5 = c5.st;
     ok(served && settles === sH, `a granted call whose client left before its handler was not settled (hang-up recorded ${served}, settles +${settles - sH})`);
@@ -352,14 +363,14 @@ try {
 
   // 8. Nothing booked for a grant.
   let st = null;
-  for (let i = 0; i < 20; i++) { st = await opJson(B, "/__operator/refunds.json"); if (st.firstCallAllowance?.processToday?.served === grants) break; await sleep(100); }
+  ok(await waitUntil(async () => (st = await opJson(B, "/__operator/refunds.json")).firstCallAllowance?.processToday?.served === grants, { stepMs: 100 }), `the operator view counts ${grants} served grants inside the 60 s deadline`);
   const fca = st.firstCallAllowance;
   ok(fca?.enabled === true && fca?.today?.grants === grants && Math.abs(fca?.today?.usd - grantUsd) < 1e-9 && fca?.dailyCapUsd === 0.01,
     `the operator view counts ${grants} grants at list price (${JSON.stringify(fca?.today)})`);
   ok((st.refunds || []).length === 0 && ["owed", "paid", "void", "sending"].every((k) => st.totals?.[k]?.n === 0), `no refund row anywhere (${JSON.stringify(st.totals)})`);
   const settledHere = settles - settlesBase;
   let sales = -1;
-  for (let i = 0; i < 30; i++) { sales = ((await opJson(B, "/__operator/sales.json")).totals?.byRail?.["external:usdc"] ?? 0) - salesBase; if (sales >= settledHere - 1) break; await sleep(100); }
+  ok(await waitUntil(async () => (sales = ((await opJson(B, "/__operator/sales.json")).totals?.byRail?.["external:usdc"] ?? 0) - salesBase) >= settledHere - 1, { stepMs: 100 }), "every settle's sale is booked inside the 60 s deadline");
   // Our own wallet's settle books on the internal side; every other settle is one external sale.
   ok(sales === settledHere - 1, `one sale per settle and none for a grant (external usdc sales ${sales}, settles ${settledHere} incl. one own-wallet)`);
   const failedSettle = Bt.log.filter((l) => /SETTLE failed|settle REJECTED|CHARGED-BUT-NOT-SERVED/.test(l) && !/nonce already used/.test(l));
@@ -422,9 +433,8 @@ globalThis.fetch = async (input, init) => {
     const sC = settles;
     const ac = new AbortController();
     const call = fetch(`${C.B}${path}`, { headers: { "payment-signature": credential(accept, wallet(0x71)), "x-forwarded-for": "10.9.1.1" }, signal: ac.signal }).then((x) => x.text()).catch(() => null);
-    let started = false;
-    for (let i = 0; i < 200 && !started; i++) { started = existsSync(handlerMark); if (!started) await sleep(25); }
-    ok(started, "the slow handler reached its upstream (the client leaves only after that)");
+    const started = await waitUntil(() => existsSync(handlerMark), { stepMs: 25 });
+    ok(started, "the slow handler reached its upstream inside the 60 s deadline (the client leaves only after that)");
     ac.abort();
     await call;
     const cC = await allowanceCounts(C.B, (p) => p.served >= 1 || p.released >= 1);
@@ -442,8 +452,8 @@ globalThis.fetch = async (input, init) => {
     ok(r.status === 200 && r.headers.get("x-agent402-allowance") !== "first-call" && settles === sS + 1 && !j?.firstCallAllowance, `a share=true call takes no grant and settles (status ${r.status}, settles +${settles - sS})`);
     let page = null;
     const link = j?.share?.url ? j.share.url.replace(/^https?:\/\/[^/]+/, C.B) : null;
-    for (let i = 0; i < 20 && link; i++) { page = await fetch(link); if (page.status === 200) break; await sleep(100); }
-    ok(Boolean(link) && page?.status === 200, `and the share link it hands out is written (${page?.status})`);
+    if (link) await waitUntil(async () => (page = await fetch(link)).status === 200, { stepMs: 100 });
+    ok(Boolean(link) && page?.status === 200, `and the share link it hands out is written inside the 60 s deadline (${page?.status})`);
   }
 } catch (e) {
   failed++;

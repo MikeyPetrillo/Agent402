@@ -203,13 +203,14 @@ const COMPOSERS = {
   "src/tools/domain-audit-kit.js": { n: 1, dataLegs: ["src/tools/kit.js", "src/tools/network-kit.js", "src/tools/network-kit2.js"] },
   "src/tools/ipo-report-kit.js": { n: 1, dataLegs: ["src/tools/edgar-kit.js"] },
   "src/tools/recall-report-kit.js": { n: 1, dataLegs: ["src/tools/gov-kit.js"] },
+  "src/tools/weather-report-kit.js": { n: 1, dataLegs: ["src/tools/weather-energy-kit.js", "src/tools/weather-hazard-kit.js"] },
   "src/tools/token-brief-kit.js": { n: 1, dataLegs: ["src/tools/solana-intel-kit.js"] },
   "src/tools/token-risk-kit.js": { n: 1, dataLegs: ["src/tools/contract-kit.js"] },
   "src/tools/decide-kit.js": { n: 2, ownsCharge: /return setActualCharge\(answer, chargedUsd, req\)/ },   // settles the run's own spend
   "src/tools/route-execute.js": { n: 1, ownsCharge: /delete result\.__meterUpstreamUsd/ },                 // resale price over the underlying list price
   "src/tools/redact-chat-kit.js": { n: 2, fixedSum: "/api/redact plus the v1-chat tier" },
   "src/tools/pdf-summarize-kit.js": { n: 1, fixedSum: "the PDF read plus the v1-chat tier" },
-  "src/tools/summarize-kit.js": { n: 2, fixedSum: "pdf-summarize's list price: the page read plus the v1-chat tier" },
+  "src/tools/summarize-kit.js": { n: 2, fixedSum: "its own list price: the page read plus the v1-chat tier" },
   "src/tools/dub-kit.js": { n: 1, fixedSum: "the translate tier plus the speech tier's quote (speech reports a figure only under METERED_MEDIA)" },
   "src/tools/skill-runner.js": { n: 1, fixedSum: "a pack's generated price over its steps (scripts/pack-prices.js)" },
 };

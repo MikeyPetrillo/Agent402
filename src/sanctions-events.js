@@ -15,7 +15,9 @@
 // filed or pruned one rewrites the file.
 //
 // THE REPORT WORD. An event that needs a report (`report`: "rejected" or
-// "blocked") is due from its time until an operator marks it filed
+// "blocked"), or an operator's review (`report`: "review": a transfer found
+// after it was made, which this server neither blocked nor rejected, so
+// what it calls for is read by a person), is due from its time until an operator marks it filed
 // (POST /__operator/sanctions-events/filed, with the filing reference). The
 // word reads `due` while any reportable event is unfiled, whatever its age;
 // the operator view adds each one's deadline (ten business days, weekends
@@ -54,7 +56,9 @@
 //     `unproven-refusal` (a record, no report): a refusal on an address no
 //     signature proves, so the attacker-chosen address is never stored; and a
 //     `geo-payment` aggregate (a report) for the proven paid requests from a
-//     sanctioned region past that module's bounds.
+//     sanctioned region past that module's bounds, and for a Lightning
+//     invoice the region block HELD (reason held-invoice: money kept, no
+//     payer named).
 //   - DURABLE BEFORE IT IS WRITTEN. Every change (a new row, an attempt, an
 //     aggregate count) is first kept in the store's journal as a snapshot of
 //     the whole row (src/ledger-mirror.js createDeadLetter: a file beside the
@@ -76,8 +80,9 @@
 // RETENTION. pruneSanctionsEvents removes events older than ten years
 // (SANCTIONS_EVENTS_RETENTION_YEARS, never less than 10), dry run by default;
 // an unfiled reportable event is never removed.
-import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, appendFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dataRoot } from "./data-root.js";
+import { privateAppend, privateReadText, privateWriteAtomic } from "./private-file.js";
+import { join } from "node:path";
 import { randomBytes, createHash } from "node:crypto";
 import { stateDbEnabled, stateDbSchema, stateQuery } from "./state-db.js";
 import { createDeadLetter, everyMs } from "./ledger-mirror.js";
@@ -94,6 +99,7 @@ export const SANCTIONS_EVENT_KINDS = Object.freeze({
   "payout-refused": "rejected",    // a payout (router purchase, refund) to a listed address not sent
   "blocked-refund": "blocked",     // a refund owed to a wallet listed later: held as blocked property
   "geo-payment": "rejected",       // a paid request from a sanctioned region, refused before verification
+  "split-leg-listed": "review",    // a share of a settled referral sale that the network's split contract paid to a listed address (found after settlement)
   "unproven-refusal": null,        // aggregate only: refusals on an address no signature proves (no address kept)
 });
 
@@ -109,7 +115,7 @@ const DEDUPE_KEYS_MAX = 10_000;
 const AGGREGATE_REASON_RE = /^[a-z][a-z0-9-]{0,39}$/;
 
 const useDb = () => stateDbEnabled();
-const fileOf = (env = process.env) => env.SANCTIONS_EVENTS_FILE || join(existsSync("/data") ? "/data" : "/tmp", "agent402-sanctions-events.jsonl");
+const fileOf = (env = process.env) => env.SANCTIONS_EVENTS_FILE || join(dataRoot(), "agent402-sanctions-events.jsonl");
 
 let fileRows = null; // file mode: every row, oldest first
 let dbCache = { at: 0, unfiled: null, error: null };
@@ -456,8 +462,10 @@ function loadFile() {
   const byId = new Map();
   const f = fileOf();
   try {
-    if (existsSync(f)) {
-      for (const line of readFileSync(f, "utf8").split("\n")) {
+    // Private to this user, never read through a link (src/private-file.js).
+    const text = privateReadText(f);
+    if (text != null) {
+      for (const line of text.split("\n")) {
         if (!line.trim()) continue;
         try { const r = JSON.parse(line); if (r && typeof r.id === "string") byId.set(r.id, r); } catch { /* a torn line is skipped */ }
       }
@@ -469,17 +477,14 @@ function loadFile() {
 }
 // A new row is appended (one line); a change to earlier rows (filed, pruned)
 // rewrites the file.
+// Both are private to this user: created 0600 with O_EXCL and no-follow, an
+// existing file used only when it is a regular file this user owns, a
+// rewrite through a private temp renamed over it (src/private-file.js).
 function appendFileRow(row) {
-  const f = fileOf();
-  try { mkdirSync(dirname(f), { recursive: true }); } catch { /* exists */ }
-  appendFileSync(f, JSON.stringify(row) + "\n", { mode: 0o600 });
+  privateAppend(fileOf(), JSON.stringify(row) + "\n", { mkdir: true });
 }
 function saveFile() {
-  const f = fileOf();
-  try { mkdirSync(dirname(f), { recursive: true }); } catch { /* exists */ }
-  const tmp = `${f}.${process.pid}.tmp`;
-  writeFileSync(tmp, fileRows.map((r) => JSON.stringify(r)).join("\n") + (fileRows.length ? "\n" : ""), { mode: 0o600 });
-  renameSync(tmp, f);
+  privateWriteAtomic(fileOf(), fileRows.map((r) => JSON.stringify(r)).join("\n") + (fileRows.length ? "\n" : ""), { mkdir: true });
 }
 
 /** Add `days` business days (Monday to Friday) to a time, in UTC. */
@@ -555,7 +560,7 @@ export async function recordSanctionsEvent(ev = {}, { now = Date.now() } = {}) {
     await flushSanctionsEvents();
     if (pending.has(row)) { console.error(`[sanctions-events] ${kind} kept in the journal, not written yet; retrying`); return null; }
     counts.recorded++;
-    console.warn(`[sanctions-events] recorded ${kind}${row.report ? ` (a ${row.report === "blocked" ? "blocked-property" : "rejected-transaction"} report is due by ${row.dueBy.slice(0, 10)})` : ""}`);
+    console.warn(`[sanctions-events] recorded ${kind}${row.report ? ` (${row.report === "review" ? "an operator's review" : `a ${row.report === "blocked" ? "blocked-property" : "rejected-transaction"} report`} is due by ${row.dueBy.slice(0, 10)})` : ""}`);
     return row;
   } catch (e) {
     // A row built but not kept is held pending and written at the next flush.

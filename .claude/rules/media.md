@@ -13,6 +13,9 @@ paths:
   - "src/tools/image-*.js"
   - "src/inline-image.js"
   - "src/tools/markdown-*.js"
+  - "src/tools/edgar-offthread.js"
+  - "src/tools/edgar-parse-worker.js"
+  - "src/tools/edgar-xml.js"
   - "scripts/fetch-tessdata.js"
   - "Dockerfile"
 ---
@@ -58,12 +61,33 @@ Loaded when a media, document or worker-pool tool file is read.
   free tier the caller is the client address. Suite: `scripts/test-ocr-crash.js`. PDF transforms
   (`src/tools/pdf-ops.js`) run in a fresh worker thread per call (`pdf-offthread.js`,
   `pdf-worker.js`) with a heap limit, a decoded-stream cap and a deadline that terminates it
-  (422). The Office builders (`xlsx-create`, `docx-create`, `pptx-create`; `src/tools/office-ops.js`)
+  (422). PDF text extraction (`pdfToText`: pdf, pdf-to-markdown, pdf-summarize) runs pdf.js in
+  a pool of its own (`runPdfText`, `pdf-text-worker.js`): up to `PDF_TEXT_WORKERS_MAX` (4)
+  long-lived workers, started on first use with pdf-parse loaded once each, idle ones retired
+  after 60 s except the last; its own admission budget (64 waiting soft, 128 and 640 MB hard,
+  per caller as above); each job under the heap limit and a 30 s deadline that terminates its
+  worker (422), which the next job replaces. A document that makes pdf.js spin never holds the
+  event loop; no pdf.js or pdf-parse code runs on the main thread. Suite:
+  `scripts/test-pdf-text-offthread.js`. The Office builders (`xlsx-create`, `docx-create`, `pptx-create`; `src/tools/office-ops.js`)
   run in a small worker pool (`office-pool.js`, `office-worker.js`): `OFFICE_WORKERS_MAX` workers
   (default 2), at most `OFFICE_QUEUE_MAX` calls waiting (default 16; past it a 503 with
   Retry-After), a 15 s deadline that terminates the worker (422), idle workers retired after 30 s.
   ffmpeg and ffprobe pass an audio-only `-codec_whitelist` before `-i`, so no video decoder
-  opens. html-frames runs in its own jitless browser; a payer's failed documents are bounded to
+  opens. The transcription tools' header probe (`src/tools/audio-probe.js`) counts a WAV, AIFF, FLAC
+  or MP4 file's chunk, block and box headers first (`CONTAINER_HEADERS_MAX`, 65,536) and never parses
+  one past it; the parse runs in a pool of two long-lived workers (`audio-probe-worker.js`, started on
+  first use, retired after 60 s idle, the restricted thread env and a heap limit), the bytes copied in
+  2 MB slices between turns and transferred, under a 5 s deadline from the call: a probe waits for a
+  worker inside it, and one still parsing at it answers null and its worker is terminated (the next
+  probe starts a fresh one). A refused or timed-out probe answers null and the file is measured by
+  decoding. Suite: `scripts/test-audio-probe-bound.js`. Filer-written EDGAR documents: a 13F information table
+  is refused past `EDGAR_13F_MAX_BYTES` (64 MB; from index.json's size, Content-Length, then the
+  count) and parsed in a two-worker pool (`edgar-offthread.js`, `edgar-parse-worker.js`; the
+  restricted thread env, a heap limit, 200,000 rows at most, rows back 2,000 per message) under
+  `EDGAR_PARSE_DEADLINE_MS` (8 s) from the call; the dossier's and filing watch's document text
+  run there too. Every other form read is capped at `EDGAR_XML_MAX_BYTES` (4 MB) and read with the
+  linear readers in `edgar-xml.js`, never a lazy `[\s\S]*?` expression. Suite:
+  `scripts/test-edgar-xml-bounds.js`. html-frames runs in its own jitless browser; a payer's failed documents are bounded to
   `HTML_FRAMES_FAIL_MAX` (default 5, per replica) per `HTML_FRAMES_FAIL_WINDOW_MS` (10 minutes),
   then a 429 with Retry-After. ffmpeg, ffprobe and Chromium start with `childEnv()`
   (`src/tools/child-env.js`), an allowlist of environment variables, so no key reaches a child
@@ -190,6 +214,13 @@ Loaded when a media, document or worker-pool tool file is read.
   `durationUnconfirmed: true`. A file ffmpeg cannot decode is a 400 (format unreadable, no upstream call); a decoder that
   cannot run (no slot in the time the budget leaves, deadline, no ffmpeg) is a retryable 503 with no upstream call. The unmeasured count since boot
   is `transcriptionUnmeasured.sinceBoot` on `/__operator/tool-failures.json`. Suite: `scripts/test-stt-cap.js`.
+- **Subtitles (`format: "srt"`):** every transcribe route takes `format` (`json` default, `srt`; a form field on the
+  multipart wire; any other value is a 400 before the audio is fetched). `srt` is served on the word-timestamp path, as
+  `diarize:true` is (not with a named `model`), and the JSON answer also carries `srt`, cut from `words` by
+  `src/tools/srt-cues.js` (pure code: a cue ends at a pause, a sentence end, a speaker change, two lines of 42 or seven
+  seconds). One upstream call behind the same settle point; price and published example unchanged. A change to a
+  flagship tool's schema or description regenerates `mcp/server.json` (`node scripts/mcp-registry-tools.js --write`).
+  Suite: `scripts/test-stt-srt.js`.
 - **Thirty-minute tier (`transcribe-long`, `POST /api/transcribe-long`):** listed and served only with
   `TRANSCRIBE_LONG=on` (off by default; `src/tools/stt-kit.js` `sttLongEnabled`, env-gated in
   `scripts/published-slugs.js`). An audio URL only (a job replays a JSON body). Its price is the margin rule's

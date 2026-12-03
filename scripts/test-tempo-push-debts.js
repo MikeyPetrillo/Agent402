@@ -23,11 +23,12 @@
 // The relay and the chain are stubs: offline, nothing moves.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import express from "express";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Challenge, Credential } from "mppx";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 process.env.REFUND_DB_DIR = mkdtempSync(join(tmpdir(), "a402-push-debts-"));
 const TREASURY = "0x000000000000000000000000000000000000dEaD";
@@ -115,12 +116,14 @@ app.use(slowSyncWindowMiddleware({ asyncRouteOf, wantsAsync, carriesPaymentAttem
 let claimInWindow = null;
 // Holds the next chain read of a push sender until released (a slow RPC).
 let senderHold = null, senderEntered = null;
-app.use(createTempoGate({
+// The chain shows no transfer for the next push (read answers null).
+let noSender = false;
+const gate = createTempoGate({
   secretKey: SECRET, realm: REALM, priceFor, replayGuard: createReplayGuard(),
   preValidate: (req) => (req.body?.text ? null : { status: 400, body: { error: "Missing required parameter: text" } }),
   validate: async () => { if (validateNext) { const v = validateNext; validateNext = null; return v; } return { ok: true, validation: {} }; },
   broadcast: async () => { if (failNext) { const f = failNext; failNext = null; return f; } return { ok: true, receipt: { method: "tempo", status: "success", reference: `0xr${++n}`, timestamp: new Date().toISOString() } }; },
-  pushSender: async () => { const g = senderHold; if (g) { senderHold = null; senderEntered?.(); await g; } return SENDER; },
+  pushSender: async () => { const g = senderHold; if (g) { senderHold = null; senderEntered?.(); await g; } return noSender ? null : SENDER; },
   onPushNotClaimed: (req, info) => debts.notClaimed(req, info),
   onPushInputRefused: (req, info) => debts.inputRefused(req, info),
   pushClaimAllowed: (hash) => {
@@ -129,7 +132,10 @@ app.use(createTempoGate({
     return allowed;
   },
   pushRowOf: (hash) => ledger.refundByEvidence(hash) || null,
-}));
+  // server.js reads the sales ledger (sales are booked on the push hash).
+  pushSaleOf: (hash) => (sales.includes(hash) ? { tx: hash } : null),
+});
+app.use(gate);
 // server.js's claim hold, mounted right after the gate.
 app.use(async (req, res, next) => {
   if (!req.tempoSettled || !req.mppTempoPushHash) return next();
@@ -244,6 +250,77 @@ const rowsFor = (hash) => ledger.listRefunds({ status: "all", limit: 1000 }).fil
   failNext = { ok: false, cls: "replay", error: "Transaction hash has already been used", reason: "already used" };
   await post(pushCred(h4), { text: "x" });
   ok(rowsFor(h4).length === 0 && failures.length === 2, "finalize refused as already claimed: no debt, no count");
+}
+
+// A push from a blocked wallet (validate's wallet-blocked, relay or direct
+// mode): refused on terms, never claimed or served. A blocked wallet's money
+// is returned (unlike a sanctions refusal, held for review): the transfer the
+// chain shows is booked as owed to its sender, with no charged failure; the
+// answer never says nothing was charged. CONTROL: the same push unblocked is
+// served; a blocked push the chain shows no transfer for books nothing.
+{
+  const { PUSH_WALLET_BLOCKED_NOTE } = await import("../src/tempo-push-debts.js");
+  const h = hashFor(140);
+  const f0 = failures.length, runs0 = handlerRuns;
+  validateNext = { ok: false, cls: "wallet-blocked", error: "wallet after validate (relay mode): payer 0x55..55 is blocked", reason: "wallet_blocked", pushSender: SENDER };
+  const r = await post(pushCred(h), { text: "x" });
+  const rows = rowsFor(h);
+  ok(r.status === 402 && r.body.details?.reason === "wallet-blocked" && r.body.details?.transferClaimed === false && r.body.details?.refundOwed === true && r.body.details?.charged === undefined && !/nothing was charged|not charged/i.test(JSON.stringify(r.body)) && /repaid after on-chain proof/.test(r.body.detail || ""), `blocked push: refused, unclaimed, and the answer says it is owed back, never "not charged" (${JSON.stringify(r.body)})`);
+  ok(rows.length === 1 && rows[0].status === "owed" && rows[0].payer === SENDER && rows[0].note === PUSH_WALLET_BLOCKED_NOTE && rows[0].httpStatus === 403 && rows[0].wire === "mpp-tempo", `blocked push: one owed row under the chain sender (${JSON.stringify(rows)})`);
+  ok(failures.length === f0 && handlerRuns === runs0 && sales.every((s) => s !== h), "blocked push: no charged failure, no handler run, no sale");
+  // The same blocked push sent again books nothing new.
+  validateNext = { ok: false, cls: "wallet-blocked", error: "blocked", reason: "wallet_blocked", pushSender: SENDER };
+  await post(pushCred(h), { text: "x" });
+  ok(rowsFor(h).length === 1 && failures.length === f0, "blocked push sent again: still one row");
+  // No transfer the chain shows (validate read none, the gate's read none): nothing to return, nothing booked.
+  const h2 = hashFor(141);
+  noSender = true;
+  validateNext = { ok: false, cls: "wallet-blocked", error: "blocked before validate", reason: "wallet_blocked" };
+  const r2 = await post(pushCred(h2), { text: "x" });
+  noSender = false;
+  ok(r2.status === 402 && r2.body.details?.reason === "wallet-blocked" && r2.body.details?.refundOwed === undefined && rowsFor(h2).length === 0, `blocked push with no transfer on chain: refused, nothing booked (${JSON.stringify(r2.body.details)})`);
+  // CONTROL: the same kind of push from a wallet that is not blocked is served.
+  const h3 = hashFor(142);
+  const ok3 = await post(pushCred(h3), { text: "x" });
+  ok(ok3.status === 200 && sales.includes(h3) && rowsFor(h3).length === 0, `CONTROL: an unblocked push is served and owes nothing (${ok3.status})`);
+  // A route that offers no Tempo (the binding refuses it): a blocked push there is booked the same way and consumed.
+  const h4 = hashFor(143);
+  const c4 = pushCred(h4);
+  validateNext = { ok: false, cls: "wallet-blocked", error: "blocked", reason: "wallet_blocked", pushSender: SENDER };
+  const r4 = await postTo("/long", c4, { text: "x" });
+  ok(r4.body.details?.reason === "wallet-blocked" && r4.body.details?.refundOwed === true && rowsFor(h4).length === 1 && rowsFor(h4)[0].note === PUSH_WALLET_BLOCKED_NOTE, `route refusal, blocked push: booked as owed (${JSON.stringify(r4.body.details)})`);
+  // A transfer this server already claimed and served is never booked when
+  // its wallet is blocked later: the same credential replayed (its replay
+  // claim is consumed) and the same hash under another challenge (a sale is
+  // booked on it) both book nothing. CONTROL: an unclaimed landed transfer
+  // from the same blocked wallet is still booked (h above, h4).
+  const h5 = hashFor(145);
+  const c5 = pushCred(h5);
+  const s5 = await post(c5, { text: "x" });
+  ok(s5.status === 200 && sales.includes(h5) && rowsFor(h5).length === 0, `served push before the block: a sale, no debt (${s5.status})`);
+  validateNext = { ok: false, cls: "wallet-blocked", error: "blocked", reason: "wallet_blocked", pushSender: SENDER };
+  const r5 = await post(c5, { text: "x" });
+  ok(r5.body.details?.reason === "wallet-blocked" && r5.body.details?.refundOwed === undefined && rowsFor(h5).length === 0, `served credential replayed after its wallet is blocked: nothing booked, never served and refunded (${JSON.stringify(r5.body.details)}, rows ${rowsFor(h5).length})`);
+  validateNext = { ok: false, cls: "wallet-blocked", error: "blocked", reason: "wallet_blocked", pushSender: SENDER };
+  const r6 = await post(pushCred(h5), { text: "x" });
+  ok(r6.body.details?.reason === "wallet-blocked" && r6.body.details?.refundOwed === undefined && rowsFor(h5).length === 0, `served hash under a fresh challenge after the block: nothing booked (${JSON.stringify(r6.body.details)}, rows ${rowsFor(h5).length})`);
+  validateNext = { ok: false, cls: "wallet-blocked", error: "blocked", reason: "wallet_blocked", pushSender: SENDER };
+  const r7 = await postTo("/long", pushCred(h5), { text: "x" });
+  ok(r7.body.details?.reason === "wallet-blocked" && r7.body.details?.refundOwed === undefined && rowsFor(h5).length === 0, `served hash refused by the route after the block: nothing booked (${JSON.stringify(r7.body.details)})`);
+  // A blocked push booked owed consumes its credential: the same one sent
+  // again is not served (the debt stands, the answer says so).
+  const h6 = hashFor(146);
+  const c6 = pushCred(h6);
+  validateNext = { ok: false, cls: "wallet-blocked", error: "blocked", reason: "wallet_blocked", pushSender: SENDER };
+  await post(c6, { text: "x" });
+  const again6 = await post(c6, { text: "x" });
+  ok(rowsFor(h6).length === 1 && rowsFor(h6)[0].status === "owed" && again6.status === 402 && !sales.includes(h6), `a blocked push booked owed is consumed: the same credential is not served after (${again6.status})`);
+  // The validate seam receives the gate's chain reader for a push.
+  const seen = [];
+  const { createTempoGate: mk } = await import("../src/mpp-tempo.js");
+  const probe = mk({ secretKey: SECRET, realm: REALM, priceFor, replayGuard: createReplayGuard(), validate: async (_a, opts) => { seen.push(typeof opts?.pushSender); return { ok: false, cls: "unknown", error: "x" }; }, broadcast: async () => ({ ok: false }), pushSender: async () => SENDER });
+  await new Promise((resolve) => { const req = { method: "POST", path: "/paid", originalUrl: "/paid", headers: { authorization: pushCred(hashFor(144)) }, header() {}, body: { text: "x" }, ip: "127.0.0.1" }; const res = { setHeader() {}, getHeader() {}, status() { return this; }, json: resolve, send: resolve, end: resolve, on() {}, once() {} }; probe(req, res, resolve); });
+  ok(seen[0] === "function", `the gate hands validate its chain reader for a push credential (${seen.join()})`);
 }
 
 // A transfer whose debt is being refunded no longer pays for a request.
@@ -416,7 +493,7 @@ const rowsFor = (hash) => ledger.listRefunds({ status: "all", limit: 1000 }).fil
   ok(/createTempoPushDebts\(\{[\s\S]{0,300}recordOwed: recordRefundOwed[\s\S]{0,300}recordChargedFailure/.test(src), "server.js builds the push-debt hooks on the refund ledger and the charged-failure tally");
   ok(/onPushNotClaimed: \(req, info\) => tempoPushDebts\.notClaimed/.test(src) && /onPushInputRefused: \(req, info\) => tempoPushDebts\.inputRefused/.test(src) && /pushClaimAllowed:/.test(src) && /pushRowOf: \(hash\) => refundByEvidence\(hash\)/.test(src), "server.js passes all four push hooks to the Tempo gate");
   ok(/countChargedFailuresGenuine = db\.prepare\("SELECT COUNT\(\*\) AS n FROM charged_failures WHERE status <> 402"\)/.test((await import("node:fs")).readFileSync(new URL("../src/stats.js", import.meta.url), "utf8")) && PUSH_FINALIZE_FAILURE_STATUS !== 402, "the genuine charged-failure count excludes only status 402, and a push finalize failure is not recorded as 402");
-  ok(/recordSale\(\{[\s\S]{0,1800}\}\);\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*if \(req\.tempoSettled\) tempoPushDebts\?\.served\(req, res\)/.test(src), "server.js voids a served push claim's debt right after booking the sale");
+  ok(/recordSale\(\{[\s\S]{0,2600}\}\);\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*if \(req\.tempoSettled\) tempoPushDebts\?\.served\(req, res\)/.test(src), "server.js voids a served push claim's debt right after booking the sale");
   const hang = src.slice(src.indexOf("function recordHangupDebt("), src.indexOf("function recordHangupOutcome("));
   ok(/tx: req\.tempoSettled \? \(tempoPushHashOf\(req\) \|\|/.test(hang), "a push disconnect is keyed on the credential's (lowercased) hash, the evidence the input-refused row used");
   ok(/if \(!made && req\.tempoSettled && tempoPushHashOf\(req\) === row\.tx\) void tempoPushDebts\?\.hungUp\(row\.tx, hangupReason\)/.test(hang), "recordHangupDebt promotes an existing input-refused row instead of ignoring it (on the write's verdict)");
@@ -834,7 +911,8 @@ for (const [label, i, firstBody, fail] of [["an unanswered finalize", 76, { text
   const job = await accepted.json();
   ok(accepted.status === 202 && typeof job.statusUrl === "string", `a push credential with Prefer: respond-async on the long-running route is taken as a job (${accepted.status})`);
   let doc = null;
-  for (let i = 0; i < 100; i++) { doc = await (await fetch(`${FB}${job.statusUrl}`)).json(); if (doc.status === "failed" || doc.status === "completed") break; await new Promise((r) => setTimeout(r, 50)); }
+  const jobEnded = await waitUntil(async () => { doc = await (await fetch(`${FB}${job.statusUrl}`)).json(); return doc.status === "failed" || doc.status === "completed"; }, { stepMs: 50 });
+  ok(jobEnded, `the job ends inside the 60 s deadline (${doc?.status})`);
   const rows = rowsFor(h);
   ok(doc?.status === "failed" && doc.error?.httpStatus === 402 && doc.error?.body?.details?.refundOwed === true && rows.length === 1 && rows[0].status === "owed" && handlerRuns === runs,
     `the job's run is refused 402 by the gate, the transfer booked as owed once, the handler not run (${JSON.stringify(doc?.error?.body?.details)})`);
@@ -846,10 +924,129 @@ for (const [label, i, firstBody, fail] of [["an unanswered finalize", 76, { text
   const bad = await fetch(`${FB}/long`, { method: "POST", headers: { "content-type": "application/json", Authorization: pushCred(hashFor(987655)), Prefer: "respond-async" }, body: JSON.stringify({ text: "x" }) });
   if (bad.status === 202) {
     const bj = await bad.json(); let bd = null;
-    for (let i = 0; i < 100; i++) { bd = await (await fetch(`${FB}${bj.statusUrl}`)).json(); if (bd.status === "failed" || bd.status === "completed") break; await new Promise((r) => setTimeout(r, 50)); }
+    const badEnded = await waitUntil(async () => { bd = await (await fetch(`${FB}${bj.statusUrl}`)).json(); return bd.status === "failed" || bd.status === "completed"; }, { stepMs: 50 });
+    ok(badEnded, `control: the job ends inside the 60 s deadline (${bd?.status})`);
     ok(bd?.status === "failed" && /Nothing was charged\./.test(bd.message || "") && rowsFor(hashFor(987655)).length === 0, `control: a job whose credential names no confirmed transfer books nothing and says nothing was charged (${bd?.message})`);
   } else ok(false, `control: the unconfirmed credential was not taken as a job (${bad.status})`);
   await new Promise((r) => fsrv.close(r));
+}
+// A push the relay confirmed whose sender the chain read could not name
+// (payer-unreadable, 503, not claimed) goes on the late-watch record. Once
+// its challenge has expired, the sweep reads the sender again and books it
+// as owed when nothing claimed it; a retry that was served books nothing; a
+// sender on the OFAC SDN list is never booked; a blocked wallet is.
+{
+  const { configureTempoLateWatches } = await import("../src/mpp-tempo.js");
+  const { createLateWatchLedger, LATE_WATCH_GRACE_MS } = await import("../src/tempo-late-watches.js");
+  const { createJsonDocument } = await import("../src/json-document.js");
+  const { PUSH_SENDER_UNREAD_NOTE, PUSH_WALLET_BLOCKED_NOTE } = await import("../src/tempo-push-debts.js");
+  const S = await import("../src/sanctions-screen.js");
+  const doc = createJsonDocument({ name: "tempo-late-watches-unread-test", log: () => {} });
+  let clock = Date.now();
+  configureTempoLateWatches(createLateWatchLedger({ doc, now: () => clock, log: () => {} }));
+  const entries = async () => Object.values((await doc.read()).body?.watches || {});
+  const UNREAD = { ok: false, cls: "payer-unreadable", error: "after validate (relay mode): the push transfer's sender could not be read from the chain", reason: "payer-unreadable", requestId: null, relayMessage: null, pushSender: null };
+  const pastExpiry = () => { clock = Date.now() + 3600_000 + LATE_WATCH_GRACE_MS; };
+  const warn = console.warn; const logs = []; console.warn = (...a) => { logs.push(a.join(" ")); };
+  try {
+    // Control: a clean push puts nothing on the record and books nothing.
+    {
+      const h = hashFor(4242001);
+      const r = await post(pushCred(h), { text: "x" });
+      pastExpiry();
+      await gate.sweepLateWatches();
+      ok(r.status === 200 && (await entries()).length === 0 && rowsFor(h).length === 0, "control: a clean push is served, nothing goes on the late-watch record, nothing is owed");
+    }
+    // Sender unread, never retried: booked owed once by the sweep after expiry.
+    {
+      const h = hashFor(4242002);
+      const cred = pushCred(h);
+      const failuresBefore = failures.length;
+      validateNext = { ...UNREAD };
+      const r = await post(cred, { text: "x" });
+      const stored = await entries();
+      ok(r.status === 503 && r.body.details?.reason === "payer-unreadable" && r.body.details?.transferClaimed === false && r.body.details?.owedIfUnclaimed === true
+        && /recorded as owed to the sending wallet and repaid after on-chain proof/.test(r.body.detail || "") && !/nothing was charged|not charged/i.test(r.body.detail || ""),
+        `unread sender: 503, not claimed, and the body says the transfer is recorded as owed if no retry claims it (${JSON.stringify(r.body)})`);
+      ok(stored.length === 1 && stored[0].kind === "push-sender-unread" && stored[0].path === "/paid" && stored[0].amountAtomic === "50000" && rowsFor(h).length === 0, `unread sender: the hash is on the late-watch record, nothing booked yet (${stored.length})`);
+      clock = Date.now();
+      const early = await gate.sweepLateWatches();
+      ok(early?.waiting === 1 && rowsFor(h).length === 0, "unread sender: the sweep waits while the challenge can still be claimed");
+      pastExpiry();
+      const due = await gate.sweepLateWatches();
+      const rows = rowsFor(h);
+      ok(due?.landed === 1 && rows.length === 1 && rows[0].status === "owed" && rows[0].payer === SENDER && rows[0].note === PUSH_SENDER_UNREAD_NOTE && rows[0].httpStatus === 503 && rows[0].priceUsd === 0.05,
+        `unread sender, never retried: the sweep books one owed row under the sender read then (${JSON.stringify(rows)})`);
+      ok(failures.length === failuresBefore + 1 && (await entries()).length === 0, "unread sender: counted once as a charged failure, and the entry is cleared");
+      await gate.sweepLateWatches();
+      ok(rowsFor(h).length === 1 && failures.length === failuresBefore + 1, "unread sender: a second sweep books nothing new");
+      // The credential is consumed by the booking: it pays for nothing more.
+      const again = await post(cred, { text: "x" });
+      ok(rowsFor(h)[0]?.status === "owed" && sales.every((x) => x !== h), `unread sender: a booked transfer is never also served (${again.status})`);
+    }
+    // Sender unread, then a retry of the same credential is served: nothing owed.
+    {
+      const h = hashFor(4242003);
+      const cred = pushCred(h);
+      validateNext = { ...UNREAD };
+      const first = await post(cred, { text: "x" });
+      ok(first.status === 503 && (await entries()).length === 1, "unread then retried: the first answer is 503 and the hash is on record");
+      const second = await post(cred, { text: "x" });
+      ok(second.status === 200 && sales.filter((x) => x === h).length === 1, `unread then retried: the retry is served once (${second.status})`);
+      pastExpiry();
+      await gate.sweepLateWatches();
+      ok(rowsFor(h).length === 0 && (await entries()).length === 0, `unread then retried: the sweep books nothing and clears the entry (${JSON.stringify(rowsFor(h))})`);
+    }
+    // A sender on the OFAC SDN list is never booked as owed.
+    {
+      const dir = mkdtempSync(join(tmpdir(), "a402-push-unread-screen-"));
+      process.env.SANCTIONS_SCREEN_FILE = join(dir, "screen.json");
+      process.env.SANCTIONS_PAYOUT_FILE = join(dir, "payout.json");
+      process.env.SANCTIONS_LIST_URL = "http://127.0.0.1:9/SDN.XML";
+      writeFileSync(process.env.SANCTIONS_SCREEN_FILE, JSON.stringify({ v: 1, loadedAt: Date.now(), publishDate: "01/01/2026", perAsset: { ETH: 1 }, addresses: [SENDER.toLowerCase()] }));
+      S.__resetSanctionsScreenForTests();
+      await S.loadStoredSanctionsScreen();
+      const h = hashFor(4242004);
+      validateNext = { ...UNREAD };
+      const r = await post(pushCred(h), { text: "x" });
+      pastExpiry();
+      await gate.sweepLateWatches();
+      ok(r.status === 503 && rowsFor(h).length === 0 && (await entries()).length === 0 && logs.some((m) => /sender refused by the payment screen \(screen-rejected\)/.test(m)),
+        `sanctioned sender: never booked as owed, the entry is cleared and the log says why (${JSON.stringify(rowsFor(h))})`);
+      S.__resetSanctionsScreenForTests();
+      rmSync(dir, { recursive: true, force: true });
+      delete process.env.SANCTIONS_SCREEN_FILE; delete process.env.SANCTIONS_PAYOUT_FILE; delete process.env.SANCTIONS_LIST_URL;
+    }
+    // A route that refuses the credential (identity-bound) and a sender the
+    // chain read cannot name: not claimed, on record, booked after expiry.
+    {
+      const h = hashFor(4242006);
+      validateNext = { ...UNREAD };
+      const r = await postTo("/ident", pushCred(h), { text: "x" });
+      const onRecord = (await entries()).length;
+      pastExpiry();
+      await gate.sweepLateWatches();
+      const rows = rowsFor(h);
+      ok(r.status === 402 && r.body.details?.transferClaimed === false && r.body.details?.owedIfUnclaimed === true && /recorded as owed to the sending wallet and repaid after on-chain proof/.test(r.body.detail || "") && onRecord === 1
+        && rows.length === 1 && rows[0].status === "owed" && rows[0].note === PUSH_SENDER_UNREAD_NOTE,
+        `route refusal, sender unread: answered unclaimed, on record, and booked as owed after expiry (${JSON.stringify(r.body.details)} ${JSON.stringify(rows)})`);
+    }
+    // A blocked wallet's transfer is booked as owed, as a blocked push is.
+    {
+      const h = hashFor(4242005);
+      validateNext = { ...UNREAD };
+      await post(pushCred(h), { text: "x" });
+      process.env.WALLET_BLOCKLIST = SENDER;
+      pastExpiry();
+      await gate.sweepLateWatches();
+      delete process.env.WALLET_BLOCKLIST;
+      const rows = rowsFor(h);
+      ok(rows.length === 1 && rows[0].status === "owed" && rows[0].note === PUSH_WALLET_BLOCKED_NOTE, `blocked sender: booked as owed under the blocked-wallet note (${JSON.stringify(rows)})`);
+    }
+  } finally {
+    console.warn = warn;
+    configureTempoLateWatches(null);
+  }
 }
 server.close();
 console.log(`\n${pass} passed, 0 failed`);

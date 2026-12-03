@@ -42,6 +42,17 @@ export const PUSH_FINALIZE_UNANSWERED_NOTE = "push unclaimed: finalize unanswere
 // The notes of a debt whose transfer may still be claimed by a retry.
 export const PUSH_CLAIMABLE_NOTES = Object.freeze([PUSH_INPUT_REFUSED_NOTE, PUSH_FINALIZE_UNANSWERED_NOTE]);
 export const PUSH_FINALIZE_REFUSED_NOTE = "push unclaimed: finalize refused";
+// A push from a wallet this server blocked (cls wallet-blocked): refused on
+// terms, booked as owed so it is returned, and not counted as a charged
+// failure (no tool failed; the refusal is the server's own decision).
+export const PUSH_WALLET_BLOCKED_NOTE = "push unclaimed: wallet blocked";
+// A push the relay confirmed whose sender the chain read could not name at
+// claim time (cls payer-unreadable, answered 503 and not claimed), still
+// unclaimed when its challenge expired: booked by the late-watch sweep
+// (src/mpp-tempo.js sweepLateWatches) under the sender read then. Counted as
+// a charged failure: the buyer paid and was not served.
+export const PUSH_SENDER_UNREAD_NOTE = "push unclaimed: sender unread at claim";
+export const PUSH_SENDER_UNREAD_CLASS = "payer-unreadable";
 // A PULL transaction that landed on chain after its request was answered 402
 // (src/mpp-tempo.js watchLateTempoLanding): booked through notClaimed.
 export const PULL_LANDED_AFTER_402_NOTE = "pull landed after its 402";
@@ -81,14 +92,16 @@ export function createTempoPushDebts({ recordOwed, voidOnClaim, voidForServe = n
     async notClaimed(req, info) {
       if (!info?.hash) return false;
       const b = base(req, info);
-      const created = await recordOwed({ ...b, httpStatus: 402, note: info.cls === "landed-after-402" ? PULL_LANDED_AFTER_402_NOTE : PUSH_FINALIZE_REFUSED_NOTE });
+      const blocked = info.cls === "wallet-blocked";
+      const unread = info.cls === PUSH_SENDER_UNREAD_CLASS;
+      const created = await recordOwed({ ...b, httpStatus: blocked ? 403 : unread ? 503 : 402, note: info.cls === "landed-after-402" ? PULL_LANDED_AFTER_402_NOTE : blocked ? PUSH_WALLET_BLOCKED_NOTE : unread ? PUSH_SENDER_UNREAD_NOTE : PUSH_FINALIZE_REFUSED_NOTE });
       // A claimable row for the same hash becomes this row, once.
       let promoted = false;
       for (const from of PUSH_CLAIMABLE_NOTES) {
         if (created || promoted) break;
-        promoted = (await renoteOwed(info.hash, from, PUSH_FINALIZE_REFUSED_NOTE)) === true;
+        promoted = (await renoteOwed(info.hash, from, blocked ? PUSH_WALLET_BLOCKED_NOTE : unread ? PUSH_SENDER_UNREAD_NOTE : PUSH_FINALIZE_REFUSED_NOTE)) === true;
       }
-      if ((created || promoted) && !b.synthetic) recordChargedFailure(b.slug, PUSH_FINALIZE_FAILURE_STATUS);
+      if ((created || promoted) && !b.synthetic && !blocked) recordChargedFailure(b.slug, PUSH_FINALIZE_FAILURE_STATUS);
       return refundByEvidence(info.hash)?.status === "owed";
     },
     /** A disconnect debt for a claimed push transfer whose hash already

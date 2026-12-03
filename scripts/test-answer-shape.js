@@ -31,6 +31,7 @@ import { answerContractOf, classifyAnswer, observeJsonAnswer, identicalAnswerFla
 import { createToolFailureMonitor, BUCKET_MS } from "../src/tool-failure-monitor.js";
 import { bootServer } from "./lib/boot-server.js";
 import { OPEN_BODY_RE } from "./lib/monitor-issue-text.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 async function check(name, fn) {
@@ -367,11 +368,10 @@ await check("booted (paid mode, stub facilitator): a paid empty answer and a pai
   const wallet = (n) => `0x${n.toString(16).padStart(40, "0")}`;
   const paidPost = async (route, body, payer) => {
     let unpaid;
-    for (let i = 0; i < 120; i++) {
-      try { unpaid = await fetch(`${B}${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); if (unpaid.status === 402) break; } catch { /* booting */ }
-      await sleep(500);
-    }
-    assert.equal(unpaid?.status, 402, `${route} quotes`);
+    await waitUntil(async () => {
+      try { unpaid = await fetch(`${B}${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); return unpaid.status === 402; } catch { return false; /* booting */ }
+    }, { deadlineMs: 120_000, stepMs: 500 });
+    assert.equal(unpaid?.status, 402, `${route} quotes inside the 120 s boot deadline`);
     const offer = JSON.parse(Buffer.from(unpaid.headers.get("payment-required") || "", "base64").toString("utf8") || "{}");
     const accepted = (offer.accepts || []).find((a) => a.network === "eip155:8453" && a.scheme === "exact");
     const credential = Buffer.from(JSON.stringify({ x402Version: 2, resource: offer.resource, accepted,
@@ -389,7 +389,8 @@ await check("booted (paid mode, stub facilitator): a paid empty answer and a pai
     const r2 = await paidPost("/api/hash", { text: "hello world" }, wallet(0x5152));
     assert.equal(r2.status, 200);
     let rep = null;
-    for (let i = 0; i < 40; i++) { rep = await op(); if ((rep.answerTotals?.hour?.outside?.ok || 0) >= 1 && rep.answers?.length) break; await sleep(100); }
+    const landed = await waitUntil(async () => { rep = await op(); return (rep.answerTotals?.hour?.outside?.ok || 0) >= 1 && rep.answers?.length; }, { stepMs: 100 });
+    assert.ok(landed, `the answers land on the operator board inside the 60 s deadline (${JSON.stringify(rep.answers)})`);
     const row = rep.answers.find((x) => x.slug === "bestsellers");
     assert.ok(row, `bestsellers has a row (${JSON.stringify(rep.answers)})`);
     assert.equal(row.hour.outside.empty, 1);

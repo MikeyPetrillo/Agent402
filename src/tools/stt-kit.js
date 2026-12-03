@@ -3,7 +3,7 @@
 // Env-gated: missing OPENAI_API_KEY → 503.
 //
 // Tiers:
-//   transcribe      $0.03  - gpt-transcribe  (4 min max)
+//   transcribe      $0.028 - gpt-transcribe  (4 min max)
 //   transcribe-pro  $0.10  - gpt-transcribe  (10 min max)
 //   transcribe-long $0.20  - gpt-transcribe  (30 min max; listed only with
 //                            TRANSCRIBE_LONG=on, see sttLongEnabled)
@@ -55,7 +55,7 @@
 
 import { answerLanguage } from "../text-language.js";
 import { parseMultipartFile } from "../multipart.js";
-import { loadMusicMetadata } from "./lazy-deps.js";
+import { probeAudioContainer } from "./audio-probe.js";
 import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { settleBeforeUpstream, settleBeforeUpstreamHolding, isSettleFirstRefusal } from "../settle-first.js";
@@ -72,6 +72,7 @@ import { mediaMeterEnabled, setMeterSentinel } from "../gateway-meter.js";
 import { audioProviderPolicy } from "../openrouter-audio-policy.js";
 import { admittedSttAdditions, sttMaxMinutesFor, sttAdditionNamed } from "../speech-additions.js";
 import { cdnSyncLeftMs } from "../cdn-sync-window.js";
+import { wordsToSrt } from "./srt-cues.js";
 import { evmCredentialBudgetMs } from "../evm-validity.js";
 import { attributed, ATTRIBUTION, KIND, secondsOf, isDnsFailure, currentBudget, handlerBudgetMs, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 
@@ -111,7 +112,11 @@ export const STT_MARGIN = 0.7;
 // time on a thirty-minute file is NOT measured here (no paid call was made):
 // one supervised paid run measures it before the switch goes on.
 export const STT_TIERS = Object.freeze({
-  transcribe:       Object.freeze({ model: "gpt-transcribe", diarizeModel: DIARIZE_MODEL, maxMinutes: 4, priceUsd: 0.03 }),
+  // The four-minute tier is priced at the cost floor rule: the lowest tenth
+  // of a cent at or above (the cap at the dearest model it serves, named
+  // additions included, plus one facilitator settlement) / STT_MARGIN.
+  // scripts/test-pricing-margin.js (the cost floor rule) pins it.
+  transcribe:       Object.freeze({ model: "gpt-transcribe", diarizeModel: DIARIZE_MODEL, maxMinutes: 4, priceUsd: 0.028 }),
   "transcribe-pro": Object.freeze({ model: "gpt-transcribe", diarizeModel: DIARIZE_MODEL, maxMinutes: 10, priceUsd: 0.10 }),
   "transcribe-long": Object.freeze({ model: "gpt-transcribe", diarizeModel: DIARIZE_MODEL, maxMinutes: 30, priceUsd: 0.20, codec: "opus", upstreamCapMs: Object.freeze({ default: 140_000, diarize: 140_000 }) }),
 });
@@ -172,8 +177,29 @@ function validateInput(input, req = null, tierSlug = null) {
 
   const language = typeof input.language === "string" ? input.language.trim().toLowerCase() : undefined;
   refuseUnservedFields(input, req);
-  const diarize = diarizeFlag(input.diarize);
-  return { url, language, diarize, model: tierSlug ? sttModelOf(input, tierSlug, req, diarize) : null };
+  const asked = diarizeFlag(input.diarize);
+  const format = formatFlag(input.format);
+  const model = tierSlug ? sttModelOf(input, tierSlug, req, asked) : null;
+  // Subtitle timing is the word timestamps, which only the speaker-label
+  // model returns: "srt" is served on that path, as diarize:true is.
+  if (format === "srt" && model) throw bad(`"model" and format:"srt" cannot be combined: subtitle timing comes from the ${TIERS[tierSlug].diarizeModel.split("/").pop()} model's word timestamps. Send one or the other.${notChargedOn(req)}`);
+  return { url, language, diarize: asked || format === "srt", model, format };
+}
+
+/** `format`: "json" (the default) or "srt". Anything else that is set is a
+ *  400, so a typo never silently drops the subtitles. */
+function formatFlag(v) {
+  if (v === undefined || v === null || v === "") return "json";
+  const f = typeof v === "string" ? v.trim().toLowerCase() : null;
+  if (f === "json" || f === "srt") return f;
+  throw bad('"format" must be "json" or "srt"');
+}
+
+/** With format "srt" the answer also carries `srt`, cut from the word
+ *  timestamps the speaker-label path already returned (src/tools/srt-cues.js). */
+function withSrt(out, format) {
+  if (format === "srt" && out && typeof out === "object") out.srt = wordsToSrt(out.words, { duration: out.duration, text: out.text });
+  return out;
 }
 
 /** `keyterms` and `entities` are not honored by the models this kit sends
@@ -230,25 +256,11 @@ async function fetchAudio(url) {
 /** What the container says about itself, read locally (no upstream call):
  *  the duration its headers declare, whether its codec is lossy, whether it
  *  carries a video track, its channel count, its sample rate, and the bytes of embedded
- *  pictures. Null when the container cannot be read. */
-async function probeContainer(buf, filename) {
-  try {
-    const { parseBuffer } = await loadMusicMetadata();
-    const meta = await parseBuffer(buf, { path: filename }, { duration: true });
-    const d = meta?.format?.duration;
-    if (!(Number.isFinite(d) && d > 0)) return null;
-    let pictureBytes = 0;
-    for (const pic of meta?.common?.picture || []) pictureBytes += pic?.data?.length || 0;
-    const channels = Number(meta?.format?.numberOfChannels);
-    const sampleRate = Number(meta?.format?.sampleRate);
-    // Audio tracks the container lists (TrackType audio is 2): a file with
-    // more than one is converted to the first, the one that was measured.
-    const tracks = Array.isArray(meta?.format?.trackInfo) ? meta.format.trackInfo : [];
-    const audioTracks = tracks.filter((t) => t && (t.type === 2 || t.audio)).length;
-    return { audioTracks, durationSec: d, lossy: meta?.format?.lossless === false, hasVideo: meta?.format?.hasVideo, channels: Number.isInteger(channels) ? channels : null, sampleRate: Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : null, pictureBytes };
-  } catch {
-    return null;
-  }
+ *  pictures. Null when the container cannot be read, lists more headers than
+ *  any recording does, or is not read in time: the header parse runs in a
+ *  worker thread under a deadline (audio-probe.js), never on this thread. */
+function probeContainer(buf, filename) {
+  return probeAudioContainer(buf, filename);
 }
 
 /** Audio duration in seconds as the container headers declare it, or null
@@ -857,10 +869,10 @@ async function transcribePrepared(prep, tierSlug, language, diarize, req, named 
 
 function makeHandler(tierSlug) {
   return async (input, req) => {
-    const { url, language, diarize, model } = validateInput(input, req, tierSlug);
+    const { url, language, diarize, model, format } = validateInput(input, req, tierSlug);
     const { buf, filename } = await fetchAudio(url);
     // A named model's upstream call keeps the speaker-label path's cap, so the decode leaves it that time.
-    return transcribePrepared(await prepareAudioWithinCap(buf, filename, tierSlug, req, { diarize: diarize || Boolean(model), model }), tierSlug, language, diarize, req, model);
+    return withSrt(await transcribePrepared(await prepareAudioWithinCap(buf, filename, tierSlug, req, { diarize: diarize || Boolean(model), model }), tierSlug, language, diarize, req, model), format);
   };
 }
 
@@ -887,12 +899,16 @@ export function makeMultipartHandler(tierSlug) {
     const { fields, file } = parseMultipartFile(body, ct);
     if (!file) throw bad('multipart body has no "file" part');
     const language = typeof fields.language === "string" && fields.language ? fields.language : undefined;
-    const diarize = diarizeFlag(fields.diarize);
+    const format = formatFlag(fields.format);
+    const diarize = diarizeFlag(fields.diarize) || format === "srt";
     refuseUnservedFields(fields, req);
-    return transcribePrepared(await prepareAudioWithinCap(file.buf, file.filename, tierSlug, req, { diarize }), tierSlug, language, diarize, req);
+    return withSrt(await transcribePrepared(await prepareAudioWithinCap(file.buf, file.filename, tierSlug, req, { diarize }), tierSlug, language, diarize, req), format);
   };
 }
 
+// Listed after RETRY_NOTE on the upload wires: a 402 listing cut to its budget ends on a whole
+// sentence, and the retry sentence is the older contract of the two.
+const WIRE_SRT_NOTE = " A `format` field of \"srt\" adds SubRip subtitles (`srt`) to the JSON answer.";
 const RETRY_NOTE = " A transient upstream failure gets one more attempt inside the same time limit, and an answer served that way says so in agent402_retried.";
 const TRIM_NOTE = " A file whose length cannot be confirmed is transcribed up to the cap, and the answer says so (trimmedToCapSeconds, durationUnconfirmed).";
 /** Fields an answer carries only when its file was cut at the cap. */
@@ -900,6 +916,15 @@ const TRIM_OUTPUT = Object.freeze({
   trimmedToCapSeconds: { type: "number", description: "Present only when the file's length could not be confirmed: the audio was transcribed up to this many seconds (the tier's cap)" },
   durationUnconfirmed: { type: "boolean", description: "Present (true) only with trimmedToCapSeconds: the file's full length was not confirmed" },
 });
+/** The field an answer carries only when the call asked for format "srt". */
+const SRT_OUTPUT = Object.freeze({
+  srt: { type: "string", description: "Present only with format \"srt\": the transcript as a SubRip (.srt) subtitle document, cut from the word timestamps" },
+});
+const OPTIONAL_OUTPUT = Object.freeze({ ...TRIM_OUTPUT, ...SRT_OUTPUT });
+/** The `format` input property (JSON routes; the multipart routes take it as a form field). */
+const FORMAT_PROPERTY = Object.freeze({ type: "string", enum: ["json", "srt"], description: "\"srt\" adds `srt` to the answer: SubRip subtitles cut from the word timestamps. Served by the scribe-v2 model as diarize:true is (`words` and `speakers` come with it); same price and cap; not with `model`. Default \"json\"" });
+const FORMAT_FIELD = Object.freeze({ type: "string", description: "\"srt\" adds `srt` to the answer: SubRip subtitles cut from the word timestamps (the scribe-v2 model, as with diarize)" });
+const SRT_NOTE = " format:\"srt\" adds the transcript as SubRip subtitles (`srt`), cut from the same word timestamps.";
 const SHARED_TAGS = ["stt", "speech-to-text", "transcription", "audio", "whisper", "openai"];
 
 export const STT_TOOLS_BASE = [
@@ -908,9 +933,9 @@ export const STT_TOOLS_BASE = [
     name: "Speech-to-text",
     slug: "transcribe", aliases: ["speech-to-text", "stt", "transcription"],
     category: "ai",
-    price: "$0.030",
+    price: "$0.028",
     description:
-      "Transcribe audio to text with the gpt-transcribe model. Provide a URL to an audio file (mp3, wav, m4a, etc.) and get back the transcript. Add diarize:true for speaker labels, word timestamps and a language confidence score (the scribe-v2 model, same price). No API key needed; pay per call via x402. Max 4 minutes of audio, 25 MB file size; /api/transcribe-pro takes the same models to 10 minutes." + TRIM_NOTE + RETRY_NOTE,
+      "Transcribe audio to text with the gpt-transcribe model. Provide a URL to an audio file (mp3, wav, m4a, etc.) and get back the transcript. Add diarize:true for speaker labels, word timestamps and a language confidence score (the scribe-v2 model, same price). No API key needed; pay per call via x402. Max 4 minutes of audio, 25 MB file size; /api/transcribe-pro takes the same models to 10 minutes." + SRT_NOTE + TRIM_NOTE + RETRY_NOTE,
     tags: [...SHARED_TAGS, "gpt-transcribe"],
     discovery: {
       bodyType: "json",
@@ -920,6 +945,7 @@ export const STT_TOOLS_BASE = [
           url: { type: "string", description: "URL of the audio file to transcribe (mp3, wav, m4a, ogg, flac, webm)" },
           language: { type: "string", description: "Optional ISO-639-1 language code (e.g. 'en', 'es', 'fr') for better accuracy" },
           diarize: { type: "boolean", description: "true: transcribe with the scribe-v2 model and add speaker labels and word timestamps (`words`, `speakers`) and `language_confidence` (0 to 1, the model's confidence in the detected language). Same price and cap. Default false" },
+          format: FORMAT_PROPERTY,
           ...sttModelProperty("transcribe"),
         },
         required: ["url"],
@@ -932,7 +958,7 @@ export const STT_TOOLS_BASE = [
           language: "en",
           duration: 12.6,
         },
-        optional: TRIM_OUTPUT,
+        optional: OPTIONAL_OUTPUT,
       },
     },
     handler: makeHandler("transcribe"),
@@ -944,7 +970,7 @@ export const STT_TOOLS_BASE = [
     category: "ai",
     price: "$0.100",
     description:
-      `Pro tier for longer recordings (model-backed, gpt-transcribe, the same model as the standard tier): transcribes an audio file at a URL. Max 10 minutes and 25 MB, ${sttLongEnabled() ? "and /api/transcribe-long takes a URL to 30 minutes" : "the longer cap of the transcribe routes"}. Returns the transcript text, language and duration; diarize:true adds speaker labels, word timestamps and a language confidence score. No API key needed; pay per call via x402.` + TRIM_NOTE + RETRY_NOTE,
+      `Pro tier for longer recordings (model-backed, gpt-transcribe, the same model as the standard tier): transcribes an audio file at a URL. Max 10 minutes and 25 MB, ${sttLongEnabled() ? "and /api/transcribe-long takes a URL to 30 minutes" : "the longer cap of the transcribe routes"}. Returns the transcript text, language and duration; diarize:true adds speaker labels, word timestamps and a language confidence score. No API key needed; pay per call via x402.` + SRT_NOTE + TRIM_NOTE + RETRY_NOTE,
     tags: [...SHARED_TAGS, "gpt-transcribe", "pro"],
     discovery: {
       bodyType: "json",
@@ -954,6 +980,7 @@ export const STT_TOOLS_BASE = [
           url: { type: "string", description: "URL of the audio file to transcribe (mp3, wav, m4a, ogg, flac, webm)" },
           language: { type: "string", description: "Optional ISO-639-1 language code (e.g. 'en', 'es', 'fr') for better accuracy" },
           diarize: { type: "boolean", description: "true: transcribe with the scribe-v2 model and add speaker labels and word timestamps (`words`, `speakers`) and `language_confidence` (0 to 1, the model's confidence in the detected language). Same price and cap. Default false" },
+          format: FORMAT_PROPERTY,
           ...sttModelProperty("transcribe-pro"),
         },
         required: ["url"],
@@ -966,7 +993,7 @@ export const STT_TOOLS_BASE = [
           language: "en",
           duration: 12.6,
         },
-        optional: TRIM_OUTPUT,
+        optional: OPTIONAL_OUTPUT,
       },
     },
     handler: makeHandler("transcribe-pro"),
@@ -976,15 +1003,15 @@ export const STT_TOOLS_BASE = [
     name: "Transcribe (OpenAI-compatible)",
     slug: "v1-audio-transcriptions",
     category: "ai",
-    price: "$0.030",
+    price: "$0.028",
     description:
-      "OpenAI's own transcription wire: POST multipart/form-data with a `file` part and get the transcript back. Point any Whisper-shaped SDK at this gateway and pay per call with USDC, no account and no API key. Same model and same four-minute cap as /api/transcribe, which takes a URL instead of an upload; /v1/pro/audio/transcriptions takes it to ten minutes." + RETRY_NOTE,
+      "OpenAI's own transcription wire: POST multipart/form-data with a `file` part and get the transcript back. Point any Whisper-shaped SDK at this gateway and pay per call with USDC, no account and no API key. Same model and same four-minute cap as /api/transcribe, which takes a URL instead of an upload; /v1/pro/audio/transcriptions takes it to ten minutes." + RETRY_NOTE + WIRE_SRT_NOTE,
     tags: [...SHARED_TAGS],
     discovery: {
       bodyType: "form-data",
       input: { file: "<audio bytes, multipart part named file>", language: "en" },
-      inputSchema: { type: "object", required: ["file"], properties: { file: { type: "string", format: "binary", description: "The audio file, as a multipart part named `file`" }, language: { type: "string", description: "Optional ISO-639-1 hint" }, diarize: { type: "string", description: "\"true\" for speaker labels, word timestamps and language_confidence (the scribe-v2 model)" } } },
-      output: { example: { text: "Example transcript.", duration: 3.2, model: "gpt-transcribe" }, optional: TRIM_OUTPUT },
+      inputSchema: { type: "object", required: ["file"], properties: { file: { type: "string", format: "binary", description: "The audio file, as a multipart part named `file`" }, language: { type: "string", description: "Optional ISO-639-1 hint" }, diarize: { type: "string", description: "\"true\" for speaker labels, word timestamps and language_confidence (the scribe-v2 model)" }, format: FORMAT_FIELD } },
+      output: { example: { text: "Example transcript.", duration: 3.2, model: "gpt-transcribe" }, optional: OPTIONAL_OUTPUT },
     },
     handler: makeMultipartHandler("transcribe"),
   },
@@ -995,13 +1022,13 @@ export const STT_TOOLS_BASE = [
     category: "ai",
     price: "$0.100",
     description:
-      "OpenAI's transcription wire on the ten-minute tier: POST multipart/form-data with a `file` part. Same model as /v1/audio/transcriptions with a longer cap, for a recording a four-minute route refuses." + RETRY_NOTE,
+      "OpenAI's transcription wire on the ten-minute tier: POST multipart/form-data with a `file` part. Same model as /v1/audio/transcriptions with a longer cap, for a recording a four-minute route refuses." + RETRY_NOTE + WIRE_SRT_NOTE,
     tags: [...SHARED_TAGS],
     discovery: {
       bodyType: "form-data",
       input: { file: "<audio bytes, multipart part named file>" },
-      inputSchema: { type: "object", required: ["file"], properties: { file: { type: "string", format: "binary", description: "The audio file, as a multipart part named `file`" }, language: { type: "string", description: "Optional ISO-639-1 hint" }, diarize: { type: "string", description: "\"true\" for speaker labels, word timestamps and language_confidence (the scribe-v2 model)" } } },
-      output: { example: { text: "Example transcript.", duration: 420.5, model: "gpt-transcribe" }, optional: TRIM_OUTPUT },
+      inputSchema: { type: "object", required: ["file"], properties: { file: { type: "string", format: "binary", description: "The audio file, as a multipart part named `file`" }, language: { type: "string", description: "Optional ISO-639-1 hint" }, diarize: { type: "string", description: "\"true\" for speaker labels, word timestamps and language_confidence (the scribe-v2 model)" }, format: FORMAT_FIELD } },
+      output: { example: { text: "Example transcript.", duration: 420.5, model: "gpt-transcribe" }, optional: OPTIONAL_OUTPUT },
     },
     handler: makeMultipartHandler("transcribe-pro"),
   },
@@ -1016,7 +1043,7 @@ export const STT_LONG_TOOL = {
   category: "ai",
   price: "$0.200",
   description:
-    "Long-recording tier (model-backed, gpt-transcribe, the same model as the other transcribe tiers): transcribes an audio file at a URL. Max 30 minutes and 25 MB (thirty minutes fit at up to about 110 kbps; a file that needs converting is sent as 16 kHz mono Opus). Returns the transcript text, language and duration; diarize:true adds speaker labels, word timestamps and a language confidence score (the scribe-v2 model, same price and cap). No API key needed; pay per call via x402." + TRIM_NOTE + RETRY_NOTE,
+    "Long-recording tier (model-backed, gpt-transcribe, the same model as the other transcribe tiers): transcribes an audio file at a URL. Max 30 minutes and 25 MB (thirty minutes fit at up to about 110 kbps; a file that needs converting is sent as 16 kHz mono Opus). Returns the transcript text, language and duration; diarize:true adds speaker labels, word timestamps and a language confidence score (the scribe-v2 model, same price and cap). No API key needed; pay per call via x402." + SRT_NOTE + TRIM_NOTE + RETRY_NOTE,
   tags: [...SHARED_TAGS, "gpt-transcribe", "long-audio"],
   discovery: {
     bodyType: "json",
@@ -1026,6 +1053,7 @@ export const STT_LONG_TOOL = {
         url: { type: "string", description: "URL of the audio file to transcribe (mp3, wav, m4a, ogg, flac, webm), up to 30 minutes and 25 MB" },
         language: { type: "string", description: "Optional ISO-639-1 language code (e.g. 'en', 'es', 'fr') for better accuracy" },
         diarize: { type: "boolean", description: "true: transcribe with the scribe-v2 model and add speaker labels and word timestamps (`words`, `speakers`) and `language_confidence` (0 to 1, the model's confidence in the detected language). Same price and cap. Default false" },
+        format: FORMAT_PROPERTY,
         ...sttModelProperty("transcribe-long"),
       },
       required: ["url"],
@@ -1038,7 +1066,7 @@ export const STT_LONG_TOOL = {
         language: "en",
         duration: 12.6,
       },
-      optional: TRIM_OUTPUT,
+      optional: OPTIONAL_OUTPUT,
     },
   },
   handler: makeHandler("transcribe-long"),

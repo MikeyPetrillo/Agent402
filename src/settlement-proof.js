@@ -115,6 +115,35 @@ export function provenByChain({ sellers, merchants, network = "eip155:8453" } = 
 }
 
 /**
+ * What reading further down the merchant ranking adds to the chain join, in
+ * counts only: for each row limit in `steps` (and the whole list), how many
+ * origins the join credits and how many of those clear the router's gate, and
+ * the difference past the published rows. `merchants` is the ranking in its
+ * own order; the rules are provenByChain's and meetsRouterGate's, unchanged.
+ * Used by the operator read and by scripts/chain-join-measure.js on a saved
+ * copy of that read.
+ */
+export function chainJoinEffect({ sellers, merchants, published = 12, steps = [12, 50, 100, 250, 500], network = "eip155:8453" } = {}) {
+  const rows = Array.isArray(merchants) ? merchants : [];
+  const limits = [...new Set([...steps, published, rows.length].map((n) => Math.max(0, Math.floor(Number(n)) || 0)).filter((n) => n <= rows.length))].sort((a, b) => a - b);
+  const at = (limit) => {
+    const proven = provenByChain({ sellers, merchants: rows.slice(0, limit), network });
+    let passingGate = 0;
+    for (const ev of proven.values()) if (meetsRouterGate({ settled: ev.settled, payers: ev.payers }).ok) passingGate++;
+    return { limit, credited: proven.size, passingGate };
+  };
+  const out = limits.map(at);
+  const base = out.find((s) => s.limit === Math.min(published, rows.length)) || at(Math.min(published, rows.length));
+  const full = out[out.length - 1] || base;
+  return {
+    rows: rows.length,
+    published: base.limit,
+    steps: out,
+    addedPastPublished: { credited: full.credited - base.credited, passingGate: full.passingGate - base.passingGate },
+  };
+}
+
+/**
  * Addresses claimed by more than one indexed origin, with the origins claiming
  * them. Exported so the operator surface can show what chain evidence was
  * withheld and why, rather than the exclusion being silent.

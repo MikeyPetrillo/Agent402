@@ -57,6 +57,9 @@ function stubHost(shedFor = {}) {
     const path = new URL(String(url)).pathname;
     counts[path] = (counts[path] || 0) + 1;
     if (counts[path] <= (shedFor[path] || 0)) return shed(0);
+    // A paid route read unpaid answers its 402 (the adapters price it before
+    // the payment fetch runs).
+    if (path === "/api/paid") return json(402, { x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", amount: "10000", payTo: `0x${"1".repeat(40)}`, maxTimeoutSeconds: 300 }] });
     return BODIES[path] ? json(200, BODIES[path]) : json(404, { error: "not found" });
   };
   return { counts, fetchImpl };
@@ -95,7 +98,9 @@ for (const name of ["ai-sdk", "langchain", "google-adk", "openai-agents"]) {
     const h = stubHost({ "/api/pricing": 1 });
     const paidCalls = [];
     const payFetch = async (url) => { paidCalls.push(String(url)); return shed(0); };
-    const specs = agent402ToolSpecs({ baseUrl: BASE, fetchImpl: h.fetchImpl, fetch: payFetch });
+    // Caps off: with a cap set the call first reads its 402 unpaid
+    // (test-meta-adapter-caps.js covers that path).
+    const specs = agent402ToolSpecs({ baseUrl: BASE, fetchImpl: h.fetchImpl, fetch: payFetch, maxPerCallUsd: "off" });
     const err = await rejects(byName(specs, "agent402_call").execute({ slug: "paid", params: { a: 1 } }));
     ok(h.counts["/api/pricing"] === 2, `${name}: the catalog read before a call retries a shed 503`);
     ok(err && paidCalls.length === 1, `${name}: a paid call answering 503 is sent once (${paidCalls.length})`);
@@ -110,6 +115,11 @@ for (const name of ["ai-sdk", "langchain", "google-adk", "openai-agents"]) {
 // 2) The catalog-to-tools adapters (openapi.json + /api/pricing on global fetch).
 for (const name of ["anthropic-tools", "openai-tools", "llamaindex", "strands"]) {
   const { agent402Tools } = await import(pathToFileURL(join(ROOT, "adapters", name, "index.js")).href);
+  if (name === "openai-tools") {
+    // The toolkit name is the same function object as the earlier name.
+    const m = await import(pathToFileURL(join(ROOT, "adapters", name, "index.js")).href);
+    ok(typeof m.agent402Toolkit === "function" && m.agent402Toolkit === m.agent402Tools && m.default === m.agent402Tools, `${name}: agent402Toolkit and agent402Tools are one function`);
+  }
   {
     const h = stubHost({ "/openapi.json": 1, "/api/pricing": 2 });
     const out = await withGlobalFetch(h.fetchImpl, () => agent402Tools({ baseUrl: BASE }));

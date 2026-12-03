@@ -40,12 +40,9 @@ ok(/untrusted/i.test(tool?.description || ""), "description documents the untrus
 ok(tool?.discovery?.output?.example?.untrustedContent === true, "output example carries untrustedContent");
 ok(JSON.stringify(tool?.discovery?.inputSchema?.required) === '["q"]', "only q is required");
 
-// The price must clear the margin bound against the web plan's per-request rate.
-{
-  const price = Number(String(tool.price).replace("$", ""));
-  ok(0.005 / price <= 0.7, `upstream per-request rate is within the margin bound of $${price}`);
-  ok(0.005 / (price - 0.001) > 0.7, "and one settlement step lower would not be, so the price is the floor, not a guess");
-}
+// The price is held under the web plan row's cost floor (owner decision
+// 2026-12-02); scripts/test-pricing-margin.js holds it profitable after a
+// settlement.
 
 // Every call spends the Brave subscription, so it must never be reachable on
 // the free proof-of-work tier. Pinned for the whole kit, not just this tool.

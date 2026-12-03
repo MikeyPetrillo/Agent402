@@ -22,6 +22,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { SKILL_PACKS } from "../src/skills.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3092;
@@ -40,7 +41,7 @@ const boot = () => spawn(process.execPath, [join(ROOT, "src", "server.js")], {
 let proc = boot();
 
 try {
-  for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   const res = await fetch(`${BASE}/sitemap.xml`);
   ok(res.status === 200, `/sitemap.xml → 200 (got ${res.status})`);
@@ -140,7 +141,7 @@ try {
     proc.kill("SIGKILL");
     await sleep(300);
     proc = boot();
-    for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch {} await sleep(500); }
+    await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
     const again = await (await fetch(`${BASE}/sitemap.xml`)).text();
     ok(again === xml, "a second boot serves a byte-identical /sitemap.xml (lastmod does not depend on when the process started)");
     ok((await (await fetch(`${BASE}/sitemapindex.xml`)).text()) === idx, "a second boot serves a byte-identical /sitemapindex.xml");

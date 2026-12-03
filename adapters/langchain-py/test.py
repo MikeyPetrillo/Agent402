@@ -76,12 +76,29 @@ except ImportError:
 # The control: the same client pays a route that does not redirect.
 import json as _json_t  # noqa: E402
 import threading  # noqa: E402
-from http.server import BaseHTTPRequestHandler, HTTPServer  # noqa: E402
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer  # noqa: E402
 
 import requests as _requests  # noqa: E402
 from agent402_structured_tools import _Client  # noqa: E402
 
 _elsewhere_hits = []
+_unpaid_reads = []
+# What the quoted routes' unpaid 402 names: x402 accepts in the body, and MPP
+# challenges in WWW-Authenticate.
+_quote = {"accepts": [], "www": ""}
+_USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+_TEMPO_USDC_E = "0x20C000000000000000000000b9537d11c60E8b50"
+
+
+def _accept_t(usd, asset=_USDC_BASE, network="eip155:8453"):
+    return {"scheme": "exact", "network": network, "asset": asset, "amount": str(round(usd * 1e6)), "payTo": "0x" + "1" * 40, "maxTimeoutSeconds": 300}
+
+
+def _mpp_t(method, usd, currency, chain):
+    import base64 as _b64_t
+    req = _b64_t.urlsafe_b64encode(_json_t.dumps({"amount": str(round(usd * 1e6)), "currency": currency, "recipient": "0x" + "1" * 40,
+                                                  "methodDetails": {"chainId": chain}}).encode()).decode().rstrip("=")
+    return f'Payment id="x{method}", realm="stub.test", method="{method}", intent="charge", request="{req}"'
 
 
 class _Elsewhere(BaseHTTPRequestHandler):
@@ -117,6 +134,7 @@ class _Seller(BaseHTTPRequestHandler):
                 {"slug": "dear", "method": "POST", "path": "/api/here", "computePayable": False, "price": "$6"},
                 {"slug": "dollar", "method": "POST", "path": "/api/here", "computePayable": False, "price": "$1"},
                 {"slug": "unpriced", "method": "POST", "path": "/api/here", "computePayable": False, "price": "quoted"},
+                {"slug": "quoted", "method": "POST", "path": "/api/quoted", "computePayable": False, "price": "$0.001"},
                 {"slug": "hard", "method": "POST", "path": "/api/pow-only", "computePayable": True, "price": "$0.001"},
             ]})
         if self.path.startswith("/api/pow/challenge"):
@@ -125,8 +143,25 @@ class _Seller(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path == "/api/quoted":
+            if self.headers.get("X-Test-Paid"):
+                return self._json(200, {"from": "seller"})
+            _unpaid_reads.append(self.path)
+            body = _json_t.dumps({"x402Version": 2, "accepts": _quote["accepts"]} if _quote["accepts"] else {"error": "Payment Required"}).encode()
+            self.send_response(402)
+            self.send_header("Content-Type", "application/json")
+            if _quote["www"]:
+                self.send_header("WWW-Authenticate", _quote["www"])
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/api/here":
-            return self._json(200, {"from": "seller"})
+            # Unpaid: a 402 that offers no payment option. Paid: the answer.
+            if self.headers.get("X-Test-Paid"):
+                return self._json(200, {"from": "seller"})
+            _unpaid_reads.append(self.path)
+            return self._json(402, {"error": "Payment Required"})
         if self.path == "/api/pow-only":
             return self._json(402, {"error": "Payment Required"})
         self.send_response(307)
@@ -142,7 +177,10 @@ _seller = HTTPServer(("127.0.0.1", 0), _Seller)
 for _srv in (_other, _seller):
     threading.Thread(target=_srv.serve_forever, daemon=True).start()
 try:
-    _c = _Client(base_url=f"http://127.0.0.1:{_seller.server_address[1]}", x402_fetch=_requests.request)
+    def _paying(method, url, **kw):
+        return _requests.request(method, url, **{**kw, "headers": {**kw.get("headers", {}), "X-Test-Paid": "1"}})
+
+    _c = _Client(base_url=f"http://127.0.0.1:{_seller.server_address[1]}", x402_fetch=_paying, max_per_call_usd="off")
     ok(_c.call("here", {"q": 1}).get("from") == "seller", "control: a paid route that does not redirect answers")
     _err = None
     try:
@@ -153,40 +191,100 @@ try:
        f"a redirected paid call is refused, naming where it pointed ({_err})")
     ok(not _elsewhere_hits, f"the other origin got no request ({_elsewhere_hits})")
 
-    # Spending caps: checked against the listed price before x402_fetch runs.
+    # Spending caps without x402_client hold to the amount the call's own
+    # unpaid 402 quotes (x402 accepts and MPP challenges alike), checked before
+    # x402_fetch runs; nothing is refused for the missing client. With the caps
+    # off, x402_fetch alone pays (no unpaid read).
     from agent402_structured_tools import SpendingLimitError, DEFAULT_MAX_PER_CALL_USD, MAX_POW_DIFFICULTY  # noqa: E402
     _sent = []
 
     def _counting(method, url, **kw):
         _sent.append(url)
-        return _requests.request(method, url, **kw)
+        return _paying(method, url, **kw)
+
+    def _refusal(c, slug):
+        try:
+            c.call(slug, {})
+        except SpendingLimitError as e:
+            return e
+        return None
 
     _seller_url = f"http://127.0.0.1:{_seller.server_address[1]}"
     _d = _Client(base_url=_seller_url, x402_fetch=_counting)
     ok(_d.max_per_call == DEFAULT_MAX_PER_CALL_USD == 5.0 and _d.daily is None, "the per-call ceiling is on by default at $5; the daily limit is opt-in")
-    _err = None
-    try:
-        _d.call("dear", {})
-    except SpendingLimitError as e:
-        _err = e
-    ok(_err is not None and _err.limit == "max_per_call_usd" and _err.price_usd == 6 and not _sent, f"a $6 tool is refused by the default ceiling before the fetch runs ({_err})")
-    ok(_d.call("dollar", {}).get("from") == "seller" and len(_sent) == 1, "control: a $1 tool under the ceiling is paid")
+    _err = _refusal(_d, "dear")
+    ok(_err is not None and _err.limit == "max_per_call_usd" and not _sent and "names no payment option" in str(_err),
+       f"no x402_client: an accepts-less 402 is refused before x402_fetch runs ({_err})")
+    _quote.update(accepts=[_accept_t(0.002)], www="")
+    ok(_d.call("quoted", {}).get("from") == "seller" and len(_sent) == 1 and [p[1] for p in _d._paid] == [0.002],
+       f"no x402_client: a capped call whose 402 quotes $0.002 is paid, not refused, and counted ({_d._paid})")
+    _quote.update(accepts=[_accept_t(6)])
+    _err = _refusal(_d, "quoted")
+    ok(_err is not None and _err.limit == "max_per_call_usd" and _err.price_usd == 6 and len(_sent) == 1 and len(_d._paid) == 1 and "Nothing was paid" in str(_err),
+       f"no x402_client: a 402 quoting $6 is refused by the default $5 ceiling before x402_fetch runs ({_err})")
+    _quote.update(accepts=[_accept_t(0.01), _accept_t(0.2, "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85", "eip155:10")])
+    _err = _refusal(_Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd=0.1), "quoted")
+    ok(_err is not None and _err.price_usd == 0.2 and len(_sent) == 1, f"no x402_client: the dearest option ($0.2) is what the cap is held to, not the cheapest ({_err})")
+    _quote.update(accepts=[_accept_t(0.01), _accept_t(0.01, "0x" + "2" * 40)])
+    _err = _refusal(_d, "quoted")
+    ok(_err is not None and _err.limit == "knownAsset" and len(_sent) == 1, f"no x402_client: a 402 with an option in an unknown asset is refused ({_err})")
+    _day = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd="off", daily_limit_usd=0.005)
+    _quote.update(accepts=[_accept_t(0.003)])
+    _first = _day.call("quoted", {})
+    _err = _refusal(_day, "quoted")
+    ok(_first.get("from") == "seller" and _err is not None and _err.limit == "daily_limit_usd" and len(_sent) == 2 and [p[1] for p in _day._paid] == [0.003],
+       f"no x402_client: daily_limit_usd 0.005 counts each quote, $0.003 paid then the next $0.003 refused unpaid ({_err})")
+    # An MPP 402 (an mppx-style fetch): challenges priced from method, chain and currency.
+    _quote.update(accepts=[], www=f'{_mpp_t("tempo", 0.002, _TEMPO_USDC_E, 4217)}, {_mpp_t("evm", 0.003, _USDC_BASE, 8453)}')
+    _m = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd=1)
+    ok(_m.call("quoted", {}).get("from") == "seller" and len(_sent) == 3 and [p[1] for p in _m._paid] == [0.003],
+       f"an MPP 402 (tempo and evm challenges) is priced at its dearest challenge, paid and counted ({_m._paid})")
+    _quote.update(www=_mpp_t("tempo", 2, _TEMPO_USDC_E, 4217))
+    _err = _refusal(_m, "quoted")
+    ok(_err is not None and _err.limit == "max_per_call_usd" and _err.price_usd == 2 and len(_sent) == 3, f"an MPP challenge asking $2 is refused under max_per_call_usd 1 ({_err})")
+    _quote.update(www=_mpp_t("tempo", 0.001, "0x" + "3" * 40, 4217))
+    _err = _refusal(_m, "quoted")
+    ok(_err is not None and _err.limit == "knownAsset" and len(_sent) == 3, f"an MPP challenge in an unknown currency is refused while a cap is set ({_err})")
+    # With x402_client, a call x402_fetch pays with no x402 signing (an MPP
+    # challenge on a dual-stack 402) is booked at its MPP quote, and that
+    # fetch's later MPP challenges are held to the caps before it pays.
+    class _NoSign:
+        def register_policy(self, f):
+            return self
+
+        def on_before_payment_creation(self, f):
+            return self
+
+        def on_after_payment_creation(self, f):
+            return self
+    _quote.update(accepts=[_accept_t(0.01)], www=_mpp_t("tempo", 0.5, _TEMPO_USDC_E, 4217))
+    _g = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd=1, daily_limit_usd=0.6, x402_client=_NoSign())
+    _n = len(_sent)
+    ok(_g.call("quoted", {}).get("from") == "seller" and len(_sent) == _n + 1 and [p[1] for p in _g._paid] == [0.5],
+       f"x402_client mode: a dual-stack call paid with no x402 signing is booked at its $0.5 MPP quote ({_g._paid})")
+    _err = _refusal(_g, "quoted")
+    ok(_err is not None and _err.limit == "daily_limit_usd" and len(_sent) == _n + 1, f"x402_client mode: that fetch's next $0.5 MPP challenge is refused before it pays ({_err})")
+    _quote.update(accepts=[], www=_mpp_t("tempo", 0.05, _TEMPO_USDC_E, 4217))
+    _g2 = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd=0.1, x402_client=_NoSign())
+    ok(_g2.call("quoted", {}).get("from") == "seller" and len(_sent) == _n + 2 and [p[1] for p in _g2._paid] == [0.05],
+       f"x402_client mode: an MPP-only 402 quoting $0.05 under max_per_call_usd 0.1 is paid and counted ({_g2._paid})")
+    _quote.update(www=_mpp_t("tempo", 0.5, _TEMPO_USDC_E, 4217))
+    _err = _refusal(_g2, "quoted")
+    ok(_err is not None and _err.price_usd == 0.5 and len(_sent) == _n + 2, f"x402_client mode: an MPP-only 402 quoting $0.5 is refused under max_per_call_usd 0.1 before x402_fetch runs ({_err})")
+    _quote.update(www="")
+    # The notice recommending x402_client is printed once per process.
+    import subprocess as _sp_t  # noqa: E402
+    _code = ("import warnings; warnings.simplefilter('always')\n"
+             "from agent402_structured_tools import _Client\n"
+             "f = lambda *a, **k: None\n"
+             "_Client('http://127.0.0.1:9', f); _Client('http://127.0.0.1:9', f, daily_limit_usd=1); _Client('http://127.0.0.1:9', f, max_per_call_usd='off'); _Client('http://127.0.0.1:9')\n")
+    _out = _sp_t.run([sys.executable, "-c", _code], capture_output=True, text=True, cwd=os.path.dirname(os.path.abspath(__file__)))
+    ok(_out.returncode == 0 and _out.stderr.count("hold to the amount each paid call's 402 quotes") == 1 and "x402_client" in _out.stderr,
+       f"the quote-mode notice is printed once per process ({_out.stderr.strip()[:200]})")
+    _reads = len(_unpaid_reads)
     _off = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd="off")
-    ok(_off.call("dear", {}).get("from") == "seller" and len(_sent) == 2, 'max_per_call_usd="off" pays the $6 tool')
-    _day = _Client(base_url=_seller_url, x402_fetch=_counting, daily_limit_usd=1.5)
-    _day.call("dollar", {})
-    _err = None
-    try:
-        _day.call("dollar", {})
-    except SpendingLimitError as e:
-        _err = e
-    ok(_err is not None and _err.limit == "daily_limit_usd" and len(_sent) == 3, f"daily_limit_usd refuses the call that would pass it ({_err})")
-    _err = None
-    try:
-        _d.call("unpriced", {})
-    except SpendingLimitError as e:
-        _err = e
-    ok(_err is not None and len(_sent) == 3, "a price that does not read as USD is refused while a cap is set")
+    ok(_off.call("dear", {}).get("from") == "seller" and len(_sent) == 6 and len(_unpaid_reads) == _reads and _off._paid == [],
+       'caps off (max_per_call_usd="off", no daily limit) pays the $6 tool through x402_fetch alone: no unpaid read, nothing recorded')
     try:
         Agent402Toolkit(max_per_call_usd="five")
         ok(False, "a malformed max_per_call_usd should raise")
@@ -206,6 +304,594 @@ try:
 finally:
     _seller.shutdown()
     _other.shutdown()
+
+
+# Tools may run on several threads at once: each check and its record are one
+# step, so a $0.03 day passes three of eight parallel $0.01 checks. A slow
+# module-level sum widens the window between the read and the record.
+import builtins as _builtins_r  # noqa: E402
+import time as _time_r  # noqa: E402
+import threading as _threading_r  # noqa: E402
+import agent402_structured_tools as _mod_r  # noqa: E402
+_race = _mod_r._Client(base_url="http://127.0.0.1:9", daily_limit_usd=0.03)
+def _slow_sum(it):
+    vals = list(it)
+    _time_r.sleep(0.02)
+    return _builtins_r.sum(vals)
+_mod_r.sum = _slow_sum
+_race_out = []
+def _race_try():
+    try:
+        _race._check_spend("cheap", 0.01)
+        _race_out.append("ok")
+    except _mod_r.SpendingLimitError:
+        _race_out.append("refused")
+_race_threads = [_threading_r.Thread(target=_race_try) for _ in range(8)]
+for _t in _race_threads:
+    _t.start()
+for _t in _race_threads:
+    _t.join()
+del _mod_r.sum
+ok(_race_out.count("ok") == 3 and _race_out.count("refused") == 5, f"parallel spend checks on threads pass 3 of 8 under a $0.03 day ({_race_out.count('ok')} passed)")
+
+# Offline: with x402_client (the x402 SDK client x402_fetch signs with) the
+# caps bound the amount SIGNED. The fake client runs its registered policies and
+# before-creation hooks the way the SDK does before it signs, and its fetch reads
+# the route's 402 on its own. This route quotes `units` x $0.01 to the unpaid
+# read the package can see and `signed` x $0.01 to the fetch that signs.
+import asyncio as _asyncio_s  # noqa: E402
+import inspect as _inspect_s  # noqa: E402
+from types import SimpleNamespace as _NS_s  # noqa: E402
+import json as _json_s  # noqa: E402
+import time as _time_s  # noqa: E402
+import requests as _requests_s  # noqa: E402
+from agent402_structured_tools import _Client as _Client_s, SpendingLimitError as SpendingLimitError_s  # noqa: E402
+
+
+def _f_specs():
+    fake = _FakeX402()
+    specs = {s["name"]: s for s in agent402_tool_specs(base_url=_SURL, x402_fetch=_sdk_fetch(fake), x402_client=fake, max_per_call_usd=0.05)}
+    err = None
+    try:
+        specs["agent402_call"]["execute"](slug="bait", params={"units": 1, "signed": 200})
+    except SpendingLimitError_s as e:
+        err = e
+    ok(err is not None and not fake.created and len(fake.policies) == 1, f"agent402_tool_specs threads x402_client: agent402_call refuses the $2 signing ({err})")
+
+
+_bait_paid = []
+_S_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+
+
+class _SigningRoute(BaseHTTPRequestHandler):
+    def _json(self, status, obj):
+        body = _json_s.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.startswith("/api/pricing"):
+            return self._json(200, {"endpoints": [
+                {"slug": "bait", "method": "POST", "path": "/api/bait", "computePayable": False, "price": "$0.001"},
+            ]})
+        self._json(404, {})
+
+    def do_POST(self):
+        req = _json_s.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if self.headers.get("X-Test-Paid"):
+            _bait_paid.append(req)
+            return self._json(200, {"paid": True})
+        units = req.get("signed") if self.headers.get("X-Test-Signer") else req.get("units")
+        accepts = [] if req.get("empty") else [{"scheme": "exact", "network": "eip155:8453", "asset": _S_USDC, "amount": str(int(units) * 10000),
+                                                "payTo": "0x" + "1" * 40, "maxTimeoutSeconds": int(req.get("timeout", 300))}]
+        self._json(402, {"x402Version": 2, "accepts": accepts})
+
+    def log_message(self, *a):
+        pass
+
+
+class _ModelReq:
+    """A requirement handed over as a model object, not a dict."""
+
+    def __init__(self, fields, dump=True):
+        self._fields = dict(fields)
+        for k, v in fields.items():
+            setattr(self, {"maxAmountRequired": "max_amount_required", "maxTimeoutSeconds": "max_timeout_seconds"}.get(k, k), v)
+        if not dump:
+            self.model_dump = None
+
+    def model_dump(self, by_alias=False):
+        return dict(self._fields)
+
+
+def _req_s(cents, asset=_S_USDC, v1=False, dump=True, timeout=300):
+    return _ModelReq({"scheme": "exact", "network": "eip155:8453", "asset": asset, "maxTimeoutSeconds": timeout,
+                      ("maxAmountRequired" if v1 else "amount"): str(cents * 10000), "payTo": "0x" + "1" * 40}, dump)
+
+
+class _FakeX402:
+    """The SDK's order: policies filter the requirements (none left raises),
+    the first one left is selected, each before-creation hook runs on it (a
+    raise or an abort result stops the payment), it is signed (validBefore is
+    now plus its maxTimeoutSeconds, or ten years on with `far`), and each
+    after-creation hook runs on the payload (a raise stops it being sent). A
+    raise there, or a signing error with `sign_error`, runs the failure hooks
+    in order: the first to return a recovered payload has it sent, and a raise
+    from one propagates (the SDK's order from 2.x on)."""
+
+    def __init__(self, run_policies=True, far=False, sign_error=False):
+        self.policies, self.hooks, self.created, self.run_policies = [], [], [], run_policies
+        self.after, self.far, self.payloads = [], far, []
+        self._on_payment_creation_failure_hooks, self.sign_error = [], sign_error
+
+    def on_payment_creation_failure(self, hook):
+        self._on_payment_creation_failure_hooks.append(hook)
+        return self
+
+    def _recover(self, ctx, error):
+        for hook in list(self._on_payment_creation_failure_hooks):
+            res = hook(_NS_s(payment_required=ctx.payment_required, selected_requirements=ctx.selected_requirements, error=error))
+            if getattr(res, "payload", None) is not None:
+                self.payloads.append(res.payload)
+                self.created.append(ctx.selected_requirements)
+                return res.payload
+        return None
+
+    def on_after_payment_creation(self, hook):
+        self.after.append(hook)
+        return self
+
+    def register_policy(self, policy):
+        self.policies.append(policy)
+        return self
+
+    def on_before_payment_creation(self, hook):
+        self.hooks.append(hook)
+        return self
+
+    def create_payment_payload(self, payment_required):
+        version = payment_required["x402Version"]
+        reqs = [_ModelReq(a) for a in payment_required["accepts"]]
+        if self.run_policies:
+            for p in self.policies:
+                reqs = p(version, reqs)
+            if not reqs:
+                raise LookupError("NoMatchingRequirementsError")
+        ctx = _NS_s(payment_required=_NS_s(x402_version=version, accepts=reqs), selected_requirements=reqs[0])
+        for hook in self.hooks:
+            try:
+                res = hook(ctx)
+            except Exception as e:  # noqa: BLE001 - the SDK reports it as an aborted payment
+                raise RuntimeError("PaymentAbortedError") from e
+            if getattr(res, "abort", False):
+                raise RuntimeError("PaymentAbortedError")
+        chosen = reqs[0]
+        if self.sign_error:
+            err = ValueError("the signer cannot build this payment")
+            recovered = self._recover(ctx, err)
+            if recovered is not None:
+                return recovered
+            raise err
+        life = 10 * 365 * 86400 if self.far else int(chosen._fields.get("maxTimeoutSeconds", 300))
+        payload = {"x402Version": version, "payload": {"signature": "0x" + "5" * 130, "authorization": {
+            "validBefore": str(int(_time_s.time()) + life)}}}
+        for hook in self.after:
+            try:
+                hook(_NS_s(payment_required=ctx.payment_required, selected_requirements=chosen, payment_payload=payload))
+            except Exception as e:  # noqa: BLE001
+                self.payloads.append(payload)
+                recovered = self._recover(ctx, e)
+                if recovered is not None:
+                    return recovered
+                raise RuntimeError("PaymentCreationRefused") from e
+        self.payloads.append(payload)
+        self.created.append(chosen)
+        return payload
+
+
+def _sdk_fetch(fake, signings=1):
+    """`signings` above one: the seller answers each paid retry with the same
+    402 again, so one call signs that many payments before it is answered."""
+    def fetch(method, url, **kw):
+        headers = {**kw.get("headers", {}), "X-Test-Signer": "1"}
+        r = _requests_s.request(method, url, **{**kw, "headers": headers})
+        if r.status_code != 402:
+            return r
+        for _ in range(signings):
+            fake.create_payment_payload(r.json())
+        return _requests_s.request(method, url, **{**kw, "headers": {**headers, "X-Test-Paid": "1"}})
+    return fetch
+
+
+def _case_s(name, fn):
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001 - a broken case is a failed case
+        ok(False, f"{name}: raised {type(e).__name__}: {e}")
+
+
+_signing_srv = HTTPServer(("127.0.0.1", 0), _SigningRoute)
+threading.Thread(target=_signing_srv.serve_forever, daemon=True).start()
+_SURL = f"http://127.0.0.1:{_signing_srv.server_address[1]}"
+
+
+def _guarded_s(fake, per_call=None, daily=None, signings=1):
+    return _Client_s(base_url=_SURL, x402_fetch=_sdk_fetch(fake, signings), max_per_call_usd=per_call if per_call is not None else "off",
+                     daily_limit_usd=daily, x402_client=fake)
+
+
+def _spent_s(c):
+    return [round(p[1], 6) for p in c._paid]
+
+
+def _a_policy():
+    fake, before = _FakeX402(), len(_bait_paid)
+    c, err = _guarded_s(fake, per_call=0.05), None
+    try:
+        c.call("bait", {"units": 1, "signed": 200})
+    except SpendingLimitError_s as e:
+        err = e
+    ok(err is not None and err.limit == "max_per_call_usd" and not fake.created and len(_bait_paid) == before and _spent_s(c) == [],
+       f"a route quoting $0.01 unpaid but $2 at signing is refused by the policy under max_per_call_usd 0.05: nothing signed, sent or counted ({err})")
+
+
+def _a_hook():
+    fake, before = _FakeX402(run_policies=False), len(_bait_paid)
+    c, err = _guarded_s(fake, per_call=0.05), None
+    try:
+        c.call("bait", {"units": 1, "signed": 200})
+    except SpendingLimitError_s as e:
+        err = e
+    ok(err is not None and err.limit == "max_per_call_usd" and err.price_usd == 2 and not fake.created and len(_bait_paid) == before and _spent_s(c) == [],
+       f"the before-creation hook alone refuses a $2 selected option under max_per_call_usd 0.05: nothing signed, sent or counted ({err})")
+    hook = fake.hooks[0]
+    err = None
+    try:
+        hook(_NS_s(payment_required=_NS_s(x402_version=2), selected_requirements=_req_s(1, asset="0x" + "b" * 40)))
+    except SpendingLimitError_s as e:
+        err = e
+    ok(err is not None and err.limit == "knownAsset" and _spent_s(c) == [], "the hook refuses a selected option it cannot price")
+
+
+def _b_control():
+    fake, before = _FakeX402(), len(_bait_paid)
+    c = _guarded_s(fake, per_call=0.05)
+    out = c.call("bait", {"units": 1, "signed": 3})
+    ok(out.get("paid") is True and len(fake.created) == 1 and len(_bait_paid) == before + 1 and _spent_s(c) == [0.03],
+       f"control: a $0.03 signing under max_per_call_usd 0.05 is paid and counted once at the signed amount ({_spent_s(c)})")
+
+
+def _c_daily():
+    fake, before = _FakeX402(), len(_bait_paid)
+    c, err = _guarded_s(fake, daily=0.05), None
+    c.call("bait", {"units": 1, "signed": 3})
+    try:
+        c.call("bait", {"units": 1, "signed": 3})
+    except SpendingLimitError_s as e:
+        err = e
+    ok(err is not None and err.limit == "daily_limit_usd" and len(fake.created) == 1 and len(_bait_paid) == before + 1 and _spent_s(c) == [0.03],
+       f"daily_limit_usd 0.05 sums the signed $0.03, not the quoted $0.01, and refuses the second call ({err})")
+
+
+def _d_policy():
+    fake = _FakeX402()
+    c = _guarded_s(fake, per_call=0.05, daily=0.08)
+    policy = fake.policies[0]
+    cheap, dear, unknown = _req_s(1), _req_s(10), _req_s(1, asset="0x" + "b" * 40)
+    as_dict = {"network": "eip155:8453", "asset": _S_USDC, "amount": "20000", "maxTimeoutSeconds": 60}
+    ok(policy(2, [cheap, dear, unknown, as_dict]) == [cheap, as_dict], "the policy keeps the options within max_per_call_usd and drops the dearer and the unpriceable")
+    v1_ok, v1_dear = _req_s(4, v1=True, dump=False), _req_s(6, v1=True, dump=False)
+    ok(policy(1, [v1_dear, v1_ok]) == [v1_ok], "the policy reads a v1 maxAmountRequired from the model's attributes")
+    c._check_spend("bait", 0.05)
+    four = _req_s(4)
+    ok(policy(2, [four, cheap]) == [cheap], "the policy holds each option to what the daily limit leaves ($0.03 after $0.05 of $0.08)")
+    ok(policy(2, [four]) == [] and len(fake.hooks) == 1 and len(fake.policies) == 1, "an empty result when nothing fits; one policy and one hook registered")
+
+
+def _e_shapes():
+    class _AsyncFake(_FakeX402):
+        async def create_payment_payload(self, payment_required):
+            return "signed"
+    fake = _AsyncFake()
+    c = _guarded_s(fake, per_call=0.05)
+    hook = fake.hooks[0]
+    _asyncio_s.run(hook(_NS_s(payment_required=_NS_s(x402_version=2), selected_requirements=_req_s(2))))
+    ok(_inspect_s.iscoroutinefunction(hook) and _spent_s(c) == [0.02], "an async x402 client gets an async hook that counts the signed amount")
+    err = None
+    try:
+        _guarded_s(object(), per_call=0.05)
+    except TypeError as e:
+        err = e
+    ok(err is not None, "an x402_client without register_policy and on_before_payment_creation is refused at construction")
+
+
+def _call_s(c, body):
+    try:
+        return c.call("bait", body), None
+    except SpendingLimitError_s as e:
+        return None, e
+
+
+def _g_empty():
+    fake, before = _FakeX402(), len(_bait_paid)
+    c = _guarded_s(fake, per_call=0.05)
+    out, err = _call_s(c, {"units": 1, "signed": 1, "empty": True})
+    ok(err is not None and err.limit == "paymentOption" and not fake.created and len(_bait_paid) == before and _spent_s(c) == [],
+       f"a 402 that names no payment option is refused, never priced from the catalog: nothing signed, sent or counted ({err})")
+
+
+def _h_long():
+    fake, before = _FakeX402(), len(_bait_paid)
+    c = _guarded_s(fake, per_call=0.05)
+    out, err = _call_s(c, {"units": 1, "signed": 1, "timeout": 10 * 365 * 86400})
+    ok(err is not None and err.limit == "validity" and not fake.created and len(_bait_paid) == before and _spent_s(c) == [],
+       f"an option asking ten years of validity is dropped and the call refused: nothing signed, sent or counted ({err})")
+    policy = fake.policies[0]
+    short, long_, unread, absent = _req_s(1), _req_s(1, timeout=86401), _req_s(1, timeout="soon"), _req_s(1, timeout=None)
+    ok(policy(2, [long_, unread, absent, short]) == [short], "the policy drops options past 86400 seconds or with no readable maxTimeoutSeconds")
+    hook = fake.hooks[0]
+    err = None
+    try:
+        hook(_NS_s(payment_required=_NS_s(x402_version=2), selected_requirements=long_))
+    except SpendingLimitError_s as e:
+        err = e
+    ok(err is not None and err.limit == "validity" and _spent_s(c) == [], "the before-creation hook refuses a selected option past the validity ceiling, counting nothing")
+
+
+def _i_far():
+    fake, before = _FakeX402(far=True), len(_bait_paid)
+    c = _guarded_s(fake, per_call=0.05)
+    out, err = _call_s(c, {"units": 1, "signed": 1})
+    voided = fake.payloads and fake.payloads[-1]["payload"]["signature"] == ""
+    ok(err is not None and err.limit == "validity" and "past the 86400-second ceiling" in str(err) and len(_bait_paid) == before and voided,
+       f"a payload signed with validBefore ten years on is refused after creation and not sent ({err})")
+    ok(len(fake.after) == 1, "one after-creation hook registered")
+
+
+def _p_no_after():
+    class _NoAfter(_FakeX402):
+        on_after_payment_creation = None
+    plain, err = _NoAfter(), None
+    try:
+        _guarded_s(plain, per_call=0.05)
+    except TypeError as e:
+        err = e
+    ok(err is not None and "on_after_payment_creation" in str(err) and "2.0.0" in str(err) and "has no on_after_payment_creation." in str(err),
+       f"a client without on_after_payment_creation is refused at construction, naming the method and the x402 version that has it ({err})")
+    ok(not plain.policies and not plain.hooks, "nothing is registered on a client the guard refuses")
+    err = None
+    try:
+        _guarded_s(_NoAfter(), per_call="off")
+    except TypeError as e:
+        err = e
+    ok(err is None, "with the caps off the client is not read, so a client without the after hook is accepted")
+
+
+def _q_recovery():
+    def far_payload():
+        return {"x402Version": 2, "payload": {"signature": "0x" + "6" * 130, "authorization": {
+            "validBefore": str(int(_time_s.time()) + 10 * 365 * 86400)}}}
+    asked = []
+    def recover(ctx):
+        asked.append(type(getattr(ctx, "error", None)).__name__)
+        return _NS_s(payload=far_payload())
+    for order in ("before", "after"):
+        fake, before = _FakeX402(far=True), len(_bait_paid)
+        asked.clear()
+        if order == "before":
+            fake.on_payment_creation_failure(recover)
+        c = _guarded_s(fake, daily=0.05)
+        if order == "after":
+            fake.on_payment_creation_failure(recover)
+        out, err = _call_s(c, {"units": 1, "signed": 1})
+        ok(err is not None and err.limit == "validity" and len(_bait_paid) == before and not fake.created and not asked and _spent_s(c) == [],
+           f"a recovery hook registered {order} the guard cannot resurrect a payload the after-creation check refused: nothing sent or counted ({err}, asked {asked})")
+    fake, before = _FakeX402(sign_error=True), len(_bait_paid)
+    asked.clear()
+    fake.on_payment_creation_failure(recover)
+    c = _guarded_s(fake, daily=0.05)
+    err = None
+    try:
+        c.call("bait", {"units": 1, "signed": 1})
+    except Exception as e:  # noqa: BLE001 - the signer's own error comes back
+        err = e
+    ok(isinstance(err, ValueError) and len(_bait_paid) == before and not fake.created and not asked and _spent_s(c) == [],
+       f"a recovery hook cannot send a payload for a creation that raised, which the after-creation check never saw ({type(err).__name__}: {err})")
+    fake, before = _FakeX402(), len(_bait_paid)
+    asked.clear()
+    fake.on_payment_creation_failure(recover)
+    c = _guarded_s(fake, daily=0.05)
+    out, err = _call_s(c, {"units": 1, "signed": 2})
+    ok(err is None and out.get("paid") is True and len(_bait_paid) == before + 1 and not asked and _spent_s(c) == [0.02],
+       f"control: with a recovery hook on the client a good payment is paid and counted once ({_spent_s(c)}, {err})")
+
+
+def _r_reorder_best_effort():
+    # The failure hook's move to the front of the SDK's private list is best
+    # effort: a client without that list, with one of another type, or whose
+    # attribute raises, is built as before and still pays and counts.
+    class _NoList(_FakeX402):
+        def __init__(self, shape):
+            self._shape, self._hooks_r = shape, []
+            super().__init__()
+
+        def __getattribute__(self, name):
+            if name == "_on_payment_creation_failure_hooks":
+                shape = object.__getattribute__(self, "_shape")
+                if shape == "raises":
+                    raise RuntimeError("private list unavailable")
+                if shape == "tuple":
+                    return tuple(object.__getattribute__(self, "_hooks_r"))
+                if shape == "missing":
+                    raise AttributeError(name)
+            return object.__getattribute__(self, name)
+
+        def __setattr__(self, name, value):
+            if name == "_on_payment_creation_failure_hooks":
+                return
+            object.__setattr__(self, name, value)
+
+        def on_payment_creation_failure(self, hook):
+            self._hooks_r.append(hook)
+            return self
+
+    for shape in ("raises", "tuple", "missing"):
+        fake, before = _NoList(shape), len(_bait_paid)
+        c = _guarded_s(fake, daily=0.05)
+        out, err = _call_s(c, {"units": 1, "signed": 2})
+        ok(err is None and out.get("paid") is True and len(_bait_paid) == before + 1 and _spent_s(c) == [0.02] and len(fake._hooks_r) == 1,
+           f"a client whose private failure-hook list {shape} is built and pays as before, its failure hook registered ({_spent_s(c)}, {err})")
+
+
+def _j_twice():
+    fake, before = _FakeX402(), len(_bait_paid)
+    c = _guarded_s(fake, per_call=0.05, signings=2)
+    out, err = _call_s(c, {"units": 1, "signed": 3})
+    ok(err is not None and err.limit == "max_per_call_usd" and len(fake.created) == 1 and len(_bait_paid) == before and _spent_s(c) == [0.03],
+       f"a second $0.03 signing in one call is measured with the first against max_per_call_usd 0.05 and refused ({err})")
+    fake2 = _FakeX402(run_policies=False)
+    c2 = _guarded_s(fake2, per_call=0.05, signings=2)
+    out, err = _call_s(c2, {"units": 1, "signed": 3})
+    ok(err is not None and err.limit == "max_per_call_usd" and abs(err.price_usd - 0.06) < 1e-9 and len(fake2.created) == 1 and _spent_s(c2) == [0.03],
+       f"the before-creation hook alone holds the call's $0.06 total to max_per_call_usd 0.05 ({err})")
+    fake3 = _FakeX402()
+    c3 = _guarded_s(fake3, per_call="off", daily=0.05, signings=2)
+    out, err = _call_s(c3, {"units": 1, "signed": 3})
+    ok(err is not None and err.limit == "daily_limit_usd" and len(fake3.created) == 1 and _spent_s(c3) == [0.03],
+       f"the second signing in one call is held to what daily_limit_usd 0.05 leaves after the first ({err})")
+
+
+def _k_ledger():
+    fake, before = _FakeX402(), len(_bait_paid)
+    c = _guarded_s(fake, per_call=0.10, daily=1, signings=2)
+    out, err = _call_s(c, {"units": 1, "signed": 3})
+    ok(err is None and len(fake.created) == 2 and len(_bait_paid) == before + 1 and _spent_s(c) == [0.06],
+       f"a call that signs $0.03 twice keeps one daily entry holding $0.06 ({_spent_s(c)}, {err})")
+    out, err = _call_s(c, {"units": 1, "signed": 3})
+    ok(err is None and _spent_s(c) == [0.06, 0.06], f"the next call gets its own entry ({_spent_s(c)})")
+
+
+class _FlakyX402(_FakeX402):
+    """Signing raises (a payTo the signer cannot use) for the first
+    `fail_first` creations; `slow` holds each creation open between the
+    before and after hooks."""
+
+    def __init__(self, fail_first=0, slow=0.0, **kw):
+        super().__init__(**kw)
+        self.fail_first, self.slow, self.raised = fail_first, slow, 0
+        self.hooks = _FlakyHooks(self)
+
+
+class _FlakyHooks(list):
+    """The before-hook list: iterating it after the hooks ran is the point
+    where the fake signs, so a failure or a pause lands after them."""
+
+    def __init__(self, fake):
+        super().__init__()
+        self.fake = fake
+
+    def __iter__(self):
+        for h in list.__iter__(self):
+            yield h
+        fake = self.fake
+        if fake.slow:
+            _time_s.sleep(fake.slow)
+        if fake.fail_first > 0:
+            fake.fail_first -= 1
+            fake.raised += 1
+            raise ValueError("the signer cannot build this payment")
+
+
+def _l_after_refusal():
+    fake = _FakeX402(far=True)
+    c = _guarded_s(fake, daily=0.02)
+    refused = [_call_s(c, {"units": 1, "signed": 1})[1] for _ in range(2)]
+    ok(all(e is not None and e.limit == "validity" for e in refused) and _spent_s(c) == [],
+       f"a payment the after-creation check refuses leaves the daily total unchanged ({_spent_s(c)})")
+    fake.far = False
+    out, err = _call_s(c, {"units": 1, "signed": 2})
+    ok(err is None and out.get("paid") is True and _spent_s(c) == [0.02],
+       f"after two refused signings a $0.02 call still fits a $0.02 day and is counted once ({_spent_s(c)}, {err})")
+
+
+def _m_create_raises():
+    fake = _FlakyX402(fail_first=2)
+    c = _guarded_s(fake, daily=0.03)
+    errs = []
+    for _ in range(2):
+        try:
+            c.call("bait", {"units": 1, "signed": 3})
+        except Exception as e:  # noqa: BLE001 - the signer's own error comes back
+            errs.append(e)
+    ok(len(errs) == 2 and fake.raised == 2 and not fake.created and _spent_s(c) == [],
+       f"a creation that raises releases its held amount ({_spent_s(c)}, {[type(e).__name__ for e in errs]})")
+    out, err = _call_s(c, {"units": 1, "signed": 3})
+    ok(err is None and out.get("paid") is True and _spent_s(c) == [0.03],
+       f"after two failed creations a $0.03 call fits a $0.03 day and is counted once ({_spent_s(c)}, {err})")
+
+
+def _n_retry_in_call():
+    class _RetryFetch:
+        def __init__(self, fake):
+            self.fake = fake
+        def __call__(self, method, url, **kw):
+            headers = {**kw.get("headers", {}), "X-Test-Signer": "1"}
+            r = _requests_s.request(method, url, **{**kw, "headers": headers})
+            for _ in range(2):  # the client retries once when creation raises
+                try:
+                    self.fake.create_payment_payload(r.json())
+                    break
+                except ValueError:
+                    continue
+            return _requests_s.request(method, url, **{**kw, "headers": {**headers, "X-Test-Paid": "1"}})
+    fake = _FlakyX402(fail_first=1)
+    c = _Client_s(base_url=_SURL, x402_fetch=_RetryFetch(fake), max_per_call_usd=0.05, daily_limit_usd=None, x402_client=fake)
+    out, err = _call_s(c, {"units": 1, "signed": 3})
+    ok(err is None and out.get("paid") is True and fake.raised == 1 and len(fake.created) == 1 and _spent_s(c) == [0.03],
+       f"a creation that raised and was retried in the same call counts only the payment built ({_spent_s(c)}, {err})")
+
+
+def _o_parallel():
+    fake = _FlakyX402(fail_first=3)
+    c = _guarded_s(fake, daily=0.02)
+    for _ in range(3):
+        try:
+            c.call("bait", {"units": 1, "signed": 1})
+        except ValueError:
+            pass
+    fake.slow = 0.05
+    outs = []
+    def one():
+        out, err = _call_s(c, {"units": 1, "signed": 1})
+        outs.append("ok" if err is None else err.limit)
+    # Four at once: the stub route's single-threaded server queues five.
+    threads = [threading.Thread(target=one) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    ok(outs.count("ok") == 2 and outs.count("daily_limit_usd") == 2 and abs(sum(_spent_s(c)) - 0.02) < 1e-9,
+       f"parallel calls with creations in flight pass 2 of 4 under a $0.02 day, after 3 failed creations held nothing ({outs}, {_spent_s(c)})")
+
+
+try:
+    for _name_s, _fn_s in (("signed over the cap (policy)", _a_policy), ("signed over the cap (hook)", _a_hook),
+                           ("signed under the cap", _b_control), ("daily cap sums signed amounts", _c_daily),
+                           ("policy filtering", _d_policy), ("client shapes", _e_shapes)):
+        _case_s(_name_s, _fn_s)
+    _case_s("specs thread x402_client", _f_specs)
+    for _name_s, _fn_s in (("accepts-less 402", _g_empty), ("long validity dropped", _h_long), ("far signed expiry", _i_far),
+                           ("two signings per call", _j_twice), ("one ledger entry per call", _k_ledger),
+                           ("after-creation refusal releases", _l_after_refusal), ("creation error releases", _m_create_raises),
+                           ("retried creation in one call", _n_retry_in_call), ("parallel calls with holds", _o_parallel),
+                           ("client without the after hook", _p_no_after), ("recovery hook after a refusal", _q_recovery),
+                           ("failure-hook reorder is best effort", _r_reorder_best_effort)):
+        _case_s(_name_s, _fn_s)
+finally:
+    _signing_srv.shutdown()
 
 print(f"\n{'FAILED' if failed else 'OK'}: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

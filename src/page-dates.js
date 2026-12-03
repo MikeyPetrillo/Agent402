@@ -78,6 +78,9 @@ export const PAGE_SOURCES = {
   "/trust": ["src/trust-page.js"],
   "/crawler": ["src/crawler-page.js"],
   "/company": ["src/company.js"],
+  "/refunds": ["src/help-pages.js", "src/refund-terms.js"],
+  "/support": ["src/help-pages.js"],
+  "/search": ["src/search-page.js"],
   "/press": ["src/press-page.js"],
   "/proof": ["src/proof.js"],
   "/scorecard": ["src/scorecard.js"],
@@ -104,6 +107,7 @@ export const PAGE_SOURCES = {
   "/compare": ["src/search-landings.js"],
   "/insider-trades-api": ["src/search-landings.js"],
   "/crypto-history-stats-api": ["src/search-landings.js"],
+  "/sec-filings-and-crypto-stats-for-claude": ["src/search-landings.js"],
   ...Object.fromEntries(Object.keys(CHAIN_PAGES).map((key) => [`/${key}`, ["src/market-page.js"]])),
 };
 

@@ -89,6 +89,7 @@ const expectErr = async (input, statusCode, name, contains) => {
   ok(r.receipt.slug === "hash" && r.receipt.resolvedBy === "slug", "receipt names the tool and resolution mode");
   ok(r.receipt.underlyingPriceUsd === 0.001 && r.receipt.paidUsd === 0.01, "receipt itemizes underlying vs paid");
   ok(Math.abs(r.receipt.routingFeeUsd - 0.009) < 1e-9, "routing fee is the spread");
+  ok(r.receipt.resaleMarginUsd === r.receipt.routingFeeUsd, "the receipt names the spread resaleMarginUsd, with routingFeeUsd as its deprecated alias");
 }
 
 // 2. Task resolution via the ranker.
@@ -221,6 +222,43 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
   ok(r.receipt.seller === EXT.seller && r.receipt.external === true && r.receipt.settleTx === "0xTX", "external receipt carries seller + external flag + settle tx");
   ok(r.receipt.underlyingPriceUsd === 0.12 && r.receipt.paidUsd === 0.55, "external receipt shows underlying (from live quote) vs paid tier");
   ok(r.result.proof === "0xabc" && r.result.untrustedContent === true, "external result relayed + marked untrustedContent");
+  ok(!("purchaseReceipt" in r.receipt), "no signer handed in: no purchaseReceipt");
+
+  // A signed receipt of the outside purchase (createPurchaseReceipt): it
+  // verifies under the published key against the answer's own result and the
+  // request the router sent, a tampered field fails, an unpaid 200 carries
+  // none, and a signer that throws never costs the buyer the answer.
+  {
+    const { generateKeyPairSync } = await import("node:crypto");
+    const RS = await import("../src/receipt-signing.js");
+    const kp = generateKeyPairSync("ed25519");
+    const env = { RECEIPT_SIGNING_KEY: Buffer.from(kp.privateKey.export({ format: "pem", type: "pkcs8" })).toString("base64"), RECEIPT_SIGNING_KEY_ID: "rp-test" };
+    const { signer, keys } = RS.loadReceiptKeys(env);
+    const signed = buildRouteExecuteTool({ getCatalog: () => CATALOG, tier: { slug: "route-execute-max", execPriceUsd: 0.55, underlyingMaxUsd: 0.5 }, resolveExternal, payExternal, externalEnabled: () => true,
+      signPurchase: (f) => RS.createPurchaseReceipt({ ...f, iss: "https://agent402.tools" }, signer) });
+    const sr = await signed.handler({ task: "summarize a twitter thread", include: "external", params: { circuit: "c" } }, {});
+    const jws = sr.receipt.purchaseReceipt;
+    const v = RS.verifyReceipt(jws, { keys, responseBody: JSON.stringify(sr.result), request: { method: "POST", path: EXT.url, body: { circuit: "c" } } });
+    ok(typeof jws === "string" && v.valid === true && v.checks.response === true && v.checks.request === true, `the purchase receipt verifies against the relayed result and the request sent (${v.reason})`);
+    ok(v.record?.rail === RS.PURCHASE_RAIL && v.record.settlement === "0xTX" && v.record.network === "eip155:8453" && v.record.priceUsd === "0.12" && v.record.path === EXT.url && v.record.payer === null, `it names the seller URL, price, chain and settlement, and no payer (${JSON.stringify(v.record)})`);
+    const [h, , sig] = jws.split(".");
+    const forged = `${h}.${Buffer.from(JSON.stringify({ ...v.record, priceUsd: "0.01" })).toString("base64url")}.${sig}`;
+    ok(RS.verifyReceipt(forged, { keys }).reason === "bad_signature", "a tampered purchase receipt does not verify");
+    ok(RS.verifyReceipt(jws, { keys, responseBody: JSON.stringify({ proof: "0xdef", untrustedContent: true }) }).reason === "response_mismatch", "another result does not match it");
+    const unpaid = buildRouteExecuteTool({ getCatalog: () => CATALOG, tier: { slug: "route-execute-max", execPriceUsd: 0.55, underlyingMaxUsd: 0.5 }, resolveExternal, externalEnabled: () => true,
+      payExternal: async () => ({ result: { proof: "0xfree" } }), signPurchase: (f) => RS.createPurchaseReceipt(f, signer) });
+    const ur = await unpaid.handler({ task: "summarize a twitter thread", include: "external", params: {} }, {});
+    ok(ur.receipt.sellerPaid === false && !("purchaseReceipt" in ur.receipt), "a seller that answered unpaid was not bought from: no purchase receipt");
+    // A seller paid with no settlement transaction on record: the signer is never asked.
+    let asked = 0;
+    const noTx = buildRouteExecuteTool({ getCatalog: () => CATALOG, tier: { slug: "route-execute-max", execPriceUsd: 0.55, underlyingMaxUsd: 0.5 }, resolveExternal, externalEnabled: () => true,
+      payExternal: async (...a) => { const p = await payExternal(...a); return { ...p, receipt: { ...p.receipt, transaction: "" } }; }, signPurchase: (f) => { asked++; return RS.createPurchaseReceipt(f, signer); } });
+    const nr = await noTx.handler({ task: "summarize a twitter thread", include: "external", params: {} }, {});
+    ok(nr.result?.proof === "0xabc" && asked === 0 && !("purchaseReceipt" in nr.receipt), "a purchase with no settlement transaction on record gets no purchase receipt, and the signer is not asked");
+    const broken = buildRouteExecuteTool({ getCatalog: () => CATALOG, tier: { slug: "route-execute-max", execPriceUsd: 0.55, underlyingMaxUsd: 0.5 }, resolveExternal, payExternal, externalEnabled: () => true, signPurchase: () => { throw new Error("signer down"); } });
+    const br = await broken.handler({ task: "summarize a twitter thread", include: "external", params: {} }, {});
+    ok(br.result?.proof === "0xabc" && !("purchaseReceipt" in br.receipt), "a signer that throws: the answer stands without the purchase receipt");
+  }
 
   // The requested model reaches the resolver (it skips chat sellers whose
   // published model list lacks it); absent or blank, nothing is passed.

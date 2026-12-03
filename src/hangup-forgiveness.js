@@ -79,9 +79,9 @@
 // leaves the decision to this process's own records, never a wider budget.
 
 import { createHmac, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { writeFile, rename } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { existsSync } from "node:fs";
+import { privateReadFile, privateWriteAtomic, privateWriteAtomicAsync } from "./private-file.js";
+import { join } from "node:path";
 import { createJsonDocument } from "./json-document.js";
 import { stateDbEnabled, trackStoreReady } from "./state-db.js";
 import { shared, sharedLimitsEnabled, sharedWrite, noteSharedLimitsDegraded, keyOf as sharedKeyOf, OP_MS } from "./shared-limits.js";
@@ -600,10 +600,8 @@ export async function persistNow() {
   if (persistWriting) { persistAgain = true; return false; }
   persistWriting = true;
   try {
-    mkdirSync(dirname(path), { recursive: true });
-    const tmp = `${path}.tmp-${process.pid}`;
-    await writeFile(tmp, snapshot(), { mode: 0o600 });
-    await rename(tmp, path);
+    // Private to this user, never through a link (src/private-file.js).
+    await privateWriteAtomicAsync(path, snapshot(), { mkdir: true });
     lastPersistError = null;
     return true;
   } catch (err) {
@@ -627,10 +625,7 @@ export function flushHangupForgiveness() {
   if (doc) { void persistNow().catch(() => {}); }
   if (!path) return true;
   try {
-    mkdirSync(dirname(path), { recursive: true });
-    const tmp = `${path}.tmp-${process.pid}-sync`;
-    writeFileSync(tmp, snapshot(), { mode: 0o600 });
-    renameSync(tmp, path);
+    privateWriteAtomic(path, snapshot(), { mkdir: true, tmp: `${path}.tmp-${process.pid}-sync` });
     lastPersistError = null;
     return true;
   } catch (err) {
@@ -676,7 +671,7 @@ export function loadHangupForgiveness(now = Date.now()) {
   const path = persistPath();
   if (!path || !existsSync(path)) return out;
   let doc;
-  try { doc = JSON.parse(readFileSync(path, "utf8")); } catch (err) { lastPersistError = `load: ${String(err?.code || err?.message || err).slice(0, 60)}`; return out; }
+  try { doc = JSON.parse(privateReadFile(path)); } catch (err) { lastPersistError = `load: ${String(err?.code || err?.message || err).slice(0, 60)}`; return out; }
   return applyLoadedDoc(doc, now);
 }
 

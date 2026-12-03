@@ -103,6 +103,73 @@ export function gasSponsoringKeys(wanted, uptoCaip2, extensionsByNetwork) {
   return { keys, refused };
 }
 
+/**
+ * The /supported `extensions` list that names each upto network's settle:
+ * the list of the first routing client (in routing order) that advertises
+ * upto there. `reads` is one /supported answer per client, in that order.
+ */
+export function uptoExtensionsByNetwork(reads) {
+  const byNetwork = new Map();
+  for (const sup of reads || []) {
+    for (const k of sup?.kinds || []) {
+      if (String(k?.scheme || "").toLowerCase() !== "upto" || !k?.network) continue;
+      const net = String(k.network);
+      if (!byNetwork.has(net)) byNetwork.set(net, Array.isArray(sup?.extensions) ? sup.extensions : []);
+    }
+  }
+  return byNetwork;
+}
+
+/**
+ * Keeps the sponsoring keys the 402s declare in step with what the settling
+ * facilitators advertise NOW, not only with what they advertised at boot. A
+ * buyer that signs a permit for a facilitator that no longer honors the key
+ * is served and then refused at settle, so a key its settler stops listing
+ * is withdrawn from every 402 at the next refresh, and put back when the
+ * settler lists it again.
+ *
+ * Only a key declared at boot is ever declared here: the declaration's bytes
+ * were fitted into each route's 402 budget then, so a key first advertised
+ * after boot waits for the next restart. A round in which any routing client
+ * could not be read changes nothing (an unreachable facilitator says nothing
+ * about what it honors).
+ *
+ * @param bootKeys      the keys declared at boot (gasSponsoringKeys().keys)
+ * @param uptoCaip2     the networks upto is offered on
+ * @param declarations  gasSponsoringDeclarations(bootKeys)
+ * @param routeExtensions  each declaring route's `extensions` object, the one
+ *                      its route config holds (edited in place: the 402 is
+ *                      built from it on every request)
+ * @param readSupported async () => one /supported answer per routing client,
+ *                      in routing order, null for a client that could not be read
+ */
+export function createGasSponsoringRefresher({ bootKeys, uptoCaip2, declarations, routeExtensions, readSupported, log = console.log }) {
+  let live = [...bootKeys];
+  const apply = (keys) => {
+    for (const ext of routeExtensions) {
+      for (const key of bootKeys) {
+        if (keys.includes(key)) ext[key] = { info: { ...declarations[key].info } };
+        else delete ext[key];
+      }
+    }
+  };
+  async function refresh() {
+    if (!bootKeys.length || !uptoCaip2.length) return { keys: live, changed: false, read: false };
+    let reads;
+    try { reads = await readSupported(); } catch { reads = null; }
+    if (!Array.isArray(reads) || !reads.length || reads.some((r) => !r || !Array.isArray(r.kinds))) return { keys: live, changed: false, read: false };
+    const { keys } = gasSponsoringKeys(bootKeys, uptoCaip2, uptoExtensionsByNetwork(reads));
+    const withdrawn = live.filter((k) => !keys.includes(k)), restored = keys.filter((k) => !live.includes(k));
+    if (!withdrawn.length && !restored.length) return { keys: live, changed: false, read: true };
+    apply(keys);
+    live = keys;
+    if (withdrawn.length) log(`x402 upto gas sponsoring: WITHDREW ${withdrawn.join(", ")} from the metered upto routes: a facilitator settling upto no longer advertises it.`);
+    if (restored.length) log(`x402 upto gas sponsoring: declaring ${restored.join(", ")} again: every facilitator settling upto advertises it.`);
+    return { keys: live, changed: true, read: true, withdrawn, restored };
+  }
+  return { refresh, live: () => [...live] };
+}
+
 /** The PaymentRequired.extensions entries for `keys`: the SDK helper's
  *  `info` (description and version), without its JSON `schema`. The client
  *  reads only the key's presence, a facilitator validates the client's info

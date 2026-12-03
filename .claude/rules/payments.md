@@ -38,6 +38,9 @@ paths:
   - "src/first-call-allowance.js"
   - "src/returning-wallet.js"
   - "src/upstream-key.js"
+  - "src/lightning-*.js"
+  - "src/l402.js"
+  - "services/lightning-wallet/**"
   - "src/sale-repeats.js"
   - "src/sale-repeats-correction.js"
   - "src/sale-source.js"
@@ -95,6 +98,10 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   disabled key refuses (`reason` frozen or disabled), and the cap answers `reason: daily_cap`.
 - **Credits indexes:** `CREDITS_INDEXES` (default on; `off` leaves the build to an operator) builds the prepaid credits lookup indexes in the background (`ensureCreditsIndexes`, `src/credits.js`).
 - **Credits index delay:** `CREDITS_INDEX_DELAY_MS` (default 60000, 60 s) is how long after the credits store's first load that build starts.
+- **Credits ceilings in code:** `CREDITS_BALANCE_MAX_USD` and `CREDITS_DAILY_MAX_USD` may only lower
+  their limits: `src/credits-sales.js` clamps them to `CREDITS_BALANCE_CEILING_USD` ($1,000 a key) and
+  `CREDITS_DAILY_CEILING_USD` ($5,000 a buyer a day) whatever the variables say
+  (`scripts/test-credits-sales-gate.js`).
 - **Credits key balance cap:** `CREDITS_BALANCE_MAX_USD` (default 100, the largest pack;
   `src/credits-sales.js`) is the most one key may hold: every purchase issues a new key, a pack above
   the cap is not offered, a checkout for it is refused, and a paid session above it is refunded in full
@@ -157,6 +164,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   not subscribed never arrives): `checkout.session.completed`, `payment_intent.payment_failed`,
   `radar.early_fraud_warning.created`, `charge.dispute.created`, `charge.dispute.closed`,
   `charge.refunded`, `refund.updated` and the subscription and invoice events the monitors read.
+  A delivery verifies under `STRIPE_WEBHOOK_SECRET` or `STRIPE_WEBHOOK_SECRET_NEXT` (unset by default;
+  set it to the new endpoint's secret while two endpoints deliver, then move it to the first).
+  `MONITOR_TERMS_NOTICE_DATE` (YYYY-MM-DD, unset by default; `src/monitor-scheduler.js`) mails each
+  monitor subscription that began before that day one notice naming the day and how to cancel, once per
+  day value; unset, not a calendar day, or a day after today: nothing is sent.
 - **Before listing OUSD** (`ousd` in `TEMPO_CURRENCY`): make one real OUSD payment through Tempo's relay
   (testnet 42431, then mainnet) and fund the Tempo refund wallet with OUSD; the suites stub the relay. The
   Visa CLI sentence on /what-is-mpp and /how-to-pay stays gated on OUSD being listed (`visaCliMppSentence`).
@@ -166,6 +178,25 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   reviews by hand first). Unset `MCP_OAUTH` and `CREDITS_GUARDS_JSON` before a build without them.
   Before rolling back below batch 12 with CREDITS_SALES on, run the account sweep (it deletes expired
   sign-in `codes` and `_reveals`; an earlier build never sweeps the reveals).
+- **Wind-down (/terms "If the service stops"):** `src/wind-down.js` is one switch (`SERVICE_WIND_DOWN`
+  on/off, else the stored state set by `POST /__operator/wind-down {"on"}`, read again every 30 s). On:
+  `creditsSalesEnabled()` and `monitorSalesEnabled()` read false, so every offering surface stops (no new
+  pack, top-up, card or MPP monitor subscription, no MPP period pulled), while `creditsHoldersServed()`
+  keeps the balance page, the spend view, the refund request and connected apps for keys already sold.
+  The refund run (`src/credits-winddown.js`, one bounded pass per `POST /__operator/wind-down/refunds
+  {"live": true}`, refused while the switch is off; driven by `scripts/credits-winddown-refund.js` or the
+  dispatch-only `credits-winddown.yml`, dry by default) refunds each unspent balance through
+  `requestRefundOf(..., { cause: "winddown" })` (newest payment first, never more than paid, idempotency
+  key per part, the charge read before a resend; the key reads `refunded-winddown`), refunds the unused
+  part of a card monitor period and cancels it, and books an MPP period's unused part owed in the refund
+  ledger (`winddown-period`) for `refund.yml`. Skipped: a balance disabled for a refund, a dispute or a
+  fraud review; a key with a call in flight waits. A refused card is `needs-other-method`
+  (`/__operator/wind-down.json?list=needs-other-method`), never re-sent; `POST /__operator/wind-down/settle`
+  records it `paid-other` or `return-to-balance` (the disabled key's balance again, so the unclaimed-property
+  path takes it). The script and workflow print counts only (`PUBLIC_LOG` withholds totals).
+  Stores without a state database: the stored switch in `WIND_DOWN_FILE` and the run's book in
+  `WIND_DOWN_BOOK_FILE` (defaults `/data/wind-down.json` and `/data/wind-down-book.json` when a /data
+  volume exists, else none: the operator switch then answers 503 and `SERVICE_WIND_DOWN` is the switch).
 - **Credits keys:** new keys are `a402_ck_` plus 32 random bytes; `KEY_RE` also matches earlier keys.
   A URL carrying a key is refused before any middleware reads it (`src/credits-key-url.js`);
   `redactSecrets` removes a key from log text. `POST /api/credits/revoke` disables any key presented,
@@ -453,7 +484,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `TEMPO_RPC_URL`, Solana `getTokenAccountBalance`, algod's asset holding, Horizon's classic balance
   of the asset whose contract id is the accept's. Never judged here: credits, a card, a Tempo push
   credential. **An unproven Tempo sender** (a pull the gate could not prove: a multisig envelope,
-  whose config cannot be checked here, or any other shape; `mppTempoPull.ledger`) is booked on the
+  whose config cannot be checked here, an own-key sender whose account code could not be read, or
+  any other shape; `mppTempoPull.ledger`) is booked on the
   client address it came from (`unproven` on the terms, `clientAddressKey` in `src/rail-cover.js`),
   one ledger for everything that address sends this way whatever account, config or key each
   credential names: no balance is read, it has no paid record, and `INFLIGHT_COVER_UNREAD_MAX`
@@ -556,6 +588,26 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `POST /api/receipts/verify`; `verifyReceipt()` in the client package. The conformance `signedReceipt`
   cell reads `receiptsServed()` (key loaded AND signer mounted) and the rail being in `SIGNED_RAILS`;
   /trust and llms-full.txt offer receipts only under the same switch (`scripts/test-receipt-signing.js`).
+- **Signed offers (off unless `OFFER_SIGNING_KEY`):** `src/offer-signing.js`. The key is a sibling of
+  the receipt key in the same format (PKCS8 Ed25519 PEM, base64, one line) with `OFFER_SIGNING_KEY_ID`,
+  `OFFER_SIGNING_KEY_VALID_FROM` and `OFFER_RETIRED_KEYS` for rotation; an unusable setting is logged
+  `[offers] signing refused: ...` (never the value) and signing stays off. With a key (never in
+  FREE_MODE) every 402 that carries PAYMENT-REQUIRED also carries `Agent402-Offer`: a compact JWS
+  (`alg` EdDSA, `typ` `agent402-offer+jws`, `kid`) over `{v,id,iss,iat,exp,method,resource,accepts}`,
+  `iss` the server's did:web, `iat` and `exp` unix seconds (`OFFER_TTL_SECONDS`, default 300),
+  `accepts` one digest per accept: 16 bytes of sha256 over `scheme\nnetwork\nasset\npayTo\namount`
+  as the accept states them (never case-folded). One digest per accept, so the compact header's
+  shorter list still verifies. Additive only: PAYMENT-REQUIRED, WWW-Authenticate and the body are
+  unchanged, and the header is left out where the 402's headers would pass
+  `OFFER_402_HEADER_BUDGET_BYTES` with it. Cost: one signature per (method, PAYMENT-REQUIRED value),
+  reused until half its life is gone (a Map read per 402; the cache holds at most 4,000 offers).
+  The signer's writeHead hook is mounted right after the compact header's, so it runs after every
+  challenge appender and before the compact swap. Keys at `/.well-known/agent402-offer-jwks.json`
+  (a JWK Set, retired keys included) and `/.well-known/did.json` (did:web, one verification method
+  per key); free check `POST /api/offers/verify` (60/min, 1200/hour per address); the three routes
+  exist only with a usable key. `verifyOffer` is pure (node:crypto only) for a verifier package to
+  import. Not signed: the MPP challenges (each is HMAC-bound and per request). The llms.txt line reads
+  `offersServed()`. Suite: `scripts/test-offer-signing.js`.
 - **Refund terms document:** `/.well-known/agent402-refund-terms.json` (`src/refund-terms-doc.js`,
   path in `src/refund-terms-path.js`): per rail the conformance rows' `settleAfterAnswer`,
   `hangupForgiveness` and `refundOnChargedFailure` cells with `chargedOnErrorAnswer` derived from the
@@ -567,7 +619,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   each rail screens; every conformance `sanctionsScreening` cell carries it as `identifier` (null on
   MPP card, credits and card checkout, which carry no payer address). Tempo through the relay (the
   default) screens the payer addresses the credential names before the relay is asked and the
-  relay's settled sender after (`relayPayerScreen`, hooked in `validateTempoCredential`); no list
+  relay's settled sender after (`relayPayerScreen`, hooked in `validateTempoCredential`); a push
+  (`hash`) credential's sender is read from the chain after the relay confirms it and screened
+  before the hash is claimed (unreadable: 503 `payer-unreadable`, not claimed), and a blocked
+  wallet's landed push is booked owed (`push unclaimed: wallet blocked`, no charged failure),
+  unlike a sanctions refusal, whose funds are never booked; no list
   loaded serves unscreened and counts it (operator view `tempoRelay`). Only Tempo direct mode and the
   `/ref` copies (the strict x402 screen) fail closed; the `/aws` front door names no payer address, so
   it has no screen. A payer not on the list is never refused (`scripts/test-payer-screen-rails.js`).
@@ -672,7 +728,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   that may add `erc20ApprovalGasSponsoring`) declares the key in `PaymentRequired.extensions` on a
   per-request priced `/v1` route that offers upto, only when the first facilitator advertising upto
   on EVERY offered upto network lists the key in its `/supported` `extensions`; the declaration is
-  the SDK helper's `info` without its schema (header budget). Sponsorship moves the one-time Permit2
+  the SDK helper's `info` without its schema (header budget). `/supported` is read again every
+  `X402_UPTO_GAS_REFRESH_MS` (10 minutes; a fresh request past the memo): a key declared at boot is
+  withdrawn from each declaring route's extensions object in place when a settler stops listing it
+  and put back when it lists it again, a round with an unreadable client changes nothing, and a key
+  not declared at boot is never added (its bytes were not fitted) (`createGasSponsoringRefresher`). Sponsorship moves the one-time Permit2
   approval's gas to the facilitator; the settled amount is still the meter's, capped at the quote
   (`src/upto-gas-sponsoring.js`, `scripts/test-upto-gas-sponsoring.js`). An upto accept past the first
   and the declaration are charged to the route's 402 budget (`uptoChallengeBytes`), so Arc upto and
@@ -705,6 +765,67 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `X402_BATCH_IDLE_REFUND_SECONDS` 86400); a claimed batch is settled to payTo in the same pass or
   the next. `/api/rails` `batchSettlement`, `/api/pricing` `payment.paymentChannels` and
   `acceptKinds`, and the llms.txt line appear only while offered. Suite: `scripts/test-batch-settlement.js`.
+- **MPP session payments (`tempo` `session`, off by default):** `src/mpp-sessions.js`, state in
+  `src/mpp-session-store.js`. On only with `TEMPO_SESSION_OPERATOR_KEY` (the operator every channel
+  names: it signs settle and close and pays their fees; never the payTo's key, refused when it is),
+  `MPP_SECRET_KEY`, a Tempo receiving address and a durable store (the state database, else Redis;
+  `MPP_SESSION_STORE=memory` names the single-process store); anything short is logged
+  `[mpp-session] REFUSING` and nothing mounts. The method is mppx's `tempo.session()` over the
+  TIP-1034 channel escrow, charge on acceptance; the gate is mounted before the Tempo charge gate,
+  the challenge appender before the other appenders so its challenge is last, and left out where
+  PAYMENT-REQUIRED and WWW-Authenticate would pass `SESSION_402_HEADER_BUDGET_BYTES` with it. The
+  gate checks that
+  the challenge is ours (HMAC, realm, expiry, currency, payTo, chain, canonical escrow, our operator,
+  no fee sponsorship) and priced at or above the route, runs the route's input check, screens the
+  payer and voucher signer (`relayPayerScreen`), validates, applies the caps, then holds the price.
+  Money path: the hold is one store update that accepts the voucher and adds the price to `spent`
+  (a content voucher must raise the accepted total, so a credential sent twice buys once; two calls
+  at once cannot spend the same headroom); a final 200 keeps it, any other final answer credits it
+  back once (`creditMppSessionCall`, idempotency key per call), and a credit the channel cannot take
+  is booked owed under `mpp-session-credit:<uuid>`. Settlement submits the largest accepted voucher
+  at or below `spent`, so a hold given back is never collected. A hang-up before the first byte
+  takes a forgiveness ticket like an x402 channel call (`mppSessionHungUp`): credited on a granted,
+  abandoned ticket, else booked owed under `mpp-session-hangup:<uuid>`. A buyer already gone
+  before the route starts gets the hold back with no ticket (`releaseMppSessionCall`: nothing ran).
+  An answer the idempotency store served again (`X-Idempotent-Replay`) gives its hold back too. A
+  session refusal's charge statement is the shared `NOT_CHARGED` sentence, never typed words
+  (`scripts/test-copy-absolutes.js`).
+  Every hold is listed in the store (`holds`) from the hold to its outcome, naming its owner (the
+  process) and a lease the serving request renews while the route and its answer run (a third of
+  `min(60, MPP_SESSION_HOLD_STALE_SECONDS)` seconds). One older than
+  `MPP_SESSION_HOLD_STALE_SECONDS` (600) AND past its lease (a process that stopped mid-call) is
+  given back by the sweep, once; age alone never gives back a running call. The sweep marks the
+  hold `reclaimed` in one atomic list update (`holds.update`, every backend) before it credits; a
+  200 keeps its hold only by an atomic removal that finds no such mark, and one that finds it
+  charges the channel again under `a402-recharge:<call id>` after the credit (status `unrecovered`
+  when it cannot). Books: one sale per kept
+  call at the challenge's price, wire `mpp-session` (`settlementKindOf` offchain), network tempo,
+  tx null, payer the channel's payer; the request carries `tempoSettling` and `tempoSettled` so no
+  other gate runs, and `mppSessionCallOf(req)` is what tells it from a Tempo charge. Receipt: rail
+  `mpp-session`, settlement `<channelId>:<callId>`; `Payment-Receipt` on a 200 only. Never on
+  identity-bound, lasting-effect, seller-paying, spends-before-settlement, settle-first, metered,
+  long-running, model-backed or `x402EvmOnly` routes (`mppSessionEligible` in server.js), nor above
+  the channel cap; `MPP_SESSION_SLUGS` narrows it. Caps on spend accepted and not yet settled:
+  `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` (2; over it the gate settles in line, bounded),
+  `MPP_SESSION_PAYER_MAX_UNSETTLED_USD` (5), `MPP_SESSION_PAYER_MAX_CHANNELS` (4),
+  `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` (50). The challenge suggests a deposit of
+  `MPP_SESSION_SUGGESTED_DEPOSIT_USD` (1, at least 0.01) or ten calls, whichever is more; the health read
+  marks the operator low when its fee balance is under `MPP_SESSION_OPERATOR_LOW_USD` (0.5). A cap, an ineligible route or a signing halt never
+  refuses the buyer: the credential is set aside, the request goes on unpaid, and its 402 carries
+  every other offer with the session one left out and the reason as problem+json. The sweep
+  (`runMppSessionSweep`, one holder by lease, every `MPP_SESSION_SWEEP_SECONDS` 120, at most 300:
+  a payer's close request matures after 900 s) runs mppx's `superviseCloses`: a close request is
+  answered with a payee close that captures spend and returns the rest, open channels settle at
+  `MPP_SESSION_SETTLE_MIN_USD` (0.25) or after `MPP_SESSION_SETTLE_INTERVAL_SECONDS` (600), ended
+  channels leave the open list, and a deposit that left before its spend was captured is logged
+  `UNRECOVERED` and holds the word at attention for a day. `/api/gateway-status` `mppSessions`
+  (present only while the switch is set): ok or attention; the status Worker and the heartbeat
+  page on attention under `mpp-sessions`. `/api/rails` and `/api/pricing` `mppSessions`, the
+  llms.txt line and the 402 challenge appear only while offered; `GET /api/mpp/session/<channelId>`
+  gives a channel's totals (no payer, no call list). Not offered: streams, fee-sponsored opens,
+  configurable-account vouchers, reusable challenges, the HEAD bootstrap, a server-started idle
+  close (a channel has no expiry; the payer closes it, through this server or on chain). Suites:
+  `scripts/test-mpp-sessions.js` (also on Postgres and Redis) and `scripts/test-mpp-sessions-server.js`.
 - **Solana funding refusals:** `src/svm-funding-refusal.js` words a Solana verify refused for no USDC
   account or too little USDC (`retry: fund-wallet`, Retry-After `SVM_FUNDING_RETRY_AFTER_S`, default 300)
   and, after `SVM_FUNDING_HOLD_AFTER` (3) such refusals per wallet and source account in
@@ -737,7 +858,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   under list (`RETURNING_WALLET_DISCOUNT_BPS`, default 1000, at most 5000) when that wallet has paid
   on `RETURNING_WALLET_MIN_PAID_DAYS` (default 3) distinct days inside
   `RETURNING_WALLET_WINDOW_DAYS` (default 30), a day counting only when the wallet spent at least
-  `RETURNING_WALLET_MIN_DAY_SPEND_USD` (default 0.05, 0 counts every paid day, a value over 100 reads as the default) on it,
+  `RETURNING_WALLET_MIN_DAY_SPEND_USD` (default 0.05, 0 counts every paid day, a value over 100 reads as the default) on it, and `RETURNING_WALLET_MIN_PRICE_USD` (default 0.001, 0 lifts it: no discounted quote goes under it and a route listed at or under it is never discounted),
   read from the sales ledger (cached per wallet for
   ten minutes, then dropped from memory, never stored; fresh reads bounded per minute per client
   address, `LOOKUPS_PER_ADDRESS_PER_MINUTE`, and across all callers, `LOOKUPS_PER_MINUTE`; past a
@@ -1163,6 +1284,16 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `/__operator/tempo-gas-sponsorship.json`.
 - **Tempo push refusals:** `src/push-refusal-body.js`: for a push credential the Tempo gate
   restates a 4xx JSON body's not-charged sentence and sets `charged`, `transferClaimed`, `refundOwed`.
+- **Tempo retired original keys (T14, TIP-1113):** a pull whose sender rests on the account's own
+  key (a primitive envelope, a keychain envelope signed by that key, an inline key authorization it
+  signed) is verified only while the account's code is not the configurable-account marker `0xef`
+  (`verifyOriginalKey` in `createTempoGate`, one cached `eth_getCode` on `TEMPO_RPC_URL`, wired in
+  server.js). Retired: the pull is refused before any claim or broadcast (`original-key-retired`, or
+  `sender-unverified` on a route that spends first). Unreadable: the sender stays unverified (a spending route answers 503).
+- **Tempo challenge nonce:** every Tempo challenge carries `_mpp_nonce` in its HMAC-bound opaque
+  (`mintTempoChallenge`); mppx 0.22+ refuses a push or proof credential for a challenge without one.
+  `src/mppx-store.js` implements the owner-aware `tryClaim(key, expires, owner)` and the atomic
+  `releaseClaim(key, owner)` mppx 0.22's Tempo charge requires of a custom store.
 - **Algorand network id:** `src/avm-network.js`: the CAIP-2 (32-character) id is what every 402
   carries; the genesis-hash spelling is folded on the paid path (`src/x402-v1-accepts.js`) and read
   as an alias in seller rows and the buyer.
@@ -1255,3 +1386,21 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
 - A location header on a trusted CDN request that arrives twice (Node joins a repeat with ", "), as an array, or malformed proves no location (copies of one value read as that value; an absent header is not malformed; a subdivision header counts only where it can decide the verdict: the code in UA, the name in UA, RU or with no country). A paid request on it is answered 451 `location_unreadable` (charged false; a push credential's transfer not claimed), an unpaid one is served; neither is an event nor counted by country (`unreadableLocation` on the operator view). Off the CDN path nothing is read.
 - `SANCTIONS_EVENTS_FILE`: the events store's JSON-lines file without a state database (default `agent402-sanctions-events.jsonl` under /data, else the temp directory); a new event is appended, a filed or pruned one rewrites the file. `SANCTIONS_EVENTS_RETENTION_YEARS` (default and minimum 10): an unfiled reportable event is never pruned.
 - **What a sanctions event names:** a row carries an address only for a payment verified on its request (x402: the facilitator's verify answered isValid, the marker `src/verified-payment.js` keeps, and then only its verified payer; Tempo: the sender the relay or chain settled on after validation; a subscription: the payer its verified key authorization names; a settle-time compliance refusal; the router's own payouts and the refund run). Every refusal before verification (the strict /ref screen, a route with no price, Tempo before validation, the regional 451, a listed address that is not the verified payer) is refused exactly as before and counted in the hour's address-free `unproven-refusal` row. No local signature recovery is a basis for a row. Rows dedupe per (kind, address, route class, geo code) a day with an `attempts` count; changes are journaled before written (`src/sanctions-events.js`). A row another process filed takes no more attempts: the write reports it did not land on a live row, and the attempts or counts past the filed row open a new unfiled row (`follows` the filed id); a replayed copy does the same into a row whose id derives from the copy's. File mode is single-process.
+- **Lightning proofs at the region block (held):** a Lightning proof (MPP `lightning`, x402 `lnbtc`, L402) is paid before the request, so the 451 cannot say nothing was charged. Its invoice is HELD (`src/lightning-hold.js`, `holdProof` in `src/lightning-rail.js`, `hold` in `src/lightning-invoices.js`): spent for nothing, outcome `held:region` or `held:location-unreadable`, never booked owed (the read-back skips it), its refund claim answers 409 `refund: "held"`, the status read says held, the operator send refuses it, and `scripts/refund-run.js` leaves it out of the plan (`LIGHTNING_HELD_HOLD`). Never repaid without a person's decision: `GET /__operator/lightning/held.json` lists them and a person decides each. The 451 waits at most `LIGHTNING_HOLD_WAIT_MS` for the hold; a proof of no invoice of ours holds nothing and says the invoice was not spent. The 451 and the record share one hold: a held invoice from a blocked region is a reportable `geo-payment` in the hour's aggregate row (reason `held-invoice`, rail `lightning`, a `dueBy`; no address), a proof whose invoice was not held stays an `unproven-refusal`. L402's `Authorization` counts as a payment there (an unreadable location refuses it).
+
+## Lightning wallet service (`services/lightning-wallet`)
+- The wallet's seed and SDK (`@buildonspark/spark-sdk`, pinned exactly in that package's own manifest and lockfile) live in a separate Railway service built from its own directory and Dockerfile; the main image never carries either (`.dockerignore`, `scripts/test-lightning-wallet-isolation.js`). The main server reaches it over private networking through `src/lightning-wallet-remote.js` with `LIGHTNING_WALLET_URL` and `LIGHTNING_WALLET_SECRET` (on both services); a real `LIGHTNING_WALLET_MNEMONIC` on the main server is never read (a boot line names it), only `test-fake:<seed>` for suites.
+- Every `/v1` request is an HMAC over method, path, timestamp, nonce and body (30 s window, each nonce once); every answer is signed back over its status, the request's nonce and its body, so a changed or replayed answer is not read. No CORS, OPTIONS refused, bodies bounded (8 KB), JSON only; `/health` is the only unsigned route. Errors are fixed words, never the SDK's text.
+- The rail gets a receive-only view (no send); `payInvoice` is reachable only through the operator's refund send (`lightningRefundWallet`). The service holds its own ceilings on sends: `LIGHTNING_WALLET_PAY_MAX_SATS` (5000, fee included) per send and `LIGHTNING_WALLET_PAY_DAY_MAX_SATS` (20000) per rolling 24 hours, in memory.
+- Reachability: a transport failure, timeout, unsigned answer or 5xx marks the wallet down; a signed status read (every 30 s on the server's loop, or lazily at a 402 every 15 s) brings it back. While down the rail gets no wallet, so only the Lightning option leaves the 402 (no 402 waits on it) and the `lightning` word reads `unavailable` (heartbeat pages on it). Suites: `services/lightning-wallet/test.js`, `scripts/test-lightning-wallet-service-pg.js`; image check: `docker-build-check.yml` job `lightning-wallet-build-and-boot` (dispatch).
+- Seed: `cd services/lightning-wallet && npm ci && node gen-seed.js <path> [network]` writes a new mnemonic (the SDK's `SparkWallet.initialize` with no seed) to a new 0600 file and prints only the path and word count.
+- Rail settings (`src/lightning-config.js`; the rail is off unless every required one is set): `MPP_LIGHTNING=on`
+  (the MPP `lightning` method; off by default), `X402_LNBTC=on` (x402 `exact` on `lnbtc`, mainnet only; off by
+  default), `LIGHTNING_NETWORK` (`mainnet`, `signet` or `regtest`; no default, required here and on the wallet
+  service). Clamped knobs: `LIGHTNING_MIN_PRICE_USD` (0.005, 0.001..1000: a route priced under it gets no
+  Lightning offer), `LIGHTNING_INVOICE_EXPIRY_SECONDS` (600, 120..900), `LIGHTNING_MINT_MAX_PER_IP_MIN` (20) and
+  `LIGHTNING_MINT_MAX_PER_MIN` (600) invoices minted, `LIGHTNING_SWEEP_HIGH_USD` (25: at or over it the
+  `lightning` balance word reads `sweep_due`), `LIGHTNING_REFUND_MAX_FEE_SATS` (10, 0..1000: routing fees a
+  refund send may pay, `src/lightning-refunds.js`). Suites only: `LIGHTNING_MEMORY_STORE=on` stands in for the
+  state database with the test wallet outside production, and `LIGHTNING_TEST_RATE_USD` fixes the BTC rate
+  (read only outside production with the test wallet or a regtest or signet wallet; unset by default).

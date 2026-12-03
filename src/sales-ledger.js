@@ -19,9 +19,10 @@
 // leg is covered by the heartbeat token instead.
 //
 // Privacy: rows hold ONLY slug, price, rail, chain, payer wallet (already
-// public on-chain in the settle tx), tx hash, and the arrival path (a fixed
+// public on-chain in the settle tx), tx hash, the arrival path (a fixed
 // word, or one of our own packages' User-Agent product token; never the full
-// User-Agent). Never inputs or IPs.
+// User-Agent), and the buyer's country and region for tax records
+// (src/buyer-location.js). Never inputs or IPs.
 //
 // Zero config: persists wherever /data exists (prod); elsewhere it lands in
 // /tmp (ephemeral, still functional) — SALES_LEDGER_DB overrides for tests.
@@ -41,7 +42,9 @@
 // written into it (write-through), so a rollback reads a current ledger; a
 // file written after that build ran alone is rolled forward into the tables
 // at the next boot (rollForwardIfFileNewer, the file winning per row).
+import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
+import { openPrivateDatabase } from "./private-file.js";
 import { GATEWAY_WIRE, settlementKindOf } from "./gateway-wire.js";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -55,6 +58,7 @@ import { retryingLoad } from "./store-retry.js";
 import { registerMemoryStore, registerSqliteStore } from "./memory-stores.js";
 import { cleanSalePath, salePathGroup } from "./sale-path.js";
 import { cleanSaleSource } from "./sale-source.js";
+import { cleanBuyerCountry, cleanBuyerRegion } from "./buyer-location.js";
 import { ARRIVALS, arrivalOfSale } from "./funnel.js";
 import { enableWal } from "./sqlite-wal.js";
 import { isOneSaleSettlement, oneSaleScopeSql, repeatRowsSql } from "./sale-repeats.js";
@@ -63,7 +67,7 @@ import { buildSourceBreakdown, PACK_RAIL, MPP_WIRES } from "./revenue-sources.js
 import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 
 const HAS_DATA_DIR = existsSync("/data");
-const DB_PATH = process.env.SALES_LEDGER_DB || join(HAS_DATA_DIR ? "/data" : "/tmp", "agent402-sales.db");
+const DB_PATH = process.env.SALES_LEDGER_DB || join(dataRoot(), "agent402-sales.db");
 const USE_PG = stateDbEnabled();
 /** "pg" when the ledger lives in the state database, "file" when it is the SQLite file. */
 export const salesLedgerBackend = USE_PG ? "pg" : "file";
@@ -81,10 +85,10 @@ const BURNERS = new Set([
   ...OUR_ALGORAND_WALLETS,
 ]);
 
-const db = new Database(USE_PG ? ":memory:" : DB_PATH);
+const db = openPrivateDatabase(Database, USE_PG ? ":memory:" : DB_PATH);
 if (!USE_PG) enableWal(db);
 // Write-through handle (database mode, while the file's directory exists).
-const fileDb = USE_PG && existsSync(dirname(DB_PATH)) ? (() => { try { const f = new Database(DB_PATH); enableWal(f); return f; } catch { return null; } })() : null;
+const fileDb = USE_PG && existsSync(dirname(DB_PATH)) ? (() => { try { const f = openPrivateDatabase(Database, DB_PATH); enableWal(f); return f; } catch { return null; } })() : null;
 for (const h of [db, fileDb]) if (h) h.exec(`
 CREATE TABLE IF NOT EXISTS sales (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -211,6 +215,31 @@ for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUM
 // route's list price on that chain), and no public reader selects them.
 for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN asset TEXT"); } catch { /* exists */ } }
 for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN token_amount TEXT"); } catch { /* exists */ } }
+// Additive columns: the buyer's country (ISO 3166-1) and first-level region
+// (ISO 3166-2) for tax records (src/buyer-location.js): on a wallet sale from
+// the CDN's own location headers on a request proven to come through it, on a
+// card or credits sale from the billing address. NULL when unproven and on
+// rows recorded before them. Never an IP, city or postal code; no public
+// reader selects them (the operator's tax reports do).
+for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN buyer_country TEXT"); } catch { /* exists */ } }
+for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN buyer_region TEXT"); } catch { /* exists */ } }
+// Additive column: a credits sale's VAT treatment, EU and UK buyers only.
+// "consumer" when the buyer gave no VAT number (VAT inside the price),
+// "consumer-unverified" when
+// the buyer gave a VAT number the authority has not yet confirmed (sold as a
+// consumer, VAT inside the price), "reverse-charge" once it is confirmed
+// (relabelCreditsTax; the balance never changes), NULL otherwise.
+for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN tax_status TEXT"); } catch { /* exists */ } }
+// Additive column: the credits key id (12 hex) on a credits pack, top-up or
+// debit row. `payer` holds only wallet addresses (src/payer.js), so a key id
+// passed there is stored NULL; this column is how the operator's tax reports
+// find the key's billing address and VAT status. No public reader selects it.
+for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN credits_key TEXT"); } catch { /* exists */ } }
+/** A credits key id safe to store (12 lower-case hex), else null. */
+export const cleanCreditsKey = (v) => (typeof v === "string" && /^[0-9a-f]{12}$/.test(v) ? v : null);
+const TAX_STATUSES = new Set(["consumer", "consumer-unverified", "reverse-charge"]);
+/** A tax status safe to store, else null. */
+export const cleanTaxStatus = (v) => (typeof v === "string" && TAX_STATUSES.has(v) ? v : null);
 const ASSET_RE = /^[A-Za-z0-9:_\-]{1,128}$/;
 const TOKEN_AMOUNT_RE = /^[0-9]{1,78}$/;
 /** A token id safe to store (an EVM address, a mint, an ASA id), else null. */
@@ -264,7 +293,7 @@ const IMPORT_NAME = basename(DB_PATH);
 // in-memory mirror and the write-through file only in database mode, so file
 // mode's file is untouched.
 if (USE_PG) for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN sale_uid TEXT"); } catch { /* exists */ } }
-const SALE_COLS = ["id", "ts", "slug", "price_usd", "rail", "network", "payer", "tx", "internal", "wire", "quote_usd", "response_sha256", "attest_uid", "attest_tx", "via", "run_key", "source", "asset", "token_amount", ...(USE_PG ? ["sale_uid"] : [])];
+const SALE_COLS = ["id", "ts", "slug", "price_usd", "rail", "network", "payer", "tx", "internal", "wire", "quote_usd", "response_sha256", "attest_uid", "attest_tx", "via", "run_key", "source", "asset", "token_amount", "buyer_country", "buyer_region", "tax_status", "credits_key", ...(USE_PG ? ["sale_uid"] : [])];
 const FEEDBACK_COLS = ["tx", "sale_id", "slug", "payer", "verdict", "reason", "ts"];
 const PG_DDL = () => `
   CREATE TABLE IF NOT EXISTS ${T("sales")} (
@@ -293,6 +322,10 @@ const PG_DDL = () => `
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS source TEXT;
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS asset TEXT;
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS token_amount TEXT;
+  ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS buyer_country TEXT;
+  ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS buyer_region TEXT;
+  ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS tax_status TEXT;
+  ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS credits_key TEXT;
   CREATE TABLE IF NOT EXISTS ${T("sale_feedback")} (
     tx          TEXT PRIMARY KEY,
     sale_id     BIGINT NOT NULL,
@@ -321,6 +354,10 @@ const saleRowOf = (r) => cleanRow({
   source: r.source ?? null,
   asset: cleanSaleAsset(r.asset ?? null),
   token_amount: cleanTokenAmount(r.token_amount ?? null),
+  buyer_country: cleanBuyerCountry(r.buyer_country ?? null),
+  buyer_region: cleanBuyerRegion(r.buyer_region ?? null),
+  tax_status: cleanTaxStatus(r.tax_status ?? null),
+  credits_key: cleanCreditsKey(r.credits_key ?? null),
   ...(USE_PG ? { sale_uid: r.sale_uid ?? null } : {}),
 });
 const feedbackRowOf = (r) => cleanRow({ tx: r.tx, sale_id: Number(r.sale_id), slug: r.slug, payer: r.payer, verdict: r.verdict, reason: r.reason ?? null, ts: Number(r.ts) });
@@ -357,7 +394,9 @@ const SALE_INS_TYPES = ["bigint", "text", "double precision", "text", "text", "t
  *  queued before the path existed has twelve and lands with NULL) and its run
  *  key as a fourteenth (an entry queued before it existed lands with NULL),
  *  and its source as a fifteenth (the same), and its asset and token amount
- *  as the sixteenth and seventeenth (the same). */
+ *  as the sixteenth and seventeenth (the same), and the buyer's country and
+ *  region as the eighteenth and nineteenth (the same), and its tax status as
+ *  the twentieth and its credits key as the twenty-first (the same). */
 const uidOf = (vals) => (Array.isArray(vals) && typeof vals[11] === "string" && vals[11] ? vals[11] : null);
 /** INSERT a sale unless the same sale is already there. With a sale_uid that
  *  is the identity (the live write and the replay of one sale share it, two
@@ -368,8 +407,8 @@ const uidOf = (vals) => (Array.isArray(vals) && typeof vals[11] === "string" && 
 /** False for a sale whose settlement can hold one sale only (src/sale-repeats.js) and already holds one. */
 const PG_NOT_BOOKED = () => `NOT (${oneSaleScopeSql().replace(/\brail\b/g, "$4::text").replace(/\bnetwork\b/g, "$5::text").replace(/\btx\b/g, "$7::text")}
     AND EXISTS (SELECT 1 FROM ${T("sales")} f WHERE f.tx = $7::text AND ${oneSaleScopeSql("f")}))`;
-const INSERT_SALE_BY_UID = () => `INSERT INTO ${T("sales")} (${SALE_INS_COLS.join(", ")}, sale_uid, via, run_key, source, asset, token_amount)
-  SELECT ${SALE_INS_COLS.map((_, i) => `$${i + 1}::${SALE_INS_TYPES[i]}`).join(", ")}, $12::text, $13::text, $14::text, $15::text, $16::text, $17::text
+const INSERT_SALE_BY_UID = () => `INSERT INTO ${T("sales")} (${SALE_INS_COLS.join(", ")}, sale_uid, via, run_key, source, asset, token_amount, buyer_country, buyer_region, tax_status, credits_key)
+  SELECT ${SALE_INS_COLS.map((_, i) => `$${i + 1}::${SALE_INS_TYPES[i]}`).join(", ")}, $12::text, $13::text, $14::text, $15::text, $16::text, $17::text, $18::text, $19::text, $20::text, $21::text
   WHERE ${PG_NOT_BOOKED()}
   ON CONFLICT (sale_uid) DO NOTHING RETURNING *`;
 const INSERT_SALE_IF_ABSENT_ROW = () => `INSERT INTO ${T("sales")} (${SALE_INS_COLS.join(", ")})
@@ -380,7 +419,7 @@ const INSERT_SALE_IF_ABSENT_ROW = () => `INSERT INTO ${T("sales")} (${SALE_INS_C
   RETURNING *`;
 /** Insert-if-absent for one queued sale; resolves the row when this call inserted it. */
 async function insertSaleIfAbsent(vals) {
-  if (uidOf(vals)) return (await stateQuery(INSERT_SALE_BY_UID(), [...vals.slice(0, 12), cleanSalePath(vals[12]), cleanRunKey(vals[13]), cleanSaleSource(vals[14]), cleanSaleAsset(vals[15] ?? null), cleanTokenAmount(vals[16] ?? null)])).rows[0] || null;
+  if (uidOf(vals)) return (await stateQuery(INSERT_SALE_BY_UID(), [...vals.slice(0, 12), cleanSalePath(vals[12]), cleanRunKey(vals[13]), cleanSaleSource(vals[14]), cleanSaleAsset(vals[15] ?? null), cleanTokenAmount(vals[16] ?? null), cleanBuyerCountry(vals[17] ?? null), cleanBuyerRegion(vals[18] ?? null), cleanTaxStatus(vals[19] ?? null), cleanCreditsKey(vals[20] ?? null)])).rows[0] || null;
   return (await stateQuery(INSERT_SALE_IF_ABSENT_ROW(), vals.slice(0, 11))).rows[0] || null;
 }
 const FEEDBACK_IF_NEWER = () => `INSERT INTO ${T("sale_feedback")} (tx, sale_id, slug, payer, verdict, reason, ts) VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -603,7 +642,7 @@ export function salesDeadLetterState() {
 export async function _salesDeadLetterEntries() { return deadLetter ? deadLetter.entries() : []; }
 
 const insertSale = db.prepare(
-  "INSERT INTO sales (ts, slug, price_usd, rail, network, payer, tx, internal, wire, quote_usd, response_sha256, via, run_key, source, asset, token_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  "INSERT INTO sales (ts, slug, price_usd, rail, network, payer, tx, internal, wire, quote_usd, response_sha256, via, run_key, source, asset, token_amount, buyer_country, buyer_region, tax_status, credits_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 );
 
 /** Settle tx hash/signature out of the base64 PAYMENT-RESPONSE receipt. */
@@ -624,7 +663,7 @@ export function txFromPaymentResponse(headerValue) {
  * when the write failed), queued behind earlier writes so rows land in call
  * order; the serving path does not wait on it.
  */
-export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic, wire, quoteUsd, responseSha256, via, runKey = null, source = null, asset = null, tokenAmount = null }) {
+export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic, wire, quoteUsd, responseSha256, via, runKey = null, source = null, asset = null, tokenAmount = null, buyerCountry = null, buyerRegion = null, taxStatus = null, creditsKey = null }) {
   try {
     const p = normalizePayerAddress(payer); // lowercases EVM only — base58/Stellar stay case-exact
     const internal = Boolean(synthetic) || rail === "heartbeat" || (p !== null && BURNERS.has(p));
@@ -646,7 +685,7 @@ export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic
       // The sale's own id, and the sale on local disk BEFORE it is queued: a
       // crash, a kill or a database that hangs through the shutdown flush
       // leaves it there, and the replay lands it once (by this id).
-      const pgVals = [...vals, randomUUID(), cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount)];
+      const pgVals = [...vals, randomUUID(), cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion), cleanTaxStatus(taxStatus), cleanCreditsKey(creditsKey)];
       return trackQueuedSale(pgVals[6], writer.write("record-sale", async () => {
         let row = await insertSaleIfAbsent(pgVals);
         // No row: this sale is already there (an earlier attempt whose reply was lost).
@@ -658,7 +697,7 @@ export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic
       }, { kind: "sale", payload: pgVals, onError: false }));
     }
     if (isOneSaleSettlement({ rail: vals[3], network: vals[4], tx: vals[6] }) && qSettlementBooked.get(vals[6])) { refuseRepeatSale(vals[1], vals[4]); return undefined; }
-    insertSale.run(...vals, cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount));
+    insertSale.run(...vals, cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion), cleanTaxStatus(taxStatus), cleanCreditsKey(creditsKey));
   } catch { /* never break serving for accounting */ }
   return USE_PG ? Promise.resolve(false) : undefined;
 }
@@ -981,6 +1020,29 @@ export async function saleByTxFresh(tx, { force = false } = {}) {
  *  the same row is a no-op (returns false), so a racing double attest can
  *  never overwrite the first UID. Database mode: a Promise of the verdict,
  *  decided by `UPDATE ... WHERE attest_uid IS NULL RETURNING` in Postgres. */
+/**
+ * A credits key's VAT number was confirmed: the credits it was loaded with
+ * (the pack and top-up sales, rail card-prepaid, by their PaymentIntents)
+ * recorded as consumer-unverified are relabeled reverse-charge. A debit
+ * carries the key's status when it is booked (the ledger keeps no key id on
+ * it). Amounts never change. Answers the rows changed (database mode: a
+ * Promise of it).
+ */
+export function relabelCreditsTax(paymentIntents, status = "reverse-charge") {
+  const pis = (Array.isArray(paymentIntents) ? paymentIntents : []).filter((x) => typeof x === "string" && /^pi_[A-Za-z0-9_]{1,200}$/.test(x));
+  const st = cleanTaxStatus(status);
+  if (!pis.length || !st) return USE_PG ? Promise.resolve(0) : 0;
+  if (USE_PG) {
+    return pgWrite("relabel-credits-tax", async () => {
+      const r = await stateQuery(`UPDATE ${T("sales")} SET tax_status = $1, updated_at = ${PG_NOW_MS} WHERE tx = ANY($2::text[]) AND rail = 'card-prepaid' AND tax_status = 'consumer-unverified' RETURNING *`, [st, pis]);
+      for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
+      return r.rows.length;
+    }, 0);
+  }
+  try { return db.prepare(`UPDATE sales SET tax_status = ? WHERE tx IN (${pis.map(() => "?").join(",")}) AND rail = 'card-prepaid' AND tax_status = 'consumer-unverified'`).run(st, ...pis).changes; }
+  catch { return 0; }
+}
+
 export function setAttestation(id, { uid, attestTx }) {
   if (USE_PG) {
     return pgWrite("set-attestation", async () => {
@@ -1025,7 +1087,7 @@ const qIntRecent = db.prepare(`
 // canary's Base+Celo native-wire legs.
 const qMppRecent = db.prepare(`
   SELECT ts, slug, price_usd, rail, network, payer, tx, internal
-  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-tempo-subscription')
+  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-lightning', 'mpp-tempo-subscription', 'mpp-session')
   ORDER BY ts DESC LIMIT ?`);
 // PUBLIC aggregate sources (cost audit 2026-08-19): the public view used to be
 // derived from the 30 NEWEST rows, so once the Tempo volume runner started
@@ -1047,7 +1109,7 @@ const canonRail = (network) => CAIP_TO_RAIL[String(network || "").toLowerCase()]
 
 const qMppTotals = db.prepare(`
   SELECT network, internal, COUNT(*) AS n, SUM(price_usd) AS usd, MIN(ts) AS first_ts, MAX(ts) AS last_ts
-  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-tempo-subscription')
+  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-lightning', 'mpp-tempo-subscription', 'mpp-session')
   GROUP BY network, internal`);
 // Our own (internal) MPP settlements, newest per network: the only hashes the
 // public view lists. Partitioned per network so the Tempo volume runner's
@@ -1055,7 +1117,7 @@ const qMppTotals = db.prepare(`
 const qMppRecentOwnByNetwork = db.prepare(`
   SELECT ts, network, tx FROM (
     SELECT ts, network, tx, ROW_NUMBER() OVER (PARTITION BY network ORDER BY ts DESC) AS rn
-    FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-tempo-subscription') AND internal = 1 AND tx IS NOT NULL
+    FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-lightning', 'mpp-tempo-subscription') AND internal = 1 AND tx IS NOT NULL
   ) WHERE rn <= 12 ORDER BY ts DESC`);
 // Every MPP tx hash, for joining the wire onto the on-chain revenue ledger
 // (separate db) so the chart can filter by wire. Unbounded by design: the
@@ -1065,7 +1127,7 @@ const qMppRecentOwnByNetwork = db.prepare(`
 // and Tempo is deliberately excluded from RAILS (not x402-settleable), so no
 // Tempo tx hash could match anyway — see the revenue-chart Tempo gap noted
 // in the same audit (Tempo settlements aren't a chart series yet).
-const qMppTx = db.prepare("SELECT tx FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe') AND tx IS NOT NULL");
+const qMppTx = db.prepare("SELECT tx FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-lightning') AND tx IS NOT NULL");
 // Settlement RECEIPTS we recorded: one row per call we served on a paying rail
 // and believed was paid for, carrying the tx the FACILITATOR said it settled.
 // Reconciling these against transfers actually seen on-chain is the only way to
@@ -1438,9 +1500,28 @@ export function externalSalesForSlugs(slugs, sinceMs, untilMs) {
   const holes = list.map(() => "?").join(",");
   try {
     return db.prepare(
-      `SELECT ts, slug, price_usd AS priceUsd, network, payer, tx, rail
+      `SELECT ts, slug, price_usd AS priceUsd, network, payer, tx, rail, buyer_country AS buyerCountry, buyer_region AS buyerRegion, credits_key AS creditsKey
          FROM sales
         WHERE internal = 0 AND ${PUBLIC_RAIL_SQL} AND ${ONCE_SQL} AND ts >= ? AND ts < ? AND slug IN (${holes})
+        ORDER BY ts ASC`
+    ).all(Number(sinceMs) || 0, Number(untilMs) || Date.now(), ...list);
+  } catch { return []; }
+}
+
+/**
+ * External card, wallet and credits sales whose buyer country is one of `countries`,
+ * in [sinceMs, untilMs), oldest first: the operator's VAT report
+ * (src/vat-report.js). Private: no public reader selects the location.
+ */
+export function salesForBuyerCountries(countries, sinceMs, untilMs) {
+  const list = (Array.isArray(countries) ? countries : []).filter((c) => typeof c === "string" && /^[A-Z]{2}$/.test(c));
+  if (!list.length) return [];
+  const holes = list.map(() => "?").join(",");
+  try {
+    return db.prepare(
+      `SELECT ts, slug, price_usd AS priceUsd, rail, buyer_country AS buyerCountry, tax_status AS taxStatus
+         FROM sales
+        WHERE internal = 0 AND rail IN ('card', 'usdc', 'credits') AND ${ONCE_SQL} AND ts >= ? AND ts < ? AND buyer_country IN (${holes})
         ORDER BY ts ASC`
     ).all(Number(sinceMs) || 0, Number(untilMs) || Date.now(), ...list);
   } catch { return []; }
@@ -1815,7 +1896,7 @@ export function mppTxHashes() {
 // into its summary. Bounded by `limit`.
 const qMppWindow = db.prepare(`
   SELECT id, ts, slug, price_usd, quote_usd, rail, network, payer, tx, internal, wire
-  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-tempo-subscription') AND ts >= ? AND ts < ?
+  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-lightning', 'mpp-tempo-subscription', 'mpp-session') AND ts >= ? AND ts < ?
   ORDER BY id ASC LIMIT ?`);
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
 export function mppLedgerRows(sinceMs, untilMs = Date.now(), { limit = 50_000 } = {}) {
@@ -2160,27 +2241,31 @@ function* salesBySourceSteps({ days = 30, now = Date.now() } = {}) {
   };
 }
 
-// External card sales per named source (operator only): one-off reports and
-// subscription invoices, counted apart. A sale that named no source is under
-// `noSource`.
+// External card sales per named source (operator only): one-off reports,
+// subscription invoices and credit pack purchases (cash received, rail
+// card-prepaid), counted apart. A pack is cash received, not revenue earned
+// (revenue counts it when it is spent), so packs are counted in their own
+// fields and never in `sales` or `revenueUsd`. A sale that named no source
+// is under `noSource`.
 const qCardBySource = db.prepare(`
-  SELECT source, wire, COUNT(*) AS n, COALESCE(SUM(price_usd), 0) AS usd
-  FROM sales WHERE internal = 0 AND rail = 'card' AND ts >= ?
-  GROUP BY source, wire`);
-/** { days, sources: { [name]: { sales, revenueUsd, reports, subscriptionInvoices } }, noSource: {...} } over the window. */
+  SELECT source, rail, wire, COUNT(*) AS n, COALESCE(SUM(price_usd), 0) AS usd
+  FROM sales WHERE internal = 0 AND rail IN ('card', 'card-prepaid') AND ts >= ?
+  GROUP BY source, rail, wire`);
+/** { days, sources: { [name]: { sales, revenueUsd, reports, subscriptionInvoices, creditPacks, creditPacksUsd } }, noSource: {...} } over the window. */
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
 export function cardSalesBySource({ days = 30 } = {}) {
   const since = Date.now() - Math.max(0, Number(days) || 0) * 86_400_000;
-  const blank = () => ({ sales: 0, revenueUsd: 0, reports: 0, subscriptionInvoices: 0 });
+  const blank = () => ({ sales: 0, revenueUsd: 0, reports: 0, subscriptionInvoices: 0, creditPacks: 0, creditPacksUsd: 0 });
   const sources = {}, noSource = blank();
   for (const r of qCardBySource.all(since)) {
     const e = r.source ? (sources[r.source] || (sources[r.source] = blank())) : noSource;
     const n = Number(r.n) || 0;
+    if (r.rail === "card-prepaid") { e.creditPacks += n; e.creditPacksUsd += Number(r.usd) || 0; continue; }
     e.sales += n;
     e.revenueUsd += Number(r.usd) || 0;
     if (r.wire === "stripe-subscription") e.subscriptionInvoices += n; else e.reports += n;
   }
-  for (const e of [noSource, ...Object.values(sources)]) e.revenueUsd = +e.revenueUsd.toFixed(2);
+  for (const e of [noSource, ...Object.values(sources)]) { e.revenueUsd = +e.revenueUsd.toFixed(2); e.creditPacksUsd = +e.creditPacksUsd.toFixed(2); }
   return { days, sources, noSource };
 }
 

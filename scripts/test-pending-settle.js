@@ -31,6 +31,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 // Every store here is a file in this run's own directory: the booted server
 // runs with STATE_DATABASE_URL and REDIS_URL blank, and the books this process
@@ -448,8 +449,8 @@ const keepLog = (chunk) => { for (const line of String(chunk).split("\n")) if (l
 proc.stdout.on("data", keepLog); proc.stderr.on("data", keepLog);
 const BASE = srv.url;
 let booted = false;
-for (let i = 0; i < 120 && !booted; i++) { try { booted = (await fetch(`${BASE}/health`)).ok; } catch { /* booting */ } if (!booted) await sleep(500); }
-if (!booted) fail("server did not boot");
+booted = await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; /* booting */ } }, { deadlineMs: 120_000, stepMs: 500 });
+if (!booted) fail("server did not boot inside the 120 s deadline");
 
 const ROUTES = { hash: { path: "/api/hash", body: JSON.stringify({ text: "x" }) }, usage: { path: "/api/my-usage", body: JSON.stringify({ days: 1 }) } };
 const accepted = {};

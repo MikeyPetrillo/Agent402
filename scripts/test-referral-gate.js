@@ -34,6 +34,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { bootServer } from "./lib/boot-server.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "a402-referral-"));
 process.env.SALES_LEDGER_DB = join(tmp, "sales.db");
@@ -568,11 +569,11 @@ if (ONLY_PART !== "2") {
     }
     const undecided = [...cgTools.values()].filter((t) => !(t.resale === RESALE_COMPUTED || (t.resale === RESALE_BARRED && typeof t.resaleReason === "string" && t.resaleReason.trim())));
     // The raw pass-throughs. This list may only shrink (a tool leaves it when its answer becomes a computation).
-    const RAW = ["crypto-price", "price-coingecko", "crypto-market", "crypto-trending", "crypto-global", "global-defi", "coin-price-by-contract", "coin-profile", "coin-categories", "coin-search", "exchanges", "exchange-tickers", "exchange-rates", "rwa-list", "rwa-markets", "rwa-asset", "rwa-issuers", "rwa-issuer"];
-    ok(cgTools.size >= 30 && undecided.length === 0, `every tool that serves the market-data source declares resale "barred" (with a reason) or "computed" (${cgTools.size} tools from ${naming.length} modules; undecided: ${undecided.map((t) => t.slug).join(",") || "none"})`);
-    ok(RAW.every((x) => cgTools.get(x)?.resale === RESALE_BARRED) && ["stablecoin-peg", "token-diligence", "funding-screener"].every((x) => cgTools.get(x)?.resale === RESALE_COMPUTED), "each raw pass-through of the market-data source is barred, and the computed reads are not");
+    const RAW = ["crypto-price", "price-coingecko", "coin-price-by-contract"];
+    ok(cgTools.size >= 28 && undecided.length === 0, `every tool that serves the market-data source declares resale "barred" (with a reason) or "computed" (${cgTools.size} tools from ${naming.length} modules; undecided: ${undecided.map((t) => t.slug).join(",") || "none"})`);
+    ok(RAW.every((x) => cgTools.get(x)?.resale === RESALE_BARRED) && ["stablecoin-peg", "token-diligence", "funding-screener", "crypto-market", "crypto-trending", "crypto-global", "global-defi", "coin-profile", "coin-categories", "coin-search", "exchanges", "exchange-tickers", "exchange-rates", "rwa-markets", "rwa-asset", "rwa-issuer"].every((x) => cgTools.get(x)?.resale === RESALE_COMPUTED), "each tool of the market-data source that still answers a price is barred, and the computed reads (the rebuilt boards among them) are not");
     const barredNow = [...cgTools.values()].filter((t) => t.resale === RESALE_BARRED).map((t) => t.slug);
-    ok(RAW.length === 18 && barredNow.every((x) => RAW.includes(x)), `no tool of the market-data source is a raw pass-through outside the list (${barredNow.filter((x) => !RAW.includes(x)).join(",") || "none"})`);
+    ok(RAW.length === 3 && barredNow.every((x) => RAW.includes(x)), `no tool of the market-data source is a raw pass-through outside the list (${barredNow.filter((x) => !RAW.includes(x)).join(",") || "none"})`);
     ok(["crypto-history", "coin-ohlc", "coin-market-chart-range", "coin-history"].every((x) => cgTools.get(x)?.resale === RESALE_COMPUTED), "the history tools answer statistics computed from a series and are marked computed");
     // Control: the guard's own predicate reads an unmarked tool on the source as undecided.
     ok(isCgTool({ slug: "probe-cg", handler: () => ({}), upstreamHosts: [CG_API_HOSTS[0]] }) && isCgTool({ slug: "probe-cg2", handler: () => ({}), attribution: "coingecko" }), "control: a new tool on the source (by host or by attribution) is one the guard reads");
@@ -884,6 +885,8 @@ try {
       const u = TOOLS.units;
       ok(gateMod.bareInputOf(u) === u.discovery.startingInput && gateMod.bareInputOf(TOOLS.chatx) === TOOLS.chatx.discovery.input && gateMod.bareInputOf(TOOLS.echo) === null, "a per-request priced tool's bare input is its declared starting input, else the published example, else none");
       ok(gateMod.bareInputOf({ ...TOOLS.exa, discovery: { ...TOOLS.exa.discovery, startingInput: { text: "x" } } }) === TOOLS.exa.discovery.input, "a flat-priced tool's bare input is always its published example");
+      { const from = { max_tokens: 1, messages: [{ role: "user", content: "hi" }] }; const withFrom = { ...TOOLS.chatx, fromInput: from };
+        ok(gateMod.bareInputOf(withFrom) === from && gateMod.bareInputIsStarting(withFrom) && gateMod.bareInputOf({ ...withFrom, discovery: { ...withFrom.discovery, startingInput: { max_tokens: 2 } } }).max_tokens === 2, "a quoted tool with no starting input runs its fromInput (the body quoted at its list price); a declared starting input still wins"); }
       ok(referralIneligibility(u, { compute: true }) === null, "a starting input quoted at the list price is eligible");
       const dear = { ...u, slug: "units-dear", discovery: { ...u.discovery, startingInput: { items: ["a", "b"] } } };
       const broken = { ...u, slug: "units-broken", quote: () => { throw new Error("no"); } };
@@ -3208,7 +3211,7 @@ try {
       const t0 = Date.now();
       const sSilent = sendCounted(silent, body, { chunkBytes: 1000, idleMs: 60, maxMs: 5000 });
       const sSlow = sendCounted(slow, Buffer.alloc(100_000, 0x61), { chunkBytes: 1000, idleMs: 5000, maxMs: 150 });
-      for (let i = 0; i < 100 && !(silent.destroyed && slow.destroyed); i++) await wait(10);
+      await waitUntil(() => silent.destroyed && slow.destroyed, { stepMs: 10 });
       const took = Date.now() - t0;
       await wait(120);
       ok(silent.destroyed === true && sSilent.ended === "idle" && silent.parts === 1 && silent.ended === 0 && sSilent.taken === 0 && sentOutcome(sSilent).how === "partial" && took < 1000, `a piece that is never confirmed (a layer that drops the write callback, a reader that stopped) ends the send at the no-progress bound: the response is destroyed, nothing more is written, and the counts read partial (${JSON.stringify(sSilent)} after ${took} ms)`);
@@ -3247,7 +3250,7 @@ try {
       const slowOne = await pay();
       rig.stalled.length = 0;
       const stalledCall = big(slowOne, { "x-test-stall": "16384" });
-      for (let i = 0; i < 200 && rig.stalled.length === 0; i++) await wait(10);
+      await waitUntil(() => rig.stalled.length > 0, { stepMs: 10 });
       const beforeSweep = appD.book.get(slowOne.key);
       const pass = await appD.gate.sweepOnce();
       const midSend = appD.book.get(slowOne.key);
@@ -3268,7 +3271,7 @@ try {
         const un = await pay();
         rig.stalled.length = 0;
         const unCall = big(un, { "x-test-stall": "16384" });
-        for (let i = 0; i < 200 && rig.stalled.length === 0; i++) await wait(10);
+        await waitUntil(() => rig.stalled.length > 0, { stepMs: 10 });
         fac.reset();
         const asSent = appD.book.get(un.key);
         fac.land(un.p.authorization, "0x" + "ab12".repeat(16));
@@ -3326,7 +3329,7 @@ try {
         const took = Date.now() - t0;
         // Where the client already has its 200, the send is still open here until the bound: a re-send is told so.
         const early = clientSees === 200 ? await cutCall(`${appI.url}/ref/big`, { body: { n: 5000 }, headers: { "payment-signature": c.p.header, "x-test-ip": freshIp() } }) : { status: 409 };
-        for (let i = 0; i < 100 && appI.book.get(c.key)?.delivered !== false; i++) await wait(20);
+        await waitUntil(() => appI.book.get(c.key)?.delivered === false, { stepMs: 20 });
         const ended = Date.now() - t0;
         const e = appI.book.get(c.key);
         ok(r.status === clientSees && took < 3000 && ended < 3000 && e?.state === "charged-undelivered" && e.delivered === false && e.partial === true && !(Number(e.sendingUntil) > 0) && (clientSees === 200 ? early.status === 409 : true), `${name}: the send ends at the no-progress bound instead of waiting forever, the entry reads partly served and the answer is kept (the client saw ${r.status}; ended after ${ended} ms; ${e?.state}, partial ${e?.partial})`);
@@ -5453,6 +5456,33 @@ const BLANK = { REFERRAL_PAY_TO: "", REFERRAL_FACILITATOR_URL: "", REFERRAL_SIGN
   } finally { await free.stop(); }
 }
 
+{
+  // A copy is paid by x402 alone. With the prepaid-credits gate, the card
+  // gate and the MPP wire all mounted, each one acts on its credential on the
+  // direct route (the control) and none of them reads it on /ref: the copy
+  // answers its own 402, the one a request with no credential gets.
+  const rails = await bootPaidServer({ label: "referral-other-rails", env: { ...REF_ENV, STRIPE_SECRET_KEY: "sk_test_x", STRIPE_PROFILE_ID: "profile_test_x", MPP_SECRET_KEY: "m".repeat(48), CREDITS_SALES: "on" } });
+  try {
+    const mounted = /Prepaid card credits enabled/.test(rails.log()) && /Stripe MPP settlement enabled/.test(rails.log()) && /MPP dual-stack shim enabled/.test(rails.log()) && /Referral gate enabled for 1 route\(s\): hash/.test(rails.log());
+    const CREDENTIALS = { credits: { authorization: `Bearer a402_${"y".repeat(32)}` }, mpp: { authorization: "Payment eyJ4IjoxfQ" } };
+    const shape = (r) => JSON.stringify({ status: r.status, accepts: r.json?.accepts ?? null, error: r.json?.error ?? null, type: r.json?.type ?? null });
+    const directBare = await call(`${rails.url}/api/hash`, { body: { text: "abc" } });
+    const refBare = await call(`${rails.url}/ref/hash`, { body: { text: "abc" } });
+    const directCredits = await call(`${rails.url}/api/hash`, { body: { text: "abc" }, headers: CREDENTIALS.credits });
+    const directMpp = await call(`${rails.url}/api/hash`, { body: { text: "abc" }, headers: CREDENTIALS.mpp });
+    ok(mounted && directCredits.headers.get("x-credits-error") === "unknown" && /malformed-credential/.test(directMpp.json?.type || "") && /^Payment /.test(directBare.headers.get("www-authenticate") || ""), `control: on the direct route the credits gate answers a credits key and the MPP wire answers a Payment credential (${directCredits.headers.get("x-credits-error")}, ${directMpp.json?.type})`);
+    const leaks = [];
+    for (const method of ["GET", "POST"]) {
+      for (const [name, headers] of Object.entries(CREDENTIALS)) {
+        const r = await call(`${rails.url}/ref/hash`, method === "GET" ? { method, headers } : { body: { text: "abc" }, headers });
+        const bare = method === "GET" ? await call(`${rails.url}/ref/hash`, { method }) : refBare;
+        if (r.status !== 402 || shape(r) !== shape(bare) || r.json?.accepts?.length !== 1 || r.json.accepts[0].payTo !== PAY_TO || r.headers.get("x-credits-error") || r.headers.get("x-credits-balance") || r.headers.get("www-authenticate") || r.headers.get("payment-receipt") || r.json?.hex) leaks.push(`${method} ${name}: ${r.status} ${r.text.slice(0, 120)}`);
+      }
+    }
+    ok(refBare.status === 402 && !refBare.headers.get("www-authenticate") && leaks.length === 0, `a credits key or an MPP Payment credential on /ref is read by no gate: the copy answers its own 402 with the one x402 accept, on GET and POST (${leaks.join("; ") || "4 of 4"})`);
+  } finally { await rails.stop(); }
+}
+
 // --- the wiring of every limiter twin (a boot of its own: its ceilings are tiny) ----------
 {
   const w = await bootPaidServer({
@@ -5572,7 +5602,7 @@ fac.reset();
 // Paid data tools whose reads carry fixed timeouts of their own, each ended by a run's ceiling (src/run-ceiling.js).
 const DATA_SLUGS = "dns,device-510k,device-adverse-events,device-recalls,drug-adverse-events,drug-label,drug-ndc,drug-recalls,earthquakes,fec-candidates,federal-awards,fema-disasters,food-recalls,fx-rate,geo-lookup,http-check,ip-info,place-lookup,robots-check,sitemap,tls-cert,treasury-avg-rates,treasury-debt,treasury-yield-curve,treasury-yield-history,vehicle-recalls,vin-decode,weather-air-quality,weather-alerts,weather-current,weather-daily,weather-forecast,weather-history,weather-hourly,yield-curve-spread".split(",");
 // Raw pass-throughs of a source whose terms bar resale through a third party (src/resale-terms.js): listed, refused at boot with the reason.
-const RESALE_BARRED_SLUGS = ["crypto-price", "price-coingecko", "crypto-market", "crypto-trending", "crypto-global", "global-defi", "coin-price-by-contract", "coin-profile", "coin-categories", "coin-search", "exchanges", "exchange-tickers", "exchange-rates", "rwa-list", "rwa-markets", "rwa-asset", "rwa-issuers", "rwa-issuer", "public-holidays", "bank-holidays", "school-holidays"];
+const RESALE_BARRED_SLUGS = ["crypto-price", "price-coingecko", "coin-price-by-contract", "public-holidays", "bank-holidays", "school-holidays"];
 const srv = await bootPaidServer({
   label: "referral-on",
   args: ["--import", "./scripts/lib/openrouter-stub-preload.js", "--import", "./scripts/lib/hang-fetch-preload.js"],
@@ -5774,7 +5804,14 @@ try {
   const autoFlat = await parity("the auto tier", "/ref/v1-chat-auto", "/v1/auto/chat/completions", chatBody());
   const probe = await call(`${srv.url}/ref/v1-chat-metered`, { method: "GET", headers: xff() });
   const floor = await call(`${srv.url}/ref/v1-chat-metered`, { body: { nonsense: true }, headers: xff() });
-  ok(probe.status === 402 && floor.status === 402 && probe.json.accepts[0].amount === floor.json.accepts[0].amount && BigInt(probe.json.accepts[0].amount) > 0n, `a bare GET and an unpriceable body both answer 402 at the route's list price (${probe.json?.accepts?.[0]?.amount})`);
+  // A bare request runs the tool's smallest request (its fromInput, when the
+  // cost table quotes that at the list price) or else its published example,
+  // named in the 402: it is sold at what the direct route quotes that body.
+  // An unpriceable body is quoted at the list price.
+  const bareRuns = probe.json?.emptyRequest?.input;
+  const bareDirect = bareRuns ? baseAmountOf(await call(`${srv.url}/v1/metered/chat/completions`, { body: bareRuns, headers: xff() })) : null;
+  ok(probe.status === 402 && !!bareDirect && probe.json.accepts[0].amount === bareDirect.amount, `a bare GET is quoted what the direct route quotes the request it runs (${probe.json?.accepts?.[0]?.amount} vs ${bareDirect?.amount})`);
+  ok(floor.status === 402 && floor.json.accepts[0].amount === "1000", `an unpriceable body answers 402 at the route's list price (${floor.json?.accepts?.[0]?.amount})`);
 
   {
     // The metered quote limiter covers the metered copy: past 60 unpaid quotes a minute from one address, 429.
@@ -6176,7 +6213,7 @@ try {
     // The facilitator lands the payment and never answers; the process is killed in that wait.
     fac.mode.settle = () => { fac.land(p.authorization, tx); return { hang: true }; };
     const pending = rawPost(`${a.url}/ref/hash`, { text: "abc" }, { "payment-signature": p.header }, 60_000);
-    for (let i = 0; i < 100 && fac.of("/settle").length === 0; i++) await wait(50);
+    await waitUntil(() => fac.of("/settle").length > 0, { stepMs: 50 });
     const intent = JSON.parse(readFileSync(stores.REFERRAL_BOOK_FILE, "utf8"));
     const entry = Object.values(intent.entries || {})[0];
     ok(fac.of("/settle").length === 1 && entry?.state === "intent" && entry.payer === p.authorization.from.toLowerCase() && entry.slug === "hash" && entry.amount === acc.amount && entry.nonce === p.authorization.nonce.toLowerCase() && entry.validBefore === Number(p.authorization.validBefore) && entry.intentAt > 0, `while /settle is in flight the intent is on disk: payer, slug, amount, nonce, validBefore and the time (${JSON.stringify(entry).slice(0, 200)})`);
@@ -6186,12 +6223,11 @@ try {
     b = await bootPaidServer({ label: "referral-kill-b", env });
     let open = null;
     // The sweep leaves the intent to its own request for the settle timeout plus 15 s, then reads the chain.
-    for (let i = 0; i < 60; i++) {
+    await waitUntil(async () => {
       open = (await call(`${b.url}/__operator/referral.json`, { method: "GET", headers: { "x-operator-token": TOKEN_OP } })).json?.open?.[0] || null;
-      if (open?.state === "charged-undelivered") break;
-      await wait(500);
-    }
-    ok(open?.state === "charged-undelivered" && open.tx === tx && open.saleBooked === true && /CHARGED-BUT-NOT-SERVED: a settlement left open landed on chain \(hash .*sale booked/.test(b.log()), `after the restart the sweep reads the open intent against the chain, books the sale and keeps the case (${JSON.stringify(open).slice(0, 220)})`);
+      return open?.state === "charged-undelivered";
+    }, { stepMs: 500 });
+    ok(open?.state === "charged-undelivered" && open.tx === tx && open.saleBooked === true && /CHARGED-BUT-NOT-SERVED: a settlement left open landed on chain \(hash .*sale booked/.test(b.log()), `after the restart the sweep reads the open intent against the chain inside the 60 s deadline, books the sale and keeps the case (${JSON.stringify(open).slice(0, 220)})`);
     const again = await call(`${b.url}/ref/hash`, { body: { text: "abc" }, headers: { "payment-signature": p.header } });
     ok(again.status === 200 && again.json?.hex === createHash("sha256").update("abc").digest("hex") && again.json.transaction === tx, `the charged buyer's re-send to the new process returns the answer stored with the open entry, with its transaction: nothing runs a second time (${again.status} ${again.text.slice(0, 90)})`);
     await wait(200);

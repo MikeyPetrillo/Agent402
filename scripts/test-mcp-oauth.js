@@ -41,6 +41,7 @@ import { join } from "node:path";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { guardsTable, useGuardsTable } from "./lib/credits-guards-table.js";
 import "./lib/credits-loose-checks.js"; // wide purchase checks: this suite tests the sign-in, not them
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -671,7 +672,7 @@ const mailSink = createServer((req, res) => {
 await new Promise((r) => mailSink.listen(0, "127.0.0.1", r));
 const isCode = (m) => /sign-in code/.test(m.subject || "");
 const codeMails = (to) => mails.filter((m) => m.to === to && isCode(m));
-const waitMail = async (to, n, which = isCode) => { for (let i = 0; i < 100; i++) { const got = mails.filter((m) => m.to === to && which(m)); if (got.length >= n) return got[n - 1]; await new Promise((r) => setTimeout(r, 50)); } return null; };
+const waitMail = async (to, n, which = isCode) => { let got = []; return await waitUntil(() => (got = mails.filter((m) => m.to === to && which(m))).length >= n, { stepMs: 50 }) ? got[n - 1] : null; };
 
 // Lifetimes from the environment; the limits from this run's private table
 // (scripts/lib/credits-guards-table.js), read back from it, never typed.
@@ -789,6 +790,39 @@ try {
   const bad2 = await reg({ redirect_uris: ["https://a.example/cb#frag"] });
   const bad3 = await reg({ redirect_uris: [REDIRECT], token_endpoint_auth_method: "client_secret_basic" });
   ok(bad1.status === 400 && bad2.status === 400 && bad3.status === 400, "registration refuses http off localhost, a fragment, and a confidential client");
+  // An app's own link type is a return address only for the apps the code
+  // lists, and only as the listed address, whole.
+  const APP_RETURN = "cursor://anysphere.cursor-mcp/oauth/callback";
+  {
+    const { NATIVE_APP_RETURNS, nativeAppReturn, redirectUriAllowed } = await import("../src/mcp-oauth.js");
+    ok(NATIVE_APP_RETURNS.length >= 1 && NATIVE_APP_RETURNS.length <= 6 && NATIVE_APP_RETURNS.every((e) => /^[a-z][a-z0-9+.-]*:$/.test(e.scheme) && !["http:", "https:", "javascript:", "vbscript:", "data:", "file:", "blob:", "about:"].includes(e.scheme) && e.app && e.host && e.path.startsWith("/") && typeof e.reason === "string" && e.reason.length > 20), "the app list is short and each entry names its app, scheme, address and reason");
+    ok(nativeAppReturn(APP_RETURN)?.app === "Cursor" && redirectUriAllowed(APP_RETURN), "a listed app's own return address is allowed");
+    const refused = ["myapp://callback", "cursor://evil.example/oauth/callback", "cursor://anysphere.cursor-mcp/oauth/callback/more", `${APP_RETURN}?next=https://evil.example`, `${APP_RETURN}#f`, "cursor://user@anysphere.cursor-mcp/oauth/callback", "cursor://anysphere.cursor-mcp:8080/oauth/callback", "CURSOR://anysphere.cursor-mcp/oauth/callback", "cursor:anysphere.cursor-mcp/oauth/callback", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "vscode://x/y", "com.example.app:/oauth"];
+    ok(refused.every((u) => !redirectUriAllowed(u) && nativeAppReturn(u) === null), `an unlisted scheme, another host or path under a listed scheme, a query, a fragment, credentials or a port are refused (${refused.filter((u) => redirectUriAllowed(u)).join(" ") || "all"})`);
+    for (const u of ["myapp://callback", "cursor://evil.example/oauth/callback"]) {
+      const x = await reg({ redirect_uris: [REDIRECT, u], client_name: "x" });
+      ok(x.status === 400 && (await x.json()).error === "invalid_redirect_uri", `registration refuses ${u} even beside a web address`);
+    }
+    const appReg = await reg({ redirect_uris: [APP_RETURN, "http://localhost:8787/callback"], client_name: "Cursor" });
+    const app = await appReg.json();
+    ok(appReg.status === 201 && app.redirect_uris.includes(APP_RETURN), "a listed app registers its own return address beside its loopback one");
+    const q = (o) => `${B}/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id: app.client_id, redirect_uri: APP_RETURN, state: "st-app", code_challenge_method: "S256", code_challenge: createHash("sha256").update("v".repeat(43)).digest("base64url"), resource: `${SITE}/mcp/credits`, scope: "credits:spend", ...o })}`;
+    const noPkce = await fetch(q({ code_challenge_method: "plain" }), { redirect: "manual" });
+    ok(noPkce.status === 400 && !noPkce.headers.get("location"), "a listed app without PKCE S256 is refused on this site, like any client");
+    const other = await fetch(q({ redirect_uri: "cursor://anysphere.cursor-mcp/oauth/callback2" }), { redirect: "manual" });
+    ok(other.status === 400 && !other.headers.get("location"), "a listed scheme at an address the app did not register is never redirected to");
+    const a = await fetch(q({}), { redirect: "manual" });
+    const cookie = (a.headers.get("set-cookie") || "").split(";")[0];
+    const rid = new URL(a.headers.get("location") || "", B).searchParams.get("rid");
+    const pgA = await fetch(`${B}/oauth/consent?rid=${rid}`, { redirect: "manual", headers: { cookie } });
+    const cspA = pgA.headers.get("content-security-policy") || "", htmlA = await pgA.text();
+    ok(a.status === 303 && pgA.status === 200 && /form-action 'self' https:\/\/checkout\.stripe\.com cursor:;/.test(cspA) && !/ null/.test(cspA), "the consent page's form-action names the listed scheme, never a null origin");
+    ok(/the Cursor app on this device/.test(htmlA), "the consent page says the sign-in returns to the named app on this device");
+    const csrf = (/name="csrf" value="([^"]+)"/.exec(htmlA) || [])[1];
+    const deny = await fetch(`${B}/oauth/consent`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: SITE, "sec-fetch-site": "same-origin" }, body: new URLSearchParams({ rid, csrf, action: "deny" }).toString() });
+    const back = deny.headers.get("location") || "";
+    ok(deny.status === 303 && back.startsWith(`${APP_RETURN}?`) && new URL(back).searchParams.get("error") === "access_denied" && new URL(back).searchParams.get("state") === "st-app", `a declined sign-in returns to the app's own address with the state (${deny.status} ${back.slice(0, 60)})`);
+  }
   const cr = await (await reg({ redirect_uris: [REDIRECT, "http://localhost:6274/cb"], client_name: `Claude${String.fromCharCode(0x202e)} evil` })).json();
   ok(/^c_[0-9a-f]{32}$/.test(cr.client_id) && cr.token_endpoint_auth_method === "none" && cr.client_name === "Claude evil", "a public client is registered; control characters leave its name");
 
@@ -969,7 +1003,7 @@ try {
   ok(!c.json?.result?.isError, "a second call fits under the $0.01 cap");
   c = await call(T.access_token, "sql-guard", { sql: "SELECT 3" });
   const capText = c.json?.result?.content?.[0]?.text || "";
-  ok(c.json?.result?.isError && /daily spending cap is reached/.test(capText) && /\/credits\/account/.test(capText) && /Nothing was charged/.test(capText), "past the cap: a clear tool error with the balance page link, nothing charged");
+  ok(c.json?.result?.isError && /daily spending cap is reached/.test(capText) && /It resets at 00:00 UTC; raise the cap on your balance page/.test(capText) && /\/credits\/account/.test(capText) && /Nothing was charged/.test(capText), "past the cap: a clear tool error that says when the cap resets, with the balance page link, nothing charged");
   c = await call(T.access_token, "memory-read", { key: "k" });
   ok(c.json?.result?.isError && /wallet-identity bound/.test(c.json.result.content[0].text) && /Nothing was charged/.test(c.json.result.content[0].text), "an identity-bound route is refused under a grant");
   c = await call(T.access_token, "seller-payability", { url: "https://seller.example/api" });

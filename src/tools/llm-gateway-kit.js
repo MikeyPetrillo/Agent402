@@ -25,13 +25,14 @@
 // the stream finishes.) Streamed responses are not idempotency-replayable (the
 // cache hooks res.json only).
 
+import { patchFamilyOf, patchFamilyMost, imagePartsOf, partTokens, sentDetailOf, DETAILS, DEFAULT_DETAIL } from "./image-input-tokens.js";
 import { markAiVoice } from "../ai-voice.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
 import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS } from "../upstream-costs.js";
 export { OPENROUTER_ATTRIBUTION };
-import { meterMarkup, METER_FLOOR_USD, METER_MIN_SETTLE_USD, setMeterSentinel, recordStreamedUsage } from "../gateway-meter.js";
+import { meterMarkup, METER_MIN_SETTLE_USD, meteredQuoteRawUsd, setMeterSentinel, recordStreamedUsage } from "../gateway-meter.js";
 import { flattenNamespaceForChat } from "./tool-namespaces.js";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 // Static import (not agent-kit's lazy pattern): validateRequest must stay
 // synchronous because promptCacheKey — called from the pre-paywall cache
 // middleware — normalizes through it.
@@ -64,6 +65,7 @@ import { noteChatAttemptBound } from "../slow-paid-calls.js";
 import { cdnSyncLeftMs } from "../cdn-sync-window.js";
 import { audioProviderPolicy, AUDIO_ZDR_MODELS } from "../openrouter-audio-policy.js";
 import { admittedSpeechAdditions, speechMaxCharsFor } from "../speech-additions.js";
+import { liveSpeechHasVoice, guardSpeechLinks } from "../speech-live-voices.js";
 import { servedModelHeaders, logSpeechServed } from "../speech-served.js";
 import { cacheGet, cacheSet } from "../cache.js";
 import { unknownModelVerdict, isListedModel, contextTokensOf, listedModelsWithContext, MAX_SUGGESTIONS } from "../model-catalog.js";
@@ -82,129 +84,16 @@ export function bad(message, statusCode = 400) {
 }
 
 // ---------------------------------------------------------------------------
-// Stealth (cloaked) model listings - models a lab runs on OpenRouter under a
-// pseudonym while it collects real traffic. TWO properties follow from that,
-// and both are load-bearing here:
-//
-//   1. They are FREE (prompt/completion priced at 0 upstream) because the
-//      provider is paid in DATA: prompts and completions are logged and used
-//      by the lab. That is a disclosure obligation, not a footnote - the tier
-//      description says it plainly and `zdr:true` is REFUSED (we cannot honour
-//      zero-data-retention on a model whose whole deal is retention).
-//   2. They VANISH without notice when the lab unmasks the model. So the id
-//      must never be able to fail CI (scripts/test-gateway-model-ids.js treats
-//      STEALTH_MODEL_IDS as a loud warning, not a failure) and must never
-//      surface to a buyer as a 500.
-//
-// Vanish tolerance is two layers:
-//   • OX_ALPHA_ENABLED=off - synchronous operator kill switch, read when the
-//     catalog is built (server.js), same shape as OPENROUTER_TTS_ENABLED. The
-//     tier disappears from the catalog entirely on the next boot: no route, no
-//     402, no /v1/models entry, no /api/pricing row.
-//   • probeOxAlphaAvailability() - a single non-blocking boot read of the live
-//     OpenRouter catalog. If the id is GONE it logs loudly, drops the model
-//     from GET /v1/models, and makes the tier answer 503 before any upstream
-//     round-trip. @x402/express settles only a <400 response, so that 503 is
-//     never charged. It FAILS OPEN on an unreadable catalog (the boot
-//     /supported guard's lesson: our own egress being down is
-//     indistinguishable from an upstream deletion, and wiping a working tier
-//     on it would be self-inflicted).
-export const OX_MODEL = "stealth/ox-alpha";
-export const OX_ROUTE = "/v1/ox/chat/completions";
+// Stealth (cloaked) model listings: models a lab runs upstream under a
+// pseudonym, free while it collects traffic and withdrawn without notice. The
+// one tier that sold such a model (the Ox Alpha preview) is retired: its route
+// answers 410 with the replacement (src/retired-tools.js). No tier is a
+// stealth tier today; the list the live-catalog guard tolerates losing
+// (scripts/test-gateway-model-ids.js) is therefore empty, and the `stealth`,
+// `lockedModel`, `logsPrompts` and `available` tier fields stay for a tier
+// that declares them.
 /** Ids the live-catalog CI guard must tolerate losing. */
-export const STEALTH_MODEL_IDS = Object.freeze([OX_MODEL]);
-const OX_MODELS_CATALOG_URL = "https://openrouter.ai/api/v1/models";
-// Default OFF since 2026-09-03: stealth/ox-alpha has had no upstream endpoints
-// since early September (the boot probe 503s it; prod runs OX_ALPHA_ENABLED=OFF),
-// and a fresh self-host must not advertise a dead tier. "on" re-enables it if
-// the listing ever returns.
-const OX_ENABLED = () => String(process.env.OX_ALPHA_ENABLED || "off").toLowerCase() === "on";
-// Set true ONLY by a successful catalog read that did not list the id. An
-// unreadable catalog never sets it (fail open).
-let oxUpstreamMissing = false;
-export function oxAlphaAvailable() { return OX_ENABLED() && !oxUpstreamMissing; }
-export function _setOxUpstreamMissingForTest(v) { oxUpstreamMissing = !!v; oxPricing = null; }
-
-// --- upstream-price proof, for the free-trial exception -------------------
-// The trial path is otherwise limited to pure-CPU routes so a free call can
-// never give away upstream money. Offering a metered /v1 route there is only
-// safe while we can PROVE the upstream bill is $0 - and a stealth listing can
-// be repriced without notice, so this must FAIL CLOSED in every direction:
-//
-//   • before the first successful probe            -> false
-//   • probe errored / catalog unreadable           -> false once stale
-//   • the record is gone from the catalog          -> false (cleared)
-//   • pricing is anything other than "0" / "0"     -> false
-//
-// Only the most recent SUCCESSFUL read counts, and it must still be FRESH.
-// The probe runs hourly, so the default window tolerates two consecutive
-// failures before the trial switches itself off; a sustained outage closes it.
-// The comparison is on the RAW strings OpenRouter returns ("0"), then on the
-// parsed number, so neither "0.0000001" nor a non-numeric value can read as free.
-const OX_PRICING_MAX_AGE_MS = () => Number(process.env.OX_PRICING_MAX_AGE_MS) || 3 * 60 * 60_000; // call-time read
-let oxPricing = null; // { prompt, completion, checkedAt } from the last successful read, or null
-
-/** Last-seen upstream pricing for the stealth model: {prompt, completion,
- *  checkedAt} as reported by OpenRouter, or null when never read / the record
- *  is gone. For operator surfaces - it explains WHY the trial is or is not
- *  being offered. Never an assertion of freeness on its own; use
- *  oxUpstreamIsFree() for that. */
-/** Test seam: set the last-seen pricing directly, so a guard can prove the
- *  freeness check fails closed without reaching the network. */
-export const __oxTest = { setPricing(v) { oxPricing = v; } };
-
-export function oxUpstreamPricing() {
-  return oxPricing ? { ...oxPricing } : null;
-}
-
-/** True ONLY when the last successful catalog read saw stealth/ox-alpha priced
- *  at exactly 0 prompt AND 0 completion, and that reading is still fresh.
- *  False on any error, any missing record, any non-zero price, and before the
- *  first successful probe. */
-export function oxUpstreamIsFree() {
-  if (!oxPricing) return false;
-  if (!(Date.now() - oxPricing.checkedAt < OX_PRICING_MAX_AGE_MS())) return false;
-  const zero = (v) => (typeof v === "string" || typeof v === "number") && String(v).trim() !== "" && Number(v) === 0;
-  return zero(oxPricing.prompt) && zero(oxPricing.completion);
-}
-
-/** One-shot boot probe: is the stealth id still listed upstream? Returns true
- *  (live), false (gone - tier disabled in-process) or null (unreadable - left
- *  as-is). `fetchImpl` is the test seam. */
-export async function probeOxAlphaAvailability({ fetchImpl } = {}) {
-  const f = fetchImpl || globalThis.fetch;
-  try {
-    const res = await f(OX_MODELS_CATALOG_URL, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const j = await res.json();
-    // A catalog that shrinks below the floor is a READ FAILURE, not a verdict
-    // (same rule as the CI guard) - refuse to delist on it.
-    if (!Array.isArray(j?.data) || j.data.length < 100) throw new Error(`implausible catalog (${j?.data?.length} entries)`);
-    const record = j.data.find((m) => m?.id === OX_MODEL) || null;
-    const live = !!record;
-    oxUpstreamMissing = !live;
-    // Price proof rides the SAME read - no second network call. A successful
-    // read is the only thing that may set it, and a missing record clears it.
-    oxPricing = record
-      ? { prompt: record.pricing?.prompt, completion: record.pricing?.completion, checkedAt: Date.now() }
-      : null;
-    if (!live) {
-      console.warn(
-        `WARNING: ${OX_MODEL} is GONE from the live OpenRouter catalog. ${OX_ROUTE} now answers 503 ` +
-        "before any upstream call (a >=400 cancels settlement, so an x402 buyer is not charged) and the model is " +
-        "dropped from GET /v1/models. This is the EXPECTED end of a stealth listing: set OX_ALPHA_ENABLED=off " +
-        "to remove the route from the catalog on the next boot, or repoint the tier at the unmasked model id."
-      );
-    }
-    return live;
-  } catch (e) {
-    console.warn(
-      `WARNING: could not verify ${OX_MODEL} against the live OpenRouter catalog ` +
-      `(${String(e?.message || e).slice(0, 140)}) - leaving ${OX_ROUTE} exactly as it is (fail open).`
-    );
-    return null;
-  }
-}
+export const STEALTH_MODEL_IDS = Object.freeze([]);
 
 // ---------------------------------------------------------------------------
 // Auto tier — eval-ranked model routing. The buyer sends messages and NO
@@ -332,6 +221,9 @@ export const TIERS = {
     defaultModel: "openai/gpt-6-luna", // 2026-09-24: gpt-6-luna (live call at a 64-token budget, effort low, answered cleanly). Before that gpt-5.6-luna; gpt-4.1-nano retires 2026-10-23 (OpenAI deprecations, read 2026-08-28); luna is its named successor. served when the caller names no model (2026-08-28: 82 refusals in 30 days for a missing "model")
     route: "POST /v1/nano/chat/completions",
     price: 0.003,
+    // The settlement is a material share of this price: the clamp holds the
+    // worst case plus one settlement inside MARGIN x the price (marginBudgetUsd).
+    feeInMargin: true,
     priceSort: true, // cheapest provider under max_price (budget tier: price IS the product)
     reasoningDefault: "lowest", // see REASONING_MODELS: minimal/low effort unless the buyer asks
     maxInputChars: 12_000,
@@ -536,7 +428,7 @@ export const TIERS = {
     // A tier whose default model REASONS before it speaks (claude-opus-5) needs
     // room before the first visible token: on the Responses wire a hardcoded
     // 1,024 was consumed entirely by reasoning and our own documented example
-    // answered 502 (2026-09-02 audit). Same lever the ox tier already had.
+    // answered 502 (2026-09-02 audit). The same lever a locked-model tier uses.
     defaultMaxTokens: 4_096,
     maxPrice: { prompt: 20, completion: 100 }, // catastrophe bound above the priciest allowlisted model
     priority: true, // service_tier "priority" accepted and priced at PRIORITY_PRICE_FACTOR
@@ -629,62 +521,6 @@ export const TIERS = {
     // Every attempt re-runs the search, so a long chain failing AFTER the
     // search would bill it many times over. Two attempts bound it.
     maxAttempts: 2,
-  },
-  // Ox Alpha tier - ONE locked model (stealth/ox-alpha).
-  //
-  // Verified against the live OpenRouter catalog 2026-08-22: pricing
-  // prompt "0" / completion "0", context_length 1,048,576,
-  // max_completion_tokens 131,072, is_moderated false, modality
-  // text+image+video->text, reasoning {mandatory:true, default_enabled:true,
-  // supported_efforts:["max","high","low"], default_effort:"max"}.
-  //
-  // The provider logs prompts (see the STEALTH_MODEL_IDS note above). That is disclosed in
-  // the tool description, on /api/pricing, and on GET /v1/models, and `zdr` is
-  // refused here (logsPrompts below).
-  //
-  // Cost discipline WITHOUT a live price to clamp against: MODEL_COST prices
-  // it 0/0 so the margin clamp is a no-op, which means the ONLY
-  // thing standing between us and a surprise bill is `maxPrice` riding
-  // upstream as provider.max_price. It is set below every real model on
-  // OpenRouter on BOTH sides, so the day Ox Alpha stops being
-  // free, OpenRouter refuses the provider, the call surfaces as an upstream
-  // error (502), settlement is cancelled and nobody is charged. Fails closed,
-  // loudly, on the safe side. (scripts/test-ox-tier.js pins the worst case AT
-  // that bound under MARGIN x price, which is the bound the runtime clamp
-  // cannot compute while the list price is 0.)
-  //
-  // Reasoning: mandatory and default_effort "max", i.e. the model will happily
-  // spend an entire small budget thinking and answer nothing. Measured: a
-  // 32-token budget returned content:null + finish_reason "length"; an
-  // 800-token budget answered in ~10s. So (a) reasoningDefault "lowest" injects
-  // effort "low" (the lowest non-"none" effort it supports), (b) minTokens
-  // raises an absurdly small buyer budget to a floor that can actually answer,
-  // (c) defaultMaxTokens is generous when the buyer sends no cap, and (d)
-  // isEmptyLength still walks/502s if it produces nothing anyway - never a
-  // paid empty 200.
-  //
-  // maxTokens 8,000 is bounded by the 90s upstream timeout, not by cost: at
-  // the ~80 tok/s measured above, 8k output is already at that ceiling. A
-  // timeout is a 504, which cancels settlement.
-  //
-  // maxInputChars 80,000: the model's context is 1M TOKENS, but server.js's
-  // global express.json({limit:"100kb"}) rejects a bigger body first, so
-  // anything past ~90k chars is unreachable regardless (the same ceiling
-  // documented on the premium tier). Advertise what is actually servable.
-  "v1-chat-ox": {
-    route: `POST ${OX_ROUTE}`,
-    price: 0.002,
-    lockedModel: OX_MODEL,
-    stealth: true,
-    logsPrompts: true,          // provider retains prompts -> `zdr` is refused, not silently ignored
-    available: () => oxAlphaAvailable(),
-    reasoningDefault: "lowest", // -> effort "low"; default_effort "max" would eat the budget
-    maxInputChars: 80_000,
-    maxTokens: 8_000,
-    defaultMaxTokens: 4_096,    // generous default: a reasoning model needs room before it speaks
-    minTokens: 1_024,           // floor: below this the measured answer is empty + finish_reason "length"
-    maxPrice: { prompt: 0.005, completion: 0.005 }, // free today; ANY real price is refused upstream
-    prefixes: [OX_MODEL],
   },
 };
 
@@ -962,7 +798,7 @@ export const RETIRING_MODELS = Object.freeze({
   // id is still served as itself (flexEligible, reasoningProfile).
   "openai/gpt-5": { until: "2026-12-11", use: "openai/gpt-6.1-sol", asItselfUntil: true, keepOn: ["v1-chat-premium", "v1-chat-metered"] },
   "openai/gpt-5-mini": { until: "2026-12-11", use: "openai/gpt-6.1-terra", asItselfUntil: true },
-  "openai/gpt-5-nano": { until: "2026-12-11", use: "openai/gpt-6-luna", asItselfUntil: true, keepOn: ["v1-chat-nano", "v1-chat", "v1-chat-premium", "v1-chat-metered"], asItself: { flex: true, efforts: ["minimal", "low", "medium", "high"] } },
+  "openai/gpt-5-nano": { until: "2026-12-11", use: "openai/gpt-6-luna", asItselfUntil: true, keepOn: ["v1-chat-nano", "v1-chat", "v1-chat-premium", "v1-chat-metered"], asItself: { flex: true, efforts: ["minimal", "low", "medium", "high"], mandatory: true } },
   "openai/gpt-5-pro": { until: "2026-12-11", use: "openai/gpt-6.1-sol-pro", asItselfUntil: true },
   "openai/o3": { until: "2026-12-11", use: "openai/gpt-6.1-sol", asItselfUntil: true, keepOn: ["v1-chat-premium", "v1-chat-metered"] },
   "openai/o3-pro": { until: "2026-12-11", use: "openai/gpt-6.1-sol-pro", asItselfUntil: true },
@@ -1578,17 +1414,64 @@ export function cacheControlPref(input) {
 }
 
 export const MARGIN = 0.7;   // worst-case upstream bound, as a fraction of the tier price
+/** The clamp's budget for one call on a flat tier: MARGIN x the price, less
+ *  one facilitator settlement on a tier that holds the settlement inside that
+ *  share (`feeInMargin`: the nano tier, whose price is small enough that a
+ *  settlement is a material part of it). Owner decision 2026-12-02: no call
+ *  may cost more than the price at today's rates, the settlement included.
+ *  The fee comes from the private table (fees.settlementPerCall); without it
+ *  the budget is MARGIN x the price. */
+export const FIT_SUBSTITUTION_REASON = "the input leaves the requested model no room for an answer at this tier's price; the tier's default model served instead (send model_fallback:false to get the error instead)";
+export function marginBudgetUsd(tier) {
+  const base = tier.price * MARGIN;
+  if (tier.feeInMargin !== true) return base;
+  const fee = feeOf("settlementPerCall");
+  return Number.isFinite(fee) && fee > 0 ? Math.max(0, base - fee) : base;
+}
 const MIN_OUT_TOKENS = 64;   // a clamp below this is useless - reject with guidance instead
-const IMAGE_TOKENS = 1600;   // conservative flat per-image input estimate (high-detail tiling)
-// Per-model overrides (longest prefix wins). gpt-4o-mini counts image input
-// at many times the 4o token count (base + per-512px-tile, up to 8 tiles at
-// high detail = ~48k tokens), so the flat estimate badly under-counted it
-// (security review 2026-08-19). gpt-4.1-nano/mini use patch multipliers.
+const IMAGE_TOKENS = 1600;   // per-image input estimate where no row below names the model's family
+// One image's input tokens by model family (longest prefix wins): the most a
+// single image can cost on that family as this gateway sends it, from each
+// provider's own published image-input rules. Token counts, not prices.
+//   - Tile models (a base plus a count per 512 px tile, at most 8 tiles at
+//     high detail): the 4o and 4.1 base models, gpt-5 and o3 stay under the
+//     default; gpt-4o-mini counts each tile at many times that.
+//   - Patch models with a patch budget (32 px patches, a per-model
+//     multiplier): the budget times the multiplier, rounded up.
+//   - Models that read an image at up to 2,576 px on the long edge count up
+//     to 4,784 visual tokens for it; the earlier ones of that provider stop
+//     at 1,568.
+// A family with no row is estimated at the default.
+export const IMAGE_PATCH_BUDGET = 6_144;
+const patchTokens = (multiplier) => Math.ceil(IMAGE_PATCH_BUDGET * multiplier);
+const HIGH_RES_IMAGE_TOKENS = 4_784;
 const IMAGE_TOKENS_BY_MODEL = [
-  ["openai/gpt-4o-mini", 48_200],
-  ["openai/gpt-4.1-mini", 2_500],
+  ["openai/gpt-4o-mini", 2_833 + 8 * 5_667],
+  ["openai/gpt-4.1-mini", patchTokens(1.62)],
+  ["openai/gpt-4.1-nano", patchTokens(2.46)],
+  ["openai/gpt-5-mini", patchTokens(1.2)],
+  ["openai/gpt-5-nano", patchTokens(1.5)],
+  ["openai/o4-mini", patchTokens(1.72)],
+  // High-resolution image input is the provider's rule for every current
+  // model; the rows after this one name the earlier families that stop lower.
+  ["anthropic/", HIGH_RES_IMAGE_TOKENS],
+  ["anthropic/claude-3", IMAGE_TOKENS],
+  ["anthropic/claude-haiku-4", IMAGE_TOKENS],
+  ["anthropic/claude-sonnet-4", IMAGE_TOKENS],
+  ["anthropic/claude-opus-4", IMAGE_TOKENS],
+  ["anthropic/claude-opus-4.7", HIGH_RES_IMAGE_TOKENS],
+  ["anthropic/claude-opus-4.8", HIGH_RES_IMAGE_TOKENS],
 ];
+/** The family rows, for the guard that pins them to the published rules. */
+export const imageTokenRows = () => IMAGE_TOKENS_BY_MODEL.map(([prefix, tokens]) => ({ prefix, tokens }));
+export const DEFAULT_IMAGE_TOKENS = IMAGE_TOKENS;
 export function imageTokensFor(model) {
+  // A patch family with no budget at the provider's default level: the most
+  // one image costs when its level and size are not known (a wire that
+  // cannot name a level). A part whose level and size are known is priced by
+  // imageTokensOfBody below.
+  const family = patchFamilyOf(model);
+  if (family) return patchFamilyMost(family);
   const m = String(model || "");
   let best = null;
   for (const [prefix, tok] of IMAGE_TOKENS_BY_MODEL) if (m.startsWith(prefix) && (!best || prefix.length > best[0].length)) best = [prefix, tok];
@@ -1779,7 +1662,7 @@ export function stopServerToolsFor(body, tier) {
   if (!st.steps) return null;
   return [
     { type: "step_count_is", step_count: st.steps },
-    { type: "max_cost", max_cost_in_dollars: +(tier.price * MARGIN).toFixed(6) },
+    { type: "max_cost", max_cost_in_dollars: +marginBudgetUsd(tier).toFixed(6) },
   ];
 }
 
@@ -1927,17 +1810,58 @@ export function _clearQuoteWarm() { warmCounts.clear(); warmChars = 0; warmHits 
 // was a single quadratic chunk, 353 ms measured, on a default-on cache path.
 const countEmbeddingTokensBounded = (text) => countInPieces(countEmbeddingTokens, text);
 
+/** The image tokens of a body: on a patch family, each image part the body
+ *  holds at the level it is sent and, when the picture rides in the request,
+ *  its real size (src/tools/image-input-tokens.js); any image the body does
+ *  not hold as a part, and every image on another family, at the family's
+ *  figure. A part that names no level is priced at the provider's own size:
+ *  the wires that can name a level write the default into the part
+ *  (applyImageDetailDefault), so what is priced is always what is sent. */
+export function imageTokensOfBody(body, imageCount) {
+  const n = Math.max(0, Number(imageCount) || 0);
+  const family = patchFamilyOf(body?.model);
+  if (!family || !n) return n * imageTokensFor(body?.model);
+  const parts = imagePartsOf(body).slice(0, n);
+  let sum = 0;
+  for (const p of parts) sum += partTokens(family, p);
+  return sum + (n - parts.length) * patchFamilyMost(family);
+}
+/** Send every image part at exactly the level it is priced at, when the
+ *  model is a patch family: `image_url.detail` is the one level field, so a
+ *  part that names none there (or names null or an unknown value) is sent at
+ *  the default, and a block-level `detail` beside it is dropped, never sent
+ *  (sentDetailOf). Any other body is returned as it is. */
+const needsLevel = (b) => b?.type === "image_url" && b.image_url && typeof b.image_url === "object" && (!DETAILS.has(b.image_url.detail) || Object.hasOwn(b, "detail"));
+export function applyImageDetailDefault(model, messages) {
+  if (!patchFamilyOf(model) || !Array.isArray(messages)) return messages;
+  let changed = false;
+  const out = messages.map((m) => {
+    if (!Array.isArray(m?.content) || !m.content.some(needsLevel)) return m;
+    changed = true;
+    return { ...m, content: m.content.map((b) => {
+      if (!needsLevel(b)) return b;
+      const { detail: _blockLevel, ...rest } = b;
+      return { ...rest, image_url: { ...b.image_url, detail: sentDetailOf(b) || DEFAULT_DETAIL } };
+    }) };
+  });
+  return changed ? out : messages;
+}
+
 function estimateInputTokens(body, imageCount) {
   // Price the ENTIRE outbound body - messages, tools, response_format, stop
   // sequences - so a giant tool schema is input like any other input. Image
   // URLs are excluded from the text count (a data: URL is not prompt text)
-  // and billed flat per image instead. Exact-BPE via gpt-tokenizer (o200k),
+  // and billed per image at the model family's figure instead. Exact-BPE via gpt-tokenizer (o200k),
   // counted in bounded pieces (see countTokensBounded); deterministic, so the
   // prompt-cache key stays stable.
+  // The delivery switches (stream, stream_options) are no prompt text either:
+  // a streamed and an unstreamed request for the same answer quote the same.
   const probe = { ...body };
   delete probe.max_tokens;
+  delete probe.stream;
+  delete probe.stream_options;
   const text = JSON.stringify(probe, (k, v) => (k === "image_url" ? undefined : v));
-  return Math.ceil(countQuoteTokens(text) * TOKEN_SAFETY) + imageCount * imageTokensFor(body.model);
+  return Math.ceil(countQuoteTokens(text) * TOKEN_SAFETY) + imageTokensOfBody(body, imageCount);
 }
 
 /** The prompt size, in the upstream's own tokens, that picks a long-context
@@ -2079,7 +2003,7 @@ export function clampToMargin(body, tier, imageCount) {
   // per-call cap (maxQuoteUsd) is enforced in validateRequest instead.
   if (tier.metered) return;
   const { inUsd, fixedUsd, inTokens, cost, serverTools, outFactor } = worstCaseUpstreamCost(body, tier, imageCount);
-  const budgetUsd = tier.price * MARGIN;
+  const budgetUsd = marginBudgetUsd(tier);
   const n = body.n || 1;
   // A server-tool loop can produce a full output cap on every turn, so the
   // affordable output is divided by turns as well as by n. `turns` is 1 for
@@ -2098,20 +2022,20 @@ export function clampToMargin(body, tier, imageCount) {
   // a zero token rate - so that check is kept.
   if (!(cost.completion > 0)) {
     if (inUsd + fixedUsd > budgetUsd) {
-      throw bad(
+      throw Object.assign(bad(
         `Input is too large for "${body.model}" at this tier's price (est. ${inTokens} input tokens). ` +
         `Shrink the input, lower "n", or use a cheaper model${routeHint(" - GET /v1/models lists every model and its tier")}.`
-      );
+      ), { overBudget: true });
     }
     return inTokens;
   }
   const affordableOut = Math.floor(((budgetUsd - inUsd - fixedUsd) * 1e6) / cost.completion / n / turns / outFactor);
   if (affordableOut < MIN_OUT_TOKENS) {
-    throw bad(
+    throw Object.assign(bad(
       `Input is too large for "${body.model}" at this tier's price (est. ${inTokens} input tokens` +
       `${turns > 1 ? `, across up to ${turns} server-tool loop turns` : ""}). ` +
       `Shrink the input${turns > 1 ? ', drop the "tools" server-tool entries' : ""}, lower "n", or use a cheaper model${routeHint(" - GET /v1/models lists every model and its tier")}.`
-    );
+    ), { overBudget: true });
   }
   if (body.max_tokens > affordableOut) body.max_tokens = affordableOut;
   return inTokens;
@@ -2466,7 +2390,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   // honour it as the alias it is instead of silently defaulting the cap.
   const requestedMax = input.max_tokens != null ? input.max_tokens : input.max_completion_tokens;
   // `defaultMaxTokens` lets a tier whose model REASONS before it speaks hand
-  // out a bigger default than the historical 1024 (see v1-chat-ox).
+  // out a bigger default than the historical 1024.
   const tierDefaultMax = Math.min(tier.defaultMaxTokens || DEFAULT_MAX_TOKENS, tier.maxTokens);
   let maxTokens = requestedMax != null ? parseInt(requestedMax, 10) : tierDefaultMax;
   if (Number.isNaN(maxTokens) || maxTokens < 1) maxTokens = tierDefaultMax;
@@ -2474,7 +2398,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   // Output-token FLOOR, only on tiers that declare one. On a mandatory-
   // reasoning model, reasoning tokens are output tokens: a tiny budget is
   // spent thinking and the answer comes back empty with finish_reason
-  // "length" (measured on stealth/ox-alpha at 32 tokens). isEmptyLength
+  // "length" (measured on a reasoning-mandatory model at 32 tokens). isEmptyLength
   // already stops that becoming a paid empty 200 - it walks the chain and
   // ends in a 502 that cancels settlement - but a 502 is not a service. So
   // raise a too-small budget to a floor that can actually answer instead
@@ -2482,7 +2406,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   // and the margin clamp still runs afterwards on every tier).
   if (tier.minTokens && maxTokens < tier.minTokens) maxTokens = Math.min(tier.minTokens, tier.maxTokens);
 
-  const body = { model, messages, max_tokens: maxTokens };
+  const body = { model, messages: applyImageDetailDefault(model, messages), max_tokens: maxTokens };
   for (const k of PASSTHROUGH) if (input[k] !== undefined) body[k] = input[k];
   // Sampling knobs a model does not take. GPT-6 Astra lists neither
   // `temperature` nor `top_p` among its supported parameters and OpenRouter
@@ -2584,7 +2508,24 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   const serviceTier = validateServiceTier(input, tier);
   if (serviceTier) body.service_tier = serviceTier;
   cacheControlPref(input); // shape-validate only (400 on a bad value); the preference is call-time, not in the normalized body
-  if (clamp) clampToMargin(body, tier, totalImages);
+  // A tier that holds the settlement in its margin (feeInMargin, nano) never
+  // refuses a named model whose input leaves no affordable answer at the
+  // price: the tier's default model, which fits the tier's full caps, serves
+  // instead, disclosed in agent402_model_substituted. model_fallback:false
+  // keeps the refusal (the buyer asked for that model or nothing).
+  let fitSubstituted = null;
+  if (clamp) {
+    try { clampToMargin(body, tier, totalImages); }
+    catch (e) {
+      const fit = tier.feeInMargin === true && !defaultedModel && tier.defaultModel ? defaultModelFor(tier, paramCtx) : null;
+      const swap = e?.overBudget === true && fit && body.model !== fit && modelFallbackPref(input) !== false;
+      if (!swap) throw e;
+      fitSubstituted = body.model;
+      body.model = fit;
+      if (body.max_tokens === undefined || body.max_tokens > tier.maxTokens) body.max_tokens = tier.maxTokens;
+      clampToMargin(body, tier, totalImages);
+    }
+  }
   // The budget follows the clamped cap (fitBudgetBelowCap): the check above
   // read the buyer's cap, and the clamp may have lowered it under the budget.
   if (clamp && body.reasoning !== undefined) body.reasoning = fitReasoningToCap(body.reasoning, body.max_tokens);
@@ -2599,6 +2540,10 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   }
   if (defaultedModel) Object.defineProperty(body, "__defaultedModel", { value: defaultedModel, enumerable: false });
   if (substituted && body.model && !tier.lockedModel && !tier.router) Object.defineProperty(body, "__substitutedFrom", { value: substituted, enumerable: false });
+  if (fitSubstituted) {
+    Object.defineProperty(body, "__substitutedFrom", { value: fitSubstituted, enumerable: false, configurable: true });
+    Object.defineProperty(body, "__substitutedReason", { value: FIT_SUBSTITUTION_REASON, enumerable: false });
+  }
   return body;
 }
 
@@ -2771,28 +2716,33 @@ export const REASONING_MODELS = [
   // silently pulled in google/gemini-3.1-flash-lite-IMAGE, a different model
   // with a different effort set (caught by the live guard on first run).
   // gpt-5-nano's row is its RETIRING_MODELS asItself entry until 2026-12-11.
+  // `mandatory: true` marks a model the live catalog lists with reasoning
+  // mandatory: upstream refuses `reasoning: { enabled: false }` (and effort
+  // "none") with a 400, so a caller that wants the least reasoning sends the
+  // lowest listed effort instead (reasoningOffFor). The live guard holds the
+  // flag to the catalog's `mandatory` both ways.
   { prefix: "openai/gpt-5.6-", efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
   { id: "google/gemini-3.1-flash-lite", efforts: ["minimal", "low", "medium", "high"] },
-  { id: "google/gemini-3.5-flash-lite", efforts: ["minimal", "low", "medium", "high"] },
-  { id: "google/gemini-3.5-flash", efforts: ["minimal", "low", "medium", "high"] },
-  { id: "google/gemini-3.6-flash", efforts: ["minimal", "low", "medium", "high"] },
+  { id: "google/gemini-3.5-flash-lite", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
+  { id: "google/gemini-3.5-flash", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
+  { id: "google/gemini-3.6-flash", efforts: ["minimal", "low", "medium", "high"], mandatory: true },
   // Gemini 3.8 Flash and Gemini 4 Argon: reasoning MANDATORY, default effort
   // medium, no "minimal" (live catalog 2026-11-12).
-  { id: "google/gemini-3.8-flash", efforts: ["low", "medium", "high"] },
-  { id: "google/gemini-4-argon", efforts: ["low", "medium", "high"] },
+  { id: "google/gemini-3.8-flash", efforts: ["low", "medium", "high"], mandatory: true },
+  { id: "google/gemini-4-argon", efforts: ["low", "medium", "high"], mandatory: true },
   // Gemini 4 Carbon (low..high) and Hydrogen and Neon (low..xhigh): reasoning
   // MANDATORY, default effort medium (live catalog 2026-11-18).
-  { id: "google/gemini-4-carbon", efforts: ["low", "medium", "high"] },
-  { id: "google/gemini-4-hydrogen", efforts: ["low", "medium", "high", "xhigh"] },
-  { id: "google/gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"] },
+  { id: "google/gemini-4-carbon", efforts: ["low", "medium", "high"], mandatory: true },
+  { id: "google/gemini-4-hydrogen", efforts: ["low", "medium", "high", "xhigh"], mandatory: true },
+  { id: "google/gemini-4-neon", efforts: ["low", "medium", "high", "xhigh"], mandatory: true },
   // Gemini 3.1 Pro: reasoning MANDATORY, default effort medium, no "minimal"
   // (live catalog 2026-10-21). Pro injects "low"; premium leaves the model
   // default unless the call's budget is small (smallBudgetEffort).
-  { id: "google/gemini-3.1-pro-preview", efforts: ["low", "medium", "high"] },
+  { id: "google/gemini-3.1-pro-preview", efforts: ["low", "medium", "high"], mandatory: true },
   { id: "anthropic/claude-sonnet-5", efforts: ["low", "medium", "high", "xhigh", "max"] },
   // Claude Sonnet 5.5 (pro, via the claude-sonnet prefix): reasoning MANDATORY,
   // default effort high (live catalog 2026-09-29); pro injects "low".
-  { id: "anthropic/claude-sonnet-5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "anthropic/claude-sonnet-5.5", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // Claude Haiku 5.5 (base via the claude-haiku prefix, by its explicit id):
   // adaptive thinking, default effort medium, no "none" (live catalog
   // 2026-10-14, which lists default_effort but neither mandatory nor
@@ -2803,19 +2753,19 @@ export const REASONING_MODELS = [
   // Claude Opus 5.5: reasoning MANDATORY, default effort high (live catalog
   // 2026-09-24). Same treatment as opus-5: premium leaves the model default,
   // metered injects "low". Priced on the newer tokenizer (tokenizerFactor).
-  { id: "anthropic/claude-opus-5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "anthropic/claude-opus-5.5", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // GPT-6 Luna and Sol: reasoning default-on at medium, "none" supported
   // (live catalog 2026-09-24). Prefix rows cover the -pro twins.
   { prefix: "openai/gpt-6-luna", efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
   { prefix: "openai/gpt-6-sol", efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
   // gpt-6.1-sol and -pro: reasoning mandatory, no "none" (live catalog 2026-10-06).
-  { prefix: "openai/gpt-6.1-sol", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { prefix: "openai/gpt-6.1-sol", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // gpt-6.2-sol and -pro: reasoning mandatory, no "none" (live catalog 2026-11-18).
-  { prefix: "openai/gpt-6.2-sol", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { prefix: "openai/gpt-6.2-sol", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // gpt-6.1-terra: reasoning default-on at medium, "none" supported; its -pro
   // twin is mandatory with no "none" (live catalog 2026-11-01), so exact rows.
   { id: "openai/gpt-6.1-terra", efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
-  { id: "openai/gpt-6.1-terra-pro", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "openai/gpt-6.1-terra-pro", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // Kimi K3.1 Pro: reasoning default-on at "max", efforts none/low/high/max
   // (live catalog 2026-11-01). Without this row a small budget is spent
   // reasoning at "max" and comes back empty; pro injects "low".
@@ -2827,11 +2777,11 @@ export const REASONING_MODELS = [
   // max_tokens and bills the reasoning before it on top, as completion tokens
   // (metered usage 2026-10-11 to 10-12 reported up to 1.8x max_tokens), so
   // the worst case prices more than the cap (worstCaseUpstreamCost).
-  { id: "x-ai/grok-4.5", efforts: ["low", "medium", "high"], reasoningOutsideMaxTokens: true },
-  { id: "x-ai/grok-4.6", efforts: ["low", "medium", "high", "xhigh"], reasoningOutsideMaxTokens: true },
-  { id: "x-ai/grok-4.7", efforts: ["low", "medium", "high", "xhigh"], reasoningOutsideMaxTokens: true },
+  { id: "x-ai/grok-4.5", efforts: ["low", "medium", "high"], mandatory: true, reasoningOutsideMaxTokens: true },
+  { id: "x-ai/grok-4.6", efforts: ["low", "medium", "high", "xhigh"], mandatory: true, reasoningOutsideMaxTokens: true },
+  { id: "x-ai/grok-4.7", efforts: ["low", "medium", "high", "xhigh"], mandatory: true, reasoningOutsideMaxTokens: true },
   // qwen3.8-max-prime: reasoning MANDATORY, default effort xhigh (live 2026-09-24).
-  { id: "qwen/qwen3.8-max-prime", efforts: ["minimal", "low", "medium", "high", "xhigh"] },
+  { id: "qwen/qwen3.8-max-prime", efforts: ["minimal", "low", "medium", "high", "xhigh"], mandatory: true },
   // qwen4-max: reasoning default-on at "high", efforts none/low/high/xhigh
   // (live catalog 2026-11-18); base and metered inject "low".
   { id: "qwen/qwen4-max", efforts: ["none", "low", "high", "xhigh"] },
@@ -2846,34 +2796,28 @@ export const REASONING_MODELS = [
   // its RETIRING_MODELS entry). Claude Fable 5.1: adaptive thinking mandatory,
   // default effort high (live-read 2026-09-18). On the premium tier the policy
   // is "model", so nothing is injected; on metered ("lowest") they get "low".
-  { prefix: "openai/gpt-6.2-astra", efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "anthropic/claude-fable-5.1", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { prefix: "openai/gpt-6.2-astra", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
+  { id: "anthropic/claude-fable-5.1", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // Claude Fable 5.2: the same mandatory reasoning and efforts (live catalog 2026-11-12).
-  { id: "anthropic/claude-fable-5.2", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "anthropic/claude-fable-5.2", efforts: ["low", "medium", "high", "xhigh", "max"], mandatory: true },
   // DeepSeek V4.1 Flash: reasoning default-on at "high", efforts
   // none/low/high/max (live catalog 2026-11-12). The budget tiers inject "low",
   // which the direct upstream takes as is (DIRECT_REASONING).
   { id: "deepseek/deepseek-v4.1-flash", efforts: ["none", "low", "high", "max"] },
-  // stealth/ox-alpha: reasoning.mandatory true, default_effort "max" (live
-  // catalog 2026-08-22). Without this row defaultReasoningFor returns null,
-  // the model reasons at "max" by default and a small budget comes back empty
-  // (measured at 32 tokens). Supported efforts are exactly low/high/max - no
-  // "minimal", no "medium" - so "lowest" resolves to "low".
-  { id: "stealth/ox-alpha", efforts: ["low", "high", "max"] },
   // Muse Glimmer 30B: reasoning.mandatory true, default_effort medium, efforts
   // low/medium/high/xhigh (live catalog 2026-09-23). Without this row a small
   // budget is spent reasoning at "medium" and comes back empty.
-  { prefix: "meta/muse-glimmer", efforts: ["low", "medium", "high", "xhigh"] },
+  { prefix: "meta/muse-glimmer", efforts: ["low", "medium", "high", "xhigh"], mandatory: true },
   // Muse Spark: reasoning mandatory ("cannot be disabled" on effort none), no
   // reasoning block in the catalog, efforts minimal..xhigh accepted live
   // 2026-09-23. At 120 max_tokens "low" spent every token reasoning and came
   // back empty; "minimal" answered with 57 reasoning tokens.
-  { prefix: "meta/muse-spark", efforts: ["minimal", "low", "medium", "high", "xhigh"] },
+  { prefix: "meta/muse-spark", efforts: ["minimal", "low", "medium", "high", "xhigh"], mandatory: true },
   // Muse Spark Open: a separate listing under the same prefix; reasoning
   // mandatory, default effort medium, efforts low/medium/high/xhigh with no
   // "minimal" (live catalog 2026-10-15). The longer id wins over the prefix
   // row, so "lowest" resolves to "low" instead of an effort upstream refuses.
-  { id: "meta/muse-spark-open", efforts: ["low", "medium", "high", "xhigh"] },
+  { id: "meta/muse-spark-open", efforts: ["low", "medium", "high", "xhigh"], mandatory: true },
 ];
 export function reasoningRowMatches(row, id) {
   const m = String(id || "").toLowerCase();
@@ -2883,7 +2827,7 @@ export function reasoningRowMatches(row, id) {
 /** REASONING_MODELS plus an exact row for each retiring id still served as
  *  itself whose RETIRING_MODELS `asItself.efforts` is set. */
 export function reasoningRows() {
-  const pending = pendingAsItself().filter(([, e]) => Array.isArray(e.asItself.efforts)).map(([id, e]) => ({ id, efforts: e.asItself.efforts }));
+  const pending = pendingAsItself().filter(([, e]) => Array.isArray(e.asItself.efforts)).map(([id, e]) => ({ id, efforts: e.asItself.efforts, ...(e.asItself.mandatory === true ? { mandatory: true } : {}) }));
   return pending.length ? [...REASONING_MODELS, ...pending] : REASONING_MODELS;
 }
 export function reasoningProfile(model) {
@@ -2895,6 +2839,16 @@ export function reasoningProfile(model) {
     if (!best || len > best.len) best = { ...row, len };
   }
   return best;
+}
+/** The `reasoning` field that asks a model for the least reasoning it
+ *  allows: `{ enabled: false }` where reasoning can be switched off (no
+ *  table row, or a row not flagged `mandatory`), else the lowest effort the
+ *  row lists (Claude Opus 5.5 refuses `enabled: false` with a 400: "Reasoning
+ *  is mandatory for this endpoint and cannot be disabled"). */
+export function reasoningOffFor(model) {
+  const prof = reasoningProfile(model);
+  if (!prof?.mandatory) return { enabled: false };
+  return { effort: lowestEffortFor(model) };
 }
 /** The effort a "model"-policy tier (premium) asks for when a call's output
  *  budget is below the room the tier itself gives a reasoning model
@@ -3038,7 +2992,7 @@ export function recoveryRunAffordable(probe, tier, imageCount, spentUsd, quotedU
     let quote;
     try { quote = meteredQuoteFromNormalized(probe, imageCount); } catch { return false; }
     budget = Number.isFinite(quotedUsd) && quotedUsd > 0 ? Math.min(quotedUsd, quote) : quote;
-  } else budget = tier.price * MARGIN;
+  } else budget = marginBudgetUsd(tier);
   const known = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
   const spent = (known(spentUsd) ? spentUsd : worst) + (known(priorSpentUsd) ? priorSpentUsd : worst);
   return spent + worst <= budget;
@@ -3140,7 +3094,7 @@ export function setReasoningAdjustedHeader(res, note) {
 /** Per-buyer identity for OpenRouter's `user` field. OpenRouter scopes provider
  *  abuse/policy blocks to this id; without it every request rides the
  *  ACCOUNT identity, so one abusive buyer could get the whole gateway
- *  provider-blocked. Derived, never raw: sha256 of the x402 payer (the signed
+ *  provider-blocked. Derived, never raw: a keyed HMAC of the x402 payer (the signed
  *  EIP-3009 `from`, same source as src/payer.js) or, when no payer is readable
  *  (SVM/Stellar payloads, MPP `Authorization: Payment` credentials), of the
  *  gate credential itself. Null for non-HTTP callers. Injected at call time
@@ -3169,10 +3123,17 @@ export function upstreamUserId(req) {
   // way to recover which wallet each request belongs to. Keyed, it still groups
   // a buyer's calls for provider policy while carrying no recoverable identity.
   // Call-time only and never part of a cache key, so changing it is inert.
-  const idSecret = process.env.TELEMETRY_ID_SECRET || process.env.POW_SECRET || process.env.MPP_SECRET_KEY || "";
-  return idSecret
-    ? `a402:${createHmac("sha256", idSecret).update(basis).digest("hex").slice(0, 32)}`
-    : `a402:${createHash("sha256").update(basis).digest("hex").slice(0, 32)}`;
+  // Never an unkeyed hash: with no id secret set, the key is a random one this
+  // process makes once, so the id still groups a buyer's calls but changes on
+  // every restart (and differs between replicas) and maps back to nothing.
+  return `a402:${createHmac("sha256", upstreamIdSecret()).update(basis).digest("hex").slice(0, 32)}`;
+}
+let processIdSecret = null;
+function upstreamIdSecret() {
+  const configured = process.env.TELEMETRY_ID_SECRET || process.env.POW_SECRET || process.env.MPP_SECRET_KEY || "";
+  if (configured) return configured;
+  if (!processIdSecret) processIdSecret = randomBytes(32);
+  return processIdSecret;
 }
 
 /** The upstream usage fields that are a bill (cost, its breakdown, BYOK
@@ -4489,8 +4450,11 @@ export function speechAdditions() {
  *  OpenAI name → mapped; the link's own native id → itself; another link's
  *  native id (chain walked past its model) → this link's alloy; a retired
  *  MAI-Voice-2 id → its 2.1 speaker on a MAI link (legacyVoices). */
+// A model's own voice: in its table, or named for it by the fresh live list
+// (src/speech-live-voices.js), which may be ahead of the table.
+const speechHasVoice = (entry, voice) => entry.voices.has(voice) || liveSpeechHasVoice(entry.id, voice);
 function speechVoiceFor(entry, requested) {
-  return entry.map[requested] || (entry.voices.has(requested) ? requested : entry.legacyVoices?.[requested] || entry.map.alloy);
+  return entry.map[requested] || (speechHasVoice(entry, requested) ? requested : entry.legacyVoices?.[requested] || entry.map.alloy);
 }
 
 /** A served model's id, with its own character cap where it is under the route's. */
@@ -4537,10 +4501,10 @@ export function validateSpeechRequest(input, req = null) {
     chain = [hit, ...SPEECH_MODELS.filter((e) => e !== hit)];
   }
   const voice = input.voice === undefined ? "alloy" : String(input.voice);
-  if (!OPENAI_SPEECH_VOICES.includes(voice) && !SPEECH_MODELS.some((e) => e.voices.has(voice) || e.legacyVoices?.[voice])) {
+  if (!OPENAI_SPEECH_VOICES.includes(voice) && !SPEECH_MODELS.some((e) => speechHasVoice(e, voice) || e.legacyVoices?.[voice])) {
     // A voice only a named model has is spoken only by that model: no chain
     // link carries it, so without the model named it would be dropped.
-    const owner = additions.find((e) => e.voices.has(voice));
+    const owner = additions.find((e) => speechHasVoice(e, voice));
     if (!owner) throw bad(`"voice" must be an OpenAI voice name (${OPENAI_SPEECH_VOICES.join(", ")}) or a native voice id from GET /v1/models`);
     if (chain[0] !== owner) throw bad(`"voice" ${voice} is a voice of ${owner.id}: name that model in "model" to use it`);
   }
@@ -4564,14 +4528,17 @@ export function validateSpeechRequest(input, req = null) {
   }
   // Our data policy (src/openrouter-audio-policy.js): data_collection deny on
   // every link, zdr on the links whose every endpoint is ZDR.
-  const bodies = chain.map((entry) => ({
+  // The live list's guard (src/speech-live-voices.js): a link the fresh list
+  // says cannot speak this call is left out; with no fresh list, or when it
+  // would leave none, the walk is the tables' own.
+  const bodies = guardSpeechLinks(chain.map((entry) => ({
     model: entry.id,
     input: text,
     voice: speechVoiceFor(entry, voice),
     response_format: format,
     ...(input.speed !== undefined ? { speed: Number(input.speed) } : {}),
     provider: audioProviderPolicy(entry.id, { zdr }),
-  }));
+  })));
   // `requested`: the model the buyer named (null: none), read back against
   // the model that served (X-Agent402-Model-Fallback, src/speech-served.js).
   return { bodies, contentType: SPEECH_FORMATS[format], requested: named };
@@ -4647,7 +4614,8 @@ async function speechHandler(input, req) {
 }
 
 /** Image blocks in a validated messages array — the margin clamp bills each
- *  a flat IMAGE_TOKENS, so the failover re-clamp needs the same count. */
+ *  at its model family's figure (imageTokensFor), so the failover re-clamp
+ *  needs the same count. */
 function countImages(messages) {
   let images = 0;
   for (const m of Array.isArray(messages) ? messages : []) {
@@ -4851,6 +4819,7 @@ function makeHandler(routeTier) {
       const price = directPriceDecision(outbound.model, { inputTokens, outputTokens: plan.body.max_tokens, maxPrice: outbound.provider?.max_price });
       if (!price.go) { noteDirectSkip(price.skip); return false; }
       if (price.probe) noteDirectSkip("measure_probe_sent");
+      if (price.admitted) noteDirectSkip("measure_admit_sent");
       if (!directShareDraw(directCfg)) { noteDirectSkip("share"); return false; }
       const grant = directBreakerTake();
       if (!grant) { noteDirectSkip("breaker_open"); return false; }
@@ -5040,7 +5009,7 @@ function makeHandler(routeTier) {
         // The buyer's reasoning setting was lowered to leave room for the
         // answer (before the call, or on the one recovery try): say so.
         if (reasoningAdjusted && data && typeof data === "object") data.agent402_reasoning_adjusted = reasoningAdjusted;
-        if (body.__substitutedFrom) data.agent402_model_substituted = { requested: body.__substitutedFrom, served: body.model, reason: "the requested model is retired upstream; its named successor served instead" };
+        if (body.__substitutedFrom) data.agent402_model_substituted = { requested: body.__substitutedFrom, served: body.model, reason: body.__substitutedReason || "the requested model is retired upstream; its named successor served instead" };
         else { const sub = availabilitySubstitution(body.model, model); if (sub) data.agent402_model_substituted = sub; }
         // Served under another flat tier's config at that tier's price: say
         // which, beside the standard `model` field (additive, non-stream).
@@ -5099,7 +5068,8 @@ function meteredQuoteFromNormalized(body, imageCount) {
   const markup = meterMarkup();
   if (markup == null || !upstreamCostsLoaded()) return TIERS["v1-chat-metered"].maxQuoteUsd;
   const wc = worstCaseUpstreamCost(body, TIERS["v1-chat-metered"], imageCount);
-  const raw = Math.max(METER_MIN_SETTLE_USD, wc.totalUsd * markup + METER_FLOOR_USD);
+  const raw = meteredQuoteRawUsd(wc.totalUsd * markup);
+  if (raw == null) return TIERS["v1-chat-metered"].maxQuoteUsd;
   return Math.ceil(raw * 1e6) / 1e6; // round UP to a micro-dollar: never quote below the arithmetic
 }
 /** Metered quote for an already-validated PROBE (a body shaped the way
@@ -5158,7 +5128,7 @@ export function meteredHintFor(normalizedBody, tierSlug, imageCount = 0) {
     endpoint: metered.route.split(" ")[1],
     wouldHaveCostUsd: quote,
     youPaidUsd: flat,
-    note: "The same request on the metered route is quoted from its own body: an x402 exact payer pays that quote, an upto or credits payer settles actual usage under it, and a card payment adds the processor fee. Point your SDK's base URL at /v1/metered to use it.",
+    note: "The same request on the metered route is quoted from its own body: an x402 exact payer pays that quote, an upto payer settles actual usage plus the per-request fixed part the quote carries, a credits key is debited actual usage, and a card payment adds the processor fee. Point your SDK's base URL at /v1/metered to use it.",
   };
 }
 
@@ -5232,7 +5202,7 @@ export const LLM_GATEWAY_TOOLS = [
     // A one-token call, quoted at the list price; the keep-alive buys it.
     fromInput: { messages: [{ role: "user", content: "hi" }], max_tokens: 1 },
     description:
-      `OpenAI-compatible chat completions priced per request from the request itself. The 402 quotes the input, estimated from its tokens with headroom, plus your max_tokens, from $${METER_MIN_SETTLE_USD} up to a $${METERED_MAX_QUOTE_USD} per-call cap. Any model from the flat tiers (GET /v1/models). Pay the quote over x402 exact, or authorize it as a ceiling over upto and settle actual usage. Set max_tokens to what you need: it is what you pay for.${METERED_DEFAULT_NOTE ? ` ${METERED_DEFAULT_NOTE}` : ""}`,
+      `OpenAI-compatible chat completions priced per request from the request itself. The 402 quotes the input, estimated from its tokens with headroom, plus your max_tokens, from $${METER_MIN_SETTLE_USD} up to a $${METERED_MAX_QUOTE_USD} per-call cap. Any model from the flat tiers (GET /v1/models). Pay the quote over x402 exact, or authorize it as a ceiling over upto and settle actual usage plus the per-request fixed part the quote carries. Set max_tokens to what you need: it is what you pay for.${METERED_DEFAULT_NOTE ? ` ${METERED_DEFAULT_NOTE}` : ""}`,
     tags: [...["llm", "ai", "inference", "chat", "gateway", "openai-compatible"], "metered", "pay-per-token"],
     discovery: { bodyType: "json", input: { model: "openai/gpt-6-luna", messages: [{ role: "user", content: "Reply with exactly: OK" }], max_tokens: 5 }, inputSchema: INPUT_SCHEMA, output: { example: { ...EXAMPLE_OUT, model: "openai/gpt-6-luna" } } },
     handler: makeHandler("v1-chat-metered"),
@@ -5282,44 +5252,6 @@ export const LLM_GATEWAY_TOOLS = [
       output: { example: { ...EXAMPLE_OUT, agent402_router: { category: "general", quality: "balanced", served: "openai/gpt-5.6-luna" } } },
     },
     handler: makeHandler("v1-chat-grounded"),
-  },
-  {
-    route: `POST ${OX_ROUTE}`,
-    name: "Chat completions - Ox Alpha (stealth preview, prompts shared)",
-    slug: "v1-chat-ox",
-    category: "llm",
-    price: "$0.002",
-    description:
-      "OpenAI-compatible chat completions served by Ox Alpha (stealth/ox-alpha), a reasoning model with a 1,048,576-token " +
-      "context window. FREE TO USE while the model's own upstream is free: add ?trial=1 and no wallet, key or signup is "
-      + "needed (a per-client allowance, and the response says how much is left). $0.002 per call in USDC over x402 when "
-      + "you want it without an allowance. The model is locked to this route " +
-      "(sending a different model returns a 400 naming its tier). Reasoning is always on; the gateway sets effort \"low\" " +
-      "by default and you can raise it with reasoning.effort (\"low\", \"high\" or \"max\"). Text and image input, up to " +
-      "80,000 chars per request (the HTTP body limit, not the model's context) and 8,000 output tokens. Streaming " +
-      "supported (stream: true). " +
-      "PROMPTS ARE SHARED WITH THE MODEL PROVIDER: this is a stealth (cloaked) preview listing, served at no upstream " +
-      "cost in exchange for the provider RETAINING and reviewing the prompts and completions sent through it. Do not send " +
-      "confidential or personal data on this route; zdr:true is refused here and works on every priced tier instead. " +
-      "The model can also be withdrawn by its provider at any time, at which point this route answers 503 (never a charge).",
-    tags: [...SHARED_TAGS, "reasoning", "long-context", "stealth", "preview", "prompts-shared"],
-    discovery: {
-      bodyType: "json",
-      input: { messages: [{ role: "user", content: "Reply with exactly: OK" }], max_tokens: 1024 },
-      inputSchema: {
-        properties: {
-          messages: INPUT_SCHEMA.properties.messages,
-          model: { type: "string", description: `Optional - locked to ${OX_MODEL}; any other value is a 400 naming the tier that serves it.` },
-          max_tokens: { type: "number", description: "Output token cap (default 4096, floor 1024, tier maximum 8000). Reasoning tokens count against it, which is why the floor exists." },
-          reasoning: { type: "object", description: 'Optional - {effort: "low"|"high"|"max"}. Defaults to "low" so the budget is not spent thinking. This model always reasons; "none"/"minimal"/"medium" are not supported by it.' },
-          cache_control: INPUT_SCHEMA.properties.cache_control,
-          max_completion_tokens: INPUT_SCHEMA.properties.max_completion_tokens,
-        },
-        required: ["messages"],
-      },
-      output: { example: { ...EXAMPLE_OUT, model: OX_MODEL } },
-    },
-    handler: makeHandler("v1-chat-ox"),
   },
   {
     route: "POST /v1/chat/completions",
@@ -5502,7 +5434,7 @@ export function modelsList() {
   const data = [];
   for (const [slug, tier] of Object.entries(TIERS)) {
     // A tier whose upstream model has been withdrawn stops being advertised
-    // here within seconds of boot (see probeOxAlphaAvailability) - /v1/models
+    // here (its `available()` reads false) - /v1/models
     // is the machine-readable surface agents pick models from, and pointing
     // one at a dead id is the exact class the live-catalog CI guard exists for.
     if (typeof tier.available === "function" && !tier.available()) continue;

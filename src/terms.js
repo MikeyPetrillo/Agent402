@@ -1,6 +1,7 @@
 // Terms of Service — a stable, public ToS URL is a submission requirement for
 // the Anthropic connector directory. Kept short and honest: a no-account,
 // open-source, pay-per-call tool service.
+import { AGE_SENTENCE } from "./eligibility-copy.js";
 import { taskRetentionPublic } from "./mcp-tasks.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { legalSummaryBox, legalJumpList, LEGAL_SUMMARY_CSS } from "./legal-summary.js";
@@ -8,7 +9,7 @@ import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 
 import { REPO_URL } from "./repo-link.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
-import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate } from "./credits-sales.js";
+import { CREDITS_INACTIVE_SENTENCE, creditsSalesEnabled, creditsHoldersServed, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate } from "./credits-sales.js";
 import { answerShareEnabled, sharePagesMayBeLive } from "./answer-share.js";
 import { publicIndexTermsText, withPublicIndexDate } from "./facilitator-public-index.js";
 import { referralOffered } from "./referral-gate.js";
@@ -58,6 +59,9 @@ const FRAUD_WARNING_RULE = `A key whose payment the card network reports as poss
 export function termsPage(baseUrl) {
   // Prepaid credits wording follows the sales switch and the purchase limit.
   const creditsOnSale = creditsSalesEnabled();
+  // The refund terms a key already sold carries: kept while winding down,
+  // when nothing new is sold (src/credits-sales.js creditsHoldersServed).
+  const creditsHeld = creditsHoldersServed();
   const connectorOn = creditsConnectorOn();
   const creditsLimitUsd = (creditsDailyMaxCents() / 100).toLocaleString("en-US");
   const creditsCapUsd = (creditsBalanceMaxCents() / 100).toLocaleString("en-US");
@@ -100,7 +104,8 @@ catalog tools marked model-backed (reports, research, summaries, speech, transcr
 you use them, you also agree to the following:</p>
 <ul>
   <li><b>Provider terms:</b> your use of a model's output is also governed by the usage policies and terms of the
-  provider whose model produced it, including <a href="https://openai.com/policies/usage-policies/" rel="noopener">OpenAI's usage policies</a>
+  provider whose model produced it, including <a href="https://openai.com/policies/usage-policies/" rel="noopener">OpenAI's usage policies</a>,
+  <a href="https://www.anthropic.com/legal/aup" rel="noopener">Anthropic's usage policy</a>
   and the <a href="https://openrouter.ai/docs/features/provider-routing#terms-of-service" rel="noopener">model terms listed by OpenRouter</a>
   for the models served through it. Where those terms limit the use of output more than these terms do, they apply.</li>
   <li><b>No competing models:</b> don't use outputs to develop, train or improve an AI model that competes with the
@@ -166,7 +171,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <section>
 <div class="tm-eyebrow">$ GET /terms</div>
 <h1 class="tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-01.</p>
+<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-02.</p>
 <!--lg-top-->
 </section>
 
@@ -175,7 +180,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <p>Agent402 provides web tools that clients - human-operated or autonomous agents - call over HTTP.
 By using the service, including programmatically via the x402 payment protocol or the MCP connector,
 you agree to these terms. If you operate an agent that uses the service, you are responsible for that
-agent's use. You must be at least 18, able to form a binding contract, not barred from receiving
+agent's use. You must be able to form a binding contract, not barred from receiving
 services under U.S. or other applicable law, and not located in an embargoed jurisdiction or listed on
 any U.S. government sanctions list. The service is
 <a href="${REPO_URL}" rel="noopener">open source</a>; these terms cover the hosted instance at agent402.tools.
@@ -186,7 +191,7 @@ If you do not agree to these terms, do not use the service.</p>
   <li><b>Utility tools:</b> small web tools that run as code. A pure-computation tool returns the same output for the same input; a live-data tool returns what its source reports at the time of the call. No language model writes a utility tool's answer. Where the router or the Decide planner chooses which tool to run, a judgment model can make that choice.</li>
   <li><b>AI gateway:</b> the <code>/v1</code> endpoints (chat in the OpenAI, Anthropic and Gemini wire formats, embeddings, image generation, speech and transcription) are our gateway service: each call runs on a <b>third-party AI model</b>, the one its tier serves (on embeddings, the model the request names); a call on a chat tier falls back to the next model on that tier when one fails; and each call is priced before it runs (a flat tier price, or a quote from the request on the metered routes). We use providers such as OpenAI and models served via OpenRouter. A small number of catalog tools use the same models. Outputs on these paths are generated by those models from the inputs you send.</li>
   <li><b>Report products and monitors:</b> finished, cited reports (company dossier, 13F fund report, insider flow, domain security audit, FDA recall, deep research and others) sold per run to agents over x402/MPP and to people by card at <a href="/reports">/reports</a>, and <b>monitors</b> - recurring subscriptions at <a href="/monitors">/monitors</a> that re-run a report when its subject changes and email the result. Reports are produced with third-party AI models from public sources named in the report; they are information, not professional, legal, financial, investment, or medical advice.</li>
-  <li><b>Prepaid credits:</b> a card prepayment for Agent402's own services, for business and developer use, spent per call at list price through a bearer key. ${creditsOnSale ? `Credits are sold by card in fixed packs at <a href="/credits">/credits</a>. Each purchase issues a new key, and a balance can then be topped up with more packs from its balance page, so no key holds more than $${creditsCapUsd}: a top-up that would take a balance past it is refused before you pay, with the room left stated. You buy and manage credits signed in at <a href="/credits/account">/credits/account</a> with your email: a code we email you (or the link beside it), valid once for ${signInLifeWords()}. A purchase belongs to that email. There you see each balance and its history, top it up, set daily and per-call spending limits, ask for the unspent balance back, issue a new key for a lost one, or revoke a key; a new key replaces the old one, which stops working at once, and keeps the balance and its history. Anyone holding a key can revoke it with <code>POST /api/credits/revoke</code> without spending it. We may decline a purchase, and refund it in full, to protect buyers and the service. A key whose payment is disputed is frozen while the dispute is open, and the dispute's outcome, decided by the card network and reported by Stripe, settles what goes back to the card. ${FRAUD_WARNING_RULE}` : "Prepaid credits are not currently sold; keys already issued keep working."} Credits are not money, a deposit, a gift card or a payment account: they cannot be cashed out (except as described below or where the law requires), transferred, resold, or used to pay anyone other than Agent402. Routes that buy from an outside seller with our wallet are paid with a wallet, not with credits. Agent402 is the seller of every answer it sells; the providers and sellers we buy from are our vendors.${connectorOn ? ` Whoever holds the key can spend the balance, so keep it secret. An app you connect at <code>${CREDITS_CONNECTOR_PATH}</code>, after signing in with the email that holds the balance, can also spend it, up to the daily cap you set for that app; you are responsible for the apps you connect, and you change a cap or disconnect an app on the balance page at any time.` : " The key is the only credential: whoever holds it can spend the balance, so keep it secret."} Credits never expire and carry no fees.</li>
+  <li><b>Prepaid credits:</b> a card prepayment for Agent402's own services, for business and developer use, spent per call at list price through a bearer key. ${creditsOnSale ? `Credits are sold by card in fixed packs at <a href="/credits">/credits</a>. Each purchase issues a new key, and a balance can then be topped up with more packs from its balance page, so no key holds more than $${creditsCapUsd}: a top-up that would take a balance past it is refused before you pay, with the room left stated. You buy and manage credits signed in at <a href="/credits/account">/credits/account</a> with your email: a code we email you (or the link beside it), valid once for ${signInLifeWords()}. A purchase belongs to that email. There you see each balance and its history, top it up, set daily and per-call spending limits, ask for the unspent balance back, issue a new key for a lost one, or revoke a key; a new key replaces the old one, which stops working at once, and keeps the balance and its history. Anyone holding a key can revoke it with <code>POST /api/credits/revoke</code> without spending it. We may decline a purchase, and refund it in full, to protect buyers and the service. A key whose payment is disputed is frozen while the dispute is open, and the dispute's outcome, decided by the card network and reported by Stripe, settles what goes back to the card. ${FRAUD_WARNING_RULE}` : "Prepaid credits are not currently sold; keys already issued keep working."} Credits are not money, a deposit, a gift card or a payment account: they cannot be cashed out (except as described below or where the law requires), transferred, resold, or used to pay anyone other than Agent402. Routes that buy from an outside seller with our wallet are paid with a wallet, not with credits. Agent402 is the seller of every answer it sells; the providers and sellers we buy from are our vendors.${connectorOn ? ` Whoever holds the key can spend the balance, so keep it secret. An app you connect at <code>${CREDITS_CONNECTOR_PATH}</code>, after signing in with the email that holds the balance, can also spend it, up to the daily cap you set for that app; you are responsible for the apps you connect, and you change a cap or disconnect an app on the balance page at any time.` : " The key is the only credential: whoever holds it can spend the balance, so keep it secret."} Credits never expire and carry no fees. <span id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</span></li>
   <li>${creditsOnSale ? "No account is needed to call the tools; prepaid credits are bought and managed signed in by email at /credits/account." : "No account."} Access is by paying per call (USDC/USDG via the x402 protocol or MPP; prices at <a href="/pricing">/pricing</a>), by card (Stripe Checkout, for reports and monitors${creditsOnSale ? ", and for prepaid credits" : ""}), or, on the pure-CPU tools, by solving a proof-of-work challenge or through the limited free trial where it is offered (<code>?trial=1</code> on the call, capped per client). The hosted MCP connector runs the pure-CPU tools free, rate-limited${connectorWire ? `, and a wallet can pay the other tools through it in the call, over ${connectorWire}` : ""}.</li>
   <li>Provided <b>"as is", without warranty</b> of any kind. We do not guarantee availability, fitness for a particular purpose, or that any tool or generated output will be error-free or accurate.</li>
 </ul>
@@ -196,8 +201,8 @@ If you do not agree to these terms, do not use the service.</p>
   <li>You must be <b>18 or older</b> (or the age of majority where you live, if higher) to use the service or buy anything on it. The service is not directed at children, and we do not knowingly collect anything from anyone under 13.</li>
   <li>Don't use the service to break the law, infringe others' rights, or attack the service or third parties (e.g. using the URL-fetching tools against targets you don't control).</li>
   <li>Don't attempt to bypass rate limits, payment, or the proof-of-work gate, or to disrupt availability for others.</li>
-  <li><b>Generative paths:</b> don't use the AI gateway or any generative tool to create or attempt to create: child sexual abuse material (zero tolerance: we block the wallet); non-consensual intimate imagery or sexual content depicting real people; content that impersonates a real person to deceive; material that infringes others' intellectual-property rights; or content whose creation or distribution is otherwise illegal in your jurisdiction or ours.</li>
-  <li>Traffic through the AI gateway is also subject to the <b>usage policies of the upstream model providers</b> (including OpenAI's usage policies and the terms of OpenRouter and the model operators it serves). Those providers apply their own safety filtering and may refuse requests; their policies apply to your use through us. The GPT Image tools (image-gen, image-gen-hd and image-gen-premium) ask the provider for its less restrictive filtering level by default, and a caller may choose its stricter level; the provider's usage policies apply at either level. Don't attempt to circumvent, probe, or disable that safety filtering.</li>
+  <li><b>Generative paths:</b> don't use the AI gateway or any generative tool to create or attempt to create: child sexual abuse material (zero tolerance: we block the wallet and report it to the National Center for Missing &amp; Exploited Children); non-consensual intimate imagery or sexual content depicting real people; content that impersonates a real person to deceive; material that infringes others' intellectual-property rights; or content whose creation or distribution is otherwise illegal in your jurisdiction or ours.</li>
+  <li>Traffic through the AI gateway is also subject to the <b>usage policies of the upstream model providers</b> (including OpenAI's usage policies, Anthropic's usage policy and the terms of OpenRouter and the model operators it serves). Those providers apply their own safety filtering and may refuse requests; their policies apply to your use through us. The GPT Image tools (image-gen, image-gen-hd and image-gen-premium) ask the provider for its less restrictive filtering level by default, and a caller may choose its stricter level; the provider's usage policies apply at either level. Don't attempt to circumvent, probe, or disable that safety filtering.</li>
   <li>Don't use the service to create malware or exploits for unauthorized use, to defraud, phish, spam, or deceive, or to process other people's personal data unlawfully.</li>
   <li><b>High-risk use is prohibited:</b> the service is not designed for, and must not be relied on in, any context where failure or inaccuracy could lead to death, personal injury, or severe damage - including medical treatment, life-safety systems, and operation of critical infrastructure.</li>
   <li><b>Sanctions and export controls:</b> don't use or export the service or its outputs in violation of U.S. sanctions or U.S. export control laws (the Export Administration Regulations), including for a prohibited end use or by a prohibited end user. We screen the paying wallets on our crypto rails against U.S. sanctions lists.${sanctionsGeoBlockEnabled() ? ` ${esc(refusedRegionsText())}` : ""}</li>
@@ -213,7 +218,10 @@ created so you can fetch it${referralOn ? `, and the answer to a call bought thr
 ${Math.round(IDEM_TTL_MS / 60000)} minutes so that the same payment sent again gets the same answer` : ""}. Generated
 content may be inaccurate, incomplete, or unsuitable for your purpose; it is not professional, legal,
 financial, or medical advice. Your use of generated content, including any obligation to verify it or
-mark it as AI-generated where the law or the section below requires, is your responsibility.</p>${sharesOn ? `
+mark it as AI-generated where the law or the section below requires, is your responsibility.</p>
+<p id="status-labels">A status label a tool returns beside a figure (for example on-peg, stressed or depegged
+for a stablecoin) reports that the figure crossed a fixed threshold the tool states. It is not a rating, a
+forecast or a recommendation.</p>${sharesOn ? `
 <p>A web.answer call made with <code>share=true</code>${sharesOffered ? " publishes" : " while sharing was offered published"} a shared answer page: it shows the
 caller-supplied question and a model-generated answer, and we may remove it at any time.</p>` : ""}
 
@@ -318,7 +326,7 @@ ${clause("sanctions-before-repayment")} ${clause("compliance-refusal-final")} ${
 A machine-readable copy of these refund terms is published at <a href="${CONFORMANCE_PATH}"><code>${CONFORMANCE_PATH}</code></a>
 (its <code>refundTerms</code>); where the two differ, these terms govern.</p>
 <p><b>By card.</b> Card payments for reports and monitors, for pay-per-call purchases made with a card over MPP, and for prepaid credits are processed by
-<a href="https://stripe.com" rel="noopener">Stripe</a> under Stripe's terms; we never see card numbers. ${clause("card-report")} A report that was delivered is final. ${creditsOnSale ? `Prepaid credits are consumed as you
+<a href="https://stripe.com" rel="noopener">Stripe</a> under Stripe's terms; we never see card numbers. ${clause("card-report")} A report that was delivered is final. ${creditsHeld ? `Prepaid credits are consumed as you
 call tools, and the unspent balance on a key is refundable on request, with no fee: send
 <code>POST /api/credits/refund</code> with the key as <code>Authorization: Bearer a402_…</code>, and the whole
 unspent balance, rounded up to the cent, is refunded to the card that bought the key, and the key is disabled.
@@ -337,9 +345,9 @@ call tools and are non-refundable except where required by law, with one excepti
 under $10 on a key is refunded to its card on request to the email on the purchase. A refunded or
 disputed purchase disables the key that purchase issued. A disputed purchase freezes the key it loaded until
 the dispute's outcome, decided by the card network and reported by Stripe. ${FRAUD_WARNING_RULE}`} One buyer may buy at most $${creditsLimitUsd} of
-credits in any 24 hours; a purchase past that is refunded in full and issues no key. Credits billed to an
-address in the European Union or the United Kingdom are sold to businesses that enter a VAT number at
-checkout; a purchase there without one is refunded in full and issues no key. Card prices include
+credits in any 24 hours; a purchase past that is refunded in full and issues no key. A business
+billed in the European Union or the United Kingdom may enter its VAT number at checkout; once the tax
+authority confirms it, the sale is treated as a sale to that business. Card prices include
 payment processing and are shown before you pay. Prices are the same everywhere and include North Carolina
 sales tax where it applies: for a credits key or a card payment billed to a North Carolina address, a
 call that returns generated speech, audio or video, or that edits an image or audio file you send, includes
@@ -428,18 +436,13 @@ permitted, liability is limited to the smallest amount the law allows.</p>
 federal law, without regard to conflict-of-laws rules. Before filing any claim, you agree to first
 contact <a href="mailto:help@agent402.tools">help@agent402.tools</a> and attempt in good faith to
 resolve the dispute informally for 30 days.</p>
-<p id="arbitration"><b>Arbitration and class-action waiver.</b> Any dispute not resolved informally will be settled by
-<b>binding individual arbitration</b> administered by the American Arbitration Association under its
-Consumer Arbitration Rules (if you are an individual using the service for personal purposes) or its
-Commercial Arbitration Rules (otherwise), conducted in English. <b>By agreeing to arbitration, you and we
-each give up the right to a jury trial for any dispute that is arbitrated. You and we each waive the right
-to participate in a class action, class arbitration, or representative proceeding</b> - disputes may be
-brought only in an individual capacity. Either party may instead bring an individual claim in small-claims
-court, and either party may seek injunctive relief in court for intellectual-property infringement,
-unauthorized access, or abuse of the service. For any matter not subject to arbitration, you consent to the
-exclusive jurisdiction and venue of the state and federal courts located in North Carolina. Where the law
+<p id="courts"><b>Courts and class-action waiver.</b> A dispute not resolved informally is decided by the state
+and federal courts located in North Carolina, and you and we each consent to their exclusive jurisdiction and
+venue. Either party may instead bring an individual claim in a small-claims court that has jurisdiction over it.
+<b>To the extent the law allows, you and we each agree to bring claims only in an individual capacity, and not
+as a plaintiff or class member in a class action or representative proceeding.</b> Where the law
 allows a shorter period, any claim must be filed within one year of when it arose; this limit does not apply to
-a claim by a consumer under a law that sets a longer period.</p>
+a claim by a consumer under a law that sets a longer period. Nothing in this section waives a right you have by law.</p>
 
 <h2 id="general">General</h2>
 <p>These terms are the entire agreement between you and ${LEGAL_ENTITY_SENTENCE} regarding the hosted
@@ -466,13 +469,12 @@ ${ledgerFooterCompact()}`;
   // The short version, each sentence said in full in the section it names,
   // and the jump list read from the sections themselves.
   const summary = legalSummaryBox([
-    "You must be 18 or older, or the age of majority where you live if that is higher.",
+    AGE_SENTENCE,
     "Model-backed answers come from third-party AI models and may be inaccurate.",
     `An x402 payment on our own routes settles only after a successful response.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""} Payments and Refunds list when a charge is owed back to the paying wallet.`,
     "Monitors renew automatically until canceled.",
-    "Liability is capped at the greater of what you paid for the call at issue or one U.S. dollar; this limit does not reduce any refund or repayment these terms say we owe you.",
-    "A dispute unresolved informally after 30 days goes to binding individual arbitration or small-claims court; class actions are waived.",
-    "Either side may ask a court to stop infringement, unauthorized access or abuse.",
+    "Liability is capped at the greater of what you paid for the call at issue or one U.S. dollar; it does not reduce any refund or repayment these terms say we owe you.",
+    "A dispute unresolved informally after 30 days goes to the state and federal courts in North Carolina, or small-claims court; where the law allows, claims are brought individually and not as a class.",
     "Where the law allows, claims must be filed within one year.",
     "This summary does not replace the full text below, which governs.",
   ]);

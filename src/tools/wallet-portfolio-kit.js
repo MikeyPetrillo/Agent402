@@ -64,7 +64,7 @@ export const WALLET_PORTFOLIO_TOOLS = [
     name: "Wallet positions (tokens, Aave v3, Uniswap v3)",
     slug: "wallet-positions",
     category: "crypto",
-    price: "$0.01",
+    price: "$0.004",
     description:
       `An EVM wallet's positions on up to 5 chains (${NETWORK_LIST}), read from our own chain reads pinned to one block per chain: native coin and listed-token balances valued in USD from Uniswap v3 USDC pool state at that block (null with the reason when no pool is usable), Aave v3 collateral, debt, available borrows and health factor from the lending pool's own account data, and Uniswap v3 liquidity positions (count, pair, fee, range, liquidity, in-range flag). A chain that could not be read is listed with its state, never as empty. At most ${POSITIONS_READS_PER_CHAIN} reads per chain.`,
     tags: ["crypto", "wallet", "portfolio", "positions", "defi", "aave", "uniswap", "balances", "evm", "onchain", "base", "ethereum", "arbitrum"],
@@ -131,7 +131,7 @@ export const WALLET_PORTFOLIO_TOOLS = [
     name: "Wallet PnL (average cost, on-chain prices)",
     slug: "wallet-pnl",
     category: "crypto",
-    price: "$0.02",
+    price: "$0.009",
     description:
       `Realized and unrealized profit and loss of an EVM wallet on one chain (${NETWORK_LIST}) over the last 1-${PNL_MAX_DAYS} days, computed here from its ERC-20 Transfer logs and Uniswap v3 Swap events for a listed token set: trades priced from their own USDC amounts, from the native coin leg read off the transaction receipt (wrapped-coin Deposit or Withdrawal), or from Uniswap v3 pool state at their block, the opening balance costed at the window's first block, average-cost basis, per-token realized and unrealized USD, and a reconciliation against the balance at the head. Log ranges and historical price reads are bounded (at most ${PNL_READS_MAX} reads); the answer states the window it covered, what it skipped (native coin legs past the receipt budget, unlisted tokens, unpriced lots) and its method fields.`,
     tags: ["crypto", "wallet", "pnl", "profit", "cost-basis", "portfolio", "trades", "uniswap", "evm", "onchain", "base", "ethereum"],

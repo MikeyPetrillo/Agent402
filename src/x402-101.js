@@ -29,25 +29,25 @@ export const SLIDES = [
   {
     id: "cover", kicker: "x402 & MPP 101",
     headline: "How software pays for things.",
-    body: `<p class="s101-lead">A ten-minute walkthrough of the two open protocols that let an AI agent pay for what it uses, per request, with no account. Nothing here is a mock: on slide 03 you will watch a real payment request happen on this server.</p>
+    body: `<p class="s101-lead">The two open protocols that let an AI agent pay for what it uses, per request, with no account. Slide 03 makes a real payment request on this server.</p>
 <p class="s101-hint">Presenter: <kbd>&rarr;</kbd> / <kbd>&larr;</kbd> to move, <kbd>N</kbd> for your speaker notes, <kbd>P</kbd> to print the deck as one page.</p>`,
-    notes: "Frame the ten minutes: one problem, one old idea, one live demo, then what it means for them. Ask what they already know about crypto payments; if the answer is 'nothing', say that is the right starting point, because this is not really about crypto - it is about HTTP.",
+    notes: "One problem, one old idea, one live demo, then what it means for them. If they know nothing about crypto payments, that is the right starting point: this is about HTTP.",
   },
   {
     id: "problem", kicker: "01 / the problem",
     headline: "An AI agent cannot sign up for anything.",
-    body: `<p>Send a software agent to do a real job and it constantly needs things it does not have: a live web page, a filing, a conversion, a piece of data. Every one of those sits behind a signup, an API key, a credit card, or a terms-of-service checkbox.</p>
-<p>A person clicks through that in a minute. A program cannot: it has no inbox to confirm, no card, no authority to accept terms, and no way to keep twenty keys safe.</p>
+    body: `<p>An agent doing a real job needs things it does not have: a live web page, a filing, a conversion, a piece of data. Each sits behind a signup, an API key, a credit card, or a terms-of-service checkbox.</p>
+<p>A program has no inbox to confirm, no card, no authority to accept terms, and no way to keep twenty keys safe.</p>
 <div class="s101-analogy"><span>Analogy</span> Imagine sending a robot to buy a coffee, and every cafe in town requires a membership card, a phone number and a monthly plan before it will sell one cup.</div>`,
-    notes: "The key sentence: 'the useful internet is behind signups, and a program cannot sign up.' Most listeners immediately see the problem in their own product: their API needs a key. Ask: how would an agent get one of your keys today? Usually a human does it by hand.",
+    notes: "The key sentence: 'the useful internet is behind signups, and a program cannot sign up.' Ask: how would an agent get one of your API keys today? Usually a human does it by hand.",
   },
   {
     id: "402", kicker: "02 / the old idea",
     headline: "The web already had a button for this: <span class=\"s101-accent\">402 Payment Required</span>.",
-    body: `<p>When the web's rules were written in 1997, the authors reserved a response code for "this costs money" and never used it, because card payments could not fit inside a single web request. Stablecoins changed that: a payment can now be a small signed message that travels inside the request itself.</p>
+    body: `<p>In 1997 the web's authors reserved a response code for "this costs money" and never used it, because a card payment could not fit inside one web request. With stablecoins, a payment is a small signed message that travels inside the request.</p>
 <div class="s101-analogy"><span>Analogy</span> A vending machine. The price is printed on the glass (the 402). You put a coin in (the payment rides on the retry). You get the item (the answer) and a receipt.</div>
-<p>Two open protocols do exactly this: <strong>x402</strong> (started by Coinbase) and <strong>MPP</strong>, the Machine Payments Protocol (started by Tempo, on a standards track). Same idea, two dialects of the same handshake.</p>`,
-    notes: "Do not go deep on blockchains here. The point is that a payment can be a signed note inside an HTTP request. If asked 'why now': stablecoins made a dollar-denominated payment small and cheap enough to ride in a header, and the settlement companies (Coinbase, Stripe/Tempo) built the plumbing.",
+<p>Two open protocols do exactly this: <strong>x402</strong> (started by Coinbase) and <strong>MPP</strong>, the Machine Payments Protocol (started by Tempo, on a standards track).</p>`,
+    notes: "Do not go deep on blockchains here: a payment can be a signed note inside an HTTP request. If asked 'why now': stablecoins made a dollar payment small and cheap enough to ride in a header.",
   },
   {
     id: "demo", kicker: "03 / watch it happen", live: true,
@@ -59,16 +59,16 @@ export const SLIDES = [
     <div class="s101-out" id="s101-ask-out" aria-live="polite"></div>
   </div>
   <div class="s101-step" data-step="2">
-    <div class="s101-step-h"><span class="s101-num">2</span><strong>Pay.</strong> <span class="s101-muted">Two ways to put a coin in: money from a wallet, or, on the free tier, a short burst of computer work (a puzzle: ${esc(powCostPhrase())}). This browser has no wallet, so it will solve the puzzle.</span></div>
+    <div class="s101-step-h"><span class="s101-num">2</span><strong>Pay.</strong> <span class="s101-muted">Money from a wallet, or, on the free tier, a puzzle (${esc(powCostPhrase())}). This browser has no wallet, so it solves the puzzle.</span></div>
     <button class="btn btn-secondary s101-btn" id="s101-pay" type="button" disabled>Solve the puzzle and retry &rarr;</button>
     <div class="s101-out" id="s101-pay-out" aria-live="polite"></div>
   </div>
   <div class="s101-step" data-step="3">
-    <div class="s101-step-h"><span class="s101-num">3</span><strong>The paid rail, for real.</strong> <span class="s101-muted">When the coin is money, the payment settles on a public ledger and anyone can check it. These are the newest real payments to this server, read live from the chain:</span></div>
+    <div class="s101-step-h"><span class="s101-num">3</span><strong>The paid rail, for real.</strong> <span class="s101-muted">A money payment settles on a public ledger. The newest payments to this server, read live from the chain:</span></div>
     <div class="s101-out" id="s101-receipts" aria-live="polite"><span class="s101-muted">loading the latest settlements&hellip;</span></div>
   </div>
 </div>`,
-    notes: "Click step 1. Read the decoded 402 out loud: 'the server says: this costs a tenth of a cent, pay in USDC, on any of these chains, to this address, valid for five minutes.' Point out the two headers: same offer, two dialects (x402 and MPP). Click step 2: 'this browser has no wallet, so it pays with a fraction of a second of work instead of money' - the tool answers. Then step 3: 'when it IS money, here is a real payment from a few minutes ago, on a public ledger; click it.' That is the whole protocol.",
+    notes: "Click step 1. Read the decoded 402 out loud: 'the server says: this costs a tenth of a cent, pay in USDC, on any of these chains, to this address, valid for five minutes.' Point out the two headers: same offer, two dialects (x402 and MPP). Click step 2: 'this browser has no wallet, so it pays with a fraction of a second of work instead of money' - the tool answers. Then step 3: a real payment on a public ledger; click it.",
   },
   {
     id: "recap", kicker: "04 / what just happened",
@@ -78,8 +78,8 @@ export const SLIDES = [
 <li><strong>Pay.</strong> The agent's wallet signs a permission slip for exactly that amount ("move $0.001 from me to them, valid for five minutes") and repeats the same request with the slip attached. The key never leaves the agent, and it pays no network fee.</li>
 <li><strong>Get.</strong> The server checks the slip, does the work, moves the money on chain, and returns the answer with a receipt that ties this payment to this response.</li>
 </ol>
-<div class="s101-analogy"><span>Why it works for machines</span> There is nothing to sign up for, so there is nothing to leak. Payment is the identity. One receipt per call means an agent's spending is legible line by line.</div>`,
-    notes: "This is the slide to slow down on. The permission slip is the concept people miss: the agent never 'sends money' in the sense of a bank transfer; it signs an authorization and the seller's settlement service moves the funds. That is why it costs the buyer no gas and why the key stays private.",
+<div class="s101-analogy"><span>Why it works for machines</span> There is nothing to sign up for, so there is nothing to leak. Payment is the identity, and every call has its own receipt.</div>`,
+    notes: "Slow down here. The permission slip is the concept people miss: the agent signs an authorization and the seller's settlement service moves the funds. That is why the buyer pays no gas and the key stays private.",
   },
   {
     id: "wires", kicker: "05 / two dialects, one price",
@@ -93,17 +93,17 @@ export const SLIDES = [
 <tr><th>The receipt</th><td><code>PAYMENT-RESPONSE</code></td><td>signed <code>Payment-Receipt</code></td></tr>
 <tr><th>Settles</th><td>USDC via a facilitator (Base, Solana, Polygon and {{railsMoreThan3}} more)</td><td>the same way on Base/Celo, or natively on Tempo</td></tr>
 </tbody></table></div>
-<p>Agent402 answers <strong>both</strong> on the same 402 at the same price. The buyer's software picks the dialect; the seller does not have to choose.</p>`,
-    notes: "If the audience is non-technical, the one line to keep is: 'two dialects of the same idea, and we speak both.' If they are technical: MPP reuses the web's standard auth headers, which is why it is on a standards track; x402 has the larger installed base today. Neither requires the other.",
+<p>Agent402 answers <strong>both</strong> on the same 402 at the same price. The buyer's software picks the dialect.</p>`,
+    notes: "Non-technical audience: 'two dialects of the same idea, and we speak both.' Technical: MPP reuses the web's standard auth headers; neither protocol requires the other.",
   },
   {
     id: "money", kicker: "06 / the money",
     headline: "Dollars on a public ledger, and receipts anyone can check.",
-    body: `<p><strong>Stablecoins</strong> are dollars that live on a public ledger: USDC is designed to hold one dollar. Payments here are USDC (or USDG on Robinhood Chain), so nobody prices anything in a volatile token.</p>
+    body: `<p><strong>Stablecoins</strong> are dollars on a public ledger: USDC is designed to hold one dollar. Payments here are USDC (or USDG on Robinhood Chain), never a volatile token.</p>
 <p><strong>{{RailCount}} chains.</strong> A buyer pays on whichever chain their wallet already uses; the 402 lists every rail with its own amount, the list price on most and a little more on a rail whose settlement carries a fee. On the EVM chains the buyer pays no network fee at all.</p>
-<p><strong>Every payment is a public record.</strong> That is what makes this an economy rather than a wire: sellers can be ranked by settlements the chain actually shows, revenue can be published with proof, and a router can try sellers with proven settlement before anyone untested.</p>
+<p><strong>Every payment is a public record.</strong> Sellers can be ranked by settlements the chain shows, revenue can be published with proof, and a router can try sellers with proven settlement before anyone untested.</p>
 <p class="s101-links"><a href="/revenue">Live transactions with every figure linked to its receipt &rarr;</a></p>`,
-    notes: "Anticipate 'is this crypto speculation?' - no: dollar stablecoins only, and no native token is required from the buyer on the EVM chains. The public-ledger point is the strategic one: it enables trust without accounts. Show /revenue if you have time; every number links to chain proof.",
+    notes: "'Is this crypto speculation?' No: dollar stablecoins only, and the buyer needs no native token on the EVM chains. The public ledger enables trust without accounts; on /revenue every number links to chain proof.",
   },
   {
     id: "agent402", kicker: "07 / where we sit",
@@ -114,26 +114,26 @@ export const SLIDES = [
 <div><div class="s101-tag">Sell</div><strong>The tollbooth</strong><p>One line in front of any site or API: humans browse free, agents pay per request over both wires, straight to your wallet. Non-custodial, and nothing is deducted from your price.</p></div>
 <div><div class="s101-tag">Prove</div><strong>Numbers you can check</strong><p>Live transaction counts by rail and wire (external revenue underneath), an on-chain seller leaderboard, uptime measured from outside, refunds ledgered.</p></div>
 </div>`,
-    notes: "Tailor to who is in the room. A data or API company: lead with Sell (the tollbooth turns their existing API into something agents can pay for in an afternoon). An agent builder: lead with Buy and Route (one integration, 500+ tools, and a router that shops the whole ecosystem for them). Both: the payment is the identity, so there is no onboarding on either side.",
+    notes: "A data or API company: lead with Sell (the tollbooth puts a price on their existing API). An agent builder: lead with Buy and Route (one integration, 500+ tools, and a router across the whole ecosystem).",
   },
   {
     id: "meaning", kicker: "08 / why it matters",
     headline: "Agentic finance: agents that pay and get paid on their own.",
-    body: `<p>Once the plumbing works, a market forms on top of it: price discovery, routing between competing sellers, reliability signals, receipts, transparent revenue. Software agents become customers and, just as quickly, vendors.</p>
+    body: `<p>A market forms on top of the plumbing: price discovery, routing between competing sellers, reliability signals, receipts, transparent revenue. Software agents become customers and vendors.</p>
 <p>The practical test for any of it: <em>could the software complete the purchase with no human awake?</em> If a human has to approve, register or paste a key, it is not agentic.</p>
 <p class="s101-links"><a href="/agentic-finance">The definition and the stack &rarr;</a> <a href="/glossary">Every term, defined once &rarr;</a></p>`,
-    notes: "This is where the category name earns its keep, but keep the brand first: 'Agent402 is the applied layer of agentic finance.' If they want the vocabulary, send them the glossary after the call rather than reading it out.",
+    notes: "Keep the brand first: 'Agent402 is the applied layer of agentic finance.' Send the glossary after the call.",
   },
   {
     id: "next", kicker: "09 / try it",
-    headline: "Ten minutes in, you have seen a real one. Here is how to try it yourself.",
+    headline: "Try it yourself.",
     body: `<div class="s101-grid s101-grid-3">
 <div><strong>Play with the tools</strong><p>Try any free-tier tool in the browser, no wallet.</p><a href="/playground">/playground &rarr;</a></div>
 <div><strong>Add it to an agent</strong><p>Claude, Cursor, or any MCP client in one line; SDKs for OpenAI, LangChain, Vercel AI and more.</p><a href="/docs#add">/docs &rarr;</a></div>
 <div><strong>Sell into it</strong><p>Put a price on your API or site with the tollbooth, and register on the index.</p><a href="/sell">/sell &rarr;</a></div>
 </div>
 <p class="s101-hint">Questions to leave them with: which of your endpoints would an agent pay for today? And what would your agent buy if it could?</p>`,
-    notes: "Close with a concrete next step for their role, and offer to run the live demo against THEIR endpoint next time (the tollbooth makes any URL demo-able in minutes). Send them this deck's URL after the call: agent402.tools/101 - it works as a leave-behind, and P prints it as one page.",
+    notes: "Close with a next step for their role, and offer to run the live demo against THEIR endpoint next time. Send this deck's URL after the call: agent402.tools/101; P prints it as one page.",
   },
 ];
 

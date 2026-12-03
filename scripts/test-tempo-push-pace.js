@@ -53,6 +53,7 @@ try {
   const push = (secretKey = rig.secret) => {
     const hash = "0x" + randomBytes(32).toString("hex");
     const ch = rig.Challenge.from({ realm: seen.realm, method: "tempo", intent: "charge", expires: new Date(Date.now() + 120_000 + (seq++) * 1000), request: { amount: seen.request.amount, currency: seen.request.currency, decimals: 6, recipient: seen.request.recipient, methodDetails: { chainId: 4217 } }, secretKey });
+    rig.pushTransfer(hash, ch, "0x1111111111111111111111111111111111111111");
     return { Authorization: rig.Credential.serialize({ challenge: ch, payload: { hash, type: "hash" }, source: "did:pkh:eip155:4217:0x1111111111111111111111111111111111111111" }) };
   };
   // One request on a given agent, so two can share a keep-alive socket.

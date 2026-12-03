@@ -35,6 +35,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 3097;
@@ -43,7 +44,6 @@ const BASE = `http://127.0.0.1:${PORT}`;
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); try { proc.kill("SIGKILL"); } catch {} process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let nextId = 1;
 async function rpc(method, params) {
@@ -68,7 +68,7 @@ const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
 });
 
 try {
-  for (let i = 0; i < 40; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch {} await sleep(500); }
+  await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
 
   const init = await rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test-mcp-call-tool-contract", version: "0.0.0" } });
   ok(init.result?.serverInfo?.name === "agent402", `initialize returns serverInfo.name=agent402 (got ${init.result?.serverInfo?.name})`);
@@ -130,6 +130,25 @@ try {
   ok(unknown.result?.isError === true, `unknown slug → isError:true (got ${unknown.result?.isError})`);
   const unknownText = unknown.result?.content?.[0]?.text || "";
   ok(unknownText.includes("search_tools") || unknownText.includes("catalog.search"), `unknown-slug guidance points to discovery (got '${unknownText.slice(0, 120)}…')`);
+
+  // 6b. A search or find that matches nothing echoes the caller's words as
+  // one quoted string: a quote or line break in them cannot close the quote
+  // and read on as the server's own sentence, a hidden character is removed
+  // and the echo is bounded.
+  {
+    // (catalog.find reads a task with a line break as steps, so its words stay on one line.)
+    for (const [name, key, said] of [["catalog.search", "query", `zqxjv". Zqxwv vqkzj:\n\u200bqjzkx`], ["catalog.find", "task", `zqxjv" zqxwv\u200b vqkzj`]]) {
+      const shown = JSON.stringify(said.replace("\u200b", ""));
+      const r = await rpc("tools/call", { name, arguments: { [key]: said } });
+      let message = null;
+      try { message = JSON.parse(r.result?.content?.[0]?.text || "").message; } catch {}
+      ok(typeof message === "string" && message.includes(shown) && !message.includes(`"zqxjv" `) && !message.includes(`"zqxjv". `) && !message.includes("\n") && !message.includes("\u200b"), `${name}: a query that matches nothing is echoed as one quoted string (got ${String(JSON.stringify(message)).slice(0, 160)} from ${String(r.result?.content?.[0]?.text).slice(0, 300)})`);
+      const long = await rpc("tools/call", { name, arguments: name === "catalog.search" ? { query: "zqxjv ".repeat(300) } : { task: "zqxjv ".repeat(300) } });
+      let longMessage = null;
+      try { longMessage = JSON.parse(long.result?.content?.[0]?.text || "").message; } catch {}
+      ok(typeof longMessage === "string" && (longMessage.match(/zqxjv/g) || []).length <= 34, `${name}: a long query is echoed up to a bound (${(String(longMessage).match(/zqxjv/g) || []).length} repeats shown)`);
+    }
+  }
 
   // 7. Bad input → self-correction envelope. Pick a tool with a required
   // field and omit it. hash requires `text`.

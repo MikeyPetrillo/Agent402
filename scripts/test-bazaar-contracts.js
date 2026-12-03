@@ -64,7 +64,9 @@ async function unusedWalletHeaders(origin, route) {
   const message = `Agent402 returning-wallet price\nhost: ${host}\nroute: ${route}\nwallet: ${UNUSED_WALLET}\ntime: ${time}`;
   return { "X-Agent402-Wallet": UNUSED_WALLET, "X-Agent402-Wallet-Proof": `${time}.${await UNUSED_ACCOUNT.signMessage({ message })}` };
 }
-const MIN_OFFER_ROUTES = 300;
+// Routes listed at the returning-wallet minimum price ($0.001 by default) carry
+// no offer, so the floor counts only routes above it (275 at this writing).
+const MIN_OFFER_ROUTES = 250;
 const MIN_ROUTES = 560;
 const CONCURRENCY = 12;
 let base = "";

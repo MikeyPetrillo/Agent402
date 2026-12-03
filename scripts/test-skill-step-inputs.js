@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { PACK_STEPS } from "../src/tools/skill-runner.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
@@ -26,9 +27,9 @@ proc.stdout.on("data", (d) => portFrom(String(d)));
 proc.stderr.on("data", (d) => portFrom(String(d)));
 const stop = () => { try { proc.kill("SIGTERM"); } catch { /* gone */ } };
 try {
-  for (let i = 0; i < 240 && !base; i++) await new Promise((r) => setTimeout(r, 250));
-  if (!base) throw new Error("server did not report its port");
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/health`)).ok) break; } catch { /* booting */ } await new Promise((r) => setTimeout(r, 500)); }
+  await waitUntil(() => !!base, { deadlineMs: 120_000, stepMs: 250 });
+  if (!base) throw new Error("server did not report its port inside the 120 s deadline");
+  await waitUntil(async () => { try { return (await fetch(`${base}/health`)).ok; } catch { /* booting */ return false; } }, { deadlineMs: 120_000, stepMs: 500 });
   const pricing = await (await fetch(`${base}/api/pricing`)).json();
   const openapi = await (await fetch(`${base}/openapi.json`)).json();
   // slug -> the input keys its route declares (query parameters and body properties).

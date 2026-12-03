@@ -32,6 +32,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { METERED_SLUGS } from "../src/metered-slugs.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = Number(process.env.EGRESS_TEST_PORT) || 3231;
@@ -65,12 +66,10 @@ srv.stderr.on("data", (d) => { srvLog += d; });
 const readLog = () => (existsSync(LOG) ? readFileSync(LOG, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : []);
 
 try {
-  let up = false;
-  for (let i = 0; i < 90; i++) {
-    try { if ((await fetch(`${B}/health`)).ok) { up = true; break; } } catch { /* not yet */ }
-    await sleep(500);
-  }
-  ok(up, "instrumented server booted");
+  const up = await waitUntil(async () => {
+    try { return (await fetch(`${B}/health`)).ok; } catch { return false; /* not yet */ }
+  }, { deadlineMs: 120_000, stepMs: 500 });
+  ok(up, "instrumented server booted inside the 120 s deadline");
   if (!up) throw new Error(`server never came up:\n${srvLog.slice(-800)}`);
   ok(/\[index\] crawler off/.test(srvLog), "the index crawler is off, so background egress cannot mask a leak");
 

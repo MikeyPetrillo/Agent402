@@ -389,6 +389,10 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // unrelated tasks. Tags appended are curated on search / answer / search-news.
   const frontDoor = new Set(terms);
   const openingDoor = applyFrontDoorTerms(terms, q, { opening: false });
+  // Set when the opening's term joins over tools that only graze the rest
+  // (they rank on it, and the leader misses its defining word): the
+  // front-door tool then leads them whatever a shared word scored.
+  let doorLeads = null;
   // The opening's term ("what is X", "search for X") joins only when no other
   // tool answers the rest strongly: ranked once without it, a tool that leads
   // on the remaining words keeps its place ("what is my ip" is ip-info's).
@@ -401,7 +405,10 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
     const runnerUp = plain.results?.[1]?.score || 0;
     const strong = !!lead && !isDoor && plain.rarestTermCovered !== false
       && (lead.score >= OPENING_CLEAR_SCORE || (lead.score >= OPENING_STRONG_SCORE && lead.score >= OPENING_LEAD * runnerUp));
-    if (!strong) terms.push(openingTerm);
+    if (!strong) {
+      terms.push(openingTerm);
+      if (lead && !isDoor && plain.rarestTermCovered === false) doorLeads = openingTerm;
+    }
     else {
       // The tool is ranked on the rest: the opening's own words ("search",
       // "what") no longer lift the front-door tool over it.
@@ -615,8 +622,13 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // every tool that does not, whatever it scored on the shared words; then
   // highest score first; then more in-order term pairs win (directional intent);
   // then shorter slug (more specific); then alpha for full determinism.
+  // A world question whose words a tool only grazes is the web tool's: "how do
+  // solar panels work" names no solar tool's job, though two of them carry
+  // "solar" in their slug and outscore the front-door term on it.
+  const isDoorTool = doorLeads ? (t) => (t.slug === doorLeads || (t.tags || []).some((tg) => String(tg).toLowerCase() === doorLeads) ? 1 : 0) : () => 0;
   scored.sort((a, b) =>
     b[3] - a[3] ||
+    isDoorTool(b[1]) - isDoorTool(a[1]) ||
     (reversed(a[1]) ? 1 : 0) - (reversed(b[1]) ? 1 : 0) ||
     b[0] - a[0] ||
     b[2] - a[2] ||
