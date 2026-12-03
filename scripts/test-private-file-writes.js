@@ -85,6 +85,8 @@ function fsBindings(src) {
   for (const m of src.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+import|require)\(\s*["']([^"']+)["']\s*\)/g)) if (FS_MODULE.test(m[2])) spaces.add(m[1]);
   return { names, spaces };
 }
+/** Every regular-expression metacharacter escaped. */
+const escapeRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Raw fs write calls in one file's source: fs function -> count. */
 export function rawWriteCalls(source) {
   const src = stripComments(source);
@@ -92,11 +94,11 @@ export function rawWriteCalls(source) {
   const out = {};
   const bump = (fn) => { out[fn] = (out[fn] || 0) + 1; };
   for (const [local, fn] of names) {
-    const re = new RegExp(`(?<![\\w$.])${local.replace(/\$/g, "\\$")}\\s*\\(`, "g");
+    const re = new RegExp(`(?<![\\w$.])${escapeRe(local)}\\s*\\(`, "g");
     for (const _ of src.matchAll(re)) bump(fn);
   }
   for (const ns of spaces) {
-    const re = new RegExp(`(?<![\\w$.])${ns.replace(/\$/g, "\\$")}\\.(?:promises\\.)?([A-Za-z_$][\\w$]*)\\s*\\(`, "g");
+    const re = new RegExp(`(?<![\\w$.])${escapeRe(ns)}\\.(?:promises\\.)?([A-Za-z_$][\\w$]*)\\s*\\(`, "g");
     for (const m of src.matchAll(re)) if (WRITE_FNS.has(m[1])) bump(m[1]);
   }
   return out;
@@ -229,15 +231,26 @@ try {
 
   // ---- FIFO (in a child under a deadline: a blocking open fails there instead of hanging here) ----
   {
+    // A path that climbs out of its directory, or carries a NUL, is refused
+    // before any open; CONTROL: the same name inside the directory is read.
+    {
+      const pf = await import("../src/private-file.js");
+      const inside = join(dir, "inside.json");
+      pf.privateWriteAtomic(inside, "{}");
+      const code = (fn) => { try { fn(); return "ok"; } catch (e) { return e.code; } };
+      ok(code(() => pf.privateReadText(`${dir}/sub/../inside.json`)) === "EPRIVATEFILE" && code(() => pf.privateAppend(`${dir}/../x.json`, "x")) === "EPRIVATEFILE" && code(() => pf.privateReadText(`${inside}\u0000x`)) === "EPRIVATEFILE", "a climbing or NUL path is refused before any open");
+      ok(pf.privateReadText(inside) === "{}", "CONTROL: the same file by its own path is read");
+    }
     const fifo = join(dir, "fifo");
     let made = false;
     try { execFileSync("mkfifo", [fifo]); made = true; } catch { /* no mkfifo */ }
     if (made) {
       const mod = new URL("../src/private-file.js", import.meta.url).href;
-      const code = `const m = await import(${JSON.stringify(mod)}); console.error = () => {};
+      // The module and the path ride as arguments, never in the script's source.
+      const code = `const [mod, fifo] = process.argv.slice(1); const m = await import(mod); console.error = () => {};
         const r = (fn) => { try { fn(); return "ok"; } catch (e) { return e.code; } };
-        process.stdout.write(JSON.stringify({ read: r(() => m.privateReadText(${JSON.stringify(fifo)})), append: r(() => m.privateAppend(${JSON.stringify(fifo)}, "x")) }));`;
-      const res = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: 15_000 });
+        process.stdout.write(JSON.stringify({ read: r(() => m.privateReadText(fifo)), append: r(() => m.privateAppend(fifo, "x")) }));`;
+      const res = spawnSync(process.execPath, ["--input-type=module", "-e", code, mod, fifo], { encoding: "utf8", timeout: 15_000 });
       let out = null; try { out = childJson(res.stdout); } catch { /* below */ }
       ok(out?.read === "EPRIVATEFILE" && out?.append === "EPRIVATEFILE", `a FIFO is refused without blocking (${res.error ? res.error.code : JSON.stringify(out)})`);
     } else ok(!process.env.CI, "mkfifo is available under CI");

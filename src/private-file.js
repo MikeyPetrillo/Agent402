@@ -65,6 +65,14 @@ function checkFd(fd, file) {
     return fd;
   } catch (e) { closeSync(fd); throw e; }
 }
+/** The path, refused when it climbs out of its directory (a `..` segment) or
+ *  carries a NUL: every caller builds its path from a fixed directory and a
+ *  checked name, so a climbing path is never ours. */
+function ownPath(file) {
+  const f = String(file);
+  if (f.includes("\u0000") || f.split(/[\\/]/).includes("..")) throw refused(f.replace(/\u0000/g, "\\0"), "a path outside its directory");
+  return f;
+}
 /** A link at the path fails O_NOFOLLOW with ELOOP (EMLINK on some BSDs): name it. */
 function linkRefusal(e, file) {
   if (e?.code === "ELOOP" || e?.code === "EMLINK") return refused(file, "a link");
@@ -87,7 +95,8 @@ export async function ensurePrivateDirAsync(dir) {
  */
 export function privateOpen(file, flags = C.O_RDONLY) {
   let fd;
-  try { fd = openSync(file, flags | O_NOFOLLOW | O_NONBLOCK); } catch (e) { throw linkRefusal(e, file); }
+  const own = ownPath(file);
+  try { fd = openSync(own, flags | O_NOFOLLOW | O_NONBLOCK); } catch (e) { throw linkRefusal(e, own); }
   return checkFd(fd, file);
 }
 
@@ -144,7 +153,8 @@ function writeAll(fd, data) {
 export function privateCreateExclusive(file) { return createExclusive(file); }
 function createExclusive(file) {
   let fd;
-  try { fd = openSync(file, WRITE_NEW, PRIVATE_FILE_MODE); } catch (e) { throw linkRefusal(e, file); }
+  const own = ownPath(file);
+  try { fd = openSync(own, WRITE_NEW, PRIVATE_FILE_MODE); } catch (e) { throw linkRefusal(e, own); }
   try { fchmodSync(fd, PRIVATE_FILE_MODE); } catch (e) { closeSync(fd); throw e; }
   return fd;
 }
@@ -152,7 +162,7 @@ function createExclusive(file) {
 function openAppend(file) {
   for (let i = 0; i < 3; i++) {
     try {
-      const fd = openSync(file, APPEND | C.O_CREAT | C.O_EXCL | O_NOFOLLOW, PRIVATE_FILE_MODE);
+      const fd = openSync(ownPath(file), APPEND | C.O_CREAT | C.O_EXCL | O_NOFOLLOW, PRIVATE_FILE_MODE);
       try { fchmodSync(fd, PRIVATE_FILE_MODE); } catch (e) { closeSync(fd); throw e; }
       return fd;
     } catch (e) { if (e?.code !== "EEXIST") throw linkRefusal(e, file); }
