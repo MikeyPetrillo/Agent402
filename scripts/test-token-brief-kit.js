@@ -431,7 +431,7 @@ for (const [status, expect, label] of [[500, 502, "upstream 500"], [503, 502, "u
   ok(!/http:\/\/e\.x/.test(r.report), "a URL in the name is reduced to its host in the delivered markdown");
   const srcLines = r.report.slice(r.report.indexOf("## Sources")).split("\n").filter((l) => /^\[\d+\] /.test(l));
   const symLines = srcLines.filter((l) => l.includes("$X"));
-  ok(symLines.length >= 1 && symLines.every((l) => l.includes("\\`$X\\`\\|\\<i\\>")), `a source line naming the symbol escapes it (${symLines[0]})`);
+  ok(symLines.length >= 1 && symLines.every((l) => l.includes("\\`$X\\`\\| i") && !/<i>/.test(l)), `a source line naming the symbol escapes it and drops its tag delimiters (${symLines[0]})`);
   ok(r.sources.some((s) => s.title.includes(SYM)), "the structured sources keep the symbol as data, unescaped");
   ok(r.evidence.identity.name === NAME && r.meta.symbol === SYM, "the evidence and meta keep the name and symbol as data");
   const { reportDoneHtml } = await import("../src/report-prerender.js");

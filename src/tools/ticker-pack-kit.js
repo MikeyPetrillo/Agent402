@@ -42,7 +42,7 @@ import { stepProgress } from "../job-progress.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { stoppedForLength, trimToCompleteBlock, reportChat, costOf, textOf, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
-import { checkReportGrounding, combineGrounding, sanitizeReportProse, cleanSourceTitle, quotedMaterial, flatName, markdownText, sourceLine, sourceUrlText, NAME_WITHHELD, NAME_MAX_CHARS, QUOTED_DATA_RULE } from "../report-grounding.js";
+import { checkReportGrounding, combineGrounding, sanitizeReportProse, cleanSourceTitle, quotedMaterial, flatName, markdownText, sourceLine, sourceLink, nameWithholder, NAME_MAX_CHARS, QUOTED_DATA_RULE } from "../report-grounding.js";
 import { resolveCompany, eftsSearch, edgarGetJson, parse13fInformationTable, fetchXmlText, edgarUserAgent } from "./edgar-kit.js";
 import { secPaced } from "./sec-rate.js";
 import { mapLimit } from "./map-limit.js";
@@ -691,7 +691,7 @@ function makeTickerPackHandlerInner(tierSlug, depsIn) {
           "| Form | Filed | Period | Document |",
           "| --- | --- | --- | --- |",
           // A document description is the filer's own text: escaped as a link label.
-          ...filingsRows.map((r) => `| ${r[0]} | ${r[1]} | ${r[2] || ""} | ${r[3] && r[4] ? `[${markdownText(r[3])}](${sourceUrlText(r[4], { inLink: true })})` : (r[4] ? `[filing](${sourceUrlText(r[4], { inLink: true })})` : (r[3] ? markdownText(r[3]) : ""))} |`),
+          ...filingsRows.map((r) => `| ${r[0]} | ${r[1]} | ${r[2] || ""} | ${r[3] && r[4] ? sourceLink(markdownText(r[3]), r[4]) : (r[4] ? sourceLink("filing", r[4]) : (r[3] ? markdownText(r[3]) : ""))} |`),
         ].join("\n")
       : `Recent EDGAR filing history is unavailable for this run${filingsP.ok ? "" : ` (${filingsP.error})`}.`;
 
@@ -808,7 +808,8 @@ ${factLinesOf(nm).join("\n")}`;
     // The model-written parts, checked before a code-written fallback fills a
     // gap (a fallback is built from the facts and is not checked).
     const packProse = [execSummary, nextSteps].filter(Boolean).join("\n\n");
-    const packGrounding = packProse ? checkReportGrounding(packProse, promptOf(() => NAME_WITHHELD)) : null;
+    const wh = nameWithholder();
+    const packGrounding = packProse ? checkReportGrounding(packProse, promptOf(wh), { withheldNames: wh.names }) : null;
     // Deterministic fallbacks: the pack still ships if the connective pass is
     // unavailable, because both parts and the tables are already grounded.
     if (!execSummary) {

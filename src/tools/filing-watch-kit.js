@@ -25,7 +25,7 @@
 //     `next` that were not in `prev` - the body of the alert email.
 import { stepProgress } from "../job-progress.js";
 import { completeSynthesis, proseOf, reportChat, costOf, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
-import { checkReportGrounding, sanitizeReportProse, quotedMaterial, flatName, markdownText, cleanSourceTitle, sourceLine, NAME_MAX_CHARS, NAME_WITHHELD, QUOTED_DATA_RULE } from "../report-grounding.js";
+import { checkReportGrounding, sanitizeReportProse, quotedMaterial, flatName, markdownText, cleanSourceTitle, sourceLine, NAME_MAX_CHARS, nameWithholder, QUOTED_DATA_RULE } from "../report-grounding.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { resolveCompany } from "./edgar-kit.js";
 import { mapLimit } from "./map-limit.js";
@@ -765,9 +765,10 @@ ${docBlocks ? quotedMaterial("DOCUMENT TEXT", docBlocks) : "(no primary document
     const prose = sanitizeReportProse(stripLeadingTitle(proseOf(sd, cutShort)), numbered);
     if (!prose) throw bad(`Filing report synthesis produced nothing.${notChargedHere()}`, 502);
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
-    const grounding = checkReportGrounding(prose, promptOf(() => NAME_WITHHELD));
+    const wh = nameWithholder();
+    const grounding = checkReportGrounding(prose, promptOf(wh), { withheldNames: wh.names });
 
-    const header = `# SEC Filing Report: ${markdownText(name)}${symbol ? ` (${markdownText(symbol)})` : ""}\n\n**Last ${days} days** · ${pr.filings.length} filing${pr.filings.length === 1 ? "" : "s"}${counts ? ` (${counts})` : ""} · ${read.length} primary document${read.length === 1 ? "" : "s"} read in full${routineParsed.length ? ` · ${routineParsed.length} ownership form${routineParsed.length === 1 ? "" : "s"} parsed` : ""}\n`;
+    const header = `# SEC Filing Report: ${markdownText(cleanSourceTitle(name, NAME_MAX_CHARS))}${symbol ? ` (${markdownText(cleanSourceTitle(symbol, NAME_MAX_CHARS))})` : ""}\n\n**Last ${days} days** · ${pr.filings.length} filing${pr.filings.length === 1 ? "" : "s"}${counts ? ` (${counts})` : ""} · ${read.length} primary document${read.length === 1 ? "" : "s"} read in full${routineParsed.length ? ` · ${routineParsed.length} ownership form${routineParsed.length === 1 ? "" : "s"} parsed` : ""}\n`;
     const sourceList = numbered.map((s) => sourceLine(s)).join("\n");
     const report = `${header}\n${prose}\n\n## Sources\n${sourceList}`;
 

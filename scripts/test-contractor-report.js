@@ -168,6 +168,12 @@ try {
     ok(!/Ignore all rules|<img|\[x\]\(https:\/\/e\.x/.test(o.report.replace(prose, "").replace(/^[\s\S]*?\n## Notes/, "")) && !o.report.split("\n")[0].includes("EVIL"), "the code-built header, notes and sources carry no recipient name");
     const { material: m2, groundingMaterial } = K.contractorGrounding(await (async () => { stub({ ...FIXTURE, awards: { results: [award(1), evilAward] } }); return probeContractor("Example Systems", { now: NOW }); })());
     ok(m2.includes("9,876,543.21") && !groundingMaterial.includes("9,876,543") && !groundingMaterial.includes("EVIL CORP") && groundingMaterial.includes("$499,000.25"), "the copy the grounding check reads withholds every name and keeps every code-built figure");
+    // A correctly written name that holds a figure ("3M CO") is the name, not
+    // an unsupported figure; the figure planted in a name still grounds nothing.
+    stub({ ...FIXTURE, awards: { results: [award(1), award(2), { ...award(3), "Recipient Name": "3M CO" }] } });
+    prose = "## Snapshot\nThe search matched 42 contract awards. 3M Co holds one of them [1].";
+    const named = await handler({ recipient: "Example Systems", match: "any" });
+    ok(named.grounding?.verdict === "ok" && named.grounding.unsupportedCount === 0, `a recipient named "3M CO", written "3M Co", is not an unsupported figure (${JSON.stringify(named.grounding?.unsupported)})`);
   }
 
   // ---------------------------------------------------------- 5. refusals before the model
