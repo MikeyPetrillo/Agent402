@@ -33,8 +33,19 @@
 //
 // MARKING. POST /__operator/child-safety-events/mark: reported (report id
 // required) or not-reportable (reason required). Reported adds the payer
-// wallet to the run-time blocklist (src/wallet-blocklist-extra.js), at once
-// and again at every boot, so the wallet is refused before settlement.
+// wallet to the run-time blocklist (src/wallet-blocklist-extra.js), so the
+// wallet is refused before settlement. The row is written first; the process
+// that took the mark blocks the wallet at once (also when the write fails).
+//
+// THE BLOCK ACROSS REPLICAS. The store is the source of truth: every process
+// reads the reported wallets at boot and again every
+// CHILD_SAFETY_BLOCK_REFRESH_MS (30 s) while a state database is configured,
+// so a mark taken on one replica is refused on every other within that bound.
+// A boot read that fails is retried on the same interval (file mode stops once
+// a read succeeds: its rows live in this process only). The payment path still
+// reads the in-memory set, never the store. The operator view names how many
+// wallets this process enforces, when it last read, and any reported wallet
+// it does not enforce yet.
 //
 // RETENTION. A row is kept until its preserveUntil: one year from the event,
 // moved to one year from the report when reported. A daily prune removes rows
@@ -52,7 +63,7 @@ import { existsSync } from "node:fs";
 import { privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { randomBytes } from "node:crypto";
 import { stateDbEnabled, stateDbSchema, stateQuery } from "./state-db.js";
-import { addBlockedWallet } from "./wallet-blocklist-extra.js";
+import { addBlockedWallet, isRuntimeBlockedWallet, runtimeBlockedWalletCount } from "./wallet-blocklist-extra.js";
 import { normalizePayerAddress } from "./payer.js";
 
 export const CHILD_SAFETY_COLLECTION = "child-safety-events";
@@ -61,6 +72,7 @@ export const CHILD_SAFETY_DUE_MS = 24 * 60 * 60 * 1000;
 export const CHILD_SAFETY_PRESERVE_MS = 365 * 24 * 60 * 60 * 1000;
 export const CHILD_SAFETY_DEDUPE_MS = 24 * 60 * 60 * 1000;
 export const CHILD_SAFETY_ROWS_PER_DAY = 500;
+export const CHILD_SAFETY_BLOCK_REFRESH_MS = 30_000;
 const INPUT_TEXT_MAX = 2000;
 const URL_MAX = 500;
 const TEXT_FIELDS = new Set(["prompt", "negative_prompt", "text", "input", "instructions", "query", "messages"]);
@@ -252,7 +264,12 @@ export async function markChildSafetyEvent(id, { status, reportId = null, reason
     if (!reportId) throw Object.assign(new Error("reportId is required"), { statusCode: 400 });
     row.status = "reported"; row.reportId = clip(reportId, 120); row.reportedAt = new Date(now).toISOString();
     row.preserveUntil = new Date(now + CHILD_SAFETY_PRESERVE_MS).toISOString();
-    row.blockedWallet = addBlockedWallet(row.payer);
+    row.blockedWallet = normalizePayerAddress(row.payer);
+    // The store first (every replica reads it), then this process at once,
+    // also when the write fails, so the mark is never weaker here.
+    try { await putRow(row); } finally { if (row.blockedWallet) addBlockedWallet(row.blockedWallet); }
+    wordCache.at = 0;
+    return row;
   } else if (status === "not-reportable") {
     if (!reason) throw Object.assign(new Error("reason is required"), { statusCode: 400 });
     row.status = "not-reportable"; row.reason = clip(reason, 500); row.decidedAt = new Date(now).toISOString();
@@ -293,7 +310,9 @@ export async function childSafetyOperatorView(now = Date.now()) {
   const rows = await allRows();
   const order = { new: 0, reported: 1, "not-reportable": 2 };
   rows.sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) || String(a.id).localeCompare(String(b.id)));
-  return { word: wordOf(rows, now), backend: useDb() ? "pg" : "file", counts: { ...counts }, dayCap: CHILD_SAFETY_ROWS_PER_DAY, rows };
+  const notEnforced = [...new Set(rows.filter((r) => r.status === "reported").map((r) => normalizePayerAddress(r.payer)).filter((w) => w && !isRuntimeBlockedWallet(w)))];
+  const block = { enforcing: runtimeBlockedWalletCount(), refreshMs: blockRead.refreshMs, lastReadAt: blockRead.at ? new Date(blockRead.at).toISOString() : null, readFailures: blockRead.failures, notEnforced };
+  return { word: wordOf(rows, now), backend: useDb() ? "pg" : "file", counts: { ...counts }, dayCap: CHILD_SAFETY_ROWS_PER_DAY, block, rows };
 }
 
 /** Remove rows past their preserveUntil (never a new row). Answers how many. */
@@ -306,15 +325,44 @@ export async function pruneChildSafetyEvents({ now = Date.now(), dry = false } =
   return gone.length;
 }
 
-/** Boot: block every wallet on a reported row, read the word, and prune daily. */
-export async function startChildSafetyEvents({ pruneEveryMs = 24 * 60 * 60 * 1000 } = {}) {
-  let blocked = 0;
-  try { for (const r of await allRows()) if (r.status === "reported" && normalizePayerAddress(r.payer) && addBlockedWallet(r.payer)) blocked++; } catch (e) { console.warn(`[child-safety] boot read failed: ${String(e?.message || e).slice(0, 160)}`); }
+// ---- the block across replicas ------------------------------------------------
+const blockRead = { at: 0, failures: 0, refreshMs: CHILD_SAFETY_BLOCK_REFRESH_MS, timer: null };
+async function reportedPayers() {
+  if (useDb()) return (await stateQuery(`SELECT body->>'payer' AS payer FROM ${T()} WHERE collection = $1 AND body->>'status' = 'reported'`, [CHILD_SAFETY_COLLECTION])).rows.map((r) => r.payer);
+  return [...loadFile().values()].filter((r) => r.status === "reported").map((r) => r.payer);
+}
+/** Block every wallet on a reported row (the store is the source of truth). Answers how many rows named one. */
+export async function refreshBlockedWallets(now = Date.now()) {
+  try {
+    let blocked = 0;
+    for (const p of await reportedPayers()) if (normalizePayerAddress(p) && addBlockedWallet(p)) blocked++;
+    blockRead.at = now;
+    return blocked;
+  } catch (e) { blockRead.failures++; throw e; }
+}
+
+/** Boot: block every wallet on a reported row, read it again on an interval, read the word, and prune daily. */
+export async function startChildSafetyEvents({ pruneEveryMs = 24 * 60 * 60 * 1000, blockRefreshMs = CHILD_SAFETY_BLOCK_REFRESH_MS } = {}) {
+  let blocked = 0, read = false;
+  try { blocked = await refreshBlockedWallets(); read = true; } catch (e) { console.warn(`[child-safety] boot read failed, retrying every ${blockRefreshMs} ms: ${String(e?.message || e).slice(0, 160)}`); }
   await refreshChildSafetyWord();
   const t = setInterval(() => { pruneChildSafetyEvents().catch(() => {}); }, pruneEveryMs);
   t.unref?.();
+  if (blockRead.timer) clearInterval(blockRead.timer);
+  blockRead.refreshMs = blockRefreshMs; blockRead.timer = null;
+  // A state database is shared: read it on every tick. A file is this
+  // process's own: retry only until a read succeeds.
+  if (useDb() || !read) {
+    const timer = setInterval(() => {
+      refreshBlockedWallets().then(() => { if (!useDb() && blockRead.timer === timer) { clearInterval(timer); blockRead.timer = null; } }).catch(() => {});
+    }, blockRefreshMs);
+    timer.unref?.();
+    blockRead.timer = timer;
+  }
   return { blocked };
 }
+/** Stop the block refresh (tests and shutdown). */
+export function stopChildSafetyBlockRefresh() { if (blockRead.timer) clearInterval(blockRead.timer); blockRead.timer = null; }
 
 /** Test hook. */
-export function __resetChildSafetyForTests() { fileRows = null; seen.clear(); day = ""; dayRows = 0; wordCache = { at: 0, word: "unknown" }; for (const k of Object.keys(counts)) counts[k] = 0; }
+export function __resetChildSafetyForTests() { stopChildSafetyBlockRefresh(); blockRead.at = 0; blockRead.failures = 0; blockRead.refreshMs = CHILD_SAFETY_BLOCK_REFRESH_MS; fileRows = null; seen.clear(); day = ""; dayRows = 0; wordCache = { at: 0, word: "unknown" }; for (const k of Object.keys(counts)) counts[k] = 0; }
