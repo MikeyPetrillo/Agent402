@@ -41,9 +41,9 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // Tools whose first call must load a lazy package. Inline examples only.
 const LAZY_SLUGS = ["html-select", "html-strip", "html-to-markdown", "xml-to-json", "barcode-decode", "image-resize"];
 const WARMED = MAIN_THREAD_PACKAGES.length; // what the main-thread warm-up loads
-// Loaded only inside a worker (html-worker.js, image-worker.js, pdf-worker.js):
+// Loaded only inside a worker (html-worker.js, image-worker.js, pdf-worker.js, audio-probe-worker.js):
 // the main thread must never resolve them, so their import never holds its loop.
-const WORKER_ONLY = ["jsdom", "@mozilla/readability", "turndown", "pdf-lib", "@zxing/library", "jsqr", "jimp"];
+const WORKER_ONLY = ["jsdom", "@mozilla/readability", "turndown", "pdf-lib", "@zxing/library", "jsqr", "jimp", "music-metadata"];
 // A first call's longest main-thread turn: route code compiles on a first call;
 // a package import (jsdom: about 200 ms on a laptop) is what this bound is for.
 const FIRST_CALL = bound(100, 5);

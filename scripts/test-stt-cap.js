@@ -348,9 +348,11 @@ const reject = (p) => p.then(() => null, (e) => e);
       answer(next, idx(next) + 5);
       ok(await until(() => third.done) && third.value?.buf === mp3s[idx(next)] && Math.abs(third.value.durationSec - (idx(next) + 5)) < 0.01 && !third.value.trimmedToCapSeconds, `and it is served, measured, as it came (${third.err?.message ?? third.value?.durationSec})`);
 
-      // One slot still held by the second call; hold the other too.
+      // One slot still held by the second call; hold the other too. `held`
+      // lists the decodes still running: the answered one leaves it.
+      held.splice(held.indexOf(next), 1);
       const blocker = settle(prepareAudioWithinCap(makeMp3(8), "audio.mp3", "transcribe", route));
-      ok(await until(() => held.length === 2), "both slots held again");
+      ok(await until(() => held.length === 2 && held.some((h) => h.bytes === makeMp3(8).length)), `both slots held again, the second by the new call (${held.map((h) => h.bytes).join(",")})`);
       // A PCM WAV whose bytes alone play under the cap goes as it came, at once, with no decode.
       const wav = makeWav(10);
       ok(typeof sttKit.pcmWavMaxSeconds === "function" && Math.abs(sttKit.pcmWavMaxSeconds(wav) - wav.length / 8000) < 1e-9, "a PCM WAV is bounded by its bytes at 8,000 bytes a second");

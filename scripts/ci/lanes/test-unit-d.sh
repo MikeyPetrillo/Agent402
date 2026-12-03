@@ -211,6 +211,8 @@ t node scripts/test-builder-attribution.js
 t node scripts/test-usage.js
 # STT margin cap (duration enforced locally before any OpenAI spend — offline)
 t node scripts/test-stt-cap.js
+# The transcription probe: a crafted container never reaches the header parser; the parse runs off the event loop (offline)
+t node scripts/test-audio-probe-bound.js
 # TTS lite tier (Kokoro over OpenRouter): contract parity, the margin bound, refusals (offline)
 t node scripts/test-tts-lite.js
 t node scripts/test-tts-elevenlabs.js

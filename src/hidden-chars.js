@@ -164,9 +164,15 @@ export function stripHiddenCharacters(text) {
  *  our own words. The MCP connector's refusals and its prompt arguments
  *  (src/skills.js buildPromptMessages) use it. */
 export function quotedCallerText(value, max = 80) {
-  const s = stripHiddenCharacters(String(value ?? ""));
+  // Only a bounded prefix is scanned (room for the shown characters with
+  // hidden ones among them), so the scan's cost never grows with the input.
+  const raw = String(value ?? "");
+  const scan = callerScanChars(max);
+  const s = stripHiddenCharacters(raw.length > scan ? raw.slice(0, scan) : raw);
   return JSON.stringify(s.length > max ? s.slice(0, max) : s);
 }
+/** The prefix of caller text quotedCallerText scans for `max` shown characters. */
+export const callerScanChars = (max) => Math.max(64, 8 * max);
 
 function removeAt(s, drop) {
   if (!drop.length) return s;

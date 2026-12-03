@@ -55,7 +55,7 @@
 
 import { answerLanguage } from "../text-language.js";
 import { parseMultipartFile } from "../multipart.js";
-import { loadMusicMetadata } from "./lazy-deps.js";
+import { probeAudioContainer } from "./audio-probe.js";
 import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { settleBeforeUpstream, settleBeforeUpstreamHolding, isSettleFirstRefusal } from "../settle-first.js";
@@ -256,25 +256,11 @@ async function fetchAudio(url) {
 /** What the container says about itself, read locally (no upstream call):
  *  the duration its headers declare, whether its codec is lossy, whether it
  *  carries a video track, its channel count, its sample rate, and the bytes of embedded
- *  pictures. Null when the container cannot be read. */
-async function probeContainer(buf, filename) {
-  try {
-    const { parseBuffer } = await loadMusicMetadata();
-    const meta = await parseBuffer(buf, { path: filename }, { duration: true });
-    const d = meta?.format?.duration;
-    if (!(Number.isFinite(d) && d > 0)) return null;
-    let pictureBytes = 0;
-    for (const pic of meta?.common?.picture || []) pictureBytes += pic?.data?.length || 0;
-    const channels = Number(meta?.format?.numberOfChannels);
-    const sampleRate = Number(meta?.format?.sampleRate);
-    // Audio tracks the container lists (TrackType audio is 2): a file with
-    // more than one is converted to the first, the one that was measured.
-    const tracks = Array.isArray(meta?.format?.trackInfo) ? meta.format.trackInfo : [];
-    const audioTracks = tracks.filter((t) => t && (t.type === 2 || t.audio)).length;
-    return { audioTracks, durationSec: d, lossy: meta?.format?.lossless === false, hasVideo: meta?.format?.hasVideo, channels: Number.isInteger(channels) ? channels : null, sampleRate: Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : null, pictureBytes };
-  } catch {
-    return null;
-  }
+ *  pictures. Null when the container cannot be read, lists more headers than
+ *  any recording does, or is not read in time: the header parse runs in a
+ *  worker thread under a deadline (audio-probe.js), never on this thread. */
+function probeContainer(buf, filename) {
+  return probeAudioContainer(buf, filename);
 }
 
 /** Audio duration in seconds as the container headers declare it, or null
