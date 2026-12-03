@@ -18,6 +18,17 @@
 // Agent402-Router) like any other agent, so the listed price is what a buyer
 // is asked to pay.
 import { randomBytes } from "node:crypto";
+
+/** `s` without its trailing slashes, in one backward scan. A `/\/+$/` regex
+ *  retries from every slash of a long run that does not end the string, so
+ *  a value of many slashes followed by one other character takes time
+ *  quadratic in its length; this loop is linear whatever the input. */
+function trimTrailingSlashes(s) {
+  const t = String(s);
+  let end = t.length;
+  while (end > 0 && t.charCodeAt(end - 1) === 47) end--;
+  return t.slice(0, end);
+}
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 export const DEFAULT_CONFIG_FILE = "tollbooth.env";
@@ -65,7 +76,7 @@ export function parseInitArgs(argv) {
  */
 export function buildInitConfig(opts = {}, { secret = randomBytes(32).toString("hex"), adminToken = randomBytes(24).toString("hex") } = {}) {
   const entries = [];
-  const upstream = opts.upstream ? String(opts.upstream).trim().replace(/\/+$/, "") : "";
+  const upstream = opts.upstream ? trimTrailingSlashes(String(opts.upstream).trim()) : "";
   if (upstream) {
     let u;
     try { u = new URL(upstream); } catch { throw fail(`--upstream is not a URL: ${upstream}`); }
@@ -73,7 +84,7 @@ export function buildInitConfig(opts = {}, { secret = randomBytes(32).toString("
     entries.push(["TOLLBOOTH_UPSTREAM", upstream]);
   }
   if (opts["public-url"]) {
-    const pub = String(opts["public-url"]).trim().replace(/\/+$/, "");
+    const pub = trimTrailingSlashes(String(opts["public-url"]).trim());
     let u;
     try { u = new URL(pub); } catch { throw fail(`--public-url is not a URL: ${pub}`); }
     if (u.protocol !== "https:" && u.protocol !== "http:") throw fail("--public-url must be an http or https URL");
@@ -159,7 +170,7 @@ export function loadConfigInto(path, env = process.env) {
 
 /** The discovery document a listed gate serves at /.well-known/x402. */
 export function discoveryDocument({ base, paths, price, network, payTo, asset = "USDC", description = "Paid access for automated clients (agent402-tollbooth)" }) {
-  const origin = String(base || "").replace(/\/+$/, "");
+  const origin = trimTrailingSlashes(base || "");
   const caip2 = networkId(network);
   return {
     x402Version: 2,
@@ -180,7 +191,7 @@ export function runInit(argv, { cwd = process.cwd(), write = writeFileSync, exis
   const opts = parseInitArgs(argv);
   const { entries, listPaths } = buildInitConfig(opts);
   const out = opts.out || DEFAULT_CONFIG_FILE;
-  const path = out.startsWith("/") ? out : `${cwd.replace(/\/+$/, "")}/${out}`;
+  const path = out.startsWith("/") ? out : `${trimTrailingSlashes(cwd)}/${out}`;
   if (exists(path) && !opts.force) throw fail(`${out} already exists; pass --force to replace it`);
   write(path, renderConfig(entries), { mode: 0o600 });
   const publicUrl = entries.find(([k]) => k === "TOLLBOOTH_RESOURCE_BASE")?.[1] || null;

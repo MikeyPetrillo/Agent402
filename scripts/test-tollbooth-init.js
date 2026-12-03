@@ -23,7 +23,7 @@ import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildInitConfig, parseConfig, LISTING_AGENT_TOKENS, DISCOVERY_PATH } from "../tollbooth/init.js";
+import { buildInitConfig, parseConfig, discoveryDocument, runInit, LISTING_AGENT_TOKENS, DISCOVERY_PATH } from "../tollbooth/init.js";
 import { normaliseManifestTools } from "../src/x402-index.js";
 import { PROBE_UA, ROUTER_UA } from "../src/user-agents.js";
 
@@ -47,6 +47,33 @@ const BROWSER = { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Ap
   const sec = (c) => c.entries.find(([k]) => k === "TOLLBOOTH_SECRET")[1];
   ok(sec(a) !== sec(b) && /^[0-9a-f]{64}$/.test(sec(a)) && a.entries.some(([k]) => k === "TOLLBOOTH_ADMIN_TOKEN"), "every config gets its own secret and admin token");
   ok(parseConfig("# c\nTOLLBOOTH_PRICE=\"$0.002\"\nOTHER=1\nPORT=0\n").TOLLBOOTH_PRICE === "$0.002" && !("OTHER" in parseConfig("OTHER=1")), "the reader takes TOLLBOOTH_* and PORT, unquoted, and nothing else");
+}
+
+// Trailing slashes: every value init trims (--upstream, --public-url, the
+// discovery origin, the working directory) loses exactly its trailing run of
+// slashes, and a value of many slashes followed by one other character is
+// trimmed in linear time (a `/\/+$/` regex retries from every slash: about
+// quadratic, seconds at this length).
+{
+  const entry = (c, key) => c.entries.find(([k]) => k === key)?.[1];
+  ok(entry(buildInitConfig({ upstream: " https://site.example/blog/// " }), "TOLLBOOTH_UPSTREAM") === "https://site.example/blog", "--upstream loses its trailing slashes and nothing else");
+  ok(entry(buildInitConfig({ upstream: "https://site.example" }), "TOLLBOOTH_UPSTREAM") === "https://site.example", "--upstream without a trailing slash is unchanged");
+  ok(entry(buildInitConfig({ "public-url": "https://gate.example/a/b/" }), "TOLLBOOTH_RESOURCE_BASE") === "https://gate.example/a/b", "--public-url loses its trailing slash");
+  const doc = discoveryDocument({ base: "https://site.example//", paths: ["/articles"], price: "$0.001", network: "base", payTo: PAYTO });
+  ok(doc.origin === "https://site.example" && doc.resources[0].resource === "https://site.example/articles", `the discovery origin loses its trailing slashes (${doc.origin})`);
+  let wrote = null;
+  runInit(["--out", "t.env"], { cwd: "/srv/site///", write: (p) => { wrote = p; }, exists: () => false });
+  ok(wrote === "/srv/site/t.env", `a relative --out joins the working directory with one slash (${wrote})`);
+  const N = 50_000, hostile = "/".repeat(N) + "x";
+  const t0 = performance.now();
+  const u = entry(buildInitConfig({ upstream: `https://site.example${hostile}` }), "TOLLBOOTH_UPSTREAM");
+  const pu = entry(buildInitConfig({ "public-url": `https://gate.example${hostile}` }), "TOLLBOOTH_RESOURCE_BASE");
+  const o = discoveryDocument({ base: hostile, paths: [], price: "$0.001", network: "base", payTo: PAYTO }).origin;
+  let hw = null;
+  runInit(["--out", "t.env"], { cwd: hostile, write: (p) => { hw = p; }, exists: () => false });
+  const ms = performance.now() - t0;
+  ok(u === `https://site.example${hostile}` && pu === `https://gate.example${hostile}` && o === hostile && hw === `${hostile}/t.env`, "a value ending in a non-slash after a long slash run is kept whole");
+  ok(ms < 250, `${N} slashes then one character: all four trims run in linear time (${ms.toFixed(1)} ms, bound 250)`);
 }
 
 // Start the CLI and read the bound port from its banner.
