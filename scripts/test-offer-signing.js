@@ -172,6 +172,11 @@ await test("rotation: the retired key stays published and verifies only inside i
   assert.deepEqual(did.verificationMethod.map((m) => [m.id, m.type, m.controller, m.publicKeyJwk.x]), [["did:web:agent402.tools#o2", "JsonWebKey2020", "did:web:agent402.tools", xOf(B)], ["did:web:agent402.tools#o1-test", "JsonWebKey2020", "did:web:agent402.tools", xOf(A)]]);
   assert.deepEqual(did.assertionMethod, ["did:web:agent402.tools#o2", "did:web:agent402.tools#o1-test"]);
   assert.equal(didWebOf("http://127.0.0.1:8080"), "did:web:127.0.0.1%3A8080");
+  // Every colon is encoded, not only the first: an IPv6 host with a port keeps
+  // no bare colon that a resolver would read as a path separator.
+  assert.equal(didWebOf("http://[::1]:8080"), "did:web:[%3A%3A1]%3A8080");
+  assert.equal(didWebOf("https://[2001:db8::7]/"), "did:web:[2001%3Adb8%3A%3A7]");
+  assert.equal(didWebOf("https://agent402.tools"), "did:web:agent402.tools");
   // A verifier holding only the JWK Set checks an offer.
   assert.equal(verifyOffer(mk(T + 60_000, rot.signer), { keys: jwks.keys, now: T + 61_000 }).valid, true);
 });

@@ -92,9 +92,11 @@ let mounted = false;
  *  offers reads this. */
 export function offersServed() { return mounted && offerSigningEnabled(); }
 
-/** did:web for a base URL: did:web:<host>, a port's colon percent-encoded. */
+/** did:web for a base URL: did:web:<host>, every colon in the host percent-encoded
+ *  (a port's, and each one of a bracketed IPv6 literal), since a bare colon in a
+ *  did:web identifier separates path segments. */
 export function didWebOf(baseUrl) {
-  try { return `did:web:${new URL(baseUrl).host.replace(":", "%3A")}`; } catch { return null; }
+  try { return `did:web:${new URL(baseUrl).host.replaceAll(":", "%3A")}`; } catch { return null; }
 }
 const jwkOf = (k) => ({ kty: "OKP", crv: "Ed25519", alg: "EdDSA", use: "sig", kid: k.kid, x: k.x });
 
