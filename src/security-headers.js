@@ -10,6 +10,8 @@
 // document headers are set only when the answer turns out to be HTML (read
 // off Content-Type as the head is written), so a page added under /api later
 // is covered without anyone remembering this rule.
+import { BEARER_PAGE_PATH } from "./bearer-paths.js";
+
 const DOCUMENT_HEADERS_SKIP = /^\/(api|v1|mcp)(\/|$)/;
 // Path prefixes a deployment adds to the JSON API class at boot (the referral
 // gate's /ref, only while that gate is mounted: with it off, /ref is an
@@ -106,6 +108,9 @@ export function answerClientError(err, socket) {
 export function securityHeaders() {
   return (req, res, next) => {
     for (const [name, value] of ALWAYS_HEADERS) res.setHeader(name, value);
+    // A page whose own URL is a bearer link sends no referrer: the next page's
+    // document.referrer (and so the analytics tags on it) never carries it.
+    if (BEARER_PAGE_PATH.test(req.path || "")) res.setHeader("Referrer-Policy", "no-referrer");
     const send = res.send;
     if (typeof send === "function") {
       res.send = function (body) {
