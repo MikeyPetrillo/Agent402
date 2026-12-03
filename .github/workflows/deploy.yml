@@ -1233,6 +1233,9 @@ jobs:
       # (scripts/test-mcp-live-purchase.js pins all of it).
       - name: Connector live purchase (one buy from the burner, push runs only)
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/sweet-brown-i99jl3') && github.event.repository.fork == false
+        # A production probe, so it reports and never gates: a burner under its
+        # low-water mark or an unread reading must not hold back a fix's deploy.
+        continue-on-error: true
         timeout-minutes: 5
         env:
           BURNER_KEY: ${{ secrets.BURNER_KEY }}

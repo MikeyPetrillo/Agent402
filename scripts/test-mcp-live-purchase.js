@@ -3,7 +3,8 @@
 // scripts/mcp-live-purchase.js), offline:
 //   - the workflow: one step, in the job that installs the official @x402/mcp
 //     client (after the install), on push runs of main or the dev branch of
-//     this repository only (never pull_request, never a fork), BURNER_KEY in
+//     this repository only (never pull_request, never a fork), continue-on-error
+//     (a production probe never gates the deploy), BURNER_KEY in
 //     that step's env and no other step of the job, a per-run cap at or under
 //     the script's hard cap, the other keys blanked;
 //   - the local runner skips it by rule (it never runs on a workstation);
@@ -44,6 +45,7 @@ ok(!others.length && !JSON.stringify(job.env || {}).includes("BURNER_KEY"), "no 
 ok(Number(step.env?.LIVE_PURCHASE_MAX_USD) > 0 && Number(step.env.LIVE_PURCHASE_MAX_USD) <= HARD_CAP_USD, `the per-run cap is at or under the hard cap (${step.env?.LIVE_PURCHASE_MAX_USD})`);
 ok(["UPSTREAM_COSTS_JSON", "BRAVE_API_KEY", "FRED_API_KEY", "FRED_API_KEY_V2"].every((k) => step.env?.[k] === ""), "the job's other keys are blank in the step");
 ok(Number(step["timeout-minutes"]) > 0 && Number(step["timeout-minutes"]) <= 10, "the step is time-bounded");
+ok(step["continue-on-error"] === true, "the step is a production probe that reports and never gates the lane (continue-on-error)");
 {
   const { planJob } = await import("./ci/run-test-job.js");
   const p = planJob(jobName);
