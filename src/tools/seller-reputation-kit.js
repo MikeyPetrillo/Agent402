@@ -3,7 +3,8 @@
 // reputationSummaryOf); this tool returns what stands behind those words:
 // each metric's score, sample size and method, the paywall latency buckets,
 // the outcome of every route the router bought from or our crawl priced, and
-// the day-by-day history over the window.
+// the day-by-day history over the window (delivery there is a word per day,
+// never a per-day purchase count).
 //
 // Every figure is this server's own measurement (its crawl, its paywall
 // probe, the purchases its router made for buyers). It never carries a
@@ -58,7 +59,7 @@ function exampleOutput() {
     summary,
     reputation,
     latency: { samples: 12, medianMs: 310, p90Ms: 2400, buckets: [...LATENCY_BUCKETS_MS.map((upToMs, i) => ({ upToMs, samples: [2, 6, 2, 1, 1][i] })), { overMs: LATENCY_BUCKETS_MS[LATENCY_BUCKETS_MS.length - 1], samples: 0 }], method: "(the responsiveness method)" },
-    history: { windowDays: WINDOW_DAYS, days: [{ day: "2026-11-30", manifest: { ok: 1, n: 1 }, paywall: { ok: 1, n: 1 }, delivery: { ok: 2, n: 2 } }, { day: "2026-12-01", manifest: { ok: 1, n: 1 }, paywall: { ok: 1, n: 1 } }] },
+    history: { windowDays: WINDOW_DAYS, days: [{ day: "2026-11-30", manifest: { ok: 1, n: 1 }, paywall: { ok: 1, n: 1 }, delivery: { status: "scored", level: "high" } }, { day: "2026-12-01", manifest: { ok: 1, n: 1 }, paywall: { ok: 1, n: 1 } }] },
     routes: {
       toolCount: 1, cap: DETAIL_ROUTES_CAP, ...partialFields(1, 1),
       rows: [{ method: "GET", route: "/api/x", reputation: { price: { status: "matches", listedPrice: 0.01, livePrice: 0.01, measuredAt: "2026-12-01T00:00:00.000Z" }, delivery: { label: DELIVERY_LABEL, status: "scored", score: 0.9, sampleSize: 10, lastMeasuredAt: "2026-12-01T00:00:00.000Z" } } }],
@@ -92,7 +93,7 @@ export function buildSellerReputationTool({ resolveKey, getEntry, getDetail, get
     category: "x402",
     price: "$0.03",
     description:
-      "The measurements behind one x402 seller's reputation summary, as this server took them over a rolling 30-day window: each metric's score, sample size and method (documents up, 402 up, responsiveness, price matches listing, and delivery measured from purchases Agent402's router made for buyers), the paywall latency in buckets with the median and 90th percentile, every route's price comparison and router delivery outcome, and the day-by-day history. The free summary at /api/reputation?seller= gives the verdict and one word per metric. No field counts payments, buyers or settlements. Deterministic and offline: read from the stored record, never a live fetch of the seller.",
+      "The measurements behind one x402 seller's reputation summary, as this server took them over a rolling 30-day window: each metric's score, sample size and method (documents up, 402 up, responsiveness, price matches listing, and delivery measured from purchases Agent402's router made for buyers), the paywall latency in buckets with the median and 90th percentile, every route's price comparison and router delivery outcome, and the day-by-day history (crawl and 402 outcomes, and a delivery word per day). The free summary at /api/reputation?seller= gives the verdict and one word per metric. No field counts payments, buyers or settlements. Deterministic and offline: read from the stored record, never a live fetch of the seller.",
     tags: ["x402", "seller", "reputation", "uptime", "latency", "delivery", "history", "due-diligence", "counterparty", "verify",
       "seller reputation detail", "check a seller before paying", "seller uptime history", "seller latency"],
     discovery: {

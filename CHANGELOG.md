@@ -122,8 +122,9 @@ Tools:
 - New: seller-reputation (`GET /api/seller-reputation`, wallet-only) answers
   the measurements behind that summary over a rolling 30-day window: each
   metric's score, sample and method, paywall latency buckets, each route's
-  price comparison and router outcome, and the day-by-day history; no field
-  counts payments, buyers or settlements.
+  price comparison and router outcome, and the day-by-day history, where
+  delivery is one word per day; no field counts payments, buyers or
+  settlements.
 Router:
 - Route-and-execute does not buy or deliver an outside answer that holds a
   person's data: a listing whose outputs hold people data is refused, and an
