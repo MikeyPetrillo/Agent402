@@ -254,6 +254,23 @@ const listed = newAccount();
   W.__resetRuntimeBlockedWallets();
 }
 
+// The emergency stop (SIGNING_HALTED): an activation signs and sends nothing
+// and answers 503, never a failed settlement; the same credential activates
+// once signing resumes.
+{
+  const halted = newAccount();
+  await loadList([listed.address]);
+  const { engine, calls } = makeEngine("halted");
+  const header = (await credentialFor(engine, halted, { target: "halted.example" })).header;
+  const sent = calls.activate;
+  process.env.SIGNING_HALTED = "1";
+  let r;
+  try { r = await tryActivate(engine, header); } finally { delete process.env.SIGNING_HALTED; }
+  ok(r.err && r.err.statusCode === 503 && /SIGNING_HALTED/.test(r.err.message) && calls.activate === sent, `a halted server signs and sends no activation (${r.err?.statusCode}, sends ${calls.activate - sent})`);
+  const again = await tryActivate(engine, header);
+  ok(again.sub && calls.activate === sent + 1, `CONTROL: the same credential activates once signing resumes (${again.err?.message || "ok"})`);
+}
+
 // ---------------------------------------------------------------------------
 // 4. The one-hop funding check: refuses, passes when the feed fails, and
 //    reads the feed once per verdict.

@@ -1778,6 +1778,7 @@ export function createMppSubscriptions({
    *  access key and settles period 0 on-chain, then persists its own record.
    *  Injected in tests so the whole path is provable offline. */
   async function defaultActivate(authorizationHeader) {
+    assertSigningAllowed("a subscription activation");
     const receipt = await Method.broadcastCredential([method], authorizationHeader);
     return { receipt };
   }
@@ -1887,6 +1888,10 @@ export function createMppSubscriptions({
       e.statusCode = blockedPayer ? 403 : 402; e.screenRejected = true; throw e;
     }
 
+    // The emergency stop: nothing is signed or sent while SIGNING_HALTED is
+    // set (a 503, outside the try below so it is never read as a failed
+    // settlement). The credential stays usable once signing resumes.
+    assertSigningAllowed("a subscription activation");
     const doActivate = injectedActivate || defaultActivate;
     let receipt = null;
     try {

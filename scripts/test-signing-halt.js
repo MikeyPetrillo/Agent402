@@ -62,6 +62,38 @@ for (const f of MUST_GUARD) {
   const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
   ok(/assertSigningAllowed\(/.test(src), `${f} consults the halt`);
 }
+// Each signing ENTRY POINT consults it in its own body, not merely somewhere
+// in its file: one guarded path must not stand in for an unguarded sibling.
+const ENTRY_POINTS = {
+  "src/x402-buyer.js": ["payX402"],
+  "src/tempo-buyer.js": ["payTempo"],
+  "src/solana-buyer.js": ["createSvmPaymentPayload"],
+  "src/tools/attest-kit.js": ["ensureSchema", "attest"],
+  "src/mpp-subscriptions.js": ["defaultActivate", "activateFromCredential", "defaultChargePeriod"],
+};
+/** The body of the first function or method named `name`: braces matched from its opening brace. */
+function bodyOf(src, name) {
+  const m = new RegExp(`(?:function\\s+${name}|\\b${name})\\s*\\(`).exec(src);
+  if (!m) return null;
+  // The parameter list may hold default objects: skip to the brace after its closing parenthesis.
+  let i = m.index + m[0].length, depth = 1;
+  for (; i < src.length && depth; i++) { if (src[i] === "(") depth++; else if (src[i] === ")") depth--; }
+  const open = src.indexOf("{", i);
+  if (open < 0) return null;
+  depth = 0;
+  for (let j = open; j < src.length; j++) {
+    if (src[j] === "{") depth++;
+    else if (src[j] === "}" && --depth === 0) return src.slice(open, j + 1);
+  }
+  return null;
+}
+for (const [f, names] of Object.entries(ENTRY_POINTS)) {
+  const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+  for (const n of names) {
+    const body = bodyOf(src, n);
+    ok(body && /assertSigningAllowed\(/.test(body), `${f} ${n}() consults the halt in its own body`);
+  }
+}
 
 // ── H-03: the ceiling survives a restart ────────────────────────────────────
 const dir = mkdtempSync(join(tmpdir(), "spendguard-"));
