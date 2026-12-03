@@ -91,7 +91,7 @@ ok(scanPersonData(null) === null && scanPersonData(undefined) === null && scanPe
   const person = { first_name: "Jane", last_name: "Doe", work_email: "jane.doe@acme.com" };
   const padded = { filler: "x".repeat(300_000), contact: person };
   ok(JSON.stringify(padded).length < DELIVERED_BODY_MAX && SCAN_MAX >= 2 * DELIVERED_BODY_MAX, "setup: the padded answer fits the delivered body cap, and the scan reads twice that");
-  ok(scanPersonData(padded)?.pattern === "person_name_field", `a person's name field past 256 KB of filler is a hit (${scanPersonData(padded)?.pattern})`);
+  ok(["person_name_field", "person_contact"].includes(scanPersonData(padded)?.pattern), `a person's name field past 256 KB of filler is a hit (${scanPersonData(padded)?.pattern})`);
   const rows = { rows: [...Array.from({ length: 4000 }, (_, i) => ({ sku: `item-${i}`, note: "y".repeat(60) })), { owner: { email: "jane.doe@acme.com" } }] };
   ok(JSON.stringify(rows).length > 262_144 && scanPersonData(rows)?.pattern === "personal_email", "an address in the last of many records past 256 KB is a hit");
   ok(scanPersonData("z".repeat(300_000) + " write to jane.doe@acme.com")?.pattern === "personal_email", "a text answer's address past 256 KB is a hit");
@@ -379,7 +379,7 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   const csv = "name,title,phone\nJane Doe,VP Sales,+1 415 555 0199\nJohn Roe,CTO,+1 415 555 0123\n";
   ok(scanPersonData({ raw: csv })?.pattern === "person_role_row", `a CSV lead list wrapped as raw text is withheld (${scanPersonData({ raw: csv })?.pattern})`);
   ok(scanPersonData(csv.replace(/,/g, "\t"))?.pattern === "person_role_row", "a TSV lead list is withheld");
-  ok(scanPersonData("Leads:\nJane Doe - Head of Marketing - jdoe@acme.example\n")?.pattern === "person_role_row", "a plain-text lead line is withheld");
+  ok(["person_role_row", "person_contact"].includes(scanPersonData("Leads:\nJane Doe - Head of Marketing - jdoe@acme.example\n")?.pattern), "a plain-text lead line is withheld");
   ok(scanPersonData({ rows: [["Jane Doe", "Chief Financial Officer", "(415) 555-0142"]] })?.pattern === "person_role_row", "an array-of-values row is withheld");
   ok(scanPersonData({ r: [{ a: "Jane Doe", b: "Director of Ops", c: "919-555-0142" }] })?.pattern === "person_role_row", "a record whose keys say nothing is read by its values");
   // Padded values are read whole.
@@ -480,6 +480,60 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   scanPersonData(keys);
   const msW = Number(process.hrtime.bigint() - tW) / 1e6;
   ok(msW < 400, `wide rows and long keys at the delivered cap scan in bounded time (${msW.toFixed(1)} ms)`);
+}
+
+// --- a lead record read as a structure: a person identifier beside a
+// contact channel wherever they sit, under a hard work budget.
+{
+  const lead = (r) => ["person_role_row", "person_contact"].includes(r?.pattern);
+  // Job words a closed executive list missed.
+  for (const job of ["Owner", "Accountant", "Broker", "Real Estate Agent", "Nurse", "Bookkeeper"]) {
+    ok(lead(scanPersonData({ rows: [["Jane Doe", job, "+1 919 555 0142"]] })), `a row titled ${job} is a lead record`);
+  }
+  // Split across sibling nodes.
+  ok(lead(scanPersonData([{ name: "Jane Doe" }, { title: "VP Engineering" }, { phone: "+1 555 123 4567" }])), "a record split across sibling nodes is read as one");
+  ok(lead(scanPersonData({ a: [{ v: "Jane Doe" }], b: [{ v: "Owner" }], c: [{ v: 9195550142 }] })), "pieces in nested siblings are read together");
+  // Keyed by the person's name.
+  ok(lead(scanPersonData({ "Jane Doe": { title: "Owner", phone: "+1 415 555 0199" } })), "a list keyed by a person's name is read by its keys");
+  ok(lead(scanPersonData({ leads: { "Jane Doe": ["Broker", "+1 415 555 0199"], "John Roe": ["Agent", "+1 415 555 0123"] } })), "a key naming a person beside array values is read");
+  // A name split across cells.
+  ok(lead(scanPersonData({ rows: [["Jane", "Doe", "Director", "+1 919 555 0142"]] })), "a first and a last column make a name");
+  ok(lead(scanPersonData({ rows: [{ f: "Jane", l: "Doe", r: "Owner", t: "+1 919 555 0142" }] })), "first and last fields under bare keys make a name");
+  ok(lead(scanPersonData('"Doe, Jane",Owner,+1 919 555 0142\n')), "a quoted Last, First cell in CSV is a name");
+  ok(lead(scanPersonData({ rows: [["Doe, Jane", "Chief of Staff", "+1 919 555 0142"]] })), "a Last, First value is a name");
+  // A person's own address carries the name, with no job at all.
+  ok(scanPersonData({ people: [{ n: "Jane Doe", e: "jdoe@acme.example" }] })?.pattern === "person_contact", "a name beside an address holding that name is a lead record");
+  // Echoes stay echoes.
+  ok(scanPersonData({ rows: [["Jane Doe", "Owner", "+1 919 555 0142"]] }, { sent: [{ name: "Jane Doe", title: "Owner" }] }) === null, "control: a row whose name and job the buyer sent is an echo");
+  // CONTROLS: business directories, partner lists, product rows deliver.
+  const controls = [
+    [{ name: "Blue Ridge Bakery", category: "Bakery", phone: "+1 828 555 0100", email: "orders@blueridgebakery.example" }, { name: "Sunny Side Cafe", phone: "+1 828 555 0101", email: "info@sunnyside.example" }],
+    { partners: [{ name: "Acme Holdings", role: "Partner", phone: 19195550100 }, { name: "Blue Ridge Group", role: "Reseller", email: "sales@blueridge.example" }] },
+    { rows: [["Widget", "blue", 9195550142], ["Gadget", "red", 9195550143]] },
+    { company: "Acme Robotics Inc", main_phone: "+1 919 555 0100", office_email: "hello@acme.example", hq: "Raleigh, NC" },
+    { results: [{ title: "Best bakeries in Asheville", url: "https://example.com/list", snippet: "Call 828-555-0100 for orders" }] },
+    { name: "Sunny Side", email: "sunny@sunnyside.example", phone: "+1 828 555 0102" },
+    { stores: { "Main Street": { phone: "+1 828 555 0103", manager_on_duty: true } } },
+  ];
+  for (const [i, c] of controls.entries()) ok(scanPersonData(c) === null, `control ${i + 1}: a business answer is delivered (${scanPersonData(c)?.pattern ?? "delivered"})`);
+  // The work budget: an answer whose scan would pass it is unscanned (withheld,
+  // uncharged, counted toward the unscanned hold when paid), never clean.
+  const r = scanPersonData({ rows: Array.from({ length: 500 }, () => ["x", "y", "z"]) }, { workMax: 1000 });
+  ok(r?.pattern === UNSCANNED && r?.unscanned === true && r?.budget === true, `an answer past the work budget is withheld as unscanned (${JSON.stringify(r)})`);
+  ok(typeof people.SCAN_WORK_MAX === "number" && people.SCAN_WORK_MAX > 0, "the work budget is stated");
+  // Bounded: the hostile shape that cost seconds, and the widest legitimate
+  // shapes, at the delivery cap, each inside the budget and well under it in time.
+  const M = DELIVERED_BODY_MAX;
+  const fillTo = (u) => u.repeat(Math.floor((M - 8) / u.length));
+  const atCells = (() => { const c = ("a".repeat(60) + "@").repeat(7).slice(0, 400); return Array.from({ length: Math.floor((M - 4) / 403) }, () => c); })();
+  const shapes = { atCells, csvTiny: fillTo("A,"), tinyStrArr: Array.from({ length: Math.floor(M / 4) }, () => "a"), tinyKeys: Object.fromEntries(Array.from({ length: Math.floor(M / 8) }, (_, i) => [i.toString(36), 1])), names: Array.from({ length: Math.floor(M / 8) }, () => "Aa Bb"), numbers: Array.from({ length: Math.floor(M / 8) }, () => 1234567) };
+  for (const [k, b] of Object.entries(shapes)) {
+    let units = 0;
+    const t0 = process.hrtime.bigint();
+    const res = scanPersonData(b, { onWork: (u) => { units = u; } });
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    ok(!res?.budget && units <= people.SCAN_WORK_MAX && ms < 250, `${k} at the delivery cap scans inside the budget (${(units / 1e6).toFixed(1)} of ${(people.SCAN_WORK_MAX / 1e6).toFixed(1)} M units, ${ms.toFixed(1)} ms)`);
+  }
 }
 
 // --- the operator route, on a booted server: token-authed (404 without),
