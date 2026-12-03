@@ -33,6 +33,9 @@ import { urlMatches } from "./lib/url-host.js";
 process.env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY || "test-key-not-real";
 
 const mod = await import("../src/tools/filing-watch-kit.js");
+// The synthesis model follows the cost table in force (a table with its own
+// row sends the newer model), so the expectation is read the same way.
+const { reportSynthModel } = await import("../src/report-synth-model.js");
 const {
   FILING_WATCH_TOOLS, FILING_TIERS, FILING_MODELS, probeCompanyFilings, describeFilingChanges,
   docToText, fetchDocText, selectDocuments, normForms, formLabel, makeFilingHandler, __test,
@@ -355,10 +358,10 @@ let happy = null;
   ok(happy.evidence.fingerprint === JSON.stringify(happy.evidence.filings.map((f) => `${f.accession}|${f.form.toUpperCase()}`).sort()), "evidence carries the same fingerprint the monitor compares");
   eq(happy.meta.tier, "filing-report", "meta records the tier");
   eq(happy.meta.documents_read, 3, "meta records documents read");
-  eq(happy.meta.synthesis_model, "anthropic/claude-opus-5", "meta records the synthesis model (no cost table here, so the prior model)");
+  eq(happy.meta.synthesis_model, reportSynthModel(), "meta records the synthesis model the cost table picks");
   ok(/not investment advice/i.test(happy.meta.disclaimer), "meta disclaimer says not investment advice");
   eq(synthBodies[0].max_tokens, FILING_TIERS["filing-report"].synthMaxTokens, "synthesis is capped at the tier's token budget");
-  eq(synthBodies[0].model, "anthropic/claude-opus-5", "synthesis uses the model the gate names without a cost row");
+  eq(synthBodies[0].model, reportSynthModel(), "synthesis uses the model the gate names for the table in force");
   restore();
 }
 
