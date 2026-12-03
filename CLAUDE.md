@@ -57,8 +57,8 @@ LLC: credit the entity, never a personal name.
   `REFERRAL_SETUP_URL`, `REFERRAL_COMMISSION_BPS`, `REFERRAL_MERCHANT_ID` and
   `REFERRAL_PAYOUT_ADDRESS`; `.claude/rules/payments.md`).
 - `src/child-safety-events.js` (`/__operator/child-safety-events.json`): private events from provider
-  refusals that name minors and from abuse reports, kept a year, never media; `childSafetyReport` reads
-  pending or due until the operator marks each one, and reported blocks the wallet
+  refusals that name minors and from abuse reports, kept a year, never media; `childSafetyReport` (operator-only on
+  `/api/gateway-status`, like `unclaimedReport`) reads pending or due until the operator marks each one, and reported blocks the wallet
   (`src/wallet-blocklist-extra.js`, read beside `WALLET_BLOCKLIST`).
 - `src/refund-ledger.js` + `scripts/refund-run.js`: charged-but-failed is recorded as a debt and
   repaid only after on-chain proof (`src/payment-verify.js`).

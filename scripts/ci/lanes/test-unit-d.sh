@@ -139,7 +139,7 @@ t node scripts/test-credits-winddown.js
 t node scripts/test-wind-down-store.js
 # "Credits never expire" carries the unclaimed-property sentence on every surface; the FAQ lists every refund status; the unclaimed-refunds changelog entry and comments carry no legal framing or statute (offline)
 t node scripts/test-credits-inactive-copy.js
-# The unclaimedReport word is operator-only on /api/gateway-status (operator and probe tokens, private); the Worker and the heartbeat read it with a token; the wind-down operator routes (one FREE_MODE boot)
+# The unclaimedReport and childSafetyReport words are operator-only on /api/gateway-status (operator and probe tokens, private); the Worker and the heartbeat read it with a token; the wind-down operator routes (one FREE_MODE boot)
 t node scripts/test-gateway-status-operator-words.js
 # CAN-SPAM: every outbound email carries the physical postal address
 t node scripts/test-email-postal-address.js

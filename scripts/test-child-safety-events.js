@@ -123,7 +123,7 @@ if (prevList === undefined) delete process.env.WALLET_BLOCKLIST; else process.en
   const server = serverSource();
   ok(/if \(refusalNamesMinors\(err\)\) \{\s*try \{\s*void recordChildSafetyEvent\(\{ kind: "provider-refusal-minors"/.test(server), "the kit dispatcher records a refusal that names minors (driven end to end in scripts/test-child-safety-async.js)");
   for (const r of ['app.get("/__operator/child-safety-events.json"', 'app.post("/__operator/child-safety-events"', 'app.post("/__operator/child-safety-events/mark"']) ok(server.includes(r), `${r.slice(4)} is registered on the app`);
-  ok(/childSafetyReport: \{ status:/.test(server), "the word is on /api/gateway-status");
+  ok(/\.\.\.\(full \|\| probeRead \? \{ childSafetyReport: \{ status:/.test(server), "the word is on /api/gateway-status, for the operator and probe tokens only");
   const kits = ["tools/image-gen-kit.js", "tools/llm-images-fast-kit.js"].map((f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8")).join("\n");
   ok((kits.match(/withProviderRefusal\(/g) || []).length >= 4, "every content-filter refusal the image and video kits throw keeps the provider's text");
   ok(!readFileSync(new URL("../src/subject-wallet.js", import.meta.url), "utf8").includes("child-safety"), "the wallet erasure path does not touch the collection");

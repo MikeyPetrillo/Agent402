@@ -678,7 +678,8 @@ The server log carries a [tweet-queue] line for every outcome (ids and status co
   },
   {
     // A child-safety event awaiting review (childSafetyReport on
-    // /api/gateway-status, src/child-safety-events.js): pending (under a day
+    // /api/gateway-status, operator-only: answered to this Worker's probe
+    // token, src/child-safety-events.js): pending (under a day
     // old) and due (older) page until an operator marks it; clear closes;
     // unknown or absent does neither. Same title as heartbeat.yml.
     title: "Scheduled check needs review: child-safety-report",
@@ -1657,7 +1658,8 @@ export async function syncAlarms(env, { fetchStatus, sleep = (ms) => new Promise
   // This run's own probe facts (the paywall read observed or not) ride with
   // every reading, so the confirm read judges them the same way.
   // The probe token rides the gateway read: the server answers the
-  // operator-only words (unclaimedReport) to it and to nobody else.
+  // operator-only words (unclaimedReport, childSafetyReport) to it and to
+  // nobody else.
   const statusToken = probeToken(env);
   const readOnce = fetchStatus || (async () => {
     const r = await grab(`${prod}/api/gateway-status`, statusToken ? { headers: { "X-Operator-Token": statusToken } } : {}, 15000);
