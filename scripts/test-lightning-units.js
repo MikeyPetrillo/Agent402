@@ -20,6 +20,7 @@
 // - The read-back of minted, never-spent, expired invoices books a paid one
 //   owed once and closes the rest.
 import "./lib/offline-stores.js";
+import { waitUntil } from "./lib/wait-until.js";
 import { randomBytes, randomInt, createHash } from "node:crypto";
 
 let pass = 0, fail = 0;
@@ -283,7 +284,7 @@ const L = await import("../src/lightning-rail.js");
     const res = { statusCode: 200, headers: {}, status(c) { this.statusCode = c; return this; }, setHeader(k, v) { this.headers[k] = v; }, json(b) { resolve({ status: this.statusCode, body: b }); } };
     mwRec({ path: "/api/tool", method: "GET", headers, ip: "203.0.113.10" }, res, () => resolve({ status: "next" }));
   });
-  const until = async (n) => { for (let i = 0; i < 200 && recorded.length < n; i++) await new Promise((r) => setTimeout(r, 5)); };
+  const until = async (n) => { await waitUntil(() => recorded.length >= n, { deadlineMs: 5_000 }); };
   const o2 = await mint();
   const pre2 = wallet.__markPaid(o2.id);
   const auth2 = `Payment ${Buffer.from(JSON.stringify({ challenge: { method: "lightning" }, payload: { preimage: pre2 } })).toString("base64url")}`;
