@@ -40,7 +40,8 @@ import { INSIDER_TIERS, INSIDER_DEFAULT_DAYS, INSIDER_MAX_DAYS } from "./tools/i
 import { FUND_TIERS } from "./tools/fund-report-kit.js";
 import { DOSSIER_TIERS } from "./tools/dossier-kit.js";
 import { probeInsiderFilings, parseForm4 } from "./tools/insider-flow-kit.js";
-import { resolveCompany, resolveManager, edgarGetJson, fetchXmlText, findInformationTable, parse13fInformationTable, latest13fFiling } from "./tools/edgar-kit.js";
+import { resolveCompany, resolveManager, edgarGetJson, fetchXmlText, findInformationTable, latest13fFiling } from "./tools/edgar-kit.js";
+import { parse13fOffThread } from "./tools/edgar-offthread.js";
 import { SEED_TICKERS, SEED_MANAGERS, seededManager, isSeededTicker } from "./programmatic-seeds.js";
 import { alertFormHtml } from "./free-alerts.js";
 import { fitTitle, firstFit } from "./seo-meta.js";
@@ -368,8 +369,10 @@ export async function buildFundTeaser(slug, deps = {}) {
   const resolve = deps.resolveManager || resolveManager;
   const latest = deps.latest13fFiling || latest13fFiling;
   const findTable = deps.findInformationTable || findInformationTable;
-  const getXml = deps.fetchXmlText || fetchXmlText;
-  const parseTable = deps.parse13fInformationTable || parse13fInformationTable;
+  // The table is read under this page's own byte cap and parsed in the EDGAR
+  // parse worker (src/tools/edgar-offthread.js), never on the serving thread.
+  const getXml = deps.fetchXmlText || ((u) => fetchXmlText(u, { maxBytes: MAX_TABLE_BYTES }));
+  const parseTable = deps.parse13fInformationTable || parse13fOffThread;
   // An off-list fund slug would resolve through EDGAR FULL-TEXT SEARCH - one live
   // query per unique slug, on a slug space of [a-z0-9-]{2,60}. That is an
   // amplifier pointed at the same SEC egress our PAID report products use, so a
@@ -397,7 +400,7 @@ export async function buildFundTeaser(slug, deps = {}) {
     return { ...base, holdingsNote: `This manager's holdings table is ${(table.size / 1_000_000).toFixed(1)} MB, too large to summarize on a free page. The paid report reads all of it.` };
   }
   let rows;
-  try { rows = parseTable(await getXml(table.url), filing.filedDate); }
+  try { rows = await parseTable(await getXml(table.url), filing.filedDate); }
   catch { return { ...base, partial: true, holdingsNote: "The holdings table for this filing could not be read from EDGAR just now." }; }
   // An information table lists one ROW per (security, manager, discretion),
   // so the same holding legitimately appears several times. Ranking raw rows

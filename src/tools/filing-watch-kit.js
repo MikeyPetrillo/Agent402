@@ -36,6 +36,10 @@ import { probeCompanyFilings as edgarCompanyFilings } from "./ticker-pack-kit.js
 import { fetchXmlText, edgarGetJson, edgarUserAgent } from "./edgar-kit.js";
 import { secPaced } from "./sec-rate.js";
 import { parseForm4 } from "./insider-flow-kit.js";
+import { exactElementText, replaceAngleTags } from "./edgar-xml.js";
+import { docToText } from "./edgar-doc-text.js";
+export { docToText };
+import { docToTextOffThread } from "./edgar-offthread.js";
 import { extractFilingExcerpts } from "./dossier-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { notChargedHere } from "../not-charged.js";
@@ -424,58 +428,6 @@ export function describeFilingChanges(prev, next, { max = 10 } = {}) {
 // Bounded primary-document reads
 // ---------------------------------------------------------------------------
 
-/** Tag-free text from an EDGAR primary document (.htm inline XBRL, .txt, .xml).
- *  Splits on "<" and keeps what follows each tag's ">", so nothing a nested
- *  "<scr<script>ipt>" can survive; the inline-XBRL header and script/style
- *  blocks are dropped whole first because they are large and carry no prose. */
-export function docToText(raw) {
-  let s = String(raw || "");
-  s = s.replace(/<\?xml[\s\S]*?\?>/gi, " ");
-  s = s.replace(/<!--[\s\S]*?-->/g, " ");
-  s = s.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, " ");
-  s = s.replace(/<ix:header\b[\s\S]*?<\/ix:header\s*>/gi, " ");
-  const parts = s.split("<");
-  let out = parts[0];
-  for (let i = 1; i < parts.length; i++) {
-    const seg = parts[i], gt = seg.indexOf(">");
-    // A block-level tag becomes a newline so paragraph boundaries survive.
-    const sep = /^\s*\/?(p|div|tr|br|td|th|h[1-6]|li|table)\b/i.test(seg) ? "\n" : " ";
-    out += sep + (gt >= 0 ? seg.slice(gt + 1) : "");
-  }
-  out = out.replace(/[<>]/g, " ");
-  // ONE PASS over the entities, deliberately. A chain of .replace() calls
-  // decodes its own output: `&amp;` became `&` first, so the literal text
-  // `&amp;lt;` was then read as `&lt;` and turned into `(`. That is text the
-  // filing never contained, produced by unescaping twice. A single pass cannot
-  // do it, because what a replacement emits is never rescanned.
-  //
-  // Not a security bug here - this output is report prose and is escaped again
-  // by the viewer, never interpolated into HTML - but the digest is supposed to
-  // quote filings accurately, and quietly rewriting their characters is the
-  // kind of wrong that is invisible until someone checks a quote against the
-  // source.
-  out = out.replace(/&(#x[0-9a-f]{1,6}|#\d{1,6}|[a-z]{2,10});/gi, (m, ent) => {
-    const e = ent.toLowerCase();
-    if (e === "nbsp" || e === "#160" || e === "#xa0") return " ";
-    if (e === "amp" || e === "#38") return "&";
-    if (e === "lt" || e === "#60") return "(";
-    if (e === "gt" || e === "#62") return ")";
-    if (e === "quot" || e === "#34") return '"';
-    if (e === "apos" || e === "#39") return "'";
-    // Decimal numeric references keep their previous behaviour: printable
-    // codepoints decode, control characters become a space.
-    if (/^#\d{1,6}$/.test(e)) {
-      const n = Number(e.slice(1));
-      return n > 31 && n < 0x110000 ? String.fromCodePoint(n) : " ";
-    }
-    // Hex references other than &#xA0; were never decoded before and are left
-    // exactly as they were, so this change alters no output it did not have to.
-    if (e.startsWith("#x")) return m;
-    return " ";   // any other named entity
-  });
-  return out.replace(/[ \t ]+/g, " ").replace(/\s*\n\s*/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-}
-
 /** Fetch one EDGAR primary document, streaming, hard-bounded in BYTES. Returns
  *  { text, bytes, truncated }. Only www.sec.gov is ever contacted. */
 export async function fetchDocText(url, { maxBytes, maxChars, timeoutMs = DOC_TIMEOUT_MS, fetchImpl = fetch } = {}) {
@@ -515,7 +467,9 @@ export async function fetchDocText(url, { maxBytes, maxChars, timeoutMs = DOC_TI
   if (head.startsWith("%PDF") || head.includes("\u0000") || /^(PK\u0003\u0004|\uFFFD\uFFFDJFIF|GIF8|\u0089PNG)/.test(head)) {
     throw new Error("document is not text (binary or PDF attachment)");
   }
-  let text = docToText(raw);
+  // The filer wrote these bytes: their text is taken in the EDGAR parse
+  // worker under its deadline, never on the serving thread.
+  let text = await docToTextOffThread(raw);
   if (text.length > capChars) { text = text.slice(0, capChars); truncated = true; }
   return { text, bytes, truncated };
 }
@@ -535,7 +489,9 @@ export const isTextualDoc = (url) => { const p = (() => { try { return new URL(S
 export const ROUTINE_PARSE_FORMS = new Set(["3", "4", "5", "144"]);
 export const ROUTINE_PARSE_MAX = 10;
 export const rawXmlUrl = (url) => String(url || "").replace(/\/xsl[^/]+\//, "/");
-const tag144 = (xml, name) => { const m = String(xml || "").match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`)); return m ? m[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : ""; };
+// One forward search per tag and a linear tag strip (edgar-xml.js): the filer
+// writes this document.
+const tag144 = (xml, name) => replaceAngleTags(exactElementText(String(xml || ""), name), " ").replace(/\s+/g, " ").trim();
 export function parseForm144(xml) {
   const x = String(xml || "");
   if (!/<edgarSubmission|<formData|<securitiesInformation/i.test(x)) return null;

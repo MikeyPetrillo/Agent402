@@ -279,7 +279,11 @@ const listen = (app) => new Promise((res) => { const s = app.listen(0, "127.0.0.
     const probed = await probeAudioContainer(Buffer.concat([wavHead, Buffer.alloc(32000)]), "audio.wav");
     ok(Math.abs((probed?.durationSec ?? 0) - 1) < 0.01, `audio probe worker: a job answers (${JSON.stringify(probed).slice(0, 80)})`);
 
-    const WORKERS = ["regex-worker.js", "markdown-worker.js", "html-worker.js", "office-worker.js", "pdf-worker.js", "pdf-text-worker.js", "image-worker.js", "audio-probe-worker.js"];
+    const { parse13fOffThread } = await import("../src/tools/edgar-offthread.js");
+    const rows13f = await parse13fOffThread(Buffer.from("<infoTable><nameOfIssuer>EXAMPLE CORP</nameOfIssuer><value>5</value></infoTable>"), "2025-01-01");
+    ok(rows13f?.length === 1 && rows13f[0].issuer === "EXAMPLE CORP" && rows13f[0].valueUsd === 5, `EDGAR parse worker: a job answers (${JSON.stringify(rows13f).slice(0, 80)})`);
+
+    const WORKERS = ["regex-worker.js", "markdown-worker.js", "html-worker.js", "office-worker.js", "pdf-worker.js", "pdf-text-worker.js", "image-worker.js", "audio-probe-worker.js", "edgar-parse-worker.js"];
     const ALLOWED = new Set(["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "LD_LIBRARY_PATH", "PLAYWRIGHT_BROWSERS_PATH", "FONTCONFIG_PATH", "FONTCONFIG_FILE",
       "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "NODE_ENV", "NODE_OPTIONS", "LAZY_DEPS_WARM_GAP_MS", "HTML_POOL_MAX", "HTML_POOL_QUEUE_MAX", "HTML_PARSE_TIMEOUT_MS"]);
     for (const name of WORKERS) {
