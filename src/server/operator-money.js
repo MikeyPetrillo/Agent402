@@ -332,11 +332,12 @@ app.get("/__operator/evidence-watch.json", (req, res) => {
 });
 // Child-safety events (src/child-safety-events.js): the private rows, the
 // operator's intake of an abuse report or anything an operator saw, and the
-// mark (reported with the report id, which blocks the payer wallet, or
+// mark (reported with the report id, which blocks the payer wallet or
+// freezes the payer's credits key, or
 // not-reportable with a reason). Token-authed; never on a public surface.
 app.get("/__operator/child-safety-events.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
-  try { res.set("Cache-Control", "private, no-store").json(await childSafetyOperatorView()); }
+  try { res.set("Cache-Control", "private, no-store").json(await childSafetyOperatorView(Date.now(), { credits: _credits })); }
   catch (e) { res.status(503).set("Cache-Control", "private, no-store").json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
 app.post("/__operator/child-safety-events", express.json({ limit: "64kb" }), async (req, res) => {
@@ -352,9 +353,9 @@ app.post("/__operator/child-safety-events/mark", express.json(), async (req, res
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   const { id, status, reportId = null, reason = null } = req.body || {};
   try {
-    const row = await markChildSafetyEvent(String(id || ""), { status, reportId, reason });
+    const row = await markChildSafetyEvent(String(id || ""), { status, reportId, reason }, { credits: _credits });
     if (!row) return res.status(404).json({ error: "no event with that id" });
-    res.set("Cache-Control", "private, no-store").json({ ok: true, id: row.id, status: row.status, blockedWallet: row.blockedWallet || null });
+    res.set("Cache-Control", "private, no-store").json({ ok: true, id: row.id, status: row.status, blockedWallet: row.blockedWallet || null, frozenCreditsKey: row.frozenCreditsKey || null, enforcement: row.enforcement || null });
   } catch (e) { res.status(Number(e?.statusCode) || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
 // EU and UK VAT on consumer sales (src/vat-report.js): card and wallet sales

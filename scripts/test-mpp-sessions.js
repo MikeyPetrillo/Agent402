@@ -384,6 +384,60 @@ await test("a channel over its unsettled cap settles in line; when settlement ca
   await s.app.close();
 });
 
+await test("parallel calls on one channel never hold more unsettled spend than the channel cap", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD: "0.03", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  s.chain.failSends((fn) => (fn === "settle" ? Object.assign(new Error("execution reverted: paused"), { code: 3 }) : null));
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(a.res.status, 200);
+  const id = a.payload.channelId;
+  // Eight vouchers made before any lands, each raising the total by one call.
+  const creds = [];
+  for (let i = 0; i < 8; i++) creds.push((await s.buyer.credentialFor(`${s.app.base}/api/slow`)).credential);
+  // A slow chain read widens the window between the gate's first read and the hold.
+  s.chain.setDelay(50);
+  const outs = await Promise.all(creds.map((c) => s.buyer.send(`${s.app.base}/api/slow`, c)));
+  s.chain.setDelay(0);
+  const ch = await channelOf(s, id);
+  assert.ok(ch.spent - ch.settledOnChain <= U(0.03), `unsettled spend stays at the cap (${ch.spent - ch.settledOnChain})`);
+  await waitUntil(() => s.charged.length === s.app.served.length);
+  assert.equal(ch.spent, U(0.01) * BigInt(s.charged.length), "every unit of spend is a charged call");
+  // A 402 is a cap set-aside, or a voucher a higher one already covered.
+  const over = [];
+  for (const r of outs) if (r.status === 402 && /unsettled limit/.test((await r.clone().json().catch(() => ({}))).detail || "")) over.push(r);
+  assert.ok(over.length >= 1, "a call over the cap is set aside");
+  for (const r of over) {
+    const offers = Challenge.deserializeList(r.headers.get("www-authenticate") || "");
+    assert.ok(!offers.some((c) => c.intent === "session"), "the set-aside call's 402 carries no session offer");
+    assert.ok(offers.some((c) => c.method === "other"), "and keeps the other rails' offers");
+  }
+  await s.app.close();
+});
+
+await test("parallel calls across one payer's channels never hold more than the payer cap", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_PAYER_MAX_UNSETTLED_USD: "0.03", MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD: "1", MPP_SESSION_PAYER_MAX_CHANNELS: "4", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  s.chain.failSends((fn) => (fn === "settle" ? Object.assign(new Error("execution reverted: paused"), { code: 3 }) : null));
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(a.res.status, 200);
+  // The same wallet's second channel, from a client with no memory of the first.
+  const second = Session.Client.session({ account: s.buyer.account, getClient: async () => clientOn(s.chain)(s.buyer.account), maxDeposit: "1" });
+  const twinCred = async (url) => second.createCredential({ challenge: s.buyer.sessionChallengeOf(await fetch(url)), context: {} });
+  const b = await s.buyer.send(`${s.app.base}/api/ok`, await twinCred(`${s.app.base}/api/ok`));
+  assert.equal(b.status, 200, "the second channel opens with one call");
+  const ids = [...new Set(s.charged.map((c) => c.channelId))];
+  assert.equal(ids.length, 2);
+  const creds = [];
+  for (let i = 0; i < 4; i++) creds.push((await s.buyer.credentialFor(`${s.app.base}/api/slow`)).credential, await twinCred(`${s.app.base}/api/slow`));
+  s.chain.setDelay(50);
+  const outs = await Promise.all(creds.map((c) => s.buyer.send(`${s.app.base}/api/slow`, c)));
+  s.chain.setDelay(0);
+  let total = 0n;
+  for (const id of ids) { const ch = await channelOf(s, id); total += ch.spent - ch.settledOnChain; }
+  assert.ok(total <= U(0.03), `the payer's unsettled spend stays at its cap (${total})`);
+  assert.ok(outs.some((r) => r.status === 402 && !Challenge.deserializeList(r.headers.get("www-authenticate") || "").some((c) => c.intent === "session")), "a call over the payer cap gets the route's 402 without the session offer");
+  await waitUntil(() => s.charged.length === s.app.served.length);
+  await s.app.close();
+});
+
 await test("per-payer and total caps drop only the session offer; a route above the channel cap is never offered", async () => {
   const s = await scene({ envOver: { MPP_SESSION_PAYER_MAX_CHANNELS: "1", MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD: "0.04" } });
   assert.equal(s.buyer.sessionChallengeOf(await fetch(`${s.app.base}/api/dear`)), null, "0.05 is above a 0.04 channel");

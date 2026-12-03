@@ -58,7 +58,12 @@
 // OUR EXPOSURE is spend accepted and not yet settled: the escrow guarantees
 // it only while this server settles before a payer's close request matures
 // (900 seconds on Tempo). Three caps bound it (per channel, per payer, in
-// total). A cap that trips never refuses the buyer: the 402 it answers
+// total), each decided where parallel calls cannot share one read: the
+// channel cap inside the store's atomic step that raises `spent`, the payer
+// and total caps on a reservation added before the hold (a shared counter,
+// or this process's own) and taken off once the hold is in `spent` or did
+// not happen. A cheap pre-flight read still answers the common over-cap call
+// early. A cap that trips never refuses the buyer: the 402 it answers
 // carries every other rail's offer and only the session offer is left out.
 // The sweep (runMppSessionSweep) answers payer close requests with a payee
 // close, settles open channels on a schedule, and drops channels that ended.
@@ -178,7 +183,7 @@ export function __setMppSessionStoreForTests(store) { storeOverride = store; eng
 export function __mppSessionStoreForTests() { return getEngine()?.store || null; }
 /** Tests: forget the engine and every cached read. */
 export function __resetMppSessionsForTests() {
-  engine = null; operatorFor = null; mintCache.clear(); payerCache.clear(); agg = { at: 0, unsettled: 0n, open: 0 }; sharedTally = null;
+  engine = null; operatorFor = null; mintCache.clear(); payerCache.clear(); agg = { at: 0, unsettled: 0n, open: 0 }; sharedTally = null; localPending = 0n;
   Object.assign(health, { lastSweepAt: 0, lastSweepOk: 0, sweepFailures: 0, settleFailures: 0, settleFailedAt: 0, storeFailedAt: 0, operatorLow: false, unrecovered: 0, unrecoveredAt: 0, startedAt: Date.now() });
 }
 
@@ -228,6 +233,14 @@ function getEngine() {
 // secret) is never credited from.
 const acceptance = new AsyncLocalStorage();
 const spentOf = (v) => (v && typeof v.spent === "bigint" ? v.spent : 0n);
+// The per-channel cap, decided on the record the store hands its atomic step
+// (under the row lock, the CAS read, or the one process turn), never on a read
+// taken before it: two vouchers arriving together cannot both spend the same
+// headroom. A step that would raise `spent` past the cap throws this, and the
+// store changes nothing.
+const CHANNEL_CAP = Symbol("agent402.mppSessionChannelCap");
+const channelCapError = () => Object.assign(new Error("mpp session: the channel's unsettled cap is reached"), { [CHANNEL_CAP]: true });
+const isChannelCapError = (err) => { for (let e = err, i = 0; e && i < 5; e = e.cause, i++) if (e[CHANNEL_CAP]) return true; return false; };
 const acceptanceMac = (id, channel, amount, at) => createHmac("sha256", String(process.env.MPP_SECRET_KEY || "")).update(`a402-mpp-session-accept\n${id}\n${channel}\n${amount}\n${at}`).digest("hex");
 function recordingStore(store) {
   return {
@@ -235,7 +248,12 @@ function recordingStore(store) {
     update(key, fn) {
       const ctx = acceptance.getStore();
       if (!ctx || lower(key) !== ctx.channelId) return store.update(key, fn);
-      return store.update(key, fn, {
+      const capped = (previous) => {
+        const change = fn(previous);
+        if (change?.op === "set" && typeof ctx.channelMax === "bigint" && spentOf(change.value) > spentOf(previous) && unsettledOf(change.value) > ctx.channelMax) throw channelCapError();
+        return change;
+      };
+      return store.update(key, capped, {
         record: (previous, next) => {
           const rose = spentOf(next) - spentOf(previous);
           if (rose <= 0n) return null;
@@ -259,6 +277,9 @@ let agg = { at: 0, unsettled: 0n, open: 0 };
 // to the total it read from the channels. Unreadable, this process's own
 // figure (`agg`) decides, as before.
 let sharedTally = null;
+// Without a shared tally: this process's reservations not yet in `agg`,
+// checked and added in one synchronous step.
+let localPending = 0n;
 const TALLY = ["mpp-session", "unsettled"];
 const TALLY_TTL_MS = 7 * 86_400_000;
 async function tallyAdd(atomic) {
@@ -528,6 +549,19 @@ async function payerChannels(store, payer, now = Date.now()) {
   if (payerCache.size >= PAYER_CACHE_MAX) payerCache.delete(payerCache.keys().next().value);
   payerCache.set(key, entry);
   return entry;
+}
+// The payer's unsettled total read now from every channel it holds (no
+// cache): the figure the per-payer reservation below is decided on.
+async function payerUnsettledNow(store, payer, now = Date.now()) {
+  const rec = await store.get(payerKey(payer));
+  const ids = Array.isArray(rec?.channels) ? rec.channels : [];
+  const chans = await Promise.all(ids.map((id) => store.get(id)));
+  const byChannel = new Map();
+  let total = 0n;
+  chans.forEach((ch, i) => { if (ch && !ch.finalized) { const u = unsettledOf(ch); byChannel.set(lower(ids[i]), u); total += u; } });
+  if (payerCache.size >= PAYER_CACHE_MAX) payerCache.delete(payerCache.keys().next().value);
+  payerCache.set(lower(payer), { at: now, byChannel });
+  return total;
 }
 async function notePayerChannel(store, payer, channelId) {
   await store.update(payerKey(payer), (cur) => {
@@ -885,6 +919,11 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
   // call is still running, is refused BEFORE anything is held, so a replay
   // never charges twice; a call that did not end 200 frees its key for a retry.
   const idem = shared || createMemoryLimits();
+  // Per-payer reservations in flight (the shared store across replicas, else
+  // this process's own): a call adds its price before its hold and takes it
+  // off once the hold is in the channel's `spent` (or did not happen).
+  const localLimits = createMemoryLimits();
+  const PAYER_PENDING = "mpp-session-payer-pending", PAYER_PENDING_TTL_MS = 10 * 60_000;
   const IDEM_SERVED_MS = 24 * 3_600_000, IDEM_RUNNING_MS = 10 * 60_000;
   const idemKeyOf = (req, channelId) => {
     const k = req.headers?.["idempotency-key"];
@@ -1007,20 +1046,57 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
         idemClaimed = Boolean(c?.ok);
       } catch { /* an unread store keeps the gate's other protections */ }
     }
-    // The service-wide total, reserved across replicas before the hold.
-    let reserved = false;
+    // The service-wide total, reserved across replicas before the hold (with
+    // no shared tally, against this process's own total in one step).
+    let reserved = false, localReserved = false;
+    const releaseLocal = () => { if (localReserved) { localReserved = false; localPending = localPending > challengeAmount ? localPending - challengeAmount : 0n; } };
     if (content) {
+      const globalMax = usdToBaseUnits(cfg.globalMaxUsd, DECIMALS);
       const total = await tallyAdd(challengeAmount);
       if (total !== null) {
         reserved = true;
-        if (total > usdToBaseUnits(cfg.globalMaxUsd, DECIMALS)) {
+        if (total > globalMax) {
           await tallyAdd(-challengeAmount);
           freeIdem();
           return refuse402(req, res, `Session payments are paused while settlements catch up. ${NOT_CHARGED} Pay this call with another offer in this answer.`, { kind: "payment-required", drop: true, retryAfter: 60, next });
         }
+      } else {
+        if (agg.unsettled + localPending + challengeAmount > globalMax) {
+          freeIdem();
+          return refuse402(req, res, `Session payments are paused while settlements catch up. ${NOT_CHARGED} Pay this call with another offer in this answer.`, { kind: "payment-required", drop: true, retryAfter: 60, next });
+        }
+        localPending += challengeAmount; localReserved = true;
       }
     }
-    const unreserve = () => { if (reserved) { reserved = false; void tallyAdd(-challengeAmount); } };
+    const unreserve = () => { releaseLocal(); if (reserved) { reserved = false; void tallyAdd(-challengeAmount); } };
+    // The payer's total, reserved before the hold: this call's price is added
+    // to the payer's in-flight reservations, then the payer's channels are
+    // read now. A concurrent call is counted either in flight or in a
+    // channel's `spent` (its reservation is taken off only once its hold is
+    // there), so two calls cannot both pass on the same headroom.
+    let payerPendingStore = null;
+    const reservedFor = payer;
+    const payerRelease = () => { if (payerPendingStore) { const st = payerPendingStore; payerPendingStore = null; void st.counterAdd(PAYER_PENDING, reservedFor, -Number(challengeAmount), PAYER_PENDING_TTL_MS).catch(() => {}); } };
+    if (content && payer) {
+      try {
+        let r = null;
+        try { r = await (shared || localLimits).counterAdd(PAYER_PENDING, payer, Number(challengeAmount), PAYER_PENDING_TTL_MS); } catch { r = null; }
+        if (r?.ok) payerPendingStore = shared || localLimits;
+        else { r = await localLimits.counterAdd(PAYER_PENDING, payer, Number(challengeAmount), PAYER_PENDING_TTL_MS); payerPendingStore = localLimits; }
+        const pending = BigInt(Math.max(Number(challengeAmount), Number(r.value) || 0));
+        const held = await payerUnsettledNow(e.store, payer);
+        if (held + pending > usdToBaseUnits(cfg.payerMaxUsd, DECIMALS)) {
+          payerRelease(); unreserve(); freeIdem();
+          return refuse402(req, res, `This wallet's sessions have reached their unsettled limit while settlements are pending. ${NOT_CHARGED} Pay this call with another offer in this answer, or retry shortly.`, { kind: "payment-required", drop: true, retryAfter: 30, next });
+        }
+      } catch (err) {
+        payerRelease(); unreserve(); freeIdem();
+        noteStoreFault();
+        try { log(`[mpp-session] could not reserve a payer's total: ${String(err?.message || err).slice(0, 160)}`); } catch { /* logging only */ }
+        res.setHeader("Retry-After", "5");
+        return sendMppProblem(res, mppProblem("internal-payment-error", `The session could not be checked just now, so no run was started. ${NOT_CHARGED} Retry the same request.`, { status: 503 }));
+      }
+    }
     // The terminal step: open or top up on chain, accept the voucher and hold
     // this call's price, or close. One store update holds the price, and for
     // a content call writes the acceptance record with it.
@@ -1028,10 +1104,14 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     let receipt;
     try {
       const broadcast = () => method.broadcast({ credential: parsed, request, envelope: { capturedRequest: captured } });
-      receipt = content ? await acceptance.run({ channelId, callId }, broadcast) : await broadcast();
+      receipt = content ? await acceptance.run({ channelId, callId, channelMax: usdToBaseUnits(cfg.channelMaxUsd, DECIMALS) }, broadcast) : await broadcast();
     } catch (err) {
+      payerRelease();
       unreserve();
       freeIdem();
+      // Over the channel cap at the atomic step: nothing was accepted or held.
+      // Only the session offer is set aside, as at the pre-flight check.
+      if (isChannelCapError(err)) return refuse402(req, res, `This session has reached its unsettled limit while a settlement is pending. ${NOT_CHARGED} Pay this call with another offer in this answer, or retry shortly.`, { kind: "payment-required", drop: true, retryAfter: 30, next });
       // A voucher accepted whose acknowledgement was lost: given back now
       // where the record reads, else by the sweep. Nothing runs either way.
       if (content) await withTimeout(reconcileMppSessionAcceptance(callId, { log, onCreditRefused: (row, how) => onCreditRefused(req, { ...row, payer }, how) }), 5_000);
@@ -1048,6 +1128,9 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       const settled = [after?.payer, after?.authorizedSigner].filter(Boolean);
       const late = relayPayerScreen(settled, "after session validate");
       try { await notePayerChannel(e.store, payer, channelId); } catch { noteStoreFault(); }
+      // The hold is in the channel's `spent` and the channel on the payer's
+      // list: the in-flight reservation comes off (a read from here counts it).
+      payerRelease();
       const cached = payerCache.get(payer);
       if (cached) cached.byChannel.set(channelId, unsettledOf(after));
       if (late && content) {
@@ -1061,6 +1144,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
         return sendMppProblem(res, mppProblem("verification-failed", `This payment cannot be accepted.${how === "credited" ? ` ${NOT_CHARGED}` : ""}`, { status: 403 }));
       }
     }
+    payerRelease();
     const receiptHeader = (() => { try { return Receipt.serialize(receipt); } catch { return null; } })();
     if (action === "close") {
       try { await e.store.open.remove(channelId); await dropPayerChannel(e.store, payer, channelId); } catch { noteStoreFault(); }
@@ -1094,6 +1178,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       return sendMppProblem(res, mppProblem("internal-payment-error", `The session could not be recorded just now, so no run was started.${how === "credited" ? ` ${NOT_CHARGED}` : ""} Retry with a fresh voucher.`, { status: 503 }));
     }
     agg = { ...agg, unsettled: agg.unsettled + challengeAmount };
+    releaseLocal();
     // The lease, renewed while the route runs and its answer is written (a
     // large answer read slowly included), until the call is decided or its
     // connection ends undecided. A renewal that finds the hold taken marks
