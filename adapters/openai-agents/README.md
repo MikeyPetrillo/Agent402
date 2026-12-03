@@ -89,7 +89,7 @@ agent402Tools({
 ### Spending caps
 
 A tool's catalog price is a floor (a route priced by its request body asks
-more), so the caps never read it. While a cap is set, a paid call first sends
+more), so the caps do not read it. While a cap is set, a paid call first sends
 the same request unpaid. A 2xx answer (a free-mode server) is used as is and
 nothing is paid. A 402 is priced at the dearest payment option your payment
 `fetch` may sign, from a table of known assets (`known-assets.js`, the same
