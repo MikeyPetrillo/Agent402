@@ -253,19 +253,53 @@ function contextOf(prose, claim) {
 // claim. The masking only removes claims; the grounding copy still reads
 // NAME_WITHHELD, so a figure inside a name never supports anything. A name
 // with no run of two letters ("3M", "$5.2B") is not masked, so a name cannot
-// be a bare figure that hides the same figure written as a claim.
+// be a bare figure that hides the same figure written as a claim. At most
+// WITHHELD_NAMES_MAX names of at most WITHHELD_NAME_MAX_CHARS characters are
+// read (a longer one is left unmasked), so the walk is bounded.
 const WITHHELD_NAMES_MAX = 2000;
-const WITHHELD_NAME_MAX_CHARS = 400;
-const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\\/-]/g, "\\$&");
+const WITHHELD_NAME_MAX_CHARS = 160;
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
 export function maskWithheldNames(prose, names) {
   const src = String(prose || "").slice(0, PROSE_MAX_CHARS);
-  const list = [...new Set([...(names || [])].map((n) => String(n ?? "").replace(/\s+/g, " ").trim()))]
+  const list = [...new Set([...(names || [])].map((n) => String(n ?? "").replace(/\s+/g, " ").trim().toLowerCase()))]
     .filter((n) => n && n !== NAME_WITHHELD && n.length <= WITHHELD_NAME_MAX_CHARS && /\p{L}{2}/u.test(n) && /\p{N}/u.test(n))
-    .slice(0, WITHHELD_NAMES_MAX)
-    .sort((a, b) => b.length - a.length);
+    .slice(0, WITHHELD_NAMES_MAX);
   if (!list.length) return src;
-  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${list.map((n) => n.split(" ").map(escapeRe).join("\\s+")).join("|")})(?![\\p{L}\\p{N}])`, "giu");
-  return src.replace(re, (m) => m.replace(/[^\n]/g, " "));
+  // The prose with every whitespace run one space and lowercased, and where
+  // each of its characters sits in the prose (lowercasing that changes a
+  // string's length is left as written, so the two stay aligned).
+  const at = [];
+  const chars = [];
+  for (let k = 0; k < src.length; k++) {
+    const c = src[k];
+    if (/\s/.test(c)) { if (chars[chars.length - 1] === " ") continue; chars.push(" "); }
+    else { const l = c.toLowerCase(); chars.push(l.length === 1 ? l : c); }
+    at.push(k);
+  }
+  const flat = chars.join("");
+  // The names as one character trie: each word start walks it once, and the
+  // longest name ending at a word boundary is masked.
+  const END = Symbol("end");
+  const trie = new Map();
+  for (const n of list) {
+    let node = trie;
+    for (const c of n) { let next = node.get(c); if (!next) { next = new Map(); node.set(c, next); } node = next; }
+    node.set(END, true);
+  }
+  const out = src.split("");
+  for (let k = 0; k < flat.length; k++) {
+    if (k > 0 && WORD_CHAR_RE.test(flat[k - 1])) continue;
+    let node = trie, end = -1;
+    for (let q = k; q < flat.length; q++) {
+      node = node.get(flat[q]);
+      if (!node) break;
+      if (node.has(END) && !(q + 1 < flat.length && WORD_CHAR_RE.test(flat[q + 1]))) end = q + 1;
+    }
+    if (end < 0) continue;
+    for (let q = at[k]; q <= at[end - 1]; q++) if (out[q] !== "\n") out[q] = " ";
+    k = end - 1;
+  }
+  return out.join("");
 }
 
 /**
