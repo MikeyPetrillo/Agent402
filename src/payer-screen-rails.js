@@ -30,6 +30,9 @@
 //     keychain account and recovered signer, and the sender the relay settled
 //     on), screened here before the relay is asked and again after it
 //     answers. relayPayerScreen below; hooked in validateTempoCredential.
+//     A push (hash) credential's sender is read from the chain once the
+//     relay confirms the transfer and screened before the hash is claimed; a
+//     push whose sender cannot be read is refused, never served unscreened.
 //   - MPP subscriptions: the paying wallet, src/mpp-subscriptions.js.
 //   - MPP card (Stripe), prepaid credits and card checkout: no payer address
 //     exists on these rails (a card, or a key bought by card), so this server
@@ -49,7 +52,7 @@ export const PAYER_SCREEN_RAILS = Object.freeze({
   "x402-avm": { identifier: "the sender of the signed payment transaction in the group", source: "src/non-evm-payer.js" },
   "mpp-evm": { identifier: "the signed payer of the x402 payment the credential is translated to", source: "src/x402-payer-screen.js" },
   "mpp-tempo-direct": { identifier: "every payment party (source, sender, signer, fee payer, recipient, call targets) and the paying wallet's recent funders", source: "src/mpp-tempo.js" },
-  "mpp-tempo-relay": { identifier: "the paying wallet: the credential's did:pkh source, the transaction's sender, its keychain account and signer, and the sender the relay settled on", source: "src/payer-screen-rails.js" },
+  "mpp-tempo-relay": { identifier: "the paying wallet: the credential's did:pkh source, the transaction's sender, its keychain account and signer, the sender the relay settled on, and a push transfer's sender read from the chain (a push whose sender cannot be read is refused)", source: "src/payer-screen-rails.js" },
   "mpp-stripe": { identifier: null, source: null },
   // Lightning (MPP lightning, x402 lnbtc, L402) names no payer: the preimage
   // proves payment, not who paid. No screen (owner decision); Lightning is
