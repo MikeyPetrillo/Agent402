@@ -710,6 +710,7 @@
     "PAYMENT_REQUIRED_COMPACT": "Payment required compact.",
     "PAYMENT_SETTLE_FALLBACK": "Payment settle fallback.",
     "PDF_QUEUE_MAX": "PDF queue maximum.",
+    "PDF_TEXT_WORKERS_MAX": "Most worker threads that extract PDF text at once, each kept warm between calls and replaced after a deadline or crash (default 4).",
     "PDF_WORKERS_MAX": "PDF workers maximum.",
     "PENDING_SETTLE_MAX_INFLIGHT": "Pending settle maximum inflight.",
     "PENDING_SETTLE_POLL_MS": "Pending settle poll, in milliseconds.",
