@@ -317,7 +317,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (49 scripts, one process each)
+# @step 6: Offline suites (50 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
@@ -392,6 +392,8 @@ t node scripts/test-seller-memo-shared.js
 t node scripts/test-register-cooldown-shared.js
 # "External spend guard (per-payer debt ceiling: an UNSETTLED upstream spend keeps counting, so verify-then-fail-to-settle cannot drain the wallet — offline)"
 t node scripts/test-external-spend-guard.js
+# Two processes on one wallet-ledger file stay under one chain ceiling (no state database)
+t node scripts/test-external-spend-guard-file-procs.js
 # H-01/H-03: one halt reaches every signing path; the daily ceiling survives a restart
 t node scripts/test-signing-halt.js
 # A paid seller's rejection is logged with its reason, and none of their body reaches our buyer (source assertions, offline)

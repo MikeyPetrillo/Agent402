@@ -262,3 +262,35 @@ export function privateWriteStream(file) {
   clearTemp(file);
   return createWriteStream(null, { fd: createExclusive(file) });
 }
+
+// A SQLite database file is created by the driver, not by this module, and the
+// driver would make it (and its -wal and -shm) at 0666 less the umask. So a
+// database that may be written is prepared here first: its directory made
+// 0700 when absent, the file created 0600 when absent (an existing one
+// checked like any private file and made 0600), and any -wal, -shm or
+// -journal beside it made 0600. SQLite gives the -wal, -shm and -journal it
+// creates later the main file's mode, so they are 0600 from then on.
+const SQLITE_SIDE_FILES = ["-wal", "-shm", "-journal"];
+const inMemory = (file) => { const f = String(file ?? ""); return f === "" || f === ":memory:" || f.startsWith("file:"); };
+/** Make the database at `file` and its side files private, as above. `fileMustExist`: never create it. */
+export function preparePrivateDatabase(file, { fileMustExist = false } = {}) {
+  if (inMemory(file)) return;
+  if (!fileMustExist) ensurePrivateDir(dirname(String(file)));
+  for (let i = 0; i < 3; i++) {
+    try { closeSync(privateOpen(file)); break; } catch (e) { if (e?.code !== "ENOENT") throw e; }
+    if (fileMustExist) return; // the driver answers its own "unable to open"
+    try { closeSync(createExclusive(file)); break; } catch (e) { if (e?.code !== "EEXIST") throw e; } // made in between: check it
+  }
+  for (const side of SQLITE_SIDE_FILES) {
+    try { closeSync(privateOpen(`${file}${side}`)); } catch (e) { if (e?.code !== "ENOENT") throw e; }
+  }
+}
+/**
+ * `new Database(file, options)` (the better-sqlite3 constructor passed in) on a
+ * private file: prepared as above unless it is opened read-only (a read-only
+ * open creates nothing) or in memory.
+ */
+export function openPrivateDatabase(Database, file, options = {}) {
+  if (!options?.readonly) preparePrivateDatabase(file, { fileMustExist: options?.fileMustExist === true });
+  return new Database(file, options);
+}

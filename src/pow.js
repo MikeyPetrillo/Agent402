@@ -18,6 +18,7 @@
 import { dataRoot } from "./data-root.js";
 import { FREE_TIER_SLUGS } from "./free-tier.js";
 import Database from "better-sqlite3";
+import { openPrivateDatabase } from "./private-file.js";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join, basename } from "node:path";
@@ -52,7 +53,7 @@ if (!HAS_DATA_DIR && !ALLOW_EPHEMERAL && !PG) {
 const DATA_DIR = dataRoot();
 // POW_DB_PATH names the local file (tests give each simulated container its own).
 const POW_DB_PATH = process.env.POW_DB_PATH || join(DATA_DIR, "agent402-pow.db");
-const db = new Database(POW_DB_PATH);
+const db = openPrivateDatabase(Database, POW_DB_PATH);
 enableWal(db);
 db.exec("CREATE TABLE IF NOT EXISTS pow_used (challenge TEXT PRIMARY KEY, exp INTEGER NOT NULL)");
 db.exec("CREATE INDEX IF NOT EXISTS pow_used_exp ON pow_used (exp)");

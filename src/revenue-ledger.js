@@ -24,6 +24,7 @@
 // ledger in the state database" below); without it nothing here changes.
 import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
+import { openPrivateDatabase } from "./private-file.js";
 import { leased, stateDbEnabled, stateQuery, stateDbSchema, withStateTx, importOnce, trackStoreReady, withSchemaLock } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
 import { existsSync, statSync } from "node:fs";
@@ -77,7 +78,7 @@ export const LEDGER_BLOCK_MS = Object.freeze(Object.defineProperties({}, Object.
 )));
 const msPerBlock = (chain) => blockMs(chain);
 
-const db = new Database(DB_PATH);
+const db = openPrivateDatabase(Database, DB_PATH);
 enableWal(db);
 db.exec(`
 CREATE TABLE IF NOT EXISTS transfers (

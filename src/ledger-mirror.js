@@ -12,7 +12,7 @@
 // most one refresh interval behind another container's.
 import Database from "better-sqlite3";
 import { existsSync, statSync } from "node:fs";
-import { privateAppend, privateReadText, privateWriteAtomic, ensurePrivateDir } from "./private-file.js";
+import { privateAppend, privateReadText, privateWriteAtomic, ensurePrivateDir, openPrivateDatabase } from "./private-file.js";
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { createRedisJournal, redisJournalConfigured, journalRedisGateStatus, JOURNAL_LEASE_MS } from "./ledger-journal-redis.js";
@@ -82,7 +82,7 @@ export function sqliteFileRows(file, table, { where = "", params = [] } = {}) {
   const t = ident(table);
   let db;
   try { db = new Database(file, { readonly: true, fileMustExist: true }); }
-  catch { db = new Database(file, { fileMustExist: true }); } // a WAL file whose -shm cannot be made read-only
+  catch { db = openPrivateDatabase(Database, file, { fileMustExist: true }); } // a WAL file whose -shm cannot be made read-only
   try {
     const has = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
     if (!has) return { rows: [], bytes: statSync(file).size };

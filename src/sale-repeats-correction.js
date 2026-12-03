@@ -15,6 +15,7 @@
 // The summary for an answer (summaryOf) carries counts, dates and tools,
 // never a payer, a settlement id or an amount per payer.
 import { oneSaleScopeSql, repeatRowsSql } from "./sale-repeats.js";
+import { openPrivateDatabase } from "./private-file.js";
 
 export const SALE_COLS = ["id", "ts", "slug", "price_usd", "rail", "network", "payer", "tx", "internal", "wire", "quote_usd", "response_sha256", "attest_uid", "attest_tx", "via", "run_key"];
 const day = (ms) => new Date(Number(ms)).toISOString().slice(0, 10);
@@ -79,7 +80,7 @@ export function summaryOf(plan) {
  */
 export async function correctFile(path, { apply = false, expect = null, now = Date.now } = {}) {
   const { default: Database } = await import("better-sqlite3");
-  const db = new Database(path, { readonly: !apply, fileMustExist: true });
+  const db = openPrivateDatabase(Database, path, { readonly: !apply, fileMustExist: true });
   try {
     if (apply) db.pragma("busy_timeout = 5000");
     const read = () => {

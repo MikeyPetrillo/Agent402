@@ -44,6 +44,7 @@
 // at the next boot (rollForwardIfFileNewer, the file winning per row).
 import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
+import { openPrivateDatabase } from "./private-file.js";
 import { GATEWAY_WIRE, settlementKindOf } from "./gateway-wire.js";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -84,10 +85,10 @@ const BURNERS = new Set([
   ...OUR_ALGORAND_WALLETS,
 ]);
 
-const db = new Database(USE_PG ? ":memory:" : DB_PATH);
+const db = openPrivateDatabase(Database, USE_PG ? ":memory:" : DB_PATH);
 if (!USE_PG) enableWal(db);
 // Write-through handle (database mode, while the file's directory exists).
-const fileDb = USE_PG && existsSync(dirname(DB_PATH)) ? (() => { try { const f = new Database(DB_PATH); enableWal(f); return f; } catch { return null; } })() : null;
+const fileDb = USE_PG && existsSync(dirname(DB_PATH)) ? (() => { try { const f = openPrivateDatabase(Database, DB_PATH); enableWal(f); return f; } catch { return null; } })() : null;
 for (const h of [db, fileDb]) if (h) h.exec(`
 CREATE TABLE IF NOT EXISTS sales (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
