@@ -58,7 +58,14 @@ Loaded when a media, document or worker-pool tool file is read.
   free tier the caller is the client address. Suite: `scripts/test-ocr-crash.js`. PDF transforms
   (`src/tools/pdf-ops.js`) run in a fresh worker thread per call (`pdf-offthread.js`,
   `pdf-worker.js`) with a heap limit, a decoded-stream cap and a deadline that terminates it
-  (422). The Office builders (`xlsx-create`, `docx-create`, `pptx-create`; `src/tools/office-ops.js`)
+  (422). PDF text extraction (`pdfToText`: pdf, pdf-to-markdown, pdf-summarize) runs pdf.js in
+  a pool of its own (`runPdfText`, `pdf-text-worker.js`): up to `PDF_TEXT_WORKERS_MAX` (4)
+  long-lived workers, started on first use with pdf-parse loaded once each, idle ones retired
+  after 60 s except the last; its own admission budget (64 waiting soft, 128 and 640 MB hard,
+  per caller as above); each job under the heap limit and a 30 s deadline that terminates its
+  worker (422), which the next job replaces. A document that makes pdf.js spin never holds the
+  event loop; no pdf.js or pdf-parse code runs on the main thread. Suite:
+  `scripts/test-pdf-text-offthread.js`. The Office builders (`xlsx-create`, `docx-create`, `pptx-create`; `src/tools/office-ops.js`)
   run in a small worker pool (`office-pool.js`, `office-worker.js`): `OFFICE_WORKERS_MAX` workers
   (default 2), at most `OFFICE_QUEUE_MAX` calls waiting (default 16; past it a 503 with
   Retry-After), a 15 s deadline that terminates the worker (422), idle workers retired after 30 s.

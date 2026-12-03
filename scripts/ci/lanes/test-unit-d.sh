@@ -514,6 +514,8 @@ t node scripts/test-long-running-parity.js
 t node scripts/test-client-caps.js
 # PDF toolkit tests (merge/split/rotate/info/images-to-pdf)
 t node scripts/test-pdf.js
+# PDF text extraction runs pdf.js in a worker; a spinning PDF never holds the loop (offline)
+t node scripts/test-pdf-text-offthread.js
 # Demand-kit tests (pdf-to-markdown)
 t node scripts/test-demand.js
 # Media-kit tests (ffprobe, mp4-to-mp3, loudnorm — real ffmpeg)

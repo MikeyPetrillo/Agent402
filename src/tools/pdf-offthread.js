@@ -15,6 +15,13 @@
 // most together, where it takes the newest place of the party holding the
 // most. A free slot goes to the waiting call whose caller holds the fewest
 // places. A call's deadline starts when its worker does.
+//
+// Text extraction (runPdfText, pdf-text-worker.js: pdf.js through pdf-parse)
+// has a pool and an admission budget of its own, below: pdf.js lays text out
+// synchronously, so a crafted document can hold a thread for many seconds,
+// and only a worker whose deadline terminates it keeps that off the server's
+// event loop. Its workers are long-lived (started on first use, pdf-parse
+// loaded once each), so an ordinary document costs one message each way.
 import { Worker } from "node:worker_threads";
 import { threadEnv } from "./child-env.js";
 import { fileURLToPath } from "node:url";
@@ -22,9 +29,12 @@ import { createPoolAdmission, poolCaller } from "../pool-admission.js";
 import { notChargedHere } from "../not-charged.js";
 
 const PDF_WORKER = fileURLToPath(new URL("./pdf-worker.js", import.meta.url));
+const PDF_TEXT_WORKER = fileURLToPath(new URL("./pdf-text-worker.js", import.meta.url));
 // What the worker's import graph reads (lazy-deps.js).
 const PDF_WORKER_ENV = ["LAZY_DEPS_WARM_GAP_MS"];
 export const PDF_JOB_TIMEOUT_MS = 20_000;
+/** A text extraction's deadline, from the moment its worker takes it. */
+export const PDF_TEXT_TIMEOUT_MS = 30_000;
 // Decoded stream bytes one job may allocate (object and cross-reference
 // streams, which pdf-lib inflates while loading). Real documents use a tiny
 // fraction of this; a compressed stream that inflates past it is refused.
@@ -73,13 +83,160 @@ export async function runPdfOp(op, buffers, args = [], opts = {}) {
   const who = poolCaller();
   const bytes = (Array.isArray(buffers) ? buffers : []).reduce((n, b) => n + (Number(b?.length) || 0), 0);
   await acquire(who, bytes);
-  try { return await runPdfWorker(op, buffers, args, opts); } finally { release(who); }
+  try {
+    const { timeoutMs = PDF_JOB_TIMEOUT_MS, decodeCapBytes = PDF_DECODE_CAP_BYTES } = opts;
+    return await runPdfWorker(workerPath, { op, buffers, args, decodeCapBytes }, {
+      timeoutMs,
+      timeoutMessage: `PDF processing took longer than ${timeoutMs / 1000}s`,
+      oomMessage: "PDF is too large to process",
+    });
+  } finally { release(who); }
 }
-function runPdfWorker(op, buffers, args, { timeoutMs = PDF_JOB_TIMEOUT_MS, decodeCapBytes = PDF_DECODE_CAP_BYTES } = {}) {
+
+// ---- text extraction: long-lived workers, an admission budget of their own ----
+// At most PDF_TEXT_WORKERS_MAX workers (each under the heap limit) parse at
+// once; a call that finds every worker busy waits, PDF_TEXT_QUEUE_MAX calls
+// at the soft bound, PDF_TEXT_QUEUE_HARD_MAX and PDF_TEXT_QUEUE_HARD_BYTES at
+// the hard one, by the same per-caller rule as the transforms
+// (src/pool-admission.js). The bounds sit far above what the in-process parse
+// ever served at once, so a burst of ordinary documents is queued, not
+// refused. A worker idle for PDF_TEXT_IDLE_MS is retired, except the last
+// one, which stays warm. A job past its deadline, a worker past its heap
+// limit and a worker that crashes are answered and that worker terminated;
+// the next job starts a fresh one.
+export const PDF_TEXT_WORKERS_MAX = intEnv(process.env.PDF_TEXT_WORKERS_MAX, 4);
+export const PDF_TEXT_QUEUE_MAX = 64;
+export const PDF_TEXT_QUEUE_HARD_MAX = 128;
+export const PDF_TEXT_QUEUE_HARD_BYTES = 640 * 1024 * 1024;
+export const PDF_TEXT_IDLE_MS = 60_000;
+const textSlots = [];
+const textWaiting = [];
+const textAdmission = createPoolAdmission({ soft: PDF_TEXT_QUEUE_MAX, hard: PDF_TEXT_QUEUE_HARD_MAX, hardBytes: PDF_TEXT_QUEUE_HARD_BYTES });
+let textSpawned = 0;
+let textJobId = 0;
+let textTimeoutMs = PDF_TEXT_TIMEOUT_MS;
+/** Tests: a shorter text deadline (null restores PDF_TEXT_TIMEOUT_MS). */
+export function __setPdfTextTimeoutForTest(ms) { textTimeoutMs = ms || PDF_TEXT_TIMEOUT_MS; }
+/** Text workers started, alive and parsing, and calls waiting, for tests and status. */
+export function pdfTextPoolState() {
+  return { spawned: textSpawned, live: textSlots.length, running: textSlots.filter((s) => s.job).length, waiting: textWaiting.length, callers: textAdmission.callers() };
+}
+function textRetire(slot) {
+  const i = textSlots.indexOf(slot);
+  if (i >= 0) textSlots.splice(i, 1);
+  clearTimeout(slot.idleTimer);
+  slot.worker.terminate().catch(() => {});
+}
+function textIdle(slot) {
+  // unref: an idle worker never holds the process open.
+  slot.worker.unref();
+  clearTimeout(slot.idleTimer);
+  slot.idleTimer = setTimeout(() => {
+    if (!slot.job && textSlots.length > 1) textRetire(slot);
+  }, PDF_TEXT_IDLE_MS);
+  slot.idleTimer.unref();
+}
+/** Answer the slot's job (once) and give its place back. */
+function textFinish(slot, fn, v) {
+  const job = slot.job;
+  if (!job) return;
+  slot.job = null;
+  clearTimeout(job.timer);
+  textAdmission.free(job.who);
+  fn === "resolve" ? job.resolve(v) : job.reject(v);
+}
+function textSpawn() {
+  textSpawned++;
+  const worker = new Worker(PDF_TEXT_WORKER, {
+    env: threadEnv(PDF_WORKER_ENV),
+    resourceLimits: { maxOldGenerationSizeMb: HEAP_MB, maxYoungGenerationSizeMb: 64 },
+  });
+  const slot = { worker, job: null, idleTimer: null };
+  worker.on("message", (msg) => {
+    if (!slot.job || !msg || msg.id !== slot.job.id) return;
+    if (msg.error) textFinish(slot, "reject", Object.assign(new Error(msg.error), { statusCode: msg.statusCode || 500 }));
+    else textFinish(slot, "resolve", msg.result);
+    textIdle(slot);
+    textPump();
+  });
+  worker.on("error", (e) => {
+    textRetire(slot);
+    // ERR_WORKER_OUT_OF_MEMORY: the document outgrew the worker's heap.
+    if (e?.code === "ERR_WORKER_OUT_OF_MEMORY") textFinish(slot, "reject", refused("Could not parse PDF: PDF is too large to process"));
+    else textFinish(slot, "reject", Object.assign(new Error(`PDF worker error: ${e?.message || e}`), { statusCode: 500 }));
+    textPump();
+  });
+  worker.on("exit", () => {
+    textRetire(slot);
+    textFinish(slot, "reject", Object.assign(new Error("PDF worker stopped unexpectedly"), { statusCode: 500 }));
+    textPump();
+  });
+  worker.unref();
+  textSlots.push(slot);
+  return slot;
+}
+function textFreeSlot() {
+  const idle = textSlots.find((s) => !s.job);
+  if (idle) return idle;
+  return textSlots.length < PDF_TEXT_WORKERS_MAX ? textSpawn() : null;
+}
+function textStart(slot, job) {
+  clearTimeout(slot.idleTimer);
+  slot.worker.ref();
+  slot.job = job;
+  job.timer = setTimeout(() => {
+    if (slot.job !== job) return;
+    textRetire(slot);
+    textFinish(slot, "reject", refused(`Could not parse PDF: PDF text extraction timed out (${job.timeoutMs / 1000} s)`));
+    textPump();
+  }, job.timeoutMs);
+  try {
+    slot.worker.postMessage({ id: job.id, ab: job.ab }, [job.ab]);
+  } catch (e) {
+    textRetire(slot);
+    textFinish(slot, "reject", Object.assign(new Error(`PDF worker error: ${e?.message || e}`), { statusCode: 500 }));
+    textPump();
+  }
+}
+function textPump() {
+  while (textWaiting.length) {
+    const at = textAdmission.next(textWaiting);
+    if (at < 0) return;
+    let slot;
+    try { slot = textFreeSlot(); } catch { slot = null; }
+    if (!slot) return;
+    textStart(slot, textWaiting.splice(at, 1)[0]);
+  }
+}
+
+/** Extract a PDF's text off the main thread: { pages, info, wordCount, text,
+ *  truncated }. Every refusal of the document is a 422 whose message starts
+ *  "Could not parse PDF: ", the deadline's and the heap limit's included; a
+ *  full line is the pool's 503 busy refusal. */
+export function runPdfText(buffer, { timeoutMs = textTimeoutMs } = {}) {
+  const who = poolCaller();
+  const bytes = Number(buffer?.length) || 0;
   return new Promise((resolve, reject) => {
-    const worker = new Worker(workerPath, {
+    const job = { id: ++textJobId, who, bytes, timeoutMs, ab: null, timer: null, resolve, reject };
+    let slot = null;
+    if (textWaiting.length === 0) { try { slot = textFreeSlot(); } catch { slot = null; } }
+    if (!slot) {
+      const admitted = textAdmission.admit(textWaiting, who, bytes);
+      if (admitted.refused) { reject(admitted.refused === "own" ? busyOwn() : busy()); return; }
+      for (const v of admitted.evicted) { textAdmission.free(v.who); v.reject(busy()); }
+    }
+    // A copy of its own, transferred to the worker (one copy, not a clone's two).
+    job.ab = new Uint8Array(buffer).buffer;
+    textAdmission.hold(who);
+    if (slot) textStart(slot, job); else textWaiting.push(job);
+  });
+}
+
+function runPdfWorker(script, workerData, { timeoutMs, timeoutMessage, oomMessage }) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(script, {
       env: threadEnv(PDF_WORKER_ENV),
-      workerData: { op, buffers, args, decodeCapBytes },
+      workerData,
       resourceLimits: { maxOldGenerationSizeMb: HEAP_MB, maxYoungGenerationSizeMb: 64 },
     });
     let done = false;
@@ -90,14 +247,14 @@ function runPdfWorker(op, buffers, args, { timeoutMs = PDF_JOB_TIMEOUT_MS, decod
       worker.terminate();
       fn(v);
     };
-    const timer = setTimeout(() => finish(reject, refused(`PDF processing took longer than ${timeoutMs / 1000}s`)), timeoutMs);
+    const timer = setTimeout(() => finish(reject, refused(timeoutMessage)), timeoutMs);
     worker.on("message", (msg) => {
       if (msg.error) finish(reject, Object.assign(new Error(msg.error), { statusCode: msg.statusCode || 500 }));
       else finish(resolve, msg.result);
     });
     worker.on("error", (e) => {
       // ERR_WORKER_OUT_OF_MEMORY: the document outgrew the worker's heap.
-      if (e?.code === "ERR_WORKER_OUT_OF_MEMORY") finish(reject, refused("PDF is too large to process"));
+      if (e?.code === "ERR_WORKER_OUT_OF_MEMORY") finish(reject, refused(oomMessage));
       else finish(reject, Object.assign(new Error(`PDF worker error: ${e?.message || e}`), { statusCode: 500 }));
     });
     worker.on("exit", () => finish(reject, Object.assign(new Error("PDF worker stopped unexpectedly"), { statusCode: 500 })));

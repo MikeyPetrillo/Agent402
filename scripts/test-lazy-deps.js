@@ -13,7 +13,8 @@
 //     on its FIRST call, and answers a bad input 400 both before and after its
 //     package has loaded;
 //   - the server's MAIN thread never loads a package whose every caller runs in
-//     a worker pool (jsdom, Readability, turndown, pdf-lib, the barcode decoders,
+//     a worker pool (jsdom, Readability, turndown, pdf-lib, pdf-parse with
+//     pdf.js, the barcode decoders,
 //     jimp): importing one is synchronous CPU (jsdom alone held the loop about
 //     200 ms on a laptop and 300-560 ms on a CI runner, which the loop-lag log
 //     pinned on whatever skill pack was in flight). Each first call of a tool
@@ -41,9 +42,9 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // Tools whose first call must load a lazy package. Inline examples only.
 const LAZY_SLUGS = ["html-select", "html-strip", "html-to-markdown", "xml-to-json", "barcode-decode", "image-resize"];
 const WARMED = MAIN_THREAD_PACKAGES.length; // what the main-thread warm-up loads
-// Loaded only inside a worker (html-worker.js, image-worker.js, pdf-worker.js, audio-probe-worker.js):
+// Loaded only inside a worker (html-worker.js, image-worker.js, pdf-worker.js, pdf-text-worker.js, audio-probe-worker.js):
 // the main thread must never resolve them, so their import never holds its loop.
-const WORKER_ONLY = ["jsdom", "@mozilla/readability", "turndown", "pdf-lib", "@zxing/library", "jsqr", "jimp", "music-metadata"];
+const WORKER_ONLY = ["jsdom", "@mozilla/readability", "turndown", "pdf-lib", "pdf-parse", "pdfjs-dist", "@zxing/library", "jsqr", "jimp", "music-metadata"];
 // A first call's longest main-thread turn: route code compiles on a first call;
 // a package import (jsdom: about 200 ms on a laptop) is what this bound is for.
 const FIRST_CALL = bound(100, 5);
