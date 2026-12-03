@@ -242,12 +242,15 @@ Packages:
   so tool calls on several threads cannot each pass against the same total;
   both ship type information (py.typed).
 - agent402-structured-tools 0.4.0, agent402-stream-tools 0.4.0,
-  agent402-dev-kit-tools 0.3.0 and agent402-runner-tools 0.3.0 hold the spend
-  caps to the amount a call's own 402 asks, read unpaid before the payment
-  fetch runs, instead of the catalog price, and take an optional `x402Client`
-  that holds them to the amount signed; agent402-structured-tools 0.2.1 and
-  agent402-worker-functions 0.1.1 for Python take the same option as
-  `x402_client`.
+  agent402-dev-kit-tools 0.3.0 and agent402-runner-tools 0.3.0 enforce the
+  spend caps on the amount signed, through a new `x402Client` option (the
+  @x402/core client the payment fetch wraps), counting every payment one call
+  signs; while a cap is set, a paid call without it is refused before anything
+  is paid (set `maxPerCallUsd` to 0 or "off" to turn the caps off).
+  agent402-structured-tools 0.2.1 and agent402-worker-functions 0.1.1 for
+  Python do the same through `x402_client`, and drop a payment option that
+  asks to stay valid for more than a day. Upgrading changes behavior for a
+  wallet that pays with a fetch alone and keeps the default cap.
 - agent402-mcp 0.19.0: `--help` prints usage and exits, `--version` prints
   the version and exits, the local search states how many tools matched
   beside the rows it returns, and a call that puts the tool's inputs beside
@@ -491,8 +494,8 @@ Packages:
   this server's search, find and call functions and one function per flagship
   tool. The JavaScript package pays through agent402-client under its spend
   caps; the Python package pays through the caller's own x402 fetch, with its
-  ceilings checked against the amount each request is quoted. Proof-of-work
-  tools run free in both.
+  ceilings checked against listed prices. Proof-of-work tools run free in
+  both.
 Site:
 - The stop link in a job-done or follow-up email and the unsubscribe link in a
   free alert email open a confirm page; a mail app's one-click unsubscribe

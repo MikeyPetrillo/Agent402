@@ -149,7 +149,7 @@ ok(distinct.length === 1, `every adapter README's OpenAI example names one model
   for (const f of ["CHANGELOG.md", "src/changelog.js"]) {
     const t = read(f).replace(/\s+/g, " ");
     const line = (t.match(/agent402-worker-functions for JavaScript and Python[^"]{0,600}/) || [""])[0];
-    ok(/JavaScript package pays through agent402-client under its spend caps/.test(line) && /Python package pays through the caller's own x402 fetch, with its ceilings checked against the amount each request is quoted/.test(line), `${f}: the GAME line says how each package pays (${line.slice(0, 80)}...)`);
+    ok(/JavaScript package pays through agent402-client under its spend caps/.test(line) && /Python package pays through the caller's own x402 fetch, with its ceilings checked against listed prices/.test(line), `${f}: the GAME line says how each package pays (${line.slice(0, 80)}...)`);
   }
 }
 
