@@ -12,19 +12,19 @@
 //   node scripts/test-journal-file-mode.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { mkdtempSync, writeFileSync, readFileSync, statSync, lstatSync, symlinkSync, chmodSync, existsSync, rmSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createDeadLetter } from "../src/ledger-mirror.js";
 
+const realError = console.error;
 let pass = 0, fail = 0;
-const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; realError(`FAIL - ${m}`); } };
 const mode = (p) => statSync(p).mode & 0o777;
 const dir = mkdtempSync(join(tmpdir(), "journal-file-mode-"));
 process.umask(0o022); // the umask a bare deploy runs under: an unprotected create lands 0644
 
 const errors = [];
-const realError = console.error;
 console.error = (...a) => { errors.push(a.join(" ")); };
 const restore = () => { console.error = realError; };
 
@@ -71,15 +71,26 @@ try {
     ok(lstatSync(file).isSymbolicLink(), "the link itself is left in place");
   }
 
-  // ---- a FIFO at the path is refused without blocking ----
+  // ---- a FIFO at the path is refused without blocking (in a child, so a blocking open fails here instead of hanging) ----
   {
     const file = join(dir, "fifo.pending.ndjson");
     let made = false;
     try { execFileSync("mkfifo", [file]); made = true; } catch { /* no mkfifo */ }
     if (made) {
-      const dl = createDeadLetter({ file });
-      ok(dl.add("row", { n: 1 }) === null, "a write to a FIFO at the path answers null and returns");
-      ok(dl.list().length === 0, "a read of a FIFO at the path finds no entries and returns");
+      const mod = new URL("../src/ledger-mirror.js", import.meta.url).href;
+      const code = `const { createDeadLetter } = await import(${JSON.stringify(mod)});
+        const errs = []; console.error = (...a) => errs.push(a.join(" "));
+        const dl = createDeadLetter({ file: ${JSON.stringify(file)} });
+        const listed = dl.list().length;
+        const refusedRead = errs.some((e) => e.includes("not a regular file"));
+        const id = dl.add("row", { n: 1 });
+        process.stdout.write(JSON.stringify({ listed, refusedRead, id }));`;
+      const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: 15_000, env: process.env });
+      let out = null; try { out = JSON.parse(r.stdout); } catch { /* below */ }
+      ok(out != null, `the FIFO reads and writes return (${r.error ? r.error.code : "exit " + r.status})`);
+      ok(out?.listed === 0, "a read of a FIFO at the path finds no entries");
+      ok(out?.refusedRead === true, "the read is refused as not a regular file, and logged");
+      ok(out != null && out.id === null, "a write to a FIFO at the path answers null");
     } else ok(!process.env.CI, "mkfifo is available under CI");
   }
 
