@@ -139,7 +139,7 @@ ok(bazaarCapDescription("Series data. ?id=GDPC1&units=pc1. This product is not e
 // sentences of every source its tools serve; and text that ends with a
 // sentence belongs to a tool marked with it.
 {
-  const { ATTRIBUTIONS, attributionTailOf } = await import("../src/data-attribution.js");
+  const { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, attributionTailOf } = await import("../src/data-attribution.js");
   const { readdir } = await import("node:fs/promises");
   const { buildSkillTools } = await import("../src/tools/skill-runner.js");
   const { SKILL_PACKS } = await import("../src/skills.js");
@@ -209,8 +209,11 @@ ok(bazaarCapDescription("Series data. ?id=GDPC1&units=pc1. This product is not e
     packsWithSources++;
     // A combined key's sentence holds a shorter key's (open-meteo-cams holds
     // open-meteo's): the pack carries the longer one only, once.
+    // Two combined Open-Meteo keys (open-meteo-c3s and open-meteo-ecmwf) share
+    // the Open-Meteo sentence: it is printed once, before each key's own part.
     const all = keys.map((k) => ATTRIBUTIONS[k]);
-    const want = all.filter((x) => !all.some((y) => y !== x && y.includes(x)));
+    const lead = `${OPEN_METEO_ATTRIBUTION} `;
+    const want = all.filter((x) => !all.some((y) => y !== x && y.includes(x))).map((x, i, a) => (x.startsWith(lead) && a.slice(0, i).some((y) => y.startsWith(lead)) ? x.slice(lead.length) : x));
     ok(!/Open-Meteo\.com \(CC BY 4\.0\)\..*Open-Meteo\.com \(CC BY 4\.0\)\./.test(tail), `skill-${pack.slug}: no attribution sentence is repeated`);
     ok(want.every((w) => tail.includes(w)) && tail.length === want.join(" ").length, `skill-${pack.slug}: the pack text ends with the ${keys.join(" + ")} attribution`);
     const r = listingEnds(def.slug, def.description, want);
