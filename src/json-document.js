@@ -46,8 +46,8 @@
 // a connection failure wakes the waiting saves and re-reads at once, and
 // flushJsonDocuments() sends what is waiting (the shutdown flush).
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { existsSync, statSync } from "node:fs";
+import { ensurePrivateDir, privateReadFile, privateReadFileAsync, privateWriteAtomic, privateWriteAtomicAsync } from "./private-file.js";
 import { dirname } from "node:path";
 import { documents, imports, onStateDbRecovered, setUnloadedStoresProbe, setUnsavedStoresProbe, stateDbEnabled, stateDbSchema, stateQuery, withImportSlot } from "./state-db.js";
 import { envPositive as envMs } from "./env-num.js";
@@ -102,34 +102,26 @@ export function documentNameOf(file) {
   return String(file || "").split("/").pop();
 }
 
+// A document file (and its sidecar) is private to this process's user:
+// created 0600, written through a private temp renamed over it, never read or
+// written through a link, a file another user owns refused (src/private-file.js).
 function readJsonFile(file) {
-  const raw = readFileSync(file, "utf8");
+  const raw = privateReadFile(file);
   return { body: JSON.parse(raw), bytes: Buffer.byteLength(raw) };
 }
 function writeJsonFile(file, body) {
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
+  ensurePrivateDir(dirname(file));
   const raw = JSON.stringify(body);
-  writeFileSync(tmp, raw);
-  renameSync(tmp, file);
+  privateWriteAtomic(file, raw);
   return raw;
 }
 // The off-loop writer behind saveSerialized(): each piece is encoded, hashed
 // and written on its own, so no turn handles more than one piece. Resolves
 // the sha256 of the bytes written (the write-through sidecar's hash).
-let piecesTmpSeq = 0;
 async function writeJsonPiecesAsync(file, pieces, { makeDir = true } = {}) {
-  if (makeDir) await mkdir(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.p${++piecesTmpSeq}.tmp`;
   const hash = createHash("sha256");
-  try {
-    const fh = await open(tmp, "w");
-    try { for (const p of pieces) { hash.update(p); await fh.write(p); } } finally { await fh.close(); }
-    await rename(tmp, file);
-  } catch (e) {
-    await rm(tmp, { force: true }).catch(() => {});
-    throw e;
-  }
+  const hashed = function* () { for (const p of pieces) { hash.update(p); yield p; } };
+  await privateWriteAtomicAsync(file, hashed(), { mkdir: makeDir });
   return hash.digest("hex");
 }
 
@@ -334,8 +326,8 @@ export function createJsonDocument({ name = null, file = null, log = console.war
   async function reimportIfFileNewer(row) {
     if (!file || !importFromFile || !writeThroughFiles) return null;
     let raw, mark;
-    try { raw = readFileSync(file, "utf8"); } catch { return null; }
-    try { mark = JSON.parse(readFileSync(rowMarkOf(file), "utf8")); } catch { return null; }
+    try { raw = privateReadFile(file); } catch { return null; }
+    try { mark = JSON.parse(privateReadFile(rowMarkOf(file))); } catch { return null; }
     if (!mark || Number(mark.version) !== row.version || mark.sha256 === sha256(raw)) return null;
     let body;
     try { body = JSON.parse(raw); } catch { return null; }
@@ -494,7 +486,7 @@ export function createJsonDocument({ name = null, file = null, log = console.war
     async readText({ quiet = false } = {}) {
       if (!usePg) {
         if (!file) return { ok: true, exists: memory !== undefined, text: null, body: memory === undefined ? null : memory, version: null };
-        try { return { ok: true, exists: true, text: await readFile(file, "utf8"), body: null, version: null }; }
+        try { return { ok: true, exists: true, text: await privateReadFileAsync(file), body: null, version: null }; }
         catch (e) {
           if (e?.code === "ENOENT") return { ok: true, exists: false, text: null, body: null, version: null };
           lastError = String(e?.message || e).slice(0, 160);

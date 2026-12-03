@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync, renameSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { createJsonDocument, documentNameOf } from "./json-document.js";
@@ -267,7 +268,7 @@ const freshRows = (rows, now) => (Array.isArray(rows) ? rows : []).filter(
 
 function loadChainLedger() {
   try {
-    const raw = JSON.parse(readFileSync(CHAIN_LEDGER_FILE, "utf8"));
+    const raw = JSON.parse(privateReadFile(CHAIN_LEDGER_FILE));
     const now = Date.now();
     let restored = 0;
     for (const [chain, rows] of Object.entries(raw?.chains || {})) {
@@ -306,7 +307,7 @@ async function loadChainLedgerPg() {
     // The written-through file is the next best record of the day; without
     // one, chain spends are refused until a read of the row succeeds.
     try {
-      const raw = JSON.parse(readFileSync(CHAIN_LEDGER_FILE, "utf8"));
+      const raw = JSON.parse(privateReadFile(CHAIN_LEDGER_FILE));
       adoptStoredBody(raw);
       chainLedgerLoaded = true;
       console.warn(`[spend-guard] could not read the ${DOC_NAME} document (${chainDoc.lastError}); the day's spend is read from ${CHAIN_LEDGER_FILE} until the database answers`);
@@ -348,9 +349,7 @@ async function refreshFromPg() {
 function writeFileThrough(body) {
   try {
     if (!existsSync(dirname(CHAIN_LEDGER_FILE))) return;
-    const tmp = `${CHAIN_LEDGER_FILE}.tmp`;
-    writeFileSync(tmp, JSON.stringify(body));
-    renameSync(tmp, CHAIN_LEDGER_FILE);
+    privateWriteAtomic(CHAIN_LEDGER_FILE, JSON.stringify(body), { tmp: `${CHAIN_LEDGER_FILE}.tmp` });
   } catch { /* best effort; the row is what a load reads */ }
 }
 
@@ -422,9 +421,8 @@ function persistChainLedgerSoon() {
     if (PG) { void writeChainLedgerPg(); return; }
     try {
       const chains = Object.fromEntries([...chainLedger.entries()]);
-      const tmp = `${CHAIN_LEDGER_FILE}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ chains, at: Date.now() }));
-      renameSync(tmp, CHAIN_LEDGER_FILE);
+      // Private to this user, never through a link (src/private-file.js).
+      privateWriteAtomic(CHAIN_LEDGER_FILE, JSON.stringify({ chains, at: Date.now() }), { tmp: `${CHAIN_LEDGER_FILE}.tmp` });
     } catch (e) {
       // Bookkeeping must never break a spend decision that already happened.
       console.warn(`[spend-guard] persist failed (${e?.code || e?.message}) - the in-memory ceiling still holds`);

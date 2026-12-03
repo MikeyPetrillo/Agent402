@@ -79,8 +79,8 @@
 // (SANCTIONS_EVENTS_RETENTION_YEARS, never less than 10), dry run by default;
 // an unfiled reportable event is never removed.
 import { dataRoot } from "./data-root.js";
-import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, appendFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { privateAppend, privateReadText, privateWriteAtomic } from "./private-file.js";
+import { join } from "node:path";
 import { randomBytes, createHash } from "node:crypto";
 import { stateDbEnabled, stateDbSchema, stateQuery } from "./state-db.js";
 import { createDeadLetter, everyMs } from "./ledger-mirror.js";
@@ -460,8 +460,10 @@ function loadFile() {
   const byId = new Map();
   const f = fileOf();
   try {
-    if (existsSync(f)) {
-      for (const line of readFileSync(f, "utf8").split("\n")) {
+    // Private to this user, never read through a link (src/private-file.js).
+    const text = privateReadText(f);
+    if (text != null) {
+      for (const line of text.split("\n")) {
         if (!line.trim()) continue;
         try { const r = JSON.parse(line); if (r && typeof r.id === "string") byId.set(r.id, r); } catch { /* a torn line is skipped */ }
       }
@@ -473,17 +475,14 @@ function loadFile() {
 }
 // A new row is appended (one line); a change to earlier rows (filed, pruned)
 // rewrites the file.
+// Both are private to this user: created 0600 with O_EXCL and no-follow, an
+// existing file used only when it is a regular file this user owns, a
+// rewrite through a private temp renamed over it (src/private-file.js).
 function appendFileRow(row) {
-  const f = fileOf();
-  try { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); } catch { /* exists */ }
-  appendFileSync(f, JSON.stringify(row) + "\n", { mode: 0o600 });
+  privateAppend(fileOf(), JSON.stringify(row) + "\n", { mkdir: true });
 }
 function saveFile() {
-  const f = fileOf();
-  try { mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); } catch { /* exists */ }
-  const tmp = `${f}.${process.pid}.tmp`;
-  writeFileSync(tmp, fileRows.map((r) => JSON.stringify(r)).join("\n") + (fileRows.length ? "\n" : ""), { mode: 0o600 });
-  renameSync(tmp, f);
+  privateWriteAtomic(fileOf(), fileRows.map((r) => JSON.stringify(r)).join("\n") + (fileRows.length ? "\n" : ""), { mkdir: true });
 }
 
 /** Add `days` business days (Monday to Friday) to a time, in UTC. */

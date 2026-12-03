@@ -26,7 +26,8 @@
 // request header. Recorded: when, chain, destination, amount, what asked for
 // it, and how it ended.
 import { dataRoot } from "./data-root.js";
-import { appendFileSync, mkdirSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { privateAppend } from "./private-file.js";
 import { dirname, basename, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { logLines, stateDbEnabled, stateDbSchema, trackStoreReady, reconcileLogFile, markStoreFailed, markStoreLoaded } from "./state-db.js";
@@ -161,14 +162,11 @@ export function recordOutbound({ chain, payTo, amountAtomic, asset, usd, slug, o
       landLine(rec, journal.add("outbound", rec, { pending: true }));
       // Write-through to the volume while it exists, so the nightly backup
       // keeps the record of money paid out; best effort, never the verdict.
-      try { appendFileSync(FILE, line); } catch { /* no volume */ }
+      try { privateAppend(FILE, line); } catch { /* no volume, or a refused path (logged) */ }
       return;
     }
-    try { appendFileSync(FILE, line); }
-    catch (e) {
-      if (e?.code === "ENOENT") { mkdirSync(dirname(FILE), { recursive: true }); appendFileSync(FILE, line); }
-      else throw e;
-    }
+    // Private to this user: created 0600, never through a link (src/private-file.js).
+    privateAppend(FILE, line, { mkdir: true });
   } catch (e) {
     warnOnce(`write failed (${e?.code || e?.message}) - the payment itself is unaffected`);
   }

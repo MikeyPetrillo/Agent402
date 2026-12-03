@@ -66,8 +66,9 @@ import { createJsonDocument } from "./json-document.js";
 import { trackStoreReady, leased } from "./state-db.js";
 import { ADDR, TX as TX_HASH, UUID, UINT, B32, REASON, SECP256K1_HALF_N, isObj, lc, txt, uintText } from "./circle-shapes.js";
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, mkdtempSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { rmSync, mkdtempSync } from "node:fs";
+import { privateReadFile, privateWriteAtomic } from "./private-file.js";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { cdnSyncLeftMs } from "./cdn-sync-window.js";
 import { x402McpEntryOf, MCP_X402_SALE_PATH } from "./mcp-x402-routes.js";
@@ -917,10 +918,7 @@ function persistLost(log = console.error) {
     const p = typeof p0 === "string" ? p0 : privateLostPath(p0.privateFor);
     if (!p) continue;
     try {
-      mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
-      const tmp = `${p}.${process.pid}.tmp`;
-      writeFileSync(tmp, body, { mode: 0o600 });
-      renameSync(tmp, p);
+      privateWriteAtomic(p, body, { mkdir: true }); // private to this user, never through a link (src/private-file.js)
       knownLostPaths.add(p);
       // Written: the other path, if it holds an older copy, is cleared.
       for (const q of knownLostPaths) if (q !== p) { try { rmSync(q, { force: true }); } catch { /* best effort */ } }
@@ -935,7 +933,7 @@ function readLost(paths) {
   for (const p of paths) {
     if (typeof p !== "string") continue;
     try {
-      const b = JSON.parse(readFileSync(p, "utf8"));
+      const b = JSON.parse(privateReadFile(p));
       for (const e of Array.isArray(b?.lost) ? b.lost : []) if (isObj(e) && typeof e.key === "string" && !out.some((x) => x.key === e.key)) out.push(e);
     } catch { /* absent or unreadable */ }
   }

@@ -49,8 +49,8 @@
 //
 // READ privately on /__operator/refusals.json (operator token only).
 import { dataRoot } from "./data-root.js";
-import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { privateReadText, privateWriteAtomic } from "./private-file.js";
+import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { stateDbEnabled, stateDbSchema, stateQuery } from "./state-db.js";
 import { verifiedPayerOf } from "./verified-payment.js";
@@ -274,8 +274,9 @@ function loadFile() {
   fileRows = new Map();
   try {
     const f = fileOf();
-    if (existsSync(f)) {
-      const doc = JSON.parse(readFileSync(f, "utf8"));
+    const text = privateReadText(f); // private to this user, never through a link (src/private-file.js)
+    if (text != null) {
+      const doc = JSON.parse(text);
       for (const r of Array.isArray(doc?.rows) ? doc.rows : []) if (r && typeof r.id === "string") fileRows.set(r.id, r);
     }
   } catch (e) { console.error(`[payment-refusals] the file could not be read (${String(e?.message || e).slice(0, 120)}); starting empty`); }
@@ -288,10 +289,7 @@ function saveFile() {
     for (const id of ids.slice(0, rows.size - limits.fileMaxRows)) rows.delete(id);
   }
   const f = fileOf();
-  mkdirSync(dirname(f), { recursive: true });
-  const tmp = `${f}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ v: 1, rows: [...rows.values()] }));
-  renameSync(tmp, f);
+  privateWriteAtomic(f, JSON.stringify({ v: 1, rows: [...rows.values()] }), { mkdir: true });
 }
 function applyToFile(item) {
   const rows = loadFile();

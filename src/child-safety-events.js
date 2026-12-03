@@ -48,8 +48,8 @@
 // WHERE IT LIVES. With a state database: the records table, collection
 // child-safety-events. Without one: a JSON file (CHILD_SAFETY_EVENTS_FILE,
 // else agent402-child-safety-events.json under /data or the temp directory).
-import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync } from "node:fs";
+import { privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { randomBytes } from "node:crypto";
 import { stateDbEnabled, stateDbSchema, stateQuery } from "./state-db.js";
 import { addBlockedWallet } from "./wallet-blocklist-extra.js";
@@ -174,16 +174,14 @@ function loadFile() {
   fileRows = new Map();
   const from = fileOf();
   if (!from) return fileRows;
-  try { const all = JSON.parse(readFileSync(from, "utf8")); for (const r of Array.isArray(all) ? all : []) if (r?.id) fileRows.set(r.id, r); } catch { /* none yet */ }
+  try { const all = JSON.parse(privateReadFile(from)); for (const r of Array.isArray(all) ? all : []) if (r?.id) fileRows.set(r.id, r); } catch { /* none yet */ }
   return fileRows;
 }
 function saveFile() {
   const f = fileOf();
   if (!f) return;
-  try { mkdirSync(dirname(f), { recursive: true }); } catch { /* the write says */ }
-  const tmp = `${f}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify([...loadFile().values()]), { mode: 0o600 });
-  renameSync(tmp, f);
+  // Private to this user, never through a link (src/private-file.js).
+  privateWriteAtomic(f, JSON.stringify([...loadFile().values()]), { mkdir: true });
 }
 async function putRow(row) {
   if (useDb()) {

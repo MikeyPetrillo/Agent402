@@ -1,0 +1,391 @@
+// Private local files (src/private-file.js), two halves. Offline.
+//
+// 1. The guard: every raw fs write in src/ (writeFileSync, appendFileSync,
+//    createWriteStream, renameSync, openSync, copyFileSync, linkSync and the
+//    fs/promises writeFile, appendFile, rename, open, copyFile, under any
+//    alias or namespace) is counted per file. A state file (a ledger, a
+//    store, a journal, a book, a cache holding buyer or payment detail) is
+//    written only through the helper, so any count outside it fails unless
+//    the file is on WRITERS_WITHOUT_STATE below with that exact count: a new
+//    raw write fails, and so does a listed one that went away (the list is
+//    kept exact).
+// 2. The helper's behavior under a 022 umask: created 0600, an existing 0644
+//    file made 0600, a link or FIFO at the path refused with the target
+//    untouched, a file another user owns refused, a rewrite through a private
+//    temp renamed over the file (a link or stale file at the temp path never
+//    written through), a directory made 0700; and the three stores the
+//    review named (outbound ledger, MPP subscriber store, sanctions store)
+//    through their own modules.
+//
+//   node scripts/test-private-file-writes.js
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import {
+  mkdtempSync, writeFileSync, readFileSync, statSync, lstatSync, symlinkSync, chmodSync,
+  existsSync, rmSync, readdirSync, mkdirSync,
+} from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join, relative, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  privateAppend, privateAppendAsync, privateWriteAtomic, privateWriteAtomicAsync, privateOpen,
+  privateReadText, privateReadFile, privateReadTextAsync, privateWriteStream, ensurePrivateDir,
+  privateCreateExclusive, isPrivateFileRefusal,
+} from "../src/private-file.js";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const realError = console.error;
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; realError(`FAIL - ${m}`); } };
+const mode = (p) => statSync(p).mode & 0o777;
+const throwsRefusal = (fn) => { try { fn(); return false; } catch (e) { return isPrivateFileRefusal(e); } };
+const rejectsRefusal = async (fn) => { try { await fn(); return false; } catch (e) { return isPrivateFileRefusal(e); } };
+
+// ---------------------------------------------------------------------------
+// 1. The guard
+// ---------------------------------------------------------------------------
+// Files that write with raw fs calls and keep no state a buyer or payment
+// detail could leak from, each with the exact count per call and the reason.
+const WRITERS_WITHOUT_STATE = {
+  "src/private-file.js": { why: "the helper itself", any: true },
+  "src/x402-index.js": { why: "the crawled index cache: public seller listings, no buyer or payment detail", writeFileSync: 1, rename: 1, open: 1 },
+  "src/tweet-queue.js": { why: "the queue's lock file (a token, a pid, a time: written aside, hard-linked into place, a stale one renamed away) and the directory fsync; the state file goes through the helper", writeFileSync: 2, linkSync: 2, renameSync: 1, openSync: 1 },
+  "src/crawl-parse-child.js": { why: "/proc/self/oom_score_adj", writeFileSync: 1 },
+  "src/tools/media-kit.js": { why: "media scratch input inside a mkdtemp directory (0700), removed after the run", writeFile: 5 },
+  "src/tools/answer-cap.js": { why: "a read-only open", open: 1 },
+  "src/speech-page.js": { why: "sample code in the page's text, not a call", writeFile: 1 },
+};
+const WRITE_FNS = new Set([
+  "writeFileSync", "appendFileSync", "createWriteStream", "renameSync", "openSync", "copyFileSync", "cpSync", "linkSync", "symlinkSync", "truncateSync",
+  "writeFile", "appendFile", "rename", "open", "copyFile", "cp", "link", "symlink", "truncate",
+]);
+const FS_MODULE = /^(node:)?fs(\/promises)?$/;
+
+/** Strip block comments and `//` comments (full-line, or after whitespace): a mention in prose is not a call. */
+function stripComments(src) {
+  return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
+    .split("\n").map((l) => (/^\s*\/\//.test(l) ? "" : l.replace(/\s\/\/\s.*$/, ""))).join("\n");
+}
+/** The fs bindings a file holds: local name -> fs function, and namespace names. */
+function fsBindings(src) {
+  const names = new Map();
+  const spaces = new Set();
+  const addList = (list) => {
+    for (const part of list.split(",")) {
+      const m = /^\s*([A-Za-z_$][\w$]*)(?:\s*(?:as|:)\s*([A-Za-z_$][\w$]*))?\s*$/.exec(part);
+      if (!m) continue;
+      if (m[1] === "promises") { if (m[2]) spaces.add(m[2]); continue; }
+      if (WRITE_FNS.has(m[1])) names.set(m[2] || m[1], m[1]);
+    }
+  };
+  for (const m of src.matchAll(/import\s*\{([^{}]*)\}\s*from\s*["']([^"']+)["']/g)) if (FS_MODULE.test(m[2])) addList(m[1]);
+  for (const m of src.matchAll(/import\s+(?:\*\s+as\s+)?([A-Za-z_$][\w$]*)\s+from\s*["']([^"']+)["']/g)) if (FS_MODULE.test(m[2])) spaces.add(m[1]);
+  for (const m of src.matchAll(/\{([^{}]*)\}\s*=\s*(?:await\s+import|require)\(\s*["']([^"']+)["']\s*\)/g)) if (FS_MODULE.test(m[2])) addList(m[1]);
+  for (const m of src.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+import|require)\(\s*["']([^"']+)["']\s*\)/g)) if (FS_MODULE.test(m[2])) spaces.add(m[1]);
+  return { names, spaces };
+}
+/** Raw fs write calls in one file's source: fs function -> count. */
+export function rawWriteCalls(source) {
+  const src = stripComments(source);
+  const { names, spaces } = fsBindings(src);
+  const out = {};
+  const bump = (fn) => { out[fn] = (out[fn] || 0) + 1; };
+  for (const [local, fn] of names) {
+    const re = new RegExp(`(?<![\\w$.])${local.replace(/\$/g, "\\$")}\\s*\\(`, "g");
+    for (const _ of src.matchAll(re)) bump(fn);
+  }
+  for (const ns of spaces) {
+    const re = new RegExp(`(?<![\\w$.])${ns.replace(/\$/g, "\\$")}\\.(?:promises\\.)?([A-Za-z_$][\\w$]*)\\s*\\(`, "g");
+    for (const m of src.matchAll(re)) if (WRITE_FNS.has(m[1])) bump(m[1]);
+  }
+  return out;
+}
+function walk(dir, out = []) {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) { if (e.name !== "node_modules") walk(p, out); }
+    else if (/\.(m?js|cjs)$/.test(e.name)) out.push(p);
+  }
+  return out;
+}
+
+{
+  // The scanner itself, on known shapes (a scanner that reads nothing passes everything).
+  const probe = rawWriteCalls([
+    'import { writeFileSync as wf, readFileSync } from "node:fs";',
+    'import fs from "fs";',
+    'import { rename } from "node:fs/promises";',
+    'const { appendFile } = await import("node:fs/promises");',
+    'wf("a", "b"); readFileSync("a"); fs.renameSync("a", "b"); fs.promises.writeFile("x", "y");',
+    'await rename("a", "b"); await appendFile("c", "d"); obj.rename("x"); // writeFileSync("prose")',
+  ].join("\n"));
+  ok(JSON.stringify(probe) === JSON.stringify({ writeFileSync: 1, rename: 1, appendFile: 1, renameSync: 1, writeFile: 1 }),
+    `the scanner counts aliased, namespace and dynamic-import writes and skips reads, methods and comments (${JSON.stringify(probe)})`);
+
+  const found = {};
+  for (const f of walk(join(ROOT, "src"))) {
+    const rel = relative(ROOT, f).split("\\").join("/");
+    const calls = rawWriteCalls(readFileSync(f, "utf8"));
+    if (Object.keys(calls).length) found[rel] = calls;
+  }
+  const bad = [];
+  for (const [rel, calls] of Object.entries(found)) {
+    const allow = WRITERS_WITHOUT_STATE[rel];
+    if (allow?.any) continue;
+    for (const [fn, n] of Object.entries(calls)) {
+      if (!allow || allow[fn] !== n) bad.push(`${rel}: ${fn} x${n}${allow?.[fn] ? ` (listed x${allow[fn]})` : ""}`);
+    }
+  }
+  ok(bad.length === 0, `no raw fs write of a state file outside src/private-file.js${bad.length ? `:\n    ${bad.join("\n    ")}\n    route it through src/private-file.js (privateAppend, privateWriteAtomic, privateWriteStream), or, for a file that holds no state, list it in WRITERS_WITHOUT_STATE with its reason` : ""}`);
+  const stale = [];
+  for (const [rel, allow] of Object.entries(WRITERS_WITHOUT_STATE)) {
+    if (allow.any) { if (!existsSync(join(ROOT, rel))) stale.push(`${rel} (missing)`); continue; }
+    for (const [fn, n] of Object.entries(allow)) {
+      if (fn === "why") continue;
+      if ((found[rel]?.[fn] || 0) !== n) stale.push(`${rel}: ${fn} listed x${n}, found x${found[rel]?.[fn] || 0}`);
+    }
+  }
+  ok(stale.length === 0, `the list of writers without state is exact${stale.length ? `: ${stale.join("; ")}` : ""}`);
+}
+
+// ---------------------------------------------------------------------------
+// 2. Behavior
+// ---------------------------------------------------------------------------
+const dir = mkdtempSync(join(tmpdir(), "private-file-"));
+process.umask(0o022); // the umask a bare deploy runs under: an unprotected create lands 0644
+const errors = [];
+console.error = (...a) => { errors.push(a.join(" ")); };
+const realGetuid = process.getuid;
+
+try {
+  // ---- directories ----
+  {
+    const d = join(dir, "a", "b");
+    ensurePrivateDir(d);
+    ok(mode(d) === 0o700 && mode(join(dir, "a")) === 0o700, "a directory made here is 0700, parents too");
+    const keep = join(dir, "kept");
+    mkdirSync(keep, { mode: 0o755 }); chmodSync(keep, 0o755);
+    ensurePrivateDir(keep);
+    ok(mode(keep) === 0o755, "an existing directory is left as it was");
+  }
+
+  // ---- append ----
+  {
+    const f = join(dir, "ap.ndjson");
+    privateAppend(f, "one\n");
+    ok(mode(f) === 0o600, `a new appended file is 0600 under a 022 umask (is ${mode(f).toString(8)})`);
+    chmodSync(f, 0o644);
+    privateAppend(f, "two\n");
+    ok(mode(f) === 0o600 && readFileSync(f, "utf8") === "one\ntwo\n", "an existing 0644 file is made 0600 on the next append, rows kept");
+    const nested = join(dir, "new-dir", "x.ndjson");
+    privateAppend(nested, "a\n", { mkdir: true });
+    ok(mode(nested) === 0o600 && mode(dirname(nested)) === 0o700, "mkdir: the missing directory is made 0700");
+    let threw = null; try { privateAppend(join(dir, "absent-dir", "x"), "a"); } catch (e) { threw = e?.code; }
+    ok(threw === "ENOENT", "without mkdir a missing directory is the caller's ENOENT, as before");
+
+    const target = join(dir, "victim.txt");
+    writeFileSync(target, "untouched\n"); chmodSync(target, 0o644);
+    const link = join(dir, "linked.ndjson");
+    symlinkSync(target, link);
+    errors.length = 0;
+    ok(throwsRefusal(() => privateAppend(link, "forged\n")), "an append to a link is refused (EPRIVATEFILE)");
+    ok(readFileSync(target, "utf8") === "untouched\n" && mode(target) === 0o644, "the link's target keeps its content and mode");
+    ok(errors.some((e) => e.includes("[private-file]") && e.includes("linked.ndjson") && e.includes("a link")), "the refusal is logged with the path");
+    ok(await rejectsRefusal(() => privateAppendAsync(link, "forged\n")), "the async append refuses the link too");
+    ok(readFileSync(target, "utf8") === "untouched\n", "the target is still untouched");
+    const fa = join(dir, "ap-async.ndjson");
+    await privateAppendAsync(fa, "x\n"); await privateAppendAsync(fa, "y\n");
+    ok(mode(fa) === 0o600 && readFileSync(fa, "utf8") === "x\ny\n", "the async append creates 0600 and appends");
+  }
+
+  // ---- a file another user owns ----
+  {
+    const f = join(dir, "foreign.json");
+    writeFileSync(f, '{"forged":true}');
+    if (typeof realGetuid === "function") {
+      process.getuid = () => realGetuid.call(process) + 1; // this file now reads as another user's
+      try {
+        ok(throwsRefusal(() => privateReadText(f)), "a read of a file another user owns is refused");
+        ok(throwsRefusal(() => privateAppend(f, "x")), "an append to a file another user owns is refused");
+        ok(await rejectsRefusal(() => privateReadTextAsync(f)), "the async read refuses it too");
+        ok(throwsRefusal(() => privateOpen(f)), "privateOpen refuses it");
+      } finally { process.getuid = realGetuid; }
+      ok(readFileSync(f, "utf8") === '{"forged":true}', "the foreign file is left as it was");
+    } else ok(!process.env.CI, "process.getuid exists under CI");
+  }
+
+  // ---- reads ----
+  {
+    ok(privateReadText(join(dir, "nope")) === null, "a missing file reads null");
+    let code = null; try { privateReadFile(join(dir, "nope")); } catch (e) { code = e?.code; }
+    ok(code === "ENOENT", "privateReadFile throws ENOENT like readFileSync");
+    const f = join(dir, "own.json");
+    writeFileSync(f, "{}"); chmodSync(f, 0o644);
+    ok(privateReadText(f) === "{}" && mode(f) === 0o600, "an own file is read and made 0600");
+    ok(throwsRefusal(() => privateReadText(join(dir, "linked.ndjson"))), "a read through a link is refused");
+    ok(throwsRefusal(() => privateReadText(dir)), "a directory at the path is refused");
+  }
+
+  // ---- FIFO (in a child under a deadline: a blocking open fails there instead of hanging here) ----
+  {
+    const fifo = join(dir, "fifo");
+    let made = false;
+    try { execFileSync("mkfifo", [fifo]); made = true; } catch { /* no mkfifo */ }
+    if (made) {
+      const mod = new URL("../src/private-file.js", import.meta.url).href;
+      const code = `const m = await import(${JSON.stringify(mod)}); console.error = () => {};
+        const r = (fn) => { try { fn(); return "ok"; } catch (e) { return e.code; } };
+        process.stdout.write(JSON.stringify({ read: r(() => m.privateReadText(${JSON.stringify(fifo)})), append: r(() => m.privateAppend(${JSON.stringify(fifo)}, "x")) }));`;
+      const res = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: 15_000 });
+      let out = null; try { out = JSON.parse(res.stdout); } catch { /* below */ }
+      ok(out?.read === "EPRIVATEFILE" && out?.append === "EPRIVATEFILE", `a FIFO is refused without blocking (${res.error ? res.error.code : JSON.stringify(out)})`);
+    } else ok(!process.env.CI, "mkfifo is available under CI");
+  }
+
+  // ---- atomic rewrite ----
+  {
+    const f = join(dir, "doc.json");
+    privateWriteAtomic(f, "first");
+    ok(mode(f) === 0o600 && readFileSync(f, "utf8") === "first", "a rewrite creates the file 0600");
+    const inode = statSync(f).ino;
+    privateWriteAtomic(f, "second");
+    ok(readFileSync(f, "utf8") === "second" && statSync(f).ino !== inode, "a rewrite lands as a new file renamed over the old one");
+    ok(!readdirSync(dir).some((n) => n.startsWith("doc.json.") && n.endsWith(".tmp")), "no temp file is left behind");
+
+    const target = join(dir, "victim2.txt");
+    writeFileSync(target, "untouched\n"); chmodSync(target, 0o644);
+    const linked = join(dir, "doc-link.json");
+    symlinkSync(target, linked);
+    privateWriteAtomic(linked, "mine");
+    ok(!lstatSync(linked).isSymbolicLink() && readFileSync(linked, "utf8") === "mine" && mode(linked) === 0o600, "a link at the file's path is replaced by a private file, never followed");
+    ok(readFileSync(target, "utf8") === "untouched\n" && mode(target) === 0o644, "the link's target is untouched");
+
+    const g = join(dir, "doc2.json");
+    const tmp = `${g}.tmp`;
+    symlinkSync(target, tmp);
+    let landed = false; try { privateWriteAtomic(g, "body", { tmp }); landed = true; } catch { /* below */ }
+    ok(landed && readFileSync(target, "utf8") === "untouched\n" && !existsSync(tmp) && readFileSync(g, "utf8") === "body", "a link at the temp path is removed, never written through");
+    writeFileSync(tmp, "stale"); chmodSync(tmp, 0o644);
+    landed = false; try { privateWriteAtomic(g, "fresh", { tmp }); landed = true; } catch { /* below */ }
+    ok(landed && readFileSync(g, "utf8") === "fresh" && mode(g) === 0o600, "a stale 0644 temp is replaced, never reused");
+
+    // The exclusive create every temp and stream goes through: a path planted
+    // after the clearing (a file or a link) is refused, never opened.
+    const planted = join(dir, "planted.tmp");
+    writeFileSync(planted, "planted");
+    let code = null; try { privateCreateExclusive(planted); } catch (e) { code = e?.code; }
+    ok(code === "EEXIST" && readFileSync(planted, "utf8") === "planted", "an exclusive create refuses an existing file and leaves it as it was");
+    const plantedLink = join(dir, "planted-link.tmp");
+    symlinkSync(join(dir, "nowhere-yet"), plantedLink); // a dangling link: a plain create would make its target
+    code = null; try { privateCreateExclusive(plantedLink); } catch (e) { code = e?.code; }
+    ok(code != null && !existsSync(join(dir, "nowhere-yet")), `an exclusive create refuses a link and never creates its target (${code})`);
+
+    const blocked = join(dir, "is-a-dir");
+    mkdirSync(join(blocked, "inner"), { recursive: true });
+    let threw = false; try { privateWriteAtomic(blocked, "x"); } catch { threw = true; }
+    ok(threw && statSync(blocked).isDirectory() && !readdirSync(dir).some((n) => n.startsWith("is-a-dir.")), "a rename that fails throws, leaves what was there, and removes its temp");
+
+    const h = join(dir, "deep", "er", "doc.json");
+    privateWriteAtomic(h, "x", { mkdir: true, fsync: true });
+    ok(mode(h) === 0o600 && mode(dirname(h)) === 0o700, "mkdir and fsync: the directory 0700, the file 0600");
+  }
+
+  // ---- async rewrite: pieces, concurrent writers ----
+  {
+    const f = join(dir, "pieces.json");
+    await privateWriteAtomicAsync(f, (function* () { yield "a"; yield "b"; yield "c"; })());
+    ok(readFileSync(f, "utf8") === "abc" && mode(f) === 0o600, "pieces are written in order to a 0600 file");
+    await Promise.all(Array.from({ length: 8 }, (_, i) => privateWriteAtomicAsync(f, `w${i}`)));
+    ok(/^w[0-7]$/.test(readFileSync(f, "utf8")) && !readdirSync(dir).some((n) => n.startsWith("pieces.json.")), "eight concurrent rewrites each land whole, no temp left");
+    const target = join(dir, "victim3.txt");
+    writeFileSync(target, "untouched\n");
+    const linked = join(dir, "async-link.json");
+    symlinkSync(target, linked);
+    await privateWriteAtomicAsync(linked, "mine");
+    ok(!lstatSync(linked).isSymbolicLink() && readFileSync(target, "utf8") === "untouched\n", "the async rewrite replaces a link, never follows it");
+  }
+
+  // ---- write stream ----
+  {
+    const target = join(dir, "victim4.txt");
+    writeFileSync(target, "untouched\n");
+    const p = join(dir, "part.gz");
+    symlinkSync(target, p);
+    await new Promise((res, rej) => { const s = privateWriteStream(p); s.on("error", rej); s.end("data", res); });
+    ok(readFileSync(p, "utf8") === "data" && mode(p) === 0o600 && !lstatSync(p).isSymbolicLink(), "a write stream lands in a new 0600 file");
+    ok(readFileSync(target, "utf8") === "untouched\n", "a link at the stream's path is removed, never written through");
+  }
+
+  // ---- the stores the review named, through their own modules (each in a child: module-level paths) ----
+  const runChild = (code, env) => {
+    const res = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: 30_000, cwd: ROOT, env: { ...process.env, ...env } });
+    try { return JSON.parse(res.stdout.trim().split("\n").pop()); } catch { realError(res.stdout, res.stderr); return null; }
+  };
+  const modUrl = (p) => JSON.stringify(new URL(`../${p}`, import.meta.url).href);
+  const offline = modUrl("scripts/lib/offline-stores.js");
+  {
+    const file = join(dir, "outbound", "outbound-spend.ndjson");
+    const out = runChild(`process.umask(0o022); await import(${offline});
+      const m = await import(${modUrl("src/outbound-ledger.js")});
+      m.recordOutbound({ chain: "base", payTo: "0x00000000000000000000000000000000000000b1", amountAtomic: "1", usd: 0.001, result: "ok" });
+      const { statSync } = await import("node:fs");
+      console.log(JSON.stringify({ mode: statSync(${JSON.stringify(file)}).mode & 0o777, dir: statSync(${JSON.stringify(dirname(file))}).mode & 0o777 }));`,
+    { OUTBOUND_LEDGER_FILE: file });
+    ok(out?.mode === 0o600 && out?.dir === 0o700, `the outbound ledger is created 0600 in a 0700 directory (${JSON.stringify(out)})`);
+    const target = join(dir, "outbound-victim.txt");
+    writeFileSync(target, "untouched\n");
+    const link = join(dir, "outbound-link.ndjson");
+    symlinkSync(target, link);
+    const out2 = runChild(`await import(${offline});
+      const errs = []; console.error = (...a) => errs.push(a.join(" ")); console.warn = (...a) => errs.push(a.join(" "));
+      const m = await import(${modUrl("src/outbound-ledger.js")});
+      m.recordOutbound({ chain: "base", payTo: "0x00000000000000000000000000000000000000b1", amountAtomic: "1", usd: 0.001, result: "ok" });
+      console.log(JSON.stringify({ logged: errs.some((e) => e.includes("outbound-link.ndjson")) }));`,
+    { OUTBOUND_LEDGER_FILE: link });
+    ok(out2?.logged === true && readFileSync(target, "utf8") === "untouched\n", "a link at the outbound ledger's path is refused and logged; the payment path does not throw");
+  }
+  {
+    const file = join(dir, "mpp", "mpp-subscriptions.json");
+    mkdirSync(dirname(file), { recursive: true });
+    const { createFileStore } = await import("../src/mpp-subscriptions.js");
+    const s = createFileStore(file);
+    await s.put("a402:sub:x", { accessKey: "secret" });
+    ok(mode(file) === 0o600, `the MPP subscriber store is written 0600 (is ${mode(file).toString(8)})`);
+    ok(!readdirSync(dirname(file)).some((n) => n.endsWith(".tmp")), "no temp file is left beside it");
+    const target = join(dir, "mpp-victim.json");
+    writeFileSync(target, '{"a402:sub:forged":{"accessKey":"planted"}}');
+    const link = join(dir, "mpp", "linked.json");
+    symlinkSync(target, link);
+    const t = createFileStore(link);
+    ok((await t.get("a402:sub:forged")) === null, "a store at a link does not read the planted record");
+    await t.put("a402:sub:y", { accessKey: "mine" });
+    ok(readFileSync(target, "utf8").includes("planted") && !readFileSync(target, "utf8").includes("mine"), "a write never reaches the link's target");
+    ok(!lstatSync(link).isSymbolicLink() && mode(link) === 0o600, "the link is replaced by a private file");
+  }
+  {
+    const target = join(dir, "sanctions-victim.jsonl");
+    const forged = JSON.stringify({ id: "forged-1", kind: "screen-hit", report: true, at: 1 }) + "\n";
+    writeFileSync(target, forged);
+    const link = join(dir, "sanctions-link.jsonl");
+    symlinkSync(target, link);
+    const out = runChild(`await import(${offline});
+      const errs = []; console.error = (...a) => errs.push(a.join(" ")); console.warn = (...a) => errs.push(a.join(" "));
+      const m = await import(${modUrl("src/sanctions-events.js")});
+      const view = await m.sanctionsEventsOperatorView();
+      const readForged = view.recent.some((r) => r.id === "forged-1") || view.unfiled.some((r) => r.id === "forged-1");
+      await m.recordSanctionsEvent({ kind: "screen-hit", address: "0x00000000000000000000000000000000000000a5" });
+      await m.flushSanctionsEvents();
+      console.log(JSON.stringify({ readForged, logged: errs.some((e) => e.includes("sanctions-link.jsonl")) }));`,
+    { SANCTIONS_EVENTS_FILE: link });
+    ok(out?.readForged === false, "a row planted behind a link at the sanctions store's path is never read into the record");
+    ok(out?.logged === true, `a link at the sanctions store's path is refused and logged (${JSON.stringify(out)})`);
+    ok(readFileSync(target, "utf8") === forged, "the sanctions store's link target is never written");
+  }
+} finally {
+  console.error = realError;
+  process.getuid = realGetuid;
+  rmSync(dir, { recursive: true, force: true });
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
