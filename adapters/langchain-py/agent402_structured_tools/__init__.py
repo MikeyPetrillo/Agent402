@@ -30,9 +30,14 @@ a rolling 24 hours) are enforced on the amount signed, and that needs
 on it drops every payment option it cannot price, that asks more than the caps
 leave, or that asks to stay valid past MAX_VALIDITY_SECONDS (a day); a hook run
 before each payment is created refuses the selected option on the same terms,
-else counts the signed amount against the daily total; and, when the client
-offers one, a hook run after creation refuses a payload whose signed expiry is
-past that ceiling. A call that signs more than once (a seller answering the
+else holds the signed amount against the daily total; and a hook run after
+creation refuses a payload whose signed expiry is past that ceiling, else
+confirms the held amount as spent. When the client takes failure hooks, the
+guard's runs first among them and re-raises every creation error, so no failure
+hook on that client can recover a payment the after-creation check did not
+pass. The client must offer register_policy, on_before_payment_creation and
+on_after_payment_creation (the x402 SDK has all three from 2.0.0); one without
+them is refused with a TypeError when the toolkit is built. A call that signs more than once (a seller answering the
 paid retry with another 402) is held to max_per_call_usd by its total and keeps
 one entry in the daily total. Every payment that client signs counts, made
 through this package or not.
@@ -62,6 +67,9 @@ from typing import Any, Callable, Optional
 
 import requests
 
+# The first x402 SDK release with register_policy and the before- and
+# after-creation hooks the spending guard registers.
+_MIN_X402 = "2.0.0"
 __version__ = "0.2.1"
 DEFAULT_BASE = "https://agent402.tools"
 # The User-Agent product token that names this package on every request.
@@ -446,25 +454,34 @@ class _Client:
         with) creates to the caps and to MAX_VALIDITY_SECONDS: a policy drops
         the payment options that cannot be priced, ask more than the caps
         leave or ask to stay valid too long; a hook run before each payment is
-        created refuses the selected option on the same terms, else counts the
-        amount it signs; and a hook run after it is created (when the client
-        has one) refuses a payload whose signed expiry is past the ceiling.
-        With that hook, an amount counted before creation is held and stays
-        spent only once the hook confirms the payload; without it, the client
-        gives no sign a payload was built, so the count stands."""
+        created refuses the selected option on the same terms, else holds the
+        amount it signs; and a hook run after it is created refuses a payload
+        whose signed expiry is past the ceiling, else confirms the held amount
+        as spent. A held amount no payload was confirmed for is given back.
+        When the client takes failure hooks, one runs first among them and
+        re-raises every creation error, so no failure hook can recover a
+        payload that skipped or failed the after-creation check.
+
+        The client must offer register_policy, on_before_payment_creation and
+        on_after_payment_creation (the x402 SDK has had all three since
+        x402 2.0.0); one without them is refused with a TypeError."""
         register_policy = getattr(client, "register_policy", None)
         on_before = getattr(client, "on_before_payment_creation", None)
         on_after = getattr(client, "on_after_payment_creation", None)
-        confirms = callable(on_after)
-        if not callable(register_policy) or not callable(on_before):
-            raise TypeError("x402_client must be the x402 SDK client that x402_fetch signs with (it needs register_policy and on_before_payment_creation)")
+        on_failure = getattr(client, "on_payment_creation_failure", None)
+        missing = [n for n, f in (("register_policy", register_policy), ("on_before_payment_creation", on_before),
+                                  ("on_after_payment_creation", on_after)) if not callable(f)]
+        if missing:
+            raise TypeError(f"x402_client must be the x402 SDK client that x402_fetch signs with: it has no {' or '.join(missing)}. "
+                            f"The spending caps need register_policy, on_before_payment_creation and on_after_payment_creation, "
+                            f"which the x402 SDK has from version {_MIN_X402}; upgrade it (pip install 'x402>={_MIN_X402}').")
 
         def refuse(e: SpendingLimitError) -> SpendingLimitError:
             self._signing.refusal = e
             return e
 
         def policy(version: Any, requirements: Any) -> list:
-            if confirms and getattr(self._signing, "slug", None) is not None:
+            if getattr(self._signing, "slug", None) is not None:
                 self._release_held()  # an earlier creation in this call never confirmed
             reqs = list(requirements or [])
             left = self._allowance()
@@ -499,7 +516,7 @@ class _Client:
             selected = _field(ctx, "selected_requirements", "selectedRequirements")
             usd = _requirement_usd(selected, version)
             in_call = getattr(self._signing, "slug", None) is not None
-            if confirms and in_call:
+            if in_call:
                 self._release_held()  # an earlier creation in this call never confirmed
             try:
                 if usd is None:
@@ -511,7 +528,7 @@ class _Client:
                 self._check_spend(slug, usd)  # refuses, or counts the signed amount
             except SpendingLimitError as e:
                 raise refuse(e)
-            if confirms and in_call:
+            if in_call:
                 self._hold_signed(usd)
 
         def after(ctx: Any) -> None:
@@ -525,16 +542,37 @@ class _Client:
             _void_signature(payload)
             raise refuse(SpendingLimitError(f'refusing to send the payment signed for "{slug}": {problem}. The payment was not sent.', "validity", slug))
 
+        def failure(ctx: Any) -> None:
+            # Never let a failure hook recover a payload: the payload it would
+            # return was not seen by `after`, so neither its amount nor its
+            # expiry was checked. Our own refusal comes back as itself.
+            error = _field(ctx, "error")
+            if isinstance(error, BaseException):
+                raise error
+            refusal = getattr(self._signing, "refusal", None)
+            if refusal is not None:
+                raise refusal
+            slug = getattr(self._signing, "slug", None) or "x402_client"
+            raise refuse(SpendingLimitError(f'refusing to send a payment for "{slug}": its creation failed, and a recovered payment would skip the after-creation check. Nothing was sent.', "recovery", slug))
+
         register_policy(policy)
-        hooks = [(on_before, before)] + ([(on_after, after)] if callable(on_after) else [])
+        hooks = [(on_before, before), (on_after, after)] + ([(on_failure, failure)] if callable(on_failure) else [])
         is_async = inspect.iscoroutinefunction(getattr(client, "create_payment_payload", None))
         for register, hook in hooks:
             if is_async:
                 async def hook_async(ctx: Any, _hook: Callable = hook) -> None:
                     _hook(ctx)
-                register(hook_async)
+                registered = hook_async
             else:
-                register(hook)
+                registered = hook
+            register(registered)
+            if hook is failure:
+                # Run it ahead of any failure hook registered on the client
+                # before this one, so none of those can recover a payload first.
+                manual = getattr(client, "_on_payment_creation_failure_hooks", None)
+                if isinstance(manual, list) and registered in manual:
+                    manual.remove(registered)
+                    manual.insert(0, registered)
 
     def _signed_send(self, slug: str, go: Callable) -> Any:
         """Run a paid send under the signing guard; a refusal it made comes

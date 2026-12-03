@@ -110,9 +110,17 @@ The ceilings are enforced on the amount signed, and that needs
   price, that asks more than the ceilings leave, or that asks to stay valid for
   more than a day (`MAX_VALIDITY_SECONDS`); a hook, run before each payment is
   created, that refuses the selected option on the same terms and otherwise
-  counts the signed amount against the daily total; and, when the client
-  offers one, a hook run after the payment is created that refuses a payload
-  whose signed expiry is more than a day away. A call that signs more than
+  holds the signed amount against the daily total; and a hook, run after the
+  payment is created, that refuses a payload whose signed expiry is more than
+  a day away and otherwise confirms the held amount as spent (an amount held
+  for a payment that was never built is given back). The client must offer
+  `register_policy`, `on_before_payment_creation` and
+  `on_after_payment_creation` (the x402 SDK has all three from 2.0.0); one
+  without them raises `TypeError` when the worker is built. When the client
+  takes failure hooks (`on_payment_creation_failure`), the worker registers one
+  that runs before the others and re-raises every creation error, so no
+  failure hook on that client can recover a payment that did not pass the
+  after-creation check. A call that signs more than
   once (a seller answering the paid retry with another 402) is held to
   `max_per_call_usd` by its total and counts once in the daily total. Every
   payment that client signs counts, made through the worker or not.

@@ -333,11 +333,28 @@ class _FakeX402:
     the first one left is selected, each before-creation hook runs on it (a
     raise or an abort result stops the payment), it is signed (validBefore is
     now plus its maxTimeoutSeconds, or ten years on with `far`), and each
-    after-creation hook runs on the payload (a raise stops it being sent)."""
+    after-creation hook runs on the payload (a raise stops it being sent). A
+    raise there, or a signing error with `sign_error`, runs the failure hooks
+    in order: the first to return a recovered payload has it sent, and a raise
+    from one propagates (the SDK's order from 2.x on)."""
 
-    def __init__(self, run_policies=True, far=False):
+    def __init__(self, run_policies=True, far=False, sign_error=False):
         self.policies, self.hooks, self.created, self.run_policies = [], [], [], run_policies
         self.after, self.far, self.payloads = [], far, []
+        self._on_payment_creation_failure_hooks, self.sign_error = [], sign_error
+
+    def on_payment_creation_failure(self, hook):
+        self._on_payment_creation_failure_hooks.append(hook)
+        return self
+
+    def _recover(self, ctx, error):
+        for hook in list(self._on_payment_creation_failure_hooks):
+            res = hook(_NS_s(payment_required=ctx.payment_required, selected_requirements=ctx.selected_requirements, error=error))
+            if getattr(res, "payload", None) is not None:
+                self.payloads.append(res.payload)
+                self.created.append(ctx.selected_requirements)
+                return res.payload
+        return None
 
     def on_after_payment_creation(self, hook):
         self.after.append(hook)
@@ -368,6 +385,12 @@ class _FakeX402:
             if getattr(res, "abort", False):
                 raise RuntimeError("PaymentAbortedError")
         chosen = reqs[0]
+        if self.sign_error:
+            err = ValueError("the signer cannot build this payment")
+            recovered = self._recover(ctx, err)
+            if recovered is not None:
+                return recovered
+            raise err
         life = 10 * 365 * 86400 if self.far else int(chosen._fields.get("maxTimeoutSeconds", 300))
         payload = {"x402Version": version, "payload": {"signature": "0x" + "5" * 130, "authorization": {
             "validBefore": str(int(_time_s.time()) + life)}}}
@@ -376,6 +399,9 @@ class _FakeX402:
                 hook(_NS_s(payment_required=ctx.payment_required, selected_requirements=chosen, payment_payload=payload))
             except Exception as e:  # noqa: BLE001
                 self.payloads.append(payload)
+                recovered = self._recover(ctx, e)
+                if recovered is not None:
+                    return recovered
                 raise RuntimeError("PaymentCreationRefused") from e
         self.payloads.append(payload)
         self.created.append(chosen)
@@ -538,11 +564,64 @@ def _i_far():
     ok(err is not None and err.limit == "validity" and "past the 86400-second ceiling" in str(err) and len(_bait_paid) == before and voided,
        f"a payload signed with validBefore ten years on is refused after creation and not sent ({err})")
     ok(len(fake.after) == 1, "one after-creation hook registered")
+
+
+def _p_no_after():
     class _NoAfter(_FakeX402):
         on_after_payment_creation = None
-    plain = _NoAfter()
-    _guarded_s(plain, per_call=0.05)
-    ok(len(plain.policies) == 1 and len(plain.hooks) == 1, "a client without on_after_payment_creation is still guarded by the policy and the before hook")
+    plain, err = _NoAfter(), None
+    try:
+        _guarded_s(plain, per_call=0.05)
+    except TypeError as e:
+        err = e
+    ok(err is not None and "on_after_payment_creation" in str(err) and "2.0.0" in str(err) and "has no on_after_payment_creation." in str(err),
+       f"a client without on_after_payment_creation is refused at construction, naming the method and the x402 version that has it ({err})")
+    ok(not plain.policies and not plain.hooks, "nothing is registered on a client the guard refuses")
+    err = None
+    try:
+        _guarded_s(_NoAfter(), per_call="off")
+    except TypeError as e:
+        err = e
+    ok(err is None, "with the caps off the client is not read, so a client without the after hook is accepted")
+
+
+def _q_recovery():
+    def far_payload():
+        return {"x402Version": 2, "payload": {"signature": "0x" + "6" * 130, "authorization": {
+            "validBefore": str(int(_time_s.time()) + 10 * 365 * 86400)}}}
+    asked = []
+    def recover(ctx):
+        asked.append(type(getattr(ctx, "error", None)).__name__)
+        return _NS_s(payload=far_payload())
+    for order in ("before", "after"):
+        fake, before = _FakeX402(far=True), len(_bait_paid)
+        asked.clear()
+        if order == "before":
+            fake.on_payment_creation_failure(recover)
+        c = _guarded_s(fake, daily=0.05)
+        if order == "after":
+            fake.on_payment_creation_failure(recover)
+        out, err = _call_s(c, {"units": 1, "signed": 1})
+        ok(err is not None and err.limit == "validity" and len(_bait_paid) == before and not fake.created and not asked and _spent_s(c) == [],
+           f"a recovery hook registered {order} the guard cannot resurrect a payload the after-creation check refused: nothing sent or counted ({err}, asked {asked})")
+    fake, before = _FakeX402(sign_error=True), len(_bait_paid)
+    asked.clear()
+    fake.on_payment_creation_failure(recover)
+    c = _guarded_s(fake, daily=0.05)
+    err = None
+    try:
+        c.call("bait", {"units": 1, "signed": 1})
+    except Exception as e:  # noqa: BLE001 - the signer's own error comes back
+        err = e
+    ok(isinstance(err, ValueError) and len(_bait_paid) == before and not fake.created and not asked and _spent_s(c) == [],
+       f"a recovery hook cannot send a payload for a creation that raised, which the after-creation check never saw ({type(err).__name__}: {err})")
+    fake, before = _FakeX402(), len(_bait_paid)
+    asked.clear()
+    fake.on_payment_creation_failure(recover)
+    c = _guarded_s(fake, daily=0.05)
+    out, err = _call_s(c, {"units": 1, "signed": 2})
+    ok(err is None and out.get("paid") is True and len(_bait_paid) == before + 1 and not asked and _spent_s(c) == [0.02],
+       f"control: with a recovery hook on the client a good payment is paid and counted once ({_spent_s(c)}, {err})")
 
 
 def _j_twice():
@@ -685,7 +764,8 @@ try:
     for _name_s, _fn_s in (("accepts-less 402", _g_empty), ("long validity dropped", _h_long), ("far signed expiry", _i_far),
                            ("two signings per call", _j_twice), ("one ledger entry per call", _k_ledger),
                            ("after-creation refusal releases", _l_after_refusal), ("creation error releases", _m_create_raises),
-                           ("retried creation in one call", _n_retry_in_call), ("parallel calls with holds", _o_parallel)):
+                           ("retried creation in one call", _n_retry_in_call), ("parallel calls with holds", _o_parallel),
+                           ("client without the after hook", _p_no_after), ("recovery hook after a refusal", _q_recovery)):
         _case_s(_name_s, _fn_s)
 finally:
     _signing_srv.shutdown()
