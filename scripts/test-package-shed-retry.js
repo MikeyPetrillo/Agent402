@@ -57,6 +57,9 @@ function stubHost(shedFor = {}) {
     const path = new URL(String(url)).pathname;
     counts[path] = (counts[path] || 0) + 1;
     if (counts[path] <= (shedFor[path] || 0)) return shed(0);
+    // A paid route read unpaid answers its 402 (the adapters price it before
+    // the payment fetch runs).
+    if (path === "/api/paid") return json(402, { x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", amount: "10000", payTo: `0x${"1".repeat(40)}`, maxTimeoutSeconds: 300 }] });
     return BODIES[path] ? json(200, BODIES[path]) : json(404, { error: "not found" });
   };
   return { counts, fetchImpl };

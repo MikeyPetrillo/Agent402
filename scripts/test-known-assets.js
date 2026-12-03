@@ -17,11 +17,11 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 
-const COPIES = ["client/known-assets.js", "mcp/known-assets.js", "openclaw/known-assets.js"];
+const COPIES = ["client/known-assets.js", "mcp/known-assets.js", "openclaw/known-assets.js", ...["langchain", "ai-sdk", "google-adk", "openai-agents"].map((a) => `adapters/${a}/known-assets.js`)];
 const texts = COPIES.map((p) => readFileSync(join(ROOT, p), "utf8"));
 for (let i = 1; i < COPIES.length; i++) ok(texts[i] === texts[0], `${COPIES[i]} is byte-identical to ${COPIES[0]}`);
 for (const p of COPIES) {
-  const pkg = JSON.parse(readFileSync(join(ROOT, p.split("/")[0], "package.json"), "utf8"));
+  const pkg = JSON.parse(readFileSync(join(ROOT, p.slice(0, p.lastIndexOf("/")), "package.json"), "utf8"));
   ok((pkg.files || []).includes("known-assets.js"), `${pkg.name} ships known-assets.js in its "files"`);
 }
 // The proof-of-work solver ships the same way in the client and the MCP server.
@@ -183,7 +183,7 @@ ok(knownAsset("eip155:8453", BASE.toLowerCase()) && !knownAsset("stellar:pubnet"
   const { writeFileSync } = await import("node:fs");
   const PINS = join(ROOT, "scripts/known-assets-pins.json");
   const pins = JSON.parse(readFileSync(PINS, "utf8"));
-  const current = Object.fromEntries(COPIES.map((p, i) => [p.split("/")[0], { version: JSON.parse(readFileSync(join(ROOT, p.split("/")[0], "package.json"), "utf8")).version, sha256: createHash("sha256").update(texts[i]).digest("hex") }]));
+  const current = Object.fromEntries(COPIES.map((p, i) => [p.slice(0, p.lastIndexOf("/")), { version: JSON.parse(readFileSync(join(ROOT, p.slice(0, p.lastIndexOf("/")), "package.json"), "utf8")).version, sha256: createHash("sha256").update(texts[i]).digest("hex") }]));
   if (process.argv.includes("--write")) { writeFileSync(PINS, JSON.stringify(current, null, 2) + "\n"); Object.assign(pins, current); console.log(`wrote ${PINS}`); }
   for (const [dir, now] of Object.entries(current)) {
     const pin = pins[dir] || {};

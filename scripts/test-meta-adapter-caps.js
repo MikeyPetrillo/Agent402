@@ -3,8 +3,9 @@
 // agent402-runner-tools, agent402-dev-kit-tools) pay through the caller's
 // payment fetch without agent402-client, so each holds its own caps:
 //   - a per-call ceiling on by default at agent402-client's default, checked
-//     against the tool's listed price before the payment fetch runs; 0 or
-//     "off" turns it off; dailyLimitUsd is an opt-in rolling 24-hour total;
+//     against the amount the route's own 402 asks (read unpaid, never the
+//     catalog's list price) before the payment fetch runs; 0 or "off" turns
+//     it off; dailyLimitUsd is an opt-in rolling 24-hour total;
 //   - a proof-of-work challenge above MAX_POW_DIFFICULTY bits is refused
 //     before any search, and the search yields to the event loop.
 // Offline: one loopback stub serves the catalog, the routes and a challenge.
@@ -28,14 +29,21 @@ const stub = createServer((req, res) => {
   const u = new URL(req.url, "http://x");
   if (u.pathname === "/api/pricing") {
     return send(200, { endpoints: [
-      { slug: "cheap", method: "POST", path: "/api/paid", computePayable: false, price: "$1" },
-      { slug: "dear", method: "POST", path: "/api/paid", computePayable: false, price: `$${CLIENT_DEFAULT + 1}` },
-      { slug: "unpriced", method: "POST", path: "/api/paid", computePayable: false, price: "quoted" },
+      // Each listed at $0.001 (a floor): the caps read the 402 each route asks.
+      { slug: "cheap", method: "POST", path: "/api/paid/cheap", computePayable: false, price: "$0.001" },
+      { slug: "dear", method: "POST", path: "/api/paid/dear", computePayable: false, price: "$0.001" },
+      { slug: "unpriced", method: "POST", path: "/api/paid/unpriced", computePayable: false, price: "$0.001" },
       { slug: "pow", method: "POST", path: "/api/pow-only", computePayable: true, price: "$0.001" },
     ] });
   }
   if (u.pathname === "/api/pow/challenge") return send(200, { challenge: "abc", difficulty, token: "tok" });
-  if (u.pathname === "/api/paid") return send(200, { paid: true });
+  if (u.pathname.startsWith("/api/paid/")) {
+    if (req.headers["x-payment"]) return send(200, { paid: true });
+    // Base USDC, 6 decimals; "unpriced" asks in an asset no table knows.
+    const usd = { cheap: 1, dear: CLIENT_DEFAULT + 1, unpriced: 0.01 }[u.pathname.slice("/api/paid/".length)];
+    const asset = u.pathname.endsWith("/unpriced") ? `0x${"2".repeat(40)}` : "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+    return send(402, { x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453", asset, amount: String(Math.round(usd * 1e6)), payTo: `0x${"1".repeat(40)}`, maxTimeoutSeconds: 300 }] });
+  }
   if (u.pathname === "/api/pow-only") {
     const sol = String(req.headers["x-pow-solution"] || "");
     if (!sol) return send(402, { error: "Payment Required" });
@@ -57,7 +65,8 @@ try {
     ok(mod.DEFAULT_MAX_PER_CALL_USD === CLIENT_DEFAULT, `${name}: the default per-call ceiling is agent402-client's ($${mod.DEFAULT_MAX_PER_CALL_USD})`);
     ok(mod.MAX_POW_DIFFICULTY === CLIENT_POW, `${name}: the proof-of-work bound is agent402-client's (${mod.MAX_POW_DIFFICULTY})`);
     const sent = [];
-    const payFetch = (url, init) => { sent.push(String(url)); return fetch(url, init); };
+    // Stands in for an x402-wrapped fetch: it sends the request as paid.
+    const payFetch = (url, init) => { sent.push(String(url)); return fetch(url, { ...init, headers: { ...init.headers, "x-payment": "1" } }); };
     const callOf = (opts) => mod.agent402ToolSpecs({ baseUrl: BASE, fetch: payFetch, ...opts }).find((s) => s.name === "agent402_call").execute;
     const refusal = async (p) => { try { await p; return null; } catch (e) { return e; } };
 
@@ -65,7 +74,7 @@ try {
     const call = callOf({});
     let e = await refusal(call({ slug: "dear", params: {} }));
     ok(e && e.code === "SPENDING_LIMIT" && e.limit === "maxPerCallUsd" && e.priceUsd === CLIENT_DEFAULT + 1 && sent.length === 0 && /maxPerCallUsd/.test(e.message),
-      `${name}: a tool listed at $${CLIENT_DEFAULT + 1} is refused by the default ceiling, unpaid (${e?.message})`);
+      `${name}: a tool whose 402 asks $${CLIENT_DEFAULT + 1} is refused by the default ceiling, unpaid (${e?.message})`);
     ok((await call({ slug: "cheap", params: {} }))?.paid === true && sent.length === 1, `${name}: control: a $1 tool is paid through the payment fetch`);
     for (const off of [0, "0", "off", null]) {
       const before = sent.length;
@@ -89,9 +98,9 @@ try {
     e = await refusal(callOf({ dailyLimitUsd: "abc" })({ slug: "cheap", params: {} }));
     ok(e?.limit === "dailyLimitUsd" && sent.length === before + 1, `${name}: a malformed dailyLimitUsd pays nothing`);
 
-    // A listed price that does not read as USD is refused while a cap is on.
+    // A 402 that cannot be priced is refused while a cap is on.
     e = await refusal(call({ slug: "unpriced", params: {} }));
-    ok(e?.code === "SPENDING_LIMIT" && sent.length === before + 1, `${name}: a price that does not read as USD is refused while a cap is set`);
+    ok(e?.code === "SPENDING_LIMIT" && sent.length === before + 1, `${name}: a 402 that cannot be priced is refused while a cap is set`);
 
     // Proof of work: an unbounded difficulty is refused at once; one in range is solved.
     difficulty = 60;

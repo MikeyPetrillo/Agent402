@@ -85,22 +85,37 @@ agent402Tools({
   baseUrl?: string,    // default: "https://agent402.tools"
   fetch?: typeof fetch, // x402-wrapped fetch for wallet-required tools
   fetchImpl?: typeof fetch, // base fetch for unpaid lookups (default: global fetch)
-  maxPerCallUsd?: number | "off", // ceiling on one paid call, checked on its list price (default 5; 0 or "off" turns it off)
+  maxPerCallUsd?: number | "off", // ceiling on one paid call, checked on the amount its 402 asks (default 5; 0 or "off" turns it off)
   dailyLimitUsd?: number,   // opt-in rolling 24-hour total for paid calls
+  x402Client?: x402Client,  // the @x402/core client your fetch wraps: holds the caps on the amount it signs
 })
 ```
 
 ### Spending caps
 
-A paid call is checked before your payment `fetch` runs: a tool whose listed
-price is above `maxPerCallUsd` (default $5, agent402-client's default, which
-covers every fixed price in the catalog; `0` or `"off"` turns it off) is
+A tool's catalog price is a floor (a route priced by its request body asks
+more), so the caps never read it. While a cap is set, a paid call first sends
+the same request unpaid. A 2xx answer (a free-mode server) is used as is and
+nothing is paid. A 402 is priced at the dearest payment option your payment
+`fetch` may sign, from a table of known assets (`known-assets.js`, the same
+file agent402-client ships); a 402 that cannot be priced is refused. That
+amount is checked before your payment `fetch` runs: above `maxPerCallUsd`
+(default $5, agent402-client's default; `0` or `"off"` turns it off) it is
 refused, and so is a call that would bring the rolling 24-hour total above
-`dailyLimitUsd` (opt-in). Every call sent through the payment `fetch` counts
-its list price against that total, whatever its outcome. A refusal throws an
-error with `code: "SPENDING_LIMIT"` and `limit` naming the cap; nothing is
-paid. These caps read the list price; to hold them on the payment that is
-signed, use agent402-client with its `x402Client` option.
+`dailyLimitUsd` (opt-in). The amount counts against that total, whatever the
+call's outcome. A refusal throws an error with `code: "SPENDING_LIMIT"` and
+`limit` naming the cap; nothing is paid.
+
+What the caps bound depends on one option:
+
+- **Without `x402Client`:** the amount the unpaid 402 quoted for that request.
+  Your payment `fetch` signs whatever the paid request's own 402 asks.
+- **With `x402Client`** (the @x402/core client your payment `fetch` wraps):
+  the amount that is signed. A guard registered on that client once drops
+  every payment option it cannot price or that asks more than the caps leave,
+  aborts before signing when the selected one does, and records the signed
+  amount against `dailyLimitUsd` in place of the quote. A refusal at signing
+  throws the same `SPENDING_LIMIT` error.
 
 A proof-of-work challenge above 28 bits (`MAX_POW_DIFFICULTY`) is refused
 before any work, and the search yields to the event loop while it runs.

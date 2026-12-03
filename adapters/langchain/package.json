@@ -13,6 +13,7 @@
   },
   "files": [
     "index.js",
+    "known-assets.js",
     "index.d.ts",
     "README.md"
   ],

@@ -24,6 +24,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     if (u.pathname === "/api/pricing") return json(200, pricing);
     if (u.pathname === "/api/find") return json(500, { error: "the catalog index is rebuilding" });
     if (u.pathname === "/api/pow/challenge") return json(200, { challenge: "c", difficulty: 0, token: "t" });
+    if (u.pathname === "/api/whois") return json(402, { x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", amount: "1000", payTo: "0x1111111111111111111111111111111111111111", maxTimeoutSeconds: 300 }] });
     if (u.pathname === "/api/hash") return json(400, { error: "Missing required parameter: text" });
     return json(404, {});
   };
@@ -36,6 +37,106 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
   ok(p && /daily limit/.test(p.message) && p.status === 503 && p.body?.retryAfterSeconds === 60, `a paid call's error carries the server's answer (${p?.message})`);
   const w = await errOf(offline.agent402_call.execute({ slug: "hash", params: {} }));
   ok(w && /Missing required parameter: text/.test(w.message) && w.status === 400 && w.body?.error, `a proof-of-work call's error carries the server's answer (${w?.message})`);
+}
+
+// 0b. Offline: the spending caps bound the amount the 402 asks and, with an
+// x402Client, the amount that is signed; never the catalog's list price (a
+// floor). Each route here is listed at $0.001.
+{
+  const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  const accept = (usd, asset = USDC) => ({ scheme: "exact", network: "eip155:8453", asset, amount: String(Math.round(usd * 1e6)), payTo: `0x${"1".repeat(40)}`, maxTimeoutSeconds: 300 });
+  const challenge = (usd) => ({ x402Version: 2, accepts: [accept(usd)] });
+  const pricing = { endpoints: [
+    { slug: "dear", path: "/api/dear", method: "POST", price: "$0.001", computePayable: false },
+    { slug: "open", path: "/api/open", method: "POST", price: "$0.001", computePayable: false },
+  ] };
+  // quoteUsd: what the unpaid read's 402 asks. signUsd: what the paid
+  // request's own 402 asks (a server may quote one and ask the other).
+  let quoteUsd = 0, signUsd = 0, paidCalls = 0;
+  const fetchImpl = async (url) => {
+    const u = new URL(String(url));
+    if (u.pathname === "/api/pricing") return json(200, pricing);
+    if (u.pathname === "/api/dear") return json(402, challenge(quoteUsd));
+    if (u.pathname === "/api/open") return json(200, { free: true });
+    return json(404, {});
+  };
+  const plainPay = async () => { paidCalls++; return json(200, { paid: true }); };
+  const callOf = (opts) => agent402ToolSpecs({ baseUrl: "https://stub.test", fetchImpl, ...opts }).find((s) => s.name === "agent402_call");
+  const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
+  const dear = (call) => call.execute({ slug: "dear", params: { q: 1 } });
+
+  // (a) A 402 over the cap on a route listed under it: refused before the payment fetch runs.
+  quoteUsd = 0.5;
+  const ea = await errOf(dear(callOf({ fetch: plainPay, maxPerCallUsd: 0.1 })));
+  ok(ea?.code === "SPENDING_LIMIT" && ea.limit === "maxPerCallUsd" && ea.priceUsd === 0.5 && paidCalls === 0, `a 402 asking $0.5 on a route listed at $0.001 is refused under maxPerCallUsd 0.1 before the payment fetch runs (${ea?.message}; payment fetch calls ${paidCalls})`);
+  // An unpriceable 402 is refused while a cap is set.
+  const unknownAsset = async (url) => (new URL(String(url)).pathname === "/api/dear" ? json(402, { x402Version: 2, accepts: [accept(0.01, `0x${"2".repeat(40)}`)] }) : fetchImpl(url));
+  const eu = await errOf(dear(agent402ToolSpecs({ baseUrl: "https://stub.test", fetchImpl: unknownAsset, fetch: plainPay }).find((s) => s.name === "agent402_call")));
+  ok(eu?.code === "SPENDING_LIMIT" && /cannot be priced/.test(eu.message) && paidCalls === 0, `a 402 in an unknown asset is refused while a cap is set (${eu?.message})`);
+  // (b) Control: a 402 under the cap goes to the payment fetch once, and its
+  // quoted amount counts against dailyLimitUsd.
+  quoteUsd = 0.05;
+  const b = callOf({ fetch: plainPay, maxPerCallUsd: 0.1, dailyLimitUsd: 0.08 });
+  const rb = await dear(b);
+  ok(rb?.paid === true && paidCalls === 1, `control: a 402 asking $0.05 under the cap goes to the payment fetch once (calls ${paidCalls})`);
+  const eb = await errOf(dear(b));
+  ok(eb?.limit === "dailyLimitUsd" && eb.spent === 0.05 && paidCalls === 1, `the quoted $0.05 counts against dailyLimitUsd 0.08: a second call is refused (${eb?.message})`);
+  // An unpaid read that answers 2xx (a free-mode server) is the answer; nothing is paid.
+  const ro = await callOf({ fetch: plainPay }).execute({ slug: "open", params: {} });
+  ok(ro?.free === true && paidCalls === 1, `an unpaid 2xx answer is used and the payment fetch is not called (calls ${paidCalls})`);
+
+  // (c) With an x402Client: a stand-in for @x402/core's client that runs its
+  // policies, then its before-creation hooks (an abort stops it), then its
+  // after-creation hooks, the order @x402/core runs them.
+  const makeClient = () => {
+    const c = { policies: [], before: [], after: [] };
+    c.registerPolicy = (fn) => { c.policies.push(fn); return c; };
+    c.onBeforePaymentCreation = (fn) => { c.before.push(fn); return c; };
+    c.onAfterPaymentCreation = (fn) => { c.after.push(fn); return c; };
+    c.createPaymentPayload = async (paymentRequired) => {
+      let accepts = paymentRequired.accepts;
+      for (const p of c.policies) accepts = p(paymentRequired.x402Version, accepts);
+      const selectedRequirements = accepts[0];
+      for (const h of c.before) {
+        const res = await h({ paymentRequired, selectedRequirements });
+        if (res?.abort) throw new Error(`Payment creation aborted: ${res.reason}`);
+      }
+      const paymentPayload = { x402Version: 2, accepted: selectedRequirements, payload: { authorization: { value: selectedRequirements.amount, validBefore: String(Math.floor(Date.now() / 1000) + 300) } } };
+      for (const h of c.after) await h({ paymentRequired, selectedRequirements, paymentPayload });
+      return paymentPayload;
+    };
+    return c;
+  };
+  const client = makeClient();
+  const payWith = async () => { paidCalls++; await client.createPaymentPayload(challenge(signUsd)); return json(200, { paid: true }); };
+  const c = callOf({ fetch: payWith, x402Client: client, maxPerCallUsd: 0.1, dailyLimitUsd: 0.1 });
+  ok(client.policies.length === 1 && client.before.length === 1, `the guard is registered on the x402Client once (policies ${client.policies.length}, hooks ${client.before.length})`);
+  const before = paidCalls;
+  quoteUsd = 0.05; signUsd = 0.5;
+  const ec = await errOf(dear(c));
+  ok(ec?.code === "SPENDING_LIMIT" && /at signing/.test(ec.message) && paidCalls === before + 1, `a paid request whose own 402 asks $0.5 is refused at signing though the unpaid read quoted $0.05 (${ec?.message})`);
+  // The hook itself: a selected accept over the allowance aborts; one under it passes.
+  const hook = client.before[0];
+  const aborted = await hook({ paymentRequired: { x402Version: 2 }, selectedRequirements: accept(0.5) });
+  ok(aborted?.abort === true && /nothing was signed/.test(aborted.reason || ""), `onBeforePaymentCreation aborts a selected accept over the allowance (${aborted?.reason})`);
+  const unpriced = await hook({ paymentRequired: { x402Version: 2 }, selectedRequirements: accept(0.01, `0x${"2".repeat(40)}`) });
+  ok(unpriced?.abort === true, `onBeforePaymentCreation aborts a selected accept it cannot price`);
+  ok(client.policies[0](2, [accept(0.01, `0x${"2".repeat(40)}`), accept(0.5), accept(0.02)]).map((a) => a.amount).join() === "20000", "the policy drops accepts it cannot price or that are over the allowance");
+  // Nothing was recorded for the refused call: a call signing $0.08 (quoted
+  // $0.05) fits the $0.1 daily cap, and is recorded at the signed $0.08.
+  signUsd = 0.08;
+  const rc = await dear(c).catch((e) => e);
+  ok(rc?.paid === true, `a refused payment leaves nothing in the ledger: a $0.08 signing then fits dailyLimitUsd 0.1 (${rc?.message ?? "paid"})`);
+  // (d) The daily cap sums signed amounts: $0.08 signed leaves $0.02, so a
+  // call quoted $0.01 that signs $0.03 is refused at signing (counting the
+  // $0.05 quote instead would leave $0.05 and let it through).
+  quoteUsd = 0.01; signUsd = 0.03;
+  const ed = await errOf(dear(c));
+  ok(ed?.code === "SPENDING_LIMIT" && ed.limit === "dailyLimitUsd" && /at signing/.test(ed.message), `dailyLimitUsd sums the signed amounts: $0.03 over the $0.02 left is refused at signing (${ed?.message})`);
+  signUsd = 0.02;
+  const rd = await dear(c).catch((e) => e);
+  ok(rd?.paid === true, `control: a $0.02 signing fits the $0.02 left (${rd?.message ?? "paid"})`);
 }
 
 // 0. Offline: a tool call names this package in its User-Agent, the token

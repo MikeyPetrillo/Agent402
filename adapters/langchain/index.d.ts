@@ -12,10 +12,35 @@ export interface Agent402ToolOptions {
   fetch?: FetchLike;
   /** Plain fetch for unpaid lookups (default: the global fetch). */
   fetchImpl?: FetchLike;
-  /** Ceiling on one paid call in USD, checked on the tool's listed price before the payment fetch runs (default 5; 0, "off" or null turns it off). */
+  /**
+   * Ceiling on one paid call in USD (default 5; 0, "off" or null turns it off).
+   * While a cap is set, a paid call first sends the same request unpaid and
+   * the caps are checked, before the payment fetch runs, against the dearest
+   * payment option its 402 asks; a 402 that cannot be priced is refused.
+   * Without `x402Client`, the caps bound that quoted amount; with it, the
+   * amount that is signed.
+   */
   maxPerCallUsd?: number | string | null;
-  /** Opt-in rolling 24-hour total for paid calls, in USD. */
+  /** Opt-in rolling 24-hour total for paid calls, in USD: each call counts its quoted amount, or with `x402Client` the amount signed. */
   dailyLimitUsd?: number | null;
+  /**
+   * The @x402/core x402Client the payment fetch wraps. With a cap set, a
+   * guard is registered on it once: it drops every payment option it cannot
+   * price or that asks more than the caps leave, aborts before signing when
+   * the selected one does, and records the signed amount against
+   * dailyLimitUsd.
+   */
+  x402Client?: X402ClientLike;
+}
+
+/** The hooks of an @x402/core x402Client the signing guard registers on. */
+export interface X402ClientLike {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  registerPolicy(policy: (x402Version: number, accepts: any[]) => any[]): unknown;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  onBeforePaymentCreation(hook: (context: any) => Promise<void | { abort: true; reason: string }>): unknown;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  onAfterPaymentCreation(hook: (context: any) => Promise<void>): unknown;
 }
 
 /** A framework-agnostic tool: a JSON Schema and a plain async execute. */
