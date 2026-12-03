@@ -112,8 +112,11 @@ what the first left of `maxPerCallUsd` and of the 24-hour total, and the ledger
 keeps one entry per call at the running total it signed. The guard sees only x402
 payments, so the 402's MPP challenges are priced too: a 402 with MPP
 challenges and no x402 accepts is held to its quote, and a call paid with no
-x402 signing (an MPP challenge) is booked at its dearest MPP challenge, after
-which that fetch's MPP challenges are held to the caps before it pays.
+x402 signing (an MPP challenge) is booked at its dearest MPP challenge. When an
+MPP challenge is over the caps (or cannot be priced) and an x402 accept fits,
+the call is read and paid with `X-Payment-Offers: x402`, which asks an Agent402
+server for the x402 offer alone; a server that still offers that challenge is
+refused before your payment `fetch` runs.
 
 **Without it, the caps hold to the amount the call's 402 quotes.** This is the
 mode for a plain payment `fetch`, or an `mppx` fetch paying over MPP. The quote

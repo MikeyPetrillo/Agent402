@@ -55,6 +55,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     { slug: "bare", path: "/api/bare", method: "POST", price: "$0.001", computePayable: false },
     { slug: "mpp", path: "/api/mpp", method: "POST", price: "$0.001", computePayable: false },
     { slug: "dual", path: "/api/dual", method: "POST", price: "$0.001", computePayable: false },
+    { slug: "dualh", path: "/api/dualh", method: "POST", price: "$0.001", computePayable: false },
   ] };
   // An MPP 402: WWW-Authenticate Payment challenges and no x402 accepts.
   const b64u = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -64,9 +65,17 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
   // paid request signs asks, in order (a seller may answer the paid retry
   // with another 402).
   let quoteUsd = 0, signs = [], paidCalls = 0;
-  const fetchImpl = async (url) => {
+  // /api/dualh honors X-Payment-Offers: x402 as an Agent402 server does (no
+  // MPP challenge); /api/dual ignores it. unpaidHeaders records each read.
+  const unpaidHeaders = [];
+  const fetchImpl = async (url, init = {}) => {
     const u = new URL(String(url));
     if (u.pathname === "/api/pricing") return json(200, pricing);
+    if (u.pathname === "/api/dualh") {
+      unpaidHeaders.push(init.headers || {});
+      const only = String(init.headers?.["X-Payment-Offers"] || "").trim().toLowerCase() === "x402";
+      return new Response(JSON.stringify(challenge(quoteUsd)), { status: 402, headers: { "content-type": "application/json", ...(only ? {} : { "www-authenticate": mppHeader }) } });
+    }
     if (u.pathname === "/api/dear") return json(402, challenge(quoteUsd));
     if (u.pathname === "/api/open") return json(200, { free: true });
     if (u.pathname === "/api/bare") return json(402, { x402Version: 2, accepts: [] });
@@ -174,7 +183,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     return c;
   };
   // A payment fetch that signs one payment per entry of `signs`, all in one call.
-  const payingWith = (client, sent) => async () => {
+  const payingWith = (client, sent, seenHeaders = []) => async (_url, init = {}) => {
+    seenHeaders.push(init.headers || {});
     paidCalls++;
     for (const usd of signs) { await client.createPaymentPayload(challenge(usd)); sent.push(usd); }
     return json(200, { paid: true });
@@ -264,7 +274,13 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     const r1 = await viaMpp.execute({ slug: "dual", params: {} });
     ok(r1?.paid === true && paidCalls === before + 1 && ledgerOf(viaMpp).length === 1 && ledgerOf(viaMpp)[0].usd === 0.5, `x402Client mode: a dual-stack call paid with no x402 signing is booked at its $0.5 MPP quote (${JSON.stringify(ledgerOf(viaMpp))})`);
     const e2 = await errOf(viaMpp.execute({ slug: "dual", params: {} }));
-    ok(e2?.code === "SPENDING_LIMIT" && e2.limit === "dailyLimitUsd" && e2.priceUsd === 0.5 && paidCalls === before + 1, `x402Client mode: the next $0.5 MPP challenge from that fetch is refused before it pays, over the $0.1 dailyLimitUsd leaves (${e2?.message})`);
+    ok(e2?.code === "SPENDING_LIMIT" && e2.limit === "dailyLimitUsd" && e2.priceUsd === 0.5 && /x402 offer alone/.test(e2.message) && paidCalls === before + 1, `x402Client mode: the next $0.5 MPP challenge, over the $0.1 dailyLimitUsd leaves, is refused before paying when the server keeps offering it (${e2?.message})`);
+    // The first call already: an MPP challenge over the caps beside an x402
+    // accept that fits, on a server that ignores X-Payment-Offers, is refused
+    // before the payment fetch runs, and nothing is booked.
+    const first = callOf({ fetch: plainPay, x402Client: makeClient(), maxPerCallUsd: 0.1 });
+    const e1 = await errOf(first.execute({ slug: "dual", params: {} }));
+    ok(e1?.code === "SPENDING_LIMIT" && e1.priceUsd === 0.5 && paidCalls === before + 1 && ledgerOf(first).length === 0, `x402Client mode: a first dual-stack call whose $0.5 MPP challenge is over maxPerCallUsd 0.1 is refused unpaid on a server that ignores X-Payment-Offers (${e1?.message})`);
     // An MPP-only 402: the x402Client cannot sign it, so it is held to its quote.
     mppHeader = mppChallenge("tempo", 0.05, TEMPO_USDC_E, 4217);
     const mo = callOf({ fetch: plainPay, x402Client: makeClient(), maxPerCallUsd: 0.1 });
@@ -277,12 +293,21 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     // same dual-stack 402 is paid and counted once at what it signed, and an
     // MPP challenge over the cap does not refuse it.
     const client = makeClient();
-    const sent = [];
-    const viaX402 = callOf({ fetch: payingWith(client, sent), x402Client: client, maxPerCallUsd: 0.1 });
+    const sent = [], seenHeaders = [];
+    const viaX402 = callOf({ fetch: payingWith(client, sent, seenHeaders), x402Client: client, maxPerCallUsd: 0.1 });
     signs = [0.01];
-    const r5 = await viaX402.execute({ slug: "dual", params: {} });
-    const r6 = await viaX402.execute({ slug: "dual", params: {} });
-    ok(r5?.paid === true && r6?.paid === true && sent.join() === "0.01,0.01" && JSON.stringify(ledgerOf(viaX402).map((e) => e.usd)) === "[0.01,0.01]", `control: x402 signing on a dual-stack 402 whose MPP challenge asks $0.5 is paid under maxPerCallUsd 0.1 and booked at what it signed (${JSON.stringify(ledgerOf(viaX402))})`);
+    unpaidHeaders.length = 0;
+    const r5 = await viaX402.execute({ slug: "dualh", params: {} });
+    const r6 = await viaX402.execute({ slug: "dualh", params: {} });
+    ok(r5?.paid === true && r6?.paid === true && sent.join() === "0.01,0.01" && JSON.stringify(ledgerOf(viaX402).map((e) => e.usd)) === "[0.01,0.01]", `x402Client mode: on a server that honors X-Payment-Offers, a dual-stack call whose MPP challenge asks $0.5 is paid over x402 under maxPerCallUsd 0.1, booked at what it signed (${JSON.stringify(ledgerOf(viaX402))})`);
+    ok(seenHeaders.length === 2 && seenHeaders.every((h) => h["X-Payment-Offers"] === "x402") && unpaidHeaders.filter((h) => h["X-Payment-Offers"] === "x402").length === 2, `and each paid request asked for the x402 offer alone (${JSON.stringify(seenHeaders.map((h) => h["X-Payment-Offers"] ?? null))})`);
+    // Control: MPP challenges inside the caps leave the request as it was.
+    mppHeader = mppChallenge("tempo", 0.01, TEMPO_USDC_E, 4217);
+    const seen2 = [];
+    const c2 = makeClient();
+    const inCap = callOf({ fetch: payingWith(c2, [], seen2), x402Client: c2, maxPerCallUsd: 0.1 });
+    const r7 = await inCap.execute({ slug: "dualh", params: {} });
+    ok(r7?.paid === true && seen2.length === 1 && seen2[0]["X-Payment-Offers"] === undefined, `control: MPP challenges inside the caps leave the paid request without X-Payment-Offers (${JSON.stringify(seen2)})`);
     mppHeader = "";
   }
 }

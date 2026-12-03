@@ -127,9 +127,11 @@ signed; without it they hold to the amount the call's 402 quotes:
   payment that client signs counts, made through the worker or not. The client signs
   only x402 payments, so a paid call first reads its 402 unpaid and prices its
   MPP challenges: a 402 with MPP challenges and no x402 accepts is held to its
-  quote, and a call paid with no x402 signing is booked at its dearest MPP
-  challenge, after which that fetch's MPP challenges are held to the ceilings
-  before it pays.
+  quote. When an MPP challenge is over the ceilings (or cannot be priced) and
+  an x402 accept fits, the call is read and paid with `X-Payment-Offers:
+  x402`, which asks an Agent402 server for the x402 offer alone; a server that
+  still offers that challenge is refused before payment. A call paid with no
+  x402 signing is booked at its dearest MPP challenge.
 - **Without `x402_client`, the ceilings hold to the amount the call's 402
   quotes.** A capped paid call first reads its 402 unpaid and is held to the
   dearest payment option it names, x402 accepts and MPP challenges alike

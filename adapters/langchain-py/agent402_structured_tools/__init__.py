@@ -43,9 +43,11 @@ paid retry with another 402) is held to max_per_call_usd by its total and keeps
 one entry in the daily total. Every payment that client signs counts, made
 through this package or not. The client signs only x402
 payments, so a paid call first reads its 402 unpaid and prices its MPP
-challenges: a 402 with MPP challenges and no x402 accepts is held to its quote,
-and a call paid with no x402 signing is booked at its dearest MPP challenge,
-after which that fetch's MPP challenges are held to the caps before it pays.
+challenges: a 402 with MPP challenges and no x402 accepts is held to its quote. When an MPP challenge is over the caps (or cannot be priced) and an
+x402 accept fits, the call is read and paid with `X-Payment-Offers: x402`,
+which asks an Agent402 server for the x402 offer alone; a server that still
+offers that challenge is refused before payment. A call paid with no x402
+signing is booked at its dearest MPP challenge.
 
 Without `x402_client` (a plain `x402_fetch`), a capped paid call first reads
 its 402 unpaid and is held to the dearest payment option that 402 names, x402
@@ -224,6 +226,9 @@ _TEMPO_DOLLAR_TOKENS = ("0x20C000000000000000000000b9537d11c60E8b50", "0x20c0000
 _TEMPO_CHAIN_IDS = (4217, 42431)
 _TEMPO_DECIMALS = 6
 _MAX_CHALLENGE_HEADER = 65536
+# The request header that asks an Agent402 server for the x402 offer alone
+# (`x402`): its 402 then carries no MPP challenge.
+_X402_ONLY_HEADER = "X-Payment-Offers"
 _TOKEN_CHARS = frozenset("!#$%&'*+.^_`|~-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
@@ -527,10 +532,6 @@ class _Client:
         self._signing = threading.local()
         self.x402_client = x402_client
         self._guarded = x402_client is not None and self._capped()
-        # Set once a guarded call was paid with no x402 signing (the payment
-        # fetch paid an MPP challenge): later calls hold their MPP challenges
-        # to the caps before paying.
-        self._pays_mpp = False
         if self._guarded:
             self._guard_signing(x402_client)
         elif x402_fetch is not None and self._capped():
@@ -795,14 +796,30 @@ class _Client:
         with self._spend_lock:
             self._paid.append([time.monotonic(), usd])
 
-    def _guarded_call(self, slug: str, pre: Any, go: Callable) -> Any:
+    def _binding_limit(self) -> str:
+        """The limit that sets what the caps leave now (see _allowance)."""
+        if self.daily is None:
+            return "max_per_call_usd"
+        if self.max_per_call is None:
+            return "daily_limit_usd"
+        with self._spend_lock:
+            now = time.monotonic()
+            day_left = self.daily - sum(p[1] for p in self._paid if now - p[0] < _DAY_SECONDS)
+        return "daily_limit_usd" if day_left < self.max_per_call else "max_per_call_usd"
+
+    def _guarded_call(self, slug: str, pre: Any, read: Callable, pay: Callable) -> Any:
         """A paid call with x402_client, after its unpaid read drew `pre` (a
-        402). The client's guard sees only the x402 payments it signs, so the
-        402's MPP challenges are priced here: a 402 with MPP challenges and no
-        x402 accepts is held to its quote, as without x402_client; a call paid
-        with no x402 signing is booked at its dearest MPP challenge (else its
-        dearest x402 accept), and once that happened, later calls hold their
-        MPP challenges to the caps before paying."""
+        402); `read(headers)` repeats that read and `pay(headers)` sends the
+        paid request, each with extra headers. The client's guard sees only
+        the x402 payments it signs, so the 402's MPP challenges are priced
+        here: a 402 with MPP challenges and no x402 accepts is held to its
+        quote, as without x402_client. When an MPP challenge is over the caps
+        (or cannot be priced) and an x402 accept fits, the paid request asks
+        for the x402 offer alone (X-Payment-Offers: x402, which an Agent402
+        server honors); a server that still offers that challenge is refused
+        before x402_fetch runs, and so is a 402 where neither fits. A call
+        paid with no x402 signing is booked at its dearest MPP challenge (else
+        its dearest x402 accept)."""
         accepts, version = _challenge_accepts(pre)
         headers = getattr(pre, "headers", None)
         mpp = [_mpp_challenge_usd(c) for c in _mpp_challenges(headers.get("WWW-Authenticate") if headers is not None else None)]
@@ -810,20 +827,38 @@ class _Client:
         mpp_max = max(priced) if priced else None
         if mpp and not accepts:
             self._check_spend(slug, self._quoted_usd(slug, pre))
-            return go()
-        if mpp and self._pays_mpp:
-            if len(priced) < len(mpp):
-                raise SpendingLimitError(f'refusing to pay for "{slug}": this x402_fetch pays MPP challenges, and {len(mpp) - len(priced)} of the {len(mpp)} its 402 names '
-                                         "cannot be priced while a spending cap is set. Nothing was paid.", "knownAsset", slug)
-            self._check_spend(slug, mpp_max, record=False)
-        r = self._signed_send(slug, go)
+            return pay({})
+        extra: dict = {}
+        left = self._allowance()
+        over = [u for u in mpp if u is None or (left is not None and u > left + 1e-9)]
+        if over:
+            x = [u for u in (_accept_usd(a, version) for a in (accepts or [])) if u is not None]
+            if not x or (left is not None and min(x) > left + 1e-9):
+                raise SpendingLimitError(f'refusing to pay for "{slug}": no x402 payment option its 402 names fits the caps, and an MPP challenge '
+                                         f'{"cannot be priced" if None in over else "asks " + _usd(max(over)) + ", over the " + _usd(max(left, 0)) + " the caps leave"}. Nothing was paid.',
+                                         "knownAsset" if None in over else self._binding_limit(), slug,
+                                         None if None in over else max(over), left)
+            extra = {_X402_ONLY_HEADER: "x402"}
+            again = read(extra)
+            if again.status_code != 402:
+                return again
+            h2 = getattr(again, "headers", None)
+            still = [_mpp_challenge_usd(c) for c in _mpp_challenges(h2.get("WWW-Authenticate") if h2 is not None else None)]
+            left = self._allowance()
+            bad = [u for u in still if u is None or (left is not None and u > left + 1e-9)]
+            if bad:
+                raise SpendingLimitError(f'refusing to pay for "{slug}": its 402 offers an MPP challenge '
+                                         f'{"that cannot be priced" if None in bad else "asking " + _usd(max(bad)) + ", over the " + _usd(max(left, 0)) + " the caps leave"}, '
+                                         f"and the server kept offering it when asked for the x402 offer alone ({_X402_ONLY_HEADER}: x402), so x402_fetch could pay it "
+                                         "outside the caps. Nothing was paid.",
+                                         "knownAsset" if None in bad else self._binding_limit(), slug,
+                                         None if None in bad else max(bad), left)
+        r = self._signed_send(slug, lambda: pay(extra))
         if getattr(r, "ok", False) and not getattr(self._signing, "signed", False):
             x = [u for u in (_accept_usd(a, version) for a in (accepts or [])) if u is not None]
             booked = mpp_max if mpp_max is not None else (max(x) if x else None)
             if booked:
                 self._record(booked)
-            if mpp:
-                self._pays_mpp = True
         return r
 
     def _get(self, path: str, params: Optional[dict] = None) -> Any:
@@ -910,7 +945,7 @@ class _Client:
                 # signs to the caps, and count it. The unpaid read prices the
                 # 402's MPP challenges, which that client never signs.
                 pre = send(preflight=True)
-                r = self._guarded_call(slug, pre, lambda: send(fetch=self.x402_fetch)) if pre.status_code == 402 else pre
+                r = self._guarded_call(slug, pre, lambda h: send(h, preflight=True), lambda h: send(h, fetch=self.x402_fetch)) if pre.status_code == 402 else pre
             else:
                 # A cap is set and no x402_client: the caps hold to the amount
                 # this request's unpaid 402 quotes, counted before x402_fetch

@@ -85,7 +85,8 @@ _elsewhere_hits = []
 _unpaid_reads = []
 # What the quoted routes' unpaid 402 names: x402 accepts in the body, and MPP
 # challenges in WWW-Authenticate.
-_quote = {"accepts": [], "www": ""}
+_quote = {"accepts": [], "www": "", "honor": False}
+_offer_headers = []  # X-Payment-Offers on each /api/quoted request: (paid, value)
 _USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 _TEMPO_USDC_E = "0x20C000000000000000000000b9537d11c60E8b50"
 
@@ -144,13 +145,14 @@ class _Seller(BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if self.path == "/api/quoted":
+            _offer_headers.append((bool(self.headers.get("X-Test-Paid")), self.headers.get("X-Payment-Offers")))
             if self.headers.get("X-Test-Paid"):
                 return self._json(200, {"from": "seller"})
             _unpaid_reads.append(self.path)
             body = _json_t.dumps({"x402Version": 2, "accepts": _quote["accepts"]} if _quote["accepts"] else {"error": "Payment Required"}).encode()
             self.send_response(402)
             self.send_header("Content-Type", "application/json")
-            if _quote["www"]:
+            if _quote["www"] and not (_quote["honor"] and str(self.headers.get("X-Payment-Offers") or "").strip().lower() == "x402"):
                 self.send_header("WWW-Authenticate", _quote["www"])
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -264,6 +266,23 @@ try:
        f"x402_client mode: a dual-stack call paid with no x402 signing is booked at its $0.5 MPP quote ({_g._paid})")
     _err = _refusal(_g, "quoted")
     ok(_err is not None and _err.limit == "daily_limit_usd" and len(_sent) == _n + 1, f"x402_client mode: that fetch's next $0.5 MPP challenge is refused before it pays ({_err})")
+    # The first call already: an MPP challenge over the cap beside an x402
+    # accept that fits is refused unpaid on a server that ignores
+    # X-Payment-Offers: x402, and paid with that header on one that honors it.
+    _quote.update(accepts=[_accept_t(0.01)], www=_mpp_t("tempo", 0.5, _TEMPO_USDC_E, 4217))
+    _g1 = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd=0.1, x402_client=_NoSign())
+    _err = _refusal(_g1, "quoted")
+    ok(_err is not None and _err.price_usd == 0.5 and "x402 offer alone" in str(_err) and len(_sent) == _n + 1 and _g1._paid == [],
+       f"x402_client mode: a first dual-stack call whose $0.5 MPP challenge is over max_per_call_usd 0.1 is refused unpaid when the server ignores X-Payment-Offers ({_err})")
+    _quote.update(honor=True)
+    _offer_headers.clear()
+    ok(_g1.call("quoted", {}).get("from") == "seller" and len(_sent) == _n + 2 and _offer_headers[-1] == (True, "x402") and (False, "x402") in _offer_headers,
+       f"x402_client mode: on a server that honors it, the same call is read and paid asking X-Payment-Offers: x402 ({_offer_headers})")
+    _quote.update(honor=False, www=_mpp_t("tempo", 0.01, _TEMPO_USDC_E, 4217))
+    _offer_headers.clear()
+    ok(_g1.call("quoted", {}).get("from") == "seller" and _offer_headers[-1] == (True, None),
+       f"control: MPP challenges inside the cap leave the paid request without X-Payment-Offers ({_offer_headers})")
+    _n = len(_sent) - 1
     _quote.update(accepts=[], www=_mpp_t("tempo", 0.05, _TEMPO_USDC_E, 4217))
     _g2 = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd=0.1, x402_client=_NoSign())
     ok(_g2.call("quoted", {}).get("from") == "seller" and len(_sent) == _n + 2 and [p[1] for p in _g2._paid] == [0.05],
@@ -283,7 +302,7 @@ try:
        f"the quote-mode notice is printed once per process ({_out.stderr.strip()[:200]})")
     _reads = len(_unpaid_reads)
     _off = _Client(base_url=_seller_url, x402_fetch=_counting, max_per_call_usd="off")
-    ok(_off.call("dear", {}).get("from") == "seller" and len(_sent) == 6 and len(_unpaid_reads) == _reads and _off._paid == [],
+    ok(_off.call("dear", {}).get("from") == "seller" and len(_sent) == 8 and len(_unpaid_reads) == _reads and _off._paid == [],
        'caps off (max_per_call_usd="off", no daily limit) pays the $6 tool through x402_fetch alone: no unpaid read, nothing recorded')
     try:
         Agent402Toolkit(max_per_call_usd="five")
