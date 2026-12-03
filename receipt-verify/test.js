@@ -71,7 +71,20 @@ ok(code === 0 && /check <receipt>/.test(lines.join("")), "--help prints the usag
   ok(verifyOffer(offer, { keys: opin, now, accept: { ...acc, maxAmountRequired: "1000" } }).valid && verifyOffer(offer, { keys: opin, now, paymentRequired: { ...pr, accepts: [{ ...acc, maxAmountRequired: 1000 }] } }).valid, "an accept whose amount and maxAmountRequired agree verifies");
   ok(verifyOffer(offer, { keys: opin, now, accept: { ...acc, maxAmountRequired: "999999" } }).reason === "amount_fields_disagree" && verifyOffer(offer, { keys: opin, now, paymentRequired: { ...pr, accepts: [{ ...acc, maxAmountRequired: "999999" }] } }).reason === "amount_fields_disagree" && acceptDigest({ ...acc, maxAmountRequired: "999999" }) === acceptDigest(acc), "an accept whose amount and maxAmountRequired disagree is refused (digest form unchanged)");
   ok(verifyOffer(offer, { keys: opin, now, paymentRequired: pr }).valid && verifyOffer(offer, { keys: opin, now, paymentRequired: { accepts: pr.accepts } }).reason === "resource_missing" && verifyOffer(offer, { keys: opin, now, resource: "https://seller.example/api/hash", paymentRequired: { ...pr, resource: {} } }).reason === "resource_missing", "a PAYMENT-REQUIRED with its resource stripped is refused; the intact one verifies");
-  ok(OFFER_REASONS.resource_missing && OFFER_REASONS.amount_fields_disagree, "every new offer reason is worded");
+  ok(OFFER_REASONS.resource_missing && OFFER_REASONS.amount_fields_disagree && OFFER_REASONS.binding_unreadable && OFFER_REASONS.timeout_too_long, "every new offer reason is worded");
+  ok(verifyOffer(offer, { keys: opin, now, method: "POST", resource: pr.resource.url, accept: acc, paymentRequired: pr }).valid
+    && [{ paymentRequired: [pr] }, { paymentRequired: Buffer.from(JSON.stringify(pr)).toString("base64") }, { paymentRequired: 5 }, { method: ["POST"] }, { resource: { url: pr.resource.url } }, { accept: [acc] }, { accept: "exact" }]
+      .every((o) => verifyOffer(offer, { keys: opin, now, ...o }).reason === "binding_unreadable"), "binding material of the wrong type is refused as binding_unreadable; each readable form verifies");
+  const timed = mintOffer(CUR, "cur", orec({ maxTimeoutSeconds: [300] }));
+  ok(verifyOffer(timed, { keys: opin, now, accept: { ...acc, maxTimeoutSeconds: 300 }, paymentRequired: { ...pr, accepts: [{ ...acc, maxTimeoutSeconds: 300 }] } }).valid
+    && verifyOffer(timed, { keys: opin, now, accept: { ...acc, maxTimeoutSeconds: 301 } }).reason === "timeout_too_long"
+    && verifyOffer(timed, { keys: opin, now, paymentRequired: { ...pr, accepts: [{ ...acc, maxTimeoutSeconds: 301 }] } }).reason === "timeout_too_long", "an accept is held to the window the offer signed for it");
+  ok(verifyOffer(offer, { keys: opin, now, accept: { ...acc, maxTimeoutSeconds: 86400 } }).valid
+    && verifyOffer(offer, { keys: opin, now, accept: { ...acc, maxTimeoutSeconds: 86401 } }).reason === "timeout_too_long"
+    && verifyOffer(offer, { keys: opin, now, accept: { ...acc, maxTimeoutSeconds: 604900, extra: { name: "GatewayWalletBatched" } } }).valid
+    && verifyOffer(offer, { keys: opin, now, accept: { ...acc, maxTimeoutSeconds: 608401, extra: { name: "GatewayWalletBatched" } } }).reason === "timeout_too_long"
+    && verifyOffer(offer, { keys: opin, now, accept: { ...acc, maxTimeoutSeconds: "soon" } }).reason === "binding_unreadable", "an offer that signs no window holds an accept to a day (a gateway accept to a week and an hour)");
+  ok(verifyOffer(mintOffer(CUR, "cur", orec({ maxTimeoutSeconds: [300, 300] })), { keys: opin, now }).reason === "unexpected_record", "a signed window list that does not line up with the accepts is refused");
   ok(verifyOffer(offer, { keys: opin, now, resource: "https://seller.example/api/x" }).reason === "resource_mismatch" && verifyOffer(offer, { keys: opin, now, method: "GET" }).reason === "method_mismatch", "another resource or method is refused");
   ok(verifyOffer(mintOffer(OTHER, "zzz", orec()), { keys: opin, now }).reason === "unknown_kid", "an offer under an unpinned key id is unknown_kid");
   ok(verifyOffer(mintOffer(OTHER, "cur", orec()), { keys: opin, now }).reason === "bad_signature", "another key signing under a pinned offer kid is bad_signature");

@@ -87,7 +87,8 @@ When the server signs offers, a 402 that carries `PAYMENT-REQUIRED` also
 carries an `Agent402-Offer` header: a compact JWS (EdDSA, Ed25519, typ
 `agent402-offer+jws`) over the resource, the method, `iat` and `exp`, and one
 digest per x402 accept (`acceptDigest`: scheme, network, asset, payTo,
-amount). The offer keys are their own key set, published at
+amount), with each accept's payment window (`maxTimeoutSeconds`) beside it on
+offers signed since that field was added. The offer keys are their own key set, published at
 `/.well-known/agent402-offer-jwks.json`: pin them in a file of their own, under
 the same rules as the receipt keys (`refreshPin` keeps every pinned key id and
 refuses changed key bytes).
@@ -110,8 +111,18 @@ Beyond the receipt reasons, an offer is refused as `expired` or
 `method_mismatch`, `resource_mismatch`, `resource_missing` (a
 `paymentRequired` that names no resource), `accept_not_in_offer` (an accept
 whose scheme, network, asset, payTo or amount differs from every one the
-server signed), or `amount_fields_disagree` (an accept whose `amount` and
-`maxAmountRequired` both appear and differ). `OFFER_REASONS` words each one.
+server signed), `amount_fields_disagree` (an accept whose `amount` and
+`maxAmountRequired` both appear and differ), `binding_unreadable` (a
+`method`, `resource`, `accept` or `paymentRequired` that was supplied but is
+not of its type, or an unreadable `maxTimeoutSeconds`), or `timeout_too_long`.
+`OFFER_REASONS` words each one.
+
+The accept digest does not cover `maxTimeoutSeconds`, the payment window. An
+accept that asks for more than a day (a week and an hour for a Circle Gateway
+batched accept, `extra.name` `GatewayWalletBatched`) is refused as
+`timeout_too_long`; when the offer also signs each accept's window (the
+record's `maxTimeoutSeconds` list), an accept that asks for more than its
+signed window is refused the same way.
 
 ## Without the package
 
