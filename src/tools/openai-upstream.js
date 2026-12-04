@@ -26,6 +26,7 @@ import { settleBeforeUpstream } from "../settle-first.js";
 import { takeHardCap, releaseHardCap, releaseHardCapRefused, hardCapError, neverReachedUpstream } from "../upstream-hard-caps.js";
 import { currentDispatchCaller } from "../dispatch-caller.js";
 import { stripBilling, upstreamUserId } from "./llm-gateway-kit.js";
+import { providerContentFiltered } from "./content-filter.js";
 
 const openAiKey = () => (process.env.OPENAI_API_KEY || "").trim();
 const openRouterKey = () => (process.env.OPENROUTER_API_KEY || "").trim();
@@ -105,9 +106,14 @@ export function asOpenAiError(status, text) {
   const said = String(err?.message || "");
   const message = String(own?.message || said.replace(/^HTTP \d{3}: /, "") || `HTTP ${status}`);
   const code = own?.code ?? meta.provider_error_code ?? CODE_OF_TEXT.find(([re]) => re.test(message))?.[1] ?? null;
-  // OpenRouter's own check of the input flagged it.
-  if (status === 403 && (Array.isArray(meta.reasons) || meta.flagged_input !== undefined)) {
-    return { status: 400, final: true, error: { message: "Your request was rejected by the safety system.", type: "invalid_request_error", param: null, code: "moderation_blocked" } };
+  // A content check refused the request: OpenRouter's own (it names its reasons)
+  // or the provider's (a 403 with an error_type, and OpenAI's own words inside).
+  // Final, in OpenAI's form, with the categories kept.
+  const reasons = Array.isArray(meta.reasons) ? meta.reasons.map((r) => String(r).toLowerCase().replace(/\//g, "_").replace(/[^a-z0-9_ -]/g, "")).filter(Boolean).slice(0, 12) : [];
+  const refusedAs = [meta.error_type, err?.error_type, err?.type].some((t) => /^(?:content_policy_violation|refusal|content_filter(?:ed)?|moderation_blocked)$/i.test(String(t || "")));
+  if (reasons.length || meta.flagged_input !== undefined || refusedAs || (own && providerContentFiltered(own))) {
+    const words = typeof own?.message === "string" && own.message ? own.message : "Your request was rejected by the safety system.";
+    return { status: 400, final: true, error: { message: reasons.length ? `${words} safety_violations=[${reasons.join(", ")}]` : words, type: "invalid_request_error", param: null, code: "moderation_blocked" } };
   }
   const fromOpenAi = !!own || !!meta.provider_name || /^HTTP 4\d\d: /.test(said);
   const aboutRequest = status >= 400 && status < 500 && ![401, 402, 403, 408, 429].includes(status);
@@ -144,12 +150,22 @@ async function overOpenRouter(path, { model, body, user, timeoutMs }) {
   if (res.ok && j?.error && !["choices", "data"].some((k) => Array.isArray(j[k]) && j[k].length) && typeof j.text !== "string") {
     const code = Number(j.error?.code);
     status = Number.isInteger(code) && code >= 400 && code <= 599 ? code : 502;
+  } else if (res.ok && Array.isArray(j?.choices) && j.choices.some((c) => c?.error || c?.finish_reason === "error")) {
+    // It failed partway through an answer, which may have been billed: a failed
+    // call for the buyer, and no second one.
+    const failed = j.choices.find((c) => c?.error)?.error;
+    if (failed && providerContentFiltered(failed)) {
+      const e = asOpenAiError(403, JSON.stringify({ error: { ...failed, metadata: { ...failed.metadata, error_type: "content_policy_violation" } } }));
+      return { res: answer(e.status, res.headers, { error: e.error }), final: true };
+    }
+    return { res: answer(502, res.headers, { error: { message: "The model failed partway through its answer.", type: "server_error", param: null, code: null } }), final: true };
   } else if (res.ok) {
     if (!j || typeof j !== "object") return { res: { ok: true, status, headers: res.headers, text: async () => text }, final: true };
     return { res: answer(status, res.headers, asOpenAiAnswer(path, model, j)), final: true };
   }
   const e = asOpenAiError(status, text);
-  return { res: answer(e.status, res.headers, { error: e.error }), final: e.final };
+  // A timeout on their side may have been billed: never sent to the other route.
+  return { res: answer(status === 408 ? 504 : e.status, res.headers, { error: e.error }), final: e.final || [408, 504, 524].includes(status) };
 }
 
 /**

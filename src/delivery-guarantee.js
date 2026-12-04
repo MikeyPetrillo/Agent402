@@ -31,7 +31,7 @@
 // limit. A store that does not answer, or no durable store at all, absorbs
 // nothing.
 //
-// A seller whose paid answers keep failing this way is not bought from for
+// A seller whose paid answers keep failing this way is asked last for
 // DELIVERY_GUARANTEE_HOLD_HOURS: DELIVERY_GUARANTEE_SELLER_FAILURES of them
 // inside a week from two buyers or more (twice as many from one), and more of
 // them than usable answers since the first. One input sent again counts every

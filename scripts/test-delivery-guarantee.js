@@ -169,7 +169,7 @@ for (const [m, over, extra] of [
     if (r.status === 502) taken += 0.03; else if (r.status === 200) charged++; else refused++;
   }
   ok(taken <= 0.1 + 1e-9 && taken > 0, `one buyer with one seller takes at most $0.10 in a day ($${taken.toFixed(2)})`);
-  ok(refused > 0 && G.deliveryHeld(mine.seller), "the seller is then not bought from");
+  ok(refused === 0 && charged > 0 && G.deliveryHeld(mine.seller), `the seller is then asked last, and as the only match it is still bought from and charged (${charged} charged, ${refused} refused)`);
   const next = await buy({ list: [mine, cand("base", 67)], result: { price: 1 }, req: req() });
   ok(next.status === 200 && next.pays[0] === "https://s67.example/x", "and that buyer is served by the next seller, never refused");
   // A seller the hold has not reached: past the money limit it is charged.

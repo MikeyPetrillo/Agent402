@@ -18,6 +18,7 @@ const { IMAGE_GEN_TOOLS } = await import("../src/tools/image-gen-kit.js");
 const { LLM_GATEWAY_TOOLS } = await import("../src/tools/llm-gateway-kit.js");
 const { makeMultipartHandler } = await import("../src/tools/stt-kit.js");
 const { decisions, judge } = await import("../src/tools/judge-kit.js");
+const { refusalNamesMinors } = await import("../src/child-safety-events.js");
 const { openAiRoutes, asOpenAiError } = await import("../src/tools/openai-upstream.js");
 const { takeHardCap } = await import("../src/upstream-hard-caps.js");
 
@@ -48,6 +49,26 @@ const chatOR = { ...chatOA, id: "gen-1", model: "openai/gpt-6-luna", provider: "
 const chat = (extra = {}, slug = "llm") => () => tool(LLM_TOOLS, slug)({ messages: [{ role: "user", content: "hi" }], ...extra }, req);
 
 try {
+  {
+    // A provider's refusal reaches us as a 403 with OpenAI's own words inside,
+    // or with the reasons alone: final on either route, categories kept.
+    const picture = () => tool(IMAGE_GEN_TOOLS, "image-gen")({ prompt: "x" }, req);
+    const own = { error: { message: "Your request was rejected by the safety system. safety_violations=[violence].", type: "image_generation_user_error", code: "moderation_blocked" } };
+    for (const [why, meta, flagged] of [["its own words", { error_type: "content_policy_violation", raw: JSON.stringify(own), provider_name: "OpenAI" }, /violence/], ["a bare refusal", { error_type: "refusal" }, /./], ["reasons", { reasons: ["sexual/minors"] }, /sexual_minors/]]) {
+      const r = await run({ [OR]: reply(403, { error: { code: 403, message: "Provider returned error", metadata: meta } }), [OA]: reply(200, { data: [{ b64_json: "AAAA" }] }) }, picture);
+      ok(hosts() === OR && r.err?.statusCode === 422 && r.err.contentFiltered === true && flagged.test(r.err.message), `a refusal (${why}) is final, a 422 and never drawn by the other route (${hosts()}, ${r.err?.statusCode}: ${String(r.err?.message).slice(0, 90)})`);
+      if (why === "reasons") ok(refusalNamesMinors(r.err) === true, "...and a category about minors is still recorded as one");
+    }
+    // An answer that failed partway is a failed call, asked once.
+    for (const choice of [{ finish_reason: "error", error: { code: 502, message: "Upstream died" }, message: { content: "" } }, { finish_reason: "error", message: { content: "par" } }]) {
+      const r = await run({ [OR]: reply(200, { ...chatOR, choices: [choice] }), [OA]: reply(200, chatOA) }, chat());
+      ok(hosts() === OR && r.err?.statusCode === 502, `an answer that failed partway is a 502, not a sale (${r.err?.statusCode})`);
+    }
+    for (const st of [408, 504, 524]) {
+      const r = await run({ [OR]: reply(st, { error: { code: st, message: "timeout" } }), [OA]: reply(200, chatOA) }, chat());
+      ok(hosts() === OR && r.err?.statusCode >= 500, `HTTP ${st} may have been billed: no second call (${r.err?.statusCode})`);
+    }
+  }
   // ---- text ----
   const a = await run({ [OR]: reply(200, chatOR) }, chat());
   const sent = calls[0];

@@ -805,7 +805,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // The payer this call spends for (keyed as the debt ceiling below
           // keys it), read once before resolution: a seller this payer is
           // excluded from (its answer there held a person's data) or one held
-          // out for unscanned or useless answers is filtered out of the candidates, and
+          // out for unscanned answers is filtered out of the candidates, and
           // the resolver is asked for that many more, so the buyer is served
           // by the next eligible seller as if the filtered one were not
           // listed. With no exclusion and no hold the call is unchanged.
@@ -814,7 +814,10 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             || (req ? await nonEvmPayerFromRequest(req) : null)
             || (req?.creditsSettled === true && typeof req.creditsKeyId === "string" && req.creditsKeyId ? `credits:${req.creditsKeyId}` : null)
             || (req?.ip ? `ip:${req.ip}` : null);
-          const notForThisPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer) || unscannedHeld(c?.url) || unscannedHeld(c?.seller) || deliveryHeld(c?.seller || c?.url);
+          const notForThisPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer) || unscannedHeld(c?.url) || unscannedHeld(c?.seller);
+          // A seller whose answers were useless lately is asked last, never left
+          // out: two buyers with bad inputs could otherwise shut out an honest one.
+          const heldLast = (items) => (deliveryHeldCount() ? [...items.filter((c) => !deliveryHeld(c?.seller || c?.url)), ...items.filter((c) => deliveryHeld(c?.seller || c?.url))] : items);
           const extraCandidates = Math.min(5, excludedSellerCount(routePayer) + unscannedHeldCount() + deliveryHeldCount());
           let filteredForPayer = 0;
           for (const c of chains) {
@@ -827,7 +830,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             const named = gapNamedCandidates(input.task, Array.isArray(found) ? found : (found ? [found] : []));
             let list = named.items;
             if (extraCandidates > 0) {
-              const kept = list.filter((x) => !notForThisPayer(x)).slice(0, MAX_CANDIDATES);
+              const kept = heldLast(list.filter((x) => !notForThisPayer(x))).slice(0, MAX_CANDIDATES);
               filteredForPayer += list.filter(notForThisPayer).length;
               if (list.__gateDrops) kept.__gateDrops = list.__gateDrops;
               list = kept;
