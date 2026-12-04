@@ -124,12 +124,14 @@
   }
 
   function productLabel(kind) {
-    // Every report KIND we sell needs a row here: a missing one silently prints
-    // "Deep Research Report" on someone else's delivered report.
+    // Every report KIND ever sold has a row here, with its own product's name
+    // (climate and weather: delivered reports of products no longer sold). A
+    // kind with no row prints "Report", never another product's name.
     return { dossier: "Company Due-Diligence Dossier", fund: "Fund Portfolio Report (13F)",
       domain: "Domain Security Audit", recall: "FDA Recall Report", contractor: "Federal Contractor Report", insider: "Insider Flow Report (Form 4)",
       filing: "SEC Filing Report", token: "Solana Token Due-Diligence Brief", ipo: "IPO Pipeline Digest", ticker: "Ticker Pack",
-      research: "Deep Research Report", linkedin: "LinkedIn Article" }[kind] || "Deep Research Report";
+      research: "Deep Research Report", linkedin: "LinkedIn Article",
+      climate: "Site Climate Risk Report", weather: "Weather Watch" }[kind] || "Report";
   }
   // The label of the product this report was sold as. A sample carries its own
   // label; a product that shares a kind with another (market-brief runs the
@@ -445,7 +447,7 @@
     }
     var json = document.getElementById("dl-json");
     if (json) json.addEventListener("click", function () {
-      var bundle = { title: s.title, product: productLabel(s.kind), generatedAt: s.at };
+      var bundle = { title: s.title, product: reportLabel(s), generatedAt: s.at };
       if (modelNoteText(s, ctx)) bundle.notice = modelNoteText(s, ctx);
       if (typeof s.disclaimer === "string" && s.disclaimer.trim()) bundle.disclaimer = s.disclaimer.trim();
       if (typeof s.groundingNote === "string" && s.groundingNote.trim()) bundle.groundingNote = s.groundingNote.trim();

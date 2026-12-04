@@ -269,14 +269,14 @@ const mdItemAt = (needle) => {
   const { mppSessionsConfigured } = await import("../src/mpp-sessions.js");
   const { offerSigningEnabled } = await import("../src/offer-signing.js");
   const { lightningAnyEnabled } = await import("../src/lightning-config.js");
-  const { weatherCardProductsEnabled } = await import("../src/weather-card-switch.js");
+  const { noLongerOffered } = await import("../src/changelog.js");
   const { contractorReportEnabled } = await import("../src/contractor-report-switch.js");
   const { rugcheckEnabled } = await import("../src/rugcheck-switch.js");
   const OFF = [
     ["MPP session payments", mppSessionsConfigured, "TEMPO_SESSION_OPERATOR_KEY"],
     ["Signed offers", offerSigningEnabled, "OFFER_SIGNING_KEY"],
     ["Lightning payments", lightningAnyEnabled, "MPP_LIGHTNING=on"],
-    ["Site climate report and weather watch", weatherCardProductsEnabled, "WEATHER_CARD_PRODUCTS=on"],
+    ["Site climate report and weather watch", noLongerOffered, "WEATHER_CARD_PRODUCTS=on"],
     ["Federal contractor report", contractorReportEnabled, "CONTRACTOR_REPORT=on"],
     ["Solana token safety from the chain", rugcheckEnabled, "RUGCHECK_TOOLS=on"],
   ];
@@ -289,7 +289,7 @@ const mdItemAt = (needle) => {
     ok(!fn() && !out.includes(setting), `switch off: /changelog and /changelog.xml do not name ${setting}`);
   }
   // Control: a switch turned on shows its entry, so the off reads above can see one.
-  for (const [env, setting] of [["WEATHER_CARD_PRODUCTS", "WEATHER_CARD_PRODUCTS=on"], ["CONTRACTOR_REPORT", "CONTRACTOR_REPORT=on"]]) {
+  for (const [env, setting] of [["CONTRACTOR_REPORT", "CONTRACTOR_REPORT=on"]]) {
     const was = process.env[env];
     process.env[env] = "on";
     const on = render();
