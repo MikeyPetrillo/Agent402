@@ -69,6 +69,7 @@ import { buildPlanSketch } from "./plan-sketch.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { boundAnswer, withAnswerBound, mcpMaxAnswerBytes } from "./mcp-answer-bound.js";
 import { routableSellerSummaries, screenSellerNameOn } from "./x402-index.js";
+import { screenSellerUrlForServe } from "./listing-text.js";
 import { logSafe } from "./log-safe.js";
 import { withoutPaymentRequired } from "./payment-required-body.js";
 import { recordWish } from "./wish.js";
@@ -1994,7 +1995,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...(named ? (named.find((n) => n.marker.untrustedContent)?.marker || {}) : {}),
             network: "eip155:4217",
             wallet: r.recipient,
-            homepage: r.sellers?.[0]?.url || null,
+            homepage: screenSellerUrlForServe(r.sellers?.[0]?.url),
             transfersWindow: r.transfers,
             transfers7d: r.d7?.transfers || 0,
             transfers30d: r.d30?.transfers || 0,
@@ -2049,7 +2050,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               ...named.marker,
               network: r.network,
               wallet: r.wallet,
-              homepage: r.homepage || null,
+              homepage: screenSellerUrlForServe(r.homepage),
               callsSettled: r.callsSettled || 0,
               totalUsd: Math.round((r.totalUsd || 0) * 10000) / 10000,
               uniqueBuyers: r.uniqueBuyers || 0,

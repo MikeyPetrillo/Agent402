@@ -6,7 +6,7 @@
 // (scripts/test-known-assets.js). The stored row is unchanged, so the
 // router's screen and ranking read the text exactly as the seller wrote it.
 import { stripHiddenCharacters } from "./hidden-chars.js";
-import { listingInjectionFinding, matchesInjectionPhrase } from "./listing-screen.js";
+import { listingInjectionFinding, matchesInjectionPhrase, readsAsRoutingDirective } from "./listing-screen.js";
 import { sellerText } from "./seller-text.js";
 
 export const LISTING_NAME_MAX = 120;
@@ -95,6 +95,22 @@ export function listingFieldsFinding(fields) {
   const written = fields.map((f) => f ?? "").join(" ");
   return listingInjectionFinding(written) || (servedFieldsReadAsInstruction(fields, written) ? "instruction-phrase" : null);
 }
+const instructs = (text) => matchesInjectionPhrase(text) || readsAsRoutingDirective(text);
+// An address is read as the words between its separators too.
+const addressInstructs = (text) => instructs(text) || instructs(text.replace(/[-._~+/:]+/g, " "));
+export const LISTING_URL_MAX = 200;
+/** A leaderboard row's seller-written address for serving: an http(s) URL with
+ *  no credentials, query or fragment, or null when it is not one, is longer
+ *  than LISTING_URL_MAX or reads as an instruction. */
+export function screenSellerUrlForServe(url) {
+  let u;
+  try { u = new URL(sellerText(url)); } catch { return null; }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+  const shown = u.origin + (u.pathname === "/" ? "" : u.pathname);
+  let read = shown;
+  try { read = decodeURIComponent(shown); } catch { /* read as written */ }
+  return shown.length > LISTING_URL_MAX || addressInstructs(cleanListingText(read)) || listingInjectionFinding(read) ? null : shown;
+}
 /** A leaderboard row's seller-written name for serving, with the marker when
  *  the name itself trips the screen. The value served is the value screened:
  *  a name that reads as an instruction, as written or once cleaned, is
@@ -102,10 +118,11 @@ export function listingFieldsFinding(fields) {
  *  (hidden characters, length) keeps the cleaned name and its own marker. */
 export function screenSellerNameForServe(name, fallback = null) {
   if (name == null || name === "") return { name: name ?? null, marker: {} };
-  const finding = listingFieldsFinding([name]);
   const cleaned = cleanListingName(name);
+  const directs = readsAsRoutingDirective(cleaned) || readsAsRoutingDirective(sellerText(name));
+  const finding = listingFieldsFinding([name]) || (directs ? "instruction-phrase" : null);
   if (!finding) return { name: cleaned, marker: {} };
-  const spare = fallback == null || servedReadsAsInstruction(fallback) ? null : cleanListingName(fallback) || null;
-  const kept = finding === "instruction-phrase" || matchesInjectionPhrase(cleaned) ? spare : (cleaned || spare);
+  const spare = fallback == null || addressInstructs(cleanListingText(fallback) || "") ? null : cleanListingName(fallback) || null;
+  const kept = finding === "instruction-phrase" || instructs(cleaned) ? spare : (cleaned || spare);
   return { name: kept, marker: untrustedMarker(finding, "the seller-written name tripped the listing screen; it is shown cleaned, or replaced") };
 }
