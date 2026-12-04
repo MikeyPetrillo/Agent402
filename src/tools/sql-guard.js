@@ -37,6 +37,7 @@ export function scrubSql(sql) {
   let out = "";
   let i = 0;
   let hadComment = false;
+  let executableComment = false;
   let unterminated = null;
   while (i < src.length) {
     const c = src[i];
@@ -53,6 +54,8 @@ export function scrubSql(sql) {
     // block comment (postgres nests them)
     if (two === "/*") {
       hadComment = true;
+      // MySQL and MariaDB run what is inside /*! ... */ and /*M! ... */.
+      if (/^\/\*M?!/.test(src.slice(i, i + 4))) executableComment = true;
       let depth = 1;
       let j = i + 2;
       while (j < src.length && depth > 0) {
@@ -105,7 +108,7 @@ export function scrubSql(sql) {
     out += c;
     i++;
   }
-  return { scrubbed: out, hadComment, unterminated };
+  return { scrubbed: out, hadComment, executableComment, unterminated };
 }
 
 /** Split on top-level semicolons using the scrubbed text, returning slices of
@@ -144,12 +147,12 @@ export function classifyStatement(scrub) {
   const cteWrite = first === "WITH" && /\b(INSERT\s+INTO|UPDATE\s|DELETE\s+FROM|MERGE\s+INTO)\b/.test(u);
   // Writes wearing other hats (review 2026-08-28): EXPLAIN ANALYZE executes the
   // statement; SELECT ... INTO creates a table; DO / CALL run arbitrary code.
-  const explainWrite = first === "EXPLAIN" && /\bANALYZE\b/.test(u) && /\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|DROP|ALTER|CREATE)\b/.test(u);
+  const explainWrite = first === "EXPLAIN" && /\bANALY[ZS]E\b/.test(u) && /\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|DROP|ALTER|CREATE)\b/.test(u);
   const selectInto = first === "SELECT" && /\bINTO\s+(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?[A-Z_"]/.test(u);
   const procedural = first === "DO" || first === "CALL";
   return {
     verb: first || null,
-    kind: cteWrite ? "dml-write" : kind,
+    kind: cteWrite || (explainWrite && /\b(INSERT|UPDATE|DELETE|MERGE)\b/.test(u)) ? "dml-write" : kind,
     mutating: cteWrite || explainWrite || selectInto || procedural || kind === "dml-write" || kind === "ddl" || kind === "privilege" || kind === "copy",
   };
 }
@@ -170,6 +173,8 @@ export const RISK_CATALOGUE = {
   "replication-role-bypass": { severity: "block", why: "SET session_replication_role disables triggers and foreign keys for the session" },
   "disable-trigger-or-constraint": { severity: "block", why: "disabling triggers or constraints removes the integrity checks the schema relies on" },
   "system-catalog-write": { severity: "block", why: "writing to pg_catalog / information_schema corrupts the database's own metadata" },
+  "procedural-code": { severity: "block", why: "DO and CALL run code this check cannot read" },
+  "executable-comment": { severity: "block", why: "MySQL and MariaDB run the text inside /*! ... */, which this check does not read" },
   "drop-column": { severity: "block", why: "DROP COLUMN destroys the data in that column" },
   "ddl": { severity: "warn", why: "schema change - review that a migration path exists" },
   "unterminated-literal": { severity: "block", why: "an unterminated string or comment means the statement does not parse as submitted" },
@@ -178,8 +183,26 @@ export const RISK_CATALOGUE = {
 // True when `b` matches somewhere after the first match of `a`.
 const then = (a, b) => ({ test: (s) => { const m = a.exec(s); return Boolean(m) && b.test(s.slice(m.index + m[0].length)); } });
 const oneOf = (...res) => ({ test: (s) => res.some((re) => re.test(s)) });
+// Does an UPDATE or DELETE whose own clause has no WHERE appear here? A WHERE in
+// a subquery, or in another part of the statement, bounds nothing.
+function unboundedWrites(u) {
+  const out = { update: false, delete: false };
+  const open = [[]]; // per parenthesis depth, the writes still waiting for a WHERE
+  // Quoted names are blank in this text, so the statement's own verb counts
+  // whatever stands between it and its SET or FROM.
+  const own = /^(?:EXPLAIN (?:\([^)]*\) |ANALY[ZS]E |VERBOSE )*)?(UPDATE|DELETE)\b/.exec(u);
+  if (own) open[0].push(own[1].toLowerCase());
+  const end = (kinds) => { for (const k of kinds || []) out[k] = true; };
+  for (const [t] of u.matchAll(/[()]|\bWHERE\b|\bDELETE FROM\b|(?<!\b(?:DO|THEN) )\bUPDATE (?:[^ (]+ ){0,4}SET\b/g)) {
+    if (t === "(") open.push([]);
+    else if (t === ")") { if (open.length > 1) end(open.pop()); }
+    else if (t === "WHERE") open[open.length - 1] = [];
+    else open[open.length - 1].push(t[0] === "U" ? "update" : "delete");
+  }
+  open.forEach(end);
+  return out;
+}
 const RE = {
-  where: /\bWHERE\b/,
   tautology: /\bWHERE\b[\s(]*(1\s*=\s*1|TRUE\b|'?1'?\s*=\s*'?1'?)|\bOR\s+1\s*=\s*1\b|\bOR\s+TRUE\b/,
   dropObject: /\bDROP\s+(TABLE|DATABASE|SCHEMA|TABLESPACE|VIEW|MATERIALIZED\s+VIEW|INDEX|SEQUENCE|TYPE|FUNCTION|TRIGGER)\b/,
   dropColumn: /\bDROP\s+(COLUMN\b|CONSTRAINT\b)/,
@@ -200,16 +223,18 @@ export function analyzeStatement(part) {
   const cls = classifyStatement(part.scrub);
   const ids = [];
   if (cls.kind === "dml-write") {
-    const isUpdate = /^UPDATE\b/.test(u) || /\bUPDATE\s+\S+\s+SET\b/.test(u);
-    const isDelete = /^DELETE\b/.test(u) || /\bDELETE\s+FROM\b/.test(u);
-    if (!RE.where.test(u)) {
-      if (isUpdate) ids.push("unbounded-update");
-      else if (isDelete) ids.push("unbounded-delete");
-    } else if (RE.tautology.test(u)) {
-      ids.push("tautological-where");
+    const open = unboundedWrites(u);
+    if (open.update) ids.push("unbounded-update");
+    if (open.delete) ids.push("unbounded-delete");
+    // A write with no WHERE anywhere is unbounded however it is spelled.
+    if (!/\bWHERE\b/.test(u)) {
+      if (!open.update && /^UPDATE\b|\bUPDATE \S+ SET\b/.test(u)) ids.push("unbounded-update");
+      else if (!open.delete && /^DELETE\b|\bDELETE FROM\b/.test(u)) ids.push("unbounded-delete");
     }
+    if (!ids.length && RE.tautology.test(u)) ids.push("tautological-where");
   }
   if (RE.tautology.test(u) && !ids.includes("tautological-where") && cls.mutating) ids.push("tautological-where");
+  if (cls.verb === "DO" || cls.verb === "CALL") ids.push("procedural-code");
   if (RE.dropObject.test(u)) ids.push("drop-object");
   if (RE.dropColumn.test(u)) ids.push("drop-column");
   if (RE.truncate.test(u)) ids.push("truncate");
@@ -239,7 +264,7 @@ export function analyzeStatement(part) {
  */
 export function analyzeSql(sql, opts = {}) {
   const text = String(sql);
-  const { scrubbed, unterminated } = scrubSql(text);
+  const { scrubbed, executableComment, unterminated } = scrubSql(text);
   const parts = splitStatements(text, scrubbed);
   const allow = new Set((opts.allow || []).map((a) => String(a)));
   const statements = parts.map(analyzeStatement);
@@ -253,6 +278,7 @@ export function analyzeSql(sql, opts = {}) {
   };
 
   if (unterminated) push("unterminated-literal");
+  if (executableComment) push("executable-comment");
   if (parts.length > 1 && !opts.allowMultiStatement) push("multi-statement");
   statements.forEach((s, idx) => s.riskIds.forEach((id) => push(id, idx)));
 
