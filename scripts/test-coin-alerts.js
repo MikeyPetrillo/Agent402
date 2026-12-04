@@ -136,6 +136,9 @@ try {
     await r.alert({ level: 300_000 }); r.source = async () => ({});
     let threw = 0; for (let t = 0; t <= DARK_MS + 2 * CHECK_EVERY_MS; t += CHECK_EVERY_MS) await r.next().catch(() => { threw++; });
     ok(threw >= 1 && threw <= 3, `a source with nothing usable for ${DARK_MS / 60_000} minutes throws for the alarm (${threw})`);
+    const gone = rig(); gone.usd.delisted = 1; await gone.alert({ coin: "delisted", level: 2 }); delete gone.usd.delisted;
+    for (let t = 0; t <= 2 * DARK_MS; t += CHECK_EVERY_MS) await gone.next();
+    ok(gone.reads.at(-1).includes("bitcoin"), "a watched coin that loses its price alone never throws");
     await refuses(() => r.alert(), 422, /not a coin id/, "an unknown coin is refused");
     r.source = async () => ({ bitcoin: { usd: null } });
     await refuses(() => r.alert(), 422, /no current price/, "and one with no price");
@@ -155,7 +158,7 @@ try {
     const r = rig();
     for (const [o, re] of [[{ coin: "" }, /"coin"/], [{ coin: "a,b" }, /"coin"/], [{ coin: {} }, /"coin"/], [{ level: 0 }, /"level"/], [{ level: "x" }, /"level"/], [{ level: Infinity }, /"level"/], [{ url: "http://a.test/" }, /https/]]) await refuses(() => r.alert(o), 400, re, `refused: ${JSON.stringify(o)}`);
     for (let i = 0; i < MAX_COINS; i++) { r.usd[`c${i}`] = 1; await r.alert({ coin: `c${i}`, level: 2 }); }
-    await refuses(() => r.alert(), 503, /nothing was charged/, "a coin past the most one read asks for is refused");
+    await refuses(() => r.alert(), 503, /as many different coins/, "a coin past the most one read asks for is refused");
     ok((await r.alert({ coin: "c1", level: 2 })).registered, "control: a coin already watched is taken");
     const guarded = rig({ checkUrl: undefined });
     for (const u of ["https://127.0.0.1/h", "https://10.0.0.5/h", "https://169.254.169.254/latest", "https://[::1]/h"]) await refuses(() => guarded.alert({ url: u }), 400, /private address|resolve/i, `${u} is refused`);

@@ -50,6 +50,8 @@ export const FAR = 1.25;
 /** Coins one read asks for at most, and the length of their ids together. */
 export const MAX_COINS = 200;
 export const MAX_IDS_CHARS = 4_000;
+/** Asked for in every read: it tells a source that is dark from a coin that has no price. */
+const CONTROL_COIN = "bitcoin";
 const DAY_MS = 86_400_000;
 const PRICE_MAX_AGE_MS = 60 * 60_000;
 /** A crossed alert is kept at least this long for its delivery. */
@@ -97,7 +99,7 @@ const kindOf = ({ now, read }) => Object.freeze({
   admit: (body, { coin }) => {
     const coins = coinsOf(body, now());
     if (coins.includes(coin) || (coins.length < MAX_COINS && [...coins, coin].join(",").length <= MAX_IDS_CHARS)) return null;
-    return bad("This server watches as many different coins as it can, so this alert was not made and nothing was charged. A coin it already watches still works; retry later.", 503, { full: true, retryAfter: 3600, charged: false, shed: true });
+    return bad("This server watches as many different coins as it can, so this alert was not made. A coin it already watches still works; retry later.", 503, { full: true, retryAfter: 3600, charged: false, shed: true });
   },
   shown: (sub) => ({ coin: sub.coin, level: sub.level, currency: "usd" }),
   content: (_body, _item, sub) => sub.fired ? {
@@ -116,7 +118,7 @@ export function createCoinAlerts({ doc, now = () => Date.now(), read = readPrice
     let fired = 0, usable = false;
     const r = await doc.update((b) => {
       const body = bodyOf(b);
-      fired = 0; usable = false;
+      fired = 0; usable = usableUsd(prices, CONTROL_COIN, at) !== null;
       for (const [id, sub] of Object.entries(body.subs)) {
         if (!liveAt(sub, at) || sub.fired || sub.at >= at) continue; // made after this reading
         const usd = usableUsd(prices, sub.coin, at);
@@ -160,7 +162,8 @@ export function createCoinAlerts({ doc, now = () => Date.now(), read = readPrice
     if (!Object.keys(body.subs).length) { unsaved = null; return { none: true }; }
     if (unsaved) await apply(unsaved);
     if (unsaved) return { skipped: "unsaved" };
-    if (t - (Number(body.checkedAt) || 0) < CHECK_EVERY_MS) return { waiting: true, dark: darkFor(body, t) > DARK_MS };
+    // A few seconds of slack, so a timer that ticks a little early does not skip a minute.
+    if (t - (Number(body.checkedAt) || 0) < CHECK_EVERY_MS - 5_000) return { waiting: true, dark: darkFor(body, t) > DARK_MS };
     // Written first: a store that cannot take the mark spends no source read.
     const r = await doc.update((b) => {
       const cur = bodyOf(b);
@@ -170,10 +173,10 @@ export function createCoinAlerts({ doc, now = () => Date.now(), read = readPrice
     }, { fallback: emptyBody() });
     if (!r?.ok) return { skipped: "unsaved" };
     body = bodyOf(r.body);
-    const coins = [...new Set(watchedIn(body, t).map((s) => s.coin))].sort();
+    const coins = watchedIn(body, t).map((s) => s.coin);
     if (!coins.length) return { idle: true };
     const unread = darkFor(body, t);
-    const prices = await reading(coins, unread >= SLOW_EVERY_MS);
+    const prices = await reading([...new Set([CONTROL_COIN, ...coins])].sort(), unread >= SLOW_EVERY_MS);
     const out = prices ? await apply({ prices, at: t }) : { skipped: "no-reading" };
     return { ...out, dark: unread > DARK_MS && !out.usable };
   }

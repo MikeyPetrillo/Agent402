@@ -50,7 +50,7 @@ Tools:
 ### 2026-12-05 (Coin price alerts)
 Tools:
 - On a server with its market data key (`COINGECKO_API_KEY`) set, `coin-alert`
-  sends one signed POST to your URL when a coin's price crosses a level you set.
+  sends a signed POST to your URL when a coin's price crosses a level you set.
 
 ### 2026-12-05 (Lightning refund claims)
 Payments:

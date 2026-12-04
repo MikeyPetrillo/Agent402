@@ -130,7 +130,7 @@ const ENTRIES = [
     date: "2026-12-05",
     title: "Coin price alerts",
     shownWhen: coinAlertsEnabled,
-    items: ["Tools: On a server with its market data key (`COINGECKO_API_KEY`) set, `coin-alert` sends one signed POST to your URL when a coin's price crosses a level you set."],
+    items: ["Tools: On a server with its market data key (`COINGECKO_API_KEY`) set, `coin-alert` sends a signed POST to your URL when a coin's price crosses a level you set."],
   },
   {
     date: "2026-12-05",
