@@ -23,6 +23,7 @@
 // `refuse` is set; in `refuse` mode a named payment never reaches the
 // facilitator, so nothing can disagree there.
 import { svmStructureOf } from "./svm-payer.js";
+import { NOT_CHARGED } from "./not-charged.js";
 
 export const SVM_STRUCTURE_REASON = "invalid_svm_payment_structure";
 /** "off", "observe" or "refuse". */
@@ -104,7 +105,7 @@ const HINTS = Object.freeze({
 /** The buyer's words for one problem. */
 export function svmStructureHint(problem) {
   const h = HINTS[problem];
-  return { reason: h.reason, retry: "rebuild-payment", hint: `${h.text} Nothing was charged. Build the payment again from this response's accepts entry and sign it.` };
+  return { reason: h.reason, retry: "rebuild-payment", hint: `${h.text} ${NOT_CHARGED} Build the payment again from this response's accepts entry and sign it.` };
 }
 
 const counts = { read: 0, named: {}, disagreed: 0, refused: 0 };
