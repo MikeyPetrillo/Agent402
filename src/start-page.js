@@ -226,7 +226,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   // height reserve the box before the poster loads.
   const media = (f) => `/media/${f}?v=${ASSET_VERSION}`;
   const vid = viaCredits ? START_CREDITS_VIDEO : START_VIDEO;
-  const phoneVideo = `<div id="${START_PHONE_ID}-video" class="st-video"><video controls muted playsinline preload="none" width="${vid.width}" height="${vid.height}" poster="${media(`${vid.file}.jpg`)}" aria-label="${esc(vid.label)}"><source src="${media(`${vid.file}.webm`)}" type="video/webm"><source src="${media(`${vid.file}.mp4`)}" type="video/mp4"><track kind="captions" src="${media(`${vid.file}.vtt`)}" srclang="en" label="English"></video></div>${viaCredits ? `\n      <p class="ml-measure" ${P}>The photo in this video is AI-generated.</p>` : ""}`;
+  const phoneVideo = `<div id="${START_PHONE_ID}-video" class="st-video"><video controls muted playsinline preload="none" width="${vid.width}" height="${vid.height}" poster="${media(`${vid.file}.jpg`)}" aria-label="${esc(vid.label)}"><source src="${media(`${vid.file}.webm`)}" type="video/webm"><source src="${media(`${vid.file}.mp4`)}" type="video/mp4"><track kind="captions" src="${media(`${vid.file}.vtt`)}" srclang="en" label="English"></video></div>${viaCredits ? `\n      <p class="ml-measure" ${P}>The photo in this video is AI-generated. Agent402 is not affiliated with or endorsed by Anthropic.</p>` : ""}`;
   const appCards = apps.map((a) => card(a, "margin:0") + (a.id === START_PHONE_ID ? `\n      ${phoneVideo}` : "")).join("\n      ");
   const walletCards = wallet.apps.map((a) => card(a)).join("\n      ");
 
