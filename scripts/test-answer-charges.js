@@ -201,6 +201,7 @@ const COMPOSERS = {
   "src/tools/bundle-kit.js": { n: 1, dataLegs: ["src/tools/weather-kit.js", "src/tools/weather-plan-kit.js", "src/tools/weather-probability-kit.js", "src/tools/edgar-kit.js", "src/tools/crypto-markets-kit.js"] },
   "src/tools/dossier-kit.js": { n: 1, dataLegs: ["src/tools/edgar-kit.js", "src/tools/finance-kit.js"] },
   "src/tools/domain-audit-kit.js": { n: 1, dataLegs: ["src/tools/kit.js", "src/tools/network-kit.js", "src/tools/network-kit2.js"] },
+  "src/tools/launch-check-kit.js": { n: 1, dataLegs: ["src/tools/kit.js", "src/tools/network-kit.js", "src/tools/network-kit2.js", "src/tools/html-kit.js"] },
   "src/tools/ipo-report-kit.js": { n: 1, dataLegs: ["src/tools/edgar-kit.js"] },
   "src/tools/recall-report-kit.js": { n: 1, dataLegs: ["src/tools/gov-kit.js"] },
   "src/tools/weather-report-kit.js": { n: 1, dataLegs: ["src/tools/weather-energy-kit.js", "src/tools/weather-hazard-kit.js"] },
