@@ -18,6 +18,11 @@
 // after the request went out, may have been billed and is final too. Both
 // attempts share the one timeout the caller names.
 //
+// WHEN OPENROUTER HANGS. A hang cannot be retried inside one call, so BREAKER_FAILS
+// calls in a row that timed out or lost their connection send every call to
+// api.openai.com for BREAKER_OPEN_MS, then one call at a time tries OpenRouter
+// again. Per process, and only while OPENAI_API_KEY is set.
+//
 // OPENAI_OVER_OPENROUTER=off sends every call to api.openai.com.
 
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
@@ -26,6 +31,7 @@ import { settleBeforeUpstream } from "../settle-first.js";
 import { takeHardCap, releaseHardCap, releaseHardCapRefused, hardCapError, neverReachedUpstream } from "../upstream-hard-caps.js";
 import { currentDispatchCaller } from "../dispatch-caller.js";
 import { stripBilling, upstreamUserId } from "./llm-gateway-kit.js";
+import { providerContentFiltered } from "./content-filter.js";
 import { assertModelHere } from "../provider-regions.js";
 
 const openAiKey = () => (process.env.OPENAI_API_KEY || "").trim();
@@ -57,8 +63,37 @@ const OPENROUTER_URL = "https://openrouter.ai/api/v1/";
 const OPENROUTER_PATHS = { "images/generations": "images" };
 // A second attempt starts only with this much of the shared timeout left.
 const MIN_FALLBACK_MS = 3_000;
+// An image takes most of its own timeout, so a late second attempt would be
+// billed and then abandoned.
+const minFallbackMs = (path, timeoutMs) => (path === "images/generations" ? timeoutMs * 0.6 : Math.min(MIN_FALLBACK_MS, timeoutMs / 2));
+
+const BREAKER_FAILS = 3;
+const BREAKER_OPEN_MS = 5 * 60_000;
+let hung = 0, openUntil = 0, clock = Date.now;
+const blankCounts = () => ({ overOpenRouter: 0, fellBack: 0, direct: 0, directFailed: 0, hung: 0, lastDirectRefusal: null });
+let counts = blankCounts();
+/** True when this call skips OpenRouter. The first call after the wait is the
+ *  trial: the others stay direct until it answers or the wait passes again. */
+function skipOpenRouter() {
+  if (!openUntil || !openAiKey()) return false;
+  if (clock() < openUntil) return true;
+  openUntil = clock() + BREAKER_OPEN_MS;
+  return false;
+}
+function noteOpenRouter(didHang) {
+  if (!didHang) { hung = 0; openUntil = 0; return; }
+  counts.hung++;
+  if (++hung < BREAKER_FAILS) return;
+  openUntil = clock() + BREAKER_OPEN_MS;
+  if (hung === BREAKER_FAILS) console.warn("[openai-upstream] the aggregator is not answering; calls go to the direct endpoint");
+}
+/** The operator view: this process's calls by route, since boot. */
+export function openAiUpstreamReport() {
+  return { overOpenRouterFirst: openAiOverOpenRouter(), directKeySet: !!openAiKey(), skippingOpenRouterUntil: openUntil > clock() ? new Date(openUntil).toISOString() : null, calls: { ...counts } };
+}
+export function _resetOpenAiUpstreamForTest(now = Date.now) { hung = 0; openUntil = 0; clock = now; counts = blankCounts(); }
 // OpenAI's own endpoint of the model, never another host of it, and never one
-// that keeps or trains on the request.
+// that trains on or publishes the request.
 const PROVIDER = Object.freeze({ only: ["openai"], data_collection: "deny" });
 
 /** The OpenRouter body for one OpenAI request (JSON object or FormData). */
@@ -106,9 +141,14 @@ export function asOpenAiError(status, text) {
   const said = String(err?.message || "");
   const message = String(own?.message || said.replace(/^HTTP \d{3}: /, "") || `HTTP ${status}`);
   const code = own?.code ?? meta.provider_error_code ?? CODE_OF_TEXT.find(([re]) => re.test(message))?.[1] ?? null;
-  // OpenRouter's own check of the input flagged it.
-  if (status === 403 && (Array.isArray(meta.reasons) || meta.flagged_input !== undefined)) {
-    return { status: 400, final: true, error: { message: "Your request was rejected by the safety system.", type: "invalid_request_error", param: null, code: "moderation_blocked" } };
+  // A content check refused the request: OpenRouter's own (it names its reasons)
+  // or the provider's (a 403 with an error_type, and OpenAI's own words inside).
+  // Final, in OpenAI's form, with the categories kept.
+  const reasons = Array.isArray(meta.reasons) ? meta.reasons.map((r) => String(r).toLowerCase().replace(/\//g, "_").replace(/[^a-z0-9_ -]/g, "")).filter(Boolean).slice(0, 12) : [];
+  const refusedAs = [meta.error_type, err?.error_type, err?.type].some((t) => /^(?:content_policy_violation|refusal|content_filter(?:ed)?|moderation_blocked)$/i.test(String(t || "")));
+  if (reasons.length || meta.flagged_input !== undefined || refusedAs || (own && providerContentFiltered(own))) {
+    const words = typeof own?.message === "string" && own.message ? own.message : "Your request was rejected by the safety system.";
+    return { status: 400, final: true, error: { message: reasons.length ? `${words} safety_violations=[${reasons.join(", ")}]` : words, type: "invalid_request_error", param: null, code: "moderation_blocked" } };
   }
   const fromOpenAi = !!own || !!meta.provider_name || /^HTTP 4\d\d: /.test(said);
   const aboutRequest = status >= 400 && status < 500 && ![401, 402, 403, 408, 429].includes(status);
@@ -145,18 +185,28 @@ async function overOpenRouter(path, { model, body, user, timeoutMs }) {
   if (res.ok && j?.error && !["choices", "data"].some((k) => Array.isArray(j[k]) && j[k].length) && typeof j.text !== "string") {
     const code = Number(j.error?.code);
     status = Number.isInteger(code) && code >= 400 && code <= 599 ? code : 502;
+  } else if (res.ok && Array.isArray(j?.choices) && j.choices.some((c) => c?.error || c?.finish_reason === "error")) {
+    // It failed partway through an answer, which may have been billed: a failed
+    // call for the buyer, and no second one.
+    const failed = j.choices.find((c) => c?.error)?.error;
+    if (failed && providerContentFiltered(failed)) {
+      const e = asOpenAiError(403, JSON.stringify({ error: { ...failed, metadata: { ...failed.metadata, error_type: "content_policy_violation" } } }));
+      return { res: answer(e.status, res.headers, { error: e.error }), final: true };
+    }
+    return { res: answer(502, res.headers, { error: { message: "The model failed partway through its answer.", type: "server_error", param: null, code: null } }), final: true };
   } else if (res.ok) {
     if (!j || typeof j !== "object") return { res: { ok: true, status, headers: res.headers, text: async () => text }, final: true };
     return { res: answer(status, res.headers, asOpenAiAnswer(path, model, j)), final: true };
   }
   const e = asOpenAiError(status, text);
-  return { res: answer(e.status, res.headers, { error: e.error }), final: e.final };
+  // A timeout on their side may have been billed: never sent to the other route.
+  return { res: answer(status === 408 ? 504 : e.status, res.headers, { error: e.error }), final: e.final || [408, 504, 524].includes(status) };
 }
 
 /**
  * POST `body` (OpenAI's own request, `model` its own id) to `path` under /v1.
  * Resolves to what a fetch of api.openai.com would have (`ok`, `status`,
- * `headers`, `text()`), or throws what it would have thrown. `req` is the
+ * `headers`, `text()`; `parsed` too when the body was read already), or throws what it would have thrown. `req` is the
  * buyer's request, read for the keyed digest alone. `directOnly` keeps a request
  * whose fields OpenRouter would drop on OpenAI's own endpoint. `trace.fellBack`
  * is set to the first attempt's failure when the direct endpoint is tried.
@@ -165,31 +215,42 @@ export async function postOpenAi(path, { body, model, req = null, timeoutMs, dir
   assertModelHere(`openai/${model}`);
   const routes = openAiRoutes(model, { directOnly });
   const until = Date.now() + timeoutMs;
-  if (routes[0] === "openrouter") {
+  if (routes[0] === "openrouter" && !skipOpenRouter()) {
     await settleBeforeUpstream(); // the settle point (src/settle-first.js); a kit that settled already awaits the same one
     // The day's ceiling on calls to these models counts this route too: one
     // unit per call, given back as the direct endpoint's is, and before the
     // direct attempt, which takes its own.
     const takenAt = Date.now();
     if (!takeHardCap("openai", takenAt)) throw hardCapError();
-    const first = await overOpenRouter(path, { model, body, user: upstreamUserId(req), timeoutMs });
+    let first;
+    try { first = await overOpenRouter(path, { model, body, user: upstreamUserId(req), timeoutMs }); } catch (e) { noteOpenRouter(true); throw e; }
+    noteOpenRouter(!!first.error || [408, 504, 524].includes(first.res.status));
     const left = until - Date.now();
-    if (first.final || routes.length < 2 || left < Math.min(MIN_FALLBACK_MS, timeoutMs / 2)) {
+    if (first.final || routes.length < 2 || left < minFallbackMs(path, timeoutMs)) {
       if (first.error) { releaseHardCap("openai", takenAt); throw first.error; }
       if (first.res.status >= 400 && first.res.status < 500) releaseHardCapRefused("openai", takenAt, { caller: currentDispatchCaller() });
+      if (first.res.ok) counts.overOpenRouter++;
       return first.res;
     }
     releaseHardCap("openai", takenAt);
+    counts.fellBack++;
     const cause = first.res ? `HTTP ${first.res.status}` : "connection";
     if (trace) trace.fellBack = cause;
     console.warn(`[openai-upstream] ${model}: ${cause} failure over the aggregator; trying the direct endpoint`);
   }
   await settleBeforeUpstream();
   const form = body instanceof FormData;
-  return fetch(DIRECT_URL + path, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${openAiKey()}`, ...(form ? {} : { "Content-Type": "application/json" }) },
-    body: form ? body : JSON.stringify(body),
-    signal: AbortSignal.timeout(Math.max(1, until - Date.now())),
-  });
+  counts.direct++;
+  try {
+    const res = await fetch(DIRECT_URL + path, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${openAiKey()}`, ...(form ? {} : { "Content-Type": "application/json" }) },
+      body: form ? body : JSON.stringify(body),
+      signal: AbortSignal.timeout(Math.max(1, until - Date.now())),
+    });
+    // A refusal of our key or account, so a dead fallback shows before it is needed.
+    if ([401, 402, 403, 429].includes(res.status)) counts.lastDirectRefusal = { status: res.status, at: new Date().toISOString() };
+    if (!res.ok) counts.directFailed++;
+    return res;
+  } catch (e) { counts.directFailed++; throw e; }
 }

@@ -487,7 +487,9 @@ for (const [label, mk] of [["no payment header", () => undefined], ["a non-EVM p
   installVideoFetch({ statuses: ["pending"] });
   await throws(() => bySlug("v1-videos").handler({ prompt: "a contested boat" }, evmReq(3)), "did not finish", "concurrent: a timed-out request parks its job");
   const seen = installVideoFetch({ submitId: "job2" });
+  process.env.VIDEOS_MAX_WAIT_MS = "30000"; // these two are served: room for a busy machine
   const [a, b] = await Promise.all([bySlug("v1-videos").handler({ prompt: "a contested boat" }, evmReq(3)), bySlug("v1-videos").handler({ prompt: "a contested boat" }, evmReq(3))]);
+  process.env.VIDEOS_MAX_WAIT_MS = "1000";
   const polled = new Set(seen.polls.map((p) => p.url));
   ok(!!a?.data && !!b?.data && seen.submits === 1 && polled.has(`${OPENROUTER_VIDEOS_URL}/job1`) && polled.has(`${OPENROUTER_VIDEOS_URL}/job2`), "concurrent: exactly one retry resumes the parked job and the other submits a new one");
 }

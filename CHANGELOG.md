@@ -4,6 +4,23 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
+## v2.25.0 - 2026-12-05
+
+### 2026-12-05 (Where an AI company does not serve)
+Gateway:
+- When a buyer's location is known, OpenAI and Anthropic models are not served
+  where the company that makes the model does not serve. Another company's
+  model answers where one can; a call that needs one of theirs is refused
+  before payment.
+Server:
+- The language model, embedding, transcription and GPT Image tools also run on
+  `OPENROUTER_API_KEY` alone, with `OPENAI_API_KEY` as the fallback.
+
+### 2026-12-05 (Unusable outside answers)
+Router:
+- On a server with `DELIVERY_GUARANTEE=on`, a buyer is not charged when an
+  outside seller was paid and its answer was not usable, within daily limits.
+
 ## v2.24.0 - 2026-12-04
 
 ### 2026-12-04 (Pictures and videos from a chat app)

@@ -10,6 +10,7 @@
 //   node scripts/test-delivery-guarantee-paid.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { randomBytes } from "node:crypto";
+import { waitUntil } from "./lib/wait-until.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
 
@@ -19,7 +20,7 @@ const preload = pathToFileURL(fileURLToPath(new URL("./lib/router-seller-preload
 const boot = (on) => bootPaidWires({ label: `guarantee-${on || "off"}`, env: { NODE_OPTIONS: `--import ${preload}`, DELIVERY_GUARANTEE: on, EXTERNAL_MAX_UNSETTLED_USD: "0.02" } });
 const route = (answer) => ({ method: "POST", path: "/api/route/execute", body: { task: "weather forecast", include: "external", params: { answer } } });
 const JUNK = route({ error: "upstream timed out" }), GOOD = route({ temperature: 20 });
-const until = async (fn) => { for (let i = 0; i < 60; i++) { const v = await fn(); if (v) return v; await sleep(100); } return null; };
+const until = async (fn) => { let v = null; await waitUntil(async () => (v = await fn()), { stepMs: 100 }); return v || null; };
 const WIRES = ["evm", "mpp-evm", "svm", "avm", "tempo"];
 
 let rig;

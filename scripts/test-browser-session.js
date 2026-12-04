@@ -262,7 +262,8 @@ if (process.env.RENDER_EGRESS_PROXY_URL) {
     // Another payer's session is reclaimed only once past the idle timeout.
     T.setLimits({ maxPerOwner: 2, maxSessions: 2, evictGraceMs: 0, idleMs: 0 });
     const d2 = await outcome(() => step(D, null, { action: "goto", url: `${PUB}/two` }));
-    ok(d2.value?.session?.opened === true && T.sessions.size === 2 && (!T.sessions.has(b1) || !T.sessions.has(a3.value.session.id)), "a session past the idle timeout (ended by the published limits) is reclaimed for a new payer");
+    // The 15 s sweep may run during this step and end the other idle ones too.
+    ok(d2.value?.session?.opened === true && T.sessions.size <= 2 && (!T.sessions.has(b1) || !T.sessions.has(a3.value.session.id)), "a session past the idle timeout (ended by the published limits) is reclaimed for a new payer");
 
     // An address owner key (FREE_MODE: two people behind one address share
     // it) gives up none of its sessions as the caller's own: at its cap or at

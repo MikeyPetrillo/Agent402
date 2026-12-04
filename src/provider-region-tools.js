@@ -19,8 +19,8 @@ import { modelBlockedHere } from "./provider-regions.js";
 const OPENAI = () => ["openai/"];
 const slugs = (tools) => new Set(tools.map((t) => t.slug));
 const OPENAI_ONLY = new Map([
-  ...[...slugs(LLM_TOOLS)].map((s) => [s, "The v1-chat tool answers there with another company's model."]),
-  ...[...slugs(IMAGE_GEN_TOOLS)].map((s) => [s, "The v1-images tool makes images there with another company's model."]),
+  ...[...slugs(LLM_TOOLS)].map((s) => [s, "The v1-chat tool answers in your location with another company's model."]),
+  ...[...slugs(IMAGE_GEN_TOOLS)].map((s) => [s, "The v1-images tool makes images in your location with another company's model."]),
   ...[...slugs(EMBED_TOOLS), ...slugs(MODERATE_TOOLS), "v1-embeddings"].map((s) => [s, null]),
 ]);
 

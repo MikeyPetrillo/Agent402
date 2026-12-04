@@ -73,6 +73,22 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
+    date: "2026-12-05",
+    title: "Where an AI company does not serve",
+    items: [
+      "Gateway: When a buyer's location is known, OpenAI and Anthropic models are not served where the company that makes the model does not serve. Another company's model answers where one can; a call that needs one of theirs is refused before payment.",
+      "Server: The language model, embedding, transcription and GPT Image tools also run on `OPENROUTER_API_KEY` alone, with `OPENAI_API_KEY` as the fallback.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Unusable outside answers",
+    shownWhen: deliveryGuaranteeOn,
+    items: [
+      "Router: On a server with `DELIVERY_GUARANTEE=on`, a buyer is not charged when an outside seller was paid and its answer was not usable, within daily limits.",
+    ],
+  },
+  {
     date: "2026-12-04",
     title: "Pictures and videos from a chat app",
     shownWhen: creditsConnectorOn,
@@ -3207,3 +3223,4 @@ ${ledgerFooterCompact()}`;
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd, extraCss: CHANGELOG_CSS, body });
 }
 import { ERC8004_AGENT_ID } from "./tools/a2a-card.js";
+import { deliveryGuaranteeOn } from "./delivery-guarantee.js";

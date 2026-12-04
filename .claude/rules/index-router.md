@@ -375,7 +375,7 @@ Loaded when an index, discovery, router or buyer file is read.
   rolling 24-hour limits for the service, the seller host, the payout wallet and the buyer, kept in one
   atomic state document. The service limit (default $1) is the most anyone can take in a day. Past a limit
   the answer is delivered and charged as before; no buyer is refused for it, and an absorbed answer counts
-  toward no breaker or unsettled ceiling of the buyer's. A seller that keeps failing is held out
+  toward no breaker or unsettled ceiling of the buyer's. A seller that keeps failing is asked last
   (`deliveryHeld`) for `DELIVERY_GUARANTEE_HOLD_HOURS`. `paidNonAnswerReason` stays narrower than the
   unpaid rule: a wrong verdict hides an answer somebody paid for. Operator view:
   `/__operator/delivery-guarantee.json` (`scripts/test-delivery-guarantee.js`, `-pg.js`, `-paid.js`).

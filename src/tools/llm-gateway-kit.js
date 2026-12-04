@@ -4150,7 +4150,7 @@ async function embeddingsHandler(input, req) {
   await gatewaySettleBreakerCheck(req);
   const body = validateEmbeddingsRequest(input);
   assertModelHere(body.model);
-  if (!openAiRoutes(body.model).length) throw bad("Embeddings gateway not configured (OPENAI_API_KEY unset)", 503);
+  if (!openAiRoutes(body.model).length) throw bad("Embeddings gateway not configured (no key set for this model: OPENROUTER_API_KEY or OPENAI_API_KEY)", 503);
   await settleBeforeUpstream(req); // the settle point (src/settle-first.js)
   let res;
   try {
@@ -4160,9 +4160,11 @@ async function embeddingsHandler(input, req) {
     throw bad(`Upstream request failed: ${e.message}`, 504);
   }
   if (!res.ok) await throwUpstreamError(res);
-  const text = await readUpstreamBody(res, { req });
-  let data;
-  try { data = JSON.parse(text); } catch { throw bad("Upstream returned non-JSON", 502); }
+  let data = res.parsed; // read once already: a large batch is slow to parse twice
+  if (!data) {
+    const text = await readUpstreamBody(res, { req });
+    try { data = JSON.parse(text); } catch { throw bad("Upstream returned non-JSON", 502); }
+  }
   assertUpstreamBody(data);
   if (!Array.isArray(data?.data) || data.data.length === 0) throw bad("Upstream returned no embeddings - retry", 502);
   // Embeddings bill input tokens only: the upstream's reported count (the
