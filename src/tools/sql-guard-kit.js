@@ -1,6 +1,6 @@
-// SQL execution-certificate firewall — the two paid tools over the analyzer in
-// ./sql-guard.js. Built for the 2026-07-28 wish cluster (an agent asked, twice
-// and in its own words, for "an execution certificate firewall for mutating
+// SQL execution-certificate firewall — the two paid tools over ./sql-guard.js
+// and its analyzer, ./sql-judge.js. Built for the 2026-07-28 wish cluster (an
+// agent asked, twice and in its own words, for "an execution certificate firewall for mutating
 // production SQL: ed25519 pass before execute").
 //
 // The pair is deliberate: `sql-guard` is the checkpoint an agent calls before
@@ -10,12 +10,12 @@
 // happened, because the certificate binds a pass verdict to the exact
 // statement hash.
 //
-// Pure CPU, no network, no LLM: proof-of-work eligible like the rest of the
-// deterministic catalogue. Covered by scripts/test-sql-guard.js.
+// Pure CPU, no network, no LLM. Covered by scripts/test-sql-guard.js.
 import {
-  analyzeSql, issueCertificate, verifyCertificate,
+  issueCertificate, verifyCertificate,
   RISK_CATALOGUE, SAMPLE_SQL, SAMPLE_CERTIFICATE, SAMPLE_PUBLIC_KEY,
 } from "./sql-guard.js";
+import { analyzeSqlOffProcess } from "./sql-guard-pool.js";
 import { createPublicKey, createPrivateKey } from "node:crypto";
 import { markResaleCleared } from "../resale-terms.js";
 
@@ -61,14 +61,14 @@ export const SQL_GUARD_TOOLS = [
     category: "validation",
     price: "$0.004",
     description:
-      "Review a SQL statement an agent is about to run against production, and sign the verdict. Returns a policy verdict (pass / warn / block) with named risks - unbounded UPDATE or DELETE, tautological WHERE, DROP, TRUNCATE, DROP COLUMN, statement stacking, COPY ... FROM PROGRAM, GRANT/role changes, session_replication_role and trigger/constraint bypass, writes to pg_catalog, statements it cannot read (DO, CALL, EXECUTE) - and, when the verdict is pass, an Ed25519 certificate binding that verdict to the SHA-256 of the exact statement. Your database layer verifies the certificate with sql-cert-verify before executing, so the check cannot be skipped by a confused or compromised agent. Literals and comments are scrubbed before analysis, so a keyword inside a string is never a false alarm. HONEST SCOPE: a lexical guard over a fixed, published risk catalog - it catches the shapes that destroy production data, it is not a SQL parser and cannot know that a WHERE clause names the wrong tenant.",
+      "Review a SQL statement an agent is about to run against production, and sign the verdict. Returns a policy verdict (pass / warn / block) with named risks - unbounded UPDATE or DELETE, tautological WHERE, DROP, TRUNCATE, DROP COLUMN, statement stacking, COPY ... FROM PROGRAM, GRANT/role changes, session_replication_role and trigger/constraint bypass, writes to pg_catalog, named system functions that reach server files or other sessions, statements it cannot read (DO, CALL, EXECUTE) - and, when the verdict is pass, an Ed25519 certificate binding that verdict to the SHA-256 of the exact statement. Your database layer verifies the certificate with sql-cert-verify before executing, so the check cannot be skipped by a confused or compromised agent. Read with PostgreSQL's own parser: text that does not parse is blocked, and a keyword inside a string is never a false alarm. A write passes only when it is an INSERT of plain VALUES, or an UPDATE or DELETE of one table whose WHERE ties one of its columns to a value; any other (a join, WITH, MERGE) warns, and only a pass verifies. HONEST SCOPE: a fixed, published risk catalog, for PostgreSQL only. It cannot know how many rows a range matches or that a WHERE clause names the wrong tenant, and no function a query calls is read beyond the named system ones.",
     tags: ["sql", "postgres", "firewall", "guard", "safety", "database", "certificate", "ed25519", "agents", "validation"],
     discovery: {
       bodyType: "json",
       input: { sql: "UPDATE users SET plan = 'pro' WHERE id = 42" },
       inputSchema: {
         properties: {
-          sql: { type: "string", description: "the exact statement you are about to execute" },
+          sql: { type: "string", description: "the exact PostgreSQL statement you are about to execute ($1 placeholders, not ? or :name)" },
           allow: { type: "array", description: "risk ids to downgrade from block to warn (see riskCatalogue in the response)" },
           allowMultiStatement: { type: "boolean", description: "permit more than one statement in the submission (default false)" },
           ttlSeconds: { type: "number", description: "certificate lifetime, 30-3600 (default 300)" },
@@ -83,12 +83,12 @@ export const SQL_GUARD_TOOLS = [
         },
       },
     },
-    handler: (i) => {
+    handler: async (i) => {
       const sql = readSql(i);
       if (i.allow !== undefined && !Array.isArray(i.allow)) throw bad('"allow" must be an array of risk ids');
       const unknown = (i.allow || []).filter((id) => !(id in RISK_CATALOGUE));
       if (unknown.length) throw bad(`unknown risk id(s) in "allow": ${unknown.join(", ")} - see riskCatalogue`);
-      const analysis = analyzeSql(sql, { allow: i.allow, allowMultiStatement: !!i.allowMultiStatement });
+      const analysis = await analyzeSqlOffProcess(sql, { allow: i.allow, allowMultiStatement: !!i.allowMultiStatement });
       const keys = signingKeys();
       let certificate = null;
       let certificateNote;

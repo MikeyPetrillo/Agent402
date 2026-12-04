@@ -1,0 +1,352 @@
+// The SQL guard's judgment, read from PostgreSQL's own parse tree (libpg-query).
+// Synchronous and unbounded in time, so the server runs it only in the process
+// ./sql-guard-pool.js keeps. Every write in the tree is judged wherever it
+// sits (a CTE, COPY, PREPARE, a rule, a function body); the one part not judged
+// is the statement under an EXPLAIN that does not run it.
+import { createHash } from "node:crypto";
+import { loadModule, parseSync } from "libpg-query";
+import { provenBounded } from "./sql-bound.js";
+import { RISK_CATALOGUE, scrubSql, splitStatements } from "./sql-guard.js";
+
+await loadModule();
+
+const set = (words) => new Set(words.split(" "));
+const norm = (s) => s.replace(/\s+/g, " ").trim();
+
+// The first word names the statement's kind.
+const KIND_OF = new Map(Object.entries({
+  "dml-write": "INSERT UPDATE DELETE MERGE",
+  ddl: "CREATE ALTER DROP TRUNCATE COMMENT IMPORT SECURITY REASSIGN",
+  read: "SELECT WITH SHOW EXPLAIN VALUES TABLE",
+  privilege: "GRANT REVOKE",
+  copy: "COPY",
+  session: "SET RESET",
+}).flatMap(([kind, list]) => list.split(" ").map((v) => [v, kind])));
+
+// System functions that do what a query should not, by name in any schema: read
+// from pg_proc, plus the extensions that run SQL on another connection or touch
+// files. No other function a query calls is read.
+const SYSTEM_FUNCTION = new RegExp(`^(?:${[
+  // SQL held in a string, or a whole table, schema or database read by name
+  "(?:query|table|schema|database|cursor)_to_xml(?:schema|_and_xmlschema)?|ts_stat|ts_rewrite|dblink(?:_.*)?|crosstab.*|connectby|xpath_table|xslt_process|unschedule|pg_background_launch|pl[a-z0-9]+_inline_handler",
+  // server files
+  "pg_read_(?:binary_)?file(?:_old)?|pg_ls_.*|pg_stat_file|pg_file_.*|pg_logdir_ls|pg_hba_file_rules|pg_ident_file_mappings|pg_show_all_file_settings|pg_extension_config_dump|pg_export_snapshot",
+  // large objects, written or moved to and from files; a sequence set by hand
+  "lo_(?:import|export|unlink|put|truncate|truncate64|creat|create|from_bytea)|lowrite|setval",
+  // other sessions, the server, its settings, log, replication and statistics
+  "pg_(?:terminate|cancel)_backend|pg_log_.*|pg_reload_conf|pg_rotate_logfile(?:_old)?|pg_promote|pg_switch_wal|pg_wal_replay_(?:pause|resume)|pg_backup_(?:start|stop)|pg_create_restore_point",
+  "pg_(?:create|copy|drop)_.*replication_slot|pg_replication_(?:slot_advance|origin_.*)|pg_sync_replication_slots|pg_logical_(?:emit_message|slot_.*)|pg_stat_reset.*|pg_(?:restore|clear)_(?:relation|attribute)_stats|pg_import_system_collations|heap_force_.*|pg_truncate_visibility_map|pg_logfile_rotate|binary_upgrade_.*",
+].join("|")})$`);
+
+// Extension schedulers: each takes SQL to run later. (Not matched as f.g: schedule is an ordinary column name.)
+const SCHEDULER = /^(?:cron\..*|(?:.*\.)?(?:schedule|schedule_in_database|alter_job|add_job|run_job|create_job))$/;
+// Relations that hold credentials or the server's own files and connections.
+const SERVER_RELATION = /^(?:_pg_user_mappings|user_mapping_options)$|^pg_(?:settings|stats(?:_ext(?:_exprs)?)?|statistic(?:_ext_data)?|authid|shadow|user_mappings?|hba_file_rules|ident_file_mappings|file_settings|subscription|replication_slots|shmem_allocations.*|backend_memory_contexts|config|stat_(?:ssl|gssapi|replication|replication_slots|wal_receiver|subscription))$/;
+
+// Statement nodes that are a risk by being there.
+const NODE_RISKS = new Map(Object.entries({
+  "unread-statement": "DoStmt CallStmt ExecuteStmt",
+  "server-access": "LoadStmt AlterSystemStmt",
+  "drop-object": "DropStmt DropdbStmt DropTableSpaceStmt DropOwnedStmt DropSubscriptionStmt",
+  truncate: "TruncateStmt",
+  "privilege-change": "GrantStmt GrantRoleStmt CreateRoleStmt AlterRoleStmt AlterRoleSetStmt DropRoleStmt ReassignOwnedStmt SecLabelStmt AlterDefaultPrivilegesStmt CreateUserMappingStmt AlterUserMappingStmt DropUserMappingStmt",
+}).flatMap(([id, list]) => list.split(" ").map((t) => [t, id])));
+const DISABLES = set("AT_DisableTrig AT_DisableTrigAll AT_DisableTrigUser AT_EnableReplicaTrig AT_DisableRule AT_EnableReplicaRule AT_DropConstraint AT_DisableRowSecurity AT_NoForceRowSecurity");
+
+// ---- conditions ------------------------------------------------------------
+// Provably true of every row (true), of none (false), or neither (null). Only
+// `true` is acted on: nothing passes for being read as false. Whether a write is
+// bounded is another question (./sql-bound.js).
+const sole = (node) => { for (const k in node) return k; };
+/** A literal's value, or undefined. A zero or empty value is left out of the tree. */
+function literal(node) {
+  const c = node?.A_Const;
+  if (!c) return undefined;
+  if (c.isnull) return null;
+  if (c.ival) return c.ival.ival ?? 0;
+  if (c.fval) return Number(c.fval.fval);
+  if (c.sval) return c.sval.sval ?? "";
+  if (c.boolval) return c.boolval.boolval ?? false;
+  return undefined;
+}
+/** The same expression, where a column with no qualifier is any column of its name. */
+function same(a, b) {
+  if (a === b) return a !== undefined;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (a.ColumnRef && b.ColumnRef) {
+    const x = a.ColumnRef.fields, y = b.ColumnRef.fields;
+    return same(x.at(-1), y.at(-1)) && (x.length === 1 || y.length === 1 || same(x.at(-2), y.at(-2)));
+  }
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => same(a[k], b[k]));
+}
+
+function compare(e) {
+  const op = e.name?.at(-1)?.String?.sval;
+  const { lexpr: l, rexpr: r, kind } = e, bounds = r?.List?.items;
+  if (same(l, r)) {
+    if (kind === "AEXPR_DISTINCT" || ["<>", "<", ">"].includes(op) && kind === "AEXPR_OP") return false;
+    if (kind === "AEXPR_NOT_DISTINCT" || ["=", "<=", ">=", "~~", "~~*"].includes(op)) return true;
+  }
+  if (kind === "AEXPR_IN" && op === "=" && bounds?.some((x) => same(l, x))) return true;
+  if (kind === "AEXPR_BETWEEN" && bounds?.every((x) => same(l, x))) return true;
+  if (kind === "AEXPR_LIKE" && op === "~~" && literal(r) === "%") return true;
+  const a = literal(l), b = literal(r);
+  if (kind !== "AEXPR_OP" || a === undefined || b === undefined) return null;
+  if (a === null || b === null) return null;
+  const [x, y] = typeof a === typeof b ? [a, b] : [Number(a), Number(b)];
+  if (Number.isNaN(x) || Number.isNaN(y)) return null;
+  return { "=": x === y, "<>": x !== y, "<": x < y, ">": x > y, "<=": x <= y, ">=": x >= y }[op] ?? null;
+}
+
+function truthOf(node) {
+  if (node === null || typeof node !== "object") return true; // no condition
+  const type = sole(node), n = node[type];
+  if (type === "A_Const") {
+    const v = literal(node);
+    return v === null ? null : typeof v === "string" ? /^\s*(?:t|y|on|1)/i.test(v) : Boolean(v);
+  }
+  if (type === "TypeCast" && (n.arg?.A_Const || n.arg?.BoolExpr || n.arg?.A_Expr)) return truthOf(n.arg);
+  if (type === "BoolExpr") return booleanTruth(n);
+  if (type === "BooleanTest") {
+    const t = truthOf(n.arg);
+    if (t === null) return null;
+    if (n.booltesttype === "IS_TRUE" || n.booltesttype === "IS_NOT_FALSE") return t;
+    if (n.booltesttype === "IS_FALSE" || n.booltesttype === "IS_NOT_TRUE") return !t;
+  }
+  return type === "A_Expr" ? compare(n) : null;
+}
+function booleanTruth(n) {
+  const states = n.args.map(truthOf);
+  if (n.boolop === "NOT_EXPR") return states[0] === null ? null : !states[0];
+  const end = n.boolop === "OR_EXPR"; // the value that decides it alone
+  if (states.includes(end)) return end;
+  if (!states.includes(null)) return !end;
+  if (end) { // x IS NULL OR x IS NOT NULL
+    const tests = n.args.filter((a) => a.NullTest).map((a) => a.NullTest).slice(0, 20);
+    if (tests.some((a) => tests.some((b) => a.nulltesttype !== b.nulltesttype && same(a.arg, b.arg)))) return true;
+  }
+  return null;
+}
+
+// ---- the tree --------------------------------------------------------------
+const CATALOG_SCHEMA = /^(?:pg_catalog|pg_toast|information_schema|cron)$/;
+const inCatalog = (rel) => Boolean(rel) && (rel.schemaname ? CATALOG_SCHEMA.test(rel.schemaname) : /^pg_/.test(rel.relname));
+
+// A setting's name or value as written, or undefined when it is not a plain literal
+// (a cast can cut or change the text).
+function plain(node) {
+  const v = literal(node?.NamedArgExpr ? node.NamedArgExpr.arg : node);
+  return v === undefined ? undefined : String(v).toLowerCase();
+}
+/** The risk in setting a session variable: an unknown name may be any of these. */
+function settingRisk(name, value) {
+  if (name === undefined || name === "session_replication_role") return "replication-role-bypass";
+  if (name === "role" || name === "session_authorization") return "privilege-change";
+  // Off, a backslash in an ordinary string is an escape, and later statements read otherwise than they were judged.
+  if (name === "standard_conforming_strings" && !/^(?:on|true|yes|1)$/.test(value ?? "")) return "unread-statement";
+  return null;
+}
+
+// EXPLAIN runs its statement when any ANALYZE in its options is not switched off.
+const explainRuns = (options = []) => options.some(({ DefElem: o }) => {
+  if (o.defname.toLowerCase() !== "analyze") return false;
+  const v = o.arg && Object.values(o.arg)[0];
+  return !v || !("sval" in v ? /^(?:false|off|0)$/i.test(v.sval) : "boolval" in v ? !v.boolval : !v.ival);
+});
+
+/** The risk ids in one statement's tree, and whether it writes. */
+function judgeTree(root) {
+  const ids = new Set();
+  // The statement that runs, under an EXPLAIN, PREPARE or COPY: the one write that can be certified.
+  let top = root;
+  for (let inner; (inner = (top.ExplainStmt ?? top.PrepareStmt ?? top.CopyStmt)?.query);) top = inner;
+  top = Object.values(top)[0];
+  let dml = false, creates = false, tautology = false;
+  const stack = [root];
+  const order = [];
+  // Positions first, so that two writings of one expression compare equal.
+  for (let node; (node = stack.pop());) {
+    order.push(node);
+    for (const k in node) {
+      const v = node[k];
+      if (k === "ExplainStmt" && !explainRuns(v.options)) continue;
+      if (k === "location") delete node[k];
+      else if (v !== null && typeof v === "object") stack.push(v);
+    }
+  }
+  const visit = (type, n) => {
+    if (NODE_RISKS.has(type)) ids.add(NODE_RISKS.get(type));
+    switch (type) {
+      case "InsertStmt": case "UpdateStmt": case "DeleteStmt": case "MergeStmt":
+        dml = true;
+        if (inCatalog(n.relation)) ids.add("system-catalog-write");
+        if (n !== top || !provenBounded(type, n)) ids.add("bound-not-proven");
+        if (type === "UpdateStmt" && !n.whereClause) ids.add("unbounded-update");
+        if (type === "DeleteStmt" && !n.whereClause) ids.add("unbounded-delete");
+        if (type === "MergeStmt") {
+          const on = truthOf(n.joinCondition);
+          for (const { MergeWhenClause: w } of n.mergeWhenClauses) {
+            const id = { CMD_UPDATE: "unbounded-update", CMD_DELETE: "unbounded-delete" }[w.commandType];
+            // Every row, also when a condition that is never true leaves them all unmatched.
+            if (id && on === (w.matchKind !== "MERGE_WHEN_NOT_MATCHED_BY_SOURCE") && truthOf(w.condition ?? null) === true) ids.add(id);
+          }
+        }
+        break;
+      case "CopyStmt":
+        if (n.is_program) ids.add("copy-from-program");
+        else if (n.filename) ids.add("server-access");
+        if (n.is_from && inCatalog(n.relation)) ids.add("system-catalog-write");
+        break;
+      case "RangeVar": case "relation":
+        if ((!n.schemaname || /^(?:pg_catalog|information_schema)$/.test(n.schemaname)) && SERVER_RELATION.test(n.relname)) ids.add("server-access");
+        break;
+      case "CreateTableAsStmt": case "RefreshMatViewStmt": case "intoClause":
+        creates = true;
+        if (n.skipData && type === "RefreshMatViewStmt") ids.add("truncate"); // WITH NO DATA
+        break;
+      case "VariableSetStmt": case "setstmt": {
+        const name = n.name?.toLowerCase(), reset = n.kind === "VAR_RESET";
+        const risk = !name || n.kind === "VAR_SET_MULTI" || (reset && name === "session_replication_role") ? null
+          : settingRisk(name, reset || n.kind === "VAR_SET_DEFAULT" ? "on" : plain(n.args?.[0]));
+        if (risk) ids.add(risk);
+        break;
+      }
+      case "FuncCall": {
+        const name = n.funcname.at(-1).String.sval.toLowerCase();
+        if (SYSTEM_FUNCTION.test(name) || SCHEDULER.test(n.funcname.map((f) => f.String.sval.toLowerCase()).join("."))) ids.add("server-access");
+        if (name === "current_setting") {
+          const setting = plain(n.args?.[0]);
+          if (typeof setting !== "string" || setting.toLowerCase() === "primary_conninfo") ids.add("server-access");
+        }
+        if (name === "set_config") {
+          const arg = (key, at) => plain(n.args?.find((a) => a.NamedArgExpr?.name === key) ?? (n.args?.[at]?.NamedArgExpr ? undefined : n.args?.[at]));
+          const risk = settingRisk(arg("setting_name", 0), arg("new_value", 1));
+          if (risk) ids.add(risk);
+        }
+        break;
+      }
+      case "ColumnRef": // f.g can call g(f)
+        if (n.fields.length > 1 && SYSTEM_FUNCTION.test(n.fields.at(-1).String?.sval)) ids.add("server-access");
+        break;
+      case "A_Indirection": // so can (x).g
+        if (n.indirection.some((i) => SYSTEM_FUNCTION.test(i.String?.sval))) ids.add("server-access");
+        break;
+      case "VariableShowStmt": // ALL shows every setting
+        if (/^(?:all|primary_conninfo)$/i.test(n.name)) ids.add("server-access");
+        break;
+      case "DiscardStmt": // ALL also resets the role
+        if (n.target === "DISCARD_ALL") ids.add("privilege-change");
+        break;
+      case "TransactionStmt":
+        if (/_PREPARED$/.test(n.kind)) ids.add("unread-statement");
+        break;
+      case "AlterTableCmd":
+        if (n.subtype === "AT_DropColumn" || n.subtype === "AT_DropConstraint") ids.add("drop-column");
+        if (DISABLES.has(n.subtype)) ids.add("disable-trigger-or-constraint");
+        break;
+      case "AlterExtensionContentsStmt": case "AlterPublicationStmt":
+        if (n.action === -1 || n.action === "AP_DropObjects") ids.add("drop-object");
+        break;
+      case "AlterDomainStmt":
+        if (n.subtype === "X") ids.add("drop-column");
+        break;
+      case "Constraint":
+        if (n.skip_validation) ids.add("disable-trigger-or-constraint");
+        break;
+      case "ATAlterConstraint":
+        if (n.alterEnforceability && !n.is_enforced) ids.add("disable-trigger-or-constraint");
+        break;
+      case "AlterEventTrigStmt":
+        if (n.tgenabled === "D" || n.tgenabled === "R") ids.add("disable-trigger-or-constraint");
+        break;
+      case "RenameStmt":
+        if (n.renameType === "OBJECT_ROLE") ids.add("privilege-change");
+        break;
+      case "BoolExpr":
+        if (n.boolop === "OR_EXPR" && booleanTruth(n) === true) tautology = true;
+        break;
+      case "whereClause":
+        if (truthOf(n) === true) tautology = true;
+        break;
+    }
+  };
+  for (const node of order) for (const k in node) if (node[k] !== null && typeof node[k] === "object") visit(k, node[k]);
+  return { ids, dml, creates, tautology };
+}
+
+function judgeStatement(text, tree) {
+  const { ids, dml, creates, tautology } = judgeTree(tree);
+  const verb = /[A-Z]+/.exec(scrubSql(text).scrubbed.toUpperCase())?.[0] ?? null;
+  const named = KIND_OF.get(verb) ?? "other";
+  if (named === "ddl" && !["drop-object", "truncate", "drop-column"].some((id) => ids.has(id))) ids.add("ddl");
+  const mutating = dml || creates || ["ddl", "privilege", "copy"].includes(named) || ids.has("unread-statement") || ids.has("server-access");
+  // In a statement that changes something, a condition that is always true, anywhere, is the shape an injection leaves.
+  if (mutating && tautology) ids.add("tautological-where");
+  return {
+    statement: norm(text),
+    verb,
+    kind: dml && named !== "ddl" && named !== "copy" ? "dml-write" : named,
+    mutating,
+    riskIds: [...ids],
+  };
+}
+
+/** PostgreSQL's reading of the whole text as statements, or null when it has none. */
+function parseAll(text) {
+  try {
+    const bytes = Buffer.from(text, "utf8"); // the parser counts bytes
+    return (parseSync(text).stmts ?? []).map(({ stmt, stmt_location: at = 0, stmt_len: len }) =>
+      judgeStatement(bytes.toString("utf8", at, len ? at + len : bytes.length), stmt));
+  } catch (e) {
+    // The text does not parse, or nests too deep to read. Anything else (a trap,
+    // no memory) says nothing about it, and the caller refuses the call.
+    if (e?.name === "SqlError" || e instanceof RangeError || /NUL \(U\+0000\)/.test(e?.message)) return null;
+    throw e;
+  }
+}
+
+/**
+ * Full analysis of a submission (one or more statements).
+ *
+ * @param {string} sql              exactly the text the caller will execute
+ * @param {object} [opts]
+ * @param {string[]} [opts.allow]   risk ids downgraded from block to warn
+ * @param {boolean} [opts.allowMultiStatement]
+ * @returns {{ sha256, statementCount, statements, risks, verdict, blocked, policy }}
+ */
+export function analyzeSql(sql, opts = {}) {
+  const text = String(sql);
+  const { scrubbed, unterminated, dialect } = scrubSql(text);
+  const allow = new Set((opts.allow || []).map((a) => String(a)));
+  const read = text.trim() === "" ? [] : parseAll(text);
+  const statements = read ?? splitStatements(text, scrubbed).map(({ raw, scrub }) => ({
+    statement: norm(raw), verb: /[A-Z]+/.exec(scrub.toUpperCase())?.[0] ?? null, kind: "other", mutating: true, riskIds: [],
+  }));
+
+  const collected = [];
+  const push = (id, statementIndex, always = false) => {
+    const meta = RISK_CATALOGUE[id];
+    const severity = meta.severity === "block" && allow.has(id) && !always ? "warn" : meta.severity;
+    collected.push({ id, severity, why: meta.why, ...(statementIndex == null ? {} : { statement: statementIndex }) });
+  };
+
+  // A text with no parse tree is never certified, so no policy allows it.
+  if (!read) push("unread-statement", null, true);
+  if (!read && unterminated) push("unterminated-literal");
+  if (dialect) push("other-dialect");
+  if (statements.length > 1 && !opts.allowMultiStatement) push("multi-statement");
+  statements.forEach((s, idx) => s.riskIds.forEach((id) => push(id, idx)));
+
+  const blocked = collected.filter((r) => r.severity === "block");
+  return {
+    sha256: createHash("sha256").update(text, "utf8").digest("hex"),
+    statementCount: statements.length,
+    mutating: statements.some((s) => s.mutating),
+    statements,
+    risks: collected,
+    verdict: blocked.length ? "block" : collected.length ? "warn" : "pass",
+    blocked: blocked.map((r) => r.id),
+    policy: { allow: [...allow].sort(), allowMultiStatement: !!opts.allowMultiStatement },
+  };
+}

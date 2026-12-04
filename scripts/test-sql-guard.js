@@ -6,9 +6,12 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { generateKeyPairSync } from "node:crypto";
 import {
-  analyzeSql, scrubSql, issueCertificate, verifyCertificate,
+  scrubSql, RISK_CATALOGUE, issueCertificate, verifyCertificate,
   SAMPLE_SQL, SAMPLE_CERTIFICATE, SAMPLE_PUBLIC_KEY,
 } from "../src/tools/sql-guard.js";
+import { analyzeSql } from "../src/tools/sql-judge.js";
+import { analyzeSqlOffProcess, sqlGuardPids } from "../src/tools/sql-guard-pool.js";
+import { runAsCallerOf } from "../src/dispatch-caller.js";
 import { SQL_GUARD_TOOLS } from "../src/tools/sql-guard-kit.js";
 
 let pass = 0, fail = 0;
@@ -116,17 +119,17 @@ ok(verifyCertificate(SAMPLE_SQL, SAMPLE_CERTIFICATE, { publicKeyPem: SAMPLE_PUBL
 
 // ---- 8. the tools answer their own examples (the catalogue's own bar) ----
 for (const tool of SQL_GUARD_TOOLS) {
-  const out = tool.handler(structuredClone(tool.discovery.input));
+  const out = await tool.handler(structuredClone(tool.discovery.input));
   ok(out && typeof out === "object", `${tool.slug} answers its documented example`);
 }
 {
   const guard = SQL_GUARD_TOOLS.find((t) => t.slug === "sql-guard");
-  const out = guard.handler({ sql: "DELETE FROM users" });
+  const out = await guard.handler({ sql: "DELETE FROM users" });
   ok(out.verdict === "block" && out.certificate === null, "sql-guard issues no certificate for a blocked statement");
   let threw = null;
-  try { guard.handler({ sql: "SELECT 1", allow: ["no-such-risk"] }); } catch (e) { threw = e; }
+  try { await guard.handler({ sql: "SELECT 1", allow: ["no-such-risk"] }); } catch (e) { threw = e; }
   ok(threw?.statusCode === 400, "an unknown risk id in allow is a self-explaining 400");
-  try { guard.handler({}); } catch (e) { ok(e.statusCode === 400, "missing sql is a 400"); }
+  try { await guard.handler({}); ok(false, "missing sql is refused"); } catch (e) { ok(e.statusCode === 400, "missing sql is a 400"); }
 }
 
 
@@ -143,29 +146,130 @@ for (const tool of SQL_GUARD_TOOLS) {
   ok(analyzeSql("EXPLAIN SELECT 1").mutating === false && analyzeSql("SELECT 1").mutating === false, "plain reads stay reads");
 }
 
-// What runs code or writes is never certified as a read, and a WHERE bounds only
-// the write it belongs to.
+// Every place a write or a risk can sit, each with an ordinary control beside it.
 {
-  const blocks = [["EXPLAIN ANALYZE DELETE FROM users", "unbounded-delete"], ["EXPLAIN (ANALYZE) UPDATE t SET a=1", "unbounded-update"], ["DO $$ BEGIN DELETE FROM t; END $$", "unread-statement"], ["CALL wipe()", "unread-statement"],
-    ["/*!50000 DROP TABLE t */", "other-dialect"], ["SELECT 1 /*M! , 2 */", "other-dialect"], ["UPDATE t SET a=(SELECT b FROM c WHERE id=1)", "unbounded-update"], ["WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d WHERE id=1", "unbounded-delete"],
-    ["UPDATE \"users\" SET \"role\" = 'admin'", "unbounded-update"], ["DELETE users", "unbounded-delete"], ["UPDATE t1 JOIN t2 ON t1.id = t2.id SET t1.a = 1", "unbounded-update"], ["UPDATE public . users SET a = 1", "unbounded-update"],
-    ["DELETE QUICK FROM users", "unbounded-delete"], ["UPDATE users WITH (TABLOCK) SET a = 1", "unbounded-update"], ["WITH d AS (UPDATE \"t\" SET a = 1 RETURNING *) SELECT * FROM d WHERE id = 1", "unbounded-update"], ["EXPLAIN ANALYZE UPDATE \"t\" SET a = 1", "unbounded-update"],
-    ["UPDATE \"t\" SET a = (SELECT b FROM c WHERE id = 1)", "unbounded-update"]];
-  blocks.push(["# note\nDELETE FROM users", "other-dialect"], ["{call wipe()}", "unread-statement"], ["EXECUTE wipe", "unread-statement"], ["PREPARE w AS DELETE FROM users", "unread-statement"], ["EXPLAIN ANALYZE EXECUTE wipe", "unread-statement"],
-    ["EXPLAIN ANALYZE DROP TABLE t", "drop-object"], ["EXPLAIN (ANALYZE) TRUNCATE t", "truncate"], ["WITH d AS (SELECT 1) DELETE QUICK FROM users", "unbounded-delete"], ["WITH d AS (SELECT 1) UPDATE \"t\" SET a = 1", "unbounded-update"],
-    ["COPY (DELETE FROM users RETURNING *) TO STDOUT", "unbounded-delete"], ["/* a /*! DROP TABLE t */ */ SELECT 1", "other-dialect"], ["SELECT $a$ /*! DROP TABLE t */ $a$", "other-dialect"], ["DELETE FROM `t` WHERE id = 1", "other-dialect"],
-    ["SELECT 1 x$$; DELETE FROM users; --$$", "unbounded-delete"], ["SELECT 1 -- note\rDELETE FROM users", "unbounded-delete"], ["(DELETE FROM users)", "unbounded-delete"],
-    ["EXPLAIN (\"analyze\") DELETE FROM users", "unbounded-delete"], ["EXPLAIN (COSTS OFF, ANALYZE) DELETE FROM users", "unbounded-delete"], ["EXPLAIN VERBOSE ANALYZE DELETE FROM users", "unbounded-delete"],
-    [`EXPLAIN (COSTS OFF${", COSTS OFF".repeat(200)}, ANALYZE) DELETE FROM users`, "unbounded-delete"]);
-  for (const [q, id] of blocks) ok(analyzeSql(q).blocked.includes(id), `${id}: ${q.slice(0, 50)}`);
-  for (const q of ["UPDATE public.t AS x SET a=1 WHERE id=1", "UPDATE ONLY t SET a=(SELECT 1) WHERE id=1", "DELETE FROM t USING (SELECT 1) u WHERE t.id=1", "WITH d AS (DELETE FROM t WHERE id=1 RETURNING *) SELECT * FROM d", "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b=2", "SELECT * FROM t FOR UPDATE", "UPDATE \"users\" SET \"role\" = 'x' WHERE id = 1", "DELETE FROM \"users\" WHERE id = 1", "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1", "EXPLAIN ANALYZE SELECT 1", "/* note */ SELECT 1", "(SELECT 1) UNION (SELECT 2)", "SELECT d #>> '{a,b}' FROM t", "UPDATE t SET a = d #> '{b}' WHERE id = 1", "EXPLAIN DELETE FROM t", "EXPLAIN (COSTS OFF, FORMAT JSON) UPDATE t SET a = 1", "VALUES (1)", "BEGIN", "VACUUM t", "SELECT $1 FROM t WHERE a = $2", "WITH a AS (SELECT 1) SELECT * FROM a FOR UPDATE", "SELECT $$ DROP TABLE t $$", "/*+ SeqScan(t) */ SELECT 1"]) {
-    ok(analyzeSql(q).verdict === "pass", `control, still a pass: ${q.slice(0, 50)} (${analyzeSql(q).blocked.join()})`);
+  const B = (id, ...qs) => { for (const q of qs) { const a = analyzeSql(q); ok(a.verdict === "block" && a.blocked.includes(id), `${id}: ${q.slice(0, 70).replace("\0", "\\0")} (${a.verdict} ${a.blocked.join()})`); } };
+  const P = (...qs) => { for (const q of qs) { const a = analyzeSql(q); ok(a.verdict === "pass", `control, a pass: ${q.slice(0, 70)} (${a.verdict} ${a.risks.map((r) => r.id).join()})`); } };
+
+  const W = (...qs) => { for (const q of qs) { const a = analyzeSql(q); ok(a.verdict === "warn" && a.risks.some((r) => r.id === "bound-not-proven"), `bound-not-proven: ${q.slice(0, 90)} (${a.verdict} ${a.risks.map((r) => r.id).join()})`); } };
+
+  // where a write sits
+  B("unbounded-delete", "EXPLAIN ANALYZE DELETE FROM users", "EXPLAIN(ANALYZE)DELETE FROM users", "EXPLAIN (\"analyze\") DELETE FROM users", "EXPLAIN (COSTS OFF, ANALYZE) DELETE FROM users", "EXPLAIN VERBOSE DELETE FROM users; EXPLAIN ANALYZE VERBOSE DELETE FROM users",
+    "EXPLAIN (ANALYZE false, ANALYZE true) DELETE FROM users", "EXPLAIN (ANALYZE 1) DELETE FROM users", `EXPLAIN (COSTS OFF${", COSTS OFF".repeat(200)}, ANALYZE) DELETE FROM users`,
+    "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d WHERE id=1", "WITH a AS (WITH b AS (DELETE FROM t RETURNING *) SELECT * FROM b) SELECT * FROM a", "COPY (DELETE FROM users RETURNING *) TO STDOUT", "PREPARE w AS DELETE FROM users",
+    "CREATE TABLE x AS WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", "WITH d AS (DELETE FROM t RETURNING *) SELECT * INTO x FROM d", "DECLARE c CURSOR FOR WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+    "CREATE RULE r AS ON INSERT TO a DO ALSO DELETE FROM t", "CREATE RULE r AS ON INSERT TO a DO ALSO (DELETE FROM t WHERE id = 1; DELETE FROM t)", "CREATE FUNCTION f() RETURNS void BEGIN ATOMIC DELETE FROM t; END", "INSERT INTO a WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+    "SELECT 1 x$$; DELETE FROM users; --$$", "SELECT 1; -- note\rDELETE FROM users", "SELECT $é$ $x$ $é$; DELETE FROM users", "SELECT '\u{1f600}'; DELETE FROM users");
+  B("unbounded-update", "EXPLAIN (ANALYZE) UPDATE t SET a=1", "UPDATE t SET a=(SELECT b FROM c WHERE id=1)", "UPDATE \"users\" SET \"role\" = 'admin'", "UPDATE public . users SET a = 1", "WITH d AS (UPDATE \"t\" SET a = 1 RETURNING *) SELECT * FROM d WHERE id = 1", "UPDATE t SET a = 1 FROM s JOIN u ON s.id = u.id",
+    "WITH RECURSIVE a AS (SELECT 1 b UNION SELECT b FROM a) SEARCH DEPTH FIRST BY b SET c UPDATE t SET a=1", "WITH RECURSIVE a AS (SELECT 1 b UNION SELECT b FROM a) CYCLE b SET c USING p UPDATE t SET a=1");
+  P("EXPLAIN DELETE FROM t", "EXPLAIN (COSTS OFF, FORMAT JSON) UPDATE t SET a = 1", "EXPLAIN (ANALYZE false) DELETE FROM t", "EXPLAIN (ANALYZE off, VERBOSE) DELETE FROM t", "EXPLAIN (ANALYZE 0) DELETE FROM t", "EXPLAIN ANALYZE SELECT 1", "EXPLAIN(ANALYZE)DELETE FROM users WHERE id = 1",
+    "COPY (SELECT * FROM t) TO STDOUT", "COPY t FROM STDIN", "PREPARE w AS DELETE FROM users WHERE id = $1", "DECLARE c CURSOR FOR SELECT * FROM t", "SELECT * INTO x FROM t", "SELECT $é$ DELETE FROM users; $é$",
+    "UPDATE ONLY t SET a=(SELECT 1) WHERE id=1", "UPDATE public.t AS x SET a=1 WHERE id=1", "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b=2");
+
+  W("WITH d AS (DELETE FROM t WHERE id=1 RETURNING *) SELECT * FROM d", "DELETE FROM t WHERE CURRENT OF c", "WITH RECURSIVE a AS (SELECT 1 b UNION SELECT b FROM a) SEARCH DEPTH FIRST BY b SET c UPDATE t SET a=1 WHERE id = 1", "DELETE FROM t USING (SELECT 1) u WHERE t.id=1");
+
+  // MERGE, by its ON and its WHEN conditions: never certified
+  B("unbounded-delete", "MERGE INTO t USING s ON true WHEN MATCHED THEN DELETE", "MERGE INTO t USING s ON 1=1 WHEN MATCHED THEN DELETE", "MERGE INTO t USING s ON t.id = t.id WHEN MATCHED AND 2>1 THEN DELETE", "MERGE INTO t USING s ON false WHEN NOT MATCHED BY SOURCE THEN DELETE", "WITH x AS (MERGE INTO t USING s ON 1=1 WHEN MATCHED THEN DELETE RETURNING *) SELECT 1");
+  B("unbounded-update", "MERGE INTO t USING s ON true WHEN MATCHED THEN UPDATE SET a = 1");
+  W("MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1", "MERGE INTO t USING s ON t.id = s.id WHEN NOT MATCHED BY SOURCE THEN DELETE", "MERGE INTO t USING s ON s.id = 1 WHEN MATCHED THEN DELETE", "MERGE INTO t USING s ON random() <> random() WHEN MATCHED THEN DELETE");
+  W("MERGE INTO t USING s ON t.id = s.id AND s.batch = 5 WHEN MATCHED THEN UPDATE SET a = 1 WHEN NOT MATCHED THEN INSERT VALUES (1)", "MERGE INTO t USING (VALUES (1, 2)) s(id, v) ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = s.v", "MERGE INTO t USING s ON t.id = s.id WHEN NOT MATCHED BY SOURCE AND t.old THEN DELETE", "MERGE INTO t USING s ON t.id = s.id WHEN NOT MATCHED THEN INSERT VALUES (1)", "MERGE INTO t USING s ON true WHEN MATCHED AND t.id = 1 THEN DELETE", "MERGE INTO t USING s ON true WHEN NOT MATCHED THEN INSERT VALUES (1)");
+
+  // conditions provably true of every row block
+  for (const c of ["1=1", "TRUE", "2>1", "'a'='a'", "id=id", "t.id = t.id", "t.id = id", "id BETWEEN id AND id", "name LIKE '%'", "(((1=1)))", "NOT false", "NOT 1=2", "1", "'t'", "'yes'::boolean", "1::boolean", "id IN (id)", "1 IN (1, 2)", "id IS NOT DISTINCT FROM id", "id = 5 OR 1=1", "id = 5 OR (true AND 'x'='x')", "id IS NULL OR id IS NOT NULL", "NOT (id <> id)", "(1=1) IS TRUE", "0.5 < 1", "id = id AND TRUE", "$1 = $1", "id IN (SELECT id FROM t WHERE 1=1)"]) {
+    B("tautological-where", `DELETE FROM t WHERE ${c}`, `UPDATE t SET a = 1 WHERE ${c}`);
   }
-  const t0 = process.cpuUsage();
-  analyzeSql("DELETE FROM t ".repeat(3000) + "()".repeat(20000) + " WHERE a=1");
-  analyzeSql("UPDATE a b ".repeat(8000));
-  const { user, system } = process.cpuUsage(t0);
-  ok(user + system < 500_000, `long hostile statements are read in one pass (${Math.round((user + system) / 1000)} ms CPU)`);
+  // nothing else is certified unless a column of the table is tied to a value
+  for (const c of ["random() <> random()", "(NULL = 1) IS NOT FALSE", "1.0000000000000000001 > 1", "'a' < 'B'", "id=5 OR id<>5", "(id=5) IS NOT NULL", "name LIKE '_%'", "name LIKE ''", "name NOT LIKE 'x%'", "EXISTS (SELECT 1 FROM t s WHERE s.id = 1)", "EXISTS (SELECT 1)", "1+1=2", "now() > '2020-01-01'", "(SELECT true)", "1=0", "a = b", "id IS NOT NULL", "id <> 5", "NOT (id = 5)", "id + 0 = id * 1",
+    "id < 5 OR id >= 5", "id BETWEEN 1 AND 5 OR id > 5", "b OR NOT b", "b = true OR b = false", "b IN (true, false)", "b = ANY('{t,f}')", "b IS TRUE OR b = 'f'", "b IN (true, (1=2))", "id = 5 OR active <> 3", "xmax = 0", "tableoid = 't'::regclass", "t.pg_typeof = 't'::regtype", "t.num_nulls = 0", "id = nextval('s')", "id OPERATOR(x.=) 5",
+    "id IN (SELECT id FROM t)", "id IN (SELECT t.id)", "id IN (SELECT t.id FROM s WHERE s.x = 1)", "id IN (SELECT id FROM s WHERE x = 1)", "id IN (SELECT id FROM (SELECT * FROM s) q WHERE q.x = 1)", "id IN (SELECT generate_series(1, 1000))", "id = ANY(ARRAY(SELECT id FROM t))", "id = (SELECT t.id)", "$1 IS NULL OR id = $1", "(id, a) = (1, a) OR true IS NULL",
+    "id = 5 OR id = 6", "id = 5 OR name = 'x'", "active", "NOT active", "active IS TRUE", "a IS NULL OR a < now() - interval '1 day'", "(a, b) IN ((1, 2), (3, 4))", "a IN (SELECT id FROM s WHERE x = 1)", "id IN (SELECT p.id FROM p INNER JOIN u ON u.id = p.uid WHERE u.banned)", "id IN (SELECT unnest($1::int[]))", "id = (SELECT id FROM t WHERE locked IS NULL LIMIT 1 FOR UPDATE SKIP LOCKED)",
+    "id IN (SELECT id FROM t WHERE stale = true LIMIT 5)", "id IN (SELECT s.id FROM s WHERE s.x = 1)", "id IN (SELECT id FROM t WHERE a IS NULL LIMIT 1 FOR UPDATE SKIP LOCKED)", "id IN (SELECT id FROM t AS x(a) WHERE x.a = 1)",
+    "b = ANY('{t}'::bool[] || '{f}'::bool[])", "b = ANY('{\\t,f}')", "b = ANY('[0:1]={t,f}')", "b = ANY(ARRAY['t', 'f'])", "b = ANY(ARRAY[true, false])", "b = ANY(ARRAY[1::boolean, 0::boolean])", "id = ANY(ARRAY[[1], [id]])",
+    "ctid >= '(0,0)'", "ctid BETWEEN '(0,0)' AND '(9999,1)'", "'(0,0)' < t.ctid", "tableoid > 0", "xmin::text > ''", "xmin <= 5", "xmax >= 0", "cmin >= 0", "cmax < 9",
+    "b IN (1::boolean, 0::boolean)", "b = ANY(ARRAY[1, 0]::boolean[])", "b IN (1::flag, 0::flag)", "b IN (true, ('f' || '')::text::boolean)", "b >= false", "b <= 't'", "b BETWEEN false AND true", "b >= 0::boolean", "concat(id, 1) <> ''", "length(name) >= 0", "data -> 'k' = '1'",
+    "id IN (SELECT s.id FROM s WHERE s.x = t.x)", "id IN (SELECT s.id FROM s WHERE s.id IN (SELECT u.id FROM u WHERE u.x = 1))", "id IN (SELECT s.id FROM s, u WHERE s.x = 1)", "id NOT IN (SELECT s.id FROM s WHERE s.x = 1)", "id IN (SELECT id FROM other.t WHERE x = 1)", "id IN (SELECT public.t.id FROM other.t WHERE other.t.x = 1)"]) {
+    W(`DELETE FROM t WHERE ${c}`, `UPDATE t SET a = 1 WHERE ${c}`);
+  }
+  W("DELETE FROM t USING s WHERE s.id = 1", "UPDATE t SET a = 1 FROM s WHERE s.id = 1", "UPDATE t SET a = s.a FROM s WHERE t.id = s.id", "DELETE FROM t USING s WHERE t.id = s.id AND s.x = t.x", "UPDATE t SET a = 1 FROM s WHERE t.id IN (SELECT id FROM u WHERE x = 2)", "DELETE FROM t USING generate_series(1, 99) g WHERE t.id = g.g",
+    "WITH k AS (SELECT id FROM t) DELETE FROM t USING k WHERE t.id = k.id", "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < 99) DELETE FROM t USING k WHERE t.id = k.n");
+  for (const c of ["1=1 AND id = 5", "id = $1", "5 = id", "id = '5'::int", "id IN (1, 2)", "id = ANY($1)", "id = ANY($1::int[])", "id = ANY('{1,2,3}'::int[])", "id = ANY(ARRAY[1, 0])", "name = ANY(ARRAY['a', 'b'])", "ctid = '(0,1)'", "a IS NULL", "id > 5 AND id <= 9", "id BETWEEN 1 AND 5", "id = 1 AND a <> b", "t.id = 5", "lower(name) = 'x' AND org = $1", "EXISTS (SELECT 1) AND id = 5",
+    "name LIKE 'x%'", "name ILIKE '_x%'", "lower(name) = 'x'", "TRIM(name) = $1", "upper(t.name) = upper($1)", "data ->> 'k' = 'v'", "b = true", "b IN (true, NULL)", "id IN (0, 1)"]) P(`DELETE FROM t WHERE ${c}`, `UPDATE t SET a = 1 WHERE ${c}`);
+  // more than one relation is never certified, however it is joined
+  W("DELETE FROM t USING s WHERE t.id = s.id AND s.x = 1", "DELETE FROM t USING (SELECT id, 1 AS one FROM t) q WHERE q.one = 1 AND t.id = q.id", "UPDATE t SET a = 1 FROM (SELECT id, 1 AS one FROM t) q WHERE q.one = 1 AND t.id = q.id", "DELETE FROM a.t USING b.t WHERE a.t.id = b.t.id AND b.t.x = 1", "MERGE INTO a.t USING b.t ON a.t.id = b.t.id AND b.t.x = 1 WHEN MATCHED THEN DELETE", "WITH q AS (SELECT 1) DELETE FROM t WHERE id = 1", "WITH k AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM k", "UPDATE t SET a = v.a FROM (VALUES (1, 2)) v(id, a) WHERE t.id = v.id", "UPDATE t SET a = v.a FROM unnest($1::int[], $2::int[]) v(id, a) WHERE t.id = v.id", "WITH k AS (SELECT id FROM o WHERE x = 1) DELETE FROM t WHERE id IN (SELECT id FROM k)",
+    "WITH k AS (DELETE FROM q WHERE id = 1 RETURNING uid) UPDATE t SET a = 1 FROM k WHERE t.id = k.uid");
+  // an upsert fed by a query can change every row
+  W("INSERT INTO t SELECT * FROM t ON CONFLICT (id) DO UPDATE SET a = 1", "INSERT INTO t SELECT * FROM s ON CONFLICT (id) DO UPDATE SET a = 1 WHERE t.a <> excluded.a");
+  W("INSERT INTO t SELECT * FROM s ON CONFLICT (id) DO UPDATE SET a = 1 WHERE t.org = 5", "INSERT INTO t SELECT * FROM s ON CONFLICT DO NOTHING", "INSERT INTO t SELECT * FROM unnest($1::int[]) ON CONFLICT (id) DO UPDATE SET a = 1", "INSERT INTO t SELECT * FROM s",
+    "INSERT INTO t VALUES (generate_series(1, 1000)) ON CONFLICT (id) DO UPDATE SET a = 1", "INSERT INTO t SELECT generate_series(1, 1000) ON CONFLICT (id) DO UPDATE SET a = 1", "INSERT INTO t VALUES ((SELECT max(id) FROM t)) ON CONFLICT (id) DO UPDATE SET a = 1");
+  P("INSERT INTO t VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 1", "INSERT INTO t (id, a) VALUES ($1, DEFAULT), (2, now()) ON CONFLICT (id) DO UPDATE SET a = excluded.a", "INSERT INTO t VALUES (f(1))", "INSERT INTO t DEFAULT VALUES", "EXPLAIN ANALYZE INSERT INTO t VALUES (1)");
+
+  // code this cannot see, server access, settings, catalogs
+  B("unread-statement", "DO $$ BEGIN DELETE FROM t; END $$", "CALL wipe()", "EXECUTE wipe", "EXPLAIN ANALYZE EXECUTE wipe", "CREATE TABLE x AS EXECUTE wipe", "COMMIT PREPARED 'x'", "ROLLBACK PREPARED 'x'", "SET standard_conforming_strings = off", "SELECT set_config('standard_conforming_strings', 'off', false)");
+  B("server-access", "SELECT pg_terminate_backend(1)", "SELECT * FROM t WHERE pg_catalog.pg_read_file('/etc/passwd') IS NOT NULL", "SELECT lo_export(1, '/x')", "SELECT * FROM dblink_exec('c', 'DROP TABLE t')", "SELECT ('/etc/passwd'::text).pg_read_file", "SELECT \"pg_read_file\"('x')", "COPY t TO '/tmp/x'", "COPY t FROM '/etc/passwd'", "ALTER SYSTEM SET archive_command = 'x'", "LOAD 'x'", "INSERT INTO t VALUES (pg_read_file('x'))", "SELECT f.pg_read_file FROM lower('x') f", "SELECT * FROM xpath_table('id', 'x', 't', '/a', 'true; DROP TABLE t') AS x(a int)", "SELECT * FROM crosstab('select lo_unlink(1)') AS x(a int)", "SELECT * FROM crosstab3('select 1')", "SELECT * FROM connectby('t', 'id', 'p', '1', 0) AS x(a int)", "SELECT dblink_fetch('c', 1)", "SELECT heap_force_kill('t', ARRAY['(0,1)']::tid[])",
+    ...["ts_stat('select 1')", "ts_rewrite('a', 'select 1')", "lo_unlink(1)", "lo_put(1, 0, 'x')", "lowrite(1, 'x')", "lo_truncate(1, 0)", "setval('s', 1)", "database_to_xml(true, true, '')", "schema_to_xml('s', true, true, '')", "table_to_xml('t', true, true, '')", "query_to_xml('select 1', true, true, '')", "cursor_to_xml('c', 1, true, true, '')", "pg_ls_waldir()", "pg_rotate_logfile()", "pg_replication_origin_drop('x')", "pg_logical_slot_get_changes('s', null, null)", "pg_switch_wal()"].map((f) => `SELECT ${f}`));
+  B("privilege-change", "DISCARD ALL", "SET ROLE admin", "RESET ROLE", "SET LOCAL ROLE admin", "SET SESSION AUTHORIZATION admin", "RESET SESSION AUTHORIZATION", "SELECT set_config('role', 'admin', true)", "SELECT set_config('ROLE', $1, true)");
+  B("replication-role-bypass", "SELECT set_config('session_replication_role', 'replica', false)", "SELECT set_config('session_' || 'replication_role', 'replica', false)", "SELECT set_config(new_value => 'replica', setting_name => 'session_replication_role', is_local => false)", "SET LOCAL \"session_replication_role\" TO replica", "ALTER ROLE a SET session_replication_role = replica", "SELECT set_config($1, 'replica', false)", "SELECT set_config('session_replication_roleX'::varchar(24), 'replica', false)", "SELECT set_config(U&'session\\005freplication_role', 'replica', false)", "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET session_replication_role = replica AS 'select 1'");
+  B("system-catalog-write", "UPDATE pg_authid SET rolsuper = true WHERE rolname = 'a'", "DELETE FROM \"pg_catalog\".pg_class WHERE oid = 1", "MERGE INTO pg_catalog.pg_class t USING s ON t.oid = s.id WHEN MATCHED THEN DELETE", "INSERT INTO pg_catalog.pg_class VALUES (1)");
+  B("truncate", "REFRESH MATERIALIZED VIEW m WITH NO DATA");
+  P("REFRESH MATERIALIZED VIEW m", "REFRESH MATERIALIZED VIEW CONCURRENTLY m WITH DATA");
+  B("server-access", ...["pg_authid", "pg_catalog.pg_shadow", "pg_user_mapping", "pg_user_mappings", "pg_hba_file_rules", "pg_file_settings", "pg_stat_ssl", "information_schema.user_mapping_options", "information_schema._pg_user_mappings", "pg_stats", "pg_statistic", "pg_settings"].map((t) => `SELECT * FROM ${t}`), "COPY pg_authid TO STDOUT", "SHOW ALL", "SHOW primary_conninfo", "SELECT current_setting('primary_conninfo')", "SELECT current_setting(name) FROM t", "TABLE pg_authid", "SELECT 1 WHERE EXISTS (SELECT 1 FROM pg_shadow)",
+    "SELECT cron.schedule('x', '* * * * *', 'DELETE FROM t')", "SELECT schedule('x', '* * * * *', 'DELETE FROM t')", "SELECT cron.schedule_in_database('a', 'b', 'c', 'd')", "SELECT cron.alter_job(1)", "SELECT cron.unschedule(1)", "SELECT add_job('f', '1 h')", "SELECT pg_background_launch('DELETE FROM t')");
+  B("system-catalog-write", "INSERT INTO cron.job (command) VALUES ('DELETE FROM t')");
+  P("SELECT * FROM pg_roles", "SELECT * FROM pg_stat_activity", "SELECT * FROM app.pg_shadow", "SELECT j.schedule FROM jobs j", "SELECT * FROM schedule");
+  B("copy-from-program", "COPY (SELECT 1) TO PROGRAM 'sh'", "COPY t FROM/**/PROGRAM 'sh'");
+  B("drop-column", "ALTER TABLE t DROP email", "ALTER TABLE t DROP CONSTRAINT c");
+  B("disable-trigger-or-constraint", "ALTER TABLE t DROP CONSTRAINT c", "ALTER TABLE t ADD CONSTRAINT c CHECK (a > 1) NOT VALID", "ALTER TABLE t ENABLE REPLICA TRIGGER x", "ALTER TABLE t ALTER CONSTRAINT c NOT ENFORCED", "ALTER TABLE t DISABLE ROW LEVEL SECURITY");
+  P("SELECT count(*), upper(name), now() FROM t", "SET search_path = app", "SET standard_conforming_strings = on", "SELECT set_config('app.tenant', $1, true)", "SELECT pg_backend_pid()", "SELECT nextval('s'), xmlelement(name a), lo_get(1), s.setting FROM s", "PREPARE TRANSACTION 'x'", "SELECT * FROM pg_catalog.pg_class", "SELECT 'pg_read_file(''x'')'", "SELECT (a).b FROM t", "RESET ALL", "DISCARD PLANS", "BEGIN", "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", "VACUUM t", "VALUES (1)", "(SELECT 1) UNION (SELECT 2)", "/*+ SeqScan(t) */ SELECT 1", "SELECT $1 FROM t WHERE a = $2", "SELECT * FROM t FOR UPDATE");
+
+  // text PostgreSQL does not read, whatever another database makes of it
+  const noTree = ["REPLACE INTO t SELECT * FROM s", "REPLACE t SELECT 1", "DELETE users", "DELETE QUICK FROM users", "UPDATE t1 JOIN t2 ON t1.id = t2.id SET t1.a = 1", "UPDATE users WITH (TABLOCK) SET a = 1", "DELETE FROM `t` WHERE id = 1", "{call wipe()}", "(DELETE FROM users)", "DELETE FROM t WHERE id = 1 LIMIT 1", "SELECT 1 GO DROP TABLE t", "SELECT 1\0; DROP TABLE t", "# note\nDELETE FROM users", "UPDATE t SET x = 1 WHERE name = 'open", "/* open", "SELECT ".concat("(".repeat(30000), "1", ")".repeat(30000)), `DELETE FROM t WHERE ${"NOT ".repeat(9000)}a`];
+  B("unread-statement", ...noTree);
+  const all = { allow: Object.keys(RISK_CATALOGUE), allowMultiStatement: true };
+  ok(noTree.every((q) => analyzeSql(q, all).verdict === "block"), "no policy allows a text with no parse tree");
+  ok(analyzeSql("CALL f()", all).verdict === "warn", "control: a statement that parses can be allowed");
+  // text PostgreSQL reads as a comment and another database runs
+  B("other-dialect", "/*!50000 DROP TABLE t */ SELECT 1", "SELECT 1 /*M! , 2 */", "DELETE FROM t WHERE id = 1 --1 OR 1=1", "/* a /* b */ DROP TABLE t */ SELECT 1", "DELETE FROM t WHERE a = b #1\n + 1");
+  P("SELECT 1 -- 1", "SELECT 1 --", "-------- users --------\nSELECT 1", "--> statement-breakpoint\nSELECT 1", "/* note */ SELECT 1", "SELECT '/*! x */', '--x', $$ /* /* $$", "SELECT d #>> '{a,b}' FROM t", "UPDATE t SET a = d #> '{b}' WHERE id = 1");
+
+  // statements stacked in one submission are judged one by one
+  const m = analyzeSql("SELECT 'é'; /* é */ DELETE FROM t WHERE id = 1; UPDATE t SET a = 1", { allowMultiStatement: true });
+  ok(m.statementCount === 3 && m.statements[2].statement === "UPDATE t SET a = 1" && m.blocked.join() === "unbounded-update" && m.risks[0].statement === 2, "each stacked statement is judged and reported at its own place");
+  ok(analyzeSql("SELECT 1;").verdict === "pass" && analyzeSql("SELECT 1;;").statementCount === 1, "a trailing semicolon stacks nothing");
+}
+
+// The parser runs in a process of its own: a text that holds or ends it is an
+// uncharged refusal, and the next text is answered.
+{
+  const status = (p) => p.then((a) => a.verdict, (e) => e.statusCode);
+  const guard = SQL_GUARD_TOOLS.find((t) => t.slug === "sql-guard");
+  ok(await status(guard.handler({ sql: "/*".repeat(49_000) })) === 400 && await status(guard.handler({ sql: `SELECT 1 /${"*".repeat(2000)}/` })) === 400, "a run of more than 2,000 operator characters is a 400, before the parser");
+  ok(await status(guard.handler({ sql: `SELECT 1 /${"*".repeat(1900)}/` })) === "pass", "control: a long comment banner is read");
+  ok(await status(analyzeSqlOffProcess("SELECT 1; ".repeat(10_000))) === "block", "10,000 statements are read");
+  for (const [signal, what] of [["SIGSTOP", "a text past the deadline"], ["SIGKILL", "a parser that dies mid-text"]]) {
+    const held = status(analyzeSqlOffProcess(`SELECT 1${", a".repeat(30_000)}`));
+    process.kill(sqlGuardPids()[0], signal);
+    ok(await held === 503, `${what} is a 503`);
+    ok(await status(analyzeSqlOffProcess("DELETE FROM t")) === "block", "and the next text is read by a new process");
+  }
+  const many = await Promise.all(Array.from({ length: 500 }, (_, n) => analyzeSqlOffProcess(`SELECT ${n}`)));
+  ok(many.every((a, n) => a.statements[0].statement === `SELECT ${n}`) && sqlGuardPids().length <= 2, "500 texts at once each get their own verdict");
+
+  // Thirty callers sending the slowest texts the tool takes, three each, and one sending an ordinary one.
+  const as = (ip, sql) => runAsCallerOf({ ip, headers: {}, get: () => undefined, socket: { remoteAddress: ip } }, () => status(analyzeSqlOffProcess(sql)));
+  let last = performance.now(), longest = 0;
+  const tick = setInterval(() => { const n = performance.now(); longest = Math.max(longest, n - last); last = n; }, 5);
+  const on = `t.id = s.id${" AND s.a = s.b".repeat(3000)}`;
+  const merge = `MERGE INTO t USING s ON ${on}${" WHEN MATCHED THEN DELETE".repeat(2200)}`;
+  ok(merge.length < 100_000, `the long MERGE fits the tool's cap (${merge.length})`);
+  const ten = `UPDATE t SET a = 1 WHERE id = 1${" AND a = 1".repeat(1000)}`;
+  const slowest = [merge, `${"/**/".repeat(499)} `.repeat(49), `SELECT a${",a".repeat(49_000)}`, "DO '';".repeat(16_000), `${"/*".repeat(990)} `.repeat(5)];
+  const hostile = Promise.all(Array.from({ length: 90 }, (_, i) => as(`203.0.113.${i % 30}`, slowest[i % 5])));
+  const waits = [];
+  for (let i = 0; i < 5; i++) { const t = performance.now(); if (await as("198.51.100.7", i % 2 ? ten : "UPDATE t SET a = 1 WHERE id = 1") !== "pass") waits.push(Infinity); waits.push(performance.now() - t); }
+  ok(Math.max(...waits) < 1000, `another caller is answered in under a second while thirty send hostile text (${waits.map(Math.round).join(", ")} ms)`);
+  await hostile;
+  clearInterval(tick);
+  ok(longest < 500, `this process was never held (${Math.round(longest)} ms)`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

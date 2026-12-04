@@ -87,6 +87,7 @@
     "js-yaml": "^5.5.0",
     "jsdom": "^31.0.1",
     "jsqr": "^1.4.0",
+    "libpg-query": "18.3.0",
     "marked": "^18.3.0",
     "mppx": "0.22.3",
     "music-metadata": "^12.8.1",
