@@ -1,5 +1,5 @@
 import { repoUrl } from "./repo-link.js";
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { INTEGRATIONS, ADAPTER_CONFIG } from "./integration-pages.js";
 
 // /docs/adapters is the docs section's index of the framework adapters. Each
@@ -56,7 +56,7 @@ export function adapterDocsIndex(baseUrl) {
   .ml-ad-card{background:var(--card);border:1px solid var(--hairline);padding:1.5rem 1.6rem;text-decoration:none;color:var(--ink);transition:border-color var(--dur-fast);display:block}
   .ml-ad-card:hover{border-color:var(--accent)}`;
 
-  const crumbs = breadcrumbTrail(baseUrl, [["Home", "/"], ["Docs", "/docs"], ["Adapters", "/docs/adapters"]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Docs", "/docs"], ["Adapters", "/docs/adapters"]]);
   const body = `
   <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
     ${crumbs.nav}

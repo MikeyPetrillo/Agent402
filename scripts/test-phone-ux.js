@@ -438,6 +438,21 @@ document.addEventListener('DOMContentLoaded',function(){
     await p.close();
   }
   {
+    // Every in-page link on /start lands its target below the sticky bar.
+    const p = await open("/start");
+    const ids = await p.evaluate(() => [...new Set([...document.querySelectorAll('main a[href^="#"]')].map((a) => a.getAttribute("href").slice(1)).filter(Boolean))]);
+    const hidden = [];
+    for (const id of ids) {
+      await p.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+      await p.locator(`main a[href="#${id}"]`).first().evaluate((a) => a.click());
+      await p.waitForFunction(() => { const y = scrollY, w = window; const still = w.__y === y; w.__y = y; return still && y > 0; }, null, { polling: 200, timeout: 5000 }).catch(() => {});
+      const r = await p.evaluate((i) => ({ top: document.getElementById(i)?.getBoundingClientRect().top ?? -1, bar: document.querySelector('nav[aria-label="Main"]').getBoundingClientRect().bottom }), id);
+      if (r.top < r.bar) hidden.push(`#${id} at ${Math.round(r.top)} under ${Math.round(r.bar)}`);
+    }
+    ok(ids.includes("phone") && hidden.length === 0, `/start at 375 px: each of ${ids.length} in-page links lands below the sticky bar (${hidden.join(", ") || "none hidden"})`);
+    await p.close();
+  }
+  {
     // The phone walkthrough video: under the phone card, nothing but its poster
     // loads before a tap, captions on, never autoplays (reduced motion too).
     const ctx = await browser.newContext({ viewport: { width: 375, height: 900 }, hasTouch: true, reducedMotion: "reduce" });

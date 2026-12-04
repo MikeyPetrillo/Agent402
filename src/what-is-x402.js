@@ -12,7 +12,7 @@
 // and the adoption table is the live leaderboard snapshot's top rows.
 import { siteOrgLd } from "./site-org.js";
 import { GUIDE_SITE_NAME, GUIDE_EXPLAINERS, guideLink } from "./ask402-links.js";
-import { ledgerShell, ledgerFooterCompact, esc, fmtNum, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, fmtNum, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { serveSellerRow } from "./listing-text.js";
 import { RAILS } from "./rails.js";
 import { CAIP2_NAMES } from "./stats.js";
@@ -122,10 +122,7 @@ export function whatIsX402Page(baseUrl, { stats, leaderboardSnapshot } = {}) {
   const windowLabel = leaderboardSnapshot?.windowLabel || "7d";
 
   const orgLd = siteOrgLd(baseUrl);
-  const breadcrumbLd = { "@type": "BreadcrumbList", itemListElement: [
-    { "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` },
-    { "@type": "ListItem", position: 2, name: "What is x402 and MPP", item: canonical },
-  ] };
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["What is x402 and MPP", "/what-is-x402"]]);
   const articleLd = { "@type": "TechArticle", "@id": `${canonical}#article`, headline: title, description, inLanguage: "en", publisher: { "@id": `${baseUrl}/#organization` }, author: { "@id": `${baseUrl}/#organization` }, mainEntityOfPage: canonical, about: [{ "@type": "Thing", name: "x402" }, { "@type": "Thing", name: "Machine Payments Protocol" }, { "@type": "Thing", name: "Agentic payments" }] };
   const termsLd = { "@type": "DefinedTermSet", "@id": `${canonical}#terms`, name: "Agentic payment terms", hasDefinedTerm: [
     { "@type": "DefinedTerm", name: "x402", description: "An open payment protocol built on the HTTP 402 Payment Required status code. A client requests a resource, receives a price and payment terms, signs a stablecoin authorization, and the same request completes." },
@@ -172,9 +169,7 @@ table{border-collapse:collapse;width:100%}
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;">
-      <a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">what is x402 and mpp</span>
-    </nav>
+    ${crumbs.nav}
     <div class="wx-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
       <div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.94;margin:0 0 24px;color:var(--ink);">How <span style="color:var(--accent);">x402</span> settles a paid request</h1>
@@ -307,7 +302,7 @@ ${ledgerFooterCompact()}`;
     baseUrl,
     activePath: "/what-is-x402",
     article: articleDates("/what-is-x402"),
-    jsonLd: [orgLd, breadcrumbLd, articleLd, termsLd, faqLd],
+    jsonLd: [orgLd, crumbs.ld, articleLd, termsLd, faqLd],
     extraCss,
     body,
   });

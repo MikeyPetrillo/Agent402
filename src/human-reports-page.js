@@ -11,7 +11,7 @@ import { sampleLinkFor, SAMPLES } from "./sample-reports.js";
 // A long unbroken input (a token mint, a wallet) shows as head…tail in the
 // samples list, so it never breaks mid-string; the sample page shows it whole.
 const shortInput = (v) => (/^\S{25,}$/.test(String(v)) ? `${String(v).slice(0, 6)}…${String(v).slice(-4)}` : String(v));
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNavFromLd, sepRowCss } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNavFromLd, breadcrumbTrail, HOME_CRUMB, sepRowCss } from "./ledger-chrome.js";
 import { monitorMapJson } from "./report-upgrade.js";
 import { priceUsdFor } from "./report-tiers.js";
 import { INSIDER_TIERS, INSIDER_DEFAULT_DAYS } from "./tools/insider-flow-kit.js";
@@ -153,8 +153,10 @@ export function humanReportsPage(baseUrl) {
   // one. `data-price` also lets the tier buttons update it without a reload.
   const usd = (cents) => (cents % 100 === 0 ? `$${cents / 100}` : `$${(cents / 100).toFixed(2)}`);
   const buyBtn = (kind, key, label) => `<button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;margin-top:12px" data-buy="${esc(kind)}" data-price-for="${esc(kind)}">${esc(label)} <span class="bprice">${usd(R[key].price)}</span></button>`;
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Reports", "/reports"]]);
   const body = `
 <div class="wrap">
+  ${crumbs.nav}
   <div id="checkout-note" hidden class="note" style="margin:0 0 18px;padding:12px 16px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);">
     Checkout canceled, the card was not charged. Pick a report below whenever you are ready. Every price is on its button.
   </div>
@@ -307,7 +309,7 @@ ${ledgerFooterCompact()}
     title: "Agent402 Reports: research, 13F, insider flow, audits",
     description: `Cited reports, $${cardLo} to $${cardHi} by card or $${agentLo} to $${agentHi} per call for an agent: deep research, company dossiers, fund 13F, insider flow and more.`,
     canonical: `${baseUrl}/reports`, baseUrl, activePath: "/reports", extraCss: REPORTS_CSS, body,
-    jsonLd: { "@context": "https://schema.org", "@type": "ItemList", "@id": `${baseUrl}/reports#products`, name: "Agent402 reports", itemListElement: Object.entries(R).map(([key, p], i) => ({ "@type": "ListItem", position: i + 1, item: { "@type": "Product", name: p.label, image: `${baseUrl}/tools/${p.slug}/card.png`, url: `${baseUrl}/reports`, brand: { "@type": "Brand", name: "Agent402" }, offers: { "@type": "Offer", price: (p.price / 100).toFixed(2), priceCurrency: "USD", availability: "https://schema.org/InStock", url: `${baseUrl}/reports`, seller: { "@type": "Organization", name: "Havok Holdings LLC" } } } })) },
+    jsonLd: [crumbs.ld, { "@context": "https://schema.org", "@type": "ItemList", "@id": `${baseUrl}/reports#products`, name: "Agent402 reports", itemListElement: Object.entries(R).map(([key, p], i) => ({ "@type": "ListItem", position: i + 1, item: { "@type": "Product", name: p.label, image: `${baseUrl}/tools/${p.slug}/card.png`, url: `${baseUrl}/reports`, brand: { "@type": "Brand", name: "Agent402" }, offers: { "@type": "Offer", price: (p.price / 100).toFixed(2), priceCurrency: "USD", availability: "https://schema.org/InStock", url: `${baseUrl}/reports`, seller: { "@type": "Organization", name: "Havok Holdings LLC" } } } })) }],
   });
 }
 

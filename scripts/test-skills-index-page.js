@@ -144,7 +144,7 @@ ok(html.includes(">failed<"), "illustrative table shows a real failed-step statu
 
 // --- structured data -----------------------------------------------------------
 ok(html.includes('"@type":"Organization"'), "Organization JSON-LD present");
-ok(html.includes('"@type":"BreadcrumbList"'), "BreadcrumbList JSON-LD present, Agent402 → Our tools → Skill packs");
+ok(html.includes('"@type":"BreadcrumbList"'), "BreadcrumbList JSON-LD present, Home → Tools → Skill packs");
 ok(html.includes('"@type":"CollectionPage"'), "CollectionPage JSON-LD present");
 ok(html.includes('"@type":"SoftwareApplication"') && html.includes('"@type":"AggregateOffer"'), "SoftwareApplication + AggregateOffer JSON-LD present");
 {
@@ -171,7 +171,7 @@ ok(html.includes('"@type":"ItemList"'), "ItemList JSON-LD present for the 6 flag
 // --- tab strip + breadcrumb ----------------------------------------------------
 ok(html.includes(">Skill packs<") && html.includes("border-bottom:2px solid var(--accent)"), "tab strip marks Skill packs as the active tab");
 ok(html.includes('href="/tools"') && html.includes('href="/marketplace/tools"'), "tab strip links to Tools and the all-indexed-tools escape hatch");
-ok(/agent402.*our tools.*skill packs/is.test(html.split("<header")[1]?.slice(0, 500) || ""), "breadcrumb reads agent402 / our tools / skill packs");
+ok(/>Home<.*>Tools<.*Skill packs/s.test(html.split("<header")[1]?.slice(0, 500) || ""), "breadcrumb reads Home / Tools / Skill packs");
 
 // --- copy hygiene -----------------------------------------------------------
 ok(!html.includes("—"), "no em dashes anywhere in the page copy");

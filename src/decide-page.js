@@ -5,7 +5,7 @@
 // read from the decide config (src/decide/config.js), never typed here, so
 // the page cannot drift from what the 402 charges. Rendered only when the
 // decide tools are in the catalog (the route 404s otherwise).
-import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { decideConfig } from "./decide/config.js";
 import { x402RailsFor } from "./rails.js";
 
@@ -64,10 +64,7 @@ export function decidePage(baseUrl, catalog) {
     { q: "What does running a plan cost?", a: `Our tools at list price. Outside tools at the seller's price plus a ${c.resaleMarginPct}% markup: we buy the result from the seller and sell it to you.${execPaidOn} Spend stops at your budget, fallbacks run in order, and a run where no step succeeds is not charged on x402. The separate route-and-execute call (/api/route/execute) charges one flat price per tier instead, which covers the seller's price up to that tier's limit. On either path the buyer pays; the seller is paid its own price and is never charged.` },
   ];
   const faqLd = { "@type": "FAQPage", mainEntity: faqs.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) };
-  const breadcrumbLd = { "@type": "BreadcrumbList", itemListElement: [
-    { "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` },
-    { "@type": "ListItem", position: 2, name: "Decide", item: canonical },
-  ] };
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Decide", "/decide"]]);
   const productLd = { "@type": "Product", name: "Agent402 Decide", description, url: canonical,
     offers: { "@type": "AggregateOffer", priceCurrency: "USD", lowPrice: String(p.quick), highPrice: String(p.full), offerCount: 3 } };
 
@@ -101,9 +98,7 @@ export function decidePage(baseUrl, catalog) {
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;">
-      <a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">decide</span>
-    </nav>
+    ${crumbs.nav}
     <div class="dc-hero">
       <div>
         <div class="dc-num">Agent402 Decide</div>
@@ -143,5 +138,5 @@ ${sec(`<div id="connect"><h2 class="dc-h2">Connect.</h2><p class="dc-lede">Three
 ${sec(`<h2 class="dc-h2">Questions.</h2>${faqs.map((f) => `<details style="border-top:1px solid var(--hairline);padding:16px 0;"><summary style="font-weight:600;font-size:var(--fs-lg);cursor:pointer;color:var(--ink);">${esc(f.q)}</summary><p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:10px 0 0;max-width:760px;">${esc(f.a)}</p></details>`).join("")}`, "56px 30px 64px")}
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/decide", extraCss, jsonLd: [breadcrumbLd, productLd, faqLd], body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/decide", extraCss, jsonLd: [crumbs.ld, productLd, faqLd], body });
 }

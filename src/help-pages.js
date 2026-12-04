@@ -9,7 +9,7 @@
 // words. /support lists where each kind of question is answered and links
 // surfaces that exist.
 import { siteOrgRef } from "./site-org.js";
-import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { COMPANY_MAILBOXES } from "./company.js";
 import { REFUND_TERMS_PATH } from "./refund-terms-path.js";
 import { REPO_URL, repoUrl } from "./repo-link.js";
@@ -19,10 +19,10 @@ export const SUPPORT_PATH = "/support";
 
 const P = `font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 14px;`;
 const LINK = `font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--control);padding-bottom:2px;`;
-const header = (crumb, h1, lede) => `
+const header = (crumbNav, h1, lede) => `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;"><a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">${esc(crumb)}</span></nav>
+    ${crumbNav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 18px;color:var(--ink);max-width:900px;">${esc(h1)}</h1>
     <p style="${P}margin:0;">${lede}</p>
   </div>
@@ -41,7 +41,6 @@ const HELP_CSS = `@media (max-width:900px){.hp-2col{grid-template-columns:minmax
 .hp-form{display:flex;gap:10px;flex-wrap:wrap;max-width:820px;margin:0 0 14px;}
 .hp-form input{flex:1 1 320px;min-width:0;font-family:var(--font-mono);font-size:var(--fs-sm);padding:10px 12px;border:1px solid var(--control);background:var(--card);color:var(--ink);}
 .hp-form label{flex:1 0 100%;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);}`;
-const crumbsLd = (baseUrl, name, canonical) => ({ "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` }, { "@type": "ListItem", position: 2, name, item: canonical }] });
 
 /** The clauses of a refund terms document grouped by their section, in the
  *  order the document gives them. */
@@ -64,6 +63,7 @@ export function clausesBySection(doc) {
 export function refundsPage(baseUrl, doc) {
   const canonical = `${baseUrl}${REFUNDS_PATH}`;
   const title = "Refunds on Agent402";
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Refunds", REFUNDS_PATH]]);
   const description = "When a call is charged, when it is not, and how an amount owed back is repaid under the terms, with a lookup for one transaction.";
   const groups = clausesBySection(doc);
   const lookup = section("Check a payment", `
@@ -73,17 +73,18 @@ export function refundsPage(baseUrl, doc) {
         <input type="text" id="hp-tx" name="tx" required autocomplete="off" spellcheck="false">
         <button type="submit" class="btn btn-secondary">Look it up</button>
       </form>`, [["/terms", "Terms of service"], [REFUND_TERMS_PATH, "These rules as data"], [SUPPORT_PATH, "Support"]]);
-  const body = `${header("refunds", "Refunds.", `${esc(String(doc?.governs || "The terms of service govern."))} The paragraphs below are the refund clauses of the <a href="/terms" style="color:var(--ink);">terms of service</a>, word for word.`)}
+  const body = `${header(crumbs.nav, "Refunds.", `${esc(String(doc?.governs || "The terms of service govern."))} The paragraphs below are the refund clauses of the <a href="/terms" style="color:var(--ink);">terms of service</a>, word for word.`)}
 ${lookup}
 ${groups.map((g) => section(g.section, g.clauses.map((c) => `<p style="${P}" data-clause="${esc(String(c.id || ""))}">${esc(c.text)}</p>`).join("\n      "))).join("")}
 ${ledgerFooterCompact()}`;
-  const jsonLd = [crumbsLd(baseUrl, "Refunds", canonical), { "@type": "WebPage", "@id": canonical, name: title, description, publisher: siteOrgRef(baseUrl) }];
+  const jsonLd = [crumbs.ld, { "@type": "WebPage", "@id": canonical, name: title, description, publisher: siteOrgRef(baseUrl) }];
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", extraCss: HELP_CSS, jsonLd, body });
 }
 
 export function supportPage(baseUrl) {
   const canonical = `${baseUrl}${SUPPORT_PATH}`;
   const title = "Support for Agent402";
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Support", SUPPORT_PATH]]);
   const description = "Where to get help with Agent402: service status, a payment or refund lookup, setup guides, security reports and the help address.";
   const mail = (a) => `<a href="mailto:${esc(a)}" style="color:var(--ink);">${esc(a)}</a>`;
   const rows = [
@@ -95,9 +96,9 @@ export function supportPage(baseUrl) {
     ["A security report", `<p style="${P}">Use a private advisory on GitHub, or email ${mail(COMPANY_MAILBOXES.security)}. The security page has the scope and what to expect.</p>`, [["/security", "Security"]]],
     ["Anything else", `<p style="${P}">Email ${mail(COMPANY_MAILBOXES.operator)} for support, billing, legal and abuse reports. The company page lists every contact.</p>`, [["/company#contact", "Contact"]]],
   ];
-  const body = `${header("support", "Support.", "Where each kind of question is answered, and how to reach us.")}
+  const body = `${header(crumbs.nav, "Support.", "Where each kind of question is answered, and how to reach us.")}
 ${rows.map(([h, inner, links]) => section(h, inner, links)).join("")}
 ${ledgerFooterCompact()}`;
-  const jsonLd = [crumbsLd(baseUrl, "Support", canonical), { "@type": "ContactPage", "@id": canonical, name: title, description, publisher: siteOrgRef(baseUrl) }];
+  const jsonLd = [crumbs.ld, { "@type": "ContactPage", "@id": canonical, name: title, description, publisher: siteOrgRef(baseUrl) }];
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", extraCss: HELP_CSS, jsonLd, body });
 }

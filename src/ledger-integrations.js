@@ -1,7 +1,7 @@
 // Machine Ledger — Integrations page
 // Every published package (one row per /integrations/<slug> page), shared code example, CTA, compact footer.
 
-import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { INTEGRATIONS, NO_WALLET_NOTE, CREDITS_HELD } from "./integration-pages.js";
 import { listedPlatformIntegrations } from "./platform-integrations.js";
 
@@ -32,7 +32,7 @@ export function ledgerIntegrationsPage(baseUrl) {
     name: title,
     url: canonical,
     description,
-    isPartOf: { "@type": "WebSite", name: "Agent402.Tools", url: baseUrl },
+    isPartOf: { "@id": `${baseUrl}/#website` },
   };
 
   const extraCss = `
@@ -41,9 +41,11 @@ export function ledgerIntegrationsPage(baseUrl) {
   .ml-adapter-row code { white-space: normal !important; overflow-wrap: anywhere; justify-self: start; }
 }`;
 
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Integrations", "/integrations"]]);
   const body = `
   <!-- HEAD -->
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 30px;">
+    ${crumbs.nav}
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:14px;">$ GET /integrations</div>
     <h1 class="ml-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;">Integrations</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;">Packages that turn the catalog into native tool objects for your stack, with payment handled underneath: proof-of-work for free tools, x402 or MPP for paid ones, or ${CREDITS_HELD}. Each package has its own page with the install line, a working example and how it pays. New to the protocols? Start with <a href="/learn" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">the explainers</a>.</p>
@@ -97,5 +99,5 @@ import { agent402Tools } from "agent402-function-calling";
 
   ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd, extraCss, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss, body });
 }

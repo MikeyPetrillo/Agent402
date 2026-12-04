@@ -4,7 +4,7 @@
 // so the page and the API cannot disagree. No price is typed here: prices are
 // on the JSON, read from the catalog.
 import { siteOrgRef } from "./site-org.js";
-import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { WHOLESALE_FAMILIES, WHOLESALE_VERSION, RELIABILITY_DEFINITION, familyTools, wholesaleChargingSentence } from "./wholesale.js";
 import { REFUND_TERMS_PATH } from "./refund-terms-path.js";
 import { ERROR_CODES, ERROR_CODE_SCOPE, ERROR_CODE_NOT_CARRIED } from "./stable-error-code.js";
@@ -45,10 +45,11 @@ export function wholesalePage(baseUrl, catalog = {}, powSlugs = new Set(), { tem
     `<a href="/api/wholesale/${WHOLESALE_VERSION}/${esc(f.id)}" style="color:var(--ink);">${esc(f.id)}</a>`,
   ]));
   const codes = table(["Status", "errorCode", "Carried", "Meaning", "What helps"], ERROR_CODES.map((e) => [String(e.status), CODE(e.code), e.carried ? "yes" : "no", esc(e.meaning), CODE(e.retry)]));
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Wholesale", "/wholesale"]]);
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;"><a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">wholesale</span></nav>
+    ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 18px;color:var(--ink);max-width:900px;">Wholesale tool data.</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">Build a product on these tools: one versioned JSON read per tool family gives each tool's price, the credit to keep with its answers, its measured success rate and latency, and the error codes your integration can branch on. Start at <a href="${esc(index)}" style="color:var(--ink);">${esc(index)}</a>.</p>
   </div>
@@ -61,7 +62,7 @@ ${section("Stability", P(`This is ${CODE(WHOLESALE_VERSION)}. Within it, fields 
 ${ledgerFooterCompact()}`;
   const extraCss = `@media (max-width:900px){.ws-2col{grid-template-columns:minmax(0,1fr)!important}}`;
   const jsonLd = [
-    { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` }, { "@type": "ListItem", position: 2, name: "Wholesale", item: canonical }] },
+    crumbs.ld,
     { "@type": "WebPage", "@id": canonical, name: title, description, publisher: siteOrgRef(baseUrl) },
   ];
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "/wholesale", extraCss, jsonLd, body });

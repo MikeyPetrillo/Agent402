@@ -68,7 +68,7 @@ await page.goto(`${BASE}/start#phone`, { waitUntil: "load" });
 await glide("#phone"); await wait(300);
 cue("Open the Start here page on your phone, at its phone card.");
 await noFigure("phone card"); await wait(1500);
-cue("Tap Add to Claude to open the connector dialog in claude.ai, then choose Continue and Add.");
+cue("Tap Add to Claude to open the connector dialog in claude.ai, then choose Continue, then Confirm and add.");
 poster = (Date.now() - t0) / 1000;
 await noFigure("Add to Claude"); await wait(3200);
 await glide("#phone .st-url", "center"); await wait(900);

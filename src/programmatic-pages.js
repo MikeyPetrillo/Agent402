@@ -33,7 +33,7 @@
 import { monitorSalesEnabled } from "./wind-down.js";
 import { siteOrgRef } from "./site-org.js";
 import { createJsonDocument } from "./json-document.js";
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNavFromLd, breadcrumbLd as sharedBreadcrumbLd, sepRowCss } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNavFromLd, breadcrumbLd as sharedBreadcrumbLd, sepRowCss, HOME_CRUMB } from "./ledger-chrome.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 import { HUMAN_PRODUCTS } from "./human-checkout.js";
 import { INSIDER_TIERS, INSIDER_DEFAULT_DAYS, INSIDER_MAX_DAYS } from "./tools/insider-flow-kit.js";
@@ -591,7 +591,7 @@ function crossLinks(links) {
 // One trail per page, from Home: shell() renders the visible trail from the
 // same list, so the two never differ.
 function breadcrumbLd(baseUrl, trail) {
-  return sharedBreadcrumbLd(baseUrl, [["Home", "/"], ...trail.map((t) => [t.name, t.path])]);
+  return sharedBreadcrumbLd(baseUrl, [HOME_CRUMB, ...trail.map((t) => [t.name, t.path])]);
 }
 
 function productLd(baseUrl, family, name, description, canonical) {
@@ -697,7 +697,7 @@ export function insiderPage({ ticker, data, baseUrl, degraded = false }) {
     title, description, canonical, baseUrl, body, degraded: degraded || !data || entityThin("insider", data),
     jsonLd: [
       datasetLd(baseUrl, { name: `${ticker} Form 4 insider transactions`, description, canonical, modified: teaserLastmod("insider", data) }),
-      breadcrumbLd(baseUrl, [{ name: "Reports", path: "/reports" }, { name: "Insider filings", path: "/reports/insider" }, { name: ticker, path: `/reports/insider/${ticker}` }]),
+      breadcrumbLd(baseUrl, [{ name: "Reports", path: "/reports" }, { name: HUBS.insider.crumb, path: "/reports/insider" }, { name: ticker, path: `/reports/insider/${ticker}` }]),
       productLd(baseUrl, family, `${name} (${ticker})`, `Cited insider flow report on ${name} from SEC Form 4 filings.`, canonical),
     ],
   });
@@ -755,7 +755,7 @@ export function fundPage({ slug, data, baseUrl, degraded = false }) {
     title, description, canonical, baseUrl, body, degraded: degraded || !data || entityThin("fund", data),
     jsonLd: [
       datasetLd(baseUrl, { name: `${name} Form 13F-HR holdings`, description, canonical, modified: teaserLastmod("fund", data) }),
-      breadcrumbLd(baseUrl, [{ name: "Reports", path: "/reports" }, { name: "Fund 13F holdings", path: "/reports/fund" }, { name, path: `/reports/fund/${slug}` }]),
+      breadcrumbLd(baseUrl, [{ name: "Reports", path: "/reports" }, { name: HUBS.fund.crumb, path: "/reports/fund" }, { name, path: `/reports/fund/${slug}` }]),
       productLd(baseUrl, family, name, `Cited 13F portfolio report on ${name}, including what changed last quarter.`, canonical),
     ],
   });
@@ -839,17 +839,19 @@ export function dossierPage({ ticker, data, baseUrl, degraded = false }) {
     title, description, canonical, baseUrl, body, degraded: degraded || !data || entityThin("dossier", data),
     jsonLd: [
       datasetLd(baseUrl, { name: `${name} SEC filing profile`, description, canonical, modified: teaserLastmod("dossier", data) }),
-      breadcrumbLd(baseUrl, [{ name: "Reports", path: "/reports" }, { name: "Company profiles", path: "/reports/dossier" }, { name: ticker, path: `/reports/dossier/${ticker}` }]),
+      breadcrumbLd(baseUrl, [{ name: "Reports", path: "/reports" }, { name: HUBS.dossier.crumb, path: "/reports/dossier" }, { name: ticker, path: `/reports/dossier/${ticker}` }]),
       productLd(baseUrl, family, `${name} (${ticker})`, `Cited due-diligence dossier on ${name} built from SEC filings and live sources.`, canonical),
     ],
   });
 }
 
 // --- hubs -------------------------------------------------------------------
+// `crumb` names the hub in every trail: its own and its pages'.
 const HUBS = {
   insider: {
     title: "Insider buying and selling by ticker: SEC Form 4 filings",
     description: "Free Form 4 insider transaction pages for 100 US public companies: who bought, who sold, how many shares and at what price, from SEC EDGAR.",
+    crumb: "Insider filings",
     h1: "Insider buying and selling", em: "by ticker",
     lede: "Every page below shows the latest SEC Form 4 filings against that company with the transactions parsed: insider name, role, transaction code, shares and price. Free, straight from EDGAR.",
     eyebrow: "SEC Form 4 · free filing pages",
@@ -859,6 +861,7 @@ const HUBS = {
   fund: {
     title: "13F holdings by fund: what institutional managers own",
     description: "Free 13F holdings pages for 50 institutional managers: latest filing period, position count, reported value and top holdings, from SEC EDGAR.",
+    crumb: "Fund 13F holdings",
     h1: "13F holdings", em: "by fund",
     lede: "Every page below shows a manager's most recent SEC Form 13F-HR: the period it covers, how many positions it reports, and the largest holdings by reported value. Free, straight from EDGAR.",
     eyebrow: "SEC Form 13F-HR · free filing pages",
@@ -868,6 +871,7 @@ const HUBS = {
   dossier: {
     title: "Company profiles by ticker: SEC EDGAR filing identity",
     description: "Free SEC EDGAR company profiles for 100 US public companies: annual revenue, net income and assets, filing activity and 8-K reasons, industry and listings.",
+    crumb: "Company profiles",
     h1: "Company profiles", em: "by ticker",
     lede: "Every page below shows a company on SEC EDGAR: its last three years of revenue, net income and assets from its 10-K data, what it filed in the last twelve months and why, its industry and where it lists. Free.",
     eyebrow: "SEC EDGAR · free company profiles",
@@ -904,7 +908,7 @@ export function hubPage({ kind, baseUrl }) {
   return shell({
     title: h.title, description: h.description, canonical, baseUrl, body,
     jsonLd: [
-      breadcrumbLd(baseUrl, [{ name: "Reports", path: "/reports" }, { name: h.h1, path: `/reports/${kind}` }]),
+      breadcrumbLd(baseUrl, [{ name: "Reports", path: "/reports" }, { name: h.crumb, path: `/reports/${kind}` }]),
       { "@context": "https://schema.org", "@type": "ItemList", name: h.title, numberOfItems: items.length, itemListElement: items.slice(0, 100).map((i, n) => ({ "@type": "ListItem", position: n + 1, name: i.label, url: `${baseUrl}${i.href}` })) },
     ],
   });

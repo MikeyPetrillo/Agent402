@@ -993,7 +993,7 @@ import { workflowsPage } from "./workflows.js";
 import { badgeSvg } from "./badges.js";
 import { adapterDocsIndex, adapterRedirectTarget } from "./adapter-docs.js";
 import { webhooksPage } from "./webhooks.js";
-import { setOgImageVersion, setNavIndexProvider, setDecideLive, ledgerShell, ledgerFooterCompact, esc as escHtml, renderPathStore, ASSET_VERSION } from "./ledger-chrome.js";
+import { setOgImageVersion, setNavIndexProvider, setDecideLive, ledgerShell, ledgerFooterCompact, esc as escHtml, renderPathStore, ASSET_VERSION, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
 import { ledgerHomePage, socialCardText } from "./ledger-home.js";
 import { proofCell, homeProofFigures } from "./home-proof.js";
 import { ledgerCatalogPage } from "./ledger-catalog.js";
@@ -5703,6 +5703,8 @@ app.get("/speech", (_req, res) => htmlCache(res, 300, 900).send(speechPage(BASE_
 // The category page: Agentic Finance - the moniker the whole surface
 // positions under; DefinedTerm + Article + FAQPage structured data.
 app.get("/agentic-finance", (_req, res) => htmlCache(res, 300, 900).send(agenticFinancePage(BASE_URL)));
+// The home page under the two names a reader types for it, query string kept.
+app.get(["/home", "/index.html"], (req, res) => { const q = req.originalUrl.indexOf("?"); res.redirect(301, `/${q >= 0 ? req.originalUrl.slice(q) : ""}`); });
 app.get("/aifi", (_req, res) => res.redirect(301, "/agentic-finance"));
 // /why - the seven first-party differences live in full in the #why section of
 // /docs (src/why.js renders it; the home page's #why shows three of them, short).
@@ -5781,7 +5783,7 @@ app.get("/reports/public/:publicId", async (req, res, next) => {
     api: "/api/reports/public/", baseUrl: BASE_URL, robots: "index, follow, max-image-preview:large", waitCopy: "Loading the report.", note: "",
     record: r, title: headline, description, canonical,
     jsonLd: [
-      { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Agent402", item: `${BASE_URL}/` }, { "@type": "ListItem", position: 2, name: "Reports", item: `${BASE_URL}/reports` }, { "@type": "ListItem", position: 3, name: headline, item: canonical }] },
+      breadcrumbLd(BASE_URL, [HOME_CRUMB, ["Reports", "/reports"], [headline, `/reports/public/${r.publicId}`]]),
       { "@type": "Report", "@id": `${canonical}#report`, headline, name: headline, about: r.input, isAccessibleForFree: true, ...(r.at ? { datePublished: r.at } : {}), author: siteOrgRef(BASE_URL), publisher: siteOrgRef(BASE_URL), mainEntityOfPage: canonical, description: description.slice(0, 300) },
     ],
   }));
@@ -10288,6 +10290,7 @@ mountAnswerShares(app, {
   baseUrl: BASE_URL, notFoundPage, rasterizeSvg,
   brand: { BRAND, BRAND_DEFS, BRAND_FONT_STYLE },
   priceOf: () => CATALOG["GET /api/answer"]?.price || "",
+  nameOf: () => CATALOG["GET /api/answer"]?.name || "",
 });
 // Operator takedown of one shared answer: its page, JSON and card answer 410
 // "removed" from then on. Body {"id": "<share id>", "note": "<why>"}.

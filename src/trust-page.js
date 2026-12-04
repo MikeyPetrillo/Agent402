@@ -10,7 +10,7 @@
 // suites sit in a CI lane, and the alarm words are the ones the pagers read.
 import { siteOrgRef } from "./site-org.js";
 import { noAccountsSentence } from "./credits-sales.js";
-import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { repoUrl } from "./repo-link.js";
 import { backupKeepDays, backupUtcHour, backupStaleHours } from "./backup.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
@@ -179,10 +179,11 @@ export function trustPage(baseUrl) {
       links: [["/security", "Security"], [repoUrl("security/advisories/new"), "Private advisory"], ["/.well-known/security.txt", "security.txt"]],
     },
   ];
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Trust", "/trust"]]);
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;"><a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">trust</span></nav>
+    ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 18px;color:var(--ink);max-width:900px;">Trust at Agent402.</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">How to verify a paid call end to end, and how the hosted service handles data and incidents. Each statement links to the page, the live surface or the code that shows it.</p>
   </div>
@@ -204,7 +205,7 @@ ${ledgerFooterCompact()}`;
 .tr-table td{color:var(--muted);vertical-align:top;padding:10px 12px 10px 0;border-bottom:1px solid var(--hairline)}
 .tr-table td:first-child{color:var(--ink)}`;
   const jsonLd = [
-    { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` }, { "@type": "ListItem", position: 2, name: "Trust", item: canonical }] },
+    crumbs.ld,
     { "@type": "WebPage", "@id": canonical, name: title, description, publisher: siteOrgRef(baseUrl) },
   ];
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "/trust", extraCss, jsonLd, body });

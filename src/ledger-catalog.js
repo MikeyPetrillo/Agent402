@@ -5,7 +5,7 @@
 
 import { siteOrgLd } from "./site-org.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
-import { ledgerShell, ledgerFooterCompact, esc, fmtNum, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, fmtNum, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { toolList, CATEGORIES } from "./pages.js";
 import { isComputePayable, powCostPhrase } from "./pow.js";
 import { RAILS_OR } from "./rails.js";
@@ -108,11 +108,8 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { ca
   const description = `${fmtNum(count)} tools an AI agent can call and pay for per request in USDC. ${fmtNum(freeCount)} run free on proof-of-work. ${noSignupSentence("No signup, no API keys.")} Browse by category, or describe a task and let the router resolve it.`;
 
   const orgLd = siteOrgLd(baseUrl);
-  const breadcrumbLd = { "@type": "BreadcrumbList", itemListElement: [
-    { "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` },
-    { "@type": "ListItem", position: 2, name: "Our tools", item: canonical },
-  ] };
-  const pageLd = { "@type": "CollectionPage", "@id": `${canonical}#page`, name: "Agent402 Tools", url: canonical, description, isPartOf: { "@id": `${baseUrl}/#organization` }, mainEntity: { "@id": `${canonical}#categories` } };
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Tools", "/tools"]]);
+  const pageLd = { "@type": "CollectionPage", "@id": `${canonical}#page`, name: "Agent402 Tools", url: canonical, description, isPartOf: { "@id": `${baseUrl}/#website` }, mainEntity: { "@id": `${canonical}#categories` } };
   const listLd = { "@type": "ItemList", "@id": `${canonical}#categories`, name: "Tool categories", itemListOrder: "https://schema.org/ItemListUnordered", itemListElement: catData.map((c, i) => ({ "@type": "ListItem", position: i + 1, name: c.label, url: `${baseUrl}${c.href}` })) };
   const appLd = { "@type": "SoftwareApplication", "@id": `${canonical}#app`, name: "Agent402 Tools", applicationCategory: "DeveloperApplication", operatingSystem: "HTTP, MCP (streamable HTTP)", offers: { "@type": "AggregateOffer", offerCount: String(count), lowPrice: "0.001", highPrice: "1.50", priceCurrency: "USD", description: "Per-call micropayments in USDC, or free via single-use sha256 proof-of-work on pure-CPU tools" } };
 
@@ -175,9 +172,7 @@ table{border-collapse:collapse;width:100%}
 
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:36px 30px 34px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:18px;">
-      <a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">our tools</span>
-    </nav>
+    ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1;margin:0 0 12px;color:var(--ink);">Our tools</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0;max-width:76ch;">${fmtNum(count)} tools an agent can call and pay for per request. ${fmtNum(freeCount)} of them run free on proof-of-work. These are <em style="color:var(--ink);font-style:normal;font-weight:500;">our own</em> tools; for every tool in the index, ours and other sellers', see <a href="/marketplace/tools" style="color:var(--ink);border-bottom:1px solid var(--accent);text-decoration:none;">all indexed tools</a>.</p>
 
@@ -262,5 +257,5 @@ ${ledgerFooterCompact()}
 
 <script src="/js/catalog-search.js"></script>`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/tools", jsonLd: [orgLd, breadcrumbLd, pageLd, listLd, appLd], extraCss, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/tools", jsonLd: [orgLd, crumbs.ld, pageLd, listLd, appLd], extraCss, body });
 }

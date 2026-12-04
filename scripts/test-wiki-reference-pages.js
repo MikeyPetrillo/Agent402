@@ -101,5 +101,11 @@ const codeOf = (dir) => readdirSync(join(ROOT, dir)).filter((f) => f.endsWith(".
   ok(pages.length > 20 && found.length === 0, `no wiki page repeats a table row (${pages.length} pages)${found.length ? `: ${found.join("; ")}` : ""}`);
 }
 
+// No one facilitator settles every chain: the architecture table names none for all of them.
+{
+  const row = read("wiki/Architecture.md").split("\n").find((l) => l.startsWith("| `src/payments.js` |")) || "";
+  ok(/, x402 facilitators, /.test(row) && !/\bCDP facilitator\b/.test(row), "wiki/Architecture.md names no single facilitator for all the chains");
+}
+
 console.log(`\ntest-wiki-reference-pages: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

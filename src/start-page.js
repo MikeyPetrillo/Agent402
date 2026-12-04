@@ -83,7 +83,7 @@ export const START_FREE_PLAN_NOTE = "Claude's Free plan allows one custom connec
 // (https://claude.com/docs/connectors/building/directory-vs-custom, "Custom
 // connector install link", read 2026-11-28): it opens the Add custom
 // connector dialog with the name and address filled in, and the person still
-// reviews both and chooses Add.
+// reviews both and chooses Confirm and add.
 export const CONNECTOR_INSTALL_BASE = "https://claude.ai/customize/connectors";
 export function connectorInstallLink(url, name = "Agent402") {
   return `${CONNECTOR_INSTALL_BASE}?modal=add-custom-connector&connectorName=${encodeURIComponent(name)}&connectorUrl=${encodeURIComponent(url)}`;
@@ -106,7 +106,7 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
       // The free path names no payment word until its last line (pay), the
       // one step where a person pays (scripts/test-phone-ux.js reads it).
       id: START_PHONE_ID, name: "On your phone", copyName: "the connector address",
-      step: "In your phone's browser, tap Add to Claude, sign in at claude.ai if asked, then choose Continue and Add.",
+      step: "In your browser, tap Add to Claude, sign in at claude.ai if asked, then choose Continue, then Confirm and add.",
       install: connectorInstallLink(url),
       plan: START_FREE_PLAN_NOTE,
       manual: "Or open Customize, then Connectors in claude.ai. Choose Add, then Add custom connector, name it Agent402 and paste this address:",
@@ -311,7 +311,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   // browser steps beside its app steps; the one-line terminal command has the
   // last row to itself, so no card is stretched to a taller neighbor. At phone
   // width everything stacks.
-  const extraCss = `main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;aspect-ratio:390/844;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}@media (max-width:900px){.st-grid,.st-cols{grid-template-columns:minmax(0,1fr)!important}}`
+  const extraCss = `main [id]{scroll-margin-top:90px}main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;aspect-ratio:390/844;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}@media (max-width:900px){.st-grid,.st-cols{grid-template-columns:minmax(0,1fr)!important}}`
     // The address and its copy button: one row, the button a 48px thumb
     // target that reads Copied after a copy; stacked full width on a phone.
     // The QR code is for a desktop screen, so a phone or a tablet (1100px and

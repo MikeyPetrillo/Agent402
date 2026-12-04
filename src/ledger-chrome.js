@@ -1023,6 +1023,7 @@ function mobileMenuHtml(chainInfo, activePath, credits = true) {
       ${mmLink("/proof", "receipts", activePath === "/proof")}
       ${mmLink("/101", "x402 & MPP 101 · walkthrough", activePath === "/101")}
       ${mmLink("/what-is-x402", "x402 and MPP on Agent402", activePath === "/what-is-x402")}
+      ${mmLink("/what-is-mpp", "MPP on Agent402", activePath === "/what-is-mpp")}
       ${mmLink("/agentic-finance", "agentic finance", activePath === "/agentic-finance")}
       ${mmLink("/glossary", "glossary", activePath === "/glossary")}
       ${mmLink(GUIDE_SITE, `${GUIDE_SITE_NAME} · x402 and MPP guide`, false, "", ' rel="noopener"')}
@@ -1035,6 +1036,7 @@ function mobileMenuHtml(chainInfo, activePath, credits = true) {
       ${mmLink("https://live.agent402.tools", "live · payments as they settle", false)}
       ${mmLink("/revenue", "transactions · on-chain", activePath === "/revenue")}
       ${mmLink("/integrations", "integrations", activePath === "/integrations")}
+      ${mmLink("/x402-test", "test your client", activePath === "/x402-test")}
       ${mmLink("/llms.txt", "llms.txt · for agents", false)}
     </div>
   </div>`;
@@ -1270,6 +1272,9 @@ export function analyticsSnippets(baseUrl, canonical) {
   return counters ? `<script src="${jsSrc("analytics-consent.js")}" defer></script><script src="${jsSrc("referrer-class.js")}" defer></script>${counters}` : "";
 }
 
+/** The first item of every trail: the home page under its one label. */
+export const HOME_CRUMB = Object.freeze(["Home", "/"]);
+
 /** The visible trail from the same [name, path] pairs breadcrumbLd reads, so
  *  the trail a reader sees and the BreadcrumbList a crawler reads name the
  *  same items in the same order. The last pair is the current page: plain
@@ -1335,6 +1340,14 @@ function minimalHeader() {
  *  page it landed on (src/well-known-search.js). Never on an operator page. */
 export function agentSearchMeta(baseUrl) {
   return `<meta name="agent:search" content="${esc(`${baseUrl || ""}${WELL_KNOWN_SEARCH_PATH}`)}">\n<meta name="agent:search-method" content="${esc(SEARCH_ADVERTISED_METHODS)}">\n`;
+}
+/** A page body as its content and what follows it. Pages write the site footer
+ *  at the end of their body; the shell closes <main> before it, so the footer
+ *  is a landmark of its own and the order of the document stays the page's. */
+function splitAtFooter(body) {
+  const html = String(body ?? "");
+  const at = html.lastIndexOf("<footer ");
+  return at < 0 ? [html, ""] : [html.slice(0, at), html.slice(at)];
 }
 export function ledgerShell({ title: rawTitle, description: rawDescription, canonical, baseUrl, activePath = "", ogImage, jsonLd, extraCss = "", body, robots = "index, follow, max-image-preview:large", mpp = mppOffered(), article = null, minimal = false, credits = true }) {
   // The snippet is derived here, once, for every page (see seo-meta.js): a
@@ -1409,6 +1422,7 @@ export function ledgerShell({ title: rawTitle, description: rawDescription, cano
   const jsonLdBlock = allLd
     .map((j) => `<script type="application/ld+json">${JSON.stringify(j).replace(/</g, "\\u003c")}</script>`)
     .join("\n");
+  const [content, afterMain] = splitAtFooter(body);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1442,7 +1456,8 @@ ${analyticsSnippets(baseUrl, canonical)}
 <body style="overflow-x:clip;"><!--email_off-->
 <a class="ml-skip" href="#main">Skip to content</a>
 ${minimal ? minimalHeader() : nav(activePath, credits)}
-<main id="main" tabindex="-1">${body}</main>
+<main id="main" tabindex="-1">${content}</main>
+${afterMain}
 <!--/email_off--></body>
 </html>`;
 }

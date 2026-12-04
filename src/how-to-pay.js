@@ -17,7 +17,7 @@ import { FAILED_CALL_SENTENCE, SETTLE_FIRST_SENTENCE } from "./settle-first-copy
 import { usdToBaseUnits } from "./base-units.js";
 import { siteOrgLd } from "./site-org.js";
 import { GUIDE_SITE, GUIDE_SITE_NAME, guideLink } from "./ask402-links.js";
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbLd } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { RAILS, railKey, x402EvmOnly, liveRails } from "./rails.js";
 import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
 import { mppOfferGateSentence } from "./mpp-offer-gate.js";
@@ -107,7 +107,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
 
   // ---- structured data -------------------------------------------------------
   const orgLd = siteOrgLd(baseUrl);
-  const crumbsLd = breadcrumbLd(baseUrl, [["Agent402", "/"], ["How to pay", "/how-to-pay"]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["How to pay", "/how-to-pay"]]);
   const howToLd = { "@type": "HowTo", "@id": `${canonical}#howto`, name: "Pay for one Agent402 call", description, step: [
     { "@type": "HowToStep", name: "Ask", text: "Send the request with no payment. The answer is 402 Payment Required with the price and every way to pay it." },
     { "@type": "HowToStep", name: "Pay", text: "Sign the payment with your wallet key (or present a credits key, or a solved proof-of-work puzzle) and repeat the identical request with the credential in a header." },
@@ -160,9 +160,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
-    <nav aria-label="Breadcrumb" class="ml-crumb" style="${mono}font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;">
-      <a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">how to pay</span>
-    </nav>
+    ${crumbs.nav}
     <div class="hp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
       <div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.94;margin:0 0 24px;color:var(--ink);text-wrap:balance;">How to pay for <span style="color:var(--accent);">one call</span></h1>
@@ -361,7 +359,7 @@ ${ledgerFooterCompact()}`;
     canonical,
     baseUrl,
     activePath: "/how-to-pay",
-    jsonLd: [orgLd, crumbsLd, howToLd],
+    jsonLd: [orgLd, crumbs.ld, howToLd],
     extraCss,
     body,
   });

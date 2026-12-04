@@ -15,7 +15,7 @@
 //
 // The bare /search is indexable and in the sitemap. A result URL is noindex,
 // names the bare page as its canonical and is never in the sitemap.
-import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { findTools } from "./find.js";
 import { guideSearchEntries } from "./guides.js";
 import { docsSearchEntries } from "./docs.js";
@@ -102,8 +102,6 @@ export function searchTools(q, { catalog, powSlugs, weakScore = 3, max = SEARCH_
 
 const SEARCH_CSS = `
 .sp-wrap{max-width:1180px;margin:0 auto;padding:52px 30px 56px;}
-.sp-crumb{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;}
-.sp-crumb a{color:var(--muted);text-decoration:none;}
 .sp-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);line-height:1.02;margin:0 0 22px;color:var(--ink);text-wrap:balance;overflow-wrap:break-word;}
 .sp-form{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;max-width:820px;margin:0;}
 .sp-form label{flex:1 0 100%;font-size:var(--fs-sm);font-weight:500;color:var(--ink);}
@@ -159,8 +157,9 @@ export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScor
   } else {
     results = exampleLinks();
   }
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Search", SEARCH_PATH]]);
   const body = `<div class="sp-wrap">
-  <nav aria-label="Breadcrumb" class="sp-crumb"><a href="/">agent402</a> / <span>search</span></nav>
+  ${crumbs.nav}
   <h1 class="sp-h1">${query ? `Search: ${esc(query)}` : "Search"}</h1>
   <form class="sp-form" method="get" action="${SEARCH_PATH}" role="search">
     <label for="sp-q">Search tools, guides and docs</label>
@@ -171,7 +170,7 @@ export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScor
 </div>
 ${ledgerFooterCompact()}`;
   const jsonLd = [
-    { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` }, { "@type": "ListItem", position: 2, name: "Search", item: canonical }] },
+    crumbs.ld,
     { "@type": "SearchResultsPage", "@id": canonical, name: "Search Agent402", description, publisher: siteOrgRef(baseUrl) },
   ];
   return ledgerShell({

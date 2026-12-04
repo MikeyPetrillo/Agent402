@@ -9,7 +9,7 @@
 // through that file's escH() HTML-escaper before the highlight regex runs, so
 // user-controlled values never reach the DOM un-escaped.
 
-import { ledgerShell, ledgerFooterCompact, esc, jsonScriptTag, fmtNum } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, jsonScriptTag, fmtNum, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { toolList } from "./pages.js";
 import { isComputePayable } from "./pow.js";
 
@@ -69,9 +69,7 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
     || (index[0] ? playgroundToolEntry(catalog, index[0].slug) : null);
   const toolsPayload = { index, tool: opening, toolPath: PLAYGROUND_TOOL_PATH };
   const extraCss = `
-  .crumb{max-width:1180px;margin:0 auto;padding:18px 30px 0;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--faint)}
-  .crumb a{color:var(--faint);text-decoration:none}
-  .crumb a:hover{color:var(--accent)}
+  .crumb{max-width:1180px;margin:0 auto;padding:18px 30px 0}
   .pg-title{max-width:1180px;margin:0 auto;padding:10px 30px 0}
   .pg-title h1{font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 8px}
   .pg-title p{color:var(--muted);font-size:var(--fs-base);margin-top:4px}
@@ -120,9 +118,10 @@ export function playgroundPage(baseUrl, catalog, { variant = false, slug = null 
   .json-null{color:var(--faint)}
   `;
 
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Playground", "/playground"]], { style: "margin:0;" });
   const pageBody = `
 <section>
-<div class="crumb"><a href="/">Agent402</a> / playground</div>
+<div class="crumb">${crumbs.nav}</div>
 <div class="pg-title">
   <h1>Playground</h1>
   <p>Try any of Agent402's ${freeCount} free-tier tools directly in your browser. No signup, no wallet - proof-of-work pays automatically.</p>
@@ -153,6 +152,7 @@ ${jsonScriptTag("pg-tools-data", toolsPayload)}
     baseUrl,
     activePath: "__none__",
     extraCss,
+    jsonLd: crumbs.ld,
     body: pageBody,
     ...(variant ? { robots: "noindex, follow" } : {}),
   });

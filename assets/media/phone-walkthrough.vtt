@@ -1,21 +1,21 @@
 WEBVTT
 
 1
-00:00:00.357 --> 00:00:01.868
+00:00:00.386 --> 00:00:01.889
 Open the Start here page on your phone, at its phone card.
 
 2
-00:00:01.868 --> 00:00:05.990
-Tap Add to Claude to open the connector dialog in claude.ai, then choose Continue and Add.
+00:00:01.889 --> 00:00:05.998
+Tap Add to Claude to open the connector dialog in claude.ai, then choose Continue, then Confirm and add.
 
 3
-00:00:05.990 --> 00:00:09.566
+00:00:05.998 --> 00:00:09.563
 Or tap Copy address and paste it under Customize, then Connectors.
 
 4
-00:00:09.566 --> 00:00:12.200
+00:00:09.563 --> 00:00:12.195
 In the Claude app, copy and ask the test prompt.
 
 5
-00:00:12.200 --> 00:00:15.518
+00:00:12.195 --> 00:00:15.506
 It works when Claude answers with a hash that starts with 2cf24dba.
