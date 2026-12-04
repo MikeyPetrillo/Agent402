@@ -123,6 +123,8 @@ export interface ReceiptRecord {
   network?: string | null;
   payer?: string | null;
   settlement?: string | null;
+  /** The address the payment paid; absent on a rail that has none and on receipts signed before it was added. */
+  payTo?: string;
   [field: string]: unknown;
 }
 

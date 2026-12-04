@@ -198,7 +198,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
 {
   const EXT = { seller: "https://ext.example", slug: "zk-prove", url: "https://ext.example/api/zk-prove", method: "POST", price: "$0.12", networks: ["eip155:8453"] };
   let paidWith = null;
-  const payExternal = async (url, opts) => { paidWith = { url, opts }; return { result: { proof: "0xabc" }, quote: { usd: 0.12, network: "eip155:8453" }, receipt: { transaction: "0xTX", network: "eip155:8453" } }; };
+  const payExternal = async (url, opts) => { paidWith = { url, opts }; return { result: { proof: "0xabc" }, quote: { usd: 0.12, network: "eip155:8453" }, receipt: { transaction: "0xTX", network: "eip155:8453" }, paidTo: "0xSELLER" }; };
   const resolveExternal = async () => EXT;
 
   // flag OFF: never resolves/pays external, returns 404 for an unmatched task
@@ -240,7 +240,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     const jws = sr.receipt.purchaseReceipt;
     const v = RS.verifyReceipt(jws, { keys, responseBody: JSON.stringify(sr.result), request: { method: "POST", path: EXT.url, body: { circuit: "c" } } });
     ok(typeof jws === "string" && v.valid === true && v.checks.response === true && v.checks.request === true, `the purchase receipt verifies against the relayed result and the request sent (${v.reason})`);
-    ok(v.record?.rail === RS.PURCHASE_RAIL && v.record.settlement === "0xTX" && v.record.network === "eip155:8453" && v.record.priceUsd === "0.12" && v.record.path === EXT.url && v.record.payer === null, `it names the seller URL, price, chain and settlement, and no payer (${JSON.stringify(v.record)})`);
+    ok(v.record?.rail === RS.PURCHASE_RAIL && v.record.settlement === "0xTX" && v.record.network === "eip155:8453" && v.record.priceUsd === "0.12" && v.record.path === EXT.url && v.record.payer === null && v.record.payTo === "0xSELLER", `it names the seller URL, the address paid, price, chain and settlement, and no payer (${JSON.stringify(v.record)})`);
     const [h, , sig] = jws.split(".");
     const forged = `${h}.${Buffer.from(JSON.stringify({ ...v.record, priceUsd: "0.01" })).toString("base64url")}.${sig}`;
     ok(RS.verifyReceipt(forged, { keys }).reason === "bad_signature", "a tampered purchase receipt does not verify");

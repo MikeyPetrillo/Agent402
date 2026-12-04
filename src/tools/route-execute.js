@@ -1369,7 +1369,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           let purchaseReceipt = null;
           const settleTx = paid.receipt?.transaction || null;
           if (!servedUnpaid && settleTx && typeof signPurchase === "function") {
-            try { purchaseReceipt = signPurchase({ method: extMethod, url: extUrl, slug: ext.slug || null, requestBody: isQueryMethod(extMethod) ? null : extBody, result: relayed, priceUsd: underlyingUsd, network: chainCaip2, settlement: settleTx }) || null; } catch { purchaseReceipt = null; }
+            try { purchaseReceipt = signPurchase({ method: extMethod, url: extUrl, slug: ext.slug || null, requestBody: isQueryMethod(extMethod) ? null : extBody, result: relayed, priceUsd: underlyingUsd, network: chainCaip2, settlement: settleTx, payTo: paid.paidTo || null }) || null; } catch { purchaseReceipt = null; }
           }
           return {
             receipt: {

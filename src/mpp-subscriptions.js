@@ -1986,7 +1986,7 @@ export function createMppSubscriptions({
     if (typeof signPeriod !== "function" || typeof tx !== "string" || !tx) return rec;
     try {
       const r = signPeriod({
-        rail: "mpp-subscription", network: `eip155:${rec.chainId || TEMPO_MAINNET_CHAIN_ID}`, payer: rec.payer || null,
+        rail: "mpp-subscription", network: `eip155:${rec.chainId || TEMPO_MAINNET_CHAIN_ID}`, payer: rec.payer || null, payTo: recipient ? recipient.toLowerCase() : null,
         subscription: rec.subId, product: rec.product, target: rec.target,
         period: periodIndex == null ? null : String(periodIndex), settlement: tx, priceUsd: rec.priceUsd, paidAt: at,
       });

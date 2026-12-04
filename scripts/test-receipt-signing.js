@@ -28,6 +28,7 @@ import { generateKeyPairSync, createHmac } from "node:crypto";
 import { bootPaidWires } from "./lib/paid-wires-rig.js";
 import { loadReceiptKeys, buildReceiptRecord, signReceipt, verifyReceipt, requestDigest, responseDigest, receiptSignerMiddleware, RECEIPT_MAX_BYTES, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH, SIGNED_RAILS } from "../src/receipt-signing.js";
 import { verifyReceipt as clientVerify, receiptRequestDigest } from "../client/receipt.js";
+import { paidToOf } from "../src/paid-price.js";
 import { CONFORMANCE_PATH } from "../src/conformance.js";
 import { LEAD_SENTENCE } from "../src/positioning.js";
 // Page text for the copy checks (not a sanitizer): drop tags to a fixed point.
@@ -93,6 +94,29 @@ const xOf = (kp) => kp.publicKey.export({ format: "jwk" }).x;
   await ok(receiptRequestDigest("POST", "/api/hash", reqBody) === rec.requestSha256, "the client computes the same request digest");
   const cv = await clientVerify(jws, { keys, body: answer, request: { method: "POST", path: "/api/hash", body: reqBody } });
   await ok(cv.valid && cv.record.settlement === rec.settlement, "the client package's verifyReceipt agrees");
+  // payTo is an added field: a record signed without it (every receipt before
+  // it was added) reads and verifies exactly as it did, one with it verifies
+  // in the server, the client package and the offline package, and the record
+  // version is unchanged, since a published verifier refuses another one.
+  await ok(!("payTo" in rec) && rec.v === 1 && !("payTo" in buildReceiptRecord({ ...rec, payTo: null })), "no payTo: the key is absent, and the record version is 1");
+  {
+    const to = "0x" + "ef".repeat(20);
+    const withTo = signReceipt(buildReceiptRecord({ ...rec, payTo: to }), signer);
+    const c = await clientVerify(withTo, { keys, body: answer });
+    const { verifyReceipt: offlineVerify } = await import("../receipt-verify/index.js");
+    const o = offlineVerify(withTo, { keys, body: answer });
+    await ok(verifyReceipt(withTo, { keys, responseBody: answer }).record.payTo === to && c.valid && c.record.payTo === to && o.valid && o.record.payTo === to, "a receipt with payTo verifies everywhere and names it");
+  }
+  {
+    const hdr = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
+    const T = "0x" + "Ab".repeat(20), X = "0x" + "cd".repeat(20);
+    const acc = { scheme: "exact", network: "eip155:8453", payTo: X };
+    const sol = { scheme: "exact", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", payTo: "So11111111111111111111111111111111111111112" };
+    await ok(paidToOf(hdr({ x402Version: 2, accepted: acc, payload: { authorization: { to: T } } })) === T.toLowerCase()
+      && paidToOf(hdr({ x402Version: 2, accepted: acc, payload: { permit2Authorization: { witness: { to: T } } } })) === T.toLowerCase(), "the signed recipient is read first (EIP-3009, Permit2)");
+    await ok(paidToOf(hdr({ x402Version: 2, accepted: sol, payload: {} })) === sol.payTo, "a v2 payment with no signed recipient reads its matched accept, case kept");
+    await ok(paidToOf(hdr({ x402Version: 1, accepted: sol, payload: {} })) === null && paidToOf("junk") === null && paidToOf(null) === null, "a v1 accept, matched by nothing, is never read; junk reads null");
+  }
   const [h, p, s] = jws.split(".");
   for (const field of Object.keys(rec)) {
     const t = { ...rec, [field]: typeof rec[field] === "boolean" ? !rec[field] : typeof rec[field] === "number" ? rec[field] + 1 : rec[field] == null ? "x" : `${rec[field]}x` };
@@ -226,6 +250,11 @@ try {
     await ok(rec.settlement && (rec.settlement === settle?.transaction || rec.settlement === mppRef), `${wire}: the settlement is the one the wire's own receipt names (${String(rec.settlement).slice(0, 16)})`);
     await ok(wire === "tempo" ? rec.network === "eip155:4217" : rec.network === settle?.network, `${wire}: network ${rec.network}`);
     if (wire === "evm" || wire === "mpp-evm") await ok(String(rec.payer).toLowerCase() === w.address.toLowerCase(), `${wire}: the payer is the signed payer`);
+    // The address paid: the one this wire's own offer named, in its own field.
+    const offer = await rig.offerOf(HASH);
+    const offered = wire === "tempo" ? offer.challenges.find((c) => c.method === "tempo")?.request?.recipient : offer.offer?.accepts.find((x) => x.network === settle?.network)?.payTo;
+    const same = /^0x/.test(String(offered)) ? String(offered).toLowerCase() : offered;
+    await ok(!!offered && rec.payTo === same, `${wire}: payTo names the address paid (${rec.payTo})`);
     const api = await (await fetch(`${rig.url}${RECEIPT_VERIFY_PATH}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ receipt: r, body: good.text, request: { method: "POST", path: HASH.path, body: HASH.body } }) })).json();
     await ok(api.valid === true && api.record.id === rec.id, `${wire}: POST ${RECEIPT_VERIFY_PATH} agrees`);
     const cl = await clientVerify(r, { baseUrl: rig.url, body: good.text });
@@ -249,7 +278,7 @@ try {
     const r = paid.headers.get(RECEIPT_HEADER);
     const v = verifyReceipt(r || "", { keys: keyDoc.keys, responseBody: paid.text, request: CARD });
     const ref = paid.headers.get("payment-receipt") ? JSON.parse(Buffer.from(paid.headers.get("payment-receipt"), "base64url").toString("utf8")).reference : null;
-    await ok(paid.status === 200 && v.valid && v.checks.response && v.checks.request && v.record.rail === "mpp-stripe" && v.record.slug && !!ref && v.record.settlement === ref && v.record.priceUsd, `card: the captured 200 carries a receipt that verifies, rail mpp-stripe, naming the card payment (${paid.status}, ${v.reason}, ${v.record?.rail}, ${v.record?.settlement})`);
+    await ok(paid.status === 200 && v.valid && v.checks.response && v.checks.request && v.record.rail === "mpp-stripe" && v.record.slug && !!ref && v.record.settlement === ref && v.record.priceUsd && !("payTo" in v.record), `card: the captured 200 carries a receipt that verifies, rail mpp-stripe, naming the card payment (${paid.status}, ${v.reason}, ${v.record?.rail}, ${v.record?.settlement})`);
   }
   // The POST/GET alias: a POST to a GET-only tool and a GET to a POST tool
   // are served through the other method's gate chain; the receipt names and

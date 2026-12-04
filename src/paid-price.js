@@ -83,6 +83,27 @@ export function paidTokenOf(paymentHeader, settleReceipt = null) {
   } catch { return null; }
 }
 
+/**
+ * The address an x402 payment paid, for a signed receipt: on an EVM rail the
+ * recipient the buyer signed (EIP-3009 `to`, or a Permit2 witness's `to`),
+ * which verify holds equal to the requirement's payTo; else the accepted
+ * payTo of a v2 payment, which the paywall matches field for field against
+ * its own offer before it verifies. Null when neither is there: a v1 header's
+ * accepted payTo is matched by nothing, so it is never read. Read only where
+ * the payment settled. An EVM address is lowercased, any other kept as it is.
+ */
+export function paidToOf(paymentHeader) {
+  if (typeof paymentHeader !== "string" || !paymentHeader || paymentHeader.length > 65536) return null;
+  try {
+    const p = decodePaymentHeader(paymentHeader);
+    const p2 = p?.payload?.permit2Authorization;
+    const signed = p2 && typeof p2 === "object" ? p2.witness?.to : p?.payload?.authorization?.to;
+    const to = signed ?? (p?.x402Version === 2 ? p?.accepted?.payTo : null);
+    if (typeof to !== "string" || !/^[A-Za-z0-9]{20,128}$/.test(to)) return null;
+    return /^0x[0-9a-fA-F]{40}$/.test(to) ? to.toLowerCase() : to;
+  } catch { return null; }
+}
+
 /** The network a payment header pays on (v2 `accepted.network`, v1
  *  `network`), lowercased, or null. Read after the gate verified the header,
  *  so it is the network the facilitator verified. */
