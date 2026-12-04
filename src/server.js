@@ -5704,7 +5704,7 @@ app.get("/speech", (_req, res) => htmlCache(res, 300, 900).send(speechPage(BASE_
 // positions under; DefinedTerm + Article + FAQPage structured data.
 app.get("/agentic-finance", (_req, res) => htmlCache(res, 300, 900).send(agenticFinancePage(BASE_URL)));
 // The home page under the two names a reader types for it, query string kept.
-app.get(["/home", "/index.html"], (req, res) => { const q = req.originalUrl.indexOf("?"); res.redirect(301, `/${q >= 0 ? req.originalUrl.slice(q) : ""}`); });
+app.get(["/home", "/index.html"], (req, res) => { const q = req.originalUrl.indexOf("?"); res.redirect(301, q >= 0 ? `/?${req.originalUrl.slice(q + 1)}` : "/"); });
 app.get("/aifi", (_req, res) => res.redirect(301, "/agentic-finance"));
 // /why - the seven first-party differences live in full in the #why section of
 // /docs (src/why.js renders it; the home page's #why shows three of them, short).

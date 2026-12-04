@@ -147,7 +147,7 @@ try {
   const LISTS = ["/api/index?limit=250", "/api/index/tools?limit=500", "/api/leaderboard", "/api/mpp-index", "/api/mpp-leaderboard", `/api/route?q=${q}&include=external&top=25`, "/api/x402-trending?include=all&limit=50", "/api/x402-market-pulse?top=50",
     "/leaderboard", "/marketplace?all=1", "/mpp-marketplace", "/api/index?seller=quillfeather.example", "/api/x402/seller-trust?origin=quillfeather.example", ...[...held.keys()].filter((k) => k.startsWith("POST /mcp") || k.includes('"quillfeather.example"'))];
   for (const p of LISTS) ok((held.get(p) || "").includes(GOOD), `${p.slice(0, 120)} lists the honest seller by name${(held.get(p) || "").includes(GOOD) ? "" : `: ${(held.get(p) || "(not read)").slice(0, 200)}`}`);
-  for (const p of ["/api/index?limit=250", "/api/index?seller=quillfeather.example", `/api/route?q=${q}&include=external&top=25`]) ok((held.get(p) || "").includes("https://quillfeather.example/about"), `${p} serves its homepage as written`);
+  for (const p of ["/api/index?limit=250", "/api/index?seller=quillfeather.example", `/api/route?q=${q}&include=external&top=25`]) ok((held.get(p) || "").split('"').some((v) => v === "https://quillfeather.example/about"), `${p} serves its homepage as written`);
   const tagged = JSON.parse(held.get("/api/leaderboard?include=all&top=50")).leaderboard;
   ok(tagged.filter((r) => r.contentFinding === "instruction-phrase" && r.untrustedContent === true).length === kinds.length && !tagged.find((r) => r.name?.includes(GOOD)).untrustedContent, "/api/leaderboard marks each flagged name and no honest one");
 } finally { await srv.stop(); }
