@@ -301,7 +301,7 @@ export const evmEvidenceKey = (evidence) => {
   return EVM_HEX_EVIDENCE.test(t) ? t.toLowerCase() : null;
 };
 export const LIGHTNING_UNCLAIMED_HOLD =
-  "Lightning payment not claimed yet - the buyer gives an invoice with the payment's preimage (POST /api/lightning/refund-claim); stays owed until then";
+  "Lightning payment not claimed yet - the buyer gives an invoice with the payment's preimage and the offerProof from its 402 (POST /api/lightning/refund-claim); stays owed until then";
 export const LIGHTNING_HELD_HOLD =
   "Lightning payment held - its proof was refused by the region check; never repaid without a person's decision (GET /__operator/lightning/held.json lists it; a person decides)";
 export const DUPLICATE_EVIDENCE_HOLD =

@@ -17,10 +17,14 @@
 //   and no payer) and a second send is refused with duplicate_settlement; a
 //   proof for another URL is refused unspent; an L402 proof is served once;
 //   with both switches off the 402 carries neither.
+// - A refund claim on each wire (MPP, lnbtc, L402): a run that failed after the
+//   payment is claimed with the offerProof its 402 gave; the preimage alone,
+//   another buyer's value and every value the invoice holds are refused.
 import "./lib/offline-stores.js";
 import { randomBytes, createHash } from "node:crypto";
-import { Challenge } from "mppx";
+import { Challenge, Credential } from "mppx";
 import { bootPaidServer } from "./lib/paid-boot.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -146,6 +150,44 @@ try {
   ok(l1.status === 200 && l2.status === 402, "an L402 proof is served once");
   const forged = await fetch(`${srv.url}${PATH}`, { headers: { Authorization: `L402 ${L.mintL402Macaroon({ paymentHash: decodeBolt11(lw[2]).paymentHash, expiresAt: Date.now() + 60_000, rootKey: randomBytes(32) })}:${pre3}` } });
   ok(forged.status === 402, "a macaroon minted under another key is refused");
+
+  // ---- Refund claims, per wire: only the buyer's own 402 carries the offerProof.
+  {
+    const FAILS = "/api/x402-audit"; // no url: refused after the payment
+    const offer = async () => {
+      const q = await fetch(`${srv.url}${FAILS}`);
+      const h = q.headers.get("www-authenticate") || "";
+      const mac = /^L402 macaroon="([^"]+)"/.exec(h)[1];
+      const ch = Challenge.deserializeList(h).find((c) => c.method === "lightning");
+      const accept = pr(q).accepts.find((x) => x.network === X.LNBTC_MAINNET);
+      const inv = decodeBolt11(accept.extra.invoice);
+      return { ch, accept, inv, pre: preimageFor(inv.paymentHash), proof: { mpp: ch.id, lnbtc: accept.extra.refundToken, l402: mac } };
+    };
+    const pay = {
+      mpp: (o) => ({ Authorization: Credential.serialize(Credential.from({ challenge: o.ch, payload: { preimage: o.pre } })) }),
+      lnbtc: (o) => ({ "PAYMENT-SIGNATURE": payWith(o.accept, o.pre) }),
+      l402: (o) => ({ Authorization: `L402 ${o.proof.l402}:${o.pre}` }),
+    };
+    const { OFFER_PROOF } = await import("../src/lightning-refunds.js");
+    for (const wire of ["mpp", "lnbtc", "l402"]) {
+      const o = await offer(), other = await offer();
+      const failed = await fetch(`${srv.url}${FAILS}`, { headers: pay[wire](o) });
+      const fb = await failed.json();
+      ok(failed.status >= 400 && failed.status !== 402 && fb.refundOwed === true && fb.payment.includes("{ preimage, offerProof, invoice }") && fb.payment.includes(OFFER_PROOF[wire]), `${wire}: the failed run's answer says what to send (${failed.status})`);
+      ok(!Object.values(o.proof).some((v) => JSON.stringify(fb).includes(v)), `${wire}: and never repeats an offerProof`);
+      await waitUntil(async () => (await (await fetch(`${srv.url}/api/lightning/refund-claim?paymentHash=${o.inv.paymentHash}`)).json()).refund === "owed", { stepMs: 100 });
+      const refundInvoice = encodeBolt11({ network: "mainnet", amountMsat: o.inv.amountMsat, paymentHash: randomBytes(32).toString("hex"), paymentSecret: randomBytes(32).toString("hex"), description: "refund", expirySeconds: 3 * 86400, privateKey: randomBytes(32) });
+      const claim = async (offerProof) => (await fetch(`${srv.url}/api/lightning/refund-claim`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preimage: o.pre, invoice: refundInvoice, ...(offerProof === undefined ? {} : { offerProof }) }) })).status;
+      ok((await claim()) === 403, `${wire}: the preimage alone claims nothing`);
+      ok((await claim(other.proof[wire])) === 403, `${wire}: another buyer's value is refused`);
+      const fromInvoice = [o.accept.extra.invoice, o.inv.paymentHash, o.inv.paymentSecret, o.inv.descriptionHash, o.inv.payee, o.pre].filter(Boolean);
+      const got = [];
+      for (const v of fromInvoice) got.push(await claim(v));
+      ok(fromInvoice.length >= 5 && got.every((x) => x === 403), `${wire}: no value the invoice or the payment holds is accepted (${got})`);
+      ok(!fromInvoice.some((v) => v.includes(o.proof[wire])) && !srv.log().includes(o.proof[wire]), `${wire}: the value is in neither the invoice nor the server log`);
+      ok((await claim(o.proof[wire])) === 200, `${wire}: the buyer's own value claims the refund`);
+    }
+  }
   const gs = await (await fetch(`${srv.url}/api/gateway-status`, { headers: { "X-Operator-Token": "none" } })).json();
   ok(gs.lightning?.status, "the status words are present");
   ok(!srv.log().includes(pre) && !srv.log().includes(pre3), "no preimage in the server log");

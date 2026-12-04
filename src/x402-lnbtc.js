@@ -28,6 +28,7 @@
 import { createHash } from "node:crypto";
 import { decodeBolt11 } from "./bolt11.js";
 import { x402LnbtcEnabled } from "./lightning-config.js";
+import { lightningRefundToken } from "./lightning-refunds.js";
 
 export const LNBTC_MAINNET = "lnbtc:000000000019d6689c085ae165831e93";
 export const LNBTC_DOMAIN = "x402:exact:lnbtc:bolt11:";
@@ -76,11 +77,12 @@ export function requestHashOf(req, baseUrl) {
   return url ? httpRequestHash({ method: "GET", url }) : null;
 }
 
-/** The accepts entry for an offer. */
+/** The accepts entry for an offer. `refundToken` is for a refund claim only
+ *  (src/lightning-refunds.js): it differs per invoice and settling never reads it. */
 export function lnbtcAcceptFor(offer, requestHash) {
   return {
     scheme: "exact", network: LNBTC_MAINNET, amount: String(BigInt(offer.sats) * 1000n), asset: "BTC", payTo: offer.payee, maxTimeoutSeconds: offer.expirySeconds,
-    extra: { assetTransferMethod: "bolt11", paymentFlow: "upfront", requestHash, requestBindingProfile: "http:1", requestBindingParams: { headers: [] }, invoice: offer.invoice },
+    extra: { assetTransferMethod: "bolt11", paymentFlow: "upfront", requestHash, requestBindingProfile: "http:1", requestBindingParams: { headers: [] }, invoice: offer.invoice, refundToken: lightningRefundToken(offer.paymentHash) },
   };
 }
 

@@ -47,6 +47,12 @@ Tools:
   true or false (null when a blocking check could not be made), with each
   check, what was found and how to fix it.
 
+### 2026-12-05 (Lightning refund claims)
+Payments:
+- On a server with Lightning payments on, a refund claim also needs `offerProof`,
+  a value from the buyer's own 402: the MPP challenge id, the x402
+  `extra.refundToken` or the L402 macaroon. The preimage alone claims nothing.
+
 ## v2.25.0 - 2026-12-04
 
 ### 2026-12-04 (Where an AI company does not serve)
