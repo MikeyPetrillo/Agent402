@@ -279,7 +279,8 @@ try {
   const brk = async (name, cred) => (await redis.zCard(`sl:${PREFIX}:${name}:${brkKeyOf(cred)}`)) || 0;
   const brkNaming = async () => (await redis.keys(`sl:${PREFIX}:gwb-*`)).filter((k) => k.toLowerCase().includes(wR.toLowerCase())).sort();
   const s4c = settles;
-  const served4c = (await opJson(B, "/__operator/refunds.json")).firstCallAllowance?.processToday?.served || 0;
+  // Every earlier grant has its outcome first: one is counted after its answer.
+  const served4c = (await allowanceCounts(B, (p) => p.claimed === (p.served || 0) + (p.released || 0))).p.served || 0;
   const r4c = await payCall(B, "radar", wR, { ip: "10.4.0.2" });
   ok(r4c.status === 200 && granted(r4c) && settles === s4c, `a wallet-only route's first call is granted (status ${r4c.status})`);
   grants++; grantUsd += 0.005;

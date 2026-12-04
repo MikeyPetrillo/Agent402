@@ -6,6 +6,7 @@
 // Offline: file backend, stubbed Stripe, email and model upstream.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { costsOrStandIn } from "./lib/stand-in-costs.js";
+import { isHost } from "./lib/url-host.js";
 import "./lib/credits-loose-checks.js"; // wide purchase checks: this suite tests other rules
 import express from "express";
 import assert from "node:assert/strict";
@@ -41,8 +42,8 @@ let upstreamStatus = 200;
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   const u = String(url);
-  if (u.startsWith("http://127.0.0.1")) return realFetch(url, init);
-  if (u.includes("resend")) { mails.push(JSON.parse(init.body)); return Response.json({ id: "m" }); }
+  if (isHost(u, "127.0.0.1")) return realFetch(url, init);
+  if (isHost(u, "api.resend.com")) { mails.push(JSON.parse(init.body)); return Response.json({ id: "m" }); }
   const body = JSON.parse(init.body);
   sent.push({ url: u, body });
   if (upstreamStatus !== 200) return Response.json({ error: { code: upstreamStatus, message: "No allowed providers are available for the selected model." } }, { status: upstreamStatus });
