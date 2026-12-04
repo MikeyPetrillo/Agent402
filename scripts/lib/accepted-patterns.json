@@ -240,9 +240,6 @@
    "/Every host, verified config blocks \\([^)]*\\): /",
    "/ Proportional tiers: .* naming the tier that fits/"
   ],
-  "src/server.js": [
-   "/0+$/"
-  ],
   "src/skills.js": [
    "/0+$/"
   ],
@@ -318,6 +315,9 @@
   ],
   "src/x402-index.js": [
    "/\\/+$/"
+  ],
+  "src/server/social-cards.js": [
+   "/0+$/"
   ]
  },
  "cut to a short length, or refused over one, before it is read": {
