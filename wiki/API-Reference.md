@@ -27,6 +27,7 @@ Returns an **object**, not a bare array:
     { "slug": "pdf", "name": "PDF to text", "route": "POST /api/pdf", "price": "$0.001", "priceUsd": 0.001,
       "callExample": { "method": "POST", "path": "/api/pdf", "body": { "url": "…" } },
       "example": { "url": "…" }, "required": ["url"], "inputSchema": { },
+      "outputSchema": { }, "outputExample": { }, "openapi": "https://agent402.tools/openapi.json?tool=pdf",
       "category": "web", "description": "…", "score": 64.9,
       "computePayable": false, "docs": "https://agent402.tools/tools/pdf" }
   ],
