@@ -1100,3 +1100,6 @@ export const CONTRACT_TOOLS = [
 
 // Every handler runs under one budget (src/upstream-deadline.js).
 underBudgetAll(CONTRACT_TOOLS, PAYMENT_WINDOW_BUDGET_MS);
+
+/** For the suite (scripts/test-outside-text.js). */
+export const __testOutsideText = { scanSolidity };

@@ -386,7 +386,7 @@ export function unconfirmedSettleReceipt(receipt, { transaction = null, network 
  * buyer's count; every other billing refusal still counts in both breakers
  * and the composite guard, because their bounds are all that stop it looping.
  */
-export const FACILITATOR_BILLING_REFUSAL = /free_tier_exhausted|subcent_quota_exceeded|quota[_ ]exceeded|payment[_ ]required.*credit|insufficient[_ ]credits|payment-method-required|out of (?:mainnet |testnet )?settlement funds/i;
+export const FACILITATOR_BILLING_REFUSAL = /free_tier_exhausted|subcent_quota_exceeded|quota[_ ]exceeded|payment[_ ]required.{0,500}credit|insufficient[_ ]credits|payment-method-required|out of (?:mainnet |testnet )?settlement funds/i;
 export function isFacilitatorBillingRefusal(text) {
   return FACILITATOR_BILLING_REFUSAL.test(String(text || ""));
 }

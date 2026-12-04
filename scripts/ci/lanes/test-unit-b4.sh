@@ -349,6 +349,7 @@ t node scripts/test-what-is-x402-page.js
 t node scripts/test-what-is-mpp-page.js
 # robots-check ReDoS regression (wildcard cap, normal robots.txt behavior — offline)
 t node scripts/test-robots-redos.js
+t node scripts/test-outside-text.js
 # transcribe's refusal for our own billing limit names our side and no vendor (offline)
 t node scripts/test-stt-billing-limit.js
 # transcribe makes one more upstream attempt on a transient failure, inside its cap and its counters (offline)

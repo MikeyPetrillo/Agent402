@@ -3315,6 +3315,10 @@ app.use(paidNoStoreMiddleware());
 // email-link routes under /followups and /alerts are registered early; the
 // PostHog proxy sets its own nosniff as well).
 app.use(securityHeaders());
+// No route has a path near this long (a query string is not counted), and every
+// gate below reads the path, so a longer one is answered here.
+const REQUEST_PATH_MAX = 4096;
+app.use((req, res, next) => (req.path.length > REQUEST_PATH_MAX ? res.status(414).json({ error: `The request path is longer than ${REQUEST_PATH_MAX} characters.` }) : next()));
 // A buyer's key that arrived over plain HTTP is refused before any payment
 // work (loopback exempt; the scheme rule is in src/upstream-key.js).
 app.use(upstreamKeyTransport({ hops: TRUST_PROXY_HOPS }));
