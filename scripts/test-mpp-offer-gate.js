@@ -239,7 +239,8 @@ try {
     ok(op?.mppEvmDomainFallback?.offerGate?.enabled === false && op.mppEvmDomainFallback.offerGate.withheld === 1 && op.mppEvmDomainFallback.offerGate.x402Only === 1, "off: the operator view says the gate is off and counts only the x402-only request");
     const s = await gateSurfaces(srv.url);
     for (const [name, text] of Object.entries(s)) ok(!String(text).includes("X-Payment-Offers"), `off: ${name} names no opt-in header`);
-    ok(/BOTH headers, always/.test(s["/llms-full.txt"]), "off: /llms-full.txt says every 402 carries both headers, always");
+    ok(/BOTH headers unless the request asks for x402 offers only/.test(s["/llms-full.txt"]), "off: /llms-full.txt says a 402 carries both headers unless x402 offers only are asked for");
+    ok(/Both headers are present unless the request asks for x402 offers only/.test(s["/skill.md"]), "off: /skill.md says the same");
   }
   await srv.stop();
   srv = null;
