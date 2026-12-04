@@ -336,7 +336,8 @@ function rankDocs(docs, qv, model, topK, owner, query) {
   scored.sort((a, b) => b.score - a.score);
   const out = { owner, query, embedder: model, results: scored.slice(0, topK).filter((r) => r.score > 0) };
   const skipped = docs.length - comparable.length;
-  if (skipped > 0) out.note = `${skipped} doc(s) embedded with a different model were skipped; re-remember them to use ${model}.`;
+  if (skipped > 0 && model !== EMBEDDER) out.note = `${skipped} doc(s) embedded with a model whose company does not serve your location were left out of this search; they are stored unchanged.`;
+  else if (skipped > 0) out.note = `${skipped} doc(s) embedded with a different model were skipped; re-remember them to use ${model}.`;
   return out;
 }
 

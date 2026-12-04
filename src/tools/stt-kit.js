@@ -68,7 +68,7 @@ import { upstreamCosts } from "../upstream-costs.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
 import { assertUpstreamBody } from "./llm-gateway-kit.js";
 import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
-import { modelHere } from "../provider-regions.js";
+import { assertModelHere, modelHere } from "../provider-regions.js";
 import { capturePostHogGatewayUsage } from "../posthog.js";
 import { mediaMeterEnabled, setMeterSentinel } from "../gateway-meter.js";
 import { audioProviderPolicy } from "../openrouter-audio-policy.js";
@@ -608,6 +608,7 @@ function rateLimited(res, message) {
 
 async function callOpenAI(audioBuffer, filename, model, language, probedDuration = null, timeoutMs = UPSTREAM_CAP_MS.default, req = null, trace = null) {
   if (!openAiRoutes(model).length) throw bad("OpenAI not configured", 503);
+  assertModelHere(model);
   // The settle point (src/settle-first.js): after the audio was read, decoded
   // and held to the tier's cap, before the paid transcription request (the
   // daily usage ceiling's unit taken first and held for the call). A run the

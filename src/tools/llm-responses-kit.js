@@ -33,7 +33,7 @@ import {
   createAnswerWatch, EMPTY_REFUSAL_MESSAGE,
   validateReasoning, reasoningForLink, lowestEffortRetry, recoveryRunAffordable, retryEmptyAtLowestEffort,
   setReasoningAdjustedHeader, REASONING_ADJUSTED, LINK_PROBE,
-  refuseCostVariants, refuseUnsupportedParams, defaultModelFor, aliasModelFor, defaultModelCompatNote,
+  refuseCostVariants, refuseUnsupportedParams, defaultModelFor, effortOnDefault, aliasModelFor, defaultModelCompatNote,
   assertUpstreamBody,
   stripBilling,
 } from "./llm-gateway-kit.js";
@@ -343,6 +343,7 @@ export function validateResponsesRequest(input, tierSlug) {
   if (reasoning?.max_tokens !== undefined && reasoning.max_tokens >= maxOut) {
     throw bad(`"reasoning.max_tokens" (${reasoning.max_tokens}) must be below "max_output_tokens" (${maxOut}) - reasoning tokens are output tokens and the whole output is what is priced`);
   }
+  if (defaultedModel && reasoning?.effort !== undefined) reasoning.effort = effortOnDefault(reasoning.effort, model, tier.defaultModel);
   if (reasoning !== undefined) body.reasoning = reasoning;
   if (input.stream === true) body.stream = true;
   if (input.zdr === true || input.provider?.zdr === true) body.zdr = true;
@@ -361,6 +362,7 @@ export function validateResponsesRequest(input, tierSlug) {
   const routedQuality = isRouted ? (input.quality === undefined ? "balanced" : String(input.quality)) : null;
   if (isRouted && !AUTO_RANKINGS[routedQuality]) throw bad('"quality" must be "fast", "balanced", or "best"');
   const chain = isRouted ? allowedModels([...AUTO_RANKINGS[routedQuality][routedCategory]]) : failoverChain(model, tierSlug, { fallback: modelFallbackPref(input) });
+  if (isRouted && reasoning?.effort !== undefined) reasoning.effort = effortOnDefault(reasoning.effort, chain[0], AUTO_RANKINGS[routedQuality][routedCategory][0]);
   return { body, probe, imageCount: acc.images, isRouted, routedCategory, routedQuality, chain, defaultedModel, substituted: isRouted ? null : substituted, namespaceOf };
 }
 

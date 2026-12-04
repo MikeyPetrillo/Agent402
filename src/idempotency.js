@@ -263,7 +263,7 @@ export async function chargedReplayVerdict(tx, { voidOnClaim, rowOf }) {
  *  settledFirstResendSpent(req, credit): the answer ({ status, body }) to a
  *  resend past SETTLE_FIRST_MAX_RESENDS (src/settle-first.js THE RESEND
  *  BOUND): nothing runs and nothing is charged. */
-export function createIdempotency({ isCatalogRoute, freeMode = false, store = createIdempotencyStore(), implicitReplay = null, onReplay = null, onCappedResend = null, settledFirstCredit = null, onSettledFirstResend = null, settledFirstResendSpent = null }) {
+export function createIdempotency({ isCatalogRoute, freeMode = false, store = createIdempotencyStore(), implicitReplay = null, onReplay = null, onCappedResend = null, settledFirstCredit = null, onCreditReader = null, onSettledFirstResend = null, settledFirstResendSpent = null }) {
   // Opt-in idempotency (safe retry for paid/proven calls). If a client sends an
   // `Idempotency-Key`, a successful gated call is cached keyed by that key + the
   // gate credential it presented (the x402 payment authorization or the
@@ -515,6 +515,14 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = cr
     });
     return false;
   };
+  // Whether this request's payment was taken for an earlier run that settled
+  // first (its own signature only): read, never spent or claimed.
+  if (typeof onCreditReader === "function") onCreditReader(async (req) => {
+    const cred = paymentHeaderOf(req);
+    if (!cred || typeof settledFirstCredit !== "function") return false;
+    const hit = await store.get(settledFirstCreditKeyOf(req, cred));
+    return Boolean(hit && typeof hit === "object" && hit[CREDIT] === 1 && hit.sig === unconfirmedSignatureOf(req, cred));
+  });
   return async (req, res, next) => {
     if (!isCatalogRoute(req)) return next();
     const cred = freeMode ? null : paymentHeaderOf(req);

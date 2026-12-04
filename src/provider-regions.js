@@ -99,8 +99,9 @@ export function assertModelHere(id) {
 
 /** The refusal of a call on `def` with this input, before payment, or null:
  *  { status: 403, message, company }. `instead: false` leaves out what works
- *  (a marketplace copy names no other surface of this server). */
-export function modelRefusal(def, input, { instead = true } = {}) {
+ *  (a marketplace copy names no other surface of this server). `taken`: this
+ *  payment was already taken, so the refusal makes no charge claim. */
+export function modelRefusal(def, input, { instead = true, taken = false } = {}) {
   if (!companiesBlockedHere().length || typeof def?.modelsFor !== "function") return null;
   let models = null;
   try { models = def.modelsFor(input || {}); } catch { return null; } // an input the tool refuses itself
@@ -108,31 +109,27 @@ export function modelRefusal(def, input, { instead = true } = {}) {
   mark("refused", models[0]);
   const company = companyOfModel(models[0]);
   const other = instead ? (typeof def.modelInstead === "function" ? def.modelInstead(input || {}) : def.modelInstead) : null;
-  return { status: 403, company, message: refusalText(company, ` ${NOT_CHARGED}`, other) };
+  return { status: 403, company, taken, message: refusalText(company, taken ? "" : ` ${NOT_CHARGED}`, other) };
 }
 
 /** A refusal as the route's own wire words an error. */
-export function refusalBody(path, slug, { status, message, company }) {
+export function refusalBody(path, slug, { status, message, company, taken = false }) {
   const p = String(path || "");
   const error = !p.startsWith("/v1/") ? { error: message }
     : p.endsWith("/messages") ? { type: "error", error: { type: "permission_error", message } }
       : p.endsWith("/gemini") ? { error: { code: status, message, status: "PERMISSION_DENIED" } }
         : { error: { message, type: "permission_error", code: "provider_region", param: null } };
-  return { ...error, ...(slug ? { tool: slug } : {}), errorCode: "invalid_input", reason: "provider_region", provider: company, charged: false };
+  return { ...error, ...(slug ? { tool: slug } : {}), errorCode: "invalid_input", reason: "provider_region", provider: company, ...(taken ? {} : { charged: false }) };
 }
 
-/** A kept answer: true when a field naming its model names one not served here. */
-export function answerBlockedHere(body) {
-  if (!companiesBlockedHere().length) return false;
-  const named = (v, depth) => {
-    if (!v || typeof v !== "object") return false;
-    for (const [k, x] of Object.entries(v)) {
-      if (typeof x === "string") { if (/^(?:served|modelVersion|.*model)$/i.test(k) && modelBlockedHere(x)) { mark("refused", x); return true; } }
-      else if (depth < 2 && named(x, depth + 1)) return true;
-    }
-    return false;
-  };
-  return named(body, 0);
+/** A kept answer of `def`: true when the model it says wrote it is not served
+ *  here. Read only for a model-backed tool, in the fields our own kits write;
+ *  a routed call's answer is the tool's it ran, or an outside seller's. */
+export function answerBlockedHere(def, body) {
+  if (!companiesBlockedHere().length || def?.modelBacked !== true || /^(?:route|decide)-execute/.test(String(def.slug))) return false;
+  const by = [body?.model, body?.modelVersion, body?.translationModel, body?.meta?.synthesis_model, body?.agent402_router?.served].find((m) => typeof m === "string" && modelBlockedHere(m));
+  if (by) mark("refused", by);
+  return Boolean(by);
 }
 export const KEPT_ANSWER_REFUSAL = Object.freeze({
   error: "provider_region",
@@ -175,18 +172,21 @@ export function providerRegionsMiddleware({ isReplay, env = process.env }) {
 /** Answers a call that only an unserved model can answer, before any payment.
  *  `defOf(req)` the catalog definition, `inputOf(req, def)` the handler's
  *  input, `skip(req)` true for a payment already final before the request (its
- *  own gate reads the same refusal and says what happened to it). A probe that
- *  sends no input is left to the paywall. */
-export function providerRegionGate({ defOf, inputOf, skip = () => false, record = () => {} }) {
-  return function providerRegionRefusal(req, res, next) {
+ *  own gate reads the same refusal and says what happened to it), `takenOf(req)`
+ *  whether this payment was already taken for an earlier run (its debt is left
+ *  as it is). A probe that sends no input is left to the paywall. */
+export function providerRegionGate({ defOf, inputOf, skip = () => false, takenOf = async () => false, record = () => {} }) {
+  return async function providerRegionRefusal(req, res, next) {
     if (!companiesBlockedHere().length || skip(req)) return next();
     const def = defOf(req);
     if (!def) return next();
     let input;
     try { input = inputOf(req, def); } catch { return next(); }
     if (!Buffer.isBuffer(req.body) && !Object.keys(input || {}).length) return next();
-    const refusal = modelRefusal(def, input);
-    if (!refusal) return next();
+    if (!modelRefusal(def, input)) return next();
+    let taken = true; // unread: no claim is made
+    try { taken = await takenOf(req); } catch { taken = true; }
+    const refusal = modelRefusal(def, input, { taken });
     record(req, def.slug, refusal.status, refusal.message);
     res.set("Cache-Control", "no-store");
     return res.status(refusal.status).json(refusalBody(req.path, def.slug, refusal));
