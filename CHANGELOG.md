@@ -168,10 +168,11 @@ Payments:
 
 ### 2026-12-02 (Signed offers)
 Payments:
-- On a server that sets `OFFER_SIGNING_KEY`, a 402 that carries PAYMENT-REQUIRED and has room in its headers also carries `Agent402-Offer`, a signed record of the quote
-  (the resource, the method, issue and expiry times, and one digest per accept
-  over its scheme, network, asset, payTo and amount); the 402's other headers
-  and its body are unchanged.
+- On a server that sets `OFFER_SIGNING_KEY`, a 402 that carries
+  PAYMENT-REQUIRED also carries `signedOffer` in its JSON body, a signed record
+  of the quote (the resource, the method, issue and expiry times, and one digest
+  per accept over its scheme, network, asset, payTo and amount); the 402's
+  headers and the rest of its body are unchanged.
 - On such a server, the offer keys are published as a JWK Set and a did:web
   document, and `POST /api/offers/verify` checks an offer for free;
   agent402-client and agent402-receipt-verify export `verifyOffer`, which

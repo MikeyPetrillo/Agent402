@@ -1270,7 +1270,7 @@
     "MPP_SESSION_SUGGESTED_DEPOSIT_USD": "Deposit a session challenge suggests, in USD (default 1; ten calls' worth when that is more).",
     "MPP_SESSION_HOLD_STALE_SECONDS": "Age at which the sweep gives back an MPP session hold whose call recorded no outcome (a process that stopped mid-call), in seconds (default 600).",
     "MPP_SESSION_OPERATOR_LOW_USD": "Fee-token balance under which the session operator reads low on the status word, in USD (default 0.5).",
-    "OFFER_SIGNING_KEY": "Turns signed offers on: a PKCS8 Ed25519 private key in PEM, the whole PEM base64-encoded as one line (the receipt key's format, a separate key). A 402 that carries PAYMENT-REQUIRED and has room in its headers then carries an Agent402-Offer header. Unset turns it off. Never printed.",
+    "OFFER_SIGNING_KEY": "Turns signed offers on: a PKCS8 Ed25519 private key in PEM, the whole PEM base64-encoded as one line (the receipt key's format, a separate key). A 402 that carries PAYMENT-REQUIRED then also carries the signed offer in its JSON body (`signedOffer`). Unset turns it off. Never printed.",
     "OFFER_SIGNING_KEY_ID": "Key id the offer signature names (1-32 of A-Z a-z 0-9 . _ -); required with OFFER_SIGNING_KEY.",
     "OFFER_SIGNING_KEY_VALID_FROM": "ISO time from which the current offer key is valid (rotation); unset means always.",
     "OFFER_RETIRED_KEYS": "Earlier offer public keys kept published after a rotation: JSON [{kid, x, validFrom, validUntil}], x the raw public key in base64url.",

@@ -55,9 +55,9 @@ t node scripts/test-conformance.js
 t node scripts/test-receipt-signing.js
 # MPP session payments through the server: the 402 with and without the switch, one sale per call at list price, the signed receipt, no sale or debt for a refused call, the sweep, the statement (boots paid servers - offline)
 t node scripts/test-mpp-sessions-server.js
-# The 402 header ceilings (scripts/test-challenge-size.js, unchanged) against this tree booted with MPP sessions and signed offers on: the 402s carry the session challenge and the signed offer, and every paid route's 402 stays inside the ceilings a stock client reads (boots a paid server - offline)
+# The 402 header ceilings (scripts/test-challenge-size.js, unchanged) against this tree booted with every rail, MPP sessions and signed offers on: the 402s carry the session challenge and the signed offer, and every paid route's 402 leaves 900 bytes under the 16,384 a Node client reads (boots a paid server - offline)
 t node scripts/test-challenge-size-sessions.js
-# Signed offers: the key format and its refusals, sign and verify with tamper on every field and every part of an accept, expiry, rotation, the JWK Set and did:web document, the cache and its cost; with a key every 402 carries Agent402-Offer and nothing else changes, without one no header and no route (boots paid servers - offline)
+# Signed offers: the key format and its refusals, sign and verify with tamper on every field and every part of an accept, expiry, rotation, the JWK Set and did:web document, the cache and its cost; with a key every 402 body carries signedOffer and no header changes, without one no field and no route (boots paid servers - offline)
 t node scripts/test-offer-signing.js
 # Signed receipts beyond a one-piece answer: a settled stream ends with an agent402-receipt comment line no event parser dispatches (and a trailer with TE: trailers) over every byte streamed, on every wire; a credits call is debited before its answer ends and its receipt names the key id and the debit; a card-bought report's receipt covers the checkout and the report text on its page and email; tamper fails (boots paid servers - offline)
 t node scripts/test-receipt-streams.js

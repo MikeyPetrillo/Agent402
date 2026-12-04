@@ -165,7 +165,7 @@ t node scripts/test-rh-boot-primary.js
 t node scripts/test-ink-rail.js
 # Ink graduated: in RAILS right after Arc, /ink serves with the payTo's explorer link, and every surface (nav, strip, chain list, llms.txt, openapi, manifest, pricing, sitemap)
 t node scripts/test-ink-graduation.js
-# Every 402 fits with Ink graduated: worst routes project 300+ bytes under 16,200 total header bytes; a 402 exposes exactly the listed headers it carries; the MPP evm challenge
+# Every 402 fits with Ink graduated: worst routes project at or under 15,484 total header bytes; a 402 exposes exactly the listed headers it carries; the MPP evm challenge
 t node scripts/test-challenge-fit.js
 # Real HTTP clients (aiohttp, httpx, requests, undici, Go) read the full-rail 402 at their defaults; compact 402 lines <= 8,190; 16,200 head read (paid boot vs stubs)
 t node scripts/test-402-real-clients.js

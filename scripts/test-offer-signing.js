@@ -3,8 +3,8 @@
 // sign and verify with tamper on every field and on every part of an accept,
 // expiry, rotation, the did:web document and the key set, the cache that keeps
 // signing off the unpaid 402 path and its cost; then through the server: with
-// a key every 402 that carries PAYMENT-REQUIRED carries Agent402-Offer and
-// nothing else in it changes, the offer verifies against the full and the
+// a key every 402 that carries PAYMENT-REQUIRED carries signedOffer in its
+// body and nothing else in it changes, headers included, the offer verifies against the full and the
 // compact header, the free check answers, and without a key there is no
 // header and no route (boots paid servers - offline).
 import "./lib/offline-stores.js";
@@ -12,11 +12,13 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { bootPaidWires } from "./lib/paid-wires-rig.js";
 import {
-  OFFER_HEADER, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH, OFFER_TYP, OFFER_MAX_BYTES,
+  OFFER_BODY_FIELD, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH, OFFER_TYP, OFFER_MAX_BYTES,
   loadOfferKeys, resetOfferKeys, offerSigningEnabled, offerJwks, offerDidDocument, didWebOf, acceptDigest, buildOfferRecord,
   signOffer, verifyOffer, checkOfferSubmission, signedOfferFor, offerSigningCounts, __offerCacheKeysForTests, offerTtlSeconds, OFFER_REASON_TEXT,
-  offerSignerMiddleware, offersServed, OFFER_402_HEADER_BUDGET_BYTES,
+  offerForBody, offersServed,
 } from "../src/offer-signing.js";
+import { paymentRequiredBodyMiddleware, withoutPaymentRequired } from "../src/payment-required-body.js";
+import { parsePaymentRequired } from "@x402/core/schemas";
 import { verifyReceipt, signReceipt, loadReceiptKeys } from "../src/receipt-signing.js";
 
 let passed = 0;
@@ -329,36 +331,36 @@ await test("the free check reads a submission: the header value or the object, a
   assert.equal(checkOfferSubmission({ offer, method: "GET" }).reason, "method_mismatch");
 });
 
-await test("the signer adds the header to a 402 only, inside the header budget, and never breaks the answer", async () => {
+await test("the body mirror carries the offer on a 402 only, beside PAYMENT-REQUIRED, with no header, and a failure never breaks the answer", async () => {
   resetOfferKeys({});
   assert.equal(offersServed(), false);
   resetOfferKeys(ENV_A);
-  const mw = offerSignerMiddleware({ iss: "did:web:example.test" });
+  const signedOffer = offerForBody({ iss: "did:web:example.test" });
   assert.equal(offersServed(), true);
-  const run = (status, headers) => {
+  const run = (status, headers, opt = signedOffer) => {
     const set = new Map(Object.entries(headers));
-    const res = { statusCode: status, headersSent: false, getHeader: (n) => set.get(n), setHeader: (n, v) => set.set(n, v), writeHead: () => "written" };
-    mw({ method: "GET" }, res, () => {});
-    assert.equal(res.writeHead(status), "written");
-    return set;
+    const res = { statusCode: status, headersSent: false, getHeader: (n) => set.get(n), setHeader: (n, v) => set.set(n, v), send: (c) => c };
+    paymentRequiredBodyMiddleware({ signedOffer: opt })({ method: "GET", headers: {} }, res, () => {});
+    const before = [...set.keys()].join();
+    const out = JSON.parse(res.send('{"ours":1}'));
+    assert.equal([...set.keys()].join(), before, "no header is added");
+    return out;
   };
   const hv = headerOf(PR);
-  assert.ok(run(402, { "PAYMENT-REQUIRED": hv }).get(OFFER_HEADER));
-  assert.equal(run(200, { "PAYMENT-REQUIRED": hv }).has(OFFER_HEADER), false, "only a 402");
-  assert.equal(run(402, {}).has(OFFER_HEADER), false, "only beside PAYMENT-REQUIRED");
-  assert.equal(run(402, { "PAYMENT-REQUIRED": "garbage" }).has(OFFER_HEADER), false);
-  const w0 = offerSigningCounts().withheld;
-  const full = "Payment " + "c".repeat(OFFER_402_HEADER_BUDGET_BYTES - hv.length - 300);
-  assert.equal(run(402, { "PAYMENT-REQUIRED": hv, "WWW-Authenticate": full }).has(OFFER_HEADER), false, "a 402 whose headers are nearly full keeps them and leaves the offer out");
-  assert.equal(offerSigningCounts().withheld, w0 + 1);
-  assert.ok(run(402, { "PAYMENT-REQUIRED": hv, "WWW-Authenticate": ["Payment a", "Payment b"] }).get(OFFER_HEADER));
-  const throwing = { statusCode: 402, headersSent: false, getHeader: () => { throw new Error("x"); }, setHeader: () => {}, writeHead: () => "written" };
-  mw({ method: "GET" }, throwing, () => {});
-  assert.equal(throwing.writeHead(402), "written");
+  const body = run(402, { "PAYMENT-REQUIRED": hv });
+  assert.equal(verifyOffer(body[OFFER_BODY_FIELD], { keys, paymentRequired: PR, method: "GET" }).valid, true);
+  assert.equal(OFFER_BODY_FIELD in withoutPaymentRequired(body), false, "a relayed refusal drops it with the offer");
+  assert.equal(OFFER_BODY_FIELD in run(412, { "PAYMENT-REQUIRED": hv }), false, "only a 402");
+  assert.deepEqual(run(200, { "PAYMENT-REQUIRED": hv }), { ours: 1 });
+  assert.deepEqual(run(402, {}), { ours: 1 }, "only beside PAYMENT-REQUIRED");
+  assert.deepEqual(run(402, { "PAYMENT-REQUIRED": "garbage" }), { ours: 1 });
+  const { [OFFER_BODY_FIELD]: _o, ...rest } = body;
+  assert.deepEqual(run(402, { "PAYMENT-REQUIRED": hv }, () => { throw new Error("x"); }), rest, "a signer that throws leaves the rest of the body");
 });
 
 // ---- through the server ----
 const decodePr = (res) => JSON.parse(Buffer.from(res.headers.get("payment-required"), "base64").toString("utf8"));
+const offerOf = async (res) => (await res.clone().json())[OFFER_BODY_FIELD] ?? null;
 const HASH = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "offer" }) };
 // A port-0 boot binds first and names itself by the port it holds.
 let BOOT_DID = null;
@@ -371,14 +373,14 @@ try {
   await test("without a key: no offer header, no key routes, no check route, nothing logged", async () => {
     const r = await fetch(`${off.url}/api/hash`, HASH);
     assert.equal(r.status, 402);
-    assert.equal(r.headers.get(OFFER_HEADER), null);
+    assert.equal(await offerOf(r), null);
     for (const p of [OFFER_JWKS_PATH, OFFER_DID_PATH]) assert.equal((await fetch(`${off.url}${p}`)).status, 404, p);
     assert.equal((await fetch(`${off.url}${OFFER_VERIFY_PATH}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 404);
     assert.equal(/\[offers\]/.test(off.log()), false);
-    assert.equal((await (await fetch(`${off.url}/llms.txt`)).text()).includes(OFFER_HEADER), false);
+    assert.equal((await (await fetch(`${off.url}/llms.txt`)).text()).includes(OFFER_BODY_FIELD), false);
   });
 
-  await test("with a key: the 402 gains Agent402-Offer and nothing a buyer or an index parses changes", async () => {
+  await test("with a key: the 402 body gains signedOffer and nothing a buyer or an index parses changes", async () => {
     assert.match(on.log(), /\[offers\] signing on, key o1-test/);
     assert.equal(on.log().includes(ENV_A.OFFER_SIGNING_KEY.slice(20, 50)), false);
     const llms = await (await fetch(`${on.url}/llms.txt`)).text();
@@ -386,17 +388,18 @@ try {
     const a = await fetch(`${off.url}/api/hash`, HASH);
     const b = await fetch(`${on.url}/api/hash`, HASH);
     assert.equal(b.status, 402);
-    const jwsLive = b.headers.get(OFFER_HEADER);
-    assert.ok(jwsLive && jwsLive.length < 1400, `the header is ${jwsLive?.length} bytes`);
-    // Same header names (plus the one), same PAYMENT-REQUIRED and body once each server's own address is set aside.
+    const jwsLive = await offerOf(b);
+    assert.ok(jwsLive && jwsLive.length < 1400, `the offer is ${jwsLive?.length} bytes`);
+    // Same header names, same PAYMENT-REQUIRED and body once each server's own address is set aside.
     const names = (r) => [...r.headers.keys()].sort();
-    assert.deepEqual(names(b).filter((n) => n !== OFFER_HEADER.toLowerCase()), names(a));
+    assert.deepEqual(names(b), names(a));
     const norm = (s, url) => s.split(url).join("H").split(new URL(url).host).join("HOST");
     const pa = JSON.parse(norm(JSON.stringify(decodePr(a)), off.url)), pb = JSON.parse(norm(JSON.stringify(decodePr(b)), on.url));
     const steady = (pr) => { for (const acc of pr.accepts) if (acc.extra && "feePayer" in acc.extra) acc.extra.feePayer = "F"; for (const acc of pr.accepts) if (!acc.network.startsWith("eip155:")) acc.payTo = "P"; return pr; };
     assert.deepEqual(steady(pb), steady(pa), "the PAYMENT-REQUIRED object is the same");
     const bodyKeys = (t) => Object.keys(JSON.parse(t)).sort();
-    assert.deepEqual(bodyKeys(await b.clone().text()), bodyKeys(await a.text()), "the body has the same fields");
+    assert.deepEqual(bodyKeys(await b.clone().text()).filter((k) => k !== OFFER_BODY_FIELD), bodyKeys(await a.text()), "the body has the same fields, and the offer");
+    assert.equal(parsePaymentRequired(await b.clone().json()).success, true, "the body still parses as a protocol PaymentRequired");
     // The offer verifies against exactly what this 402 carries.
     const jwks = await (await fetch(`${on.url}${OFFER_JWKS_PATH}`)).json();
     const pr = decodePr(b);
@@ -414,14 +417,14 @@ try {
   });
 
   await test("the same offer is served again from the cache; another route and another method get their own", async () => {
-    const one = (await fetch(`${on.url}/api/hash`, HASH)).headers.get(OFFER_HEADER);
-    const two = (await fetch(`${on.url}/api/hash`, HASH)).headers.get(OFFER_HEADER);
+    const one = await offerOf(await fetch(`${on.url}/api/hash`, HASH));
+    const two = await offerOf(await fetch(`${on.url}/api/hash`, HASH));
     assert.equal(two, one, "one signature, many 402s");
     const other = await fetch(`${on.url}/api/uuid`);
     assert.equal(other.status, 402);
-    assert.notEqual(other.headers.get(OFFER_HEADER), one);
+    assert.notEqual(await offerOf(other), one);
     const jwks = await (await fetch(`${on.url}${OFFER_JWKS_PATH}`)).json();
-    assert.equal(verifyOffer(other.headers.get(OFFER_HEADER), { keys: jwks.keys, paymentRequired: decodePr(other), method: "GET" }).valid, true);
+    assert.equal(verifyOffer(await offerOf(other), { keys: jwks.keys, paymentRequired: decodePr(other), method: "GET" }).valid, true);
     assert.equal(verifyOffer(one, { keys: jwks.keys, paymentRequired: decodePr(other) }).reason, "resource_mismatch", "one route's offer does not cover another's quote");
   });
 
@@ -429,7 +432,7 @@ try {
     const r = await fetch(`${on.url}/api/hash`, { ...HASH, headers: { ...HASH.headers, "X-Payment-Compact": "1" } });
     assert.equal(r.status, 402);
     const jwks = await (await fetch(`${on.url}${OFFER_JWKS_PATH}`)).json();
-    const v = verifyOffer(r.headers.get(OFFER_HEADER), { keys: jwks.keys, paymentRequired: decodePr(r), method: "POST" });
+    const v = verifyOffer(await offerOf(r), { keys: jwks.keys, paymentRequired: decodePr(r), method: "POST" });
     assert.equal(v.valid, true, v.reason);
   });
 
@@ -447,10 +450,10 @@ try {
   await test("the free check answers the verdict, and is bounded", async () => {
     const r = await fetch(`${on.url}/api/hash`, HASH);
     const post = (body) => fetch(`${on.url}${OFFER_VERIFY_PATH}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const good = await (await post({ offer: r.headers.get(OFFER_HEADER), paymentRequired: r.headers.get("payment-required"), method: "POST" })).json();
+    const good = await (await post({ offer: await offerOf(r), paymentRequired: r.headers.get("payment-required"), method: "POST" })).json();
     assert.equal(good.valid, true, good.reason);
     const pr = decodePr(r);
-    const bad = await (await post({ offer: r.headers.get(OFFER_HEADER), accept: { ...pr.accepts[0], amount: "1" } })).json();
+    const bad = await (await post({ offer: await offerOf(r), accept: { ...pr.accepts[0], amount: "1" } })).json();
     assert.deepEqual([bad.valid, bad.reason], [false, "accept_not_in_offer"]);
     assert.equal((await post({})).status, 400);
     assert.equal((await post({ offer: "x".repeat(300_000) })).status, 413);
@@ -461,7 +464,7 @@ try {
     on.fund(w, 10n ** 12n);
     const paid = await on.pay(w, { method: "POST", path: "/api/hash", body: { text: "offer" } });
     assert.equal(paid.status, 200);
-    assert.equal(paid.headers.get(OFFER_HEADER), null);
+    assert.equal(paid.text.includes(OFFER_BODY_FIELD), false);
   });
 } finally {
   await on?.stop();

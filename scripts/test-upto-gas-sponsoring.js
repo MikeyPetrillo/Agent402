@@ -469,9 +469,9 @@ try {
     await stop(b);
     st.circleExt = [EIP];
   }
-  // 5e. The 402's headers. Production's /v1 chat 402 measures about 16,000
-  // bytes with Base upto on (scripts/test-challenge-size.js), 200 under its
-  // 16,200 ceiling. An upto network past the first and the declaration are
+  // 5e. The 402's headers. Production's /v1 chat 402 measures about 15,100
+  // bytes with Base upto on, under the 15,484 ceiling of
+  // scripts/test-challenge-size.js. An upto network past the first and the declaration are
   // charged to the route's own budget, so switching Arc upto and sponsoring
   // on never grows the chat 402 past that headroom; every exact accept stays.
   {

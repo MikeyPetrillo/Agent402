@@ -74,8 +74,6 @@ export const CORS_EXPOSE_HEADERS = [
   "Payment-Receipt",
   // A receipt this server signs (src/receipt-signing.js).
   "Agent402-Receipt",
-  // A 402's signed offer (src/offer-signing.js).
-  "Agent402-Offer",
   "X-Cache",
   "X-Credits-Balance",
   "X-Metered-Usd",
@@ -208,6 +206,9 @@ export function corsMiddleware() {
             const list = exposeHeadersFor402((h) => res.hasHeader(h) || inlineNames.has(h.toLowerCase()));
             if (list) res.setHeader("Access-Control-Expose-Headers", list);
             else res.removeHeader("Access-Control-Expose-Headers");
+            // An unpaid quote is never stored or revalidated, so its ETag only
+            // spends the header budget described above.
+            res.removeHeader("ETag");
           }
         } catch { /* the full list stays: never break a response over its expose list */ }
         return origWriteHead.call(this, statusCode, ...rest);

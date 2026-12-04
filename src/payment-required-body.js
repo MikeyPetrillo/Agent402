@@ -69,8 +69,13 @@
 // server decides per request (`cardCredits(req)`, read at call time from the
 // switch that sells credits); body only, like the terms.
 //
+// THE SIGNED OFFER. With an offer key set (src/offer-signing.js), a mirrored
+// 402 also carries `signedOffer`: this offer, signed, over the full
+// PAYMENT-REQUIRED value. Body only, so it costs the header budget nothing.
+//
 // Rollback lever: PAYMENT_REQUIRED_BODY=off and server.js does not mount it.
 import { decodeB64Json } from "./payment-reject.js";
+import { OFFER_BODY_FIELD } from "./offer-signing.js";
 import { COMPACT_REQUEST_EXAMPLE, compactPaymentRequired, markCompactHeader, wantsCompactHeader } from "./payment-required-compact.js";
 
 /** Statuses whose body mirrors the header when one is present. */
@@ -155,6 +160,7 @@ export function withoutPaymentRequired(doc) {
   delete out[TERMS_KEY];
   delete out[TERMS_NOTE_KEY];
   delete out[CARD_CREDITS_KEY];
+  delete out[OFFER_BODY_FIELD];
   return out;
 }
 
@@ -170,7 +176,7 @@ export function headerNoteFor(req, headerValue, statusCode) {
 }
 
 /** Express middleware. See the header comment for the mount-order rule. */
-export function paymentRequiredBodyMiddleware({ compact = false, termsUrl = null, cardCredits = null } = {}) {
+export function paymentRequiredBodyMiddleware({ compact = false, termsUrl = null, cardCredits = null, signedOffer = null } = {}) {
   const terms = termsFields(termsUrl);
   return function paymentRequiredBody(req, res, next) {
     const origSend = res.send;
@@ -181,7 +187,9 @@ export function paymentRequiredBodyMiddleware({ compact = false, termsUrl = null
           const h = compact && decodePaymentRequired(header) ? headerNoteFor(req, header, res.statusCode) : null;
           let card = {};
           if (res.statusCode === 402 && typeof cardCredits === "function") { try { card = cardCreditsFields(cardCredits(req)); } catch { card = {}; } }
-          const merged = mergePaymentRequiredBody(chunk, header, { ...terms, ...card, ...(h ? { [HEADER_NOTE_KEY]: h.note } : {}) });
+          let offer = {};
+          if (res.statusCode === 402 && typeof signedOffer === "function") { try { const jws = signedOffer(req, header); if (jws) offer = { [OFFER_BODY_FIELD]: jws }; } catch { offer = {}; } }
+          const merged = mergePaymentRequiredBody(chunk, header, { ...terms, ...card, ...offer, ...(h ? { [HEADER_NOTE_KEY]: h.note } : {}) });
           if (merged !== null) {
             chunk = merged;
             if (h?.compactValue) markCompactHeader(res, header, h.compactValue);

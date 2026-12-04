@@ -33,7 +33,7 @@ LLC: credit the entity, never a personal name.
   is set (`.claude/rules/payments.md`).
 - `src/mpp-shim.js`, `src/mpp-tempo.js`, `src/mpp-stripe.js`, `src/mpp-subscriptions.js`: MPP
   wire support. x402 keeps sole settlement authority on the evm path; the shim only translates.
-- `src/offer-signing.js`: signed offers (an `Agent402-Offer` JWS on a 402 with header room that carries
+- `src/offer-signing.js`: signed offers (a JWS in the `signedOffer` body field of a 402 that carries
   PAYMENT-REQUIRED, one digest per accept; keys as a JWK Set and a did:web document; off unless
   `OFFER_SIGNING_KEY`; `.claude/rules/payments.md`).
 - `src/mpp-sessions.js`, `src/mpp-session-store.js`: MPP session payments (`tempo` `session`: a

@@ -11,12 +11,12 @@
 // header block. A local boot cannot hold every production rail or the edge's
 // own headers, so the verdict is a projection by difference:
 //
-//   projected = PROD_WITH_INK[route] - (LOCAL_AT_MEASURE[route] - local now)
+//   projected = PROD_TOTAL[route] - (LOCAL_AT_MEASURE[route] - local now)
 //
-// PROD_WITH_INK is production's 402 projected with Ink added, as
-// test-challenge-size measured it on 2026-11-05 (tree 440256cc, the ten
-// routes over 16,200 total header bytes then, worst first); LOCAL_AT_MEASURE
-// is this suite's own local figure for the same route on that tree. A route
+// PROD_TOTAL is production's 402 with every rail live, Ink among them, read on
+// 2026-12-04 (the routes with the most header bytes, worst first);
+// LOCAL_AT_MEASURE is this suite's own local figure for the same route on the
+// tree production served. A route
 // that grows here grows the projection, a trim shrinks it. Refresh both
 // tables together when production's rail set changes.
 //
@@ -36,17 +36,15 @@ import { CORS_EXPOSE_HEADERS } from "../src/cors.js";
 import { splitChallenges, evmChainOf, mergeEvmChallenges } from "./lib/mpp-challenge-merge.js";
 import { Challenge, PaymentRequest } from "mppx";
 
-// The ceiling test-challenge-size enforces, and the headroom a rail change
-// must leave under it on the worst route.
-const MAX_TOTAL_HEADER_BYTES = 16_200;
-const MIN_HEADROOM = 300;
-const PROD_WITH_INK = {
-  "v1-chat": 16_408, "nft-metadata": 16_235,
-  "sanctions-wallet": 16_211, "extract": 16_210,
+// The ceiling test-challenge-size enforces: 900 bytes under a Node client's 16,384.
+const MAX_TOTAL_HEADER_BYTES = 15_484;
+const PROD_TOTAL = {
+  "market-calendar": 15_410, "id-validate": 15_364,
+  "html-strip": 15_327, "extract": 15_192,
 };
 const LOCAL_AT_MEASURE = {
-  "v1-chat": 8_716, "nft-metadata": 9_004,
-  "sanctions-wallet": 8_944, "extract": 8_965,
+  "market-calendar": 8_102, "id-validate": 8_054,
+  "html-strip": 8_040, "extract": 7_909,
 };
 const PROD_HOST = "agent402.tools";
 const INK = "eip155:57073";
@@ -186,16 +184,15 @@ try {
   }
 
   // --- the verdict ----------------------------------------------------------
-  const ceiling = MAX_TOTAL_HEADER_BYTES - MIN_HEADROOM;
-  const projected = Object.entries(PROD_WITH_INK).map(([slug, prod]) => {
+  const projected = Object.entries(PROD_TOTAL).map(([slug, prod]) => {
     const now = rows.get(slug);
     return { slug, prod, now, at: LOCAL_AT_MEASURE[slug], projected: now == null ? null : prod - (LOCAL_AT_MEASURE[slug] - now) };
   });
-  for (const p of projected) console.log(`   ${p.slug.padEnd(28)} prod+ink ${p.prod}  local ${p.at} -> ${p.now}  projected ${p.projected}  headroom ${p.projected == null ? "?" : MAX_TOTAL_HEADER_BYTES - p.projected}`);
+  for (const p of projected) console.log(`   ${p.slug.padEnd(28)} prod ${p.prod}  local ${p.at} -> ${p.now}  projected ${p.projected}  headroom ${p.projected == null ? "?" : MAX_TOTAL_HEADER_BYTES - p.projected}`);
   const missing = projected.filter((p) => p.now == null);
   check(missing.length === 0, `every measured worst route answered locally${missing.length ? ` (not ${missing.map((p) => p.slug).join(", ")})` : ""}`);
-  const over = projected.filter((p) => p.projected != null && p.projected > ceiling);
-  check(over.length === 0, `with Ink, every worst route projects at or under ${ceiling} total header bytes (${MIN_HEADROOM} under ${MAX_TOTAL_HEADER_BYTES})${over.length ? `: ${over.map((p) => `${p.slug} ${p.projected}`).join(", ")}` : ""}`);
+  const over = projected.filter((p) => p.projected != null && p.projected > MAX_TOTAL_HEADER_BYTES);
+  check(over.length === 0, `with Ink, every worst route projects at or under ${MAX_TOTAL_HEADER_BYTES} total header bytes${over.length ? `: ${over.map((p) => `${p.slug} ${p.projected}`).join(", ")}` : ""}`);
   const worstLocal = [...rows.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
   console.log(`   largest local 402s: ${worstLocal.map(([s, n]) => `${s} ${n}`).join(", ")}`);
 } finally {

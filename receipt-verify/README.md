@@ -85,7 +85,7 @@ pinned one.
 ## Check a signed offer
 
 When the server signs offers, a 402 that carries `PAYMENT-REQUIRED` also
-carries an `Agent402-Offer` header: a compact JWS (EdDSA, Ed25519, typ
+carries `signedOffer` in its JSON body: a compact JWS (EdDSA, Ed25519, typ
 `agent402-offer+jws`) over the resource, the method, `iat` and `exp`, and one
 digest per x402 accept (`acceptDigest`: scheme, network, asset, payTo,
 amount), with each accept's payment window (`maxTimeoutSeconds`) beside it on

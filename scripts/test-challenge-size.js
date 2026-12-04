@@ -162,14 +162,13 @@ const WARN_HEADER_BYTES = Number(process.env.WARN_CHALLENGE_HEADER_BYTES) || 9_0
 // paywall. The challenge shares that budget with the MPP challenge, CORS and
 // the security headers, so the bound is on the total. 16 offers and the MPP
 // challenge are fixed per route; the per-route part has its own budget
-// (CHALLENGE_VARIABLE_MAX_BYTES in src/payments.js). 16,200 leaves about 180
-// bytes under Node's 16,384: production's /v1 chat challenge is 16,000 with
-// both Tempo currencies kept (the second is the failover for a Tempo outage),
-// so the ceiling moved to fit it. That margin is less than one more rail; the
-// watch line flags the routes to look at before a rail is added, and a new
-// rail needs a new decision, not a higher ceiling.
-const MAX_TOTAL_HEADER_BYTES = Number(process.env.MAX_TOTAL_HEADER_BYTES) || 16_200;
-const WARN_TOTAL_HEADER_BYTES = Number(process.env.WARN_TOTAL_HEADER_BYTES) || 15_500;
+// (CHALLENGE_VARIABLE_MAX_BYTES in src/payments.js). 15,484 leaves 900 bytes
+// under Node's 16,384, for what the CDN may add (a cookie). The room left under
+// it is less than one more rail; the watch line flags the routes to look at
+// before a rail is added, and a new rail needs a new decision, not a higher
+// ceiling.
+const MAX_TOTAL_HEADER_BYTES = Number(process.env.MAX_TOTAL_HEADER_BYTES) || 15_484;
+const WARN_TOTAL_HEADER_BYTES = Number(process.env.WARN_TOTAL_HEADER_BYTES) || 15_300;
 // The body that provokes the largest challenge on the gateway: a priced
 // model widens the MPP challenge (its quote rides in every method's request).
 const GATEWAY_BODY = JSON.stringify({ model: "openai/gpt-5", max_tokens: 300, messages: [{ role: "user", content: "Reply with the single word: settled" }] });
@@ -213,14 +212,17 @@ function projectTotal(prodRes, localRes, projectedPR) {
       if (prod.has(k)) { const v = mergeEvmChallenges(prodRes.headers.get(k), localRes.headers.get(k) || ""); if (v) n += k.length + v.length + 4; }
       continue;
     }
-    if (local.has(k)) { n += k.length + local.get(k) + 4; continue; }
+    if (local.has(k) && !CONNECTION_HEADERS.has(k)) { n += k.length + local.get(k) + 4; continue; }
     if (prod.has(k) && !LOCAL_DECIDES.has(k)) n += k.length + prod.get(k) + 4;
   }
   return n;
 }
 // Headers this tree decides on its own (present or absent by code, not by
 // deployment), so prod's copy is not carried over when the local boot omits it.
-const LOCAL_DECIDES = new Set(["content-security-policy", "x-frame-options", "permissions-policy", "x-permitted-cross-domain-policies", "referrer-policy", "x-content-type-options"]);
+// A 402's ETag is one: this tree sends none (src/cors.js).
+const LOCAL_DECIDES = new Set(["etag", "content-security-policy", "x-frame-options", "permissions-policy", "x-permitted-cross-domain-policies", "referrer-policy", "x-content-type-options"]);
+// Headers the connection decides, not the tree: production's are the buyer's.
+const CONNECTION_HEADERS = new Set(["keep-alive", "connection", "content-length", "transfer-encoding"]);
 const CONCURRENCY = Number(process.env.CHALLENGE_CONCURRENCY) || 8;
 // One header line, measured as `name: value`: a parser that caps a line
 // (Python aiohttp's default max_field_size is 8,190) refuses the whole 402 on

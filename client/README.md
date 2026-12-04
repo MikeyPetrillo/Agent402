@@ -679,7 +679,7 @@ check offline). A retired key still verifies receipts dated inside its
 ## Checking a signed offer (`verifyOffer`)
 
 When the server signs offers, a 402 that carries `PAYMENT-REQUIRED` also
-carries an `Agent402-Offer` header: a compact JWS (EdDSA, Ed25519, typ
+carries `signedOffer` in its JSON body: a compact JWS (EdDSA, Ed25519, typ
 `agent402-offer+jws`) over the resource, the method, the issue and expiry
 times, one digest per accept (scheme, network, asset, payTo, amount) and
 each accept's payment window (`maxTimeoutSeconds`). It
@@ -690,7 +690,7 @@ price, to that payTo, for that resource:
 ```js
 import { verifyOffer } from "agent402-client";
 
-const offer = res402.headers.get("agent402-offer");
+const { signedOffer: offer } = await res402.json();
 const paymentRequired = JSON.parse(atob(res402.headers.get("payment-required")));
 const v = await verifyOffer(offer, { method: "POST", paymentRequired, accept: paymentRequired.accepts[0] });
 // v.valid, v.reason ("expired", "accept_not_in_offer", "bad_signature", ...), v.record.exp
