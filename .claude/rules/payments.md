@@ -119,7 +119,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   places in the US; every other buyer's checkout is unchanged. A personal purchase or top-up without a US billing address and a card issued in the US
   is refunded in full and issues nothing (`refused-personal`). The answer stays on the key (`consent.use`, `buyerUseOf`; none is
   business) and a top-up keeps it. Whatever the switch, the gate runs a personal key's call inside `src/google-cloud-only.js`:
-  Gemini requests name Google Cloud as their only provider, and one it does not serve is refused uncharged, so a new upstream
+  Gemini requests name Google Cloud as their only provider, and one it does not serve is refused (the credits hold goes back), so a new upstream
   call that can name a Gemini model goes through `fetchOpenRouter` or reads that module (the decide service is told in the call: `googleCloudOnly`) (`scripts/test-credits-personal.js`).
 - **Credits purchases:** a purchase is made signed in to `/credits/account` (`POST /credits/account/buy`,
   bound to that email; `POST /api/credits/checkout` answers 401 with the sign-in pointer). The balance page
