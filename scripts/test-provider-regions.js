@@ -17,6 +17,7 @@ import assert from "node:assert/strict";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
 import { connectMcp } from "./lib/mcp-x402-client.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { childJson } from "./lib/child-json.js";
 import { isHost } from "./lib/url-host.js";
 import { PROVIDER_REGION_LISTS as LISTS, PLACE_CODES } from "../src/provider-region-lists.js";
 import { companiesNotServing, companyOfModel, __asPlaceForTest as at, allowedModels, modelHere, assertModelHere, answerBlockedHere, modelRefusal, outsideProviderRegions, providerRegionsMiddleware, companiesBlockedHere, VIA_PLACE_HEADER } from "../src/provider-regions.js";
@@ -178,7 +179,7 @@ for (const [id, want] of [["openai/gpt-6-luna", "openai"], ["gpt-transcribe", "o
     const us = await m.recall(ns, "sky", 3), hk = await at("HK", () => m.recall(ns, "sky", 3));
     console.log(JSON.stringify({ us, hk }));
     process.exit(0);`], { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8", env: { ...process.env, EMBEDDINGS_URL: "http://127.0.0.1:1/embeddings", EMBEDDINGS_MODEL: "text-embedding-3-small" } });
-  let out = null; try { out = JSON.parse(run.stdout.trim().split("\n").pop()); } catch { /* below */ }
+  let out = null; try { out = childJson(run.stdout); } catch { /* below */ }
   ok(out && out.us.results.length === 1 && !out.us.note && /stored unchanged/.test(out.hk.note || "") && !/re-remember/.test(out.hk.note), `recall in HK says what it left out and asks for nothing (${out ? out.hk.note : run.stderr.slice(-300)})`);
 }
 

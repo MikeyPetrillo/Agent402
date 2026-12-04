@@ -31,6 +31,7 @@ import { assertPublicUrl, safeFetch, ssrfDispatcher, isSsrfBlock, UNRESOLVED_OR_
 import { assertRobotsAllow } from "./robots-gate.js";
 import { jsonLeafBytes, jsonStringBytes } from "../json-bytes.js";
 import { markResaleCleared } from "../resale-terms.js";
+import { sitemapBlocks, sitemapTexts, sitemapsDeclared } from "./sitemap-scan.js";
 
 const REGEX_WORKER_DEFAULT = fileURLToPath(new URL("./regex-worker.js", import.meta.url));
 let REGEX_WORKER = REGEX_WORKER_DEFAULT;
@@ -2577,7 +2578,7 @@ const networkTools = [
       }
       const groups = parseRobots(text);
       const { allowed, matchedRule } = robotsAllows(groups, ua, target.pathname + target.search);
-      const sitemaps = [...text.matchAll(/^sitemap\s*:\s*(\S+)/gim)].map((m) => m[1]).slice(0, 20);
+      const sitemaps = sitemapsDeclared(text, 20);
       return { allowed, matchedRule, userAgent: ua, path: target.pathname, sitemaps };
     },
   },
@@ -2606,10 +2607,9 @@ const networkTools = [
       // An HTML page (or anything without a sitemap root) used to answer
       // {type:"urlset", count:0, urls:[]} - a hollow 200 (corpus, 2026-09-06).
       if (!isIndex && !/<urlset/i.test(xml)) throw bad("the URL did not return a sitemap (no <urlset> or <sitemapindex> root)");
-      const blocks = [...xml.matchAll(/<(?:url|sitemap)>([\s\S]*?)<\/(?:url|sitemap)>/gi)].slice(0, 500);
-      const urls = blocks.map((b) => {
-        const loc = b[1].match(/<loc>\s*([^<]+?)\s*<\/loc>/i)?.[1] ?? null;
-        const lastmod = b[1].match(/<lastmod>\s*([^<]+?)\s*<\/lastmod>/i)?.[1] ?? undefined;
+      const urls = sitemapBlocks(xml, 500).map((b) => {
+        const loc = sitemapTexts(b, "loc", 1)[0] ?? null;
+        const lastmod = sitemapTexts(b, "lastmod", 1)[0];
         return lastmod ? { loc, lastmod } : { loc };
       }).filter((u) => u.loc);
       return { type: isIndex ? "sitemapindex" : "urlset", count: urls.length, [isIndex ? "sitemaps" : "urls"]: urls };
