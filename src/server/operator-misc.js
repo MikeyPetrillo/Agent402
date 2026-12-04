@@ -20,6 +20,7 @@ import { judgeTimingReport } from "../judge-timing.js";
 import { ownWalletMatch } from "../own-wallets.js";
 import { MAX_DAYS as PAYER_ORIGIN_MAX_DAYS, ourPayers, splitSalesByOrigin, windowOf as payerOriginWindow } from "../payer-origin.js";
 import { robinhoodOrderView } from "../payments.js";
+import { providerRegionsReport } from "../provider-regions.js";
 import { returningWalletStatus } from "../returning-wallet.js";
 import { peopleDeliveryReport, unbarSellerForPeopleData } from "../router-people-delivery.js";
 import { MAX_DAYS as ROUTER_CALLS_MAX_DAYS, routerCallStore, routerCallsReport, windowOf as routerCallsWindow } from "../router-calls.js";
@@ -153,6 +154,13 @@ app.post("/__operator/people-delivery/unbar", express.json({ limit: "8kb" }), as
 app.get("/__operator/delivery-guarantee.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "private, no-store").json(await deliveryGuaranteeReport());
+});
+// Calls refused and calls moved to another company's model because OpenAI or
+// Anthropic does not serve the buyer's country, by country, since boot (counts
+// only), with each list's page and the day it was read (src/provider-regions.js).
+app.get("/__operator/provider-regions.json", (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store").json(providerRegionsReport());
 });
 // Direct-upstream A/B (src/gateway-direct-upstream.js): attempts, failures by
 // bucket and p50/p90 latency per upstream for the listed model ids.

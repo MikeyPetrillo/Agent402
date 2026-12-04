@@ -14,6 +14,7 @@ import { OPENROUTER_ATTRIBUTION } from "./openrouter-attribution.js";
 import { upstreamFetch, bodyUnderDeadline, attributed, ATTRIBUTION, KIND } from "./upstream-deadline.js";
 import { notChargedHere } from "./not-charged.js";
 import { vendorRate } from "./upstream-costs.js";
+import { assertModelHere } from "./provider-regions.js";
 
 export const DECISION_ONE_MODEL = "microsoft/microsoft-decision-1";
 // Its successor on the same wire. The Decision-1 leg is sent to it only while
@@ -117,6 +118,7 @@ const fail = (msg, statusCode, mayBeBilled = false) => {
  *  may have been billed (a timeout, or a 200 we could not use). The upstream
  *  body is never relayed: it can echo the caller's own state back. */
 export async function askDecisionOne(body, { fetchImpl = fetch, timeoutMs = TIMEOUT_MS, apiKey = keyOf(), model = decisionOneModel() } = {}) {
+  assertModelHere(model);
   const label = labelOf(model);
   if (!openRouterDecisionsEnabled(model, apiKey)) throw fail(`${label} is not configured on this server.`, 503);
   const payload = decisionsPayload(body, model);

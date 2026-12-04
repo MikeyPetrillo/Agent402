@@ -124,6 +124,16 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   (`refusedFieldOf`). gpt-6-luna decisions are judge-kit's `luna-openrouter` leg; a JSON part or a score question on
   `/v1/decisions` asks OpenAI's API first. `OPENAI_OVER_OPENROUTER=off` sends everything direct.
   Suite: `scripts/test-openai-upstream.js`.
+- **Places a model's company does not serve** (`src/provider-regions.js`): the buyer's country is the CDN's proven one
+  (`saleLocationOf`; unproven: every model is served), and a loopback replay carries it in `X-Agent402-Via-Place`, read
+  only beside this process's own secret. From such a place the request runs in a scope that `allowedModels` (a chain),
+  `modelHere` (a kit's own pick) and `defaultModelFor` (a tier's `defaultsElsewhere`) read; a call only OpenAI or
+  Anthropic can answer is a 403 before any job, quote or payment (`modelsFor` on the definition,
+  `src/provider-region-tools.js`), and `preValidateInput` gives the same refusal on every other gate. `assertModelHere`
+  stands ahead of the settle point of each upstream call. A new call to either company's model goes behind it, and a
+  new model-backed tool is wired there or listed in the suite. Card reports and monitors are refused at the sale, and a
+  sold one is always written (`outsideProviderRegions`). `PROVIDER_REGIONS=off` turns it off; counts by country on
+  `/__operator/provider-regions.json`. Suite: `scripts/test-provider-regions.js`.
 - **Report products:** kits under `src/tools/*-report-kit.js`, `src/report-tiers.js`,
   house style in `src/house-style.js`, samples in `src/sample-reports.js`. The synthesis model is one
   decision for every kit (`reportSynthModel()`, `src/report-synth-model.js`): the newer model while the

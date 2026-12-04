@@ -247,7 +247,7 @@ export async function chargedReplayVerdict(tx, { voidOnClaim, rowOf }) {
  *  answered from its first answer (the server excludes routes with a lasting
  *  effect and streamed calls); absent, no implicit key is derived.
  *  onReplay(req, { implicit, key, charged }): awaited once per stored answer
- *  before it is served; `charged` names the charge ({ tx, network, wire }) when
+ *  before it is served (`body`); `charged` names the charge ({ tx, network, wire }) when
  *  the stored answer was charged and never delivered (see below), else null.
  *  Resolving { serve: false, status, body, retryAfter? } answers that instead
  *  of the stored body (the charge was refunded, or its debt's void has not
@@ -563,7 +563,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = cr
         // ({ serve: false, status, body }: the charge behind the stored
         // answer was refunded); anything else serves it.
         let verdict;
-        try { verdict = await onReplay(req, { implicit, key, charged }); } catch { verdict = undefined; }
+        try { verdict = await onReplay(req, { implicit, key, charged, body }); } catch { verdict = undefined; }
         if (verdict && typeof verdict === "object" && verdict.serve === false) {
           if (Number(verdict.retryAfter) > 0) res.setHeader("Retry-After", String(Math.ceil(Number(verdict.retryAfter))));
           return res.status(Number(verdict.status) || 402).json(verdict.body && typeof verdict.body === "object" ? verdict.body : { error: "replay_refused" });

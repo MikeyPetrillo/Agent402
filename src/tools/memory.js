@@ -184,6 +184,7 @@ function logEntry(r) {
 // Actors (the paying wallets) are never rewritten: attribution stays as signed.
 import { AUDIT_RETENTION_DEFAULT_DAYS, auditRetentionDays, AUDIT_SWEEP_MS } from "../memory-retention.js";
 import { enableWal } from "../sqlite-wal.js";
+import { modelBlockedHere } from "../provider-regions.js";
 export { AUDIT_RETENTION_DEFAULT_DAYS, auditRetentionDays, AUDIT_SWEEP_MS };
 const KEY_ACTIONS = "('put','delete','incr','cas-set','cas-del')";
 const DOC_ACTIONS = "('remember','forget')";
@@ -299,8 +300,8 @@ async function embedRemote(text) {
 
 /** Embed text into an L2-normalized vector. Returns { vec, model }. */
 async function embedText(text) {
-  if (EMBEDDINGS_URL) return { vec: await embedRemote(text), model: EMBEDDER };
-  return { vec: embedLocal(text), model: EMBEDDER };
+  if (EMBEDDINGS_URL && !modelBlockedHere(EMBEDDINGS_MODEL)) return { vec: await embedRemote(text), model: EMBEDDER };
+  return { vec: embedLocal(text), model: "local-v1" };
 }
 
 function cosine(a, b) {

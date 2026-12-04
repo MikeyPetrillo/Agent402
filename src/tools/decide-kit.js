@@ -29,6 +29,7 @@ import { planShape } from "../decide/plan-shape.js";
 import { attemptErrorCode } from "../decide/skip-codes.js";
 import { createReplanGuard } from "../decide/replan-guard.js";
 import { runAsCallerOf } from "../dispatch-caller.js";
+import { companiesBlockedHere } from "../provider-regions.js";
 import { notChargedOn, withoutChargeClaim, runAsStep } from "../not-charged.js";
 export { SKIP_CODES, attemptErrorCode, skipCodeOf } from "../decide/skip-codes.js";
 
@@ -53,12 +54,15 @@ function safeServiceUrl(u) {
 export async function callService(path, body, { timeoutMs = 30_000, fetchImpl = fetch, req = null } = {}) {
   // The shared token is only ever sent over TLS or the private network.
   if (!safeServiceUrl(serviceUrl())) throw bad(`The decision service is misconfigured.${notChargedOn(req)}`, 503);
+  // Companies whose models this caller's place is not served: the service plans
+  // without them. Absent almost everywhere.
+  const avoid = companiesBlockedHere();
   let res;
   try {
     res = await fetchImpl(`${serviceUrl()}${path}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token()}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(avoid.length ? { ...body, avoidModelsOf: avoid } : body),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {

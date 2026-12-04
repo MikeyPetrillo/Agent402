@@ -43,10 +43,11 @@ import {
   rateLimitDelaysFor, paymentWindowTimeoutMs, timedOutBudget, streamClientWatch, STREAM_TIMEOUT_MS, bufferedAttemptMs, readUpstreamBody,
   createAnswerWatch, EMPTY_REFUSAL_MESSAGE,
   refuseCostVariants, checkBlockCacheControl, meteredQuoteForProbe, meteredBoundFor,
-  assertUpstreamBody, reasoningProfile, REASONING_EFFORTS, refuseUnsupportedParams, defaultModelFor, aliasModelFor, defaultModelCompatNote, smallBudgetEffort,
+  assertUpstreamBody, reasoningProfile, REASONING_EFFORTS, refuseUnsupportedParams, defaultModelFor, effortOnDefault, aliasModelFor, defaultModelCompatNote, smallBudgetEffort,
   stripBilling, fitEffortToBudget, fitBudgetForAnswer, lowestEffortFor, reasoningAdjustedNote, recoveryRunAffordable, retryEmptyAtLowestEffort,
   setReasoningAdjustedHeader, reasoningOutsideMaxTokens, REASONING_ADJUSTED, LINK_PROBE,
 } from "./llm-gateway-kit.js";
+import { allowedModels, assertModelHere } from "../provider-regions.js";
 import { METER_MIN_SETTLE_USD, setMeterSentinel } from "../gateway-meter.js";
 import { gatewaySettleBreakerCheck } from "../gateway-settle-breaker.js";
 import { settleBeforeUpstream } from "../settle-first.js";
@@ -290,6 +291,7 @@ export function validateMessagesRequest(input, tierSlug) {
     }
     // Metered: an id the live list does not carry is refused, as on the chat wire.
     refuseUnlistedMeteredModel(tier, model);
+    assertModelHere(model);
   }
   if (!Array.isArray(input.messages) || input.messages.length === 0) throw bad('"messages" must be a non-empty array');
   const acc = { chars: 0, images: 0 };
@@ -416,8 +418,9 @@ export function validateMessagesRequest(input, tierSlug) {
   // (translated; the thinking block came back, the budget is advisory there)
   // and haiku-4.5 honours it natively (304-char thinking block, same run).
   if (input.effort !== undefined) {
-    const effort = input.effort;
+    let effort = input.effort;
     if (typeof effort !== "string" || !REASONING_EFFORTS.includes(effort) || effort === "none") throw bad(`"effort" must be one of: ${REASONING_EFFORTS.filter((e) => e !== "none").join(", ")}`);
+    if (defaultedModel) effort = effortOnDefault(effort, model, tier);
     if (!isRouted) {
       const prof = reasoningProfile(model);
       if (!prof) throw bad(`"effort" is not supported by ${model} - it is the depth control on Claude 4.7+ (Opus 5, Sonnet 5, Fable 5.1) and Claude Haiku 5.5. On this model use thinking:{type:"enabled", budget_tokens} instead, or omit effort.`);
@@ -444,7 +447,7 @@ export function validateMessagesRequest(input, tierSlug) {
   const routedCategory = isRouted ? classifyPrompt([...(typeof system === "string" ? [{ role: "user", content: system }] : []), ...probeMessages]) : null;
   const routedQuality = isRouted ? (input.quality === undefined ? "balanced" : String(input.quality)) : null;
   if (isRouted && !AUTO_RANKINGS[routedQuality]) throw bad('"quality" must be "fast", "balanced", or "best"');
-  const chain = isRouted ? [...AUTO_RANKINGS[routedQuality][routedCategory]] : failoverChain(model, tierSlug, { fallback: modelFallbackPref(input) });
+  const chain = isRouted ? allowedModels([...AUTO_RANKINGS[routedQuality][routedCategory]]) : failoverChain(model, tierSlug, { fallback: modelFallbackPref(input) });
   return { body, probe, imageCount: acc.images, isRouted, routedCategory, routedQuality, chain, defaultedModel, substituted: isRouted ? null : substituted };
 }
 

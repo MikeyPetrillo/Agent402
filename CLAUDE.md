@@ -118,6 +118,10 @@ LLC: credit the entity, never a personal name.
   pages under `/integrations/<slug>`: one list feeds the integrations index, the sitemap and `/llms.txt`;
   an entry with `listedWith` is served noindex and linked from none until its switch reads `on`:
   `MANAGED_AGENTS_PAGE` for the Claude Managed Agents page).
+- `src/provider-regions.js` (OpenAI and Anthropic models are not served to a buyer where the company does
+  not serve: another company's model answers, else the call is refused before payment),
+  `src/provider-region-lists.js` (each company's own list, its page and the day it was read),
+  `src/provider-region-tools.js` (`modelsFor`: the tools only such a model can answer; `.claude/rules/gateway.md`).
 - `src/tools/dns-name-filter.js` (`canonicalDnsName`, `assertQueryableName`: a caller-chosen name
   is judged and queried in one canonical form), `src/tools/mailbox-provider.js` (email-validate's
   `mailboxProvider`, from the MX hosts already read), `src/tools/price-webhook-kit.js` (the

@@ -15,6 +15,7 @@
 // no handler can echo the secret) and remembers the verdict for that request;
 // stripMcpMarker is the same read as a middleware, mounted before the routes.
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { viaPlaceHeaders } from "./provider-regions.js";
 
 export const MCP_VIA_HEADER = "x-agent402-via";
 const SECRET_RE = /^[0-9a-f]{48}$/;
@@ -33,11 +34,13 @@ const MARKER = `mcp;k=${SECRET}`;
 /** The marker header the connector's loopback replay sends (src/mcp-mpp.js),
  *  with the paid replay's call id when it has one (openLoopbackCall), and a
  *  task run's key when the replay runs one (src/mcp-tasks.js newRunKey): the
- *  route books that key on the sale it makes for the replay. */
+ *  route books that key on the sale it makes for the replay. The caller's
+ *  place rides along only where it decides which models are served. */
 export function mcpLoopbackHeaders({ callId = null, runKey = null, grantHandle = null } = {}) {
   return {
     ...(typeof grantHandle === "string" && GRANT_RE.test(grantHandle) ? { "X-Agent402-Via-Grant": grantHandle } : {}),
     "X-Agent402-Via": MARKER,
+    ...viaPlaceHeaders(),
     ...(typeof callId === "string" && CALL_RE.test(callId) ? { "X-Agent402-Via-Call": callId } : {}),
     ...(typeof runKey === "string" && RUN_RE.test(runKey) ? { "X-Agent402-Via-Run": runKey } : {}),
   };

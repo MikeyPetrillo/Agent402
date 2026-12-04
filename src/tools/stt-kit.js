@@ -68,6 +68,7 @@ import { upstreamCosts } from "../upstream-costs.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
 import { assertUpstreamBody } from "./llm-gateway-kit.js";
 import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
+import { modelHere } from "../provider-regions.js";
 import { capturePostHogGatewayUsage } from "../posthog.js";
 import { mediaMeterEnabled, setMeterSentinel } from "../gateway-meter.js";
 import { audioProviderPolicy } from "../openrouter-audio-policy.js";
@@ -867,9 +868,15 @@ async function transcribePrepared(prep, tierSlug, language, diarize, req, named 
   return out;
 }
 
+/** True when the speaker-label model transcribes this call: the buyer asked,
+ *  or the tier's own model is not served where the buyer is and they named no
+ *  other (the same price and cap; src/provider-regions.js). */
+const onDiarizeModel = (tierSlug, diarize, model) => diarize || (!model && modelHere(TIERS[tierSlug].model, TIERS[tierSlug].diarizeModel) === TIERS[tierSlug].diarizeModel);
+
 function makeHandler(tierSlug) {
   return async (input, req) => {
-    const { url, language, diarize, model, format } = validateInput(input, req, tierSlug);
+    const { url, language, diarize: asked, model, format } = validateInput(input, req, tierSlug);
+    const diarize = onDiarizeModel(tierSlug, asked, model);
     const { buf, filename } = await fetchAudio(url);
     // A named model's upstream call keeps the speaker-label path's cap, so the decode leaves it that time.
     return withSrt(await transcribePrepared(await prepareAudioWithinCap(buf, filename, tierSlug, req, { diarize: diarize || Boolean(model), model }), tierSlug, language, diarize, req, model), format);
@@ -900,7 +907,7 @@ export function makeMultipartHandler(tierSlug) {
     if (!file) throw bad('multipart body has no "file" part');
     const language = typeof fields.language === "string" && fields.language ? fields.language : undefined;
     const format = formatFlag(fields.format);
-    const diarize = diarizeFlag(fields.diarize) || format === "srt";
+    const diarize = onDiarizeModel(tierSlug, diarizeFlag(fields.diarize) || format === "srt", null);
     refuseUnservedFields(fields, req);
     return withSrt(await transcribePrepared(await prepareAudioWithinCap(file.buf, file.filename, tierSlug, req, { diarize }), tierSlug, language, diarize, req), format);
   };

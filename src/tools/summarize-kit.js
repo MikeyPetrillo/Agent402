@@ -30,7 +30,7 @@
 import { extractArticle } from "./extract.js";
 import { LLM_GATEWAY_TOOLS, TIERS, costFor, failoverChain, worstCaseUpstreamCost } from "./llm-gateway-kit.js";
 import { upstreamCosts } from "../upstream-costs.js";
-import { SUMMARY_MODEL, summaryMaxWords, clipForSummary } from "./pdf-summarize-kit.js";
+import { summaryModel, summaryMaxWords, clipForSummary } from "./pdf-summarize-kit.js";
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -71,7 +71,7 @@ export function summaryCostBudgetUsd() {
 }
 
 const summaryBody = (document, maxWords) => ({
-  model: SUMMARY_MODEL,
+  model: summaryModel(),
   max_tokens: SUMMARY_MAX_OUTPUT_TOKENS,
   messages: [
     { role: "system", content: FRAMING },
@@ -83,7 +83,7 @@ const summaryBody = (document, maxWords) => ({
 });
 
 /** The models the tier may serve a summary from, in order. */
-export const summaryChain = () => failoverChain(SUMMARY_MODEL, CHAT_TIER);
+export const summaryChain = () => failoverChain(summaryModel(), CHAT_TIER);
 
 /** The dearest worst-case bill for this body across the models the tier may
  *  serve it from, or null when no model has a cost row (no cost table: a
