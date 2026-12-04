@@ -1963,7 +1963,7 @@ function deliveryFailingByChain(origin, spendChains = spendChainsConfigured()) {
   }
   return Object.keys(out).length ? out : null;
 }
-function withDispatchFields(row, { local = false, rowLevel = false } = {}) {
+function withDispatchFields(row, { local = false, rowLevel = false, request = "" } = {}) {
   if (!row || typeof row !== "object") return row;
   const ev = dispatchEvidence();
   const origin = norm(row.seller || row.origin || "");
@@ -1981,6 +1981,7 @@ function withDispatchFields(row, { local = false, rowLevel = false } = {}) {
     // A route row is also judged on what it sells (src/route-category.js);
     // a seller-level verdict is not, since no one route's category decides it.
     ...(rowLevel ? { priceUsd: row.priceUsd ?? null, urlTemplate: !!row.urlTemplate, routeText: row, unfillableExtension: row.unfillableExtension || null } : {}),
+    request,
     spendChains,
     minSettled: SOR_MIN_SETTLED_TX,
     minPayers: SOR_MIN_DISTINCT_PAYERS,
@@ -2106,6 +2107,9 @@ async function labelledSnapshotAsync(snapshot) {
 const BOUND_PROBE_TIMEOUT_MS = 3000;
 async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wantModel = null, onlyUrl = null, params = null, catalogWaitMs = null } = {}) {
   const sameUrl = (u) => { try { return new URL(u).href === new URL(onlyUrl).href; } catch { return false; } };
+  // The buyer's own words, for the hand-off rule. A pinned endpoint's task can
+  // carry the seller's tool name (a decide step), so it is read as no request.
+  const request = onlyUrl ? "" : task;
   // Filled by the dispatch gate below; read by route-execute when nothing
   // resolves, so the refusal can say which world it is in.
   const gateDrops = { total: 0, byReason: {} };
@@ -2255,7 +2259,7 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
       // observation. Only the tally is new; the decision is untouched, and it
       // is computed ONCE per candidate rather than once per branch.
       .filter((r) => {
-        const verdict = dispatchEligibility({ routable: true, networks: r.networks, settled: r.settled, payers: r.payers, priceUsd: r.priceUsd, urlTemplate: !!r.urlTemplate, spendChains: [chain], minSettled: SOR_MIN_SETTLED_TX, minPayers: SOR_MIN_DISTINCT_PAYERS, seller: r.seller || r.url || null, routeText: r, unfillableExtension: r.unfillableExtension || null, ...(chain === "base" ? { usdcDomain: r.evmDomainByNetwork?.["eip155:8453"] || null } : { usdcDomainByChain: { [chain]: r.evmDomainByNetwork?.[evmCfg.caip2] || null } }) });
+        const verdict = dispatchEligibility({ routable: true, networks: r.networks, settled: r.settled, payers: r.payers, priceUsd: r.priceUsd, urlTemplate: !!r.urlTemplate, spendChains: [chain], minSettled: SOR_MIN_SETTLED_TX, minPayers: SOR_MIN_DISTINCT_PAYERS, seller: r.seller || r.url || null, routeText: r, unfillableExtension: r.unfillableExtension || null, ...(chain === "base" ? { usdcDomain: r.evmDomainByNetwork?.["eip155:8453"] || null } : { usdcDomainByChain: { [chain]: r.evmDomainByNetwork?.[evmCfg.caip2] || null } }), request });
         const eligible = verdict.chains[chain]?.eligible === true;
         // UNPROVEN TIER (src/base-unproven.js): below the floor with nothing
         // else wrong and a price within the ceiling. Kept, marked, and
@@ -2269,7 +2273,7 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
         if (!eligible) {
           gateDrops.total++;
           // A hand-off listing is labelled listed_only; its refusal names the job.
-          const why = handOffFamilyOf(r) ? "hand_off_only" : verdict.chains[chain]?.reason || "other";
+          const why = handOffFamilyOf(r, request) ? "hand_off_only" : verdict.chains[chain]?.reason || "other";
           gateDrops.byReason[why] = (gateDrops.byReason[why] || 0) + 1;
         }
         return eligible;
@@ -2308,7 +2312,7 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
     }
     // A listing named for a hand-off-only job (src/capability-gaps.js
     // `handOff`) is never bought on any chain; discovery keeps listing it.
-    if (handOffFamilyOf(r)) {
+    if (handOffFamilyOf(r, request)) {
       gateDrops.total++;
       gateDrops.byReason.hand_off_only = (gateDrops.byReason.hand_off_only || 0) + 1;
       return false;
@@ -2577,7 +2581,7 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
             // without this an origin whose withheld history sits at a shared
             // wallet (evidence_payto_shared, which the label keeps out of the
             // lane) was paid in it.
-            const lane = unprovenLaneAtLivePayTo({ chain, row: r, livePayTo, minSettled: SOR_MIN_SETTLED_TX, minPayers: SOR_MIN_DISTINCT_PAYERS });
+            const lane = unprovenLaneAtLivePayTo({ chain, row: r, livePayTo, minSettled: SOR_MIN_SETTLED_TX, minPayers: SOR_MIN_DISTINCT_PAYERS, request });
             if (lane?.unprovenTier !== true) {
               console.warn(`[sor] skipping unproven ${chain} candidate ${r.seller}: ${lane?.detail || lane?.reason || "not in the lane"} at its live payTo`);
               live = false;
@@ -2592,7 +2596,7 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
         }
         if (live && isEvmBuyerChain(chain) && r.binding && !r.unproven) {
           const livePayTo = await readLivePayTo();
-          const gate = baseLiveGate({ chain, networks: r.networks, settled: r.settled, payers: r.payers, priceUsd: r.priceUsd, urlTemplate: !!r.urlTemplate, minSettled: SOR_MIN_SETTLED_TX, minPayers: SOR_MIN_DISTINCT_PAYERS, routeText: r, binding: r.binding, livePayTo });
+          const gate = baseLiveGate({ chain, networks: r.networks, settled: r.settled, payers: r.payers, priceUsd: r.priceUsd, urlTemplate: !!r.urlTemplate, minSettled: SOR_MIN_SETTLED_TX, minPayers: SOR_MIN_DISTINCT_PAYERS, request, routeText: r, binding: r.binding, livePayTo });
           if (!gate.ok) {
             console.warn(`[sor] refusing ${r.seller}: ${gate.detail} (evidence wallets ${gate.payTos.length ? gate.payTos.join(",") : "none"}, live ${gate.livePayTo || "unreadable"})`);
             live = false;
@@ -9722,7 +9726,7 @@ const computeRoute = async (q, k, include, net, scoredMemo = null, meter = null)
   const out = await routeQueryAsync({ query: q, top: k, include, networkFilter: net, scoredMemo, ...indexCtx() }, { onBusy: meter });
   // Every row says whether the router would pay it and why (the readout's
   // finding: executeVia with no networks in the row read as "dispatchable").
-  out.results = (out.results || []).map((r) => withDispatchFields(r, { local: r.seller === "self", rowLevel: true }));
+  out.results = (out.results || []).map((r) => withDispatchFields(r, { local: r.seller === "self", rowLevel: true, request: q }));
   out.dispatchLegend = dispatchLegend({ spendChains: spendChainsConfigured() });
   // "No seller offers this" is the strongest negative on the whole service, and
   // it is drawn from the same crawl cache that can be mid-load. The rows we CAN

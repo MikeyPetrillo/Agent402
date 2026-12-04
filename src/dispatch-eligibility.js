@@ -93,13 +93,13 @@ export function unprovenLaneTerms({ sellerDailyUsd = baseUnprovenSellerDailyUsd(
  * history sits at a shared wallet (which the label keeps out of the lane) is
  * not paid in it. Returns that chain's verdict; `unprovenTier === true` admits.
  */
-export function unprovenLaneAtLivePayTo({ chain, row, livePayTo, minSettled, minPayers } = {}) {
+export function unprovenLaneAtLivePayTo({ chain, row, livePayTo, minSettled, minPayers, request = "" } = {}) {
   const caip2 = EVM_BUYER_CHAINS[chain]?.caip2;
   if (!caip2 || !row) return null;
   const domain = row.evmDomainByNetwork?.[caip2] || null;
   const v = dispatchEligibility({
     routable: true, networks: row.networks, settled: row.settled, payers: row.payers, priceUsd: row.priceUsd, urlTemplate: !!row.urlTemplate,
-    spendChains: [chain], minSettled, minPayers, routeText: row, evidence: row.binding || undefined, unfillableExtension: row.unfillableExtension || null,
+    spendChains: [chain], minSettled, minPayers, request, routeText: row, evidence: row.binding || undefined, unfillableExtension: row.unfillableExtension || null,
     ...(chain === "base" ? { usdcDomain: domain, livePayTo } : { usdcDomainByChain: { [chain]: domain }, livePayToByChain: { [chain]: livePayTo } }),
   });
   return v.chains?.[chain] || { eligible: false, reason: v.reason };
@@ -267,11 +267,13 @@ export function spendChainsOf(networks = []) {
  *                                     read by src/route-category.js; a route in an excluded category is
  *                                     category_excluded on every chain, whatever else is true of it. Omit/null
  *                                     = a seller-level verdict, which no single route's category decides.
+ * @param {string} [o.request]        the buyer's own request, when the verdict answers one (never seller text);
+ *                                     read by handOffFamilyOf only
  * @param {object|null} [o.unfillableExtension] row-level: the crawl's reading of a required x402 extension this
  *                                     route's 402 declares in a shape the router's buyer cannot fill
  *                                     ({ extension, reason }); extension_unsupported on every EVM chain. Omit/null = none.
  */
-export function dispatchEligibility({ routable, networks = [], settled = 0, payers, priceUsd, urlTemplate = false, spendChains = ["base"], minSettled = 50, minPayers = 3, local = false, evidence, livePayTo = null, usdcDomain = null, livePayToByChain = null, usdcDomainByChain = null, deliveryFailing = null, unprovenMaxUsd = baseUnprovenAllowanceUsd(), unprovenMaxUsdByChain = evmUnprovenAllowanceByChain(), routeText = null, seller = null, unfillableExtension = null } = {}) {
+export function dispatchEligibility({ routable, networks = [], settled = 0, payers, priceUsd, urlTemplate = false, spendChains = ["base"], minSettled = 50, minPayers = 3, local = false, evidence, livePayTo = null, usdcDomain = null, livePayToByChain = null, usdcDomainByChain = null, deliveryFailing = null, unprovenMaxUsd = baseUnprovenAllowanceUsd(), unprovenMaxUsdByChain = evmUnprovenAllowanceByChain(), routeText = null, request = "", seller = null, unfillableExtension = null } = {}) {
   if (local) return { eligible: true, reason: "local_catalog", chains: {} };
   const livePayToBase = livePayTo, usdcDomainBase = usdcDomain;
   const byChain = {};
@@ -302,7 +304,7 @@ export function dispatchEligibility({ routable, networks = [], settled = 0, paye
   }
   // A route named for a job the router hands off (src/capability-gaps.js
   // `handOff`) is listed and never bought, on any chain.
-  if (routeText && handOffFamilyOf(routeText)) {
+  if (routeText && handOffFamilyOf(routeText, request)) {
     for (const c of have) byChain[c] = { eligible: false, reason: "listed_only" };
     return { eligible: false, reason: "listed_only", chains: byChain, basis };
   }

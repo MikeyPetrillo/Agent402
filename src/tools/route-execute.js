@@ -949,7 +949,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // signature, and the next candidate is tried.
           // Never a listing named for a hand-off-only job, read here at buy
           // time whatever brought it up (the resolver drops them too).
-          const extHandOff = handOffFamilyOf(ext);
+          const extHandOff = handOffFamilyOf(ext, target ? "" : input.task);
           if (extHandOff) {
             traceStep(req, "skip", { origin: ext.seller, reason: "hand_off_only" });
             lastErr = bad(`The router lists that outside seller and does not buy from it: ${extHandOff.handOff}. A buyer can pay it directly. Nothing was spent.${notChargedOn(req)}`, 409);

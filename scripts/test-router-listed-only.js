@@ -87,14 +87,15 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
 // A route named for a job the router hands off carries the same word, so a row
 // never reads buyable when route-and-execute refuses it.
 {
-  const label = (slug, name) => dispatchEligibility({ ...PASSING, seller: CONTROL, routeText: { route: `/api/${slug}`, slug, name, description: "" } });
+  const label = (slug, name, request = "") => dispatchEligibility({ ...PASSING, request, seller: CONTROL, routeText: { route: `/api/${slug}`, slug, name, description: "" } });
   for (const [slug, name] of [["send-sms", "Send SMS"], ["voice-call", "Outbound phone call"], ["travel-flights", "Flight search"], ["flight-status", "Flight status"], ["hotels-search", "Hotels Search"], ["trackPackage", "Track one package"], ["youtube-transcript", "x"]]) {
     const v = label(slug, name);
     ok(!v.eligible && v.reason === "listed_only" && v.chains.base?.reason === "listed_only" && v.chains.solana?.reason === "listed_only", `a route named ${slug} reads listed_only on every chain (${v.reason})`);
   }
-  for (const [slug, name] of [["summarize", "Summarize a page"], ["flight_prices", "Flight price benchmark"], ["npm-package", "npm package check"]]) {
+  for (const [slug, name] of [["summarize", "Summarize a page"], ["npm-package", "npm package check"]]) {
     ok(label(slug, name).reason === "eligible", `CONTROL a route named ${slug} keeps its label (${label(slug, name).reason})`);
   }
+  ok(label("flight_prices", "Flight price benchmark", "average airfare by route").reason === "eligible" && label("flight_prices", "Flight price benchmark").reason === "listed_only", "published averages read eligible only for a request that asks for them");
 }
 
 // ------------------------------------------------------------- (c) route-execute at buy time

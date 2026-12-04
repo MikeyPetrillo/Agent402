@@ -330,14 +330,14 @@ export function buildEvidenceBinding({ leaderboardRows = [], walletEvidence = nu
  *
  * `livePayTo` may be passed decoded, or read from the probe's `header` / `body`.
  */
-export function baseLiveGate({ networks, settled, payers, priceUsd, urlTemplate = false, minSettled, minPayers, binding, livePayTo, header, body, usdcDomain = null, routeText = null, chain = "base" } = {}) {
+export function baseLiveGate({ networks, settled, payers, priceUsd, urlTemplate = false, minSettled, minPayers, binding, livePayTo, header, body, usdcDomain = null, routeText = null, request = "", chain = "base" } = {}) {
   // `chain`: any EVM buyer chain (src/evm-buyer-chains.js). The same gate, read
   // at the wallet THAT chain's live 402 names.
   const caip2 = EVM_BUYER_CHAINS[chain]?.caip2 || "eip155:8453";
   const live = livePayTo !== undefined ? livePayTo : payToFromLive402({ header, body, network: caip2 });
   const v = dispatchEligibility({
     routable: true, networks, settled, payers, priceUsd, urlTemplate: !!urlTemplate,
-    spendChains: [chain], minSettled, minPayers, routeText,
+    spendChains: [chain], minSettled, minPayers, request, routeText,
     ...(chain === "base" ? { usdcDomain } : { usdcDomainByChain: { [chain]: usdcDomain } }),
     ...(binding ? { evidence: binding, ...(chain === "base" ? { livePayTo: live } : { livePayToByChain: { [chain]: live } }) } : {}),
   });
