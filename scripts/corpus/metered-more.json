@@ -1283,6 +1283,20 @@
       }
     },
     {
+      "slug": "second-opinion",
+      "name": "a question with one right answer",
+      "input": {
+        "question": "Is 91 a prime number?"
+      },
+      "requires": "OPENROUTER_API_KEY",
+      "expect": {
+        "populated": [
+          "answer",
+          "models"
+        ]
+      }
+    },
+    {
       "slug": "summarize",
       "name": "a supplied text in 60 words",
       "input": {

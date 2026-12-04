@@ -4,6 +4,18 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
+## v2.26.0 - 2026-12-05
+
+### 2026-12-05 (Second opinion)
+Tools:
+- `second-opinion` asks several companies' AI models one question and returns
+  one AI-generated answer that says where they disagreed.
+
+### 2026-12-05 (Second opinion from a chat app)
+MCP:
+- On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
+  table set, an app signed in at /mcp/credits sees `second.opinion` by name.
+
 ## v2.25.0 - 2026-12-04
 
 ### 2026-12-04 (Where an AI company does not serve)

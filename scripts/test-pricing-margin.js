@@ -830,5 +830,32 @@ console.log("\n# summarize - worst-case upstream vs its own price, per failover 
   ok(chain.some((m) => worstCaseUpstreamCost({ ...raw, model: m }, TIERS["v1-chat"], 0).totalUsd + fee > price), "summarize: control, the unfitted call at the tier's own cap is over this price on some link");
 }
 
+// ---------------------------------------------------------------------------
+// Second opinion: every model asked once plus the combining call, at the caps
+// the kit sends, inside the margin share of its price with one settlement.
+console.log("\n# second-opinion - worst-case upstream vs its price");
+{
+  const S = await import("../src/tools/second-opinion-kit.js");
+  const price = Number(S.SECOND_OPINION_TOOLS[0].price.replace("$", "")), budget = S.runBudgetUsd();
+  ok(budget > 0 && budget + upstreamCosts().fees.settlementPerCall <= price * MARGIN + 1e-12, "second-opinion: a run's budget and one settlement are the margin share of the price");
+  ok(S.PANEL.every((m) => costFor(m.model)), "second-opinion: the table prices every model it asks");
+  const full = (unit) => unit.repeat(Math.ceil(S.QUESTION_MAX_CHARS / unit.length)).slice(0, S.QUESTION_MAX_CHARS);
+  for (const [name, q] of [["English", full("My landlord wants me to sign a lease for two years. ")], ["Chinese", full("\u6211\u7684\u623f\u4e1c\u5e0c\u671b\u6211\u7b7e\u4e24\u5e74\u7684\u79df\u7ea6\u3002")], ["punctuation", full("!@#$%^&*()_+-=[]{}|;:,.<>?/~")]]) {
+    for (const panel of [S.PANEL, S.PANEL.slice(2)]) ok(S.worstCaseRunUsd(q, panel) <= budget, `second-opinion: a full-size ${name} question fits the budget, ${panel.length} models asked`);
+  }
+  process.env.OPENROUTER_API_KEY ||= "test-key-never-used";
+  let calls = 0;
+  S.__setChatForTest(async () => { calls++; return null; });
+  await rejects(() => S.SECOND_OPINION_TOOLS[0].handler({ question: denseText(S.QUESTION_MAX_CHARS) }), "too long for one call", "second-opinion: control, the densest text is refused");
+  ok(calls === 0, "second-opinion: and refused before any model call");
+  // No cost reported (a timeout may still be billed): each call counts at its worst case, so the second combining call is made only when it fits.
+  let worst = 0;
+  const { worstCaseUpstreamCost: w } = await import("../src/tools/llm-gateway-kit.js");
+  S.__setChatForTest(async (body) => { worst += w(body, TIERS["v1-chat"], 0).totalUsd; return { choices: [{ message: { content: "a reply with no marker ".repeat(60) } }] }; });
+  await rejects(() => S.SECOND_OPINION_TOOLS[0].handler({ question: full("My landlord wants a two-year lease. ") }), "could not be combined", "second-opinion: a run that cannot be combined fails");
+  ok(worst > 0 && worst <= budget + 1e-12, "second-opinion: every call it made, at its worst case, is inside the budget");
+  S.__setChatForTest(null);
+}
+
 console.log(`\n${failed ? "FAILED" : "OK"}: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
