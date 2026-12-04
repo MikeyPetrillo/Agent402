@@ -73,6 +73,14 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 const ENTRIES = [
   {
     date: "2026-12-04",
+    title: "Credits answers say what was charged",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, each answer paid from credits at /mcp/credits says what was charged and links to the balance page.",
+    ],
+  },
+  {
+    date: "2026-12-04",
     title: "Who a receipt paid, and steadier lists",
     items: [
       "Payments: Signed receipts name the address paid (`payTo`) for wallet payments, and agent402-client 0.13.1 and agent402-receipt-verify 0.1.2 type it.",

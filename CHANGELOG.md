@@ -6,6 +6,12 @@ carries its own version on npm.
 
 ## v2.23.0 - 2026-12-04
 
+### 2026-12-04 (Credits answers say what was charged)
+MCP:
+- On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
+  table set, each answer paid from credits at /mcp/credits says what was charged
+  and links to the balance page.
+
 ### 2026-12-04 (Who a receipt paid, and steadier lists)
 Payments:
 - Signed receipts name the address paid (`payTo`) for wallet payments, and
