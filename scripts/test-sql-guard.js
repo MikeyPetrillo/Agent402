@@ -64,7 +64,7 @@ passes("SELECT 'DROP TABLE x'");
   ok(a.statements[0].statement === "INSERT INTO log (msg) VALUES ('hello; world')", "statement 1 reported verbatim");
   ok(a.statements[1].statement === "DELETE FROM t WHERE id = 1", "statement 2 reported verbatim");
   // comments are whitespace in postgres, so a comment-split keyword is not a DROP here either
-  ok(analyzeSql("DR/**/OP TABLE users").verdict !== "block", "comment-split non-keyword is not treated as DROP");
+  ok(analyzeSql("DR/**/OP TABLE users").blocked.join() === "unread-statement", "comment-split non-keyword is not treated as DROP, and is no statement this reads");
   ok(analyzeSql("DROP/**/TABLE users").blocked.includes("drop-object"), "a real DROP with a comment inside is still caught");
 }
 
@@ -146,13 +146,19 @@ for (const tool of SQL_GUARD_TOOLS) {
 // What runs code or writes is never certified as a read, and a WHERE bounds only
 // the write it belongs to.
 {
-  const blocks = [["EXPLAIN ANALYZE DELETE FROM users", "unbounded-delete"], ["EXPLAIN (ANALYZE) UPDATE t SET a=1", "unbounded-update"], ["DO $$ BEGIN DELETE FROM t; END $$", "procedural-code"], ["CALL wipe()", "procedural-code"],
-    ["/*!50000 DROP TABLE t */", "executable-comment"], ["SELECT 1 /*M! , 2 */", "executable-comment"], ["UPDATE t SET a=(SELECT b FROM c WHERE id=1)", "unbounded-update"], ["WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d WHERE id=1", "unbounded-delete"],
+  const blocks = [["EXPLAIN ANALYZE DELETE FROM users", "unbounded-delete"], ["EXPLAIN (ANALYZE) UPDATE t SET a=1", "unbounded-update"], ["DO $$ BEGIN DELETE FROM t; END $$", "unread-statement"], ["CALL wipe()", "unread-statement"],
+    ["/*!50000 DROP TABLE t */", "other-dialect"], ["SELECT 1 /*M! , 2 */", "other-dialect"], ["UPDATE t SET a=(SELECT b FROM c WHERE id=1)", "unbounded-update"], ["WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d WHERE id=1", "unbounded-delete"],
     ["UPDATE \"users\" SET \"role\" = 'admin'", "unbounded-update"], ["DELETE users", "unbounded-delete"], ["UPDATE t1 JOIN t2 ON t1.id = t2.id SET t1.a = 1", "unbounded-update"], ["UPDATE public . users SET a = 1", "unbounded-update"],
     ["DELETE QUICK FROM users", "unbounded-delete"], ["UPDATE users WITH (TABLOCK) SET a = 1", "unbounded-update"], ["WITH d AS (UPDATE \"t\" SET a = 1 RETURNING *) SELECT * FROM d WHERE id = 1", "unbounded-update"], ["EXPLAIN ANALYZE UPDATE \"t\" SET a = 1", "unbounded-update"],
     ["UPDATE \"t\" SET a = (SELECT b FROM c WHERE id = 1)", "unbounded-update"]];
+  blocks.push(["# note\nDELETE FROM users", "other-dialect"], ["{call wipe()}", "unread-statement"], ["EXECUTE wipe", "unread-statement"], ["PREPARE w AS DELETE FROM users", "unread-statement"], ["EXPLAIN ANALYZE EXECUTE wipe", "unread-statement"],
+    ["EXPLAIN ANALYZE DROP TABLE t", "drop-object"], ["EXPLAIN (ANALYZE) TRUNCATE t", "truncate"], ["WITH d AS (SELECT 1) DELETE QUICK FROM users", "unbounded-delete"], ["WITH d AS (SELECT 1) UPDATE \"t\" SET a = 1", "unbounded-update"],
+    ["COPY (DELETE FROM users RETURNING *) TO STDOUT", "unbounded-delete"], ["/* a /*! DROP TABLE t */ */ SELECT 1", "other-dialect"], ["SELECT $a$ /*! DROP TABLE t */ $a$", "other-dialect"], ["DELETE FROM `t` WHERE id = 1", "other-dialect"],
+    ["SELECT 1 x$$; DELETE FROM users; --$$", "unbounded-delete"], ["SELECT 1 -- note\rDELETE FROM users", "unbounded-delete"], ["(DELETE FROM users)", "unbounded-delete"],
+    ["EXPLAIN (\"analyze\") DELETE FROM users", "unbounded-delete"], ["EXPLAIN (COSTS OFF, ANALYZE) DELETE FROM users", "unbounded-delete"], ["EXPLAIN VERBOSE ANALYZE DELETE FROM users", "unbounded-delete"],
+    [`EXPLAIN (COSTS OFF${", COSTS OFF".repeat(200)}, ANALYZE) DELETE FROM users`, "unbounded-delete"]);
   for (const [q, id] of blocks) ok(analyzeSql(q).blocked.includes(id), `${id}: ${q.slice(0, 50)}`);
-  for (const q of ["UPDATE public.t AS x SET a=1 WHERE id=1", "UPDATE ONLY t SET a=(SELECT 1) WHERE id=1", "DELETE FROM t USING (SELECT 1) u WHERE t.id=1", "WITH d AS (DELETE FROM t WHERE id=1 RETURNING *) SELECT * FROM d", "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b=2", "SELECT * FROM t FOR UPDATE", "UPDATE \"users\" SET \"role\" = 'x' WHERE id = 1", "DELETE FROM \"users\" WHERE id = 1", "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1", "EXPLAIN ANALYZE SELECT 1", "/* note */ SELECT 1", "/*+ SeqScan(t) */ SELECT 1"]) {
+  for (const q of ["UPDATE public.t AS x SET a=1 WHERE id=1", "UPDATE ONLY t SET a=(SELECT 1) WHERE id=1", "DELETE FROM t USING (SELECT 1) u WHERE t.id=1", "WITH d AS (DELETE FROM t WHERE id=1 RETURNING *) SELECT * FROM d", "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b=2", "SELECT * FROM t FOR UPDATE", "UPDATE \"users\" SET \"role\" = 'x' WHERE id = 1", "DELETE FROM \"users\" WHERE id = 1", "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1", "EXPLAIN ANALYZE SELECT 1", "/* note */ SELECT 1", "(SELECT 1) UNION (SELECT 2)", "SELECT d #>> '{a,b}' FROM t", "UPDATE t SET a = d #> '{b}' WHERE id = 1", "EXPLAIN DELETE FROM t", "EXPLAIN (COSTS OFF, FORMAT JSON) UPDATE t SET a = 1", "VALUES (1)", "BEGIN", "VACUUM t", "SELECT $1 FROM t WHERE a = $2", "WITH a AS (SELECT 1) SELECT * FROM a FOR UPDATE", "SELECT $$ DROP TABLE t $$", "/*+ SeqScan(t) */ SELECT 1"]) {
     ok(analyzeSql(q).verdict === "pass", `control, still a pass: ${q.slice(0, 50)} (${analyzeSql(q).blocked.join()})`);
   }
   const t0 = process.cpuUsage();

@@ -8,9 +8,9 @@ carries its own version on npm.
 
 ### 2026-12-05 (SQL guard)
 Tools:
-- `sql-guard` now blocks `DO` and `CALL`, MySQL and MariaDB executable
-  comments, and an `UPDATE` or `DELETE` with no `WHERE` of its own, under
-  `EXPLAIN ANALYZE` too.
+- `sql-guard` now blocks a statement it cannot read (`DO`, `CALL`, `EXECUTE`),
+  syntax another database reads differently, and an `UPDATE` or `DELETE` with
+  no `WHERE` of its own, under `EXPLAIN ANALYZE` too.
 
 ### 2026-12-05 (Long request paths)
 Server:
