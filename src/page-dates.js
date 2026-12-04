@@ -96,6 +96,7 @@ export const PAGE_SOURCES = {
   "/docs/api/explorer": ["src/api-explorer.js"],
   "/docs/adapters": ["src/adapter-docs.js"],
   "/docs/webhooks": ["src/webhooks.js"],
+  "/docs/scripts": ["src/script-page.js"],
   "/playground": ["src/playground.js"],
   "/guides": ["src/guides.js"],
   "/skills": ["src/skills.js"],

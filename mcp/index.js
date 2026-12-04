@@ -656,7 +656,9 @@ function withSpend(out) {
   if (!HAS_WALLET && !HAS_CREDITS) return out;
   const s = sessionSpend();
   const line = `Spent this session: $${s.spentUsd}${s.heldUsd ? `, $${s.heldUsd} held` : ""}${s.budgetUsd === null ? "" : `; $${s.remainingUsd} left of AGENT402_BUDGET $${s.budgetUsd}`}.`;
-  return { ...out, content: [...out.content, { type: "text", text: line }], _meta: { ...out._meta, [SPEND_META_KEY]: s } };
+  // A refusal's text reaches the agent as the seller wrote it.
+  const content = out.isError ? out.content : [...out.content, { type: "text", text: line }];
+  return { ...out, content, _meta: { ...out._meta, [SPEND_META_KEY]: s } };
 }
 const callEndpoint = async (tool, args, opts) => withSpend(await sendCall(tool, args, opts));
 

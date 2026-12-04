@@ -116,8 +116,8 @@ signed. A value that is not a USD amount, `0` or `off` (text, a negative number,
 empty string) keeps the default, the $5 per-call cap and no session budget, and the
 server names the variable on stderr. Set `AGENT402_BUDGET` to cap the session total.
 `payment.info` reports the caps, what's been spent, and what remains. Since
-0.21.0 every answer of a paying server ends with what the session has spent (and
-carries it in `_meta["tools.agent402/spend"]`), and `payment.info` with
+0.21.0 each delivered answer of a paying server ends with what the session has
+spent (every result carries it in `_meta["tools.agent402/spend"]`), and `payment.info` with
 `calls: [{ "slug", "params" }]` prices a list of calls without running or paying
 for any. With no wallet key and no credits key,
 the server runs in proof-of-work mode (pure-CPU tools stay free). Use dedicated

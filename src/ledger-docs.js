@@ -193,7 +193,8 @@ console.log(await res.json());`, { name: "the x402 client code", html: true, wra
       ${codeBlock(`npm install agent402-client
 import { Agent402 } from "agent402-client";
 const a = new Agent402();           <span style="color:var(--on-panel-faint);">// free tier (proof-of-work)</span>
-const out = await a.call("hash", { text: "hello", algo: "sha256" });`, { name: "the SDK code", html: true, wrap: true, style: "margin-bottom:44px" })}
+const out = await a.call("hash", { text: "hello", algo: "sha256" });`, { name: "the SDK code", html: true, wrap: true, style: "margin-bottom:22px" })}
+      <p style="font-size:var(--fs-md);color:var(--muted);max-width:76ch;margin:-12px 0 44px;">From a plain script: ${DOC_LINK("/docs/scripts", "paid calls in curl, Python and Node")}.</p>
       </section>
 
       <!-- FREE -->
