@@ -413,6 +413,17 @@ export function refreshMain({ root = ROOT, run = spawnSync } = {}) {
   return run("git", ["fetch", "--quiet", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"], { cwd: root, stdio: "ignore", timeout: 60_000 })?.status === 0;
 }
 
+/**
+ * Why a suite that compares this tree with origin/main may not read it here, or
+ * null: outside GitHub Actions (whose checkout is current) the copy is fetched
+ * first, and one that cannot be is refused rather than compared with stale.
+ */
+export function mainRefusal({ root = ROOT, env = process.env, run = spawnSync } = {}) {
+  if (env.GITHUB_ACTIONS === "true") return null;
+  if (run("git", ["remote", "get-url", "origin"], { cwd: root, stdio: "ignore" })?.status !== 0) return null; // no remote to be behind
+  return refreshMain({ root, run }) ? null : "origin/main could not be fetched, so this checkout's copy may be stale";
+}
+
 /** The server step's environment: the job's, then a store directory of its
  *  own (after the base, so no inherited store path is shared), then the step's. */
 export function serverStepEnv(base, stepEnv = {}, stores = ownStoreEnv("run-test-job")) {
