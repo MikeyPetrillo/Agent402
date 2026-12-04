@@ -50,10 +50,13 @@ import { evmCredentialBudgetMs, evmCredentialSettleableMs, evmSellerSignBy, EVM_
 import { maySpend as realMaySpend, noteSpend as realNoteSpend, adjustSpend as realAdjustSpend, reserveSpend as realReserveSpend, composeReserve, spendRefusalFields } from "../external-spend-guard.js";
 import { usdcDomainVerdict, usdcDomainMismatchDetail } from "../evm-usdc-domain.js";
 import { payerFromRequest } from "../payer.js";
-import { acceptsFromLive402, quoteFromAccepts } from "../x402-live-quote.js";
+import { acceptsFromLive402, acceptsOfChallenge, challengeFromLive402, quoteFromAccepts } from "../x402-live-quote.js";
 import { readTextCapped } from "../capped-body.js";
 import { cachedSpendingWalletStatus, spendingWalletReadsLow, walletLowMessage } from "./route-execute.js";
 import { notChargedOn } from "../not-charged.js";
+import { handOffFamilyOf, handOffFamilyOfEndpoint } from "../capability-gaps.js";
+import { routeExcludedCategory } from "../route-category.js";
+import { peopleDataBarred } from "../router-people-delivery.js";
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -169,13 +172,33 @@ export function payabilityFlags({ bare, challenge, domains, paid, receipt, settl
   return flags;
 }
 
+/** The descriptions a 402 carries about what it sells (v2 `resource`, v1 accepts). */
+export function challengeDescriptions({ header, body } = {}) {
+  const c = challengeFromLive402({ header, body });
+  if (!c) return [];
+  return [c.resource?.description, c.resource?.name, c.description, ...(acceptsOfChallenge(c) || []).slice(0, 4).map((a) => a?.description)].filter((d) => typeof d === "string" && d.trim());
+}
+
+/** Why this check never pays an endpoint, or null. The rules route-execute
+ *  applies before it buys: a job the router hands off (messages, calls and mail
+ *  to people; data whose source bars resale) and personal data about people.
+ *  Read from the index's listings of the URL when it has any, and from what the
+ *  endpoint's path and its own 402 say. */
+export function notCoveredReason({ url, listings = [], descriptions = [] }) {
+  const family = listings.map(handOffFamilyOf).find(Boolean)
+    || handOffFamilyOfEndpoint({ path: listings.length ? "" : new URL(url).pathname, descriptions });
+  if (family) return family.handOff;
+  if (listings.some((t) => routeExcludedCategory(t) !== null) || peopleDataBarred(url)) return "the router does not buy personal data about individuals";
+  return null;
+}
+
 /** Deps are injectable so the whole flow is testable offline with a stub
  *  seller; the defaults are the real spend guard, the real payer and the real
  *  SSRF-guarded fetch. */
 export function buildSellerPayabilityTool({
   pay, spendChain = "base", fetchImpl, assertPublicUrl, now = () => Date.now(),
   maySpend = realMaySpend, noteSpend = realNoteSpend, adjustSpend = realAdjustSpend, reserveSpend = null,
-  spendingWalletStatus = cachedSpendingWalletStatus,
+  spendingWalletStatus = cachedSpendingWalletStatus, listingsOf = () => [],
 } = {}) {
   async function handler(input, req) {
     const url = normalizeTarget(input?.url);
@@ -249,6 +272,7 @@ export function buildSellerPayabilityTool({
     // LEG 1: the bare call. What a buyer's client sees before it pays.
     let bare = { status: null, error: null };
     let challenge = { readable: false, reason: "no 402 was returned" };
+    let descriptions = [];
     try {
       const res = await fetchImpl(url, {
         method,
@@ -260,6 +284,7 @@ export function buildSellerPayabilityTool({
       const text = await readTextCapped(res, BARE_BODY_MAX_BYTES).catch(() => "");
       bare = { status: res.status, contentType: (res.headers.get("content-type") || "").slice(0, 80) || null, error: null };
       if (res.status === 402) challenge = readChallenge({ header: res.headers.get("payment-required"), body: text.slice(0, 64_000) });
+      if (res.status === 402) descriptions = challengeDescriptions({ header: res.headers.get("payment-required"), body: text.slice(0, 64_000) });
       bare.bodySlice = text.slice(0, 400);
     } catch (e) {
       bare = { status: null, error: String(e?.message || e).slice(0, 120) };
@@ -276,6 +301,12 @@ export function buildSellerPayabilityTool({
     const payable = bare.status === 402 && challenge.readable;
     const overCap = payable && quoted != null && quoted > maxUsd;
     if (payable && !overCap) {
+      // Never paid: what route-execute hands off, whoever asks for the check.
+      const notCovered = notCoveredReason({ url, listings: listingsOf(url, method) || [], descriptions });
+      if (notCovered) {
+        adjustSpend(spendHandle, 0);
+        throw bad(`The payability test does not cover this kind of seller: ${notCovered}. The seller was not paid.${notChargedOn(req)}`, 409);
+      }
       // The seller is paid only while the buyer's authorization can still
       // settle after it answers; otherwise nothing is signed and nothing is
       // charged (504), and the day's booking is given back.

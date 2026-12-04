@@ -26,6 +26,7 @@ import { baseUnprovenAllowanceUsd, baseUnprovenSellerDailyUsd, baseUnprovenLaneD
 import { meetsRouterGate } from "./settlement-proof.js";
 import { usdcDomainVerdict, usdcDomainMismatchDetail } from "./evm-usdc-domain.js";
 import { routeExcludedCategory } from "./route-category.js";
+import { handOffFamilyOf } from "./capability-gaps.js";
 import { malformedRoute } from "./seller-text.js";
 import { sellerListedOnly } from "./router-listed-only.js";
 import { peopleDataBarred } from "./router-people-delivery.js";
@@ -298,6 +299,12 @@ export function dispatchEligibility({ routable, networks = [], settled = 0, paye
   if (routeText && routeExcludedCategory(routeText)) {
     for (const c of have) byChain[c] = { eligible: false, reason: "category_excluded" };
     return { eligible: false, reason: "category_excluded", chains: byChain, basis };
+  }
+  // A route named for a job the router hands off (src/capability-gaps.js
+  // `handOff`) is listed and never bought, on any chain.
+  if (routeText && handOffFamilyOf(routeText)) {
+    for (const c of have) byChain[c] = { eligible: false, reason: "listed_only" };
+    return { eligible: false, reason: "listed_only", chains: byChain, basis };
   }
   if (!routable) {
     for (const c of have) byChain[c] = { eligible: false, reason: "crawl_failed" };
