@@ -131,7 +131,7 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   Anthropic can answer is a 403 before any job, quote or payment (`modelsFor` on the definition,
   `src/provider-region-tools.js`), and `preValidateInput` gives the same refusal on every other gate. `assertModelHere`
   stands ahead of the settle point of each upstream call. A new call to either company's model goes behind it, and a
-  new model-backed tool is wired there or listed in the suite. Card reports and monitors are refused at the sale, and a
+  new model-backed tool is wired there or listed in the suite. Card reports and monitors are refused at the sale (`assertReportSoldHere`, `src/report-sale-region.js`, on the product the door resolved), and a
   sold one is always written (`outsideProviderRegions`). `PROVIDER_REGIONS=off` turns it off; counts by country on
   `/__operator/provider-regions.json`. Suite: `scripts/test-provider-regions.js`.
 - **Second opinion** (`src/tools/second-opinion-kit.js`): one question to the models in `PANEL`, one combined answer.

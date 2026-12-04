@@ -44,11 +44,11 @@ function needOf(slug) {
   if (tier) return { modelsFor: namedModel, modelInstead: chatInstead(TIERS[tier]) };
   if (Object.hasOwn(STT_TIERS, slug)) {
     return {
-      modelsFor: (i) => (i?.diarize !== true && i?.format !== "srt" && String(i?.model || "").trim().toLowerCase().replace(/^openai\//, "") === STT_TIERS[slug].model ? [STT_TIERS[slug].model] : null),
+      modelsFor: (i) => (![true, "true"].includes(i?.diarize) && i?.format !== "srt" && String(i?.model || "").trim().toLowerCase().replace(/^openai\//, "") === STT_TIERS[slug].model ? [STT_TIERS[slug].model] : null),
       modelInstead: "Send the call without \"model\" and another company's model transcribes the file at the same price.",
     };
   }
-  if (slug === "judge" || slug === "decisions") return { modelsFor: (i) => (i?.model === LUNA ? [LUNA] : null), modelInstead: judgeInstead };
+  if (slug === "judge" || slug === "decisions") return { modelsFor: (i) => (String(i?.model) === LUNA ? [LUNA] : null), modelInstead: judgeInstead };
   return null;
 }
 
