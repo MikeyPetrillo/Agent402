@@ -1313,6 +1313,29 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
       ok(!y.e && paid.join() === PLAIN.url, `past ${slug} / "${name}" the next candidate is bought (${paid.join() || y.e?.message})`);
     }
   }
+  // Live fares, flight tracking, hotel prices and parcel status: the task is
+  // refused before any seller is resolved, and under another task's wording a
+  // pinned target (the listing's own URL) is refused too. Past averages and a
+  // tracking number's carrier are bought as before.
+  for (const [task, slug, name] of [["flight prices", "travel-flights", "Search live flight offers"], ["flight status", "flight-status", "Live flight tracking"], ["hotel prices", "hotels-search", "Hotels Search"], ["track a package", "trackPackage", "Track one package"]]) {
+    const ROW = { ...PLAIN, seller: "https://data.example", slug, name, url: `https://data.example/api/${slug}` };
+    const x = await run(mk([ROW]), task);
+    ok(x.e?.statusCode === 404 && /does not allow automated access or resale/.test(x.e.message) && /Nothing was bought\. Nothing was charged\./.test(x.e.message) && resolved === 0 && paid.length === 0, `"${task}" is refused before any seller is resolved (${x.e ? `${x.e.statusCode} ${String(x.e.message).slice(0, 120)}` : `bought ${paid.join()}`})`);
+    for (const target of [undefined, ROW.url]) {
+      paid = [];
+      let e = null;
+      try { await mk([ROW]).handler({ task: "get the data for my trip", include: "external", params: {}, ...(target ? { target } : {}) }, { headers: {} }); } catch (err) { e = err; }
+      ok(e?.statusCode === 409 && /does not buy from it/.test(e.message) && paid.length === 0, `${slug} is not bought for another task's wording${target ? ", its URL pinned" : ""} (${e?.statusCode} ${String(e?.message).slice(0, 100)})`);
+    }
+    let byName = null;
+    try { await mk([ROW]).handler({ slug, params: {} }, { headers: {} }); } catch (err) { byName = err; }
+    ok(byName?.statusCode === 404 && paid.length === 0, `an outside seller's slug ${slug} buys nothing (${byName?.statusCode})`);
+  }
+  for (const [task, slug, name] of [["average airfare by route", "flight_prices", "Flight price benchmark, domestic routes"], ["carrier of a tracking number", "detect-carrier", "Detect the carrier from a tracking number"]]) {
+    const ROW = { ...PLAIN, seller: "https://data.example", slug, name, url: `https://data.example/api/${slug}` };
+    const x = await run(mk([ROW]), task);
+    ok(!x.e && paid.join() === ROW.url, `CONTROL "${task}": ${slug} is bought as before (${paid.join() || x.e?.message})`);
+  }
   // A listing named only by an identifier (camelCase, snake or kebab case) is the same listing.
   for (const [slug, name] of [["sendSms", "Messenger"], ["send_sms", "Messenger"], ["make-voice-call", "Dial"], ["notify", "sendPhysicalMail"], ["notify", "makeVoiceCall"]]) {
     const ID = { ...PLAIN, seller: "https://id.example", slug, name, url: `https://id.example/api/${slug}` };

@@ -678,6 +678,22 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
       ["enrich a person by email", "person enrichment", "enrich contacts", "lead enrichment", "enrich a linkedin profile", "people enrichment api"],
       ["company enrichment by domain", "enrich a domain", "entity enrichment", "enrich a github repo", "enrich this json", "uranium enrichment levels"],
       { slug: "person-enrich", name: "Person enrichment" }],
+    ["flight-fares", false,
+      ["flight prices", "cheapest flight to paris", "search flights from jfk to lax", "airfare from new york to london", "how much is a flight to tokyo", "compare flight prices between two cities"],
+      ["airport weather", "airport code lookup", "average airfare between two cities", "average flight price by route", "historical flight prices", "flight price in a game", "flight simulator game prices", "news about flight prices", "airline ticket refund policy", "flight company stock price", "convert a price"],
+      { slug: "flight-search", name: "Search live flight offers" }],
+    ["flight-tracking", false,
+      ["flight status", "track my flight", "flight ab123 status", "is my flight delayed", "flight tracker", "status of a flight"],
+      ["preflight check status", "pre-flight request status", "in-flight request tracking", "flight status in a game", "airport weather now", "track a wallet", "http status check", "flight delay statistics"],
+      { slug: "flight-status", name: "Live flight tracking" }],
+    ["hotel-prices", false,
+      ["hotel prices", "hotel rates in rome", "cheapest hotels in berlin", "price of a hotel room", "hotel search", "compare hotels in madrid"],
+      ["hotel company filings", "sec filings for example hotels", "example hotels stock price", "whois for grand hotel domain", "average hotel price index", "news about hotel prices", "weather near my hotel", "geocode a hotel address"],
+      { slug: "hotel-search", name: "Hotel prices by city" }],
+    ["parcel-status", false,
+      ["track a package", "track my parcel", "where is my package", "package tracking", "shipment status", "track my example parcel", "tracking number lookup"],
+      ["npm package check", "track npm package downloads", "pypi package version", "package tracking for npm releases", "python package dependencies", "check a package for vulnerabilities", "mcp package check", "land parcel status", "carrier of a tracking number", "tracking link for a parcel", "validate a mailing address"],
+      { slug: "track-package", name: "Parcel tracking" }],
   ];
   let i = 0;
   for (const [id, personal, pos, neg, named] of FAMILIES) {
@@ -758,7 +774,7 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
   // category rule (src/route-category.js) reads the same names. Every other
   // family is bought as named.
   {
-    const HAND_OFF = { sms: "messaging", "voice-call": "messaging", "physical-mail": "messaging", "youtube-transcript": "source", reddit: "source", "google-maps": "source", "email-finder": "personal", "person-enrichment": "personal" };
+    const HAND_OFF = { sms: "messaging", "voice-call": "messaging", "physical-mail": "messaging", "youtube-transcript": "source", reddit: "source", "google-maps": "source", "flight-fares": "source", "flight-tracking": "source", "hotel-prices": "source", "parcel-status": "source", "email-finder": "personal", "person-enrichment": "personal" };
     const WHY = { messaging: /agreed to be contacted/, source: /does not allow automated access or resale/, personal: /does not buy personal data about an individual/ };
     for (const g of CAPABILITY_GAPS) {
       const want = HAND_OFF[g.id];
@@ -784,6 +800,28 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
     }
     for (const row of [{ slug: "ip-geolocation", name: "IP geolocation" }, { slug: "tool", name: "Tool", description: "send sms robocall youtube transcript" }, { slug: "email-validate", name: "Email validate" }, null, { slug: 5, name: {} }]) {
       ok(handOffFamilyOf(row) === null, `CONTROL a listing ${row ? JSON.stringify(row.slug) : "null"} is not hand-off (a description never makes one)`);
+    }
+  }
+  // Travel and parcel listings are read by slug or name, wider than a task is:
+  // each of these is never bought, whatever task or pinned URL brought it up.
+  // A listing of published past figures, or of the carrier and link a tracking
+  // number's format gives, stays buyable unless it also promises the live data.
+  {
+    const REFUSED = {
+      "flight-fares": ["api-travel-flights", "v1-flights-search", "flightSearch", "Global Flights and Airfare Search", "Search current flight offers", "awardFlightSearch", "Live flight prices with averages"],
+      "flight-tracking": ["flight_status", "flightTracker", "Live flight tracking", "flights-departures", "Airport arrivals", "track-flight"],
+      "hotel-prices": ["api-travel-hotels", "Hotels Search", "hotelRates", "Hotel search by city", "nightly hotel rates", "Hotel room prices"],
+      "parcel-status": ["trackPackage", "Track up to 100 packages in one batch", "shipment-tracking", "shipping-track", "courier tracking", "Parcel status", "Parcel tracking links and live status"],
+    };
+    for (const [id, names] of Object.entries(REFUSED)) for (const nm of names) {
+      ok(handOffFamilyOf({ slug: nm, name: "x" })?.id === id && handOffFamilyOf({ slug: "x", name: nm })?.id === id, `a listing named only ${nm} is never bought (${handOffFamilyOf({ slug: nm })?.id ?? "none"}, ${handOffFamilyOf({ slug: "x", name: nm })?.id ?? "none"})`);
+    }
+    for (const row of [{ slug: "flight_prices", name: "Flight price benchmark, domestic routes" }, { slug: "airfare", name: "Average airfare statistics by city pair" },
+      { slug: "shipping-track", name: "Shipment Tracking Links" }, { slug: "detect-carrier", name: "Detect the carrier from a tracking number" }, { slug: "tracking-number-checksum", name: "Tracking number check digit" },
+      { slug: "npm-package-tracker", name: "Track npm packages" }, { slug: "preflight-status", name: "Pre-flight status" }, { slug: "flight-game", name: "Flight game history" }, { slug: "airport-weather", name: "Airport weather" },
+      { slug: "airport-lookup", name: "Airport codes" }, { slug: "hotel-filings", name: "Hotel stock prices" }, { slug: "air-quality", name: "Air quality" }, { slug: "parcel-tax", name: "Land parcel status" },
+      { slug: "tool", name: "Tool", description: "flight search hotel prices track a package" }]) {
+      ok(handOffFamilyOf(row) === null, `CONTROL a listing ${row.slug} / "${row.name}" is bought as before (${handOffFamilyOf(row)?.id ?? "none"})`);
     }
   }
   // CROSS-CHECK: every listing name the email-finder and person-enrichment
@@ -843,7 +881,7 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
     ok(!!finder && gapNamedBy(byId("email-finder"), finder.slug, finder.name), `a keyed email finder of ours (${finder?.slug}) is named for the job when it is listed`);
   }
   // Bounded on hostile text.
-  for (const s of [`${"send a ".repeat(80)}sms`, `${"youtube ".repeat(80)}transcript`, `${"make an ".repeat(70)}phone call`, `${"find the ".repeat(70)}work email of`, `${"enrich ".repeat(80)}person`, `send ${"a ".repeat(200)}letter`, `${"google ".repeat(90)}maps`]) {
+  for (const s of [`${"send a ".repeat(80)}sms`, `${"youtube ".repeat(80)}transcript`, `${"make an ".repeat(70)}phone call`, `${"find the ".repeat(70)}work email of`, `${"enrich ".repeat(80)}person`, `send ${"a ".repeat(200)}letter`, `${"track a ".repeat(60)}package`, `track ${"my ".repeat(160)}package`, `${"flight ".repeat(70)}status`, `${"price of the ".repeat(38)}hotel`, `${"search for ".repeat(45)}flights`, `${"google ".repeat(90)}maps`]) {
     const t0 = performance.now();
     capabilityGap(s); for (const g of CAPABILITY_GAPS) gapNamedBy(g, s, s);
     ok(performance.now() - t0 < 50, `a ${s.length}-character hostile query is read in bounded time`);
