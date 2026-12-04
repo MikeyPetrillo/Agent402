@@ -704,11 +704,17 @@ export const ALCHEMY_DATA_TOOLS = [
       const spender = takeAddress(i.spender, "spender");
       const network = pickNetwork(i.network);
       const result = await rpc(network, "alchemy_getTokenAllowance", [{ contract, owner, spender }]);
-      if (!isKind(result, "value")) throw sourceFieldMissing("The allowance source", "allowance");
+      // No value read back: not a token when the address has no decimals
+      // either; a token whose allowance is missing is the source's failure.
+      if (!isKind(result, "value") || /^\s*(0x)?\s*$/i.test(String(result))) {
+        const m = await tokenMetadata(network, contract);
+        if (m.unavailable || m.decimals !== null) throw sourceFieldMissing("The allowance source", "allowance");
+        throw bad(`"contract" ${contract} is not an ERC-20 token contract on ${network.name}: it answers no allowance and no decimals. Check the address and the network.`, 422);
+      }
       let rawBig;
       try {
         const s = String(result).trim();
-        rawBig = /^0x/i.test(s) ? BigInt(s) : BigInt(s || "0");
+        rawBig = BigInt(s);
       } catch { throw bad("Chain data upstream returned a malformed allowance", 502); }
       const meta = await tokenMetadata(network, contract);
       const raw = rawBig.toString(10);

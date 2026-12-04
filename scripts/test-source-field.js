@@ -41,7 +41,7 @@ const HELD = [
   "sol-token-pairs", "sol-trending", "barcode-lookup", "flood-outlook",
 ];
 // What each source sends when nothing matched, read from the live source, and
-// the field of our answer that must read "none".
+// the field of our answer that must read "none" (and the source's status when not 200).
 const EMPTY = [
   ["earthquakes", { type: "FeatureCollection", metadata: { count: 0 }, features: [] }, (b) => b.count === 0],
   ["weather-alerts", { type: "FeatureCollection", features: [] }, (b) => b.count === 0],
@@ -51,7 +51,7 @@ const EMPTY = [
   ["token-metadata", { jsonrpc: "2.0", id: 1, result: { symbol: null, name: null, decimals: null, logo: null } }, (b) => b.symbol === null],
   ["captcha-verify", { success: false, "error-codes": ["invalid-input-response"] }, (b) => b.success === false && b.errorCodes.length === 1],
   ["wikidata-entity", { error: { code: "no-such-entity", info: "none" } }, (b) => b.found === false],
-  ["barcode-lookup", { code: "1", status: 0, status_verbose: "no code or invalid code" }, (b) => b.found === false],
+  ["barcode-lookup", { code: "4099999999990", status: 0, status_verbose: "product not found" }, (b) => b.found === false, 404],
   ["selector-lookup", { count: 0, next: null, results: [] }, (b) => b.found === false],
 ];
 // Tools that answer 200 when their source sends `{}`, and why that is right.
@@ -69,7 +69,7 @@ const srv = await bootServer({
   stores: "source-field", ipc: true, args: ["--import", "./scripts/lib/stub-source-preload.js"],
   env: { FREE_MODE: "true", REDIS_URL: "", ROUTER_WORKERS: "0", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", ALCHEMY_API_KEY: "test", COINGECKO_API_KEY: "", GITHUB_TOKEN: "" },
 });
-const setBody = (b) => new Promise((resolve) => { srv.child.once("message", resolve); srv.child.send({ sourceBody: JSON.stringify(b) }); });
+const setBody = (b, sourceStatus = 200) => new Promise((resolve) => { srv.child.once("message", resolve); srv.child.send({ sourceBody: JSON.stringify(b), sourceStatus }); });
 try {
   const doc = await (await fetch(`${srv.url}/openapi.json`)).json();
   const { endpoints } = await (await fetch(`${srv.url}/api/pricing`)).json();
@@ -105,8 +105,8 @@ try {
   ok(rest.length > 80, `the class is driven (${rest.length} more tools)`);
   ok(answered.length === 0, `no other tool sells an answer over a source that sent {} (${answered.join(", ") || "none"})`);
 
-  for (const [slug, body, none] of EMPTY) {
-    await setBody(body);
+  for (const [slug, body, none, status] of EMPTY) {
+    await setBody(body, status);
     const r = await call(slug);
     ok(r?.status === 200 && none(r.body), `${slug}: a true "none" is still answered (${r?.status} ${r?.text.slice(0, 120)})`);
   }

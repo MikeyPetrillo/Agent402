@@ -39,6 +39,7 @@ for (const slug of ["world-bank-indicator", "world-bank-search", "barcode-lookup
 const realFetch = globalThis.fetch;
 const undoDns = stubGuardResolver(offlineGuardAnswer);
 const reads = [];
+let offReply = null;
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const LICENSES = { "NY.GDP.MKTP.CD": "CC BY-4.0", "XX.CUSTOM.ONE": "Custom", "XX.CC0.ONE": "CC0", "XX.NONE.ONE": null };
 const meta = (id, license) => ({ page: 1, pages: 1, total: 3, source: [{ id: "2", name: "World Development Indicators", concept: [{ id: "Series", variable: [{ id, metatype: [
@@ -65,6 +66,7 @@ globalThis.fetch = async (input, opts = {}) => {
     if (u.pathname === "/v2/source/2/indicator") return json([{ page: 1 }, [{ id: "FP.CPI.TOTL.ZG", name: "Inflation, consumer prices (annual %)", sourceNote: "Inflation as measured by the consumer price index" }]]);
   }
   if (u.hostname === "world.openfoodfacts.org") {
+    if (offReply) return offReply();
     if (offStatus !== 200) return new Response("busy", { status: offStatus });
     const code = u.pathname.split("/").pop().replace(/\.json$/, "");
     return json({ status: 1, code, product: { product_name: `Product ${code}`, brands: "Brand", categories: "Snacks", quantity: "100 g", nutrition_grades: "c", countries: "France", image_url: `https://images.openfoodfacts.org/images/products/${code}/front.jpg` } });
@@ -102,6 +104,17 @@ try {
   const n0 = offReads().length;
   await data("barcode-lookup").handler({ code: "3017620422003" });
   ok(offReads().length === n0, "barcode-lookup: a cached product is not read again");
+  // An unknown product: the source's live replies, a 404 and (for a code it does not accept) a 200.
+  for (const [status, body] of [[404, { code: "4099999999990", status: 0, status_verbose: "product not found" }], [200, { code: "00000017", status: 0, status_verbose: "no code or invalid code" }]]) {
+    _resetOpenFoodFactsForTest();
+    offReply = () => json(body, status);
+    const none = await data("barcode-lookup").handler({ code: "4099999999990" }).catch((e) => e);
+    ok(none.found === false && none.source === "Open Food Facts", `barcode-lookup: an unknown product (HTTP ${status}, status 0) is found: false (${none.statusCode ?? "answered"})`);
+  }
+  _resetOpenFoodFactsForTest();
+  offReply = () => new Response("<html>Not Found</html>", { status: 404 });
+  ok((await caught(data("barcode-lookup").handler({ code: "4099999999990" })))?.statusCode >= 400, "barcode-lookup: a 404 that is not the source's answer is an error, never found: false");
+  offReply = null;
   _resetOpenFoodFactsForTest();
   for (let k = 0; k < OFF_READS_PER_MINUTE; k++) await data("barcode-lookup").handler({ code: String(4000000000000 + k) });
   const n1 = offReads().length;
