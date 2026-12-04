@@ -138,6 +138,9 @@ Loaded when a connector or front-door file is read.
   sends have a global hourly budget and a per-address daily total.
   Tokens carry a server-keyed tag: a made-up token is refused with no store read, a token found bad is held
   as bad briefly, and only failed lookups are slowed (429 past the bound); a valid token is never refused.
+  A served answer paid from credits ends with what the gate took (`withCreditsCharge`, `src/mcp-http.js`): the gate tells
+  the connector in this process through the grant handle (`noteGrantCharge`, `src/mcp-loopback.js`), never a header, and
+  no balance is stated (`scripts/test-mcp-credits-connector.js`).
   Under a grant a refusal names no balance and no key. The sign-in pages (one h1 each, errors with
   `role="alert"` tied to their field, a disabled form on lockout with a resend) are held by
   `scripts/test-mcp-oauth-pages.js`. Authorize errors are shown on this site, never redirected to the app's address. A refusal never

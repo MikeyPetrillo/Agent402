@@ -120,6 +120,28 @@ export function withSignedReceipt(out, r) {
   if (typeof url === "string" && /^https?:\/\/[^\s]+\/api\/receipt\/[A-Za-z0-9_.:%-]+$/.test(url)) return { ...out, _meta: { ...meta, [MCP_RECEIPT_URL_META]: url } };
   return out;
 }
+// How long a finished call waits for the credits gate to say what it took. The
+// debit lands before the answer ends while receipts are signed, else as it
+// ends; a debit still being retried past this is not put in figures.
+const CHARGE_WAIT_MS = 1_000;
+const exactUsd = (micro) => `$${(micro / 1e6).toFixed(6).replace(/(\.\d\d\d*?)0+$/, "$1")}`;
+/** The line a credits-paid answer ends with, from what the gate took
+ *  (micro-dollars), or null when it has not said. No balance is stated: the
+ *  sign-in page promises that a connected app cannot read it. */
+export function creditsChargeLine(chargedMicro, baseUrl) {
+  const page = `${baseUrl}/credits/account`;
+  if (!Number.isFinite(chargedMicro)) return `Paid from your credits. The charge is on your balance page: ${page}`;
+  return chargedMicro > 0 ? `Charged ${exactUsd(chargedMicro)} from your credits. Your balance: ${page}` : "Nothing was charged for this call.";
+}
+/** A credits-paid result with that line as its last text block. The tool's own
+ *  structuredContent is left as it was; only catalog.call's envelope (`envelope`)
+ *  names the charge beside it, for a host that reads the fields alone. */
+export function withCreditsCharge(out, line, { envelope = false } = {}) {
+  return {
+    ...out, content: [...out.content, { type: "text", text: line }],
+    ...(envelope && out.structuredContent ? { structuredContent: { ...out.structuredContent, charge: line } } : {}),
+  };
+}
 /** The `_meta` key a paid result whose answer was streamed names its kept
  *  receipt's address under (GET answers the signed receipt). */
 export const MCP_RECEIPT_URL_META = "tools.agent402/receipt-url";
@@ -1246,9 +1268,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       }
       const idempotencyKey = reqParams?._meta?.["org.agent402/idempotency-key"];
       const callId = openLoopbackCall();
+      let noteCharge = null;
+      const charge = new Promise((resolve) => { noteCharge = resolve; });
       let r;
       try {
-        r = await creditsLoopback({ def, params, ip, signal, idempotencyKey, timeoutMs: PAID_LOOPBACK_TIMEOUT_MS, heartbeatToken, callId, grantHandle: openGrantHandle(grant) });
+        r = await creditsLoopback({ def, params, ip, signal, idempotencyKey, timeoutMs: PAID_LOOPBACK_TIMEOUT_MS, heartbeatToken, callId, grantHandle: openGrantHandle(grant, { onCharge: noteCharge }) });
         closeLoopbackCall(callId);
       } catch (err) {
         const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
@@ -1265,10 +1289,18 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         const detail = r.json ? JSON.stringify(withoutPaymentRequired(r.json)) : String(r.text || "").slice(0, 500);
         return { content: [{ type: "text", text: `Agent402 (${def.slug}) HTTP ${r.status} - not charged: ${detail}` }], isError: true };
       }
-      if (r.bytes) return withSignedReceipt(mcpBinaryResult({ slug: def.slug, bytes: r.bytes, contentType: r.contentType, headers: r.headers }), r);
+      let chargeTimer = null;
+      const taken = await Promise.race([charge, new Promise((resolve) => { chargeTimer = setTimeout(resolve, CHARGE_WAIT_MS, null); })]);
+      clearTimeout(chargeTimer);
+      return withSignedReceipt(withCreditsCharge(answerOf(def, isNamed, r), creditsChargeLine(taken?.chargedMicro ?? NaN, baseUrl), { envelope: !isNamed }), r);
+    }
+
+    /** A served loopback answer as a tool result. */
+    function answerOf(def, isNamed, r) {
+      if (r.bytes) return mcpBinaryResult({ slug: def.slug, bytes: r.bytes, contentType: r.contentType, headers: r.headers });
       const result = r.json !== undefined ? r.json : { text: r.text };
-      if (isNamed) return withSignedReceipt(mcpJsonResult(result), r);
-      return withSignedReceipt({ content: [{ type: "text", text: JSON.stringify(result, null, 2) }], structuredContent: { slug: def.slug, result } }, r);
+      if (isNamed) return mcpJsonResult(result);
+      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], structuredContent: { slug: def.slug, result } };
     }
 
     /** The params a paid call replays (flagship: args IS params; catalog.call:
