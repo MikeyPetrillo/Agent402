@@ -87,14 +87,6 @@ export function paidBeforeRunHere() {
   try { return paidAmbient() === true; } catch { return false; }
 }
 
-const SPENT_FAILED = Symbol("a402.spentThenFailed");
-/** A handler: this run called its paid upstream, was billed for it, and is
- *  about to fail. Nothing is marked when its payment is already final. */
-export function markSpentThenFailed(req) {
-  if (req && typeof req === "object" && !paidBeforeRunHere()) { try { Object.defineProperty(req, SPENT_FAILED, { value: true, enumerable: false, configurable: true }); } catch { /* counting only */ } }
-}
-export function spentThenFailed(req) { return !!req && typeof req === "object" && Object.hasOwn(req, SPENT_FAILED); }
-
 /** Arm a request: its payment is settled by `run()` at the settle point.
  *  `run` resolves once the payment settled and throws the refusal otherwise.
  *  `reason` is why the run settles first. Returns the state, or null when the
