@@ -6,6 +6,14 @@ carries its own version on npm.
 
 ## v2.26.0 - 2026-12-05
 
+### 2026-12-05 (Signed offers in the body)
+Payments:
+- On a server that sets `OFFER_SIGNING_KEY`, a signed offer is the
+  `signedOffer` field of the 402's JSON body.
+Packages:
+- agent402-client 0.13.2 and agent402-receipt-verify 0.1.3 read a signed offer
+  from the 402's body in their examples.
+
 ### 2026-12-05 (Reusable media and a launch check)
 Tools:
 - New: `licensed-media-search` finds photos and videos on Wikimedia Commons and

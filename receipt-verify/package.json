@@ -1,6 +1,6 @@
 {
   "name": "agent402-receipt-verify",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Check an Agent402 signed receipt offline: Ed25519 (EdDSA) compact JWS against the published keys, fetched once and pinned. Retired keys keep verifying; a changed key is refused. Zero dependencies.",
   "type": "module",
   "main": "index.js",
