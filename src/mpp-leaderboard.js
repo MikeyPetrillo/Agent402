@@ -32,6 +32,7 @@ const { docs, docFor } = createDocumentCache();
 import { timedSync } from "./boot-timing.js";
 import { redactSecrets } from "./tools/redact.js";
 import { mppIndexSnapshot } from "./mpp-index.js";
+import { serveSellerRow } from "./listing-text.js";
 import { TEMPO_USDC, tempoMinSettled, tempoMinPayers, tempoRpc, primeTempoInboundCount } from "./tempo-buyer.js";
 import { OUR_EVM_WALLETS } from "./revenue-live.js";
 
@@ -455,9 +456,16 @@ function refreshMppLeaderboardUnleased({ peerFreshMs = 0, signal = null, ...opts
 // provenMinPayers rides beside provenFloor at READ time: "proven" needs both
 // the transfer floor and distinct non-self payers (tempo-buyer's gate), and a
 // page that quotes only the floor states a rule the router does not apply.
+// The rows as every reader serves them, the sellers named on each in their
+// served form: built once per board.
+let servedRows = { of: null, rows: [] };
+function rowsForServe(board) {
+  if (servedRows.of !== board.rows) servedRows = { of: board.rows, rows: (board.rows || []).map((r) => (Array.isArray(r?.sellers) ? { ...r, sellers: r.sellers.map(serveSellerRow) } : r)) };
+  return servedRows.rows;
+}
 export function mppLeaderboardSnapshot(now = Date.now()) {
   if (!current) return { generatedAt: 0, window: null, chain: "tempo", chainId: 4217, asset: "USDC.e", assetAddress: TEMPO_USDC, provenFloor: tempoMinSettled(), provenMinPayers: tempoMinPayers(), recipients: 0, activeRecipients: 0, totals: { transfers: 0, volumeUsdc: 0 }, rows: [], stale: true, lastError: null };
-  return { ...current, provenMinPayers: tempoMinPayers(), stale: !current.generatedAt || now - current.generatedAt > MPP_LB_STALE_MS };
+  return { ...current, rows: rowsForServe(current), provenMinPayers: tempoMinPayers(), stale: !current.generatedAt || now - current.generatedAt > MPP_LB_STALE_MS };
 }
 
 export function startMppLeaderboard({ self = null, delayMs = 120_000 } = {}) {

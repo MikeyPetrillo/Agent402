@@ -101,6 +101,8 @@ t node scripts/test-llms-packages.js
 t node scripts/test-ownership-statement.js
 # Seller text on the agent-read JSON surfaces is cleaned and capped at serve time; a flagged listing is marked and served without its description
 t env AGENT402_SHOW_ROUTER=1 node scripts/test-listing-text-serve.js
+# Every public reader of seller text serves it screened: one set of hostile sellers in every store, then every public GET route in the source, the seller tools and sellers.list (boots a server)
+t node scripts/test-seller-text-readers.js
 # An operation's OpenAPI externalDocs.url is kept only as a same-host https link and served as sellerDocsUrl on /api/index?seller= alone, withheld on a flagged row (boots a server and reads every other surface)
 t node scripts/test-seller-docs-url.js
 # Seller reputation: scoring math and minimum samples, the fold (our own failed reads, robots, registry-only records and verdict-less probes left out), store bounds, the delivery recorder's exclusions (off unless the production crawl runs, outside a request, a request that is ours), no payment/buyer/settlement field; /api/reputation cache header, capped rows, refusals and hostile values, ?seller= and the seller card (boots a server on a seeded index)

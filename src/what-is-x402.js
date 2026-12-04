@@ -13,6 +13,7 @@
 import { siteOrgLd } from "./site-org.js";
 import { GUIDE_SITE_NAME, GUIDE_EXPLAINERS, guideLink } from "./ask402-links.js";
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum, codeBlock } from "./ledger-chrome.js";
+import { serveSellerRow } from "./listing-text.js";
 import { RAILS } from "./rails.js";
 import { CAIP2_NAMES } from "./stats.js";
 import { powCostPhrase } from "./pow.js";
@@ -96,6 +97,7 @@ function adoptionRows(leaderboardSnapshot, limit = 6) {
   return board
     .filter((r) => !/^agent402/i.test(String(r?.name || "")))
     .slice(0, limit)
+    .map(serveSellerRow)
     .map((r, i) => ({
       rank: String(i + 1).padStart(2, "0"),
       name: r.name,

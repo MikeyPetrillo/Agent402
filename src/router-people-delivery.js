@@ -457,10 +457,15 @@ const CELL_SPLIT = new Set([9, 44, 59, 124]);
 const LINE = Symbol("line");
 const SENTENCE = Symbol("sentence");
 const TAG_OPEN = /^<\/?[a-z][a-z0-9:-]{0,40}(?:[\s/>]|$)/i;
+// An address written inside a tag (a mailto link, an attribute): after a quote,
+// a colon, an equals sign or a space, with a lettered top level. A file name at
+// a pixel density ("logo@2x.png") is not one.
+const TAG_ADDRESS = /["'=:\s]([a-z0-9][a-z0-9._+-]{0,63})(?:@|%40)(?![0-9]x\.)((?:[a-z0-9-]{1,63}\.){1,8}[a-z]{2,24})(?![a-z0-9.@-])/gi;
 const isAsciiL = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 // The cells of a value, by one pass: split on line breaks, tabs, commas,
 // semicolons, pipes, a spaced dash or slash, a bracket after a word ("Jane
-// Doe (Owner)"), a closing bracket, an HTML tag (skipped whole), a sentence's
+// Doe (Owner)"), a closing bracket, an HTML tag (skipped, an address it holds
+// kept as a cell of its own), a sentence's
 // end and a colon. Every character is read once.
 function cellsOf(s, budget) {
   budget.spend(s.length + 1);
@@ -479,7 +484,12 @@ function cellsOf(s, budget) {
       const d = s.charCodeAt(i + 1);
       if (d === 33 || ((isAsciiL(d) || d === 47) && TAG_OPEN.test(s.slice(i, i + 44)))) {
         const close = s.indexOf(">", i + 2);
-        if (close > 0) { end(i); start = close + 1; i = close; continue; }
+        if (close > 0) {
+          end(i);
+          const tag = s.slice(i, close);
+          if (/@|%40/.test(tag)) { budget.spend(tag.length * 2); for (const m of tag.matchAll(TAG_ADDRESS)) out.push(`${m[1]}@${m[2]}`); }
+          start = close + 1; i = close; continue;
+        }
         noClose = true;
       }
     }

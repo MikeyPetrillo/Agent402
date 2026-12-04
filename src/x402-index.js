@@ -319,7 +319,7 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { screenSellerUrlForServe, LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, servedReadsAsInstruction } from "./listing-text.js";
+import { screenSellerUrlForServe, LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, fieldInstructs, identifierText } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding } from "./listing-screen.js";
 import { sellerDocsUrlFor, sellerDocsFieldOf, storedSellerDocsField, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND } from "./seller-docs-url.js";
 export { sellerDocsUrlFor, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND };
@@ -2059,7 +2059,7 @@ export function __originHasSettledForTest(origin) { return originHasSettled(orig
 
 function sellerSummary(origin, v) {
   return {
-    displayName: v.manifest?.name || origin.replace(/^https?:\/\//, ""),
+    displayName: servedSellerNameOn(v, v.manifest?.name, origin),
     toolCount: v.tools?.length || 0,
     // The count the listing held and whether the index cut it (src/seller-tool-cap.js);
     // on all three seller projections, so no surface reads toolCount as the listing.
@@ -8666,43 +8666,43 @@ export { LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, 
  *  name used as the slug), cleaned and capped at ingest and again at serve. */
 export const LISTING_SLUG_MAX = 120;
 export function cleanListingSlug(slug) { return slug == null ? slug : cleanListingText(slug, LISTING_SLUG_MAX); }
-/** One listing's served text. `fields` are the seller's own name, description,
- *  category and tags, and the row's slug and route; the screen reads them
- *  joined, the way the router's does. A flagged listing keeps its fields but
- *  serves no description and no tags, a name that itself trips the screen
- *  falls back to `fallbackName`, and a slug that does falls back to one built
- *  from the route. The slug is served cleaned and capped. */
+/** One listing's served text: its name, description, category, tags and slug,
+ *  cleaned and cut. The screen reads the seller's own fields joined, the way
+ *  the router's does, beside the row's slug and route, and then the same fields
+ *  as they are served. A flagged listing keeps its fields but serves no
+ *  description and no tags; a name or category that itself reads as an
+ *  instruction falls back to `fallbackName` or "other", and a slug that does to
+ *  one built from the route. The route is the address a caller needs: it is
+ *  never rewritten, and one that reads as an instruction marks the row. */
 export function screenListingForServe({ name, description, category, tags, slug, route } = {}, { fallbackName = null } = {}) {
   const tagList = Array.isArray(tags) ? tags : [];
-  const ids = slug != null || route != null ? [slug, route] : [];
-  const finding = listingFieldsFinding([name, description, category, ...tagList, ...ids]);
-  const servedSlug = slug === undefined ? {} : { slug: cleanListingSlug(slug) };
-  if (!finding) {
-    return {
-      name: cleanListingName(name),
-      description: cleanListingText(description),
-      tags: tagList.map((x) => (typeof x === "string" ? cleanListingText(x, LISTING_NAME_MAX) : x)),
-      ...servedSlug,
-      finding: null,
-    };
-  }
-  // As written, and as it would be served (cleaning can join a split phrase).
-  const nameFlagged = name != null && (matchesInjectionPhrase(String(name)) || servedReadsAsInstruction(name));
-  const slugFlagged = slug != null && (matchesInjectionPhrase(String(slug)) || servedReadsAsInstruction(slug));
+  const ids = slug != null || route != null ? [slug, route].map(identifierText) : [];
+  const cleanTag = (x) => (typeof x === "string" ? cleanListingText(x, LISTING_NAME_MAX) : x);
+  const served = {
+    name: cleanListingName(name),
+    description: cleanListingText(description),
+    category: category == null ? category : cleanListingText(category),
+    tags: tagList.map(cleanTag),
+    ...(slug === undefined ? {} : { slug: cleanListingSlug(slug) }),
+    finding: null,
+  };
+  const finding = listingFieldsFinding([name, description, category, ...tagList, ...ids], [served.name, served.description, served.category, ...served.tags, ...ids]);
+  if (!finding) return served;
   return {
-    name: nameFlagged ? fallbackName : cleanListingName(name),
+    ...served,
+    name: name != null && fieldInstructs(name, served.name) ? fallbackName : served.name,
     description: description == null ? description : "",
+    category: category != null && fieldInstructs(category, served.category) ? "other" : served.category,
     tags: [],
-    ...(slugFlagged ? { slug: cleanListingSlug(String(route || "").replace(/^\//, "").replace(/\//g, "-")) || null } : servedSlug),
+    ...(slug != null && fieldInstructs(identifierText(slug), identifierText(served.slug)) ? { slug: cleanListingSlug(String(route || "").replace(/^\//, "").replace(/\//g, "-")) || null } : {}),
     finding,
   };
 }
-/** A seller's display name for serving: cleaned and capped, or the bare host
- *  when it is empty or itself trips the phrase screen. */
+/** A seller's display name for serving: screenSellerNameForServe's, or the bare
+ *  host when the name is empty or trips the screen. */
 export function servedSellerName(name, origin) {
   const host = String(origin || "").replace(/^https?:\/\//, "");
-  if (name == null || name === "" || matchesInjectionPhrase(String(name)) || servedReadsAsInstruction(name)) return host;
-  return cleanListingName(name) || host;
+  return screenSellerNameForServe(name, host).name || host;
 }
 
 // Serve-time screens run once per stored object, not once per request. The
@@ -8768,9 +8768,11 @@ function screenToolForServe(t, category, fallbackName) {
 export function servedSellerNameOn(key, name, origin, slot = "sellerName") {
   return memoServeScreen(key, slot, [name, origin], () => servedSellerName(name, origin));
 }
-/** `screenSellerNameForServe`, memoized on the row the name was read from. */
-export function screenSellerNameOn(key, name, fallback = null) {
-  return memoServeScreen(key, "screenedName", [name, fallback], () => screenSellerNameForServe(name, fallback));
+/** A crawled seller's homepage as every reader serves it (screenSellerUrlForServe),
+ *  or null; memoized on the crawl entry it was read from. */
+export function servedSellerHomeOn(entry) {
+  const home = entry?.manifest?.homepage;
+  return home ? memoServeScreen(entry, "sellerHome", [home], () => screenSellerUrlForServe(home)) : null;
 }
 
 let crawlerTimer = null;
@@ -11586,8 +11588,9 @@ function* indexSnapshotSteps({ baseUrl, catalog, prices, network, toolCount, wal
     remote.push({
     origin,
     ...(sellerPrefixOf(origin) ? { pathPrefix: sellerPrefixOf(origin) } : {}),
-    displayName: v.manifest?.name || origin.replace(/^https?:\/\//, ""),
-    homepage: v.manifest?.homepage || origin,
+    // Seller text in its served form, so no reader of the snapshot screens it.
+    displayName: servedSellerNameOn(v, v.manifest?.name, origin),
+    homepage: servedSellerHomeOn(v) || origin,
     network: v.manifest?.payment?.x402?.primaryNetwork || v.manifest?.payment?.primaryNetwork || null,
     toolCount: v.tools?.length || manifestToolCount(v.manifest),
     toolsTotal: sellerToolsTotal(v, manifestToolCount(v.manifest)),
@@ -11863,10 +11866,8 @@ function decorationContext(v, fold = newDecorationFold(v)) {
   // no accepts of its own reads the seller's (a wrong name is set once, in the
   // seller's middleware, so every route on the origin carries it).
   const sellerDomains = fold.domains;
-  // The seller's own homepage and name are served the way /api/index serves
-  // them: only an http(s) homepage is a link, and the name is cleaned, capped
-  // and replaced by the bare host when it trips the listing screen.
-  const home = /^https?:\/\//i.test(String(v.manifest?.homepage || "")) ? String(v.manifest.homepage) : null;
+  // The seller's own homepage and name are served the way /api/index serves them.
+  const home = servedSellerHomeOn(v);
   return { sellerNets, hasDomains: Object.keys(sellerDomains).length > 0, sellerDomains, home, name: sellerOrigin ? servedSellerNameOn(v, v.manifest?.name, sellerOrigin) : null, health: healthScore(v) };
 }
 // ---- kept rows ------------------------------------------------------------------
@@ -13612,7 +13613,7 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
         // comparator by test-route-order.js).
         tiebreaks: routeTiebreakLabels(),
       },
-      category: t.category,
+      category: served ? served.category : t.category,
       description: served ? served.description : t.description,
       // The same field a /api/find row carries: the catalog tool's tags for a
       // local row, the crawled listing's tags for an external one (text the
@@ -14198,7 +14199,7 @@ function flatRowOf(origin, t, sellerName, { memo = true } = {}) {
       url: origin + route,
       description,
       described: description.length >= 12,
-      category: t?.category || "other",
+      category: served.category || "other",
       tags: served.tags.slice(0, 6),
       // Was `typeof t.price === "number" ? t.price : null`, which silently
       // nulled every price stored as a string - and manifest and llms.txt

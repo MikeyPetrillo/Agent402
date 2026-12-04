@@ -704,14 +704,15 @@ import { ROUTER_UA } from "./user-agents.js";
 import { startRouterPool, routerPoolStatus } from "./router-pool.js";
 import { stopCrawlParse, crawlParseStatus } from "./crawl-parse.js";
 import { discoveryKeptPrevious } from "./x402-index.js";
-import { allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, servedSellerNameOn, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey } from "./x402-index.js";
+import { allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey } from "./x402-index.js";
 import { reputationStatus, startSellerReputation, sellerReputation, sellerDeliveryRoutes, reputationSummaryOf, toolReputationSummaryOf, sellerReputationDetail, reputationVersion, TOOL_REPUTATION_SUMMARY_LEGEND, requestRecheck, pendingRecheckOrigins, noteOurSideIssue, reputationEnabled, REPUTATION_INTERVAL_MS, RECHECK_PATH } from "./seller-reputation.js";
 import { setCrawlRecheckSource, setOurSideIssueHook, setOurSideControl } from "./x402-index.js";
 import { ourSideControlUrls, readOurSideControl } from "./our-side-control.js";
 import { CRAWL_INTERVAL_MS as REPUTATION_CRAWL_INTERVAL_MS } from "./crawl-cadence.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { crawlSwitch } from "./crawl-switch.js";
-import { startMppCrawler, registerMppOrigin, validateOriginInput as validateMppOriginInput, mppIndexSnapshot, screenMppSellerForServe } from "./mpp-index.js";
+import { startMppCrawler, registerMppOrigin, validateOriginInput as validateMppOriginInput, mppIndexSnapshot, mppIndexServed } from "./mpp-index.js";
+import { serveSellerRow } from "./listing-text.js";
 import { startMppLeaderboard, mppLeaderboardSnapshot } from "./mpp-leaderboard.js";
 import { addBoardRefreshQuietCheck, boardRefreshStatus } from "./board-refresh-slots.js";
 import { tempoSelfRecipient, tempoDiscoveryInfo, tempoEnabled, tempoSettlementMode, tempoRefusalProblem } from "./mpp-tempo.js";
@@ -9228,7 +9229,7 @@ function mppHostFigures() {
 // on-chain join, unlike /marketplace above), same cache window.
 app.get("/mpp-marketplace", (_req, res) => {
   try {
-    htmlCache(res, 120, 600).send(mppMarketPage(BASE_URL, mppIndexSnapshot(), mppLeaderboardSnapshot(), { host: mppHostFigures() }));
+    htmlCache(res, 120, 600).send(mppMarketPage(BASE_URL, mppIndexServed(), mppLeaderboardSnapshot(), { host: mppHostFigures() }));
   } catch (e) {
     res.status(500).type("text/plain").send("temporarily unavailable");
   }
@@ -9237,10 +9238,9 @@ app.get("/mpp-marketplace", (_req, res) => {
 // free, unpaywalled, same cache window). The index carries each verified
 // seller's LIVE payment offers (method/recipient/currency/chain) as probed.
 app.get("/api/mpp-index", (_req, res) => {
-  const snap = mppIndexSnapshot();
+  const snap = mppIndexServed();
   res.set("Cache-Control", "public, max-age=120");
-  // Seller text is screened at serve time (screenMppSellerForServe).
-  res.json({ ...snap, sellers: (snap.sellers || []).map(screenMppSellerForServe), generatedAt: new Date(snap.generatedAt).toISOString() });
+  res.json({ ...snap, generatedAt: new Date(snap.generatedAt).toISOString() });
 });
 // Solana SPL leaderboard: settled USDC per seller payTo (calls, USDC settled,
 // distinct buyers over ?window=24h|7d|30d, default 7d), aggregates only, never
@@ -9250,7 +9250,7 @@ app.get("/api/solana-leaderboard", (req, res) => {
   const elevated = operatorView(req, res);
   const top = Math.min(Math.max(parseInt(req.query.top, 10) || 50, 1), elevated ? 1000 : 200);
   if (!elevated) res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
-  res.json({ ...snap, top, rows: snap.rows.slice(0, top), truncatedList: snap.rows.length > top });
+  res.json({ ...snap, top, rows: snap.rows.slice(0, top).map(serveSellerRow), truncatedList: snap.rows.length > top });
 });
 app.get("/api/mpp-leaderboard", (_req, res) => {
   const lb = mppLeaderboardSnapshot();
@@ -9359,13 +9359,10 @@ app.get("/api/index", (req, res) => {
   // and removes a way to be quietly wrong.
   const perPage = pageSizeOf(req.query.limit, req.query.perPage);
   const page = Math.max(parseInt(req.query.page, 10) || 0, 0);
-  // A third-party seller's own name is cleaned and capped at serve time,
-  // memoized on the snapshot row (servedSellerNameOn); the snapshot itself, and
-  // every page that renders from it, keep the name as written.
+  // The snapshot holds each seller's name and homepage in their served form.
   const slice = sellers.slice(page * perPage, page * perPage + perPage).map((row) => {
     const { history, ...rest } = row;
-    if (rest.local) return rest;
-    return withDispatchFields("displayName" in rest ? { ...rest, displayName: servedSellerNameOn(row, rest.displayName, rest.origin, "displayName") } : rest);
+    return rest.local ? rest : withDispatchFields(rest);
   });
   // PAGE IS ZERO-BASED, and the envelope has to SAY so. It shipped saying
   // `pages: 17` next to "Use ?page=N" with no base named, and the obvious
@@ -9909,7 +9906,7 @@ app.get("/api/leaderboard", (req, res) => {
     sortServed,
     windowRequested,
     windowServed: snap.windowLabel || "24h",
-    leaderboard: board.slice(0, top),
+    leaderboard: board.slice(0, top).map(serveSellerRow),
     // `totalSellers` counted the UNFILTERED board while `leaderboard` was the
     // filtered one, so on the default include=external a consumer comparing
     // "rows I got" against "rows there are" was comparing two populations and
