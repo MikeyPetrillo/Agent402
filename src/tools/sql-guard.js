@@ -132,9 +132,9 @@ export function splitStatements(sql, scrubbed) {
 // can downgrade an id to a warning via `allow`. This list IS the coverage.
 export const RISK_CATALOGUE = {
   "multi-statement": { severity: "block", why: "more than one statement in a single submission - the classic injection shape, and only the first is ever reviewed by eye" },
-  "unbounded-update": { severity: "block", why: "UPDATE with no WHERE clause rewrites every row in the table" },
-  "unbounded-delete": { severity: "block", why: "DELETE with no WHERE clause empties the table" },
-  "tautological-where": { severity: "block", why: "the WHERE clause is always true, so the statement is unbounded in effect" },
+  "unbounded-update": { severity: "block", why: "UPDATE with no WHERE clause (or a MERGE update no condition bounds) rewrites every row in the table" },
+  "unbounded-delete": { severity: "block", why: "DELETE with no WHERE clause (or a MERGE delete no condition bounds) empties the table" },
+  "tautological-where": { severity: "block", why: "the WHERE clause is always true, or reads no column of a row, so the statement is unbounded in effect" },
   "drop-object": { severity: "block", why: "DROP destroys a table, schema or database outright" },
   "truncate": { severity: "block", why: "TRUNCATE empties a table and usually cannot be rolled back into an undo log you can read" },
   "copy-from-program": { severity: "block", why: "COPY ... FROM PROGRAM executes a shell command on the database host" },

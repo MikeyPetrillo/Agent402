@@ -22,7 +22,9 @@ const IDLE_MS = 5 * 60_000;
 
 const slots = new Set();
 const queue = [];
-const admission = createPoolAdmission({ soft: 64, hard: 96 }); // at most 100,000 characters each
+// An ordinary text takes under a millisecond, and a waiting one is already held by
+// its request, so the bound is far above any honest burst.
+const admission = createPoolAdmission({ soft: 1_000, hard: 1_500 });
 const unavailable = (message) => Object.assign(new Error(message), { statusCode: 503 });
 const FAILED = "This SQL could not be read on our side, so there is no verdict";
 const BUSY = "The SQL guard is busy, retry shortly";
@@ -42,7 +44,7 @@ function limit(slot, ms, message) {
 }
 
 function start() {
-  const child = fork(CHILD, { env: childEnv(), execArgv: ["--liftoff-only", "--max-old-space-size=256"], stdio: ["ignore", "ignore", "ignore", "ipc"] });
+  const child = fork(CHILD, ["--sql-guard-child"], { env: childEnv(), execArgv: ["--liftoff-only", "--max-old-space-size=256"], stdio: ["ignore", "ignore", "ignore", "ipc"] });
   child.unref();
   child.channel?.unref();
   const slot = { child, job: null, timer: null, ready: false };

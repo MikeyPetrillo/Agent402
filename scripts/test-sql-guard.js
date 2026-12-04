@@ -217,8 +217,8 @@ for (const tool of SQL_GUARD_TOOLS) {
   process.kill(sqlGuardPids()[0], "SIGKILL");
   ok(await dying === 503, "a parser that dies mid-text is a 503");
   ok(await status(analyzeSqlOffProcess("DELETE FROM t")) === "block", "and the next text is read by a new one");
-  const many = await Promise.all(Array.from({ length: 40 }, (_, n) => analyzeSqlOffProcess(`SELECT ${n}`)));
-  ok(many.every((a, n) => a.statements[0].statement === `SELECT ${n}`) && sqlGuardPids().length <= 2, "concurrent texts each get their own verdict");
+  const many = await Promise.all(Array.from({ length: 500 }, (_, n) => analyzeSqlOffProcess(`SELECT ${n}`)));
+  ok(many.every((a, n) => a.statements[0].statement === `SELECT ${n}`) && sqlGuardPids().length <= 2, "500 texts at once each get their own verdict");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
