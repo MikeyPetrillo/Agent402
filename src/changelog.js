@@ -73,6 +73,7 @@ const ENTRIES = [
     title: "Image limits and seller text",
     items: [
       "Tools: The image, PDF and OCR tools use less memory on damaged PNG and JPEG files.",
+      "Tools: `crypto-global` reads turnover from the largest coins when the source reports no whole-market volume, and names which it used in `turnoverBasis`.",
       "Discovery: Seller names and addresses in `sellers.list` are checked as they are served, and one that reads as an instruction is replaced or left out.",
       "Packages: agent402-mcp 0.19.2 applies the same seller checks.",
     ],

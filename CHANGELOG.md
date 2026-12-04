@@ -9,6 +9,8 @@ carries its own version on npm.
 ### 2026-12-04 (Image limits and seller text)
 Tools:
 - The image, PDF and OCR tools use less memory on damaged PNG and JPEG files.
+- `crypto-global` reads turnover from the largest coins when the source reports
+  no whole-market volume, and names which it used in `turnoverBasis`.
 Discovery:
 - Seller names and addresses in `sellers.list` are checked as they are served,
   and one that reads as an instruction is replaced or left out.
