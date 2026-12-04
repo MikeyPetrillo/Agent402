@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1251 variables in 124 groups.
+1252 variables in 124 groups.
 
 ## Contents
 
@@ -206,6 +206,7 @@ holds it.
 | `BUDGET_BRAVE_CALLS` | Budget brave calls. |  | `src/upstream-budgets.js` |
 | `BUDGET_COINGECKO_CALLS` | Budget coingecko calls. |  | `src/upstream-budgets.js` |
 | `BUDGET_DATABENTO_CALLS` | Budget databento calls. |  | `src/upstream-budgets.js` |
+| `BUDGET_FAILED_RUN_CENTS` | US cents of model spend on failed runs in a UTC day past which `upstreamBudgets` reads elevated (an alarm only; 0 or off turns it off). Unset = 100. |  | `src/upstream-budgets.js` |
 | `BUDGET_HUNTER_CALLS` | Budget hunter calls. |  | `src/upstream-budgets.js` |
 | `BUDGET_OPENAI_CALLS` | Budget openai calls. |  | `src/upstream-budgets.js` |
 

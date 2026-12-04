@@ -10,9 +10,9 @@
 // every model is asked at once (reportChat: the gateway's fetchOpenRouter, so
 // its location check and settle point apply), and a model that answered
 // combines the replies. Fewer than two replies, or no usable combined text, is
-// an error status, so a payment not settled first is never settled; a run that
-// was billed before it failed is marked (markSpentThenFailed), so the server
-// counts it.
+// an error status, so a payment not settled first is never settled. What such a
+// run was billed feeds the settle-first budget meter and an operator alarm
+// (src/upstream-budgets.js); no buyer is refused or charged sooner for it.
 //
 // WHERE A MODEL IS NOT SERVED (src/provider-regions.js) it is left out and the
 // answer says so. Two of the models are from companies no such rule covers, so
@@ -33,7 +33,9 @@ import { TIERS, assertOpenRouterConfigured, costFor, marginBudgetUsd, stripBilli
 import { reportChat, reportReasoning, stoppedForLength, textOf } from "../report-synthesis.js";
 import { quotedMaterial, sanitizeReportProse } from "../report-grounding.js";
 import { allowedModels, companiesBlockedHere } from "../provider-regions.js";
-import { isSettleFirstRefusal, markSpentThenFailed } from "../settle-first.js";
+import { isSettleFirstRefusal, paidBeforeRunHere } from "../settle-first.js";
+import { noteUnsettledRunCost } from "../settle-first-meter.js";
+import { noteFailedRunSpend } from "../upstream-budgets.js";
 import { SETTLE_FIRST_SENTENCE } from "../settle-first-copy.js";
 import { notChargedOn } from "../not-charged.js";
 import { capturePostHogGatewayUsage } from "../posthog.js";
@@ -205,7 +207,11 @@ async function secondOpinion(input, req) {
     }
     throw bad(`The AI models' replies could not be combined into one answer. Try again.${notChargedOn(req)}`, 502);
   } catch (e) {
-    if (upstreamUsd > 0) markSpentThenFailed(req);
+    // Counted for the service, never against the buyer: the failure is ours.
+    if (e?.statusCode >= 500) {
+      noteFailedRunSpend(upstreamUsd);
+      if (!paidBeforeRunHere()) noteUnsettledRunCost(upstreamUsd);
+    }
     throw e;
   } finally {
     if (upstreamUsd > 0) capturePostHogGatewayUsage({ tier: SECOND_OPINION_SLUG, model: combinedBy?.model, priceUsd: combinedBy ? priceOf(SECOND_OPINION_TOOLS[0]) : 0, upstreamUsd });

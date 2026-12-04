@@ -257,7 +257,7 @@ try {
 // fail on a catalog route is served first twice, then settles first (the same
 // per-wallet count as /v1), and those unsettled runs feed the budget meter.
 // =============================================================================
-rig = await bootPaidWires({ label: "settle-first-routes-c", env: () => ({ ...ENV, GATEWAY_SETTLE_FIRST_BUDGET_USD: "1000" }) });
+rig = await bootPaidWires({ label: "settle-first-routes-c", env: () => ({ ...ENV, GATEWAY_SETTLE_FIRST_BUDGET_USD: "1000", X402_UPTO_NETWORKS: "eip155:8453" }) });
 installUpstreams();
 try {
   const SEARCH = ROUTES[0].route;
@@ -277,34 +277,31 @@ try {
     `search, budget mode: a wallet with history whose settlements fail is served twice, then settles first and runs nothing, never refused (${seen.join(" ")})`);
   await sleep(200);
   const after = (await meterOf())?.unsettledUsd24h ?? 0;
-  // second-opinion failing after its models were billed: the same authorization
-  // sent again and again is served free twice, then its payment settles first.
+  // second-opinion failing after its models were billed: the failure is ours, so
+  // it is metered and never counted against the buyer, on any rail or route.
   {
     const SO = ROUTES.find((x) => x.slug === "second-opinion").route;
-    const buyer = await rig.wallet("evm");
-    rig.fund(buyer, 10n ** 12n);
-    const cred = await rig.credentialFor(buyer, SO);
+    const CHAT = { method: "POST", path: "/v1/chat/completions", body: { messages: [{ role: "user", content: "hi" }] } };
+    const x = await rig.wallet("evm"), t = await rig.wallet("tempo");
+    for (const b of [x, t]) rig.fund(b, 10n ** 12n);
     const was = (await meterOf())?.unsettledUsd24h ?? 0;
+    const cred = await rig.credentialFor(x, SO);
     soFails = true;
-    const runs = [];
-    for (let i = 0; i < 3; i++) { const from = mark(); const r = await rig.send(SO, cred); await sleep(150); runs.push(`${r.status}:${orderOf(buyer, from)}`); }
+    const failed = [];
+    for (let i = 0; i < 5; i++) { failed.push((await rig.send(SO, cred)).status, (await rig.pay(t, SO)).status); await sleep(100); }
     soFails = false;
-    await ok(runs.join() === "502:upstream-only,502:upstream-only,502:settle-first" && rig.outcomesOf(buyer).settled === 1, `second-opinion: a run that fails after its models were billed counts, so the third settles first, and nobody is refused (${runs.join(" ")})`);
+    await ok(failed.every((s) => s === 502) && rig.outcomesOf(x).attempts === 0, `second-opinion: five failed runs on each of two rails are each answered 502 and nothing is settled (${failed})`);
     await ok(((await meterOf())?.unsettledUsd24h ?? 0) > was, "second-opinion: those runs feed the budget meter");
-    // A payment that cannot settle first is held by its own failure share, on this route only.
-    const t = await rig.wallet("tempo"), payer = await rig.wallet("tempo");
-    for (const x of [t, payer]) rig.fund(x, 10n ** 12n);
-    for (let i = 0; i < 4; i++) await rig.pay(payer, SO);
+    const back = await rig.pay(t, SO);
+    const upto = await rig.send(CHAT, await rig.credentialFor(x, CHAT, { scheme: "upto" }));
+    await ok(back.status === 200 && upto.status === 200, `second-opinion: after them the Tempo buyer is served, and the wallet's upto chat call is too (${back.status} ${upto.status})`);
+    const y = await rig.wallet("evm");
+    rig.fund(y, 10n ** 12n);
     soFails = true;
-    const held = [], kept = [];
-    for (let i = 0; i < 4; i++) { held.push((await rig.pay(t, SO)).status); await sleep(100); }
-    for (let i = 0; i < 4; i++) { kept.push((await rig.pay(payer, SO)).status); await sleep(100); }
+    for (let i = 0; i < 4; i++) await rig.pay(y, SO);
     soFails = false;
-    const elsewhere = await rig.pay(t, SEARCH), after4 = await rig.pay(payer, SO);
-    await ok(held.join() === "502,502,502,429" && elsewhere.status === 200, `second-opinion over Tempo: after three such runs the fourth is held, and other routes still serve that buyer (${held} ${elsewhere.status})`);
-    await ok(kept.join() === "502,502,502,502" && after4.status === 200, `control: a buyer who paid for as many calls is never held (${kept} ${after4.status})`);
-    const next = await rig.pay(buyer, SO);
-    await ok(next.status === 200, `second-opinion: and the wallet's next call is served (${next.status})`);
+    const from = mark(), next = await rig.pay(y, SO), o = rig.outcomesOf(y);
+    await ok(next.status === 200 && orderOf(y, from) === "upstream-first" && o.attempts === 1 && o.settled === 1, `second-opinion: a wallet's next exact call is served first and charged once, as any buyer's is (${next.status} ${orderOf(y, from)} ${JSON.stringify(o)})`);
   }
   await ok(after - before > 0.015, `search, budget mode: those two unsettled runs feed the same budget meter as the /v1 routes (${before} -> ${after})`);
 } finally {
