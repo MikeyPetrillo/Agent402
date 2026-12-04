@@ -24,6 +24,8 @@ const DIR = mkdtempSync(join(tmpdir(), "sales-pg-"));
 const FILE = join(DIR, "agent402-sales.db");
 process.env.SALES_LEDGER_DB = FILE;
 process.env.LEDGER_MIRROR_MARGIN_MS = "400";
+// Only the refreshes the test asks for: the timer would take part of a burst.
+process.env.LEDGER_MIRROR_REFRESH_MS ||= "1000000000";
 const BUYER = "0x1111111111111111111111111111111111111111";
 const BUYER2 = "0x2222222222222222222222222222222222222222";
 
