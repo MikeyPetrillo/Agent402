@@ -568,7 +568,8 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 (`src/kalshi-switch.js`) lists the Kalshi tools; unset, they are unlisted and answer 503. `CONTRACTOR_REPORT=on`
 (`src/contractor-report-switch.js`) offers the federal contractor report; unset, it is unlisted, unsold and answers 503. `HEIC_DECODE=on`
 (`src/heic-switch.js`) decodes HEIC photos for the image tools when the optional decoder package is installed; unset, no HEVC decoder runs, a HEIC photo
-answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `UPSTREAM_KEY=on`
+answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `CREDITS_PERSONAL_US=on` (`src/credits-sales.js`)
+sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `UPSTREAM_KEY=on`
 (`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `COINGECKO_API_TIER` (`demo`, the default, or `pro`) picks the CoinGecko
 host and key header for `COINGECKO_API_KEY` (`src/tools/coingecko-endpoint.js`, the only file
 that names them): a paid key needs `pro`, and a keyless call uses the public host whatever the

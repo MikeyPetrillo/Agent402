@@ -46,7 +46,8 @@ import { SKIP_UPDATE } from "./json-document.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { escapeHtml, headerText } from "./email-text.js";
 import { creditsGuards } from "./credits-guards.js";
-import { CREDITS_INACTIVE_SENTENCE } from "./credits-sales.js";
+import { CREDITS_INACTIVE_SENTENCE, personalUseOffered, PERSONAL_USE_NOTE } from "./credits-sales.js";
+import { saleLocationOf } from "./buyer-location.js";
 import { CREDITS_CLOSED } from "./wind-down.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf, retryAfterFromError } from "./rate-limit.js";
@@ -649,7 +650,8 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const chosen = await account.sessionPack(readCookie(req, ACCOUNT_COOKIE)).catch(() => null);
     const list = packs();
     const continuePack = chosen && list.some((p) => p.id === chosen) ? chosen : null;
-    noStore(res).json({ email, balances: await credits.balancesForEmail(email), packs: list, capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd(), inactiveNote: CREDITS_INACTIVE_SENTENCE, ...(continuePack ? { continuePack } : {}) });
+    const balances = await credits.balancesForEmail(email);
+    noStore(res).json({ email, ...(balances.some((b) => b.use === "personal") ? { use: "personal" } : {}), ...(personalUseOffered(saleLocationOf(req).buyerCountry) ? { useNote: `At checkout, pick business or builder use, or personal use (US only). ${PERSONAL_USE_NOTE}` } : {}), balances, packs: list, capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd(), inactiveNote: CREDITS_INACTIVE_SENTENCE, ...(continuePack ? { continuePack } : {}) });
   });
   app.get(`${ACCOUNT_PATH}/history.json`, async (req, res, next) => {
     if (!salesOn()) return next();
@@ -676,7 +678,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const email = await who(req, res);
     if (!email) return;
     if (limited(req, res)) return;
-    try { res.json({ url: (await credits.createTopupCheckout(keyIdOf(req.body?.key), email, req.body?.pack, { ip: clientIp(req) })).url }); }
+    try { res.json({ url: (await credits.createTopupCheckout(keyIdOf(req.body?.key), email, req.body?.pack, { ip: clientIp(req), country: saleLocationOf(req).buyerCountry })).url }); }
     catch (e) {
       if (e?.buyerSafe) return retryAfterFromError(res, e).status(e.statusCode || 400).json({ error: String(e.message).slice(0, 300), ...(e.roomUsd != null ? { roomUsd: e.roomUsd, capUsd: e.capUsd } : {}) });
       log(`[credits-account] top-up checkout failed: ${String(e?.message || e).slice(0, 160)}`);
@@ -702,7 +704,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
       // The source in the request (the page's own address), else the one the
       // sign-in carried: the emailed link opens the page with no tag.
       const source = cleanSaleSource(req.body?.source) || await account.sessionSource(readCookie(req, ACCOUNT_COOKIE)).catch(() => null);
-      const co = await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req), revealDigest: digest(nonce), source });
+      const co = await credits.createCheckout(req.body?.pack, { email, ip: clientIp(req), revealDigest: digest(nonce), source, country: saleLocationOf(req).buyerCountry });
       res.setHeader("Set-Cookie", revealCookie(nonce));
       res.json({ url: co.url });
     }

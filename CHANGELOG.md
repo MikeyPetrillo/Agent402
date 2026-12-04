@@ -14,6 +14,11 @@ Packages:
 - agent402-mcp 0.20.1, agent402-model-provider 0.8.1 and the adapter packages
   read the token such a server offers.
 
+### 2026-12-05 (Credits for personal use)
+Payments:
+- On a server that sets `CREDITS_PERSONAL_US=on` while it sells credits, buyers
+  in the US with a card issued there can buy credits for personal use.
+
 ### 2026-12-05 (SQL guard)
 Tools:
 - `sql-guard` reads a statement with PostgreSQL's own parser, judges what
