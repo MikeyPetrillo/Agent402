@@ -141,8 +141,8 @@ export function scriptPage(baseUrl, catalog = null) {
 
   const error = (what, status, body, money) => row([td(`<strong style="color:var(--ink);font-weight:600;">${what}</strong>`), td(code(status)), td(body), td(money)]);
   const errors = table(["what happened", "answer", "what it carries", "your money"], [
-    error("No balance", "402", `${code('reason: "insufficient"')}, ${code("balanceUsd")}, ${code("priceUsd")}`, "Nothing is debited."),
-    error("Over a limit set on the key", "402", `${code("over_call_limit")} or ${code("over_daily_limit")}, ${code("limitUsd")}`, "Nothing is debited."),
+    error("No balance", "402", `${code('reason: "insufficient"')}, with ${code("balanceUsd")} and ${code("priceUsd")}`, "Nothing is debited."),
+    error("Over a limit set on the key", "402", `${code("over_call_limit")} or ${code("over_daily_limit")}, with ${code("limitUsd")}`, "Nothing is debited."),
     error("Over your own cap", "no request", `${code("SpendingLimitError")} from the SDK, with ${code("limit")} and ${code("priceUsd")}`, "Nothing is signed or sent."),
     error("Payment refused", "402", `${code("reason")} and ${code("retry")}, which says what helps`, `${link("/x402-test", "Payment check")} explains each reason.`),
     error("Wrong input", "400", `${code("expected")}, ${code("required")} and ${code("howToCall")}, a request that works`, "Not charged on x402 and credits."),
@@ -160,13 +160,13 @@ export function scriptPage(baseUrl, catalog = null) {
 ${section("credits", `
   ${h2("With a credits key")}
   ${p(on
-    ? `Buy a key by card at ${link("/credits", "/credits")} and send it as ${code("Authorization: Bearer a402_...")}.`
-    : `New credits are not on sale; a key already issued keeps working. Send it as ${code("Authorization: Bearer a402_...")}. With no key, ${link("#wallet", "pay from a wallet")}.`)}
+    ? `Buy a key by card at ${link("/credits", "/credits")} and send it as ${code("Authorization: Bearer a402_YOUR_KEY")}.`
+    : `New credits are not on sale; a key already issued keeps working. Send it as ${code("Authorization: Bearer a402_YOUR_KEY")}. With no key, ${link("#wallet", "pay from a wallet")}.`)}
   ${block("credits-curl", "curl")}
   ${block("credits-python", "Python")}
   ${block("credits-node", "Node")}
   ${p(`Each call takes its price on a final 200, and ${code("X-Credits-Balance")} says what is left. Tools tied to a wallet (memory, usage) and those that buy from an outside seller take a wallet.`)}
-`)}
+`, true)}
 
 ${section("wallet", `
   ${h2("With a wallet, over x402")}
@@ -179,7 +179,7 @@ ${section("wallet", `
   ${block("wallet-python", "Python")}
   ${block("wallet-node", "Node")}
   ${p(`Other chains, MPP and the free tools: ${link("/how-to-pay", "how to pay")}.`)}
-`)}
+`, true)}
 
 ${section("errors", `
   ${h2("When a call fails")}
@@ -192,7 +192,7 @@ ${section("budget", `
   ${p(`Make one client per job. ${code("maxTotalUsd")} stops it at that total, ${code("estimate")} prices a list first, and ${code("callWithSpend")} returns the running total.`)}
   ${block("budget-node", "Node")}
   ${p(`In an MCP app, ${code("AGENT402_BUDGET")} caps a session of ${link("/docs/MCP-Connector", "agent402-mcp")}. ${on ? `A credits key can also hold a limit per call and per day, set on ${link(ACCOUNT_PATH, "its balance page")}.` : ""}`)}
-`)}
+`, true)}
 
 ${section("many", `
   ${h2("Many calls, and long ones")}
@@ -200,7 +200,7 @@ ${section("many", `
   ${has("site-crawl") ? block("crawl-node", "Node") : ""}
   ${p(`Some tools take a list in one call, priced per item: ${["weather-risk-brief", "filings-brief"].filter(has).map((t) => link(`/tools/${t}`, t)).join(" and ") || link("/tools", "browse the tools")}. A ${link("/skills", "skill pack")} runs several tools for one payment.`)}
   ${p(`A tool that takes minutes runs as a job: send ${code("Prefer: respond-async")}, get a link, and poll it free. The SDK does this for you. More: ${link("/docs/Async-Jobs", "long calls as jobs")} and ${link("/docs/Buying-at-Volume", "buying at volume")}.`)}
-`)}
+`, true)}
 <div style="height:64px;"></div>
 ${ledgerFooterCompact()}`;
 
