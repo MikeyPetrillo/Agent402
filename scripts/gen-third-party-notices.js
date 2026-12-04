@@ -227,6 +227,8 @@ export function buildNotices() {
     section("Lightning wallet service image (services/lightning-wallet/Dockerfile)", "Installed by npm ci --omit=dev from services/lightning-wallet/package-lock.json.", lockRows("services/lightning-wallet/package-lock.json"), notes),
   ];
   parts.push(...LGPL_NOTICE);
+  // The licenses compiled into libpg-query's .wasm, which its npm package does not list.
+  parts.push(...readFileSync(join(ROOT, "scripts/lib/libpg-query-notice.txt"), "utf8").trimEnd().split("\n"), "");
   const { published, unclassified } = packageClassification();
   if (unclassified.length) throw new Error(`private package.json with dependencies that no section covers: ${unclassified.join(", ")} (add a lockfile section or a NOT_SHIPPED reason)`);
   const t = "Other published npm packages";
