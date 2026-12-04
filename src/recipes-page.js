@@ -11,7 +11,7 @@
 // blocking wait (a long call such as a video or a research report is not one
 // tap from a phone, so it is not listed). The paid line reads the switch that
 // sells credits through the connector (creditsConnectorOn).
-import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { siteOrgRef } from "./site-org.js";
 import { isComputePayable } from "./pow.js";
 import { creditsConnectorOn } from "./credits-sales.js";
@@ -88,7 +88,7 @@ export function recipesPage(baseUrl, catalog = {}, { connector = creditsConnecto
     itemListElement: recipes.map((r, i) => ({ "@type": "ListItem", position: i + 1, name: r.task, url: `${canonical}#${r.id}` })),
   };
   // One list feeds both halves: the trail a reader sees and the BreadcrumbList a crawler reads.
-  const crumbs = breadcrumbTrail(baseUrl, [["Agent402", "/"], [RECIPES_TITLE, RECIPES_PATH]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, [RECIPES_TITLE, RECIPES_PATH]]);
   const body = `
   <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
     ${crumbs.nav}

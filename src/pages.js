@@ -22,7 +22,7 @@ import { isComputePayable } from "./pow.js";
 import { responseSchemaFor } from "./openapi-schema.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { captureNote } from "./tool-output-examples.js";
-import { ledgerShell, ledgerFooterCompact, esc as ledgerEsc, breadcrumbTrail, codeBlock, sepRowCss, jsSrc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc as ledgerEsc, breadcrumbTrail, codeBlock, sepRowCss, jsSrc, HOME_CRUMB } from "./ledger-chrome.js";
 import { getWalletShortHtml } from "./get-a-wallet.js";
 import { firstFit } from "./seo-meta.js";
 import { SKILL_PACKS, PACK_PRICE_RANGE } from "./skills.js";
@@ -559,7 +559,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   const canonical = `${baseUrl}/tools/${tool.slug}`;
   const catLabel = CATEGORIES[tool.category]?.label ?? tool.category;
   const catHref = `/tools/category/${tool.category}`;
-  const crumbs = breadcrumbTrail(baseUrl, [["Home", "/"], ["Tools", "/tools"], [catLabel, catHref], [tool.name, `/tools/${tool.slug}`]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Tools", "/tools"], [catLabel, catHref], [tool.name, `/tools/${tool.slug}`]]);
   const pw = priceWords(tool);
   const schema = tool.discovery?.inputSchema || {};
   const props = schema.properties || {};
@@ -961,7 +961,7 @@ export function categoryPage(baseUrl, catalog, catKey) {
 </div>`;
   }).join("\n");
 
-  const crumbs = breadcrumbTrail(baseUrl, [["Home", "/"], ["Tools", "/tools"], [cat.label, `/tools/category/${catKey}`]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Tools", "/tools"], [cat.label, `/tools/category/${catKey}`]]);
   const CAT_CSS = `
   .cp-grid { display:grid; gap:14px; margin:20px 0; }
   @media (min-width:640px){ .cp-grid { grid-template-columns:repeat(3,1fr); } }

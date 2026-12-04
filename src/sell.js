@@ -12,7 +12,7 @@
 // innerHTML) — real, tested, working functionality kept intact under the
 // new visual treatment rather than dropped for a static curl example alone.
 import { siteOrgLd } from "./site-org.js";
-import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { RAILS, RAILS_AMP, chainDisplayName } from "./rails.js";
 import { crawlIntervalLabel } from "./crawl-cadence.js";
 import { routingProofSentence } from "./routing-proof.js";
@@ -176,10 +176,7 @@ export function sellPage(baseUrl, catalog = null) {
     "List your API on the open x402 index and get paid in USDC per call, straight to your wallet. Free listing, no signup, nothing deducted from your price. Or tollbooth a site so AI crawlers pay per page. See what agents already pay for.";
 
   const orgLd = siteOrgLd(baseUrl);
-  const breadcrumbLd = { "@type": "BreadcrumbList", itemListElement: [
-    { "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` },
-    { "@type": "ListItem", position: 2, name: "Sell", item: canonical },
-  ] };
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Sell", "/sell"]]);
   const serviceLd = { "@type": "Service", "@id": `${canonical}#service`, name: "x402 seller listing and routing", provider: { "@id": `${baseUrl}/#organization` }, serviceType: "API monetization for AI agents", description: "Free listing on the open x402 index, with ranking in the Smart Order Router and a public on-chain leaderboard for Base USDC settlement. Buyers pay the seller's wallet directly; nothing is deducted from the seller's price.", areaServed: "Worldwide", offers: { "@type": "Offer", price: "0", priceCurrency: "USD", description: "Free listing, no signup, no commission deducted from seller revenue" } };
   const howToLd = { "@type": "HowTo", "@id": `${canonical}#howto`, name: "How to sell your API to AI agents with x402", description: "List an x402-native API on the open index so AI agents can discover it and pay per call in USDC.", totalTime: "PT15M", estimatedCost: { "@type": "MonetaryAmount", currency: "USD", value: "0" }, step: REGISTER_STEPS.map(([n, t, b], i) => ({ "@type": "HowToStep", position: i + 1, name: t, text: b })) };
   const faqLd = { "@type": "FAQPage", "@id": `${canonical}#faq`, mainEntity: FAQS.map(({ q, a }) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) };
@@ -219,9 +216,7 @@ table{border-collapse:collapse;width:100%}
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:48px 30px 44px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;">
-      <a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">sell</span>
-    </nav>
+    ${crumbs.nav}
     <div class="sl-hero" style="display:grid;grid-template-columns:1.1fr .9fr;gap:52px;align-items:start;">
       <div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.94;margin:0 0 22px;color:var(--ink);">Sell your API to AI agents</h1>
@@ -317,7 +312,7 @@ ${ledgerFooterCompact()}`;
     canonical,
     baseUrl,
     activePath: "/sell",
-    jsonLd: [orgLd, breadcrumbLd, serviceLd, howToLd, faqLd],
+    jsonLd: [orgLd, crumbs.ld, serviceLd, howToLd, faqLd],
     extraCss,
     body,
   });

@@ -5,7 +5,7 @@
 // necessarily on our own leaderboard - we don't have call/volume data for
 // them), just what the mpp.dev registry advertises plus our own live
 // verification of it (src/mpp-index.js).
-import { ledgerShell, ledgerFooterCompact, esc, safeHref, breadcrumbNavFromLd } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, safeHref, breadcrumbNavFromLd, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
 import { mppChallengeRails } from "./mpp-shim.js";
 import { tempoEnabled } from "./mpp-tempo.js";
 import { mppCrawlIntervalLabel } from "./mpp-index.js";
@@ -320,14 +320,7 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
       description: `Independently-verified sellers on the MPP payment protocol. ${verifiedCount} verified.`,
       mainEntity: { "@type": "OfferCatalog", name: "MPP-payable agent services", numberOfItems: verifiedCount },
     },
-    {
-      "@context": "https://schema.org",
-      "@type": "BreadcrumbList",
-      itemListElement: [
-        { "@type": "ListItem", position: 1, name: "Home", item: `${baseUrl}/` },
-        { "@type": "ListItem", position: 2, name: "MPP marketplace", item: `${baseUrl}/mpp-marketplace` },
-      ],
-    },
+    breadcrumbLd(baseUrl, [HOME_CRUMB, ["MPP marketplace", "/mpp-marketplace"]]),
     {
       "@context": "https://schema.org",
       "@type": "Dataset",

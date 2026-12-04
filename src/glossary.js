@@ -9,7 +9,7 @@
 // evergreen ("500+"), no live numbers baked in, no third-party names beyond
 // the protocols' own homes.
 import { siteOrgLd } from "./site-org.js";
-import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { routingProofSentence } from "./routing-proof.js";
 import { resolveRailCountTokens } from "./rails.js";
 import { powCostPhrase } from "./pow.js";
@@ -102,11 +102,7 @@ export function glossaryPage(baseUrl) {
     "Definitions of the vocabulary of agentic commerce and Agentic Finance (AIFI), from x402, MPP and HTTP 402 to facilitators and receipts.";
 
   const orgLd = siteOrgLd(baseUrl);
-  const breadcrumbLd = { "@type": "BreadcrumbList", itemListElement: [
-    { "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` },
-    { "@type": "ListItem", position: 2, name: "Agentic Finance (AIFI)", item: `${baseUrl}/agentic-finance` },
-    { "@type": "ListItem", position: 3, name: "Glossary", item: canonical },
-  ] };
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Agentic Finance (AIFI)", "/agentic-finance"], ["Glossary", "/glossary"]]);
   const setLd = {
     "@type": "DefinedTermSet", "@id": `${canonical}#set`, name: "Agentic Finance (AIFI) glossary", url: canonical, description,
     publisher: { "@id": `${baseUrl}/#organization` },
@@ -145,9 +141,7 @@ export function glossaryPage(baseUrl) {
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;">
-      <a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <a href="/agentic-finance" style="color:var(--muted);text-decoration:none;">agentic finance (aifi)</a> / <span style="color:var(--ink);">glossary</span>
-    </nav>
+    ${crumbs.nav}
     <div class="gl-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
       <div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 24px;color:var(--ink);">The <span style="color:var(--accent);">Agentic Finance</span> glossary</h1>
@@ -183,7 +177,7 @@ ${ledgerFooterCompact()}`;
   return ledgerShell({
     title, description, canonical, baseUrl, activePath: "/agentic-finance", extraCss,
     ogImage: `${baseUrl}/og/agentic-finance.png?v=${CARD_ART_VERSION}`,
-    jsonLd: [orgLd, breadcrumbLd, setLd, pageLd],
+    jsonLd: [orgLd, crumbs.ld, setLd, pageLd],
     body,
   });
 }

@@ -10,7 +10,7 @@
 import { LEGAL_ENTITY_SENTENCE } from "./legal-entity.js";
 import { getWalletShortHtml } from "./get-a-wallet.js";
 import { siteOrgRef } from "./site-org.js";
-import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { repoUrl } from "./repo-link.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
 import { connectorWires } from "./connector-pay.js";
@@ -880,15 +880,7 @@ export function integrationPage(baseUrl, slug, catalog, guideTitles = {}) {
   const tools = toolsFor(i, catalog);
   const config = ADAPTER_CONFIG[i.shape] || [];
 
-  const breadcrumbLd = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      { "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` },
-      { "@type": "ListItem", position: 2, name: "Integrations", item: `${baseUrl}/integrations` },
-      { "@type": "ListItem", position: 3, name: i.name, item: canonical },
-    ],
-  };
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Integrations", "/integrations"], [i.name, `/integrations/${i.slug}`]]);
   const codeLd = {
     "@context": "https://schema.org",
     "@type": "SoftwareSourceCode",
@@ -912,7 +904,7 @@ export function integrationPage(baseUrl, slug, catalog, guideTitles = {}) {
 
   const body = `
   <div style="max-width:980px;margin:0 auto;padding:50px 30px 64px;">
-    <nav class="ml-crumb" aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:0 0 20px;"><a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <a href="/integrations" style="color:var(--muted);text-decoration:none;">integrations</a><span class="ml-crumb-cur">&#160;/ <span style="color:var(--ink);">${esc(i.name)}</span></span></nav>
+    ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 10px;">${esc(heading)}</h1>
     ${markNotice ? `<p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);margin:0 0 10px;max-width:760px;">${esc(markNotice)}</p>` : ""}
     <div style="font-family:var(--font-mono);font-size:var(--fs-md);color:var(--accent);margin-bottom:18px;">${esc(i.pkg)} &middot; ${esc(registryLabel(i))} &middot; MIT${i.formerly ? ` &middot; formerly ${esc(i.formerly)}` : ""}</div>
@@ -975,5 +967,5 @@ ${toolCards}
   ${ledgerFooterCompact()}`;
 
   const extraCss = `@media (max-width:720px){.ip-tools{grid-template-columns:minmax(0,1fr)!important}}`;
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [breadcrumbLd, codeLd], extraCss, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [crumbs.ld, codeLd], extraCss, body });
 }

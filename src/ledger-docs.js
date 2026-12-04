@@ -13,7 +13,7 @@
 import { getWalletHtml } from "./get-a-wallet.js";
 import { startApps } from "./start-page.js";
 import { siteOrgRef } from "./site-org.js";
-import { ledgerShell, ledgerFooterCompact, fmtNum, codeBlock, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, fmtNum, codeBlock, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { docsLayoutHtml, DOCS_LAYOUT_CSS, docPrevNextHtml, DOCS_SEARCH_SCRIPT } from "./docs.js";
 import { toolList } from "./pages.js";
 import { isComputePayable } from "./pow.js";
@@ -98,7 +98,8 @@ export function ledgerDocsPage(baseUrl, catalog) {
   };
   // The "Why pay here" points render in full here (#why); the home page shows
   // three short claims that link to them.
-  const jsonLd = [articleLd, examplesJsonLd(baseUrl), whyJsonLd(baseUrl)];
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Docs", "/docs"]]);
+  const jsonLd = [crumbs.ld, articleLd, examplesJsonLd(baseUrl), whyJsonLd(baseUrl)];
 
   const extraCss = `${DOCS_LAYOUT_CSS}${WHY_SECTION_CSS}
   #quickstart, #why, #how, #add, #free, #gateway, #endpoints { scroll-margin-top: 110px; }
@@ -241,7 +242,7 @@ ${gateway.rows}
 
   const body = `
   <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
-    ${docsLayoutHtml("Home", main)}
+    ${docsLayoutHtml("Home", crumbs.nav + main)}
   </div>
 
   ${ledgerFooterCompact()}

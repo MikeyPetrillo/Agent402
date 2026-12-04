@@ -11,7 +11,7 @@
 import { siteOrgLd } from "./site-org.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { GUIDE_SITE_NAME, GUIDE_EXPLAINERS, guideLink } from "./ask402-links.js";
-import { ledgerShell, ledgerFooterCompact, codeBlock, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, codeBlock, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 
 import { mppFlagshipRows, mppFlagshipSnippet, mppFlagshipOffersPhrase, MPP_FLAGSHIP_SNIPPET_SLUG } from "./mpp-flagship.js";
 import { mppOfferGateSentenceIfOffered, visaCliMppSentence } from "./mpp-offers.js";
@@ -83,10 +83,7 @@ export function whatIsMppPage(baseUrl, catalog = null) {
     "How MPP, the Machine Payments Protocol, runs on Agent402: the Payment challenge, the credential, the Payment-Receipt and how it compares to x402.";
 
   const orgLd = siteOrgLd(baseUrl);
-  const breadcrumbLd = { "@type": "BreadcrumbList", itemListElement: [
-    { "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` },
-    { "@type": "ListItem", position: 2, name: "What is MPP", item: canonical },
-  ] };
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["What is MPP", "/what-is-mpp"]]);
   const articleLd = { "@type": "Article", "@id": `${canonical}#article`, headline: title, description, publisher: { "@id": `${baseUrl}/#organization` }, author: { "@id": `${baseUrl}/#organization` }, mainEntityOfPage: canonical };
   const faqLd = { "@type": "FAQPage", "@id": `${canonical}#faq`, mainEntity: faqs.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) };
 
@@ -112,9 +109,7 @@ table{border-collapse:collapse;width:100%}
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;">
-      <a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">what is mpp</span>
-    </nav>
+    ${crumbs.nav}
     <div class="wm-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
       <div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.94;margin:0 0 24px;color:var(--ink);">What is <span style="color:var(--accent);">MPP</span>?</h1>
@@ -202,7 +197,7 @@ ${ledgerFooterCompact()}`;
     activePath: "/what-is-x402",
     extraCss,
     article: articleDates("/what-is-mpp"),
-    jsonLd: [orgLd, breadcrumbLd, articleLd, faqLd],
+    jsonLd: [orgLd, crumbs.ld, articleLd, faqLd],
     body,
   });
 }

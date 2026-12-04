@@ -1,4 +1,4 @@
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { upstreamKeyEnabled } from "./upstream-key.js";
 import { stockToolServed } from "./tools/stock-provider.js";
@@ -3090,7 +3090,7 @@ export function changelogPage(baseUrl) {
     name: title,
     description,
     url: canonical,
-    isPartOf: { "@type": "WebSite", url: baseUrl },
+    isPartOf: { "@id": `${baseUrl}/#website` },
   };
 
   const { recent, older } = changelogSplit();
@@ -3099,7 +3099,9 @@ export function changelogPage(baseUrl) {
     ? `<p class="cl-more">These are the ${recent.length} most recent entries. The ${older.length} older ones, back to ${esc(older[older.length - 1].date)}, are in the <a href="/changelog/archive">changelog archive</a>.</p>`
     : "";
 
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Changelog", "/changelog"]]);
   const body = `<div class="cl-wrap">
+  ${crumbs.nav}
   <section>
   <div class="cl-eyebrow">$ GET /changelog</div>
   <h1>Changelog</h1>
@@ -3115,7 +3117,7 @@ ${timelineHtml}
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd, extraCss: CHANGELOG_CSS, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: CHANGELOG_CSS, body });
 }
 
 /** Every entry older than the ones /changelog shows, by month, newest first. */
@@ -3131,7 +3133,7 @@ export function changelogArchivePage(baseUrl) {
     if (!m) months.push((m = { ym, entries: [] }));
     m.entries.push(e);
   }
-  const crumbs = breadcrumbTrail(baseUrl, [["Home", "/"], ["Changelog", "/changelog"], ["Archive", "/changelog/archive"]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Changelog", "/changelog"], ["Archive", "/changelog/archive"]]);
   const monthNav = months.length > 1
     ? `<ul class="cl-months" aria-label="Months">${months.map((m) => `<li><a href="#m-${m.ym}">${monthName(m.ym)}</a></li>`).join("")}</ul>`
     : "";
@@ -3151,7 +3153,7 @@ ${m.entries.map((e) => entryHtml(e, "h3")).join("\n")}
 ${sections}
 </div>
 ${ledgerFooterCompact()}`;
-  const jsonLd = [{ "@context": "https://schema.org", "@type": "WebPage", name: title, description, url: canonical, isPartOf: { "@type": "WebSite", url: baseUrl } }, crumbs.ld];
+  const jsonLd = [{ "@context": "https://schema.org", "@type": "WebPage", name: title, description, url: canonical, isPartOf: { "@id": `${baseUrl}/#website` } }, crumbs.ld];
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd, extraCss: CHANGELOG_CSS, body });
 }
 import { ERC8004_AGENT_ID } from "./tools/a2a-card.js";

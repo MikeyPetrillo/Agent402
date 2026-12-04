@@ -7,7 +7,7 @@
 // the page cannot drift from /api/pricing (the rule test-price-prose enforces
 // on the product pages). Deliberately narrow: an agent that lands here should
 // leave with one curl, not a catalog.
-import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { failedCallFootnote } from "./settlement-footnote.js";
 import { toolLine } from "./pages.js";
 import { META_TTL_MS as SIGNALS_META_TTL_MS } from "./tools/crypto-signals-kit.js";
@@ -57,10 +57,7 @@ export function marketsPage(baseUrl, catalog) {
   const heroInput = JSON.stringify(hero?.discovery?.input ?? { limit: 5 });
   const curl = `curl -X POST ${baseUrl}${heroPath} \\\n  -H "Content-Type: application/json" \\\n  -d '${heroInput}'`;
 
-  const breadcrumbLd = { "@type": "BreadcrumbList", itemListElement: [
-    { "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` },
-    { "@type": "ListItem", position: 2, name: "Markets", item: canonical },
-  ] };
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Markets", "/markets"]]);
   const listLd = { "@type": "ItemList", "@id": `${canonical}#list`, name: title, itemListElement: tools.map((t, i) => ({
     "@type": "ListItem", position: i + 1, name: t.name, description: t.description, url: `${baseUrl}/tools/${t.slug}`,
   })) };
@@ -96,9 +93,7 @@ export function marketsPage(baseUrl, catalog) {
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;">
-      <a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">markets</span>
-    </nav>
+    ${crumbs.nav}
     <div class="mk-hero">
       <div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 18px;color:var(--ink);">Crypto market data</h1>
@@ -128,5 +123,5 @@ ${groupsHtml}
 </section>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/markets", extraCss, jsonLd: [breadcrumbLd, listLd], body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/markets", extraCss, jsonLd: [crumbs.ld, listLd], body });
 }

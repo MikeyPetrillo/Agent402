@@ -3,7 +3,9 @@
 //   1. Every sitemap URL is its own canonical: an alias page (a skill pack's
 //      /tools/skill-<pack> copy, canonical to /skills/<pack>) is left out.
 //   2. A page with BreadcrumbList data shows a visible trail naming the same
-//      items, in the same order, linking the same paths.
+//      items, in the same order and letter case, linking the same paths. Every
+//      trail starts at Home, marks its last item as the current page, and one
+//      path carries one label in every trail of the site.
 //   3. Every author, publisher, creator and provider is the one site entity
 //      (`${base}/#organization`), which each page defines once and which names
 //      the company (`${base}/#org`, Havok Holdings LLC) as its parent; never a
@@ -11,6 +13,10 @@
 //      Its sameAs lists only our own profiles (repo, X, our npm and PyPI
 //      packages, our MCP Registry entry), never a third-party listing of us.
 //   4. A seeded report page is dated by the newest filing it showed when built.
+//   5. One WebSite, defined on the home page (`${base}/#website`): every
+//      isPartOf names it by @id (a blog post is part of the Blog).
+//   6. The site footer is a landmark of its own, after <main>.
+//   7. /home and /index.html answer 301 to /, query string kept.
 //
 // Boots FREE_MODE on a free port and reads every /tools and /skills URL in the
 // sitemap plus a sample of every other page type. The EDGAR-backed entity
@@ -19,7 +25,7 @@
 //   node scripts/test-seo-structure.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
-import { insiderPage, fundPage, dossierPage, loadTeaser, teaserLastmod, entityLastmod } from "../src/programmatic-pages.js";
+import { insiderPage, fundPage, dossierPage, hubPage, loadTeaser, teaserLastmod, entityLastmod } from "../src/programmatic-pages.js";
 import { sitemapXml, sitemapReports } from "../src/seo.js";
 import { SEED_TICKERS, SEED_MANAGERS } from "../src/programmatic-seeds.js";
 import { REPO_URL } from "../src/repo-link.js";
@@ -67,6 +73,8 @@ const FIRST_PARTY_PROFILE = [
 ];
 const foreignSameAs = (org) => [].concat(org?.sameAs ?? []).filter((u) => !FIRST_PARTY_PROFILE.some((f) => f(String(u))));
 
+// path -> label -> a page that uses it, over every trail read.
+const crumbLabels = new Map();
 function pageProblems(base, path, html, { selfCanonical = true } = {}) {
   const problems = [];
   const canon = (html.match(/<link rel="canonical" href="([^"]*)"/) || [])[1];
@@ -93,17 +101,32 @@ function pageProblems(base, path, html, { selfCanonical = true } = {}) {
     const foreign = foreignSameAs(defs[0]);
     if (foreign.length) problems.push(`the site entity's sameAs names a profile that is not ours: ${foreign.join(", ")}`);
   }
+  // 5. one WebSite node, named by @id.
+  for (const n of nodes) {
+    if (n["@type"] === "WebSite" && (path !== "/" || n["@id"] !== `${base}/#website`)) problems.push(`declares a WebSite of its own: ${JSON.stringify(n).slice(0, 120)}`);
+    if (n.isPartOf && n["@type"] !== "BlogPosting" && JSON.stringify(n.isPartOf) !== JSON.stringify({ "@id": `${base}/#website` })) problems.push(`${n["@type"]}.isPartOf is ${JSON.stringify(n.isPartOf)}`);
+  }
+  // 6. the footer follows <main>.
+  if (/<footer\b/.test(html.slice(html.indexOf("<main"), html.indexOf("</main>")))) problems.push("the footer is inside <main>");
+  if (html.indexOf("<footer") < 0) problems.push("no footer");
   // 2. the BreadcrumbList and the visible trail say the same thing.
   const bls = nodes.filter((n) => n["@type"] === "BreadcrumbList");
   const navs = [...html.matchAll(/<nav\b[^>]*aria-label="Breadcrumb"[^>]*>([\s\S]*?)<\/nav>/g)].map((m) => m[1]);
   if (bls.length > 1) problems.push(`${bls.length} BreadcrumbLists`);
+  if (navs.length && !bls.length) problems.push("a visible trail with no BreadcrumbList");
   if (bls.length) {
     const ld = (bls[0].itemListElement || []).map((e) => [String(e.name), pathOf(base, e.item?.["@id"] ?? e.item)]);
     if (navs.length !== 1) problems.push(`BreadcrumbList with ${navs.length} visible trails`);
     else {
       const nav = trailItems(navs[0]);
-      const same = nav.length === ld.length && nav.every(([name, href], i) => name.toLowerCase() === ld[i][0].toLowerCase() && (href === null ? i === ld.length - 1 : href === ld[i][1]));
+      const same = nav.length === ld.length && nav.every(([name, href], i) => name === dec(ld[i][0]) && (href === null ? i === ld.length - 1 : href === ld[i][1]));
       if (!same) problems.push(`trail ${JSON.stringify(nav)} differs from BreadcrumbList ${JSON.stringify(ld)}`);
+      if (ld[0]?.[0] !== "Home" || ld[0][1] !== "/") problems.push(`the trail starts at ${JSON.stringify(ld[0])}, not Home`);
+      if ((navs[0].match(/aria-current="page"/g) || []).length !== 1) problems.push("the trail does not mark the current page");
+      for (const [name, to] of ld) {
+        if (!crumbLabels.has(to)) crumbLabels.set(to, new Map());
+        if (!crumbLabels.get(to).has(name)) crumbLabels.get(to).set(name, path);
+      }
       if (ld.length && ld[ld.length - 1][1] !== path) problems.push(`the BreadcrumbList ends at ${ld[ld.length - 1][1]}, not the page`);
     }
   }
@@ -166,6 +189,10 @@ try {
   ok(up, "server booted");
   if (!up) { console.error(errLog); done(1); }
 
+  for (const alias of ["/home", "/index.html"]) for (const q of ["", "?utm_source=x&a=1"]) {
+    const r = await fetch(`${HOST}${alias}${q}`, { redirect: "manual" });
+    ok(r.status === 301 && r.headers.get("location") === `/${q}`, `${alias}${q} answers 301 to /${q} (${r.status} ${r.headers.get("location")})`);
+  }
   const xml = await (await fetch(`${HOST}/sitemap.xml`)).text();
   const paths = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1].slice(BASE.length) || "/");
   ok(paths.length >= 400, `the sitemap lists ${paths.length} URLs`);
@@ -210,16 +237,26 @@ try {
   }));
   ok(seen.html >= 600 && seen.crumbs >= 600, `read ${seen.html} sitemap pages (${seen.crumbs} with a BreadcrumbList) across ${byType.size} page types`);
   ok(bad.length === 0, `every page read is its own canonical, its trail matches its BreadcrumbList, and it names one site entity${bad.length ? `:\n  ${bad.slice(0, 15).join("\n  ")}${bad.length > 15 ? `\n  ... ${bad.length - 15} more` : ""}` : ""}`);
-  for (const p of ["/skills/sec-filings-deep-dive", "/blog", "/guides", "/tools/category/crypto", "/reports/sample/dossier", "/docs/webhooks", "/base"]) {
+  for (const p of ["/skills/sec-filings-deep-dive", "/blog", "/guides", "/tools/category/crypto", "/reports/sample/dossier", "/docs/webhooks", "/base", "/docs", "/reports", "/integrations", "/changelog"]) {
     const html = await (await fetch(`${HOST}${p}`)).text();
     if (p === "/blog" || p === "/guides") {
-      // An index page: its first post or guide carries the trail.
+      ok(/"BreadcrumbList"/.test(html) && /aria-label="Breadcrumb"/.test(html), `${p} carries a BreadcrumbList and a visible trail`);
+      // So does its first post or guide.
       const first = (html.match(new RegExp(`href="(${p}/[a-z0-9-]+)"`)) || [])[1];
       const sub = first ? await (await fetch(`${HOST}${first}`)).text() : "";
       ok(first && /"BreadcrumbList"/.test(sub) && /aria-label="Breadcrumb"/.test(sub), `${first || p + "/*"} carries a BreadcrumbList and a visible trail`);
     } else {
       ok(/"BreadcrumbList"/.test(html) && /aria-label="Breadcrumb"/.test(html), `${p} carries a BreadcrumbList and a visible trail`);
     }
+  }
+  // One path, one label, in every trail read above (the entity pages rendered in process included).
+  for (const kind of ["insider", "fund", "dossier"]) {
+    const p = pageProblems(BASE, `/reports/${kind}`, hubPage({ kind, baseUrl: BASE }));
+    ok(p.length === 0, `/reports/${kind}: ${p.join("; ") || "clean"}`);
+  }
+  {
+    const two = [...crumbLabels].filter(([, names]) => names.size > 1).map(([to, names]) => `${to}: ${[...names].map(([n, at]) => `"${n}" on ${at}`).join(", ")}`);
+    ok(crumbLabels.size > 600 && two.length === 0, `each of ${crumbLabels.size} paths carries one label in every trail${two.length ? `:\n  ${two.slice(0, 15).join("\n  ")}` : ""}`);
   }
   // /company defines the company entity the site entity points at.
   {

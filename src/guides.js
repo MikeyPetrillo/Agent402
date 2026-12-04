@@ -13,7 +13,7 @@ import { networkFloorUsd, ROBINHOOD_CAIP2 } from "./network-floors.js";
 // are configured in one place, shared with the markdown-to-html tool.
 import { marked, headingId } from "./tools/markdown-render.js";
 export { headingId };
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, wrapCodeBlocks } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, wrapCodeBlocks, HOME_CRUMB } from "./ledger-chrome.js";
 import { fitTitle, firstFit } from "./seo-meta.js";
 import { GUIDE_INTEGRATIONS, integrationBySlug } from "./integration-pages.js";
 import { RAILS_COUNT, RAILS_COUNT_MD, resolveRailCountTokens, chainDisplayName } from "./rails.js";
@@ -3600,7 +3600,7 @@ export function guidesIndex(baseUrl) {
     name: title,
     description,
     url: canonical,
-    isPartOf: { "@type": "WebSite", url: baseUrl },
+    isPartOf: { "@id": `${baseUrl}/#website` },
   };
 
   const items = visibleGuides().map(
@@ -3610,7 +3610,9 @@ export function guidesIndex(baseUrl) {
       </a>`
   ).join("\n      ");
 
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Guides", "/guides"]]);
   const body = `<div class="gi-wrap">
+  ${crumbs.nav}
   <section>
   <div class="gi-eyebrow">$ GET /guides</div>
   <h1>Guides</h1>
@@ -3623,7 +3625,7 @@ export function guidesIndex(baseUrl) {
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd, extraCss: GUIDE_INDEX_CSS, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_INDEX_CSS, body });
 }
 
 export function guidePage(baseUrl, slug, catalog = null) {
@@ -3648,7 +3650,7 @@ export function guidePage(baseUrl, slug, catalog = null) {
     publisher: siteOrgRef(baseUrl),
   };
 
-  const crumbs = breadcrumbTrail(baseUrl, [["Home", "/"], ["Guides", "/guides"], [g.title, `/guides/${g.slug}`]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Guides", "/guides"], [g.title, `/guides/${g.slug}`]]);
   const body = `<div class="gp-wrap">
   ${crumbs.nav}
   <h1 title="${esc(g.title)}">${esc(g.title)}</h1>

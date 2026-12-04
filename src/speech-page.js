@@ -11,7 +11,7 @@
 // changes this page with it.
 import { siteOrgLd } from "./site-org.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbLd } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { TTS_TOOLS, TTS_TIERS, VOICES, FORMATS, LITE_FORMATS, ELEVENLABS_VOICE_MAP, ELEVENLABS_VOICES, TTS_BACKUP_MODELS, TTS_DEADLINE_MS } from "./tools/tts-kit.js";
 import { STT_TOOLS, STT_TIERS, DIARIZE_MODEL, MAX_AUDIO_BYTES } from "./tools/stt-kit.js";
 import { DUB_TOOLS, DUB_TIERS, DUB_MAX_CHARS, TRANSLATE_SLUG, dubPriceUsd } from "./tools/dub-kit.js";
@@ -112,7 +112,7 @@ export function speechPage(baseUrl, catalog = null) {
 
   // ---- structured data ---------------------------------------------------------------
   const orgLd = siteOrgLd(baseUrl);
-  const crumbsLd = breadcrumbLd(baseUrl, [["Agent402", "/"], ["Tools", "/tools"], ["Speech", "/speech"]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Tools", "/tools"], ["Speech", "/speech"]]);
   const listLd = { "@type": "ItemList", "@id": `${canonical}#tools`, name: "Agent402 speech tools", itemListElement: [...ttsRows.map((r) => r.live), ...(dubDef ? [dubDef] : []), ...sttRows.map((r) => r.live), ...(speechWire ? [speechWire] : [])].map((d, i) => ({ "@type": "ListItem", position: i + 1, name: d.name, url: `${baseUrl}/tools/${d.slug}` })) };
 
   const extraCss = `
@@ -128,9 +128,7 @@ export function speechPage(baseUrl, catalog = null) {
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
-    <nav aria-label="Breadcrumb" class="ml-crumb" style="${mono}font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;">
-      <a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <a href="/tools" style="color:var(--muted);text-decoration:none;">tools</a> / <span style="color:var(--ink);">speech</span>
-    </nav>
+    ${crumbs.nav}
     <div class="sp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
       <div>
         <div class="ml-meta" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px;"><span>${chip("model-backed")}</span><span>${chip("pay per call")}</span><span>${chip("x402 or MPP")}</span></div>
@@ -272,7 +270,7 @@ ${ledgerFooterCompact()}`;
     canonical,
     baseUrl,
     activePath: "/speech",
-    jsonLd: [orgLd, crumbsLd, listLd],
+    jsonLd: [orgLd, crumbs.ld, listLd],
     extraCss,
     body,
   });
