@@ -101,6 +101,7 @@ const ENTRIES = [
     title: "Verifier packages",
     items: [
       "Packages: agent402-client 0.13.2 and agent402-receipt-verify 0.1.3 read a signed offer from the 402's body in their examples.",
+      "Packages: agent402-receipt-verify 0.1.3 checks a whole spend report offline (`check-report`, `verifyReport`): every receipt, repeated calls, totals by day and by route, and what no receipt proves.",
     ],
   },
   {

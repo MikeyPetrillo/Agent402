@@ -158,6 +158,91 @@ export interface ReceiptVerdict {
 /** Check a receipt (an Agent402-Receipt value or a purchaseReceipt) against pinned keys, offline. */
 export function verifyReceipt(receipt: string, opts?: VerifyReceiptOptions): ReceiptVerdict;
 
+/** The `document` of a spend report (the answer of POST /api/audit-report). */
+export const REPORT_DOCUMENT: "agent402-audit-report";
+
+/** Something in a report that a signature or a receipt contradicts. */
+export type ReportProblemReason =
+  | "not_a_report"
+  | "not_signed"
+  | "summary_invalid"
+  | "report_changed"
+  | "summary_for_another"
+  | "another_report"
+  | "page_repeated"
+  | "receipt_invalid"
+  | "row_differs"
+  | "call_repeated"
+  | "totals_differ";
+
+/** Something a report claims that no receipt in it proves. */
+export type ReportUnprovenReason = "no_receipt" | "wallet_not_named" | "amount_not_named" | "calls_not_given" | "refunds";
+
+/** One sentence per report finding. */
+export const REPORT_REASONS: Readonly<Record<ReportProblemReason | ReportUnprovenReason, string>>;
+
+/** An audit report's JSON answer, or one page of it. */
+export interface ReportAnswer {
+  report: object;
+  summaryReceipt: string | null;
+  [field: string]: unknown;
+}
+
+export interface ReportProblem {
+  reason: ReportProblemReason;
+  detail: string;
+  /** Counted from 1, in the order given. */
+  page?: number;
+  row?: number;
+  settlement?: string | null;
+  /** The receipt's own verdict, when a receipt does not verify. */
+  receiptReason?: ReceiptReason;
+  /** The fields that differ from the receipt. */
+  fields?: string[];
+}
+
+export interface ReportUnproven {
+  reason: ReportUnprovenReason;
+  detail: string;
+  calls: number;
+  usd: number;
+  page?: number;
+  row?: number;
+  settlement?: string | null;
+}
+
+export interface ReportTotal {
+  calls: number;
+  usd: number;
+}
+
+export interface ReportGroup extends ReportTotal {
+  provenCalls: number;
+  provenUsd: number;
+}
+
+export interface ReportVerdict {
+  /** The report is the one that was signed, and no receipt in it says otherwise. */
+  valid: boolean;
+  /** Valid, and a receipt stands behind everything it claims. */
+  proven: boolean;
+  wallet: string | null;
+  window: { from: string | null; to: string | null } | null;
+  /** The report's own totals, over the whole window. */
+  claimed: ReportTotal;
+  /** The calls on the pages given, each once. */
+  given: ReportTotal;
+  /** The calls a receipt proves. */
+  receipts: ReportTotal;
+  byDay: (ReportGroup & { day: string })[];
+  byRoute: (ReportGroup & { route: string })[];
+  problems: ReportProblem[];
+  unproven: ReportUnproven[];
+}
+
+/** Check a whole spend report (every page of it) against pinned keys, offline. */
+export function verifyReport(report: ReportAnswer | readonly ReportAnswer[], opts?: { keys?: KeysInput }): ReportVerdict;
+
 /** Kept for code that imports it; a 402 carries its offer in the body (`signedOffer`). */
 export const OFFER_HEADER: "Agent402-Offer";
 /** Path of the published offer key document. */
@@ -276,6 +361,6 @@ export interface CliStream {
   write(chunk: string): unknown;
 }
 
-/** Run the command line (pin, check, check-offer); resolves to the exit code
- *  (0 valid or done, 1 invalid, 2 usage). */
+/** Run the command line (pin, check, check-report, check-offer); resolves to the exit code
+ *  (0 valid or done, 1 invalid, 2 usage, 3 a report as signed but not all proven). */
 export function cli(argv?: string[], io?: { stdout?: CliStream; stderr?: CliStream; fetchImpl?: FetchLike }): Promise<number>;

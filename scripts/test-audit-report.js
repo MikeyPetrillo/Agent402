@@ -228,6 +228,20 @@ const full = await call(A, WIN);
   ok(unread.report.receipts.read === "unavailable" && unread.report.rows.every((r) => r.receipt === null), "a receipt store that cannot be read: rows carry none and the field says unavailable");
 }
 
+// The published checker reads the same answers: agent402-receipt-verify verifyReport.
+{
+  const { verifyReport } = await import("../receipt-verify/index.js");
+  const pages = [];
+  let cursor = null;
+  do { const r = await call(A, cursor ? { cursor, limit: 3 } : { ...WIN, limit: 3 }); pages.push(JSON.parse(JSON.stringify(r))); cursor = r.report.page.nextCursor; } while (cursor);
+  for (const [what, answers] of [["one page", [full]], ["every page", pages]]) {
+    const v = verifyReport(answers, { keys });
+    eq([v.problems, v.given.calls, v.receipts.calls, v.given.usd], [[], 7, 4, full.report.totals.paidUsd], `verifyReport, ${what}: no problem, every call counted`);
+    eq(v.unproven.map((u) => `${u.reason} ${u.settlement}`), ["wallet_not_named 0xtempo1", "no_receipt 0xref1", "no_receipt 0xa4"], `verifyReport, ${what}: names the calls no receipt proves`);
+  }
+  ok(!verifyReport(full, { keys: other.keys }).valid, "verifyReport: refused under another key");
+}
+
 // CSV
 {
   const r = await call(A, { ...WIN, format: "csv", limit: 3 });
