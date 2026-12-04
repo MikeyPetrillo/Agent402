@@ -28,7 +28,7 @@ import { priceUsdOf, isPricedAboveZero, usdFigure } from "../price-usd.js";
 import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
 // The served display name is cleaned and capped like every agent-read seller
 // surface; the listing screen below reads the name as written.
-import { servedSellerName } from "../x402-index.js";
+import { servedSellerName, servedFieldsReadAsInstruction } from "../x402-index.js";
 import { notChargedOn } from "../not-charged.js";
 
 const PLAIN = (v) => (v === undefined ? null : v);
@@ -135,7 +135,7 @@ export function composeSellerDossier(a) {
 
   // ---------------------------------------------------------------- identity
   const listingText = [detail.displayName, entry?.manifest?.description, ...(detail.tools || []).map((t) => `${t.name || ""} ${t.description || ""}`)].join(" \n ");
-  const injected = typeof helpers.looksLikeListingInjection === "function" ? Boolean(helpers.looksLikeListingInjection(listingText)) : false;
+  const injected = typeof helpers.looksLikeListingInjection === "function" ? Boolean(helpers.looksLikeListingInjection(listingText)) || servedFieldsReadAsInstruction([detail.displayName, entry?.manifest?.description, ...(detail.tools || []).flatMap((t) => [t.name, t.description])]) : false;
   const identity = {
     displayName: detail.displayName == null ? null : servedSellerName(detail.displayName, detail.origin),
     homepage: PLAIN(detail.homepage),
