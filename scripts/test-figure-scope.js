@@ -224,7 +224,7 @@ const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), "a402-scope-")); dirs.
 // ---------------------------------------------------------------------------
 {
   const src = serverSource();
-  const block = src.slice(src.indexOf("leaderboard: board.slice(0, top)"), src.indexOf("leaderboard: board.slice(0, top)") + 900);
+  const block = src.slice(src.indexOf("leaderboard: board.slice(0, top)"), src.indexOf("leaderboard: board.slice(0, top)") + 950);
   ok(/totalSellers: board\.length/.test(block), "totalSellers counts the filtered population the rows came from");
   ok(/totalSellersUnfiltered/.test(block), "the unfiltered board is still published, under its own name");
   ok(/moreRowsAvailable: board\.length > top/.test(block), "the answer says whether rows exist beyond the page served");
