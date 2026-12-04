@@ -246,7 +246,7 @@ await check("the public surface shows only the word; the operator view has the c
   const { robinhoodSettlerStatus } = await import("../src/payments.js");
   assert.deepEqual(robinhoodSettlerStatus(), { status: "off" }, "no order (no relayer key, Robinhood not offered): off");
   const server = serverSource();
-  assert.ok(/robinhoodSettler: \(\(\) => \{ try \{ return robinhoodSettlerStatus\(\{ full \}\); \}/.test(server), "gateway-status carries the word, full only for the operator");
+  assert.ok(/robinhoodSettler: statusWord\(robinhoodSettlerStatus, \{ full \}\),/.test(server), "gateway-status carries the word, full only for the operator");
 });
 
 await check("payments.js builds the order with the state-database store", () => {
