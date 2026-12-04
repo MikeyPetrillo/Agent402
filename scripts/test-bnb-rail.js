@@ -157,7 +157,7 @@ const { usd1: USD1, u: U, usdt: USDT } = bnb.BNB_TOKENS;
   const dirs = ["client", "mcp", "openclaw", ...readdirSync(new URL("adapters/", root)).map((d) => `adapters/${d}`)].filter((d) => existsSync(new URL(`${d}/known-assets.js`, root)));
   const names = dirs.map((d) => JSON.parse(readFileSync(new URL(`${d}/package.json`, root), "utf8")).name);
   check(dirs.length === 7 && names.every((n) => Object.hasOwn(LAST_VERSION_WITHOUT_BNB, n)), "every package that ships the table is on the list of releases that predate it");
-  check(dropsBnbAccepts("my-app/1.0 agent402-client/0.13.1") && dropsBnbAccepts("agent402-client/0.9.12") && dropsBnbAccepts("agent402-langchain/0.2.0") && !dropsBnbAccepts("agent402-client/0.13.2") && !dropsBnbAccepts("agent402-client/1.0.0") && !dropsBnbAccepts("node") && !dropsBnbAccepts(undefined), "an older buyer package is known by its User-Agent; anyone else is not");
+  check(dropsBnbAccepts("my-app/1.0 agent402-client/0.13.1") && dropsBnbAccepts("agent402-client/0.9.12") && dropsBnbAccepts("agent402-an-earlier-name/0.2.0") && !dropsBnbAccepts("agent402-function-calling/0.1.0 agent402-client/0.13.2") && !dropsBnbAccepts("agent402-client/0.13.2") && !dropsBnbAccepts("agent402-client/1.0.0") && !dropsBnbAccepts("node") && !dropsBnbAccepts(undefined), "an older buyer package is known by its User-Agent; anyone else is not");
 }
 
 // --- the paid server ------------------------------------------------------------

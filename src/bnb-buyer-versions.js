@@ -16,21 +16,16 @@ export const LAST_VERSION_WITHOUT_BNB = Object.freeze({
   "agent402-stream-tools": "0.4.1",
   "agent402-dev-kit-tools": "0.3.1",
   "agent402-runner-tools": "0.3.1",
-  // Earlier names, which get no further releases (scripts/lib/package-renames.js).
-  "agent402-openclaw": "999.0.0",
-  "agent402-langchain": "999.0.0",
-  "agent402-ai-sdk": "999.0.0",
-  "agent402-google-adk": "999.0.0",
-  "agent402-openai-agents": "999.0.0",
 });
 const parts = (v) => v.split(".").map(Number);
 const atMost = (a, b) => { const x = parts(a), y = parts(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i]; return true; };
 
-/** True when a User-Agent names a buyer package too old to price BNB Chain. */
+/** True when a User-Agent names a buyer package too old to price BNB Chain. A
+ *  package name of ours that is not on the list is an earlier one, which gets
+ *  no further releases; a package built on a listed one names both. */
 export function dropsBnbAccepts(userAgent) {
   if (typeof userAgent !== "string" || !userAgent.includes("agent402-")) return false;
-  for (const m of userAgent.slice(0, 512).matchAll(/\b(agent402-[a-z0-9-]{1,40})\/(\d{1,6}\.\d{1,6}\.\d{1,6})/g)) {
-    if (Object.hasOwn(LAST_VERSION_WITHOUT_BNB, m[1]) && atMost(m[2], LAST_VERSION_WITHOUT_BNB[m[1]])) return true;
-  }
-  return false;
+  const named = [...userAgent.slice(0, 512).matchAll(/\b(agent402-[a-z0-9-]{1,40})\/(\d{1,6}\.\d{1,6}\.\d{1,6})/g)];
+  const listed = named.filter((m) => Object.hasOwn(LAST_VERSION_WITHOUT_BNB, m[1]));
+  return listed.length ? listed.some((m) => atMost(m[2], LAST_VERSION_WITHOUT_BNB[m[1]])) : named.length > 0;
 }
