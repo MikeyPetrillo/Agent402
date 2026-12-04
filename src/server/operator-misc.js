@@ -30,6 +30,7 @@ import { tempoGasSponsorshipReport } from "../tempo-charge-sponsor.js";
 import { toolFailureMonitor } from "../tool-failure-monitor.js";
 import { imageModerationStats } from "../tools/image-gen-kit.js";
 import { redactSecrets } from "../tools/redact.js";
+import { MAX_IMAGE_BYTES } from "../tweet-images.js";
 import { sttUnmeasuredSinceBoot } from "../tools/stt-kit.js";
 import { xSearchStatsReport } from "../x-search-stats.js";
 import { chainRefusalHolds } from "../x402-buyer.js";
@@ -168,9 +169,21 @@ app.get("/__operator/direct-upstream.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "private, no-store").json({ ...directUpstreamReport(), priceBook: directPriceBookReport(), spend: directUpstreamSpendStatus({ full: true }), balance: directUpstreamBalanceStatus({ full: true }) });
 });
-app.get("/__operator/tweet-queue.json", (req, res) => {
+app.get("/__operator/tweet-queue.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  await _tweetQueue.refreshImages();
   res.set("Cache-Control", "no-store").json(_tweetQueue.status());
+});
+// Store the image a queue item names (src/tweet-images.js): the body is the
+// PNG or JPEG itself. The body is read only after the token check.
+const tweetImageBody = express.raw({ type: () => true, limit: MAX_IMAGE_BYTES, inflate: false });
+app.post("/__operator/tweet-images/:id", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  const unread = await new Promise((resolve) => tweetImageBody(req, res, resolve));
+  if (unread) return res.status(unread.status === 413 ? 413 : 400).json({ ok: false, error: unread.status === 413 ? `an image is at most ${MAX_IMAGE_BYTES} bytes` : "the body could not be read" });
+  const { status, ...answer } = await _tweetQueue.storeImage(req.params.id, req.body);
+  return res.status(status).json(answer);
 });
 // @inline-end
 }
