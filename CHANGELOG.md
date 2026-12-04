@@ -12,9 +12,10 @@ Payments:
   challenges.
 - agent402-structured-tools 0.4.1, agent402-stream-tools 0.4.1,
   agent402-dev-kit-tools 0.3.1 and agent402-runner-tools 0.3.1, and for Python
-  agent402-structured-tools 0.2.1 and agent402-worker-functions 0.1.1, check
-  every MPP charge a 402 offers against the spend caps before paying; when one
-  is over the cap and an x402 payment fits, they ask this server for x402 only.
+  agent402-structured-tools 0.2.1 and agent402-worker-functions 0.1.1, sign
+  each x402 payment through the client the buyer passes, from the same 402 the
+  spend caps priced, and refuse a 402 whose payment options cannot be read while
+  a cap is set.
 Privacy:
 - Report and answer links send no referrer, and analytics drop their paths.
 Packages:
