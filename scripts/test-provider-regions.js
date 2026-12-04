@@ -63,10 +63,11 @@ for (const [id, want] of [["openai/gpt-6-luna", "openai"], ["gpt-transcribe", "o
   Object.assign(process.env, keys);
   const asked = [];
   const fetchImpl = async (_u, init) => { asked.push(JSON.parse(init.body).model); return new Response("{}", { status: 503 }); };
-  const walk = async (place, fn) => { asked.length = 0; await at(place, () => fn().catch(() => {})); return [...asked]; };
+  let ended = null;
+  const walk = async (place, fn) => { asked.length = 0; await at(place, () => fn().catch((e) => { ended = e.statusCode; })); return [...asked]; };
   const q = { state: "a b c", questions: { ok: { type: "noul", instructions: "Is it fine?" } } };
   const us = await walk("US", () => judge(q, { fetchImpl })), hk = await walk("HK", () => judge(q, { fetchImpl }));
-  ok(us.some((m) => companyOfModel(m) === "openai") && hk.length > 0 && hk.every((m) => companyOfModel(m) === null), `judge: the same walk without OpenAI's model in HK (US ${us}; HK ${hk})`);
+  ok(us.some((m) => companyOfModel(m) === "openai") && hk.length > 0 && ended !== 403 && hk.every((m) => companyOfModel(m) === null), `judge: the same walk without OpenAI's model in HK (US ${us}; HK ${hk})`);
   const dq = { input: "a b c", questions: [{ type: "predicate", name: "ok", instructions: "Is it fine?" }] };
   const dhk = await walk("HK", () => decisions(dq, { fetchImpl }));
   ok(dhk.length > 0 && dhk.every((m) => companyOfModel(m) === null), `decisions: a call that names no model is judged by another company's (${dhk})`);
@@ -193,7 +194,7 @@ try {
     const us = await buy(chat({ model: "google/gemini-3.5-flash-lite" }), from("US"));
     const hk = await buy(chat({ model: "google/gemini-3.5-flash-lite" }), from("HK"));
     rig.st.llmStatus = 200;
-    ok(us.all.some((m) => companyOfModel(m) === "openai") && hk.all.length > 0 && hk.all.every((m) => companyOfModel(m) === null), `a failover never reaches OpenAI from HK (US ${[...new Set(us.all)].join(" > ")}; HK ${[...new Set(hk.all)].join(" > ")})`);
+    ok(us.all.some((m) => companyOfModel(m) === "openai") && hk.all.includes("deepseek/deepseek-v4.1-flash") && hk.all.every((m) => companyOfModel(m) === null), `a failover walks past OpenAI from HK to the next model (US ${[...new Set(us.all)].join(" > ")}; HK ${[...new Set(hk.all)].join(" > ")})`);
   }
   // summarize and pdf-summarize name OpenAI's model themselves.
   {
