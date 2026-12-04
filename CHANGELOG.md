@@ -4,6 +4,13 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
+## Unreleased
+
+### 2026-12-05 (Find media you can reuse)
+Tools:
+- New: `licensed-media-search` finds photos and videos on Wikimedia Commons and
+  returns each with its license, author and a credit line to paste.
+
 ## v2.25.0 - 2026-12-04
 
 ### 2026-12-04 (Where an AI company does not serve)

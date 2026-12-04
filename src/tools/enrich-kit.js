@@ -44,9 +44,11 @@ function bad(message, statusCode = 400) {
 // an SSRF surface, but every fetch still rides the guarded dispatcher.
 // 404 passes through as { status: 404 } so handlers can return structured
 // misses instead of errors.
-async function getJson(url, upstream, headers = {}, step = "lookup", opts = {}) {
+export async function getJson(url, upstream, headers = {}, step = "lookup", opts = {}) {
   const host = new URL(url).host;
-  return WIKIMEDIA_HOSTS.has(host) ? oneReadPerHost(host, upstream, () => readJson(url, upstream, headers, step, opts)) : readJson(url, upstream, headers, step, opts);
+  // `opts.pace(read)`: a caller's own pacing, run while its read holds the line.
+  const turn = () => (opts.pace ? opts.pace(() => readJson(url, upstream, headers, step, opts)) : readJson(url, upstream, headers, step, opts));
+  return WIKIMEDIA_HOSTS.has(host) ? oneReadPerHost(host, upstream, turn) : readJson(url, upstream, headers, step, opts);
 }
 
 // ONE READ PER WIKIMEDIA HOST, across the server (the Wikimedia robot
@@ -310,7 +312,7 @@ async function wdAttachLabels(factSets) {
 // Reads are one at a time per Wikimedia host across the server, whoever
 // calls (oneReadPerHost, above).
 // ============================================================================
-const COMMONS_API = "https://commons.wikimedia.org/w/api.php";
+export const COMMONS_API = "https://commons.wikimedia.org/w/api.php";
 export const NAME_RECORDS_PROPS = Object.freeze({
   P170: "creator",
   P50: "author",
@@ -349,7 +351,7 @@ export function usptoRecordUrl(serial) {
 // A Commons field is HTML (an author is often a link). Its text, tags
 // dropped in one linear pass, the common entities decoded, whitespace
 // collapsed and cut to FILE_FIELD_MAX characters.
-function fileFieldText(html) {
+export function fileFieldText(html) {
   if (typeof html !== "string" || !html) return null;
   let out = "";
   let inTag = false;

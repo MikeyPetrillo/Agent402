@@ -1524,6 +1524,22 @@
       "name": "an iteration of zero is a 400",
       "input": { "goal": "g", "lastOutput": "o", "iteration": 0 },
       "expect": { "status": 400, "matches": { "error": "iteration" } }
+    },
+    {
+      "slug": "licensed-media-search",
+      "name": "public domain videos, each with its length and license",
+      "input": { "q": "rocket launch", "type": "video", "license": "public-domain", "limit": 2 },
+      "expect": {
+        "equals": { "files[0].licenseFamily": "public-domain", "files[0].type": "video", "source.name": "Wikimedia Commons" },
+        "matches": { "files[0].url": "^https://upload\\.wikimedia\\.org/", "files[0].creditLine": "via Wikimedia Commons$" },
+        "populated": ["files[0].durationSeconds", "files[0].license", "note"]
+      }
+    },
+    {
+      "slug": "licensed-media-search",
+      "name": "a search with no file answers an empty, complete list",
+      "input": { "q": "zzqx no such picture 7731" },
+      "expect": { "equals": { "complete": true, "returned": 0 }, "empty": ["files"] }
     }
   ]
 }

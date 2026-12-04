@@ -73,6 +73,13 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
+    date: "2026-12-05",
+    title: "Find media you can reuse",
+    items: [
+      "Tools: New: `licensed-media-search` finds photos and videos on Wikimedia Commons and returns each with its license, author and a credit line to paste.",
+    ],
+  },
+  {
     date: "2026-12-04",
     title: "Where an AI company does not serve",
     items: [
