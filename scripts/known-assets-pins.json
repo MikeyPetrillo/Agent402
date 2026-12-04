@@ -4,27 +4,27 @@
     "sha256": "44b20dfbad4f4c75cac0f5b54f4f9fdbfbba515a3256f48a00921bcd5bdffe13"
   },
   "mcp": {
-    "version": "0.20.0",
+    "version": "0.20.1",
     "sha256": "44b20dfbad4f4c75cac0f5b54f4f9fdbfbba515a3256f48a00921bcd5bdffe13"
   },
   "openclaw": {
-    "version": "0.8.0",
+    "version": "0.8.1",
     "sha256": "44b20dfbad4f4c75cac0f5b54f4f9fdbfbba515a3256f48a00921bcd5bdffe13"
   },
   "adapters/langchain": {
-    "version": "0.4.1",
+    "version": "0.4.2",
     "sha256": "44b20dfbad4f4c75cac0f5b54f4f9fdbfbba515a3256f48a00921bcd5bdffe13"
   },
   "adapters/ai-sdk": {
-    "version": "0.4.1",
+    "version": "0.4.2",
     "sha256": "44b20dfbad4f4c75cac0f5b54f4f9fdbfbba515a3256f48a00921bcd5bdffe13"
   },
   "adapters/google-adk": {
-    "version": "0.3.1",
+    "version": "0.3.2",
     "sha256": "44b20dfbad4f4c75cac0f5b54f4f9fdbfbba515a3256f48a00921bcd5bdffe13"
   },
   "adapters/openai-agents": {
-    "version": "0.3.1",
+    "version": "0.3.2",
     "sha256": "44b20dfbad4f4c75cac0f5b54f4f9fdbfbba515a3256f48a00921bcd5bdffe13"
   }
 }

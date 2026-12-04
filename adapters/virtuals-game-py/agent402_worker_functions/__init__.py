@@ -81,7 +81,7 @@ import requests
 # The first x402 SDK release with register_policy and the before- and
 # after-creation hooks the spending guard registers.
 _MIN_X402 = "2.0.0"
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 DEFAULT_BASE = "https://agent402.tools"
 # The User-Agent product token that names this package on every request.
 _USER_AGENT = f"agent402-worker-functions-py/{__version__}"

@@ -18,6 +18,7 @@ import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { coinAlertsEnabled } from "./coin-alert-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { heicDecodeEnabled } from "./heic-switch.js";
+import { bnbRailEnabled } from "./bnb-rail.js";
 import { mcpSkillsEnabled } from "./mcp-skills-switch.js";
 import { webBotAuthEnabled } from "./web-bot-auth.js";
 import { mppSubscriptionsEnabled } from "./mpp-subscriptions.js";
@@ -78,6 +79,15 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the feed show it only while that function reads true (CHANGELOG.md scopes
 // the same item to a server that sets the switch).
 const ENTRIES = [
+  {
+    date: "2026-12-05",
+    title: "BNB Chain",
+    shownWhen: bnbRailEnabled,
+    items: [
+      "Payments: On a server that sets `BNB_RAIL=on` and names its tokens in `BNB_PAYMENT_TOKENS`, x402 payments are also accepted on BNB Chain.",
+      "Packages: agent402-mcp 0.20.1, agent402-model-provider 0.8.1 and the adapter packages read the tokens such a server offers.",
+    ],
+  },
   {
     date: "2026-12-05",
     title: "SQL guard",
