@@ -100,7 +100,7 @@ export function weatherJobs(catalog) {
 /** The lead tool as this catalog serves it, with its price in words, or null. */
 export function weatherLead(catalog) {
   const tool = bySlugOf(catalog).get(WEATHER_LEAD_SLUG);
-  return tool ? { tool, price: priceWords(tool).short, maxSites: WEATHER_RISK_MAX_SITES } : null;
+  return tool ? { tool, price: `${priceWords(tool).short.replace(/^from /, "")} a site`, maxSites: WEATHER_RISK_MAX_SITES } : null;
 }
 
 /** The lowest price among the listed tools, as the catalog states it. */
@@ -204,7 +204,7 @@ export function weatherPage(baseUrl, catalog, { mpp = mppMethodsSummary().enable
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
     ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.98;margin:0 0 18px;color:var(--ink);text-wrap:balance;">${lead ? esc(WEATHER_LEAD_HEADING) : "Weather tools for agents"}</h1>
-    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 22px;">${lead ? `One call to ${code(lead.tool.slug)} reads the week ahead for up to ${lead.maxSites} sites, scores each 0 to 100 from the signals present (frost, heat, gusts, rain, snow, poor air) and ranks them, ${esc(lead.price)}. ` : ""}Other weather tools answer one question at a time, from ${esc(floor)}. Pay per call over x402${mpp ? " or MPP" : ""}, with no API key.</p>
+    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 22px;">${lead ? `One call to ${code(lead.tool.slug)} reads the week ahead for up to ${lead.maxSites} sites, scores each 0 to 100 from the signals present (frost, heat, gusts, rain, snow, poor air) and ranks them, at ${esc(lead.price)}. ` : ""}Other weather tools answer one question at a time, from ${esc(floor)}. Pay per call over x402${mpp ? " or MPP" : ""}, with no API key.</p>
     <div style="display:flex;gap:11px;flex-wrap:wrap;">${lead ? `<a class="btn btn-primary" href="${toolHref(lead.tool)}">Rank your sites</a>` : ""}<a class="btn btn-secondary" href="#tools">See the tools</a></div>
     <p style="font-size:var(--fs-sm);color:var(--muted);margin:22px 0 0;"><a href="${OPEN_METEO_SITE_URL}" rel="noopener" ${A}>Weather data by Open-Meteo.com</a> (<a href="${CC_BY_4_URL}" rel="noopener license" ${A}>CC BY 4.0</a>)</p>
   </div>
