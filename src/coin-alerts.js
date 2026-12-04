@@ -101,7 +101,10 @@ const kindOf = ({ now, read }) => Object.freeze({
   fields: parseAlert,
   prepare: async ({ coin, level }) => {
     await knownIdGate("coin", coin);
-    const prices = await read([coin]);
+    const prices = await read([...new Set([CONTROL_COIN, coin])]);
+    // An answer without the control coin says nothing about this one: a coin is
+    // called unknown (which every crypto tool remembers) only beside it.
+    if (!prices || !Object.hasOwn(prices, CONTROL_COIN)) throw bad("The market source gave no prices, so this alert was not made. Retry shortly.", 503, { retryAfter: 60, charged: false });
     if (!Object.hasOwn(prices, coin)) { cgNoteUnknownId("coin", coin); throw bad(`"${coin}" is not a coin id the market source lists`, 422, { unknownId: true }); }
     const usd = usableUsd(prices, coin, now());
     if (usd === null) throw bad(`The market source has no current price for "${coin}", so it cannot be watched`, 422);

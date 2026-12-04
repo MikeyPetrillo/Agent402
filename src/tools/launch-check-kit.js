@@ -175,7 +175,7 @@ export const LAUNCH_CHECK_TOOLS = [
     price: "$0.01",
     description:
       "Check a website before it goes live. One call reads the page, its https redirect and www address, certificate, robots.txt, sitemap, indexing rules, canonical link, title, description, phone layout, share card, icon, leftover test text, and SPF and DMARC mail records. Returns ready true or false (null when a check that blocks a launch could not be made) and each check with what was found and how to fix it. A check that could not be made says so. It reads one page and gives no legal or security clearance.",
-    tags: ["website", "launch", "checklist", "seo", "qa", "go-live", "robots", "certificate", "dmarc"],
+    tags: ["launch", "checklist", "seo", "qa", "go-live", "robots", "certificate", "dmarc"],
     discovery: {
       bodyType: "json",
       input: { url: "https://agent402.tools" },

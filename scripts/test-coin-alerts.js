@@ -15,7 +15,7 @@ import { verifySignature, SIGNATURE_HEADER, DELIVERY_HEADER, RETRY_DELAYS_MS } f
 import { coinAlertsEnabled, coinAlertsRun, COIN_ALERT_DAYS, COIN_ALERT_SLUG } from "../src/coin-alert-switch.js";
 import { COIN_ALERT_TOOLS } from "../src/tools/coin-alert-kit.js";
 import { makePriceWebhookHandler } from "../src/tools/price-webhook-kit.js";
-import { cgTake, resetCgRateLimit } from "../src/tools/coingecko-rate.js";
+import { cgTake, cgUnknownToday, resetCgRateLimit } from "../src/tools/coingecko-rate.js";
 import { hasLastingEffect } from "../src/lasting-effect-slugs.js";
 import { bootServer } from "./lib/boot-server.js";
 import { waitUntil } from "./lib/wait-until.js";
@@ -139,7 +139,10 @@ try {
     const gone = rig(); gone.usd.delisted = 1; await gone.alert({ coin: "delisted", level: 2 }); delete gone.usd.delisted;
     for (let t = 0; t <= 2 * DARK_MS; t += CHECK_EVERY_MS) await gone.next();
     ok(gone.reads.at(-1).includes("bitcoin"), "a watched coin that loses its price alone never throws");
-    await refuses(() => r.alert(), 422, /not a coin id/, "an unknown coin is refused");
+    await refuses(() => r.alert(), 503, /gave no prices/, "an empty answer refuses nothing as unknown: retry");
+    ok(!cgUnknownToday("coin", "bitcoin"), "and no crypto tool remembers the coin as unknown");
+    r.source = async () => ({ bitcoin: { usd: 1, last_updated_at: r.clock.t / 1000 } });
+    await refuses(() => r.alert({ coin: "no-such-coin" }), 422, /not a coin id/, "an unknown coin is refused");
     r.source = async () => ({ bitcoin: { usd: null } });
     await refuses(() => r.alert(), 422, /no current price/, "and one with no price");
   }
