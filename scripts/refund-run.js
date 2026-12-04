@@ -81,6 +81,8 @@ import { pathToFileURL } from "node:url";
 import { createHash, createHmac } from "node:crypto";
 import { hasLastingEffect } from "../src/hangup-forgiveness.js";
 import { EVM_RPCS } from "../src/evm-rpcs.js";
+import { usdToBaseUnits } from "../src/base-units.js";
+import { BNB_CAIP2, BNB_TOKENS } from "../src/bnb-rail.js";
 import { alchemyRpcFor } from "../src/rpc-terms.js";
 import { isGatewayWire } from "../src/gateway-wire.js";
 import { ALGORAND_MAINNET_CAIP2, canonicalAvmNetwork } from "../src/avm-network.js";
@@ -233,7 +235,7 @@ const CAIP2_BY_SHORT_NAME = {
   base: "eip155:8453", optimism: "eip155:10", polygon: "eip155:137",
   arbitrum: "eip155:42161", celo: "eip155:42220", avalanche: "eip155:43114",
   sei: "eip155:1329", monad: "eip155:143", robinhood: "eip155:4663",
-  arc: "eip155:5042", ink: "eip155:57073",
+  arc: "eip155:5042", ink: "eip155:57073", bnb: "eip155:56",
   solana: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
   // MPP on Tempo books its debts under the short name (src/server.js,
   // src/tempo-push-debts.js).
@@ -614,6 +616,22 @@ export async function verifyCashcatInbound(row, { payToSet = [], receiptOf }) {
   return units > 0n ? { verified: true, cashcat: true, units } : { verified: false, reason: "no CASHCAT transfer from the payer to our payTo" };
 }
 
+/**
+ * A BNB Chain row's proof in the token it was paid in. The live accepts name
+ * the token offered first now; the row may have been paid in another one
+ * (src/bnb-rail.js), or the rail may be off. `verify(asset)` is the inbound
+ * check for one token; the first that proves it is the token repaid.
+ */
+export async function withBnbProof(row, proof, { liveAsset = null, verify }) {
+  if (row?.network !== BNB_CAIP2 || proof?.verified === true) return proof;
+  for (const t of Object.values(BNB_TOKENS)) {
+    if (String(liveAsset || "").toLowerCase() === t.asset.toLowerCase()) continue;
+    const p = await verify(t.asset);
+    if (p?.verified === true) return { ...p, bnbAsset: t.asset };
+  }
+  return proof;
+}
+
 export async function prepareEvm(row, accepts, { clientFor = evmClientFor, tokenUnits = null } = {}) {
   const token = tokenUnits !== null ? CASHCAT_REFUND_ASSET : accepts?.asset;
   if (!/^0x[0-9a-fA-F]{40}$/.test(String(token))) throw new Error(`no ERC-20 asset in live accepts for ${row.network} (nothing was claimed or sent)`);
@@ -626,7 +644,7 @@ export async function prepareEvm(row, accepts, { clientFor = evmClientFor, token
   const decimals = decimalsCache.get(decKey);
   // A CASHCAT row repays the exact units its payment moved, from CASHCAT the
   // refund wallet holds; short of it, nothing is claimed or sent.
-  const amount = tokenUnits !== null ? BigInt(tokenUnits) : BigInt(Math.round(row.priceUsd * 10 ** Number(decimals)));
+  const amount = tokenUnits !== null ? BigInt(tokenUnits) : usdToBaseUnits(row.priceUsd, Number(decimals));
   if (tokenUnits !== null) {
     if (!(amount > 0n)) throw new Error("no CASHCAT amount to repay (nothing was claimed or sent)");
     const held = await client.readContract({ address: token, abi: [{ type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ type: "address" }], outputs: [{ type: "uint256" }] }], functionName: "balanceOf", args: [account.address] });
@@ -1237,7 +1255,8 @@ async function main() {
     const rpcFor = (n) => proofRpcsFor(n);
     return {
       deadlineAt: STARTED_AT + TIME_BUDGET_SECONDS * 1000,
-      verifyInbound: async (row) => (familyOf(row.network) === "lightning" ? verifyLightningClaim(row) : withCashcatProof(row, await verifyInboundPayment({
+      verifyInbound: async (row) => {
+        const inbound = (over = {}) => verifyInboundPayment({
         network: row.network, payer: row.payer, amountUsd: row.priceUsd,
         tx: row.evidence, createdAt: row.createdAt,
         // gateway-batched rows are proven by Gateway's transfer record.
@@ -1252,12 +1271,18 @@ async function main() {
         referralRoutedTopic: (process.env.REFERRAL_ROUTED_TOPIC || "").trim() || null,
         rpcFor,
         receiptRetryDelaysMs: RECEIPT_RETRY_DELAYS_MS,
-        stellarConfirm: confirmStellarTransfer,
-      }), { payToSet: payToSets.get(row.network) || [], receiptOf: async (tx) => {
+        stellarConfirm: confirmStellarTransfer, ...over,
+        });
+        if (familyOf(row.network) === "lightning") return verifyLightningClaim(row);
+        // The EVM rails share one receiving wallet, so Base's payTo set stands in while BNB Chain is off.
+        const bnbPayTo = payToSets.get(BNB_CAIP2) || payToSets.get("eip155:8453") || [];
+        const first = await withBnbProof(row, await inbound(), { liveAsset: accepts[BNB_CAIP2]?.asset, verify: (asset) => inbound({ acceptsFor: () => ({ ...(accepts[BNB_CAIP2] || {}), asset, payTo: [...bnbPayTo][0] }), payToSetFor: () => bnbPayTo }) });
+        return withCashcatProof(row, first, { payToSet: payToSets.get(row.network) || [], receiptOf: async (tx) => {
         let last = null;
         for (const url of [rpcFor(row.network)].flat().filter(Boolean)) { try { return await verifyRpc(url, "eth_getTransactionReceipt", [tx], fetch, 10_000); } catch (e) { last = e; } }
         throw last || new Error("no RPC");
-      } })),
+      } });
+      },
       claim: claimForSend,
       release: releaseClaim,
       // record: false - this process holds no store; a listed payee is
@@ -1272,6 +1297,7 @@ async function main() {
         const family = familyOf(row.network);
         if (family === "tempo") return prepareTempo(row, proof, accepts[row.network]);
         if (family === "solana") return prepareSolana(row, proof, accepts[row.network]);
+        if (proof?.bnbAsset) return prepareEvm(row, { ...(accepts[row.network] || {}), asset: proof.bnbAsset });
         if (family === "evm") return prepareEvm(row, accepts[row.network], proof?.cashcat ? { tokenUnits: proof.units } : {});
         if (family === "stellar") return prepareStellar(row);
         if (family === "algorand") return prepareAlgorand(row);

@@ -35,6 +35,7 @@
 import { Challenge, Credential, PaymentRequest, Receipt, x402, evm } from "mppx";
 import { mppProblem, markMppProblem } from "./mpp-problem.js";
 import { RAILS } from "./rails.js";
+import { railDecimals } from "./rail-decimals.js";
 import { diagnoseEvmAuthorizationDomain, domainMismatchDetail } from "./mpp-evm-domain.js";
 import { evmDomainFallbackEnabled, noteWrongDomainSigner, mppChallengesSuppressed } from "./mpp-fallback.js";
 import { capturePostHogVerifyFailed } from "./posthog.js";
@@ -55,9 +56,6 @@ export function acceptForChallengeMeta(rawAccepts) {
   const { outputSchema: _carriedByPaymentRequired, ...rest } = rawAccepts;
   return rest;
 }
-
-/** All our EVM rails settle 6-decimal stablecoins (Circle USDC + Paxos USDG). */
-const STABLECOIN_DECIMALS = 6;
 
 // Which EVM chains get an MPP challenge on each 402. A stock mppx client can
 // only natively sign assets in its built-in registry (Base + Celo mainnets),
@@ -279,6 +277,8 @@ export function challengeHeaderFromPaymentRequired(paymentRequiredHeader, { secr
     const chainId = Number(accepts.network.slice("eip155:".length));
     if (!Number.isInteger(chainId)) continue;
     if (!challengeEnabledForChain(chainId)) continue;
+    // An evm charge is an EIP-3009 authorization; a Permit2 accept is x402 only.
+    if (accepts.extra?.assetTransferMethod === "permit2") continue;
     challenges.push(
       Challenge.from({
         realm,
@@ -294,7 +294,7 @@ export function challengeHeaderFromPaymentRequired(paymentRequiredHeader, { secr
           methodDetails: {
             chainId,
             credentialTypes: ["authorization"],
-            decimals: STABLECOIN_DECIMALS,
+            decimals: railDecimals(accepts.network),
           },
         },
         // The verbatim accepts entry (RAW, not schema-parsed — parsing strips

@@ -14,6 +14,8 @@ paths:
   - "src/credits.js"
   - "src/credits-sales.js"
   - "src/rails.js"
+  - "src/rail-decimals.js"
+  - "src/bnb-rail.js"
   - "src/idempotency-store.js"
   - "src/composite-spend-guard.js"
   - "src/circle-*.js"
@@ -1078,6 +1080,21 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   window is shorter than its lock wait plus receipt wait. A read failure (an unreadable receipt
   included) is a 402 with the authorization booked in the late-settlement book, which never
   closes a used authorization as not landed (`scripts/test-rh-outage.js`).
+- **BNB Chain (`eip155:56`, off unless `BNB_RAIL=on`; `src/bnb-rail.js`):** a gated rail whose dollar
+  tokens have **18 decimals**. `BNB_PAYMENT_TOKENS` names one EIP-3009 token (`u`, the default, or
+  `usd1`), optionally followed by `usdt`, which is paid through Permit2 (read each issuer's terms first:
+  those of `u` exclude U.S. persons). On, it joins any multi-chain offer, PayAI alone settles it
+  (`exclusiveNetworkOwners`, no settle fallback) and it is offered only when PayAI's own `/supported`
+  lists exact there. Exact only: never upto, channels or a Gateway batched accept. An accept a route's
+  listing leaves no room for (`bnbAcceptJsonBytes`) is not on that route, USDT going first; the Permit2
+  one also keeps off every route the CASHCAT accept keeps off, since a Permit2 payment left unconfirmed
+  with no transaction named is not found on chain by its nonce. A buyer package released before it knew
+  the tokens gets 402s without them (`src/bnb-buyer-versions.js`), and ours sign a Permit2 "exact"
+  payment only on opt-in and never an approval (`known-assets.js`). `/api/hash` carries the rail and the
+  canary and the heartbeat read it there. Base units become dollars by network through
+  `src/rail-decimals.js` (or a read-config's `decimals`), never a typed 6. The scheduled checks follow the
+  repo variable `BNB_RAIL`. Graduating it is the Ink step: move the `GATED_RAILS` entry into `RAILS`
+  (`scripts/test-bnb-rail.js`).
 - **CASHCAT parity and hardening (Robinhood Chain, off unless `ROBINHOOD_CASHCAT_ACCEPT=on`):** a
   CASHCAT payment gets what a USDG one gets there: the payer screen before our relayer reads or
   sends, the in-flight cover judged on the lower of the payer's CASHCAT balance and its Permit2

@@ -240,10 +240,12 @@ ok(/\?trial=1/.test(terms) && /\?trial=1/.test(privacy), "/terms and /privacy bo
   ok(!/issue #\d+/.test(llms), "llms.txt cites no issue number");
 }
 
-// The connector's npm setup line names the EVM presets agent402-mcp knows by name.
+// The connector's npm setup line names the EVM presets agent402-mcp knows by
+// name, less a gated rail's (src/rails.js), which no static copy names.
 {
   const { NETWORK_CAIP2 } = await import("../mcp/networks.js");
-  const named = Object.entries(NETWORK_CAIP2).filter(([k, v]) => v.startsWith("eip155:") && !/sepolia/.test(k)).map(([k]) => k).sort();
+  const gated = new Set((await import("../src/rails.js")).GATED_RAILS.map((r) => r.caip2));
+  const named = Object.entries(NETWORK_CAIP2).filter(([k, v]) => v.startsWith("eip155:") && !gated.has(v) && !/sepolia/.test(k)).map(([k]) => k).sort();
   const block = (src("src/mcp-http.js").match(/const NPM_EVM_PRESETS = \{([^}]*)\}/) || [])[1] || "";
   const listed = [...block.matchAll(/(\w+):/g)].map((m) => m[1]).sort();
   ok(JSON.stringify(named) === JSON.stringify(listed), `connector setup names the npm package's EVM presets (${listed.join(", ")} vs ${named.join(", ")})`);

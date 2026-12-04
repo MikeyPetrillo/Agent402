@@ -19,10 +19,12 @@ import { blocksForSeconds, blockTimeChanges, refreshBlockMs } from "./chain-bloc
 import { rpcHeaderReader } from "./block-clock.js";
 import { standingBand } from "./standing.js";
 import { join } from "node:path";
-import { ONFINALITY_RPCS } from "./rpc-terms.js";
+import { ONFINALITY_RPCS, PUBLICNODE_RPCS } from "./rpc-terms.js";
 import { ledgerShell, ledgerFooterCompact, codeBlock, sepRowCss } from "./ledger-chrome.js";
-import { RAILS, RAILS_AMP, GATED_RAILS, railKey, chainDisplayName } from "./rails.js";
+import { RAILS, RAILS_AMP, GATED_RAILS, liveRails, railKey, chainDisplayName } from "./rails.js";
 import { onGatedRailOffered } from "./gated-rails.js";
+import { BNB_CAIP2, bnbToken } from "./bnb-rail.js";
+import { unitsToUsd } from "./rail-decimals.js";
 import { REVENUE_RANGE_PRESETS, REVENUE_RANGE_PRESET_LABELS, windowLabel } from "./revenue-range.js";
 // Pure, main-guarded helpers shared with the daily scanners — one
 // classification rule everywhere: a transfer is external revenue only if the
@@ -286,8 +288,29 @@ export const EVM = {
 // seller leaderboard and the in-flight cover never scan it and a boot costs
 // nothing. It joins EVM once the rail is in RAILS (graduated) or in the live
 // offer (src/gated-rails.js), and every reader picks it up from there.
-// Arc and Ink started here and graduated into EVM.
-export const GATED_EVM = {};
+// Arc and Ink started here and graduated into EVM. `decimals` is named only
+// where the token's is not 6 (logUsd and the balance read it).
+export const GATED_EVM = {
+  bnb: {
+    // BNB Chain, the dollar token the rail is offered in (src/bnb-rail.js).
+    // ~0.45 s blocks (measured 2026-12-04), so 200,000 blocks is about 25 h;
+    // PublicNode answered an 8,960-block getLogs range. The treasury was
+    // never offered this chain before the floor block, so no scan reads below it.
+    caip2: BNB_CAIP2,
+    label: "BNB Chain", asset: bnbToken().symbol, decimals: bnbToken().decimals, span: 200_000, chunkBlocks: 8_900,
+    fromBlock: 137_400_000,
+    token: bnbToken().asset,
+    rpcs: [
+      ...(process.env.ALCHEMY_API_KEY ? [`https://bnb-mainnet.g.alchemy.com/v2/${process.env.ALCHEMY_API_KEY}`] : []),
+      PUBLICNODE_RPCS.bsc,
+    ],
+    explorer: (a) => `https://bscscan.com/address/${a}#tokentxns`,
+    tx: (h) => `https://bscscan.com/tx/${h}`,
+  },
+};
+/** A Transfer log's value in dollars, in the decimals of `c`'s token (an EVM
+ *  read-config: 6 unless it names its own). */
+export const logUsd = (l, c) => unitsToUsd(BigInt(l?.data && l.data !== "0x" ? l.data : "0x0").toString(), c?.decimals ?? 6);
 // NODE_ENV=test seam: one synthetic gated read-config (JSON map), so a suite can
 // rehearse an offer after every real rail has graduated. Never read in production.
 if (process.env.NODE_ENV === "test" && process.env.REVENUE_TEST_GATED_EVM) Object.assign(GATED_EVM, JSON.parse(process.env.REVENUE_TEST_GATED_EVM));
@@ -501,9 +524,9 @@ const WINDOW_STATE_ROWS = 32;
 const RECENT_ROWS = 8;
 // The same order a full scan reports: newest block first, then log index.
 const byChainDesc = (a, b) => b.block - a.block || a.logIndex - b.logIndex;
-const rowFromLog = (l) => ({
+const rowFromLog = (l, c) => ({
   block: parseInt(l.blockNumber, 16), logIndex: parseInt(l.logIndex ?? "0x0", 16) || 0,
-  usd: Number(BigInt(l.data && l.data !== "0x" ? l.data : "0x0")) / 1e6,
+  usd: logUsd(l, c),
   from: l.topics?.[1] ? ("0x" + l.topics[1].slice(-40)).toLowerCase() : null,
   hash: l.transactionHash,
 });
@@ -554,7 +577,7 @@ export async function recentInbound(c, wallet, latest, { prior = null, chainKey 
       windowCounters.calls++;
       part = await attemptChunk();
     }
-    return Array.isArray(part) ? part.map(rowFromLog) : [];
+    return Array.isArray(part) ? part.map((l) => rowFromLog(l, c)) : [];
   };
   const noteFailure = (e) => {
     // A rate-limited RPC answers the rest of this scan the same way: the
@@ -744,7 +767,7 @@ async function evmRail(name, wallet) {
     const urlOf = (u) => (typeof u === "string" ? u : u.url);
     const cheapRpcs = [...c.rpcs.filter((u) => !urlOf(u).includes("alchemy")), ...c.rpcs.filter((u) => urlOf(u).includes("alchemy"))];
     const balHex = await rpcCall(cheapRpcs, "eth_call", [{ to: c.token, data: "0x70a08231" + pad(wallet).slice(2) }, "latest"]);
-    out.balance = Number(BigInt(balHex && balHex !== "0x" ? balHex : "0x0")) / 1e6;
+    out.balance = unitsToUsd(BigInt(balHex && balHex !== "0x" ? balHex : "0x0").toString(), c.decimals ?? 6);
     const latest = parseInt(await rpcCall(cheapRpcs, "eth_blockNumber", []), 16);
     // A chain whose block time changes (Base Denim) is re-measured (throttled,
     // never throws) so c.span below counts the same hours at the live rate.
@@ -2491,7 +2514,7 @@ export function revenueChartSection(range = null) {
   const rangeAttrs = w ? ` data-from="${esc(w.from)}" data-to="${esc(w.to)}" data-preset="${esc(w.preset || "")}" data-first="${esc(range.firstDay || "")}" data-today="${esc(range.today || "")}"` : "";
   // Each chain's official name (src/rails.js), read by the chart's legend and
   // table; the series stay keyed on the chain key.
-  const chainNames = Object.fromEntries([...RAILS, ...GATED_RAILS].map((r) => [railKey(r), r.name]));
+  const chainNames = Object.fromEntries(liveRails().map((r) => [railKey(r), r.name]));
   return `
   <style>
   /* design-tokens: off-start (categorical chart series, a data-viz palette pinned by test-theme.js) */

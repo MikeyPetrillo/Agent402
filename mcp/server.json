@@ -56,6 +56,12 @@
           "isSecret": true
         },
         {
+          "name": "AGENT402_PERMIT2",
+          "description": "Optional: \"on\" signs payments made through Permit2 (USDT on BNB Chain, which needs a one-time approval paid in BNB first). Off by default.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
           "name": "AGENT402_NETWORKS",
           "description": "Optional: restrict and order the chains to pay on (e.g. \"base,solana\" or a CAIP-2 like eip155:4663).",
           "isRequired": false,

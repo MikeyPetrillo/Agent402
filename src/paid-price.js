@@ -19,16 +19,15 @@
 
 import { priceForNetwork } from "./payments.js";
 import { decodePaymentHeader } from "./payment-header.js";
-
-// Every EVM rail we offer settles a 6-decimal stablecoin (USDC, USDG).
-export const EVM_STABLE_DECIMALS = 6;
+import { railDecimals, unitsToUsd } from "./rail-decimals.js";
 
 const usdString = (n) => "$" + Number(n).toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
 const num = (s) => { const v = Number(String(s ?? "").replace(/[^0-9.]/g, "")); return Number.isFinite(v) ? v : NaN; };
 
 /** The USD an EVM exact payment signed for, or null when the header carries
- *  no readable EIP-3009 amount for that network. */
-export function signedEvmAmountUsd(paymentHeader, caip2, decimals = EVM_STABLE_DECIMALS) {
+ *  no readable EIP-3009 amount for that network. The decimals are the
+ *  network's own (src/rail-decimals.js): 6, and 18 on BNB Chain. */
+export function signedEvmAmountUsd(paymentHeader, caip2, decimals = railDecimals(caip2)) {
   if (!paymentHeader || !String(caip2 || "").startsWith("eip155:")) return null;
   try {
     const p = decodePaymentHeader(paymentHeader);
@@ -36,7 +35,7 @@ export function signedEvmAmountUsd(paymentHeader, caip2, decimals = EVM_STABLE_D
     if (net && net !== caip2) return null;
     const v = p?.payload?.authorization?.value;
     if (!/^[0-9]{1,30}$/.test(String(v ?? ""))) return null;
-    const usd = Number(BigInt(String(v))) / 10 ** decimals;
+    const usd = unitsToUsd(v, decimals);
     return Number.isFinite(usd) && usd > 0 ? usd : null;
   } catch { return null; }
 }

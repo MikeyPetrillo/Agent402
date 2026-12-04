@@ -7,7 +7,7 @@
 // Sei's second lanes, each cited in PERMITTED_RPC_SOURCES). A chain with none
 // has no RPC: a caller refuses loudly rather than reading through a guessed
 // endpoint.
-import { PUBLICNODE_RPCS, ONFINALITY_RPCS, alchemyRpcFor } from "./rpc-terms.js";
+import { PUBLICNODE_RPCS, ONFINALITY_RPCS, CHAIN_OWN_RPCS, alchemyRpcFor } from "./rpc-terms.js";
 
 export const EVM_RPCS = {
   "eip155:8453": "https://mainnet.base.org",
@@ -31,15 +31,21 @@ export const EVM_RPCS = {
   // second public host (EVM_RPC_57073 to switch). Its receipts are read at
   // the sequencer's head, whose pre-confirmations can be revoked.
   "eip155:57073": "https://rpc-gel.inkonchain.com",
+  // BNB Chain through PublicNode, which serves eth_getLogs (the chain's own
+  // public endpoint has it disabled, src/rpc-terms.js, and the settle proof
+  // reads logs; probe 2026-12-04: chain id 56, an 8,960-block range answered).
+  "eip155:56": PUBLICNODE_RPCS.bsc,
 };
 
 /** Permitted lanes read after the default and the keyed lane. OnFinality's
  *  public Monad endpoint is rate limited (a handful of reads a second), so it
  *  stands behind the keyed lane; Sei's PublicNode endpoint (probe 2026-11-24:
- *  chainId 0x531) stands behind the Sei default. */
+ *  chainId 0x531) stands behind the Sei default, and BNB Chain's own endpoint
+ *  (no eth_getLogs) behind its default. */
 export const EVM_RPC_BACKUPS = Object.freeze({
   "eip155:143": Object.freeze([ONFINALITY_RPCS.monad]),
   "eip155:1329": Object.freeze([PUBLICNODE_RPCS.sei]),
+  "eip155:56": Object.freeze([CHAIN_OWN_RPCS.bsc]),
 });
 
 /** The RPC URL for an EVM network (CAIP-2), or null. */

@@ -163,6 +163,8 @@ t node scripts/test-rh-fallback-confirm.js
 t node scripts/test-rh-boot-primary.js
 # Ink (eip155:57073) rail, graduated into RAILS: unconfigured without INK_FACILITATOR_URL (paywall intact); enabled, the 402 offers native USDC with the "USDC" v2 domain at the
 t node scripts/test-ink-rail.js
+# BNB Chain (eip155:56, 18-decimal tokens, BNB_RAIL): every base-unit conversion right at 18 decimals; off, named nowhere; on, PayAI alone settles one exact accept (offline + paid boots vs stubs)
+t node scripts/test-bnb-rail.js
 # Ink graduated: in RAILS right after Arc, /ink serves with the payTo's explorer link, and every surface (nav, strip, chain list, llms.txt, openapi, manifest, pricing, sitemap)
 t node scripts/test-ink-graduation.js
 # Every 402 fits with Ink graduated: worst routes project at or under 15,484 total header bytes; a 402 exposes exactly the listed headers it carries; the MPP evm challenge

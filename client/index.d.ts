@@ -69,6 +69,8 @@ export interface Agent402Options {
   x402Client?: unknown;
   /** Chains a pre-wrapped fetch pays on (names withNetworkPreference takes). */
   payNetworks?: string[];
+  /** Sign payments made through Permit2 (USDT on BNB Chain; needs a one-time approval paid in BNB first). Default false. */
+  permit2Payments?: boolean;
   /** A prepaid credits key (a402_...). */
   creditsKey?: string;
   /** Pay the Circle Gateway batched accept where a 402 offers one. */

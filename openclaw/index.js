@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { buildProvider, setActiveProxy, setCachedRoutes, DEFAULT_PORT, PLUGIN_ID } from "./provider.js";
 import { startProxy, loadRoutes, DEFAULT_UPSTREAM } from "./proxy.js";
 import { stripTrailingSlashes } from "./models.js";
-import { acceptUsd, acceptAmount, guardSignedAmount, acceptValidityTooLong, MAX_VALIDITY_SECONDS } from "./known-assets.js";
+import { acceptUsd, acceptAmount, guardSignedAmount, acceptValidityTooLong, isPermit2Accept, MAX_VALIDITY_SECONDS } from "./known-assets.js";
 export { acceptUsd, acceptAmount, signedPaymentProblem, signedValidityProblem, KNOWN_ASSETS, MAX_VALIDITY_SECONDS } from "./known-assets.js";
 
 export const STATE_DIR = () => join(process.env.AGENT402_OPENCLAW_HOME || join(homedir(), ".openclaw"), "agent402");
@@ -110,7 +110,11 @@ export function maxPerCallProblem(pluginConfig = {}) {
 // ceiling: the signed authorization would be a bearer claim for that long.
 export function selectAccept(accepts, { preferUpto = true, maxUsd = Infinity, x402Version = undefined } = {}) {
   const offered = Array.isArray(accepts) ? accepts : [];
-  const list = offered.filter((a) => !acceptValidityTooLong(a));
+  const fresh = offered.filter((a) => !acceptValidityTooLong(a));
+  // An "exact" payment through Permit2 (USDT on BNB Chain) needs a one-time
+  // approval the wallet pays gas for: never a candidate here.
+  const list = fresh.filter((a) => !isPermit2Accept(a));
+  if (fresh.length && !list.length) throw new Error("agent402-model-provider: every payment option is paid through Permit2, which needs a one-time token approval paid in the chain's gas coin; nothing was signed");
   if (offered.length && !list.length) throw new Error(`agent402-model-provider: every payment option asks to stay valid for more than ${MAX_VALIDITY_SECONDS} seconds; nothing was signed`);
   const pick = (preferUpto && list.find((a) => a?.scheme === "upto" && a?.network === BASE_CAIP2))
     || list.find((a) => a?.scheme === "exact" && a?.network === BASE_CAIP2) || list[0];

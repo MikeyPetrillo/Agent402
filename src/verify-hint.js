@@ -33,6 +33,7 @@ import { nextStepForRefusal } from "./next-step.js";
 import { RAILS, GATED_RAILS } from "./rails.js";
 import { ALGORAND_MAINNET_LEGACY_CAIP2 } from "./avm-network.js";
 import { isNonDollarAsset } from "./non-dollar-assets.js";
+import { railDecimals, railUnitsToUsd } from "./rail-decimals.js";
 const decodeB64Json = (v) => { try { return JSON.parse(Buffer.from(String(v), "base64").toString("utf8")); } catch { return null; } };
 const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const BALANCE_TTL_MS = 60_000;
@@ -200,8 +201,8 @@ function noAssetAccountOf(net, words, payTo) {
   return null;
 }
 
-/** Decimals of the asset a network's accept is priced in: 7 on Stellar, 6 elsewhere. */
-export const assetDecimalsFor = (network) => (/^stellar:/.test(typeof network === "string" ? network : "") ? 7 : 6);
+/** Decimals of the asset a network's accept is priced in (src/rail-decimals.js). */
+export const assetDecimalsFor = railDecimals;
 /** True for an accepted asset whose base units are not dollars (CASHCAT on
  *  Robinhood Chain, src/cashcat-accept.js): no dollar figure is derived from
  *  its amount. Pure. */
@@ -220,7 +221,7 @@ export function needsOf(requirements) {
     if (typeof asset !== "string" || !/^[A-Za-z0-9:_\-]{1,128}$/.test(asset)) return null;
     if (typeof amount !== "string" || !/^\d{1,30}$/.test(amount)) return null;
     if (isNonDollarAsset(network, asset)) return { network, asset, amount };
-    const usd = Number(amount) / 10 ** assetDecimalsFor(network);
+    const usd = railUnitsToUsd(amount, network);
     return { network, asset, amount, ...(Number.isFinite(usd) ? { usd: Number(usd.toFixed(7)) } : {}) };
   } catch { return null; }
 }

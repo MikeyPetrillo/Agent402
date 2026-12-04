@@ -124,7 +124,8 @@ probe_once() {
   # iff the ROBINHOOD_FACILITATOR_URL secret says the operator
   # intends the rail, Arc iff ARC_RAIL_INTENDED=true (set from the
   # presence of the Circle facilitator key secret, never its value), and
-  # Ink iff INK_RAIL_INTENDED=true (the Ink facilitator list secret is set).
+  # Ink iff INK_RAIL_INTENDED=true (the Ink facilitator list secret is set),
+  # and BNB Chain iff BNB_RAIL_INTENDED=true (the BNB_RAIL repo variable is on).
   if [ "$PW" = "402" ]; then
     NETS=$(tr -d '\r' < /tmp/hb-402.h | awk -F': ' 'tolower($1)=="payment-required"{print $2}' | head -1 \
       | base64 -d 2>/dev/null | jq -r '[.accepts[]?.network] | join(",")' 2>/dev/null || echo "")
@@ -137,6 +138,15 @@ probe_once() {
     fi
     if [ "$INK_RAIL_INTENDED" = "true" ]; then
       case "$NETS" in *eip155:57073*) : ;; *) FAILS="$FAILS rails(ink-missing:${NETS:-unparsed})";; esac
+    fi
+    # BNB Chain's accept is on the routes it fits beside (src/bnb-rail.js), so
+    # it is read from the route the paid canary buys it on. Matched whole: a
+    # longer chain id that begins with 56 must not stand in for it.
+    if [ "$BNB_RAIL_INTENDED" = "true" ]; then
+      BNETS=$(curl -s -A "agent402-heartbeat" --max-time 15 -D - -o /dev/null -X POST "$PROD/api/hash" -H 'Content-Type: application/json' -d '{"text":"rails"}' \
+        | tr -d '\r' | awk -F': ' 'tolower($1)=="payment-required"{print $2}' | head -1 \
+        | base64 -d 2>/dev/null | jq -r '[.accepts[]?.network] | join(",")' 2>/dev/null || echo "")
+      case ",$BNETS," in *,eip155:56,*) : ;; *) FAILS="$FAILS rails(bnb-missing:${BNETS:-unparsed})";; esac
     fi
   fi
   node --input-type=module -e '

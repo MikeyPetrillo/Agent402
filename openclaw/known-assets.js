@@ -36,6 +36,14 @@ export const KNOWN_ASSETS = Object.freeze({
   "eip155:10": [{ asset: "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85", decimals: 6, symbol: "USDC" }], // Optimism
   "eip155:5042": [{ asset: "0x3600000000000000000000000000000000000000", decimals: 6, symbol: "USDC" }], // Arc
   "eip155:57073": [{ asset: "0x2D270e6886d130D724215A266106e6832161EAEd", decimals: 6, symbol: "USDC", name: "USDC", version: "2" }], // Ink
+  // BNB Chain: 18 decimals, unlike every other token in this table.
+  "eip155:56": [
+    { asset: "0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d", decimals: 18, symbol: "USD1", name: "World Liberty Financial USD", version: "1" },
+    { asset: "0xcE24439F2D9C6a2289f741120FE202248B666666", decimals: 18, symbol: "U", name: "United Stables", version: "1" },
+    // USDT has no EIP-3009: it is paid through Permit2, which needs a one-time
+    // approval transaction paid in BNB. Priced here, signed only on opt-in.
+    { asset: "0x55d398326f99059fF775485246999027B3197955", decimals: 18, symbol: "USDT", permit2: true },
+  ],
   "eip155:4663": [{ asset: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", decimals: 6, symbol: "USDG" }], // Robinhood Chain
   // Solana: the USDC mint.
   "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp": [{ asset: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", decimals: 6, symbol: "USDC" }],
@@ -64,6 +72,7 @@ export const NETWORK_NAMES = Object.freeze({
   optimism: ["eip155:10"],
   arc: ["eip155:5042"],
   ink: ["eip155:57073"],
+  bnb: ["eip155:56"],
   robinhood: ["eip155:4663"],
   solana: ["solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"],
   "solana-devnet": ["solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1"],
@@ -76,6 +85,8 @@ export const NETWORK_NAMES = Object.freeze({
 export const NETWORK_NAME_ALIASES = Object.freeze({
   "arbitrum one": "arbitrum",
   "avalanche c-chain": "avalanche",
+  "bnb chain": "bnb",
+  "bnb smart chain": "bnb",
   "op mainnet": "optimism",
   "robinhood chain": "robinhood",
 });
@@ -115,6 +126,20 @@ export function acceptDomainMatches(entry, accept) {
   const extra = accept && typeof accept.extra === "object" && accept.extra ? accept.extra : {};
   return extra.name === entry.name && extra.version === entry.version;
 }
+
+/** True when an accept is an "exact" payment made through Permit2 rather than
+ *  a signed transfer: it says so (`extra.assetTransferMethod`), or its token is
+ *  one that can be paid no other way. A Permit2 payment draws on an approval
+ *  the wallet made earlier, in a transaction it paid for in the chain's gas
+ *  coin, so it is signed only when the buyer opts in (guardSigning `permit2`).
+ *  No function here sends or signs an approval. */
+export function isPermit2Accept(accept) {
+  if (!accept || typeof accept !== "object" || (accept.scheme != null && accept.scheme !== "exact")) return false;
+  return accept.extra?.assetTransferMethod === "permit2" || knownAsset(accept.network, accept.asset)?.permit2 === true;
+}
+const PERMIT2_REFUSAL = "the payment option is paid through Permit2, which needs a one-time token approval the wallet pays for in the chain's gas coin (BNB for USDT on BNB Chain), and Permit2 payments are off";
+// Extensions under which the stock signer also signs a token approval.
+const APPROVAL_EXTENSIONS = ["eip2612GasSponsoring", "erc20ApprovalGasSponsoring"];
 
 /** The base-unit amount the signer of `x402Version` signs for one accept, as
  *  a string of digits: `maxAmountRequired` under v1, `amount` under v2. With
@@ -218,8 +243,9 @@ export function signedValidityProblem(paymentPayload, { maxSeconds = MAX_VALIDIT
  *  its USD value to `onSign`. An accept asking for a validity window past
  *  MAX_VALIDITY_SECONDS is dropped and refused the same way. A refusal throws
  *  (from the policy) or aborts (from the hook) before any signature exists;
- *  `onRefuse` hears why first. */
-export function guardSigning(client, { allowance, onSign = null, onRefuse = null }) {
+ *  `onRefuse` hears why first. `permit2: true` lets it sign Permit2 "exact"
+ *  payments (isPermit2Accept); without it they are dropped and refused. */
+export function guardSigning(client, { allowance, onSign = null, onRefuse = null, permit2 = false }) {
   if (!client || typeof client.registerPolicy !== "function" || typeof client.onBeforePaymentCreation !== "function") {
     throw new TypeError("guardSigning needs an @x402/core x402Client (registerPolicy and onBeforePaymentCreation)");
   }
@@ -227,7 +253,12 @@ export function guardSigning(client, { allowance, onSign = null, onRefuse = null
   const refuse = (detail) => { try { onRefuse?.(detail); } catch { /* the refusal stands */ } return detail; };
   client.registerPolicy((version, accepts) => {
     const cap = allowance();
-    const priced = accepts.filter((a) => { const usd = acceptUsd(a, version); return usd != null && usd <= cap; });
+    const open = permit2 === true ? accepts : accepts.filter((a) => !isPermit2Accept(a));
+    if (accepts.length && !open.length) {
+      const d = refuse({ reason: "permit2", priceUsd: null, allowanceUsd: cap, detail: PERMIT2_REFUSAL });
+      throw new Error(`spending guard: ${d.detail}; nothing was signed`);
+    }
+    const priced = open.filter((a) => { const usd = acceptUsd(a, version); return usd != null && usd <= cap; });
     const kept = priced.filter((a) => !acceptValidityTooLong(a));
     if (!kept.length && priced.length) {
       const d = refuse({ reason: "validity", priceUsd: null, allowanceUsd: cap, detail: `every payment option it may sign asks to stay valid for more than ${MAX_VALIDITY_SECONDS} seconds` });
@@ -245,6 +276,11 @@ export function guardSigning(client, { allowance, onSign = null, onRefuse = null
   client.onBeforePaymentCreation(async ({ paymentRequired, selectedRequirements: r }) => {
     const usd = acceptUsd(r, paymentRequired?.x402Version);
     const cap = allowance();
+    const approval = isPermit2Accept(r) && APPROVAL_EXTENSIONS.find((k) => paymentRequired?.extensions?.[k]);
+    if (isPermit2Accept(r) && (permit2 !== true || approval)) {
+      const d = refuse({ reason: "permit2", priceUsd: usd, allowanceUsd: cap, detail: approval ? "the seller asks for a token approval to be signed with the payment, which this guard never allows (approve Permit2 yourself)" : PERMIT2_REFUSAL });
+      return { abort: true, reason: `spending guard: ${d.detail}; nothing was signed` };
+    }
     if (usd == null) {
       refuse({ reason: "unknown-asset", priceUsd: null, allowanceUsd: cap });
       return { abort: true, reason: "spending guard: the selected payment option is not in a known asset; nothing was signed" };
@@ -260,7 +296,7 @@ export function guardSigning(client, { allowance, onSign = null, onRefuse = null
     onSign?.(usd, r);
     return undefined;
   });
-  guardSignedAmount(client, { allowance, onRefuse: refuse });
+  guardSignedAmount(client, { allowance, onRefuse: refuse, permit2 });
   return client;
 }
 
@@ -342,16 +378,17 @@ export async function signedPaymentProblem(paymentPayload, requirements, x402Ver
  *  reads what was actually signed, and a throw here stops the payment-aware
  *  fetch before the payload leaves the process. guardSigning registers it; a
  *  client with its own selector (and no guardSigning) can register it alone. */
-export function guardSignedAmount(client, { allowance = () => Infinity, onRefuse = null } = {}) {
+export function guardSignedAmount(client, { allowance = () => Infinity, onRefuse = null, permit2 = false } = {}) {
   if (!client || typeof client.onAfterPaymentCreation !== "function") {
     throw new TypeError("guardSignedAmount needs an @x402/core x402Client (onAfterPaymentCreation)");
   }
   client.onAfterPaymentCreation(async ({ paymentRequired, selectedRequirements: r, paymentPayload }) => {
     const cap = allowance();
     const amountProblem = await signedPaymentProblem(paymentPayload, r, paymentRequired?.x402Version, cap);
-    const problem = amountProblem || signedValidityProblem(paymentPayload);
+    const viaPermit2 = permit2 !== true && (r?.scheme == null || r.scheme === "exact") && paymentPayload?.payload?.permit2Authorization != null;
+    const problem = (viaPermit2 ? PERMIT2_REFUSAL : null) || amountProblem || signedValidityProblem(paymentPayload);
     if (!problem) return;
-    try { onRefuse?.({ reason: amountProblem ? "signed-amount" : "signed-validity", priceUsd: null, allowanceUsd: cap, detail: problem }); } catch { /* the refusal stands */ }
+    try { onRefuse?.({ reason: viaPermit2 ? "permit2" : amountProblem ? "signed-amount" : "signed-validity", priceUsd: null, allowanceUsd: cap, detail: problem }); } catch { /* the refusal stands */ }
     throw new Error(`spending guard: ${problem}; the payment was not sent`);
   });
   return client;

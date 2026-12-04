@@ -66,8 +66,10 @@ for (const r of RAILS) {
 }
 
 // The EVM table: each address appears in src/payments.js or in @x402/evm's
-// default-asset chunk beside its chain, with decimals 6.
+// default-asset chunk beside its chain, with decimals 6; BNB Chain's are the
+// 18-decimal tokens src/bnb-rail.js offers one of.
 const payments = readFileSync(join(ROOT, "src/payments.js"), "utf8");
+const { BNB_CAIP2, BNB_TOKENS } = await import(join(ROOT, "src/bnb-rail.js"));
 const require = createRequire(join(ROOT, "package.json"));
 const evmDir = join(require.resolve("@x402/evm").split("/dist/")[0], "dist", "esm");
 const { readdirSync } = await import("node:fs");
@@ -75,6 +77,8 @@ const evmSrc = readdirSync(evmDir).filter((f) => f.endsWith(".mjs")).map((f) => 
 for (const [network, list] of Object.entries(KNOWN_ASSETS)) {
   if (!network.startsWith("eip155:")) continue;
   for (const e of list) {
+    const bnb = network === BNB_CAIP2 && Object.values(BNB_TOKENS).find((t) => t.asset === e.asset);
+    if (bnb) { ok(e.decimals === 18 && e.decimals === bnb.decimals && e.symbol === bnb.symbol, `${network} ${e.symbol} ${e.asset} is an 18-decimal token the server can offer (src/bnb-rail.js)`); continue; }
     const inPayments = payments.toLowerCase().includes(e.asset.toLowerCase());
     const block = evmSrc.match(new RegExp(`"${network}":\\s*\\[\\s*\\{[^\\]]*?asset:\\s*"(0x[0-9a-fA-F]{40})"[^\\]]*?decimals:\\s*(\\d+)`));
     const inEvm = block && block[1].toLowerCase() === e.asset.toLowerCase() && Number(block[2]) === e.decimals;
