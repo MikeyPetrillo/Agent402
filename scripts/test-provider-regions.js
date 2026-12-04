@@ -17,6 +17,7 @@ import assert from "node:assert/strict";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
 import { connectMcp } from "./lib/mcp-x402-client.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { isHost } from "./lib/url-host.js";
 import { PROVIDER_REGION_LISTS as LISTS, PLACE_CODES } from "../src/provider-region-lists.js";
 import { companiesNotServing, companyOfModel, __asPlaceForTest as at, allowedModels, modelHere, assertModelHere, answerBlockedHere, modelRefusal, outsideProviderRegions, providerRegionsMiddleware, companiesBlockedHere, VIA_PLACE_HEADER } from "../src/provider-regions.js";
 import { wireProviderRegions } from "../src/provider-region-tools.js";
@@ -86,7 +87,7 @@ for (const [id, want] of [["openai/gpt-6-luna", "openai"], ["gpt-transcribe", "o
   wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28); wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write("data", 36); wav.writeUInt32LE(24000, 40);
   const real = globalThis.fetch, heard = [];
   globalThis.fetch = async (url, init) => {
-    if (String(url).startsWith("http://93.184.216.34/")) return new Response(wav, { status: 200, headers: { "content-type": "audio/wav" } });
+    if (isHost(url, "93.184.216.34")) return new Response(wav, { status: 200, headers: { "content-type": "audio/wav" } });
     heard.push(init?.body instanceof FormData ? init.body.get("model") : null);
     return new Response(JSON.stringify({ text: "hello there", language: "en", words: [] }), { status: 200, headers: { "content-type": "application/json" } });
   };
