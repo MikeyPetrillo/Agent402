@@ -76,6 +76,75 @@ function inflatedLength(data, bound, raw) {
 
 const INFLATE_SLACK = 64;
 
+// Chunks no pixel depends on and a decoder still reads whole: text (one
+// decoder inflates each compressed one and keeps it) and the frames of an
+// animated PNG (one decoder sizes a buffer from each frame's own header; the
+// tools use the still image). Keyed by the chunk type as a big-endian uint32.
+const u32Type = (t) => Buffer.from(t, "latin1").readUInt32BE(0);
+const PNG_UNREAD = new Set(["tEXt", "zTXt", "iTXt", "acTL", "fcTL", "fdAT"].map(u32Type));
+const PNG_ICCP = u32Type("iCCP"), PNG_IDAT = u32Type("IDAT"), PNG_IEND = u32Type("IEND");
+// The largest color profile kept, inflated. Display and camera profiles run
+// from under 1 KB to a few hundred KB; the largest print tables are 2 to 3 MB.
+export const PNG_PROFILE_MAX_BYTES = 4 * 1024 * 1024;
+
+// A profile chunk is kept only when its data inflates whole inside the bound:
+// damaged data is dropped too, since two inflaters can disagree on it.
+function profileWithinBound(data) {
+  const nameEnd = data.indexOf(0);
+  if (nameEnd < 1 || data[nameEnd + 1] !== 0) return false;
+  const length = inflatedLength(data.subarray(nameEnd + 2), PNG_PROFILE_MAX_BYTES, false);
+  return length !== null && length >= 0;
+}
+
+/** The PNG a decoder is handed: the same file without the chunks no pixel
+ *  depends on (above) and without its color profile, or with `profile` (the
+ *  decoder that writes the profile back out) with one profile that inflates
+ *  inside PNG_PROFILE_MAX_BYTES. The pixels are unchanged, so an image is never
+ *  refused for its metadata. Answers `buf` itself when nothing is dropped.
+ *  With `profile` this inflates, so that call belongs in a worker. */
+export function pngDecoderView(buf, { profile = false } = {}) {
+  if (buf.length < 8 || buf.readUInt32BE(0) !== 0x89504e47) return buf;
+  let out = null, used = 0, kept = 0; // [kept, i) is the run not copied yet
+  let mayKeepProfile = profile;
+  let i = 8;
+  while (i + 8 <= buf.length) {
+    const type = buf.readUInt32BE(i + 4);
+    if (type === PNG_IEND) break;
+    const end = Math.min(i + 12 + buf.readUInt32BE(i), buf.length);
+    let drop = PNG_UNREAD.has(type);
+    if (type === PNG_IDAT) mayKeepProfile = false; // a profile after the image data is not read
+    else if (type === PNG_ICCP) {
+      drop = !(mayKeepProfile && profileWithinBound(buf.subarray(i + 8, Math.max(i + 8, end - 4))));
+      mayKeepProfile = false;
+    }
+    if (drop) {
+      out ??= Buffer.allocUnsafe(buf.length);
+      used += buf.copy(out, used, kept, i);
+      kept = end;
+    }
+    i = end;
+  }
+  if (!out) return buf;
+  used += buf.copy(out, used, kept, buf.length);
+  return out.subarray(0, used);
+}
+
+/** A GIF cut after its first image, for a decoder that decodes every image in
+ *  the file and answers with the first. `buf` itself when nothing follows it. */
+export function gifFirstImageView(buf) {
+  if (buf.length < 13 || buf.toString("latin1", 0, 3) !== "GIF") return buf;
+  const colorTable = (flags) => (flags & 0x80 ? 3 * (2 << (flags & 7)) : 0);
+  const subBlocks = (p) => { while (p < buf.length && buf[p] !== 0) p += buf[p] + 1; return p + 1; };
+  let i = 13 + colorTable(buf[10]);
+  while (i < buf.length) {
+    if (buf[i] === 0x21) { i = subBlocks(i + 2); continue; }
+    if (buf[i] !== 0x2c) return buf; // trailer, or a file the decoder refuses
+    const end = subBlocks(i + 10 + colorTable(buf[i + 9]) + 1);
+    return end >= buf.length || buf[end] === 0x3b ? buf : Buffer.concat([buf.subarray(0, end), Buffer.from([0x3b])]);
+  }
+  return buf;
+}
+
 // ---------------------------------------------------------------- JPEG -----
 
 const isFrameHeader = (m) => m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc;
