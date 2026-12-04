@@ -134,7 +134,7 @@ export const RISK_CATALOGUE = {
   "unbounded-update": { severity: "block", why: "UPDATE with no WHERE clause (or a MERGE update no condition bounds) rewrites every row in the table" },
   "unbounded-delete": { severity: "block", why: "DELETE with no WHERE clause (or a MERGE delete no condition bounds) empties the table" },
   "tautological-where": { severity: "block", why: "the WHERE clause is always true, so the statement is unbounded in effect" },
-  "bound-not-proven": { severity: "warn", why: "nothing here proves which rows the write is limited to: tie a column of its table to a value (=, IN, a range, IS NULL), and name the table on every column when the statement reads more than one" },
+  "bound-not-proven": { severity: "warn", why: "nothing here proves which rows the write is limited to. One that is proven: an UPDATE or DELETE of one table, with no join or WITH, whose WHERE ties one of its columns to a value (=, IN, a range, IS NULL), or an INSERT of plain VALUES" },
   "drop-object": { severity: "block", why: "DROP destroys a table, schema or database outright" },
   "truncate": { severity: "block", why: "TRUNCATE empties a table and usually cannot be rolled back into an undo log you can read" },
   "copy-from-program": { severity: "block", why: "COPY ... FROM PROGRAM executes a shell command on the database host" },

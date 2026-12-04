@@ -110,7 +110,7 @@ Four design points worth knowing:
 
 - **The signed result binds a hash, not a statement.** An edited statement, even by one character, no longer matches, so a signed result can't be re-pointed at different SQL.
 - **The statement is read with PostgreSQL's own parser.** Text that does not parse is blocked, and the word `DROP` inside a string is never a false alarm. Write placeholders as `$1`; `?` and `:name` do not parse.
-- **A write passes only when it is proven bounded:** a condition ties a column of its table to a value (`=`, `IN`, a range, `IS NULL`), or to a relation bounded that way. Anything else is `bound-not-proven`, a warning whose signed result never verifies.
+- **A write passes only when it is proven bounded:** an `INSERT` of plain `VALUES`, or an `UPDATE` or `DELETE` of one table whose `WHERE` ties one of its columns to a value (`=`, `IN`, a range, `IS NULL`). Any other write (a join, `WITH`, `MERGE`, `INSERT ... SELECT`) is `bound-not-proven`, a warning whose signed result never verifies.
 - **Signing is env-gated.** `SQL_CERT_SIGNING_KEY` (a PKCS8 PEM) is the signing identity. Unset, `sql-guard` still returns full verdicts and says plainly that it cannot sign them. It never returns an unsigned object shaped like a signed result. Rotating the key invalidates outstanding signed results, which live 5 minutes by default.
 
 **Honest scope:** this is a guard over a published catalog, for PostgreSQL only: another database can read the same text differently. It cannot know how many rows a range matches or that a `WHERE` clause names the wrong tenant, and it does not read the functions a query calls, beyond the named system ones.
