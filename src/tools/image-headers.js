@@ -142,20 +142,36 @@ const pngChunk = (type, data) => {
   return out;
 };
 
-// The picture's rows: `clean` when the data is one whole stream of exactly
-// `size` bytes with nothing after it, which every decoder reads alike.
-function pngRows(data, size) {
-  const opts = { maxOutputLength: size + PNG_DATA_SLACK, chunkSize: size + PNG_DATA_SLACK, info: true };
-  try {
-    const { buffer, engine } = zlib.inflateSync(data, opts);
-    return { rows: buffer, clean: buffer.length === size && engine.bytesWritten === data.length };
-  } catch (e) {
-    if (e?.code === "ERR_BUFFER_TOO_LARGE") return { over: true };
+// Adler-32, the checksum at the end of a PNG's image data. 3800 bytes is the
+// longest run whose sums stay inside 31 bits.
+function adler32(buf) {
+  let a = 1, b = 0;
+  for (let i = 0; i < buf.length;) {
+    const end = Math.min(i + 3800, buf.length);
+    for (; i < end; i++) { a += buf[i]; b += a; }
+    a %= 65521; b %= 65521;
   }
-  // A damaged checksum after whole rows: the rows are the picture.
-  try { return { rows: zlib.inflateRawSync(data.subarray(2), { ...opts, finishFlush: zlib.constants.Z_SYNC_FLUSH }).buffer, clean: false }; }
-  catch (e) { return e?.code === "ERR_BUFFER_TOO_LARGE" ? { over: true } : { rows: null }; }
+  return ((b << 16) | a) >>> 0;
 }
+
+// The picture's rows, inflated once: `clean` when the data is one whole stream
+// of exactly `size` bytes with its own checksum and nothing after it, which
+// every decoder reads alike. The checksum is read here, not by the inflater: a
+// wrong one after whole rows still leaves the rows, with no second inflate.
+function pngRows(data, size) {
+  const opts = { maxOutputLength: size + PNG_DATA_SLACK, chunkSize: size + PNG_DATA_SLACK, finishFlush: zlib.constants.Z_SYNC_FLUSH, info: true };
+  try {
+    const { buffer, engine } = zlib.inflateRawSync(data.subarray(2), opts);
+    const end = 2 + engine.bytesWritten; // the checksum follows the stream
+    const clean = buffer.length === size && end + 4 === data.length
+      && (data[0] & 0x0f) === 8 && !(data[1] & 0x20) && data.readUInt16BE(0) % 31 === 0 && data.readUInt32BE(end) === adler32(buffer);
+    return { rows: buffer, clean };
+  } catch (e) { return e?.code === "ERR_BUFFER_TOO_LARGE" ? { over: true } : { rows: null }; }
+}
+
+// Gives a picture-sized buffer back now instead of at the next collection, so
+// a request of many images holds one at a time.
+const release = (buf) => { if (buf && buf.byteLength > 1024 * 1024 && !buf.buffer.detached) buf.buffer.transfer?.(0); };
 
 /** The PNG a decoder is handed, its image data proven to be the picture its
  *  header declares: the data is inflated here first, with the picture's own
@@ -180,9 +196,11 @@ export function pngPicture(buf, { profile = false } = {}) {
   if (!idat.length) throw bad("png has no image data");
   const { rows, clean, over } = pngRows(idat.length === 1 ? idat[0] : Buffer.concat(idat), size);
   if (over) throw bad(`png image data inflates past the ${view.readUInt32BE(16)}x${view.readUInt32BE(20)} image its header declares`);
-  if (!rows || rows.length < size) throw bad("png image data is damaged or cut short");
-  if (clean && whole) return view;
-  return Buffer.concat([view.subarray(0, headEnd), pngChunk("IDAT", zlib.deflateSync(rows.subarray(0, size), { level: 1 })), pngChunk("IEND", Buffer.alloc(0))]);
+  try {
+    if (!rows || rows.length < size) throw bad("png image data is damaged or cut short");
+    if (clean && whole) return view;
+    return Buffer.concat([view.subarray(0, headEnd), pngChunk("IDAT", zlib.deflateSync(rows.subarray(0, size), { level: 1 })), pngChunk("IEND", Buffer.alloc(0))]);
+  } finally { release(rows); }
 }
 
 /** Whether a PNG's image data stays inside the picture its header declares,
@@ -233,7 +251,8 @@ const isFrameHeader = (m) => m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 
 export function jpegFrameHeaders(buf, max = Infinity) { return jpegWalk(buf, max).frames; }
 
 // The walk itself, which also counts the scans it passes, up to `maxScans`.
-function jpegWalk(buf, max, maxScans = Infinity) {
+// `keep` false counts without holding a frame header.
+function jpegWalk(buf, max, maxScans = Infinity, keep = true) {
   const frames = [];
   let scans = 0;
   let i = 2;
@@ -244,7 +263,7 @@ function jpegWalk(buf, max, maxScans = Infinity) {
     if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) { i += 2; continue; }
     if (marker === 0xd9) break;
     const len = buf.readUInt16BE(i + 2);
-    if (isFrameHeader(marker) && i + 9 <= buf.length) {
+    if (keep && isFrameHeader(marker) && i + 9 <= buf.length) {
       frames.push({ height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) });
     }
     if (len < 2) break;
@@ -269,7 +288,7 @@ function jpegWalk(buf, max, maxScans = Infinity) {
 // however little data the scan carries. A progressive file has about ten, and
 // the reference encoder takes no scan script longer than this.
 export const JPEG_SCANS_MAX = 100;
-export const jpegHasTooManyScans = (buf) => jpegWalk(buf, Infinity, JPEG_SCANS_MAX + 1).scans > JPEG_SCANS_MAX;
+export const jpegHasTooManyScans = (buf) => jpegWalk(buf, Infinity, JPEG_SCANS_MAX + 1, false).scans > JPEG_SCANS_MAX;
 
 /** The decoder keeps the last frame header it meets, so more than one is
  *  refused, and so are more scans than any encoder writes. */
