@@ -17,6 +17,7 @@
 // Covered by scripts/test-chain-kit.js (offline validation tests, no key needed).
 
 import { ssrfDispatcher } from "./fetch-guard.js";
+import { sourceField, sourceFieldMissing } from "./source-field.js";
 import { redactSecrets } from "./redact.js";
 import { answerRpcLanes } from "../rpc-terms.js";
 import { notChargedHere } from "../not-charged.js";
@@ -99,7 +100,7 @@ async function jsonRpc(network, method, params) {
   // Upstream-derived text — the Alchemy key rides the request URL, so redact
   // before echoing (the route binder returns err.message verbatim to buyers).
   if (data.error) throw bad(`Chain RPC error: ${redactSecrets(String(data.error.message || "unknown")).slice(0, 300)}`, 502);
-  return data.result;
+  return sourceField(data, "result", "any", `The chain node (${method})`);
 }
 
 async function nftApi(network, method, params) {
@@ -416,6 +417,7 @@ export const CHAIN_TOOLS = [
       const network = pickNetwork(i.network);
       // Native via eth_getBalance.
       const rawHex = await jsonRpc(network, "eth_getBalance", [address, "latest"]);
+      if (typeof rawHex !== "string") throw sourceFieldMissing("The chain node (eth_getBalance)", "balance");
       const rawNative = hexToDecString(rawHex);
       const nativeSymbol = network.name === "polygon" ? "MATIC" : "ETH";
       const native = { symbol: nativeSymbol, balance: formatUnits(rawNative, 18), raw: rawNative };
@@ -423,7 +425,7 @@ export const CHAIN_TOOLS = [
       const portfolio = await dataApi("assets/tokens/by-address", {
         addresses: [{ address, networks: [network.pricesId] }],
       });
-      const rows = portfolio?.data?.tokens ?? portfolio?.tokens ?? [];
+      const rows = sourceField(portfolio?.data ?? portfolio, "tokens", "list", "The token balance source");
       const tokens = rows
         .filter((r) => r.tokenAddress && r.tokenBalance && r.tokenBalance !== "0x0")
         .map((r) => {
@@ -523,7 +525,7 @@ export const CHAIN_TOOLS = [
       const r = await pricesApi("tokens/by-address", {
         addresses: [{ network: network.pricesId, address: contract }],
       });
-      const row = r?.data?.[0] ?? r?.[0] ?? null;
+      const row = (Array.isArray(r) ? r : sourceField(r, "data", "list", "The token price source"))[0] ?? null;
       const priceObj = row?.prices?.find?.((p) => (p.currency || "").toLowerCase() === "usd") ?? row?.prices?.[0] ?? null;
       const priceUsd = priceObj?.value != null ? Number(priceObj.value) : null;
       return {
@@ -584,7 +586,7 @@ export const CHAIN_TOOLS = [
         jsonRpc(network, "alchemy_getAssetTransfers", [{ ...baseParams, toAddress: address }]),
       ]);
       const norm = (rows, direction) =>
-        (rows?.transfers ?? []).map((t) => ({
+        sourceField(rows, "transfers", "list", "The transfer history source").map((t) => ({
           direction,
           blockNum: parseInt(t.blockNum, 16),
           hash: t.hash,
@@ -640,7 +642,7 @@ export const CHAIN_TOOLS = [
       const params = { owner: address, withMetadata: "true", pageSize: "100" };
       if (typeof i.pageKey === "string" && i.pageKey) params.pageKey = i.pageKey;
       const data = await nftApi(network, "getNFTsForOwner", params);
-      const nfts = (data.ownedNfts ?? []).map((n) => ({
+      const nfts = sourceField(data, "ownedNfts", "list", "The NFT source").map((n) => ({
         contract: n.contract?.address?.toLowerCase() ?? null,
         tokenId: n.tokenId ?? null,
         standard: n.tokenType ?? null,
@@ -702,6 +704,7 @@ export const CHAIN_TOOLS = [
       if (!tokenId) throw bad(`"tokenId" is required (decimal or hex string)`);
       const network = pickNetwork(i.network);
       const data = await nftApi(network, "getNFTMetadata", { contractAddress: contract, tokenId });
+      sourceField(data, "contract", "object", "The NFT source");
       return {
         contract,
         tokenId,
@@ -753,9 +756,10 @@ export const CHAIN_TOOLS = [
     handler: async (i) => {
       const network = pickNetwork(i.network);
       const history = await jsonRpc(network, "eth_feeHistory", ["0x4", "latest", [25, 50, 90]]);
-      const baseHexArr = history?.baseFeePerGas ?? [];
+      const baseHexArr = sourceField(history, "baseFeePerGas", "list", "The fee history source");
+      if (!baseHexArr.length) throw sourceFieldMissing("The fee history source", "base fees");
       const rewardsArr = history?.reward ?? [];
-      const baseFee = baseHexArr.length ? BigInt(baseHexArr[baseHexArr.length - 1]) : 0n;
+      const baseFee = BigInt(baseHexArr[baseHexArr.length - 1]);
       const lastReward = rewardsArr.length ? rewardsArr[rewardsArr.length - 1] : ["0x0", "0x0", "0x0"];
       const toGwei = (wei) => Number(wei) / 1e9;
       const tier = (idx) => {

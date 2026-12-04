@@ -378,6 +378,8 @@ t node scripts/test-index-paging-and-find-bridge.js
 t node scripts/test-index-paging-contract.js
 # A negative answer must be a fact about its subject
 t node scripts/test-negative-answer-honesty.js
+# A source that answers 200 without its data is an uncharged 502, and a true 'none' is still answered
+t node scripts/test-source-field.js
 # What the pack sweep excuses and what it must never excuse - both edges, because a classifier that excuses too much stops being able to fail
 t node scripts/test-pack-classifier.js
 # Sanctions screening: a MISS must never read as a clearance, and a list that failed to load must refuse rather than answer 'no match'

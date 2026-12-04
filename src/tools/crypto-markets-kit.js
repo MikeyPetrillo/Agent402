@@ -44,6 +44,7 @@ function bad(message, statusCode = 400) {
 }
 
 import { cgBase, cgKeyHeaders } from "./coingecko-endpoint.js";
+import { sourceField, sourceList } from "./source-field.js";
 import { notChargedHere } from "../not-charged.js";
 const SOURCE = "coingecko";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget } from "../upstream-deadline.js";
@@ -1372,7 +1373,7 @@ export const CRYPTO_MARKETS_TOOLS = [
       const arr = (x) => (Array.isArray(x) ? x : []);
       // Every match is scored here against the query; coins are ordered by
       // that score, then by market-cap place.
-      const all = arr(d.coins).map((c) => {
+      const all = sourceField(d, "coins", "list", "The market data source").map((c) => {
         const row = { id: c.id ?? null, symbol: upper(c.symbol), name: c.name ?? null, rank: num(c.market_cap_rank) };
         return { ...row, capTier: capTier(row.rank), ...matchOf(query, row) };
       }).sort((a, b) => b.matchScore - a.matchScore || (a.rank ?? 1e9) - (b.rank ?? 1e9));
@@ -1557,7 +1558,7 @@ const RWA_TOOLS = [
       const { data, fetchedAt, cached } = await cgGet("/rwas/markets", {
         vs_currency: currency, asset_type: type || undefined, ids: ids ? ids.join(",") : undefined, order, per_page: perPage, page,
       }, TTL.price);
-      const shaped = (Array.isArray(data) ? data : []).map((r) => shapeRwaMarket(r, currency));
+      const shaped = sourceList(data, "The market data source").map((r) => shapeRwaMarket(r, currency));
       const spot = await rwaSpotFor(shaped, currency);
       const caps = shaped.map((m) => (m.marketCap > 0 ? m.marketCap : null)), vols = shaped.map((m) => (m.volume24h > 0 ? m.volume24h : null));
       const capTotal = sum(caps.map((v) => v ?? 0)), volTotal = sum(vols.map((v) => v ?? 0)), places = placesOf(caps);
@@ -1602,6 +1603,7 @@ const RWA_TOOLS = [
       const meta = await cgGet(`/rwas/${encodeURIComponent(id)}`, {}, TTL.list);
       const mk = await cgGet("/rwas/markets", { vs_currency: currency, ids: id, per_page: 1, page: 1 }, TTL.price);
       const d = meta.data || {};
+      sourceField(d, "id", "text", "The market data source");
       // Only the row for this id: a markets answer without it means no market
       // data for this asset, never another asset's row.
       const row = Array.isArray(mk.data) ? mk.data.find((r) => r?.id === id) || null : null;
@@ -1661,7 +1663,8 @@ const RWA_TOOLS = [
         id = takeId(hits[0].id, "id");
       }
       const { data: d, fetchedAt, cached } = await cgGet(`/rwas/issuers/${encodeURIComponent(id)}`, {}, TTL.list);
-      const tokens = (Array.isArray(d?.tokens) ? d.tokens : []).map((t) => ({
+      sourceField(d, "id", "text", "The market data source");
+      const tokens = (Array.isArray(d.tokens) ? d.tokens : []).map((t) => ({
         id: t?.id ?? null, symbol: typeof t?.symbol === "string" ? t.symbol.toUpperCase() : null, name: t?.name ?? null,
         platforms: Object.fromEntries(Object.entries(t?.platforms || {}).filter(([k, v]) => k && typeof v === "string" && v)),
       }));

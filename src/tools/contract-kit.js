@@ -16,6 +16,7 @@
 import sha3 from "js-sha3"; // CommonJS — default import, then destructure
 const { keccak256 } = sha3;
 import { ssrfDispatcher } from "./fetch-guard.js";
+import { sourceField } from "./source-field.js";
 import { publicJsonRpc, pickNetwork } from "./chain-kit.js";
 import { SOURCIFY_ATTRIBUTION, SOURCIFY_SIGDB_ATTRIBUTION, SOURCE_LICENSE_NOTE } from "../data-attribution.js";
 
@@ -397,7 +398,7 @@ async function lookupSignatures(hex, kind) {
     `https://www.4byte.directory/api/v1/${path}/?hex_signature=${hex}`,
     "4byte.directory"
   );
-  const rows = Array.isArray(data?.results) ? data.results : [];
+  const rows = sourceField(data, "results", "list", "4byte.directory");
   // Earliest submission first — overwhelmingly the canonical signature.
   rows.sort((a, b) => (a.id || 0) - (b.id || 0));
   return { signatures: rows.map((r) => r.text_signature).filter(Boolean), source: "4byte.directory" };
@@ -596,10 +597,13 @@ export const CONTRACT_TOOLS = [
       const chain = pickSourcifyChain(i.network);
       let data;
       try {
-        ({ data } = await getJson(
+        const read = await getJson(
           `https://sourcify.dev/server/v2/contract/${chain.chainId}/${address}?fields=compilation,sources`,
           "Sourcify"
-        ));
+        );
+        data = read.data;
+        // A contract it does not hold is a 404; any other answer names its match.
+        if (read.status !== 404) sourceField(data, "match", "any", "Sourcify");
       } catch (e) {
         // Sourcify UPSTREAM failure (5xx/timeout/non-JSON — a clean 404 "never
         // verified" does not throw): serve from the chain's Blockscout instance.
@@ -700,10 +704,13 @@ export const CONTRACT_TOOLS = [
       const chain = pickSourcifyChain(i.network);
       let data;
       try {
-        ({ data } = await getJson(
+        const read = await getJson(
           `https://sourcify.dev/server/v2/contract/${chain.chainId}/${address}?fields=abi`,
           "Sourcify"
-        ));
+        );
+        data = read.data;
+        // A contract it does not hold is a 404; any other answer names its match.
+        if (read.status !== 404) sourceField(data, "match", "any", "Sourcify");
       } catch (e) {
         // Sourcify UPSTREAM failure: serve the ABI from Blockscout instead.
         if (!isUpstreamFailure(e)) throw e;

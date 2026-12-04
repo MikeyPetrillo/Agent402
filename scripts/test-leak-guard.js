@@ -222,7 +222,9 @@ globalThis.fetch = async (url, init) => {
   if (mode === "server-error-echo-500") return jsonRes(500, echo);
   // JSON-RPC error carried in a 200 body — the exact Alchemy shape that slips
   // past HTTP-status shields (the key rides the request URL, echoed here).
-  if (mode === "rpc-error-200") return jsonRes(200, { jsonrpc: "2.0", id: 1, error: { code: -32000, message: `Incorrect API key provided: ${cred}` } });
+  // One chain answers and the other echoes the key in its error.
+  if (mode === "rpc-one-chain-errors" && String(url).includes("eth-mainnet")) return jsonRes(200, { jsonrpc: "2.0", id: 1, result: "0x3b9aca00" });
+  if (mode === "rpc-error-200" || mode === "rpc-one-chain-errors") return jsonRes(200, { jsonrpc: "2.0", id: 1, error: { code: -32000, message: `Incorrect API key provided: ${cred}` } });
   throw new Error(`unhandled mock mode ${mode}`);
 };
 
@@ -376,17 +378,22 @@ for (const { slug, handler, input, mode: m } of ALCHEMY_ERROR_CASES) {
 // l2-gas-comparison — WORST case: per-network errors are folded into a 200
 // SUCCESS response body (networks[].error), not thrown. Scan the SUCCESS body.
 {
-  mode = "rpc-error-200";
+  mode = "rpc-one-chain-errors";
   sawCanaryCred = false;
   const l2gas = bySlug(MEV_AND_L2_TOOLS, "l2-gas-comparison");
   let out, err = null;
   try { out = await l2gas({ networks: ["ethereum", "base"] }); }
   catch (e) { err = e; out = { thrown: e.message, ...e }; }
-  ok(!CANARIES.some((c) => scan(out).includes(c)), "l2-gas-comparison [rpc-error-200] no secret in the 200 SUCCESS body");
-  ok(sawCanaryCred, "l2-gas-comparison [rpc-error-200] mock received the Alchemy-keyed request (test validity)");
+  ok(!CANARIES.some((c) => scan(out).includes(c)), "l2-gas-comparison [rpc-one-chain-errors] no secret in the 200 SUCCESS body");
+  ok(sawCanaryCred, "l2-gas-comparison [rpc-one-chain-errors] mock received the Alchemy-keyed request (test validity)");
   // Confirm we actually exercised the error-fold path (else the scan is vacuous).
   const foldedErrors = Array.isArray(out?.networks) && out.networks.some((n) => n && n.error);
-  ok(foldedErrors, "l2-gas-comparison [rpc-error-200] exercised the networks[].error fold path");
+  ok(foldedErrors, "l2-gas-comparison [rpc-one-chain-errors] exercised the networks[].error fold path");
+  // No chain answered: an uncharged failure, with no key in it either.
+  mode = "rpc-error-200";
+  err = null;
+  try { out = await l2gas({ networks: ["ethereum", "base"] }); } catch (e) { err = e; out = { thrown: e.message, ...e }; }
+  ok(err?.statusCode >= 500 && !CANARIES.some((c) => scan(out).includes(c)), `l2-gas-comparison with no chain answering is a clean failure (${err?.statusCode})`);
 }
 
 // x402-kit tx-status (robinhood) — same b20 class: Alchemy key in the RPC URL,

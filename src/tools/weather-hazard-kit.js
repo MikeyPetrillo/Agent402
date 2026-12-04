@@ -17,6 +17,7 @@
 // Every tool takes lat/lon or a place name (src/tools/weather-kit.js), except
 // elevation-profile, which takes the points themselves.
 import { markEndsAtCeiling } from "../run-ceiling.js";
+import { sourceFieldMissing } from "./source-field.js";
 import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, CAMS_CREDIT, C3S_CREDIT, CEMS_CREDIT, MARINE_CREDIT, DEM_CREDIT, openMeteoLicensed } from "../data-attribution.js";
 import { partialFields } from "../partial-answer.js";
 import { bad, openMeteoJson, resolveLocation, locationFields, tempUnitOf, LOCATION_PROPERTIES } from "./weather-kit.js";
@@ -458,6 +459,7 @@ export const WEATHER_HAZARD_TOOLS = [
       const params = new URLSearchParams({ latitude: lats.join(","), longitude: lons.join(","), daily: "river_discharge,river_discharge_median,river_discharge_p25,river_discharge_p75,river_discharge_min,river_discharge_max", forecast_days: days });
       const data = await openMeteoJson("flood", "/v1/flood", params);
       const cells = (Array.isArray(data) ? data : [data]).filter((c) => c && Array.isArray(c.daily?.time));
+      if (!cells.length) throw sourceFieldMissing("The flood source", "daily values");
       const meanOf = (c) => { const v = (c.daily.river_discharge_median ?? []).map(num).filter((x) => x !== null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
       // The center cell is the fallback when the neighbors read the same; the largest median wins.
       const center = cells[Math.floor(cells.length / 2)] ?? cells[0];

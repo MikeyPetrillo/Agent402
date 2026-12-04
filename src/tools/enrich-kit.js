@@ -20,6 +20,7 @@
 // checks opt-in via ENRICH_LIVE_TEST=1).
 
 import { ssrfDispatcher, safeFetch } from "./fetch-guard.js";
+import { sourceField } from "./source-field.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
@@ -573,6 +574,7 @@ async function githubRepoRead(owner, repo, buyerToken) {
   if (status === 404 || !data || typeof data !== "object" || data.private === true) {
     throw bad(`Repository ${owner}/${repo} not found (or private)`, 404);
   }
+  sourceField(data, "full_name", "text", "GitHub");
   // Language byte mix — best-effort second call; the core record stands alone.
   let languages = null;
   try {
@@ -726,6 +728,7 @@ export const ENRICH_TOOLS = [
       if (lei) {
         if (!LEI_RE.test(lei)) throw bad(`"lei" must be a 20-character alphanumeric LEI, e.g. HWUPKR0MPOU8FGXBT394`);
         const { status, data } = await getJson(`${GLEIF}/lei-records/${lei}`, "GLEIF");
+        if (status !== 404) sourceField(data, "data", "any", "GLEIF");
         if (status === 404 || !data?.data) {
           return { found: false, lei, record: null, note: "No record for this LEI in the GLEIF registry.", source: "api.gleif.org" };
         }
@@ -738,7 +741,7 @@ export const ENRICH_TOOLS = [
       if (!name) throw bad(`Provide "lei" (20-char identifier) or "name" (company name to search)`);
       if (name.length > 200) throw bad(`"name" is capped at 200 characters`);
       const { data } = await getJson(`${GLEIF}/lei-records?filter%5Bfulltext%5D=${encodeURIComponent(name)}&page%5Bsize%5D=10`, "GLEIF");
-      const matches = (Array.isArray(data?.data) ? data.data : []).map((rec) => {
+      const matches = sourceField(data, "data", "list", "GLEIF").map((rec) => {
         const a = rec.attributes || {};
         return {
           lei: a.lei ?? null,
@@ -807,7 +810,8 @@ export const ENRICH_TOOLS = [
           `${WD_API}?action=wbgetentities&ids=${id}&props=labels%7Cdescriptions%7Caliases%7Cclaims&languages=en&format=json&origin=*`,
           "Wikidata"
         );
-        const ent = data?.entities?.[id];
+        // An id past its range is answered as an error naming no entity, which is an answer.
+        const ent = data?.error?.code === "no-such-entity" ? null : sourceField(data, "entities", "object", "Wikidata")[id];
         if (!ent || ent.missing !== undefined) {
           return { found: false, id, note: "No Wikidata entity with this id.", source: "wikidata.org" };
         }
@@ -834,7 +838,7 @@ export const ENRICH_TOOLS = [
         `${WD_API}?action=wbsearchentities&search=${encodeURIComponent(name)}&language=en&uselang=en&type=item&limit=10&format=json&origin=*`,
         "Wikidata"
       );
-      const matches = (Array.isArray(data?.search) ? data.search : []).map((m) => ({
+      const matches = sourceField(data, "search", "list", "Wikidata").map((m) => ({
         id: m.id,
         label: m.label ?? null,
         description: m.description ?? null,

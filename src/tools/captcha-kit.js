@@ -13,6 +13,7 @@
 // Explicitly NOT here: a captcha SOLVER (getting past a third party's
 // challenge). That's the abuse-enabling half of the cluster and stays declined.
 import { createHash, randomInt, randomBytes } from "node:crypto";
+import { sourceField } from "./source-field.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 
 function bad(message, statusCode = 400) {
@@ -147,7 +148,7 @@ export const CAPTCHA_TOOLS = [
       // Normalize the three providers' fields into one shape.
       return {
         provider,
-        success: !!j.success,
+        success: sourceField(j, "success", "flag", "The captcha provider"),
         hostname: j.hostname ?? null,
         challengeTs: j.challenge_ts ?? null,
         action: j.action ?? null,

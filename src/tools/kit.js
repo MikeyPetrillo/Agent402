@@ -4,6 +4,7 @@
 // Handlers receive merged { ...query, ...body } and throw { statusCode: 400 }
 // (via bad()) for invalid input.
 import { createHash, createHmac, randomBytes, randomUUID, randomInt } from "node:crypto";
+import { isKind, sourceFieldMissing } from "./source-field.js";
 import { resolveMx, Resolver } from "node:dns/promises";
 import { mailboxProviderOf } from "./mailbox-provider.js";
 import { markEndsAtCeiling, capByCeiling, atCeiling, ceilingPassed, ceilingCutError, assertBeforeCeiling } from "../run-ceiling.js";
@@ -2510,7 +2511,11 @@ const networkTools = [
             throw Object.assign(new Error("RDAP upstream answered HTTP 404 without an RDAP body (registry server unavailable)"), { statusCode: 502, upstreamStatus: 404 });
           }
           if (!res.ok) throw Object.assign(new Error(`RDAP returned HTTP ${res.status}`), { statusCode: 502, upstreamStatus: res.status });
-          return await res.json();
+          // Every RDAP object names its class (RFC 9083 4.9): a document with
+          // neither that nor the domain's name is not a registration record.
+          const doc = await res.json();
+          if (!isKind(doc?.objectClassName, "text") && !isKind(doc?.ldhName, "text")) throw sourceFieldMissing("The RDAP server", "registration record");
+          return doc;
         } finally {
           clearTimeout(timer);
         }

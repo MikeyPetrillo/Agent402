@@ -15,6 +15,7 @@
 // All keyless. Network tools are wallet-only (country-info is pure CPU and
 // PoW-eligible); covered by scripts/test-data-kit.js.
 import { readFileSync } from "node:fs";
+import { sourceField } from "./source-field.js";
 import { safeFetch } from "./fetch-guard.js";
 import { markEndsAtCeiling, ceilingPassed } from "../run-ceiling.js";
 import { ratesUrl, latestShape, isUnknownCurrency, ECB_FX_SOURCE, fxSourceUnavailable, ecbRateBasis } from "./frankfurter.js";
@@ -140,6 +141,7 @@ export const DATA_TOOLS = [
       let j;
       try {
         j = await getJson(url, { userAgent: DATA_UA });
+        sourceField(j, "status", "value", "Open Food Facts");
       } catch (e) {
         return serveStaleOrThrow(BARCODE_CACHE, code, "barcode-lookup", e);
       }
