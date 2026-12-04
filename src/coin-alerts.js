@@ -36,7 +36,7 @@ import { leased } from "./state-db.js";
 import { contained } from "./contained-turn.js";
 import { createPriceWebhooks, bodyOf, emptyBody, liveAt, maxSubscriptions } from "./price-webhooks.js";
 import { cgGet, knownIdGate } from "./tools/crypto-markets-kit.js";
-import { cgScoped, cgNoteUnknownId } from "./tools/coingecko-rate.js";
+import { cgScoped, cgNoteUnknownId, cgDayCaps } from "./tools/coingecko-rate.js";
 import { COINGECKO_CREDIT } from "./data-attribution.js";
 import { COIN_ALERT_DAYS, coinAlertsRun } from "./coin-alert-switch.js";
 
@@ -66,6 +66,10 @@ export function readGroups(coins) {
 /** Asked for in every read: it tells a source that is dark from a coin that has no price. */
 const CONTROL_COIN = "bitcoin";
 const DAY_MS = 86_400_000;
+/** The share of the day's reads that checking alerts may take. */
+export const POLL_SHARE = 0.25;
+/** How long between checks that read `groups` groups of coins each. */
+export const checkEveryMs = (groups = 1, caps = cgDayCaps()) => Math.max(CHECK_EVERY_MS, Math.ceil((DAY_MS * Math.min(Math.max(groups, 1), READS_PER_CHECK)) / Math.max(1, Math.floor(caps.screens * POLL_SHARE))));
 const PRICE_MAX_AGE_MS = 60 * 60_000;
 /** A crossed alert is kept at least this long for its delivery. */
 const FIRED_KEEP_MS = 7 * DAY_MS;
@@ -171,8 +175,12 @@ export function createCoinAlerts({ doc, now = () => Date.now(), read = readPrice
     if (!Object.keys(body.subs).length) { unsaved = null; return { none: true }; }
     if (unsaved) await apply(unsaved);
     if (unsaved) return { skipped: "unsaved" };
-    // A few seconds of slack, so a timer that ticks a little early does not skip a minute.
-    if (t - (Number(body.checkedAt) || 0) < CHECK_EVERY_MS - 5_000) return { waiting: true, dark: darkFor(body, t) > DARK_MS };
+    // Checks are paced so a day of them stays inside POLL_SHARE of the reads the
+    // paid crypto tools share, however few alerts there are. With a few seconds
+    // of slack, so a timer that ticks a little early does not skip a minute.
+    const every = checkEveryMs(readGroups(watchedIn(body, t).map((s) => s.coin)).length);
+    const darkAfter = Math.max(DARK_MS, 3 * every);
+    if (t - (Number(body.checkedAt) || 0) < every - 5_000) return { waiting: true, dark: darkFor(body, t) > darkAfter };
     // Written first: a store that cannot take the mark spends no source read.
     const r = await doc.update((b) => {
       const cur = bodyOf(b);
@@ -193,7 +201,7 @@ export function createCoinAlerts({ doc, now = () => Date.now(), read = readPrice
       if (got) prices = { ...prices, ...got };
     }
     const out = prices ? await apply({ prices, at: t }) : { skipped: "no-reading" };
-    return { ...out, dark: unread > DARK_MS && !out.usable };
+    return { ...out, dark: unread > darkAfter && !out.usable };
   }
 
   /** One turn: check the levels, send what is due, and throw when alerts are

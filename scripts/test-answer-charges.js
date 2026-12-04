@@ -144,7 +144,7 @@ const WRAPPERS = {
   "src/ai-voice.js": 1,              // withAiVoice, keeps (above)
   "src/data-attribution.js": 3,      // credit, terms, licence, keep (above)
   "src/tools/gov-kit.js": 1,         // geo-lookup's census credit: withCredit, keeps
-  "src/tools/solana-intel-kit.js": 1, "src/tools/x-data-kit.js": 1, "src/tools/crawl-kit.js": 1, // markUntrusted, keeps
+  "src/tools/provenance.js": 1, "src/tools/solana-intel-kit.js": 1, "src/tools/x-data-kit.js": 1, "src/tools/crawl-kit.js": 1, // markUntrusted, keeps
   "src/tools/coingecko-rate.js": 1,  // cgScoped: returns the inner answer
   "src/upstream-deadline.js": 1,     // underBudget: returns the inner answer
   "src/server.js": 6,                // the media and browser worker binders (return the inner answer), house style, next call (keep, above), caller-input errors and cap count (return the inner answer)
@@ -195,7 +195,7 @@ const COMPOSERS = {
   "src/tools/hyperliquid-shared.js": { n: 1, keeps: true },           // staleness label (also a wrapper)
   "src/tools/coingecko-rate.js": { n: 1, wrapper: true },             // cgScoped
   "src/tools/gov-kit.js": { n: 2, wrapper: true },                    // geo-lookup's census credit (the inner handler, its toString)
-  "src/tools/solana-intel-kit.js": { n: 1, wrapper: true }, "src/tools/x-data-kit.js": { n: 1, wrapper: true }, "src/tools/crawl-kit.js": { n: 1, wrapper: true }, // markUntrusted
+  "src/tools/provenance.js": { n: 1, wrapper: true }, "src/tools/solana-intel-kit.js": { n: 1, wrapper: true }, "src/tools/x-data-kit.js": { n: 1, wrapper: true }, "src/tools/crawl-kit.js": { n: 1, wrapper: true }, // markUntrusted
   "src/tools/html-kit.js": { n: 1, dataLegs: ["src/tools/html-kit.js"] }, // the worker's handler map, its own kit
   "src/tools/cdp-kit.js": { n: 1, dataLegs: ["src/tools/cdp-kit.js"] },   // ownSqlQuery: the server's own read
   "src/tools/bundle-kit.js": { n: 1, dataLegs: ["src/tools/weather-kit.js", "src/tools/weather-plan-kit.js", "src/tools/weather-probability-kit.js", "src/tools/edgar-kit.js", "src/tools/crypto-markets-kit.js"] },

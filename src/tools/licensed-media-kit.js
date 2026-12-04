@@ -11,7 +11,7 @@
 //
 // Files whose categories or title name nudity or sexual acts are left out of
 // every answer; the answer says how many.
-import { COMMONS_API, fileFieldText, getJson } from "./enrich-kit.js";
+import { COMMONS_API, fileFieldText, getJson, licenseLink } from "./enrich-kit.js";
 import { partialFields, clampFields } from "../partial-answer.js";
 import { markUntrusted } from "./provenance.js";
 
@@ -87,7 +87,7 @@ function fileRow(page, type) {
   const title = fileFieldText(String(page.title ?? "").replace(/^File:/, "").replace(/\.[A-Za-z0-9]{2,5}$/, "")) ?? "";
   const author = fileFieldText(m.Artist?.value);
   const asked = fileFieldText(m.Attribution?.value);
-  const licenseUrl = typeof m.LicenseUrl?.value === "string" && /^https?:\/\//.test(m.LicenseUrl.value) ? m.LicenseUrl.value.slice(0, 300) : null;
+  const licenseUrl = licenseLink(m.LicenseUrl?.value);
   return {
     title,
     type,

@@ -54,6 +54,7 @@
 // Covered by scripts/test-alchemy-data-kit.js (offline, stubbed fetch; live
 // examples opt-in via ALCHEMY_LIVE_TEST=1).
 
+import { relaysStrangersText } from "./provenance.js";
 import { redactSecrets } from "./redact.js";
 import { isKind, sourceField, sourceFieldMissing } from "./source-field.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
@@ -1123,6 +1124,9 @@ export const __test = {
 // series it reads (src/resale-terms.js "computed"). It carries no clearance
 // for resale through a third party.
 markResaleComputed(ALCHEMY_DATA_TOOLS, ["token-price-history"]);
+
+// A token's name and symbol are its maker's own words.
+relaysStrangersText(ALCHEMY_DATA_TOOLS, ["asset-transfers", "token-balances", "token-allowance", "wallet-transfers-multichain"]);
 
 // Every handler runs under one budget (src/upstream-deadline.js).
 underBudgetAll(ALCHEMY_DATA_TOOLS, PAYMENT_WINDOW_BUDGET_MS);
