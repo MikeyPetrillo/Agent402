@@ -26,6 +26,7 @@ import { settleBeforeUpstream } from "../settle-first.js";
 import { takeHardCap, releaseHardCap, releaseHardCapRefused, hardCapError, neverReachedUpstream } from "../upstream-hard-caps.js";
 import { currentDispatchCaller } from "../dispatch-caller.js";
 import { stripBilling, upstreamUserId } from "./llm-gateway-kit.js";
+import { assertModelHere } from "../provider-regions.js";
 
 const openAiKey = () => (process.env.OPENAI_API_KEY || "").trim();
 const openRouterKey = () => (process.env.OPENROUTER_API_KEY || "").trim();
@@ -161,6 +162,7 @@ async function overOpenRouter(path, { model, body, user, timeoutMs }) {
  * is set to the first attempt's failure when the direct endpoint is tried.
  */
 export async function postOpenAi(path, { body, model, req = null, timeoutMs, directOnly = false, trace = null }) {
+  assertModelHere(`openai/${model}`);
   const routes = openAiRoutes(model, { directOnly });
   const until = Date.now() + timeoutMs;
   if (routes[0] === "openrouter") {

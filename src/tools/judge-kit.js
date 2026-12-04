@@ -26,6 +26,7 @@ import { upstreamFetch, bodyUnderDeadline, withBudget, currentBudget, handlerBud
 import { noteJudgeBackend, noteJudgeWalk } from "../judge-timing.js";
 import { settleBeforeUpstream, isSettleFirstRefusal } from "../settle-first.js";
 import { notChargedHere } from "../not-charged.js";
+import { allowedModels, assertModelHere } from "../provider-regions.js";
 import { upstreamUserId } from "./llm-gateway-kit.js";
 
 // FOUR MODELS, one answer shape. On /v1/judge TypeSafe's Jev answers first,
@@ -189,6 +190,7 @@ async function callOpenRouter(b, body, fetchImpl = fetch, user = null) {
 const openRouterBytes = (b, body) => decisionsRequestBytes(body, openRouterModelOf(b));
 
 async function callLuna(request, fetchImpl = fetch) {
+  assertModelHere(LUNA);
   await settleBeforeUpstream();
   return post(LUNA_ENDPOINT, openaiKey(), request, fetchImpl, (j) => Array.isArray(j?.answers));
 }
@@ -313,7 +315,7 @@ function backends(body, lunaBytes) {
     luna: lunaEnabled() && lunaFits(lunaBytes),
   };
   const first = body.model === LUNA ? ["luna-openrouter", "luna"] : body.model === DECISION_ONE ? ["decision-one"] : body.model === GEMINI_DECISION ? ["gemini"] : [];
-  return [...first, ...DEFAULT_ORDER.filter((b) => !first.includes(b))].filter((b) => usable[b]);
+  return allowedModels([...first, ...DEFAULT_ORDER.filter((b) => !first.includes(b))].filter((b) => usable[b]), nameOf);
 }
 const nameOf = (b) => (b === "luna" || b === "luna-openrouter" ? LUNA : b === "decision-one" ? DECISION_ONE : b === "gemini" ? GEMINI_DECISION : "jev-latest");
 // The answer's fallback field names a different MODEL only: Jev served over

@@ -44,6 +44,7 @@ import { hardCapHold } from "../upstream-hard-caps.js";
 import { notChargedHere } from "../not-charged.js";
 import { upstreamUserId } from "./llm-gateway-kit.js";
 import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
+import { assertModelHere } from "../provider-regions.js";
 import { providerContentFiltered, withProviderRefusal } from "./content-filter.js";
 
 
@@ -193,6 +194,7 @@ async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATIO
   const buyer = upstreamUserId(req);
   const tier = TIERS[tierSlug];
   if (!openAiRoutes(tier.model).length) throw bad("OpenAI not configured", 503);
+  assertModelHere(tier.model);
   // THE SETTLE POINT (src/settle-first.js): after the input checks and the
   // key check, before the paid images request (a unit of the daily usage
   // ceiling taken first and held for the call). A run the server did not arm: nothing.

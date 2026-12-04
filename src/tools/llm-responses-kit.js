@@ -37,6 +37,7 @@ import {
   assertUpstreamBody,
   stripBilling,
 } from "./llm-gateway-kit.js";
+import { allowedModels, assertModelHere } from "../provider-regions.js";
 
 import { METER_MIN_SETTLE_USD, setMeterSentinel } from "../gateway-meter.js";
 import { gatewaySettleBreakerCheck } from "../gateway-settle-breaker.js";
@@ -229,6 +230,7 @@ export function validateResponsesRequest(input, tierSlug) {
     }
     // Metered: an id the live list does not carry is refused, as on the chat wire.
     refuseUnlistedMeteredModel(tier, model);
+    assertModelHere(model);
   }
   // An image part that names no level is sent, and estimated, at the default on a patch family.
   forwardDetail = patchFamilyOf(model) ? DEFAULT_DETAIL : null;
@@ -358,7 +360,7 @@ export function validateResponsesRequest(input, tierSlug) {
   const routedCategory = isRouted ? classifyPrompt(probeMessages) : null;
   const routedQuality = isRouted ? (input.quality === undefined ? "balanced" : String(input.quality)) : null;
   if (isRouted && !AUTO_RANKINGS[routedQuality]) throw bad('"quality" must be "fast", "balanced", or "best"');
-  const chain = isRouted ? [...AUTO_RANKINGS[routedQuality][routedCategory]] : failoverChain(model, tierSlug, { fallback: modelFallbackPref(input) });
+  const chain = isRouted ? allowedModels([...AUTO_RANKINGS[routedQuality][routedCategory]]) : failoverChain(model, tierSlug, { fallback: modelFallbackPref(input) });
   return { body, probe, imageCount: acc.images, isRouted, routedCategory, routedQuality, chain, defaultedModel, substituted: isRouted ? null : substituted, namespaceOf };
 }
 

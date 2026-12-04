@@ -115,6 +115,7 @@ import { translateV1Accepts, v1AcceptsTranslationEnabled } from "./x402-v1-accep
 import { mountShortlinks } from "./shortlinks.js";
 import { withHouseStyle } from "./house-style.js";
 import { withNextCall, nextCallFor } from "./next-call.js";
+import { lightningProofOf } from "./lightning-hold.js";
 import { createHumanCheckout, humanCheckoutEnabled, HUMAN_PRODUCTS, reportHeadline, readPublicReportFresh } from "./human-checkout.js";
 import { humanReportsPage, reportDeliveryPage } from "./human-reports-page.js";
 import { kitDisclaimer } from "./report-disclosure.js";
@@ -593,6 +594,8 @@ import { assertAvmValidityCovers } from "./avm-validity.js";
 import { assertEvmValidityCovers, EVM_RUN_SECONDS, runTimeNote } from "./evm-validity.js";
 import { createAsyncJobs, wantsAsync } from "./async-jobs.js";
 import { isOwnReplay } from "./own-replay.js";
+import { providerRegionsMiddleware, providerRegionGate, modelRefusal, refusalBody, outsideProviderRegions, answerBlockedHere, KEPT_ANSWER_REFUSAL } from "./provider-regions.js";
+import { wireProviderRegions } from "./provider-region-tools.js";
 import { cdnClientIpMiddleware, cdnProxyEnabled, cdnOriginStatus, refreshCdnOriginShared } from "./cdn-client-ip.js";
 import { trustProxyHops, replayClientIpMiddleware, forwardedWithoutHopsWarning } from "./trust-proxy.js";
 import { paidNoStoreMiddleware } from "./paid-no-store.js";
@@ -1115,6 +1118,8 @@ export function isModelBacked(slugOrDef) {
   return MODEL_BACKED_SLUGS.has(String(slug || ""));
 }
 for (const def of ALL_KIT) if (MODEL_BACKED_SLUGS.has(def.slug)) def.modelBacked = true;
+// The tools only an OpenAI or Anthropic model can answer (src/provider-regions.js).
+wireProviderRegions(ALL_KIT);
 
 for (const def of ALL_KIT) if (Object.hasOwn(REPORT_TIERS, def.slug) && typeof def.handler === "function" && !def.handler.__houseStyled) { def.handler = withHouseStyle(def.handler); def.handler.__houseStyled = true; }
 // web.search -> web.answer and decide.plan -> decide.execute: see src/next-call.js.
@@ -3297,6 +3302,10 @@ if (CDN_PROXY_ON) {
   }));
   app.use(cdnSyncDeadlineMiddleware());
 }
+// The buyer's place, where OpenAI or Anthropic does not serve it
+// (src/provider-regions.js): after the resolver above, which proves it, and
+// before everything that picks a model, keeps an answer or takes a payment.
+app.use(providerRegionsMiddleware({ isReplay: isOwnReplay }));
 // Paid answers, every 402 and operator surfaces are never kept by a shared
 // cache (src/paid-no-store.js).
 app.use(paidNoStoreMiddleware());
@@ -6220,7 +6229,8 @@ const _humanGenerate = async (kind, slug, input, ctx = {}) => {
     const pseudoReq = { header: (n) => (String(n).toLowerCase() === "authorization" ? key : undefined), headers: { authorization: key } };
     // Margin telemetry sees the door and the price it sold for (card/monitor),
     // not the kit's agent-tier price - see withCompositeContext.
-    const out = await runInAbortableScope(() => withCompositeContext({ rail: ctx?.rail || "card", priceUsd: ctx?.priceUsd }, () => h(arg, pseudoReq)));
+    // Already sold: written whoever's poll happens to start it.
+    const out = await outsideProviderRegions(() => runInAbortableScope(() => withCompositeContext({ rail: ctx?.rail || "card", priceUsd: ctx?.priceUsd }, () => h(arg, pseudoReq))));
     const report = out?.dossier || out?.report;
     if (!report) throw new Error("empty report");
     // Deliver a BUNDLE, not just prose: the report plus the structured data
@@ -6493,6 +6503,14 @@ app.post("/__operator/wind-down/settle", express.json({ limit: "4kb" }), async (
   if (!/^[0-9a-f]{12}$/.test(keyId)) return res.status(400).json({ error: "keyId must be a 12-character key id" });
   try { const r = await _credits.windDownSettle(keyId, { action: req.body?.action, note: req.body?.note }); res.status(r.status === "invalid" ? 400 : r.status === "not_found" ? 404 : r.status === "not_listed" ? 409 : 200).json(r); }
   catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+// The card and subscription doors sell the same reports: never sold there, so
+// never refused after the sale.
+app.use(["/api/buy", "/api/subscribe", "/api/mpp/monitors/subscribe"], (req, res, next) => {
+  const p = req.body?.product;
+  const slug = typeof p !== "string" ? null : (Object.hasOwn(HUMAN_PRODUCTS, p) ? HUMAN_PRODUCTS[p] : Object.hasOwn(MONITOR_PRODUCTS_ALL, p) ? MONITOR_PRODUCTS_ALL[p] : null)?.slug;
+  const refusal = slug && req.method === "POST" ? modelRefusal(ALL_KIT.find((d) => d.slug === slug), {}) : null;
+  return refusal ? res.status(refusal.status).set("Cache-Control", "no-store").json(refusalBody(req.path, slug, refusal)) : next();
 });
 if (!humanCheckoutEnabled()) {
   app.post("/api/buy", (_req, res) => res.status(503).json({ error: "Card checkout is not configured on this server." }));
@@ -11210,6 +11228,16 @@ const isTempoPush = (req) => tempoGateMounted && isTempoPushCredential(req.heade
 // recorded as owed, so a refusal to one says so (PUSH_EXCEPTION), as the
 // sync-window refusals do.
 const withPushException = (req, message) => withPushExceptionText(message, isTempoPush(req));
+// A call only an OpenAI or Anthropic model can answer, from a place that company
+// does not serve: refused here, before a job is made, a price quoted or a payment
+// taken (src/provider-regions.js). A payment already final before the request
+// (a Tempo push transfer, a Lightning proof) goes on to its own gate, which says
+// what happened to it. A GET or HEAD that reads a price is left to the paywall.
+const regionDefOf = (req) => (req.method === "HEAD" ? null : CATALOG[`${req.method} ${req.path}`] || (req.method === "POST" ? CATALOG[`GET ${req.path}`] : null));
+app.use(providerRegionGate({
+  defOf: regionDefOf, inputOf: handlerInputOf, skip: (req) => isTempoPush(req) || Boolean(lightningProofOf(req)),
+  record: (req, slug, status, message) => recordPrePaymentRefusal(req, slug, status, message),
+}));
 // Through the CDN proxy, a paid call to a route that can outlast the proxy's
 // wait runs as a job when the client follows a 202 on its own, and is
 // refused before any gate otherwise (src/cdn-sync-window.js).
@@ -12079,7 +12107,9 @@ app.use(createIdempotency({
   isCatalogRoute: (req) => Boolean(CATALOG[`${req.method} ${req.path}`]),
   freeMode: FREE_MODE,
   implicitReplay: (req) => implicitReplayAllowed(CATALOG[`${req.method} ${req.path}`], req, { hasLastingEffect, isIdentityBound: isIdentityBoundRoute }),
-  onReplay: async (req, { implicit, charged }) => {
+  onReplay: async (req, { implicit, charged, body }) => {
+    // An answer a model not served here wrote is not handed out here.
+    if (answerBlockedHere(body)) return { serve: false, status: 403, body: KEPT_ANSWER_REFUSAL };
     const def = CATALOG[`${req.method} ${req.path}`];
     if (def) toolFailureMonitor().noteReplay(def.slug, { implicit });
     if (!(charged && typeof charged.tx === "string" && charged.tx)) return;
