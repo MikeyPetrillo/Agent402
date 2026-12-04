@@ -198,6 +198,10 @@ for (const [label, step] of [["a 200 that is not JSON", json(200, "<html>oops</h
   ok(r.out?.agent402_retried?.reason.includes("(connection)") && r.calls === 2, `a connection reset on audio whose two billed attempts fit the margin bound is retried (calls ${r.calls}, ${r.err?.message})`);
   const big = await run([reset("ECONNRESET")], viaWire("transcribe", {}, LONG));
   ok(big.err?.statusCode === 504 && big.calls === 1, `a connection reset on audio whose two billed attempts would pass the bound is not retried (calls ${big.calls})`);
+  for (const [st, n] of [[504, 1], [502, 2]]) {
+    const g = await run([json(st, {}), json(st, {})], viaWire("transcribe", {}, LONG));
+    ok(g.err?.statusCode === 502 && g.calls === n, `HTTP ${st} on that audio: ${n === 1 ? "may have been billed, so not sent again" : "billed nothing, so sent again"} (calls ${g.calls})`);
+  }
   const never = await run([reset("ECONNREFUSED"), served()], viaWire("transcribe", {}, LONG));
   ok(never.out?.agent402_retried && never.calls === 2, "a connection that never opened (nothing generated) is retried at any length");
   U.setUpstreamCostsForTest({ sttPerMinute: {} });

@@ -20,7 +20,8 @@ const { makeMultipartHandler } = await import("../src/tools/stt-kit.js");
 const { decisions, judge } = await import("../src/tools/judge-kit.js");
 const { refusalNamesMinors } = await import("../src/child-safety-events.js");
 const { openAiRoutes, asOpenAiError, postOpenAi, openAiUpstreamReport, _resetOpenAiUpstreamForTest } = await import("../src/tools/openai-upstream.js");
-const { takeHardCap } = await import("../src/upstream-hard-caps.js");
+const { takeHardCap, _resetHardCaps } = await import("../src/upstream-hard-caps.js");
+const { __asPlaceForTest: inPlace } = await import("../src/provider-regions.js");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
@@ -159,7 +160,7 @@ try {
   process.env.OPENAI_API_KEY = saved;
 
   // ---- requests that keep to OpenAI's own API ----
-  for (const [why, extra, slug] of [["temperature on a reasoning model", { model: "gpt-6-luna", temperature: 0.2 }], ["stop on a reasoning model", { stop: "x" }], ["an effort the model does not list", { reasoning_effort: "minimal" }], ["a dearer -pro variant of an admitted id", { model: "gpt-6-luna-pro" }]]) {
+  for (const [why, extra, slug] of [["temperature on a reasoning model", { model: "gpt-6-luna", temperature: 0.2 }], ["stop on a reasoning model", { stop: "x" }], ["stop on gpt-4.1, which OpenRouter drops", { model: "gpt-4.1", stop: "x" }, "llm-pro"], ["an effort the model does not list", { reasoning_effort: "minimal" }], ["a dearer -pro variant of an admitted id", { model: "gpt-6-luna-pro" }]]) {
     await run({ [OA]: reply(200, chatOA) }, chat(extra, slug));
     ok(hosts() === OA, `${why} keeps to OpenAI's own API`);
   }
@@ -216,6 +217,17 @@ try {
   ok(hosts() === OR && calls[0].body.model === "openai/gpt-6-luna-decisions" && j.out?.model === "gpt-6-luna" && !("fallbackFrom" in j.out), "/v1/judge naming gpt-6-luna: the same model over OpenRouter");
 
   // ---- the day's ceiling counts both routes ----
+  // One unit of the day's ceiling: given back before the direct attempt, which takes its own.
+  _resetHardCaps();
+  process.env.HARDCAP_OPENAI_CALLS = "1";
+  const back = await run({ [OR]: reply(502, {}), [OA]: reply(200, chatOA) }, chat());
+  ok(back.out && hosts() === `${OR},${OA}` && takeHardCap("openai") === true && takeHardCap("openai") === false, "a fallback gives the first attempt's unit back");
+  _resetHardCaps();
+  process.env.HARDCAP_OPENAI_CALLS = "100000";
+  const used = JSON.parse(await (await postOpenAi("images/generations", { model: "gpt-image-2.6-flare", body: { prompt: "x" }, timeoutMs: 5000, ...(on = { [OR]: reply(200, { data: [{ b64_json: "AAAA" }], usage: { prompt_tokens: 3, completion_tokens: 9, cost: 1 } }) }, {}) })).text()).usage;
+  ok(used.input_tokens === 3 && used.output_tokens === 9 && used.cost === undefined, "image usage carries the images API's own field names");
+  const away = await run({ [OR]: reply(200, chatOR), [OA]: reply(200, chatOA) }, () => inPlace("CN", () => postOpenAi("chat/completions", { model: "gpt-6-luna", body: {}, timeoutMs: 1000 })));
+  ok(away.err?.statusCode === 403 && calls.length === 0, "where OpenAI does not serve, neither route is called");
   process.env.HARDCAP_OPENAI_CALLS = "0";
   const c = await run({ [OR]: reply(200, chatOR) }, chat());
   ok(calls.length === 0 && c.err?.hardCap === true && c.err.statusCode === 503 && takeHardCap("openai") === false, "past the daily ceiling no call is made on either route");

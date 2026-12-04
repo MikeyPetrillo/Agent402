@@ -636,7 +636,8 @@ async function callOpenAI(audioBuffer, filename, model, language, probedDuration
     // Our key refused: ours, never the caller's input or the vendor's outage.
     if (res.status === 401 || res.status === 403) throw ourKeyRefused(res.status);
     if (res.status === 429) throw rateLimited(res, "OpenAI rate-limited - retry shortly");
-    if (res.status >= 500) throw retryable(bad(`OpenAI upstream error (HTTP ${res.status})`, 502), "unbilled", { sttCause: `HTTP ${res.status}` });
+    // A gateway timeout may follow work that was billed; any other 5xx billed nothing.
+    if (res.status >= 500) throw retryable(bad(`OpenAI upstream error (HTTP ${res.status})`, 502), [504, 524].includes(res.status) ? "maybe-billed" : "unbilled", { sttCause: `HTTP ${res.status}` });
     // Redact the FULL body BEFORE slicing/parsing (a secret straddling the
     // 200-char cut leaves an unredactable prefix); the route binder returns
     // err.message verbatim to buyers and logs it.

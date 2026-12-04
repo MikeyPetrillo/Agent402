@@ -270,6 +270,8 @@ function validateInput(input, tierSlug) {
 // no key for that endpoint the same refusal is made here.
 const REASONING_MODEL_RE = /^(?:gpt-[56]|o\d)/;
 export function refusedFieldOf(model, opts) {
+  // OpenAI takes a stop on gpt-4.1; OpenRouter drops it and the answer runs on.
+  if (/^gpt-4\.1(?:-|$)/.test(model)) return opts.stop !== undefined ? "stop" : null;
   if (!REASONING_MODEL_RE.test(model)) return null;
   const field = ["temperature", "top_p", "stop"].find((k) => opts[k] !== undefined);
   if (field) return field;
