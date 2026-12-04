@@ -71,7 +71,7 @@
     "src/tools/audit-report-kit.js": "2026-11-20",
     "src/tools/b20-kit.js": "2026-11-29",
     "src/tools/b2b-enrich-kit.js": "2026-11-21",
-    "src/tools/barcode-kit.js": "2026-11-30",
+    "src/tools/barcode-kit.js": "2026-12-04",
     "src/tools/browser-measure-kit.js": "2026-12-01",
     "src/tools/browser-session-kit.js": "2026-11-30",
     "src/tools/browser-session.js": "2026-11-30",
