@@ -129,8 +129,8 @@ ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claud
       // and stops the build on a count, a price or a floor figure, and the page is never changed for it.
       const builder = readFileSync(join(ROOT, "scripts/build-phone-walkthrough.js"), "utf8");
       const gotos = [...builder.matchAll(/page\.goto\(`\$\{BASE\}([^`]*)`/g)].map((m) => m[1]);
-      const steps = (builder.match(/^cue\(/gm) || []).length, guarded = (builder.match(/await noFigure\(/g) || []).length;
-      ok(gotos.length === 1 && gotos[0] === "/start#phone" && steps >= 5 && guarded >= steps && !/addStyleTag|addInitScript|\.evaluate\([^)]*style/.test(builder), `the walkthrough records only /start's phone card and checks every step's frame for figures (${guarded} checks, ${steps} steps), never restyling the page`);
+      const steps = (builder.match(/^ *cue\(/gm) || []).length, guarded = (builder.match(/await noFigure\(/g) || []).length;
+      ok(gotos.join() === "/start#phone,/scene" && steps >= 5 && guarded >= steps && !/addStyleTag|addInitScript|\.evaluate\([^)]*style/.test(builder), `the walkthrough records /start's phone card, and a scene drawn in the script, and checks every step's frame for figures (${guarded} checks, ${steps} steps), never restyling the page`);
       const figure = /\$\s?\d|\b\d[\d,]*\+?\s+(?:tools?|routes?|packs?|sellers?)\b|\bfloor\b/i;
       ok(!figure.test(vtt) && !/tools page|Works on phone/i.test(vtt) && START_VIDEO.label === "Video of the phone steps on the Start here page", "the captions and the label name no count, price or floor figure and no other page");
       ok(/^WEBVTT\n/.test(vtt) && vtt.split("\n").filter((l) => l.includes(" --> ")).length >= 5 && !/\u2014/.test(vtt) && vtt.includes("Copy address") && vtt.includes(START_FIRST_ANSWER_PREFIX), "the captions describe each step (Copy address, the answer's prefix) with no em dash");

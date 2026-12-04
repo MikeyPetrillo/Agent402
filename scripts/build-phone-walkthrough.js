@@ -98,10 +98,10 @@ if (CREDITS) {
   await page.goto(`${BASE}/scene`); await wait(500);
   const show = (n) => page.locator(".b").nth(n).evaluate((e) => e.classList.add("on"));
   cue("Ask your AI app for a photo.");
-  await show(0); await wait(1900);
+  await show(0); await noFigure("the question"); await wait(1900);
   await show(1); await wait(2000);
   cue("It uses Agent402, and your card credits pay for it. The photo is AI-generated.");
-  await show(2); await wait(4600);
+  await show(2); await noFigure("the photo"); await wait(4600);
 } else {
   await glide('#phone .ml-code[data-name="the first prompt"]', "center"); await wait(900);
   cue("In the Claude app, copy and ask the test prompt.");
