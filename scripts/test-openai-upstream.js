@@ -229,6 +229,16 @@ try {
   const away = await run({ [OR]: reply(200, chatOR), [OA]: reply(200, chatOA) }, () => inPlace("CN", () => postOpenAi("chat/completions", { model: "gpt-6-luna", body: {}, timeoutMs: 1000 })));
   ok(away.err?.statusCode === 403 && calls.length === 0, "where OpenAI does not serve, neither route is called");
   process.env.HARDCAP_OPENAI_CALLS = "0";
+  // A run that settles first is refused by the day's ceiling before its payment.
+  const sf = await import("../src/settle-first.js");
+  for (const [why, fn] of [["llm", chat()], ["/v1/embeddings", () => tool(LLM_GATEWAY_TOOLS, "v1-embeddings")({ input: "hi", cache: false }, req)], ["embed", () => tool(EMBED_TOOLS, "embed")({ text: "hi" }, req)]]) {
+    const armed = {}; let settled = 0;
+    sf.setSettleFirstAmbient(() => armed);
+    sf.armSettleFirst(armed, { run: async () => { settled++; } });
+    const r = await run({ [OR]: reply(200, chatOR), [OA]: reply(200, chatOA) }, fn);
+    sf.setSettleFirstAmbient(null);
+    ok(r.err?.hardCap === true && settled === 0 && calls.length === 0, `${why}: past the day's ceiling a settle-first run is refused with nothing settled (${settled} settled, ${calls.length} calls)`);
+  }
   const c = await run({ [OR]: reply(200, chatOR) }, chat());
   ok(calls.length === 0 && c.err?.hardCap === true && c.err.statusCode === 503 && takeHardCap("openai") === false, "past the daily ceiling no call is made on either route");
 } finally { globalThis.fetch = realFetch; }

@@ -24,7 +24,8 @@ import { askDecisionOne, decisionOneEnabled, openRouterDecisionsEnabled, jevOpen
 import { capturePostHogGatewayUsage } from "../posthog.js";
 import { upstreamFetch, bodyUnderDeadline, withBudget, currentBudget, handlerBudgetMs, PAYMENT_WINDOW_BUDGET_MS, attributed, ATTRIBUTION, KIND } from "../upstream-deadline.js";
 import { noteJudgeBackend, noteJudgeWalk } from "../judge-timing.js";
-import { settleBeforeUpstream, isSettleFirstRefusal } from "../settle-first.js";
+import { settleBeforeUpstream, settleBeforeUpstreamHolding, isSettleFirstRefusal } from "../settle-first.js";
+import { hardCapHold } from "../upstream-hard-caps.js";
 import { notChargedHere } from "../not-charged.js";
 import { allowedModels, assertModelHere } from "../provider-regions.js";
 import { upstreamUserId } from "./llm-gateway-kit.js";
@@ -192,7 +193,7 @@ const openRouterBytes = (b, body) => decisionsRequestBytes(body, openRouterModel
 
 async function callLuna(request, fetchImpl = fetch) {
   assertModelHere(LUNA);
-  await settleBeforeUpstream();
+  await settleBeforeUpstreamHolding(hardCapHold("openai"));
   return post(LUNA_ENDPOINT, openaiKey(), request, fetchImpl, (j) => Array.isArray(j?.answers));
 }
 
