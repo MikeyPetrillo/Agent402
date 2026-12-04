@@ -56,6 +56,7 @@
 //                             A list that does not read refuses signing.
 import { createHash, createPrivateKey, createPublicKey, sign as edSign, verify as edVerify, randomUUID, randomBytes } from "node:crypto";
 import { gateMounted } from "./gate-mounts.js";
+import { postQuantumKeyDocument } from "./receipt-post-quantum.js";
 
 export const RECEIPT_HEADER = "Agent402-Receipt";
 export const RECEIPT_KEYS_PATH = "/.well-known/agent402-receipt-key.json";
@@ -186,6 +187,9 @@ export function receiptsServed() { return gateMounted("receiptSigner") && receip
 /** The published key document. */
 export function receiptKeyDocument(baseUrl = "") {
   const { keys } = receiptKeys();
+  // The second signature's keys stand apart (src/receipt-post-quantum.js), so
+  // `keys` holds only what every published verifier reads.
+  const postQuantum = postQuantumKeyDocument();
   return {
     document: "agent402-receipt-keys",
     version: RECEIPT_VERSION,
@@ -194,6 +198,7 @@ export function receiptKeyDocument(baseUrl = "") {
     format: "Compact JWS (RFC 7515), alg EdDSA (Ed25519); the protected header names the kid; the payload is the receipt record.",
     verify: `${baseUrl}${RECEIPT_VERIFY_PATH}`,
     keys: keys.map((k) => ({ kid: k.kid, kty: "OKP", crv: "Ed25519", alg: "EdDSA", use: "sig", x: k.x, status: k.status, validFrom: k.validFrom, validUntil: k.validUntil })),
+    ...(postQuantum ? { postQuantum } : {}),
   };
 }
 

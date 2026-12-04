@@ -2977,6 +2977,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       remember: (payload, h, requirements) => rememberHint(payload, { ...h, ...(needsOf(requirements) ? { needs: needsOf(requirements) } : {}) }),
       count: (network, reason, held) => toolFailureMonitor().noteFundingRefusal({ network, reason, held }),
     });
+    // The transaction's structure against this route's accept, off unless
+    // SVM_STRUCTURE_CHECK is set (src/svm-structure-check.js).
+    const { registerSvmStructureCheck } = await import("./svm-structure-check.js");
+    registerSvmStructureCheck(server, { remember: (payload, h) => rememberHint(payload, h) });
   }
   // A discounted request (src/returning-wallet.js) settles only for the
   // wallet the discount was given to: checked with the other hooks that can

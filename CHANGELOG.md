@@ -6,6 +6,18 @@ carries its own version on npm.
 
 ## v2.26.0 - 2026-12-05
 
+### 2026-12-05 (A second signature on receipts)
+Payments:
+- On a server that sets `RECEIPT_PQ_SIGNING_KEY`, the receipts it keeps carry a
+  second, post-quantum signature (ML-DSA-65), which `POST /api/receipts/verify`
+  answers beside its verdict. The receipt itself is unchanged.
+
+### 2026-12-05 (Solana payment check)
+Payments:
+- On a server that sets `SVM_STRUCTURE_CHECK=refuse`, a Solana transaction that
+  cannot pay the call is refused before it is sent for verification, and the
+  answer says what is wrong with it.
+
 ### 2026-12-05 (Second opinion)
 Tools:
 - `second-opinion` asks several companies' AI models one question and returns

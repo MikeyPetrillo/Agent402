@@ -7,6 +7,7 @@ paths:
   - "src/*settle*.js"
   - "src/hangup-*.js"
   - "src/receipt-signing.js"
+  - "src/receipt-post-quantum.js"
   - "src/replay-*.js"
   - "src/network-floors.js"
   - "src/paid-price.js"
@@ -34,6 +35,7 @@ paths:
   - "src/tempo-confirm.js"
   - "src/tempo-currencies.js"
   - "src/svm-funding-refusal.js"
+  - "src/svm-structure-check.js"
   - "src/avm-*.js"
   - "src/first-call-allowance.js"
   - "src/returning-wallet.js"
@@ -591,6 +593,13 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `POST /api/receipts/verify`; `verifyReceipt()` in the client package. The conformance `signedReceipt`
   cell reads `receiptsServed()` (key loaded AND signer mounted) and the rail being in `SIGNED_RAILS`;
   /trust and llms-full.txt offer receipts only under the same switch (`scripts/test-receipt-signing.js`).
+  *Second signature (off unless `RECEIPT_PQ_SIGNING_KEY`):* `src/receipt-post-quantum.js`, ML-DSA-65 by Node's
+  own crypto, over the receipt's payload as a detached JWS. 3,309 bytes (about 4,500 characters), so it is never put
+  in a header: it is made when a receipt is kept (`src/receipt-store.js`, column `second_signature` in the
+  receipt's own row), answered as `postQuantum` by `POST /api/receipts/verify` and as `postQuantumSignature`
+  by `GET /api/receipt/<token>`; a receipt the store does not keep has none (`postQuantum: null`). Never sign
+  a receipt a caller submits: its Ed25519 signature may be the forged one. `valid` and the document's `keys`
+  never read it (`scripts/test-receipt-post-quantum.js`).
 - **Signed offers (off unless `OFFER_SIGNING_KEY`):** `src/offer-signing.js`. The key is a sibling of
   the receipt key in the same format (PKCS8 Ed25519 PEM, base64, one line) with `OFFER_SIGNING_KEY_ID`,
   `OFFER_SIGNING_KEY_VALID_FROM` and `OFFER_RETIRED_KEYS` for rotation; an unusable setting is logged
@@ -832,6 +841,14 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   configurable-account vouchers, reusable challenges, the HEAD bootstrap, a server-started idle
   close (a channel has no expiry; the payer closes it, through this server or on chain). Suites:
   `scripts/test-mpp-sessions.js` (also on Postgres and Redis) and `scripts/test-mpp-sessions-server.js`.
+- **Solana structure check (off unless `SVM_STRUCTURE_CHECK`):** `src/svm-structure-check.js`, a beforeVerify
+  hook after the funding hold. `observe` counts payments whose own bytes prove they cannot settle here (no
+  transfer, none to our token account, under the price, a transfer its owner did not sign) and changes nothing;
+  `refuse` also answers them 402 `invalid_svm_payment_structure`. Whatever the bytes do not decide passes to the
+  facilitator (unparsed, a program it does not know, as a smart wallet's, a lookup table, an overpayment). Counts:
+  `svmStructure` on `/__operator/perf.json`; `disagreed` (named here, verified there) must read 0 over real traffic
+  before `refuse` is set. A rule added to it needs a shape in `scripts/test-svm-structure-check.js` that the
+  reference facilitator judges the same way.
 - **Solana funding refusals:** `src/svm-funding-refusal.js` words a Solana verify refused for no USDC
   account or too little USDC (`retry: fund-wallet`, Retry-After `SVM_FUNDING_RETRY_AFTER_S`, default 300)
   and, after `SVM_FUNDING_HOLD_AFTER` (3) such refusals per wallet and source account in

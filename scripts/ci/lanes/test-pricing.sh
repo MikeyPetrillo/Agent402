@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (108 scripts, one process each)
+# @step 1: Offline suites (109 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -120,6 +120,8 @@ t node scripts/test-verify-hint-live.js
 t node scripts/test-replay-release-at-end.js
 # A Solana wallet with no USDC account or too little USDC is told to fund it
 t node scripts/test-svm-funding-refusal.js
+# The Solana structure check: every client shape the reference facilitator verifies reads null, only what cannot settle is named, and observe serves every payment (boots paid servers - offline)
+t node scripts/test-svm-structure-check.js
 # A top paying buyer's failed paid calls raise topBuyerFailures within minutes, word only in public
 t node scripts/test-top-buyer-failures.js
 # Buyer scorecard: monthly outside wallets, returning and multi-day wallets, calls and USD by network from the sales ledger; our wallets and test traffic left out, "<3" buckets, no

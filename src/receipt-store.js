@@ -35,6 +35,11 @@
 // held in memory, so a fetch right after the stream ends finds its receipt
 // before a queued database write lands.
 //
+// With a post-quantum key set (src/receipt-post-quantum.js) each kept receipt's
+// second signature is made here, after the answer was sent, and kept in the
+// receipt's own row (`second_signature`), so one retention, one size bound and
+// one deletion cover both. Null without a key.
+//
 // Bounded: a row is deleted RECEIPT_STORE_DAYS after it was issued (default
 // 400, so a year's report and a month of slack), and past
 // RECEIPT_STORE_MAX_ROWS (default 2,000,000) the oldest go first. The sweep
@@ -50,6 +55,7 @@ import { join } from "node:path";
 import { stateDbEnabled, stateDbSchema, stateQuery, withSchemaLock, leased } from "./state-db.js";
 import { normalizePayerAddress } from "./payer.js";
 import { enableWal } from "./sqlite-wal.js";
+import { signPostQuantum, RECEIPT_PQ_MAX_CHARS } from "./receipt-post-quantum.js";
 
 const DAY_MS = 86_400_000;
 const intEnv = (name, dflt, lo, hi) => {
@@ -94,7 +100,8 @@ CREATE TABLE IF NOT EXISTS issued_receipts (
   settlement  TEXT,
   slug        TEXT,
   replay      INTEGER NOT NULL DEFAULT 0,
-  jws         TEXT    NOT NULL
+  jws         TEXT    NOT NULL,
+  second_signature TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_issued_receipts_payer ON issued_receipts (payer, ts);
 CREATE INDEX IF NOT EXISTS idx_issued_receipts_settlement ON issued_receipts (settlement);
@@ -103,10 +110,15 @@ CREATE TABLE IF NOT EXISTS streamed_receipts (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   fetch_key   TEXT    NOT NULL UNIQUE,
   ts          INTEGER NOT NULL,
-  jws         TEXT    NOT NULL
+  jws         TEXT    NOT NULL,
+  second_signature TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_streamed_receipts_ts ON streamed_receipts (ts);
 `);
+  // A file an earlier build wrote gains the column; its rows read null.
+  for (const t of ["issued_receipts", "streamed_receipts"]) {
+    if (!db.prepare(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'second_signature'`).get()) db.exec(`ALTER TABLE ${t} ADD COLUMN second_signature TEXT`);
+  }
   fileDb = db;
   return db;
 }
@@ -132,6 +144,11 @@ function pgTable() {
       await c.query(`CREATE INDEX IF NOT EXISTS issued_receipts_ts_idx ON ${T()} (ts)`);
       await c.query(`CREATE TABLE IF NOT EXISTS ${S()} (id BIGSERIAL PRIMARY KEY, fetch_key TEXT NOT NULL UNIQUE, ts BIGINT NOT NULL, jws TEXT NOT NULL)`);
       await c.query(`CREATE INDEX IF NOT EXISTS streamed_receipts_ts_idx ON ${S()} (ts)`);
+      // Asked first: ALTER TABLE takes an exclusive lock even when the column is there.
+      for (const t of ["issued_receipts", "streamed_receipts"]) {
+        const has = await c.query("SELECT 1 FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = 'second_signature'", [stateDbSchema(), t]);
+        if (!has.rowCount) await c.query(`ALTER TABLE ${stateDbSchema()}.${t} ADD COLUMN IF NOT EXISTS second_signature TEXT`);
+      }
     }).catch((e) => { pgReady = null; throw e; });
   }
   return pgReady;
@@ -177,11 +194,11 @@ async function pgInsert(rows) {
   await pgTable();
   const vals = [];
   const ph = rows.map((r, i) => {
-    vals.push(r.receipt_id, r.ts, r.payer, r.rail, r.settlement, r.slug, r.replay, r.jws);
-    const b = i * 8;
-    return `($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8})`;
+    vals.push(r.receipt_id, r.ts, r.payer, r.rail, r.settlement, r.slug, r.replay, r.jws, r.second ?? null);
+    const b = i * 9;
+    return `($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8},$${b + 9})`;
   });
-  await stateQuery(`INSERT INTO ${T()} (receipt_id, ts, payer, rail, settlement, slug, replay, jws) VALUES ${ph.join(",")} ON CONFLICT (receipt_id) DO NOTHING`, vals, { idempotent: true });
+  await stateQuery(`INSERT INTO ${T()} (receipt_id, ts, payer, rail, settlement, slug, replay, jws, second_signature) VALUES ${ph.join(",")} ON CONFLICT (receipt_id) DO NOTHING`, vals, { idempotent: true });
 }
 function drain() {
   if (draining) return draining;
@@ -216,9 +233,10 @@ export function storeIssuedReceipt(jws, record) {
   try {
     const row = issuedReceiptRow(jws, record);
     if (!row) { counters.skipped++; return USE_PG ? Promise.resolve(false) : false; }
+    row.second = signPostQuantum(jws);
     if (USE_PG) { enqueue(row); return drain(); }
-    file().prepare("INSERT OR IGNORE INTO issued_receipts (receipt_id, ts, payer, rail, settlement, slug, replay, jws) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(row.receipt_id, row.ts, row.payer, row.rail, row.settlement, row.slug, row.replay ? 1 : 0, row.jws);
+    file().prepare("INSERT OR IGNORE INTO issued_receipts (receipt_id, ts, payer, rail, settlement, slug, replay, jws, second_signature) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(row.receipt_id, row.ts, row.payer, row.rail, row.settlement, row.slug, row.replay ? 1 : 0, row.jws, row.second);
     counters.stored++;
     return true;
   } catch (e) {
@@ -279,6 +297,27 @@ export async function receiptsForSettlements(payer, settlements) {
   return out;
 }
 
+/**
+ * The second signature kept with this exact receipt, or null. Looked up by
+ * the receipt's id and answered only when the kept receipt is the one given,
+ * so a caller reads nothing it does not already hold. Throws when the
+ * database does not answer.
+ */
+export async function secondSignatureOf(jws) {
+  if (typeof jws !== "string" || jws.length > JWS_MAX || !JWS_RE.test(jws)) return null;
+  let id = null;
+  try { id = cap(JSON.parse(Buffer.from(jws.split(".")[1], "base64url").toString("utf8"))?.id); } catch { return null; }
+  if (!id) return null;
+  const queued = pending.find((r) => r.receipt_id === id);
+  let row = queued ? { jws: queued.jws, second_signature: queued.second } : null;
+  if (!row && USE_PG) {
+    await pgTable();
+    row = (await stateQuery(`SELECT jws, second_signature FROM ${T()} WHERE receipt_id = $1`, [id])).rows[0];
+  } else if (!row) row = file().prepare("SELECT jws, second_signature FROM issued_receipts WHERE receipt_id = ?").get(id);
+  const sig = row && row.jws === jws ? row.second_signature : null;
+  return typeof sig === "string" && sig.length <= RECEIPT_PQ_MAX_CHARS ? sig : null;
+}
+
 // The newest streamed receipts, by key, in insertion order (a bounded map).
 const recentStreamed = new Map();
 function remember(key, row) {
@@ -300,14 +339,14 @@ export function storeStreamedReceipt(key, jws, record, now = Date.now()) {
   try {
     if (!FETCH_KEY_RE.test(String(key ?? "")) || typeof jws !== "string" || jws.length > JWS_MAX || !JWS_RE.test(jws)) return USE_PG ? Promise.resolve(false) : false;
     const iat = Date.parse(record?.iat);
-    const row = { ts: Number.isFinite(iat) ? iat : now, jws };
+    const row = { ts: Number.isFinite(iat) ? iat : now, jws, second: signPostQuantum(jws) };
     if (!recentStreamed.has(key)) remember(key, row);
     if (USE_PG) {
-      return pgTable().then(() => stateQuery(`INSERT INTO ${S()} (fetch_key, ts, jws) VALUES ($1, $2, $3) ON CONFLICT (fetch_key) DO NOTHING`, [key, row.ts, jws], { idempotent: true }))
+      return pgTable().then(() => stateQuery(`INSERT INTO ${S()} (fetch_key, ts, jws, second_signature) VALUES ($1, $2, $3, $4) ON CONFLICT (fetch_key) DO NOTHING`, [key, row.ts, jws, row.second], { idempotent: true }))
         .then(() => { streamedCounters.stored++; return true; })
         .catch((e) => { streamedCounters.failed++; console.warn(`[receipt-store] streamed receipt not kept (${String(e?.message || e).slice(0, 120)})`); return false; });
     }
-    file().prepare("INSERT OR IGNORE INTO streamed_receipts (fetch_key, ts, jws) VALUES (?, ?, ?)").run(key, row.ts, jws);
+    file().prepare("INSERT OR IGNORE INTO streamed_receipts (fetch_key, ts, jws, second_signature) VALUES (?, ?, ?, ?)").run(key, row.ts, jws, row.second);
     streamedCounters.stored++;
     return true;
   } catch (e) {
@@ -330,18 +369,22 @@ export function keepStreamedReceiptOnFinalOk(key, jws, record, _req, res, keep =
 }
 /** The receipt kept under `key`, or null (unknown, aged out, or not a key). */
 export async function streamedReceipt(key, now = Date.now()) {
+  return (await streamedReceiptRow(key, now))?.jws ?? null;
+}
+/** The same read with the second signature kept beside it: { jws, secondSignature }, or null. */
+export async function streamedReceiptRow(key, now = Date.now()) {
   if (!FETCH_KEY_RE.test(String(key ?? ""))) return null;
   const cutoff = now - RECEIPT_FETCH_DAYS * DAY_MS;
   const hit = recentStreamed.get(key);
-  if (hit) return hit.ts >= cutoff ? hit.jws : null;
+  if (hit) return hit.ts >= cutoff ? { jws: hit.jws, secondSignature: hit.second ?? null } : null;
   let row;
   if (USE_PG) {
     await pgTable();
-    row = (await stateQuery(`SELECT ts, jws FROM ${S()} WHERE fetch_key = $1`, [key])).rows[0];
+    row = (await stateQuery(`SELECT ts, jws, second_signature FROM ${S()} WHERE fetch_key = $1`, [key])).rows[0];
   } else {
-    row = file().prepare("SELECT ts, jws FROM streamed_receipts WHERE fetch_key = ?").get(key);
+    row = file().prepare("SELECT ts, jws, second_signature FROM streamed_receipts WHERE fetch_key = ?").get(key);
   }
-  return row && Number(row.ts) >= cutoff ? row.jws : null;
+  return row && Number(row.ts) >= cutoff ? { jws: row.jws, secondSignature: row.second_signature ?? null } : null;
 }
 
 /** Delete what is past the retention or the row bound. Exported for tests. */
