@@ -37,6 +37,7 @@ import { evmActivityStoreEnabled, evmActivityMaxWallets, EVM_ACTIVITY_KEEP_DAYS 
 import { oneHopPublicBounds } from "./sanctions-screen.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { providerRegionsEnabled } from "./provider-regions.js";
+import { lightningAnyEnabled } from "./lightning-config.js";
 import { deliveryGuaranteeOn } from "./delivery-guarantee.js";
 import { endedRecordRetentionPublic, offerRetentionPublic } from "./mpp-subscription-retention.js";
 import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
@@ -366,7 +367,7 @@ so every claim below is verifiable in code.</p>
   and for refunding a call that was charged but failed.${deliveryGuaranteeOn() ? " When an outside seller was paid and answered nothing, the buyer may not be charged; to limit that, we keep keyed digests of the request, the paying wallet and the payment for up to seven days, and running totals for the seller." : ""} For tax records each sale in that ledger also keeps the
   buyer's country and first-level region (such as a US state): for a wallet payment, as the network that carries our
   traffic reports them for the request; for a card or credits sale, from the billing address. Never the IP address,
-  city or postal code.  The public <a href="/scorecard">buyer scorecard</a> is computed from that ledger and publishes monthly
+  city or postal code.${String(process.env.TEMPO_SESSION_OPERATOR_KEY || "").trim() ? " When you pay from a deposit (an MPP session), we keep the channel's record with our accounting records: the paying wallet, the deposit, the payments you signed and what was used." : ""}${lightningAnyEnabled() ? " For a Lightning payment we keep with our accounting records the invoice, its amount and times, the route it paid for, a hash of the request and, if you claim a refund, the invoice you give for it." : ""}  The public <a href="/scorecard">buyer scorecard</a> is computed from that ledger and publishes monthly
   counts only (paying wallets, returning wallets, settled payments and amounts by chain), never a wallet
   address; a count under 3 reads "&lt;3", and a month with fewer than 3 wallets is withheld.${scorecardPublishesTx() ? " It also links a few sample settlement transactions on public block explorers, which show the paying wallet on chain." : ""}</li>${solanaActivityStoreEnabled() ? `
   <li><b>Solana wallet activity.</b> To draw a Solana wallet's 30-day activity on its chain page, we read the payments that
