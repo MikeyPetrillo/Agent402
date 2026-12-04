@@ -867,7 +867,7 @@ export const CRAWL_TOOLS = [
           excludePatterns: { type: "array", items: { type: "string" }, description: "Links whose URL contains any of these substrings are not followed (max 20)" },
           format: { type: "string", enum: ["markdown", "text"], description: "Page content format (default markdown)" },
           maxCharsPerPage: { type: "integer", description: "Cap on content characters per page, 200-20000 (default 8000)" },
-          cursor: { type: "string", maxLength: CURSOR_MAX_CHARS, description: "The cursor an earlier call returned for the same url: this call reads the next pages, with that call's settings unless you send others. Nothing is stored, and each call is charged on its own" },
+          cursor: { type: "string", description: "The cursor an earlier call returned for the same url: this call reads the next pages, with that call's settings unless you send others. Nothing is stored, and each call is charged on its own" },
         },
         required: ["url"],
       },
