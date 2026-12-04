@@ -30,7 +30,7 @@ import { decodePaymentHeader } from "../payment-header.js";
 import { maySpend, noteSpend, adjustSpend, reserveSpend, resolveSpend } from "../external-spend-guard.js";
 import { spendRefusalFields, spendRuleOf } from "../refusal-reason.js";
 import { FILLER_TERMS } from "../query-terms.js";
-import { nonEvmPayerFromRequest } from "../non-evm-payer.js";
+import { nonEvmPayerFromRequest, provenPayerOf } from "../non-evm-payer.js";
 import { ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2 } from "../avm-network.js";
 import { findTools } from "../find.js";
 import { capabilityGap, gapNamedBy, capabilityGapLabel, handOffGap, handOffFamilyOf } from "../capability-gaps.js";
@@ -570,7 +570,7 @@ export function noteRouterRun(req, patch) {
   } catch { /* a note never changes a payment */ }
 }
 
-export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TIERS[0], resolveExternal = null, payExternal = null, externalEnabled = () => false, externalChains = () => ["base"], spendingWalletStatus = cachedSpendingWalletStatus, recordPurchase = recordRouterPurchase, retractPurchase = retractRouterPurchase, signPurchase = null, judgePeople = judgePeopleData }) {
+export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TIERS[0], resolveExternal = null, payExternal = null, externalEnabled = () => false, externalChains = () => ["base"], spendingWalletStatus = cachedSpendingWalletStatus, recordPurchase = recordRouterPurchase, retractPurchase = retractRouterPurchase, signPurchase = null, judgePeople = judgePeopleData, provenPayer = provenPayerOf }) {
   const EXEC_PRICE_USD = tier.execPriceUsd;
   const UNDERLYING_MAX_USD = tier.underlyingMaxUsd;
   const routeSuffix = tier.slug.replace("route-execute", "");
@@ -1346,7 +1346,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               const spentUsd = paid.quote ? paid.quote.usd : extUsd;
               const paidTo = paid.paidTo || signedPurchase?.payTo || null;
               const verdict = await absorbUselessAnswer({
-                seller: ext.seller, payTo: paidTo, payer: spendPayer, usd: spentUsd, why,
+                seller: ext.seller, payTo: paidTo, payer: await provenPayer(req), usd: spentUsd, why,
                 evidence: guaranteeEvidence({ ext, chain, paidTo, inbound: paid.sellerInbound }),
                 input: `${extMethod} ${extUrl} ${extBody === undefined ? "" : JSON.stringify(extBody)}`,
               });

@@ -100,12 +100,13 @@ let seq = 0;
 const reqOn = (rail, over = {}) => ({ ip: `198.51.100.${++seq % 250}`, headers: {}, ...(RAILS[rail].req || { header: (n) => (n === "payment-signature" ? Buffer.from(JSON.stringify({ network: RAILS[rail].network, payload: {} })).toString("base64") : undefined) }), ...over });
 const cand = (rail, n, over = {}) => ({ seller: `https://s${n}.example`, slug: "x", url: `https://s${n}.example/x`, route: "/x", method: "POST", price: "$0.03", networks: [RAILS[rail].network], evidenceWallets: [RAILS[rail].payTo], ...RAILS[rail].ext, ...over });
 const PLUS = EXEC_TIERS.find((t) => t.slug === "route-execute-mid");
+const buyerOf = (req) => `buyer-${req.ip}`; // the wallet each request's payment proved (its own suite reads real ones: -paid.js)
 /** One router purchase; `result` is what each paid seller answers. */
 async function buy({ rail = "base", list, result, req = reqOn(rail), usd = 0.03, paid = {}, params = {}, earned = 10 }) {
   const pays = [];
-  if (earned && process.env.DELIVERY_GUARANTEE === "on") for (const c of list) await fundSeller({ seller: c.seller, payTo: paid.paidTo || RAILS[rail].payTo }, earned);
+  if (earned && process.env.DELIVERY_GUARANTEE === "on") for (const c of list) await fundSeller({ seller: c.seller, payTo: paid.paidTo || RAILS[rail].payTo, payer: buyerOf(req) }, earned);
   const tool = buildRouteExecuteTool({
-    getCatalog: () => ({}), tier: PLUS, externalEnabled: () => true, externalChains: () => [rail], spendingWalletStatus: () => null, judgePeople: async () => null, recordPurchase: () => true,
+    getCatalog: () => ({}), tier: PLUS, externalEnabled: () => true, externalChains: () => [rail], spendingWalletStatus: () => null, judgePeople: async () => null, recordPurchase: () => true, provenPayer: async (r) => buyerOf(r),
     resolveExternal: async () => list,
     payExternal: async (url) => { pays.push(url); return { result: typeof result === "function" ? result(url) : result, quote: { usd }, receipt: { transaction: "0xab" }, paidTo: RAILS[rail].payTo, ...(RAILS[rail].inbound ? { sellerInbound: RAILS[rail].inbound } : {}), ...paid }; },
   });
@@ -155,7 +156,7 @@ for (const [m, over, extra] of [
   const good = await buy({ list: [cand("base", 1)], result: { price: 1 }, earned: 0 });
   const note = good.req.__routerRun;
   ok(note.paidTo === EVM && note.sellerPaid === true && note.spentUsd === 0.03, `a delivered purchase notes the wallet paid and the price (${show(note)})`);
-  ok(await G.creditSettledSale({ run: note, paidUsd: 0.12, listUsd: 0.12, tx: "0x77" }) === true, "and that note is a sale the fund takes");
+  ok(await G.creditSettledSale({ run: note, payer: "b", paidUsd: 0.12, listUsd: 0.12, tx: "0x77" }) === true, "and that note is a sale the fund takes");
 }
 { // A request that carries no payment is owed no guarantee.
   await clear();
@@ -205,7 +206,7 @@ for (const [m, over, extra] of [
   const pays = [];
   let answer = JUNK;
   const router = buildRouteExecuteTool({
-    getCatalog: () => ({}), tier: EXEC_TIERS.find((t) => t.slug === "route-execute-pro"), externalEnabled: () => true, externalChains: () => ["base"], spendingWalletStatus: () => null, judgePeople: async () => null, recordPurchase: () => true,
+    getCatalog: () => ({}), tier: EXEC_TIERS.find((t) => t.slug === "route-execute-pro"), externalEnabled: () => true, externalChains: () => ["base"], spendingWalletStatus: () => null, judgePeople: async () => null, recordPurchase: () => true, provenPayer: async () => "planner",
     resolveExternal: async (_t, { onlyUrl }) => [cand("base", 1, { seller: new URL(onlyUrl).origin, url: onlyUrl })],
     payExternal: async (url) => { pays.push(url); return { result: answer, quote: { usd: 0.03 }, receipt: { transaction: "0xab" }, paidTo: EVM }; },
   });
@@ -223,7 +224,7 @@ for (const [m, over, extra] of [
     return { ...r, req, credit: ledger.creditState(c.token).state };
   };
   const step = (n, tool, fallbacks = []) => ({ step: n, purpose: "x", tool, fallbacks, dependsOn: [] });
-  for (const n of [1, 3]) await fundSeller({ seller: `https://d${n}.example`, payTo: EVM });
+  for (const n of [1, 3]) await fundSeller({ seller: `https://d${n}.example`, payTo: EVM, payer: "planner" });
   const part = await run("dPart", [step(1, ext(1), [ext(2)]), step(2, t("own"))]);
   const a = part.out?.steps?.[0]?.attempts?.[0];
   ok(part.out?.status === "partial" && pays.length === 1 && a?.notCharged === true && a.bookedUsd === 0.03, `a useless leg fails its step, no fallback is paid, and what was paid is on the attempt (${show(part.out?.steps?.[0] || part.e?.message)})`);

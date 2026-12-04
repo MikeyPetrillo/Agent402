@@ -622,7 +622,7 @@ import { databasesStatus } from "./db-status.js";
 import { initWithRetry } from "./db-init-retry.js";
 import { railOf, outcomeRailOf } from "./payment-rail.js";
 import { noteVerifiedPaidOutcome, errorTextOf, attributionTextOf, refusalClassOf, topBuyerFailuresStatus, startTopBuyerRefresh, topRefreshMs, isWatchedTopBuyer, onchainSqlBusyStatus, SQL_BUSY_KIND } from "./top-buyer-failures.js";
-import { nonEvmPayerFromRequest } from "./non-evm-payer.js";
+import { nonEvmPayerFromRequest, provenPayerOf } from "./non-evm-payer.js";
 import { captureServerException } from "./posthog-observability.js";
 import { webBotAuthEnabled, createWebBotAuth } from "./web-bot-auth.js";
 import { configureWalletSignIn, mountWalletSignIn, resolveRouteIdentity, memoryScopeOf } from "./wallet-sign-in.js";
@@ -13014,10 +13014,11 @@ app.use((req, res, next) => {
             // What the sale earned funds the delivery guarantee of that seller
             // (src/delivery-guarantee.js). Never our own purchase, nor one whose payer nothing proved.
             if (charged && payer && !isSyntheticRequest(req) && !isOwnWallet(payer)) {
-              void creditSettledSale({
+              const sale = {
                 run, listUsd: settledPriceUsd(def, req, res), paidUsd: x402Path ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network) : settledPriceUsd(def, req, res),
                 tx: req.tempoSettled ? (tempoPushHashOf(req) || tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt"))) : txFromPaymentResponse(settleReceipt),
-              }).catch(() => {});
+              };
+              void provenPayerOf(req).then((buyer) => creditSettledSale({ ...sale, payer: buyer })).catch(() => {});
             }
           };
           if (charged) whenTempoLedgerPayerKnown(req, "router-calls", book); else setImmediate(contained("router-call-book", book));

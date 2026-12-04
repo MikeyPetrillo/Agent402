@@ -350,7 +350,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `DELIVERY_GUARANTEE` | on lets the router bear the price of an outside answer it paid for that was not usable, inside the limits below and out of what that seller's own sales earned. Any other value is off. |  | `src/delivery-guarantee.js` |
+| `DELIVERY_GUARANTEE` | on lets the router bear the price of an outside answer it paid for that was not usable, inside the limits below and out of what that seller's sales and that buyer's purchases earned. Any other value is off. |  | `src/delivery-guarantee.js` |
 | `DELIVERY_GUARANTEE_ANSWER_MAX_USD` | The highest seller price one unusable answer may cost this server, in USD; a dearer one is delivered and charged. | not listed | `src/delivery-guarantee.js` |
 | `DELIVERY_GUARANTEE_BUYER_DAY_USD` | The most the delivery guarantee bears for one buyer in any 24 hours, in USD. | not listed | `src/delivery-guarantee.js` |
 | `DELIVERY_GUARANTEE_DAY_USD` | The most the delivery guarantee bears for everyone together in any 24 hours, in USD. | not listed | `src/delivery-guarantee.js` |

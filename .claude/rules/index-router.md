@@ -380,7 +380,8 @@ Loaded when an index, discovery, router or buyer file is read.
   (`guaranteeEvidence`; the unproven lane is out), up to `DELIVERY_GUARANTEE_ANSWER_MAX_USD` each, inside
   rolling 24-hour limits for the service, the seller host, the payout wallet and the buyer, and out of THE
   FUND: what a seller host and payout wallet together had absorbed, over all time, stays at or below
-  `FUND_SHARE` of what reselling them earned on sales whose buyer payment settled (`creditSettledSale`, called beside
+  `FUND_SHARE` of what reselling them earned on sales whose buyer payment settled, and so does what the
+  buyer (`provenPayerOf`) had absorbed against its own purchases (`creditSettledSale`, called beside
   the router-call record; a payment later owed back is taken off by `uncreditSale`, through `onRefundOwed`).
   Coverage starts from zero. All of it is one atomic state document. Otherwise
   the answer is delivered and charged as before; no buyer is refused for it, and an absorbed answer counts
