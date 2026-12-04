@@ -105,6 +105,14 @@ const ENTRIES = [
     items: ["MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, an app signed in at /mcp/credits sees `second.opinion` by name."],
   },
   {
+    date: "2026-12-05",
+    title: "Reusable media and a launch check",
+    items: [
+      "Tools: New: `licensed-media-search` finds photos and videos on Wikimedia Commons and returns each with its license, author and a credit line to paste.",
+      "Tools: New: `launch-check` reads a website before it goes live and answers ready true or false, with each check, what was found and how to fix it.",
+    ],
+  },
+  {
     date: "2026-12-04",
     title: "Where an AI company does not serve",
     items: [

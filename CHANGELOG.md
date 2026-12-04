@@ -6,6 +6,13 @@ carries its own version on npm.
 
 ## v2.26.0 - 2026-12-05
 
+### 2026-12-05 (Reusable media and a launch check)
+Tools:
+- New: `licensed-media-search` finds photos and videos on Wikimedia Commons and
+  returns each with its license, author and a credit line to paste.
+- New: `launch-check` reads a website before it goes live and answers ready true
+  or false, with each check, what was found and how to fix it.
+
 ### 2026-12-05 (A second signature on receipts)
 Payments:
 - On a server that sets `RECEIPT_PQ_SIGNING_KEY`, the receipts it keeps carry a
