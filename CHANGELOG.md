@@ -6,10 +6,12 @@ carries its own version on npm.
 
 ## Unreleased
 
-### 2026-12-05 (Find media you can reuse)
+### 2026-12-05 (Reusable media and a launch check)
 Tools:
 - New: `licensed-media-search` finds photos and videos on Wikimedia Commons and
   returns each with its license, author and a credit line to paste.
+- New: `launch-check` reads a website before it goes live and answers ready true
+  or false, with each check, what was found and how to fix it.
 
 ## v2.25.0 - 2026-12-04
 

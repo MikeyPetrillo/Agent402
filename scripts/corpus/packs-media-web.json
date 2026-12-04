@@ -1540,6 +1540,18 @@
       "name": "a search with no file answers an empty, complete list",
       "input": { "q": "zzqx no such picture 7731" },
       "expect": { "equals": { "complete": true, "returned": 0 }, "empty": ["files"] }
+    },
+    {
+      "slug": "launch-check",
+      "name": "a bare page: no canonical link, description or share card, and it says so",
+      "input": { "url": "example.com" },
+      "expect": { "equals": { "url": "https://example.com/", "checks[0].id": "answers" }, "populated": ["summary.warnings", "checks[0].found"] }
+    },
+    {
+      "slug": "launch-check",
+      "name": "a missing url is a 400",
+      "input": {},
+      "expect": { "status": 400, "matches": { "error": "url" } }
     }
   ]
 }

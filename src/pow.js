@@ -361,6 +361,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   "lei-lookup", "wikidata-entity", "github-repo", "favicon-grab", "name-records",
   // Licensed media kit: a Wikimedia Commons search.
   "licensed-media-search",
+  // Launch check: reads the site the caller names.
+  "launch-check",
   // Web-content kit: arbitrary caller feed URLs (feed-parse) and
   // redirect-chain following against arbitrary caller URLs (unshorten-url),
   // both egress. archive-snapshot builds its Wayback Machine link here with no

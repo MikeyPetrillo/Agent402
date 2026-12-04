@@ -74,9 +74,10 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 const ENTRIES = [
   {
     date: "2026-12-05",
-    title: "Find media you can reuse",
+    title: "Reusable media and a launch check",
     items: [
       "Tools: New: `licensed-media-search` finds photos and videos on Wikimedia Commons and returns each with its license, author and a credit line to paste.",
+      "Tools: New: `launch-check` reads a website before it goes live and answers ready true or false, with each check, what was found and how to fix it.",
     ],
   },
   {
