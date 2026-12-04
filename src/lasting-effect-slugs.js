@@ -15,6 +15,8 @@ const LASTING_EFFECT_SLUGS = new Set([
   "decide-execute",
   // A registration that is kept and later delivered to (src/price-webhooks.js).
   "price-webhook",
+  // An alert that is kept and later delivered to (src/coin-alerts.js).
+  "coin-alert",
   // A browser session stays open after the answer, and a step's click or
   // submit acts on the remote site (src/tools/browser-session.js).
   "browser-session",

@@ -74,12 +74,13 @@ const settleHookOf = (req) => {
 
 export function makePriceWebhookHandler(deps = {}) {
   const store = deps.store || priceWebhooks;
+  const pick = deps.pick || ((b) => ({ url: b.url, slugs: b.slugs })); // what the store reads of the input
   return async (input, req) => {
     const body = input && typeof input === "object" ? input : {};
     const opts = { known: (deps.known || knownSlugs)(), registrant: await (deps.registrantOf || registrantOf)(req) };
     const onSettled = settleHookOf(req);
-    if (!onSettled) return store().register({ url: body.url, slugs: body.slugs }, opts);
-    const { answer, settle } = await store().registerPending({ url: body.url, slugs: body.slugs }, opts);
+    if (!onSettled) return store().register(pick(body), opts);
+    const { answer, settle } = await store().registerPending(pick(body), opts);
     // Kept only when the FINAL response is a settled 200 (settlement runs after this handler).
     onSettled((settledOk) => { Promise.resolve(settle(settledOk === true)).catch(() => {}); });
     return answer;

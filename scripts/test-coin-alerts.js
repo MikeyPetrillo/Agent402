@@ -1,0 +1,193 @@
+#!/usr/bin/env node
+// Coin price alerts (src/coin-alerts.js, POST /api/coin-alert), offline: the
+// store with an injected clock, price source, sender and URL check; the real
+// fetch guard for private targets; the listing switch; and FREE_MODE boots with
+// and without the source's key. The shared store's own rules (caps, settling,
+// the delivery turn) are scripts/test-price-webhooks.js.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createJsonDocument } from "../src/json-document.js";
+import { createCoinAlerts, CHECK_EVERY_MS, SLOW_EVERY_MS, DARK_MS, MAX_COINS, CANCEL_PATH, EVENT_CROSSED } from "../src/coin-alerts.js";
+import { verifySignature, SIGNATURE_HEADER, DELIVERY_HEADER, RETRY_DELAYS_MS } from "../src/price-webhooks.js";
+import { coinAlertsEnabled, coinAlertsRun, COIN_ALERT_DAYS, COIN_ALERT_SLUG } from "../src/coin-alert-switch.js";
+import { COIN_ALERT_TOOLS } from "../src/tools/coin-alert-kit.js";
+import { makePriceWebhookHandler } from "../src/tools/price-webhook-kit.js";
+import { cgTake, resetCgRateLimit } from "../src/tools/coingecko-rate.js";
+import { hasLastingEffect } from "../src/lasting-effect-slugs.js";
+import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
+
+let pass = 0;
+const ok = (c, m) => { assert.ok(c, m); pass++; };
+const eq = (a, b, m) => { assert.deepEqual(a, b, m); pass++; };
+const refuses = async (fn, status, re, m) => {
+  let err = null; try { await fn(); } catch (e) { err = e; }
+  ok(err?.statusCode === status && re.test(err.message), `${m} (${err ? `${err.statusCode} ${err.message}` : "no refusal"})`);
+};
+const dir = mkdtempSync(join(tmpdir(), "coin-alerts-"));
+const KEY = "a-signing-key-for-the-test";
+const URL1 = "https://hooks.buyer.test/h";
+let n = 0;
+function rig({ status = () => 200, ...rest } = {}) {
+  const file = join(dir, `s${++n}.json`);
+  const real = createJsonDocument({ name: null, file, log: () => {} });
+  const r = { clock: { t: Date.UTC(2026, 11, 5, 12) }, sent: [], reads: [], usd: { bitcoin: 90_000 }, down: false, downWrites: false, source: null, file };
+  const doc = { read: async (o) => (r.down ? { ok: false } : real.read(o)), update: async (...a) => (r.down || r.downWrites ? { ok: false } : real.update(...a)) };
+  r.make = () => createCoinAlerts({
+    doc, now: () => r.clock.t, env: { PRICE_WEBHOOK_SIGNING_KEY: KEY }, baseUrl: () => "https://tools.test", log: () => {}, deliveriesOn: () => true, settleRetryDelaysMs: [], attemptTimeoutMs: 200,
+    checkUrl: async () => {}, send: async (url, init) => { r.sent.push({ url, ...init }); return status(r.sent.length); },
+    read: async (ids) => { r.reads.push(ids); if (r.source) return r.source(ids); return Object.fromEntries(ids.filter((i) => i in r.usd).map((i) => [i, { usd: r.usd[i], last_updated_at: r.clock.t / 1000 }])); }, ...rest,
+  });
+  r.ca = r.make();
+  r.body = () => JSON.parse(readFileSync(file, "utf8"));
+  r.alert = (o = {}) => r.ca.register({ coin: "bitcoin", level: 100_000, url: URL1, ...o }, { registrant: `payer:${++n}` });
+  r.next = async () => { r.clock.t += CHECK_EVERY_MS; return r.ca.run(); };
+  return r;
+}
+setInterval(() => {}, 1_000); // the delivery cut-off timer holds no process open
+const answer = (status) => ({ status });
+
+try {
+  { // Nobody has an alert; then one fires once.
+    const r = rig({ status: () => answer(200) });
+    eq([await r.next(), r.reads.length], [{ checked: { none: true } }, 0], "no alert: no source read");
+    const a = await r.alert();
+    eq([a.coin, a.level, a.registered, Date.parse(a.expiresAt) - r.clock.t], ["bitcoin", 100_000, true, COIN_ALERT_DAYS * 86_400_000], "an alert is answered with its coin, level and life");
+    await r.alert({ coin: "bitcoin", level: 80_000 });
+    r.usd.ethereum = 3_000; await r.alert({ coin: "ethereum", level: 4_000 });
+    r.reads.length = 0;
+    await r.next();
+    eq([r.reads, r.sent.length], [[["bitcoin", "ethereum"]], 0], "one read asks for every watched coin, and a level not crossed sends nothing");
+    r.clock.t += 60_000; await r.ca.run();
+    eq(r.reads.length, 1, "a run before the next check reads nothing");
+    r.usd.bitcoin = 101_234.5;
+    await r.next();
+    eq(r.sent.length, 1, "a crossed level sends one POST");
+    const msg = JSON.parse(r.sent[0].body);
+    eq([msg.type, msg.id, msg.coin, msg.level, msg.direction], [EVENT_CROSSED, a.id, "bitcoin", 100_000, "up"], "that says which level was crossed and which way");
+    ok(!/101234|101,234|"price"|"usd":/.test(r.sent[0].body) && /Powered by CoinGecko/.test(msg.credit), "carries the credit and never the price");
+    ok(verifySignature(a.secret, r.sent[0].headers[SIGNATURE_HEADER], r.sent[0].body, { now: r.clock.t }), "and verifies with the alert's secret");
+    ok(!/90000|101234/.test(readFileSync(r.file, "utf8")), "no price is stored");
+    r.usd.bitcoin = 90_000; await r.next(); r.usd.bitcoin = 102_000; await r.next();
+    eq([r.sent.length, Object.keys(r.body().subs).length], [1, 2], "a delivered alert is gone and never fires again");
+    r.usd.bitcoin = 79_000; await r.next();
+    eq(JSON.parse(r.sent[1]?.body || "{}").direction, "down", "a fall past a level reads down");
+  }
+  { // A receiver that fails, and a restart between the crossing and the POST.
+    let code = 500;
+    const r = rig({ status: () => (code === 0 ? new Promise(() => {}) : answer(code)) });
+    await r.alert();
+    r.usd.bitcoin = 100_500;
+    await r.next();
+    eq([r.sent.length, r.body().queue.length], [1, 1], "a POST answered 500 is kept for a retry");
+    r.ca = r.make(); // restart
+    code = 0; r.clock.t += RETRY_DELAYS_MS[0]; await r.ca.run();
+    eq([r.sent.length, r.body().queue.length], [2, 1], "a receiver that never answers is cut off and retried, after a restart too");
+    code = 200; r.clock.t += RETRY_DELAYS_MS[1]; await r.ca.run();
+    eq([r.sent.length, new Set(r.sent.map((s) => s.headers[DELIVERY_HEADER])).size, r.body().queue.length], [3, 1, 0], "every attempt carries one delivery id, and the accepted one ends it");
+    code = 500; r.usd.bitcoin = 90_000; await r.alert(); r.usd.bitcoin = 100_500; await r.next();
+    for (const d of RETRY_DELAYS_MS) { r.clock.t += d; await r.ca.run(); }
+    eq([r.sent.length, r.body().subs], [3 + RETRY_DELAYS_MS.length + 1, {}], "a POST never accepted is dropped after every attempt, with its alert");
+  }
+  { // Crossed, written, and the process ended before any POST.
+    const r = rig({ status: () => answer(200) });
+    await r.alert(); r.usd.bitcoin = 100_500; r.clock.t += CHECK_EVERY_MS;
+    eq((await r.ca.check()).fired, 1, "the crossing is written before anything is sent");
+    r.ca = r.make(); r.usd.bitcoin = 90_000; await r.ca.run();
+    eq(r.sent.length, 1, "and a new process sends it, though the price has gone back");
+    // An alert crossed in its last minutes still gets its retries.
+    await r.alert(); r.clock.t += COIN_ALERT_DAYS * 86_400_000 - CHECK_EVERY_MS - 60_000; r.usd.bitcoin = 100_500; await r.ca.check().then(() => 0);
+    r.clock.t += 2 * CHECK_EVERY_MS; await r.ca.run();
+    eq(r.sent.length, 2, "an alert crossed just before it ends is still delivered");
+    r.usd.bitcoin = 90_000; await r.alert(); r.clock.t += COIN_ALERT_DAYS * 86_400_000 + 1; r.usd.bitcoin = 100_500; await r.ca.run();
+    eq([r.sent.length, r.body().subs], [2, {}], "one that has ended does not fire and is removed");
+  }
+  { // The store is down.
+    const r = rig({ status: () => answer(200) });
+    await r.alert(); r.reads.length = 0; r.usd.bitcoin = 100_500;
+    r.down = true; await r.next();
+    r.down = false; r.downWrites = true; await r.next();
+    eq([r.reads.length, r.sent.length], [0, 0], "a store that cannot be read or written spends no source read");
+    await refuses(() => r.alert(), 503, /nothing was registered/, "and a new alert is refused with nothing kept");
+    r.downWrites = false; r.reads.length = 0;
+    r.source = async () => { r.downWrites = true; return { bitcoin: { usd: 100_500, last_updated_at: r.clock.t / 1000 } }; };
+    await r.next(); // read, then the write of the crossing fails
+    r.source = null; r.downWrites = false; r.usd.bitcoin = 90_000; r.reads.length = 0;
+    const late = await r.alert({ level: 95_000 }); r.reads.length = 0;
+    r.clock.t += 60_000; await r.ca.run(); await r.ca.run();
+    eq([r.sent.length, r.reads.length], [1, 0], "a crossing the store could not take is written on the next run, from the same reading");
+    ok(r.body().subs[late.id] && !r.body().subs[late.id].fired, "and that old reading never fires an alert made after it");
+  }
+  { // A source that answers nothing, or nonsense.
+    const r = rig({ status: () => answer(200) });
+    await r.alert();
+    const at = () => r.clock.t / 1000;
+    for (const bad of [null, [], {}, "x", { bitcoin: null }, { bitcoin: { usd: null, last_updated_at: at() } }, { bitcoin: { usd: "100500", last_updated_at: at() } }, { bitcoin: { usd: -5, last_updated_at: at() } }, { bitcoin: { usd: 0, last_updated_at: at() } }, { bitcoin: { usd: 100_500 } }, { bitcoin: { usd: 100_500, last_updated_at: at() - 86_400 } }]) { r.source = async () => bad; await r.next(); }
+    r.source = async () => { throw new Error("upstream down"); }; await r.next();
+    eq(r.sent.length, 0, "no, null, old or unusable price never fires an alert");
+    r.source = null; r.usd.bitcoin = 9_999_999; await r.next();
+    r.usd.bitcoin = 90_000; await r.next();
+    eq(r.sent.length, 0, "a price far past the level in one read only is not believed");
+    r.usd.bitcoin = 200_000; await r.next(); await r.next();
+    eq(r.sent.length, 1, "control: in two reads running it is");
+    await r.alert({ level: 300_000 }); r.source = async () => ({});
+    let threw = 0; for (let t = 0; t <= DARK_MS + 2 * CHECK_EVERY_MS; t += CHECK_EVERY_MS) await r.next().catch(() => { threw++; });
+    ok(threw >= 1 && threw <= 3, `a source with nothing usable for ${DARK_MS / 60_000} minutes throws for the alarm (${threw})`);
+    await refuses(() => r.alert(), 422, /not a coin id/, "an unknown coin is refused");
+    r.source = async () => ({ bitcoin: { usd: null } });
+    await refuses(() => r.alert(), 422, /no current price/, "and one with no price");
+  }
+  { // The day's read budget: the poller stops at the reserve, then reads hourly.
+    const r = rig(); let took = 0;
+    await r.alert(); // before the key: no id list is read
+    process.env.COINGECKO_API_KEY = "test-not-a-key"; process.env.COINGECKO_DAILY_MAX = "50"; resetCgRateLimit();
+    r.source = async (ids) => { if (await cgTake()) throw new Error("allowance"); took++; return Object.fromEntries(ids.map((i) => [i, { usd: 90_000, last_updated_at: r.clock.t / 1000 }])); };
+    for (let i = 0; i < 40; i++) await cgTake();
+    await r.next(); eq(took, 0, "near the day's ceiling a check takes no read");
+    r.clock.t += SLOW_EVERY_MS; await r.ca.run(); await r.next();
+    eq(took, 1, "and then at most one an hour");
+    delete process.env.COINGECKO_API_KEY; delete process.env.COINGECKO_DAILY_MAX; resetCgRateLimit();
+  }
+  { // Inputs, room for coins, private targets, settling, cancelling.
+    const r = rig();
+    for (const [o, re] of [[{ coin: "" }, /"coin"/], [{ coin: "a,b" }, /"coin"/], [{ coin: {} }, /"coin"/], [{ level: 0 }, /"level"/], [{ level: "x" }, /"level"/], [{ level: Infinity }, /"level"/], [{ url: "http://a.test/" }, /https/]]) await refuses(() => r.alert(o), 400, re, `refused: ${JSON.stringify(o)}`);
+    for (let i = 0; i < MAX_COINS; i++) { r.usd[`c${i}`] = 1; await r.alert({ coin: `c${i}`, level: 2 }); }
+    await refuses(() => r.alert(), 503, /nothing was charged/, "a coin past the most one read asks for is refused");
+    ok((await r.alert({ coin: "c1", level: 2 })).registered, "control: a coin already watched is taken");
+    const guarded = rig({ checkUrl: undefined });
+    for (const u of ["https://127.0.0.1/h", "https://10.0.0.5/h", "https://169.254.169.254/latest", "https://[::1]/h"]) await refuses(() => guarded.alert({ url: u }), 400, /private address|resolve/i, `${u} is refused`);
+    eq(guarded.reads.length, 0, "before any source read");
+
+    const s = rig();
+    const handler = makePriceWebhookHandler({ store: () => s.ca, registrantOf: () => "payer:x", pick: (b) => b });
+    const call = () => { const req = { headers: {}, res: { once() {} } }; return handler({ coin: "bitcoin", level: 100_000, url: URL1 }, req).then((a) => ({ a, settle: req.__onSettled[0] })); };
+    const lost = await call(), kept = await call();
+    s.usd.bitcoin = 100_500; await s.next();
+    eq(s.sent.length, 0, "an alert whose call has not settled is not sent");
+    lost.settle(false); kept.settle(true);
+    await waitUntil(() => Object.keys(s.body().subs).length === 1 && !Object.values(s.body().subs)[0].pending, { stepMs: 10 });
+    eq(Object.keys(s.body().subs), [kept.a.id], "only the one that settled is kept");
+    eq(await s.ca.unsubscribe({ id: kept.a.id, secret: lost.a.secret }), { removed: false }, "a wrong secret cancels nothing");
+    eq(await s.ca.unsubscribe({ id: kept.a.id, secret: kept.a.secret }), { removed: true }, "its own secret does");
+  }
+  ok(hasLastingEffect(COIN_ALERT_SLUG), "the slug is in the lasting-effect list");
+  eq([coinAlertsEnabled({}), coinAlertsEnabled({ COINGECKO_API_KEY: "k" }), coinAlertsEnabled({ COINGECKO_API_KEY: "k", COIN_ALERTS: "off" }), coinAlertsRun({ COINGECKO_API_KEY: "k", COIN_ALERTS: "off" })], [false, true, false, true], "offered with the source's key, and kept alerts outlive the off switch");
+  const env = { FREE_MODE: "true", NODE_ENV: "test", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", POW_SECRET: "a-pow-secret-for-the-test" };
+  for (const key of ["", "listing-only-not-a-key"]) {
+    const srv = await bootServer({ stores: "coin-alerts", env: { ...env, COINGECKO_API_KEY: key } });
+    try {
+      const post = async (path, body) => { const r = await fetch(`${srv.url}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); return { status: r.status, json: await r.json() }; };
+      const listed = (await (await fetch(`${srv.url}/api/pricing`)).json()).endpoints.some((e) => e.slug === COIN_ALERT_SLUG);
+      const ex = await post("/api/coin-alert", COIN_ALERT_TOOLS[0].discovery.input);
+      if (!key) { eq([listed, ex.status, ex.json.error], [false, 503, "not-offered"], "no source key: unlisted, and the route answers a free 503"); continue; }
+      eq([listed, ex.status], [true, 200], "with the key it is listed and answers its published example");
+      eq(Object.keys(ex.json).sort(), Object.keys(COIN_ALERT_TOOLS[0].discovery.output.example).sort(), "with the fields its documented answer shows");
+      eq((await post(CANCEL_PATH, { id: ex.json.id, secret: ex.json.secret })).status, 404, "cancelling an alert that was never kept is a 404");
+    } finally { await srv.stop(); }
+  }
+} finally { rmSync(dir, { recursive: true, force: true }); }
+console.log(`\ncoin alerts: ${pass} passed`);
+process.exit(0);

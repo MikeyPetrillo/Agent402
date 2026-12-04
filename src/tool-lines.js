@@ -371,6 +371,7 @@ export const TOOL_LINES = Object.freeze({
   "action-gate": "Deterministic preflight check for a proposed agent action before it executes.",
   "attest": "Write an on-chain attestation binding a call you paid for to its bytes.",
   "feedback-summary": "What paying buyers said about each tool here, over a window you choose.",
+  "coin-alert": "Get one signed POST when a coin's price crosses a level you set.",
   "price-webhook": "Get a signed POST when the list price of a tool you watch changes.",
   // perpetuals, Solana
   "perp-markets": "Snapshot of every listed perpetual on Hyperliquid in one call.",

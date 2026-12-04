@@ -15,6 +15,7 @@ import { svmStructureMode } from "./svm-structure-check.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
+import { coinAlertsEnabled } from "./coin-alert-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { heicDecodeEnabled } from "./heic-switch.js";
 import { mcpSkillsEnabled } from "./mcp-skills-switch.js";
@@ -124,6 +125,12 @@ const ENTRIES = [
       "Tools: New: `licensed-media-search` finds photos and videos on Wikimedia Commons and returns each with its license, author and a credit line to paste.",
       "Tools: New: `launch-check` reads a website before it goes live and answers ready true or false (null when a blocking check could not be made), with each check, what was found and how to fix it.",
     ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Coin price alerts",
+    shownWhen: coinAlertsEnabled,
+    items: ["Tools: On a server with its market data key (`COINGECKO_API_KEY`) set, `coin-alert` sends one signed POST to your URL when a coin's price crosses a level you set."],
   },
   {
     date: "2026-12-05",
