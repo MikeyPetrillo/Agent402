@@ -107,8 +107,19 @@ ok(FB.status === "minted", "control: a business purchase with that card issues i
 paid("cs_down", { use: "personal", card: "down" });
 let threw = null; try { await cr.claim("cs_down"); } catch (e) { threw = e; }
 ok(threw?.statusCode === 503 && refunds.length === 3, "a card that cannot be read decides nothing: no refund, no key");
-cards.pi_cs_down = "US";
-ok((await cr.claim("cs_down")).status === "minted", "...and the next claim issues the key");
+{
+  // The payment webhook, for a buyer who closed the page: not acknowledged, so Stripe delivers it again.
+  const { createStripeSubscriptions } = await import("../src/stripe-subscriptions.js");
+  process.env.STRIPE_WEBHOOK_SECRET = "whsec_t";
+  let fails = null;
+  const subs = createStripeSubscriptions({ stripe: { webhooks: { constructEvent: (raw) => JSON.parse(raw) } }, baseUrl: B, storePath: join(TMP, "subs.json"), onPaymentSession: (s) => { if (fails) throw fails; return cr.claim(s.id); } });
+  const deliver = (id, s) => subs.handleWebhook(JSON.stringify({ id, type: "checkout.session.completed", created: 1, data: { object: sessions[s] } }), "sig").then(() => "ok", (e) => e.statusCode);
+  ok((await deliver("evt_1", "cs_down")) === 503, "...and the payment webhook asks to be delivered again");
+  cards.pi_cs_down = "US";
+  ok((await deliver("evt_1", "cs_down")) === "ok" && (await cr.claim("cs_down")).status === "claimed", "...and that delivery issues the key");
+  fails = new Error("any other failure");
+  ok((await deliver("evt_2", "cs_us")) === "ok", "control: any other hook failure is acknowledged, as before");
+}
 
 // ---- top-ups keep the use the key was bought for ----------------------------------
 const topup = async (keyId, email, country) => { try { await cr.createTopupCheckout(keyId, email, PACK, { country }); return creates.pop(); } catch (e) { return e; } };

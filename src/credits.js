@@ -951,9 +951,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // A personal-use purchase needs a US billing address and a card issued in the
   // US. Otherwise it is refunded in full, nothing is issued, and the buyer is told
   // why by email too (the thanks page may be closed). "unread": the card could not
-  // be read, so nothing is decided; the claim is made again.
+  // be read, so nothing is decided; the webhook is delivered again.
   const usBuyer = (session, buyer) => (billingOfSession(session)?.country !== "US" ? "no" : buyer.cardCountry === null ? "unread" : buyer.cardCountry === "US" ? "yes" : "no");
-  const cardUnread = () => Object.assign(new Error("the card's country could not be read; the claim is made again"), { statusCode: 503 });
+  const cardUnread = () => Object.assign(new Error("the card's country could not be read; the claim is made again"), { statusCode: 503, retryEvent: true });
   async function refusePersonal(sessionId, paymentIntent, email) {
     return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.personal, "personal_us_only", (refunded) => {
       if (!email) return;
