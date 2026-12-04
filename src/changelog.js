@@ -69,6 +69,15 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
+    date: "2026-12-04",
+    title: "Image limits and seller text",
+    items: [
+      "Tools: The image, PDF and OCR tools use less memory on damaged PNG and JPEG files.",
+      "Discovery: Seller names and addresses in `sellers.list` are checked as they are served, and one that reads as an instruction is replaced or left out.",
+      "Packages: agent402-mcp 0.19.2 applies the same seller checks.",
+    ],
+  },
+  {
     date: "2026-12-03",
     title: "Spend caps across both wires, and private links",
     items: [
