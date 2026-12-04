@@ -17,7 +17,7 @@ import { childEnv } from "./child-env.js";
 import { IMAGE_ANSWER_MAX_BYTES, assertAnswerBytes } from "./answer-cap.js";
 import {
   assertGifHeader, gifFirstFrame, assertPngHeader, assertInflateWithinDeclared,
-  assertJpegHeader, jpegFrameHeaders, assertTiffHeader, tiffSettledView, assertTiffStreams,
+  pngDecoderView, assertJpegHeader, jpegFrameHeaders, assertTiffHeader, tiffSettledView, assertTiffStreams,
 } from "./image-headers.js";
 
 // Re-exported for the other decoders of buyer images (barcode-kit, frame-diff).
@@ -153,6 +153,8 @@ export async function readImage(buf, { maxPixels = MAX_SRC_PIXELS, deadlineMs } 
   // A TIFF is decoded from a view in which the image the tools use is the
   // only directory; its strip data is bounded first.
   let source = buf, isolated = false;
+  // The decoder also inflates a PNG's color profile, with no bound of its own.
+  if (format === "png") source = pngDecoderView(buf, { profile: true });
   if (format === "tiff") {
     // The view is what gets checked: it is what the decoder reads.
     const { view, layout } = tiffSettledView(buf, maxPixels);

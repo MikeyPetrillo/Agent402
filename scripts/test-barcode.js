@@ -36,6 +36,42 @@ blank.data.fill(255);
 r = await handler({ image: PNG.sync.write(blank).toString("base64") });
 ok(r.found === false && r.text === null, `blank image returns found:false`);
 
+// An image that holds no code is answered not found, never a short number read
+// out of its texture (zxing's Micro QR reader does that on these), and a scan
+// prints nothing.
+{
+  const { decodeBarcodeBuffer } = await import("../src/tools/barcode-kit.js");
+  let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const warn = console.warn; let warned = 0, read = [];
+  console.warn = () => { warned++; };
+  try {
+    for (let n = 0; n < 40; n++) {
+      const p = new PNG({ width: 160, height: 120 }), block = 1 + (n % 6);
+      const cells = Array.from({ length: 161 * 121 }, () => (rnd() < 0.5 ? 0 : 255));
+      for (let y = 0; y < 120; y++) for (let x = 0; x < 160; x++) p.data.fill(n % 2 ? cells[(x / block) | 0] : cells[((y / block) | 0) * 160 + ((x / block) | 0)], (y * 160 + x) * 4, (y * 160 + x) * 4 + 3), p.data[(y * 160 + x) * 4 + 3] = 255;
+      const got = await decodeBarcodeBuffer(PNG.sync.write(p));
+      if (got.found) read.push(`${got.format} ${got.text}`);
+    }
+  } finally { console.warn = warn; }
+  ok(read.length === 0, `40 images of random cells hold no code (read: ${read.join(", ") || "none"})`);
+  ok(warned === 0, `a scan that finds nothing prints nothing (${warned} warnings)`);
+}
+
+// A 1D code (EAN-13) and a UPC-A keep their own format names.
+{
+  const L = ["0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011", "0110111", "0001011"];
+  const R = L.map((s) => s.replace(/./g, (c) => String(1 - c))), G = R.map((s) => [...s].reverse().join(""));
+  const parity = { 0: "LLLLLL", 5: "LGGLLG" };
+  const bars = (d) => "101" + [...d.slice(1, 7)].map((c, i) => (parity[d[0]][i] === "L" ? L : G)[c]).join("") + "01010" + [...d.slice(7)].map((c) => R[c]).join("") + "101";
+  for (const [digits, format, text] of [["5901234123457", "EAN_13", "5901234123457"], ["0036000291452", "UPC_A", "036000291452"]]) {
+    const b = bars(digits), p = new PNG({ width: b.length * 3 + 80, height: 160 });
+    p.data.fill(255);
+    for (let y = 40; y < 120; y++) for (let x = 0; x < b.length * 3; x++) if (b[(x / 3) | 0] === "1") p.data.fill(0, (y * p.width + x + 40) * 4, (y * p.width + x + 40) * 4 + 3);
+    r = await handler({ image: PNG.sync.write(p).toString("base64") });
+    ok(r.found && r.format === format && r.text === text, `decode ${format} (got ${r.format} ${r.text})`);
+  }
+}
+
 // validation
 try { await handler({}); ok(false, "missing image should throw"); } catch (e) { ok(e.statusCode === 400, "missing image throws 400"); }
 try { await handler({ image: "not!!base64!!@@" }); ok(true, "garbage input handled without crash"); } catch (e) { ok(e.statusCode === 400, "garbage input throws 400"); }
