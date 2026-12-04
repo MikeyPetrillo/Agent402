@@ -10,7 +10,7 @@ import jpeg from "jpeg-js";
 // zxing is read through its default export, not named ESM imports:
 // @zxing/library ships CJS only, so a named import does not resolve.
 import { loadZxing, loadJsQR } from "./lazy-deps.js";
-import { declaredDimensions, assertInflateWithinDeclared } from "./image-ops.js";
+import { declaredDimensions, pngPicture } from "./image-ops.js";
 import { runImageOffThread } from "./image-pool.js";
 import { readInlineImage, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
@@ -57,10 +57,9 @@ function toRgba(buf) {
   let img;
   try {
     if (isPng) {
-      // pngjs inflates an interlaced PNG with no output bound, so the same
-      // inflate runs first under the size the header declares (a 400 past it).
-      assertInflateWithinDeclared(buf, "png");
-      const png = PNG.sync.read(buf);
+      // The image data is proven to be the picture the header declares first
+      // (a 400 otherwise): the decoder itself does not check that.
+      const png = PNG.sync.read(pngPicture(buf));
       img = { data: png.data, width: png.width, height: png.height };
     } else {
       // The decoder applies the pixel cap to whichever frame header it acts on.

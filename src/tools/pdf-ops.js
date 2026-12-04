@@ -5,7 +5,7 @@
 import { loadPdfLib } from "./lazy-deps.js";
 import { PDF_ANSWER_MAX_BYTES, assertAnswerBytes } from "./answer-cap.js";
 import { assertDeclaredWithinPixelCap, MAX_SRC_PIXELS } from "./image-ops.js";
-import { pngDecoderView } from "./image-headers.js";
+import { pngPicture } from "./image-headers.js";
 
 export function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -102,13 +102,15 @@ async function imagesToPdf(buffers) {
     const png = head.startsWith("89504e47"); // PNG magic
     // pdf-lib decodes a PNG's pixels (a JPEG is embedded as it is), so its
     // declared size is held to the image tools' cap whichever way it arrived.
+    // Its image data is proven to be that picture before pdf-lib inflates it.
+    let picture = buf;
     if (png) {
-      try { assertDeclaredWithinPixelCap(buf, MAX_SRC_PIXELS); }
+      try { assertDeclaredWithinPixelCap(buf, MAX_SRC_PIXELS); picture = pngPicture(buf); }
       catch (e) { throw bad(`image ${idx + 1} (urls, then images): ${e.message}`); }
     }
     let img;
     try {
-      if (png) img = await out.embedPng(pngDecoderView(buf));
+      if (png) img = await out.embedPng(picture);
       else if (head.startsWith("ffd8")) img = await out.embedJpg(buf); // JPEG magic
       else throw new Error("unsupported");
     } catch {

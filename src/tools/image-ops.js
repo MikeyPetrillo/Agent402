@@ -16,12 +16,12 @@ import { loadJimp } from "./lazy-deps.js";
 import { childEnv } from "./child-env.js";
 import { IMAGE_ANSWER_MAX_BYTES, assertAnswerBytes } from "./answer-cap.js";
 import {
-  assertGifHeader, gifFirstFrame, assertPngHeader, assertInflateWithinDeclared,
-  pngDecoderView, assertJpegHeader, jpegFrameHeaders, assertTiffHeader, tiffSettledView, assertTiffStreams,
+  assertGifHeader, gifFirstFrame, assertPngHeader,
+  pngPicture, assertJpegHeader, jpegFrameHeaders, assertTiffHeader, tiffSettledView, assertTiffStreams,
 } from "./image-headers.js";
 
 // Re-exported for the other decoders of buyer images (barcode-kit, frame-diff).
-export { gifFirstFrame, assertPngHeader, assertInflateWithinDeclared };
+export { gifFirstFrame, assertPngHeader, pngPicture };
 
 export function bad(message) {
   return Object.assign(new Error(message), { statusCode: 400 });
@@ -146,15 +146,13 @@ export async function readImage(buf, { maxPixels = MAX_SRC_PIXELS, deadlineMs } 
   // A container whose size cannot be read from its header is refused: the
   // decoder would otherwise allocate the full canvas before any check runs.
   if (!declaredDimensions(buf)) throw bad("unsupported or unreadable image container (png, jpeg, gif, bmp, webp, tiff with a readable header)");
-  // Where the decoder inflates with no output bound, the same inflate runs
-  // here first, under the declared size.
   const format = sniffFormat(buf);
-  assertInflateWithinDeclared(buf, format);
   // A TIFF is decoded from a view in which the image the tools use is the
   // only directory; its strip data is bounded first.
   let source = buf, isolated = false;
-  // The decoder also inflates a PNG's color profile, with no bound of its own.
-  if (format === "png") source = pngDecoderView(buf, { profile: true });
+  // A PNG's image data is proven to be its declared picture before the decoder
+  // reads it, and its color profile is held to a bound.
+  if (format === "png") source = pngPicture(buf, { profile: true });
   if (format === "tiff") {
     // The view is what gets checked: it is what the decoder reads.
     const { view, layout } = tiffSettledView(buf, maxPixels);
