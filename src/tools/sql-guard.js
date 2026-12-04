@@ -44,8 +44,9 @@ export function scrubSql(sql) {
     // line comment
     if (two === "--") {
       hadComment = true;
-      const nl = src.indexOf("\n", i);
-      const end = nl === -1 ? src.length : nl;
+      // A carriage return ends a line comment too.
+      let end = i;
+      while (end < src.length && src[end] !== "\n" && src[end] !== "\r") end++;
       out += FILL.repeat(end - i);
       i = end;
       continue;
@@ -66,7 +67,8 @@ export function scrubSql(sql) {
       continue;
     }
     // dollar-quoted string: $tag$ ... $tag$
-    if (c === "$") {
+    // (a $ inside a name, as in x$$, opens nothing)
+    if (c === "$" && !/[A-Za-z0-9_$\u0080-\uffff]/.test(src[i - 1] || "")) {
       const m = /^\$[A-Za-z_][A-Za-z0-9_]*\$|^\$\$/.exec(src.slice(i));
       if (m) {
         const tag = m[0];
@@ -126,31 +128,68 @@ export function splitStatements(sql, scrubbed) {
 const norm = (s) => s.replace(/\s+/g, " ").trim();
 const words = (s) => norm(s).toUpperCase();
 
-/** Leading verb + whether the statement writes. */
+// EXPLAIN with ANALYZE runs the statement it explains, so that one is judged. An
+// option list holds it unless every option in it is a known other one (a quoted
+// "analyze" is blank here).
+const EXPLAIN = /EXPLAIN (?:\(([^)]*)\) ?|((?:ANALY[ZS]E |VERBOSE )+))/y;
+const PLAN_OPTION = /^(?:VERBOSE|COSTS|SETTINGS|GENERIC_PLAN|BUFFERS|SERIALIZE|WAL|TIMING|SUMMARY|MEMORY|FORMAT)\b/;
+const executes = (m) => (m[1] === undefined ? /ANALY/.test(m[2]) : !m[1].split(",").every((o) => PLAN_OPTION.test(o.trim())));
+function runs(u) {
+  let at = 0;
+  const skip = () => { while (u[at] === "(" || u[at] === " ") at++; };
+  for (skip(); ; skip()) {
+    EXPLAIN.lastIndex = at;
+    const m = EXPLAIN.exec(u);
+    if (!m || !executes(m)) return u.slice(at);
+    at = EXPLAIN.lastIndex;
+  }
+}
+const VERBS = {
+  "dml-write": "INSERT UPDATE DELETE MERGE UPSERT REPLACE",
+  ddl: "CREATE ALTER DROP TRUNCATE COMMENT RENAME",
+  read: "SELECT WITH SHOW EXPLAIN VALUES TABLE",
+  privilege: "GRANT REVOKE",
+  copy: "COPY",
+  session: "SET RESET",
+  other: "BEGIN START COMMIT END ROLLBACK ABORT SAVEPOINT RELEASE ANALYZE VACUUM LISTEN UNLISTEN NOTIFY DECLARE FETCH MOVE CLOSE DISCARD DEALLOCATE CHECKPOINT CLUSTER REINDEX REFRESH LOCK",
+};
+const KIND_OF = new Map(Object.entries(VERBS).flatMap(([kind, list]) => list.split(" ").map((v) => [v, kind])));
+// A write starts a statement, or follows a parenthesis: a CTE's own body, the
+// statement after a CTE list, COPY (...). DELETE FROM is one wherever it stands.
+const WRITES = /[()]|\bWHERE\b|\bDELETE FROM\b|(?:^|(?<=[()] ?))(?:UPDATE|DELETE|INSERT|MERGE) (?![=<>,)*+|-])/g;
+/** The writes in a statement, and which kinds have no WHERE of their own: one in
+ *  a subquery, or in another part of the statement, bounds nothing. */
+function writesIn(u) {
+  const out = { any: false, update: false, delete: false };
+  if (/^EXPLAIN\b/.test(u)) return out; // a plan: runs() has taken off one that executes
+  const open = [[]]; // per parenthesis depth, the writes still waiting for a WHERE
+  const end = (kinds) => { for (const k of kinds) out[k] = true; };
+  for (const [t] of u.matchAll(WRITES)) {
+    if (t === "(") open.push([]);
+    else if (t === ")") { if (open.length > 1) end(open.pop()); }
+    else if (t === "WHERE") open[open.length - 1] = [];
+    else {
+      out.any = true;
+      if (t[0] === "U") open[open.length - 1].push("update");
+      if (t[0] === "D") open[open.length - 1].push("delete");
+    }
+  }
+  open.forEach(end);
+  return out;
+}
+
+/** The verb that runs + whether the statement writes. */
 export function classifyStatement(scrub) {
-  const u = words(scrub);
+  const u = runs(words(scrub));
   const first = (/^[A-Z]+/.exec(u) || [""])[0];
-  const DDL = new Set(["CREATE", "ALTER", "DROP", "TRUNCATE", "COMMENT", "RENAME"]);
-  const WRITE = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT", "REPLACE"]);
-  const kind =
-    WRITE.has(first) ? "dml-write"
-    : DDL.has(first) ? "ddl"
-    : first === "SELECT" || first === "WITH" || first === "SHOW" || first === "EXPLAIN" ? "read"
-    : first === "GRANT" || first === "REVOKE" ? "privilege"
-    : first === "COPY" ? "copy"
-    : first === "SET" ? "session"
-    : first === "" ? "empty" : "other";
-  // WITH ... UPDATE/DELETE/INSERT is a write wearing a read's hat.
-  const cteWrite = first === "WITH" && /\b(INSERT\s+INTO|UPDATE\s|DELETE\s+FROM|MERGE\s+INTO)\b/.test(u);
-  // Writes wearing other hats (review 2026-08-28): EXPLAIN ANALYZE executes the
-  // statement; SELECT ... INTO creates a table; DO / CALL run arbitrary code.
-  const explainWrite = first === "EXPLAIN" && /\bANALYZE\b/.test(u) && /\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|DROP|ALTER|CREATE)\b/.test(u);
-  const selectInto = first === "SELECT" && /\bINTO\s+(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?[A-Z_"]/.test(u);
-  const procedural = first === "DO" || first === "CALL";
+  const kind = KIND_OF.get(first) || (u === "" ? "empty" : "other");
+  const write = writesIn(u).any;
+  const selectInto = (first === "SELECT" || first === "WITH") && /\bINTO\s+(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?[A-Z_"]/.test(u);
   return {
     verb: first || null,
-    kind: cteWrite ? "dml-write" : kind,
-    mutating: cteWrite || explainWrite || selectInto || procedural || kind === "dml-write" || kind === "ddl" || kind === "privilege" || kind === "copy",
+    kind: write && kind !== "ddl" && kind !== "copy" ? "dml-write" : kind,
+    readable: KIND_OF.has(first) || u === "",
+    mutating: write || selectInto || !KIND_OF.has(first) || ["dml-write", "ddl", "privilege", "copy"].includes(kind),
   };
 }
 
@@ -170,6 +209,8 @@ export const RISK_CATALOGUE = {
   "replication-role-bypass": { severity: "block", why: "SET session_replication_role disables triggers and foreign keys for the session" },
   "disable-trigger-or-constraint": { severity: "block", why: "disabling triggers or constraints removes the integrity checks the schema relies on" },
   "system-catalog-write": { severity: "block", why: "writing to pg_catalog / information_schema corrupts the database's own metadata" },
+  "unread-statement": { severity: "block", why: "the statement starts with something this check does not read, or runs code it cannot see (DO, CALL, EXECUTE, PREPARE)" },
+  "other-dialect": { severity: "block", why: "this check reads PostgreSQL, and the statement holds syntax another database reads differently (/*! comments, backticks, # comments)" },
   "drop-column": { severity: "block", why: "DROP COLUMN destroys the data in that column" },
   "ddl": { severity: "warn", why: "schema change - review that a migration path exists" },
   "unterminated-literal": { severity: "block", why: "an unterminated string or comment means the statement does not parse as submitted" },
@@ -179,7 +220,6 @@ export const RISK_CATALOGUE = {
 const then = (a, b) => ({ test: (s) => { const m = a.exec(s); return Boolean(m) && b.test(s.slice(m.index + m[0].length)); } });
 const oneOf = (...res) => ({ test: (s) => res.some((re) => re.test(s)) });
 const RE = {
-  where: /\bWHERE\b/,
   tautology: /\bWHERE\b[\s(]*(1\s*=\s*1|TRUE\b|'?1'?\s*=\s*'?1'?)|\bOR\s+1\s*=\s*1\b|\bOR\s+TRUE\b/,
   dropObject: /\bDROP\s+(TABLE|DATABASE|SCHEMA|TABLESPACE|VIEW|MATERIALIZED\s+VIEW|INDEX|SEQUENCE|TYPE|FUNCTION|TRIGGER)\b/,
   dropColumn: /\bDROP\s+(COLUMN\b|CONSTRAINT\b)/,
@@ -196,19 +236,15 @@ const RE = {
  * `risks` carry { id, severity, why } straight from RISK_CATALOGUE.
  */
 export function analyzeStatement(part) {
-  const u = words(part.scrub);
+  const u = runs(words(part.scrub));
   const cls = classifyStatement(part.scrub);
   const ids = [];
-  if (cls.kind === "dml-write") {
-    const isUpdate = /^UPDATE\b/.test(u) || /\bUPDATE\s+\S+\s+SET\b/.test(u);
-    const isDelete = /^DELETE\b/.test(u) || /\bDELETE\s+FROM\b/.test(u);
-    if (!RE.where.test(u)) {
-      if (isUpdate) ids.push("unbounded-update");
-      else if (isDelete) ids.push("unbounded-delete");
-    } else if (RE.tautology.test(u)) {
-      ids.push("tautological-where");
-    }
-  }
+  const open = writesIn(u), where = /\bWHERE\b/.test(u);
+  if (open.update || (!where && /\bUPDATE \S+ SET\b/.test(u) && cls.kind === "dml-write")) ids.push("unbounded-update");
+  if (open.delete) ids.push("unbounded-delete");
+  if (!cls.readable) ids.push("unread-statement");
+  // #>, #>>, #- and ## are PostgreSQL operators.
+  if (/`|#(?![>#=-])/.test(u)) ids.push("other-dialect");
   if (RE.tautology.test(u) && !ids.includes("tautological-where") && cls.mutating) ids.push("tautological-where");
   if (RE.dropObject.test(u)) ids.push("drop-object");
   if (RE.dropColumn.test(u)) ids.push("drop-column");
@@ -253,6 +289,7 @@ export function analyzeSql(sql, opts = {}) {
   };
 
   if (unterminated) push("unterminated-literal");
+  if (/\/\*M?!/.test(text)) push("other-dialect");
   if (parts.length > 1 && !opts.allowMultiStatement) push("multi-statement");
   statements.forEach((s, idx) => s.riskIds.forEach((id) => push(id, idx)));
 

@@ -103,7 +103,7 @@ Two tools that make "an agent is about to run this SQL against production" a che
 
 | Tool | Price | What it does |
 |---|---|---|
-| `POST /api/sql-guard` | $0.004 | Reviews one SQL statement against a fixed, published risk catalog and returns a verdict (`pass` / `warn` / `block`) with the risks named (unbounded `UPDATE`/`DELETE`, tautological `WHERE`, `DROP`, `TRUNCATE`, `DROP COLUMN`, statement stacking, `COPY … FROM PROGRAM`, `GRANT`/role changes, `session_replication_role` and trigger/constraint bypass, writes to `pg_catalog`). On `pass` it also returns an **Ed25519-signed check result** (the `certificate` field) binding that verdict to the SHA-256 of the exact statement. |
+| `POST /api/sql-guard` | $0.004 | Reviews one SQL statement against a fixed, published risk catalog and returns a verdict (`pass` / `warn` / `block`) with the risks named (unbounded `UPDATE`/`DELETE`, tautological `WHERE`, `DROP`, `TRUNCATE`, `DROP COLUMN`, statement stacking, `COPY … FROM PROGRAM`, `GRANT`/role changes, `session_replication_role` and trigger/constraint bypass, writes to `pg_catalog`, statements it cannot read (DO, CALL, EXECUTE)). On `pass` it also returns an **Ed25519-signed check result** (the `certificate` field) binding that verdict to the SHA-256 of the exact statement. |
 | `POST /api/sql-cert-verify` | $0.001 | The gate your database layer calls **before** it obeys the agent. Checks the signature, the result's version, the expiry, and that the statement's SHA-256 matches the one signed. Returns `{valid, reason, payload}` and never throws on a malformed token, so the executor always gets one uniform answer. Pass `publicKey` to verify a result signed by another deployment. |
 
 Three design points worth knowing:
