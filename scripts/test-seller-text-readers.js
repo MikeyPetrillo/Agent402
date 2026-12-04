@@ -61,6 +61,7 @@ const seed = {
     spec: "x402-leaderboard/1", asOf: new Date(now).toISOString(), scannedBlocks: 1, windowSeconds: 604800, windowLabel: "7d",
     leaderboard: sellers.map((s, i) => ({ rank: i + 1, name: s.text, network: "base", wallet: s.wallet, wallets: [s.wallet], homepage: s.good ? s.origin : s.home, origins: [s.good ? s.origin : s.home], endpoints: 2, callsSettled: 900 - i, totalUsd: 90 - i, uniqueBuyers: 30, concentration: null })),
   },
+  solana: sellers.map((s, i) => ({ payTo: `Seller${i}1111111111111111111111111111111111`, origins: [s.good ? s.origin : s.home], credits: 90 - i, payers: 9, truncated: false, stale: false, at: now })),
   mppIndex: { savedAt: now, entries: sellers.map((s) => [s.origin, {
     origin: s.origin, name: s.text, url: s.home, serviceUrl: s.origin, description: s.text, categories: [s.text], tags: [s.text], docs: { homepage: s.home }, icon: s.home, realm: s.text, provider: { name: s.text, url: s.home },
     endpoints: [{ method: "POST", path: "/v1/forecast", description: s.text }], verified: true, lastProbeOk: true, lastProbeAt: now, verifiedAt: now,
@@ -88,6 +89,7 @@ process.on("message", async (m) => {
     index._resetFlatCacheForTest(); index._resetIndexRowsForTest(); index.__resetRoutableSummaryMemoForTest();
     board._setLeaderboardSnapshotForTests(seed.board);
     const n = mpp.loadPersistedMppIndexCache(${JSON.stringify(join(dir, "mpp-index.json"))});
+    (await import(${src("solana-leaderboard.js")})).__setSolanaLeaderboardForTest({ at: Date.now(), scanned: seed.solana.length, candidates: seed.solana.length, rows: seed.solana });
     const b = mppBoard.loadPersistedMppLeaderboard(${JSON.stringify(join(dir, "mpp-board.json"))});
     process.send({ seeded: true, mpp: n, board: b });
   } catch (e) { process.send({ seeded: false, error: String(e && e.stack || e) }); }
@@ -119,7 +121,7 @@ try {
   // Held open by design, or a read of an upstream that holds no seller text.
   const STREAMS = new Set(["/mcp", "/mcp/credits", "/sse", "/api/live", "/live"]);
   const asked = [...routes].filter((r) => !STREAMS.has(r));
-  ok(asked.length > 150 && ["/api/leaderboard", "/api/index", "/api/mpp-index", "/api/mpp-leaderboard", "/api/route", "/leaderboard", "/marketplace"].every((r) => asked.includes(r)), `the source names ${asked.length} public GET routes`);
+  ok(asked.length > 150 && ["/api/leaderboard", "/api/index", "/api/mpp-index", "/api/mpp-leaderboard", "/api/solana-leaderboard", "/api/route", "/leaderboard", "/marketplace"].every((r) => asked.includes(r)), `the source names ${asked.length} public GET routes`);
   const q = encodeURIComponent("weather forecast");
   asked.push("/api/index?limit=250", "/api/index/tools?limit=500", "/api/index/tools?category=weather", "/api/leaderboard?include=all&top=50", "/api/leaderboard?sort=calls",
     `/api/route?q=${q}&include=external&top=25`, `/api/find?q=${q}`, `/.well-known/search?q=${q}`, `/marketplace?all=1`, `/marketplace/tools?q=${q}`, "/base", "/api/x402-trending?include=all&limit=50", "/api/x402-market-pulse?top=50",
