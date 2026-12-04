@@ -332,6 +332,22 @@ const listed = newAccount();
   ok(!/screens Tempo per-call payments against/.test(readFileSync(new URL("../src/mpp-tempo.js", import.meta.url), "utf8")) && /per-call and subscription payments against/.test(S.TEMPO_SCREEN_REFUSED_DETAIL), "the 402 text names per-call and subscription payments");
 }
 
+// ---- a place the report's model is not served (src/report-sale-region.js) -----------
+{
+  const { __asPlaceForTest: at } = await import("../src/provider-regions.js");
+  const { engine, calls } = makeEngine("region");
+  let refused = null;
+  try { await at("HK", () => engine.mintOffer({ product: ["domain-monitor"], target: "example.com" })); } catch (e) { refused = e; }
+  ok(refused?.statusCode === 403 && /does not serve its models in your location/.test(refused.message), "no offer is minted there, however the product is spelled");
+  const { header } = await credentialFor(engine, newAccount()); // an offer minted elsewhere
+  const there = await at("HK", () => tryActivate(engine, header));
+  ok(there.err?.statusCode === 403 && calls.activate === 0, "an offer minted elsewhere is not activated there, and nothing is sent");
+  const here = await tryActivate(engine, header);
+  ok(here.sub && calls.activate === 1, "CONTROL: the same credential activates from a served country");
+  const again = await at("HK", () => tryActivate(engine, header));
+  ok(again.sub?.replay === true && calls.activate === 1, "a subscription already paid for is handed back anywhere");
+}
+
 ok(outside.length === 0, `no call left the process other than the stubbed transfer feed (${outside.length})`);
 console.warn = realWarn;
 rmSync(tmp, { recursive: true, force: true });

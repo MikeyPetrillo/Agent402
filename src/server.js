@@ -594,7 +594,7 @@ import { assertAvmValidityCovers } from "./avm-validity.js";
 import { assertEvmValidityCovers, EVM_RUN_SECONDS, runTimeNote } from "./evm-validity.js";
 import { createAsyncJobs, wantsAsync } from "./async-jobs.js";
 import { isOwnReplay } from "./own-replay.js";
-import { providerRegionsMiddleware, providerRegionGate, modelRefusal, refusalBody, outsideProviderRegions, answerBlockedHere, KEPT_ANSWER_REFUSAL } from "./provider-regions.js";
+import { providerRegionsMiddleware, providerRegionGate, modelRefusal, outsideProviderRegions, answerBlockedHere, KEPT_ANSWER_REFUSAL } from "./provider-regions.js";
 import { wireProviderRegions } from "./provider-region-tools.js";
 import { cdnClientIpMiddleware, cdnProxyEnabled, cdnOriginStatus, refreshCdnOriginShared } from "./cdn-client-ip.js";
 import { trustProxyHops, replayClientIpMiddleware, forwardedWithoutHopsWarning } from "./trust-proxy.js";
@@ -6513,14 +6513,6 @@ app.post("/__operator/wind-down/settle", express.json({ limit: "4kb" }), async (
   try { const r = await _credits.windDownSettle(keyId, { action: req.body?.action, note: req.body?.note }); res.status(r.status === "invalid" ? 400 : r.status === "not_found" ? 404 : r.status === "not_listed" ? 409 : 200).json(r); }
   catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
-// The card and subscription doors sell the same reports: never sold there, so
-// never refused after the sale.
-app.use(["/api/buy", "/api/subscribe", "/api/mpp/monitors/subscribe"], (req, res, next) => {
-  const p = req.body?.product;
-  const slug = typeof p !== "string" ? null : (Object.hasOwn(HUMAN_PRODUCTS, p) ? HUMAN_PRODUCTS[p] : Object.hasOwn(MONITOR_PRODUCTS_ALL, p) ? MONITOR_PRODUCTS_ALL[p] : null)?.slug;
-  const refusal = slug && req.method === "POST" ? modelRefusal(ALL_KIT.find((d) => d.slug === slug), {}) : null;
-  return refusal ? res.status(refusal.status).set("Cache-Control", "no-store").json(refusalBody(req.path, slug, refusal)) : next();
-});
 if (!humanCheckoutEnabled()) {
   app.post("/api/buy", (_req, res) => res.status(503).json({ error: "Card checkout is not configured on this server." }));
   app.post("/api/subscribe", (_req, res) => res.status(503).json({ error: "Subscriptions are not configured on this server." }));
@@ -11389,6 +11381,8 @@ if (REFERRAL_ROUTES) {
       answers: referralAnswers,
       // A paid sale on the books (any paying rail): a payer the service-wide bound does not tighten.
       // A paid sale on the books, on a paying rail or on this gate's own rail (a returning /ref buyer).
+      // A kept answer is held to the same place check as the direct routes' (withhold, below).
+      answerWithheld: (def, body) => (answerBlockedHere(def, body) ? KEPT_ANSWER_REFUSAL : null),
       payerHasPaid: (payer) => { try { return payerHasPaidSale(payer) === true || payerHasPrivateRailSale(payer, "referral") === true; } catch { return true; } },
       // A charged call whose answer can no longer be delivered: a refund of the
       // gross owed in the refund ledger. True when a row stands for THIS debt:
@@ -12125,9 +12119,9 @@ app.use(createIdempotency({
   freeMode: FREE_MODE,
   onCreditReader: (read) => { settledFirstHeld = read; },
   implicitReplay: (req) => implicitReplayAllowed(CATALOG[`${req.method} ${req.path}`], req, { hasLastingEffect, isIdentityBound: isIdentityBoundRoute }),
-  onReplay: async (req, { implicit, charged, body }) => {
-    // An answer a model not served here wrote is not handed out here.
-    if (answerBlockedHere(CATALOG[`${req.method} ${req.path}`], body)) return { serve: false, status: 403, body: KEPT_ANSWER_REFUSAL };
+  // An answer a model not served here wrote is not handed out here.
+  withhold: (req, body) => (answerBlockedHere(CATALOG[`${req.method} ${req.path}`], body) ? { status: 403, body: KEPT_ANSWER_REFUSAL } : null),
+  onReplay: async (req, { implicit, charged }) => {
     const def = CATALOG[`${req.method} ${req.path}`];
     if (def) toolFailureMonitor().noteReplay(def.slug, { implicit });
     if (!(charged && typeof charged.tx === "string" && charged.tx)) return;

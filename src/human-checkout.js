@@ -83,6 +83,7 @@ import { createDeadLetter, everyMs } from "./ledger-mirror.js";
 // module scope: that registry imports every report kit, and this module is
 // imported by pages the kits do not know about.
 import { priceUsdFor as agentPriceUsdFor } from "./report-tiers.js";
+import { assertReportSoldHere } from "./report-sale-region.js";
 import { randomBytes } from "node:crypto";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
@@ -725,6 +726,7 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
     const from = cleanSaleSource(source);
     const p = Object.hasOwn(HUMAN_PRODUCTS, String(productKey)) ? HUMAN_PRODUCTS[productKey] : null;
     if (!p) { const e = new Error("Unknown product"); e.statusCode = 400; throw e; }
+    assertReportSoldHere(p.slug);
     const input = String(inputValue ?? "").trim();
     if (!input) { const e = new Error(`Please provide ${p.inputLabel}.`); e.statusCode = 400; throw e; }
     if (input.length > 2000) { const e = new Error("Input is too long."); e.statusCode = 400; throw e; }

@@ -1039,7 +1039,7 @@ export function createLineSampler({ perMinute = 20, now = Date.now, print = () =
  */
 export function createReferralGate({
   config, defs, settler, chain, book, replayGuard, baseUrl, priceUsdOf, priceForNetwork,
-  preValidate, prePaymentRefusal, warmQuote, runAsCaller, sendToolError, recordSale, saleBooked, isSynthetic, salePathOf, requireShared, onRun = null,
+  preValidate, prePaymentRefusal, warmQuote, runAsCaller, sendToolError, recordSale, saleBooked, isSynthetic, salePathOf, requireShared, onRun = null, answerWithheld = () => null,
   payerScreen, isolate, presentWindow, withCeiling, credentialLimiter, clientKey, draining, onSettledSale, payerHasPaid, oweRefund, amendSaleNet, answers, modelNetFloorBps = null,
   notServed = [], sweepChainBudgetMs = SWEEP_CHAIN_BUDGET_MS, recordSplitLegs = null, bazaarOf = null,
   log = console, now = Date.now,
@@ -2733,6 +2733,9 @@ export function createReferralGate({
     // request that carries a payment whose signature verified.
     const callDigest = referralCallDigestOf(req);
     const consumed = () => { counters.replays++; res.setHeader("X-Payment-Replay", "consumed"); return res.status(409).json({ error: "Payment authorization already used. Each payment authorization (nonce) is single-use - sign a fresh authorization to make another paid call.", reason: "consumed" }); };
+    // Not handed out to this request: nothing is read, settled, marked or
+    // closed for it, so what is owed for the answer stays owed.
+    const withheld = (text) => { try { return answerWithheld(def, JSON.parse(text)); } catch { return null; } };
     const held = kept.get(key);
     if (held) {
       if (held.digest !== digest || held.slug !== def.slug) return consumed();
@@ -2741,6 +2744,7 @@ export function createReferralGate({
       // the buyer's (a re-send of the paid call is served; an answer never
       // delivered is still owed back by the sweep).
       if (held.callDigest !== callDigest) { counters.resendOtherCall++; return consumed(); }
+      { const w = withheld(held.text); if (w) return res.status(403).json(scrub(w)); }
       return resend(req, res, held);
     }
     // An authorization the book still holds open with no answer here (the
@@ -2758,6 +2762,7 @@ export function createReferralGate({
       // buyer's refund is written by the sweep once the answer is past its
       // retention, and nothing a request sends can mark it delivered.
       if (stored.callDigest !== callDigest) { counters.resendOtherCall++; return consumed(); }
+      { const w = withheld(stored.text); if (w) return res.status(403).json(scrub(w)); }
       // The answer was stored at rest for the open entry (this process
       // restarted, or dropped it from memory): restored, and served by the
       // re-send path.
