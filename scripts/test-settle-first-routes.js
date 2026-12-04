@@ -54,11 +54,13 @@ const ROUTES = [
   { slug: "answer", route: { method: "GET", path: "/api/answer?q=what%20is%20x402" }, host: "api.search.brave.com", noServe: true },
   { slug: "image-gen", route: { method: "POST", path: "/api/image-gen", body: { prompt: "a red square" } }, host: "llm", badBody: { prompt: "" } },
   { slug: "tts-lite", route: { method: "POST", path: "/api/tts-lite", body: { text: "hello there" } }, host: "llm", badBody: { text: "" } },
+  { slug: "second-opinion", route: { method: "POST", path: "/api/second-opinion", body: { question: "Should I sign a two-year lease?" } }, host: "llm", badBody: { question: "" } },
   { slug: "judge", route: { method: "POST", path: "/v1/judge", body: { state: "The export button crashes in Safari.", questions: { repro: { type: "noul", instructions: "Does the report give steps to reproduce?" } } } }, host: "api.typesafe.ai", badBody: { questions: { repro: { type: "noul", instructions: "x" } } } },
 ];
 
 // The stub upstreams' behavior: `failing` (a set of hosts) answers 500.
 const failing = new Set();
+let soFails = false; // the models answer and are billed, and their replies cannot be combined
 function installUpstreams() {
   rig.st.upHook = async ({ host, path, j, res, reply }) => {
     if (failing.has(host)) { reply(500, { error: "stub upstream failure" }); return true; }
@@ -69,8 +71,9 @@ function installUpstreams() {
     }
     return false;
   };
+  rig.st.llmContent = (j) => (/^You combine/.test(j.messages?.[0]?.content) ? (soFails ? "no mark" : "No.\nDISAGREEMENT: They agree.") : "stub answer");
   rig.st.llmHook = async ({ path, res, reply }) => {
-    if (failing.has("llm") && /\/(images|images\/generations|audio\/speech|audio\/transcriptions)$/.test(path)) { reply(500, { error: { message: "stub upstream failure" } }); return true; }
+    if (failing.has("llm") && /\/(chat\/completions|images|images\/generations|audio\/speech|audio\/transcriptions)$/.test(path)) { reply(500, { error: { message: "stub upstream failure" } }); return true; }
     if (/\/v1\/images(\/generations)?$/.test(path)) { reply(200, { created: 1, data: [{ b64_json: PNG_1PX }], usage: { input_tokens: 5, output_tokens: 100 } }); return true; }
     if (path.endsWith("/audio/speech")) { res.writeHead(200, { "Content-Type": "audio/mpeg" }); res.end(Buffer.from("ID3\u0003\u0000\u0000\u0000\u0000\u0000\u0000" + "x".repeat(400))); return true; }
     if (path.endsWith("/audio/transcriptions")) { reply(200, { text: "hello there", usage: { type: "duration", seconds: 1 } }); return true; }
@@ -274,6 +277,35 @@ try {
     `search, budget mode: a wallet with history whose settlements fail is served twice, then settles first and runs nothing, never refused (${seen.join(" ")})`);
   await sleep(200);
   const after = (await meterOf())?.unsettledUsd24h ?? 0;
+  // second-opinion failing after its models were billed: the same authorization
+  // sent again and again is served free twice, then its payment settles first.
+  {
+    const SO = ROUTES.find((x) => x.slug === "second-opinion").route;
+    const buyer = await rig.wallet("evm");
+    rig.fund(buyer, 10n ** 12n);
+    const cred = await rig.credentialFor(buyer, SO);
+    const was = (await meterOf())?.unsettledUsd24h ?? 0;
+    soFails = true;
+    const runs = [];
+    for (let i = 0; i < 3; i++) { const from = mark(); const r = await rig.send(SO, cred); await sleep(150); runs.push(`${r.status}:${orderOf(buyer, from)}`); }
+    soFails = false;
+    await ok(runs.join() === "502:upstream-only,502:upstream-only,502:settle-first" && rig.outcomesOf(buyer).settled === 1, `second-opinion: a run that fails after its models were billed counts, so the third settles first, and nobody is refused (${runs.join(" ")})`);
+    await ok(((await meterOf())?.unsettledUsd24h ?? 0) > was, "second-opinion: those runs feed the budget meter");
+    // A payment that cannot settle first is held by its own failure share, on this route only.
+    const t = await rig.wallet("tempo"), payer = await rig.wallet("tempo");
+    for (const x of [t, payer]) rig.fund(x, 10n ** 12n);
+    for (let i = 0; i < 4; i++) await rig.pay(payer, SO);
+    soFails = true;
+    const held = [], kept = [];
+    for (let i = 0; i < 4; i++) { held.push((await rig.pay(t, SO)).status); await sleep(100); }
+    for (let i = 0; i < 4; i++) { kept.push((await rig.pay(payer, SO)).status); await sleep(100); }
+    soFails = false;
+    const elsewhere = await rig.pay(t, SEARCH), after4 = await rig.pay(payer, SO);
+    await ok(held.join() === "502,502,502,429" && elsewhere.status === 200, `second-opinion over Tempo: after three such runs the fourth is held, and other routes still serve that buyer (${held} ${elsewhere.status})`);
+    await ok(kept.join() === "502,502,502,502" && after4.status === 200, `control: a buyer who paid for as many calls is never held (${kept} ${after4.status})`);
+    const next = await rig.pay(buyer, SO);
+    await ok(next.status === 200, `second-opinion: and the wallet's next call is served (${next.status})`);
+  }
   await ok(after - before > 0.015, `search, budget mode: those two unsettled runs feed the same budget meter as the /v1 routes (${before} -> ${after})`);
 } finally {
   await rig.stop();

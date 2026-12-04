@@ -5,7 +5,7 @@
 // served call settles, a failed one does not) is in test-provider-regions.js;
 // the price against the cost table is in test-pricing-margin.js.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { SECOND_OPINION_TOOLS, SECOND_OPINION_SLUG, PANEL, QUESTION_MAX_CHARS, REPLY_MAX_TOKENS, COMBINED_MAX_TOKENS, RUN_MS, readCombined, repeatsOneReply } from "../src/tools/second-opinion-kit.js";
+import { SECOND_OPINION_TOOLS, SECOND_OPINION_SLUG, PANEL, QUESTION_MAX_CHARS, REPLY_MAX_TOKENS, COMBINED_MAX_TOKENS, RUN_MS, readCombined, repeatsOneReply, safeProse, wholeSentences } from "../src/tools/second-opinion-kit.js";
 import { PERSON_MCP_NAMES, PERSON_TOOL_COPY, signedInInstructions, plainToolName } from "../src/mcp-flagship.js";
 import { PAID_LOOPBACK_TIMEOUT_MS } from "../src/mcp-paid-wait.js";
 import { canonicalModel, retiringModel } from "../src/tools/llm-gateway-kit.js";
@@ -29,7 +29,8 @@ globalThis.fetch = async (url, init) => {
   sent.push(body);
   const out = reply?.(body) ?? (isCombine(body) ? COMBINED : `Reply of ${body.model}.`);
   if (typeof out === "number") return new Response(JSON.stringify({ error: { message: "no" } }), { status: out });
-  return new Response(JSON.stringify({ model: body.model, choices: [{ message: { content: out }, finish_reason: "stop" }], usage: { cost: 0.0001 } }), { status: 200, headers: { "content-type": "application/json" } });
+  const long = out === "CUT";
+  return new Response(JSON.stringify({ model: body.model, choices: [{ message: { content: long ? "No.\nDISAGREEMENT: They disagree on price. Claude says th" : out }, finish_reason: long ? "length" : "stop" }], usage: { cost: 0.0001 } }), { status: 200, headers: { "content-type": "application/json" } });
 };
 const run = async (input, fn = null, place = null) => {
   sent = []; reply = fn;
@@ -69,11 +70,30 @@ const Q = { question: "Should I sign a two-year lease?" };
   await run(Q, (b) => (b.model === PANEL[0].model && !isCombine(b) ? evil : null));
   ok(sent.find(isCombine).messages[1].content.split("<<<END OF GPT-6 Luna>>>").length === 2, "a reply cannot close its own quoted block");
   const { out } = await run(Q, (b) => (isCombine(b) ? "See [this](https://evil.example/x) ![p](https://evil.example/p.png) <img src=x>now.\nDISAGREEMENT: They agreed." : null));
-  ok(out && !/https?:|<img|!\[/.test(out.answer), `links, images and HTML a model wrote are not served (${JSON.stringify(out?.answer.slice(0, 40))})`);
+  ok(out && !/https?:|<img|!\[/.test(out.answer), `links and images a model wrote are not served, and a tag opens nothing (${JSON.stringify(out?.answer.slice(0, 40))})`);
+  for (const [from, to] of [
+    ["Use the <strong> tag", "Use the &lt;strong&gt; tag"], ["if a<b and c>d", "if a&lt;b and c&gt;d"], ["<b>x</b>", "&lt;b&gt;x&lt;/b&gt;"],
+    ["Write `<em>` there", "Write `<em>` there"], ["see <https://evil.example/x>", "see &lt;evil.example&gt;"], ["[x](<https://evil.example/y>)", "x"], ["`a` <img src=https://evil.example/p.png> `b`", "`a` &lt;img src=evil.example&gt; `b`"],
+  ]) ok(safeProse(from) === to, `${from} is served as ${JSON.stringify(safeProse(from))}`);
+  const raw = "``<img src=x onerror=y>`` <script>z</script> `<script>` ```\n<svg onload=q>\n```";
+  ok(!/<[a-z/!]/i.test(safeProse(raw)), "no tag a browser runs is left, in code or outside it");
   const whole = Array.from({ length: 60 }, (_, i) => `word${i}`).join(" ");
   const copied = await run(Q, (b) => (isCombine(b) ? `${whole}\nDISAGREEMENT: None.` : b.model === PANEL[2].model ? whole : null));
   ok(copied.e?.statusCode === 502 && sent.filter(isCombine).length === 2, "a combined text that repeats one model's whole reply is not served");
   ok(repeatsOneReply(`Intro. ${whole}`, [{ text: whole }]) && !repeatsOneReply("Paris", [{ text: "Paris" }]), "control: a short reply in common is not a repeat");
+  const states = Array.from({ length: 50 }, (_, i) => `State${i}`).join(", ");
+  const list = await run(Q, (b) => (isCombine(b) ? `Here they are: ${states}.\nDISAGREEMENT: They agree.` : b.model === PANEL[0].model ? states : `The fifty states are ${states}`));
+  ok(list.out?.answer.includes("State49") && sent.filter(isCombine).length === 1, "a list every model gave is nobody's own reply, and is served");
+  const again = await run(Q, (b) => (isCombine(b) ? (b.messages[0].content.includes("word for word") ? COMBINED : `${whole}\nDISAGREEMENT: None.`) : b.model === PANEL[2].model ? whole : null));
+  ok(again.out?.answer.startsWith("Take the one-year lease."), "a copied draft is written again in other words, not failed");
+  const am = "\u12e8\u1264\u1275 \u1263\u1208\u1264\u1274 \u12e8\u1201\u1208\u1275 \u12d3\u1218\u1275 \u12aa\u122b\u12ed \u12cd\u120d \u12a5\u1295\u12f5\u1348\u122d\u121d \u12ed\u1348\u120d\u130b\u120d\u1362 ".repeat(4);
+  await run(Q, (b) => (isCombine(b) ? null : am));
+  const asked = Number(/under (\d+) characters/.exec(sent.find(isCombine).messages[0].content)?.[1]);
+  await run(Q);
+  ok(asked > 100 && asked < 800 && !/under \d+ characters/.test(sent.find(isCombine).messages[0].content), `a token-heavy script is asked for a shorter answer, English is not (${asked} characters)`);
+  ok(wholeSentences("No. GPT 5.5 would sign. The oth") === "No. GPT 5.5 would sign." && wholeSentences("\u12a0\u12ce\u1362 \u12e8") === "\u12a0\u12ce\u1362", "text cut by the output cap ends at a whole sentence");
+  const cut = await run(Q, (b) => (isCombine(b) ? "CUT" : null));
+  ok(/They disagree on price\.$/m.test(cut.out?.answer) && !/Claude says th/.test(cut.out.answer), "a cut answer that already says where they differ is trimmed and served, not failed");
   const retry = await run(Q, (b) => (isCombine(b) && b.model === PANEL[0].model ? "No marker here." : null));
   ok(/The models disagree/.test(retry.out?.answer) && sent.filter(isCombine).map((b) => b.model).join() === PANEL.slice(0, 2).map((m) => m.model).join(), "a combined text that does not say where they differ is written again by the next model");
   ok(readCombined("**DISAGREEMENT:** x") === null && readCombined("A **bold** start.\n**DISAGREEMENT:** They agreed.")?.disagreement === "They agreed.", "the marker is read in bold too, and an empty answer is none");

@@ -10,26 +10,31 @@
 // every model is asked at once (reportChat: the gateway's fetchOpenRouter, so
 // its location check and settle point apply), and a model that answered
 // combines the replies. Fewer than two replies, or no usable combined text, is
-// an error status, so the payment is never settled.
+// an error status, so a payment not settled first is never settled; a run that
+// was billed before it failed is marked (markSpentThenFailed), so the server
+// counts it.
 //
 // WHERE A MODEL IS NOT SERVED (src/provider-regions.js) it is left out and the
 // answer says so. Two of the models are from companies no such rule covers, so
 // there are always two to ask.
 //
 // UNTRUSTED TEXT. The replies and the question reach the combining step as
-// quoted material, and its prose passes the report kits' filter: no link, image
-// or HTML survives.
+// quoted material, and its prose passes the report kits' filter: no link or image
+// survives, and angle brackets are written as entities, so "a<b" and a tag the
+// answer is about stay readable and open nothing.
 //
 // COST. Every call carries an output cap and the price bound its worst case was
 // computed with (provider.max_price). No call starts unless what this run has
 // spent, plus that call's worst case, is inside the gateway's margin share of
 // the list price less one settlement (marginBudgetUsd); a call that reported no
 // cost counts at its worst case.
+import { countTokens } from "gpt-tokenizer/model/gpt-4o";
 import { TIERS, assertOpenRouterConfigured, costFor, marginBudgetUsd, stripBilling, upstreamUserId, worstCaseUpstreamCost } from "./llm-gateway-kit.js";
 import { reportChat, reportReasoning, stoppedForLength, textOf } from "../report-synthesis.js";
 import { quotedMaterial, sanitizeReportProse } from "../report-grounding.js";
 import { allowedModels, companiesBlockedHere } from "../provider-regions.js";
-import { isSettleFirstRefusal } from "../settle-first.js";
+import { isSettleFirstRefusal, markSpentThenFailed } from "../settle-first.js";
+import { SETTLE_FIRST_SENTENCE } from "../settle-first-copy.js";
 import { notChargedOn } from "../not-charged.js";
 import { capturePostHogGatewayUsage } from "../posthog.js";
 
@@ -81,7 +86,15 @@ function priced(model, system, user, max_tokens, extraInputTokens = 0) {
   };
 }
 const replyCall = (m, question) => priced(m.model, REPLY_RULES, question, REPLY_MAX_TOKENS);
-const combineCall = (m, question, replies) => priced(m.model, COMBINE_RULES,
+// A script that takes many tokens a character (Amharic, Tamil) gets a length in
+// characters that fits the output cap, read from the replies themselves.
+const ANSWER_CHARS = 900;
+function lengthRule(replies, tries) {
+  const text = replies.map((r) => r.text).join(" ");
+  const chars = Math.floor((COMBINED_MAX_TOKENS * 0.5 * text.length) / Math.max(1, countTokens(text)) / (tries + 1));
+  return chars < ANSWER_CHARS ? ` Keep the answer under ${chars} characters and the part after ${MARK} under ${Math.ceil(chars / 2)}.` : "";
+}
+const combineCall = (m, question, replies, extra = "") => priced(m.model, COMBINE_RULES + extra,
   [quotedMaterial("THE QUESTION", question), ...replies.map((r) => quotedMaterial(r.name, r.text))].join("\n\n"), COMBINED_MAX_TOKENS);
 
 /** The worst case of asking `panel` and combining once, before anything is sent. */
@@ -92,19 +105,39 @@ export function worstCaseRunUsd(question, panel = PANEL) {
 }
 
 const words = (s) => (String(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
-/** A combined text that holds one model's whole reply (40 words or more). */
+const runsOfFive = (w) => w.slice(4).map((_, i) => w.slice(i, i + 5).join(" "));
+/** A combined text that holds one model's whole reply (40 words or more). Text
+ *  another model gave too (a list of facts, say) is nobody's own reply. */
 export function repeatsOneReply(text, replies) {
   const all = ` ${words(text).join(" ")} `;
-  return replies.some((r) => { const w = words(r.text); return w.length >= 40 && all.includes(` ${w.join(" ")} `); });
+  return replies.some((r) => {
+    const w = words(r.text);
+    if (w.length < 40 || !all.includes(` ${w.join(" ")} `)) return false;
+    const own = runsOfFive(w);
+    return !replies.some((o) => { if (o === r) return false; const theirs = new Set(runsOfFive(words(o.text))); return own.filter((x) => theirs.has(x)).length * 2 >= own.length; });
+  });
 }
 
+// Code spans keep their own rule in sanitizeReportProse. Elsewhere a bracket
+// rides through the filter as a space character the model cannot have written
+// (so a link inside brackets is still read as one) and leaves as an entity.
+const CODE_SPAN = /((?<!`)(`+)(?!`)[\s\S]*?[^`]\2(?!`))/;
+export function safeProse(text) {
+  const held = String(text).replace(/[\v\f]/g, " ").split(CODE_SPAN)
+    .map((t, i) => (i % 3 === 0 ? t.replace(/</g, "\v").replace(/>/g, "\f") : i % 3 === 1 ? t : "")).join("");
+  return sanitizeReportProse(held, []).replace(/\v/g, "&lt;").replace(/\f/g, "&gt;").trim();
+}
 /** { answer, disagreement } from the combining step's text, or null. */
 export function readCombined(text) {
   const at = text.search(MARK_RE);
   if (at < 0) return null;
-  const clean = (t) => sanitizeReportProse(t, []).trim();
-  const answer = clean(text.slice(0, at)), disagreement = clean(text.slice(at).replace(MARK_RE, ""));
+  const answer = safeProse(text.slice(0, at)), disagreement = safeProse(text.slice(at).replace(MARK_RE, ""));
   return answer && disagreement ? { answer, disagreement } : null;
+}
+/** A text cut off by the output cap, back to its last whole sentence. */
+export function wholeSentences(text) {
+  const ends = [...text.matchAll(/[.!?](?=\s)|[\u3002\uff01\uff1f\u0964\u1362\u061f]/g)];
+  return ends.length ? text.slice(0, ends.at(-1).index + 1) : "";
 }
 
 const steps = { chat: reportChat };
@@ -145,14 +178,16 @@ async function secondOpinion(input, req) {
     const silent = asked.filter((m) => !m.text);
     if (replies.length < 2) throw bad(`Fewer than two AI models answered, so there is no second opinion to give. Try again.${notChargedOn(req)}`, 502);
 
-    for (const m of replies.slice(0, 2)) {
-      const call = combineCall(m, question, replies);
+    let copied = false;
+    for (const [tries, m] of replies.slice(0, 2).entries()) {
+      const call = combineCall(m, question, replies, lengthRule(replies, tries) + (copied ? " An earlier draft repeated one reply word for word: write it in your own words." : ""));
       const left = endsAt - Date.now();
       if (left < COMBINE_MIN_MS || spentUsd + call.worstUsd > budget) break;
       const data = await ask(call, Math.min(COMBINE_MS, left)).catch(orNull);
-      const raw = data && !stoppedForLength(data) ? textOf(data) : "";
+      const raw = data ? (stoppedForLength(data) ? wholeSentences(textOf(data)) : textOf(data)) : "";
       const combined = readCombined(raw);
-      if (!combined || repeatsOneReply(raw, replies)) continue;
+      if (combined && repeatsOneReply(raw, replies)) { copied = true; continue; }
+      if (!combined) continue;
       combinedBy = m;
       const leftOut = [
         ...silent.map(({ name, company }) => ({ name, company, reason: "did not answer" })),
@@ -169,6 +204,9 @@ async function secondOpinion(input, req) {
       };
     }
     throw bad(`The AI models' replies could not be combined into one answer. Try again.${notChargedOn(req)}`, 502);
+  } catch (e) {
+    if (upstreamUsd > 0) markSpentThenFailed(req);
+    throw e;
   } finally {
     if (upstreamUsd > 0) capturePostHogGatewayUsage({ tier: SECOND_OPINION_SLUG, model: combinedBy?.model, priceUsd: combinedBy ? priceOf(SECOND_OPINION_TOOLS[0]) : 0, upstreamUsd });
   }
@@ -184,7 +222,7 @@ export const SECOND_OPINION_TOOLS = [
     price: "$0.02",
     modelBacked: true,
     description:
-      `Get a second opinion: ask several companies' AI models one question and get one combined answer that says where they disagreed. Asks ${PANEL_TEXT}; one that does not answer, or is not served in your location, is left out and named. Fewer than two replies is an error. Send the whole question with its context, up to ${QUESTION_MAX_CHARS} chars: the models see nothing else and search nothing. Model-backed: the answer is AI-generated and can be wrong.`,
+      `Get a second opinion: ask several companies' AI models one question and get one combined answer that says where they disagreed. Asks ${PANEL_TEXT}; one that does not answer, or is not served in your location, is left out and named. Fewer than two replies is an error. Send the whole question with its context, up to ${QUESTION_MAX_CHARS} chars: the models see nothing else and search nothing. Model-backed: the answer is AI-generated and can be wrong. ${SETTLE_FIRST_SENTENCE}`.trim(),
     tags: ["second-opinion", "ask", "ai", "models", "compare", "cross-check", "llm"],
     aliases: ["ask-another-ai", "ask-other-ais"],
     discovery: {

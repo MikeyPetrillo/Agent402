@@ -136,8 +136,9 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   `/__operator/provider-regions.json`. Suite: `scripts/test-provider-regions.js`.
 - **Second opinion** (`src/tools/second-opinion-kit.js`): one question to the models in `PANEL`, one combined answer.
   Each model is an exact id with no fallback (its name is in the answer), and no call starts unless the run's spend plus
-  that call's worst case is inside the margin share of the price. Like `summarize`, it is not on the settle-first list.
-  Suites: `scripts/test-second-opinion.js`, `scripts/test-pricing-margin.js`, `scripts/test-provider-regions.js`.
+  that call's worst case is inside the margin share of the price. It may settle first. A 5xx after
+  billed model calls is marked (`markSpentThenFailed`): an x402 wallet's next runs then settle first, and a payment that
+  cannot is held by its own failure share on this route (`src/composite-spend-guard.js`). Suites: `scripts/test-second-opinion.js`, `scripts/test-pricing-margin.js`, `scripts/test-provider-regions.js`.
 - **Report products:** kits under `src/tools/*-report-kit.js`, `src/report-tiers.js`,
   house style in `src/house-style.js`, samples in `src/sample-reports.js`. The synthesis model is one
   decision for every kit (`reportSynthModel()`, `src/report-synth-model.js`): the newer model while the
