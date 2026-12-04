@@ -81,6 +81,7 @@ const ENTRIES = [
     date: "2026-12-05",
     title: "Site crawl",
     items: [
+      "Tools: `site-crawl` takes `sitemapFirst`: it then reads the pages the site's sitemap names before the ones the start page links to, within the same limits and at the same price.",
       "Tools: The `site-crawl` description states the size limit the tool holds: 4 MB in all.",
     ],
   },

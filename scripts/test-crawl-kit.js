@@ -276,6 +276,51 @@ ok(crawl.robotsTxt === "honoured" && typeof crawl.fetchedAt === "string" && type
   ROUTES.set("/robots.txt", saved);
 }
 
+// sitemapFirst: off by default, pages from the sitemap before links, the same limits and rules
+{
+  const strip = (r) => JSON.stringify({ ...r, elapsedMs: 0, fetchedAt: "" });
+  const saved = new Map(["/robots.txt", "/sitemap-a.xml", "/sitemap-b.xml.gz", "/sitemap-index.xml"].map((k) => [k, ROUTES.get(k)]));
+  const set = (path, type, body) => ROUTES.set(path, { type, body });
+  const locs = (...urls) => `<urlset>${urls.map((u) => `<url><loc>${u}</loc></url>`).join("")}</urlset>`;
+  const run = async (input) => { fetched = []; return h("site-crawl")({ url: SITE, limit: 3, ...input }); };
+  const plain = await run({});
+  const plainReads = fetchedPaths().join();
+  ok(strip(await run({ sitemapFirst: false })) === strip(plain) && fetchedPaths().join() === plainReads && !("sitemap" in plain) && !/sitemap/.test(plainReads), "site-crawl: without sitemapFirst no sitemap is read and the answer is the same");
+
+  set("/sitemap-a.xml", "application/xml", locs(`${SITE}/`, `${SITE}/private/secret`, `${SITE}/bot-only/x`, "https://iana.org/x", "http://10.0.0.5/x", `${SITE}/deep/y`));
+  const sm = await run({ sitemapFirst: true });
+  ok(sm.pages.map((p) => new URL(p.url).pathname).sort().join() === "/,/blog/2,/deep/y" && sm.pages.every((p) => p.depth <= 1), `site-crawl: sitemapFirst reads the sitemap's pages before the linked ones (${sm.pages.map((p) => p.url).join(" ")})`);
+  ok(sm.sitemap.sitemapsRead === 3 && sm.sitemap.pagesQueued === 3 && sm.truncated === true && sm.pages.length === 3, `site-crawl: the index and both its sitemaps are read, the gzipped one too, inside the same page limit (${JSON.stringify(sm.sitemap)})`);
+  ok(fetched.every((u) => u.startsWith(`${SITE}/`)) && !fetchedPaths().some((p) => /private|bot-only/.test(p)) && sm.skipped.robots >= 2 && sm.skipped.offsite >= 1 && sm.skipped.unsafe >= 1, `site-crawl: a sitemap URL robots.txt disallows, on another host or at a private address is never fetched (${JSON.stringify(sm.skipped)})`);
+  ok(sm.fetches === fetched.length, `site-crawl: every sitemap read is counted (${sm.fetches})`);
+
+  set("/robots.txt", "text/plain", "User-agent: *\nDisallow: /sitemap.xml\nSitemap: https://iana.org/sitemap.xml\n");
+  const off = await run({ sitemapFirst: true });
+  ok(off.sitemap.sitemapsRead === 0 && off.pages.length === 3 && !fetched.some((u) => /sitemap/.test(u)), "site-crawl: a sitemap on another host, or one robots.txt disallows, is not read; the links are crawled");
+
+  set("/robots.txt", "text/plain", "User-agent: *\n");
+  set("/sitemap.xml", "application/xml", locs(`${SITE}/deep/y`, ...Array.from({ length: 20_000 }, (_, i) => `${SITE}/many/${i}`)));
+  const big = await run({ sitemapFirst: true, limit: 2 });
+  ok(big.pages.some((p) => p.url === `${SITE}/deep/y`) && big.pages.length === 2, "site-crawl: a sitemap longer than its read limit is read that far");
+  set("/sitemap.xml", "application/gzip", gzipSync(Buffer.from(locs(`${SITE}/deep/y`, ...Array.from({ length: 60_000 }, (_, i) => `${SITE}/many/${(i * 7919) % 100_003}`)))));
+  const gz = await run({ sitemapFirst: true, limit: 2 });
+  ok(gz.pages.some((p) => p.url === `${SITE}/deep/y`), "site-crawl: so is a long gzipped one");
+  set("/robots.txt", "text/plain", `User-agent: *\nDisallow: /many/\n`);
+  set("/sitemap.xml", "application/xml", locs(...Array.from({ length: 4_000 }, (_, i) => `${SITE}/many/${i}`)));
+  const barred = await run({ sitemapFirst: true });
+  ok(barred.skipped.robots === 300 && barred.pages.length === 3, `site-crawl: a sitemap of disallowed pages stops being checked at 300, and the links are crawled (${barred.skipped.robots})`);
+  ROUTES.set("/sitemap.xml", { hang: true });
+  const ms = __test.CONFIG.CRAWL_SITEMAP_MS;
+  __test.CONFIG.CRAWL_SITEMAP_MS = 150;
+  const slow = await run({ sitemapFirst: true });
+  __test.CONFIG.CRAWL_SITEMAP_MS = ms;
+  ok(slow.pages.length === 3 && slow.sitemap.sitemapsRead === 0, "site-crawl: a sitemap that does not answer costs its share of the time, not the crawl");
+  for (const none of [{ maxDepth: 0 }, { limit: 1 }]) { const r = await run({ sitemapFirst: true, ...none }); ok(r.pages.length === 1 && !fetched.some((u) => /sitemap/.test(u)), `site-crawl: ${JSON.stringify(none)} reads the start page only and no sitemap`); }
+  await throws(run({ sitemapFirst: "maybe" }), 400, "site-crawl: sitemapFirst not a boolean");
+  ROUTES.delete("/sitemap.xml");
+  for (const [k, v] of saved) ROUTES.set(k, v);
+}
+
 // limit + truncated + skipped.limit
 const small = await h("site-crawl")({ url: SITE, limit: 2, maxDepth: 2 });
 ok(small.pages.length === 2 && small.truncated === true && small.skipped.limit >= 1 && small.queued >= 1, `site-crawl: limit 2 -> 2 pages, truncated, ${small.skipped.limit} left in queue`);
