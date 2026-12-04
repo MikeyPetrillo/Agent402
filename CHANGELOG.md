@@ -4,9 +4,9 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
-## v2.27.0 - 2026-12-06
+## v2.27.0 - 2026-12-05
 
-### 2026-12-06 (Scripts and jobs)
+### 2026-12-05 (Scripts and jobs)
 Site:
 - `/docs/scripts` has examples to copy in curl, Python and Node for paid calls
   from a plain script, with a credits key or a wallet.

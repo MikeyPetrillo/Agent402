@@ -80,7 +80,7 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
-    date: "2026-12-06",
+    date: "2026-12-05",
     title: "Scripts and jobs",
     items: [
       "Site: `/docs/scripts` has examples to copy in curl, Python and Node for paid calls from a plain script, with a credits key or a wallet.",
