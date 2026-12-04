@@ -526,7 +526,7 @@ function mppSessionsLine(baseUrl) {
  *  while no 402 carries one. */
 function signedOffersLine(baseUrl) {
   if (!offersServed()) return "";
-  return ` **Signed offers.** A 402 that carries \`PAYMENT-REQUIRED\` also carries \`${OFFER_BODY_FIELD}\` in its JSON body: a compact JWS (Ed25519) over the resource, the method, an expiry and one digest per accept (its scheme, network, asset, payTo and amount) with its payment window, so the quote can be checked before paying and shown to someone else afterwards. Keys: \`${baseUrl}${OFFER_JWKS_PATH}\` (a JWK Set) and \`${baseUrl}${OFFER_DID_PATH}\` (did:web). Free check: \`POST ${baseUrl}${OFFER_VERIFY_PATH}\` with \`{ offer, paymentRequired }\`.`;
+  return ` **Signed offers.** A JSON 402 on a direct route that carries \`PAYMENT-REQUIRED\` also carries \`${OFFER_BODY_FIELD}\` in its JSON body: a compact JWS (Ed25519) over the resource, the method, an expiry and one digest per accept (its scheme, network, asset, payTo and amount) with its payment window, so the quote can be checked before paying and shown to someone else afterwards. Keys: \`${baseUrl}${OFFER_JWKS_PATH}\` (a JWK Set) and \`${baseUrl}${OFFER_DID_PATH}\` (did:web). Free check: \`POST ${baseUrl}${OFFER_VERIFY_PATH}\` with \`{ offer, paymentRequired }\`.`;
 }
 
 /** The full llms text: every section, the skill packs and every tool category.

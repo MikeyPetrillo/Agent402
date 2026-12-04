@@ -72,8 +72,8 @@ try {
   ok(all.explicitLeftOut === 2 && all.complete === true && !("nextOffset" in all), "left-out files are counted and a whole result says complete");
   const [sa, by, pd, own] = all.files;
   ok(sa.licenseFamily === "share-alike" && by.licenseFamily === "attribution" && pd.licenseFamily === "public-domain", "license families read from the file page's code");
-  ok(by.creditLine === "\"Credit only\" by Ann & Bo, CC BY 4.0, via Wikimedia Commons" && by.creditRequired === true, `the credit line is text, ready to paste (${by.creditLine})`);
-  ok(own.creditLine === "Harbor by Cy Dee, CC BY 4.0, via Wikimedia Commons" && own.restrictions.join() === "personality,trademarked", "a credit the page asks for is used, and its restrictions ride along");
+  ok(by.creditLine === "\"Credit only\" by Ann & Bo, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0), via Wikimedia Commons" && by.creditRequired === true, `the credit line is text, ready to paste (${by.creditLine})`);
+  ok(own.creditLine === "Harbor by Cy Dee, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0), via Wikimedia Commons" && own.restrictions.join() === "personality,trademarked", "a credit the page asks for is used, and its restrictions ride along");
   ok(pd.author === null && pd.licenseUrl === null && pd.creditRequired === false, "what a page does not record is null");
   ok(![by.url, by.previewUrl, by.pageUrl].some((u) => u.includes("?")), "links carry no tracking parameters");
   ok(all.source.name === "Wikimedia Commons" && all.note.includes("file page"), "the answer names its source and what the license line is");

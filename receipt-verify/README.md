@@ -84,7 +84,7 @@ pinned one.
 
 ## Check a signed offer
 
-When the server signs offers, a 402 that carries `PAYMENT-REQUIRED` also
+When the server signs offers, a JSON 402 on a direct route that carries `PAYMENT-REQUIRED` also
 carries `signedOffer` in its JSON body: a compact JWS (EdDSA, Ed25519, typ
 `agent402-offer+jws`) over the resource, the method, `iat` and `exp`, and one
 digest per x402 accept (`acceptDigest`: scheme, network, asset, payTo,

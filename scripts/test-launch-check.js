@@ -65,6 +65,8 @@ try {
     ["a certificate for another name", { "tls-cert": { daysRemaining: 60, chainTrusted: true, subject: "other.example" } }, {}, "certificate", "fail", false],
     ["a certificate that ends next week", { "tls-cert": { daysRemaining: 7, chainTrusted: true, subject: "shop.example" } }, {}, "certificate", "warn", true],
     ["a robots.txt left from staging", { "robots-check": { allowed: false, matchedRule: "Disallow: /", sitemaps: [] } }, {}, "robots-txt", "fail", false],
+    ["a robots.txt that answers an error", { "robots-check": { allowed: true, matchedRule: null, note: "unread", sitemaps: [] }, "http-check": ({ url }) => ({ up: true, status: url.endsWith("/robots.txt") ? 503 : 200, finalUrl: url.replace(/^http:/, "https:") }) }, {}, "robots-txt", "not-checked", null],
+    ["no robots.txt (control)", { "robots-check": { allowed: true, matchedRule: null, note: "unread", sitemaps: [] }, "http-check": ({ url }) => ({ up: true, status: url.endsWith("/robots.txt") ? 404 : 200, finalUrl: url.replace(/^http:/, "https:") }) }, {}, "robots-txt", "pass", true],
     ["a noindex tag", {}, { html: GOOD_PAGE.replace("<head>", `<head><meta name="robots" content="noindex, nofollow">`) }, "indexable", "fail", false],
     ["a noindex header", { "http-headers": { status: 200, finalUrl: "https://shop.example/", headers: { "x-robots-tag": "noindex" } } }, {}, "indexable", "fail", false],
     ["no https redirect", { "http-check": ({ url }) => ({ up: true, status: 200, finalUrl: url }) }, {}, "https-redirect", "warn", true],
@@ -85,7 +87,7 @@ try {
   for (const [what, over, opts, id, result, ready] of cases) {
     const r = await check(over, opts);
     const c = r.by[id];
-    ok(c?.result === result && r.ready === ready && (result === "not-checked" || Boolean(c.fix)), `${what}: ${id} ${c?.result}, ready ${r.ready}`);
+    ok(c?.result === result && r.ready === ready && (["not-checked", "pass"].includes(result) || Boolean(c.fix)), `${what}: ${id} ${c?.result}, ready ${r.ready}`);
   }
 
   const sub = await check({ "tls-cert": { daysRemaining: 60, chainTrusted: true, subject: "*.shop.example" } }, { url: "app.shop.example" });

@@ -158,8 +158,8 @@ app.get("/__operator/perf.json", (req, res) => {
     // stored, skipped, failed and dropped counts; the reputation pass's state;
     // the Solana facilitator split's health (null when it is not configured);
     // the Solana structure check's mode and counts;
-    // the offer signer's cache hits, signatures, skips, failures, withheld
-    // headers and cache size (counts only, never a key).
+    // the offer signer's cache hits, signatures, skips, failures
+    // and cache size (counts only, never a key).
     receiptStore: receiptStoreCounts(), reputation: reputationStatus(), solanaFacilitatorSplit: svmSplitStatus(), svmStructure: svmStructureStatus(), offerSigning: offerSigningCounts(),
     routes: routeTimings({ top: Math.min(200, parseInt(req.query.top, 10) || 40), minSamples: Math.max(1, parseInt(req.query.min, 10) || 5) }) });
 });

@@ -678,7 +678,7 @@ check offline). A retired key still verifies receipts dated inside its
 
 ## Checking a signed offer (`verifyOffer`)
 
-When the server signs offers, a 402 that carries `PAYMENT-REQUIRED` also
+When the server signs offers, a JSON 402 on a direct route that carries `PAYMENT-REQUIRED` also
 carries `signedOffer` in its JSON body: a compact JWS (EdDSA, Ed25519, typ
 `agent402-offer+jws`) over the resource, the method, the issue and expiry
 times, one digest per accept (scheme, network, asset, payTo, amount) and

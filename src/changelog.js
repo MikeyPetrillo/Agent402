@@ -79,7 +79,13 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 const ENTRIES = [
   {
     date: "2026-12-05",
-    title: "Signed offers in the body",
+    title: "Signed offers moved to the body",
+    shownWhen: offerSigningEnabled,
+    items: ["Payments: On a server that sets `OFFER_SIGNING_KEY`, the signed offer moved from the `Agent402-Offer` header, which is no longer sent, to `signedOffer` in the 402's JSON body."],
+  },
+  {
+    date: "2026-12-05",
+    title: "Verifier packages",
     items: [
       "Packages: agent402-client 0.13.2 and agent402-receipt-verify 0.1.3 read a signed offer from the 402's body in their examples.",
     ],
@@ -116,7 +122,7 @@ const ENTRIES = [
     title: "Reusable media and a launch check",
     items: [
       "Tools: New: `licensed-media-search` finds photos and videos on Wikimedia Commons and returns each with its license, author and a credit line to paste.",
-      "Tools: New: `launch-check` reads a website before it goes live and answers ready true or false, with each check, what was found and how to fix it.",
+      "Tools: New: `launch-check` reads a website before it goes live and answers ready true or false (null when a blocking check could not be made), with each check, what was found and how to fix it.",
     ],
   },
   {
@@ -240,7 +246,7 @@ const ENTRIES = [
     title: "Signed offers",
     shownWhen: offerSigningEnabled,
     items: [
-      "Payments: On a server that sets `OFFER_SIGNING_KEY`, a 402 that carries PAYMENT-REQUIRED also carries `signedOffer` in its JSON body, a signed record of the quote (the resource, the method, issue and expiry times, and one digest per accept over its scheme, network, asset, payTo and amount); the 402's headers and the rest of its body are unchanged.",
+      "Payments: On a server that sets `OFFER_SIGNING_KEY`, every 402 that carries PAYMENT-REQUIRED also carries `Agent402-Offer`, a signed record of the quote (the resource, the method, issue and expiry times, and one digest per accept over its scheme, network, asset, payTo and amount); the 402's other headers and its body are unchanged.",
       "Payments: On such a server, the offer keys are published as a JWK Set and a did:web document, and `POST /api/offers/verify` checks an offer for free; agent402-client and agent402-receipt-verify export `verifyOffer`, which refuses an accept whose two price fields disagree (`amount_fields_disagree`), a 402 that names no resource (`resource_missing`), input it cannot read (`binding_unreadable`), and an accept asking for a longer payment window than the offer signed (`timeout_too_long`).",
     ],
   },

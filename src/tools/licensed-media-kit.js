@@ -104,7 +104,7 @@ function fileRow(page, type) {
     licenseFamily: licenseClassOf(m.License?.value),
     creditRequired: m.AttributionRequired?.value === "true" ? true : m.AttributionRequired?.value === "false" ? false : null,
     // The credit the file page asks for when it names one, else the usual line.
-    creditLine: `${asked || `"${title}" by ${author || "unknown author"}`}, ${license}, via Wikimedia Commons`,
+    creditLine: `${asked || `"${title}" by ${author || "unknown author"}`}, ${license}${licenseUrl ? ` (${licenseUrl})` : ""}, via Wikimedia Commons`,
     restrictions: String(m.Restrictions?.value ?? "").split("|").map((s) => s.trim()).filter(Boolean).slice(0, 10),
   };
 }
@@ -216,7 +216,7 @@ export const LICENSED_MEDIA_TOOLS = [
             licenseUrl: "https://creativecommons.org/licenses/by-sa/4.0",
             licenseFamily: "share-alike",
             creditRequired: true,
-            creditLine: "\"Cape May Lighthouse September 2020 002\" by King of Hearts, CC BY-SA 4.0, via Wikimedia Commons",
+            creditLine: "\"Cape May Lighthouse September 2020 002\" by King of Hearts, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0), via Wikimedia Commons",
             restrictions: [],
           }],
           returned: 1, matched: 2, complete: false, truncated: true, matchedIsLowerBound: true, nextOffset: 1,

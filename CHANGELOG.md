@@ -6,7 +6,13 @@ carries its own version on npm.
 
 ## v2.26.0 - 2026-12-05
 
-### 2026-12-05 (Signed offers in the body)
+### 2026-12-05 (Signed offers moved to the body)
+Payments:
+- On a server that sets `OFFER_SIGNING_KEY`, the signed offer moved from the
+  `Agent402-Offer` header, which is no longer sent, to `signedOffer` in the
+  402's JSON body.
+
+### 2026-12-05 (Verifier packages)
 Packages:
 - agent402-client 0.13.2 and agent402-receipt-verify 0.1.3 read a signed offer
   from the 402's body in their examples.
@@ -37,8 +43,9 @@ MCP:
 Tools:
 - New: `licensed-media-search` finds photos and videos on Wikimedia Commons and
   returns each with its license, author and a credit line to paste.
-- New: `launch-check` reads a website before it goes live and answers ready true
-  or false, with each check, what was found and how to fix it.
+- New: `launch-check` reads a website before it goes live and answers ready
+  true or false (null when a blocking check could not be made), with each
+  check, what was found and how to fix it.
 
 ## v2.25.0 - 2026-12-04
 
@@ -205,11 +212,11 @@ Payments:
 
 ### 2026-12-02 (Signed offers)
 Payments:
-- On a server that sets `OFFER_SIGNING_KEY`, a 402 that carries
-  PAYMENT-REQUIRED also carries `signedOffer` in its JSON body, a signed record
-  of the quote (the resource, the method, issue and expiry times, and one digest
-  per accept over its scheme, network, asset, payTo and amount); the 402's
-  headers and the rest of its body are unchanged.
+- On a server that sets `OFFER_SIGNING_KEY`, every 402 that carries
+  PAYMENT-REQUIRED also carries `Agent402-Offer`, a signed record of the quote
+  (the resource, the method, issue and expiry times, and one digest per accept
+  over its scheme, network, asset, payTo and amount); the 402's other headers
+  and its body are unchanged.
 - On such a server, the offer keys are published as a JWK Set and a did:web
   document, and `POST /api/offers/verify` checks an offer for free;
   agent402-client and agent402-receipt-verify export `verifyOffer`, which

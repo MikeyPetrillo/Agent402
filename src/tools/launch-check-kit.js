@@ -55,7 +55,7 @@ async function readPage(url, run) {
 }
 
 /** The checks, from what the reads found. Pure, for the test. */
-export function launchChecks({ url, head, http, twin, tls, robots, sitemap, mail, page }) {
+export function launchChecks({ url, head, http, twin, tls, robots, robotsFile = null, sitemap, mail, page }) {
   const host = hostOf(url);
   const checks = [];
   const add = (id, blocks, leg, judge) => {
@@ -77,7 +77,10 @@ export function launchChecks({ url, head, http, twin, tls, robots, sitemap, mail
     const found = `${tls.data.chainTrusted === false ? "not trusted" : "trusted"}, ${covers === false ? "does not cover" : "covers"} ${host}, ${days > 0 ? `${days} days left` : "expired"}`;
     return good && days <= CERT_MIN_DAYS ? { result: "warn", found, fix: "Renew the certificate, and check that renewal is automatic." } : verdict(good, found, "Install a trusted certificate that covers this name.");
   });
-  add("robots-txt", true, robots, () => verdict(robots.data.allowed === true, robots.data.matchedRule ? `search crawlers: ${short(robots.data.matchedRule)}` : robots.data.note ? "no robots.txt could be read, so nothing blocks search crawlers" : "nothing blocks search crawlers", "Remove the rule that blocks search crawlers from this page."));
+  // No robots.txt blocks nothing; one that answers an error may stop crawling.
+  const noRobots = robotsFile?.ok && [404, 410].includes(robotsFile.data.status);
+  const unread = robots.ok && robots.data.note && !noRobots;
+  add("robots-txt", true, unread ? { ok: false, error: "robots.txt could not be read" } : robots, () => verdict(robots.data.allowed === true, robots.data.matchedRule ? `search crawlers: ${short(robots.data.matchedRule)}` : robots.data.note ? "no robots.txt, so nothing blocks search crawlers" : "nothing blocks search crawlers", "Remove the rule that blocks search crawlers from this page."));
   // A missing file or a page in its place is a finding; a read that failed is not.
   const noSitemap = !sitemap.ok && /HTTP 4(?:04|10)\b|did not return a sitemap/.test(sitemap.error);
   add("sitemap", false, noSitemap ? null : sitemap, () => (noSitemap ? { result: "warn", found: "none", fix: "Publish a sitemap.xml and name it in robots.txt." } : verdict(sitemap.data.count > 0, sitemap.data.count > 0 ? "found, with entries" : "found, with no entries", "List the site's pages in the sitemap.", "warn")));
@@ -145,11 +148,12 @@ export async function launchCheck(input = {}, run = runTool) {
   ]);
   if (!head.ok && !tls.ok && !page.ok) throw bad(`"${host}" did not answer: ${short(head.error)}`, 422);
   const declared = robots.ok ? robots.data.sitemaps?.find((s) => /^https?:\/\//.test(s)) : null;
+  const robotsFile = robots.ok && robots.data.note ? await leg(() => run("http-check", { url: `${at.origin}/robots.txt` })) : null;
   const sitemap = await leg(() => run("sitemap", { url: declared || `${at.origin}/sitemap.xml` }));
 
   // A www name with no address is a finding (the guard's 400), not a failed read.
   const pair = twin && !twin.ok && twin.status === 400 ? { ok: true, data: { up: false } } : twin;
-  const checks = launchChecks({ url, head, http, twin: pair && { ...pair, name: twinName }, tls, robots, sitemap, mail, page });
+  const checks = launchChecks({ url, head, http, twin: pair && { ...pair, name: twinName }, tls, robots, robotsFile, sitemap, mail, page });
   const count = (r) => checks.filter((c) => c.result === r).length;
   const blocking = checks.filter((c) => c.blocksLaunch);
   return {
@@ -169,7 +173,7 @@ export const LAUNCH_CHECK_TOOLS = [
     category: "web",
     price: "$0.01",
     description:
-      "Check a website before it goes live. One call reads the page, its https redirect and www address, certificate, robots.txt, sitemap, indexing rules, canonical link, title, description, phone layout, share card, icon, leftover test text, and SPF and DMARC mail records. Returns ready true or false and each check with what was found and how to fix it. A check that could not be made says so. It reads one page and gives no legal or security clearance.",
+      "Check a website before it goes live. One call reads the page, its https redirect and www address, certificate, robots.txt, sitemap, indexing rules, canonical link, title, description, phone layout, share card, icon, leftover test text, and SPF and DMARC mail records. Returns ready true or false (null when a check that blocks a launch could not be made) and each check with what was found and how to fix it. A check that could not be made says so. It reads one page and gives no legal or security clearance.",
     tags: ["website", "launch", "checklist", "seo", "qa", "go-live", "robots", "certificate", "dmarc"],
     discovery: {
       bodyType: "json",
