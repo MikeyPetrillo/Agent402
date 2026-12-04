@@ -1741,7 +1741,7 @@ holds it.
 | `BING_WEBMASTER_API_KEY` | Bing webmaster API key (a credential, set on the host). |  | `src/search-data.js` |
 | `BLS_API_KEY` | U.S. Bureau of Labor Statistics Public Data API v2 registration key (a credential, set on the host). us-macro-series reads BLS series keyless (v1, 25 queries a day) without it, 500 a day with it; reads are cached by decade. |  | `src/tools/us-macro-series.js` |
 | `BLS_DAILY_MAX` | Lowers the BLS API queries this server makes a UTC day (never raises it past the keyless or keyed limit); the CI sweep server sets it to the per-run cap. |  | `src/tools/us-macro-series.js` |
-| `BNB_PAYMENT_TOKENS` | The dollar tokens offered on BNB Chain: u or usd1 (no default), optionally followed by usdt, which is paid through Permit2; read each issuer's terms first. |  | `src/bnb-rail.js` |
+| `BNB_PAYMENT_TOKENS` | The dollar tokens offered on BNB Chain: u or usd1 (no default), optionally followed by usdt, which is paid through Permit2; read each issuer's terms first. |  | `src/bnb-rail.js`, `src/changelog.js` |
 | `BNB_RAIL` | on offers x402 exact payments on BNB Chain (eip155:56), once the facilitator that settles it lists the chain; any other value is off. |  | `src/bnb-rail.js`, `src/payments.js` |
 | `BRAVE_ANSWERS_API_KEY` | Brave answers API key (a credential, set on the host). |  | `src/tools/search.js` |
 | `BRAVE_API_KEY` | Key for the web search tools (a credential, set on the host). |  | `src/selfcheck.js`, `src/tools/llm-context-kit.js`, `src/tools/search.js` |
@@ -1791,7 +1791,7 @@ holds it.
 | `IDEM_INFLIGHT_MAX_MS` | Idem inflight maximum, in milliseconds. |  | `src/idempotency-store.js` |
 | `IDEM_TTL_MS` | Idem lifetime, in milliseconds. |  | `src/idempotency-store.js` |
 | `IMAGE_LINK_TIMEOUT_MS` | Image link timeout, in milliseconds. | `45000` | `src/tools/llm-images-fast-kit.js` |
-| `INDEXNOW_KEY` | Indexnow key (a credential, set on the host). |  | `src/server.js` |
+| `INDEXNOW_KEY` | Indexnow key (a credential, set on the host). |  | `src/server/text-surfaces.js` |
 | `JEV_DAILY_MAX_TOKENS` | Jev daily maximum tokens. |  | `src/tool-judge.js` |
 | `JEV_MODEL` | Jev model. | `jev-1.14.0` | `src/discovery-rerank.js`, `src/tool-judge.js`, `src/tools/judge-kit.js` and 1 more |
 | `JOB_NOTIFY` | Job-done notices (on, exactly; off by default): an async job or MCP task may name an optional https URL for one signed POST, and a job paid with a prepaid credits key may ask for one plain message to the email on that balance (no other address), when it ends (src/job-notify.js); either is held in memory until sent or the job expires. |  | `src/job-notify.js` |
