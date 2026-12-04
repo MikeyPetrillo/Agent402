@@ -15,6 +15,7 @@ import { sniffImageFormat } from "./inline-image.js";
 import { SKIP_UPDATE, createJsonDocument } from "./json-document.js";
 import { privateReadText, privateWriteAtomic } from "./private-file.js";
 import { documents, stateDbEnabled } from "./state-db.js";
+import { isWholeImage } from "./tools/image-headers.js";
 
 export const MAX_IMAGE_BYTES = 5_000_000; // X's limit for an image
 export const MAX_IMAGES = 40;
@@ -92,8 +93,10 @@ export function createTweetImages({ storePath = null, now = () => Date.now(), lo
       if (!IMAGE_ID_RE.test(String(id))) return refuse(400, "the image id is 1 to 64 lowercase letters, digits and dashes");
       if (!Buffer.isBuffer(bytes) || !bytes.length) return refuse(400, "send the image's bytes as the request body");
       if (bytes.length > MAX_IMAGE_BYTES) return refuse(413, `an image is at most ${MAX_IMAGE_BYTES} bytes`);
-      const type = TYPES[sniffImageFormat(bytes)];
+      const format = sniffImageFormat(bytes);
+      const type = TYPES[format];
       if (!type) return refuse(415, "the image must be a PNG or a JPEG");
+      if (!await isWholeImage(bytes, format)) return refuse(415, "the image is cut short, damaged, or followed by other data; export it again");
       const entry = { type, bytes: bytes.length, sha256: sha256(bytes), at: now() };
       const unavailable = refuse(503, "the image could not be stored; send it again");
       let full = false;
