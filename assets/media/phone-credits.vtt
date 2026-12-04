@@ -1,41 +1,25 @@
 WEBVTT
 
 1
-00:00:00.000 --> 00:00:01.600
-Open agent402.tools/start on your phone.
+00:00:00.471 --> 00:00:01.982
+Open the Start here page on your phone, at its phone card.
 
 2
-00:00:01.600 --> 00:00:04.000
-Tap Add to Claude.
+00:00:01.982 --> 00:00:06.109
+Tap Add to Claude to open the connector dialog in claude.ai, then choose Continue, then Confirm and add.
 
 3
-00:00:04.000 --> 00:00:06.400
-Tap Continue.
+00:00:06.109 --> 00:00:09.188
+Or tap Copy address and paste it under Customize, then Connectors.
 
 4
-00:00:06.400 --> 00:00:08.800
-Tap Confirm and add.
+00:00:09.188 --> 00:00:12.331
+Then tap Connect and sign in with your email. Paid tools use your card credits.
 
 5
-00:00:08.800 --> 00:00:11.200
-Tap Connect.
+00:00:12.331 --> 00:00:16.278
+Ask your AI app for a photo.
 
 6
-00:00:11.200 --> 00:00:13.600
-Sign in with your email.
-
-7
-00:00:13.600 --> 00:00:16.000
-Add credits by card, from $5.
-
-8
-00:00:16.000 --> 00:00:18.600
-Claude is connected.
-
-9
-00:00:18.600 --> 00:00:21.200
-Ask Claude for a photo.
-
-10
-00:00:21.200 --> 00:00:26.300
-The photo is AI-generated, and Claude says what it cost.
+00:00:16.278 --> 00:00:20.890
+It uses Agent402, and your card credits pay for it. The photo is AI-generated.

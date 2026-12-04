@@ -9500,7 +9500,7 @@ app.get("/js/:file", (req, res) => {
 
 // Page media (assets/media/): the /start phone walkthrough, its poster and
 // captions, made by scripts/build-phone-walkthrough.js from this server's own
-// pages (phone-credits.* is filmed on a phone). A closed allowlist like /fixtures/:file; sendFile
+// pages, and a drawn chat at the end of phone-credits.*. A closed allowlist like /fixtures/:file; sendFile
 // answers byte ranges, which a phone's video player asks for. The page's
 // URLs carry ?v=<build> (jsSrc's rule): that exact version is immutable.
 const MEDIA_FILES = {
