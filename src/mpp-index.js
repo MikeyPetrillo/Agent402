@@ -34,7 +34,7 @@ import { safeFetch, probePublicUrl } from "./tools/fetch-guard.js";
 import { CRAWLER_UA } from "./user-agents.js";
 import { sellerLoad, landingGate, RequestHeld, SLOW_READ_INTERVAL_MS, runAsRegistrant } from "./seller-load.js";
 import { isSlowOrigin } from "./crawl-cadence.js";
-import { validateOriginInput, isMppChallenge, mppDualStackOrigins, listingInjectionFinding, servedSellerName, cleanListingText, untrustedMarker, LISTING_NAME_MAX, memoServeScreen } from "./x402-index.js";
+import { validateOriginInput, isMppChallenge, mppDualStackOrigins, listingFieldsFinding, servedSellerName, cleanListingText, untrustedMarker, LISTING_NAME_MAX, memoServeScreen } from "./x402-index.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { fetchLlmsExamples, attachInputExamples } from "./mpp-input-examples.js";
 import { sellerText, firstSellerText } from "./seller-text.js";
@@ -899,9 +899,8 @@ export function screenMppSellerForServe(s) {
   return { ...s, ...screened };
 }
 function screenMppSellerText(s, endpoints, tags, categories) {
-  const text = [s.name, s.description, ...categories, ...tags, ...endpoints.map((e) => (typeof e?.description === "string" ? e.description : ""))]
-    .filter((x) => typeof x === "string").join(" ");
-  const finding = listingInjectionFinding(text);
+  const finding = listingFieldsFinding([s.name, s.description, ...categories, ...tags, ...endpoints.map((e) => e?.description)]
+    .filter((x) => typeof x === "string"));
   const fallback = String(s.origin || "").replace(/^https?:\/\//, "");
   const out = { name: servedSellerName(s.name, s.origin) || fallback };
   if (!finding) {

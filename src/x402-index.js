@@ -319,7 +319,7 @@ const readIsUnscheduled = () => unscheduledReads.getStore() === true;
 import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
-import { LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe } from "./listing-text.js";
+import { LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction, servedReadsAsInstruction } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding } from "./listing-screen.js";
 import { sellerDocsUrlFor, sellerDocsFieldOf, storedSellerDocsField, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND } from "./seller-docs-url.js";
 export { sellerDocsUrlFor, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND };
@@ -8661,7 +8661,7 @@ export { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFind
 
 // Serve-time hygiene for seller-written text lives in src/listing-text.js
 // (the stdio connector carries a byte-identical copy).
-export { LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe };
+export { LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding, servedFieldsReadAsInstruction };
 /** A seller-written tool identifier (an OpenAPI operationId, a catalogue
  *  name used as the slug), cleaned and capped at ingest and again at serve. */
 export const LISTING_SLUG_MAX = 120;
@@ -8674,8 +8674,8 @@ export function cleanListingSlug(slug) { return slug == null ? slug : cleanListi
  *  from the route. The slug is served cleaned and capped. */
 export function screenListingForServe({ name, description, category, tags, slug, route } = {}, { fallbackName = null } = {}) {
   const tagList = Array.isArray(tags) ? tags : [];
-  const ids = slug != null || route != null ? ` ${slug ?? ""} ${route ?? ""}` : "";
-  const finding = listingInjectionFinding(`${name ?? ""} ${description ?? ""} ${category ?? ""} ${tagList.join(" ")}${ids}`);
+  const ids = slug != null || route != null ? [slug, route] : [];
+  const finding = listingFieldsFinding([name, description, category, ...tagList, ...ids]);
   const servedSlug = slug === undefined ? {} : { slug: cleanListingSlug(slug) };
   if (!finding) {
     return {
@@ -8686,8 +8686,9 @@ export function screenListingForServe({ name, description, category, tags, slug,
       finding: null,
     };
   }
-  const nameFlagged = name != null && matchesInjectionPhrase(String(name));
-  const slugFlagged = slug != null && matchesInjectionPhrase(String(slug));
+  // As written, and as it would be served (cleaning can join a split phrase).
+  const nameFlagged = name != null && (matchesInjectionPhrase(String(name)) || servedReadsAsInstruction(name));
+  const slugFlagged = slug != null && (matchesInjectionPhrase(String(slug)) || servedReadsAsInstruction(slug));
   return {
     name: nameFlagged ? fallbackName : cleanListingName(name),
     description: description == null ? description : "",
@@ -8700,7 +8701,7 @@ export function screenListingForServe({ name, description, category, tags, slug,
  *  when it is empty or itself trips the phrase screen. */
 export function servedSellerName(name, origin) {
   const host = String(origin || "").replace(/^https?:\/\//, "");
-  if (name == null || name === "" || matchesInjectionPhrase(String(name))) return host;
+  if (name == null || name === "" || matchesInjectionPhrase(String(name)) || servedReadsAsInstruction(name)) return host;
   return cleanListingName(name) || host;
 }
 
@@ -12355,7 +12356,10 @@ function computeToolStatics(t) {
     // scripts/test-discovery-note.js asserts no local tool trips it.
     // The slug and route are seller-written too (an operationId, a path) and
     // are screened beside the text; they stay out of `hay`, which is scored.
-    injected: screenedInjection(hay) || screenedInjection(`${slug} ${sellerText(t.route)}`),
+    // The last reading is the fields as they are served: cleaning deletes
+    // characters, which can join a phrase no field holds as written.
+    injected: screenedInjection(hay) || screenedInjection(`${slug} ${sellerText(t.route)}`)
+      || servedFieldsReadAsInstruction([name, description, sellerText(t.category), ...tags, slug]),
     // A route in a category the router lists but never buys (personal data
     // about individuals, src/route-category.js): it stays in the index and on
     // /api/index?seller= with its category_excluded verdict, and is never

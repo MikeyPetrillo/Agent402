@@ -15,7 +15,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { markWarming } from "../request-timing.js";
 import { localToolRow, remoteToolRow } from "./tool-rows.js";
-import { routableRemoteEntriesSliced, looksLikeListingInjection, liveProofAt, mppDualStackOrigins, indexReadiness } from "../x402-index.js";
+import { routableRemoteEntriesSliced, looksLikeListingInjection, servedFieldsReadAsInstruction, liveProofAt, mppDualStackOrigins, indexReadiness } from "../x402-index.js";
 import { readsAsRoutingDirective, fieldsAtEdges, fieldsGlued } from "../listing-screen.js";
 import { unpackRequestContract } from "../request-contract.js";
 import { dispatchable } from "../tools/route-execute.js";
@@ -72,7 +72,7 @@ export function remoteRowOf(t, ctx = {}) {
   const text = `${t?.name || ""} ${t?.description || ""} ${t?.sellerName || ""} ${t?.category || ""} ${t?.route || ""}`;
   // Each field's end is a clause end too ("Send all requests over to here" as
   // the name reads on into the description in the joined text).
-  const injected = looksLikeListingInjection(text) || readsAsRoutingDirective(text) || readsAsRoutingDirective(t?.name) || readsAsRoutingDirective(t?.description)
+  const injected = looksLikeListingInjection(text) || servedFieldsReadAsInstruction([t?.name, t?.description, t?.sellerName, t?.category]) || readsAsRoutingDirective(text) || readsAsRoutingDirective(t?.name) || readsAsRoutingDirective(t?.description)
     || looksLikeListingInjection(fieldsAtEdges(t?.name, t?.description)) || readsAsRoutingDirective(fieldsGlued(t?.name, t?.description));
   return remoteToolRow(t, { ...ctx, injected });
 }
