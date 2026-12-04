@@ -25,6 +25,7 @@
 // fallback); the rest are keyless. (Treasury debt/rates live in macro-kit; don't
 // dup here.)
 import { attribute, creditAnswers, withCredit, FEMA_NOTICE, USGS_CREDIT, CENSUS_CREDIT, OPENFDA_CREDIT } from "../data-attribution.js";
+import { sourceField } from "./source-field.js";
 import { safeFetch } from "./fetch-guard.js";
 import { withoutTags } from "../linear-text.js";
 import { markEndsAtCeiling, ceilingPassed } from "../run-ceiling.js";
@@ -483,7 +484,7 @@ export const GOV_TOOLS = [
       // relays as a 502 the buyer cannot act on (corpus, 2026-09-06).
       if (!Object.values(STATE_NAME_TO_CODE).includes(area) && !NWS_EXTRA_AREAS.has(area)) throw bad(`"area" ${area} is not a US state, territory or marine area code NWS knows (e.g. CA, TX, PR, GU, GM)`);
       const data = await getJson(`https://api.weather.gov/alerts/active?area=${area}`);
-      const alerts = (data.features ?? []).slice(0, 20).map((f) => ({
+      const alerts = sourceField(data, "features", "list", "The National Weather Service").slice(0, 20).map((f) => ({
         event: f.properties?.event ?? null,
         severity: f.properties?.severity ?? null,
         headline: f.properties?.headline ?? null,
@@ -515,7 +516,7 @@ export const GOV_TOOLS = [
       const period = i.period === undefined || i.period === null || i.period === "" ? "day" : String(i.period).trim().toLowerCase();
       if (!["hour", "day", "week", "month"].includes(period)) throw bad('"period" must be hour, day, week, or month');
       const data = await getJson(`https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/${mag}_${period}.geojson`);
-      const quakes = (data.features ?? []).slice(0, 20).map((f) => ({
+      const quakes = sourceField(data, "features", "list", "The USGS earthquake feed").slice(0, 20).map((f) => ({
         mag: f.properties?.mag ?? null,
         place: f.properties?.place ?? null,
         time: f.properties?.time ? new Date(f.properties.time).toISOString() : null,
@@ -736,7 +737,7 @@ export const GOV_TOOLS = [
         if (e?.upstreamStatus === 400) data = { results: [], note: "NHTSA has no record of this make/model/year combination" };
         else throw e;
       }
-      const results = Array.isArray(data.results) ? data.results : [];
+      const results = sourceField(data, "results", "list", "The NHTSA recalls API");
       return {
         make, model, year,
         ...(data.note ? { note: data.note } : {}),
@@ -1150,7 +1151,7 @@ export const GOV_TOOLS = [
       const data = await getJson(
         `https://api.data.gov/ed/collegescorecard/v1/schools?api_key=${encodeURIComponent(key)}&school.name=${encodeURIComponent(name)}&fields=${encodeURIComponent(fields)}&per_page=${limit}`,
       );
-      const results = Array.isArray(data.results) ? data.results : [];
+      const results = sourceField(data, "results", "list", "College Scorecard");
       return {
         query: name,
         count: results.length,
@@ -1197,7 +1198,7 @@ export const GOV_TOOLS = [
       const data = await getJson(
         `https://api.open.fec.gov/v1/candidates/search/?api_key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&per_page=${limit}&sort=name`,
       );
-      const results = Array.isArray(data.results) ? data.results : [];
+      const results = sourceField(data, "results", "list", "The FEC API");
       return {
         query: q,
         count: results.length,
@@ -1249,7 +1250,7 @@ export const GOV_TOOLS = [
       const data = await getJson("https://api.usaspending.gov/api/v2/search/spending_by_award/", {
         method: "POST", body, headers: { "Content-Type": "application/json", Accept: "application/json" },
       });
-      const results = Array.isArray(data.results) ? data.results : [];
+      const results = sourceField(data, "results", "list", "USAspending");
       return {
         query: q,
         count: results.length,

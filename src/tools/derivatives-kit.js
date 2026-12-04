@@ -12,6 +12,7 @@
 // scripts/test-derivatives-kit.js (stubbed fetch).
 
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
+import { sourceField } from "./source-field.js";
 import { hlSharedInfo, labelHlStaleness, HL_HISTORY_TTL_MS, __hlShared } from "./hyperliquid-shared.js";
 import { creditAnswers, HYPERLIQUID_ATTRIBUTION } from "../data-attribution.js";
 import { markResaleCleared } from "../resale-terms.js";
@@ -906,7 +907,7 @@ const DERIVATIVES_TOOLS_RAW = [
         dexInfo(dex, { type: "perpsAtOpenInterestCap" }).catch(() => null),
       ]);
       if (!limits || typeof limits !== "object") throw bad("Hyperliquid returned an unexpected response shape", 502);
-      const caps = pairsToRows(limits.coinToOiCap, "oiCapUsd").sort((a, b) => (b.oiCapUsd ?? 0) - (a.oiCapUsd ?? 0));
+      const caps = pairsToRows(sourceField(limits, "coinToOiCap", "list", "Hyperliquid"), "oiCapUsd").sort((a, b) => (b.oiCapUsd ?? 0) - (a.oiCapUsd ?? 0));
       const capped = Array.isArray(atCap) ? atCap.filter((c) => typeof c === "string") : [];
       return {
         source: "hyperliquid",
