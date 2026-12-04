@@ -1395,7 +1395,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // Now the real figure is known, so the ceiling stops counting the
           // worst case against this payer.
           adjustSpend(spendHandle, underlyingUsd);
-          noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: true, sellerPaid: !servedUnpaid, spentUsd: underlyingUsd });
+          noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: true, sellerPaid: !servedUnpaid, spentUsd: underlyingUsd, paidTo: paid.paidTo || signedPurchase?.payTo || null });
           // External result is attacker-influenceable content - mark it.
           const relayed = (paid.result && typeof paid.result === "object" && !Array.isArray(paid.result)) ? { ...paid.result, untrustedContent: true } : paid.result;
           // A signed receipt of the purchase itself (src/receipt-signing.js

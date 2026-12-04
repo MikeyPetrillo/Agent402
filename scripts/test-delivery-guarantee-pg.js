@@ -11,7 +11,7 @@ requireTestPg({ label: "test-delivery-guarantee-pg" });
 const TMP = mkdtempSync(join(tmpdir(), "guarantee-pg-"));
 for (const k of Object.keys(process.env)) if (k.startsWith("DELIVERY_GUARANTEE")) delete process.env[k];
 // The directory is absent: the row alone keeps the record.
-Object.assign(process.env, { DELIVERY_GUARANTEE: "on", DELIVERY_GUARANTEE_FILE: join(TMP, "absent", "delivery-guarantee.json") });
+Object.assign(process.env, { HANGUP_FORGIVE_SALT: "guarantee-test", DELIVERY_GUARANTEE: "on", DELIVERY_GUARANTEE_FILE: join(TMP, "absent", "delivery-guarantee.json") });
 const { stateQuery, stateDbSchema, documents, __dropStateSchema, closeStateDb } = await import("../src/state-db.js");
 const { runGuaranteeStoreCases } = await import("./lib/delivery-guarantee-cases.js");
 
