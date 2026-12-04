@@ -288,6 +288,32 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
   ok(out.steps[0].status === "ok" && calls.some((c) => c[0] === "bq" && c[1].query === "vitalik.eth" && !("name" in c[1])), `the backup ran with the value under its own name (${out.steps[0].status})`);
 }
 
+// ---- a plan step never buys what the router hands off ----
+// The plan pins the seller's endpoint, the real router handler runs the step:
+// a listing named for a hand-off job (src/capability-gaps.js) is not paid,
+// whether the step's own words name the job or not, and the fallback runs.
+{
+  const PRO = EXEC_TIERS.find((t) => t.slug === "route-execute-pro");
+  let paid = [];
+  const row = (slug, name) => ({ seller: "https://s3.example", slug, name, url: `https://s3.example/${slug}`, method: "POST", price: "$0.001", networks: ["eip155:8453"] });
+  for (const [cand, toolName, purpose, buys] of [[row("hotels-search", "Hotels Search"), "Hotels Search", "prices for my stay", false], [row("trackPackage", "x"), "lookup", "get the latest", false],
+    [row("flight-status", "x"), "lookup", "flight status", false], [row("travel-flights", "x"), "lookup", "get the latest", false], [row("notes", "Notes"), "lookup", "get the latest", true]]) {
+    paid = [];
+    const realRouter = buildRouteExecuteTool({ getCatalog: () => ({}), tier: PRO, resolveExternal: async () => [cand], payExternal: async (url) => { paid.push(url); return { result: { ok: true }, quote: { usd: 0.001, network: "eip155:8453" }, receipt: { transaction: "0xTX", network: "eip155:8453" } }; },
+      externalEnabled: () => true, externalChains: () => ["base"], spendingWalletStatus: async () => ({ status: "ok" }) });
+    const exH = makeExecuteHandler({ ledger, getCatalog: () => ({ ...catalog, rx: realRouter }), now, spendingWalletStatus: async () => ({ status: "ok" }) });
+    const sig = Buffer.from(JSON.stringify({ network: "eip155:8453", payload: {} })).toString("base64");
+    const id = `dhand-${cand.slug}`;
+    const ext = tool("hx", { name: toolName, seller: "s3.example", firstParty: false, endpoint: cand.url, priceUsd: 0.01 });
+    ledger.saveDecision({ decisionId: id, depth: "plan", priceUsd: 0.02, payer: "0xhand", plan: [{ step: 1, purpose, tool: ext, fallbacks: [tool("b")], dependsOn: [] }], costViaUsd: 0.02, now: clock });
+    ledger.markDecisionSettled(id);
+    const out = await exH({ decisionId: id }, { headers: {}, ip: "0xhand", header: (h) => (h === "payment-signature" ? sig : undefined), __meteredQuoteUsd: 0.02 }).catch((e) => ({ threw: e, steps: e.steps || [] }));
+    const why = (out.steps[0]?.attempts || []).find((x) => x.id === "hx")?.error || "";
+    ok(buys ? paid.join() === cand.url : paid.length === 0 && /does not buy/.test(why) && out.steps[0]?.status === "ok",
+      `${buys ? "CONTROL " : ""}a plan step "${purpose}" pinned to ${cand.slug} ${buys ? "is bought" : "is not bought"} (${paid.join() || why.slice(0, 120) || out.threw?.message})`);
+  }
+}
+
 // ---- a router refusal inside a run is a step error: no charge claim ----
 // The outside step hands the router the paying request, so the router's
 // refusal would read as a route call's; the step runs marked

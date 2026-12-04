@@ -336,6 +336,10 @@ Loaded when an index, discovery, router or buyer file is read.
   connector's `catalog.find` runs the same outside-seller check `/api/find` does (`externalServes`,
   passed to `mountMcp`): a weak answer that an indexed seller serves carries `routeAcross` and
   `/api/find`'s hint, every row weak, and records no wish (`scripts/test-mcp-find-route-across.js`).
+  Four more are hand-off only because their source bars automated reading or resale: `flight-fares`,
+  `flight-tracking`, `hotel-prices` and `parcel-status`. Their `asks` is narrow and their `covers` wider
+  (it decides what the router never buys); `except` keeps a listing of published past averages, or of a
+  tracking number's carrier and link, buyable unless its name also promises the live data.
   A new family adds `asks`, `covers`, `terms` and a case with controls in
   `scripts/test-capability-gaps.js`.
 - **People data at buy time:** route-execute reads `peopleDataVerdict` on every outside candidate
