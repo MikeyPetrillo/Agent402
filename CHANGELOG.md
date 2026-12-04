@@ -14,8 +14,8 @@ Discovery:
 - Seller-written names, addresses and descriptions are checked once and served
   the same way on every public list.
 Tools:
-- `flood-risk` and `climate-risk-report` rate a river by its median forecast and
-  report the highest model run on its own.
+- `flood-outlook` and `climate-risk-report` rate a river by its median forecast
+  and report the highest model run on its own.
 Site:
 - Every breadcrumb starts at Home, the docs, blog, guides, reports, integrations
   and changelog pages have one, and the setup steps match Claude's current
