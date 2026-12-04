@@ -7,7 +7,7 @@ import { stripHiddenCharacters, quotedCallerText } from "./hidden-chars.js";
 import { RAILS_PAREN, RAILS_OR, RAILS } from "./rails.js";
 import { gatewayOfferPublic, gatewayOfferNetworkNames } from "./gateway-nanopayments.js";
 import { inputDepthRefusal } from "./handler-input.js";
-import { runAsRouteCall } from "./not-charged.js";
+import { NOT_CHARGED, runAsRouteCall } from "./not-charged.js";
 import { runAsCallerOf } from "./dispatch-caller.js";
 // The report/monitor ladder, DERIVED from the same tables that sell them.
 // No cycle: report-tiers is a leaf over the kit tier tables, and neither
@@ -131,7 +131,7 @@ const exactUsd = (micro) => `$${(micro / 1e6).toFixed(6).replace(/(\.\d\d\d*?)0+
 export function creditsChargeLine(chargedMicro, baseUrl) {
   const page = `${baseUrl}/credits/account`;
   if (!Number.isFinite(chargedMicro)) return `Paid from your credits. The charge is on your balance page: ${page}`;
-  return chargedMicro > 0 ? `Charged ${exactUsd(chargedMicro)} from your credits. Your balance: ${page}` : "Nothing was charged for this call.";
+  return chargedMicro > 0 ? `Charged ${exactUsd(chargedMicro)} from your credits. Your balance: ${page}` : NOT_CHARGED;
 }
 /** A credits-paid result with that line as its last text block. The tool's own
  *  structuredContent is left as it was; only catalog.call's envelope (`envelope`)
