@@ -111,7 +111,7 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
       plan: START_FREE_PLAN_NOTE,
       manual: "Or open Customize, then Connectors in claude.ai. Choose Add, then Add custom connector, name it Agent402 and paste this address:",
       copy: url,
-      after: connector ? "Sign in with your email when Claude asks." : null,
+      after: connector ? "Then tap Connect and sign in with your email." : null,
       qr: "Scan on your phone",
       then: `In the Claude app, select + in a chat and find Agent402 under Connectors. ${connector
         ? "A card pays for most paid tools from your credits balance, and the free tools run there too."
