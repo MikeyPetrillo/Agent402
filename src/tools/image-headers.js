@@ -160,9 +160,8 @@ function pngRows(data, size) {
 /** The PNG a decoder is handed, its image data proven to be the picture its
  *  header declares: the data is inflated here first, with the picture's own
  *  size as the limit, and a file that holds less or more than it is refused
- *  (400). Decoders inflate past that size, wait on data that is not there, or
- *  fill the missing rows with memory of their own. A whole picture followed by
- *  stray bytes is handed on without them. Includes pngDecoderView. This
+ *  (400): the decoders do not all check this themselves. A whole picture
+ *  followed by stray bytes is handed on without them. Includes pngDecoderView. This
  *  inflates, so it belongs in a worker. */
 export function pngPicture(buf, { profile = false } = {}) {
   const view = pngDecoderView(buf, { profile });

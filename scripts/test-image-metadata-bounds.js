@@ -7,7 +7,7 @@
 //   3. a PNG's image data is the picture its header declares, no less and no
 //      more: every valid layout decodes as before, a whole picture with stray
 //      bytes after it still decodes, and any other data is refused before a
-//      decoder reads it (one fills missing rows with memory of its own). A JPEG
+//      decoder reads it. A JPEG
 //      with more scans than any encoder writes is refused too;
 //   4. each tool's peak memory on such a file stays near its peak on the plain
 //      one. Each case runs in a process of its own, so one case's peak never
