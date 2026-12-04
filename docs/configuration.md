@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1250 variables in 124 groups.
+1251 variables in 124 groups.
 
 ## Contents
 
@@ -1528,6 +1528,7 @@ holds it.
 | `SVM_FUNDING_RETRY_AFTER_S` | Solana funding retry after, in seconds. | `300` | `src/svm-funding-refusal.js` |
 | `SVM_FUNDING_THROTTLE` | Solana funding throttle. |  | `src/svm-funding-refusal.js` |
 | `SVM_FUNDING_WINDOW_MS` | Solana funding window, in milliseconds. | `600000` | `src/svm-funding-refusal.js` |
+| `SVM_STRUCTURE_CHECK` | Reads a Solana payment's transaction before verify: `observe` counts the ones that cannot pay this route (operator view only), `refuse` also answers them 402. Unset or `off` reads nothing. |  | `src/svm-structure-check.js` |
 
 ## TEMPO
 

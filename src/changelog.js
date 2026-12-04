@@ -11,6 +11,7 @@ import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
 import { offerSigningEnabled } from "./offer-signing.js";
+import { svmStructureMode } from "./svm-structure-check.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
@@ -38,6 +39,9 @@ export const noLongerOffered = () => false;
 
 // A timer figure as an entry prints it, read from the module that runs it.
 const mins = (ms) => { const n = Math.round(ms / 60_000); return n === 1 ? "a minute" : `${n} minutes`; };
+
+// The Solana payment check entry: shown while this server refuses on it.
+const svmStructureRefuses = () => svmStructureMode() === "refuse";
 
 // The OUSD entry: shown while this server's Tempo challenges include OUSD
 // (src/mpp-offers.js reads the same list for its Visa CLI sentence).
@@ -79,6 +83,14 @@ const ENTRIES = [
     shownWhen: postQuantumPublished,
     items: [
       "Payments: On a server that sets `RECEIPT_PQ_SIGNING_KEY`, the receipts it keeps carry a second, post-quantum signature (ML-DSA-65), which `POST /api/receipts/verify` answers beside its verdict. The receipt itself is unchanged.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Solana payment check",
+    shownWhen: svmStructureRefuses,
+    items: [
+      "Payments: On a server that sets `SVM_STRUCTURE_CHECK=refuse`, a Solana transaction that cannot pay the call is refused before it is sent for verification, and the answer says what is wrong with it.",
     ],
   },
   {

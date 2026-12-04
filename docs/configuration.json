@@ -1141,6 +1141,7 @@
     "SUBSCRIPTIONS_REPLAY_MS": "Subscriptions replay, in milliseconds.",
     "SVM_FUNDING_HOLD_AFTER": "Solana funding hold after.",
     "SVM_FUNDING_RETRY_AFTER_S": "Solana funding retry after, in seconds.",
+    "SVM_STRUCTURE_CHECK": "Reads a Solana payment's transaction before verify: `observe` counts the ones that cannot pay this route (operator view only), `refuse` also answers them 402. Unset or `off` reads nothing.",
     "SVM_FUNDING_THROTTLE": "Solana funding throttle.",
     "SVM_FUNDING_WINDOW_MS": "Solana funding window, in milliseconds.",
     "TELEMETRY_ID_SECRET": "Telemetry id secret (a credential, set on the host).",

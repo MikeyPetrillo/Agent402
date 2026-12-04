@@ -12,6 +12,12 @@ Payments:
   second, post-quantum signature (ML-DSA-65), which `POST /api/receipts/verify`
   answers beside its verdict. The receipt itself is unchanged.
 
+### 2026-12-06 (Solana payment check)
+Payments:
+- On a server that sets `SVM_STRUCTURE_CHECK=refuse`, a Solana transaction that
+  cannot pay the call is refused before it is sent for verification, and the
+  answer says what is wrong with it.
+
 ## v2.25.0 - 2026-12-05
 
 ### 2026-12-05 (Where an AI company does not serve)

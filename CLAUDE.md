@@ -35,6 +35,8 @@ LLC: credit the entity, never a personal name.
   wire support. x402 keeps sole settlement authority on the evm path; the shim only translates.
 - `src/receipt-post-quantum.js`: a second, post-quantum signature on the receipts this server keeps (off
   unless `RECEIPT_PQ_SIGNING_KEY`; never in a header; `.claude/rules/payments.md`).
+- `src/svm-structure-check.js`: reads whether a Solana payment's transaction can pay the route, before verify
+  (off unless `SVM_STRUCTURE_CHECK` is `observe` or `refuse`; `.claude/rules/payments.md`).
 - `src/offer-signing.js`: signed offers (an `Agent402-Offer` JWS on every 402 that carries
   PAYMENT-REQUIRED, one digest per accept; keys as a JWK Set and a did:web document; off unless
   `OFFER_SIGNING_KEY`; `.claude/rules/payments.md`).
