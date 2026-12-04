@@ -5,7 +5,7 @@
 //   IN (SELECT column FROM one table WHERE <the same>), one level deep;
 //   INSERT ... VALUES, and an upsert of plain values.
 // Everything else is not proven, whatever it means. Two things the text cannot say
-// are taken at face value: a range leaves rows out, and so does a parameter.
+// are taken at face value: a range or a text prefix leaves rows out, and so does a parameter.
 
 const VALUE_OPS = new Set(["+", "-", "*", "/", "||"]);
 const VALUE_FUNCTIONS = new Set(["now", "statement_timestamp", "transaction_timestamp", "lower", "upper", "btrim"]);
