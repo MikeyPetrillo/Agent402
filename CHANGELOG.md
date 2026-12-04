@@ -4,6 +4,25 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
+## v2.23.0 - 2026-12-04
+
+### 2026-12-04 (Who a receipt paid, and steadier lists)
+Payments:
+- Signed receipts name the address paid (`payTo`) for wallet payments, and
+  agent402-client 0.13.1 and agent402-receipt-verify 0.1.2 type it.
+Discovery:
+- Seller-written names, addresses and descriptions are checked once and served
+  the same way on every public list.
+Tools:
+- `flood-risk` and `climate-risk-report` rate a river by its median forecast and
+  report the highest model run on its own.
+Site:
+- Every breadcrumb starts at Home, the docs, blog, guides, reports, integrations
+  and changelog pages have one, and the setup steps match Claude's current
+  buttons.
+Packages:
+- agent402-mcp 0.19.3 applies the same seller checks.
+
 ## v2.22.2 - 2026-12-04
 
 ### 2026-12-04 (Image limits and seller text)

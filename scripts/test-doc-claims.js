@@ -6,7 +6,7 @@
 // Two claims drifted from their own source of truth and nothing could see it:
 //
 //   * wiki/Self-Hosting.md said "Node.js >= 20" while package.json requires
-//     >= 22.22.2, so a reader following the prerequisites hit a failing
+//     >= 22.23.0, so a reader following the prerequisites hit a failing
 //     `npm ci` on the version the docs told them to install.
 //   * wiki/Pay-per-crawl-Walkthrough.md said "Node 18+" while the tollbooth
 //     package declares engines.node >= 20.
