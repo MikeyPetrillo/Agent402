@@ -6,7 +6,7 @@ import { OFFER_SWEEP_FIRST_MS, OFFER_SWEEP_INTERVAL_MS } from "./mpp-subscriptio
 import { READBACK_FIRST_MS, READBACK_INTERVAL_MS, READBACK_PENDING_INTERVAL_MS } from "./card-refund-readback.js";
 import { DEFAULT_WITHHELD_USER_AGENT_PREFIXES, mppOfferGateEnabled } from "./mpp-offer-gate.js";
 import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
-import { creditsSalesEnabled, creditsConnectorOn } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn } from "./credits-sales.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
@@ -87,6 +87,12 @@ const ENTRIES = [
       "Payments: On a server that sets `BNB_RAIL=on` and names its token in `BNB_PAYMENT_TOKENS`, x402 payments are also accepted on BNB Chain.",
       "Packages: agent402-mcp 0.20.1, agent402-model-provider 0.8.1 and the adapter packages read the token such a server offers.",
     ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Credits for personal use",
+    shownWhen: creditsPersonalUsOn,
+    items: ["Payments: On a server that sets `CREDITS_PERSONAL_US=on` while it sells credits, buyers in the US with a card issued there can buy credits for personal use."],
   },
   {
     date: "2026-12-05",

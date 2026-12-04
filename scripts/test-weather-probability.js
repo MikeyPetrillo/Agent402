@@ -452,6 +452,9 @@ const RATING_WORDS = /\b(edge|mispric\w*|underpric\w*|overpric\w*|undervalu\w*|o
   ok(new URL(fetched.at(-1)).searchParams.get("forecast_days") === "2" && /computed from Open-Meteo forecast data/.test(out.source), "weather-window: reads the forecast for the asked days and says it is computed from Open-Meteo data");
   out = await win({ lat: 1, lon: 2, days: 2, minHours: 24 });
   ok(out.found === false && out.count === 0 && out.windows.length === 0 && /daylightOnly ruled out the most hours/.test(out.noWindow.reason) && out.noWindow.hoursRuledOutBy.daylightOnly === 22, "weather-window: no window says so and names the limit that ruled out the most hours");
+  // Night always rules out the most hours: the weather limit is the answer.
+  out = await win({ lat: 1, lon: 2, days: 2, minHours: 3, maxWind: 5 });
+  ok(out.found === false && /maxWind ruled out the most daylight hours/.test(out.noWindow.reason) && out.noWindow.hoursRuledOutBy.daylightOnly === 22, `weather-window: a windy forecast is blamed on the wind, not on the night (${out.noWindow?.reason})`);
   for (const [bad, word] of [[{ lat: 1, lon: 2, days: 17 }, "days"], [{ lat: 1, lon: 2, minHours: 0 }, "minHours"], [{ lat: 1, lon: 2, maxPrecipProbability: 101 }, "maxPrecipProbability"], [{ lat: 1, lon: 2, tempMin: 30, tempMax: 10 }, "tempMax"], [{ lat: 1, lon: 2, daylightOnly: "maybe" }, "daylightOnly"]]) {
     const e = await errOf(() => win(bad));
     ok(e?.statusCode === 400 && e.message.includes(word), `weather-window: ${JSON.stringify(bad).slice(15, 50)} is a 400 (${word})`);

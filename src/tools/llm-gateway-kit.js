@@ -52,6 +52,7 @@ setEmbeddingMergeCacheSize(2000); // separate encoder instance, same retention h
 import { redactSecrets } from "./redact.js";
 import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
 import { allowedModels, assertModelHere, modelHere, modelBlockedHere } from "../provider-regions.js";
+import { googleCloudOnly, googleCloudRefusal, heldToGoogleCloud } from "../google-cloud-only.js";
 import { payerFromRequest, paymentHeaderOf } from "../payer.js";
 // Settle-failure breaker: every gateway handler consults it FIRST (see the
 // module header) - refuses before any upstream call, arms the outcome listener.
@@ -2616,7 +2617,7 @@ export function flexModelIds() {
   return [...FLEX_MODELS, ...pendingAsItself().filter(([, e]) => e.asItself.flex).map(([id]) => id)];
 }
 export function flexEligible(model) {
-  if (!FLEX_ENABLED()) return false;
+  if (!FLEX_ENABLED() || googleCloudOnly(model)) return false; // not every Gemini model has a flex endpoint on Google Cloud
   const m = String(model || "");
   return flexModelIds().some((p) => m === p || m.startsWith(p + "-"));
 }
@@ -3376,15 +3377,17 @@ export async function fetchOpenRouter(body, { timeoutMs, signal, url = OPENROUTE
   const gone = clientGoneSignal();
   if (gone?.aborted) throw gone.reason;
   const own = signal ?? AbortSignal.timeout(timeoutMs ?? UPSTREAM_TIMEOUT_MS);
+  const held = heldToGoogleCloud(body);
+  let res;
   try {
-    return await fetch(url, {
+    res = await fetch(url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${key}`,
         "Content-Type": "application/json",
         ...OPENROUTER_ATTRIBUTION,
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(held),
       signal: gone ? AbortSignal.any([own, gone]) : own,
     });
   } catch (e) {
@@ -3393,6 +3396,9 @@ export async function fetchOpenRouter(body, { timeoutMs, signal, url = OPENROUTE
     if (e?.name === "TimeoutError") err.upstreamTimeout = true;
     throw err;
   }
+  // No Google Cloud endpoint takes this request: refused, never sent elsewhere.
+  if (held !== body && res.status === 404) { discardBody(res); throw googleCloudRefusal(body.model); }
+  return res;
 }
 
 /** refusal: the caller sent the buyer's own request (a chat call), so an
@@ -4844,6 +4850,7 @@ function makeHandler(routeTier) {
     const attempts = withDirectAttempts(attemptsFor(chain, body).slice(0, TIERS[tierSlug].maxAttempts || Infinity), directCfg);
     const directPlanFor = (direct, outbound, stream) => {
       if (!direct) return null;
+      if (googleCloudOnly(outbound.model)) { noteDirectSkip("google_cloud_only"); return false; }
       const plan = directBodyFrom(outbound, direct, { stream });
       if (!plan.body) { noteDirectSkip(plan.reason); return false; }
       const inputTokens = Number.isFinite(outbound[CLAMP_INPUT_TOKENS]) ? outbound[CLAMP_INPUT_TOKENS] : estimateInputTokens(plan.body, 0);

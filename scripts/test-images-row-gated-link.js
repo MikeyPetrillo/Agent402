@@ -79,6 +79,16 @@ ok(linkBounds(GATED) && tierLinks(TIER).map((l) => l.model).join(",") === `${PRI
   const last = calls.at(-1)?.body;
   ok(c.out?.model === GATED.model && sent() === `${PRIMARY},${FAILOVER},${GATED.model}`, `with the row: both chain links down, the gated link serves and the answer names it (${sent()})`);
   ok(last?.provider?.only?.[0] === "azure" && last?.aspect_ratio === "1:1" && last?.n === 1 && calls.at(-1).url === OPENROUTER_IMAGES_URL, "its request carries the provider pin and the square output");
+  // The answer as the supervised call read it: PNG, token counts and the
+  // upstream's billing fields, which never reach a buyer.
+  const billing = { cost: 1, is_byok: false, cost_details: { upstream_inference_cost: 1 } };
+  perModel[GATED.model] = () => ({ status: 200, json: { created: 1, data: [{ b64_json: PNG, media_type: "image/png" }], usage: { prompt_tokens: 54, completion_tokens: 1024, total_tokens: 1078, ...billing } } });
+  const e = await run();
+  ok(e.out?.model === GATED.model && e.out.data[0].b64_json === PNG && e.out.data[0].media_type === "image/png" && e.out.usage?.total_tokens === 1078, "with the row: the gated link's PNG and token counts reach the buyer");
+  ok(Object.keys(billing).every((k) => !(k in (e.out?.usage || {}))), "with the row: the upstream's billing fields do not");
+  calls = []; _resetListingCacheForTest();
+  const j = await imageTierHandler("v1-images", { prompt: "a fox" }, undefined, { jimpDecodable: true });
+  ok(j.model === GATED.model && sent().endsWith(GATED.model), "with the row: a product that post-processes the picture walks the PNG link too");
   // A listing above the row's ceiling skips it, like any link.
   listing = (u) => (!u.includes(GATED.model) ? { data: { endpoints: [] } } : { data: { endpoints: [{ provider_tag: "azure", pricing: [{ billable: "output_image", unit: "token", cost_usd: linkBounds(GATED).listedMaxUsd * 2 }] }] } });
   const d = await run();

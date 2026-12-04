@@ -30,6 +30,7 @@ import { attemptErrorCode } from "../decide/skip-codes.js";
 import { createReplanGuard } from "../decide/replan-guard.js";
 import { runAsCallerOf } from "../dispatch-caller.js";
 import { companiesBlockedHere } from "../provider-regions.js";
+import { googleCloudScope } from "../google-cloud-only.js";
 import { notChargedOn, withoutChargeClaim, runAsStep } from "../not-charged.js";
 export { SKIP_CODES, attemptErrorCode, skipCodeOf } from "../decide/skip-codes.js";
 
@@ -57,12 +58,13 @@ export async function callService(path, body, { timeoutMs = 30_000, fetchImpl = 
   // Companies whose models this caller's place is not served: the service plans
   // without them. Absent almost everywhere.
   const avoid = companiesBlockedHere();
+  // A personal-use balance's rule (src/google-cloud-only.js) goes with the call.
   let res;
   try {
     res = await fetchImpl(`${serviceUrl()}${path}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token()}`, "Content-Type": "application/json" },
-      body: JSON.stringify(avoid.length ? { ...body, avoidModelsOf: avoid } : body),
+      body: JSON.stringify({ ...body, ...(avoid.length ? { avoidModelsOf: avoid } : {}), ...(googleCloudScope() ? { googleCloudOnly: true } : {}) }),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {

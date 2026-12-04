@@ -1509,6 +1509,24 @@ export function externalSalesForSlugs(slugs, sinceMs, untilMs) {
 }
 
 /**
+ * Prepaid credits by US state and calendar year (UTC), from the key's billing
+ * address: packs sold (dollars and count) and the calls paid from them, the two
+ * figures a state's sales tax threshold counts. Private, like the reader below.
+ */
+export function creditsSalesByState() {
+  try {
+    return db.prepare(
+      `SELECT strftime('%Y', ts / 1000, 'unixepoch') AS year, substr(buyer_region, 4) AS state,
+              SUM(rail = 'card-prepaid') AS packs, ROUND(SUM(CASE WHEN rail = 'card-prepaid' THEN price_usd ELSE 0 END), 2) AS packsUsd,
+              SUM(rail = 'credits') AS calls, ROUND(SUM(CASE WHEN rail = 'credits' THEN price_usd ELSE 0 END), 4) AS callsUsd
+         FROM sales
+        WHERE internal = 0 AND rail IN ('card-prepaid', 'credits') AND ${ONCE_SQL} AND buyer_region LIKE 'US-%'
+        GROUP BY year, state ORDER BY year DESC, state`
+    ).all();
+  } catch { return []; }
+}
+
+/**
  * External card, wallet and credits sales whose buyer country is one of `countries`,
  * in [sinceMs, untilMs), oldest first: the operator's VAT report
  * (src/vat-report.js). Private: no public reader selects the location.
