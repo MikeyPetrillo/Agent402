@@ -91,7 +91,7 @@ const ENTRIES = [
   {
     date: "2026-12-05",
     title: "SQL guard",
-    items: ["Tools: `sql-guard` now blocks a statement it cannot read (`DO`, `CALL`, `EXECUTE`), syntax another database reads differently, and an `UPDATE` or `DELETE` with no `WHERE` of its own, under `EXPLAIN ANALYZE` too."],
+    items: ["Tools: `sql-guard` reads a statement with PostgreSQL's own parser, judges what would run, and blocks text that does not parse."],
   },
   {
     date: "2026-12-05",

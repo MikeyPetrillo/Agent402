@@ -16,9 +16,8 @@ Packages:
 
 ### 2026-12-05 (SQL guard)
 Tools:
-- `sql-guard` now blocks a statement it cannot read (`DO`, `CALL`, `EXECUTE`),
-  syntax another database reads differently, and an `UPDATE` or `DELETE` with
-  no `WHERE` of its own, under `EXPLAIN ANALYZE` too.
+- `sql-guard` reads a statement with PostgreSQL's own parser, judges what
+  would run, and blocks text that does not parse.
 
 ### 2026-12-05 (Long request paths)
 Server:
