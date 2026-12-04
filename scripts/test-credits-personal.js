@@ -51,14 +51,15 @@ globalThis.fetch = async (url, init) => {
 };
 
 // ---- Stripe, stubbed -----------------------------------------------------------
-const creates = [], refunds = [], sessions = {};
-const paid = (id, { country = "US", use = "business", meta = {}, email = `${id}@x.com` } = {}) => {
+const creates = [], refunds = [], sessions = {}, cards = {};
+const paid = (id, { country = "US", use = "business", meta = {}, email = `${id}@x.com`, card = "US" } = {}) => {
+  cards[`pi_${id}`] = card;
   sessions[id] = { id, mode: "payment", payment_status: "paid", payment_intent: `pi_${id}`, customer_details: { email, address: { country, state: "NY", postal_code: "10001" } }, custom_fields: use ? [{ key: "use", dropdown: { value: use } }, { key: "terms", dropdown: { value: "agreed" } }] : [], metadata: { credits_pack: PACK, terms: "t", ...meta } };
   return id;
 };
 const stripe = {
   checkout: { sessions: { create: async (a) => { creates.push(a); return { id: "cs_new", url: "https://checkout.stripe.com/c/x" }; }, retrieve: async (id) => sessions[id] } },
-  paymentIntents: { retrieve: async (pi) => ({ id: pi, latest_charge: { amount: CENTS, amount_refunded: 0, payment_method_details: { card: { fingerprint: `fp_${pi}` } } } }) },
+  paymentIntents: { retrieve: async (pi) => { if (cards[pi] === "down") throw new Error("read down"); return { id: pi, latest_charge: { amount: CENTS, amount_refunded: 0, payment_method_details: { card: { fingerprint: `fp_${pi}`, country: cards[pi] } } } }; } },
   refunds: { create: async (a) => { refunds.push(a); return { id: "re_1", status: "succeeded" }; } },
 };
 const loads = [];
@@ -75,7 +76,7 @@ for (const c of [null, "CA", "PR", "DE"]) same(await checkout(c), off, `switch o
 const on = await checkout("US");
 same(usesOf(on), ["Business or builder use", "Personal use (US only)"], "switch on, buyer in the US: both uses are offered");
 const said = on.custom_text.submit.message;
-ok(/18 or older/.test(said) && said.includes("AI answers can be wrong. Check important ones.") && /billed outside the US is refunded in full/.test(said) && /By paying you agree to the Terms of Service/.test(said), "before paying the buyer reads the age, AI and US-billing sentences beside the terms agreement");
+ok(/18 or older/.test(said) && said.includes("AI answers can be wrong. Check important ones.") && /in the US, with a card issued there/.test(said) && /issued elsewhere, is refunded in full/.test(said) && /By paying you agree to the Terms of Service/.test(said), "before paying the buyer reads the age, AI and US-billing sentences beside the terms agreement");
 ok(said.length <= 1200 && on.line_items[0].price_data.product_data.description.length <= 1500, `the checkout text fits Stripe's 1,200 characters (${said.length})`);
 process.env.CREDITS_SALES = "off";
 ok(!personalUseOffered("US"), "personal use is never offered while credits are not on sale");
@@ -93,11 +94,21 @@ const before = loads.length;
 const C = await cr.claim(paid("cs_ca", { use: "personal", country: "CA" }));
 ok(C.status === "not_completed" && C.reason === "personal_us_only" && C.refunded === true && /US billing address/.test(C.error) && !C.key && loads.length === before, "a personal purchase billed outside the US issues nothing and says why");
 same(refunds.map((r) => [r.payment_intent, r.amount]), [["pi_cs_ca", undefined]], "...and is refunded in full, once");
-ok(mails.length === 1 && /outside the US/.test(JSON.stringify(mails[0])) && /refunded in full/.test(JSON.stringify(mails[0])), "...and the reason is emailed");
+ok(mails.length === 1 && /card issued in the US/.test(JSON.stringify(mails[0])) && /refunded in full/.test(JSON.stringify(mails[0])), "...and the reason is emailed");
 const C2 = await cr.claim("cs_ca");
 ok(C2.reason === "personal_us_only" && refunds.length === 1 && mails.length === 1, "a second claim answers the same and refunds nothing more");
 const N = await cr.claim(paid("cs_none", { use: "personal", country: "" }));
 ok(N.reason === "personal_us_only" && refunds.length === 2, "a personal purchase with no billing country is refunded too");
+
+const F = await cr.claim(paid("cs_fcard", { use: "personal", card: "GB" }));
+ok(F.reason === "personal_us_only" && F.refunded && refunds.length === 3 && !F.key, "a US billing address with a card issued elsewhere is refunded and issues nothing");
+const FB = await cr.claim(paid("cs_fbiz", { card: "GB" }));
+ok(FB.status === "minted", "control: a business purchase with that card issues its key");
+paid("cs_down", { use: "personal", card: "down" });
+let threw = null; try { await cr.claim("cs_down"); } catch (e) { threw = e; }
+ok(threw?.statusCode === 503 && refunds.length === 3, "a card that cannot be read decides nothing: no refund, no key");
+cards.pi_cs_down = "US";
+ok((await cr.claim("cs_down")).status === "minted", "...and the next claim issues the key");
 
 // ---- top-ups keep the use the key was bought for ----------------------------------
 const topup = async (keyId, email, country) => { try { await cr.createTopupCheckout(keyId, email, PACK, { country }); return creates.pop(); } catch (e) { return e; } };
@@ -111,6 +122,8 @@ ok((await topup(P.keyId, "cs_us@x.com", "US")).statusCode === 400, "switch off: 
 personal(true);
 const T = await cr.claim(paid("cs_t1", { use: "personal", country: "CA", email: "cs_us@x.com", meta: { credits_topup: P.keyId, credits_account: "cs_us@x.com" } }));
 ok(T.reason === "personal_us_only" && T.refunded && cr.balance(P.key).balanceUsd === CENTS / 100, "a personal top-up billed outside the US is refunded and adds nothing");
+const TF = await cr.claim(paid("cs_t3", { card: "GB", email: "cs_us@x.com", meta: { credits_topup: P.keyId, credits_account: "cs_us@x.com" } }));
+ok(TF.reason === "personal_us_only" && TF.refunded && cr.balance(P.key).balanceUsd === CENTS / 100, "...and so is one paid with a card issued elsewhere");
 const T2 = await cr.claim(paid("cs_t2", { country: "FR", email: "cs_de@x.com", meta: { credits_topup: D.keyId, credits_account: "cs_de@x.com" } }));
 ok(T2.status === "topped_up", "control: a business top-up billed in France lands");
 
@@ -120,7 +133,7 @@ ok(rotated.status === "issued" && cr.balance(rotated.key).use === "personal", "a
 ok((await cr.balancesForEmail("cs_us@x.com"))[0].use === "personal" && (await cr.balancesForEmail("cs_de@x.com"))[0].use === undefined, "the account's balances name the use");
 await cr.claim(paid("cs_us2", { use: "personal", email: "CS_US@x.com" }));
 const st = cr.status();
-ok(st.personalAccounts === 1 && !JSON.stringify(st).includes("@"), "the operator view counts personal accounts (two keys on one email are one) and names nobody");
+ok(st.personalAccounts === 2 && !JSON.stringify(st).includes("@"), "the operator view counts personal accounts (three keys on two emails are two) and names nobody");
 
 // ---- Gemini models, through the real gate and the real chat handler ----------------
 const chat = LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-chat");
@@ -169,6 +182,28 @@ ok(r.status === 503 && /only through Google Cloud/.test(r.text) && r.bodies.leng
 r = await call(biz, { ...q, model: "gemini-decision-1" }, "/judge");
 ok(r.bodies[0]?.model === "google/gemini-decision-1", "control: a business key's call is sent to it");
 srv.close();
+
+// ---- the decide service, which calls a Gemini model of its own ------------------------
+{
+  Object.assign(process.env, { DECIDE_SERVICE_URL: "http://127.0.0.1:1", DECIDE_INTERNAL_TOKEN: "t".repeat(32) });
+  const { callService } = await import("../src/tools/decide-kit.js");
+  const { decide, state } = await import("../services/decide/server.js");
+  const { makeLlm } = await import("../services/decide/llm.js");
+  const { decideConfig } = await import("../src/decide/config.js");
+  state.loadedRows = 1;
+  state.llm = makeLlm({ apiKey: "k", models: [decideConfig().model] });
+  state.jev = { judge: async () => null, choose: async () => null, checkParams: async () => null };
+  // What the main app sends is what the service is asked, as in production.
+  const plan = async (task) => {
+    sent.length = 0;
+    await callService("/internal/decide", { task, depth: "plan", deadlineAt: Date.now() + 8000 }, { fetchImpl: async (_u, i) => { await decide(JSON.parse(i.body)).catch(() => null); return Response.json({}); } });
+    return sent.filter((s) => /gemini/.test(s.body.model || "")).map((s) => s.body.provider?.only?.join() ?? null);
+  };
+  const held = await runGoogleCloudOnly(() => plan("resolve an ENS name"));
+  ok(held.length > 0 && held.every((p) => p === "google-vertex"), `decide, personal key: the planning model is asked through Google Cloud only (${held.join()})`);
+  const free = await plan("look up a domain owner");
+  ok(free.length > 0 && free.every((p) => p === null), `control: any other caller's plan is asked as before (${free.length} call(s))`);
+}
 same(runGoogleCloudOnly(() => heldToGoogleCloud({ model: GEMINI, provider: { only: ["google-vertex/global", "google-ai-studio"], order: ["google-ai-studio"], max_price: 1 } })).provider, { max_price: 1, only: ["google-vertex/global"] }, "a call's own provider list keeps only its Google Cloud entries, and its price cap");
 
 // ---- the pages ---------------------------------------------------------------------
@@ -178,7 +213,7 @@ const [cOn, tOn, pOn] = pages();
 personal(false);
 const [cOff, tOff, pOff] = pages();
 ok(cOn.includes(PERSONAL_USE_NOTE) && cOn.includes(`${BUSINESS_USE}, or for personal use in the US`), "/credits says who may buy for personal use");
-ok(/For 30 days after a personal-use purchase you can ask for a full refund of the unused balance/.test(tOn) && /right to cash for a small balance/.test(tOn) && /18 or older/.test(tOn), "/terms states the refund, the small balance and the age");
+ok(/For 30 days after a personal-use purchase you can ask for a full refund of the unused balance to the card that paid/.test(tOn) && /buyers in the United States, with a card issued there, who are 18 or older/.test(tOn) && !/by check/.test(tOn), "/terms states the refund to the card that paid, the US card and the age");
 ok(/use \(business or personal\) and terms questions/.test(pOn), "/privacy says which answer is kept");
 ok(![cOff, tOff].some((t) => /personal use|personal-use/i.test(t)) && /business-use and terms questions/.test(pOff), "control: none of it is there with the switch off");
 // The refund the terms state, from the code that makes it.

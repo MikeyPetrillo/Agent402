@@ -365,7 +365,7 @@ delivers a report, and a monitor's welcome email, confirm that choice. A monitor
 <p><b>If the service stops.</b> A prepaid credits balance is a prepayment for services we have not yet
 delivered, and it should not depend on us being here forever. If we decide to stop operating the hosted
 service, any unspent prepaid balance is refunded to the card that bought it, or, where that card can no
-longer be credited, by another method we agree with you, and any amount we owe you is repaid as the
+longer be credited, in the way the law requires, and any amount we owe you is repaid as the
 <a href="#refunds">refund terms</a> describe. The same applies to an unused monitor period. Nothing here waives a right you have by law,
 and it does not apply to a balance disabled for a refund or dispute.</p>
 <p><b>Free email alerts.</b> A free alert watches one subject with the same daily check a monitor uses and emails you when something changes, at most once a day. It is free, best-effort and not a monitor: no report is generated, delivery is not guaranteed, and we may pause or discontinue alerts at any time. It starts only after you confirm by email and ends the moment you use the unsubscribe link in any alert.</p>

@@ -14,6 +14,8 @@ const GEMINI_ID = /^~?(?:google\/)?gemini-/i;
 const scope = new AsyncLocalStorage();
 
 export const runGoogleCloudOnly = (fn) => scope.run(true, fn);
+/** True inside the scope: named to a service that calls models for us. */
+export const googleCloudScope = () => scope.getStore() === true;
 /** True when `model` is a Gemini model and this call may use Google Cloud only. */
 export const googleCloudOnly = (model) => scope.getStore() === true && GEMINI_ID.test(String(model || ""));
 

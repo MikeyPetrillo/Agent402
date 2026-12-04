@@ -597,7 +597,9 @@ try {
     };
     const priceStub = (index, chain) => (url, opts) => {
       if (url === RPC || isHost(url, PUBLIC_LANE_HOST)) return typeof chain === "function" ? chain(url, opts) : rpcAnswer(opts, { accounts: chain });
-      return urlMatches(url, "api.dexscreener.com", "/tokens/v1/solana/") ? Promise.resolve(jsonRes(index)) : Promise.reject(new Error("bad url " + url));
+      // The listing always has SOL: the control a price with no pool is judged beside.
+      const listed = !index.length && url.endsWith(`/solana/${SOL}`) ? [PRICE_PAIR("sol-deep", SOL, USDC, 1, 1, 5, 0)] : index;
+      return urlMatches(url, "api.dexscreener.com", "/tokens/v1/solana/") ? Promise.resolve(jsonRes(listed)) : Promise.reject(new Error("bad url " + url));
     };
     stub(priceStub(INDEX, CHAIN));
     r = await h("sol-price")({ mints: [SOL, JUP, PUMP, JUP, USDC, UNLISTED] });
@@ -651,8 +653,11 @@ try {
     const many = Array.from({ length: 31 }, (_, k) => `${"So1".padEnd(42, "1")}${B58[k]}`);
     stub(priceStub([], {}));
     r = await h("sol-price")({ mints: many });
-    ok(calls.filter((c) => isHost(c.url, "api.dexscreener.com")).length === 2 && r.missing.length === 31 && rpcCalls().length === 0, `price: ${many.length} mints are read in two pair requests, and no pool means no chain read`);
+    ok(calls.filter((c) => isHost(c.url, "api.dexscreener.com")).length === 3 && r.missing.length === 31 && rpcCalls().length === 0, `price: ${many.length} mints are read in two pair requests and one for SOL beside them, and no pool means no chain read`);
     if (prevRpc === undefined) delete process.env.SOLANA_RPC_URL; else process.env.SOLANA_RPC_URL = prevRpc;
+    // A listing with no pool for SOL either says nothing about a mint: an outage.
+    stub((url) => (urlMatches(url, "api.dexscreener.com", "/tokens/v1/solana/") ? Promise.resolve(jsonRes([])) : Promise.reject(new Error("bad url " + url))));
+    await throws(h("sol-price")({ mints: [USDC] }), 503, "price: an empty listing is an outage, never \"no price\"");
     // The planning and pricing rules, offline.
     const plan = pricePoolsOf(SOL, INDEX.filter((p) => p.chainId === "solana"));
     ok(plan.pairs === 3 && plan.candidates.map((c) => c.pool).join(",") === "sol-deep,sol-thin" && pricePoolsOf(UNLISTED, INDEX).pairs === 0, `pricePoolsOf: the two deepest pools with a USD reference, each pair once (${plan.candidates.map((c) => c.pool).join(",")})`);
@@ -731,7 +736,7 @@ try {
 
   // The timeout signal is an AbortSignal with a bounded deadline on every call.
   stub((url, opts) => { ok(opts.signal instanceof AbortSignal, "request carries an AbortSignal (timeout)"); return Promise.resolve(jsonRes([])); });
-  await h("sol-price")({ mints: [SOL] });
+  await h("sol-price")({ mints: [SOL] }).catch(() => {});
 
   // A STALLED upstream, through the real signal: the stub never answers and
   // rejects only when the signal the tool passed aborts, the way undici does.
