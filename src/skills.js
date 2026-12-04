@@ -2070,7 +2070,7 @@ const SKILL_PACKS_ALL = [
     searchTags: ["hotel", "rooms", "rental", "amenities", "units"],
     promptArgs: [
       { name: "url", description: "Page with the room or unit types, or one type's own page", required: true, substitute: `${FIXTURE_BASE}/fixtures/sample-rooms.html` },
-      { name: "question", description: "Optional: one question to ask of the page's photos (up to 6 of them)", required: false, substitute: "Is there a refrigerator?" },
+      { name: "question", description: "Optional: one question to ask of the page's photos (up to 6); name the place, as in \"Is there a dishwasher in this kitchen?\"", required: false, substitute: "Is there a refrigerator?" },
     ],
     toolSlugs: [
       "page-images",

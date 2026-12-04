@@ -66,6 +66,10 @@ export function roomRows({ text, title, sourcePage }) {
   return { rows: rows.slice(0, MAX_ROWS).map((t) => rowOf(t.name, t.text, sourcePage)), matched: rows.length };
 }
 
+/** The question as it is put to each photo: one photo shows one part of a unit,
+ *  so a bedroom never answers "no" about a kitchen it does not show. */
+export const photoQuestion = (q) => `${String(q).trim().slice(0, 280)} (This is about the whole unit, and the picture may show only one part of it: a bedroom says nothing about a kitchen. subjectInView is true only if the room where the thing would be is in the picture.)`;
+
 /** The photos a question is asked of: gallery pictures first, icons and narrow strips left out. */
 export function photosFor(images) {
   const wide = (images || []).filter((i) => i?.foundIn !== "json" && !/logo|icon|badge|sprite/i.test(`${i.url} ${i.alt || ""}`) && (!i.width || i.width >= 300) && (!i.width || !i.height || i.width / i.height < 4));

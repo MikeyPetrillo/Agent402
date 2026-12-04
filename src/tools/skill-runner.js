@@ -31,7 +31,7 @@ import { SKILL_PACKS, PACK_PRICES, STOCK_TRIMMED_PACK_SLUGS, packServedInFull } 
 import { STOCK_SLUGS, stockDataEnabled } from "./stock-provider.js";
 import { packAttributions, withAttributions } from "../data-attribution.js";
 import { safeFetch } from "./fetch-guard.js";
-import { photosFor, roomTypesAnswer } from "./room-rows.js";
+import { photosFor, photoQuestion, roomTypesAnswer } from "./room-rows.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { capturePostHogPackStep } from "../posthog.js";
 import { callerInputError } from "../caller-input-errors.js";
@@ -1482,7 +1482,7 @@ export const PACK_STEPS = {
         mapInput: (a, p) => {
           const imageUrls = photosFor(p["page-images"]?.images).map((i) => i.url);
           if (!imageUrls.length) throw Object.assign(new Error("the page showed no photo to ask about"), { statusCode: 424 });
-          return { question: String(a.question), imageUrls };
+          return { question: photoQuestion(a.question), imageUrls };
         } },
     ],
     finish: roomTypesAnswer,

@@ -200,10 +200,11 @@ async function imageDescribe(input, req) {
   });
   if (refusal) throw refusal; // the payment did not settle: the paywall answers
   const failed = rows.filter((r) => r.error);
+  if (rows.length === 1 && failed.length) throw failed[0].error; // one picture: its own refusal, as every image tool words it
   if (failed.length === rows.length) {
     const statuses = failed.map((r) => r.error.statusCode || 500);
     const own = statuses.every((s) => s >= 400 && s < 500);
-    throw bad(`No image could be answered.${notChargedHere()} ${failed.slice(0, 3).map((r) => `${r.image.slice(0, 200)}: ${withoutChargeClaim(r.error.message)}`).join("; ")}`, own ? statuses[0] : statuses.find((s) => s >= 500), own && failed[0].error.robotsDisallowed ? { hint: "robots-disallowed" } : {});
+    throw bad(`No image could be answered.${notChargedHere()} ${failed.slice(0, 3).map((r) => `${r.image.slice(0, 200)}: ${withoutChargeClaim(r.error.message)}`).join("; ")}`, own ? statuses[0] : statuses.find((s) => s >= 500));
   }
   const results = rows.map((r) => (r.error ? { image: r.image, answer: null, confidence: null, reason: null, error: clip(withoutChargeClaim(r.error.message), 300) } : r));
   const out = { question, results, overall: overallOf(results), answered: rows.length - failed.length, failed: failed.length, model, untrustedContent: true };
@@ -226,7 +227,7 @@ export const IMAGE_DESCRIBE_TOOLS = [
     fromInput: { question: "Is there a refrigerator in this kitchen?", imageUrl: `${SITE}/sample-kitchen.png` },
     modelBacked: true,
     description:
-      `Image understanding: ask one question about a photo or picture, or about up to ${MAX_IMAGES_PER_CALL} at once, and get an answer for each: what is in this photo, is there a dishwasher in this picture, what color is the door. Each result carries answer, confidence (high, medium or low, the model's own word) and a short reason; "${CANT_TELL}" is an answer when the picture does not show enough. For a yes or no question, overall combines the pictures. Send imageUrl, imageUrls or image (base64); PNG, JPEG, WebP or GIF up to ${IMAGE_MAX_BYTES / 1048576} MB. It never identifies a person. ${PRICE} per image, quoted in the 402. An image that failed is named in its result and is not charged on upto or credits; a call that answers no image is not charged on x402, card and credits. ${SETTLE_FIRST_SENTENCE} Model-backed: answers can be wrong. To read printed text use image-ocr; to list a page's photos use page-images.`,
+      `Image understanding: ask one question about a photo or picture, or about up to ${MAX_IMAGES_PER_CALL} at once, and get an answer for each: what is in this photo, is there a dishwasher in this picture, what color is the door. Each result carries answer, confidence (high, medium or low, the model's own word) and a short reason; "${CANT_TELL}" is an answer when the picture does not show enough. For a yes or no question, overall combines the pictures. Send imageUrl, imageUrls or image (base64); PNG, JPEG, WebP or GIF up to ${IMAGE_MAX_BYTES / 1048576} MB. It never identifies a person. ${PRICE} per image, quoted in the 402. An image that failed is named in its result; upto and credits payments cover only the images answered. ${SETTLE_FIRST_SENTENCE} Model-backed: answers can be wrong. To read printed text use image-ocr; to list a page's photos use page-images.`,
     tags: ["vision", "image-understanding", "photo", "picture", "describe", "visual-question-answering", "image-analysis", "ai"],
     discovery: {
       bodyType: "json",

@@ -20,7 +20,7 @@ import { runAsRouteCall } from "../src/not-charged.js";
 import { robotsRefusal } from "../src/tools/robots-gate.js";
 import { safeFetch } from "../src/tools/fetch-guard.js";
 import { IMAGE_DESCRIBE_TOOLS, VISION_MODELS, CANT_TELL, RULES, QUESTION_MAX_CHARS, MAX_IMAGES_PER_CALL, PRICE_PER_IMAGE_USD, SEND_MAX_BYTES, readReply, overallOf, __setStepsForTest } from "../src/tools/image-describe-kit.js";
-import { roomRows, photosFor, roomTypesAnswer, ROW_FIELDS, NOT_LISTED, PHOTOS_MAX } from "../src/tools/room-rows.js";
+import { roomRows, photosFor, photoQuestion, roomTypesAnswer, ROW_FIELDS, NOT_LISTED, PHOTOS_MAX } from "../src/tools/room-rows.js";
 import { SETTLE_FIRST_SHARED_TOOLS } from "../src/settle-first-tools.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { picturesAsked } from "../src/find.js";
@@ -138,6 +138,7 @@ const K = "https://h.example/kitchen.png", B = "https://h.example/bed.png";
   const img = (url, over = {}) => ({ url, alt: "", width: 800, height: 500, inGallery: false, foundIn: "img", ...over });
   const picked = photosFor([img("logo.png", { alt: "Logo" }), img("thin.png", { width: 1200, height: 90 }), img("small.png", { width: 80 }), ...Array.from({ length: 9 }, (_, i) => img(`p${i}`)), img("g", { inGallery: true })]);
   ok(picked.length === PHOTOS_MAX && picked[0].url === "g" && !picked.some((p) => /logo|thin|small/.test(p.url)), "a question is asked of gallery photos first, never of logos, strips or icons");
+  ok(photoQuestion("x".repeat(900)).length <= QUESTION_MAX_CHARS && /^Is there a sink\? \(This is about the whole unit/.test(photoQuestion("Is there a sink?")), "a photo is asked about the unit, not only about what it frames, inside the question's length");
   const answer = roomTypesAnswer({ question: Q }, { "page-images": { url: "u", finalUrl: "u", title: "t", text, images: [img("s", { alt: "Sea Suite kitchen" })], notReached: [] }, "image-describe": { results: [{ image: "s", answer: "no", confidence: "high" }], overall: { answer: "no", confidence: "high", image: "s" } } });
   ok(answer.rows[0].photoAnswer.answer === "no" && answer.rows[1].photoAnswer.answer === "not asked", "a photo's answer goes to the type its alt text names, never to another");
 }

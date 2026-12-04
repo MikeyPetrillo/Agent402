@@ -78,6 +78,7 @@ const BODIES = {
   "decide": [{ task: "resolve an ENS name", depth: "quick" }, { task: "resolve an ENS name" }, { task: "resolve an ENS name", depth: "full" }],
   "decide-execute": ["example"],
   "html-frames": ["example"],
+  "image-describe": ["example", { question: "x", imageUrls: ["https://a.example/1.png", "https://a.example/2.png"] }],
   "tts": [{ text: "" }, { text: "a" }, "example"],
   "tts-hd": [{ text: "" }, { text: "a" }, "example"],
   "dub": ["example", { tier: "hd" }],
