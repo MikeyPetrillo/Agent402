@@ -37,7 +37,7 @@ export function scrubSql(sql) {
   let i = 0;
   let hadComment = false;
   let unterminated = null;
-  let dialect = false; // a comment another database runs as code
+  let dialect = false; // text another database runs as code
   while (i < src.length) {
     const c = src[i];
     const two = src.slice(i, i + 2);
@@ -77,6 +77,8 @@ export function scrubSql(sql) {
         const close = src.indexOf(tag, i + tag.length);
         const end = close === -1 ? src.length : close + tag.length;
         if (close === -1) unterminated = unterminated || "dollar-quoted string";
+        // A body is a string only to PostgreSQL.
+        if (/\/\*M?!|`|#(?![>#=-])/.test(src.slice(i, end))) dialect = true;
         out += FILL.repeat(end - i);
         i = end;
         continue;
@@ -134,7 +136,7 @@ export const RISK_CATALOGUE = {
   "unbounded-update": { severity: "block", why: "UPDATE with no WHERE clause (or a MERGE update no condition bounds) rewrites every row in the table" },
   "unbounded-delete": { severity: "block", why: "DELETE with no WHERE clause (or a MERGE delete no condition bounds) empties the table" },
   "tautological-where": { severity: "block", why: "the WHERE clause is always true, so the statement is unbounded in effect" },
-  "bound-not-proven": { severity: "warn", why: "nothing here proves which rows the write is limited to. One that is proven: an UPDATE or DELETE of one table, with no join or WITH, whose WHERE ties one of its columns to a value (=, IN, a range, IS NULL), or an INSERT of plain VALUES" },
+  "bound-not-proven": { severity: "warn", why: "nothing here proves which rows the write is limited to (a search_path changed in the same submission leaves its table unproven too). One that is proven: an UPDATE or DELETE of one table, with no join or WITH, whose WHERE ties one of its columns to a value (=, IN, a range, IS NULL), or an INSERT of plain VALUES" },
   "drop-object": { severity: "block", why: "DROP destroys a table, schema or database outright" },
   "truncate": { severity: "block", why: "TRUNCATE empties a table and usually cannot be rolled back into an undo log you can read" },
   "copy-from-program": { severity: "block", why: "COPY ... FROM PROGRAM executes a shell command on the database host" },

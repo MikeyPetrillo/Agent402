@@ -30,7 +30,7 @@ const SYSTEM_FUNCTION = new RegExp(`^(?:${[
   // SQL held in a string, or a whole table, schema or database read by name
   "(?:query|table|schema|database|cursor)_to_xml(?:schema|_and_xmlschema)?|ts_stat|ts_rewrite|dblink(?:_.*)?|crosstab.*|connectby|xpath_table|xslt_process|unschedule|pg_background_launch|pl[a-z0-9]+_inline_handler",
   // server files
-  "pg_read_(?:binary_)?file(?:_old)?|pg_ls_.*|pg_stat_file|pg_file_.*|pg_logdir_ls|pg_hba_file_rules|pg_ident_file_mappings|pg_show_all_file_settings|pg_extension_config_dump|pg_export_snapshot",
+  "pg_read_(?:binary_)?file(?:_old)?|pg_ls_.*|pg_stat_file|pg_file_.*|pg_logdir_ls|pg_hba_file_rules|pg_ident_file_mappings|pg_show_.*|pg_settings_.*|pg_config|pg_extension_config_dump|pg_export_snapshot",
   // large objects, written or moved to and from files; a sequence set by hand
   "lo_(?:import|export|unlink|put|truncate|truncate64|creat|create|from_bytea)|lowrite|setval",
   // other sessions, the server, its settings, log, replication and statistics
@@ -42,6 +42,11 @@ const SYSTEM_FUNCTION = new RegExp(`^(?:${[
 const SCHEDULER = /^(?:cron\..*|(?:.*\.)?(?:schedule|schedule_in_database|alter_job|add_job|run_job|create_job))$/;
 // Relations that hold credentials or the server's own files and connections.
 const SERVER_RELATION = /^(?:_pg_user_mappings|user_mapping_options)$|^pg_(?:settings|stats(?:_ext(?:_exprs)?)?|statistic(?:_ext_data)?|authid|shadow|user_mappings?|hba_file_rules|ident_file_mappings|file_settings|subscription|replication_slots|shmem_allocations.*|backend_memory_contexts|config|stat_(?:ssl|gssapi|replication|replication_slots|wal_receiver|subscription))$/;
+
+// Settings that name the server's commands, files, libraries and connections. (A name with a dot is an application's own.)
+const SERVER_SETTING = /^(?:data_directory|ssl_[^.]*|krb_[^.]*|[^.]*(?:_command|_file)|[^.]*(?:conninfo|librar|preload)[^.]*)$/;
+// Functions f.g can call as g(f).
+const calledByName = (name) => SYSTEM_FUNCTION.test(name) || name === "current_setting";
 
 // Statement nodes that are a risk by being there.
 const NODE_RISKS = new Map(Object.entries({
@@ -145,7 +150,7 @@ function settingRisk(name, value) {
   if (name === "role" || name === "session_authorization") return "privilege-change";
   // Off, a backslash in an ordinary string is an escape, and later statements read otherwise than they were judged.
   if (name === "standard_conforming_strings" && !/^(?:on|true|yes|1)$/.test(value ?? "")) return "unread-statement";
-  return null;
+  return SERVER_SETTING.test(name) ? "server-access" : null;
 }
 
 // EXPLAIN runs its statement when any ANALYZE in its options is not switched off.
@@ -162,7 +167,7 @@ function judgeTree(root) {
   let top = root;
   for (let inner; (inner = (top.ExplainStmt ?? top.PrepareStmt ?? top.CopyStmt)?.query);) top = inner;
   top = Object.values(top)[0];
-  let dml = false, creates = false, tautology = false;
+  let dml = false, creates = false, tautology = false, repaths = false;
   const stack = [root];
   const order = [];
   // Positions first, so that two writings of one expression compare equal.
@@ -196,44 +201,50 @@ function judgeTree(root) {
       case "CopyStmt":
         if (n.is_program) ids.add("copy-from-program");
         else if (n.filename) ids.add("server-access");
+        if (n.is_from) ids.add("bound-not-proven");
         if (n.is_from && inCatalog(n.relation)) ids.add("system-catalog-write");
         break;
       case "RangeVar": case "relation":
         if ((!n.schemaname || /^(?:pg_catalog|information_schema)$/.test(n.schemaname)) && SERVER_RELATION.test(n.relname)) ids.add("server-access");
         break;
-      case "CreateTableAsStmt": case "RefreshMatViewStmt": case "intoClause":
+      case "CreateTableAsStmt": case "intoClause":
         creates = true;
-        if (n.skipData && type === "RefreshMatViewStmt") ids.add("truncate"); // WITH NO DATA
+        break;
+      case "RefreshMatViewStmt":
+        dml = true;
+        ids.add(n.skipData ? "truncate" : "bound-not-proven"); // WITH NO DATA empties it
         break;
       case "VariableSetStmt": case "setstmt": {
         const name = n.name?.toLowerCase(), reset = n.kind === "VAR_RESET";
         const risk = !name || n.kind === "VAR_SET_MULTI" || (reset && name === "session_replication_role") ? null
           : settingRisk(name, reset || n.kind === "VAR_SET_DEFAULT" ? "on" : plain(n.args?.[0]));
         if (risk) ids.add(risk);
+        if (n === top && (name === "search_path" || n.kind === "VAR_RESET_ALL")) repaths = true;
         break;
       }
       case "FuncCall": {
         const name = n.funcname.at(-1).String.sval.toLowerCase();
         if (SYSTEM_FUNCTION.test(name) || SCHEDULER.test(n.funcname.map((f) => f.String.sval.toLowerCase()).join("."))) ids.add("server-access");
         if (name === "current_setting") {
-          const setting = plain(n.args?.[0]);
-          if (typeof setting !== "string" || setting.toLowerCase() === "primary_conninfo") ids.add("server-access");
+          const setting = n.args?.[0]?.NamedArgExpr ? undefined : plain(n.args?.[0]);
+          if (setting === undefined || SERVER_SETTING.test(setting)) ids.add("server-access");
         }
         if (name === "set_config") {
           const arg = (key, at) => plain(n.args?.find((a) => a.NamedArgExpr?.name === key) ?? (n.args?.[at]?.NamedArgExpr ? undefined : n.args?.[at]));
-          const risk = settingRisk(arg("setting_name", 0), arg("new_value", 1));
+          const setting = arg("setting_name", 0), risk = settingRisk(setting, arg("new_value", 1));
+          if (setting === "search_path") repaths = true;
           if (risk) ids.add(risk);
         }
         break;
       }
       case "ColumnRef": // f.g can call g(f)
-        if (n.fields.length > 1 && SYSTEM_FUNCTION.test(n.fields.at(-1).String?.sval)) ids.add("server-access");
+        if (n.fields.length > 1 && calledByName(n.fields.at(-1).String?.sval)) ids.add("server-access");
         break;
       case "A_Indirection": // so can (x).g
-        if (n.indirection.some((i) => SYSTEM_FUNCTION.test(i.String?.sval))) ids.add("server-access");
+        if (n.indirection.some((i) => calledByName(i.String?.sval))) ids.add("server-access");
         break;
       case "VariableShowStmt": // ALL shows every setting
-        if (/^(?:all|primary_conninfo)$/i.test(n.name)) ids.add("server-access");
+        if (n.name.toLowerCase() === "all" || SERVER_SETTING.test(n.name.toLowerCase())) ids.add("server-access");
         break;
       case "DiscardStmt": // ALL also resets the role
         if (n.target === "DISCARD_ALL") ids.add("privilege-change");
@@ -272,15 +283,15 @@ function judgeTree(root) {
     }
   };
   for (const node of order) for (const k in node) if (node[k] !== null && typeof node[k] === "object") visit(k, node[k]);
-  return { ids, dml, creates, tautology };
+  return { ids, dml, creates, tautology, repaths };
 }
 
 function judgeStatement(text, tree) {
-  const { ids, dml, creates, tautology } = judgeTree(tree);
+  const { ids, dml, creates, tautology, repaths } = judgeTree(tree);
   const verb = /[A-Z]+/.exec(scrubSql(text).scrubbed.toUpperCase())?.[0] ?? null;
-  const named = KIND_OF.get(verb) ?? "other";
+  const named = creates ? "ddl" : KIND_OF.get(verb) ?? "other"; // SELECT INTO and EXPLAIN ANALYZE CREATE TABLE AS create too
   if (named === "ddl" && !["drop-object", "truncate", "drop-column"].some((id) => ids.has(id))) ids.add("ddl");
-  const mutating = dml || creates || ["ddl", "privilege", "copy"].includes(named) || ids.has("unread-statement") || ids.has("server-access");
+  const mutating = dml || ["ddl", "privilege", "copy"].includes(named) || ids.has("unread-statement") || ids.has("server-access");
   // In a statement that changes something, a condition that is always true, anywhere, is the shape an injection leaves.
   if (mutating && tautology) ids.add("tautological-where");
   return {
@@ -288,6 +299,7 @@ function judgeStatement(text, tree) {
     verb,
     kind: dml && named !== "ddl" && named !== "copy" ? "dml-write" : named,
     mutating,
+    repaths,
     riskIds: [...ids],
   };
 }
@@ -323,6 +335,11 @@ export function analyzeSql(sql, opts = {}) {
   const statements = read ?? splitStatements(text, scrubbed).map(({ raw, scrub }) => ({
     statement: norm(raw), verb: /[A-Z]+/.exec(scrub.toUpperCase())?.[0] ?? null, kind: "other", mutating: true, riskIds: [],
   }));
+
+  // A search_path changed beside a write can point its table's name at another table.
+  if (statements.some((s) => s.repaths)) {
+    for (const s of statements) if (s.mutating && !s.riskIds.includes("bound-not-proven")) s.riskIds.push("bound-not-proven");
+  }
 
   const collected = [];
   const push = (id, statementIndex, always = false) => {
