@@ -1082,7 +1082,7 @@ Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backu
     title: "Scheduled check needs review: upstream-call-budget",
     verdict: ({ gateway: b }) => wordVerdict(b.upstreamBudgets?.status, ["elevated"], ["ok"]),
     body: () =>
-      "`/api/gateway-status.upstreamBudgets` reports **elevated**: at least one upstream's daily call budget is reached. These are our outbound call counts against a daily budget, not a vendor balance; the per-upstream rows are on the operator view of the same endpoint. Check whether a loop, a new sweep or real demand is behind it, then either fix the cause or raise that upstream's budget variable. The counter is daily and resets on deploy, so the real figure is at or above what the operator view shows.",
+      "`/api/gateway-status.upstreamBudgets` reports **elevated**: at least one upstream's daily call budget is reached. These are our outbound call counts (cents, for the `failed-runs` row) against a daily budget, not a vendor balance; the per-upstream rows are on the operator view of the same endpoint. Check whether a loop, a new sweep or real demand is behind it, then either fix the cause or raise that upstream's budget variable. The counter is daily and resets on deploy, so the real figure is at or above what the operator view shows.",
   },
   {
     title: "Scheduled check needs review: upstream-ceiling",

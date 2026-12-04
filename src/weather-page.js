@@ -73,7 +73,16 @@ export const WEATHER_JOBS = [
   },
 ];
 
-const bySlugOf = (catalog) => new Map(toolList(catalog || {}).filter((t) => t.slug).map((t) => [t.slug, t]));
+// One list per render: the home page asks for it more than once, and a later
+// turn reads the catalog again.
+let turn = null;
+function bySlugOf(catalog) {
+  if (turn?.catalog !== catalog) {
+    turn = { catalog, map: new Map(toolList(catalog || {}).filter((t) => t.slug).map((t) => [t.slug, t])) };
+    queueMicrotask(() => { turn = null; });
+  }
+  return turn.map;
+}
 
 /** The listed weather tools this catalog serves, in page order. */
 export function weatherTools(catalog) {
