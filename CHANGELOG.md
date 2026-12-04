@@ -6,6 +6,17 @@ carries its own version on npm.
 
 ## v2.26.0 - 2026-12-05
 
+### 2026-12-05 (SQL guard)
+Tools:
+- `sql-guard` now blocks `DO` and `CALL`, MySQL and MariaDB executable
+  comments, and an `UPDATE` or `DELETE` with no `WHERE` of its own, under
+  `EXPLAIN ANALYZE` too.
+
+### 2026-12-05 (Long request paths)
+Server:
+- A request path longer than 4,096 characters is answered 414; the query
+  string is not counted.
+
 ### 2026-12-05 (Site crawl)
 Tools:
 - `site-crawl` takes `sitemapFirst`: it then reads the pages the site's sitemap
@@ -89,9 +100,8 @@ Router:
 - On a server with `DELIVERY_GUARANTEE=on`, a buyer is not charged when an
   outside seller was paid and its answer was empty, an error, a payment
   challenge, or held none of the promised fields. It applies within limits,
-  and only when earlier sales here of that seller, and earlier purchases by
-  that buyer, earned enough to cover it. A Tempo transfer already sent is
-  recorded as owed.
+  and only to a seller whose earlier sales here earned enough to cover it. A
+  Tempo transfer already sent is recorded as owed.
 
 ## v2.24.0 - 2026-12-04
 
@@ -237,8 +247,7 @@ Payments:
 
 ### 2026-12-02 (Signed offers)
 Payments:
-- On a server that sets `OFFER_SIGNING_KEY`, every 402 that carries
-  PAYMENT-REQUIRED also carries `Agent402-Offer`, a signed record of the quote
+- On a server that sets `OFFER_SIGNING_KEY`, a 402 that carries PAYMENT-REQUIRED and has room in its headers also carries `Agent402-Offer`, a signed record of the quote
   (the resource, the method, issue and expiry times, and one digest per accept
   over its scheme, network, asset, payTo and amount); the 402's other headers
   and its body are unchanged.

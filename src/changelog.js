@@ -80,6 +80,16 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 const ENTRIES = [
   {
     date: "2026-12-05",
+    title: "SQL guard",
+    items: ["Tools: `sql-guard` now blocks `DO` and `CALL`, MySQL and MariaDB executable comments, and an `UPDATE` or `DELETE` with no `WHERE` of its own, under `EXPLAIN ANALYZE` too."],
+  },
+  {
+    date: "2026-12-05",
+    title: "Long request paths",
+    items: ["Server: A request path longer than 4,096 characters is answered 414; the query string is not counted."],
+  },
+  {
+    date: "2026-12-05",
     title: "Site crawl",
     items: [
       "Tools: `site-crawl` takes `sitemapFirst`: it then reads the pages the site's sitemap names before the ones the start page links to, within the same limits and at the same price.",
@@ -167,7 +177,7 @@ const ENTRIES = [
     title: "Unusable outside answers",
     shownWhen: () => false, // the setting is gone (2.26.0)
     items: [
-      "Router: On a server with `DELIVERY_GUARANTEE=on`, a buyer is not charged when an outside seller was paid and its answer was empty, an error, a payment challenge, or held none of the promised fields. It applies within limits, and only when earlier sales here of that seller, and earlier purchases by that buyer, earned enough to cover it. A Tempo transfer already sent is recorded as owed.",
+      "Router: On a server with `DELIVERY_GUARANTEE=on`, a buyer is not charged when an outside seller was paid and its answer was empty, an error, a payment challenge, or held none of the promised fields. It applies within limits, and only to a seller whose earlier sales here earned enough to cover it. A Tempo transfer already sent is recorded as owed.",
     ],
   },
   {
@@ -275,7 +285,7 @@ const ENTRIES = [
     title: "Signed offers",
     shownWhen: offerSigningEnabled,
     items: [
-      "Payments: On a server that sets `OFFER_SIGNING_KEY`, every 402 that carries PAYMENT-REQUIRED also carries `Agent402-Offer`, a signed record of the quote (the resource, the method, issue and expiry times, and one digest per accept over its scheme, network, asset, payTo and amount); the 402's other headers and its body are unchanged.",
+      "Payments: On a server that sets `OFFER_SIGNING_KEY`, a 402 that carries PAYMENT-REQUIRED and has room in its headers also carries `Agent402-Offer`, a signed record of the quote (the resource, the method, issue and expiry times, and one digest per accept over its scheme, network, asset, payTo and amount); the 402's other headers and its body are unchanged.",
       "Payments: On such a server, the offer keys are published as a JWK Set and a did:web document, and `POST /api/offers/verify` checks an offer for free; agent402-client and agent402-receipt-verify export `verifyOffer`, which refuses an accept whose two price fields disagree (`amount_fields_disagree`), a 402 that names no resource (`resource_missing`), input it cannot read (`binding_unreadable`), and an accept asking for a longer payment window than the offer signed (`timeout_too_long`).",
     ],
   },

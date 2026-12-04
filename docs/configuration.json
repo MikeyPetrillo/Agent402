@@ -336,7 +336,7 @@
     "DEPLOY_OVERLAP_SECONDS": "Deploy overlap, in seconds.",
     "DIRECT_UPSTREAM_BREAKER_FAILS": "Direct upstream breaker fails.",
     "DIRECT_UPSTREAM_BREAKER_OPEN_MS": "Direct upstream breaker open, in milliseconds.",
-    "BUDGET_FAILED_RUN_CENTS": "US cents of model spend on failed runs in a UTC day past which `upstreamBudgets` reads elevated (an alarm only; 0 or off turns it off). Unset = 100.",
+    "BUDGET_FAILED_RUN_CENTS": "US cents of model spend on failed runs in a UTC day past which `upstreamBudgets` reads elevated (an alarm only; 0 or off turns it off).",
     "DIRECT_UPSTREAM_DAILY_ALERT_USD": "Direct upstream daily alert, in USD.",
     "DIRECT_UPSTREAM_KEY": "Direct upstream key (a credential, set on the host).",
     "DIRECT_UPSTREAM_MAX_BYTES": "Direct upstream maximum bytes.",
