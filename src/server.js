@@ -704,7 +704,7 @@ import { isRouterCallSlug, recordRouterCall, routerCallStore, routerCallsReport,
 import { buildPlanSketch } from "./plan-sketch.js";
 import { recordWish, getWishesAggregate, annotateServedAsync, WISH_SERVED_MIN_SCORE, startWishRotation } from "./wish.js";
 import { setAlgorandCrawlSources, makeIndexerInboundCount, startAlgorandCatalogRefresh } from "./algorand-sellers.js";
-import { priceToMicroUsd, sellerRouteUrl, isUrlTemplateRoute } from "./x402-index.js";
+import { priceToMicroUsd, sellerRouteUrl, isUrlTemplateRoute, indexedRoutesAt } from "./x402-index.js";
 import { priceUsdOf } from "./price-usd.js";
 import { submissionSlotStatus, NETWORK_VALUE_MAX } from "./x402-index.js";
 import { sellerLoad, sellerLoadStatus, sendRouterProbe } from "./seller-load.js";
@@ -2264,7 +2264,8 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
         }
         if (!eligible) {
           gateDrops.total++;
-          const why = verdict.chains[chain]?.reason || "other";
+          // A hand-off listing is labelled listed_only; its refusal names the job.
+          const why = handOffFamilyOf(r) ? "hand_off_only" : verdict.chains[chain]?.reason || "other";
           gateDrops.byReason[why] = (gateDrops.byReason[why] || 0) + 1;
         }
         return eligible;
@@ -2867,6 +2868,7 @@ let operatorDossier = null;
       return fetch(url, { ...init, dispatcher: ssrfDispatcher });
     },
     assertPublicUrl: async (url) => (await import("./tools/fetch-guard.js")).assertPublicUrl(url),
+    listingsOf: (url, method) => indexedRoutesAt(url, method, { baseUrl: BASE_URL }),
   });
   if (CATALOG[tool.route]) throw new Error(`Duplicate route: ${tool.route}`);
   CATALOG[tool.route] = tool;

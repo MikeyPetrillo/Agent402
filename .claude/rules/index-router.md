@@ -340,6 +340,8 @@ Loaded when an index, discovery, router or buyer file is read.
   `flight-tracking`, `hotel-prices` and `parcel-status`. Their `asks` is narrow and their `covers` wider
   (it decides what the router never buys); `except` keeps a listing of published past averages, or of a
   tracking number's carrier and link, buyable unless its name also promises the live data.
+  A hand-off listing stays listed and its row label reads `listed_only`; `seller-payability` refuses to
+  pay one too (`notCoveredReason`: the index's listings at the URL, else its path and its own 402's text).
   A new family adds `asks`, `covers`, `terms` and a case with controls in
   `scripts/test-capability-gaps.js`.
 - **People data at buy time:** route-execute reads `peopleDataVerdict` on every outside candidate

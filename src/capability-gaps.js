@@ -622,19 +622,23 @@ const splitCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z
 // lookup, email security" is not named for finding an email; a slash and a
 // colon ("Email/finder", "Work email: lookup") join words and break nothing.
 const normName = (s) => segmentWords(s.toLowerCase(), (seg) => seg.replace(/[^a-z0-9]+/g, " ").trim());
-const namedAs = (gap, raw, max) => {
+// The readings of one field, and of a row's slug and name (each read alone).
+const readingsOf = (raw, max) => {
   const s = String(raw ?? "").slice(0, max);
-  if (gap.covers(normName(s))) return true;
   const split = splitCase(s);
-  return split !== s && gap.covers(normName(split));
+  return split !== s ? [normName(s), normName(split)] : [normName(s)];
+};
+const rowReadings = (slug, name) => [...readingsOf(slug, 120), ...readingsOf(name, 200)];
+const namedInReadings = (gap, readings, slug, name) => {
+  if (!readings.some((n) => gap.covers(n))) return false;
+  if (!gap.except) return true;
+  const both = `${String(slug ?? "").slice(0, 120)} ${String(name ?? "").slice(0, 200)}`;
+  return !(gap.except(norm(both)) || gap.except(norm(splitCase(both))));
 };
 
 /** Whether a row is named for the gap's capability: slug and name only. */
 export function gapNamedBy(gap, slug, name) {
-  if (!gap || !(namedAs(gap, slug, 120) || namedAs(gap, name, 200))) return false;
-  if (!gap.except) return true;
-  const both = `${String(slug ?? "").slice(0, 120)} ${String(name ?? "").slice(0, 200)}`;
-  return !(gap.except(norm(both)) || gap.except(norm(splitCase(both))));
+  return !!gap && namedInReadings(gap, rowReadings(slug, name), slug, name);
 }
 
 /** The hand-off-only family a task asks for, or null: route-and-execute buys
@@ -649,14 +653,36 @@ export function handOffGap(query) {
  *  whatever task brought it up. */
 export function handOffFamilyOf(row) {
   if (!row || typeof row !== "object") return null;
+  const slug = typeof row.slug === "string" ? row.slug : "", name = typeof row.name === "string" ? row.name : "";
+  // Read once: a page labels hundreds of rows against every family.
+  const readings = rowReadings(slug, name);
   for (const gap of CAPABILITY_GAPS) {
-    if (!gap.handOff || !gapNamedBy(gap, typeof row.slug === "string" ? row.slug : "", typeof row.name === "string" ? row.name : "")) continue;
+    if (!gap.handOff || !namedInReadings(gap, readings, slug, name)) continue;
     // A lead's or a LinkedIn page's enrichment whose listing states company
     // outputs and no person's data is not a person's enrichment: the category
     // rule reads the whole listing (src/route-category.js leadExempt) and
     // refuses every other listing this family names.
     if (gap.id === "person-enrichment" && routeExcludedCategory(row) === null) continue;
     return gap;
+  }
+  return null;
+}
+
+/** The hand-off-only family an endpoint sells, read from what the endpoint
+ *  itself says: its path (read as the slug the index would give it) and the
+ *  descriptions its own 402 carries. A description is free text, so it is read
+ *  as a task is (the narrow `asks`), its first clause only; it can also say a
+ *  path is one of the listings a family excepts. For a seller no listing
+ *  describes (src/tools/seller-payability-kit.js). */
+export function handOffFamilyOfEndpoint({ path = "", descriptions = [] } = {}) {
+  const texts = descriptions.filter((d) => typeof d === "string" && d.trim()).slice(0, 8).map((d) => d.slice(0, TEXT_MAX).split(/[.;:!?(\n]/)[0]);
+  const slug = String(path).replace(/^\/+/, "").replace(/\/+/g, "-");
+  const byPath = handOffFamilyOf({ slug, name: "" });
+  if (byPath && handOffFamilyOf({ slug, name: texts.join(" ") })) return byPath;
+  for (const t of texts) {
+    const gap = handOffGap(t);
+    // A company's enrichment is not a person's (the exception above).
+    if (gap && !(gap.id === "person-enrichment" && routeExcludedCategory({ name: t }) === null)) return gap;
   }
   return null;
 }
