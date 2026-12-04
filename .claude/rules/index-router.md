@@ -338,8 +338,9 @@ Loaded when an index, discovery, router or buyer file is read.
   `/api/find`'s hint, every row weak, and records no wish (`scripts/test-mcp-find-route-across.js`).
   Four more are hand-off only because their source bars automated reading or resale: `flight-fares`,
   `flight-tracking`, `hotel-prices` and `parcel-status`. Their `asks` is narrow and their `covers` wider
-  (it decides what the router never buys); `except` keeps a listing of published past averages, or of a
-  tracking number's carrier and link, buyable unless its name also promises the live data.
+  (it decides what the router never buys). No seller-written word lifts one: `onRequest` lets a listing of
+  published past averages, or of a tracking link, be bought only when the buyer's own request asks for that
+  (`handOffFamilyOf(row, request)`; a pinned target's task is no request) and its name offers nothing more.
   A hand-off listing stays listed and its row label reads `listed_only`; `seller-payability` refuses to
   pay one too (`notCoveredReason`: the index's listings at the URL, else its path and its own 402's text).
   A new family adds `asks`, `covers`, `terms` and a case with controls in
