@@ -13,9 +13,10 @@
 // level and whether the price was at or above it.
 //
 // ONE POLLER (run, once a minute under one lease). With no alert it reads its
-// own document and nothing else. With alerts, every CHECK_EVERY_MS one source
-// read asks for all watched coins together, so more alerts cost no more reads;
-// MAX_COINS and MAX_IDS_CHARS keep them in one request. The store is written
+// own document and nothing else. With alerts, every CHECK_EVERY_MS the watched
+// coins are asked for together, MAX_COINS and MAX_IDS_CHARS to a read and at
+// most READS_PER_CHECK reads; past that the groups take turns, so a new coin is
+// watched a little less often and never turned away. The store is written
 // before the source is read, so a store that is down spends no read. The read
 // stops at the reserve the paid tools keep of the day's reads (the "screens"
 // ceiling, src/tools/coingecko-rate.js); past it there is one read every
@@ -50,6 +51,18 @@ export const FAR = 1.25;
 /** Coins one read asks for at most, and the length of their ids together. */
 export const MAX_COINS = 200;
 export const MAX_IDS_CHARS = 4_000;
+export const READS_PER_CHECK = 4;
+/** The coins in groups that each fit one read, the control coin in every one. */
+export function readGroups(coins) {
+  const groups = [];
+  let chars = Infinity;
+  for (const coin of [...new Set(coins)].filter((c) => c !== CONTROL_COIN).sort()) {
+    if (!groups.length || groups.at(-1).length >= MAX_COINS || chars + coin.length + 1 > MAX_IDS_CHARS) { groups.push([CONTROL_COIN]); chars = CONTROL_COIN.length; }
+    groups.at(-1).push(coin);
+    chars += coin.length + 1;
+  }
+  return groups.length ? groups : [[CONTROL_COIN]];
+}
 /** Asked for in every read: it tells a source that is dark from a coin that has no price. */
 const CONTROL_COIN = "bitcoin";
 const DAY_MS = 86_400_000;
@@ -79,8 +92,6 @@ export function parseAlert(input) {
   return { coin, level };
 }
 
-const coinsOf = (body, t) => [...new Set(Object.values(body.subs).filter((s) => s.pending ? s.pending > t : liveAt(s, t) && !s.fired).map((s) => s.coin))];
-
 const watchedIn = (body, t) => Object.values(body.subs).filter((s) => liveAt(s, t) && !s.fired);
 
 const kindOf = ({ now, read }) => Object.freeze({
@@ -95,11 +106,6 @@ const kindOf = ({ now, read }) => Object.freeze({
     const usd = usableUsd(prices, coin, now());
     if (usd === null) throw bad(`The market source has no current price for "${coin}", so it cannot be watched`, 422);
     return { above: usd >= level };
-  },
-  admit: (body, { coin }) => {
-    const coins = coinsOf(body, now());
-    if (coins.includes(coin) || (coins.length < MAX_COINS && [...coins, coin].join(",").length <= MAX_IDS_CHARS)) return null;
-    return bad("This server watches as many different coins as it can, so this alert was not made. A coin it already watches still works; retry later.", 503, { full: true, retryAfter: 3600, charged: false, shed: true });
   },
   shown: (sub) => ({ coin: sub.coin, level: sub.level, currency: "usd" }),
   content: (_body, _item, sub) => sub.fired ? {
@@ -169,6 +175,7 @@ export function createCoinAlerts({ doc, now = () => Date.now(), read = readPrice
       const cur = bodyOf(b);
       store.sweep(cur, t, { expired: 0, unsettled: 0 });
       cur.checkedAt = t;
+      cur.turn = (Number(cur.turn) || 0) + 1;
       return cur;
     }, { fallback: emptyBody() });
     if (!r?.ok) return { skipped: "unsaved" };
@@ -176,7 +183,12 @@ export function createCoinAlerts({ doc, now = () => Date.now(), read = readPrice
     const coins = watchedIn(body, t).map((s) => s.coin);
     if (!coins.length) return { idle: true };
     const unread = darkFor(body, t);
-    const prices = await reading([...new Set([CONTROL_COIN, ...coins])].sort(), unread >= SLOW_EVERY_MS);
+    const groups = readGroups(coins), n = Math.min(groups.length, READS_PER_CHECK), first = groups.length > n ? (body.turn * n) % groups.length : 0;
+    let prices = null;
+    for (let i = 0; i < n; i++) {
+      const got = await reading(groups[(first + i) % groups.length], unread >= SLOW_EVERY_MS && i === 0);
+      if (got) prices = { ...prices, ...got };
+    }
     const out = prices ? await apply({ prices, at: t }) : { skipped: "no-reading" };
     return { ...out, dark: unread > DARK_MS && !out.usable };
   }

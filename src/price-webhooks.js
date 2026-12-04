@@ -296,7 +296,6 @@ export function changesOf(body, item, sub, memo = null) {
  * the delivery turn are the same code for both.
  *   fields(input, known)   what is stored beside the URL (a 400 when refused)
  *   prepare(fields)        optional: more stored fields, read before the store
- *   admit(body, fields)    optional: an error when there is no room for it
  *   shown(sub)             the fields the answer shows
  *   content(...)           the payload's own fields, or null for nothing to say
  *   renews / once          the same URL again renews it / it ends when delivered
@@ -490,8 +489,6 @@ export function createPriceWebhooks({
         refusal = bad(`This registrant already holds ${cap} ${kind.many}, the most one may hold, so this one was not registered. Remove one first (POST ${kind.unsubscribePath}, free)${kind.renews ? ", or register a URL it already holds to renew that one" : ""}.`, 409, { own: true });
         return swept ? body : SKIP_UPDATE;
       }
-      refusal = kind.admit?.(body, fields) || null;
-      if (refusal) return swept ? body : SKIP_UPDATE;
       let n = Object.keys(body.subs).length;
       if (kind.once) { /* one that ends when delivered is never removed for room */ }
       else if (n >= soft) n -= removeFailing(body, n - soft + 1, tally);

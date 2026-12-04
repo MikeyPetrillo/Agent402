@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJsonDocument } from "../src/json-document.js";
-import { createCoinAlerts, CHECK_EVERY_MS, SLOW_EVERY_MS, DARK_MS, MAX_COINS, CANCEL_PATH, EVENT_CROSSED } from "../src/coin-alerts.js";
+import { createCoinAlerts, CHECK_EVERY_MS, SLOW_EVERY_MS, DARK_MS, MAX_COINS, MAX_IDS_CHARS, READS_PER_CHECK, readGroups, CANCEL_PATH, EVENT_CROSSED } from "../src/coin-alerts.js";
 import { verifySignature, SIGNATURE_HEADER, DELIVERY_HEADER, RETRY_DELAYS_MS } from "../src/price-webhooks.js";
 import { coinAlertsEnabled, coinAlertsRun, COIN_ALERT_DAYS, COIN_ALERT_SLUG } from "../src/coin-alert-switch.js";
 import { COIN_ALERT_TOOLS } from "../src/tools/coin-alert-kit.js";
@@ -157,9 +157,18 @@ try {
   { // Inputs, room for coins, private targets, settling, cancelling.
     const r = rig();
     for (const [o, re] of [[{ coin: "" }, /"coin"/], [{ coin: "a,b" }, /"coin"/], [{ coin: {} }, /"coin"/], [{ level: 0 }, /"level"/], [{ level: "x" }, /"level"/], [{ level: Infinity }, /"level"/], [{ url: "http://a.test/" }, /https/]]) await refuses(() => r.alert(o), 400, re, `refused: ${JSON.stringify(o)}`);
-    for (let i = 0; i < MAX_COINS; i++) { r.usd[`c${i}`] = 1; await r.alert({ coin: `c${i}`, level: 2 }); }
-    await refuses(() => r.alert(), 503, /as many different coins/, "a coin past the most one read asks for is refused");
-    ok((await r.alert({ coin: "c1", level: 2 })).registered, "control: a coin already watched is taken");
+    // Any number of different coins: each check asks in groups, and past
+    // READS_PER_CHECK groups they take turns, so none is turned away or left out.
+    for (let i = 0; i < 3 * MAX_COINS; i++) { r.usd[`c${i}`] = 1; await r.alert({ coin: `c${i}`, level: 2, url: `https://hooks.buyer.test/${i}` }); }
+    r.reads.length = 0; await r.next();
+    eq(r.reads.length, 4, "600 coins take four reads, not a refusal");
+    ok(r.reads.every((ids) => ids.length <= MAX_COINS && ids.includes("bitcoin")) && new Set(r.reads.flat()).size === 3 * MAX_COINS + 1, "that cover every coin once");
+    const long = Array.from({ length: 600 }, (_, i) => `${i}-`.padEnd(60, "x")), groups = readGroups(long);
+    ok(groups.length > READS_PER_CHECK && groups.every((g) => g.join(",").length <= MAX_IDS_CHARS), `long ids make ${groups.length} groups, each inside one request`);
+    const q = rig(), seen = new Set(), longest = `a${"b".repeat(59)}`;
+    for (let i = 0; i < 600; i++) { const c = `${longest.slice(0, 56)}${String(i).padStart(4, "0")}`; q.usd[c] = 1; await q.alert({ coin: c, level: 2 }); }
+    for (let turn = 0; turn < Math.ceil(groups.length / READS_PER_CHECK) + 1; turn++) { q.reads.length = 0; await q.next(); ok(q.reads.length <= READS_PER_CHECK, "a check never makes more reads than its bound"); q.reads.flat().forEach((c) => seen.add(c)); }
+    eq(seen.size, 601, "and in turns every coin is read");
     const guarded = rig({ checkUrl: undefined });
     for (const u of ["https://127.0.0.1/h", "https://10.0.0.5/h", "https://169.254.169.254/latest", "https://[::1]/h"]) await refuses(() => guarded.alert({ url: u }), 400, /private address|resolve/i, `${u} is refused`);
     eq(guarded.reads.length, 0, "before any source read");
