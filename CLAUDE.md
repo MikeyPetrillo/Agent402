@@ -49,7 +49,7 @@ LLC: credit the entity, never a personal name.
   `src/x402-index.js` (crawled seller index), `src/dispatch-eligibility.js` (router labels).
   Submissions, parts, tool cap and the paywall probe: `.claude/rules/index-router.md`.
 - `src/delivery-guarantee.js` (off unless `DELIVERY_GUARANTEE=on`): a paid outside answer that answers
-  nothing is not charged to the buyer, inside limits that bound a buyer who owns the seller;
+  nothing is not charged to the buyer, inside limits and out of what that seller's settled sales earned;
   `.claude/rules/index-router.md`.
 - `src/tools/route-execute.js`: route-and-execute, buys from proven external sellers per chain
   (`src/x402-buyer.js`, `src/solana-buyer.js` whose external leg runs under `SOR_SVM_BUDGET_MS`,

@@ -1047,7 +1047,7 @@ import { routeExcludedCategory } from "./route-category.js";
 import { handOffFamilyOf } from "./capability-gaps.js";
 import { sellerListedOnly } from "./router-listed-only.js";
 import { loadPeopleDelivery } from "./router-people-delivery.js";
-import { loadDeliveryGuarantee } from "./delivery-guarantee.js";
+import { creditSettledSale, loadDeliveryGuarantee, uncreditSale } from "./delivery-guarantee.js";
 import { tempoCandidateOf, resolvedCandidateOf } from "./sor-candidates.js";
 import { baseUnprovenAllowanceUsd, configureUnprovenSharedPayTos } from "./base-unproven.js";
 import { pageSizeOf, pagingEnvelope, pagingNote } from "./index-paging.js";
@@ -1221,7 +1221,7 @@ import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
 import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
-import { recordRefundOwedVerdict } from "./refund-ledger.js";
+import { onRefundOwed, recordRefundOwedVerdict } from "./refund-ledger.js";
 import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
 import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay, recordFreeRoutingAnswer, freeRoutingUsage } from "./stats.js";
 import { timingSafeEqual, createHash, createHmac, randomUUID, randomBytes } from "node:crypto";
@@ -12995,6 +12995,14 @@ app.use((req, res, next) => {
               priceUsd: charged ? (x402Path ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network) : lightningPaymentOf(req)?.usdQuote ?? settledPriceUsd(def, req, res)) : 0,
               internal: isSyntheticRequest(req) || isOwnWallet(payer),
             });
+            // What the sale earned funds the delivery guarantee of that seller
+            // (src/delivery-guarantee.js). Never our own purchase, nor one whose payer nothing proved.
+            if (charged && payer && !isSyntheticRequest(req) && !isOwnWallet(payer)) {
+              void creditSettledSale({
+                run, listUsd: settledPriceUsd(def, req, res), paidUsd: x402Path ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network) : settledPriceUsd(def, req, res),
+                tx: req.tempoSettled ? (tempoPushHashOf(req) || tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt"))) : txFromPaymentResponse(settleReceipt),
+              }).catch(() => {});
+            }
           };
           if (charged) whenTempoLedgerPayerKnown(req, "router-calls", book); else setImmediate(contained("router-call-book", book));
         } catch { /* the report never touches a payment */ }
@@ -14616,6 +14624,8 @@ await Promise.race([ledgerFiguresBoot, new Promise((ok) => setTimeout(ok, LEDGER
 void loadDiscoveryRefusals();
 void loadPeopleDelivery();
 void loadDeliveryGuarantee();
+// A router sale whose payment is owed back earned nothing.
+onRefundOwed(({ slug, tx }) => { if (tx && (!slug || isRouterCallSlug(slug))) void uncreditSale(tx).catch(() => {}); });
 // Test seam (READY_TEST_HOOKS=1): a boot that spends READY_TEST_LISTEN_DELAY_MS
 // more before it listens, as a slow store load does, so the readiness suite can
 // tell a hold measured from process start from one measured from listen.

@@ -3492,7 +3492,7 @@ jobs:
           COINGECKO_API_KEY: ""
         run: npm ci
 
-      - name: Offline suites (107 scripts, one process each)
+      - name: Offline suites (108 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-pricing 1
       - name: Runner kills and memory (on failure)
         if: failure()

@@ -16,14 +16,14 @@ import { join } from "node:path";
 const TMP = mkdtempSync(join(tmpdir(), "a402-guarantee-"));
 const FILE = join(TMP, "delivery-guarantee.json");
 for (const k of Object.keys(process.env)) if (k.startsWith("DELIVERY_GUARANTEE")) delete process.env[k];
-Object.assign(process.env, { DELIVERY_GUARANTEE_FILE: FILE, SOR_ROUTER_PURCHASES_FILE: join(TMP, "purchases.json"), WALLET_DAILY_LEDGER_FILE: join(TMP, "wallet-day.json") });
+Object.assign(process.env, { HANGUP_FORGIVE_SALT: "guarantee-test", DELIVERY_GUARANTEE_FILE: FILE, SOR_ROUTER_PURCHASES_FILE: join(TMP, "purchases.json"), WALLET_DAILY_LEDGER_FILE: join(TMP, "wallet-day.json") });
 delete process.env.FREE_MODE;
 const G = await import("../src/delivery-guarantee.js");
 const { paidNonAnswerReason, markNotSellerBody } = await import("../src/response-observation.js");
 const { readAfterSpend } = await import("../src/x402-buyer.js");
 const { buildRouteExecuteTool, EXEC_TIERS } = await import("../src/tools/route-execute.js");
 const guard = await import("../src/external-spend-guard.js");
-const { runGuaranteeStoreCases } = await import("./lib/delivery-guarantee-cases.js");
+const { fundSeller, runGuaranteeStoreCases } = await import("./lib/delivery-guarantee-cases.js");
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) pass++; else { fail++; console.log(`FAIL - ${m}`); } };
@@ -101,8 +101,9 @@ const reqOn = (rail, over = {}) => ({ ip: `198.51.100.${++seq % 250}`, headers: 
 const cand = (rail, n, over = {}) => ({ seller: `https://s${n}.example`, slug: "x", url: `https://s${n}.example/x`, route: "/x", method: "POST", price: "$0.03", networks: [RAILS[rail].network], evidenceWallets: [RAILS[rail].payTo], ...RAILS[rail].ext, ...over });
 const PLUS = EXEC_TIERS.find((t) => t.slug === "route-execute-mid");
 /** One router purchase; `result` is what each paid seller answers. */
-async function buy({ rail = "base", list, result, req = reqOn(rail), usd = 0.03, paid = {}, params = {} }) {
+async function buy({ rail = "base", list, result, req = reqOn(rail), usd = 0.03, paid = {}, params = {}, earned = 10 }) {
   const pays = [];
+  if (earned && process.env.DELIVERY_GUARANTEE === "on") for (const c of list) await fundSeller({ seller: c.seller, payTo: paid.paidTo || RAILS[rail].payTo }, earned);
   const tool = buildRouteExecuteTool({
     getCatalog: () => ({}), tier: PLUS, externalEnabled: () => true, externalChains: () => [rail], spendingWalletStatus: () => null, judgePeople: async () => null, recordPurchase: () => true,
     resolveExternal: async () => list,
@@ -146,6 +147,15 @@ for (const [m, over, extra] of [
   await clear();
   const r = await buy({ list: [cand("base", 1, over)], result: JUNK, ...extra });
   ok(r.status === 200, `${m}: delivered and charged as before (${r.status} ${r.message || ""})`);
+}
+{ // The seller's own sales pay for it, and the run notes what that takes.
+  await clear();
+  const r = await buy({ list: [cand("base", 1)], result: JUNK, earned: 0 });
+  ok(r.status === 200, "a seller nothing was earned on: delivered and charged as before");
+  const good = await buy({ list: [cand("base", 1)], result: { price: 1 }, earned: 0 });
+  const note = good.req.__routerRun;
+  ok(note.paidTo === EVM && note.sellerPaid === true && note.spentUsd === 0.03, `a delivered purchase notes the wallet paid and the price (${show(note)})`);
+  ok(await G.creditSettledSale({ run: note, paidUsd: 0.12, listUsd: 0.12, tx: "0x77" }) === true, "and that note is a sale the fund takes");
 }
 { // A request that carries no payment is owed no guarantee.
   await clear();
@@ -213,6 +223,7 @@ for (const [m, over, extra] of [
     return { ...r, req, credit: ledger.creditState(c.token).state };
   };
   const step = (n, tool, fallbacks = []) => ({ step: n, purpose: "x", tool, fallbacks, dependsOn: [] });
+  for (const n of [1, 3]) await fundSeller({ seller: `https://d${n}.example`, payTo: EVM });
   const part = await run("dPart", [step(1, ext(1), [ext(2)]), step(2, t("own"))]);
   const a = part.out?.steps?.[0]?.attempts?.[0];
   ok(part.out?.status === "partial" && pays.length === 1 && a?.notCharged === true && a.bookedUsd === 0.03, `a useless leg fails its step, no fallback is paid, and what was paid is on the attempt (${show(part.out?.steps?.[0] || part.e?.message)})`);

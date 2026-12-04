@@ -10,6 +10,9 @@
 //   node scripts/test-delivery-guarantee-paid.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { waitUntil } from "./lib/wait-until.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
@@ -17,7 +20,9 @@ import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const preload = pathToFileURL(fileURLToPath(new URL("./lib/router-seller-preload.js", import.meta.url))).href;
-const boot = (on) => bootPaidWires({ label: `guarantee-${on || "off"}`, env: { NODE_OPTIONS: `--import ${preload}`, DELIVERY_GUARANTEE: on, EXTERNAL_MAX_UNSETTLED_USD: "0.02" } });
+const TMP = mkdtempSync(join(tmpdir(), "guarantee-paid-")), FILE = join(TMP, "record.json");
+const record = () => { try { return JSON.parse(readFileSync(FILE, "utf8")); } catch { return {}; } };
+const boot = (on) => bootPaidWires({ label: `guarantee-${on || "off"}`, env: { NODE_OPTIONS: `--import ${preload}`, DELIVERY_GUARANTEE: on, DELIVERY_GUARANTEE_FILE: FILE, EXTERNAL_MAX_UNSETTLED_USD: "0.02" } });
 const route = (answer) => ({ method: "POST", path: "/api/route/execute", body: { task: "weather forecast", include: "external", params: { answer } } });
 const JUNK = route({ error: "upstream timed out" }), GOOD = route({ temperature: 20 });
 const until = async (fn) => { let v = null; await waitUntil(async () => (v = await fn()), { stepMs: 100 }); return v || null; };
@@ -26,6 +31,30 @@ const WIRES = ["evm", "mpp-evm", "svm", "avm", "tempo"];
 let rig;
 try {
   rig = await boot("on");
+  // Every wire earns: the seller's own settled sales are what covers it later.
+  const first = await rig.wallet("evm");
+  const early = await rig.pay(first, JUNK);
+  ok(early.status === 200 && rig.outcomesOf(first).settled === 1, `a seller nothing was earned on: a useless answer is delivered and charged as before (${early.status})`);
+  await until(async () => (record().sales || []).length === 1);
+  for (const wire of WIRES) {
+    const before = (record().sales || []).length;
+    for (let i = 0; i < 4; i++) { const r = await rig.pay(await rig.wallet(wire), GOOD); if (r.status !== 200) ok(false, `${wire}: a sale to earn on (${r.status} ${r.text?.slice(0, 160)})`); }
+    await until(async () => (record().sales || []).length >= before + 4);
+    await sleep(300);
+    const got = (record().sales || []).slice(before);
+    ok(got.length === 4 && got.every((s) => s.m === 6000), `${wire}: each settled sale is credited once with what it earned, $0.01 less the seller's $0.004 (${JSON.stringify(got)})`);
+  }
+  {
+    const w = await rig.wallet("evm"), n = record().sales.length;
+    const payment = await rig.credentialFor(w, GOOD);
+    const a = await rig.send(GOOD, payment), again = await rig.send(GOOD, payment);
+    await sleep(800);
+    ok(a.status === 200 && record().sales.length === n + 1, `one payment sent twice is credited once (${a.status}, ${again.status}, ${record().sales.length - n})`);
+  }
+  const unaged = (await rig.operator("/__operator/delivery-guarantee.json"))?.fund;
+  ok(unaged?.earnedUsd === 0 && unaged.sellers === 4, `and none of it counts yet (${JSON.stringify(unaged)})`);
+  { const b = record(); for (const s of b.sales) s.t -= 2 * 3600_000; writeFileSync(FILE, JSON.stringify(b)); }
+
   for (const wire of WIRES) {
     const w = await rig.wallet(wire);
     const r = await rig.pay(w, JUNK);
@@ -48,6 +77,8 @@ try {
   ok(p.status === 502 && row && Math.abs(row.priceUsd - 0.01) < 1e-9, `tempo push: the transfer is booked as owed to its sender (${p.status}, ${JSON.stringify(row)})`);
   ok(!/Nothing was charged\./.test(p.json?.error || "") && /owed|refund/i.test(p.text), `tempo push: and the answer says so instead (${p.json?.error})`);
 
+  ok(await until(async () => record().sales.some((s) => s.k === "" && s.m === 0)), "tempo push: the fund hears of a router payment that is owed back");
+
   const view = await rig.operator("/__operator/delivery-guarantee.json");
   ok(view?.on === true && view.last24h.absorbed === 6 && Math.abs(view.last24h.absorbedUsd - 0.024) < 1e-9 && view.days[0].absorbed === 6, `the operator view counts them and the day's total (${JSON.stringify(view?.last24h)})`);
   ok((await fetch(`${rig.url}/__operator/delivery-guarantee.json`)).status === 404, "and answers 404 without the token");
@@ -65,12 +96,14 @@ try { await rig?.stop(); } catch (e) { fail++; console.error("FAIL -", e.message
 
 rig = null;
 try {
+  rmSync(FILE, { force: true });
   rig = await boot("");
   const w = await rig.wallet("evm");
   const r = await rig.pay(w, JUNK);
   ok(r.status === 200 && rig.outcomesOf(w).settled === 1, `off (the default): a useless paid answer is delivered and charged as before (${r.status})`);
-  ok((await rig.operator("/__operator/delivery-guarantee.json"))?.last24h?.absorbed === 0, "off: nothing is recorded");
+  ok((await rig.operator("/__operator/delivery-guarantee.json"))?.last24h?.absorbed === 0 && !record().sales, "off: nothing is recorded, a sale included");
 } catch (e) { fail++; console.error("FAIL -", e); if (rig) console.error(rig.log().slice(-2500)); }
 try { await rig?.stop(); } catch (e) { fail++; console.error("FAIL -", e.message); }
+rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

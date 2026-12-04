@@ -350,15 +350,15 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `DELIVERY_GUARANTEE` | on lets the router bear the price of an outside answer it paid for that was not usable, inside the limits below. Any other value is off. |  | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_ANSWER_MAX_USD` | The highest seller price one unusable answer may cost this server, in USD; a dearer one is delivered and charged. | `0.05` | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_BUYER_DAY_USD` | The most the delivery guarantee bears for one buyer in any 24 hours, in USD. | `0.1` | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_DAY_USD` | The most the delivery guarantee bears for everyone together in any 24 hours, in USD. | `1` | `src/delivery-guarantee.js` |
+| `DELIVERY_GUARANTEE` | on lets the router bear the price of an outside answer it paid for that was not usable, inside the limits below and out of what that seller's own sales earned. Any other value is off. |  | `src/delivery-guarantee.js` |
+| `DELIVERY_GUARANTEE_ANSWER_MAX_USD` | The highest seller price one unusable answer may cost this server, in USD; a dearer one is delivered and charged. | not listed | `src/delivery-guarantee.js` |
+| `DELIVERY_GUARANTEE_BUYER_DAY_USD` | The most the delivery guarantee bears for one buyer in any 24 hours, in USD. | not listed | `src/delivery-guarantee.js` |
+| `DELIVERY_GUARANTEE_DAY_USD` | The most the delivery guarantee bears for everyone together in any 24 hours, in USD. | not listed | `src/delivery-guarantee.js` |
 | `DELIVERY_GUARANTEE_FILE` | The delivery guarantee's record when there is no state database; with neither, nothing is borne. | `/data/delivery-guarantee.json` | `src/delivery-guarantee.js` |
 | `DELIVERY_GUARANTEE_HOLD_HOURS` | How long the router asks a seller last after its paid answers kept failing, in hours. | `24` | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_SELLER_DAY_USD` | The most the delivery guarantee bears for one seller's host in any 24 hours, in USD. | `0.1` | `src/delivery-guarantee.js` |
+| `DELIVERY_GUARANTEE_SELLER_DAY_USD` | The most the delivery guarantee bears for one seller's host in any 24 hours, in USD. | not listed | `src/delivery-guarantee.js` |
 | `DELIVERY_GUARANTEE_SELLER_FAILURES` | Unusable paid answers inside a week, from two buyers or more and outnumbering the usable ones, after which a seller is held (twice as many from one buyer). | `3` | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_WALLET_DAY_USD` | The most the delivery guarantee bears for one seller payout wallet in any 24 hours, in USD. | `0.1` | `src/delivery-guarantee.js` |
+| `DELIVERY_GUARANTEE_WALLET_DAY_USD` | The most the delivery guarantee bears for one seller payout wallet in any 24 hours, in USD. | not listed | `src/delivery-guarantee.js` |
 
 ## DIRECT
 
@@ -560,7 +560,7 @@ holds it.
 | `HANGUP_FORGIVE_FILE` | Hangup forgive file path. |  | `src/hangup-forgiveness.js` |
 | `HANGUP_FORGIVE_GLOBAL_USD` | Hangup forgive global, in USD. |  | `src/hangup-forgiveness.js` |
 | `HANGUP_FORGIVE_KEY_USD` | Hangup forgive key (a credential, set on the host), in USD. |  | `src/hangup-forgiveness.js` |
-| `HANGUP_FORGIVE_SALT` | Hangup forgive salt. |  | `src/discovery-refusals.js`, `src/hangup-forgiveness.js`, `src/request-timing.js` and 1 more |
+| `HANGUP_FORGIVE_SALT` | Hangup forgive salt. |  | `src/delivery-guarantee.js`, `src/discovery-refusals.js`, `src/hangup-forgiveness.js` and 2 more |
 | `HANGUP_FORGIVE_WINDOW_MS` | Hangup forgive window, in milliseconds. | `86400000` | `src/hangup-forgiveness.js` |
 | `HANGUP_INFLIGHT_WINDOW_MS` | Hangup inflight window, in milliseconds. | `900000` | `src/hangup-forgiveness.js` |
 
@@ -810,7 +810,7 @@ holds it.
 | `MPP_RECONCILE_FILE` | MPP reconcile file path. | `/data/mpp-reconcile.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FIRST_DELAY_MS` | MPP reconcile first delay, in milliseconds. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_NON_PAYMENT_USD` | MPP reconcile non payment, in USD. |  | `src/mpp-reconcile.js` |
-| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/changelog.js`, `src/connector-pay.js`, `src/discovery-refusals.js` and 15 more |
+| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/changelog.js`, `src/connector-pay.js`, `src/delivery-guarantee.js` and 16 more |
 | `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` | Most spend one MPP session channel may hold accepted and not yet settled, in USD (default 2); a call past it settles first, and when that cannot land its 402 leaves the session offer out. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` | Most unsettled spend across every MPP session channel, in USD (default 50); at it no 402 offers a session. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_HOLD_STALE_SECONDS` | Age at which the sweep gives back an MPP session hold whose call recorded no outcome (a process that stopped mid-call), in seconds (default 600). |  | `src/mpp-sessions.js` |
@@ -991,7 +991,7 @@ holds it.
 | `POW_DB_PATH` | Proof-of-work database path. |  | `src/pow.js` |
 | `POW_DIFFICULTY` | Proof-of-work difficulty in leading zero bits (8 to 28). |  | `src/pow.js` |
 | `POW_PG_REFRESH_MS` | Proof-of-work Postgres refresh, in milliseconds. |  | `src/pow.js` |
-| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). | `traffic` | `src/changelog.js`, `src/discovery-refusals.js`, `src/first-call-allowance.js` and 12 more |
+| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). | `traffic` | `src/changelog.js`, `src/delivery-guarantee.js`, `src/discovery-refusals.js` and 13 more |
 | `POW_TTL_SECONDS` | Proof-of-work lifetime, in seconds. |  | `src/pow.js` |
 
 ## PRICE

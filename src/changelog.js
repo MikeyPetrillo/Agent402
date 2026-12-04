@@ -85,7 +85,7 @@ const ENTRIES = [
     title: "Unusable outside answers",
     shownWhen: deliveryGuaranteeOn,
     items: [
-      "Router: On a server with `DELIVERY_GUARANTEE=on`, a buyer is not charged when an outside seller was paid and its answer was not usable, within daily limits.",
+      "Router: On a server with `DELIVERY_GUARANTEE=on`, a buyer is not charged when an outside seller was paid and its answer was empty, an error, a payment challenge, or held none of the promised fields. It applies within limits, and only to a seller whose earlier sales here earned enough to cover it. A Tempo transfer already sent is recorded as owed.",
     ],
   },
   {

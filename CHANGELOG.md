@@ -19,7 +19,10 @@ Server:
 ### 2026-12-05 (Unusable outside answers)
 Router:
 - On a server with `DELIVERY_GUARANTEE=on`, a buyer is not charged when an
-  outside seller was paid and its answer was not usable, within daily limits.
+  outside seller was paid and its answer was empty, an error, a payment
+  challenge, or held none of the promised fields. It applies within limits,
+  and only to a seller whose earlier sales here earned enough to cover it. A
+  Tempo transfer already sent is recorded as owed.
 
 ## v2.24.0 - 2026-12-04
 
