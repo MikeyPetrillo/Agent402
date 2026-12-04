@@ -96,6 +96,15 @@ const ENTRIES = [
   },
   {
     date: "2026-12-05",
+    title: "Answers with their data",
+    items: [
+      "Tools: When a data source answers without its data, 40 tools, among them `weather-alerts`, `vehicle-recalls`, `wallet-balance` and `whois`, return an uncharged 502 instead of an empty or zero result.",
+      "Tools: `l2-gas-comparison` is not charged when no requested chain answers.",
+      "Tools: `weather-window` names the weather limit that ruled out the most daylight hours, not the night.",
+    ],
+  },
+  {
+    date: "2026-12-05",
     title: "SQL guard",
     items: ["Tools: `sql-guard` reads a statement with PostgreSQL's own parser, judges what would run, and blocks text that does not parse."],
   },

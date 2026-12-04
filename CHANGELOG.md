@@ -19,6 +19,15 @@ Payments:
 - On a server that sets `CREDITS_PERSONAL_US=on` while it sells credits, buyers
   in the US with a card issued there can buy credits for personal use.
 
+### 2026-12-05 (Answers with their data)
+Tools:
+- When a data source answers without its data, 40 tools, among them
+  `weather-alerts`, `vehicle-recalls`, `wallet-balance` and `whois`, return an
+  uncharged 502 instead of an empty or zero result.
+- `l2-gas-comparison` is not charged when no requested chain answers.
+- `weather-window` names the weather limit that ruled out the most daylight
+  hours, not the night.
+
 ### 2026-12-05 (SQL guard)
 Tools:
 - `sql-guard` reads a statement with PostgreSQL's own parser, judges what
