@@ -10,7 +10,7 @@ const NETWORKS = { base: "eip155:8453", solana: "solana:5eykt4UsFv8P8NJdTREpY1vz
 const WALLETS = { base: "0x" + "c1".repeat(20), tempo: "0x" + "c2".repeat(20), solana: "So11111111111111111111111111111111111111112", algorand: "A".repeat(58) };
 globalThis.__routerSellerStub = {
   resolve: async (_task, { chain }) => [{ seller: `https://${chain}.seller.example`, slug: "x", url: `https://${chain}.seller.example/x`, route: "/x", method: "POST", price: "$0.004", networks: [NETWORKS[chain]], evidenceWallets: [WALLETS[chain]], provenPayTo: WALLETS[chain], settled: 60 }],
-  pay: async (_url, { body, chain }) => ({ result: body?.answer, quote: { usd: 0.004 }, receipt: { transaction: "0xab" }, paidTo: WALLETS[chain], sellerInbound: 60 }),
+  pay: async (_url, { body, chain }) => ({ result: body?.answer, quote: { usd: 0.004 }, receipt: { transaction: "0xab" }, paidTo: WALLETS[chain] }),
   chains: () => Object.keys(NETWORKS),
 };
 const EDITS = [

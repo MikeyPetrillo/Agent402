@@ -378,7 +378,8 @@ Loaded when an index, discovery, router or buyer file is read.
   a payment challenge, an error envelope, none of the promised fields) is not sold to the buyer: a 502, so
   no rail settles; a Tempo push transfer is booked as owed. An answer is
   absorbed only when the wallet paid has a history that is not the router's own buying
-  (`guaranteeEvidence`; the unproven lane is out), up to `DELIVERY_GUARANTEE_ANSWER_MAX_USD` each, inside
+  (`guaranteeEvidence`; the unproven lane is out; off the EVM chains, two other buyers'
+  settled sales of that seller are the proof), up to `DELIVERY_GUARANTEE_ANSWER_MAX_USD` each, inside
   rolling 24-hour limits for the service, the seller host, the payout wallet and the buyer, and out of THE
   FUND: what a seller host and payout wallet together had absorbed, over all time, stays at or below
   `FUND_SHARE` of what reselling them earned on sales whose buyer payment settled, and so does what the

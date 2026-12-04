@@ -1051,7 +1051,7 @@ import { routeExcludedCategory } from "./route-category.js";
 import { handOffFamilyOf } from "./capability-gaps.js";
 import { sellerListedOnly } from "./router-listed-only.js";
 import { loadPeopleDelivery } from "./router-people-delivery.js";
-import { creditSettledSale, loadDeliveryGuarantee, uncreditSale } from "./delivery-guarantee.js";
+import { creditSettledSale, loadDeliveryGuarantee, uncreditOwedSale } from "./delivery-guarantee.js";
 import { tempoCandidateOf, resolvedCandidateOf } from "./sor-candidates.js";
 import { baseUnprovenAllowanceUsd, configureUnprovenSharedPayTos } from "./base-unproven.js";
 import { pageSizeOf, pagingEnvelope, pagingNote } from "./index-paging.js";
@@ -13017,6 +13017,7 @@ app.use((req, res, next) => {
               const sale = {
                 run, listUsd: settledPriceUsd(def, req, res), paidUsd: x402Path ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network) : settledPriceUsd(def, req, res),
                 tx: req.tempoSettled ? (tempoPushHashOf(req) || tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt"))) : txFromPaymentResponse(settleReceipt),
+                claimedAt: tempoPushHashOf(req) ? req.__a402HandlerStarted : null,
               };
               void provenPayerOf(req).then((buyer) => creditSettledSale({ ...sale, payer: buyer })).catch(() => {});
             }
@@ -14646,7 +14647,7 @@ void loadDiscoveryRefusals();
 void loadPeopleDelivery();
 void loadDeliveryGuarantee();
 // A router sale whose payment is owed back earned nothing.
-onRefundOwed(({ slug, tx }) => { if (tx && (!slug || isRouterCallSlug(slug))) void uncreditSale(tx).catch(() => {}); });
+onRefundOwed((debt) => { void uncreditOwedSale(debt).catch(() => {}); });
 // Test seam (READY_TEST_HOOKS=1): a boot that spends READY_TEST_LISTEN_DELAY_MS
 // more before it listens, as a slow store load does, so the readiness suite can
 // tell a hold measured from process start from one measured from listen.

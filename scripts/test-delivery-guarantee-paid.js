@@ -38,13 +38,14 @@ try {
   rig = await boot("on");
   // A Tempo push transfer is final before the handler.
   const from = "0x1111111111111111111111111111111111111111";
-  const push = async (r) => {
+  const pushed = async (r) => {
     const seen = (await rig.offerOf(r)).challenges.find((c) => c.method === "tempo" && c.intent === "charge");
     const hash = "0x" + randomBytes(32).toString("hex");
     const ch = rig.Challenge.from({ realm: seen.realm, method: "tempo", intent: "charge", expires: new Date(Date.now() + 120_000), request: { amount: seen.request.amount, currency: seen.request.currency, decimals: 6, recipient: seen.request.recipient, methodDetails: { chainId: 4217 } }, secretKey: rig.secret });
     rig.pushTransfer(hash, ch, from);
-    return rig.send(r, { Authorization: rig.Credential.serialize({ challenge: ch, payload: { hash, type: "hash" }, source: `did:pkh:eip155:4217:${from}` }) });
+    return { Authorization: rig.Credential.serialize({ challenge: ch, payload: { hash, type: "hash" }, source: `did:pkh:eip155:4217:${from}` }) };
   };
+  const push = async (r) => rig.send(r, await pushed(r));
 
   // Every wire earns: the seller's own settled sales are what covers it later.
   const first = await rig.wallet("evm");
@@ -59,6 +60,9 @@ try {
     await until(async () => (record().sales || []).length >= before + 4);
     await sleep(300);
     const got = (record().sales || []).slice(before);
+    // Two more buyers of the same seller: the proof where a chain offers only a count.
+    for (let i = 0; i < 2; i++) await rig.pay(await rig.wallet(wire), GOOD);
+    await until(async () => record().sales.length >= before + 6);
     ok(got.length === 4 && got.every((s) => s.m === 6000 && s.b && s.b === got[0].b), `${wire}: each settled sale is credited once, to one buyer, with what it earned, $0.01 less the seller's $0.004 (${JSON.stringify(got)})`);
   }
   {
@@ -79,6 +83,16 @@ try {
     for (let i = 0; i < 2; i++) await push(GOOD);
     await until(async () => record().sales.length >= n + 2);
     ok(record().sales.length === n + 2 && record().sales.at(-1).m === 6000, `control: two push transfers from one sender are (${record().sales.length - n})`);
+  }
+  { // A push transfer refused on its input, then served: its debt is void and its sale counts.
+    const n = record().sales.length, auth = await pushed(GOOD);
+    const deep = JSON.parse("[".repeat(70) + "]".repeat(70)); // refused before the transfer is claimed
+    const refused = await rig.send({ ...GOOD, body: { ...GOOD.body, params: { deep } } }, auth);
+    await until(async () => (record().voids || []).length === 1);
+    const marked = (record().voids || []).length;
+    const served = await rig.send(GOOD, auth);
+    await until(async () => record().sales.length > n);
+    ok(refused.status === 400 && marked === 1 && served.status === 200 && record().sales.length === n + 1, `tempo push: refused on input and then served, the sale is credited (${refused.status}, ${marked}, ${served.status}, ${record().sales.length - n}) ${refused.text?.slice(0, 200)}`);
   }
   { // A buyer that never paid draws on nobody's purchases.
     const b = record(), kept = JSON.stringify(b);
@@ -109,7 +123,7 @@ try {
   ok(p.status === 502 && row && Math.abs(row.priceUsd - 0.01) < 1e-9, `tempo push: the transfer is booked as owed to its sender (${p.status}, ${JSON.stringify(row)})`);
   ok(!/Nothing was charged\./.test(p.json?.error || "") && /owed|refund/i.test(p.text), `tempo push: and the answer says so instead (${p.json?.error})`);
 
-  ok(await until(async () => (record().voids || []).length === 1), "tempo push: the fund hears of a router payment that is owed back");
+  ok(await until(async () => (record().voids || []).length === 2), "tempo push: the fund hears of a router payment that is owed back");
 
   const view = await rig.operator("/__operator/delivery-guarantee.json");
   ok(view?.on === true && view.last24h.absorbed === 6 && Math.abs(view.last24h.absorbedUsd - 0.024) < 1e-9 && view.days[0].absorbed === 6, `the operator view counts them and the day's total (${JSON.stringify(view?.last24h)})`);

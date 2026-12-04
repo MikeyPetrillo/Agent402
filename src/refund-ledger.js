@@ -647,11 +647,11 @@ export function recordRefundOwedVerdict(args = {}) {
   const v = recordOwed(args, FAILED);
   return v && typeof v.then === "function" ? v.then(name) : name(v);
 }
-// Told of every debt as it is booked ({ slug, tx }); registered by src/server.js.
+// Told of every debt as it is booked ({ slug, tx, network, payer }); registered by src/server.js.
 let owedListener = null;
 export function onRefundOwed(fn) { owedListener = typeof fn === "function" ? fn : null; }
 function recordOwed({ slug, network, payer, priceUsd, tx, httpStatus, synthetic, wire, hangupReason, note = null, requestId = null } = {}, failed) {
-  try { owedListener?.({ slug: slug || null, tx: tx || null }); } catch { /* a listener never changes a debt */ }
+  try { owedListener?.({ slug: slug || null, tx: tx || null, network: network || null, payer: payer || null }); } catch { /* a listener never changes a debt */ }
   try {
     const evidence = (typeof tx === "string" && tx.trim())
       ? evidenceKey(tx)

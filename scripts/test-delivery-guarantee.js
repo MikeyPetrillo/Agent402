@@ -72,15 +72,10 @@ const EVM = "0x" + "c1".repeat(20), SOLW = "PaQL11111111111111111111111111111111
 const bought = (wallet, calls) => () => new Map([["https://s.example", new Map([[wallet, { calls, payers: 1 }]])]]);
 const none = () => new Map();
 {
-  const e = (a) => G.guaranteeEvidence({ purchases: none, paidTo: EVM, chain: "base", ...a });
+  const e = (a) => G.guaranteeEvidence({ paidTo: EVM, chain: "base", ...a });
   ok(e({ ext: { evidenceWallets: [EVM.toUpperCase().replace("0X", "0x")] } }) === null, "Base: the wallet paid is one whose own history cleared the floor");
   ok(e({ ext: { evidenceWallets: [EVM], unproven: true } }) === "unproven" && e({ ext: {} }) === "no_evidence" && e({ ext: { evidenceWallets: ["0x" + "d2".repeat(20)] } }) === "no_evidence" && e({ ext: { evidenceWallets: [EVM] }, paidTo: null }) === "no_evidence", "Base: an unproven seller, one with no bound history, one paid at another wallet or at none is not covered");
-  for (const chain of ["tempo", "solana"]) {
-    const w = chain === "tempo" ? EVM : SOLW;
-    ok(e({ ext: { settled: 900 }, chain, paidTo: w }) === "no_evidence" && e({ ext: {}, chain, paidTo: w, inbound: 20 }) === null, `${chain}: the count read at the wallet paid decides, never the listing's figure`);
-    ok(e({ ext: {}, chain, paidTo: w, inbound: 20, purchases: bought(w, 20) }) === "own_purchases" && e({ ext: {}, chain, paidTo: w, inbound: 20, purchases: bought(w, 11) }) === "own_purchases" && e({ ext: {}, chain, paidTo: w, inbound: 20, purchases: bought(w, 10) }) === null, `${chain}: the router's own purchases are taken off it`);
-  }
-  ok(e({ ext: { settled: 60, provenPayTo: "ALGO" }, chain: "algorand", paidTo: "ALGO" }) === null && e({ ext: { settled: 60, provenPayTo: "OTHER" }, chain: "algorand", paidTo: "ALGO" }) === "no_evidence" && e({ ext: { settled: 60, provenPayTo: "ALGO" }, chain: "algorand", paidTo: "ALGO", purchases: bought("ALGO", 55) }) === "own_purchases", "algorand: the facilitator's count, at the address it was counted at, less our own");
+  for (const chain of ["tempo", "solana", "algorand"]) ok(e({ ext: { settled: 900, provenPayTo: EVM }, chain, inbound: 900 }) === "by_sales" && e({ ext: { unproven: true }, chain }) === "unproven", `${chain}: a count of payments into the wallet proves nobody's demand`);
   // Through the real binding: a seller whose Bazaar count is our buying.
   const { buildEvidenceBinding } = await import("../src/evidence-binding.js");
   const q = [["https://s.example", { calls30d: 70, payers30d: 4, payTos: [EVM], byPayTo: { [EVM]: { calls: 70, payers: 4 } } }]];
@@ -92,9 +87,9 @@ const none = () => new Map();
 const ALGO = "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=";
 const RAILS = {
   base: { network: "eip155:8453", payTo: EVM },
-  solana: { network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", payTo: SOLW, inbound: 20 },
+  solana: { network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", payTo: SOLW },
   algorand: { network: ALGO, payTo: "ALGOWALLET", ext: { settled: 60, provenPayTo: "ALGOWALLET" } },
-  tempo: { network: "eip155:4217", payTo: EVM, inbound: 40, req: { mppTempoCredential: {}, mppTempoSender: "0x" + "e5".repeat(20) } },
+  tempo: { network: "eip155:4217", payTo: EVM, req: { mppTempoCredential: {}, mppTempoSender: "0x" + "e5".repeat(20) } },
 };
 let seq = 0;
 const reqOn = (rail, over = {}) => ({ ip: `198.51.100.${++seq % 250}`, headers: {}, ...(RAILS[rail].req || { header: (n) => (n === "payment-signature" ? Buffer.from(JSON.stringify({ network: RAILS[rail].network, payload: {} })).toString("base64") : undefined) }), ...over });
@@ -102,13 +97,15 @@ const cand = (rail, n, over = {}) => ({ seller: `https://s${n}.example`, slug: "
 const PLUS = EXEC_TIERS.find((t) => t.slug === "route-execute-mid");
 const buyerOf = (req) => `buyer-${req.ip}`; // the wallet each request's payment proved (its own suite reads real ones: -paid.js)
 /** One router purchase; `result` is what each paid seller answers. */
-async function buy({ rail = "base", list, result, req = reqOn(rail), usd = 0.03, paid = {}, params = {}, earned = 10 }) {
+async function buy({ rail = "base", list, result, req = reqOn(rail), usd = 0.03, paid = {}, params = {}, earned = 10, others = true }) {
   const pays = [];
   if (earned && process.env.DELIVERY_GUARANTEE === "on") for (const c of list) await fundSeller({ seller: c.seller, payTo: paid.paidTo || RAILS[rail].payTo, payer: buyerOf(req) }, earned);
+  // Where the chain offers only a count, two other buyers' purchases are the proof.
+  if (others && rail !== "base" && process.env.DELIVERY_GUARANTEE === "on") for (const c of list) for (const payer of ["other-1", "other-2"]) await fundSeller({ seller: c.seller, payTo: RAILS[rail].payTo, payer }, 0.01);
   const tool = buildRouteExecuteTool({
     getCatalog: () => ({}), tier: PLUS, externalEnabled: () => true, externalChains: () => [rail], spendingWalletStatus: () => null, judgePeople: async () => null, recordPurchase: () => true, provenPayer: async (r) => buyerOf(r),
     resolveExternal: async () => list,
-    payExternal: async (url) => { pays.push(url); return { result: typeof result === "function" ? result(url) : result, quote: { usd }, receipt: { transaction: "0xab" }, paidTo: RAILS[rail].payTo, ...(RAILS[rail].inbound ? { sellerInbound: RAILS[rail].inbound } : {}), ...paid }; },
+    payExternal: async (url) => { pays.push(url); return { result: typeof result === "function" ? result(url) : result, quote: { usd }, receipt: { transaction: "0xab" }, paidTo: RAILS[rail].payTo, ...paid }; },
   });
   const r = await tool.handler({ task: "t", include: "external", params }, req).then((out) => ({ status: 200, out }), (e) => ({ status: e.statusCode, e, message: e.message }));
   return { ...r, pays, req };
@@ -148,6 +145,11 @@ for (const [m, over, extra] of [
   await clear();
   const r = await buy({ list: [cand("base", 1, over)], result: JUNK, ...extra });
   ok(r.status === 200, `${m}: delivered and charged as before (${r.status} ${r.message || ""})`);
+}
+for (const rail of ["solana", "algorand", "tempo"]) {
+  await clear();
+  const r = await buy({ rail, list: [cand(rail, 1)], result: JUNK, others: false, paid: { sellerInbound: 500 } });
+  ok(r.status === 200, `${rail}: a seller nobody else bought from is not covered, whatever its wallet received (${r.status})`);
 }
 { // The seller's own sales pay for it, and the run notes what that takes.
   await clear();
