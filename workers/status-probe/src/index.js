@@ -568,7 +568,7 @@ export const ALARMS = [
   {
     // The server posts the approved tweet queue itself (src/tweet-queue.js),
     // and a post that fails loses an approved slot for good unless someone
-    // looks. One word on /api/gateway-status: these four page, ok and off
+    // looks. One word on /api/gateway-status: these five page, ok and off
     // clear, and retrying (a post waiting for its one retry) does neither.
     title: "Scheduled check needs review: post-queue",
     verdict: ({ gateway: b }) => {
@@ -582,6 +582,7 @@ export const ALARMS = [
 
 - in_doubt: a post may not have reached X, and its one retry has been used (or its window closed, or the process died mid-post). Read /__operator/tweet-queue.json for the ids and hours, check the account on X, and if a post did not land re-queue its text under a new id. Removing the old id from TWEET_QUEUE clears this.
 - refused: X answered 401/402/403 (credentials or the API balance). The queue pauses and retries; items older than the catch-up window are dropped.
+- held: a due post names an image that is not stored, cannot be read, was refused by X or could not be uploaded. It never goes out without its picture; the other items post. Read images on /__operator/tweet-queue.json and store the image again (scripts/tweet-image.js) inside the catch-up window.
 - no_credentials: one of X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_SECRET is missing on Railway.
 - halted: TWEET_QUEUE is not a JSON array, the queue's state (a database document, or a file without a database) cannot be read, or no state store is configured. Nothing posts until it is fixed.
 
@@ -1424,7 +1425,7 @@ This observer cannot dispatch the canary itself (it holds an issues-only credent
   },
 ];
 
-const TWEET_QUEUE_BAD = new Set(["halted", "no_credentials", "refused", "in_doubt"]);
+const TWEET_QUEUE_BAD = new Set(["halted", "no_credentials", "refused", "held", "in_doubt"]);
 const BACKUP_BAD = new Set(["held", "failed", "stale", "unencrypted", "unconfigured"]);
 const REDIS_PERSISTENCE_BAD = new Set(["off", "degraded"]);
 const DB_WORDS = new Set(["ok", "unreachable", "unconfigured", "unknown"]);

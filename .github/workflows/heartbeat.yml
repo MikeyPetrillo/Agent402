@@ -1479,7 +1479,7 @@ jobs:
           fi
 
       # Server tweet queue (src/tweet-queue.js): one word on /api/gateway-status.
-      # halted / no_credentials / refused / in_doubt page; ok and off close;
+      # halted / no_credentials / refused / held / in_doubt page; ok and off close;
       # retrying and unknown do neither. The status Worker runs the same check
       # every five minutes under the same title, so the two never duplicate.
       - name: Tweet queue check (alarm when the server poster needs attention)
@@ -1491,7 +1491,7 @@ jobs:
           TITLE="Scheduled check needs review: post-queue"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
           case "$WORD" in
-            halted|no_credentials|refused|in_doubt)
+            halted|no_credentials|refused|held|in_doubt)
               if [ -z "$OPEN" ]; then
                 node scripts/check-issue.js --title "$TITLE" --trust-owner >/dev/null 2>&1 || echo "issue create failed"
               else
