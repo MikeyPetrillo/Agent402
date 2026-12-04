@@ -47,7 +47,7 @@ export { MAX_POW_DIFFICULTY, MAX_POW_TRIES_FACTOR, solvePowAsync } from "./pow-s
 // `User-Agent: agent402-client/<version>` - a standard header, no extra
 // network calls - so a seller can attribute traffic (and settled payments)
 // to this SDK. Product token only; nothing about the caller rides along.
-const VERSION = "0.13.2";
+const VERSION = "0.14.0";
 const USER_AGENT = `agent402-client/${VERSION}`;
 // A package built on this SDK (an adapter) names itself first: its own
 // product token, then this one. Anything that is not one well-formed token
@@ -243,6 +243,16 @@ function warnAdvisoryCaps() {
   console.warn("[agent402-client] spending caps are set with a pre-wrapped payment fetch and no x402Client, so they are checked on a preflight of the 402 only, not on the payment that is signed. Pass { x402Client } (the client your fetch wraps) to enforce them at signing.");
 }
 
+const usdOf = (n) => Number(n.toFixed(6));
+
+/** The request a tool call makes: its URL, and a method with a JSON body or none. */
+function requestOf(baseUrl, tool, params) {
+  const url = `${baseUrl}${tool.path}`;
+  if (tool.method !== "GET") return { url, init: { method: tool.method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(params) } };
+  const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : String(v)])).toString();
+  return { url: qs ? `${url}?${qs}` : url, init: { method: tool.method } };
+}
+
 export class Agent402 {
   /**
    * @param {object} [opts]
@@ -262,6 +272,8 @@ export class Agent402 {
    *                                         malformed value keeps the default and warns
    * @param {number|null} [opts.dailyLimitUsd]  opt-in ceiling on rolling-24h paid spend (USD). No cap unless set
    * @param {number} [opts.maxPerHostUsd]    hard ceiling on rolling-24h paid spend to one seller host (USD)
+   * @param {number} [opts.maxTotalUsd]      hard ceiling on all paid spend by this client, for as long as it lives:
+   *                                         one client per job is a budget per job (USD)
    * @param {object} [opts.x402Client]       the @x402/core x402Client your `fetch` wraps: the caps are then
    *                                         enforced on the payment that is signed (see guardX402Client)
    * @param {string[]} [opts.payNetworks]    the chains your pre-wrapped `fetch` pays on (e.g. ["base"], the
@@ -296,7 +308,7 @@ export class Agent402 {
    *        abandoned (RequestTimeoutError); null waits as long as the connection stays open
    */
   constructor({ baseUrl = DEFAULT_BASE_URL, fetch: payFetch, cache = true, fetchImpl = undefined, tlsDistrust = true,
-    maxPerCallUsd = undefined, dailyLimitUsd = null, maxPerHostUsd = null, creditsKey = null, x402Client = null, payNetworks = null,
+    maxPerCallUsd = undefined, dailyLimitUsd = null, maxPerHostUsd = null, maxTotalUsd = null, creditsKey = null, x402Client = null, payNetworks = null,
     maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES, outputValidator = null,
     respondAsync = "auto", asyncTimeoutMs = DEFAULT_ASYNC_TIMEOUT_MS, onProgress = null, gateway = null, userAgent = null, retryResets = true,
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, walletSigner = null } = {}) {
@@ -362,6 +374,8 @@ export class Agent402 {
       maxPerCall: perCallCeilingOf(maxPerCallUsd),
       daily: numOrNull(dailyLimitUsd),
       perHost: numOrNull(maxPerHostUsd),
+      total: numOrNull(maxTotalUsd),
+      past: 0, // settled spend older than the rolling window, dropped from `log`
       log: [], // [{ ts, host, usd, state: "reserved"|"held"|"settled", until? }]
     };
     // The paid call being signed right now, so the signing guard can tell this
@@ -443,6 +457,7 @@ export class Agent402 {
     if (s.maxPerCall != null) tighten(s.maxPerCall, "maxPerCallUsd");
     if (s.daily != null) tighten(s.daily - ownSent - others.reduce((a, e) => a + e.usd, 0), "dailyLimitUsd");
     if (s.perHost != null) tighten(s.perHost - ownSent - others.filter((e) => e.host === host).reduce((a, e) => a + e.usd, 0), "maxPerHostUsd");
+    if (s.total != null) tighten(s.total - ownSent - this._totalUsd(own), "maxTotalUsd");
     return { cap: Math.max(0, cap), limit };
   }
 
@@ -534,7 +549,7 @@ export class Agent402 {
     const r = await this._discoveryGet("could not load catalog", "/api/pricing");
     const j = await r.json();
     const m = new Map();
-    for (const e of j.endpoints || []) m.set(e.slug, { method: e.method, path: e.path, computePayable: e.computePayable, price: e.price, async: e.async && typeof e.async === "object" ? e.async : null });
+    for (const e of j.endpoints || []) m.set(e.slug, { method: e.method, path: e.path, computePayable: e.computePayable, price: e.price, quoted: e.quoted === true || Boolean(e.pricedByModel), async: e.async && typeof e.async === "object" ? e.async : null });
     this._catalog = m;
     return m;
   }
@@ -741,22 +756,16 @@ export class Agent402 {
       // send, whose signed retry resends them). A signer that cannot sign
       // sends neither.
       if (this.walletSigner && (paid || tool.computePayable === false)) Object.assign(headers, await this._walletProofHeaders(tool));
-      let url = `${this.baseUrl}${tool.path}`;
+      const { url, init: request } = requestOf(this.baseUrl, tool, params);
+      if (request.headers) Object.assign(headers, request.headers);
       // A request that can carry a payment never follows a redirect: followed,
       // it would answer a 402 from another origin with a signature to that
       // origin's payee, or forward a signature already made to another host,
       // and deliver that host's answer as this route's. The redirect is
       // refused with where it pointed, so an alias baseUrl is easy to fix.
-      const init = paid ? { method: tool.method, headers, redirect: "manual" } : { method: tool.method, headers };
+      const init = { ...request, headers, ...(paid ? { redirect: "manual" } : {}) };
       // Each send gets its own timer, so one send's wait never shortens the next.
       init.signal = requestTimeoutMs != null ? AbortSignal.timeout(requestTimeoutMs) : new AbortController().signal;
-      if (tool.method === "GET") {
-        const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : String(v)])).toString();
-        if (qs) url += `?${qs}`;
-      } else {
-        headers["Content-Type"] = "application/json";
-        init.body = JSON.stringify(params);
-      }
       let r;
       try { r = await useFetch(url, init); } catch (e) { throw asTimeoutError(e, requestTimeoutMs, slug); }
       if (paid && (r?.type === "opaqueredirect" || (r?.status >= 300 && r?.status < 400))) throw new PaymentRedirectError(slug, url, r);
@@ -1131,14 +1140,14 @@ export class Agent402 {
   }
 
   /** The caps one call is held to: this client's, or, for a call the caller
-   *  allowed by name (`maxUsd`), that amount as the per-call cap (the daily
-   *  and per-host caps the caller set still hold). */
+   *  allowed by name (`maxUsd`), that amount as the per-call cap (the daily,
+   *  per-host and total caps the caller set still hold). */
   _limitsFor(maxUsd) {
     const s = this._spend;
     const allow = maxUsd == null ? null : numOrNull(maxUsd);
     if (maxUsd != null && allow == null) throw new TypeError("maxUsd must be a non-negative number of USD");
     if (allow == null) return s;
-    return { maxPerCall: allow, daily: s.daily, perHost: s.perHost, allowed: true };
+    return { maxPerCall: allow, daily: s.daily, perHost: s.perHost, total: s.total, allowed: true };
   }
 
   /** Throw SpendingLimitError if paying `usd` to `host` now would break a cap.
@@ -1147,9 +1156,13 @@ export class Agent402 {
    *  a caller can see the quote is not the number they budgeted from. */
   _spendCheck(host, usd, slug, listUsd = null, limits = this._spend) {
     const now = Date.now();
-    this._spend.log = this._spend.log.filter((e) => countsAt(e, now));
+    this._spend.log = this._spend.log.filter((e) => {
+      if (countsAt(e, now)) return true;
+      if (e.state === "settled") this._spend.past += e.usd;
+      return false;
+    });
     const s = { ...limits, log: this._spend.log };
-    if (s.maxPerCall == null && s.daily == null && s.perHost == null) return;
+    if (!this._spendCapsConfigured(s)) return;
     const quotedNote = listUsd != null && listUsd !== usd
       ? ` (this request is quoted $${usd}; the catalog lists $${listUsd})` : "";
     if (s.maxPerCall != null && usd > s.maxPerCall) {
@@ -1180,6 +1193,15 @@ export class Agent402 {
         throw new SpendingLimitError(
           `refusing to pay $${usd} for "${slug}" - would bring 24h spend to ${host} to $${(spentHost + usd).toFixed(6)}${heldNote(held)}, over maxPerHostUsd $${s.perHost}`,
           { limit: "maxPerHostUsd", slug, host, priceUsd: usd, spent: spentHost, heldUsd: Number(held.toFixed(6)), cap: s.perHost });
+      }
+    }
+    if (s.total != null) {
+      const spent = this._totalUsd();
+      if (usdOf(spent + usd) > s.total) {
+        const held = heldOf(s.log);
+        throw new SpendingLimitError(
+          `refusing to pay $${usd} for "${slug}" - would bring this client's total to $${usdOf(spent + usd)}${heldNote(held)}, over maxTotalUsd $${s.total}`,
+          { limit: "maxTotalUsd", slug, priceUsd: usd, spent, heldUsd: usdOf(held), cap: s.total });
       }
     }
   }
@@ -1218,7 +1240,7 @@ export class Agent402 {
 
   /** True if any spending ceiling is configured (worth preflighting the 402). */
   _spendCapsConfigured(s = this._spend) {
-    return s.maxPerCall != null || s.daily != null || s.perHost != null;
+    return s.maxPerCall != null || s.daily != null || s.perHost != null || s.total != null;
   }
 
   /** Check caps AND reserve the amount atomically (no await in between), so
@@ -1275,6 +1297,66 @@ export class Agent402 {
     if (i >= 0) this._spend.log.splice(i, 1);
   }
 
+  /** Everything this client has paid, holds or is paying now, whatever its age
+   *  (`except`: the entry of the call being signed). */
+  _totalUsd(except = null) {
+    const now = Date.now();
+    return usdOf(this._spend.log.reduce((a, e) => (e !== except && (e.state === "settled" || countsAt(e, now)) ? a + e.usd : a), this._spend.past));
+  }
+
+  /** This client's running total: `totalUsd` is settled spend since it was
+   *  made, `heldUsd` payments sent without a delivered answer, `remainingUsd`
+   *  what maxTotalUsd still allows (null with no cap). */
+  runSpend() {
+    const now = Date.now();
+    const sum = (keep) => usdOf(this._spend.log.reduce((a, e) => (keep(e) ? a + e.usd : a), 0));
+    const max = this._spend.total;
+    return {
+      totalUsd: usdOf(this._spend.past + sum((e) => e.state === "settled")),
+      heldUsd: sum((e) => e.state === "held" && countsAt(e, now)),
+      remainingUsd: max == null ? null : Math.max(0, usdOf(max - this._totalUsd())),
+      maxTotalUsd: max,
+    };
+  }
+
+  /** call(), with the running total beside the answer: `{ result, spend }`
+   *  (`spend` is runSpend() once this call is booked). */
+  async callWithSpend(slug, params = {}, options = {}) {
+    const result = await this.call(slug, params, options);
+    return { result, spend: this.runSpend() };
+  }
+
+  /**
+   * Price a list of calls without paying for any: `[{ slug, params }]` in,
+   * `{ totalUsd, calls: [{ slug, usd, basis }], withinTotal }` out. A
+   * fixed-price tool is priced from the catalog (`basis: "list"`), a
+   * proof-of-work tool is 0 (`"free"`), and a tool priced from its request is
+   * asked for its 402, unpaid (`"quote"`; `"list"` when no 402 can be read).
+   * `withinTotal` is false when the list costs more than maxTotalUsd has left.
+   * A chain with a settlement premium adds it to each call paid there.
+   */
+  async estimate(calls) {
+    if (!Array.isArray(calls)) throw new TypeError("estimate takes a list of { slug, params }");
+    const cat = await this._loadCatalog();
+    const rows = [];
+    for (const { slug, params = {} } of calls) {
+      const tool = cat.get(slug);
+      if (!tool) throw new Error(`unknown tool "${slug}" - use client.find(task) to discover one`);
+      const listUsd = parseUsd(tool.price);
+      if (tool.computePayable) rows.push({ slug, usd: 0, basis: "free" });
+      else if (!tool.quoted) rows.push({ slug, usd: listUsd, basis: "list" });
+      else {
+        const { url, init } = requestOf(this.baseUrl, tool, params);
+        const r = await this.f(url, { ...init, redirect: "manual" });
+        const usd = r.status === 402 ? quoteOf(await challengeAccepts(r).catch(() => null))?.min : null;
+        rows.push(usd != null ? { slug, usd, basis: "quote" } : { slug, usd: listUsd, basis: "list" });
+      }
+    }
+    const totalUsd = usdOf(rows.reduce((a, c) => a + c.usd, 0));
+    const left = this.runSpend().remainingUsd;
+    return { totalUsd, calls: rows, withinTotal: left == null || totalUsd <= left };
+  }
+
   /** Rolling-24h spend summary, for observability. `dailyUsd`, `calls` and
    *  `byHost` are settled paid calls; `heldUsd`, `heldCalls` and `heldByHost`
    *  are payments that were sent without a delivered answer, still counted
@@ -1297,7 +1379,7 @@ export class Agent402 {
       heldCalls: held.calls,
       heldByHost: held.byHost,
       freeCalls: this._freeCalls,
-      limits: { maxPerCallUsd: this._spend.maxPerCall, dailyLimitUsd: this._spend.daily, maxPerHostUsd: this._spend.perHost },
+      limits: { maxPerCallUsd: this._spend.maxPerCall, dailyLimitUsd: this._spend.daily, maxPerHostUsd: this._spend.perHost, maxTotalUsd: this._spend.total },
     };
   }
 }

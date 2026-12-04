@@ -65,6 +65,8 @@ export interface Agent402Options {
   dailyLimitUsd?: number | null;
   /** Opt-in rolling-24h ceiling per seller host in USD (no cap unless set). */
   maxPerHostUsd?: number | null;
+  /** Opt-in ceiling on everything this client pays, for as long as it lives (one client per job is a budget per job). */
+  maxTotalUsd?: number | null;
   /** The @x402/core x402Client your fetch wraps: the caps are then enforced at signing. */
   x402Client?: unknown;
   /** Chains a pre-wrapped fetch pays on (names withNetworkPreference takes). */
@@ -149,7 +151,25 @@ export interface SpendingSummary {
   heldByHost: Record<string, number>;
   /** Paid calls the built-in host served under its first-call allowance (not settled spend; the sent payment is held in `heldUsd` until its authorization expires). */
   freeCalls: number;
-  limits: { maxPerCallUsd: number | null; dailyLimitUsd: number | null; maxPerHostUsd: number | null };
+  limits: { maxPerCallUsd: number | null; dailyLimitUsd: number | null; maxPerHostUsd: number | null; maxTotalUsd: number | null };
+}
+
+/** What a client has paid since it was made. */
+export interface RunSpend {
+  totalUsd: number;
+  /** Payments sent without a delivered answer; they count against maxTotalUsd until they can no longer settle. */
+  heldUsd: number;
+  /** What maxTotalUsd still allows; null with no cap. */
+  remainingUsd: number | null;
+  maxTotalUsd: number | null;
+}
+
+export interface CostEstimate {
+  totalUsd: number;
+  /** basis: "list" (catalog price), "quote" (this request's own 402) or "free" (proof-of-work). */
+  calls: Array<{ slug: string; usd: number; basis: "list" | "quote" | "free" }>;
+  /** False when the list costs more than maxTotalUsd has left. */
+  withinTotal: boolean;
 }
 
 export interface PowChallenge {
@@ -173,6 +193,11 @@ export class Agent402 {
   call<T = any>(slug: string, params?: Record<string, unknown>, opts?: CallOptions): Promise<T>;
   collectJob<T = any>(jobUrl: string, opts?: { timeoutMs?: number; onProgress?: (doc: JobProgress) => void; maxResponseBytes?: number | null }): Promise<T>;
   guardX402Client<C>(client: C): C;
+  /** call(), with the running total beside the answer. */
+  callWithSpend<T = any>(slug: string, params?: Record<string, unknown>, opts?: CallOptions): Promise<{ result: T; spend: RunSpend }>;
+  /** Price a list of calls without paying for any. */
+  estimate(calls: Array<{ slug: string; params?: Record<string, unknown> }>): Promise<CostEstimate>;
+  runSpend(): RunSpend;
   spendingSummary(): SpendingSummary;
   clearCache(): void;
   static solvePow(pow: PowChallenge): string;
@@ -210,7 +235,7 @@ export class WalletRequiredError extends Agent402Error {
 }
 export class SpendingLimitError extends Agent402Error {
   code: "SPENDING_LIMIT";
-  /** Which cap refused: "maxPerCallUsd", "dailyLimitUsd", "maxPerHostUsd", "knownAsset" or "signing". */
+  /** Which cap refused: "maxPerCallUsd", "dailyLimitUsd", "maxPerHostUsd", "maxTotalUsd", "knownAsset" or "signing". */
   limit: string;
   slug?: string;
   priceUsd?: number | null;
