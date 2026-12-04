@@ -79,6 +79,13 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 const ENTRIES = [
   {
     date: "2026-12-05",
+    title: "Site crawl",
+    items: [
+      "Tools: The `site-crawl` description states the size limit the tool holds: 4 MB in all.",
+    ],
+  },
+  {
+    date: "2026-12-05",
     title: "A setting removed",
     items: ["Server: The `DELIVERY_GUARANTEE` setting, off by default, is gone."],
   },

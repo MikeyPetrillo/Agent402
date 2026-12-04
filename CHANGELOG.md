@@ -6,6 +6,10 @@ carries its own version on npm.
 
 ## v2.26.0 - 2026-12-05
 
+### 2026-12-05 (Site crawl)
+Tools:
+- The `site-crawl` description states the size limit the tool holds: 4 MB in all.
+
 ### 2026-12-05 (A setting removed)
 Server:
 - The `DELIVERY_GUARANTEE` setting, off by default, is gone.

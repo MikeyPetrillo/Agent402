@@ -47,6 +47,11 @@ for (const t of CRAWL_TOOLS) {
   ok(d && d.bodyType === "json" && d.input && d.inputSchema && d.output?.example, `${t.slug}: full discovery envelope`);
   ok(!/\u2014/.test(t.description), `${t.slug}: description has no em dash`);
 }
+{
+  const d = CRAWL_TOOLS.find((t) => t.slug === "site-crawl").description;
+  const c = __test.CONFIG;
+  ok(d.includes(`${c.CRAWL_CONCURRENCY} concurrent fetches, ${c.CRAWL_FETCH_MS / 1000} s per page, ${c.CRAWL_TOTAL_MS / 1000} s and ${c.CRAWL_TOTAL_BYTES / 1024 / 1024} MB total`), `site-crawl: the description states the limits the code holds (${/Hard budgets:[^;]*/.exec(d)?.[0]})`);
+}
 ok(CRAWL_USER_AGENT === "Agent402Bot/1.0 (+https://agent402.tools/crawler)", "user-agent string: its own token, linking to /crawler");
 
 // ----------------------------------------------------------------------------

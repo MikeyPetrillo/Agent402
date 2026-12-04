@@ -753,7 +753,7 @@ export const CRAWL_TOOLS = [
     category: "web",
     price: "$0.02",
     description:
-      "Crawl a website breadth-first from a start URL over its internal links and return each page as clean markdown (or plain text) with title, HTTP status, depth and internal links. Honors robots.txt for Agent402Bot, follows redirects within the site only, skips binaries, supports include/exclude substring patterns. Hard budgets: up to 20 pages, depth 2, 3 concurrent fetches, 8 s per page, 25 s and 10 MB total; a partial crawl is returned with truncated:true. Page content is marked as untrusted external data.",
+      `Crawl a website breadth-first from a start URL over its internal links and return each page as clean markdown (or plain text) with title, HTTP status, depth and internal links. Honors robots.txt for Agent402Bot, follows redirects within the site only, skips binaries, supports include/exclude substring patterns. Hard budgets: up to 20 pages, depth 2, 3 concurrent fetches, 8 s per page, 25 s and ${CONFIG.CRAWL_TOTAL_BYTES / 1024 / 1024} MB total; a partial crawl is returned with truncated:true. Page content is marked as untrusted external data.`,
     tags: ["web", "crawl", "scrape", "markdown", "pages", "site", "spider", "robots"],
     discovery: {
       bodyType: "json",
