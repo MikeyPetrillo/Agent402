@@ -111,7 +111,7 @@ export const USAGE_TOOLS = [
     description:
       "Your own settled calls in the shape a finance system posts: one row per payment with what was bought, the amount settled, the quoted ceiling where one applied, and the evidence - settlement transaction, sha256 of the bytes delivered, and the on-chain attestation id where one exists. Keyed to the wallet that pays for the call, so nobody can read another wallet's payables; no account, no export request, no support ticket. Requires an EIP-3009 payment (USDC on Base, Polygon, or Arbitrum One). Use format \"csv\" for a subledger import.",
     tags: ["receipts", "accounting", "reconciliation", "audit", "erp"],
-    aliases: ["invoice", "invoices", "journal", "ledger-export", "accounts-payable"],
+    aliases: ["journal", "ledger-export"],
     discovery: {
       bodyType: "json",
       input: { from: "2026-09-01", limit: 100 },
