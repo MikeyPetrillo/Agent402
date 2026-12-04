@@ -170,7 +170,7 @@ ${section("credits", `
 
 ${section("wallet", `
   ${h2("With a wallet, over x402")}
-  ${p(`${code("AGENT_KEY")} is the private key of a wallet that holds a little USDC on Base. Use a new one, never your main wallet: ${link("/start#fund", "make and fund one")}. It signs on your machine and is never sent.`)}
+  ${p(`${code("AGENT_KEY")} is the private key of a wallet that holds a little USDC on Base. Use a new one, never your main wallet: ${link("/start#fund", "make and fund one")}. The examples use it to sign on your machine.`)}
   ${h3("The two requests, in curl")}
   ${p(`curl cannot sign, so this small script does:`)}
   ${block("wallet-sign", "sign.mjs")}
