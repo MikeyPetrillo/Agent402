@@ -36,9 +36,6 @@ import { solanaActivityStoreEnabled, solanaActivityMaxWallets, SOLANA_ACTIVITY_K
 import { evmActivityStoreEnabled, evmActivityMaxWallets, EVM_ACTIVITY_KEEP_DAYS } from "./evm-activity-store.js";
 import { oneHopPublicBounds } from "./sanctions-screen.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
-import { providerRegionsEnabled } from "./provider-regions.js";
-import { lightningAnyEnabled } from "./lightning-config.js";
-import { deliveryGuaranteeOn } from "./delivery-guarantee.js";
 import { endedRecordRetentionPublic, offerRetentionPublic } from "./mpp-subscription-retention.js";
 import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
 import { BREACH_NOTICE_SENTENCE } from "./breach-notice.js";
@@ -91,8 +88,6 @@ export function privacyPage(baseUrl) {
   // The region block (src/sanctioned-regions.js): the location sentences
   // follow the same switch /terms reads.
   const geoBlockOn = sanctionsGeoBlockEnabled();
-  // The places OpenAI or Anthropic does not serve (src/provider-regions.js).
-  const modelRegions = providerRegionsEnabled();
   // Job and task results, and the funding screen's bounds, as the server runs
   // them (src/mcp-tasks.js, src/sanctions-screen.js).
   const jobs = taskRetentionPublic();
@@ -154,7 +149,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-05.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-04.</p>
 <!--lg-top-->
 </section>
 
@@ -323,12 +318,12 @@ so every claim below is verifiable in code.</p>
   connection is excused from payment (24 hours), in the record that an address paid recently, which
   raises its limit on unpaid price quotes (one hour at most), and on the demand board (combined with the day).
   Requests reach our server through Cloudflare, which adds headers locating the visitor from the IP address
-  (country, region, city and approximate coordinates); we read only ${geoBlockOn ? `the country and the region, to
-  refuse requests from the countries and regions we do not serve (see the terms)${modelRegions ? ", to leave out an AI model its provider does not offer there or refuse a call that needs it" : ""}, for the tax record each
-  sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record we do not store or log any of them, with one exception: a request refused from a region
+  (country, region, city and approximate coordinates); we read only ${geoBlockOn ? `the country and the region, in memory, to
+  refuse requests from the countries and regions we do not serve (see the terms) and, for the analytics choice
+  above, the country, and we do not store or log any of them, with one exception: a request refused from a region
   under U.S. sanctions that carried a payment keeps the country or region code as the reason it was refused, in an
   hourly count, or, when it named a transfer already sent whose sender the chain shows, with that sender (see
-  Retention).` : modelRegions ? "the country and the region, to leave out an AI model its provider does not offer there or refuse a call that needs it, for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record we do not store or log them." : "the country and the region, for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record we do not store or log them."}
+  Retention).` : `the country, in memory, for the analytics choice above, and we do not store or log it.`}
   The tollbooth waitlist form is closed, and every record it collected has been deleted from our
   database; those records were never part of our offsite backups.</li>
   <li><b>AI gateway inputs.</b> Prompts and inputs sent to the <code>/v1</code> endpoints (chat in the
@@ -364,10 +359,10 @@ so every claim below is verifiable in code.</p>
   timestamps are public on-chain by the protocol's design, not collected by us. ${gatewayBatched ? "Circle Gateway batched payments are verified and settled by Circle Gateway off chain; the sales ledger keeps Gateway's transfer id for them. " : ""}Payment verification ${gatewayBatched ? "for every other payment " : ""}is
   performed by the payment facilitators (Coinbase CDP and per-chain facilitators, or Tempo's relay). <span id="facilitator-data">A facilitator receives the signed payment and the address of the route it pays for, and it may use what it settles (the paying wallet, the amount, the route and the time) in its own analytics and data products, under its own terms.</span> We
   keep a sales ledger of settled payments (wallet address, amount, chain, transaction id) for accounting
-  and for refunding a call that was charged but failed.${deliveryGuaranteeOn() ? " When an outside seller was paid and answered nothing, the buyer may not be charged; to limit that, we keep keyed digests of the request, the paying wallet and the payment for up to seven days, and running totals for the seller." : ""} For tax records each sale in that ledger also keeps the
+  and for refunding a call that was charged but failed. For tax records each sale in that ledger also keeps the
   buyer's country and first-level region (such as a US state): for a wallet payment, as the network that carries our
   traffic reports them for the request; for a card or credits sale, from the billing address. Never the IP address,
-  city or postal code.${String(process.env.TEMPO_SESSION_OPERATOR_KEY || "").trim() ? " When you pay from a deposit (an MPP session), we keep the channel's record with our accounting records: the paying wallet, the deposit, the payments you signed and what was used." : ""}${lightningAnyEnabled() ? " For a Lightning payment we keep with our accounting records the invoice, its amount and times, the route it paid for, a hash of the request and, if you claim a refund, the invoice you give for it." : ""}  The public <a href="/scorecard">buyer scorecard</a> is computed from that ledger and publishes monthly
+  city or postal code.  The public <a href="/scorecard">buyer scorecard</a> is computed from that ledger and publishes monthly
   counts only (paying wallets, returning wallets, settled payments and amounts by chain), never a wallet
   address; a count under 3 reads "&lt;3", and a month with fewer than 3 wallets is withheld.${scorecardPublishesTx() ? " It also links a few sample settlement transactions on public block explorers, which show the paying wallet on chain." : ""}</li>${solanaActivityStoreEnabled() ? `
   <li><b>Solana wallet activity.</b> To draw a Solana wallet's 30-day activity on its chain page, we read the payments that

@@ -73,15 +73,15 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
-    date: "2026-12-05",
+    date: "2026-12-04",
     title: "Where an AI company does not serve",
     items: [
-      "Gateway: When a buyer's location is known, OpenAI and Anthropic models are not served where the company that makes the model does not serve. Another company's model answers where one can; a call that needs one of theirs is refused before payment.",
+      "Gateway: Unless `PROVIDER_REGIONS=off`, OpenAI and Anthropic models are not served to a buyer whose known location the company that makes the model does not serve. Another company's model answers where one can; a call that needs one of theirs is refused before payment.",
       "Server: The language model, embedding, transcription and GPT Image tools also run on `OPENROUTER_API_KEY` alone, with `OPENAI_API_KEY` as the fallback.",
     ],
   },
   {
-    date: "2026-12-05",
+    date: "2026-12-04",
     title: "Unusable outside answers",
     shownWhen: deliveryGuaranteeOn,
     items: [
