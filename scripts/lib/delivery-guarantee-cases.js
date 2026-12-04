@@ -9,6 +9,7 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createJsonDocument } from "../../src/json-document.js";
+import { waitUntil } from "./wait-until.js";
 
 const SELF = fileURLToPath(import.meta.url);
 const W = (n) => "0x" + n.toString(16).padStart(40, "0");
@@ -146,7 +147,7 @@ export async function runGuaranteeStoreCases({ ok, clear }) {
   // What is past its time goes, with nothing else to write.
   await put({ ...cur, rows: [{ t: 1, m: 1, s: "s", w: "w", b: "b" }], sellers: { "https://gone.example": { f: [[1, "i", "b"]] } } });
   await G.loadDeliveryGuarantee();
-  for (let i = 0; i < 100 && (await store.read()).body.rows.length; i++) await new Promise((r) => setTimeout(r, 20));
+  await waitUntil(async () => !(await store.read()).body.rows.length, { stepMs: 20 });
   b = (await store.read()).body;
   ok(b.rows.length === 0 && Object.keys(b.sellers).length === 0 && b.pairs[mine].a === 50_000, "a read removes rows and failures past their time, and keeps the fund");
   ok(!/"(i|b|w|s)":"(?![0-9a-f]{16}")/.test(JSON.stringify(cur)) && !JSON.stringify(cur).includes(W(1)), "the record holds digests of buyers, wallets and settlements, never the values");
@@ -178,7 +179,7 @@ export async function runGuaranteeStoreCases({ ok, clear }) {
   ok(G.deliveryHeldCount() === 0, "control: a copy just read is not read again");
   G.__staleForTest();
   const first = G.deliveryHeldCount();
-  for (let i = 0; i < 100 && G.deliveryHeldCount() === 0; i++) await new Promise((r) => setTimeout(r, 20));
+  await waitUntil(() => G.deliveryHeldCount() !== 0, { stepMs: 20 });
   ok(first === 0 && G.deliveryHeldCount() === 1 && G.deliveryHeld("https://theirs.example"), "a hold another process wrote is counted once this copy is stale, and no caller waits for the read");
 
   // The seller is held.
