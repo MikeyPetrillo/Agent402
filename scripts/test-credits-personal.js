@@ -204,10 +204,13 @@ srv.close();
   state.loadedRows = 1;
   state.llm = makeLlm({ apiKey: "k", models: [decideConfig().model] });
   state.jev = { judge: async () => null, choose: async () => null, checkParams: async () => null };
-  // What the main app sends is what the service is asked, as in production.
+  // What the main app sends is what the service is asked, as in production: the
+  // service is another process, so it runs outside the caller's own scope.
+  const { AsyncLocalStorage } = await import("node:async_hooks");
+  const elsewhere = AsyncLocalStorage.snapshot();
   const plan = async (task) => {
     sent.length = 0;
-    await callService("/internal/decide", { task, depth: "plan", deadlineAt: Date.now() + 8000 }, { fetchImpl: async (_u, i) => { await decide(JSON.parse(i.body)).catch(() => null); return Response.json({}); } });
+    await callService("/internal/decide", { task, depth: "plan", deadlineAt: Date.now() + 8000 }, { fetchImpl: async (_u, i) => { await elsewhere(() => decide(JSON.parse(i.body)).catch(() => null)); return Response.json({}); } });
     return sent.filter((s) => /gemini/.test(s.body.model || "")).map((s) => s.body.provider?.only?.join() ?? null);
   };
   const held = await runGoogleCloudOnly(() => plan("resolve an ENS name"));
