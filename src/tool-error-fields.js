@@ -70,6 +70,8 @@ export function toolErrorFields(err) {
     // The provider's content filter stopped the output (a 422 whose error
     // carries contentFiltered, src/tools/llm-images-fast-kit.js).
     ...(err?.contentFiltered === true && Number(err?.statusCode) === 422 ? { reason: "content_filtered" } : {}),
+    // A model its company does not serve in the buyer's place (src/provider-regions.js).
+    ...(err?.providerRegion === true && Number(err?.statusCode) === 403 ? { reason: "provider_region" } : {}),
     // A buyer's own upstream key the upstream refused (src/upstream-key.js).
     ...(err?.upstreamKeyRefused === true && [401, 403].includes(Number(err?.statusCode)) ? { reason: "upstream_key_refused" } : {}),
     // The request fields a caller left out (route-execute's chat completion

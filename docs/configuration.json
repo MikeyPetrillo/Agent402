@@ -690,7 +690,7 @@
     "OPENAI_OVER_OPENROUTER": "off sends calls to OpenAI's models (text, embeddings, transcription, images, decisions) to OpenAI's own API only; by default they go through the model aggregator first while its key is set.",
     "PROVIDER_REGIONS": "off serves OpenAI's and Anthropic's models everywhere; by default neither company's models are served to a buyer whose proven country is not on its own supported list (src/provider-region-lists.js), and another company's model answers where one can.",
     "OPENFDA_API_KEY": "Openfda API key (a credential, set on the host).",
-    "OPENROUTER_API_KEY": "Model aggregator key behind the /v1 gateway and the model-backed tools; unset answers 503 on those routes.",
+    "OPENROUTER_API_KEY": "Model aggregator key behind the /v1 gateway and the model-backed tools; unset answers 503 on the routes with no other key.",
     "OPENROUTER_FLEX": "Openrouter flex.",
     "OPENROUTER_LOW_CREDITS_USD": "Openrouter low credits, in USD.",
     "OPENROUTER_LOW_KEY_LIMIT_FRACTION": "Openrouter low key limit fraction.",

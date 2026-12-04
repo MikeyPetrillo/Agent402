@@ -24,7 +24,7 @@ The receiving address must already hold a USDC token account, or every payment f
 ## A tool answers 503
 
 - **The tool needs a key you have not set** (search, model, media and some data tools). `/api/pricing` and `/openapi.json` describe each tool; the configuration reference names each key.
-- **`/v1` model routes** need `OPENROUTER_API_KEY`; without it every model route answers 503.
+- **`/v1` model routes** need `OPENROUTER_API_KEY`; without it the chat, rerank, image and speech routes answer 503.
 - **Transcription** needs `ffmpeg` on the host for every file except PCM WAV; **`image-ocr`** needs the language data from `node scripts/fetch-tessdata.js`. The project's `Dockerfile` installs both.
 
 ## `/api/decide` answers 404

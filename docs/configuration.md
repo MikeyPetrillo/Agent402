@@ -888,7 +888,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `OPENAI_API_KEY` | Openai API key (a credential, set on the host). |  | `src/tools/judge-kit.js`, `src/tools/moderate-kit.js`, `src/tools/openai-upstream.js` |
+| `OPENAI_API_KEY` | Openai API key (a credential, set on the host). |  | `src/changelog.js`, `src/tools/judge-kit.js`, `src/tools/moderate-kit.js` and 1 more |
 | `OPENAI_DECISIONS_URL` | Openai decisions URL. | `https://api.openai.com/v1/decisions` | `src/tools/judge-kit.js` |
 | `OPENAI_OVER_OPENROUTER` | off sends calls to OpenAI's models (text, embeddings, transcription, images, decisions) to OpenAI's own API only; by default they go through the model aggregator first while its key is set. |  | `src/decision-one.js`, `src/tools/openai-upstream.js` |
 
@@ -896,7 +896,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `OPENROUTER_API_KEY` | Model aggregator key behind the /v1 gateway and the model-backed tools; unset answers 503 on those routes. |  | `src/decision-one.js`, `src/model-catalog.js`, `src/server.js` and 6 more |
+| `OPENROUTER_API_KEY` | Model aggregator key behind the /v1 gateway and the model-backed tools; unset answers 503 on the routes with no other key. |  | `src/changelog.js`, `src/decision-one.js`, `src/model-catalog.js` and 7 more |
 | `OPENROUTER_FLEX` | Openrouter flex. | `on` | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_LOW_CREDITS_USD` | Openrouter low credits, in USD. |  | `src/tools/llm-gateway-kit.js` |
 | `OPENROUTER_LOW_KEY_LIMIT_FRACTION` | Openrouter low key limit fraction. |  | `src/tools/llm-gateway-kit.js` |

@@ -19,7 +19,7 @@ const { LLM_GATEWAY_TOOLS } = await import("../src/tools/llm-gateway-kit.js");
 const { makeMultipartHandler } = await import("../src/tools/stt-kit.js");
 const { decisions, judge } = await import("../src/tools/judge-kit.js");
 const { refusalNamesMinors } = await import("../src/child-safety-events.js");
-const { openAiRoutes, asOpenAiError } = await import("../src/tools/openai-upstream.js");
+const { openAiRoutes, asOpenAiError, postOpenAi, openAiUpstreamReport, _resetOpenAiUpstreamForTest } = await import("../src/tools/openai-upstream.js");
 const { takeHardCap } = await import("../src/upstream-hard-caps.js");
 
 let pass = 0, fail = 0;
@@ -50,6 +50,52 @@ const chat = (extra = {}, slug = "llm") => () => tool(LLM_TOOLS, slug)({ message
 
 try {
   {
+    // OpenRouter hangs: three calls in a row fail, then every call goes direct
+    // and is served, until the wait passes and one call tries OpenRouter again.
+    let now = Date.now();
+    _resetOpenAiUpstreamForTest(() => now);
+    const hang = { [OR]: timedOut, [OA]: reply(200, chatOA) };
+    for (let i = 0; i < 3; i++) { const r = await run(hang, chat()); ok(hosts() === OR && r.err, `hang ${i + 1}: a timeout may have been billed, so it is not sent again`); }
+    for (let i = 0; i < 3; i++) { const r = await run(hang, chat()); ok(hosts() === OA && r.out && !r.err, `after three hangs a call goes direct and is served (${hosts()})`); }
+    ok(openAiUpstreamReport().calls.hung === 3 && openAiUpstreamReport().calls.direct === 3 && !!openAiUpstreamReport().skippingOpenRouterUntil, "the operator view says so");
+    now += 5 * 60_000 + 1;
+    await run(hang, chat());
+    ok(hosts() === OR, "after the wait one call tries OpenRouter");
+    await run(hang, chat());
+    ok(hosts() === OA, "it hung again, so the next goes direct");
+    now += 5 * 60_000 + 1;
+    await run({ [OR]: reply(200, chatOR) }, chat());
+    await run({ [OR]: reply(200, chatOR) }, chat());
+    ok(hosts() === OR, "once it answers, calls go over OpenRouter again");
+    const key = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = "";
+    for (let i = 0; i < 4; i++) await run({ [OR]: timedOut }, chat());
+    ok(hosts() === OR, "with no direct key every call keeps trying OpenRouter");
+    process.env.OPENAI_API_KEY = key;
+    _resetOpenAiUpstreamForTest();
+    // Answers between hangs: never three in a row.
+    for (let i = 0; i < 6; i++) await run(i % 2 ? { [OR]: reply(200, chatOR) } : hang, chat());
+    await run({ [OR]: reply(200, chatOR) }, chat());
+    ok(hosts() === OR, "hangs with answers between them leave the route alone");
+    _resetOpenAiUpstreamForTest();
+  }
+  {
+    // Both attempts share one timeout: the second gets what is left of it, and
+    // an image is not started when most of its time has gone.
+    const slow = (ms) => async () => { await new Promise((r) => setTimeout(r, ms)); return new Response("{}", { status: 502 }); };
+    let left = null;
+    const realTimeout = AbortSignal.timeout;
+    AbortSignal.timeout = (ms) => { left = ms; return realTimeout.call(AbortSignal, ms); };
+    await run({ [OR]: slow(400), [OA]: reply(200, chatOA) }, () => postOpenAi("chat/completions", { model: "gpt-6-luna", body: {}, timeoutMs: 1000 }));
+    ok(hosts() === `${OR},${OA}` && left <= 610 && left > 0, `the second attempt gets what is left of the one timeout (${left} ms of 1000)`);
+    await run({ [OR]: slow(500), [OA]: reply(200, {}) }, () => postOpenAi("images/generations", { model: "gpt-image-2.6-flare", body: { prompt: "x" }, timeoutMs: 1000 }));
+    ok(hosts() === OR, "an image half out of time is not started again");
+    await run({ [OR]: slow(0), [OA]: reply(200, {}) }, () => postOpenAi("images/generations", { model: "gpt-image-2.6-flare", body: { prompt: "x" }, timeoutMs: 1000 }));
+    ok(hosts() === `${OR},${OA}`, "control: an early failure is");
+    AbortSignal.timeout = realTimeout;
+    _resetOpenAiUpstreamForTest();
+  }
+  {
     // A provider's refusal reaches us as a 403 with OpenAI's own words inside,
     // or with the reasons alone: final on either route, categories kept.
     const picture = () => tool(IMAGE_GEN_TOOLS, "image-gen")({ prompt: "x" }, req);
@@ -69,6 +115,7 @@ try {
       ok(hosts() === OR && r.err?.statusCode >= 500, `HTTP ${st} may have been billed: no second call (${r.err?.statusCode})`);
     }
   }
+  _resetOpenAiUpstreamForTest(); // the timeouts above were in a row
   // ---- text ----
   const a = await run({ [OR]: reply(200, chatOR) }, chat());
   const sent = calls[0];

@@ -8,9 +8,10 @@ carries its own version on npm.
 
 ### 2026-12-05 (Where an AI company does not serve)
 Gateway:
-- OpenAI and Anthropic models are not served to a buyer in a country the
-  company does not serve. Another company's model answers where one can; a
-  call that needs one of theirs is refused before payment.
+- When a buyer's location is known, OpenAI and Anthropic models are not served
+  where the company that makes the model does not serve. Another company's
+  model answers where one can; a call that needs one of theirs is refused
+  before payment.
 Server:
 - The language model, embedding, transcription and GPT Image tools also run on
   `OPENROUTER_API_KEY` alone, with `OPENAI_API_KEY` as the fallback.
