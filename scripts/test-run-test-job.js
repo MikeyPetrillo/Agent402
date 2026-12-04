@@ -258,7 +258,7 @@ ok(rewritePort("sudo dmesg | x || true\n  sudo -n ls", 1) === "sudo -n dmesg | x
 // A step that adds a pinned test package: the package is put in place when it is
 // missing, its directory only, and never through a symlinked node_modules.
 {
-  const { pinnedPackages, placePinned, refreshMain } = await import("./ci/run-test-job.js");
+  const { pinnedPackages, placePinned, refreshMain, mainRefusal } = await import("./ci/run-test-job.js");
   const pins = laneJobs().flatMap((job) => jobShards(job).flatMap((shard) => planJob(job, undefined, undefined, { shard }).steps.flatMap((s) => s.pinned || [])));
   ok(pins.some((p) => p.name === "@x402/mcp" && /^\d+\.\d+\.\d+$/.test(p.version)), `the plan carries the packages a lane installs beside the lockfile's (${pins.map((p) => `${p.name}@${p.version}`).join(", ")})`);
   ok(pinnedPackages("npm ci --ignore-scripts").length === 0 && pinnedPackages("npm install --no-save --ignore-scripts a@1.2.3 @b/c@4.5.6").length === 2, "npm ci names none, and each pinned package of a --no-save install is read");
@@ -289,6 +289,12 @@ ok(rewritePort("sudo dmesg | x || true\n  sudo -n ls", 1) === "sudo -n dmesg | x
     const stale = g(co, "rev-parse", "origin/main");
     ok(refreshMain({ root: co }) && stale !== g(up, "rev-parse", "main") && g(co, "rev-parse", "origin/main") === g(up, "rev-parse", "main"), "a stale origin/main is brought up to date");
     ok(refreshMain({ root: up }) === false, "a remote that cannot be read is reported");
+    g(up, "commit", "-q", "--allow-empty", "-m", "c");
+    ok(mainRefusal({ root: co, env: {} }) === null && g(co, "rev-parse", "origin/main") === g(up, "rev-parse", "main"), "a suite that compares with origin/main brings its copy up to date first");
+    ok(mainRefusal({ root: up, env: {} }) === null, "a checkout with no remote compares with its own main");
+    g(co, "remote", "set-url", "origin", join(tmp, "gone"));
+    ok(/stale/.test(mainRefusal({ root: co, env: {} }) || "") && mainRefusal({ root: co, env: { GITHUB_ACTIONS: "true" } }) === null, "a copy that cannot be brought up to date is refused, except on a runner's own checkout");
+    ok(/mainRefusal\(\)/.test(readFileSync(new URL("./test-bazaar-listing-parity.js", import.meta.url), "utf8")), "the listing parity suite asks before it reads origin/main");
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 

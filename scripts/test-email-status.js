@@ -68,7 +68,7 @@ ok(providerErrorCode('{"error":{"code":"<script>"}}') === null && providerErrorC
 }
 
 const server = serverSource();
-ok(/email: \(\(\) => \{ try \{ return emailSendStatus\(\{ full \}\)/.test(server), "/api/gateway-status carries the email word");
+ok(/email: statusWord\(emailSendStatus, \{ full \}\),/.test(server), "/api/gateway-status carries the email word");
 const hb = readFileSync(new URL("../.github/workflows/heartbeat.yml", import.meta.url), "utf8");
 ok(/\.email\.status/.test(hb) && /exhausted\|failing\)/.test(hb), "the heartbeat pages on exhausted or failing");
 

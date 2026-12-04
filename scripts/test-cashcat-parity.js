@@ -163,7 +163,7 @@ const relayerOver = (pub, { screen = async () => "clear", scheme = null } = {}) 
   ok(A.cashcatQuoteStatus({ env: on, now: t + 10 * A.CASHCAT_STALE_MS }).status === "unknown", "...and the window starts over");
   A.__resetCashcat();
   const server = serverSource();
-  ok(/cashcatQuote: \(\(\) => \{ try \{ return cashcatQuoteStatus\(\{ full \}\); \}/.test(server), "/api/gateway-status carries the word, the reason for the operator only");
+  ok(/cashcatQuote: statusWord\(cashcatQuoteStatus, \{ full \}\),/.test(server), "/api/gateway-status carries the word, the reason for the operator only");
 
   // The heartbeat step as written, with stub curl and gh.
   const TITLE = "Scheduled check needs review: cashcat-quote";

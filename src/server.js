@@ -5132,6 +5132,9 @@ function publicBudgets(b) {
   return { status: b.status };
 }
 
+// One word of /api/gateway-status: its reader's answer, or unknown when the
+// reader throws, so no single word can fail the whole answer.
+const statusWord = (read, ...args) => { try { return read(...args); } catch { return { status: "unknown" }; } };
 app.get("/api/gateway-status", async (req, res) => {
   const _req = req;
   // The watched wallets' balance reads that are due (src/funding-watch.js):
@@ -5183,12 +5186,12 @@ app.get("/api/gateway-status", async (req, res) => {
     // The weather kit's Open-Meteo reads (src/tools/weather-kit.js): off (no
     // OPEN_METEO_API_KEY, public hosts) / ok / refused (a keyed request was
     // refused in the last 15 minutes: buyers got a 503, not charged). One word.
-    openMeteo: (() => { try { return openMeteoStatus(); } catch { return { status: "unknown" }; } })(),
+    openMeteo: statusWord(openMeteoStatus),
     // The router's per-minute holds for outside sellers
     // (src/router-spend-window.js): ok / over (past the alarm, still serving)
     // / capped (a purchase was refused at the stop inside the last hour) /
     // off. One word publicly; the two ceilings for the operator.
-    routerSpendWindow: (() => { try { return spendWindowStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    routerSpendWindow: statusWord(spendWindowStatus, { full }),
     upstreamBudgets: full ? budgets : publicBudgets(budgets),
     // Hard daily ceilings (src/upstream-hard-caps.js): one word publicly.
     upstreamHardCaps: (() => { try { const h = hardCapStatus(); return full ? h : { status: h.status }; } catch { return { status: "unknown" }; } })(),
@@ -5255,11 +5258,11 @@ app.get("/api/gateway-status", async (req, res) => {
     // The live rail scan behind /revenue (src/revenue-live.js): fresh / due
     // (past its period or missing a newly offered rail, inside the grace a
     // refresh needs) / stale (the refresh is not landing) / cold. One word.
-    revenueLive: (() => { try { return revenueLiveStatus(); } catch { return { status: "unknown" }; } })(),
+    revenueLive: statusWord(revenueLiveStatus),
     // The stock token swap reader (src/stock-swap-reader.js): off, ok, behind
     // (backfilling, or its newest stored block is past its lag), stalled (no
     // advance for a long while). Words only.
-    stockTokenHistory: (() => { try { return stockSwapReaderStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    stockTokenHistory: statusWord(stockSwapReaderStatus, { full }),
     // The first-call allowance, only while it is switched on: on / spent
     // (today's cap is used) / unavailable (the shared store did not answer,
     // so nothing is granted). One word, never a figure; the figures are on
@@ -5287,17 +5290,17 @@ app.get("/api/gateway-status", async (req, res) => {
     // only while the gate is mounted. One word; the reasons and counts are on
     // /__operator/referral.json. The heartbeat and the status Worker page on attention.
     ...(REFERRAL_GATE ? { referralSettlement: (() => { try { const w = REFERRAL_GATE.statusWord(); return full ? w : { status: w.status }; } catch { return { status: "unknown" }; } })() } : {}),
-    gatewayBalance: (() => { try { return gatewayBalanceStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    gatewayBalance: statusWord(gatewayBalanceStatus, { full }),
     // Redis persistence (src/redis-persistence.js): on / degraded / off /
     // unknown. One word publicly; the operator also gets the INFO fields.
-    redisPersistence: (() => { try { return redisPersistenceStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    redisPersistence: statusWord(redisPersistenceStatus, { full }),
     // The shared admission and money controls (src/shared-limits.js): on (the
     // store answers), memory (no Redis configured: every control is this
     // process's own), degraded (Redis configured, a command failed inside the
     // last minute). A second word, alert, reads sustained once degraded has
     // held ten minutes without a break (the heartbeat and the status Worker
     // page on it), else ok. Words publicly; counts for the operator.
-    sharedLimits: (() => { try { return sharedLimitsStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    sharedLimits: statusWord(sharedLimitsStatus, { full }),
     // Money writes waiting on this container's local disk for the database
     // (src/ledger-mirror.js journals: sales, refund debts, card checkout
     // finals, subscription records, decide writes): none / pending / stuck
@@ -5333,7 +5336,7 @@ app.get("/api/gateway-status", async (req, res) => {
     // (the provider refused for credits or quota) / failing / unknown (no send
     // recorded yet) / unconfigured; the operator also gets the last code and
     // counts. Never an address.
-    email: (() => { try { return emailSendStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    email: statusWord(emailSendStatus, { full }),
     // A paid call that settled and then answered an error (402 refusals, where
     // the buyer kept the money, excluded). One word publicly so the status
     // Worker can page within minutes; heartbeat's charged-failure workflow runs
@@ -5485,14 +5488,14 @@ app.get("/api/gateway-status", async (req, res) => {
     // (src/contained-turn.js) threw in each of the last three or more
     // consecutive minutes; the names are on the operator view and the counts
     // on /__operator/perf.json.
-    containedTurns: (() => { try { return containedTurnsStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    containedTurns: statusWord(containedTurnsStatus, { full }),
     // boardRefresh reads ok / held / stalled: a seller board's rebuild gave an
     // attempt up while the heap was high (held; it tries again every hour),
     // has given up three in a row, or passed its run bound with none finished
     // since (stalled; src/board-refresh-slots.js). In memory: a restart reads
     // ok. Paged with containedTurns, as one issue. One word publicly; each
     // board's counts for the operator.
-    boardRefresh: (() => { try { return boardRefreshStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    boardRefresh: statusWord(boardRefreshStatus, { full }),
     // brokenListings reads ok / widespread: inside a rolling window (15
     // minutes) the distinct seller origins whose listings broke while they
     // were read (a statics or decoration throw, src/x402-index.js) reach both
@@ -5500,7 +5503,7 @@ app.get("/api/gateway-status", async (req, res) => {
     // never does and a code bug that breaks every listing does. The count,
     // the indexed origins and the rule are on the operator view; origins on
     // /__operator/perf.json.
-    brokenListings: (() => { try { return brokenListingsStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    brokenListings: statusWord(brokenListingsStatus, { full }),
     // topBuyerFailures reads alert while one of the top outside payers by
     // paid spend (TOP_BUYERS_COUNT over TOP_BUYERS_DAYS, from the sales
     // ledger) has TOP_BUYER_FAIL_MIN or more non-2xx final answers to
@@ -5530,7 +5533,7 @@ app.get("/api/gateway-status", async (req, res) => {
     // relayer covers, so this is the word that pages on it. One word
     // publicly; the clock for the operator, the order on
     // /__operator/tool-failures.json (robinhoodOrder).
-    robinhoodSettler: (() => { try { return robinhoodSettlerStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    robinhoodSettler: statusWord(robinhoodSettlerStatus, { full }),
     // cashcatQuote (src/cashcat-accept.js): off with ROBINHOOD_CASHCAT_ACCEPT
     // unset, refused when it is on and the boot gate refused it, ok while a
     // current pool quote keeps the CASHCAT accept in 402s, stale after
@@ -5539,7 +5542,7 @@ app.get("/api/gateway-status", async (req, res) => {
     // CASHCAT gas breaker (src/cashcat-gas-breaker.js) leaves the accept out
     // of every 402. One word publicly;
     // the reason for the operator. An alarm only: nobody is refused for it.
-    cashcatQuote: (() => { try { return cashcatQuoteStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    cashcatQuote: statusWord(cashcatQuoteStatus, { full }),
     // replayStore reads pending while a settled payment's consumed mark that
     // the shared store missed is held on this process only and written again
     // by the replay guard's retry loop (src/replay-guard.js), ok otherwise.
@@ -5547,7 +5550,7 @@ app.get("/api/gateway-status", async (req, res) => {
     // minutes without a break (the heartbeat and the status Worker page on
     // it), else ok. Words publicly; the counts (pending, missed, recovered,
     // abandoned) for the operator.
-    replayStore: (() => { try { return replayGuardStoreStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    replayStore: statusWord(replayGuardStoreStatus, { full }),
     // subscriptionRenewals reads unconfirmed while a wallet-billed monitor
     // renewal has stayed unconfirmed (its send's landing undecided by the
     // chain read, so nothing is signed again) for longer than
@@ -5566,14 +5569,14 @@ app.get("/api/gateway-status", async (req, res) => {
     // ok or degraded (a mapped model is kept on OpenRouter, or the direct
     // breaker is open). The word publicly; the operator read adds a reason
     // code while degraded; the figures are on /__operator/direct-upstream.json.
-    directUpstream: (() => { try { return directUpstreamStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    directUpstream: statusWord(directUpstreamStatus, { full }),
     // The direct upstream's day spend (src/direct-upstream-spend.js): off, ok
     // or high (past DIRECT_UPSTREAM_DAILY_ALERT_USD; an alarm only, every call
     // is still served). And its balance: off, ok or exhausted (its latest
     // answer was a 402 balance refusal; those calls were served by OpenRouter).
     // The word publicly; the figures for the operator.
-    directUpstreamSpend: (() => { try { return directUpstreamSpendStatus({ full }); } catch { return { status: "unknown" }; } })(),
-    directUpstreamBalance: (() => { try { return directUpstreamBalanceStatus({ full }); } catch { return { status: "unknown" }; } })(),
+    directUpstreamSpend: statusWord(directUpstreamSpendStatus, { full }),
+    directUpstreamBalance: statusWord(directUpstreamBalanceStatus, { full }),
     ...(await toolFailureMonitor().status({ full }).catch(() => ({ toolFailures: { status: "unknown" }, upstreamHealth: { status: "unknown" }, facilitatorFunds: { status: "unknown" }, solanaFeePayer: { status: "unknown" }, toolAnswers: { status: "unknown" }, buyerRefusals: { status: "unknown" } }))),
   };
   // An operator-authed read must not land in a shared cache.
