@@ -188,8 +188,12 @@ const oneOf = (...res) => ({ test: (s) => res.some((re) => re.test(s)) });
 function unboundedWrites(u) {
   const out = { update: false, delete: false };
   const open = [[]]; // per parenthesis depth, the writes still waiting for a WHERE
+  // Quoted names are blank in this text, so the statement's own verb counts
+  // whatever stands between it and its SET or FROM.
+  const own = /^(?:EXPLAIN (?:\([^)]*\) |ANALY[ZS]E |VERBOSE )*)?(UPDATE|DELETE)\b/.exec(u);
+  if (own) open[0].push(own[1].toLowerCase());
   const end = (kinds) => { for (const k of kinds || []) out[k] = true; };
-  for (const [t] of u.matchAll(/[()]|\bWHERE\b|\bDELETE FROM\b|\bUPDATE (?:ONLY )?[^ (]+(?: (?:AS )?[^ (]+)? SET\b/g)) {
+  for (const [t] of u.matchAll(/[()]|\bWHERE\b|\bDELETE FROM\b|(?<!\b(?:DO|THEN) )\bUPDATE (?:[^ (]+ ){0,4}SET\b/g)) {
     if (t === "(") open.push([]);
     else if (t === ")") { if (open.length > 1) end(open.pop()); }
     else if (t === "WHERE") open[open.length - 1] = [];
@@ -222,6 +226,11 @@ export function analyzeStatement(part) {
     const open = unboundedWrites(u);
     if (open.update) ids.push("unbounded-update");
     if (open.delete) ids.push("unbounded-delete");
+    // A write with no WHERE anywhere is unbounded however it is spelled.
+    if (!/\bWHERE\b/.test(u)) {
+      if (!open.update && /^UPDATE\b|\bUPDATE \S+ SET\b/.test(u)) ids.push("unbounded-update");
+      else if (!open.delete && /^DELETE\b|\bDELETE FROM\b/.test(u)) ids.push("unbounded-delete");
+    }
     if (!ids.length && RE.tautology.test(u)) ids.push("tautological-where");
   }
   if (RE.tautology.test(u) && !ids.includes("tautological-where") && cls.mutating) ids.push("tautological-where");

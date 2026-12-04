@@ -147,9 +147,12 @@ for (const tool of SQL_GUARD_TOOLS) {
 // the write it belongs to.
 {
   const blocks = [["EXPLAIN ANALYZE DELETE FROM users", "unbounded-delete"], ["EXPLAIN (ANALYZE) UPDATE t SET a=1", "unbounded-update"], ["DO $$ BEGIN DELETE FROM t; END $$", "procedural-code"], ["CALL wipe()", "procedural-code"],
-    ["/*!50000 DROP TABLE t */", "executable-comment"], ["SELECT 1 /*M! , 2 */", "executable-comment"], ["UPDATE t SET a=(SELECT b FROM c WHERE id=1)", "unbounded-update"], ["WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d WHERE id=1", "unbounded-delete"]];
+    ["/*!50000 DROP TABLE t */", "executable-comment"], ["SELECT 1 /*M! , 2 */", "executable-comment"], ["UPDATE t SET a=(SELECT b FROM c WHERE id=1)", "unbounded-update"], ["WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d WHERE id=1", "unbounded-delete"],
+    ["UPDATE \"users\" SET \"role\" = 'admin'", "unbounded-update"], ["DELETE users", "unbounded-delete"], ["UPDATE t1 JOIN t2 ON t1.id = t2.id SET t1.a = 1", "unbounded-update"], ["UPDATE public . users SET a = 1", "unbounded-update"],
+    ["DELETE QUICK FROM users", "unbounded-delete"], ["UPDATE users WITH (TABLOCK) SET a = 1", "unbounded-update"], ["WITH d AS (UPDATE \"t\" SET a = 1 RETURNING *) SELECT * FROM d WHERE id = 1", "unbounded-update"], ["EXPLAIN ANALYZE UPDATE \"t\" SET a = 1", "unbounded-update"],
+    ["UPDATE \"t\" SET a = (SELECT b FROM c WHERE id = 1)", "unbounded-update"]];
   for (const [q, id] of blocks) ok(analyzeSql(q).blocked.includes(id), `${id}: ${q.slice(0, 50)}`);
-  for (const q of ["UPDATE public.t AS x SET a=1 WHERE id=1", "UPDATE ONLY t SET a=(SELECT 1) WHERE id=1", "DELETE FROM t USING (SELECT 1) u WHERE t.id=1", "WITH d AS (DELETE FROM t WHERE id=1 RETURNING *) SELECT * FROM d", "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b=2", "SELECT * FROM t FOR UPDATE", "EXPLAIN ANALYZE SELECT 1", "/* note */ SELECT 1", "/*+ SeqScan(t) */ SELECT 1"]) {
+  for (const q of ["UPDATE public.t AS x SET a=1 WHERE id=1", "UPDATE ONLY t SET a=(SELECT 1) WHERE id=1", "DELETE FROM t USING (SELECT 1) u WHERE t.id=1", "WITH d AS (DELETE FROM t WHERE id=1 RETURNING *) SELECT * FROM d", "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b=2", "SELECT * FROM t FOR UPDATE", "UPDATE \"users\" SET \"role\" = 'x' WHERE id = 1", "DELETE FROM \"users\" WHERE id = 1", "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1", "EXPLAIN ANALYZE SELECT 1", "/* note */ SELECT 1", "/*+ SeqScan(t) */ SELECT 1"]) {
     ok(analyzeSql(q).verdict === "pass", `control, still a pass: ${q.slice(0, 50)} (${analyzeSql(q).blocked.join()})`);
   }
   const t0 = process.cpuUsage();
