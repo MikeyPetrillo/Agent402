@@ -40,7 +40,7 @@ const pay = (from) => ({ payload: { authorization: { from } } });
 
 const b = spawn(process.execPath, ["--input-type=module", "-e", B_SRC], { env: { ...process.env }, stdio: ["pipe", "pipe", "inherit"] });
 const lines = createInterface({ input: b.stdout })[Symbol.asyncIterator]();
-const next = async () => { const r = await Promise.race([lines.next(), new Promise((_, rej) => setTimeout(() => rej(new Error("replica B did not answer")), 15_000))]); return r.done ? "" : r.value; };
+const next = async () => { const r = await Promise.race([lines.next(), new Promise((_, rej) => setTimeout(() => rej(new Error("replica B did not answer")), 15_000))]); return r.done ? "" : r.value.startsWith("[") ? next() : r.value; }; // a module's own log line is not an answer
 const ask = async (q) => { b.stdin.write(q + "\n"); return next(); };
 
 try {
