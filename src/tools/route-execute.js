@@ -23,10 +23,11 @@
 import { isOwnPayoutAddress } from "../own-wallets.js";
 import { sellerListedOnly } from "../router-listed-only.js";
 import { scanPersonData, peopleDataBarred, barSellerForPeopleData, peopleDataExcluded, unscannedHeld, noteUnscannedAnswer, excludedSellerCount, unscannedHeldCount } from "../router-people-delivery.js";
+import { absorbUselessAnswer, deliveryGuaranteeOn, deliveryHeld, deliveryHeldCount, guaranteeEvidence, noteUsableAnswer } from "../delivery-guarantee.js";
 import { createHash } from "node:crypto";
 import { paymentHeaderOf, payerFromRequest } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
-import { maySpend, noteSpend, adjustSpend, reserveSpend } from "../external-spend-guard.js";
+import { maySpend, noteSpend, adjustSpend, reserveSpend, resolveSpend } from "../external-spend-guard.js";
 import { spendRefusalFields, spendRuleOf } from "../refusal-reason.js";
 import { FILLER_TERMS } from "../query-terms.js";
 import { nonEvmPayerFromRequest } from "../non-evm-payer.js";
@@ -37,7 +38,7 @@ import { judgeTool, decide, orderByJudgment, judgePeopleData, peopleJudgeEnabled
 import { routeExcludedCategory, peopleAdjacent } from "../route-category.js";
 import { judgeReadableListing, looksLikeListingInjection } from "../listing-screen.js";
 import { stripHiddenCharacters } from "../hidden-chars.js";
-import { observeDelivery, unpaidNonAnswerReason } from "../response-observation.js";
+import { observeDelivery, paidNonAnswerReason, unpaidNonAnswerReason } from "../response-observation.js";
 import { isIdentityBoundRoute } from "../payments.js";
 import { evmCredentialBudgetMs, evmCredentialSettleableMs, evmSellerSignBy, EVM_SELLER_ALLOWANCE_MS } from "../evm-validity.js";
 import { cdnSyncLeftMs } from "../cdn-sync-window.js";
@@ -804,7 +805,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // The payer this call spends for (keyed as the debt ceiling below
           // keys it), read once before resolution: a seller this payer is
           // excluded from (its answer there held a person's data) or one held
-          // out for unscanned answers is filtered out of the candidates, and
+          // out for unscanned or useless answers is filtered out of the candidates, and
           // the resolver is asked for that many more, so the buyer is served
           // by the next eligible seller as if the filtered one were not
           // listed. With no exclusion and no hold the call is unchanged.
@@ -813,8 +814,8 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             || (req ? await nonEvmPayerFromRequest(req) : null)
             || (req?.creditsSettled === true && typeof req.creditsKeyId === "string" && req.creditsKeyId ? `credits:${req.creditsKeyId}` : null)
             || (req?.ip ? `ip:${req.ip}` : null);
-          const notForThisPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer) || unscannedHeld(c?.url) || unscannedHeld(c?.seller);
-          const extraCandidates = Math.min(5, excludedSellerCount(routePayer) + unscannedHeldCount());
+          const notForThisPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer) || unscannedHeld(c?.url) || unscannedHeld(c?.seller) || deliveryHeld(c?.seller || c?.url);
+          const extraCandidates = Math.min(5, excludedSellerCount(routePayer) + unscannedHeldCount() + deliveryHeldCount());
           let filteredForPayer = 0;
           for (const c of chains) {
             // A seller list still loading (a cold catalog) is waited on for
@@ -1325,6 +1326,39 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               if (!unpaidHit) { lastErr.committed = true; if (Number.isFinite(Number(spentUsd))) lastErr.signedUsd = Number(spentUsd); __paidAttempts++; }
               if (unpaidHit && hasNext) continue;
               throw lastErr;
+            }
+          }
+          // THE DELIVERY GUARANTEE (src/delivery-guarantee.js; off unless
+          // DELIVERY_GUARANTEE=on). A seller that took payment and answered
+          // nothing is not sold to the buyer: a 502, so no rail settles the
+          // buyer's payment (a Tempo push transfer, final before the handler,
+          // is booked as owed like any 5xx). Only inside that module's limits:
+          // past one, the answer is delivered and charged as it always was. A
+          // call that left out fields the seller's contract requires is the
+          // caller's input, and a HEAD answer has no body to judge.
+          if (deliveryGuaranteeOn() && hasPayment && (paid.quote || paid.receipt) && extMethod !== "HEAD" && !contractFieldsMissing(ext, params, { sellerStatus: 400 })) {
+            const why = paidNonAnswerReason(paid.result, ext.guaranteedPaths);
+            if (!why) void noteUsableAnswer(ext.seller);
+            else {
+              const spentUsd = paid.quote ? paid.quote.usd : extUsd;
+              const paidTo = paid.paidTo || signedPurchase?.payTo || null;
+              const verdict = await absorbUselessAnswer({
+                seller: ext.seller, payTo: paidTo, payer: spendPayer, usd: spentUsd, why,
+                evidence: guaranteeEvidence({ ext, chain, paidTo, inbound: paid.sellerInbound }),
+                input: `${extMethod} ${extUrl} ${extBody === undefined ? "" : JSON.stringify(extBody)}`,
+              });
+              traceStep(req, "useless", { origin: ext.seller, why, absorbed: verdict.absorbed, rule: verdict.rule });
+              if (verdict.absorbed) {
+                if (ext.guaranteedPaths?.length && ext.route) observeDelivery({ origin: ext.seller, method: ext.method || "POST", route: ext.route, guaranteedPaths: ext.guaranteedPaths, body: paid.result });
+                recordUnreported(paid.paidTo);
+                adjustSpend(spendHandle, spentUsd);
+                // Ours, inside our own limit: it never counts as this buyer's
+                // unsettled spend, so it can never refuse their next call. The
+                // chain wallet's daily ledger keeps it.
+                resolveSpend(spendHandle, true);
+                noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: false, sellerPaid: true, spentUsd });
+                throw Object.assign(bad(`External seller "${ext.seller}" took payment and its answer was not usable (${why}), so it was not delivered; no other seller is tried for this request.${notChargedOn(req)}`, 502), { attribution: "upstream", committed: true, signedUsd: Number(spentUsd), deliveryGuarantee: why });
+              }
             }
           }
           const ts = new Date().toISOString();

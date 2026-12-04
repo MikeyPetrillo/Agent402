@@ -366,6 +366,19 @@ Loaded when an index, discovery, router or buyer file is read.
   the answer). A role inbox (info@, sales@ ...) passes. The operator lifts a bar with
   `POST /__operator/people-delivery/unbar` `{seller, note}`, recorded with who, when and the note
   (`scripts/test-router-people-delivery.js`).
+- **Delivery guarantee** (`src/delivery-guarantee.js`, off unless `DELIVERY_GUARANTEE=on`): a seller the
+  router PAID whose answer answers nothing (`paidNonAnswerReason`, `src/response-observation.js`: empty,
+  a payment challenge, an error envelope, none of the promised fields) is not sold to the buyer: a 502, so
+  no rail settles; a Tempo push transfer is booked as owed. The buyer may own the seller, so an answer is
+  never absorbed unless the wallet paid has a history that is not the router's own buying
+  (`guaranteeEvidence`; the unproven lane is out), up to `DELIVERY_GUARANTEE_ANSWER_MAX_USD` each, and inside
+  rolling 24-hour limits for the service, the seller host, the payout wallet and the buyer, kept in one
+  atomic state document. The service limit (default $1) is the most anyone can take in a day. Past a limit
+  the answer is delivered and charged as before; no buyer is refused for it, and an absorbed answer counts
+  toward no breaker or unsettled ceiling of the buyer's. A seller that keeps failing is held out
+  (`deliveryHeld`) for `DELIVERY_GUARANTEE_HOLD_HOURS`. `paidNonAnswerReason` stays narrower than the
+  unpaid rule: a wrong verdict hides an answer somebody paid for. Operator view:
+  `/__operator/delivery-guarantee.json` (`scripts/test-delivery-guarantee.js`, `-pg.js`, `-paid.js`).
 - **Phrase aliases and arithmetic in words:** `src/phrase-aliases.js` is an opt-in table
   (`PHRASE_ALIASES`, slug to phrases) beside the curated `aliases`, read by `/api/find` and
   `/api/route` for this host's own rows only. A phrase scores each of its words like a covered name

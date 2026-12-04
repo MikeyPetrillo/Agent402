@@ -723,6 +723,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
     const bySlug = new Map(Object.values(catalog).map((def) => [def.slug, def]));
     const router = bySlug.get("route-execute-pro");
     let mayHaveSpentOutside = false; // an external payment whose outcome we cannot know
+    let absorbedLegs = 0; // legs a seller was paid for and the buyer is not (src/delivery-guarantee.js)
     const outputs = {};
     // Steps run as their dependencies finish, up to maxParallelSteps at once,
     // in plan order among the ready ones; everything the buyer reads stays in
@@ -900,6 +901,17 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
             // the shared charge sentence; a step error is recorded inside a
             // run that can be delivered and charged, so it is taken out here.
             attempts.push({ id: tool.id, error: withoutChargeClaim(e?.message || e).slice(0, 240), status: e?.statusCode || 500, toolFault: sellerRefused || !(e?.statusCode >= 400 && e?.statusCode < 500), code: attemptErrorCode(e, { sellerRefused, timedOut }), ...(maybePaid ? { mayHavePaid: true } : {}) });
+            // The seller was paid and its answer was not usable, and we bear
+            // it (src/delivery-guarantee.js): the leg is not charged. What was
+            // paid stays on the seller's daily ceiling and on the attempt (the
+            // reconciliation reads it), and no other seller is paid.
+            if (e?.deliveryGuarantee && !timedOut) {
+              absorbedLegs++;
+              pool.release(held);
+              await settleHold(runId, hold, Number(e.signedUsd));
+              Object.assign(attempts[attempts.length - 1], { bookedUsd: roundUsd(Number(e.signedUsd)), notCharged: true });
+              break;
+            }
             if (maybePaid) {
               // The payment may have left (or may still leave: a timed-out leg is
               // not canceled). Book its worst case and try no other paid seller.
@@ -984,6 +996,9 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
       // fit, 4xx answers) with nothing spent: a 400, which the spend-then-fail
       // breaker does not count. A tool-side failure or any spend: a 502. A
       // run stopped on our side (draining, or the buyer gone): a 503.
+      // A run that failed on answers we bear is not this buyer's failed run:
+      // the breaker that counts those (server.js) reads this mark.
+      if (absorbedLegs && nothingSpent && req && typeof req === "object") req.__deliveryGuaranteeFailed = true;
       const callerCaused = nothingSpent && results.every((r) => r.status === "skipped" || (r.attempts || []).every((a) => a.skipped || (a.status >= 400 && a.status < 500)));
       throw Object.assign(bad(`No step of the plan could be run (${results.map((r) => `step ${r.step}: ${r.reason || (r.attempts || []).map((a) => a.error || a.skipped).join(" / ")}`).join("; ").slice(0, 600)}).${notChargedOn(req)}`, stop?.aborted ? 503 : callerCaused ? 400 : 502), { steps: results });
     }

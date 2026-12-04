@@ -12,6 +12,7 @@
 // scripts/lib/server-source.js.
 import express from "express";
 import { directUpstreamBalanceStatus, directUpstreamSpendStatus } from "../direct-upstream-spend.js";
+import { deliveryGuaranteeReport } from "../delivery-guarantee.js";
 import { discoveryRefusalsReport } from "../discovery-refusals.js";
 import { directPriceBookReport } from "../gateway-direct-pricebook.js";
 import { directUpstreamReport } from "../gateway-direct-upstream.js";
@@ -146,6 +147,12 @@ app.post("/__operator/people-delivery/unbar", express.json({ limit: "8kb" }), as
   const r = await unbarSellerForPeopleData({ seller, note: typeof note === "string" ? note : "", by });
   if (r.error && !r.lift) return res.status(400).set("Cache-Control", "no-store").json({ error: r.error });
   return res.status(r.ok ? 200 : 503).set("Cache-Control", "private, no-store").json(r);
+});
+// The delivery guarantee (src/delivery-guarantee.js): paid answers that were
+// not usable, absorbed in the last 24 hours and per day, and the sellers held.
+app.get("/__operator/delivery-guarantee.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store").json(await deliveryGuaranteeReport());
 });
 // Direct-upstream A/B (src/gateway-direct-upstream.js): attempts, failures by
 // bucket and p50/p90 latency per upstream for the listed model ids.

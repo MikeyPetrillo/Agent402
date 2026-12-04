@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (39 scripts, one process each)
+# @step 1: Offline suites (40 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -39,6 +39,8 @@ t node scripts/test-settle-first-routes.js
 t node scripts/test-payment-refusals-gates.js
 # A Tempo push transfer is paid before its handler: its run is never answered the SEC pace's 503, a pull request is, a missing, forged or claimed credential never reaches the handler, and the mark is not kept by a keep-alive socket (paid-wires rig)
 t node scripts/test-tempo-push-pace.js
+# The delivery guarantee on a booted server: no wire settles for a useless outside answer, a Tempo push transfer is owed, a usable one is charged (stub seller and chains)
+t node scripts/test-delivery-guarantee-paid.js
 # A header a handler set for its answer is not sent on a refusal: dub on Tempo pull, MPP evm and x402 (boots a paid server - offline)
 t node scripts/test-answer-headers.js
 # OUSD on the Tempo MPP rail: the name resolves in every reader, USDC.e stays the first challenge, an OUSD pull credential verifies and settles, and it is refused where TEMPO_CURRENCY does not list it (boots a paid server - offline)

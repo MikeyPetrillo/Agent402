@@ -1044,6 +1044,7 @@ import { routeExcludedCategory } from "./route-category.js";
 import { handOffFamilyOf } from "./capability-gaps.js";
 import { sellerListedOnly } from "./router-listed-only.js";
 import { loadPeopleDelivery } from "./router-people-delivery.js";
+import { loadDeliveryGuarantee } from "./delivery-guarantee.js";
 import { tempoCandidateOf, resolvedCandidateOf } from "./sor-candidates.js";
 import { baseUnprovenAllowanceUsd, configureUnprovenSharedPayTos } from "./base-unproven.js";
 import { pageSizeOf, pagingEnvelope, pagingNote } from "./index-paging.js";
@@ -14068,6 +14069,8 @@ for (const tool of ALL_KIT) {
             // and repaid from the refund ledger), and a payment refused at its
             // settle point ran no paid call: neither is an unpaid report run.
             if (settledFirstOf(req) || settleFirstRefusalOf(req)) return;
+            // Nor is a run that failed on answers the delivery guarantee bears.
+            if (Object.hasOwn(req, "__deliveryGuaranteeFailed")) return;
             const st = res.statusCode;
             const receipt402 = st === 402 ? decodeSettleReceipt(res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE")) : null;
             if (st === 200) recordCompositeSpendSuccess(guardKey);
@@ -14582,6 +14585,7 @@ await Promise.race([ledgerFiguresBoot, new Promise((ok) => setTimeout(ok, LEDGER
 // is still found when it is served after it (src/discovery-refusals.js). Not awaited.
 void loadDiscoveryRefusals();
 void loadPeopleDelivery();
+void loadDeliveryGuarantee();
 // Test seam (READY_TEST_HOOKS=1): a boot that spends READY_TEST_LISTEN_DELAY_MS
 // more before it listens, as a slow store load does, so the readiness suite can
 // tell a hold measured from process start from one measured from listen.
