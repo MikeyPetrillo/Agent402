@@ -69,7 +69,7 @@ import { buildPlanSketch } from "./plan-sketch.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { boundAnswer, withAnswerBound, mcpMaxAnswerBytes } from "./mcp-answer-bound.js";
 import { routableSellerSummaries, screenSellerNameOn } from "./x402-index.js";
-import { screenSellerUrlForServe } from "./listing-text.js";
+import { screenSellerUrlForServe, joinSellerNamesForServe } from "./listing-text.js";
 import { logSafe } from "./log-safe.js";
 import { withoutPaymentRequired } from "./payment-required-body.js";
 import { recordWish } from "./wish.js";
@@ -1988,11 +1988,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // Seller-written names are cleaned and capped at serve time, and a
           // name that trips the listing screen is replaced and marked.
           const rows = board.map((r, i) => {
-            const named = r.self ? null : (r.sellers || []).map((s) => screenSellerNameOn(s, s?.name, String(s?.url || "").replace(/^https?:\/\//, "") || null));
+            const named = r.self ? null : joinSellerNamesForServe((r.sellers || []).map((s) => screenSellerNameOn(s, s?.name, String(s?.url || "").replace(/^https?:\/\//, "") || null)));
             return {
             rank: i + 1,
-            name: r.self ? "this host" : named.map((n) => n.name).filter(Boolean).join(", ") || "unnamed recipient",
-            ...(named ? (named.find((n) => n.marker.untrustedContent)?.marker || {}) : {}),
+            name: r.self ? "this host" : named.name || "unnamed recipient",
+            ...(named ? named.marker : {}),
             network: "eip155:4217",
             wallet: r.recipient,
             homepage: screenSellerUrlForServe(r.sellers?.[0]?.url),

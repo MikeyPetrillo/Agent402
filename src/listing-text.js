@@ -93,23 +93,40 @@ export const servedFieldsReadAsInstruction = (fields, written = fields.map((f) =
  *  written, joined, and then the fields as served. */
 export function listingFieldsFinding(fields) {
   const written = fields.map((f) => f ?? "").join(" ");
-  return listingInjectionFinding(written) || (servedFieldsReadAsInstruction(fields, written) ? "instruction-phrase" : null);
+  return listingInjectionFinding(written) || (servedFieldsReadAsInstruction(fields, written) || readsAsRoutingDirective(written) ? "instruction-phrase" : null);
 }
 const instructs = (text) => matchesInjectionPhrase(text) || readsAsRoutingDirective(text);
 // An address is read as the words between its separators too.
-const addressInstructs = (text) => instructs(text) || instructs(text.replace(/[-._~+/:]+/g, " "));
+const addressInstructs = (text) => instructs(text) || instructs(text.replace(/[-._~+/:{}]+/g, " "));
+/** A seller-written address template, cleaned, or null when it reads as an
+ *  instruction. Never cut short: a shorter template is another address. */
+export function screenSellerTemplateForServe(template) {
+  if (typeof template !== "string") return template || null; // the index keeps the fact alone
+  const t = cleanListingText(template);
+  return t && !addressInstructs(t) ? t : null;
+}
 export const LISTING_URL_MAX = 200;
 /** A leaderboard row's seller-written address for serving: an http(s) URL with
  *  no credentials, query or fragment, or null when it is not one, is longer
- *  than LISTING_URL_MAX or reads as an instruction. */
+ *  than LISTING_URL_MAX, holds an escape that cannot be decoded or reads as an
+ *  instruction. */
 export function screenSellerUrlForServe(url) {
   let u;
   try { u = new URL(sellerText(url)); } catch { return null; }
   if (u.protocol !== "https:" && u.protocol !== "http:") return null;
   const shown = u.origin + (u.pathname === "/" ? "" : u.pathname);
-  let read = shown;
-  try { read = decodeURIComponent(shown); } catch { /* read as written */ }
+  let read;
+  try { read = decodeURIComponent(shown); } catch { return null; }
   return shown.length > LISTING_URL_MAX || addressInstructs(cleanListingText(read)) || listingInjectionFinding(read) ? null : shown;
+}
+/** Several screened names served as one, with the marker any of them carries. */
+export function joinSellerNamesForServe(named) {
+  const names = named.map((n) => n.name).filter(Boolean), marker = named.find((n) => n.marker.untrustedContent)?.marker || {};
+  const joined = names.join(", ");
+  // Names that are harmless one by one can read as an instruction together.
+  return names.length > 1 && (instructs(joined) || instructs(names.join(" ")))
+    ? { name: names[0], marker: untrustedMarker("instruction-phrase", "the seller-written names tripped the listing screen together; the first is shown") }
+    : { name: joined || null, marker };
 }
 /** A leaderboard row's seller-written name for serving, with the marker when
  *  the name itself trips the screen. The value served is the value screened:
