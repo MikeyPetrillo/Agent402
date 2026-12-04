@@ -420,7 +420,7 @@ export function validateMessagesRequest(input, tierSlug) {
   if (input.effort !== undefined) {
     let effort = input.effort;
     if (typeof effort !== "string" || !REASONING_EFFORTS.includes(effort) || effort === "none") throw bad(`"effort" must be one of: ${REASONING_EFFORTS.filter((e) => e !== "none").join(", ")}`);
-    if (defaultedModel) effort = effortOnDefault(effort, model, tier);
+    if (defaultedModel) effort = effortOnDefault(effort, model, tier.defaultModel);
     if (!isRouted) {
       const prof = reasoningProfile(model);
       if (!prof) throw bad(`"effort" is not supported by ${model} - it is the depth control on Claude 4.7+ (Opus 5, Sonnet 5, Fable 5.1) and Claude Haiku 5.5. On this model use thinking:{type:"enabled", budget_tokens} instead, or omit effort.`);

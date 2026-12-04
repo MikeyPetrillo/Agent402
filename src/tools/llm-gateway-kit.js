@@ -1356,11 +1356,12 @@ export function defaultModelFor(tier, ctx = {}) {
   // from another company, at the same price (src/provider-regions.js).
   return model && modelBlockedHere(model) ? modelHere(model, ...(tier.defaultsElsewhere || [])) : model;
 }
-/** The effort a buyer set, on a default that stood in (defaultModelFor): the
- *  nearest one the stand-in takes, so a call that names no model is never
- *  refused for it; undefined where it takes none. Any other model: as sent. */
-export function effortOnDefault(effort, model, tier) {
-  if (effort === undefined || !(tier?.defaultsElsewhere || []).includes(model) || !modelBlockedHere(tier.defaultModel)) return effort;
+/** The effort a buyer set, on a model that stood in for `usual` (the one this
+ *  call gets elsewhere): the nearest one the stand-in takes, so a call that
+ *  names no model is never refused for it; undefined where it takes none. Any
+ *  other model: as sent. */
+export function effortOnDefault(effort, model, usual) {
+  if (effort === undefined || model === usual || !modelBlockedHere(usual)) return effort;
   const takes = reasoningProfile(model)?.efforts || [];
   if (takes.includes(effort)) return effort;
   const at = takes.filter((e) => REASONING_EFFORTS.indexOf(e) <= REASONING_EFFORTS.indexOf(effort));
@@ -2316,6 +2317,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   modelFallbackPref(input); // shape-validate before payment; read again at serve time
 
   let model = canonicalModel(input.model);
+  let usualModel = null; // the model a call that names none gets where every company serves
   const substituted = substitutedFrom(input.model);
   // Locked-model tiers (the stealth tier): the route IS the model. A buyer
   // sending a different model gets a self-explaining 400 naming where that
@@ -2344,7 +2346,9 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
     if (!AUTO_QUALITIES.includes(quality)) {
       throw bad(`"quality" must be one of: ${AUTO_QUALITIES.join(", ")} (default balanced)`);
     }
-    model = allowedModels(AUTO_RANKINGS[quality][classifyPrompt(input.messages)])[0];
+    const ranked = AUTO_RANKINGS[quality][classifyPrompt(input.messages)];
+    model = allowedModels(ranked)[0];
+    usualModel = ranked[0];
   } else if (tier.router === true && input.quality !== undefined) {
     throw bad('"quality" applies only when the gateway picks the model - omit "model" (or send "auto") to use it');
   }
@@ -2356,6 +2360,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
     // serve the tier default, never refuse a missing model (2026-08-28)
     model = defaultModelFor(tier, paramCtx);
     defaultedModel = model;
+    usualModel = tier.defaultModel;
   }
   if (model) model = aliasModelFor(input.model, model, { ...paramCtx, effort: input.reasoning?.effort ?? input.reasoning_effort });
   if (!model) throw bad('"model" is required (e.g. "openai/gpt-6-luna" or "gpt-6-luna")');
@@ -2443,7 +2448,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   refuseUnsupportedParams(model, paramCtx);
   // Buyer reasoning preference (changes the answer -> normalized body).
   const reasoning = validateReasoning(input, tier);
-  if (defaultedModel && reasoning?.effort !== undefined) reasoning.effort = effortOnDefault(reasoning.effort, model, tier);
+  if (usualModel && reasoning?.effort !== undefined) reasoning.effort = effortOnDefault(reasoning.effort, model, usualModel);
   if (reasoning !== undefined) body.reasoning = reasoning;
   // An effort the model does not support is refused with the model's own list
   // (GPT-6 Astra has no "none": reasoning is mandatory there, and OpenRouter

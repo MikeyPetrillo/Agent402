@@ -184,6 +184,7 @@ async function callJev(body, fetchImpl = fetch) {
 const openRouterModelOf = (b) => (b === "jev-openrouter" ? jevOpenRouterModel(JEV_PINNED) : b === "decision-one" ? decisionOneModel() : b === "gemini" ? GEMINI_DECISION_MODEL : b === "luna-openrouter" ? LUNA_DECISION_MODEL : undefined);
 // `user`: the buyer's keyed digest, as every gateway call carries it.
 async function callOpenRouter(b, body, fetchImpl = fetch, user = null) {
+  assertModelHere(openRouterModelOf(b));
   await settleBeforeUpstream();
   return askDecisionOne(user ? { ...body, user } : body, { fetchImpl, timeoutMs: TIMEOUT_MS, model: openRouterModelOf(b) });
 }

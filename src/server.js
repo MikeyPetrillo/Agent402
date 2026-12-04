@@ -727,7 +727,7 @@ import { tempoSelfRecipient, tempoDiscoveryInfo, tempoEnabled, tempoSettlementMo
 import { startSanctionsScreen, sanctionsScreenStarted, sanctionsScreenStatus, sanctionsScreenOperatorView, screenAddresses, sanctionsListRefreshMs } from "./sanctions-screen.js";
 import { createX402PayerScreen, x402PayerScreenView } from "./x402-payer-screen.js";
 import { settleComplianceView } from "./settle-compliance.js";
-import { sanctionedRegionsMiddleware, sanctionedRegionsView, sanctionsReportWord, geoBlockProvenance, warnGeoBlockProvenance } from "./sanctioned-regions.js";
+import { isPaymentScheme, sanctionedRegionsMiddleware, sanctionedRegionsView, sanctionsReportWord, geoBlockProvenance, warnGeoBlockProvenance } from "./sanctioned-regions.js";
 import { applyActualCharge } from "./actual-charge.js";
 import { startLedgerRetention, ledgerRetentionStatus } from "./ledger-retention.js";
 import { recordSanctionsEvent, recordSanctionsAggregate, flushSanctionsEvents, startSanctionsJournalReplay, sanctionsReportStatus, sanctionsEventsOperatorView, markSanctionsEventsFiled, refreshSanctionsEvents } from "./sanctions-events.js";
@@ -11233,11 +11233,17 @@ const withPushException = (req, message) => withPushExceptionText(message, isTem
 // taken (src/provider-regions.js). A payment already final before the request
 // (a Tempo push transfer, a Lightning proof) goes on to its own gate, which says
 // what happened to it. A GET or HEAD that reads a price is left to the paywall.
-const regionDefOf = (req) => (req.method === "HEAD" ? null : CATALOG[`${req.method} ${req.path}`] || (req.method === "POST" ? CATALOG[`GET ${req.path}`] : null));
-app.use(providerRegionGate({
-  defOf: regionDefOf, inputOf: handlerInputOf, skip: (req) => isTempoPush(req) || Boolean(lightningProofOf(req)),
+// The other method's route too: the method alias below serves a GET or HEAD of a
+// POST tool from its query. Mounted again after the alias and the gates, where an
+// MPP credential and an aliased call read as the x402 payment they carry, and read
+// once more by the dispatcher (any header a caller adds only moves the refusal there).
+const regionDefOf = (req) => CATALOG[`${req.method === "HEAD" ? "GET" : req.method} ${req.path}`] || CATALOG[`${req.method === "POST" ? "GET" : "POST"} ${req.path}`] || null;
+let settledFirstHeld = async () => false;
+const regionGate = (skip) => providerRegionGate({
+  defOf: regionDefOf, inputOf: handlerInputOf, skip, takenOf: (req) => settledFirstHeld(req),
   record: (req, slug, status, message) => recordPrePaymentRefusal(req, slug, status, message),
-}));
+});
+app.use(regionGate((req) => isPaymentScheme(req.headers.authorization) || Boolean(lightningProofOf(req)) || (req.method !== "POST" && carriesPaymentAttempt(req))));
 // Through the CDN proxy, a paid call to a route that can outlast the proxy's
 // wait runs as a job when the client follows a 202 on its own, and is
 // refused before any gate otherwise (src/cdn-sync-window.js).
@@ -12093,6 +12099,8 @@ app.use(upstreamKeyGate((req) => CATALOG[`${req.method} ${req.path}`] || null, {
   claimedOf: (req) => req.tempoSettled === true && !!tempoPushHashOf(req),
 }));
 
+app.use(regionGate((req) => ownTrue(req, "tempoSettled") || Boolean(lightningPaymentOf(req))));
+
 // Opt-in idempotency (safe paid retry): src/idempotency.js. Mounted after the
 // credits gate and the method alias, and before the paywall, so a replay hit
 // skips settlement.
@@ -12106,10 +12114,11 @@ app.use(upstreamKeyGate((req) => CATALOG[`${req.method} ${req.path}`] || null, {
 app.use(createIdempotency({
   isCatalogRoute: (req) => Boolean(CATALOG[`${req.method} ${req.path}`]),
   freeMode: FREE_MODE,
+  onCreditReader: (read) => { settledFirstHeld = read; },
   implicitReplay: (req) => implicitReplayAllowed(CATALOG[`${req.method} ${req.path}`], req, { hasLastingEffect, isIdentityBound: isIdentityBoundRoute }),
   onReplay: async (req, { implicit, charged, body }) => {
     // An answer a model not served here wrote is not handed out here.
-    if (answerBlockedHere(body)) return { serve: false, status: 403, body: KEPT_ANSWER_REFUSAL };
+    if (answerBlockedHere(CATALOG[`${req.method} ${req.path}`], body)) return { serve: false, status: 403, body: KEPT_ANSWER_REFUSAL };
     const def = CATALOG[`${req.method} ${req.path}`];
     if (def) toolFailureMonitor().noteReplay(def.slug, { implicit });
     if (!(charged && typeof charged.tx === "string" && charged.tx)) return;
@@ -14032,6 +14041,10 @@ for (const tool of ALL_KIT) {
       // URLs to a one-URL tool): a self-explaining 400, never charged.
       const shapeRefused = shapeRefusal(input, tool);
       if (shapeRefused) throw Object.assign(new Error(shapeRefused), { statusCode: 400 });
+      // However the call arrived, a model not served where the buyer is refuses
+      // it here, ahead of the settle-first plan and of any upstream call.
+      const region = modelRefusal(tool, input, { taken: Boolean(settledFirstResendOf(req) || lightningPaymentOf(req)) });
+      if (region) throw Object.assign(new Error(region.message), { statusCode: region.status });
 
       // Composite-abuse guard: research/dossier run ~90s of expensive upstream
       // work BEFORE settlement, and a non-200 releases the (reusable) EIP-3009

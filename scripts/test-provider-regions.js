@@ -10,6 +10,9 @@
 // controls. Then the same server with PROVIDER_REGIONS=off.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
 import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
 import { connectMcp } from "./lib/mcp-x402-client.js";
@@ -43,14 +46,16 @@ for (const [id, want] of [["openai/gpt-6-luna", "openai"], ["gpt-transcribe", "o
 // ---- with no such place, nothing is read or changed ---------------------------
 {
   const list = ["openai/a", "google/b"];
-  ok(allowedModels(list) === list && modelHere("openai/a", "google/b") === "openai/a" && assertModelHere("openai/a") === undefined && !answerBlockedHere({ model: "openai/a" }), "no place: every function is a no-op");
+  ok(allowedModels(list) === list && modelHere("openai/a", "google/b") === "openai/a" && assertModelHere("openai/a") === undefined && !answerBlockedHere({ slug: "v1-chat", modelBacked: true }, { model: "openai/a" }), "no place: every function is a no-op");
   ok(at("US", () => allowedModels(list)) === list, "a served country: the same list object");
   same(at("CN", () => allowedModels(["openai/a", "google/b", "anthropic/c"])), ["google/b"], "CN: the chain keeps the other companies' models, in order");
   same(at("MM", () => allowedModels(["openai/a", "google/b", "anthropic/c"])), ["openai/a", "google/b"], "MM: only Anthropic's are left out");
   let e = null; try { at("CN", () => assertModelHere("claude-x")); } catch (x) { e = x; }
   ok(e?.statusCode === 403 && /^Anthropic does not serve its models in your location/.test(e.message), "CN: a call that would reach one is a 403");
   ok(at("CN", () => outsideProviderRegions(() => assertModelHere("claude-x"))) === undefined, "work already sold is written whoever's poll starts it");
-  ok(at("CN", () => answerBlockedHere({ agent402_router: { served: "openai/gpt-6-luna" } })) && at("CN", () => answerBlockedHere({ meta: { synthesis_model: "anthropic/x" } })) && !at("CN", () => answerBlockedHere({ model: "google/x", note: "openai/" })), "a kept answer is read by the field that names its model");
+  const kept = (slug, body, modelBacked = true) => at("CN", () => answerBlockedHere({ slug, modelBacked }, body));
+  ok(kept("v1-chat-auto", { agent402_router: { served: "openai/gpt-6-luna" } }) && kept("dossier", { meta: { synthesis_model: "anthropic/x" } }) && kept("v1-chat", { model: "openai/x" }) && !kept("v1-chat", { model: "google/x", data: { model: "openai/x" } }), "a kept answer is read by the fields our kits name their model in");
+  same([kept("token-count", { model: "gpt-4o" }, false), kept("route-execute", { model: "openai/x" }), kept("route-execute-plus", { model: "openai/x" }), kept("decide-execute", { model: "openai/x" })], [false, false, false, false], "a tool that runs no model, and a routed call, keep theirs");
 }
 
 // ---- judgment, transcription and the decision service -----------------------------
@@ -106,6 +111,73 @@ for (const [id, want] of [["openai/gpt-6-luna", "openai"], ["gpt-transcribe", "o
   const plan = (avoidModelsOf) => decide({ task: "resolve an ENS name", depth: "plan", ...(avoidModelsOf ? { avoidModelsOf } : {}), deadlineAt: Date.now() + 8000 }).catch(() => null);
   await plan(BOTH); const there = only.splice(0); await plan(); const here = only.splice(0);
   ok(there.length > 0 && there.every((o) => Array.isArray(o) && !o.some((m) => companyOfModel(m))) && here.length > 0 && here.some((o) => o === null || o.includes(decideConfig().modelFallback)), `the decision service plans without them, and as before elsewhere (${JSON.stringify(there[0])}; ${JSON.stringify(here[0])})`);
+}
+
+// ---- each guard on its own --------------------------------------------------------
+{
+  const { preValidateInput } = await import("../src/handler-input.js");
+  const def = { slug: "embed", discovery: { inputSchema: { required: ["text"] } } };
+  wireProviderRegions([def]);
+  const pre = (place) => at(place, () => preValidateInput(def, { path: "/api/embed", body: { text: "hi" }, query: {} }));
+  ok(pre("HK")?.status === 403 && /Nothing was charged\.$/.test(pre("HK").body.error) && pre("US") === null, "the input check every payment gate makes refuses it too, before a payment is verified or broadcast");
+  const img = { slug: "image-gen", discovery: {} }; wireProviderRegions([img]);
+  const ref = at("HK", () => preValidateInput(img, { path: "/ref/image-gen", body: { prompt: "x" }, query: {} }));
+  ok(ref?.status === 403 && !/v1-images/.test(ref.body.error), "a marketplace copy's refusal names no other tool");
+
+  const sf = await import("../src/settle-first.js");
+  const was = { ...process.env };
+  Object.assign(process.env, { OPENROUTER_API_KEY: "x", OPENAI_API_KEY: "y", TYPESAFE_API_KEY: "", DECISION_ONE: "off", GEMINI_DECISION: "off", JEV_OPENROUTER: "off" });
+  const real = globalThis.fetch;
+  let sent = 0, settled = 0;
+  globalThis.fetch = async () => { sent++; return new Response("{}", { status: 503 }); };
+  /** [status, upstream calls, settlements] of one armed run from HK. */
+  const armed = async (fn) => { sent = 0; settled = 0; const req = {}; sf.setSettleFirstAmbient(() => req); sf.armSettleFirst(req, { run: async () => { settled++; }, reason: "x" }); let status = 200; await at("HK", fn).catch((e) => { status = e.statusCode; }); sf.setSettleFirstAmbient(() => null); return [status, sent, settled]; };
+  const { reportChat } = await import("../src/report-synthesis.js");
+  const { judge, LUNA } = await import("../src/tools/judge-kit.js");
+  const { postOpenAi } = await import("../src/tools/openai-upstream.js");
+  same(await armed(() => reportChat({ model: "anthropic/claude-opus-5.5", messages: [] }, 1000)), [403, 0, 0], "the aggregator call refuses before it settles or sends");
+  same(await armed(() => judge({ state: "a", questions: { ok: { type: "noul", instructions: "fine?" } } }, {})), [403, 0, 0], "a judge with only OpenAI's routes refuses before it settles");
+  same(await armed(() => judge({ state: "a", model: LUNA, questions: { ok: { type: "noul", instructions: "fine?" } } }, {})), [403, 0, 0], "...and when it was named");
+  same(await armed(() => postOpenAi("embeddings", { model: "text-embedding-3-small", body: {}, timeoutMs: 1000 })), [403, 0, 0], "a call to OpenAI's models refuses before it settles");
+  globalThis.fetch = real;
+  for (const k of Object.keys(process.env)) if (!(k in was)) delete process.env[k];
+  Object.assign(process.env, was);
+
+  // A buyer's effort never turns a call that names no model into a refusal.
+  const { validateRequest } = await import("../src/tools/llm-gateway-kit.js");
+  const { validateResponsesRequest } = await import("../src/tools/llm-responses-kit.js");
+  const { validateMessagesRequest } = await import("../src/tools/llm-messages-kit.js");
+  const { reasoningProfile } = await import("../src/tools/llm-gateway-kit.js");
+  const odd = [];
+  for (const tier of ["v1-chat-nano", "v1-chat", "v1-chat-pro", "v1-chat-premium", "v1-chat-auto", "v1-chat-metered"]) for (const effort of ["none", "minimal", "low", "medium", "high", "xhigh", "max"]) for (const quality of tier === "v1-chat-auto" ? ["fast", "balanced", "best"] : [undefined]) {
+    const q = quality ? { quality } : {};
+    const wires = {
+      chat: () => { const b = validateRequest({ messages: [{ role: "user", content: "hi" }], max_tokens: 700, reasoning_effort: effort, ...q }, tier, { clamp: false }); return [b.model, b.reasoning?.effort]; },
+      responses: () => { const r = validateResponsesRequest({ input: "hi", max_output_tokens: 700, reasoning: { effort }, ...q }, tier); return [r.chain[0], r.body.reasoning?.effort]; },
+      ...(effort === "none" ? {} : { messages: () => { const r = validateMessagesRequest({ messages: [{ role: "user", content: "hi" }], max_tokens: 700, effort, ...q }, tier); return [r.chain[0], r.isRouted ? undefined : r.body.effort]; } }),
+    };
+    for (const [wire, run] of Object.entries(wires)) {
+      const read = (place) => { try { const [model, sent] = at(place, run); const takes = reasoningProfile(model)?.efforts; return { out: `${model} ${sent}`, model, fits: sent === undefined || !takes || takes.includes(sent) }; } catch (e) { return { out: e.message.slice(0, 80), model: null, fits: false }; } };
+      const us = read("US"), hk = read("HK");
+      if ((us.fits && !hk.fits) || companyOfModel(hk.model)) odd.push(`${tier} ${wire} ${quality || ""} ${effort}: ${hk.out}`);
+    }
+  }
+  same(odd, [], "HK: every tier, wire and effort served in the US is served, with an effort the stand-in takes");
+}
+
+// ---- recall with the embeddings provider on an OpenAI model -----------------------
+{
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    globalThis.fetch = async () => new Response(JSON.stringify({ data: [{ embedding: [1, 0, 0] }] }), { status: 200 });
+    const m = await import("./src/tools/memory.js");
+    const { __asPlaceForTest: at } = await import("./src/provider-regions.js");
+    const ns = "0x" + "a".repeat(40);
+    await m.remember(ns, undefined, "the sky is blue") .catch(() => m.remember(ns, "the sky is blue"));
+    const us = await m.recall(ns, "sky", 3), hk = await at("HK", () => m.recall(ns, "sky", 3));
+    console.log(JSON.stringify({ us, hk }));
+    process.exit(0);`], { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8", env: { ...process.env, EMBEDDINGS_URL: "http://127.0.0.1:1/embeddings", EMBEDDINGS_MODEL: "text-embedding-3-small" } });
+  let out = null; try { out = JSON.parse(run.stdout.trim().split("\n").pop()); } catch { /* below */ }
+  ok(out && out.us.results.length === 1 && !out.us.note && /stored unchanged/.test(out.hk.note || "") && !/re-remember/.test(out.hk.note), `recall in HK says what it left out and asks for nothing (${out ? out.hk.note : run.stderr.slice(-300)})`);
 }
 
 // ---- our own replays carry the place, proven by this process's secret -----------
@@ -190,11 +262,11 @@ try {
   }
   // A named model of another company whose failover chain holds OpenAI's.
   {
-    rig.st.llmStatus = 500;
-    const us = await buy(chat({ model: "google/gemini-3.5-flash-lite" }), from("US"));
-    const hk = await buy(chat({ model: "google/gemini-3.5-flash-lite" }), from("HK"));
-    rig.st.llmStatus = 200;
-    ok(us.all.some((m) => companyOfModel(m) === "openai") && hk.all.includes("deepseek/deepseek-v4.1-flash") && hk.all.every((m) => companyOfModel(m) === null), `a failover walks past OpenAI from HK to the next model (US ${[...new Set(us.all)].join(" > ")}; HK ${[...new Set(hk.all)].join(" > ")})`);
+    const hook = rig.st.llmHook;
+    rig.st.llmHook = async (c) => { await hook(c); if (!String(c.j?.model).startsWith("google/")) return false; c.reply(502, { error: { message: "down", code: 502 } }); return true; };
+    const us = await buy(chat({ model: "google/gemini-3.5-flash-lite" }), from("US")), hk = await buy(chat({ model: "google/gemini-3.5-flash-lite" }), from("HK"));
+    rig.st.llmHook = hook;
+    ok(us.status === 200 && us.json?.model === "openai/gpt-6-luna" && hk.status === 200 && hk.json?.model === "deepseek/deepseek-v4.1-flash" && hk.all.every((m) => companyOfModel(m) === null), `a named model that is down is answered by the next one served there (US ${us.json?.model}; HK ${hk.status} ${hk.json?.model})`);
   }
   // summarize and pdf-summarize name OpenAI's model themselves.
   {
@@ -282,6 +354,78 @@ try {
     ok((await fetch(`${rig.url}/__operator/provider-regions.json`)).status === 404, "...and nowhere else");
   }
   await rig.stop();
+
+  // Settle first always on: what a refusal could otherwise settle, or run unpaid.
+  const stripe = createServer((req, res) => {
+    req.resume();
+    const id = /\/v1\/checkout\/sessions\/(cs_\w+)/.exec(req.url)?.[1];
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(id ? { id, object: "checkout.session", mode: "payment", payment_status: "paid", payment_intent: "pi_1", amount_total: 200, currency: "usd", customer_details: { email: "a@example.com" }, metadata: { product: "research", input: "Which agent payment protocols are in use?" } } : { id: "re_1", object: "refund", status: "succeeded" }));
+  });
+  await new Promise((r) => stripe.listen(0, "127.0.0.1", r));
+  await boot("provider-regions-first", { GATEWAY_SETTLE_FIRST: "always", CDN_SYNC_MAX_SECONDS: "600", STRIPE_SECRET_KEY: "sk_test_never_used", STRIPE_STUB_URL: `http://127.0.0.1:${stripe.address().port}` });
+  const plain = rig.st.llmHook;
+  // A research run's own answers: a plan, then searches with citations.
+  rig.st.llmHook = async (c) => {
+    if (await plain(c)) return true;
+    if (!c.j?.model) return false;
+    if (/rerank/.test(c.path)) { c.reply(200, { results: [], usage: { cost: 0.001 } }); return true; }
+    const cites = Array.from({ length: 5 }, (_, i) => ({ type: "url_citation", url_citation: { url: `https://example.com/${models.length}-${i}`, title: "t", content: "The figure is 42 percent in 2026, according to the source text." } }));
+    c.reply(200, { id: "g", object: "chat.completion", model: c.j.model, choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: c.j.plugins ? "The figure is 42 percent." : JSON.stringify({ sub_questions: ["a?", "b?", "c?"], outline: ["x"] }), annotations: c.j.plugins ? cites : [] } }], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5, cost: 0.001 } });
+    return true;
+  };
+  {
+    const L402 = { Authorization: `L402 ${"A".repeat(40)}:${"0".repeat(64)}` };
+    const q = { query: "Which agent payment protocols are in use?" }, qs = `/v1/research?query=${encodeURIComponent(q.query)}`;
+    const get = { method: "GET", path: qs }, post = { method: "POST", path: "/v1/research", body: q };
+    for (const [what, route, extra] of [["a GET of a POST route", get, {}], ["a made-up L402 header beside the payment", post, L402], ["both", get, L402], ["a HEAD", { ...get, method: "HEAD" }, {}], ["the L402 header on a job", post, { ...L402, Prefer: "respond-async" }], ["a GET of embeddings", { method: "GET", path: "/v1/embeddings?input=hi" }, {}]]) {
+      const w = await rig.wallet("evm"); rig.fund(w, 10n ** 12n);
+      const cred = await rig.credentialFor(w, { ...route, ...(route.method === "HEAD" ? { method: "GET" } : {}), headers: from("US") });
+      models.length = 0;
+      const r = await rig.send({ ...route, headers: from("HK") }, { ...cred, ...extra });
+      let status = r.status;
+      if (status === 202) { for (let i = 0; i < 100; i++) { const j = await (await fetch(`${rig.url}${r.json.statusUrl}`)).json(); if (["succeeded", "failed"].includes(j.state)) { status = j.error?.httpStatus; break; } await sleep(50); } }
+      await sleep(250);
+      ok(status === 403 && models.length === 0 && rig.outcomesOf(w).attempts === 0, `${what}: refused in HK with nothing sent upstream and nothing settled (${r.status}/${status}, ${models.length} calls, ${rig.outcomesOf(w).attempts} settles)`);
+    }
+    const us = await buy(get, from("US"));
+    ok(us.all.length > 0 && us.paid === 1, `the same GET from the US runs as before (${us.status}, ${us.all.length} calls)`);
+  }
+  // A payment taken for a run that then failed, sent again from HK.
+  for (const wire of ["evm", "mpp-evm"]) {
+    const w = await rig.wallet(wire); rig.fund(w, 10n ** 12n);
+    const route = chat({ model: "gpt-6-luna", model_fallback: false, max_tokens: 60 });
+    const cred = await rig.credentialFor(w, route);
+    const hook = rig.st.llmHook;
+    rig.st.llmHook = async (c) => { c.reply(500, { error: { message: "down", code: 500 } }); return true; };
+    const first = await rig.send({ ...route, headers: from("US") }, cred);
+    rig.st.llmHook = hook;
+    await sleep(300);
+    const owed = async () => ((await rig.operator("/__operator/refunds.json?status=all&limit=500"))?.refunds || []).filter((x) => first.json?.transaction && String(x.evidence).toLowerCase() === String(first.json.transaction).toLowerCase()).map((x) => x.status);
+    const before = await owed();
+    models.length = 0;
+    const again = await rig.send({ ...route, headers: from("HK") }, cred);
+    await sleep(300);
+    const after = await owed();
+    ok(first.status >= 500 && again.status === 403 && !/Nothing was charged/.test(again.text) && again.json?.charged !== false && models.length === 0 && before.join() === "owed" && after.join() === "owed", `${wire}: a payment already taken is refused in HK with no charge claim, and its debt stays owed (${first.status}, ${again.status}, ${before} > ${after}; ${again.text.slice(0, 200)})`);
+  }
+  // A tool that runs no model keeps its answer, whatever its "model" field says.
+  {
+    const route = { method: "POST", path: "/api/token-count", body: { text: "hello", model: "gpt-4o" } };
+    const w = await rig.wallet("evm"); rig.fund(w, 10n ** 12n);
+    const cred = await rig.credentialFor(w, route);
+    const a = await rig.send({ ...route, headers: from("HK") }, cred); await sleep(250);
+    const b = await rig.send({ ...route, headers: from("HK") }, cred);
+    ok(a.status === 200 && b.status === 200 && rig.outcomesOf(w).settled === 1, `token-count's paid answer is replayed in HK (${a.status}, ${b.status})`);
+  }
+  // A card report already sold is written whoever's poll starts it.
+  {
+    models.length = 0;
+    const r = await ask({ method: "GET", path: "/api/r/cs_test_region1" }, from("HK"));
+    for (let i = 0; i < 200 && !models.some((m) => companyOfModel(m) === "anthropic"); i++) await sleep(50);
+    ok(r.status === 200 && models.some((m) => companyOfModel(m) === "anthropic"), `a sold card report reaches its model from an HK poll (${r.json?.status}; ${[...new Set(models)].join(", ")})`);
+  }
+  await rig.stop(); stripe.closeAllConnections(); stripe.close();
 
   await boot("provider-regions-off", { PROVIDER_REGIONS: "off" });
   const off = await buy(chat({ model: "gpt-6-luna" }), from("HK"));
