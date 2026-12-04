@@ -622,7 +622,7 @@ import { databasesStatus } from "./db-status.js";
 import { initWithRetry } from "./db-init-retry.js";
 import { railOf, outcomeRailOf } from "./payment-rail.js";
 import { noteVerifiedPaidOutcome, errorTextOf, attributionTextOf, refusalClassOf, topBuyerFailuresStatus, startTopBuyerRefresh, topRefreshMs, isWatchedTopBuyer, onchainSqlBusyStatus, SQL_BUSY_KIND } from "./top-buyer-failures.js";
-import { nonEvmPayerFromRequest, provenPayerOf } from "./non-evm-payer.js";
+import { nonEvmPayerFromRequest } from "./non-evm-payer.js";
 import { captureServerException } from "./posthog-observability.js";
 import { webBotAuthEnabled, createWebBotAuth } from "./web-bot-auth.js";
 import { configureWalletSignIn, mountWalletSignIn, resolveRouteIdentity, memoryScopeOf } from "./wallet-sign-in.js";
@@ -1051,7 +1051,6 @@ import { routeExcludedCategory } from "./route-category.js";
 import { handOffFamilyOf } from "./capability-gaps.js";
 import { sellerListedOnly } from "./router-listed-only.js";
 import { loadPeopleDelivery } from "./router-people-delivery.js";
-import { creditSettledSale, loadDeliveryGuarantee, uncreditOwedSale } from "./delivery-guarantee.js";
 import { tempoCandidateOf, resolvedCandidateOf } from "./sor-candidates.js";
 import { baseUnprovenAllowanceUsd, configureUnprovenSharedPayTos } from "./base-unproven.js";
 import { pageSizeOf, pagingEnvelope, pagingNote } from "./index-paging.js";
@@ -1225,7 +1224,7 @@ import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
 import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
-import { onRefundOwed, recordRefundOwedVerdict } from "./refund-ledger.js";
+import { recordRefundOwedVerdict } from "./refund-ledger.js";
 import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
 import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay, recordFreeRoutingAnswer, freeRoutingUsage } from "./stats.js";
 import { timingSafeEqual, createHash, createHmac, randomUUID, randomBytes } from "node:crypto";
@@ -13011,16 +13010,6 @@ app.use((req, res, next) => {
               priceUsd: charged ? (x402Path ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network) : lightningPaymentOf(req)?.usdQuote ?? settledPriceUsd(def, req, res)) : 0,
               internal: isSyntheticRequest(req) || isOwnWallet(payer),
             });
-            // What the sale earned funds the delivery guarantee of that seller
-            // (src/delivery-guarantee.js). Never our own purchase, nor one whose payer nothing proved.
-            if (charged && payer && !isSyntheticRequest(req) && !isOwnWallet(payer)) {
-              const sale = {
-                run, listUsd: settledPriceUsd(def, req, res), paidUsd: x402Path ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network) : settledPriceUsd(def, req, res),
-                tx: req.tempoSettled ? (tempoPushHashOf(req) || tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt"))) : txFromPaymentResponse(settleReceipt),
-                claimedAt: tempoPushHashOf(req) ? req.__a402HandlerStarted : null,
-              };
-              void provenPayerOf(req).then((buyer) => creditSettledSale({ ...sale, payer: buyer })).catch(() => {});
-            }
           };
           if (charged) whenTempoLedgerPayerKnown(req, "router-calls", book); else setImmediate(contained("router-call-book", book));
         } catch { /* the report never touches a payment */ }
@@ -14129,8 +14118,6 @@ for (const tool of ALL_KIT) {
             // and repaid from the refund ledger), and a payment refused at its
             // settle point ran no paid call: neither is an unpaid report run.
             if (settledFirstOf(req) || settleFirstRefusalOf(req)) return;
-            // Nor is a run that failed on answers the delivery guarantee bears.
-            if (Object.hasOwn(req, "__deliveryGuaranteeFailed")) return;
             const st = res.statusCode;
             const receipt402 = st === 402 ? decodeSettleReceipt(res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE")) : null;
             if (st === 200) recordCompositeSpendSuccess(guardKey);
@@ -14645,9 +14632,6 @@ await Promise.race([ledgerFiguresBoot, new Promise((ok) => setTimeout(ok, LEDGER
 // is still found when it is served after it (src/discovery-refusals.js). Not awaited.
 void loadDiscoveryRefusals();
 void loadPeopleDelivery();
-void loadDeliveryGuarantee();
-// A router sale whose payment is owed back earned nothing.
-onRefundOwed((debt) => { void uncreditOwedSale(debt).catch(() => {}); });
 // Test seam (READY_TEST_HOOKS=1): a boot that spends READY_TEST_LISTEN_DELAY_MS
 // more before it listens, as a slow store load does, so the readiness suite can
 // tell a hold measured from process start from one measured from listen.

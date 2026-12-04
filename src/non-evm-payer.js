@@ -17,7 +17,7 @@
 // rail (`svm:`, `avm:`, `stellar:`) and never case-folded: base58, Algorand
 // base32 and Stellar strkeys are case-sensitive. Null on any shape mismatch;
 // the caller falls back to its next key.
-import { payerFromRequest, paymentHeaderOf } from "./payer.js";
+import { paymentHeaderOf } from "./payer.js";
 import { svmPaymentAuthority, svmScreenAddresses, isSvmNetwork } from "./svm-payer.js";
 import { base64BytesOf } from "./base64-bytes.js";
 import { decodePaymentHeader } from "./payment-header.js";
@@ -144,23 +144,4 @@ export async function nonEvmScreenAddressesFromRequest(req) {
   }
   const key = await nonEvmPayerFromRequest(req);
   return key ? [key.replace(/^(avm|stellar):/, "")] : null;
-}
-
-/**
- * The wallet a verified payment proved, on any chain, or null: the signer of an
- * EVM authorization, the sender a Tempo gate proved (for a push transfer the one
- * the chain names, read beside the handler and waited for here), else the signer
- * of a Solana, Algorand or Stellar transaction. Never an IP or a credits key.
- * @returns {Promise<string|null>}
- */
-export async function provenPayerOf(req) {
-  if (!req || typeof req !== "object") return null;
-  const own = (k) => (Object.hasOwn(req, k) ? req[k] : null);
-  try {
-    if (own("mppTempoCredential")) {
-      await own("mppTempoLedgerPayerRead");
-      return own("mppTempoLedgerPayer") || own("mppTempoSender") || null;
-    }
-    return payerFromRequest(req) || await nonEvmPayerFromRequest(req);
-  } catch { return null; }
 }

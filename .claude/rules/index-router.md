@@ -373,25 +373,6 @@ Loaded when an index, discovery, router or buyer file is read.
   the answer). A role inbox (info@, sales@ ...) passes. The operator lifts a bar with
   `POST /__operator/people-delivery/unbar` `{seller, note}`, recorded with who, when and the note
   (`scripts/test-router-people-delivery.js`).
-- **Delivery guarantee** (`src/delivery-guarantee.js`, off unless `DELIVERY_GUARANTEE=on`): a seller the
-  router PAID whose answer answers nothing (`paidNonAnswerReason`, `src/response-observation.js`: empty,
-  a payment challenge, an error envelope, none of the promised fields) is not sold to the buyer: a 502, so
-  no rail settles; a Tempo push transfer is booked as owed. An answer is
-  absorbed only when the wallet paid has a history that is not the router's own buying
-  (`guaranteeEvidence`; the unproven lane is out; off the EVM chains, two other buyers'
-  settled sales of that seller are the proof), up to `DELIVERY_GUARANTEE_ANSWER_MAX_USD` each, inside
-  rolling 24-hour limits for the service, the seller host, the payout wallet and the buyer, and out of THE
-  FUND: what a seller host and payout wallet together had absorbed, over all time, stays at or below
-  `FUND_SHARE` of what reselling them earned on sales whose buyer payment settled, and so does what the
-  buyer (`provenPayerOf`) had absorbed against its own purchases (`creditSettledSale`, called beside
-  the router-call record; a payment later owed back is taken off by `uncreditSale`, through `onRefundOwed`).
-  Coverage starts from zero. All of it is one atomic state document. Otherwise
-  the answer is delivered and charged as before; no buyer is refused for it, and an absorbed answer counts
-  toward no breaker or unsettled ceiling of the buyer's. A seller that keeps failing is asked last
-  (`deliveryHeld`) for `DELIVERY_GUARANTEE_HOLD_HOURS`. `paidNonAnswerReason` stays narrower than the
-  unpaid rule: a wrong verdict hides an answer somebody paid for. Operator view:
-  `/__operator/delivery-guarantee.json` (`scripts/test-delivery-guarantee.js`, `-pg.js`, `-paid.js`,
-  `-cheater.js`).
 - **Phrase aliases and arithmetic in words:** `src/phrase-aliases.js` is an opt-in table
   (`PHRASE_ALIASES`, slug to phrases) beside the curated `aliases`, read by `/api/find` and
   `/api/route` for this host's own rows only. A phrase scores each of its words like a covered name

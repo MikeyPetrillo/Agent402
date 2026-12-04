@@ -38,7 +38,6 @@ import { oneHopPublicBounds } from "./sanctions-screen.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { providerRegionsEnabled } from "./provider-regions.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
-import { deliveryGuaranteeOn } from "./delivery-guarantee.js";
 import { endedRecordRetentionPublic, offerRetentionPublic } from "./mpp-subscription-retention.js";
 import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
 import { BREACH_NOTICE_SENTENCE } from "./breach-notice.js";
@@ -364,7 +363,7 @@ so every claim below is verifiable in code.</p>
   timestamps are public on-chain by the protocol's design, not collected by us. ${gatewayBatched ? "Circle Gateway batched payments are verified and settled by Circle Gateway off chain; the sales ledger keeps Gateway's transfer id for them. " : ""}Payment verification ${gatewayBatched ? "for every other payment " : ""}is
   performed by the payment facilitators (Coinbase CDP and per-chain facilitators, or Tempo's relay). <span id="facilitator-data">A facilitator receives the signed payment and the address of the route it pays for, and it may use what it settles (the paying wallet, the amount, the route and the time) in its own analytics and data products, under its own terms.</span> We
   keep a sales ledger of settled payments (wallet address, amount, chain, transaction id) for accounting
-  and for refunding a call that was charged but failed.${deliveryGuaranteeOn() ? " When an outside seller was paid and answered nothing, the buyer may not be charged; to limit that, we keep keyed digests of the paying wallet and the payment for up to seven days, and, with no fixed end date, running totals under a keyed digest for the seller and for the buyer." : ""} For tax records each sale in that ledger also keeps the
+  and for refunding a call that was charged but failed. For tax records each sale in that ledger also keeps the
   buyer's country and first-level region (such as a US state): for a wallet payment, as the network that carries our
   traffic reports them for the request; for a card or credits sale, from the billing address. Never the IP address,
   city or postal code.${String(process.env.TEMPO_SESSION_OPERATOR_KEY || "").trim() ? " When you pay from a deposit (an MPP session), we keep the channel's record with our accounting records: the paying wallet, the deposit, the payments you signed and what was used." : ""}${lightningAnyEnabled() ? " For a Lightning payment we keep with our accounting records the invoice, its amount and times, the route it paid for, the country the request came from, a hash of the request and, if you claim a refund, the invoice you give for it." : ""}  The public <a href="/scorecard">buyer scorecard</a> is computed from that ledger and publishes monthly

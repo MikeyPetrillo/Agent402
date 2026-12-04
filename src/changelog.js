@@ -79,6 +79,11 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 const ENTRIES = [
   {
     date: "2026-12-05",
+    title: "A setting removed",
+    items: ["Server: The `DELIVERY_GUARANTEE` setting, off by default, is gone."],
+  },
+  {
+    date: "2026-12-05",
     title: "Signed offers moved to the body",
     shownWhen: offerSigningEnabled,
     items: ["Payments: On a server that sets `OFFER_SIGNING_KEY`, the signed offer moved from the `Agent402-Offer` header, which is no longer sent, to `signedOffer` in the 402's JSON body."],
@@ -144,7 +149,7 @@ const ENTRIES = [
   {
     date: "2026-12-04",
     title: "Unusable outside answers",
-    shownWhen: deliveryGuaranteeOn,
+    shownWhen: () => false, // the setting is gone (2.26.0)
     items: [
       "Router: On a server with `DELIVERY_GUARANTEE=on`, a buyer is not charged when an outside seller was paid and its answer was empty, an error, a payment challenge, or held none of the promised fields. It applies within limits, and only when earlier sales here of that seller, and earlier purchases by that buyer, earned enough to cover it. A Tempo transfer already sent is recorded as owed.",
     ],
@@ -3284,4 +3289,3 @@ ${ledgerFooterCompact()}`;
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd, extraCss: CHANGELOG_CSS, body });
 }
 import { ERC8004_AGENT_ID } from "./tools/a2a-card.js";
-import { deliveryGuaranteeOn } from "./delivery-guarantee.js";

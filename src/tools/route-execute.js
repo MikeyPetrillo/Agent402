@@ -23,14 +23,13 @@
 import { isOwnPayoutAddress } from "../own-wallets.js";
 import { sellerListedOnly } from "../router-listed-only.js";
 import { scanPersonData, peopleDataBarred, barSellerForPeopleData, peopleDataExcluded, unscannedHeld, noteUnscannedAnswer, excludedSellerCount, unscannedHeldCount } from "../router-people-delivery.js";
-import { absorbUselessAnswer, deliveryGuaranteeOn, deliveryHeld, deliveryHeldCount, guaranteeEvidence, noteUsableAnswer } from "../delivery-guarantee.js";
 import { createHash } from "node:crypto";
 import { paymentHeaderOf, payerFromRequest } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
-import { maySpend, noteSpend, adjustSpend, reserveSpend, resolveSpend } from "../external-spend-guard.js";
+import { maySpend, noteSpend, adjustSpend, reserveSpend } from "../external-spend-guard.js";
 import { spendRefusalFields, spendRuleOf } from "../refusal-reason.js";
 import { FILLER_TERMS } from "../query-terms.js";
-import { nonEvmPayerFromRequest, provenPayerOf } from "../non-evm-payer.js";
+import { nonEvmPayerFromRequest } from "../non-evm-payer.js";
 import { ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2 } from "../avm-network.js";
 import { findTools } from "../find.js";
 import { capabilityGap, gapNamedBy, capabilityGapLabel, handOffGap, handOffFamilyOf } from "../capability-gaps.js";
@@ -38,7 +37,7 @@ import { judgeTool, decide, orderByJudgment, judgePeopleData, peopleJudgeEnabled
 import { routeExcludedCategory, peopleAdjacent } from "../route-category.js";
 import { judgeReadableListing, looksLikeListingInjection } from "../listing-screen.js";
 import { stripHiddenCharacters } from "../hidden-chars.js";
-import { observeDelivery, paidNonAnswerReason, unpaidNonAnswerReason } from "../response-observation.js";
+import { observeDelivery, unpaidNonAnswerReason } from "../response-observation.js";
 import { isIdentityBoundRoute } from "../payments.js";
 import { evmCredentialBudgetMs, evmCredentialSettleableMs, evmSellerSignBy, EVM_SELLER_ALLOWANCE_MS } from "../evm-validity.js";
 import { cdnSyncLeftMs } from "../cdn-sync-window.js";
@@ -570,7 +569,7 @@ export function noteRouterRun(req, patch) {
   } catch { /* a note never changes a payment */ }
 }
 
-export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TIERS[0], resolveExternal = null, payExternal = null, externalEnabled = () => false, externalChains = () => ["base"], spendingWalletStatus = cachedSpendingWalletStatus, recordPurchase = recordRouterPurchase, retractPurchase = retractRouterPurchase, signPurchase = null, judgePeople = judgePeopleData, provenPayer = provenPayerOf }) {
+export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TIERS[0], resolveExternal = null, payExternal = null, externalEnabled = () => false, externalChains = () => ["base"], spendingWalletStatus = cachedSpendingWalletStatus, recordPurchase = recordRouterPurchase, retractPurchase = retractRouterPurchase, signPurchase = null, judgePeople = judgePeopleData }) {
   const EXEC_PRICE_USD = tier.execPriceUsd;
   const UNDERLYING_MAX_USD = tier.underlyingMaxUsd;
   const routeSuffix = tier.slug.replace("route-execute", "");
@@ -815,11 +814,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             || (req?.creditsSettled === true && typeof req.creditsKeyId === "string" && req.creditsKeyId ? `credits:${req.creditsKeyId}` : null)
             || (req?.ip ? `ip:${req.ip}` : null);
           const notForThisPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer) || unscannedHeld(c?.url) || unscannedHeld(c?.seller);
-          // A seller whose answers were useless lately is asked last, never left
-          // out (it stays in the list past MAX_CANDIDATES): what buyers send could
-          // otherwise shut out an honest one.
-          const heldLast = (items) => (deliveryHeldCount() ? [...items.filter((c) => !deliveryHeld(c?.seller || c?.url)), ...items.filter((c) => deliveryHeld(c?.seller || c?.url))] : items);
-          const extraCandidates = Math.min(5, excludedSellerCount(routePayer) + unscannedHeldCount() + deliveryHeldCount());
+          const extraCandidates = Math.min(5, excludedSellerCount(routePayer) + unscannedHeldCount());
           let filteredForPayer = 0;
           for (const c of chains) {
             // A seller list still loading (a cold catalog) is waited on for
@@ -831,8 +826,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             const named = gapNamedCandidates(input.task, Array.isArray(found) ? found : (found ? [found] : []));
             let list = named.items;
             if (extraCandidates > 0) {
-              const ordered = heldLast(list.filter((x) => !notForThisPayer(x)));
-              const kept = ordered.filter((x, i) => i < MAX_CANDIDATES || deliveryHeld(x?.seller || x?.url));
+              const kept = list.filter((x) => !notForThisPayer(x)).slice(0, MAX_CANDIDATES);
               filteredForPayer += list.filter(notForThisPayer).length;
               if (list.__gateDrops) kept.__gateDrops = list.__gateDrops;
               list = kept;
@@ -1333,38 +1327,6 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               throw lastErr;
             }
           }
-          // THE DELIVERY GUARANTEE (src/delivery-guarantee.js; off unless
-          // DELIVERY_GUARANTEE=on). A seller that took payment and answered
-          // nothing is not sold to the buyer: a 502, so no rail settles the
-          // buyer's payment (a Tempo push transfer, final before the handler,
-          // is booked as owed like any 5xx). Only inside that module's limits:
-          // past one, the answer is delivered and charged as it always was. A
-          // call that left out fields the seller's contract requires is the
-          // caller's input, and a HEAD answer has no body to judge.
-          if (deliveryGuaranteeOn() && hasPayment && (paid.quote || paid.receipt) && extMethod !== "HEAD" && !contractFieldsMissing(ext, params, { sellerStatus: 400 })) {
-            const why = paidNonAnswerReason(paid.result, ext.guaranteedPaths);
-            if (!why) void noteUsableAnswer(ext.seller);
-            else {
-              const spentUsd = paid.quote ? paid.quote.usd : extUsd;
-              const paidTo = paid.paidTo || signedPurchase?.payTo || null;
-              const verdict = await absorbUselessAnswer({
-                seller: ext.seller, payTo: paidTo, payer: await provenPayer(req), usd: spentUsd, why,
-                evidence: guaranteeEvidence({ ext, chain, paidTo }),
-              });
-              traceStep(req, "useless", { origin: ext.seller, why, absorbed: verdict.absorbed, rule: verdict.rule });
-              if (verdict.absorbed) {
-                if (ext.guaranteedPaths?.length && ext.route) observeDelivery({ origin: ext.seller, method: ext.method || "POST", route: ext.route, guaranteedPaths: ext.guaranteedPaths, body: paid.result });
-                recordUnreported(paid.paidTo);
-                adjustSpend(spendHandle, spentUsd);
-                // Ours, inside our own limit: it never counts as this buyer's
-                // unsettled spend, so it can never refuse their next call. The
-                // chain wallet's daily ledger keeps it.
-                resolveSpend(spendHandle, true);
-                noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: false, sellerPaid: true, spentUsd });
-                throw Object.assign(bad(`External seller "${ext.seller}" took payment and its answer was not usable (${why}), so it was not delivered; no other seller is tried for this request.${notChargedOn(req)}`, 502), { attribution: "upstream", committed: true, signedUsd: Number(spentUsd), deliveryGuarantee: why });
-              }
-            }
-          }
           const ts = new Date().toISOString();
           // RUNTIME VERIFICATION. The seller's OpenAPI told us what a success
           // guarantees; this is the only moment anyone finds out whether that
@@ -1396,7 +1358,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // Now the real figure is known, so the ceiling stops counting the
           // worst case against this payer.
           adjustSpend(spendHandle, underlyingUsd);
-          noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: true, sellerPaid: !servedUnpaid, spentUsd: underlyingUsd, paidTo: paid.paidTo || signedPurchase?.payTo || null });
+          noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: true, sellerPaid: !servedUnpaid, spentUsd: underlyingUsd });
           // External result is attacker-influenceable content - mark it.
           const relayed = (paid.result && typeof paid.result === "object" && !Array.isArray(paid.result)) ? { ...paid.result, untrustedContent: true } : paid.result;
           // A signed receipt of the purchase itself (src/receipt-signing.js
