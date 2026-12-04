@@ -175,7 +175,7 @@ _KNOWN_ASSETS = _json.loads("""{
   "eip155:10": [{"asset":"0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85","decimals":6,"symbol":"USDC"}],
   "eip155:5042": [{"asset":"0x3600000000000000000000000000000000000000","decimals":6,"symbol":"USDC"}],
   "eip155:57073": [{"asset":"0x2D270e6886d130D724215A266106e6832161EAEd","decimals":6,"symbol":"USDC","name":"USDC","version":"2"}],
-  "eip155:56": [{"asset":"0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d","decimals":18,"symbol":"USD1","name":"World Liberty Financial USD","version":"1"},{"asset":"0xcE24439F2D9C6a2289f741120FE202248B666666","decimals":18,"symbol":"U","name":"United Stables","version":"1"}],
+  "eip155:56": [{"asset":"0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d","decimals":18,"symbol":"USD1","name":"World Liberty Financial USD","version":"1"},{"asset":"0xcE24439F2D9C6a2289f741120FE202248B666666","decimals":18,"symbol":"U","name":"United Stables","version":"1"},{"asset":"0x55d398326f99059fF775485246999027B3197955","decimals":18,"symbol":"USDT","permit2":true}],
   "eip155:4663": [{"asset":"0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168","decimals":6,"symbol":"USDG"}],
   "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp": [{"asset":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","decimals":6,"symbol":"USDC"}],
   "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1": [{"asset":"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU","decimals":6,"symbol":"USDC"}],
@@ -437,7 +437,7 @@ def _requirement_fields(req: Any) -> Optional[dict]:
     dumped = dumped if isinstance(dumped, dict) else {}
     fields = {}
     for key, names in (("amount", ("amount",)), ("maxAmountRequired", ("maxAmountRequired", "max_amount_required")),
-                       ("network", ("network",)), ("asset", ("asset",)), ("extra", ("extra",)),
+                       ("scheme", ("scheme",)), ("network", ("network",)), ("asset", ("asset",)), ("extra", ("extra",)),
                        ("maxTimeoutSeconds", ("maxTimeoutSeconds", "max_timeout_seconds"))):
         v = _field(dumped, *names)
         if v is None:
@@ -447,11 +447,22 @@ def _requirement_fields(req: Any) -> Optional[dict]:
     return fields
 
 
+def _is_permit2(fields: dict) -> bool:
+    """True for an "exact" payment made through Permit2: it needs a one-time
+    token approval the wallet pays for in the chain's gas coin (BNB for USDT
+    on BNB Chain), so these caps never let one be signed."""
+    if _field(fields, "scheme") not in (None, "exact"):
+        return False
+    extra = fields.get("extra") if isinstance(fields.get("extra"), dict) else {}
+    entry = _known_asset(fields.get("network"), fields.get("asset")) or {}
+    return extra.get("assetTransferMethod") == "permit2" or entry.get("permit2") is True
+
+
 def _requirement_usd(req: Any, version: Any = None) -> Optional[float]:
     """The USD amount a payment requirement asks the signer for, or None when
     it cannot be priced."""
     fields = _requirement_fields(req)
-    return _accept_usd(fields, version) if fields is not None else None
+    return _accept_usd(fields, version) if fields is not None and not _is_permit2(fields) else None
 
 
 # --- how long a signed payment stays redeemable --------------------------------

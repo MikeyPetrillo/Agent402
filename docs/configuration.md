@@ -1741,7 +1741,7 @@ holds it.
 | `BING_WEBMASTER_API_KEY` | Bing webmaster API key (a credential, set on the host). |  | `src/search-data.js` |
 | `BLS_API_KEY` | U.S. Bureau of Labor Statistics Public Data API v2 registration key (a credential, set on the host). us-macro-series reads BLS series keyless (v1, 25 queries a day) without it, 500 a day with it; reads are cached by decade. |  | `src/tools/us-macro-series.js` |
 | `BLS_DAILY_MAX` | Lowers the BLS API queries this server makes a UTC day (never raises it past the keyless or keyed limit); the CI sweep server sets it to the per-run cap. |  | `src/tools/us-macro-series.js` |
-| `BNB_PAYMENT_TOKEN` | The dollar token the BNB Chain accept is priced in: usd1 (default) or u; read the issuer's terms before changing it. |  | `src/bnb-rail.js` |
+| `BNB_PAYMENT_TOKENS` | The dollar tokens offered on BNB Chain: u (default) or usd1, optionally followed by usdt, which is paid through Permit2; read each issuer's terms first. |  | `src/bnb-rail.js` |
 | `BNB_RAIL` | on offers x402 exact payments on BNB Chain (eip155:56), once the facilitator that settles it lists the chain; any other value is off. |  | `src/bnb-rail.js`, `src/payments.js` |
 | `BRAVE_ANSWERS_API_KEY` | Brave answers API key (a credential, set on the host). |  | `src/tools/search.js` |
 | `BRAVE_API_KEY` | Key for the web search tools (a credential, set on the host). |  | `src/selfcheck.js`, `src/tools/llm-context-kit.js`, `src/tools/search.js` |

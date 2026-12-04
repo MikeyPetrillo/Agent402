@@ -58,7 +58,8 @@ import { chargeCancelledForClientGone, registerSettleSentHook, settleSentWhileCo
 import { markCoveredRunSettled } from "./inflight-cover.js";
 import { ARC_CAIP2, ARC_USDC, ARC_PROFILE, CIRCLE_LABEL, CircleFacilitatorClient, circleClientFromEnv, circleKeyConfigured, withoutArcKinds, arcContractWalletsEnabled, isContractWalletPayment, CIRCLE_EVM_LABEL, CIRCLE_EVM_FALLBACK_NETWORKS, CIRCLE_EVM_FALLBACK_PROFILES, circleEvmFallbackEnabled, circleEvmFallbackFromEnv } from "./circle-facilitator.js";
 import { markGatedRailOffered } from "./gated-rails.js";
-import { BNB_CAIP2, BNB_ACCEPT_JSON_BYTES, BNB_FACILITATOR_LABEL, bnbRailEnabled, bnbRailRefusal, bnbToken } from "./bnb-rail.js";
+import { BNB_CAIP2, BNB_FACILITATOR_LABEL, bnbAcceptJsonBytes, bnbPermit2Token, bnbRailEnabled, bnbRailRefusal, bnbToken } from "./bnb-rail.js";
+import { dropsBnbAccepts } from "./bnb-buyer-versions.js";
 import { gatedRailWasOffered, recordGatedRailOffered } from "./gated-rail-history.js";
 import { shared } from "./shared-limits.js";
 import { spendsBeforeSettlement, isLongRunningSlug } from "./composite-spend-guard.js";
@@ -979,7 +980,26 @@ export function acceptsForItem(item, rails) {
     // run's first-accept read keep the USDG accept. Priced from that accept's
     // own price on 4663; flat routes to the treasury only.
     ...cashcatAcceptsFor(item, evmCaip2, allowed, payToFor, priceOf, rails),
+    ...bnbPermit2AcceptsFor(item, evm, priceOf, rails, defHasLastingEffect(item)),
   ];
+}
+
+/** The Permit2 accept in a second BNB Chain token (src/bnb-rail.js), as a list:
+ *  empty unless BNB_PAYMENT_TOKENS names one and the route keeps the EIP-3009
+ *  accept. Flat-priced routes whose effect ends with the answer only, as for
+ *  the CASHCAT accept: a Permit2 payment left unconfirmed with no transaction
+ *  named is not found on chain by its nonce (src/late-settlements.js). Priced
+ *  from the EIP-3009 accept's own price. */
+function bnbPermit2AcceptsFor(item, evm, priceOf, rails, lastingEffect) {
+  const token = bnbPermit2Token();
+  const first = token && !rails.bnbPermit2Withheld ? evm.find((a) => a.network === BNB_CAIP2) : null;
+  if (!first || item.identityBound || lastingEffect || x402EvmOnly(item) || typeof item.quote === "function" || typeof item.tierQuote === "function") return [];
+  const basePrice = priceOf(BNB_CAIP2);
+  const price = async (ctx) => {
+    const usd = typeof basePrice === "function" ? await basePrice(ctx) : basePrice;
+    return { amount: String(usdToBaseUnits(usd, token.decimals)), asset: token.asset, extra: { assetTransferMethod: "permit2" } };
+  };
+  return [{ scheme: "exact", payTo: first.payTo, price, network: BNB_CAIP2 }];
 }
 
 /** The CASHCAT accept for a route, as a list (empty while it is off or the
@@ -990,6 +1010,22 @@ function cashcatAcceptsFor(item, evmCaip2, allowed, payToFor, priceOf, rails) {
   if (!rails.walletAddress || String(payTo).toLowerCase() !== String(rails.walletAddress).toLowerCase()) return [];
   const opt = cashcatOptionFor(item, { payTo, basePrice: priceOf("eip155:4663", { exactEvm: true }), lastingEffect: defHasLastingEffect(item) });
   return opt ? [opt] : [];
+}
+
+/** Leave the BNB Chain options out of a 402 built for a buyer package that
+ *  cannot price them (src/bnb-buyer-versions.js). Installed once. */
+const BNB_FILTER = Symbol("bnbOptionFilter");
+function installBnbOptionFilter(ResourceServerClass) {
+  const proto = ResourceServerClass.prototype;
+  const orig = proto.buildPaymentRequirementsFromOptions;
+  if (orig[BNB_FILTER]) return;
+  const build = async function buildPaymentRequirementsFromOptions(options, context) {
+    const drop = Array.isArray(options) && dropsBnbAccepts(context?.adapter?.req?.headers?.["user-agent"]);
+    return orig.call(this, drop ? options.filter((o) => o?.network !== BNB_CAIP2) : options, context);
+  };
+  for (const sym of Object.getOwnPropertySymbols(orig)) build[sym] = orig[sym];
+  build[BNB_FILTER] = true;
+  proto.buildPaymentRequirementsFromOptions = build;
 }
 
 /**
@@ -2611,7 +2647,8 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       console.warn(`WARNING: dropping ${BNB_CAIP2} (BNB Chain) from the offered networks - ${why}. Other chains are unaffected.`);
       evmCaip2 = evmCaip2.filter((c) => c !== BNB_CAIP2);
     } else {
-      console.log(`BNB Chain: settling ${bnbToken().symbol} (${bnbToken().asset}, ${bnbToken().decimals} decimals) via ${BNB_FACILITATOR_LABEL}`);
+      console.log(`BNB Chain: settling ${bnbToken().symbol} (${bnbToken().asset}, ${bnbToken().decimals} decimals) via ${BNB_FACILITATOR_LABEL}${bnbPermit2Token() ? `, and ${bnbPermit2Token().symbol} through Permit2 (the buyer approves Permit2 once, paying BNB)` : ""}`);
+      if (bnbToken().notice) console.warn(`WARNING: BNB Chain offers ${bnbToken().symbol}: ${bnbToken().notice}.`);
     }
   }
   // The networks that may carry an accept beyond plain exact (upto, Gateway
@@ -2825,6 +2862,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // The CASHCAT accept leaves a 402 that has no current quote for it
   // (src/cashcat-accept.js); with the accept off no option carries it.
   installCashcatOptionFilter(x402ResourceServer);
+  // A buyer package released before it knew BNB Chain's tokens may refuse a
+  // whole 402 over one accept it cannot price: its 402s leave those out.
+  if (bnbRailEnabled()) installBnbOptionFilter(x402ResourceServer);
   // While the Algorand facilitator's sponsored sub-cent allowance for our
   // payTo is spent, a sub-cent route stops offering Algorand (it would be
   // served and then refused at settle) - src/avm-sponsorship.js. Installed
@@ -3146,10 +3186,13 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   const cashcatWithheld = new WeakSet();
   // Routes whose 402 leaves no room for the BNB Chain accept beside their listing.
   const bnbWithheld = new WeakSet();
+  // Routes that keep it and have no room for the Permit2 one after it.
+  const bnbPermit2Withheld = new WeakSet();
   const acceptsFor = (item) => {
     let rails = railsNow();
     if (batchWithheld.has(item)) { const { batchCaip2: _withheld, ...rest } = rails; rails = rest; }
     if (bnbWithheld.has(item)) rails = { ...rails, evmCaip2: rails.evmCaip2.filter((c) => c !== BNB_CAIP2) };
+    if (bnbPermit2Withheld.has(item)) rails = { ...rails, bnbPermit2Withheld: true };
     if (cashcatWithheld.has(item)) rails = { ...rails, cashcatWithheld: true };
     if (!uptoWithheld.has(item)) return acceptsForItem(item, rails);
     const kept = uptoNetworkKept(rails.uptoCaip2);
@@ -3287,7 +3330,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       if (configuredRails.evm.includes(BNB_CAIP2)) {
         const extra = acceptsFor(item).some(isCashcatOption) ? CASHCAT_ACCEPT_JSON_BYTES : 0;
         const spent = fitted.bytes + extra + (uptoWithheld.has(item) ? 0 : uptoBytes) + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0);
-        if (spent + BNB_ACCEPT_JSON_BYTES > CHALLENGE_VARIABLE_MAX_BYTES) bnbWithheld.add(item);
+        const first = bnbAcceptJsonBytes(bnbToken());
+        if (spent + first > CHALLENGE_VARIABLE_MAX_BYTES) bnbWithheld.add(item);
+        else if (bnbPermit2Token() && spent + first + bnbAcceptJsonBytes(bnbPermit2Token()) > CHALLENGE_VARIABLE_MAX_BYTES) bnbPermit2Withheld.add(item);
       }
       if (fitted.slim) Object.assign(ext, declareFor(fitted.slim));
       if (ext.bazaar) LISTED_BAZAAR.set(route, ext.bazaar);
@@ -4351,7 +4396,7 @@ export function railStatus() {
       : word === "probe-timeout" || word === "read-failed" ? "; it rejoins the offer at the next restart where the facilitator lists it" : "";
     // CASHCAT beside USDG on Robinhood Chain, only while its accept is on
     // (src/cashcat-accept.js).
-    return { network: n, caip2, offered, reason: offered ? null : `${RAIL_REASON_TEXT[word]}${then}`, reasonWord: word, ...(caip2 === ROBINHOOD_CAIP2 && offered && cashcatAcceptOn() ? { alsoAccepts: ["CASHCAT"] } : {}) };
+    return { network: n, caip2, offered, reason: offered ? null : `${RAIL_REASON_TEXT[word]}${then}`, reasonWord: word, ...(caip2 === ROBINHOOD_CAIP2 && offered && cashcatAcceptOn() ? { alsoAccepts: ["CASHCAT"] } : {}), ...(caip2 === BNB_CAIP2 && offered && bnbPermit2Token() ? { alsoAccepts: [bnbPermit2Token().symbol] } : {}) };
   });
 }
 /** The Circle Gateway batched option on /api/rails: null while it is off;
