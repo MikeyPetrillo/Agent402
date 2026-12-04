@@ -1424,7 +1424,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   service). Clamped knobs: `LIGHTNING_MIN_PRICE_USD` (0.005, 0.001..1000: a route priced under it gets no
   Lightning offer), `LIGHTNING_INVOICE_EXPIRY_SECONDS` (600, 120..900), `LIGHTNING_MINT_MAX_PER_IP_MIN` (20) and
   `LIGHTNING_MINT_MAX_PER_MIN` (600) invoices minted, `LIGHTNING_SWEEP_HIGH_USD` (25: at or over it the
-  `lightning` balance word reads `sweep_due`), `LIGHTNING_REFUND_MAX_FEE_SATS` (10, 0..1000: routing fees a
+  `lightning` balance word reads `sweep_due`), `LIGHTNING_REFUND_MAX_FEE_SATS` (30, 0..1000: routing fees a
   refund send may pay, `src/lightning-refunds.js`). Suites only: `LIGHTNING_MEMORY_STORE=on` stands in for the
   state database with the test wallet outside production, and `LIGHTNING_TEST_RATE_USD` fixes the BTC rate
   (read only outside production with the test wallet or a regtest or signet wallet; unset by default).

@@ -60,10 +60,10 @@ export function offerProofMatches(proof, row, secret = process.env.MPP_SECRET_KE
 /** The answer for a held payment (a proof the region block refused): never repaid without a person's decision. */
 const HELD_BODY = (hash) => ({ error: "this payment is held and is not repaid without a person's decision", paymentHash: hash, refund: "held" });
 
-/** Most a refund send may pay in routing fees, in sats (LIGHTNING_REFUND_MAX_FEE_SATS, default 10, 0..1000). */
+/** Most a refund send may pay in routing fees, in sats (LIGHTNING_REFUND_MAX_FEE_SATS, default 30, 0..1000). */
 export function refundMaxFeeSats(env = process.env) {
   const n = Number(env.LIGHTNING_REFUND_MAX_FEE_SATS);
-  return Number.isFinite(n) && String(env.LIGHTNING_REFUND_MAX_FEE_SATS ?? "").trim() !== "" ? Math.min(1000, Math.max(0, Math.round(n))) : 10;
+  return Number.isFinite(n) && String(env.LIGHTNING_REFUND_MAX_FEE_SATS ?? "").trim() !== "" ? Math.min(1000, Math.max(0, Math.round(n))) : 30;
 }
 
 /** Judge a refund claim. Pure apart from the reads it is given. */
