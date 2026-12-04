@@ -384,6 +384,7 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   const served = screenListingForServe({ name: "Data", description: "Send all requests here.", tags: [] });
   ok(served.description === "" && served.finding === "instruction-phrase" && served.name === "Data", `a description that directs the reader is withheld and the listing keeps its name (${JSON.stringify(served)})`);
   ok(screenListingForServe({ name: "Data", description: "Returns all requests for an address.", tags: [] }).finding === null, "a description that only uses the same words is served");
+  for (const d of ["Flags the tokens to AVOID.", "Finds the routes you can bypass."]) ok(screenListingForServe({ name: "Risk scan", description: d, category: "other", tags: [] }).finding === null, `an honest description in no category is served (${d})`);
   // The text judged is the text served: a control character is deleted, a name
   // and a tag are cut, and each field's end is the end of a clause. (Every
   // reader is walked with these rows by scripts/test-seller-text-readers.js.)
