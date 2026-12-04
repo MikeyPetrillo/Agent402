@@ -103,7 +103,7 @@ const digest = (kind, v) => createHmac("sha256", secret()).update(`delivery-guar
 // An EVM address has one identity whatever its case; every other kind is exact.
 const exact = (a) => { const s = String(a ?? "").trim(); return /^0x[0-9a-f]{40}$/i.test(s) ? s.toLowerCase() : s; };
 const hostOf = (ref) => { try { return new URL(/^https?:\/\//i.test(String(ref)) ? String(ref) : `https://${ref}`).host.toLowerCase(); } catch { return ""; } };
-const sellerKeyOf = (ref) => String(ref ?? "").trim().toLowerCase().replace(/\/+$/, "").slice(0, 300);
+const sellerKeyOf = (ref) => String(ref ?? "").trim().toLowerCase().replace(/(?<!\/)\/+$/, "").slice(0, 300);
 
 /**
  * Was this seller proven by somebody other than us, at the wallet this payment

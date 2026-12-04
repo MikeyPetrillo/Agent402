@@ -87,7 +87,7 @@ export function reportMailboxesFrom(reportingUris, caa) {
 }
 
 export function normDomain(input) {
-  let d = String(input?.domain ?? input?.url ?? input?.host ?? "").trim();
+  let d = String(input?.domain ?? input?.url ?? input?.host ?? "").trim().slice(0, 4000);
   if (!d) throw bad('"domain" is required, e.g. "example.com"');
   d = d.replace(/^[a-z]+:\/\//i, "").replace(/\/.*$/, "").replace(/:\d+$/, "").replace(/^www\./i, "").toLowerCase();
   if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(d) || d.length > 253) throw bad(`"${d}" is not a valid domain name`);

@@ -109,7 +109,7 @@ export const utcMonthOf = (ms) => new Date(ms).toISOString().slice(0, 7);
 // strings stop comparing in order.
 const EARLIEST_TS_MS = 1e12;
 const LATEST_TS_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
-const NUMERIC_TEXT = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+const NUMERIC_TEXT = /^[+-]?(\d+(?:\.\d*)?|\.\d+)(e[+-]?\d+)?$/i;
 const absentTs = (v) => v === null || v === undefined || v === "";
 const plausibleTs = (ms) => (Number.isFinite(ms) && ms >= EARLIEST_TS_MS && ms <= LATEST_TS_MS ? ms : null);
 

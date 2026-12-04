@@ -104,7 +104,7 @@ export function reasonGroups(items) {
   const m = new Map();
   for (const x of items || []) {
     const text = String(x.reason || "").replace(/\s+/g, " ").trim().replace(/\s+([.;,])$/, "$1") || "(no reason given)";
-    const key = text.toLowerCase().replace(/[\s.;,]+$/, "");
+    const key = text.toLowerCase().replace(/(?<![\s.;,])[\s.;,]+$/, "");
     const g = m.get(key) || { reason: text, records: 0, eventIds: new Set() };
     g.records++;
     if (x.eventId) g.eventIds.add(x.eventId);

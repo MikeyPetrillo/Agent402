@@ -26,6 +26,7 @@
 // dup here.)
 import { attribute, creditAnswers, withCredit, FEMA_NOTICE, USGS_CREDIT, CENSUS_CREDIT, OPENFDA_CREDIT } from "../data-attribution.js";
 import { safeFetch } from "./fetch-guard.js";
+import { withoutTags } from "../linear-text.js";
 import { markEndsAtCeiling, ceilingPassed } from "../run-ceiling.js";
 import { partialFields, clampFields } from "../partial-answer.js";
 import { markResaleCleared } from "../resale-terms.js";
@@ -37,7 +38,7 @@ function bad(message, statusCode = 400) {
 
 // Catalog API v4 descriptions are often HTML; strip tags for the notes field.
 function plainNotes(html) {
-  return String(html ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+  return withoutTags(String(html ?? "")).replace(/\s+/g, " ").trim().slice(0, 240);
 }
 
 // DCAT distributions use format and/or mediaType, and either downloadURL or

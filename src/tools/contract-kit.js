@@ -423,7 +423,7 @@ const SCAN_RULES = [
   },
   {
     rule: "unchecked-low-level-call", severity: "high",
-    pattern: /\.call(\{[^}]*\})?\s*\(/,
+    pattern: /\.call(\{[^}]{0,500}\})?\s*\(/,
     // Only fires when the line neither captures the success bool nor wraps in require.
     exclude: /\(\s*bool\b|require\s*\(|revert\b/,
     message: "Low-level .call() whose success flag appears unchecked - a failed call is silently ignored.",
@@ -462,7 +462,7 @@ function scanSolidity(source) {
   const findings = [];
   const seen = new Set(); // one finding per rule per line
   lines.forEach((line, idx) => {
-    const code = line.replace(/\/\/.*$/, ""); // strip line comments — rules match code, not prose
+    const code = line.split("//", 1)[0]; // strip line comments — rules match code, not prose
     for (const r of SCAN_RULES) {
       if (!r.pattern.test(code)) continue;
       if (r.exclude && r.exclude.test(code)) {
@@ -1100,3 +1100,6 @@ export const CONTRACT_TOOLS = [
 
 // Every handler runs under one budget (src/upstream-deadline.js).
 underBudgetAll(CONTRACT_TOOLS, PAYMENT_WINDOW_BUDGET_MS);
+
+/** For the suite (scripts/test-outside-text.js). */
+export const __testOutsideText = { scanSolidity };

@@ -484,7 +484,7 @@ export const METRIC_LABELS = Object.freeze({
 export function routeKeyOf(method, url) {
   try {
     const u = new URL(String(url));
-    return `${String(method || "GET").toUpperCase()} ${u.pathname.replace(/\/+$/, "") || "/"}`;
+    return `${String(method || "GET").toUpperCase()} ${u.pathname.replace(/(?<!\/)\/+$/, "") || "/"}`;
   } catch { return null; }
 }
 /** One tool row's reputation, compact (the method and window are stated once,

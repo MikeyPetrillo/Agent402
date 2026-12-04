@@ -446,7 +446,7 @@ function pathSellerGroup(origin) {
   if (typeof origin !== "string") return null;
   try {
     const u = new URL(origin);
-    const path = u.pathname.replace(/\/+$/, "");
+    const path = u.pathname.replace(/(?<!\/)\/+$/, "");
     if (!path) return null;
     return `${u.host.toLowerCase().replace(/^www\./, "")}${path}`;
   } catch { return null; }

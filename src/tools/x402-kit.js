@@ -1118,7 +1118,7 @@ export function gradeX402Response({ href, protocol, status, cacheControl, bodyTe
 
   // 7. Error / info-leak hygiene — the response body must not spill a stack
   //    trace, internal path, or exception detail.
-  const leakSig = /(\bat\s+\/|node_modules|Traceback \(most recent|\bECONNREFUSED\b|\/usr\/|\/home\/|\/var\/www|SyntaxError:|ReferenceError:|TypeError:.*\n\s+at\s)/;
+  const leakSig = /(\bat\s+\/|node_modules|Traceback \(most recent|\bECONNREFUSED\b|\/usr\/|\/home\/|\/var\/www|SyntaxError:|ReferenceError:|TypeError:.{0,500}\n\s+at\s)/;
   const leak = leakSig.test(text.slice(0, 4000));
   add("error-hygiene", "Response does not leak internal errors", "info disclosure", "medium",
     leak ? "fail" : "pass",

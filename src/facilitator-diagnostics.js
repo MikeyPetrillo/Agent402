@@ -28,6 +28,7 @@
 
 import { FACILITATOR_BILLING_REFUSAL } from "./payment-reject.js";
 import { RAW_SETTLE_RECEIPT } from "./settle-fault.js";
+import { withoutElements, withoutTags } from "./linear-text.js";
 /** Response headers worth having when an edge refuses us. Cloudflare's ray id
  *  and `cf-mitigated` identify a block; `retry-after` identifies a rate limit;
  *  `server` says whose edge answered at all. */
@@ -51,9 +52,7 @@ const VERDICTS = [
  *  that tags would otherwise eat. Scripts and styles go entirely - a block
  *  page's inline CSS is longer than its message. */
 export function textFromHtml(body) {
-  return String(body || "")
-    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
+  return withoutTags(withoutElements(String(body || ""), ["script", "style"]))
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/\s+/g, " ")

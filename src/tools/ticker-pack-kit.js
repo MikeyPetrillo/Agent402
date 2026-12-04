@@ -125,7 +125,7 @@ export function formCounts(list) {
 }
 /** Drop trailing lines that do not end cleanly (a bullet cut for length). */
 function trimCutLines(text) {
-  const lines = String(text || "").replace(/\s+$/, "").split("\n");
+  const lines = String(text || "").trimEnd().split("\n");
   while (lines.length && !/[.!?:)"'`|\]]$/.test(lines[lines.length - 1].trim())) lines.pop();
   return lines.join("\n").trim();
 }
@@ -136,7 +136,7 @@ function trimCutLines(text) {
 export function buyerReason(e) {
   // As soon as markup appears the rest is an upstream body, not our sentence:
   // drop from the first tag to the end rather than trying to launder it.
-  let s = String(e?.message ?? e ?? "unknown error").replace(/<[^>]*>[\s\S]*$/, "");
+  let s = String(e?.message ?? e ?? "unknown error").slice(0, 4000).replace(/<[^>]*>[\s\S]*$/, "");
   s = s.replace(/\s+/g, " ").replace(/[\s:;,.-]+$/, "").trim().slice(0, 160);
   return s || "upstream error (details withheld)";
 }

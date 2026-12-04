@@ -134,7 +134,7 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
   // the pool's largest reservations (so a single body always fits).
   const poolClientMax = new Map([...poolMax].map(([pool, max]) => [pool, Math.max(largestOf(table.filter((r) => r.pool === pool)), Math.floor(max / 2))]));
   const routeOf = (path) => {
-    const p = String(path || "").toLowerCase().replace(/\/+$/, "");
+    const p = String(path || "").toLowerCase().replace(/(?<!\/)\/+$/, "");
     for (const r of table) if (p === r.route || p.startsWith(r.route + "/")) return r;
     return null;
   };

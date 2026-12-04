@@ -153,7 +153,7 @@ export function awsPointersIn(sentence, { servedSlugs = [], catalogSlugs = [], o
   }
   const paths = new Set(ownPaths.map((p) => String(p || "").toLowerCase().replace(/\/+$/, "")).filter((p) => p.startsWith("/")));
   for (const m of lc.matchAll(PATH_TOKEN)) {
-    const p = m[1].replace(/[.,;:)]+$/, "").replace(/\/+$/, "");
+    const p = m[1].replace(/(?<![.,;:)])[.,;:)]+$/, "").replace(/(?<!\/)\/+$/, "");
     if (paths.has(p) || /^\/(?:api|v1|mcp|ref)(?:\/|$)/.test(p)) out.push(p);
   }
   for (const h of ownHosts) if (h && lc.includes(String(h).toLowerCase())) out.push(String(h));

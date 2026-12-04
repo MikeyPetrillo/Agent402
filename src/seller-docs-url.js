@@ -61,7 +61,7 @@ function readsAsInstruction(link) {
 
 /** The seller key's own path ("" for a bare origin), with no trailing slash. */
 function sellerPathOf(origin) {
-  return origin.pathname.replace(/\/+$/, "");
+  return origin.pathname.replace(/(?<!\/)\/+$/, "");
 }
 
 /**

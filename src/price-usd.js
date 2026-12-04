@@ -165,7 +165,7 @@ export function priceToMicroUsd(p) {
   // seller was saying FREE. A string carrying several numbers is a sentence,
   // not a price, and the honest answer is null.
   const cleaned = p.replace(/[$,\s]|usdc?\b/gi, "");
-  if (!/^[0-9]*\.?[0-9]+$/.test(cleaned)) return null;
+  if (!/^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$/.test(cleaned)) return null;
   const n = parseFloat(cleaned);
   if (!Number.isFinite(n) || n < 0) return null;
   return Math.round(n * 1e6);

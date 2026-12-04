@@ -152,7 +152,7 @@ export function buildSellerTrustTool({ getSellerDetail, getSettledCalls, getGate
       },
     },
     handler(input) {
-      const raw = String(input?.origin || input?.host || input?.seller || "").trim();
+      const raw = String(input?.origin || input?.host || input?.seller || "").trim().slice(0, 4000);
       if (!raw) {
         const e = new Error("`origin` is required - pass a seller origin or bare host, e.g. example.com");
         e.statusCode = 400;

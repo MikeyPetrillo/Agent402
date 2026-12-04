@@ -323,7 +323,7 @@ export function createToolFailureMonitor({ now = () => Date.now(), store = null,
     try {
       const u = new URL(String(url));
       const h = u.host.toLowerCase().replace(/:\d+$/, "");
-      const prefix = byPath ? u.pathname.replace(/\/+$/, "") : "";
+      const prefix = byPath ? u.pathname.replace(/(?<!\/)\/+$/, "") : "";
       const key = `${h}${prefix}`;
       if (!h || hosts.some(([, , , k]) => k === key)) return false;
       const under = (p) => !prefix || p === null || p === undefined || String(p) === prefix || String(p).startsWith(`${prefix}/`);

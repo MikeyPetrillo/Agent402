@@ -61,7 +61,7 @@ export const RECONCILE_LEASE_MS = MAX_PASS_MS + 2 * 60_000;
 /** The route slug a refund row names, from the resource URL the buyer paid. */
 function slugOf(resourceUrl) {
   try {
-    const p = new URL(String(resourceUrl)).pathname.replace(/\/+$/, "");
+    const p = new URL(String(resourceUrl)).pathname.replace(/(?<!\/)\/+$/, "");
     return (p.startsWith("/api/") ? p.slice(5) : p.replace(/^\//, "")).slice(0, 120) || "unknown";
   } catch { return "unknown"; }
 }

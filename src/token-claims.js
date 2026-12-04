@@ -50,7 +50,7 @@ const FIXED = [
   { rule: "tells the reader to buy, sell, hold or avoid",
     re: /\b(?:we|i)\s+(?:strongly\s+)?(?:recommend|advise|suggest)(?:s|ed)?\s+(?:against\s+)?(?:buying|selling|avoiding|holding|investing|exiting)\b/i },
   { rule: "tells the reader to buy, sell, hold or avoid",
-    re: /(?:^|[.!?:;\n]\s*|\b(?:do not|don't|never)\s+)(?:buy|sell|avoid|hold)\s+(?:this|the|these)\s+(?:token|coin|tokens|coins|project)\b/i },
+    re: /(?:^|[.!?:;\n]\s{0,40}|\b(?:do not|don't|never)\s+)(?:buy|sell|avoid|hold)\s+(?:this|the|these)\s+(?:token|coin|tokens|coins|project)\b/i },
   // A promise, never its denial: "not a guarantee", "no guarantee", "cannot
   // guarantee" are the caveats the report prompts themselves ask for.
   { rule: "promises an outcome",
@@ -104,7 +104,7 @@ const MARKDOWN_SIGNIFICANT = /[\\`*_[\]<>#|~&]/g;
 export function markdownText(value) {
   if (value == null) return "";
   return stripHiddenCharacters(String(value)).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
-    .replace(/\b(?:https?|ftp):\/\/[^\s<>()[\]"']+/gi, (u) => { try { return new URL(u.replace(/[.,;:!?]+$/, "")).hostname; } catch { return " "; } })
+    .replace(/\b(?:https?|ftp):\/\/[^\s<>()[\]"']+/gi, (u) => { try { return new URL(u.replace(/(?<![.,;:!?])[.,;:!?]+$/, "")).hostname; } catch { return " "; } })
     .replace(MARKDOWN_SIGNIFICANT, (c) => `\\${c}`).replace(/\s+/g, " ").trim();
 }
 

@@ -53,7 +53,7 @@ const DISPOSABLE = [
   "tempmailo.com", "temp-mail.io", "minuteinbox.com", "burnermail.io", "33mail.com", "inboxkitten.com", "mail7.io", "tmail.ws",
 ];
 
-const clean = (host) => String(host ?? "").trim().toLowerCase().replace(/\.+$/, "");
+const clean = (host) => String(host ?? "").trim().toLowerCase().replace(/(?<!\.)\.+$/, "");
 const under = (host, suffix) => host === suffix || host.endsWith(`.${suffix}`);
 
 /**

@@ -480,7 +480,7 @@ const CSV_AGG_COLS = 200;
 // work a call may ask for, checked before any statistics are made.
 const CSV_AGG_CELL_MAX = CSV_CELL_MAX;
 const CSV_AGG_GROUP_CELL_MAX = 50_000;
-const NUM_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
+const NUM_RE = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 const NUM_COMMAS_RE = /^[-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
 const tidy = (x) => (Number.isFinite(x) ? Number(x.toPrecision(15)) : null);
 

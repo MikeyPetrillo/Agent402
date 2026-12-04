@@ -72,7 +72,7 @@ const bad = (message, statusCode = 400) => Object.assign(new Error(message), { s
 // assembled catalog.
 let ctx = { iss: String(process.env.BASE_URL || "").replace(/\/+$/, ""), routeOf: () => null };
 export function setAuditReportContext({ iss, routeOf } = {}) {
-  ctx = { iss: typeof iss === "string" ? iss.replace(/\/+$/, "") : ctx.iss, routeOf: typeof routeOf === "function" ? routeOf : ctx.routeOf };
+  ctx = { iss: typeof iss === "string" ? iss.replace(/(?<!\/)\/+$/, "") : ctx.iss, routeOf: typeof routeOf === "function" ? routeOf : ctx.routeOf };
 }
 
 /** The receipt vocabulary's name for a ledger row's rail (src/receipt-signing.js SIGNED_RAILS). */

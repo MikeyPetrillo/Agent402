@@ -191,7 +191,7 @@ export function parseTiff(buf) {
       if (type === 10) return rational(p, true);
       return null;
     };
-    if (type === 2) return buf.toString("utf8", off, off + count).replace(/\0+$/, "").trim();
+    if (type === 2) return buf.toString("utf8", off, off + count).replace(/(?<!\0)\0+$/, "").trim();
     if (type === 7) {
       // UNDEFINED: printable ASCII (e.g. version fields) reads as text; else summarize.
       const bytes = buf.subarray(off, off + count);
