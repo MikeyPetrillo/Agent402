@@ -3038,7 +3038,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // The public facilitator map names only what this server offers: each
   // offered network's CAIP-2 id and every v1 name that maps to it.
   // The public-index disclosure names a listed chain only while it is offered.
-  setPublicIndexOfferedChains([offeredCaip2.has(ROBINHOOD_CAIP2) && "robinhood", offeredCaip2.has(INK_CAIP2) && "ink"].filter(Boolean));
+  setPublicIndexOfferedChains(publicIndexOfferedChains(offeredCaip2));
   for (const w of publicIndexUnofferedWarnings()) console.warn(w);
   offeredNetworkKeys = new Set([...offeredCaip2, ...Object.keys(NETWORKS).filter((n) => offeredCaip2.has(NETWORKS[n]))]);
   // A gated rail joins the runtime surfaces (manifest chains, how-to-pay, its
@@ -3513,7 +3513,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     railsOffered = networks.filter((n) => nowOffered.has(NETWORKS[n]));
     offeredNetworkKeys = new Set([...nowOffered, ...Object.keys(NETWORKS).filter((n) => nowOffered.has(NETWORKS[n]))]);
     if (!facilitatorFirstTriedByNetwork.has(caip2)) facilitatorFirstTriedByNetwork.set(caip2, label);
-    setPublicIndexOfferedChains([nowOffered.has(ROBINHOOD_CAIP2) && "robinhood", nowOffered.has(INK_CAIP2) && "ink"].filter(Boolean));
+    setPublicIndexOfferedChains(publicIndexOfferedChains(nowOffered));
     for (const r of GATED_RAILS) if (r.caip2 === caip2) { markGatedRailOffered(r.caip2); void recordGatedRailOffered(r.caip2); }
     for (const fn of railsChangedListeners) { try { fn(caip2); } catch { /* a listener never blocks the offer */ } }
     return true;
@@ -4398,6 +4398,16 @@ export function cdpLabelOf(network) {
 // The Solana facilitator split (src/svm-facilitator-split.js), when
 // SOLANA_FACILITATOR_URL is set; null otherwise.
 let activeSvmSplit = null;
+/** The public-index disclosure's chains in an offer (CAIP-2 ids). Solana counts
+ *  while its listed facilitator is given a share of the quotes; the boot-order
+ *  facilitator settles the rest. */
+export function publicIndexOfferedChains(offeredIds, split = activeSvmSplit) {
+  return [
+    offeredIds.has(ROBINHOOD_CAIP2) && "robinhood",
+    offeredIds.has(INK_CAIP2) && "ink",
+    offeredIds.has(SVM_SPLIT_NETWORK) && split?.status().share > 0 && "solana",
+  ].filter(Boolean);
+}
 /** The Solana facilitator split's health for the operator view: null when no
  *  listed facilitator is configured; else which one takes quotes now, its
  *  share, and per facilitator whether its /supported confirmed (labels and

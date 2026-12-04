@@ -1,5 +1,5 @@
-// FACILITATOR_PUBLIC_INDEX_CHAINS (comma list; `robinhood` and `ink` are the
-// known chains; unset = none): the chains on which a facilitator we settle
+// FACILITATOR_PUBLIC_INDEX_CHAINS (comma list; `robinhood`, `ink` and
+// `solana` are the known chains; unset = none): the chains on which a facilitator we settle
 // through publishes each settlement it relays on its own public index.
 // /privacy, /terms, /.well-known/x402, llms.txt and the listed chains' rail
 // pages read it at render time, so the disclosure appears only while it
@@ -7,7 +7,9 @@
 // payments boot reports the offer); a listed chain that is not offered is
 // named in a boot warning. Any other value renders nothing and is named in a boot warning.
 // Each known chain names the facilitator that settles it first, read from
-// its own ordered list (ROBINHOOD_FACILITATOR_URL, INK_FACILITATOR_URL).
+// its own ordered list (ROBINHOOD_FACILITATOR_URL, INK_FACILITATOR_URL,
+// SOLANA_FACILITATOR_URL). Solana counts as offered here only while the
+// listed facilitator takes a share of its quotes.
 //
 // Optional, read with it (each validated; an invalid value is ignored and
 // warned about at boot):
@@ -16,10 +18,10 @@
 //   FACILITATOR_PUBLIC_INDEX_SINCE       YYYY-MM-DD the disclosure took effect; while it
 //                                        renders, /privacy and /terms print the later of
 //                                        their own date and this one (once it is reached)
-const KNOWN = ["robinhood", "ink"];
+const KNOWN = ["robinhood", "ink", "solana"];
 // Display names and the variable each chain's facilitator list is read from.
-const CHAIN_NAMES = { robinhood: "Robinhood Chain", ink: "Ink" };
-const URL_VARS = { robinhood: "ROBINHOOD_FACILITATOR_URL", ink: "INK_FACILITATOR_URL" };
+const CHAIN_NAMES = { robinhood: "Robinhood Chain", ink: "Ink", solana: "Solana" };
+const URL_VARS = { robinhood: "ROBINHOOD_FACILITATOR_URL", ink: "INK_FACILITATOR_URL", solana: "SOLANA_FACILITATOR_URL" };
 /** "A", "A and B", "A, B and C". */
 const andList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}` : xs.join(""));
 const NAME_MAX = 60;
@@ -71,7 +73,7 @@ function hostOf(url) {
 
 // The facilitator the payments boot chose to settle each chain first (it may
 // be a later listed one when the first is down at boot), set by src/payments.js.
-const bootUrls = { robinhood: "", ink: "" };
+const bootUrls = { robinhood: "", ink: "", solana: "" };
 /** Called at boot with the URL of the facilitator that settles `chain` first. */
 export function setPublicIndexBootFacilitator(chain, url) {
   if (Object.hasOwn(bootUrls, chain)) bootUrls[chain] = String(url || "").trim().replace(/\/+$/, "");
@@ -154,7 +156,7 @@ export function publicIndexPrivacyText(chains = publicIndexChains(), hosts = pub
   const hostText = distinct.length > 1 ? named.map((c) => `${escHtml(hosts[c])} on ${CHAIN_NAMES[c]}`).join(", ") : distinct.length ? escHtml(distinct[0]) : "";
   const parts = [name ? escHtml(name) : "", hostText, policyUrl ? `<a href="${escHtml(policyUrl)}" rel="noopener">its privacy policy</a>` : ""].filter(Boolean);
   const who = `the facilitator that settles the payment${parts.length ? ` (${parts.join(", ")})` : ""}`;
-  return `On ${andList(listed.map((c) => CHAIN_NAMES[c]))}, ${who} publishes each settlement it relays on its public index: payer and payee wallets, amount, time, transaction hash, the service name, and the endpoint host and price paid. It also keeps a page for each seller that lists that seller's frequent payers. Entries on that index are permanent and outside our control, and the data sent to it is processed where that facilitator operates. Pay on another chain to keep a payment off that index.`;
+  return `On ${andList(listed.map((c) => CHAIN_NAMES[c]))}, ${who} publishes each settlement it relays on its public index: payer and payee wallets, amount, time, transaction hash, the service name, and the endpoint host and price paid. It also keeps a page for each seller that lists that seller's frequent payers. Entries on that index are permanent and outside our control, and the data sent to it is processed where that facilitator operates. That index also reads payments from other public chains, so a payment made on another chain can appear on it too.`;
 }
 
 /** The privacy page's no-sale line, scoped to the Third parties list it closes:
