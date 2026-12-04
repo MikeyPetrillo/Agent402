@@ -34,6 +34,21 @@ export const creditsSalesEnabled = () => creditsSalesSwitch() && creditsGuardsRe
  *  balance and asking for it back. Never a surface that sells. */
 export const creditsHoldersServed = () => creditsSalesSwitch() && creditsGuardsReady();
 
+// PERSONAL USE (US ONLY). Off unless CREDITS_PERSONAL_US=on, and then only
+// while credits are on sale. Off, every page, checkout and answer is the one a
+// build without it makes. A key keeps the use it was bought for either way
+// (src/credits.js buyerUseOf).
+export const creditsPersonalUsOn = () => creditsSalesEnabled() && String(process.env.CREDITS_PERSONAL_US || "").trim() === "on";
+/** Whether a checkout offers personal use: the switch, and a buyer the CDN places in the US (src/buyer-location.js). */
+export const personalUseOffered = (country) => creditsPersonalUsOn() && country === "US";
+/** What credits are sold for, as every page and checkout says it. */
+export const BUSINESS_USE = "for business and builder use";
+export const creditsUsePhrase = (personal = creditsPersonalUsOn()) => (personal ? `${BUSINESS_USE}, or for personal use in the US` : BUSINESS_USE);
+export const PERSONAL_USE_NOTE = "Personal use: you must be 18 or older, and a purchase billed outside the US is refunded in full and issues no credits. AI answers can be wrong. Check important ones.";
+export const PERSONAL_US_ONLY = "Personal-use credits are sold only with a US billing address.";
+/** The /terms sentences, shown only while personal use is sold. */
+export const personalUseTerms = () => (creditsPersonalUsOn() ? ` <span id="credits-personal">Credits for personal use are sold only to buyers in the United States who are 18 or older. A personal-use purchase billed to an address outside the United States is refunded in full and issues no credits. For 30 days after a personal-use purchase you can ask for a full refund of the unused balance, and after that on the same <a href="#refunds">refund terms</a>. Where the law gives you a right to cash for a small balance, we pay it by check or in another way you accept. AI answers can be wrong. Check important ones.</span>` : "");
+
 // The terms version a credits checkout records (the date printed on /terms;
 // scripts/test-nc-sales-tax.js checks they match).
 export const TERMS_VERSION = "2026-12-04";

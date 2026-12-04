@@ -119,6 +119,8 @@ t node scripts/test-monitor-manage-link.js
 # Prepaid card credits (mint-once, exact micro-dollar balances, gate debits only on 200, 402 on insufficient, operator view)
 t node scripts/test-credits.js
 t node scripts/test-credits-terms.js
+# Personal-use credits (off by default): offered in the US only, billed elsewhere refunded, the use kept on the key, Gemini models through Google Cloud only.
+t node scripts/test-credits-personal.js
 # A refund retry racing its own refund.failed never records the older refund over a newer one; a success settles once.
 t node scripts/test-credits-refund-race.js
 # Claim-once on the file store: racing claims (two buyers, a refusal, a top-up, two processes sharing the directory) keep every index entry; one session mints one key.

@@ -56,6 +56,7 @@ import { shared, createMemoryLimits } from "./shared-limits.js";
 import { envPositive } from "./env-num.js";
 import { escapeHtml, headerText } from "./email-text.js";
 import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, creditsBalanceMaxCents, mcpOAuthSwitch, mcpOAuthGuards, CONNECTED_APP_KEEP_DAYS, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { saleLocationOf } from "./buyer-location.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf } from "./rate-limit.js";
 import { sellablePacks } from "./credits.js";
 import { normEmail, validEmail, sameOriginWrite, readCookie, ACCOUNT_PATH, ACCOUNT_COOKIE } from "./credits-account.js";
@@ -796,7 +797,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         } else if (owner) {
           message = "That purchase was made with another email. Sign in with it to use the balance.";
         } else {
-          message = c?.status === "unpaid" || c?.status === "error" ? "The purchase is not confirmed yet. Reload this page in a moment." : "The purchase did not load a balance. Check your email for the receipt or refund.";
+          message = c?.status === "unpaid" || c?.status === "error" ? "The purchase is not confirmed yet. Reload this page in a moment." : c?.reason === "personal_us_only" ? `${c.error} ${c.refunded ? "Your payment was refunded in full." : "Your payment will be refunded in full."}` : "The purchase did not load a balance. Check your email for the receipt or refund.";
         }
       }
       try { p = await pending(req, rid); } catch { return errPage(res, 503, "Sign-in is unavailable", "Try again in a moment."); }
@@ -876,7 +877,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         if (!r.email) return render(res, rid, p, { error: "Sign in with your email first.", status: 400 });
         if (await over("buy", netKey(ip), cfg.sendsPerIp())) return render(res, rid, p, { error: "Too many requests. Try again later.", status: 429, retryAfter: cfg.windowMs() / 1000 });
         try {
-          const co = await credits.createCheckout(String(req.body?.pack || ""), { email: r.email, ip, returnTo: { success: `${baseUrl}${OAUTH_CONSENT_PATH}/bought?rid=${rid}&session={CHECKOUT_SESSION_ID}`, cancel: `${baseUrl}${OAUTH_CONSENT_PATH}?rid=${rid}` } });
+          const co = await credits.createCheckout(String(req.body?.pack || ""), { email: r.email, ip, returnTo: { success: `${baseUrl}${OAUTH_CONSENT_PATH}/bought?rid=${rid}&session={CHECKOUT_SESSION_ID}`, cancel: `${baseUrl}${OAUTH_CONSENT_PATH}?rid=${rid}` }, country: saleLocationOf(req).buyerCountry });
           return noStore(res).redirect(303, co.url);
         } catch (e) {
           if (e?.buyerSafe) return render(res, rid, p, { error: String(e.message).slice(0, 200), status: e.statusCode === 429 ? 429 : 400, retryAfter: e.retryAfter });
