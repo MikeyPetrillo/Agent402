@@ -375,7 +375,7 @@ const hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
   const swollen = png(ihdr(4, 4, 1), idat(Buffer.alloc(64e6)));
   for (const [name, handler, extra] of [["image-convert", tool("image-convert"), { format: "png" }], ["image-crop", tool("image-crop"), { width: 2, height: 2 }], ["barcode-decode", barcodeDecode, {}]]) {
     const a = await attempt(handler, swollen, extra);
-    ok(a.code === 400 && /^interlaced png inflates past the 4x4 image its header declares/.test(a.msg || ""), `${name} refuses an interlaced PNG that inflates past its declared size (${swollen.length} bytes in; got ${a.code} "${a.msg}")`);
+    ok(a.code === 400 && /^png image data inflates past the 4x4 image its header declares/.test(a.msg || ""), `${name} refuses an interlaced PNG that inflates past its declared size (${swollen.length} bytes in; got ${a.code} "${a.msg}")`);
   }
 
   // Interlaced PNGs keep working: 5x5 gray, seven Adam7 passes, 11 rows in all
