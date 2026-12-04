@@ -74,7 +74,8 @@ import { cacheGet, cacheSet } from "../cache.js";
 import { unknownModelVerdict, isListedModel, contextTokensOf, listedModelsWithContext, MAX_SUGGESTIONS } from "../model-catalog.js";
 import { stripControlChars } from "../prepayment-refusal.js";
 import { notChargedOn } from "../not-charged.js";
-import { settleBeforeUpstream } from "../settle-first.js";
+import { settleBeforeUpstream, settleBeforeUpstreamHolding } from "../settle-first.js";
+import { hardCapHold } from "../upstream-hard-caps.js";
 import { noteRunUpstreamUsd } from "../settle-first-meter.js";
 import { envPositive } from "../env-num.js";
 import { routeHint, inReferralRun } from "../referral-run.js";
@@ -4156,7 +4157,7 @@ async function embeddingsHandler(input, req) {
   const body = validateEmbeddingsRequest(input);
   assertModelHere(body.model);
   if (!openAiRoutes(body.model).length) throw bad("Embeddings gateway not configured (no key set for this model: OPENROUTER_API_KEY or OPENAI_API_KEY)", 503);
-  await settleBeforeUpstream(req); // the settle point (src/settle-first.js)
+  await settleBeforeUpstreamHolding(hardCapHold("openai"), req); // the settle point (src/settle-first.js)
   let res;
   try {
     res = await postOpenAi("embeddings", { model: body.model, body, req, timeoutMs: 30_000 });

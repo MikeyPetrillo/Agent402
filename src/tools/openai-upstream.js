@@ -27,8 +27,8 @@
 
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
 import { readUpstreamBody } from "../upstream-deadline.js";
-import { settleBeforeUpstream } from "../settle-first.js";
-import { takeHardCap, releaseHardCap, releaseHardCapRefused, hardCapError, neverReachedUpstream } from "../upstream-hard-caps.js";
+import { settleBeforeUpstreamHolding } from "../settle-first.js";
+import { takeHardCap, releaseHardCap, releaseHardCapRefused, hardCapError, hardCapHold, neverReachedUpstream } from "../upstream-hard-caps.js";
 import { currentDispatchCaller } from "../dispatch-caller.js";
 import { stripBilling, upstreamUserId } from "./llm-gateway-kit.js";
 import { providerContentFiltered } from "./content-filter.js";
@@ -216,7 +216,9 @@ export async function postOpenAi(path, { body, model, req = null, timeoutMs, dir
   const routes = openAiRoutes(model, { directOnly });
   const until = Date.now() + timeoutMs;
   if (routes[0] === "openrouter" && !skipOpenRouter()) {
-    await settleBeforeUpstream(); // the settle point (src/settle-first.js); a kit that settled already awaits the same one
+    // The settle point (src/settle-first.js), with a unit of the day's ceiling
+    // taken first: past it, the call is refused before any payment.
+    await settleBeforeUpstreamHolding(hardCapHold("openai"));
     // The day's ceiling on calls to these models counts this route too: one
     // unit per call, given back as the direct endpoint's is, and before the
     // direct attempt, which takes its own.
@@ -238,7 +240,7 @@ export async function postOpenAi(path, { body, model, req = null, timeoutMs, dir
     if (trace) trace.fellBack = cause;
     console.warn(`[openai-upstream] ${model}: ${cause} failure over the aggregator; trying the direct endpoint`);
   }
-  await settleBeforeUpstream();
+  await settleBeforeUpstreamHolding(hardCapHold("openai"));
   const form = body instanceof FormData;
   counts.direct++;
   try {
