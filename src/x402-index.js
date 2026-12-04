@@ -3378,7 +3378,7 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
   // Each of these reads every operation, so each is a step of its own.
   const documentDistinguishesPaidOperations = yield* openapiHasPaymentSignalSteps(openapi);
   yield;
-  logUnknownPaymentKeys(openapi, originUrl);
+  yield* logUnknownPaymentKeysSteps(openapi, originUrl);
   yield;
   const out = [];
   for (const [rawPath, methods] of Object.entries(openapi.paths)) {
@@ -4369,10 +4369,12 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
     if (!groups.has(path)) groups.set(path, []);
     groups.get(path).push(m);
   }
+  // Only the paths the manifest names are looked up below: a list of tens of
+  // thousands of rows is not given a map entry and an array per row.
   const indicesByPath = new Map();
   existing.forEach((t, i) => {
     const p = String(t.route || "").split("?")[0];
-    if (!p) return;
+    if (!groups.has(p)) return;
     if (!indicesByPath.has(p)) indicesByPath.set(p, []);
     indicesByPath.get(p).push(i);
   });
@@ -4718,10 +4720,14 @@ const RECOGNIZED_PAYMENT_KEYS = new Set(PAYMENT_ANNOTATION_KEYS);
 // Payment-ish by name but known to carry no price — never worth a log line.
 const BENIGN_PAYMENT_LOOKALIKES = new Set(["x-x402-call-type"]);
 const PAYMENTISH = /pric|pay|cost|fee|402|usdc|usd\b/i;
-export function unknownPaymentishKeys(openapi) {
+export function unknownPaymentishKeys(openapi) { return runSteps(unknownPaymentishKeysSteps(openapi)); }
+/** The same reading as steps (a yield every WALK_STEP_PATHS path items), for the crawl lane. */
+function* unknownPaymentishKeysSteps(openapi) {
   if (!openapi || typeof openapi !== "object" || !openapi.paths) return [];
   const found = new Set();
+  let at = 0;
   for (const methods of Object.values(openapi.paths)) {
+    if (at++ && at % WALK_STEP_PATHS === 0) yield;
     for (const op of Object.values(methods || {})) {
       if (!op || typeof op !== "object") continue;
       for (const k of Object.keys(op)) {
@@ -4742,8 +4748,8 @@ const loggedAnnotationKeys = new Set();
 // class of hygiene as the router's listing-injection filter — a crawled
 // document must never get to write our operational log for us.
 const safeLogToken = (s) => String(s).replace(/[^\x20-\x7E]/g, "").slice(0, 64);
-function logUnknownPaymentKeys(openapi, originUrl) {
-  for (const k of unknownPaymentishKeys(openapi)) {
+function* logUnknownPaymentKeysSteps(openapi, originUrl) {
+  for (const k of yield* unknownPaymentishKeysSteps(openapi)) {
     const id = `${originUrl} ${k}`;
     if (loggedAnnotationKeys.has(id)) continue;
     loggedAnnotationKeys.add(id);
@@ -5996,14 +6002,27 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
   // so a long one names itself. The crawl hands in its lane (`laneTurn`): the
   // stretch then takes a turn of its own instead of the tail of the pass
   // before it, whose span it would otherwise run beside unnamed.
+  // Over a long list each pass takes a turn of its own: a collection that is
+  // marking lengthens whatever turn it lands in, several times over.
   if (laneTurn) await laneTurn();
+  const betweenPasses = laneTurn && tools.length > FALLBACK_PASS_TURN_ROWS ? laneTurn : null;
   let postMarks = null, declaredFree, isCandidate, picked;
+  if (betweenPasses) {
+    for (const pass of [
+      () => dropGoneRoutes(tools, originUrl),
+      () => carryQuoteHolds(tools, cache.get(originUrl)?.tools),
+      () => carryRouteAsks(tools, cache.get(originUrl)?.tools),
+      () => { postMarks = postMarksOf(tools, x402Listed); },
+    ]) { laneSpan("crawl-quote-prep", pass); await betweenPasses(); }
+  }
   const prepared = laneSpan("crawl-quote-prep", () => {
-    dropGoneRoutes(tools, originUrl);
+    if (!betweenPasses) dropGoneRoutes(tools, originUrl);
     if (!tools.length) return false;
-    carryQuoteHolds(tools, cache.get(originUrl)?.tools);
-    carryRouteAsks(tools, cache.get(originUrl)?.tools);
-    postMarks = postMarksOf(tools, x402Listed);
+    if (!betweenPasses) {
+      carryQuoteHolds(tools, cache.get(originUrl)?.tools);
+      carryRouteAsks(tools, cache.get(originUrl)?.tools);
+      postMarks = postMarksOf(tools, x402Listed);
+    }
     declaredFree = (t) => {
       if (!sellerDeclaresFree(t)) return false;
       quoteProbeStats.declaredFree++;
@@ -6469,26 +6488,24 @@ export function isMppChallenge(wwwAuthHeaderValue) {
   return !!wwwAuthHeaderValue && /^Payment\b/i.test(String(wwwAuthHeaderValue).trim());
 }
 
-/** The routes the paywall probe may ask: this seller's priced, callable,
- *  never-ourselves routes. */
-function paywallCandidates(tools) {
-  return (Array.isArray(tools) ? tools : []).filter(
-    (t) => t
-      && typeof t.seller === "string" && t.seller !== LOCAL_SELLER  // never probe ourselves
-      && typeof t.route === "string" && t.route.startsWith("/")
-      // A manifest row's "$0.005" is a price; a sentence is not (price-usd.js).
-      && isPricedAboveZero(t.price)
-      // A slow origin is probed with GET only: a POST would send a body to its
-      // write routes (feedback, reviews) just to read a price.
-      && !(isSlowOrigin(t.seller) && String(t.method || "GET").toUpperCase() !== "GET")
-      // Never a PUT, PATCH or DELETE: with the paywall down it would change or
-      // remove something at the seller.
-      && ["GET", "POST"].includes(String(t.method || "GET").toUpperCase())
-      // A documentation template (`/token/{symbol}`, `/token/:id`) is not a
-      // callable URL: probing the placeholder reads the seller's 400 for a bad
-      // parameter and files it as a broken paywall.
-      && !URL_TEMPLATE_RE.test(t.route)
-  );
+/** Whether the paywall probe may ask this route: this seller's priced,
+ *  callable, never-ourselves routes. */
+function isPaywallCandidate(t) {
+  return Boolean(t
+    && typeof t.seller === "string" && t.seller !== LOCAL_SELLER  // never probe ourselves
+    && typeof t.route === "string" && t.route.startsWith("/")
+    // A manifest row's "$0.005" is a price; a sentence is not (price-usd.js).
+    && isPricedAboveZero(t.price)
+    // A slow origin is probed with GET only: a POST would send a body to its
+    // write routes (feedback, reviews) just to read a price.
+    && !(isSlowOrigin(t.seller) && String(t.method || "GET").toUpperCase() !== "GET")
+    // Never a PUT, PATCH or DELETE: with the paywall down it would change or
+    // remove something at the seller.
+    && ["GET", "POST"].includes(String(t.method || "GET").toUpperCase())
+    // A documentation template (`/token/{symbol}`, `/token/:id`) is not a
+    // callable URL: probing the placeholder reads the seller's 400 for a bad
+    // parameter and files it as a broken paywall.
+    && !URL_TEMPLATE_RE.test(t.route));
 }
 /** Is every route the paywall probe could ask priced above every route-execute
  *  tier (so the router never buys from this seller), and was the stored
@@ -6498,27 +6515,43 @@ function paywallCandidates(tools) {
 export function paywallReadThisWeekAboveRouterCaps(prev, tools, now = Date.now()) {
   const at = Number(prev?.paywall?.at);
   if (!(at > 0) || now - at >= QUOTE_MAX_AGE_MS) return false;
-  const paid = paywallCandidates(tools);
-  return paid.length > 0 && paid.every((t) => {
+  let paid = 0;
+  for (const t of Array.isArray(tools) ? tools : []) {
+    if (!isPaywallCandidate(t)) continue;
+    paid++;
     const usd = priceUsdOf(t?.originDeclaredPrice) ?? priceUsdOf(t?.price);
-    return usd > 0 && routeExecuteHint(usd) == null;
-  });
+    if (!(usd > 0 && routeExecuteHint(usd) == null)) return false; // the first one the router buys settles it
+  }
+  return paid > 0;
 }
 /** The order the paywall probe asks this seller's routes in: a GET before
  *  another verb (it changes nothing at the seller), cheapest first within each,
  *  then the listing's own order. One row per verb and route. */
 export { PAYWALL_PROBE_MORE_ROUTES };
-export function paywallProbeOrder(tools) {
+export function paywallProbeOrder(tools, first = Infinity) { return runSteps(paywallProbeOrderSteps(tools, first)); }
+/** The same order as steps (a yield every FALLBACK_STEP_ROWS rows), for the
+ *  crawl lane. With `first`, only that many rows from its front, held in
+ *  order as the list is read: a long list is never sorted whole. */
+function* paywallProbeOrderSteps(tools, first = Infinity) {
+  const before = (a, b) => ((a.method === "GET" ? 0 : 1) - (b.method === "GET" ? 0 : 1)) || (a.usd - b.usd) || (a.at - b.at);
+  const list = Array.isArray(tools) ? tools : [];
   const seen = new Set();
   const rows = [];
-  for (const t of paywallCandidates(tools)) {
+  for (let i = 0; i < list.length; i++) {
+    if (i && i % FALLBACK_STEP_ROWS === 0) yield;
+    const t = list[i];
+    if (!isPaywallCandidate(t)) continue;
     const method = String(t.method || "GET").toUpperCase();
     const k = `${method} ${t.route}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    rows.push({ t, method, usd: priceUsdOf(t.price) ?? Infinity, at: rows.length });
+    const row = { t, method, usd: priceUsdOf(t.price) ?? Infinity, at: seen.size };
+    if (rows.length < first) rows.push(row);
+    else if (before(row, rows[rows.length - 1]) < 0) rows[rows.length - 1] = row;
+    else continue;
+    if (first !== Infinity) rows.sort(before);
   }
-  rows.sort((a, b) => ((a.method === "GET" ? 0 : 1) - (b.method === "GET" ? 0 : 1)) || (a.usd - b.usd) || (a.at - b.at));
+  if (first === Infinity) rows.sort(before);
   return rows.map((r) => r.t);
 }
 
@@ -6573,10 +6606,14 @@ async function probePaywall(tools, { redirectedTo = null, gated = false, probeEx
   // The cheapest GET first: an unpaid request to a seller's dearest product (a
   // report priced in the thousands) reads the same paywall as one to its
   // cheapest route, and is the request a seller least wants from a crawler.
-  const order = paywallProbeOrder(tools);
+  // A long list is read in the crawl lane, as its other passes are.
+  const pickSteps = paywallProbeOrderSteps(tools, 1 + PAYWALL_PROBE_MORE_ROUTES);
+  const order = Array.isArray(tools) && tools.length > FALLBACK_PASS_TURN_ROWS
+    ? await crawlWalkLaned("paywall-pick", { origin: tools[0]?.seller, doc: `${tools.length}-rows` }, pickSteps)
+    : runSteps(pickSteps);
   if (!order.length) return null;
   let lastNoVerdict = null;
-  for (const pick of order.slice(0, 1 + PAYWALL_PROBE_MORE_ROUTES)) {
+  for (const pick of order) {
     // Built from the origin the manifest was redirected to, when one is recorded:
     // a stored http origin whose seller answers over https would otherwise read
     // 301 here on every probe while its paywall is healthy.
@@ -8016,6 +8053,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     const paywall = await paywallForCrawl(prev, tools, { redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
     // The store (the cap, the cleaning, the route index's queue) in a lane
     // turn of its own, like the passes above.
+    const openapiPathCount = await manifestPass(() => (openapiTools && openapi ? Object.keys(openapi.paths || {}).length : 0));
     await crawlLaneTurn();
     laneSpan(passSpan, () => cache.set(originUrl, {
       // Derivation is done: the entry keeps the slim keys its readers use,
@@ -8025,8 +8063,8 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       // Kept, packed, so a 304 on the next cycle has something to reuse.
       openapiPacked,
       openapiSummary: openapiTools
-        ? (openapi && Object.keys(openapi.paths || {}).length
-            ? { paths: Object.keys(openapi.paths).length }
+        ? (openapiPathCount
+            ? { paths: openapiPathCount }
             : (prev?.openapiSummary ?? null))
         : null,
       tools,

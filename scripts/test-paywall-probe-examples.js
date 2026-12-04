@@ -272,6 +272,32 @@ const TIMER_EXAMPLE = { clock_hz: 72000000, freq_hz: 1000, duty_pct: 50 };
   ok(seen(o).length === 1 && seen(o)[0].body === "{}", `a POST whose paywall is down is never sent its working example (${JSON.stringify(seen(o))})`);
 }
 
+// A long list: the probe's pick and the passes before the quote probes run over
+// several turns, and give what they give in one.
+{
+  const { paywallProbeOrder, enrichLiveQuotes, __setCrawlWalkObserverForTest, __setCrawlWalkSliceForTest } = await import("../src/x402-index.js");
+  let seed = 7;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const rowsOf = (n) => Array.from({ length: n }, () => ({ seller: "https://many.example", method: ["GET", "POST", "PUT"][rnd(3)], route: `/r/${rnd(n)}`, price: ["$0", "$0.01", "$0.02", "$0.03", "a sentence"][rnd(5)] }));
+  const key = (l) => l.map((t) => `${t.method} ${t.route} ${t.price}`).join(",");
+  let same = 0;
+  for (let i = 0; i < 300; i++) { const l = rowsOf(1 + rnd(60)); if (key(paywallProbeOrder(l, 3)) === key(paywallProbeOrder(l).slice(0, 3))) same++; }
+  ok(same === 300, `the first routes read without sorting the list are the sorted list's first (${same} of 300 lists)`);
+  const turnsFor = async (n) => { let turns = 0; const rows = rowsOf(n); await enrichLiveQuotes(rows, "https://many.example", { maxProbes: 0, laneTurn: async () => { turns++; }, candidatePass: async () => [] }); return turns; };
+  const long = await turnsFor(2500), short = await turnsFor(50);
+  ok(short === 1 && long >= 4, `a long list's passes before the quote probes each take a turn (${long}; a short one takes ${short})`);
+  const o = seller("manyrows", (o) => [{ resource: `${o}/v1/r0`, method: "GET", description: "Row 0.", price: "$0.01", accepts }]);
+  // A manifest lists at most 1,000 rows; the long list is the OpenAPI document's.
+  served.set(`${o}/openapi.json`, { openapi: "3.1.0", info: { title: "Many", version: "1" }, paths: Object.fromEntries(Array.from({ length: 2500 }, (_, i) => [`/v1/r${i}`, { get: { summary: `Row ${i}`, "x-payment-info": { price: "0.01", currency: "USDC", network: "base" } } }])) });
+  behavior.set(hostOf(o), () => 402);
+  let slices = 0;
+  __setCrawlWalkObserverForTest((name) => { if (name === "paywall-pick") slices++; });
+  const was = __setCrawlWalkSliceForTest(0);
+  let v;
+  try { v = await crawl(o); } finally { __setCrawlWalkSliceForTest(was); __setCrawlWalkObserverForTest(null); }
+  ok(v?.paywall?.ok === true && slices > 3, `a long list's paywall route is picked over several turns (${slices})`);
+}
+
 // 6. An example outside the bounds is never sent.
 {
   const cases = [

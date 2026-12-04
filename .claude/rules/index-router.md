@@ -109,7 +109,8 @@ Loaded when an index, discovery, router or buyer file is read.
   recorded under `crawl-walk <name>` (a fallback pass under `crawl-fallback <name>`) for the
   `[loop-lag]` line. The quote probes' row passes (`enrichLiveQuotes`: gone-route drop, carries, POST
   marks, the pick of a short list) take a lane turn of their own in the crawl, timed as
-  `crawl-quote-prep`. On a heap of gigabytes the long turns left in a cycle are V8's marking steps
+  `crawl-quote-prep` (a list past 2,000 rows: a turn per pass, and its paywall probe's pick runs as
+  `crawl-walk paywall-pick`). On a heap of gigabytes the long turns left in a cycle are V8's marking steps
   inside whichever turn allocates while a full collection marks; no gc entry reports them and no
   slice ends them (`scripts/test-crawl-cycle-heap-turns.js` lists them apart and bounds the rest);
   a stall inside such a window carries `gc-marking` among its turns (`markingDuring`, `src/loop-lag.js`;
