@@ -23,7 +23,7 @@ export const loadPdfParse = lazyImport(() => import("pdf-parse").then((m) => m.P
 export const loadPdfLib = lazyImport(() => import("pdf-lib"));
 export const loadZxing = lazyImport(() => import("@zxing/library").then((m) => m.default ?? m));
 export const loadJsQR = lazyImport(() => import("jsqr").then((m) => m.default ?? m));
-export const loadJimp = lazyImport(() => import("jimp"));
+export const loadJimp = lazyImport(() => import("./image-codecs.js"));
 export const loadMusicMetadata = lazyImport(() => import("music-metadata"));
 export const loadTesseract = lazyImport(() => import("tesseract.js"));
 

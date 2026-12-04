@@ -12,7 +12,9 @@
 //      same source image and parameters, so a jimp upgrade that changes a
 //      pixel or an encoded byte is read here before it ships (2.0 resizes
 //      partly transparent pixels with premultiplied alpha and writes smaller
-//      PNGs; opaque pixels are unchanged from 1.7);
+//      PNGs; opaque pixels are unchanged from 1.7. 2.2 moved one digest, the bytes of a PNG of few
+//      colors, now written with a palette: same pixels. Every JPEG digest
+//      holds because src/tools/image-codecs.js keeps its own JPEG codec);
 //   3. jimp's option checks accept and refuse the same values on every run
 //      ("throws" covers a zod refusal and a later RangeError alike). jimp 2
 //      clamps a crop box to the image where 1.x threw, and refuses a 0x0
@@ -102,7 +104,7 @@ const BASELINE = {
   "bmp.thumbnail.{}": "image/png 4911e4a00f908990",
   "bmp.thumbnail.{\"size\":17}": "image/png edcfb3ca8fa2c5e2",
   "bmp.thumbnail.{\"size\":64,\"format\":\"bmp\"}": "image/bmp e919d83f4c5f5914",
-  "direct.crop": "20x10 3209d726457af058 78deec073695a034",
+  "direct.crop": "20x10 3209d726457af058 afd185fe68a21253",
   "direct.rotate90": "61x97 84e6ea91595c8dde 23ccffb30ca354da",
   "direct.rotate180": "97x61 e204821e1976a51c 273bb5e39b0e1de8",
   "direct.rotate270": "61x97 d4047d4b23ede1b8 d2431589f5fc3226",
@@ -134,7 +136,7 @@ const BASELINE = {
   "edge.cover 0": "threw",
 };
 
-const { Jimp } = await import("jimp");
+const { Jimp } = await (await import("../src/tools/lazy-deps.js")).loadJimp(); // the image tools' own class
 const { runImageOp } = await import("../src/tools/image-ops.js");
 const sha = (b) => createHash("sha256").update(b).digest("hex").slice(0, 16);
 const got = {};

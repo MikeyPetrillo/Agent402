@@ -45,9 +45,10 @@ const READ_FROM_LICENSE_FILE = { "exif-parser@0.1.12": "MIT" };
 
 // A shipped package whose license is not permissive (or not stated), accepted
 // by hand: "name@version": "the reason". Keyed by exact version, so a new
-// version is judged again. Each one also has a paragraph in LGPL_NOTICE.
+// version is judged again. Each one also has a paragraph in LGPL_NOTICE or IJG_NOTICE.
 export const LICENSE_EXCEPTIONS = {
   "libheif-js@1.23.5": "LGPL-3.0: libheif and libde265 compiled to WebAssembly, unmodified, loaded at run time from their own .wasm file (the HEIC decoder, src/tools/image-heif.js), and only on a server that sets HEIC_DECODE=on; an optional dependency, so an install without optional packages carries none of it; the notice below names their sources",
+  "@jimp/jpeg-js@2.2.1": "BSD-3-Clause, Apache-2.0 and the Independent JPEG Group license, which lets anyone use and redistribute the code for any purpose when its README stays with it (README.ijg, in the package) and the documentation carries the sentence below",
 };
 
 // What the LGPL asks of a work that uses a library under it: notice that the
@@ -68,6 +69,16 @@ const LGPL_NOTICE = [
   "  https://github.com/strukturag/libde265 (tag v1.0.15), the build at",
   "  https://github.com/catdad-experiments/libheif-emscripten (release v1.23.5) and",
   "  the package at https://github.com/catdad-experiments/libheif-js (v1.23.5).",
+  "",
+];
+
+// The sentence the Independent JPEG Group license asks for.
+const IJG_NOTICE = [
+  "Independent JPEG Group",
+  "======================",
+  "  @jimp/jpeg-js@2.2.1: this software is based in part on the work of the",
+  "  Independent JPEG Group. The license text ships in",
+  "  node_modules/@jimp/jpeg-js/README.ijg.",
   "",
 ];
 
@@ -226,7 +237,7 @@ export function buildNotices() {
     section("agent402-mcp (npm package and Dockerfile.mcp)", "Installed by npm ci --omit=dev from mcp/package-lock.json; an npm install of the package resolves the same names within its declared ranges.", lockRows("mcp/package-lock.json"), notes),
     section("Lightning wallet service image (services/lightning-wallet/Dockerfile)", "Installed by npm ci --omit=dev from services/lightning-wallet/package-lock.json.", lockRows("services/lightning-wallet/package-lock.json"), notes),
   ];
-  parts.push(...LGPL_NOTICE);
+  parts.push(...LGPL_NOTICE, ...IJG_NOTICE);
   // The licenses compiled into libpg-query's .wasm, which its npm package does not list.
   parts.push(...readFileSync(join(ROOT, "scripts/lib/libpg-query-notice.txt"), "utf8").trimEnd().split("\n"), "");
   const { published, unclassified } = packageClassification();
