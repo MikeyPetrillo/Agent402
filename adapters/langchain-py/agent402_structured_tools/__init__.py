@@ -41,13 +41,14 @@ on_after_payment_creation (the x402 SDK has all three from 2.0.0); one without
 them is refused with a TypeError when the toolkit is built. A call that signs more than once (a seller answering the
 paid retry with another 402) is held to max_per_call_usd by its total and keeps
 one entry in the daily total. Every payment that client signs counts, made
-through this package or not. The client signs only x402
-payments, so a paid call first reads its 402 unpaid and prices its MPP
-challenges: a 402 with MPP challenges and no x402 accepts is held to its quote. When an MPP challenge is over the caps (or cannot be priced) and an
-x402 accept fits, the call is read and paid with `X-Payment-Offers: x402`,
-which asks an Agent402 server for the x402 offer alone; a server that still
-offers that challenge is refused before payment. A call paid with no x402
-signing is booked at its dearest MPP challenge.
+through this package or not.
+
+With `x402_client` this package pays over x402 itself: it sends the request,
+reads that 402, has the client sign one payment option and sends the request
+with it. The 402 that is priced is the one that is paid, and `x402_fetch` is
+not used, so no MPP charge is paid in that call. `x402_fetch` pays only a 402
+with nothing the client can sign inside the caps, whose MPP challenges fit
+them.
 
 Without `x402_client` (a plain `x402_fetch`), a capped paid call first reads
 its 402 unpaid and is held to the dearest payment option that 402 names, x402
@@ -55,7 +56,9 @@ accepts and MPP challenges alike, priced from the known-asset table (a Tempo
 challenge from Tempo's dollar tokens). A 402 with an option that cannot be
 priced, or a quote over what the caps leave, is refused with
 SpendingLimitError before `x402_fetch` runs; a quote that fits is counted, and
-an unpaid 2xx answer is used with nothing paid. A notice recommending
+an unpaid 2xx answer is used with nothing paid. `x402_fetch` then sends its own
+request and pays what that one asks: the check is evidence about the request it
+read and cannot bound the next one. A notice recommending
 `x402_client` is printed once per process. With the caps off
 (max_per_call_usd=0 or "off", and daily_limit_usd unset), `x402_fetch` pays
 what its own 402 asks.
@@ -69,6 +72,7 @@ rather not depend on langchain-core.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import inspect
@@ -226,47 +230,44 @@ _TEMPO_DOLLAR_TOKENS = ("0x20C000000000000000000000b9537d11c60E8b50", "0x20c0000
 _TEMPO_CHAIN_IDS = (4217, 42431)
 _TEMPO_DECIMALS = 6
 _MAX_CHALLENGE_HEADER = 65536
-# The request header that asks an Agent402 server for the x402 offer alone
-# (`x402`): its 402 then carries no MPP challenge.
-_X402_ONLY_HEADER = "X-Payment-Offers"
 _TOKEN_CHARS = frozenset("!#$%&'*+.^_`|~-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
-def _accepts_of(obj: Any) -> Optional[list]:
+def _envelope_of(obj: Any) -> Optional[dict]:
+    """The dict that holds the accepts list: the one given, or one under the
+    envelope keys sellers wrap it in."""
     if not isinstance(obj, dict):
         return None
     if isinstance(obj.get("accepts"), list) and obj["accepts"]:
-        return obj["accepts"]
+        return obj
     for k in ("payment", "x402", "paymentRequired", "payment_required"):
         n = obj.get(k)
         if isinstance(n, dict) and isinstance(n.get("accepts"), list) and n["accepts"]:
-            return n["accepts"]
+            return {"x402Version": obj.get("x402Version"), **n}
     return None
 
 
-def _challenge_accepts(r: Any) -> tuple:
-    """The accepts of a 402 and its x402 version: from the PAYMENT-REQUIRED
-    header first (x402 v2), then the body (v1). (None, None) when neither
-    carries any."""
+def _read_402(r: Any) -> tuple:
+    """The payment requirements of a 402 and its x402 version: from the
+    PAYMENT-REQUIRED header first (x402 v2), then the body (v1). (None, None)
+    when neither names any accepts."""
     headers = getattr(r, "headers", None)
     header = headers.get("PAYMENT-REQUIRED") if headers is not None else None
     env = None
     if header:
         try:
-            obj = _json.loads(base64.b64decode(header.strip()).decode("utf-8"))
-            env = obj if _accepts_of(obj) else None
+            env = _envelope_of(_json.loads(base64.b64decode(header.strip()).decode("utf-8")))
         except (ValueError, TypeError, UnicodeDecodeError):
             env = None
     if env is None:
         try:
-            obj = r.json()
+            env = _envelope_of(r.json())
         except ValueError:
-            obj = None
-        env = obj if _accepts_of(obj) else None
+            env = None
     if env is None:
         return None, None
     version = env.get("x402Version")
-    return _accepts_of(env), (version if version in (1, 2) and not isinstance(version, bool) else None)
+    return env, (version if version in (1, 2) and not isinstance(version, bool) else None)
 
 
 def _mpp_challenges(header: Any) -> list:
@@ -274,8 +275,10 @@ def _mpp_challenges(header: Any) -> list:
     dict of its parameters. Read in one pass: a scheme token starts a
     challenge, name=value pairs (quoted or not) fill it."""
     s = header if isinstance(header, str) else ""
-    if not s or len(s) > _MAX_CHALLENGE_HEADER:
+    if not s:
         return []
+    if len(s) > _MAX_CHALLENGE_HEADER:
+        return [{}]  # not read: one option that cannot be priced
     out: list = []
     cur: Optional[dict] = None
     i, n = 0, len(s)
@@ -358,10 +361,28 @@ def _mpp_challenge_usd(challenge: dict) -> Optional[float]:
 def _quoted_options(r: Any) -> list:
     """The USD value of every payment option a 402 names, x402 accepts and MPP
     challenges alike (None for one that cannot be priced)."""
-    accepts, version = _challenge_accepts(r)
+    env, version = _read_402(r)
+    return [_accept_usd(a, version) for a in (env["accepts"] if env else [])] + _mpp_usds(r)
+
+
+def _mpp_usds(r: Any) -> list:
+    """The USD value of each MPP challenge a 402 names (None: not priceable)."""
     headers = getattr(r, "headers", None)
-    mpp = _mpp_challenges(headers.get("WWW-Authenticate") if headers is not None else None)
-    return [_accept_usd(a, version) for a in (accepts or [])] + [_mpp_challenge_usd(c) for c in mpp]
+    return [_mpp_challenge_usd(c) for c in _mpp_challenges(headers.get("WWW-Authenticate") if headers is not None else None)]
+
+
+def _x402_http(client: Any) -> Any:
+    """The x402 SDK's HTTP client around `client`: it reads a 402 and writes the
+    payment header in the form that 402's version expects. None when `client`
+    is not an SDK client or the SDK lacks it."""
+    create = getattr(client, "create_payment_payload", None)
+    if not callable(create) or not any(c.__module__.split(".")[0] == "x402" for c in type(client).__mro__):
+        return None
+    try:
+        from x402.http.x402_http_client import x402HTTPClient, x402HTTPClientSync
+        return (x402HTTPClient if inspect.iscoroutinefunction(create) else x402HTTPClientSync)(client)
+    except Exception:  # noqa: BLE001 - the caller's x402_fetch pays instead
+        return None
 
 
 _quote_mode_noticed = False
@@ -562,15 +583,16 @@ class _Client:
         once it has signed a payment; None outside a paid call."""
         return getattr(self._signing, "entry", None) if getattr(self._signing, "slug", None) is not None else None
 
-    def _check_spend(self, slug: str, usd: float, record: bool = True) -> None:
+    def _check_spend(self, slug: str, usd: float) -> Optional[list]:
         """Refuse a payment the caps do not allow; otherwise count it against
         the rolling 24 hours. Inside a paid call, every payment the call signed
-        before counts too: max_per_call_usd holds their sum, and the call keeps
+        before counts too (and replaces the quote its x402_fetch was let run at,
+        `_signing.reserved`): max_per_call_usd holds their sum, and the call keeps
         one entry, raised by each payment it signs. Inside a guarded call the
         amount is held, not final, until the after-creation hook sees the
         payload built (`_hold_signed`, `_confirm_held`, `_release_held`)."""
         if not self._capped():
-            return
+            return None
         in_call = getattr(self._signing, "slug", None) is not None
         entry = self._call_entry()
         prior = entry[1] if entry is not None else 0.0
@@ -582,19 +604,19 @@ class _Client:
         with self._spend_lock:
             now = time.monotonic()
             self._paid = [p for p in self._paid if now - p[0] < _DAY_SECONDS]
-            spent = sum(p[1] for p in self._paid)
+            reserved = getattr(self._signing, "reserved", None)
+            spent = sum(p[1] for p in self._paid if p is not reserved)
             if self.daily is not None and spent + usd > self.daily + 1e-9:
                 raise SpendingLimitError(f'refusing to pay {_usd(usd)} for "{slug}"{so_far}: would bring 24h spend to ${spent + usd:.6f}, over daily_limit_usd {_usd(self.daily)}. Nothing {"more " if prior else ""}was paid.',
                                          "daily_limit_usd", slug, usd, self.daily)
-            if not record:
-                return
             if entry is not None and any(p is entry for p in self._paid):
                 entry[1] = total
             else:
                 entry = [now, total]
-                self._paid.append(entry)
+                self._paid = [p for p in self._paid if p is not reserved] + [entry]
             if in_call:
                 self._signing.entry = entry
+            return entry
 
     def _hold_signed(self, usd: float) -> None:
         """Mark the amount `_check_spend` just counted for this call as held:
@@ -633,8 +655,9 @@ class _Client:
         with self._spend_lock:
             now = time.monotonic()
             self._paid = [p for p in self._paid if now - p[0] < _DAY_SECONDS]
+            reserved = getattr(self._signing, "reserved", None)
             left = [x for x in (None if self.max_per_call is None else self.max_per_call - prior,
-                                None if self.daily is None else self.daily - sum(p[1] for p in self._paid)) if x is not None]
+                                None if self.daily is None else self.daily - sum(p[1] for p in self._paid if p is not reserved)) if x is not None]
         return min(left) if left else None
 
     def _guard_signing(self, client: Any) -> None:
@@ -678,6 +701,7 @@ class _Client:
             usds = [_requirement_usd(r, version) for r in reqs]
             fresh = [not _validity_too_long(r) for r in reqs]
             kept = [r for r, u, f in zip(reqs, usds, fresh) if u is not None and f and (left is None or u <= left + 1e-9)]
+            self._signing.selectable = bool(kept)
             if not kept:
                 slug = getattr(self._signing, "slug", None) or "x402_client"
                 entry = self._call_entry()
@@ -769,97 +793,116 @@ class _Client:
                 except Exception:  # noqa: BLE001 - the reorder is optional
                     pass
 
-    def _signed_send(self, slug: str, go: Callable) -> Any:
+    def _signed_send(self, slug: str, go: Callable, fall_back: bool = False, reserved: Optional[list] = None) -> Any:
         """Run a paid send under the signing guard; a refusal it made comes
         back as the SpendingLimitError, whatever the SDK wrapped it in. An
         amount held for a payment no payload was confirmed for is given back
-        when the send ends, however it ends."""
+        when the send ends, however it ends. With `fall_back`, None is returned
+        when the client had nothing to sign. `reserved` is the entry of a quote
+        counted for this send: what the client signs replaces it, and a refusal
+        or a signature that failed drops it."""
         self._signing.slug, self._signing.refusal, self._signing.entry = slug, None, None
         self._signing.pending = self._signing.held = 0.0
+        self._signing.selectable, self._signing.reserved = False, reserved
+        failed = False
         try:
             return go()
-        except SpendingLimitError:
-            raise
         except Exception as e:  # noqa: BLE001
+            failed = True
+            if fall_back and not self._signing.selectable and self._signing.entry is None:
+                return None
             refusal = getattr(self._signing, "refusal", None)
-            if refusal is not None:
+            if refusal is not None and refusal is not e:
                 raise refusal from e
             raise
         finally:
             self._release_held()
-            # Whether this send signed (and confirmed) a payment through the client.
-            self._signing.signed = getattr(self._signing, "entry", None) is not None
-            self._signing.slug = self._signing.refusal = self._signing.entry = None
+            if reserved is not None:
+                signed = self._signing.entry is not None or self._signing.refusal is not None or (failed and self._signing.selectable)
+                with self._spend_lock:
+                    self._paid = [p for p in self._paid if p is not reserved] + ([] if signed else [reserved])
+            self._signing.slug = self._signing.refusal = self._signing.entry = self._signing.reserved = None
 
-    def _record(self, usd: float) -> None:
-        """Count an amount already paid against the rolling 24 hours."""
-        with self._spend_lock:
-            self._paid.append([time.monotonic(), usd])
+    def _result(self, value: Any) -> Any:
+        """`value`, awaited when the x402 client is an async one. Inside a
+        running event loop it is awaited on a helper thread, which carries this
+        call's guard state."""
+        if not inspect.isawaitable(value):
+            return value
 
-    def _binding_limit(self) -> str:
-        """The limit that sets what the caps leave now (see _allowance)."""
-        if self.daily is None:
-            return "max_per_call_usd"
-        if self.max_per_call is None:
-            return "daily_limit_usd"
-        with self._spend_lock:
-            now = time.monotonic()
-            day_left = self.daily - sum(p[1] for p in self._paid if now - p[0] < _DAY_SECONDS)
-        return "daily_limit_usd" if day_left < self.max_per_call else "max_per_call_usd"
+        async def wait() -> Any:
+            return await value
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(wait())
+        state, box = self._signing.__dict__, {}
 
-    def _guarded_call(self, slug: str, pre: Any, read: Callable, pay: Callable) -> Any:
-        """A paid call with x402_client, after its unpaid read drew `pre` (a
-        402); `read(headers)` repeats that read and `pay(headers)` sends the
-        paid request, each with extra headers. The client's guard sees only
-        the x402 payments it signs, so the 402's MPP challenges are priced
-        here: a 402 with MPP challenges and no x402 accepts is held to its
-        quote, as without x402_client. When an MPP challenge is over the caps
-        (or cannot be priced) and an x402 accept fits, the paid request asks
-        for the x402 offer alone (X-Payment-Offers: x402, which an Agent402
-        server honors); a server that still offers that challenge is refused
-        before x402_fetch runs, and so is a 402 where neither fits. A call
-        paid with no x402 signing is booked at its dearest MPP challenge (else
-        its dearest x402 accept)."""
-        accepts, version = _challenge_accepts(pre)
-        headers = getattr(pre, "headers", None)
-        mpp = [_mpp_challenge_usd(c) for c in _mpp_challenges(headers.get("WWW-Authenticate") if headers is not None else None)]
-        priced = [u for u in mpp if u is not None]
-        mpp_max = max(priced) if priced else None
-        if mpp and not accepts:
-            self._check_spend(slug, self._quoted_usd(slug, pre))
-            return pay({})
-        extra: dict = {}
+        def run() -> None:
+            self._signing.__dict__.update(state)
+            try:
+                box["value"] = asyncio.run(wait())
+            except BaseException as e:  # noqa: BLE001 - raised again below
+                box["error"] = e
+            box["state"] = dict(self._signing.__dict__)
+        t = threading.Thread(target=run)
+        t.start()
+        t.join()
+        state.update(box["state"])
+        if "error" in box:
+            raise box["error"]
+        return box["value"]
+
+    def _pay_402(self, slug: str, http: Any, env: dict, url: str, send: Callable) -> Any:
+        """Pay the 402 that was read (`env`) with x402_client and send the
+        request with the payment, the steps the SDK's own requests adapter
+        takes: its 402 hooks, one signed payment, and one fresh payment when a
+        payment-response hook reports recovery. `send(headers)` never uses
+        x402_fetch."""
+        header = base64.b64encode(_json.dumps(env).encode()).decode()
+        try:
+            required = http.get_payment_required_response(lambda n: header if n.upper() == "PAYMENT-REQUIRED" and env.get("x402Version") != 1 else None, env)
+        except Exception as e:  # noqa: BLE001
+            raise SpendingLimitError(f'refusing to pay for "{slug}": the x402 client cannot read its 402 ({type(e).__name__}). Nothing was paid.', "paymentOption", slug) from e
+        hooks = getattr(http, "handle_payment_required", None)
+        extra = self._result(hooks(required, url)) if callable(hooks) else None
+        if extra:
+            r = send(extra)
+            if r.status_code != 402:
+                return r
+        done = getattr(http, "process_payment_result", None)
+        for last in (False, True):
+            payload = self._result(self.x402_client.create_payment_payload(required))
+            r = send(http.encode_payment_signature_header(payload))
+            out = self._result(done(payload, r.headers.get, r.status_code)) if callable(done) else None
+            if last or getattr(out, "recovered", False) is not True:
+                return r
+
+    def _guarded_call(self, slug: str, pre: Any, direct: Callable, by_fetch: Callable) -> Any:
+        """A paid call with x402_client, whose unpaid request drew `pre` (a
+        402). That client signs one of its accepts inside the caps and the
+        request is sent with it, so the 402 that is priced is the one that is
+        paid and no MPP charge can be. Only a 402 with nothing the client can
+        sign inside the caps, whose MPP challenges fit them, goes to
+        x402_fetch, held to that quote (evidence about the request it was read
+        from, as without x402_client)."""
+        env, _ = _read_402(pre)
+        mpp = _mpp_usds(pre)
         left = self._allowance()
-        over = [u for u in mpp if u is None or (left is not None and u > left + 1e-9)]
-        if over:
-            x = [u for u in (_accept_usd(a, version) for a in (accepts or [])) if u is not None]
-            if not x or (left is not None and min(x) > left + 1e-9):
-                raise SpendingLimitError(f'refusing to pay for "{slug}": no x402 payment option its 402 names fits the caps, and an MPP challenge '
-                                         f'{"cannot be priced" if None in over else "asks " + _usd(max(over)) + ", over the " + _usd(max(left, 0)) + " the caps leave"}. Nothing was paid.',
-                                         "knownAsset" if None in over else self._binding_limit(), slug,
-                                         None if None in over else max(over), left)
-            extra = {_X402_ONLY_HEADER: "x402"}
-            again = read(extra)
-            if again.status_code != 402:
-                return again
-            h2 = getattr(again, "headers", None)
-            still = [_mpp_challenge_usd(c) for c in _mpp_challenges(h2.get("WWW-Authenticate") if h2 is not None else None)]
-            left = self._allowance()
-            bad = [u for u in still if u is None or (left is not None and u > left + 1e-9)]
-            if bad:
-                raise SpendingLimitError(f'refusing to pay for "{slug}": its 402 offers an MPP challenge '
-                                         f'{"that cannot be priced" if None in bad else "asking " + _usd(max(bad)) + ", over the " + _usd(max(left, 0)) + " the caps leave"}, '
-                                         f"and the server kept offering it when asked for the x402 offer alone ({_X402_ONLY_HEADER}: x402), so x402_fetch could pay it "
-                                         "outside the caps. Nothing was paid.",
-                                         "knownAsset" if None in bad else self._binding_limit(), slug,
-                                         None if None in bad else max(bad), left)
-        r = self._signed_send(slug, lambda: pay(extra))
-        if getattr(r, "ok", False) and not getattr(self._signing, "signed", False):
-            x = [u for u in (_accept_usd(a, version) for a in (accepts or [])) if u is not None]
-            booked = mpp_max if mpp_max is not None else (max(x) if x else None)
-            if booked:
-                self._record(booked)
-        return r
+        dearest = max(mpp) if mpp and None not in mpp else None
+        mpp_fits = dearest is not None and (left is None or dearest <= left + 1e-9)
+        http = _x402_http(self.x402_client)
+        if http is None and (env is not None or mpp):
+            dearest, mpp_fits = self._quoted_usd(slug, pre), True
+        elif env is not None:
+            r = self._signed_send(slug, lambda: self._pay_402(slug, http, env, getattr(pre, "url", ""), direct), fall_back=mpp_fits)
+            if r is not None:
+                return r
+        if not mpp_fits and dearest is None:
+            raise SpendingLimitError(f'refusing to pay for "{slug}": its 402 names no payment option that can be {"priced" if mpp else "read"}, and a spending cap is set. Nothing was paid.',
+                                     "knownAsset" if mpp else "paymentOption", slug)
+        # Refuses a quote over the caps, else counts it before x402_fetch runs.
+        return self._signed_send(slug, by_fetch, reserved=self._check_spend(slug, dearest))
 
     def _get(self, path: str, params: Optional[dict] = None) -> Any:
         r = requests.get(f"{self.base}{path}", params=params, timeout=_TIMEOUT,
@@ -941,11 +984,10 @@ class _Client:
             elif not self._capped():
                 r = send(fetch=self.x402_fetch)
             elif self._guarded:
-                # The x402 client's own policy and hook hold the amount it
-                # signs to the caps, and count it. The unpaid read prices the
-                # 402's MPP challenges, which that client never signs.
+                # The x402 client signs a payment for the 402 this request
+                # draws; its policy and hooks hold that amount to the caps.
                 pre = send(preflight=True)
-                r = self._guarded_call(slug, pre, lambda h: send(h, preflight=True), lambda h: send(h, fetch=self.x402_fetch)) if pre.status_code == 402 else pre
+                r = self._guarded_call(slug, pre, lambda h: send(h, preflight=True), lambda: send(fetch=self.x402_fetch)) if pre.status_code == 402 else pre
             else:
                 # A cap is set and no x402_client: the caps hold to the amount
                 # this request's unpaid 402 quotes, counted before x402_fetch

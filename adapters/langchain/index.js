@@ -141,34 +141,24 @@ async function solvePow(pow) {
 // fixed price in the catalog); 0, "off" or null turns it off. dailyLimitUsd
 // is opt-in: a rolling 24-hour total for this set of tools.
 //
-// The caps apply in two modes. With the x402Client option (the @x402/core
-// client the payment fetch wraps, recommended), they hold to the amount
-// signed: a guard on that client holds every accept it may sign to what the
-// caps leave, refuses one it cannot price (from the known-asset table in
-// known-assets.js, never a decimals hint in the challenge), and records what
-// was signed. Without it (a plain payment fetch, or an mppx fetch for MPP),
-// they hold to the amount the call's own 402 quotes: the dearest payment
-// option it names, x402 accepts and MPP challenges alike, priced the same way
-// (an MPP challenge from its method, chain and currency). A 402 with an
-// option that cannot be priced is refused while a cap is set; one that fits
-// is counted at that amount before the payment fetch runs. A notice
-// recommending x402Client is printed once per process.
+// With the x402Client option (the @x402/core client the payment fetch wraps,
+// recommended), the 402 that is priced is the one that is paid: this package
+// sends the request itself, reads its 402, has that client sign one accept and
+// sends the request once more with the signed payment, as @x402/fetch does. A
+// guard on the client holds every accept it may sign to what the caps leave,
+// refuses one it cannot price (from the known-asset table in known-assets.js,
+// never a decimals hint in the challenge) and records what was signed. The
+// payment fetch is not used for such a call, so no MPP charge is paid in it.
+// Every payment a call signs counts, and the ledger keeps one entry per call.
 //
-// While a cap is set, a paid call first sends the same request unpaid. A 2xx
-// answer is used as is and nothing is paid. A 402 that names no payment
-// option, or that cannot be priced, or whose quote is over what the caps
-// leave, is refused before the payment fetch runs; that read records no spend.
-// With x402Client, within one call, every payment signed counts: a second 402
-// answered to the paid retry is held to what the first left of the per-call
-// ceiling and of the 24-hour total, and the ledger keeps one entry per call
-// at the running total it signed. A payment counts once the check of its
-// signed amount passed.
-// The guard sees only x402 payments, so with x402Client the 402's MPP
-// challenges are priced too: a 402 with MPP challenges and no x402 accepts is
-// held to its quote; when an x402 accept fits but an MPP challenge does not,
-// the paid request asks for the x402 offer alone (X-Payment-Offers: x402) and
-// a server that still offers that challenge is refused before paying; and a
-// call paid with no x402 signing is booked at its dearest MPP challenge.
+// The payment fetch is used when the caller passed no x402Client, and when a
+// 402 offers nothing that client can sign inside the caps but its MPP
+// challenges fit them. It sends its own request and pays the 402 that request
+// draws, which nothing here reads. So the caps are checked against the 402 of
+// an unpaid read: its dearest payment option (its dearest MPP challenge in the
+// second case) must fit, and one that cannot be priced is refused. That check
+// is evidence about the request it read; it cannot bound what a server asks of
+// the paid request. The quoted amount is counted before the payment fetch runs.
 export const DEFAULT_MAX_PER_CALL_USD = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -210,9 +200,9 @@ export function agent402ToolSpecs({ baseUrl = DEFAULT_BASE, fetch: payFetch, fet
   if (typeof fetchImpl !== "function") throw new Error("No fetch available: pass { fetchImpl } on Node < 18");
   // One ledger per set of tools: what its paid calls have committed in the
   // last 24 hours. signCtx tells the signing guard which call is signing.
-  const spend = { maxPerCall: perCallCeilingOf(maxPerCallUsd), daily: dailyLimitOf(dailyLimitUsd), paid: [], signCtx: new AsyncLocalStorage(), guarded: false };
+  const spend = { maxPerCall: perCallCeilingOf(maxPerCallUsd), daily: dailyLimitOf(dailyLimitUsd), paid: [], signCtx: new AsyncLocalStorage(), client: null };
   // Registered once per set of tools, and only while a cap is set.
-  if (x402Client != null && capsSet(spend)) { guardClient(spend, x402Client); spend.guarded = true; }
+  if (x402Client != null && capsSet(spend)) { guardClient(spend, x402Client); spend.client = x402Client; }
   else if (payFetch && capsSet(spend)) quoteModeNotice();
   const base = String(baseUrl).replace(/\/$/, "");
   const getJSON = async (path) => {
@@ -303,10 +293,10 @@ function allowanceOf(spend, ctx = null) {
 }
 
 /** The call's one ledger entry, set to what it signed plus what it is signing
- *  now (so a call running beside it sees that amount as spent); dropped while
- *  it holds nothing. */
+ *  now (so a call running beside it sees that amount as spent), else to the
+ *  quote its payment fetch was let run at; dropped while it holds nothing. */
 function setEntry(spend, ctx) {
-  const usd = usd9(ctx.signedUsd + ctx.pendingUsd);
+  const usd = usd9(ctx.signedUsd + ctx.pendingUsd || ctx.quotedUsd);
   if (usd > 0) {
     if (!ctx.entry) { ctx.entry = { at: Date.now(), usd }; spend.paid.push(ctx.entry); }
     ctx.entry.usd = usd;
@@ -342,6 +332,12 @@ function guardClient(spend, client) {
       setEntry(spend, ctx);
       ctx.refusal = { ...detail, limit: allowanceOf(spend, ctx).limit, signedUsd: ctx.signedUsd };
     },
+  });
+  // Runs after the guard's own policy: an accept is left to sign.
+  client.registerPolicy((_version, accepts) => {
+    const ctx = ctxOf();
+    if (ctx && accepts.length) ctx.selectable = true;
+    return accepts;
   });
   client.onAfterPaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
     const ctx = ctxOf();
@@ -386,9 +382,6 @@ export const TEMPO_DOLLAR_TOKENS = Object.freeze(["0x20C000000000000000000000b95
 const TEMPO_CHAIN_IDS = new Set([4217, 42431]);
 const TEMPO_DECIMALS = 6;
 const MAX_CHALLENGE_HEADER = 65536;
-// The request header that asks an Agent402 server for the x402 offer alone
-// (`x402`): its 402 then carries no MPP challenge.
-const X402_ONLY_HEADER = "X-Payment-Offers";
 const TOKEN_CHAR = /[!#$%&'*+.^_`|~0-9A-Za-z-]/;
 
 /** The Payment challenges of a WWW-Authenticate header (MPP), as
@@ -396,7 +389,8 @@ const TOKEN_CHAR = /[!#$%&'*+.^_`|~0-9A-Za-z-]/;
  *  starts a challenge, name=value pairs (quoted or not) fill it. */
 function mppChallengesOf(header) {
   const s = typeof header === "string" ? header : "";
-  if (!s || s.length > MAX_CHALLENGE_HEADER) return [];
+  if (!s) return [];
+  if (s.length > MAX_CHALLENGE_HEADER) return [{}]; // not read: one option that cannot be priced
   const out = [];
   let cur = null;
   let i = 0;
@@ -457,7 +451,7 @@ export function mppChallengeUsd(challenge) {
  *  count that cannot, `total` the count of all. null when it names none. */
 async function quotedOptions(res) {
   const mpp = mppChallengesOf(res?.headers?.get?.("www-authenticate")).map(mppChallengeUsd);
-  const x = await quoted402(res);
+  const { q: x } = await read402(res);
   const priced = mpp.filter((u) => u != null);
   const total = (x ? x.total : 0) + mpp.length;
   if (!total) return null;
@@ -465,40 +459,40 @@ async function quotedOptions(res) {
   return { max: all.length ? Math.max(...all) : null, min: all.length ? Math.min(...all) : null, unknown: (x ? x.unknown : 0) + (mpp.length - priced.length), total };
 }
 
-/** The accepts array, at the top level or under the envelope keys sellers wrap it in. */
-function acceptsOf(obj) {
+/** The object that holds the accepts array: the one given, or one under the
+ *  envelope keys sellers wrap it in. */
+function envelopeOf(obj) {
   if (!obj || typeof obj !== "object") return null;
-  if (Array.isArray(obj.accepts) && obj.accepts.length) return obj.accepts;
+  if (Array.isArray(obj.accepts) && obj.accepts.length) return obj;
   for (const k of ["payment", "x402", "paymentRequired", "payment_required"]) {
     const nested = obj[k];
-    if (nested && typeof nested === "object" && Array.isArray(nested.accepts) && nested.accepts.length) return nested.accepts;
+    if (nested && typeof nested === "object" && Array.isArray(nested.accepts) && nested.accepts.length) return { x402Version: obj.x402Version, ...nested };
   }
   return null;
 }
 
-/** The accepts a 402 names and their USD values (quoteOf), read from the
- *  PAYMENT-REQUIRED header first, then the body. null when the 402 cannot be
- *  read or names no accepts. */
-async function quoted402(res) {
+/** The payment requirements a 402 names (`env`, null when it cannot be read or
+ *  names no accepts) and their USD values (`q`, quoteOf), read from the
+ *  PAYMENT-REQUIRED header first, then the body. */
+async function read402(res) {
   let env = null;
   const header = res?.headers?.get?.("payment-required");
   if (typeof header === "string" && header.trim()) {
-    try { const obj = JSON.parse(Buffer.from(header.trim(), "base64").toString("utf8")); env = acceptsOf(obj) ? obj : null; } catch { env = null; }
+    try { env = envelopeOf(JSON.parse(Buffer.from(header.trim(), "base64").toString("utf8"))); } catch { env = null; }
   }
   if (!env) {
-    let body = null;
-    try { body = await res.json(); } catch { body = null; }
-    env = acceptsOf(body) ? body : null;
+    try { env = envelopeOf(await res.json()); } catch { env = null; }
   }
-  const version = Number(env?.x402Version);
-  return quoteOf(acceptsOf(env), version === 1 || version === 2 ? version : undefined);
+  const version = env?.x402Version;
+  return { env, q: quoteOf(env?.accepts, version === 1 || version === 2 ? version : undefined) };
 }
 
 /** A capped paid call with no x402Client: the 402 the unpaid read drew is
  *  priced at its dearest payment option (the payment fetch may sign any of
  *  them), refused when an option cannot be priced or the quote is over what
- *  the caps leave, else counted against the caps before the payment fetch
- *  runs. The call keeps that one entry in the 24-hour ledger. */
+ *  the caps leave, else counted before the payment fetch runs. An over-cap or
+ *  unpriceable MPP challenge is refused on every call, whatever that fetch has
+ *  paid before. */
 async function quotedPaidCall({ slug, pre, send, payFetch, spend }) {
   const q = await quotedOptions(pre);
   const limit = spend.maxPerCall != null ? "maxPerCallUsd" : "dailyLimitUsd";
@@ -510,11 +504,87 @@ async function quotedPaidCall({ slug, pre, send, payFetch, spend }) {
   if (q.max > a.cap + 1e-9) {
     throw spendingLimitError(`refusing to pay for "${slug}": its dearest payment option asks $${q.max}, over the $${a.cap} that ${a.limit} leaves. Nothing was paid.`, { limit: a.limit, slug, priceUsd: q.max, spent: a.spent, cap: a.cap });
   }
-  // Counted before the payment fetch runs, so a call beside it sees it spent.
-  spend.paid.push({ at: Date.now(), usd: usd9(q.max) });
-  const r = await send({}, payFetch);
+  return payThroughFetch({ slug, usd: q.max, send, payFetch, spend });
+}
+
+/** A paid call the caller's payment fetch makes: counted at the quote before
+ *  it runs, and at what the x402Client signed instead when it signed. */
+async function payThroughFetch({ slug, usd, send, payFetch, spend }) {
+  const ctx = { signedUsd: 0, pendingUsd: 0, quotedUsd: usd9(usd), entry: null, refusal: null };
+  setEntry(spend, ctx);
+  let r;
+  try {
+    r = await spend.signCtx.run(ctx, () => send({}, payFetch));
+  } catch (e) {
+    // The guard stopped it, or the x402Client's signature failed: nothing was paid.
+    if (ctx.refusal || ctx.selectable) ctx.quotedUsd = 0;
+    if (ctx.refusal) throw signingRefusal(slug, ctx.refusal, e);
+    throw e;
+  } finally {
+    ctx.pendingUsd = 0;
+    setEntry(spend, ctx);
+  }
   if (!r.ok) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
   return r.json();
+}
+
+/** A created payment payload as the request header its x402 version uses. */
+function paymentHeader(payload) {
+  const name = { 1: "X-PAYMENT", 2: "PAYMENT-SIGNATURE" }[payload?.x402Version];
+  if (!name) throw new Error(`Unsupported x402 version: ${payload?.x402Version}`);
+  return { [name]: Buffer.from(JSON.stringify(payload), "utf8").toString("base64") };
+}
+
+const decodedHeader = (r, ...names) => {
+  for (const n of names) {
+    try { const v = r.headers.get(n); if (v) return JSON.parse(Buffer.from(v, "base64").toString("utf8")); } catch { /* not readable */ }
+  }
+  return undefined;
+};
+
+/** Pay the 402 that was read (`env`) with the guarded x402Client and send the
+ *  request with the payment, the steps @x402/fetch takes: the client
+ *  extensions' own 402 hooks, one signed payment, and one fresh payment when a
+ *  payment-response hook reports recovery. Resolves with the response, or with
+ *  null when the client had nothing to sign and `fallBack` is set. */
+async function payWithClient({ slug, env, url, send, spend, fallBack }) {
+  const client = spend.client;
+  const ctx = { signedUsd: 0, pendingUsd: 0, quotedUsd: 0, entry: null, refusal: null, selectable: false };
+  const pay = async () => {
+    const payload = await client.createPaymentPayload(env);
+    return { payload, r: await send(paymentHeader(payload), undefined, { direct: true }) };
+  };
+  const recovered = async ({ payload, r }) => {
+    if (payload.x402Version !== 2 || typeof client.handlePaymentResponse !== "function") return false;
+    const settleResponse = decodedHeader(r, "PAYMENT-RESPONSE", "X-PAYMENT-RESPONSE");
+    const paymentRequired = !settleResponse && r.status === 402 ? decodedHeader(r, "PAYMENT-REQUIRED") : undefined;
+    const out = await client.handlePaymentResponse({ paymentPayload: payload, requirements: payload.accepted, ...(settleResponse ? { settleResponse } : {}), ...(paymentRequired ? { paymentRequired } : {}) });
+    return out?.recovered === true;
+  };
+  try {
+    return await spend.signCtx.run(ctx, async () => {
+      for (const ext of env.extensions && typeof client.getExtensions === "function" ? client.getExtensions() : []) {
+        const hook = ext.transportHooks?.http?.onPaymentRequired;
+        if (!hook || !(ext.key in env.extensions)) continue;
+        const out = await hook(env.extensions[ext.key], { paymentRequired: env, requestUrl: url });
+        if (!out?.headers) continue;
+        const r = await send(out.headers, undefined, { direct: true });
+        if (r.status !== 402) return r;
+        break;
+      }
+      let sent = await pay();
+      if (await recovered(sent)) { sent = await pay(); await recovered(sent); }
+      return sent.r;
+    });
+  } catch (e) {
+    if (fallBack && !ctx.selectable && ctx.signedUsd === 0) return null;
+    if (ctx.refusal) throw signingRefusal(slug, ctx.refusal, e);
+    throw e;
+  } finally {
+    // A payment held but never signed (its signer failed) counts for nothing.
+    ctx.pendingUsd = 0;
+    setEntry(spend, ctx);
+  }
 }
 
 // One-shot tool invocation: resolve the slug → call the route, auto-paying via
@@ -528,14 +598,14 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
 
   const idem = `a402lc-${createHash("sha256").update(`${slug}:${JSON.stringify(params)}:${Date.now()}:${Math.random()}`).digest("hex").slice(0, 24)}`;
   // `unpaid` marks the read that prices a 402 before the payment fetch runs:
-  // it carries no Idempotency-Key and, like a paid send, never follows a
-  // redirect.
-  const send = async (extraHeaders = {}, useFetch = fetchImpl, { unpaid = false } = {}) => {
+  // it carries no Idempotency-Key. `direct` marks a request of a call the
+  // x402Client pays here. Like a paid send, neither follows a redirect.
+  const send = async (extraHeaders = {}, useFetch = fetchImpl, { unpaid = false, direct = false } = {}) => {
     const headers = unpaid ? { "User-Agent": USER_AGENT, ...extraHeaders } : { "User-Agent": USER_AGENT, "Idempotency-Key": idem, ...extraHeaders };
     let url = `${base}${entry.path}`;
     // A request through the payment fetch never follows a redirect: followed,
     // it would pay another origin's 402 or carry a signature to another host.
-    const paid = unpaid || (Boolean(payFetch) && useFetch === payFetch);
+    const paid = unpaid || direct || (Boolean(payFetch) && useFetch === payFetch);
     const init = paid ? { method: entry.method, headers, redirect: "manual" } : { method: entry.method, headers };
     if (entry.method === "GET") {
       const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : String(v)])).toString();
@@ -565,83 +635,36 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
       if (!r.ok) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
       return r.json();
     }
-    // A cap is set: read the request unpaid first. A 2xx is the answer.
-    const pre = await send({}, fetchImpl, { unpaid: true });
+    // A cap is set: the request goes out unpaid first. A 2xx is the answer.
+    const own = typeof spend.client?.createPaymentPayload === "function";
+    const pre = await send({}, fetchImpl, own ? { direct: true } : { unpaid: true });
     if (pre.ok) return pre.json();
     if (pre.status !== 402) throw await responseError(`call "${slug}" failed: HTTP ${pre.status}`, pre);
-    // Without an x402Client the caps hold to what this 402 quotes.
-    if (!spend.guarded) return quotedPaidCall({ slug, pre, send, payFetch, spend });
-    // The guard on the x402Client sees only x402 accepts it signs. The 402's
-    // MPP challenges are priced here too: a payment fetch may pay one of them
-    // with no x402 signing at all.
+    if (!own) return quotedPaidCall({ slug, pre, send, payFetch, spend });
+    // The x402Client pays this very 402. Its MPP challenges matter only when
+    // it names nothing that client can sign inside the caps.
     const mpp = mppChallengesOf(pre.headers?.get?.("www-authenticate")).map(mppChallengeUsd);
-    const mppPriced = mpp.filter((u) => u != null);
-    const mppMax = mppPriced.length ? Math.max(...mppPriced) : null;
-    const q = await quoted402(pre);
+    const unpriced = mpp.filter((u) => u == null).length;
+    const mppMax = mpp.length && !unpriced ? Math.max(...mpp) : null;
+    const { env, q } = await read402(pre);
     const a = allowanceOf(spend);
     const limit = spend.maxPerCall != null ? "maxPerCallUsd" : "dailyLimitUsd";
-    const x402Fits = Boolean(q && q.min != null && q.min <= a.cap + 1e-9);
-    const mppFits = mpp.length > 0 && mppPriced.length === mpp.length && mppMax <= a.cap + 1e-9;
-    if (!x402Fits && !mppFits) {
-      if (mpp.length && !q) {
-        throw spendingLimitError(mppPriced.length < mpp.length
-          ? `refusing to pay for "${slug}": ${mpp.length - mppPriced.length} of the ${mpp.length} MPP challenges its 402 names cannot be priced from a known asset, and a spending cap is set. Nothing was paid.`
-          : `refusing to pay for "${slug}": its dearest MPP challenge asks $${mppMax}, over the $${a.cap} that ${a.limit} leaves. Nothing was paid.`, { limit: mppPriced.length < mpp.length ? limit : a.limit, slug, ...(mppPriced.length === mpp.length ? { priceUsd: mppMax, spent: a.spent, cap: a.cap } : {}) });
-      }
-      if (!q || q.min == null) {
-        throw spendingLimitError(`refusing to pay for "${slug}": its 402 ${q ? "names no payment option that can be priced from a known asset" : "names no payment option that can be read"}, and a spending cap is set. Nothing was paid.`, { limit, slug });
-      }
-      throw spendingLimitError(`refusing to pay for "${slug}": its cheapest payment option asks $${q.min}, over the $${a.cap} that ${a.limit} leaves. Nothing was paid.`, { limit: a.limit, slug, priceUsd: q.min, spent: a.spent, cap: a.cap });
-    }
-    // Only MPP fits: the x402Client cannot sign this payment, so the call is
-    // held to the 402's quote, as without an x402Client.
-    if (!x402Fits) {
-      spend.paid.push({ at: Date.now(), usd: usd9(mppMax) });
-      const r = await send({}, payFetch);
-      if (!r.ok) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
-      return r.json();
-    }
-    // An x402 accept fits but an MPP challenge does not (over the caps, or
-    // not priced): the paid request asks for the x402 offer alone
-    // (X-Payment-Offers: x402, which an Agent402 server honors), so the
-    // payment fetch has no MPP challenge to pay. The same request is read
-    // unpaid with that header first; a server that still offers such a
-    // challenge is refused before the payment fetch runs.
-    let paidHeaders = {};
-    if (mpp.length && !mppFits) {
-      paidHeaders = { [X402_ONLY_HEADER]: "x402" };
-      const again = await send(paidHeaders, fetchImpl, { unpaid: true });
-      if (again.ok) return again.json();
-      if (again.status !== 402) throw await responseError(`call "${slug}" failed: HTTP ${again.status}`, again);
-      const still = mppChallengesOf(again.headers?.get?.("www-authenticate")).map(mppChallengeUsd);
-      const left = allowanceOf(spend);
-      if (still.some((u) => u == null || u > left.cap + 1e-9)) {
-        const priced = still.filter((u) => u != null);
-        throw spendingLimitError(`refusing to pay for "${slug}": its 402 offers an MPP challenge ${priced.length < still.length ? "that cannot be priced from a known asset" : `asking $${Math.max(...priced)}, over the $${left.cap} that ${left.limit} leaves`}, and the server kept offering it when asked for the x402 offer alone (${X402_ONLY_HEADER}: x402), so the payment fetch could pay it outside the caps. Nothing was paid.`, { limit: left.limit, slug, ...(priced.length === still.length ? { priceUsd: Math.max(...priced), spent: left.spent, cap: left.cap } : {}) });
+    const readable = Boolean(q) && (env.x402Version === 1 || env.x402Version === 2);
+    const x402Fits = readable && q.min != null && q.min <= a.cap + 1e-9;
+    const mppFits = mppMax != null && mppMax <= a.cap + 1e-9;
+    if (x402Fits) {
+      const r = await payWithClient({ slug, env, url: pre.url || `${base}${entry.path}`, send, spend, fallBack: mppFits });
+      if (r) {
+        if (!r.ok) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
+        return r.json();
       }
     }
-    const ctx = { signedUsd: 0, pendingUsd: 0, entry: null, refusal: null };
-    let r;
-    try {
-      r = await spend.signCtx.run(ctx, () => send(paidHeaders, payFetch));
-    } catch (e) {
-      if (ctx.refusal) throw signingRefusal(slug, ctx.refusal, e);
-      throw e;
-    } finally {
-      // A payment held but never signed (its signer failed) counts for nothing.
-      ctx.pendingUsd = 0;
-      setEntry(spend, ctx);
-    }
-    if (ctx.refusal && !r.ok) throw signingRefusal(slug, ctx.refusal);
-    if (!r.ok) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
-    // Paid with no x402 signing by the guarded client: the payment fetch paid
-    // another way (an MPP challenge). It is booked at the dearest MPP
-    // challenge the 402 named (else its dearest x402 accept).
-    if (ctx.signedUsd === 0 && !ctx.refusal) {
-      const booked = mppMax ?? q?.max ?? null;
-      if (booked != null && booked > 0) spend.paid.push({ at: Date.now(), usd: usd9(booked) });
-    }
-    return r.json();
+    if (mppFits) return payThroughFetch({ slug, usd: mppMax, send, payFetch, spend });
+    const refuse = (why, fields) => { throw spendingLimitError(`refusing to pay for "${slug}": ${why}. Nothing was paid.`, { limit, slug, ...fields }); };
+    if (!readable && unpriced) refuse(`${unpriced} of the ${mpp.length} MPP challenges its 402 names cannot be priced from a known asset, and a spending cap is set`);
+    if (!readable && mppMax != null) refuse(`its dearest MPP challenge asks $${mppMax}, over the $${a.cap} that ${a.limit} leaves`, { limit: a.limit, priceUsd: mppMax, spent: a.spent, cap: a.cap });
+    if (!readable || q.min == null) refuse(`its 402 names no payment option that can be ${readable ? "priced from a known asset" : "read"}, and a spending cap is set`);
+    refuse(`its cheapest payment option asks $${q.min}, over the $${a.cap} that ${a.limit} leaves`, { limit: a.limit, priceUsd: q.min, spent: a.spent, cap: a.cap });
   }
 
   // Compute-payable tool: try unpaywalled first (FREE_MODE instance), fall back

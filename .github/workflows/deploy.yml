@@ -2634,7 +2634,8 @@ jobs:
           # Python adapter (agent402-structured-tools): requests-only keeps CI lean; the
           # test skips the langchain-native path gracefully without langchain-core,
           # so this locks the spec + free proof-of-work call behavior.
-          python3 -m pip install --quiet requests
+          # The x402 SDK is driven for real by both Python adapter tests (offline).
+          python3 -m pip install --quiet requests "x402==2.30.0"
           AGENT402_BASE_URL=http://127.0.0.1:3091 python3 adapters/langchain-py/test.py
           # Python GAME adapter (agent402-worker-functions): the SDK at the extra's exact
           # pin, wheels only (no build step runs); under CI the test fails without it.

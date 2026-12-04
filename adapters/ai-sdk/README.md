@@ -107,33 +107,29 @@ decimals hint in the challenge. A tool's catalog price is a floor (a route
 priced by its request body asks more), so the caps do not read it.
 
 **With `x402Client` (recommended), the caps hold to the amount signed.** Pass
-the @x402/core client your payment `fetch` wraps. A guard registered on that
-client once drops every payment option it cannot price or that asks more than
-the caps leave, aborts before signing when the selected one does, and checks
-the signed payload before it is sent. Every payment one call signs counts: if
-a seller answers the paid retry with another 402, the second payment is held to
-what the first left of `maxPerCallUsd` and of the 24-hour total, and the ledger
-keeps one entry per call at the running total it signed. The guard sees only x402
-payments, so the 402's MPP challenges are priced too: a 402 with MPP
-challenges and no x402 accepts is held to its quote, and a call paid with no
-x402 signing (an MPP challenge) is booked at its dearest MPP challenge. When an
-MPP challenge is over the caps (or cannot be priced) and an x402 accept fits,
-the call is read and paid with `X-Payment-Offers: x402`, which asks an Agent402
-server for the x402 offer alone; a server that still offers that challenge is
-refused before your payment `fetch` runs.
+the @x402/core client your payment `fetch` wraps. The adapter then pays over
+x402 itself: it sends the request through `fetchImpl`, reads that 402, has your
+client sign one payment option inside the caps and sends the request with it.
+The 402 that is priced is the one that is paid, and your payment `fetch` is not
+used, so no MPP charge is paid in that call. A guard on the client drops every
+option it cannot price or that asks more than the caps leave, and checks the
+signed payload before it is sent. To pay over MPP instead, leave `x402Client`
+out. Your `fetch` is still used for a 402 that offers nothing your client can
+sign inside the caps and whose MPP challenges fit them.
 
-**Without it, the caps hold to the amount the call's 402 quotes.** This is the
-mode for a plain payment `fetch`, or an `mppx` fetch paying over MPP. The quote
-is the dearest payment option the 402 names, x402 accepts and MPP challenges
-alike (an MPP challenge is priced from its method, chain and currency). A 402
-with an option that cannot be priced, or a quote over what the caps leave, is
-refused before your payment `fetch` runs; a quote that fits counts against the
-caps. A notice recommending `x402Client` is printed once per process.
+**When your payment `fetch` pays, the caps are checked against a quote.** That
+is every paid call without `x402Client`. The adapter first reads the request's
+402 unpaid and takes its dearest payment option, x402 accepts and MPP
+challenges alike. A 402 with an option that cannot be read or priced, or a
+quote over what the caps leave, is refused before your `fetch` runs; a quote
+that fits counts against the caps. Your `fetch` then sends its own request and
+pays what that one asks. The check is evidence about the request it read and
+cannot bound what a server asks of the next one, so use this mode with servers
+you trust. A notice recommending `x402Client` is printed once per process.
 
-While a cap is set, a paid call first sends the same request unpaid. A 2xx
-answer (a free-mode server) is used as is and nothing is paid. A 402 that names
-no payment option is refused before your payment `fetch` runs. A refusal throws
-an error with `code: "SPENDING_LIMIT"` and `limit` naming the cap.
+A 2xx answer to the unpaid request (a free-mode server) is used as is and
+nothing is paid. A refusal throws an error with `code: "SPENDING_LIMIT"` and
+`limit` naming the cap.
 
 A proof-of-work challenge above 28 bits (`MAX_POW_DIFFICULTY`) is refused
 before any work, and the search yields to the event loop while it runs.
