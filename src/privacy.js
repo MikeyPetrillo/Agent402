@@ -36,6 +36,7 @@ import { solanaActivityStoreEnabled, solanaActivityMaxWallets, SOLANA_ACTIVITY_K
 import { evmActivityStoreEnabled, evmActivityMaxWallets, EVM_ACTIVITY_KEEP_DAYS } from "./evm-activity-store.js";
 import { oneHopPublicBounds } from "./sanctions-screen.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
+import { providerRegionsEnabled } from "./provider-regions.js";
 import { endedRecordRetentionPublic, offerRetentionPublic } from "./mpp-subscription-retention.js";
 import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
 import { BREACH_NOTICE_SENTENCE } from "./breach-notice.js";
@@ -88,6 +89,8 @@ export function privacyPage(baseUrl) {
   // The region block (src/sanctioned-regions.js): the location sentences
   // follow the same switch /terms reads.
   const geoBlockOn = sanctionsGeoBlockEnabled();
+  // The places OpenAI or Anthropic does not serve (src/provider-regions.js).
+  const modelRegions = providerRegionsEnabled();
   // Job and task results, and the funding screen's bounds, as the server runs
   // them (src/mcp-tasks.js, src/sanctions-screen.js).
   const jobs = taskRetentionPublic();
@@ -149,7 +152,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-04.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-05.</p>
 <!--lg-top-->
 </section>
 
@@ -319,11 +322,11 @@ so every claim below is verifiable in code.</p>
   raises its limit on unpaid price quotes (one hour at most), and on the demand board (combined with the day).
   Requests reach our server through Cloudflare, which adds headers locating the visitor from the IP address
   (country, region, city and approximate coordinates); we read only ${geoBlockOn ? `the country and the region, in memory, to
-  refuse requests from the countries and regions we do not serve (see the terms) and, for the analytics choice
+  refuse requests from the countries and regions we do not serve (see the terms)${modelRegions ? ", to leave out an AI model its provider does not offer there" : ""} and, for the analytics choice
   above, the country, and we do not store or log any of them, with one exception: a request refused from a region
   under U.S. sanctions that carried a payment keeps the country or region code as the reason it was refused, in an
   hourly count, or, when it named a transfer already sent whose sender the chain shows, with that sender (see
-  Retention).` : `the country, in memory, for the analytics choice above, and we do not store or log it.`}
+  Retention).` : modelRegions ? "the country and the region, in memory, to leave out an AI model its provider does not offer there and, for the analytics choice above, the country, and we do not store or log them." : "the country, in memory, for the analytics choice above, and we do not store or log it."}
   The tollbooth waitlist form is closed, and every record it collected has been deleted from our
   database; those records were never part of our offsite backups.</li>
   <li><b>AI gateway inputs.</b> Prompts and inputs sent to the <code>/v1</code> endpoints (chat in the
