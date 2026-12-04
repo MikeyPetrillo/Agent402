@@ -85,7 +85,7 @@ export function normLinkedInInput(input) {
  *  charged), never a half-article. Exported for tests. */
 export function parseArticleJson(text) {
   let j;
-  try { j = JSON.parse(String(text || "").replace(/^```(?:json)?\s*|\s*```$/g, "")); } catch { throw bad(`Article synthesis returned malformed JSON.${notChargedHere()} Please retry.`, 502); }
+  try { j = JSON.parse(String(text || "").replace(/^```(?:json)?\s*|```$/g, "")); } catch { throw bad(`Article synthesis returned malformed JSON.${notChargedHere()} Please retry.`, 502); }
   const arr = (v, n) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim()).map((x) => noEmDash(x.trim())).slice(0, n) : []);
   const headlines = arr(j.headlines, 3).map((h) => h.slice(0, LINKEDIN_LIMITS.headlineChars));
   const body = noEmDash(String(j.body_markdown || "").trim());

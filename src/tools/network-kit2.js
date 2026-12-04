@@ -444,7 +444,7 @@ const TECH_SIGNATURES = [
   { category: "framework", name: "Remix",    html: /window\.__remixContext|\/build\/_assets\//i },
   { category: "framework", name: "Astro",    html: /astro-island|<astro-/i },
   { category: "framework", name: "React",    html: /data-reactroot|data-reactid/i },
-  { category: "framework", name: "Vue.js",   html: /id=["']app["'][^>]*data-v-app|__vue__/i },
+  { category: "framework", name: "Vue.js",   html: /id=["']app["'][^>]{0,500}data-v-app|__vue__/i },
   { category: "framework", name: "Angular",  html: /ng-version=|ng-app=/i },
   // CMS / generator
   { category: "cms", name: "WordPress",      html: /\/wp-content\/|\/wp-includes\//i },

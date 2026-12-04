@@ -11,6 +11,7 @@
 // out — the handlers below only differ in path + result shape.
 
 import { markUntrusted } from "./provenance.js";
+import { withoutElements, withoutNestedTags } from "../linear-text.js";
 import { vendorRate } from "../upstream-costs.js";
 import { wantsShare, reserveShare, prepareShare, answerShareEnabled, SHARE_TTL_DAYS } from "../answer-share.js";
 // The share option is offered only while its switch is on (read at boot, as the catalog is built).
@@ -152,7 +153,7 @@ function domainList(raw, field) {
   const out = [];
   for (const v of list) {
     if (typeof v !== "string") throw bad(`"${field}" must be a list of hostnames`);
-    const h = v.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^\*\./, "").replace(/\/+$/, "");
+    const h = v.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^\*\./, "").replace(/(?<!\/)\/+$/, "");
     if (!h) continue;
     if (!HOST_RE.test(h)) throw bad(`"${field}" entry ${JSON.stringify(v.slice(0, 80))} is not a hostname (send e.g. "example.com"; paths are not supported)`);
     if (!out.includes(h)) out.push(h);
@@ -273,7 +274,9 @@ function parseAnswer(raw) {
   const citations = [];
   let answer = "";
   let last = 0;
-  for (const m of raw.matchAll(/<citation>([\s\S]*?)<\/citation>/g)) {
+  // No citation starts after the last closing tag.
+  const cited = raw.slice(0, raw.lastIndexOf("</citation>") + 11);
+  for (const m of cited.matchAll(/<citation>([\s\S]*?)<\/citation>/g)) {
     answer += raw.slice(last, m.index);
     try {
       const c = JSON.parse(m[1]);
@@ -288,10 +291,7 @@ function parseAnswer(raw) {
   }
   answer += raw.slice(last);
   // Strip remaining structural tags Brave emits inside the content stream.
-  answer = answer
-    .replace(/<usage>[\s\S]*?<\/usage>/g, "")
-    .replace(/<enum_item>[\s\S]*?<\/enum_item>/g, "")
-    .trim();
+  answer = withoutElements(answer, ["usage", "enum_item"], "").trim();
   // De-dupe citations by URL (Brave can repeat the same source across paras).
   const seen = new Set();
   const unique = citations.filter((c) => {
@@ -358,7 +358,7 @@ export function cleanSnippet(v) {
   // Decode first, then strip anything tag-shaped until none is left, so an
   // escaped tag in a snippet can never come back out as markup.
   let t = v.replace(/&(#39|#x27|amp|lt|gt|quot|apos|nbsp);/g, (_m, e) => SNIPPET_ENTITIES[e]);
-  for (let prev = ""; prev !== t; ) { prev = t; t = t.replace(/<\/?[a-z][^<>]*>/gi, ""); }
+  t = withoutNestedTags(t);
   return t.replace(/\s+/g, " ").trim();
 }
 

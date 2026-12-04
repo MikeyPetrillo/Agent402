@@ -1729,7 +1729,7 @@ const validationTools = [
     },
     handler: async (input) => {
       const email = need(input, "email").trim();
-      const syntaxValid = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && email.length <= 254;
+      const syntaxValid = email.length <= 254 && /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]{2,}$/.test(email);
       const domain = syntaxValid ? email.split("@")[1].toLowerCase() : null;
       let mxRecords = [];
       // The name the filter judged (its canonical form) is the name asked
@@ -2076,7 +2076,7 @@ export function parseRobots(text) {
   const groups = [];
   let current = null;
   for (const raw of text.split("\n").slice(0, 5000)) {
-    const line = raw.replace(/#.*$/, "").trim();
+    const line = raw.split("#", 1)[0].trim();
     const m = line.match(/^([A-Za-z-]+)\s*:\s*(.*)$/);
     if (!m) continue;
     const key = m[1].toLowerCase();

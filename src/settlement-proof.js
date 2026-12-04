@@ -87,7 +87,7 @@ export function provenByChain({ sellers, merchants, network = "eip155:8453" } = 
   // /status follow. Sellers on a shared address are not blocked - they simply
   // have to earn proven-ness through a source that CAN attribute delivery.
   const claimants = new Map(); // addr -> Set(origin)
-  const normOrigin = (s) => (typeof s?.origin === "string" ? s.origin.replace(/\/+$/, "").toLowerCase() : "");
+  const normOrigin = (s) => (typeof s?.origin === "string" ? s.origin.replace(/(?<!\/)\/+$/, "").toLowerCase() : "");
   for (const s of Array.isArray(sellers) ? sellers : []) {
     const origin = normOrigin(s);
     const payTo = origin ? baseNetworkPayTo(s, network) : null;
@@ -151,7 +151,7 @@ export function chainJoinEffect({ sellers, merchants, published = 12, steps = [1
 export function sharedPayToClaims({ sellers, network = "eip155:8453" } = {}) {
   const claimants = new Map();
   for (const s of Array.isArray(sellers) ? sellers : []) {
-    const origin = typeof s?.origin === "string" ? s.origin.replace(/\/+$/, "").toLowerCase() : "";
+    const origin = typeof s?.origin === "string" ? s.origin.replace(/(?<!\/)\/+$/, "").toLowerCase() : "";
     const payTo = origin ? baseNetworkPayTo(s, network) : null;
     if (!payTo) continue;
     if (!claimants.has(payTo)) claimants.set(payTo, new Set());

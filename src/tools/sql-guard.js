@@ -175,16 +175,19 @@ export const RISK_CATALOGUE = {
   "unterminated-literal": { severity: "block", why: "an unterminated string or comment means the statement does not parse as submitted" },
 };
 
+// True when `b` matches somewhere after the first match of `a`.
+const then = (a, b) => ({ test: (s) => { const m = a.exec(s); return Boolean(m) && b.test(s.slice(m.index + m[0].length)); } });
+const oneOf = (...res) => ({ test: (s) => res.some((re) => re.test(s)) });
 const RE = {
   where: /\bWHERE\b/,
   tautology: /\bWHERE\b[\s(]*(1\s*=\s*1|TRUE\b|'?1'?\s*=\s*'?1'?)|\bOR\s+1\s*=\s*1\b|\bOR\s+TRUE\b/,
   dropObject: /\bDROP\s+(TABLE|DATABASE|SCHEMA|TABLESPACE|VIEW|MATERIALIZED\s+VIEW|INDEX|SEQUENCE|TYPE|FUNCTION|TRIGGER)\b/,
   dropColumn: /\bDROP\s+(COLUMN\b|CONSTRAINT\b)/,
   truncate: /^\s*TRUNCATE\b/,
-  copyProgram: /\bCOPY\b[\s\S]*\bFROM\s+PROGRAM\b|\bCOPY\b[\s\S]*\bTO\s+PROGRAM\b/,
+  copyProgram: then(/\bCOPY\b/, /\b(?:FROM|TO)\s+PROGRAM\b/),
   privilege: /^\s*(GRANT|REVOKE)\b|\b(CREATE|ALTER|DROP)\s+(ROLE|USER|GROUP)\b|\bWITH\s+SUPERUSER\b/,
-  replicationRole: /\bSET\b[\s\S]*\bSESSION_REPLICATION_ROLE\b/,
-  disableTrigger: /\b(DISABLE|ENABLE\s+REPLICA)\s+TRIGGER\b|\bALTER\s+TABLE\b[\s\S]*\bNOT\s+VALID\b|\bDROP\s+CONSTRAINT\b/,
+  replicationRole: then(/\bSET\b/, /\bSESSION_REPLICATION_ROLE\b/),
+  disableTrigger: oneOf(/\b(DISABLE|ENABLE\s+REPLICA)\s+TRIGGER\b|\bDROP\s+CONSTRAINT\b/, then(/\bALTER\s+TABLE\b/, /\bNOT\s+VALID\b/)),
   systemCatalog: /\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"?(PG_CATALOG|INFORMATION_SCHEMA)"?\./,
 };
 

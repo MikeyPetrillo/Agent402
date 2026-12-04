@@ -323,7 +323,7 @@ export function decide(eligible, judgment) {
 // ---------------------------------------------------------------------------
 // Is a 200 the route working, or an error page served with 200? A structural
 // check settles most bodies; an ambiguous JSON body is judged. Unsure is not free.
-const ERROR_WORDS = /\b(missing|required|unauthori[sz]ed|forbidden|invalid|not allowed|denied|must (?:include|provide|supply)|api[_ -]?key|x-[a-z-]+ header|error)\b/i;
+const ERROR_WORDS = /\b(missing|required|unauthori[sz]ed|forbidden|invalid|not allowed|denied|must (?:include|provide|supply)|api[_ -]?key|x-[a-z-]{1,64} header|error)\b/i;
 
 export function freeBodyByStructure(body, contentType = "") {
   const text = String(body || "").trim();

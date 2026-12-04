@@ -36,7 +36,7 @@ export const ALERT_KINDS = Object.freeze({
 });
 
 const DAY = 24 * 60 * 60_000;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/;
 const MAX_EMAIL = 320;
 const MAX_TARGET = 200;
 export const MAX_PER_EMAIL = 5;       // active + pending alerts one address may hold

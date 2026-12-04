@@ -78,7 +78,7 @@ const fmtPct = (n) => (n == null ? "?" : `${n.toFixed(2)}%`);
 // they'd be labeled a large "wallet", misreading burned supply as concentration risk.
 function isBurn(a) {
   const s = String(a || "").toLowerCase().replace(/^0x/, "");
-  return /^0{40}$/.test(s) || /^0*0*dead$/.test(s) || /0{6,}dead$/.test(s) || s === "000000000000000000000000000000000000dead";
+  return /^0{40}$/.test(s) || /^0*dead$/.test(s) || /0{6}dead$/.test(s) || s === "000000000000000000000000000000000000dead";
 }
 const holderType = (r) => (r.burn ? "burn/dead" : r.isContract ? "contract" : "EOA");
 /** The probe's reason a fact is null, or null. */

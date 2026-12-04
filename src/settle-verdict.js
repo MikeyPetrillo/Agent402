@@ -20,6 +20,8 @@
 // (src/robinhood-outage.js), with a used authorization (isUsedAuthorizationReason)
 // never a verdict there: the read finds the transfer that used it.
 
+// A reason is a code or a sentence; the rest of a longer text is not read.
+const REASON_READ_MAX = 4000;
 const CODE = /^[a-z0-9_.:-]+$/i;
 const NOT_THE_BUYER = /\bgas\b|\bfees?\b|fee ?payer|\brelayer\b|\bsigners?\b/i;
 const USED_PROSE = [
@@ -37,7 +39,7 @@ const PROSE_VERDICTS = [
 
 /** True when `reason` is a verdict CODE about the buyer's payment (words are not read). */
 export function isPaymentVerdictCode(reason) {
-  const r = String(reason || "").trim();
+  const r = String(reason || "").slice(0, REASON_READ_MAX).trim();
   if (!r) return false;
   if (r === "invalid_exact_evm_transaction_failed") return false;
   return /^invalid_/.test(r) || /insufficient_funds|unsupported_scheme|unsupported_network|invalid_payload/.test(r);
@@ -46,7 +48,7 @@ export function isPaymentVerdictCode(reason) {
 /** True when `reason` says the authorization or its nonce was already used
  *  (or canceled), as a code or in words. */
 export function isUsedAuthorizationReason(reason) {
-  const r = String(reason || "").trim();
+  const r = String(reason || "").slice(0, REASON_READ_MAX).trim();
   if (!r) return false;
   if (CODE.test(r)) return /(?:^|_)(?:nonce|authorization)_(?:already_)?used\b|already_used/i.test(r);
   return USED_PROSE.some((re) => re.test(r));
@@ -54,7 +56,7 @@ export function isUsedAuthorizationReason(reason) {
 
 /** True when `reason` (a settle refusal's errorReason) is a verdict about the buyer's payment. */
 export function isPaymentVerdictReason(reason) {
-  const r = String(reason || "").trim();
+  const r = String(reason || "").slice(0, REASON_READ_MAX).trim();
   if (!r) return false;
   if (r === "invalid_exact_evm_transaction_failed") return false;
   if (isPaymentVerdictCode(r)) return true;
@@ -85,7 +87,7 @@ const SETTLE_BUYER_EXTRA = /^(?:insufficient_(?:funds|balance)|duplicate_authori
 /** True when a failed settle's `errorReason` is a definite verdict on the
  *  buyer's payment (see above): the one class the settle breaker counts. */
 export function isBuyerSettleVerdict(reason) {
-  const r = String(reason || "").trim();
+  const r = String(reason || "").slice(0, REASON_READ_MAX).trim();
   if (!r || !CODE.test(r)) return false;
   if (isUsedAuthorizationReason(r)) return true;
   if (SETTLE_NOT_BUYER.test(r)) return false;

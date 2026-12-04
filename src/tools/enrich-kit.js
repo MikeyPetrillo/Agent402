@@ -630,7 +630,7 @@ const ICON_DATAURI_MAX = 256 * 1024; // inline as data URI only up to here
 
 function parseDeclaredIcons(html, baseUrl) {
   const icons = [];
-  const linkTags = html.match(/<link\b[^>]*>/gi) || [];
+  const linkTags = html.slice(0, html.lastIndexOf(">") + 1).match(/<link\b[^>]*>/gi) || [];
   for (const tag of linkTags) {
     const attr = (name) => {
       const m = tag.match(new RegExp(`${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"));
@@ -666,7 +666,7 @@ function pickIcon(icons) {
   const byArea = (list) => {
     let best = null, bestArea = -1;
     for (const icon of list) {
-      const m = (icon.sizes || "").match(/(\d+)x(\d+)/i);
+      const m = (icon.sizes || "").match(/(?<!\d)(\d+)x(\d+)/i);
       const area = m ? parseInt(m[1], 10) * parseInt(m[2], 10) : 0;
       if (area > bestArea) { best = icon; bestArea = area; }
     }

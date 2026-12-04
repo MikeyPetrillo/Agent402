@@ -521,7 +521,7 @@ export async function createAwsMarketplaceGate({
     if (typeof s !== "string" || !s) return [];
     const lc = s.toLowerCase();
     const out = hostsLc.filter((h) => lc.includes(h));
-    if (pathSet.size) for (const m of lc.matchAll(PATH_TOKEN)) { const p = m[1].replace(/[.,;:]+$/, "").replace(/\/+$/, ""); if (pathSet.has(p)) out.push(p); }
+    if (pathSet.size) for (const m of lc.matchAll(PATH_TOKEN)) { const p = m[1].replace(/(?<![.,;:])[.,;:]+$/, "").replace(/(?<!\/)\/+$/, ""); if (pathSet.has(p)) out.push(p); }
     return out;
   };
   const notePointers = (s) => pointersIn(s).length > 0;

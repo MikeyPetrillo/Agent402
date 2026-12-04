@@ -128,7 +128,7 @@ export function scrubErrorMessage(message) {
   return s.replace(/\s+/g, " ").trim().slice(0, 200);
 }
 
-const CWD = (() => { try { return process.cwd().replace(/\\/g, "/").replace(/\/+$/, "") + "/"; } catch { return ""; } })();
+const CWD = (() => { try { return process.cwd().replace(/\\/g, "/").replace(/(?<!\/)\/+$/, "") + "/"; } catch { return ""; } })();
 function frameFile(raw) {
   let f = String(raw || "").replace(/^file:\/\//, "").replace(/\\/g, "/");
   const nm = f.lastIndexOf("node_modules/");

@@ -1155,6 +1155,13 @@ function outerLimit(code) {
   return null;
 }
 
+/** Where a query's final ";" starts (nothing but ";" and spaces follow it), or -1. */
+function finalSemicolon(code) {
+  let end = code.length;
+  while (end > 0 && /[\s;]/.test(code[end - 1])) end--;
+  return code.indexOf(";", end);
+}
+
 /** The query sent upstream with the row cap: a plain SELECT wrapped in an
  *  outer LIMIT; a query already at the service's subquery depth gets the cap
  *  in its own outer LIMIT instead (the number lowered, or a LIMIT appended),
@@ -1172,8 +1179,8 @@ export function cappedSql(sql, { wrap = null } = {}) {
   // own lines inside the wrapper, so a trailing line comment ends before ")".
   const raw = String(sql || "").trim();
   // Read on the masked query (a `;` inside a string is not the end).
-  const tail = /;[\s;]*$/.exec(sqlCode(raw));
-  const s = (tail ? raw.slice(0, tail.index) : raw).trim();
+  const tail = finalSemicolon(sqlCode(raw));
+  const s = (tail >= 0 ? raw.slice(0, tail) : raw).trim();
   const code = sqlNorm(s);
   const asWritten = { sql: s, capped: false, inner: s, limitTo: null, lineOffset: 0 };
   if (/^\s*with\b/i.test(code) || /\b(settings|format)\b/i.test(code)) return asWritten;
@@ -1263,8 +1270,8 @@ function outerKeyword(masked, re) {
 /** How a query is read one day at a time, or null when it is not split. */
 export function dayWindowPlan(sql, now = Date.now()) {
   const raw = String(sql || "").trim();
-  const tail = /;[\s;]*$/.exec(sqlCode(raw));
-  const s = (tail ? raw.slice(0, tail.index) : raw).trim();
+  const tail = finalSemicolon(sqlCode(raw));
+  const s = (tail >= 0 ? raw.slice(0, tail) : raw).trim();
   const norm = sqlNorm(s);
   const masked = sqlClauses(s);
   if (!/^select\b/i.test(norm) || subqueryDepth(s) > 0) return null;

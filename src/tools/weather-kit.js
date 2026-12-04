@@ -304,11 +304,11 @@ const placeCache = new Map(); // key -> { at, rows }
 // and a comma separates it from its qualifiers. Qualifiers are compared here
 // and never sent, so their trailing punctuation is dropped.
 const plainText = (s) => String(s ?? "").normalize("NFKC").replace(/\s+/gu, " ").trim();
-const plainName = (s) => s.replace(/[\s;:?]+$/u, "").trim();
-const plainQualifier = (s) => s.replace(/[\s.,;:!?]+$/u, "").trim();
+const plainName = (s) => s.replace(/(?<![\s;:?])[\s;:?]+$/u, "").trim();
+const plainQualifier = (s) => s.replace(/(?<![\s.,;:!?])[\s.,;:!?]+$/u, "").trim();
 // A sentence's closing "." or "!" after a name ("Paris."): tried only when
 // the name as given matched nothing.
-const withoutClosingMark = (s) => s.replace(/[\s.!]+$/u, "").trim();
+const withoutClosingMark = (s) => s.replace(/(?<![\s.!])[\s.!]+$/u, "").trim();
 export function _resetPlaceCache() { placeCache.clear(); }
 async function placeRows(params) {
   const key = [params.get("name").toLowerCase(), params.get("count"), params.get("language"), params.get("countryCode") ?? ""].join("\n");

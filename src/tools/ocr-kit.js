@@ -95,7 +95,7 @@ export function ocrLines(data) {
       if (Math.floor(mean) === Math.floor(confidence)) confidence = mean;
     }
     return {
-      text: (l.text ?? "").replace(/\s+$/g, ""),
+      text: (l.text ?? "").trimEnd(),
       confidence: confidence === null ? null : +confidence.toFixed(2),
       bbox,
     };
@@ -882,7 +882,7 @@ async function readImageText(i, req) {
   const data = await doRecognize(buf, lang, fmt, width * height, ocrCallerOf(req), req, heldBytes);
   const lines = ocrLines(data);
   return {
-    text: (data.text ?? "").replace(/\s+$/g, ""),
+    text: (data.text ?? "").trimEnd(),
     confidence: typeof data.confidence === "number" ? +data.confidence.toFixed(2) : null,
     lang,
     lineCount: lines.length,

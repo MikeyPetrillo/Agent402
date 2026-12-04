@@ -1387,12 +1387,12 @@ function locateOperation(spec, locator) {
 // so the curl string remains pasteable (the user can find/replace).
 function getBaseUrl(spec) {
   if (Array.isArray(spec.servers) && spec.servers[0] && typeof spec.servers[0].url === "string") {
-    return spec.servers[0].url.replace(/\/+$/, "");
+    return spec.servers[0].url.replace(/(?<!\/)\/+$/, "");
   }
   if (typeof spec.host === "string" && spec.host.trim()) {
     const scheme = (Array.isArray(spec.schemes) && spec.schemes[0]) || "https";
     const basePath = typeof spec.basePath === "string" ? spec.basePath : "";
-    return `${scheme}://${spec.host}${basePath}`.replace(/\/+$/, "");
+    return `${scheme}://${spec.host}${basePath}`.replace(/(?<!\/)\/+$/, "");
   }
   return "https://example.com";
 }

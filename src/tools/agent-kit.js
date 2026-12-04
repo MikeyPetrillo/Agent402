@@ -72,7 +72,7 @@ async function getEncoder(model = "gpt-4o") {
 // anyOf/allOf/oneOf/not, nullable. Keywords outside this set are ignored
 // (documented), never silently "passing" something it claims to check.
 const FORMATS = {
-  email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+  email: /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/,
   uri: /^[a-z][a-z0-9+.-]*:\/\/[^\s]+$/i,
   uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
   "date-time": /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/,

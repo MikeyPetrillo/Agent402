@@ -263,7 +263,7 @@ export function validBeforeIso(v) {
 
 /** The free refund lookup for one EVM transaction on this server, or null. */
 export function refundStatusUrlOf(origin, tx) {
-  const o = typeof origin === "string" ? origin.replace(/\/+$/, "") : "";
+  const o = typeof origin === "string" ? origin.replace(/(?<!\/)\/+$/, "") : "";
   return /^https?:\/\/[^\s/?#]+$/.test(o) && typeof tx === "string" && TX_HASH.test(tx) ? `${o}/api/refunds?tx=${tx.toLowerCase()}` : null;
 }
 
