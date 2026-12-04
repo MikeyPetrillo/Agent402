@@ -41,7 +41,7 @@ const SYSTEM_FUNCTION = new RegExp(`^(?:${[
 // Extension schedulers: each takes SQL to run later. (Not matched as f.g: schedule is an ordinary column name.)
 const SCHEDULER = /^(?:cron\..*|(?:.*\.)?(?:schedule|schedule_in_database|alter_job|add_job|run_job|create_job))$/;
 // Relations that hold credentials or the server's own files and connections.
-const SERVER_RELATION = /^pg_(?:authid|shadow|user_mappings?|hba_file_rules|ident_file_mappings|file_settings|subscription|replication_slots|shmem_allocations.*|backend_memory_contexts|config|stat_(?:ssl|gssapi|replication|replication_slots|wal_receiver|subscription))$/;
+const SERVER_RELATION = /^(?:_pg_user_mappings|user_mapping_options)$|^pg_(?:settings|stats(?:_ext(?:_exprs)?)?|statistic(?:_ext_data)?|authid|shadow|user_mappings?|hba_file_rules|ident_file_mappings|file_settings|subscription|replication_slots|shmem_allocations.*|backend_memory_contexts|config|stat_(?:ssl|gssapi|replication|replication_slots|wal_receiver|subscription))$/;
 
 // Statement nodes that are a risk by being there.
 const NODE_RISKS = new Map(Object.entries({
@@ -199,7 +199,7 @@ function judgeTree(root) {
         if (n.is_from && inCatalog(n.relation)) ids.add("system-catalog-write");
         break;
       case "RangeVar": case "relation":
-        if ((!n.schemaname || n.schemaname === "pg_catalog") && SERVER_RELATION.test(n.relname)) ids.add("server-access");
+        if ((!n.schemaname || /^(?:pg_catalog|information_schema)$/.test(n.schemaname)) && SERVER_RELATION.test(n.relname)) ids.add("server-access");
         break;
       case "CreateTableAsStmt": case "RefreshMatViewStmt": case "intoClause":
         creates = true;
@@ -215,6 +215,10 @@ function judgeTree(root) {
       case "FuncCall": {
         const name = n.funcname.at(-1).String.sval.toLowerCase();
         if (SYSTEM_FUNCTION.test(name) || SCHEDULER.test(n.funcname.map((f) => f.String.sval.toLowerCase()).join("."))) ids.add("server-access");
+        if (name === "current_setting") {
+          const setting = plain(n.args?.[0]);
+          if (typeof setting !== "string" || setting.toLowerCase() === "primary_conninfo") ids.add("server-access");
+        }
         if (name === "set_config") {
           const arg = (key, at) => plain(n.args?.find((a) => a.NamedArgExpr?.name === key) ?? (n.args?.[at]?.NamedArgExpr ? undefined : n.args?.[at]));
           const risk = settingRisk(arg("setting_name", 0), arg("new_value", 1));
@@ -227,6 +231,9 @@ function judgeTree(root) {
         break;
       case "A_Indirection": // so can (x).g
         if (n.indirection.some((i) => SYSTEM_FUNCTION.test(i.String?.sval))) ids.add("server-access");
+        break;
+      case "VariableShowStmt": // ALL shows every setting
+        if (/^(?:all|primary_conninfo)$/i.test(n.name)) ids.add("server-access");
         break;
       case "DiscardStmt": // ALL also resets the role
         if (n.target === "DISCARD_ALL") ids.add("privilege-change");
