@@ -168,8 +168,7 @@ Payments:
 
 ### 2026-12-02 (Signed offers)
 Payments:
-- On a server that sets `OFFER_SIGNING_KEY`, every 402 that carries
-  PAYMENT-REQUIRED also carries `Agent402-Offer`, a signed record of the quote
+- On a server that sets `OFFER_SIGNING_KEY`, a 402 that carries PAYMENT-REQUIRED and has room in its headers also carries `Agent402-Offer`, a signed record of the quote
   (the resource, the method, issue and expiry times, and one digest per accept
   over its scheme, network, asset, payTo and amount); the 402's other headers
   and its body are unchanged.
