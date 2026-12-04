@@ -1349,7 +1349,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               const paidTo = paid.paidTo || signedPurchase?.payTo || null;
               const verdict = await absorbUselessAnswer({
                 seller: ext.seller, payTo: paidTo, payer: await provenPayer(req), usd: spentUsd, why,
-                evidence: guaranteeEvidence({ ext, chain, paidTo, inbound: paid.sellerInbound }),
+                evidence: guaranteeEvidence({ ext, chain, paidTo }),
               });
               traceStep(req, "useless", { origin: ext.seller, why, absorbed: verdict.absorbed, rule: verdict.rule });
               if (verdict.absorbed) {

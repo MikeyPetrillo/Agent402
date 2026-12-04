@@ -11,7 +11,8 @@
 // An answer is absorbed only when every one of these holds, and is otherwise
 // delivered and charged as before (nobody is ever refused for it):
 //   - the seller was proven, at the wallet this payment names, by payments
-//     that are not the router's own (guaranteeEvidence);
+//     that are not the router's own (guaranteeEvidence), or, where the chain
+//     offers only a count, by MIN_OTHER_BUYERS other buyers' settled sales;
 //   - its price is at most DELIVERY_GUARANTEE_ANSWER_MAX_USD;
 //   - what was absorbed in the last 24 hours plus this price stays inside the
 //     limit for the service, for the seller's host, for the wallet paid and
@@ -31,7 +32,9 @@
 //     the final response proves the settlement (src/server.js). A settlement
 //     counts once, whatever number of sales name it.
 //   - A sale counts after FUND_WAIT_MS, and not at all once a debt for its
-//     payment is on the refund ledger (uncreditSale), in either order. A debt
+//     payment is on the refund ledger (uncreditSale), in either order. A Tempo
+//     push transfer names its own hash, so its debt reaches only the sale of the
+//     sender the chain proved, and one refused first and then served counts. A debt
 //     booked after the sale moved into its totals (SALES_KEPT_MS, or a day when
 //     room is made) no longer finds it.
 //   - The recent sales have room for everybody: a buyer and a seller each have a
@@ -59,7 +62,7 @@ import { dirname } from "node:path";
 import { SKIP_UPDATE, createJsonDocument } from "./json-document.js";
 import { ensurePrivateDir, privateLockSync } from "./private-file.js";
 import { isEvmBuyerChain } from "./evm-buyer-chains.js";
-import { routerPurchasesSnapshot } from "./router-purchases.js";
+import { isRouterCallSlug } from "./router-calls.js";
 
 const MICRO = 1_000_000;
 const DAY_MS = 24 * 3600_000;
@@ -80,9 +83,9 @@ const VOIDS_MAX = 1_000;
 const PAIRS_MAX = 2_000;
 const BUYERS_MAX = 2_000;
 const STORE_WAIT_MS = 2_000;
-// Payments into the seller's wallet that are not the router's own, on a chain
-// whose proof is a count read at that wallet.
-export const MIN_OTHER_PAYMENTS = 10;
+// How many other buyers must have bought from a seller within SALES_KEPT_MS where
+// the chain offers no other proof (guaranteeEvidence by_sales).
+const MIN_OTHER_BUYERS = 2;
 
 // A malformed or negative value reads as unset, never as a wider limit.
 function envNumber(name, dflt) {
@@ -117,26 +120,21 @@ const sellerKeyOf = (ref) => String(ref ?? "").trim().toLowerCase().replace(/\/+
 
 /**
  * Was this seller proven by somebody other than us, at the wallet this payment
- * names? Returns null when it was, else the reason it was not:
- *   unproven       the router paid it below the settlement floor
- *   no_evidence    no settlement history is bound to the wallet paid
- *   own_purchases  what is known of the wallet is, or may be, our own buying
+ * names? Returns null when it was, else:
+ *   unproven      the router paid it below the settlement floor
+ *   no_evidence   no settlement history is bound to the wallet paid
+ *   by_sales      the chain offers only a count of payments into the wallet,
+ *                 which is a floor for routing and no proof of who paid: the
+ *                 fund's own sales to other buyers decide (absorbUselessAnswer)
  * On an EVM chain the resolver's evidence wallets are net of the router's
- * purchases already (src/evidence-binding.js). On the others the proof is a
- * count of payments into the wallet, so the router's own are taken off it.
+ * purchases already (src/evidence-binding.js).
  */
-export function guaranteeEvidence({ ext = {}, chain, paidTo, inbound = null, purchases = routerPurchasesSnapshot } = {}) {
+export function guaranteeEvidence({ ext = {}, chain, paidTo } = {}) {
   if (ext.unproven) return "unproven";
   const wallet = exact(paidTo);
   if (!wallet) return "no_evidence";
-  if (isEvmBuyerChain(chain)) return Array.isArray(ext.evidenceWallets) && ext.evidenceWallets.some((w) => exact(w) === wallet) ? null : "no_evidence";
-  // Algorand's count belongs to the address the candidate was bound to; the
-  // Tempo and Solana counts are read at pay time, at the wallet paid.
-  const count = chain === "algorand" ? (exact(ext.provenPayTo) === wallet ? Number(ext.settled) : NaN) : Number(inbound ?? NaN);
-  if (!(count > 0)) return "no_evidence";
-  let own = 0;
-  try { for (const m of purchases().values()) own += Number(m.get(wallet)?.calls) || 0; } catch { return "own_purchases"; }
-  return count - own >= MIN_OTHER_PAYMENTS ? null : "own_purchases";
+  if (!isEvmBuyerChain(chain)) return "by_sales";
+  return Array.isArray(ext.evidenceWallets) && ext.evidenceWallets.some((w) => exact(w) === wallet) ? null : "no_evidence";
 }
 
 // ---- the state document -----------------------------------------------------
@@ -147,7 +145,8 @@ export function guaranteeEvidence({ ext = {}, chain, paidTo, inbound = null, pur
 //   buyers: { key: { e, a, t } }   the same for each buyer
 //   sales: [{ t, i, k, b, m }]     recent sales not in `e` yet: time, digest of
 //                                  the settlement, pair, buyer, micro-dollars earned
-//   voids: [[t, i]]                settlements owed back, whose sale never counts
+//   voids: [[t, i, b]]             settlements owed back, whose sale never counts
+//                                  (b: for this buyer only; empty for any)
 //   sellers: { key: { f: [[t, buyer digest]], g: [t], until } }
 //   days: { "YYYY-MM-DD": { absorbed, m, charged: { rule: n }, reasons: { class: n } } } }
 const FILE = process.env.DELIVERY_GUARANTEE_FILE || "/data/delivery-guarantee.json";
@@ -272,8 +271,10 @@ const settlementKey = (tx) => { const s = String(tx ?? "").trim(); return s ? di
  *   paidUsd  what the buyer paid, never more than `listUsd`: the paid figure can
  *            be read from the buyer's own header
  *   tx       the buyer's settlement; one counts once
+ *   claimedAt  when a Tempo push transfer was claimed for this run: a debt booked
+ *              for it before then was voided by the claim
  */
-export async function creditSettledSale({ run, payer, paidUsd, listUsd, tx, now = Date.now() } = {}) {
+export async function creditSettledSale({ run, payer, paidUsd, listUsd, tx, claimedAt = null, now = Date.now() } = {}) {
   if (!deliveryGuaranteeOn() || run?.kind !== "external" || run.delivered !== true || run.sellerPaid !== true || !hostOf(run.seller) || !exact(run.paidTo)) return false;
   const i = settlementKey(tx);
   const m = Math.floor(Math.min(Number(paidUsd), Number(listUsd)) * MICRO + 1e-6) - Math.ceil(Number(run.spentUsd) * MICRO - 1e-6);
@@ -282,7 +283,7 @@ export async function creditSettledSale({ run, payer, paidUsd, listUsd, tx, now 
   const r = await write((body) => {
     const b = body && typeof body === "object" ? body : {};
     const fund = fundOf(b, now);
-    if (fund.sales.some((s) => s.i === i) || fund.voids.some((v) => v[1] === i)) return SKIP_UPDATE;
+    if (fund.sales.some((s) => s.i === i) || fund.voids.some(([t, v, who]) => v === i && (!who || who === keys.b) && !(Number(claimedAt) > t))) return SKIP_UPDATE;
     makeRoom(fund, keys, now);
     for (const [set, f] of FUNDS) fund[set][keys[f]] = { e: 0, a: 0, ...fund[set][keys[f]], t: now };
     fund.sales.push({ t: now, i, ...keys, m });
@@ -293,20 +294,31 @@ export async function creditSettledSale({ run, payer, paidUsd, listUsd, tx, now 
 
 /** A buyer's payment that is owed back: its sale counts for nothing, whether it
  *  was recorded already or comes later. Tried again when the store did not take it. */
-export async function uncreditSale(tx, { now = Date.now(), waits = [5_000, 60_000, 600_000] } = {}) {
+export async function uncreditSale(tx, { payer = null, named = false, now = Date.now(), waits = [5_000, 60_000, 600_000] } = {}) {
   const i = settlementKey(tx);
-  if (!deliveryGuaranteeOn() || !i) return false;
+  // `named`: the buyer named this payment itself (a push transfer), so the debt is
+  // only about the sale of the buyer it was proven to come from.
+  if (!deliveryGuaranteeOn() || !i || (named && !exact(payer))) return false;
+  const who = named ? digest("buyer", exact(payer)) : "";
   const r = await write((body) => {
     const b = body && typeof body === "object" ? body : {};
     const fund = fundOf(b, now);
-    if (fund.voids.some((v) => v[1] === i)) return SKIP_UPDATE;
+    const gone = (s) => s.i === i && s.m >= 0 && (!who || s.b === who);
+    if (fund.voids.some((v) => v[1] === i && (v[2] || "") === who) && !fund.sales.some(gone)) return SKIP_UPDATE;
     // A sale made at a loss stays counted.
-    fund.sales = fund.sales.filter((s) => s.i !== i || s.m < 0);
-    fund.voids = [...fund.voids, [now, i]].slice(-VOIDS_MAX);
+    fund.sales = fund.sales.filter((s) => !gone(s));
+    fund.voids = [...fund.voids.filter((v) => v[1] !== i || (v[2] || "") !== who), [now, i, who]].slice(-VOIDS_MAX);
     return { ...tidied(b, now), ...fund };
   });
-  if (!r.ok && waits.length) setTimeout(() => { void uncreditSale(tx, { waits: waits.slice(1) }); }, waits[0]).unref?.();
+  if (!r.ok && waits.length) setTimeout(() => { void uncreditSale(tx, { payer, named, now, waits: waits.slice(1) }); }, waits[0]).unref?.();
   return r.ok;
+}
+
+/** A debt as the refund ledger books it (onRefundOwed). A Tempo one can rest on a
+ *  hash the buyer typed; any other names a settlement its receipt proved. */
+export async function uncreditOwedSale({ slug, tx, network, payer } = {}) {
+  if (!tx || (slug && !isRouterCallSlug(slug))) return false;
+  return uncreditSale(tx, { payer, named: /^(tempo|eip155:4217)$/.test(String(network)) });
 }
 
 /**
@@ -315,7 +327,7 @@ export async function uncreditSale(tx, { now = Date.now(), waits = [5_000, 60_00
  * Resolves { absorbed, rule }: `rule` names what left it to the buyer. Never
  * throws.
  *   usd       what the signed payment could move
- *   evidence  guaranteeEvidence's answer (null = proven by others)
+ *   evidence  guaranteeEvidence's answer
  */
 export async function absorbUselessAnswer({ seller, payTo, payer, usd, why, evidence = null, now = Date.now() } = {}) {
   try {
@@ -331,7 +343,8 @@ export async function absorbUselessAnswer({ seller, payTo, payer, usd, why, evid
       const rows = freshRows(b.rows, now);
       const fund = fundOf(b, now);
       const used = (k) => rows.reduce((s, x) => s + (!k || x[k] === row[k] ? x.m : 0), 0);
-      rule = evidence
+      const others = new Set(fund.sales.filter((s) => s.k === pair && s.b && s.b !== row.b && now - s.t >= FUND_WAIT_MS).map((s) => s.b)).size;
+      rule = (evidence === "by_sales" ? (others >= MIN_OTHER_BUYERS ? null : "no_evidence") : evidence)
         || (!(m > 0) || !payTo || !payer || !key ? "unattributed"
           : over(0, L.answerMaxUsd) ? "answer_limit"
             : over(used("b"), L.buyerDayUsd) ? "buyer_limit"

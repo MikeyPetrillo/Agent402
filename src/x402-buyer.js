@@ -1428,14 +1428,13 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
   // signing. sellerProof is injectable for offline tests; the default reads
   // mainnet. Non-Solana chains have their own gates (Base: settled/payers in
   // the resolver; Algorand: registry verifications; Tempo: payTempo's own).
-  let sellerInbound = null;
   if (chain === "solana") {
     const { assertProvenSolanaSeller, svmUnprovenAllowanceAtomic } = await import("./solana-buyer.js");
     // `allowUnproven` is set by route-execute only for a candidate the
     // resolver admitted under the unproven allowance (after every proven
     // candidate was exhausted); the gate then accepts a thin history when the
     // quote is within that allowance, and still refuses an unreadable chain.
-    sellerInbound = await (sellerProof || assertProvenSolanaSeller)(payable.payTo, allowUnproven
+    await (sellerProof || assertProvenSolanaSeller)(payable.payTo, allowUnproven
       ? { allowUnprovenUpToAtomic: svmUnprovenAllowanceAtomic(), quotedAtomic }
       : {});
   }
@@ -2027,8 +2026,6 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
       receipt: { transaction: tx, network: net },
       // The address the signed payment names, for the caller's own records.
       paidTo: payable.payTo,
-      // Recent payments into that wallet, as the Solana proof above read them.
-      ...(Number.isFinite(sellerInbound) ? { sellerInbound } : {}),
       // The payment-identifier id it was sent with, when the seller declared one.
       ...(paymentId ? { paymentId } : {}),
     };

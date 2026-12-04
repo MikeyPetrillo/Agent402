@@ -54,7 +54,7 @@ export async function runGuaranteeStoreCases({ ok, clear }) {
   await begin();
   ok((await absorb(one())).absorbed === true, "a proven seller's useless answer inside every limit is absorbed");
   ok((await absorb(one({ usd: 0.051, seller: "https://s9.example", payTo: W(9), payer: "p9" }))).rule === "answer_limit", "one answer over the per-answer ceiling is left to the buyer");
-  for (const evidence of ["unproven", "no_evidence", "own_purchases"]) ok((await absorb(fresh(evidence, { evidence }))).rule === evidence, `a seller that is ${evidence} is never absorbed`);
+  for (const evidence of ["unproven", "no_evidence"]) ok((await absorb(fresh(evidence, { evidence }))).rule === evidence, `a seller that is ${evidence} is never absorbed`);
   for (const gone of ["payTo", "payer"]) ok((await absorb(fresh(gone, { [gone]: null }))).rule === "unattributed", `an answer with no ${gone} is never absorbed`);
   ok((await absorb(fresh("nan", { usd: NaN }))).rule === "unattributed" && (await absorb(fresh("neg", { usd: -1 }))).rule === "unattributed", "nor one whose price is not a figure over zero");
 
@@ -125,6 +125,37 @@ export async function runGuaranteeStoreCases({ ok, clear }) {
   ok((await fund()).earnedUsd === 0, "a sale whose payment is owed back counts for nothing");
   await G.uncreditSale("0x3");
   ok((await credit({}, "0x3")) === false, "also when the debt was booked before the sale");
+  // A push transfer's debt names a hash the sender typed.
+  await begin();
+  await credit({}, "0x5");
+  const debt = (over) => G.uncreditOwedSale({ slug: "route-execute", tx: "0x5", network: "tempo", payer: null, ...over });
+  await debt(); await debt({ payer: "0x" + "cc".repeat(20) }); await debt({ slug: "weather", payer: one().payer });
+  ok((await fund()).earnedUsd === 0.006, "as the ledger books it: a Tempo debt with no proven sender, another sender's, or another route's takes no sale off");
+  await debt({ network: "base" });
+  ok((await fund()).earnedUsd === 0, "control: a debt its receipt proved does");
+  const mark = (tx, payer, now) => G.uncreditSale(tx, { named: true, payer, ...(now ? { now } : {}) });
+  await begin();
+  await credit({}, "0x5");
+  await mark("0x5", null); await mark("0x5", "0x" + "cc".repeat(20));
+  ok((await fund()).earnedUsd === 0.006, "a debt for a payment somebody else made leaves the sale as it is");
+  await mark("0x6", "0x" + "cc".repeat(20));
+  ok(await credit({}, "0x6"), "also when that debt was booked first");
+  await mark("0x5", one().payer);
+  ok((await fund()).earnedUsd === 0.006, "control: the sender's own debt takes its sale off");
+  await begin();
+  const refusedAt = Date.now() - 10_000;
+  await mark("0x7", one().payer, refusedAt);
+  ok((await credit({}, "0x7")) === false && (await credit({ claimedAt: refusedAt - 1 }, "0x7")) === false && (await credit({ claimedAt: refusedAt + 1 }, "0x7")) === true, "a transfer refused first and served after counts; one owed back during its run does not");
+  // Two other buyers, where the chain proves none.
+  await begin();
+  await fundSeller(one(), 1);
+  await fundSeller(one({ payer: "other-1" }), 1);
+  ok((await raw(one({ evidence: "by_sales" }))).rule === "no_evidence", "by_sales: one other buyer is not enough, nor does the buyer itself count");
+  await fundSeller(one({ payer: "other-2" }), 1, { now: Date.now() });
+  ok((await raw(one({ evidence: "by_sales" }))).rule === "no_evidence", "by_sales: nor one whose purchase is not an hour old");
+  await fundSeller(one({ payer: "other-2" }), 1);
+  ok((await raw(one({ evidence: "by_sales" }))).absorbed, "by_sales: two are");
+  await begin();
   ok((await credit({ paidUsd: 0.001 }, "0x4")) && (await fund()).earnedUsd === -0.003, "a sale made at a loss counts against the seller");
 
   // Nobody takes everybody's room in the recent sales.
