@@ -448,7 +448,17 @@ export function createPriceWebhooks({
     return (await store(input, { ...opts, deferred: false })).answer;
   }
 
-  async function store(input, { known = null, registrant = null, deferred = false } = {}) {
+  // Registrations between their first check and their write, per owner: several
+  // sent at once are counted together, so only as many as there is room for read.
+  const preparing = new Map();
+  async function store(input, opts = {}) {
+    const held = { owner: null };
+    try { return await storeOnce(input, opts, held); }
+    finally {
+      if (held.owner) { const n = preparing.get(held.owner) - 1; if (n > 0) preparing.set(held.owner, n); else preparing.delete(held.owner); }
+    }
+  }
+  async function storeOnce(input, { known = null, registrant = null, deferred = false }, preparingAs) {
     const key = signingKeyOf(env);
     const target = parseTarget(input?.url);
     let fields = kind.fields(input, known);
@@ -475,11 +485,12 @@ export function createPriceWebhooks({
       const held = await doc.read({ quiet: true });
       const t = now();
       const subs = held?.ok ? Object.values(bodyOf(held.body).subs).filter((x) => x && !(x.exp <= t) && !(x.pending && x.pending <= t)) : [];
-      const first = owner && subs.filter((x) => x.owner === owner).length >= cap ? overOwnCap() : kind.once && subs.length >= hard ? storeFull() : null;
+      const first = owner && subs.filter((x) => x.owner === owner).length + (preparing.get(owner) || 0) >= cap ? overOwnCap() : kind.once && subs.length >= hard ? storeFull() : null;
       if (first) {
         if (first.own) counts.refusedOwn++; else counts.refusedFull++;
         throw first;
       }
+      if (owner) { preparing.set(owner, (preparing.get(owner) || 0) + 1); preparingAs.owner = owner; }
       fields = { ...fields, ...(await kind.prepare(fields)) };
     }
     let refusal = null, placed = null;

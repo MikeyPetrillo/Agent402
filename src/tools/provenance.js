@@ -13,12 +13,13 @@
 // example" shape check (which only flags MISSING documented keys).
 import { keepAnswerCharges } from "../answer-charges.js";
 
-/** Mark the answers of the tools named in `slugs`: they relay text a stranger
- *  wrote (a token's name, an NFT's description). An unknown slug throws. */
-export function relaysStrangersText(tools, slugs) {
-  for (const slug of slugs) {
-    const t = tools.find((x) => x?.slug === slug);
-    if (!t) throw new Error(`relaysStrangersText: no tool ${slug}`);
+/** Mark every answer of a kit that relays text strangers wrote (a token's name,
+ *  an attestation, a contract's source). `except`: tools whose answers hold no
+ *  such text; an unknown slug there throws. */
+export function relaysStrangersText(tools, { except = [] } = {}) {
+  for (const slug of except) if (!tools.some((t) => t?.slug === slug)) throw new Error(`relaysStrangersText: no tool ${slug}`);
+  for (const t of tools) {
+    if (except.includes(t.slug)) continue;
     const inner = t.handler;
     t.handler = async (...args) => markUntrusted(await inner(...args));
   }

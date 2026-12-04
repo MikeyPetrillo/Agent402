@@ -105,8 +105,12 @@ try {
     const before = r.reads.length;
     const e = await one().then(() => null, (x) => x);
     eq([e?.statusCode, r.reads.length - before], [409, 0], "a payer at its cap is refused before any price is read");
+    const many = r.reads.length;
+    const at = await Promise.allSettled(Array.from({ length: 12 }, () => r.ca.register({ coin: "bitcoin", level: 100_000, url: URL1 }, { registrant: "payer:burst" })));
+    eq([at.filter((x) => x.status === "fulfilled").length, r.reads.length - many], [2, 2], "twelve sent at once read a price only for the two there is room for");
+    const before2 = r.reads.length;
     await r.alert();
-    eq(r.reads.length - before, 1, "control: another payer's alert reads the price once");
+    eq(r.reads.length - before2, 1, "control: another payer's alert reads the price once");
     r.clock.t += COIN_ALERT_DAYS * 86_400_000 + 1;
     eq((await one()).registered, true, "alerts that ended do not count against the payer");
   }

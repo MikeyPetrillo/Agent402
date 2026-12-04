@@ -13,6 +13,7 @@
 //
 // Covered by scripts/test-contract-kit.js (offline validation, no network).
 
+import { relaysStrangersText } from "./provenance.js";
 import sha3 from "js-sha3"; // CommonJS — default import, then destructure
 const { keccak256 } = sha3;
 import { ssrfDispatcher } from "./fetch-guard.js";
@@ -1104,6 +1105,9 @@ export const CONTRACT_TOOLS = [
     },
   },
 ];
+
+// A contract's source, names and labels are their writers' own words.
+relaysStrangersText(CONTRACT_TOOLS);
 
 // Every handler runs under one budget (src/upstream-deadline.js).
 underBudgetAll(CONTRACT_TOOLS, PAYMENT_WINDOW_BUDGET_MS);

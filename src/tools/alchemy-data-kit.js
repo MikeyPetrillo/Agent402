@@ -1126,7 +1126,7 @@ export const __test = {
 markResaleComputed(ALCHEMY_DATA_TOOLS, ["token-price-history"]);
 
 // A token's name and symbol are its maker's own words.
-relaysStrangersText(ALCHEMY_DATA_TOOLS, ["asset-transfers", "token-balances", "token-allowance", "wallet-transfers-multichain"]);
+relaysStrangersText(ALCHEMY_DATA_TOOLS);
 
 // Every handler runs under one budget (src/upstream-deadline.js).
 underBudgetAll(ALCHEMY_DATA_TOOLS, PAYMENT_WINDOW_BUDGET_MS);

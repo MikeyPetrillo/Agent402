@@ -29,6 +29,7 @@
 //
 // Covered by scripts/test-nft-market-kit.js (offline + opt-in live).
 
+import { relaysStrangersText } from "./provenance.js";
 import { redactSecrets } from "./redact.js";
 import { sourceField } from "./source-field.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
@@ -261,6 +262,9 @@ export const __test = {
   pickNetwork,
   NETWORKS,
 };
+
+// A collection's name and description are its maker's own words.
+relaysStrangersText(NFT_MARKET_TOOLS);
 
 // Every handler runs under one budget (src/upstream-deadline.js).
 underBudgetAll(NFT_MARKET_TOOLS, PAYMENT_WINDOW_BUDGET_MS);
