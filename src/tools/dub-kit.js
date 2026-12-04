@@ -125,7 +125,7 @@ function instruction(target, source) {
 /** The translation and the source tag the model reported, read leniently: a
  *  JSON answer as asked for, else the whole answer as the translation. */
 export function parseTranslation(content) {
-  const raw = String(content ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  const raw = String(content ?? "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```$/, "").trim();
   if (!raw) return { translation: "", source: null };
   if (raw.startsWith("{")) {
     try {

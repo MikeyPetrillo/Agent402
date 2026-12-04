@@ -521,7 +521,7 @@ const MIN_CHUNK = 100;
  * a regex that stops matching them is how the fallback lanes silently die again.
  */
 export function nextChunkSpan(message, span) {
-  const msg = String(message || "");
+  const msg = String(message || "").slice(0, 4000);
   if (!RANGE_ERR.test(msg) || span <= MIN_CHUNK) return null;
   // Prefer the number the provider states ("limited to a 100 range") over a
   // blind reduction: it converges in one step instead of several.

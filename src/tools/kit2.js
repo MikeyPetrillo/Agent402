@@ -394,7 +394,7 @@ const text = [
       // Word mode: only trim a *partial* trailing word (i.e. the cut fell inside
       // a word - both sides of the boundary are non-whitespace).
       if ((i.words === true || i.words === "true") && /\S/.test(t[len] || "") && /\S/.test(cut.slice(-1))) {
-        cut = cut.replace(/\S+$/, "").replace(/\s+$/, "");
+        cut = cut.replace(/(?<!\S)\S+$/, "").trimEnd();
       }
       return { result: cut + suffix, truncated: true };
     },

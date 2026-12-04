@@ -228,7 +228,7 @@ async function readGithub(owner, repo) {
 
 /** owner/repo from a manifest `repository` field, when it points at GitHub. */
 export function githubRepoOf(repository) {
-  const url = typeof repository === "string" ? repository : repository && typeof repository.url === "string" ? repository.url : "";
+  const url = (typeof repository === "string" ? repository : repository && typeof repository.url === "string" ? repository.url : "").slice(0, 2000);
   const m = url.trim().match(/github\.com[/:]([^/]+)\/([^/#?]+?)(?:\.git)?(?:[/#?].*)?$/i)
     || url.trim().match(/^(?:github:)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})$/);
   if (!m) return null;

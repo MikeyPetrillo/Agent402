@@ -82,7 +82,7 @@ export function parseDataSetFilename(file) {
 export function parseDataSetIndex(html, baseUrl = "https://www.sec.gov") {
   const out = [];
   const seen = new Set();
-  const re = /<a\s+[^>]*href="([^"]*form13f[^"]*\.zip)"[^>]*>([^<]*)<\/a>/gi;
+  const re = /<a\s[^<>]{0,500}?href="([^"<>]{0,300}form13f[^"<>]{0,200}\.zip)"[^<>]{0,500}>([^<]*)<\/a>/gi;
   let m;
   while ((m = re.exec(String(html || "")))) {
     const href = m[1];

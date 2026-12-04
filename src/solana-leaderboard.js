@@ -382,7 +382,7 @@ export function solanaEvidenceByOrigin(snapshot = current) {
   const settled = new Map(), payers = new Map();
   for (const r of snapshot.rows || []) {
     for (const o of r.origins || []) {
-      const k = String(o).replace(/\/+$/, "").toLowerCase();
+      const k = String(o).replace(/(?<!\/)\/+$/, "").toLowerCase();
       settled.set(k, Math.max(settled.get(k) || 0, r.credits || 0));
       payers.set(k, Math.max(payers.get(k) || 0, r.payers || 0));
     }

@@ -210,7 +210,7 @@ function cashcatGuardedFallbacks(list) {
 export function facilitatorUrlList(raw) {
   const out = [];
   for (const part of String(raw || "").split(",")) {
-    const u = part.trim().replace(/\/+$/, "");
+    const u = part.trim().replace(/(?<!\/)\/+$/, "");
     if (!u) continue;
     if (!/^https?:\/\/[^\s/]+/i.test(u)) { console.warn(`WARNING: ignoring facilitator URL that is not http(s): ${JSON.stringify(u).slice(0, 80)}`); continue; }
     if (!out.includes(u)) out.push(u);

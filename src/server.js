@@ -1764,7 +1764,7 @@ const SOR_SEED_ORIGINS = (() => {
   try { return JSON.parse(readFileSync(new URL("./sor-seed-sellers.json", import.meta.url), "utf8")).origins || {}; }
   catch { return {}; }
 })();
-const norm = (u) => String(u || "").replace(/\/+$/, "").toLowerCase();
+const norm = (u) => String(u || "").replace(/(?<!\/)\/+$/, "").toLowerCase();
 // ONE EVIDENCE MAP (2026-09-28). Everything the Base gate reads about an origin
 // - settled calls, distinct payers, the wallets that evidence was measured at
 // and the chain-join address - comes out of ONE buildEvidenceBinding call
@@ -3315,6 +3315,10 @@ app.use(paidNoStoreMiddleware());
 // email-link routes under /followups and /alerts are registered early; the
 // PostHog proxy sets its own nosniff as well).
 app.use(securityHeaders());
+// No route has a path near this long (a query string is not counted), and every
+// gate below reads the path, so a longer one is answered here.
+const REQUEST_PATH_MAX = 4096;
+app.use((req, res, next) => (req.path.length > REQUEST_PATH_MAX ? res.status(414).json({ error: `The request path is longer than ${REQUEST_PATH_MAX} characters.` }) : next()));
 // A buyer's key that arrived over plain HTTP is refused before any payment
 // work (loopback exempt; the scheme rule is in src/upstream-key.js).
 app.use(upstreamKeyTransport({ hops: TRUST_PROXY_HOPS }));
@@ -3672,7 +3676,7 @@ app.use((req, res, next) => {
   if (path.length < 2 || !path.endsWith("/") || path.startsWith("//") || SLASH_REDIRECT_SKIP.test(path)) return next();
   // A referral copy answers only at its canonical spelling (src/referral-gate.js): a trailing slash is a 404 there, never a redirect.
   if (REFERRAL_ROUTES && path.startsWith("/ref/")) return next();
-  const clean = path.replace(/\/+$/, "");
+  const clean = path.replace(/(?<!\/)\/+$/, "");
   if (!clean || !/^\/[A-Za-z0-9._~%!$&'()*+,;=:@/-]*$/.test(clean) || clean.startsWith("//")) return next();
   const q = req.originalUrl.indexOf("?");
   // A docs slug in another case goes to its canonical path in one hop.
@@ -3885,7 +3889,7 @@ app.use("/__operator", (req, res, next) => {
   // sign-in form, sign-in and sign-out are the routes reachable without it.
   // Each route keeps its own check as well.
   const gate = () => {
-    const at = `${req.method === "HEAD" ? "GET" : req.method} ${String(req.path || "/").toLowerCase().replace(/\/+$/, "") || "/"}`;
+    const at = `${req.method === "HEAD" ? "GET" : req.method} ${String(req.path || "/").toLowerCase().replace(/(?<!\/)\/+$/, "") || "/"}`;
     if (OPERATOR_OPEN_ROUTES.has(at) || operatorAuthed(req)) return next();
     return operatorNotFound(req, res);
   };
@@ -4479,7 +4483,7 @@ const INLINE_IMAGE_ROUTES = ["/api/image-ocr", "/api/image-exif", "/api/image-do
 const INLINE_IMAGE_BODY_BYTES = 13 * MB;
 const MCP_LARGE_BODY_BYTES = 13 * MB;
 const MCP_LARGE_BODY_RESERVE_FACTOR = 4;
-const isMcpBodyPath = (path) => { const p = String(path || "").toLowerCase().replace(/\/+$/, ""); return p === "/mcp" || p.startsWith("/mcp/"); };
+const isMcpBodyPath = (path) => { const p = String(path || "").toLowerCase().replace(/(?<!\/)\/+$/, ""); return p === "/mcp" || p.startsWith("/mcp/"); };
 const LARGE_BODY_ROUTES = [
   ["/v1/audio/transcriptions", 26 * MB], ["/v1/pro/audio/transcriptions", 26 * MB],
   ["/api/html-frames", 12 * MB], ["/v1/images/edits", 34 * MB], ["/api/image-animate", 9 * MB],
@@ -4522,7 +4526,7 @@ app.use(createLargeBodyGate({
   isPaid: (req) => looksLikePayment(req.headers),
   // The connector's body is read to know what it asks (bodyQuoted), so a
   // large unpaid message meets the limiter instead of being left unread.
-  bodyQuoted: (req) => isMcpBodyPath(req.path) || Boolean(priceFnOf(CATALOG[`POST ${String(req.path).toLowerCase().replace(/\/+$/, "")}`])),
+  bodyQuoted: (req) => isMcpBodyPath(req.path) || Boolean(priceFnOf(CATALOG[`POST ${String(req.path).toLowerCase().replace(/(?<!\/)\/+$/, "")}`])),
   freeMode: FREE_MODE,
   pushException: (req, message) => withPushException(req, message),
   unpaidLimiter: largeBodyUnpaidLimiter,
@@ -4810,7 +4814,7 @@ app.use(rugcheckPauseMiddleware(
     ...[...STOCK_CORE_PACK_SLUGS].filter((slug) => !packServedInFull(slug)).map((slug) => [`/api/skill/${slug}`, `skill-${slug}`]),
   ]);
   app.use((req, res, next) => {
-    const slug = notOffered.get(String(req.path || "").toLowerCase().replace(/\/+$/, ""));
+    const slug = notOffered.get(String(req.path || "").toLowerCase().replace(/(?<!\/)\/+$/, ""));
     if (!slug) return next();
     res.set("Cache-Control", "no-store");
     return res.status(503).json({ ok: false, error: "not-offered", slug, message: stockNotOffered().message, list: `${BASE_URL}/api/pricing`, ...errorCodeField(503) });
@@ -4823,7 +4827,7 @@ app.use(rugcheckPauseMiddleware(
 if (!kalshiToolsEnabled()) {
   const notOffered = new Map([...KALSHI_SLUGS].map((slug) => [`/api/${slug}`, slug]));
   app.use((req, res, next) => {
-    const slug = notOffered.get(String(req.path || "").toLowerCase().replace(/\/+$/, ""));
+    const slug = notOffered.get(String(req.path || "").toLowerCase().replace(/(?<!\/)\/+$/, ""));
     if (!slug) return next();
     res.set("Cache-Control", "no-store");
     return res.status(503).json({ ok: false, error: "not-offered", slug, message: kalshiNotOffered().message, list: `${BASE_URL}/api/pricing`, ...errorCodeField(503) });
@@ -4836,7 +4840,7 @@ if (!kalshiToolsEnabled()) {
 if (!contractorReportEnabled()) {
   const notOffered = new Map([...CONTRACTOR_REPORT_SLUGS].map((slug) => [`/v1/${slug}`, slug]));
   app.use((req, res, next) => {
-    const slug = notOffered.get(String(req.path || "").toLowerCase().replace(/\/+$/, ""));
+    const slug = notOffered.get(String(req.path || "").toLowerCase().replace(/(?<!\/)\/+$/, ""));
     if (!slug) return next();
     res.set("Cache-Control", "no-store");
     return res.status(503).json({ ok: false, error: "not-offered", slug, message: contractorReportNotOffered().message, list: `${BASE_URL}/api/pricing`, ...errorCodeField(503) });
@@ -9465,12 +9469,12 @@ function reputationKeyOf(raw) {
       let host = "";
       try { host = new URL(origin).host.toLowerCase(); } catch { /* not a URL */ }
       const held = host ? byHost.get(host) : null;
-      const isPath = (o) => { try { return new URL(o).pathname.replace(/\/+$/, "") !== ""; } catch { return false; } };
+      const isPath = (o) => { try { return new URL(o).pathname.replace(/(?<!\/)\/+$/, "") !== ""; } catch { return false; } };
       if (host && (!held || (isPath(held) && !isPath(origin)))) byHost.set(host, origin);
     }
     reputationKeys = { at: Date.now(), version, withScheme, bare, byHost };
   }
-  const q = String(raw || "").trim().toLowerCase().slice(0, 512).replace(/\/+$/, "");
+  const q = String(raw || "").trim().toLowerCase().slice(0, 512).replace(/(?<!\/)\/+$/, "");
   if (!q) return null;
   if (/^https?:\/\//.test(q)) {
     const hit = reputationKeys.withScheme.get(q);

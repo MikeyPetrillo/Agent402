@@ -329,7 +329,7 @@ function renderInline(text, hosts, numbers, sourceUrls = new Set()) {
     } else if (m[3] !== undefined) {
       out.push(numbers.has(Number(m[3])) ? `<a href="#source-${Number(m[3])}" class="as-cite">[${Number(m[3])}]</a>` : esc(m[0]));
     } else {
-      const trimmed = m[4].replace(/[.,;:!?]+$/, "");
+      const trimmed = m[4].replace(/(?<![.,;:!?])[.,;:!?]+$/, "");
       const u = linkable(trimmed);
       out.push(u ? `<a href="${esc(u)}" rel="${REL}">${esc(u)}</a>${esc(m[4].slice(trimmed.length))}` : esc(m[4]));
     }

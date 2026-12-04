@@ -797,7 +797,7 @@ function finalFailure(err, { attempts, diarize, req, named = null }) {
     : diarize
     ? (openAiRoutes(TIERS.transcribe.model).length ? ", or send the call without diarize for a transcript without speaker labels (a different model serves it)" : "")
     : (OPENROUTER_KEY() ? ", or send diarize:true (a different model serves that at the same price)" : "");
-  const what = err.message.replace(/\s+-\s+retry(?: shortly)?\s*$/i, "").replace(/[.\s]+$/, "");
+  const what = err.message.slice(0, 4000).replace(/\s+-\s+retry(?: shortly)?\s*$/i, "").replace(/[.\s]+$/, "");
   err.message = `${what}${tried}.${notChargedOn(req)} Retry in a minute${other}.`;
   return err;
 }

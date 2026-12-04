@@ -34,7 +34,7 @@ function listedSet(env = process.env) {
 export function hostOf(ref) {
   const s = String(ref ?? "").trim();
   if (!s) return "";
-  try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : `https://${s}`).hostname.toLowerCase().replace(/\.+$/, ""); } catch { return ""; }
+  try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : `https://${s}`).hostname.toLowerCase().replace(/(?<!\.)\.+$/, ""); } catch { return ""; }
 }
 
 // Bounded memo: a page of index rows asks the same few hosts many times.

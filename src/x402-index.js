@@ -278,7 +278,7 @@ export function _selfCheckHostMemoForTest() { return canonicalHostMemo; }
  *  published under (Railway's RAILWAY_PUBLIC_DOMAIN / RAILWAY_STATIC_URL,
  *  read from the environment, plus any host in SELF_SELLER_HOSTS), which
  *  answers with this catalog too. */
-const fqdnFold = (h) => (h && (h.endsWith(".") || h.includes(".:")) ? h.replace(/\.+(?=$|:)/, "").replace(/^www\./, "") : h);
+const fqdnFold = (h) => (h && (h.endsWith(".") || h.includes(".:")) ? h.replace(/(?<!\.)\.+(?=$|:)/, "").replace(/^www\./, "") : h);
 const selfHostOf = (s) => fqdnFold(canonicalHostOf(s));
 const asHostUrl = (v) => { const t = String(v || "").trim(); return t ? (/^https?:\/\//i.test(t) ? t : `https://${t}`) : ""; };
 const PLATFORM_SELF_HOSTS = new Set(
@@ -404,7 +404,7 @@ export function normalizeSellerKey(raw, { protocols = ["https:"] } = {}) {
   const rawPath = str.slice(str.indexOf(u.host) + u.host.length).replace(/^:\d+/, "");
   if (/%/.test(rawPath)) return { error: "the path prefix must not be percent-encoded" };
   if (/(^|\/)\.{1,2}(\/|$)/.test(rawPath) || /\\/.test(rawPath)) return { error: "the path prefix must not contain dot segments" };
-  let prefix = u.pathname.replace(/\/+$/, "");
+  let prefix = u.pathname.replace(/(?<!\/)\/+$/, "");
   if (prefix === "") return { key: origin, origin, prefix: "" };
   if (prefix.length > SELLER_PREFIX_MAX_CHARS) return { error: `the path prefix is longer than ${SELLER_PREFIX_MAX_CHARS} characters` };
   const segments = prefix.slice(1).split("/");
@@ -420,7 +420,7 @@ export function sellerKeyParts(key) {
   const scheme = s.indexOf("://");
   const slash = scheme >= 0 ? s.indexOf("/", scheme + 3) : -1;
   if (slash < 0) return { origin: s, prefix: "" };
-  const prefix = s.slice(slash).replace(/\/+$/, "");
+  const prefix = s.slice(slash).replace(/(?<!\/)\/+$/, "");
   return { origin: s.slice(0, slash), prefix: prefix === "/" ? "" : prefix };
 }
 export const sellerPrefixOf = (key) => sellerKeyParts(key).prefix;
@@ -1742,7 +1742,7 @@ export function sharesPayTo(claimant, predecessor) {
  *  simply not a proof. */
 async function readMarker(origin, fetchImpl) {
   try {
-    const url = `${String(origin).replace(/\/+$/, "")}${SUCCESSION_PATH}`;
+    const url = `${String(origin).replace(/(?<!\/)\/+$/, "")}${SUCCESSION_PATH}`;
     // SSRF: `origin` is caller-supplied, so this goes through safeFetch - the
     // guarded fetcher this file already imports and the rest of the codebase
     // uses for exactly this. It asserts the URL is public, pins the connection
@@ -2858,7 +2858,7 @@ export function paymentFieldsFromAccepts(rawAccepts) {
   // Normalized copies (shorthand "base" -> eip155:8453), read by every step
   // below, the EIP-712 domain reader included.
   const accepts = new Array(given.length);
-  const networks = [];
+  const networks = [], seen = new Set();
   let pricedOnBase = null, pricedAnywhere = null;
   let stellarPayTo = null, algorandPayTo = null, stellarFound = false, algorandFound = false;
   for (let i = 0; i < given.length; i++) {
@@ -2867,7 +2867,7 @@ export function paymentFieldsFromAccepts(rawAccepts) {
     const a = { ...given[i], network: normalizeNetwork(chain) };
     accepts[i] = a;
     const net = a.network;
-    if (net !== "" && !networks.includes(net)) networks.push(net);
+    if (net !== "" && !seen.has(net)) { seen.add(net); networks.push(net); }
     if (labelledUsdCoin(a)) {
       if (pricedAnywhere === null) pricedAnywhere = a;
       if (pricedOnBase === null && net === BASE_CAIP2) pricedOnBase = a;
@@ -3023,7 +3023,7 @@ export function openapiBasePath(openapi, originUrl) {
   // path seller that is its prefix, for a bare origin the root (as before).
   const docBase = sellerPrefixOf(originUrl) ? `${originUrl}/` : (origin || "https://x.invalid");
   try { path = new URL(pick, docBase).pathname; } catch { return ""; }
-  path = path.replace(/\/+$/, "");
+  path = path.replace(/(?<!\/)\/+$/, "");
   return path === "/" ? "" : path;
 }
 
@@ -3915,7 +3915,7 @@ function manifestDeclaresPrefixedOrigin(manifest, originUrl) {
   if (!declared) return false;
   try {
     const a = new URL(declared), b = new URL(originUrl);
-    return a.host === b.host && a.pathname.replace(/\/+$/, "") === b.pathname.replace(/\/+$/, "");
+    return a.host === b.host && a.pathname.replace(/(?<!\/)\/+$/, "") === b.pathname.replace(/(?<!\/)\/+$/, "");
   } catch { return false; }
 }
 function normaliseManifestToolsUnscoped(manifest, originUrl, exampleOf = null) {
@@ -5825,7 +5825,7 @@ export function adoptLivePrice(row, livePrice, originUrl = "") {
 //      timeout or a failed connection says nothing about the route and
 //      starts no hold: the next crawl asks again on the usual cadence.
 export { QUOTE_REFUSED_BACKOFF_MS, QUOTE_REFUSED_BACKOFF_MAX_MS };
-const routePathOf = (route) => String(route || "").split("?")[0].replace(/\/+$/, "") || "/";
+const routePathOf = (route) => String(route || "").split("?")[0].replace(/(?<!\/)\/+$/, "") || "/";
 /** The route paths an x402 manifest's rows list, for sellerMarksPaid. */
 export function x402ListedRoutes(rows) {
   if (!Array.isArray(rows) || !rows.length) return null;
@@ -7532,7 +7532,7 @@ export function crossHostRedirectAccepted(key, landing) {
   const a = hostnameOf(key), b = hostnameOf(landing);
   if (!a || !b) return false;
   if (a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)) return true;
-  const v = cache.get(String(landing).replace(/\/+$/, ""));
+  const v = cache.get(String(landing).replace(/(?<!\/)\/+$/, ""));
   if (!v || typeof v !== "object" || v.error || v.redirectedTo) return false;
   const home = canonicalHost(v.manifest?.homepage);
   return !home || home === canonicalHost(landing);
@@ -13961,7 +13961,7 @@ export function sellerEntry(originOrHost) {
 export function findSellerKey(originOrHost) {
   // 512, not 253: a path seller's key is host plus a prefix of up to
   // SELLER_PREFIX_MAX_CHARS characters.
-  const q = String(originOrHost || "").trim().toLowerCase().slice(0, 512).replace(/\/+$/, "");
+  const q = String(originOrHost || "").trim().toLowerCase().slice(0, 512).replace(/(?<!\/)\/+$/, "");
   if (!q) return null;
   const noScheme = (s) => s.replace(/^https?:\/\//, "");
   const hasScheme = /^https?:\/\//.test(q);

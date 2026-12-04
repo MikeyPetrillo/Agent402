@@ -71,7 +71,7 @@ import { dispatchEligibility, evidencePayToVerdict } from "./dispatch-eligibilit
 import { payToFromLive402, meetsRouterGate } from "./settlement-proof.js";
 import { EVM_BUYER_CHAINS } from "./evm-buyer-chains.js";
 
-const norm = (u) => String(u || "").replace(/\/+$/, "").toLowerCase();
+const norm = (u) => String(u || "").replace(/(?<!\/)\/+$/, "").toLowerCase();
 const evmKey = (a) => (typeof a === "string" && /^0x[0-9a-f]{40}$/i.test(a) ? a.toLowerCase() : null);
 
 /** What wallet `w`'s own scan netted as self-funded, or null (no funding

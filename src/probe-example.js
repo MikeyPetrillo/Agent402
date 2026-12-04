@@ -225,7 +225,7 @@ export function openapiOperationExample(op, doc) {
  *  pathname (mergeManifestIntoTools), so a row from OpenAPI or a registry may
  *  carry a query string, or a slash, the manifest entry did not. */
 export function probeExamplePath(route) {
-  const p = String(route ?? "").split("?")[0].split("#")[0].replace(/\/+$/, "");
+  const p = String(route ?? "").split("?")[0].split("#")[0].replace(/(?<!\/)\/+$/, "");
   return p || "/";
 }
 

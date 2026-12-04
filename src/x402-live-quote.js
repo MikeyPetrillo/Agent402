@@ -294,7 +294,7 @@ export function joinSellerRoute(key, route) {
   const scheme = k.indexOf("://");
   const slash = scheme >= 0 ? k.indexOf("/", scheme + 3) : -1;
   const hasPrefix = slash >= 0 && slash < k.length - 1;
-  if (hasPrefix && (r === "/" || r.startsWith("/?"))) return `${k.replace(/\/+$/, "")}${r.slice(1)}`;
+  if (hasPrefix && (r === "/" || r.startsWith("/?"))) return `${k.replace(/(?<!\/)\/+$/, "")}${r.slice(1)}`;
   return `${k}${r}`;
 }
 

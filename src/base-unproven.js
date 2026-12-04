@@ -198,7 +198,7 @@ function originKeyOf(url, sellerKey) {
   if (!u) u = s;
   const host = s.host.toLowerCase();
   if (u.protocol !== s.protocol || u.host.toLowerCase() !== host) return undefined;
-  const prefix = s.pathname.replace(/\/+$/, "");
+  const prefix = s.pathname.replace(/(?<!\/)\/+$/, "");
   if (!prefix) return `origin:${host}`;
   // A segment boundary, never a substring: /app/x does not own /app/x2.
   if (u.pathname !== prefix && !u.pathname.startsWith(`${prefix}/`)) return undefined;

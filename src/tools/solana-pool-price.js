@@ -95,7 +95,7 @@ export function decodeTokenMetadata(data) {
     if (o + 4 > data.length) return null;
     const len = Number(uLE(data, o, 4));
     if (len > 256 || o + 4 + len > data.length) return null;
-    const s = new TextDecoder("utf-8", { fatal: false }).decode(data.subarray(o + 4, o + 4 + len)).replace(/\0+$/g, "").trim();
+    const s = new TextDecoder("utf-8", { fatal: false }).decode(data.subarray(o + 4, o + 4 + len)).replace(/(?<!\0)\0+$/g, "").trim();
     return { s, next: o + 4 + len };
   };
   const name = text(65);

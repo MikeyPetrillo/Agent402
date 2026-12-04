@@ -187,6 +187,9 @@ const RULES = [
 // The router refusals that answer 404 (src/tools/route-execute.js).
 const ROUTER_404_REASONS = new Set(["judged_no_match", "no_seller_matched", "listed_only", "hand_off_only", "category_excluded"]);
 
+// More text than any refusal of ours holds; the rest is not read.
+const MESSAGE_READ_MAX = 4000;
+
 /** Classify one refusal. Returns a member of REFUSAL_REASONS, always.
  *  @param message our own error text (never the caller's input)
  *  @param status  the HTTP status we answered with
@@ -206,11 +209,11 @@ export function refusalReason(message, status, err = null) {
   // The router's no-match and no-buy refusals answer 404 too; their own
   // words name the class, so a 404 is read as not_found only when they do not.
   if (code === 404) {
-    const text = typeof message === "string" ? message : "";
+    const text = typeof message === "string" ? message.slice(0, MESSAGE_READ_MAX) : "";
     for (const [re, reason] of RULES) if (ROUTER_404_REASONS.has(reason) && re.test(text)) return reason;
     return "not_found";
   }
-  const text = typeof message === "string" ? message : "";
+  const text = typeof message === "string" ? message.slice(0, MESSAGE_READ_MAX) : "";
   if (!text) return "other";
   for (const [re, reason] of RULES) if (re.test(text)) return reason;
   return "other";

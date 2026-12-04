@@ -444,7 +444,7 @@ const TECH_SIGNATURES = [
   { category: "framework", name: "Remix",    html: /window\.__remixContext|\/build\/_assets\//i },
   { category: "framework", name: "Astro",    html: /astro-island|<astro-/i },
   { category: "framework", name: "React",    html: /data-reactroot|data-reactid/i },
-  { category: "framework", name: "Vue.js",   html: /id=["']app["'][^>]*data-v-app|__vue__/i },
+  { category: "framework", name: "Vue.js",   html: /id=["']app["'][^>]{0,200}data-v-app|__vue__/i },
   { category: "framework", name: "Angular",  html: /ng-version=|ng-app=/i },
   // CMS / generator
   { category: "cms", name: "WordPress",      html: /\/wp-content\/|\/wp-includes\//i },
@@ -473,10 +473,13 @@ const TECH_SIGNATURES = [
 ];
 
 function extractGenerator(html) {
-  // Two unbounded [^>]* runs backtrack against each other on a page with no
-  // closing ">" (1.7 s per 272 KB measured; the page is caller-chosen, 2 MB).
-  const m = html.match(/<meta\s+[^>]{0,1500}name=["']generator["'][^>]{0,1500}content=["']([^"']{1,300})["']/i);
-  return m ? m[1].toLowerCase() : "";
+  // One tag at a time: a tag ends at the next "<" or ">".
+  for (const [, tag] of html.matchAll(/<meta\s([^<>]{0,3000})/gi)) {
+    const name = /name=["']generator["']/i.exec(tag);
+    const content = name && /content=["']([^"']{1,300})["']/i.exec(tag.slice(name.index + name[0].length));
+    if (content) return content[1].toLowerCase();
+  }
+  return "";
 }
 
 function detectTech(headers, html) {
@@ -894,3 +897,6 @@ export const NETWORK_TOOLS2 = [
 // Every asn-info answer is Team Cymru's IP to ASN Mapping data: its credit
 // rides each answer and the published example.
 creditAnswers(NETWORK_TOOLS2.find((t) => t.slug === "asn-info"), CYMRU_ATTRIBUTION);
+
+/** For the suite (scripts/test-outside-text.js). */
+export const __testOutsideText = { generatorOf: extractGenerator, detectTech };
