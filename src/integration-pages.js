@@ -34,8 +34,8 @@ const payFetch = wrapFetchWithPayment(fetch, payClient);`;
 // reported financials (public-domain SEC data), paid per call from a wallet. The free tier sits directly under it.
 export const NO_WALLET_NOTE = "The pure-CPU tools (hash, uuid, base64, markdown, JSON and more) run free with proof-of-work and no wallet:";
 const FILINGS_THEN_FACTS = "List Apple's latest 10-K filings, then report its revenue and total assets from the filed financials.";
-const PER_SLUG_PAID = `// SEC filings, then the filed financials: both paid per call from the wallet
-const { tools, execute } = await agent402Tools({ slugs: ["edgar-filings", "edgar-company-facts"], freeOnly: false, fetch: payFetch });`;
+const perSlugPaid = (fn) => `// SEC filings, then the filed financials: both paid per call from the wallet
+const { tools, execute } = await ${fn}({ slugs: ["edgar-filings", "edgar-company-facts"], freeOnly: false, fetch: payFetch });`;
 const META_NO_WALLET = `// the same four tools with no fetch: agent402_call pays pure-CPU tools with proof-of-work
 const tools = await agent402Tools();`;
 
@@ -98,6 +98,10 @@ export const ADAPTER_CONFIG = {
   ],
 };
 
+// One page's parameter list, its examples under the function that page's package
+// is documented by (`fn`, where it is not agent402Tools).
+export const adapterConfig = (i) => (ADAPTER_CONFIG[i.shape] || []).map((o) => (i.fn ? { ...o, example: o.example.replace("agent402Tools(", `${i.fn}(`) } : o));
+
 export const INTEGRATIONS = [
   {
     slug: "openai",
@@ -110,15 +114,16 @@ export const INTEGRATIONS = [
     dir: "adapters/openai-tools",
     docsSlug: "openai",
     shape: "per-slug",
+    fn: "agent402Toolkit",
     worksWith: ["OpenAI chat.completions", "OpenAI Responses API"],
     what: "Turns Agent402 tools into OpenAI function-calling definitions. The returned `tools` array is the same JSON used by chat.completions and the Responses API, and `execute` runs whatever tool call the model returns.",
     install: "npm install openai agent402-function-calling @x402/fetch @x402/core @x402/evm viem",
     example: `import OpenAI from "openai";
-import { agent402Tools } from "agent402-function-calling";
+import { agent402Toolkit } from "agent402-function-calling";
 ${X402_FETCH}
 
 const openai = new OpenAI();
-${PER_SLUG_PAID}
+${perSlugPaid("agent402Toolkit")}
 
 const messages = [{ role: "user", content: "${FILINGS_THEN_FACTS}" }];
 for (let turn = 0; turn < 4; turn++) {
@@ -132,7 +137,7 @@ for (let turn = 0; turn < 4; turn++) {
   }
 }`,
     noWalletExample: `// free tier: every tool listed here is compute-payable (proof-of-work, no wallet)
-const { tools, execute } = await agent402Tools({ slugs: ["hash", "markdown-to-html", "text-stats", "uuid"] });`,
+const { tools, execute } = await agent402Toolkit({ slugs: ["hash", "markdown-to-html", "text-stats", "uuid"] });`,
     exposes: PER_SLUG_EXPOSES,
     payment: PER_SLUG_PAYMENT,
     tools: ["extract", "hash", "render", "screenshot", "search", "answer"],
@@ -157,7 +162,7 @@ import { agent402Tools } from "agent402-messages-tools";
 ${X402_FETCH}
 
 const client = new Anthropic();
-${PER_SLUG_PAID}
+${perSlugPaid("agent402Tools")}
 
 const messages = [{ role: "user", content: "${FILINGS_THEN_FACTS}" }];
 for (let turn = 0; turn < 4; turn++) {
@@ -878,7 +883,7 @@ export function integrationPage(baseUrl, slug, catalog, guideTitles = {}) {
   const description = firstFit([i.metaDescription, i.meta]) || i.meta;
   const github = repoUrl(`tree/main/${i.dir}`);
   const tools = toolsFor(i, catalog);
-  const config = ADAPTER_CONFIG[i.shape] || [];
+  const config = adapterConfig(i);
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Integrations", "/integrations"], [i.name, `/integrations/${i.slug}`]]);
   const codeLd = {
