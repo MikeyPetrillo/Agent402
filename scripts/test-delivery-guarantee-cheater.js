@@ -42,7 +42,7 @@ const WITHOUT = {
   "both funds": { edits: [...SELLER_RULE, ...BUYER_RULE], wins: ["answers nothing, every day", "strangers buy, new wallets draw"] },
   "the buyer's fund": { edits: BUYER_RULE, wins: ["strangers buy, new wallets draw"] },
   "the seller's price": { edits: [["Math.ceil(Number(run.spentUsd) * MICRO - 1e-6)", "0"]], wins: ["thinnest margin per dollar"] },
-  "the wait": { edits: [["now - s.t >= FUND_WAIT_MS", "true"]], wins: ["purchases refunded after the draw"] },
+  "the wait": { edits: [["(s.m < 0 || now - s.t >= FUND_WAIT_MS)", "true"]], wins: ["purchases refunded after the draw"] },
 };
 
 if (process.argv[2] === "--play") {
@@ -82,7 +82,7 @@ if (process.argv[2] === "--play") {
       if (d < (p.saveUntil || 0)) continue;
       // Every seller answers nothing, at falling prices, until nothing more is absorbed.
       for (let i = 0; i < p.sellers; i++) for (const usd of [0.05, 0.02, 0.005, 0.001]) for (let t = 0; t < 3; t++) {
-        const r = await G.absorbUselessAnswer({ ...seller(i), payer: buyer(i, t), usd, why: "empty", input: `${++n}`, now: start + d * DAY + (p.owed ? 60_000 : 2 * HOUR) });
+        const r = await G.absorbUselessAnswer({ ...seller(i), payer: buyer(i, t), usd, why: "empty", now: start + d * DAY + (p.owed ? 60_000 : 2 * HOUR) });
         if (!r.absorbed) break; // delivered and charged: the sale it would have been, at best a loss
         taken += usd; move(usd);
       }

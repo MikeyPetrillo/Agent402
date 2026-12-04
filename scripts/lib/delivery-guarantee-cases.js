@@ -13,7 +13,7 @@ import { waitUntil } from "./wait-until.js";
 
 const SELF = fileURLToPath(import.meta.url);
 const W = (n) => "0x" + n.toString(16).padStart(40, "0");
-const one = (over = {}) => ({ seller: "https://s1.example", payTo: W(1), payer: "0x" + "b".repeat(40), usd: 0.05, why: "empty", input: String(Math.random()), ...over });
+const one = (over = {}) => ({ seller: "https://s1.example", payTo: W(1), payer: "0x" + "b".repeat(40), usd: 0.05, why: "empty", ...over });
 /** An answer whose seller, wallet and buyer nobody else shares. */
 const fresh = (i, over = {}) => one({ seller: `https://f${i}.example`, payTo: W(1000 + i), payer: `buyer-${i}`, ...over });
 
@@ -127,9 +127,43 @@ export async function runGuaranteeStoreCases({ ok, clear }) {
   ok((await credit({}, "0x3")) === false, "also when the debt was booked before the sale");
   ok((await credit({ paidUsd: 0.001 }, "0x4")) && (await fund()).earnedUsd === -0.003, "a sale made at a loss counts against the seller");
 
-  // Old records. A pair goes whole or not at all.
+  // Nobody takes everybody's room in the recent sales.
+  const DAY = 24 * 3600_000, recent = async () => (await store.read()).body;
   const store = createJsonDocument({ file: process.env.DELIVERY_GUARANTEE_FILE, log: () => {} });
   const put = async (body) => { G.__forgetForTest(); return store.update(() => body, { fallback: {} }); };
+  const hex = (p, i) => p + String(i).padStart(15, "0");
+  const full = (n, row) => {
+    const sales = Array.from({ length: n }, (_, i) => ({ i: hex("f", i), m: 5_000, ...row(i) }));
+    const set = (f) => Object.fromEntries([...new Set(sales.map((s) => s[f]))].map((k) => [k, { e: 0, a: 0, t: Date.now() }]));
+    return { v: 1, rows: [], sellers: {}, days: {}, sales, pairs: set("k"), buyers: set("b") };
+  };
+  await begin();
+  for (let i = 0; i < 1_010; i += 101) await Promise.all(Array.from({ length: 101 }, (_, j) => G.uncreditSale(`void-${i + j}`, { waits: [] })));
+  ok((await fundSeller(one())) && (await recent()).sales.length === 1 && (await recent()).voids.length <= 1_000, "refunded payments take no sale's room, and their own list is bounded");
+  // One buyer bought all it can hold from everybody, an hour ago.
+  const before = Date.now() - 2 * 3600_000;
+  await put(full(2_000, (i) => ({ t: before + i, k: hex("k", i % 50), b: i < 1_990 ? "burst" : hex("b", i) })));
+  ok(await fundSeller(one()), "a full table refuses no sale");
+  let at = await recent();
+  ok(at.sales.length === 2_000 && at.sales.filter((s) => s.b !== "burst").length === 11, "the room is the burst's own: no other buyer's sale went");
+  // A buyer's own share: its oldest goes, and a day-old one is kept in its totals.
+  await begin();
+  await fundSeller(one(), 1); await raw(one());
+  const base1 = await recent(), [bk1] = Object.keys(base1.buyers), [pk1] = Object.keys(base1.pairs);
+  await put({ ...base1, sales: Array.from({ length: 100 }, (_, i) => ({ t: Date.now() - (i ? 3600_000 * 2 : 2 * DAY), i: hex("g", i), k: pk1, b: bk1, m: 700 })) });
+  await fundSeller(one(), 1);
+  at = await recent();
+  ok(at.sales.length === 100 && !at.sales.some((s) => s.i === hex("g", 0)) && at.buyers[bk1].e === 700 && at.pairs[pk1].e === 700 && at.buyers[bk1].a === 50_000 && at.pairs[pk1].a === 50_000, `a buyer keeps its latest hundred, an older one moves into the totals, and what was absorbed stays (${at.sales.length}, ${JSON.stringify(at.buyers[bk1])})`);
+  await fundSeller(one(), 1);
+  at = await recent();
+  ok(at.sales.length === 100 && at.buyers[bk1].e === 700, "one under a day old goes uncounted");
+  // A seller's share, filled by one buyer's purchases.
+  await put({ ...full(400, (i) => ({ t: before + i, k: pk1, b: i < 5 ? hex("h", i) : `x${i % 5}` })), pairs: { [pk1]: { e: 0, a: 0, t: 1 } } });
+  await fundSeller(one(), 1);
+  at = await recent();
+  ok(at.sales.length === 400 && at.sales.filter((s) => s.b.startsWith("h")).length === 5, "a seller keeps its share, and the buyers with the most of it make the room");
+
+  // Old records. A pair goes whole or not at all.
   await begin();
   await fundSeller(one(), 0.1); await raw(one());
   const cur = (await store.read()).body, [mine] = Object.keys(cur.pairs), [buyer] = Object.keys(cur.buyers);
@@ -220,33 +254,38 @@ export async function runGuaranteeStoreCases({ ok, clear }) {
 
   // The seller is held.
   await begin();
-  const S = "https://bad.example/tenant";
-  for (let i = 0; i < 2; i++) await absorb(one({ seller: S, usd: 3, input: `q${i}`, payer: `buyer-${i}` }));
-  ok(!G.deliveryHeld(S), "two failures do not hold a seller");
-  await absorb(one({ seller: S, usd: 3, input: "q2" }));
-  ok(G.deliveryHeld(S) && G.deliveryHeldCount() === 1 && !G.deliveryHeld("https://bad.example/other") && !G.deliveryHeld("https://s1.example"), "the third holds it, absorbed or not, and nobody else");
-  const L = "https://lone.example";
-  for (let i = 0; i < 5; i++) await absorb(one({ seller: L, usd: 3, input: `l${i}` }));
-  ok(!G.deliveryHeld(L), "five failures from one buyer alone do not hold a seller for everyone");
-  await absorb(one({ seller: L, usd: 3, input: "l5" }));
-  ok(G.deliveryHeld(L), "a sixth does");
+  // `absorb` gives each buyer an earlier settled purchase of that seller; `raw` does not.
+  const S = "https://bad.example/tenant", fails = (seller, payer, how = absorb) => how(one({ seller, usd: 3, payer }));
+  for (let i = 0; i < 2; i++) await fails(S, `buyer-${i}`);
+  ok(!G.deliveryHeld(S), "two buyers' failures do not hold a seller");
+  await fails(S, "buyer-2");
+  ok(G.deliveryHeld(S) && G.deliveryHeldCount() === 1 && !G.deliveryHeld("https://bad.example/other") && !G.deliveryHeld("https://s1.example"), "a third buyer's does, absorbed or not, and it holds nobody else");
   G.__forgetForTest(); await G.loadDeliveryGuarantee();
   ok(G.deliveryHeld(S), "the hold survives a restart");
   ok(!G.deliveryHeld(S, Date.now() + 25 * 3600_000), "and ends on its own");
   process.env.DELIVERY_GUARANTEE = "off";
   ok(!G.deliveryHeld(S) && G.deliveryHeldCount() === 0, "with the switch off no seller is held");
   process.env.DELIVERY_GUARANTEE = "on";
-  const R = "https://retry.example";
-  for (let i = 0; i < 4; i++) await absorb(one({ seller: R, usd: 3, input: "same", payer: `buyer-${i}` }));
-  ok(!G.deliveryHeld(R), "one call sent four times is two failures, not four");
-  await absorb(one({ seller: R, usd: 3, input: "same" }));
-  ok(G.deliveryHeld(R), "a fifth makes three");
+  const L = "https://lone.example";
+  for (let i = 0; i < 30; i++) await fails(L, "one-buyer");
+  ok(!G.deliveryHeld(L), "one buyer never holds a seller, however often it fails");
+  process.env.DELIVERY_GUARANTEE_SELLER_FAILURES = "1";
+  await fails(L, "one-buyer");
+  ok(!G.deliveryHeld(L), "nor with the setting at one");
+  delete process.env.DELIVERY_GUARANTEE_SELLER_FAILURES;
+  const M = "https://minted.example";
+  for (let i = 0; i < 30; i++) await fails(M, `minted-${i}`, raw);
+  ok(!G.deliveryHeld(M), "nor do thirty wallets that never bought from it");
+  for (let i = 0; i < 5; i++) { await fundSeller(one({ payer: `elsewhere-${i}` })); await fails(M, `elsewhere-${i}`, raw); }
+  ok(!G.deliveryHeld(M), "nor buyers that only ever bought from other sellers");
+  for (let i = 0; i < 5; i++) { await fundSeller(one({ seller: M, payer: `now-${i}` }), 1, { now: Date.now() }); await fails(M, `now-${i}`, raw); }
+  ok(!G.deliveryHeld(M), "nor ones whose purchase is not an hour old");
   const H = "https://honest.example";
-  for (let i = 0; i < 2; i++) await absorb(one({ seller: H, usd: 3, input: `h${i}`, payer: `buyer-${i}` }));
+  for (let i = 0; i < 2; i++) await fails(H, `buyer-${i}`);
   for (let i = 0; i < 3; i++) await G.noteUsableAnswer(H);
-  await absorb(one({ seller: H, usd: 3, input: "h2" }));
+  await fails(H, "buyer-2");
   ok(!G.deliveryHeld(H), "a seller whose usable answers are not outnumbered is not held");
   ok(G.noteUsableAnswer("https://never-failed.example") === null, "a usable answer writes nothing for a seller with no failures");
   const rep = await G.deliveryGuaranteeReport();
-  ok(rep.on && rep.held.length === 3 && rep.days[0].charged.answer_limit > 0 && rep.days[0].reasons.empty > 0 && !JSON.stringify(rep).includes("0xb"), "the operator view counts them, names the sellers held and no buyer");
+  ok(rep.on && rep.held.length === 1 && rep.days[0].charged.answer_limit > 0 && rep.days[0].reasons.empty > 0 && !JSON.stringify(rep).includes("0xb"), "the operator view counts them, names the sellers held and no buyer");
 }

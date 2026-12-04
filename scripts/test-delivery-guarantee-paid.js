@@ -109,7 +109,7 @@ try {
   ok(p.status === 502 && row && Math.abs(row.priceUsd - 0.01) < 1e-9, `tempo push: the transfer is booked as owed to its sender (${p.status}, ${JSON.stringify(row)})`);
   ok(!/Nothing was charged\./.test(p.json?.error || "") && /owed|refund/i.test(p.text), `tempo push: and the answer says so instead (${p.json?.error})`);
 
-  ok(await until(async () => record().sales.some((s) => s.k === "" && s.m === 0)), "tempo push: the fund hears of a router payment that is owed back");
+  ok(await until(async () => (record().voids || []).length === 1), "tempo push: the fund hears of a router payment that is owed back");
 
   const view = await rig.operator("/__operator/delivery-guarantee.json");
   ok(view?.on === true && view.last24h.absorbed === 6 && Math.abs(view.last24h.absorbedUsd - 0.024) < 1e-9 && view.days[0].absorbed === 6, `the operator view counts them and the day's total (${JSON.stringify(view?.last24h)})`);
