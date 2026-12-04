@@ -143,5 +143,21 @@ for (const tool of SQL_GUARD_TOOLS) {
   ok(analyzeSql("EXPLAIN SELECT 1").mutating === false && analyzeSql("SELECT 1").mutating === false, "plain reads stay reads");
 }
 
+// What runs code or writes is never certified as a read, and a WHERE bounds only
+// the write it belongs to.
+{
+  const blocks = [["EXPLAIN ANALYZE DELETE FROM users", "unbounded-delete"], ["EXPLAIN (ANALYZE) UPDATE t SET a=1", "unbounded-update"], ["DO $$ BEGIN DELETE FROM t; END $$", "procedural-code"], ["CALL wipe()", "procedural-code"],
+    ["/*!50000 DROP TABLE t */", "executable-comment"], ["SELECT 1 /*M! , 2 */", "executable-comment"], ["UPDATE t SET a=(SELECT b FROM c WHERE id=1)", "unbounded-update"], ["WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d WHERE id=1", "unbounded-delete"]];
+  for (const [q, id] of blocks) ok(analyzeSql(q).blocked.includes(id), `${id}: ${q.slice(0, 50)}`);
+  for (const q of ["UPDATE public.t AS x SET a=1 WHERE id=1", "UPDATE ONLY t SET a=(SELECT 1) WHERE id=1", "DELETE FROM t USING (SELECT 1) u WHERE t.id=1", "WITH d AS (DELETE FROM t WHERE id=1 RETURNING *) SELECT * FROM d", "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b=2", "SELECT * FROM t FOR UPDATE", "EXPLAIN ANALYZE SELECT 1", "/* note */ SELECT 1", "/*+ SeqScan(t) */ SELECT 1"]) {
+    ok(analyzeSql(q).verdict === "pass", `control, still a pass: ${q.slice(0, 50)} (${analyzeSql(q).blocked.join()})`);
+  }
+  const t0 = process.cpuUsage();
+  analyzeSql("DELETE FROM t ".repeat(3000) + "()".repeat(20000) + " WHERE a=1");
+  analyzeSql("UPDATE a b ".repeat(8000));
+  const { user, system } = process.cpuUsage(t0);
+  ok(user + system < 500_000, `long hostile statements are read in one pass (${Math.round((user + system) / 1000)} ms CPU)`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

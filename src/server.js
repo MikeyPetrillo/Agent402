@@ -4859,7 +4859,7 @@ if (!contractorReportEnabled()) {
 if (!coinAlertsEnabled()) {
   const notOffered = new Map([...COIN_ALERT_SLUGS].map((slug) => [`/api/${slug}`, slug]));
   app.use((req, res, next) => {
-    const slug = notOffered.get(String(req.path || "").toLowerCase().replace(/\/+$/, ""));
+    const slug = notOffered.get(String(req.path || "").toLowerCase().replace(/(?<!\/)\/+$/, ""));
     if (!slug) return next();
     res.set("Cache-Control", "no-store");
     return res.status(503).json({ ok: false, error: "not-offered", slug, message: coinAlertNotOffered().message, list: `${BASE_URL}/api/pricing`, ...errorCodeField(503) });
