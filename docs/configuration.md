@@ -811,7 +811,7 @@ holds it.
 | `MPP_RECONCILE_FILE` | MPP reconcile file path. | `/data/mpp-reconcile.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FIRST_DELAY_MS` | MPP reconcile first delay, in milliseconds. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_NON_PAYMENT_USD` | MPP reconcile non payment, in USD. |  | `src/mpp-reconcile.js` |
-| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/changelog.js`, `src/connector-pay.js`, `src/delivery-guarantee.js` and 16 more |
+| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/changelog.js`, `src/connector-pay.js`, `src/delivery-guarantee.js` and 17 more |
 | `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` | Most spend one MPP session channel may hold accepted and not yet settled, in USD (default 2); a call past it settles first, and when that cannot land its 402 leaves the session offer out. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` | Most unsettled spend across every MPP session channel, in USD (default 50); at it no 402 offers a session. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_HOLD_STALE_SECONDS` | Age at which the sweep gives back an MPP session hold whose call recorded no outcome (a process that stopped mid-call), in seconds (default 600). |  | `src/mpp-sessions.js` |
