@@ -59,6 +59,7 @@ const ALLOW = {
   },
   "src/server.js": {
     "rk.signer.kid": "the receipt signing key's public id (published at the receipt key document), not a wallet",
+    "pq.signer.kid": "the post-quantum receipt key's public id (published at the receipt key document), not a wallet",
     "ok.signer.kid": "the offer signing key's public id (published at the offer key document), not a wallet",
   },
 };
