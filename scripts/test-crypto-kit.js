@@ -219,6 +219,16 @@ for (const [slug, args, label] of [
     ok(g.turnoverPct === 6 && g.turnoverBand === "active" && g.capMove24h === "down" && g.breadth.coinsRead === 4 && g.breadth.advancingSharePct === 75 && g.breadth.hhi === 3025 && g.flags.join() === "btc-led,broad-advance", `crypto-global: turnover, the cap move as a band, breadth and flags (${g.turnoverPct}, ${g.capMove24h}, ${JSON.stringify(g.breadth)}, ${g.flags.join()})`);
     ok(g.currency === "eur" && g.ageSeconds >= 30 && g.ageSeconds < 40 && calls.length === 2 && calls[1].params.get("vs_currency") === "usd" && /btcDominancePct/.test(g.method) && /totalMarketCap/.test(g.withdrawn), "crypto-global: two reads (the totals and the universe in USD); the currency is echoed; the method and what was withdrawn are stated");
 
+    // A whole-market volume of 0 is a total the source does not have: the coins
+    // read stand in for it, and the answer says so.
+    ok(g.turnoverBasis === "whole-market", "crypto-global: the turnover's basis is stated");
+    for (const total_volume of [{ usd: 0 }, {}, undefined]) {
+      fresh();
+      cg = (u) => (u.pathname.endsWith("/global") ? res(200, { data: { total_market_cap: { usd: 1_000_000_000_000 }, total_volume, updated_at: nowSec() } }) : res(200, gRows.map((r) => ({ ...r, total_volume: r.market_cap * 0.05 }))));
+      const z = await h("crypto-global")({});
+      ok(z.turnoverBasis === "coins-read" && z.turnoverPct === 5, `crypto-global: no whole-market volume (${JSON.stringify(total_volume)}) reads the coins' own (${z.turnoverPct}, ${z.turnoverBasis})`);
+    }
+
     // crypto-history answers statistics computed from the series, never the series.
     fresh();
     const H = 3_600_000, t = 1_790_000_000_000;

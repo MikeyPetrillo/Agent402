@@ -467,7 +467,7 @@ const DEFAULT_STABLECOINS = Object.freeze([
   "tether", "usd-coin", "usds", "dai", "ethena-usde",
   "paypal-usd", "usdd", "true-usd", "first-digital-usd",
 ]);
-const GLOBAL_METHOD = `Computed here from the whole-market totals and the ${SCREEN_UNIVERSE} largest coins by market cap. btcDominancePct and ethDominancePct: the coin's market cap over the whole market cap x 100; stablecoinSharePct: the same for nine large USD stablecoins together; top10CapSharePct: the ten largest coins' share, and outsideTop10SharePct the rest; turnoverPct: the whole market's 24h volume over its cap x 100 (turnoverBand: thin under 1%, normal under 5%, active under 20%, heavy); capMove24h: the whole market cap's 24h move as a band. ${METHOD_MOVE} breadth: over the coins read, the share up on the day, the median 24h move as a band, and the concentration of the whole market's cap among them. ${METHOD_HHI} Flags: btc-led (dominance 50% or more), alt-heavy (under 40%), broad-advance (70% or more of the coins up), broad-decline (30% or fewer), heavy-turnover. Every figure is a share, a ratio or a band, so none depends on the currency.`;
+const GLOBAL_METHOD = `Computed here from the whole-market totals and the ${SCREEN_UNIVERSE} largest coins by market cap. btcDominancePct and ethDominancePct: the coin's market cap over the whole market cap x 100; stablecoinSharePct: the same for nine large USD stablecoins together; top10CapSharePct: the ten largest coins' share, and outsideTop10SharePct the rest; turnoverPct: the whole market's 24h volume over its cap x 100, or the same over the coins read when the source reports no whole-market volume (turnoverBasis: whole-market or coins-read; turnoverBand: thin under 1%, normal under 5%, active under 20%, heavy); capMove24h: the whole market cap's 24h move as a band. ${METHOD_MOVE} breadth: over the coins read, the share up on the day, the median 24h move as a band, and the concentration of the whole market's cap among them. ${METHOD_HHI} Flags: btc-led (dominance 50% or more), alt-heavy (under 40%), broad-advance (70% or more of the coins up), broad-decline (30% or fewer), heavy-turnover. Every figure is a share, a ratio or a band, so none depends on the currency.`;
 const GLOBAL_WITHDRAWN = "totalMarketCap, totalVolume24h, marketCapChange24hPct, activeCryptocurrencies and markets are withdrawn (the source's own figures); the dominance figures are computed here from market caps.";
 
 /** stablecoin-peg's formulas, carried in its answer as `method`. */
@@ -774,6 +774,7 @@ export const CRYPTO_TOOLS = [
           outsideTop10SharePct: 11.7,
           turnoverPct: 3.82,
           turnoverBand: "normal",
+          turnoverBasis: "whole-market",
           capMove24h: "up",
           breadth: { coinsRead: 250, advancingSharePct: 61.2, medianMove24h: "flat", hhi: 3345 },
           flags: ["btc-led"],
@@ -799,7 +800,13 @@ export const CRYPTO_TOOLS = [
       const stable = sum(DEFAULT_STABLECOINS.map((id) => capOf(id) ?? 0));
       const ch24s = figs.map((f) => f.ch24).filter((x) => x != null);
       const advancing = ch24s.length ? round((ch24s.filter((x) => x > 0).length / ch24s.length) * 100, 1) : null;
-      const btc = sharePct(capOf("bitcoin"), total, 4), turnoverPct = sharePct(volume, total, 4);
+      // A whole market never trades nothing: a volume of 0 or none is a total
+      // the source does not have, so the coins read stand in for it.
+      const traded = figs.filter((f) => f.cap > 0 && f.vol > 0);
+      const turnoverBasis = volume > 0 && total > 0 ? "whole-market" : traded.length ? "coins-read" : null;
+      const turnoverPct = turnoverBasis === "whole-market" ? sharePct(volume, total, 4)
+        : turnoverBasis ? sharePct(sum(traded.map((f) => f.vol)), sum(traded.map((f) => f.cap)), 4) : null;
+      const btc = sharePct(capOf("bitcoin"), total, 4);
       const flags = [];
       if (btc != null && btc >= 50) flags.push("btc-led");
       if (btc != null && btc < 40) flags.push("alt-heavy");
@@ -814,7 +821,7 @@ export const CRYPTO_TOOLS = [
         stablecoinSharePct: stable > 0 ? sharePct(stable, total) : null,
         top10CapSharePct: top10,
         outsideTop10SharePct: top10 == null ? null : round(Math.max(0, 100 - top10), 2),
-        turnoverPct, turnoverBand: turnoverBand(turnoverPct),
+        turnoverPct, turnoverBand: turnoverBand(turnoverPct), turnoverBasis,
         capMove24h: moveBand(numOf(d.market_cap_change_percentage_24h_usd)),
         breadth: {
           coinsRead: figs.length, advancingSharePct: advancing, medianMove24h: moveBand(medianOf(ch24s)),
