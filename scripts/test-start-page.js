@@ -121,6 +121,7 @@ ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claud
       const dir = join(ROOT, "assets/media");
       ok(["webm", "mp4"].every((f) => existsSync(join(dir, `phone-walkthrough.${f}`)) && statSync(join(dir, `phone-walkthrough.${f}`)).size < 1_000_000) && existsSync(join(dir, "phone-walkthrough.jpg")), "the video files are committed and each under 1 MB");
       const vtt = readFileSync(join(dir, "phone-walkthrough.vtt"), "utf8");
+      ok(phoneOff.step.endsWith("then choose Continue, then Confirm and add.") && vtt.includes("then choose Continue, then Confirm and add."), "the phone step and its caption name claude.ai's last button, Confirm and add");
       // No figure in a frame: the recording stays on /start's phone card, every step reads the viewport's text
       // and stops the build on a count, a price or a floor figure, and the page is never changed for it.
       const builder = readFileSync(join(ROOT, "scripts/build-phone-walkthrough.js"), "utf8");
