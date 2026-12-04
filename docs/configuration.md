@@ -863,7 +863,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `OFFER_RETIRED_KEYS` | Earlier offer public keys kept published after a rotation: JSON [{kid, x, validFrom, validUntil}], x the raw public key in base64url. |  | `src/offer-signing.js` |
-| `OFFER_SIGNING_KEY` | Turns signed offers on: a PKCS8 Ed25519 private key in PEM, the whole PEM base64-encoded as one line (the receipt key's format, a separate key). A 402 that carries PAYMENT-REQUIRED and has room in its headers then carries an Agent402-Offer header. Unset turns it off. Never printed. |  | `src/changelog.js`, `src/offer-signing.js` |
+| `OFFER_SIGNING_KEY` | Turns signed offers on: a PKCS8 Ed25519 private key in PEM, the whole PEM base64-encoded as one line (the receipt key's format, a separate key). A 402 that carries PAYMENT-REQUIRED then also carries the signed offer in its JSON body (`signedOffer`). Unset turns it off. Never printed. |  | `src/changelog.js`, `src/offer-signing.js` |
 | `OFFER_SIGNING_KEY_ID` | Key id the offer signature names (1-32 of A-Z a-z 0-9 . _ -); required with OFFER_SIGNING_KEY. |  | `src/offer-signing.js` |
 | `OFFER_SIGNING_KEY_VALID_FROM` | ISO time from which the current offer key is valid (rotation); unset means always. |  | `src/offer-signing.js` |
 | `OFFER_TTL_SECONDS` | Seconds a signed offer is valid for (60 to 3600; default 300); one is reused for half that, so a served offer always has at least half left. |  | `src/offer-signing.js` |
@@ -1550,7 +1550,7 @@ holds it.
 | `TEMPO_RELAY_VALIDATE_ATTEMPTS` | Tempo relay validate attempts. |  | `src/mpp-tempo.js` |
 | `TEMPO_RELAY_VALIDATE_TIMEOUT_MS` | Tempo relay validate timeout, in milliseconds. |  | `src/mpp-tempo.js` |
 | `TEMPO_RPC_URL` | Tempo RPC endpoint URL. | `https://rpc.tempo.xyz` | `src/inflight-cover.js`, `src/mpp-sessions.js`, `src/mpp-subscriptions.js` and 5 more |
-| `TEMPO_SESSION_OPERATOR_KEY` | Turns MPP session payments on: the key (0x-prefixed, 32 bytes, hex) of the operator every session channel names. It signs settlement and close transactions and pays their fees; settled money goes from the escrow to the Tempo receiving address, not to this key. It must not be the receiving address's key. Unset turns sessions off. Never printed. |  | `src/changelog.js`, `src/mpp-sessions.js` |
+| `TEMPO_SESSION_OPERATOR_KEY` | Turns MPP session payments on: the key (0x-prefixed, 32 bytes, hex) of the operator every session channel names. It signs settlement and close transactions and pays their fees; settled money goes from the escrow to the Tempo receiving address, not to this key. It must not be the receiving address's key. Unset turns sessions off. Never printed. |  | `src/changelog.js`, `src/mpp-sessions.js`, `src/privacy.js` |
 | `TEMPO_SUBSCRIPTION_FEE_PAYER_KEY` | Tempo subscription fee payer key (a credential, set on the host). |  | `src/mpp-subscriptions.js`, `src/tempo-charge-sponsor.js` |
 | `TEMPO_SUBSCRIPTION_FEE_PAYER_LOW_USD` | Tempo subscription fee payer low, in USD. | `0.25` | `src/mpp-subscriptions.js` |
 | `TEMPO_SUBSCRIPTION_RPC_TIMEOUT_MS` | Tempo subscription RPC endpoint timeout, in milliseconds. |  | `src/mpp-subscriptions.js` |

@@ -22,10 +22,12 @@
 // accept, so a client holding a shortened list (the compact header) still
 // checks the accept it is about to pay.
 //
-// WHERE. One response header, `Agent402-Offer`, on a 402 that carries a
-// PAYMENT-REQUIRED header. Nothing a buyer or a listing index parses changes:
-// the PAYMENT-REQUIRED value, the WWW-Authenticate challenges and the body
-// are byte for byte what they were.
+// WHERE. One field of the 402's JSON body, `signedOffer`, beside the full
+// PaymentRequired object the body already carries (src/payment-required-body.js),
+// so an offer adds nothing to the response headers: a common client reads at
+// most 16,384 bytes of them, and a full 402 has no room for one more. Nothing a
+// buyer or a listing index parses changes: every header and every other body
+// field is what it was. The record is version 1 whatever carries it.
 //
 // COST. Unpaid 402s are the highest-volume answer this server gives, so a
 // signature is made once per offer, not once per request: signed offers are
@@ -39,7 +41,8 @@
 import { createHash, createPublicKey, randomBytes, sign as edSign, verify as edVerify } from "node:crypto";
 import { loadReceiptKeys } from "./receipt-signing.js";
 
-export const OFFER_HEADER = "Agent402-Offer";
+/** The 402 body field a signed offer rides in. */
+export const OFFER_BODY_FIELD = "signedOffer";
 export const OFFER_TYP = "agent402-offer+jws";
 export const OFFER_VERSION = 1;
 export const OFFER_JWKS_PATH = "/.well-known/agent402-offer-jwks.json";
@@ -47,13 +50,6 @@ export const OFFER_DID_PATH = "/.well-known/did.json";
 export const OFFER_VERIFY_PATH = "/api/offers/verify";
 export const OFFER_MAX_BYTES = 4096;
 export const OFFER_TTL_DEFAULT_SECONDS = 300;
-// A 402's headers share one budget (a common client reads at most 16 KB of
-// response headers; scripts/test-challenge-size.js). The offer is the last
-// header added and the first left out: it is set only while PAYMENT-REQUIRED,
-// WWW-Authenticate and the offer together stay under this. The other headers
-// (about 1,100 bytes, and the CDN may add a cookie) need the rest.
-export const OFFER_402_HEADER_BUDGET_BYTES = 14_000;
-const headerBytes = (v) => (Array.isArray(v) ? v.join(", ").length : typeof v === "string" ? v.length : 0);
 const OFFER_CACHE_MAX = 4000;
 const ACCEPTS_MAX = 64;
 const FIELD_MAX = 512;
@@ -89,7 +85,7 @@ export function resetOfferKeys(env) { LOADED = env ? loadOfferKeys(env) : null; 
 export function offerSigningEnabled() { return !!offerKeys().signer; }
 let mounted = false;
 /** True while 402s carry a signed offer: a key loaded AND the signer mounted
- *  in the serving chain (never in FREE_MODE). Copy that describes signed
+ *  in the serving chain (never in FREE_MODE, nor with the 402 body mirror off). Copy that describes signed
  *  offers reads this. */
 export function offersServed() { return mounted && offerSigningEnabled(); }
 
@@ -323,7 +319,7 @@ const cache = new Map();
 const cacheKey = (method, headerValue) => createHash("sha256").update(`${method}\n${headerValue}`).digest("base64");
 /** Tests only: the cache's keys. */
 export function __offerCacheKeysForTests() { return [...cache.keys()]; }
-const counts = { hits: 0, signed: 0, skipped: 0, failed: 0, withheld: 0 };
+const counts = { hits: 0, signed: 0, skipped: 0, failed: 0 };
 /** Counts for the operator view and the perf check; never a key. */
 export function offerSigningCounts() { return { ...counts, cached: cache.size }; }
 
@@ -353,25 +349,11 @@ export function signedOfferFor(method, headerValue, { iss = null, now = Date.now
 }
 
 /**
- * Adds `Agent402-Offer` to a 402 that carries PAYMENT-REQUIRED. Mounted after
- * the compact-header middleware, so it reads the full offer before that one
- * shortens the header. Additive: a failure here leaves the 402 as it was.
+ * The function the 402 body mirror reads the offer from
+ * (paymentRequiredBodyMiddleware's `signedOffer`): the request and the full
+ * PAYMENT-REQUIRED value in, the signed offer out, or null.
  */
-export function offerSignerMiddleware({ iss = null } = {}) {
+export function offerForBody({ iss = null } = {}) {
   mounted = true;
-  return function offerSigner(req, res, next) {
-    const origWriteHead = res.writeHead;
-    res.writeHead = function offerWriteHead(...args) {
-      try {
-        if (res.statusCode === 402 && !res.headersSent) {
-          const offered = res.getHeader("PAYMENT-REQUIRED");
-          const jws = signedOfferFor(req.method, offered, { iss });
-          if (jws && headerBytes(offered) + headerBytes(res.getHeader("WWW-Authenticate")) + jws.length <= OFFER_402_HEADER_BUDGET_BYTES) res.setHeader(OFFER_HEADER, jws);
-          else if (jws) counts.withheld++;
-        }
-      } catch { /* additive only */ }
-      return origWriteHead.apply(this, args);
-    };
-    next();
-  };
+  return (req, headerValue) => signedOfferFor(req.method, headerValue, { iss });
 }

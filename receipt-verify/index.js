@@ -144,8 +144,8 @@ export function verifyReceipt(receipt, { keys, body, bodySha256, request } = {})
 }
 
 // ---------------------------------------------------------------- offers
-// A signed offer is the 402's own quote, signed: the `Agent402-Offer` header
-// on a 402 that carries PAYMENT-REQUIRED. A compact JWS (alg EdDSA, typ
+// A signed offer is the 402's own quote, signed: `signedOffer` in the JSON
+// body of a 402 that carries PAYMENT-REQUIRED. A compact JWS (alg EdDSA, typ
 // agent402-offer+jws, kid) over { v, id, iss, iat, exp, method, resource,
 // accepts }, where `accepts` holds one digest per accept the 402 carries
 // (acceptDigest). The offer keys are their own key set, published at
@@ -153,6 +153,7 @@ export function verifyReceipt(receipt, { keys, body, bodySha256, request } = {})
 // DEFAULT_OFFER_KEYS_URL) in a file of its own, under the same rules as the
 // receipt keys (a refresh keeps every pinned key id and refuses changed
 // bytes), and check offers against it offline.
+// Kept for code that imports it; a 402 carries its offer in the body (`signedOffer`).
 export const OFFER_HEADER = "Agent402-Offer";
 export const OFFER_KEYS_PATH = "/.well-known/agent402-offer-jwks.json";
 export const DEFAULT_OFFER_KEYS_URL = `https://agent402.tools${OFFER_KEYS_PATH}`;
@@ -234,7 +235,7 @@ const offerResourceOf = (pr) => (typeof pr?.resource === "string" ? pr.resource 
 
 /**
  * Check a signed offer against pinned offer keys, offline.
- * @param {string} offer  the Agent402-Offer header value
+ * @param {string} offer  a 402 body's signedOffer value
  * @param {object} opts
  * @param {object|Array} opts.keys  a pin (pinKeys of the offer key document), the document, or its keys array
  * @param {string} [opts.method]    checked against the record's method
@@ -306,7 +307,7 @@ const USAGE = `Usage:
       Check a receipt offline against the pinned keys. Exit 0 valid, 1 invalid, 2 usage.
   agent402-receipt-verify pin --keys-url ${DEFAULT_OFFER_KEYS_URL} --out agent402-offer-keys.json
   agent402-receipt-verify check-offer <offer> [--keys <file>] [--method <METHOD>] [--resource <url>]
-      Check a signed offer (Agent402-Offer) offline against pinned offer keys (default file: agent402-offer-keys.json).
+      Check a signed offer (a 402 body's signedOffer) offline against pinned offer keys (default file: agent402-offer-keys.json).
   agent402-receipt-verify --help | --version`;
 
 function argOf(argv, name) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }

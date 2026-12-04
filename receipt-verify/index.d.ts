@@ -158,7 +158,7 @@ export interface ReceiptVerdict {
 /** Check a receipt (an Agent402-Receipt value or a purchaseReceipt) against pinned keys, offline. */
 export function verifyReceipt(receipt: string, opts?: VerifyReceiptOptions): ReceiptVerdict;
 
-/** The 402 response header a signed offer rides in. */
+/** Kept for code that imports it; a 402 carries its offer in the body (`signedOffer`). */
 export const OFFER_HEADER: "Agent402-Offer";
 /** Path of the published offer key document. */
 export const OFFER_KEYS_PATH: "/.well-known/agent402-offer-jwks.json";
@@ -268,7 +268,7 @@ export interface OfferVerdict {
   checks?: OfferChecks;
 }
 
-/** Check a signed offer (the Agent402-Offer header value) against pinned offer keys, offline. */
+/** Check a signed offer (a 402 body's signedOffer value) against pinned offer keys, offline. */
 export function verifyOffer(offer: string, opts?: VerifyOfferOptions): OfferVerdict;
 
 /** A writable stream the CLI prints to. */

@@ -595,17 +595,20 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   the receipt key in the same format (PKCS8 Ed25519 PEM, base64, one line) with `OFFER_SIGNING_KEY_ID`,
   `OFFER_SIGNING_KEY_VALID_FROM` and `OFFER_RETIRED_KEYS` for rotation; an unusable setting is logged
   `[offers] signing refused: ...` (never the value) and signing stays off. With a key (never in
-  FREE_MODE) a 402 that carries PAYMENT-REQUIRED and has room also carries `Agent402-Offer`: a compact JWS
+  FREE_MODE) a 402 that carries PAYMENT-REQUIRED also carries `signedOffer` in its JSON body: a compact JWS
   (`alg` EdDSA, `typ` `agent402-offer+jws`, `kid`) over `{v,id,iss,iat,exp,method,resource,accepts}`,
   `iss` the server's did:web, `iat` and `exp` unix seconds (`OFFER_TTL_SECONDS`, default 300),
   `accepts` one digest per accept: 16 bytes of sha256 over `scheme\nnetwork\nasset\npayTo\namount`
   as the accept states them (never case-folded). One digest per accept, so the compact header's
-  shorter list still verifies. Additive only: PAYMENT-REQUIRED, WWW-Authenticate and the body are
-  unchanged, and the header is left out where the 402's headers would pass
-  `OFFER_402_HEADER_BUDGET_BYTES` with it. Cost: one signature per (method, PAYMENT-REQUIRED value),
+  shorter list still verifies. Body only, never a header: Node's client refuses
+  more than 16,384 bytes of response headers and the largest 402 leaves about
+  1,000 (`scripts/test-challenge-size-sessions.js` holds every 402 to 15,484 with the edge's own
+  headers counted). Every header and every other body field is unchanged; PAYMENT_REQUIRED_BODY=off
+  turns offers off with the mirror, and `/ref` and `/aws` answers (mounted before it) carry none. Cost: one signature per
+  (method, PAYMENT-REQUIRED value),
   reused until half its life is gone (a Map read per 402; the cache holds at most 4,000 offers).
-  The signer's writeHead hook is mounted right after the compact header's, so it runs after every
-  challenge appender and before the compact swap. Keys at `/.well-known/agent402-offer-jwks.json`
+  The mirror (`src/payment-required-body.js`) asks for the offer at res.send, from the full header
+  value, before the compact swap. Keys at `/.well-known/agent402-offer-jwks.json`
   (a JWK Set, retired keys included) and `/.well-known/did.json` (did:web, one verification method
   per key); free check `POST /api/offers/verify` (60/min, 1200/hour per address); the three routes
   exist only with a usable key. `verifyOffer` is pure (node:crypto only) for a verifier package to

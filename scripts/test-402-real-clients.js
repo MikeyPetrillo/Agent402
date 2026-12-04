@@ -30,7 +30,7 @@
 //
 // The last four read the full default header, byte for byte what a raised
 // limit reads. A second server answers a synthetic 402 whose head is exactly
-// test-challenge-size's 16,200-byte ceiling, counted the way it counts: every
+// 16,200 bytes, past test-challenge-size's ceiling and counted its way: every
 // client but aiohttp reads it; a head 500 bytes over is refused by undici
 // (the control that the synthetic sits where Node's 16 KB limit bites).
 //
@@ -53,7 +53,7 @@ import { waitUntil } from "./lib/wait-until.js";
 const IN_CI = Boolean(process.env.CI);
 const PYTHON = process.env.REAL_CLIENT_PYTHON || "python3";
 const GO = process.env.REAL_CLIENT_GO || "go";
-// test-challenge-size's ceiling on a 402's whole head, and how it counts it.
+// A 402 head past test-challenge-size's ceiling (15,484), counted as it counts.
 const MAX_TOTAL_HEADER_BYTES = 16_200;
 const headBytes = (pairs) => pairs.reduce((n, [k, v]) => n + k.length + v.length + 4, 20);
 const lineBytes = (k, v) => Buffer.byteLength(`${k}: ${v}`, "utf8");
