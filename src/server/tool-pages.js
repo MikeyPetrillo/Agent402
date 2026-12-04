@@ -1,0 +1,72 @@
+// The category and tool pages, each tool's share card, and the redirects of the
+// retired converter pages.
+//
+// Moved from src/server.js unchanged. Importing this module has no effect:
+// the exported function runs the moved code, and src/server.js calls it at the
+// line the code held (its `// @inline` marker), so every route registers, and
+// every environment read happens, in the same order as before. The moved
+// lines keep their indentation, so every handler keeps its source text;
+// scripts read them inlined back into server.js through
+// scripts/lib/server-source.js.
+import { CACHEABLE_ROUTES } from "../cache.js";
+import { toolCardSvg } from "../og-cards.js";
+import { CATEGORIES, categoryPage, relatedTools, toolList, toolPage } from "../pages.js";
+import { POW_DIFFICULTY } from "../pow.js";
+import { retiredEntryForSlug } from "../retired-tools.js";
+import { mppOffered } from "../site-org.js";
+import { skillPackOfToolSlug } from "../skills.js";
+import { withTierCanonical } from "../tier-canonical.js";
+import { rasterizeSvg } from "../tools/render.js";
+
+export function registerToolPages(app, ctx) {
+const { BASE_URL, BRAND, BRAND_DEFS, BRAND_FONT_STYLE, CATALOG, POW_SLUGS, htmlCache, notFoundPage, retiredPage } = ctx;
+// @inline-begin
+// The retired tool PAGES carry inbound links + SEO equity — those 301 to the
+// survivor's page (a page visit has no re-POST hazard, unlike the API).
+app.get(/^\/tools\/convert-[a-z0-9-]+-to-[a-z0-9-]+$/, (_req, res) => res.redirect(301, "/tools/unit-convert"));
+// The whole "convert" category page retired with its tools — same SEO-equity 301.
+app.get("/tools/category/convert", (_req, res) => res.redirect(301, "/tools/unit-convert"));
+app.get("/tools/category/:cat", (req, res) => {
+  const html = categoryPage(BASE_URL, CATALOG, req.params.cat);
+  if (!html) return notFoundPage(res, { what: "Category", href: "/tools", label: "All tools" });
+  htmlCache(res, 300, 900).send(html);
+});
+app.get("/tools/:slug", (req, res) => {
+  const tools = toolList(CATALOG);
+  const tool = tools.find((t) => t.slug === req.params.slug);
+  if (!tool) {
+    const gone = retiredEntryForSlug(req.params.slug);
+    if (gone) return retiredPage(res, gone);
+    return notFoundPage(res, { what: "Tool", href: "/tools", label: "All tools" });
+  }
+  const related = relatedTools(tool, tools, 6);
+  const cachePolicy = tool.method === "GET" ? CACHEABLE_ROUTES[tool.path] : null;
+  // The method alias (POST on a GET-only path, GET/HEAD on a POST-only path)
+  // runs only when the catalog has no route of the other method at this path.
+  const otherMethodRouted = !!CATALOG[`${tool.method === "GET" ? "POST" : "GET"} ${tool.path}`];
+  // A tier variant's page names its base tier's page as canonical (src/tier-canonical.js).
+  htmlCache(res, 300, 900).send(withTierCanonical(skillPackCanonical(tool.slug, toolPage(BASE_URL, tool, related, { computePayable: POW_SLUGS.has(tool.slug), powDifficulty: POW_DIFFICULTY, cacheTtl: cachePolicy?.ttl ?? null, otherMethodRouted, mpp: mppOffered() })), BASE_URL, tool.slug, (s) => tools.some((t) => t.slug === s)));
+});
+// A skill pack's catalog page points its canonical at the pack page (/skills/<pack>).
+function skillPackCanonical(toolSlug, html) {
+  const pack = skillPackOfToolSlug(toolSlug);
+  if (!pack) return html;
+  const from = `${BASE_URL}/tools/${toolSlug}`, to = `${BASE_URL}/skills/${pack}`;
+  return html
+    .replace(`<link rel="canonical" href="${from}">`, `<link rel="canonical" href="${to}">`)
+    .replace(`<meta property="og:url" content="${from}">`, `<meta property="og:url" content="${to}">`);
+}
+const toolCardCache = new Map();
+app.get("/tools/:slug/card.png", async (req, res) => {
+  const tools = toolList(CATALOG);
+  const tool = tools.find((t) => t.slug === req.params.slug);
+  if (!tool) return res.status(404).json({ error: "not found" });
+  const svg = toolCardSvg({ name: tool.name, description: tool.description, price: tool.price, method: tool.method, path: tool.path, categoryLabel: CATEGORIES[tool.category]?.label ?? tool.category, free: POW_SLUGS.has(tool.slug) }, { BRAND, BRAND_DEFS, BRAND_FONT_STYLE });
+  try {
+    if (!toolCardCache.has(tool.slug)) toolCardCache.set(tool.slug, await rasterizeSvg(svg, { width: 1200, height: 630 }));
+    res.set("Cache-Control", "public, max-age=86400").type("image/png").send(toolCardCache.get(tool.slug));
+  } catch { res.redirect(302, "/card.png"); }
+});
+// @inline-end
+return { toolCardCache };
+}

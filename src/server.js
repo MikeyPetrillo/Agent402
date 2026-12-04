@@ -5582,49 +5582,8 @@ app.get("/api/gateway-status", async (req, res) => {
   // An operator-authed read must not land in a shared cache.
   res.set("Cache-Control", full || probeRead ? "private, no-store" : "public, max-age=60").json(body);
 });
-// Static SAMPLE A2A Agent Card — the self-answering example target for the
-// a2a-card-fetch tool. Explicitly a sample (fictional weather agent), NOT an
-// A2A descriptor for this server: Agent402 speaks x402+MCP, and advertising an
-// A2A endpoint we don't serve would be a false discovery surface.
-app.get("/samples/a2a-agent-card.json", (_req, res) => {
-  res.set("Cache-Control", "public, max-age=3600").json(SAMPLE_AGENT_CARD);
-});
-// OUR OWN AgentCard, at both paths the spec's clients read. We sold card
-// validation and card fetching and served no card of our own, which is the
-// one discovery surface an A2A client checks first. Registered BEFORE the
-// operator well-known store's catch-all so it can never be shadowed, the same
-// rule x402/security.txt/glama.json already follow. The catalog count is read
-// live so the description cannot go stale.
-// ERC-8004 registration file. The identity registry's agentURI must resolve
-// here; the agentId appears only once ERC8004_AGENT_ID is set, because the id
-// does not exist until the mint lands and publishing a guess would be a false
-// claim on a machine surface.
-app.get("/.well-known/agent-registration.json", (_req, res) => {
-  res.set("Cache-Control", "public, max-age=900").json(buildAgentRegistration({
-    baseUrl: BASE_URL,
-    // The same reader /company and llms.txt use: the setting, else the
-    // hosted origin's id; a self-hosted copy publishes none unless it sets its own.
-    agentId: erc8004AgentId(BASE_URL) ?? undefined,
-    toolCount: Object.keys(CATALOG || {}).length,
-  }));
-});
-for (const p of A2A_WELL_KNOWN_PATHS) {
-  app.get(p, (_req, res) => {
-    res.set("Cache-Control", "public, max-age=900").json(buildOurAgentCard({
-      baseUrl: BASE_URL,
-      // package.json's version, the same one the OpenAPI document reports, so
-      // the two machine surfaces never disagree about which Agent402 this is.
-      version: SERVER_VERSION,
-      toolCount: Object.keys(CATALOG || {}).length,
-    }));
-  });
-}
-// Per payment rail, the protocol features this server implements and the
-// refund terms as data, computed at each request (src/conformance.js).
-app.get(CONFORMANCE_PATH, (_req, res) => res.set("Cache-Control", "public, max-age=300").json(conformanceDocumentCached(BASE_URL, { freeMode: FREE_MODE })));
-// The refund terms per rail as data, from the same cells and switches
-// (src/refund-terms-doc.js).
-app.get(REFUND_TERMS_PATH, (_req, res) => res.set("Cache-Control", "public, max-age=300").json(refundTermsFullDocumentCached(BASE_URL, { freeMode: FREE_MODE })));
+// @inline src/server/agent-documents.js
+registerAgentDocuments(app, { BASE_URL, CATALOG, FREE_MODE });
 // Signed receipts: the public keys and a free check (src/receipt-signing.js).
 // The settings are read once at boot; an unusable one leaves signing off and
 // says why here (never the value).
@@ -5727,233 +5686,9 @@ app.get("/.well-known/*doc", async (req, res, next) => {
   // is only a lookup key (a miss falls through to the 404 handler).
   res.set("Cache-Control", "no-store").set("X-Content-Type-Options", "nosniff").type(hit.contentType).send(hit.body);
 });
-app.get("/privacy", (_req, res) => htmlCache(res, 300, 900).send(privacyPage(BASE_URL)));
-app.get("/dpa", (_req, res) => htmlCache(res, 300, 900).send(dpaPage(BASE_URL)));
-// The consent module asks this when the browser's time zone is not European
-// (src/consent-region.js): one bit from the CDN's country header, never cached.
-app.get("/api/consent-region", consentRegionRoute);
-app.get("/terms", (_req, res) => htmlCache(res, 300, 900).send(termsPage(BASE_URL)));
-app.get("/accessibility", (_req, res) => htmlCache(res, 300, 900).send(accessibilityPage(BASE_URL)));
-app.get("/transparency", async (_req, res) => htmlCache(res, 300, 900).send(transparencyPage(BASE_URL, await repoTraffic().catch(() => null))));
-// /contact folded into /company (2026-09-09): one page for who we are and how to reach us.
-app.get("/contact", (_req, res) => res.redirect(301, "/company#contact"));
-app.get("/quickstart", (_req, res) => htmlCache(res, 300, 900).send(quickstartPage(BASE_URL)));
-app.get(START_PATH, (_req, res) => htmlCache(res, 300, 900).send(startPage(BASE_URL, CATALOG)));
-app.get(RECIPES_PATH, (_req, res) => htmlCache(res, 300, 900).send(recipesPage(BASE_URL, CATALOG)));
-app.get("/what-is-x402", (_req, res) => htmlCache(res, 300, 900).send(whatIsX402Page(BASE_URL, {
-  stats: getStats({ wallet: WALLET_ADDRESS, walletName: WALLET_ENS, network: NETWORK, toolCount: Object.keys(CATALOG).length, baseUrl: BASE_URL, prices: TOOL_PRICES }),
-  leaderboardSnapshot: getLeaderboardSnapshot(),
-})));
-app.get("/what-is-mpp", (_req, res) => htmlCache(res, 300, 900).send(whatIsMppPage(BASE_URL, CATALOG)));
-// The buyer path per rail (x402, MPP, credits, proof-of-work); prices from the live catalog.
-app.get("/how-to-pay", (_req, res) => htmlCache(res, 300, 900).send(howToPayPage(BASE_URL, CATALOG, { networks: publicNetworks() })));
-// The speech tools; prices and the served routes from the live catalog.
-app.get("/speech", (_req, res) => htmlCache(res, 300, 900).send(speechPage(BASE_URL, CATALOG)));
-// The category page: Agentic Finance - the moniker the whole surface
-// positions under; DefinedTerm + Article + FAQPage structured data.
-app.get("/agentic-finance", (_req, res) => htmlCache(res, 300, 900).send(agenticFinancePage(BASE_URL)));
-// The home page under the two names a reader types for it, query string kept.
-app.get(["/home", "/index.html"], (req, res) => { const q = req.originalUrl.indexOf("?"); res.redirect(301, q >= 0 ? `/?${req.originalUrl.slice(q + 1)}` : "/"); });
-app.get("/aifi", (_req, res) => res.redirect(301, "/agentic-finance"));
-// /why - the seven first-party differences live in full in the #why section of
-// /docs (src/why.js renders it; the home page's #why shows three of them, short).
-// Older links and published package READMEs still name /why, so it answers a
-// permanent redirect to the full section. The fragment is literal: a browser
-// applies it after following the redirect.
-app.get("/why", (_req, res) => res.redirect(301, "/docs#why"));
-// The conformance front door. The classifier that answers a failing client has
-// shipped since August; this is the page that tells anyone it exists.
-app.get("/x402-test", (_req, res) => htmlCache(res, 300, 900).send(x402TestPage(BASE_URL)));
-// Dev shortlinks (agent402.sh/<word> redirects here path-preserved) + the install script.
-mountShortlinks(app, BASE_URL);
-app.get("/security", (_req, res) => htmlCache(res, 300, 900).send(securityPage(BASE_URL)));
-// /refunds prints the terms' refund clauses from the refund terms document;
-// /support lists where each kind of question is answered (src/help-pages.js).
-app.get(REFUNDS_PATH, (_req, res) => htmlCache(res, 300, 900).send(refundsPage(BASE_URL, refundTermsFullDocumentCached(BASE_URL, { freeMode: FREE_MODE }))));
-app.get(SUPPORT_PATH, (_req, res) => htmlCache(res, 300, 900).send(supportPage(BASE_URL)));
-app.get("/trust", (_req, res) => htmlCache(res, 300, 900).send(trustPage(BASE_URL)));
-app.get("/company", (_req, res) => htmlCache(res, 300, 900).send(companyPage(BASE_URL)));
-// /company is the entity page, so /about answers there rather than as a second, thinner page.
-app.get("/about", (req, res) => { const q = req.originalUrl.indexOf("?"); res.redirect(301, `/company${q >= 0 ? req.originalUrl.slice(q) : ""}`); });
-app.get("/press", (_req, res) => htmlCache(res, 300, 900).send(pressPage(BASE_URL)));
-// Who our crawler is, what it reads, and how to be removed. The crawler's own
-// User-Agent points here (src/tools/fetch-guard.js), so an operator who finds
-// it in their logs lands on the answer rather than on a source tree.
-app.get("/crawler", (_req, res) => htmlCache(res, 300, 900).send(crawlerPage(BASE_URL, { unpaidQuoteBudget: UNPAID_QUOTE_BUDGET })));
-// Real sample reports (assets/samples, src/sample-reports.js): the finished
-// artifact a buyer gets, readable before paying, indexable, with a buy box.
-// Served with or without Stripe: the fixtures are static and the buy box
-// simply 503s on a server with no checkout.
-// Content negotiation for the report pages: a client that asks for JSON and
-// not HTML (an agent) is served the bundle from the matching /api route.
-const wantsJson = (req) => { const a = String(req.headers?.accept || "").toLowerCase(); return a.includes("application/json") && !a.includes("text/html"); };
-app.get("/reports/sample/:product", (req, res) => {
-  const product = String(req.params.product || "");
-  const meta = sampleMeta(product, BASE_URL);
-  if (!meta) return notFoundPage(res, { what: "Sample report", href: "/reports", label: "All reports" });
-  htmlCache(res, 300, 900).send(reportDeliveryPage(product, {
-    api: "/api/reports/sample/", baseUrl: BASE_URL, robots: "index, follow, max-image-preview:large",
-    // Served already drawn: a reader, a crawler and a page check get the report with no API round trip.
-    record: sampleJson(product), note: "",
-    title: meta.title, description: meta.description, canonical: meta.canonical, jsonLd: meta.jsonLd,
-    // The free alert for the sample's own target (dossier -> filing watch, etc.)
-    extraHtml: alertFormHtml({ kind: ALERT_KIND_FOR_REPORT_KIND[sampleJson(product)?.kind], target: sampleJson(product)?.input, source: `/reports/sample/${product}` }),
-    extraScripts: '<script src="/js/alert-signup.js"></script>',
-  }));
-});
-// Public reports (buyer's choice, src/human-checkout.js readPublicReport):
-// the same viewer, indexable, own title/preview/JSON-LD, buy box for the
-// reader's own subject. Served with or without Stripe (files on the volume).
-// The JSON has its own URLs (/reports/public/<id>.json and the /api route),
-// each one representation per cache key. A JSON answer negotiated on the page
-// URL by Accept is marked private: a shared cache that keys on the URL alone
-// keeps the page there, never the JSON.
-const PUBLIC_REPORT_JSON_RE = /^(.+)\.json$/;
-app.get("/reports/public/:publicId", async (req, res, next) => {
-  const raw = String(req.params.publicId || "");
-  const asFile = PUBLIC_REPORT_JSON_RE.exec(raw);
-  if (asFile || wantsJson(req)) {
-    if (!asFile) { res.locals.publicReportNegotiated = true; res.vary("Accept"); }
-    req.url = `/api/reports/public/${encodeURIComponent(asFile ? asFile[1] : raw)}`;
-    return next();
-  }
-  res.vary("Accept");
-  if (limitedWithRetryAfter(res, sessionReadLimiter.check(clientIp(req)))) return res.status(429).type("html").send("<p>Too many requests, please slow down.</p>");
-  res.set("Link", `</reports/public/${encodeURIComponent(raw)}.json>; rel="alternate"; type="application/json"`);
-  const r = await readPublicReportFresh(String(req.params.publicId || ""));
-  if (!r) return notFoundPage(res, { what: "Public report", href: "/reports", label: "All reports" });
-  const canonical = `${BASE_URL}/reports/public/${r.publicId}`;
-  const label = HUMAN_PRODUCTS[r.product]?.label || "report";
-  const headline = reportHeadline(r, label);
-  const description = `A ${midSentence(label)} on "${r.input}" from Agent402, shared by its buyer: ${r.sources.length} cited sources, ${r.tables.length} data tables. Read it free, then get one for your own subject.`;
-  htmlCache(res, 300, 900).send(reportDeliveryPage(r.publicId, {
-    // Served already drawn, like a sample: a crawler and a reader with no
-    // script get the report itself, and the viewer only wires its buttons.
-    api: "/api/reports/public/", baseUrl: BASE_URL, robots: "index, follow, max-image-preview:large", waitCopy: "Loading the report.", note: "",
-    record: r, title: headline, description, canonical,
-    jsonLd: [
-      breadcrumbLd(BASE_URL, [HOME_CRUMB, ["Reports", "/reports"], [headline, `/reports/public/${r.publicId}`]]),
-      { "@type": "Report", "@id": `${canonical}#report`, headline, name: headline, about: r.input, isAccessibleForFree: true, ...(r.at ? { datePublished: r.at } : {}), author: siteOrgRef(BASE_URL), publisher: siteOrgRef(BASE_URL), mainEntityOfPage: canonical, description: description.slice(0, 300) },
-    ],
-  }));
-});
-app.get("/api/reports/public/:publicId", async (req, res) => {
-  if (limitedWithRetryAfter(res, sessionReadLimiter.check(clientIp(req)))) return res.status(429).json({ status: "error", error: "Too many requests, please slow down." });
-  const r = await readPublicReportFresh(String(req.params.publicId || ""));
-  if (!r) return res.status(404).json({ status: "not_found" });
-  // A report a model wrote carries the AI mark here as on the buyer's own link.
-  res.set("Cache-Control", res.locals.publicReportNegotiated ? "private, max-age=300" : "public, max-age=300, stale-while-revalidate=900").json(withReportAiMark(res, r));
-});
-app.get("/api/reports/sample/:product", (req, res) => {
-  const j = sampleJson(String(req.params.product || ""));
-  if (!j) return res.status(404).json({ status: "not_found" });
-  res.set("Cache-Control", "public, max-age=300, stale-while-revalidate=900").json(withReportAiMark(res, j));
-});
-// /markets - one-call front door for the keyless market-data tools (prices read from CATALOG).
-app.get("/markets", (_req, res) => htmlCache(res, 300, 900).send(marketsPage(BASE_URL, CATALOG)));
-// /decide - the Agent402 Decide page, served only while the decide tools are
-// in the catalog (the chrome's nav item and homepage door follow the same flag).
-setDecideLive(Boolean(CATALOG["POST /api/decide"]));
-app.get("/decide", (req, res, next) => (CATALOG["POST /api/decide"] ? htmlCache(res, 300, 900).send(decidePage(BASE_URL, CATALOG)) : next()));
-// Receipts: the metered tier's settled-under-quote proof, aggregates + one
-// latest external and one latest internal row with settle tx (no payer).
-// Refund lookup (free, src/refund-lookup.js): anyone holding a settlement tx
-// asks whether we refunded it and gets our refund tx back. Exact match on one
-// hash, same answer shape for "unknown" and "no refund", never the payer or
-// the tool bought. Its own limiter bucket: a lookup is one indexed SQLite read,
-// so this only stops a spray; it does not ride sessionReadLimiter, which guards
-// the routes a paying buyer polls.
-const refundLookupLimiter = createRateLimiter("refund-lookup", { perMin: 30, perHour: 300 });
-async function serveRefundLookup(req, res) {
-  res.set("Cache-Control", "no-store");
-  if (refundLookupLimiter.check(clientIp(req)).limited) {
-    res.set("Retry-After", "60");
-    return res.status(429).json({ error: "Too many refund lookups from this address; retry in a minute.", retryAfterSeconds: 60 });
-  }
-  const tx = (req.query && typeof req.query.tx === "string" ? req.query.tx : null) ?? (req.body && typeof req.body.tx === "string" ? req.body.tx : "");
-  // Another container may have paid this refund moments ago: pull first.
-  try { await refundByEvidenceFresh(""); } catch { /* the mirror answers */ }
-  try { return res.json(refundLookup(tx)); }
-  catch (e) { return res.status(e?.statusCode === 400 ? 400 : 500).json({ error: e?.statusCode === 400 ? e.message : "Refund lookup failed" }); }
-}
-// GET /api/refunds?tx=<payment tx> is the short name of the same lookup (same
-// limiter, same answer); it takes no other parameter and never lists rows.
-app.get("/api/refunds", serveRefundLookup);
-app.get("/api/refunds/lookup", serveRefundLookup);
-app.post("/api/refunds/lookup", express.json({ limit: "4kb" }), serveRefundLookup);
-app.get("/api/proof", (_req, res) => { res.set("Cache-Control", "public, max-age=60"); res.json(memoSurface("proof:feed", 60_000, () => proofFeed())); });
-app.get("/proof", (_req, res) => htmlCache(res, 60, 300).send(proofPage(BASE_URL, memoSurface("proof:feed", 60_000, () => proofFeed()), standingFigures())));
-// Buyer scorecard (src/scorecard.js): monthly outside-buyer aggregates from
-// the sales ledger, computed on a timer off the request path. The operator
-// view also lists the sample settlements (explorer links).
-const scorecard = createScorecard({
-  compute: async () => {
-    await salesLedgerReady();
-    const raw = await buyerScorecardAsync({ months: SCORECARD_MONTHS, minGroup: SCORECARD_MIN_GROUP, samples: SCORECARD_SAMPLES, sampleOk: scorecardSampleOk, networkKey: scorecardNetworkKey });
-    const first = firstRecordedTs();
-    return { raw, asOf: new Date(raw.now).toISOString(), firstRecordedAt: first == null ? null : new Date(first).toISOString() };
-  },
-});
-scorecard.start();
-const scorecardOf = (v, operator = false) => scorecardBody(v.raw, { asOf: v.asOf, firstRecordedAt: v.firstRecordedAt, publishTx: operator || scorecardPublishesTx() });
-// The scorecard's first computation is still running (it names when to
-// retry): a readiness 503, counted as warming. Once a computation has failed
-// (e.warming false) the 503 counts as a 5xx.
-const scorecardNotYet = (res, e) => {
-  if (e?.warming === true) markWarming(res);
-  return res.status(503).set("Retry-After", String(e?.retryAfterSeconds || 30));
-};
-app.get("/api/scorecard", async (req, res) => {
-  try {
-    const { value } = await scorecard.get();
-    const elevated = operatorView(req, res);
-    if (!elevated) res.set("Cache-Control", "public, max-age=300, stale-while-revalidate=600");
-    res.json(scorecardOf(value, elevated));
-  } catch (e) { scorecardNotYet(res, e).json({ error: "The scorecard is not computed yet; retry shortly." }); }
-});
-app.get("/scorecard", async (_req, res) => {
-  try { const { value } = await scorecard.get(); htmlCache(res, 300, 600).send(scorecardPage(BASE_URL, scorecardOf(value))); }
-  catch (e) { scorecardNotYet(res, e).type("text").send("The scorecard is not computed yet; retry shortly."); }
-});
-app.get("/glossary", (_req, res) => htmlCache(res, 300, 900).send(glossaryPage(BASE_URL)));
-// x402 & MPP 101 - the presenter-mode walkthrough with the live demo (src/x402-101.js).
-app.get("/101", (_req, res) => htmlCache(res, 300, 900).send(x402101Page(BASE_URL, { demoTool: CATALOG["GET /api/uuid"] || null })));
-for (const alias of ["/x402-101", "/how-it-works", "/walkthrough"]) app.get(alias, (_req, res) => res.redirect(301, "/101"));
-// The Agentic Finance card - og:image of /agentic-finance + /glossary and the
-// announcement image (src/aifi-card.js); rasterized once per process like /card.png.
-let aifiCardPngCache = null;
-app.get("/og/agentic-finance.png", async (_req, res) => {
-  try {
-    aifiCardPngCache ??= await rasterizeSvg(aifiCardSvg(), { width: 1200, height: 630 });
-    res.type("image/png").set("Cache-Control", "public, max-age=86400").send(aifiCardPngCache);
-  } catch {
-    res.type("image/svg+xml").set("Cache-Control", "public, max-age=86400").send(aifiCardSvg());
-  }
-});
-app.get("/faq", (_req, res) => htmlCache(res, 300, 900).send(faqPage(BASE_URL)));
-app.get("/integrations", (_req, res) => htmlCache(res, 300, 900).send(ledgerIntegrationsPage(BASE_URL)));
-// Amazon Bedrock AgentCore (src/agentcore-page.js): a platform page, not a package page.
-app.get(`/integrations/${AGENTCORE_SLUG}`, (_req, res) => htmlCache(res, 300, 900).send(agentcorePage(BASE_URL, CATALOG)));
-// Claude Managed Agents (src/managed-agents-page.js): a platform page, not a package page.
-// Unlisted and noindex until MANAGED_AGENTS_PAGE=on (src/platform-integrations.js).
-app.get(`/integrations/${MANAGED_AGENTS_SLUG}`, (_req, res) => {
-  if (!managedAgentsListed()) res.set("X-Robots-Tag", "noindex");
-  htmlCache(res, 300, 900).send(managedAgentsPage(BASE_URL, CATALOG));
-});
-// One page per published package (src/integration-pages.js); tool links resolve against CATALOG.
-app.get("/integrations/:slug", (req, res) => {
-  const html = integrationPage(BASE_URL, String(req.params.slug || ""), CATALOG, guideTitles());
-  if (!html) return notFoundPage(res, { what: "Integration", href: "/integrations", label: "All integrations" });
-  htmlCache(res, 300, 900).send(html);
-});
-// Explainers for the core terms (src/learn.js); /glossary links each term here.
-app.get("/learn", (_req, res) => htmlCache(res, 300, 900).send(learnIndex(BASE_URL)));
-app.get("/learn/:slug", (req, res) => {
-  const html = learnPage(BASE_URL, String(req.params.slug || ""));
-  if (!html) return notFoundPage(res, { what: "Explainer", href: "/learn", label: "All explainers" });
-  htmlCache(res, 300, 900).send(html);
-});
-app.get("/pricing", (_req, res) => htmlCache(res, 300, 900).send(ledgerPricingPage(BASE_URL, CATALOG)));
+// @inline src/server/site-pages.js
+const sitePages = registerSitePages(app, { BASE_URL, CATALOG, FREE_MODE, NETWORK, TOOL_PRICES, UNPAID_QUOTE_BUDGET, WALLET_ADDRESS, WALLET_ENS, clientIp, htmlCache, memoSurface, notFoundPage, operatorView, sessionReadLimiter, standingFigures });
+const { wantsJson } = sitePages;
 // Live consolidated revenue view — every rail's wallet on one page instead
 // of one explorer tab per chain. Server-side reads with a 60s module cache;
 // individual rail failures degrade to "unavailable" without a 500.
@@ -6290,95 +6025,8 @@ const _humanGenerate = async (kind, slug, input, ctx = {}) => {
       ...(shownGroundingNote(out?.grounding) ? { groundingNote: shownGroundingNote(out.grounding) } : {}),
     };
 };
-// The storefront PAGES are always served (they are linked from the nav and
-// footer on every page); the Stripe-backed routes behind them (/api/buy,
-// /api/subscribe, /api/r/:id, confirm/manage) mount only with
-// STRIPE_SECRET_KEY. Without it a buy click gets a clear 503 from the API.
-app.get("/reports", (_req, res) => res.set("Cache-Control", "public, max-age=120").type("html").send(humanReportsPage(BASE_URL)));
-// `?product=&target=` PREFILLS the form (the deep link a delivered report and a
-// delivery email carry, so the upgrade survives an email client with no JS).
-// Prefill only: it fills a field in, it never creates a Stripe session, and the
-// prefilled variant is not cached (it carries someone's target).
-app.get("/monitors", (req, res) => {
-  const product = String(req.query.product || "").slice(0, 64);
-  const target = String(req.query.target || "").slice(0, 200);
-  const prefill = product ? { product, target } : null;
-  res.set("Cache-Control", prefill ? "no-store" : "public, max-age=120").type("html").send(monitorsPage(BASE_URL, prefill, { wallet: Boolean(_mppSubs) }));
-});
-app.get("/monitors/thanks", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(monitorThanksPage(String(req.query.session || ""), BASE_URL)));
-// Programmatic SEO landing pages for the SEC-filing products: one free,
-// crawlable page per ticker (insider / dossier) and per 13F manager (fund),
-// each showing real filing data and converting to the paid report. Only the
-// curated seed list is advertised (sitemap + hubs); an off-list slug renders
-// when it genuinely resolves on EDGAR and 404s when it does not. Cost control
-// lives in src/programmatic-pages.js (bounded cache, negative cache, EDGAR
-// concurrency gate, per-page deadline); the per-IP limiter is the same
-// sessionReadLimiter the other unauthenticated read routes use.
-// Its OWN bucket, not sessionReadLimiter's: that one guards the Stripe-reading
-// routes a paying buyer polls (/api/r/:id), and a crawler walking a few hundred
-// free SEO pages must never be able to starve a checkout. The real cost bound
-// for these pages is the EDGAR concurrency gate plus the 12-hour cache, so this
-// limit only has to stop the absurd case.
-// Generous on purpose: these are cheap cached HTML renders and a legitimate
-// full-sitemap crawl is ~250 requests in one burst. The UPSTREAM bound is the
-// EDGAR gate inside programmatic-pages.js (2 concurrent, queue of 8, 12-hour
-// cache), not this limit, which only stops the absurd case.
-// Sized so ONE legitimate full-sitemap crawl (253 pages, cold, 2 units each)
-// fits comfortably, while a 50 rps spray trips within seconds. The upstream
-// bound is the EDGAR gate, not this.
-const programmaticLimiter = createRateLimiter("programmatic-pages", { perMin: 1200, perHour: 12000 });
-// A 429 to a search-engine crawler costs us the page in the index, which is the
-// whole point of these URLs, so the limiter answers 429 only with `Retry-After`
-// (crawlers back off and return rather than dropping the URL), and a request the
-// cache can already serve never spends budget - see `_pgLimited(req, res, free)`
-// below, where the page builders report whether they touched EDGAR at all.
-// PEEK, never spend: a page served from cache costs nothing upstream, so a
-// crawler walking the whole sitemap must not be throttled for it. Budget is
-// spent only by a build that actually reaches EDGAR (`_pgSpend` below).
-const _pgLimited = (req, res) => {
-  if (!programmaticLimiter.peek(clientIp(req)).limited) return false;
-  res.set("Retry-After", "30");
-  res.status(429).type("text").send("Too many requests, retry shortly");
-  return true;
-};
-// Every request spends 1 (a cached hit still re-renders the page synchronously),
-// and a build that reached EDGAR spends a larger amount, so the budget tracks
-// real cost rather than only upstream calls.
-const _pgSpend = (req, n = 1) => { try { for (let i = 0; i < n; i++) programmaticLimiter.check(clientIp(req)); } catch { /* limiter never breaks a page */ } };
-// `next()` on an unresolvable slug falls through to the branded shell 404 at
-// the bottom of this file - one 404 page for the whole site.
-async function _programmaticEntity(req, res, next, kind) {
-  if (_pgLimited(req, res)) return;
-  const isFund = kind === "fund";
-  const raw = isFund ? String(req.params.manager || "") : String(req.params.ticker || "");
-  const slug = isFund ? normalizeManagerSlug(raw) : normalizeTicker(raw);
-  if (!slug) return next();
-  // One page per entity, one URL per page: /reports/insider/aapl redirects to
-  // the canonical /reports/insider/AAPL rather than rendering a second copy.
-  if (raw !== slug) return res.redirect(301, `/reports/${kind}/${encodeURIComponent(slug)}`);
-  const seeded = isFund ? Boolean(seededManager(slug)) : isSeededTicker(slug);
-  let r;
-  try { r = await loadTeaser(kind, slug, { seeded }); }
-  catch { r = seeded ? { status: "degraded" } : { status: "missing" }; }
-  _pgSpend(req, r.cached ? 1 : 2);  // a cached render is cheap, an EDGAR build is not
-  if (r.status === "missing") return next();
-  const degraded = r.status === "degraded";
-  // A degraded page states no numbers; keep it out of the index rather than let
-  // a bad minute be what a crawler records for this entity.
-  if (degraded) res.set("X-Robots-Tag", "noindex");
-  const html = isFund
-    ? fundPage({ slug, data: r.data || null, baseUrl: BASE_URL, degraded })
-    : kind === "insider"
-      ? insiderPage({ ticker: slug, data: r.data || null, baseUrl: BASE_URL, degraded })
-      : dossierPage({ ticker: slug, data: r.data || null, baseUrl: BASE_URL, degraded });
-  res.set("Cache-Control", degraded ? "public, max-age=60" : "public, max-age=900").type("html").send(html);
-}
-app.get("/reports/insider", (req, res) => { if (_pgLimited(req, res)) return; res.set("Cache-Control", "public, max-age=600").type("html").send(hubPage({ kind: "insider", baseUrl: BASE_URL })); });
-app.get("/reports/fund", (req, res) => { if (_pgLimited(req, res)) return; res.set("Cache-Control", "public, max-age=600").type("html").send(hubPage({ kind: "fund", baseUrl: BASE_URL })); });
-app.get("/reports/dossier", (req, res) => { if (_pgLimited(req, res)) return; res.set("Cache-Control", "public, max-age=600").type("html").send(hubPage({ kind: "dossier", baseUrl: BASE_URL })); });
-app.get("/reports/insider/:ticker", (req, res, next) => { _programmaticEntity(req, res, next, "insider").catch(next); });
-app.get("/reports/fund/:manager", (req, res, next) => { _programmaticEntity(req, res, next, "fund").catch(next); });
-app.get("/reports/dossier/:ticker", (req, res, next) => { _programmaticEntity(req, res, next, "dossier").catch(next); });
+// @inline src/server/entity-pages.js
+registerEntityPages(app, { BASE_URL, _mppSubs, clientIp });
 // Selling prepaid credits creates a held balance kept against future
 // redemption, so sales are OFF unless CREDITS_SALES=on (off by default, so a
 // host that never sets the variable sells none). Redemption is deliberately
@@ -6857,180 +6505,14 @@ app.get("/api/sales", async (_req, res) => {
 // @inline src/server/operator-money.js
 registerOperatorMoney(app, { CATALOG, CATALOG_BY_SLUG_FOR_REFUSALS, SOR_MIN_DISTINCT_PAYERS, SOR_MIN_SETTLED_TX, TRAFFIC, WALLET_ADDRESS, _credits, operatorAuthed, operatorNotFound, sharedPayToStore });
 
-// x402 Economy Observatory — chain-wide settlement analytics (30-min cache
-// inside the snapshot; per-query error resilience; env-gated on CDP keys).
-app.get("/api/x402-economy", async (_req, res) => {
-  try {
-    res.set("Cache-Control", "public, max-age=300").json(await x402EconomySnapshot());
-  } catch (e) {
-    res.status(500).json({ error: "economy snapshot failed", detail: redactSecrets(String(e?.message || e)).slice(0, 120) });
-  }
-});
-// The standalone Observatory page folded into the marketplace's "The economy,
-// over time" section (id="economy") - little standalone traffic, and the daily
-// history + week-over-week trend now sit next to the rest of the ecosystem
-// dashboard. Permanent redirect straight to /marketplace (never chain through
-// the /index 301 - a redirect Location must not point at another redirect);
-// /api/x402-economy (above) is unchanged for machine consumers.
-app.get("/x402-economy", (_req, res) => {
-  res.redirect(301, "/marketplace#economy");
-});
-app.get("/changelog", (_req, res) => htmlCache(res, 300, 900).send(changelogPage(BASE_URL)));
-app.get("/changelog/archive", (_req, res) => htmlCache(res, 300, 900).send(changelogArchivePage(BASE_URL)));
-// The use cases page became the Examples section of /docs (same live prices).
-app.get("/use-cases", (_req, res) => res.redirect(301, "/docs#examples"));
-app.get("/playground", (req, res) => htmlCache(res, 300, 900).send(playgroundPage(BASE_URL, CATALOG, { variant: Object.keys(req.query || {}).length > 0, slug: typeof req.query?.slug === "string" ? req.query.slug.slice(0, 80) : null })));
-// One tool's form data for the playground (its route, price, input schema and
-// example), fetched when a visitor picks it; the page itself carries only the
-// picker's index and the tool it opens on.
-app.get(`${PLAYGROUND_TOOL_PATH}/:slug`, (req, res) => {
-  const entry = playgroundToolEntry(CATALOG, String(req.params.slug || "").slice(0, 80));
-  if (!entry) return res.status(404).json({ status: "not_found" });
-  res.set("Cache-Control", "public, max-age=300, stale-while-revalidate=900").json(entry);
-});
-app.get("/sdk-playground", (_req, res) => htmlCache(res, 300, 900).send(sdkPlaygroundPage(BASE_URL)));
-// Capitalised wiki URLs whose page the site serves at a lowercase route: 301
-// there (exact-case match; Express string routes are case-insensitive).
-const DOCS_REDIRECTS = { "/docs/Home": "/docs", ...Object.fromEntries(Object.entries(DOCS_SITE_ROUTES).map(([slug, href]) => [`/docs/${slug}`, href])) };
-// A docs slug in another case (/docs/solana, /docs/ARC: link checkers and
-// hand-typed links lowercase them) 301s to the canonical path of the slug it
-// names. The target is always one of the known docs paths, built here from
-// the wiki's own slugs, never from the request; an unknown slug, an encoded
-// character or a second segment falls through to the 404. A lowercase form
-// two slugs share is left out (no guess).
-const DOCS_CANONICAL_BY_LOWER = (() => {
-  const m = new Map(), dup = new Set();
-  for (const slug of docsSlugs()) {
-    const k = slug.toLowerCase();
-    if (m.has(k)) dup.add(k);
-    m.set(k, DOCS_REDIRECTS[`/docs/${slug}`] || `/docs/${slug}`);
-  }
-  for (const k of dup) m.delete(k);
-  return m;
-})();
-// The canonical docs path a /docs/<slug> spelling names, or undefined.
-function docsCanonicalTarget(path) {
-  return Object.hasOwn(DOCS_REDIRECTS, path) ? DOCS_REDIRECTS[path] : (/^\/docs\/[A-Za-z0-9-]+$/.test(path) ? DOCS_CANONICAL_BY_LOWER.get(path.slice(6).toLowerCase()) : undefined);
-}
-app.get(/^\/docs\/[^/]+$/i, (req, res, next) => {
-  const target = docsCanonicalTarget(req.path);
-  if (!target || target === req.path) return next();
-  const q = req.originalUrl.indexOf("?");
-  res.redirect(301, target + (q >= 0 ? req.originalUrl.slice(q) : ""));
-});
-app.get("/docs/api/explorer", (_req, res) => htmlCache(res, 300, 900).send(apiExplorerPage(BASE_URL)));
-app.get("/blog", (_req, res) => htmlCache(res, 300, 900).send(blogIndex(BASE_URL)));
-app.get(BLOG_FEED_PATH, (_req, res) => { res.setHeader("Cache-Control", "public, max-age=600"); res.type("application/rss+xml").send(blogRss(BASE_URL)); });
-app.get(WEB_MANIFEST_PATH, (_req, res) => { res.setHeader("Cache-Control", "public, max-age=86400"); res.type("application/manifest+json").send(JSON.stringify(webManifest())); });
-// The catalog-milestone post was renamed 2026-08-18 (its old slug carried an
-// exact tool count the evergreen rule forbids on served pages); keep the URL.
-app.get("/blog/1000-tools-milestone", (_req, res) => res.redirect(301, "/blog/catalog-milestone"));
-app.get("/blog/:slug", (req, res) => { const html = blogPost(BASE_URL, req.params.slug); if (!html) return notFoundPage(res, { what: "Post", href: "/blog", label: "All posts" }); htmlCache(res, 300, 900).send(html); });
-// /compare folded into the side-by-side table of the /docs #why section; /community's
-// adapters, packages and sample reports live on /integrations and /reports.
-app.get("/compare", (_req, res) => htmlCache(res, 300, 900).send(comparePage(BASE_URL)));
-app.get("/pay-per-call-api", (_req, res) => htmlCache(res, 300, 900).send(payPerCallApiPage(BASE_URL, CATALOG)));
-app.get("/paid-mcp-tools", (_req, res) => htmlCache(res, 300, 900).send(paidMcpToolsPage(BASE_URL, CATALOG)));
-app.get(INSIDER_TRADES_PATH, (_req, res) => htmlCache(res, 300, 900).send(insiderTradesApiPage(BASE_URL, CATALOG)));
-app.get(CRYPTO_HISTORY_STATS_PATH, (_req, res) => htmlCache(res, 300, 900).send(cryptoHistoryStatsApiPage(BASE_URL, CATALOG)));
-app.get(CLAUDE_FILINGS_PATH, (_req, res) => htmlCache(res, 300, 900).send(claudeFilingsPage(BASE_URL, CATALOG)));
-app.get("/community", (_req, res) => res.redirect(301, "/integrations"));
-app.get("/contribute", (_req, res) => htmlCache(res, 300, 900).send(contributePage(BASE_URL)));
-app.get("/workflows", (_req, res) => htmlCache(res, 300, 900).send(workflowsPage(BASE_URL, CATALOG)));
-// /uptime was a second, static "System Status" page carrying a hardcoded
-// "All systems operational" banner — green during an outage, which is the exact
-// failure /status was rebuilt to remove. It already declared /status as its
-// canonical, so search engines were consolidating the two anyway, and its
-// How-We-Monitor prose is now covered by the "How this is measured" section on
-// /status with links to the actual probe runs. Permanent redirect: one surface,
-// one truth, and the SEO history follows.
-app.get("/uptime", (_req, res) => res.redirect(301, "/status"));
-// The badges page is the Badges section of /docs; the SVG images below stay,
-// because READMEs elsewhere embed them.
-app.get("/badges", (_req, res) => res.redirect(301, "/docs#badges"));
-app.get("/badges/:style.svg", (req, res) => { const svg = badgeSvg(req.params.style); if (!svg) return res.status(404).json({ error: "unknown badge style" }); res.setHeader("Cache-Control", "public, max-age=3600").type("image/svg+xml").send(svg); });
-app.get("/docs/adapters", (_req, res) => htmlCache(res, 300, 900).send(adapterDocsIndex(BASE_URL)));
-app.get("/docs/webhooks", (_req, res) => htmlCache(res, 300, 900).send(webhooksPage(BASE_URL)));
-// One page per framework adapter: /integrations/<slug>. The old docs path moves there.
-app.get("/docs/adapters/:slug", (req, res) => { const to = adapterRedirectTarget(req.params.slug); if (!to) return notFoundPage(res, { what: "Adapter", href: "/docs/adapters", label: "All adapters" }); res.redirect(301, to); });
-app.get("/changelog.xml", (_req, res) => { res.setHeader("Cache-Control", "public, max-age=600"); res.type("application/rss+xml").send(changelogRss(BASE_URL)); });
-// The sitemap leaves a thin chain page out by the facts its route renders from.
-setChainPageFactsReader((chainKey) => ({ snapshot: getIndexSnapshot(), host: hostEntryFigures(chainKey) }));
-// The kept thin entity pages are read at boot, so the first sitemap after a deploy leaves them out.
-void programmaticThinReady();
-app.get("/sitemapindex.xml", async (_req, res) => { await programmaticThinReady(); res.setHeader("Cache-Control", "public, max-age=3600"); res.type("application/xml").send(sitemapIndex(BASE_URL, CATALOG)); });
-app.get("/sitemap-pages.xml", (_req, res) => { res.setHeader("Cache-Control", "public, max-age=3600"); res.type("application/xml").send(sitemapPages(BASE_URL, CATALOG)); });
-app.get("/sitemap-reports.xml", async (_req, res) => { await programmaticThinReady(); res.setHeader("Cache-Control", "public, max-age=3600"); res.type("application/xml").send(sitemapReports(BASE_URL)); });
-app.get("/sitemap-tools.xml", (_req, res) => { res.setHeader("Cache-Control", "public, max-age=3600"); res.type("application/xml").send(sitemapTools(BASE_URL, CATALOG)); });
-app.get("/sitemap-categories.xml", (_req, res) => { res.setHeader("Cache-Control", "public, max-age=3600"); res.type("application/xml").send(sitemapCategories(BASE_URL, CATALOG)); });
-app.get("/sitemap-guides.xml", (_req, res) => { res.setHeader("Cache-Control", "public, max-age=3600"); res.type("application/xml").send(sitemapGuides(BASE_URL)); });
-app.get("/sitemap-learn.xml", (_req, res) => { res.setHeader("Cache-Control", "public, max-age=3600"); res.type("application/xml").send(sitemapLearn(BASE_URL)); });
-app.get("/sitemap-skills.xml", (_req, res) => { res.setHeader("Cache-Control", "public, max-age=3600"); res.type("application/xml").send(sitemapSkills(BASE_URL)); });
-// Status page. The availability history comes from externally-observed probes
-// (src/status-store.js); the live bucket reads are self-reported and labelled
-// as such on the page. Cheap enough to render per request — every query is an
-// indexed read over one small local table.
-async function statusLive() {
-  try {
-    const [gateway, upstreamBuyer, upstreamBuyerAvm, upstreamBuyerTempo, upstreamBuyerSvm] = await Promise.all([
-      gatewayCreditsStatus(), upstreamBuyerStatus(), avmBuyerStatus(), tempoBuyerStatus(), svmBuyerStatus().catch(() => null),
-    ]);
-    return { gateway: gateway?.status || null, upstreamBuyer: upstreamBuyer?.status || null, upstreamBuyerAvm: upstreamBuyerAvm?.status || null, upstreamBuyerTempo: upstreamBuyerTempo?.status || null, upstreamBuyerSvm: upstreamBuyerSvm?.status || null };
-  } catch { return {}; }
-}
-// One status snapshot per 30 s for /status, /api/status and /api/reliability
-// (~170 ms per build on 30 days of probes, polled by our own observers); a new
-// probe write drops it so the next read reflects the observation at once.
-async function cachedStatusSnapshot() {
-  const hit = surfaceMemo.get("status:snapshot");
-  if (hit && Date.now() - hit.at < 30_000) return hit.value;
-  const live = await statusLive();
-  return memoSurface("status:snapshot", 0, () => statusSnapshot({ baseUrl: BASE_URL, live }));
-}
-app.get("/status", async (_req, res) => {
-  const stats = getStats({ wallet: WALLET_ADDRESS, walletName: WALLET_ENS, network: NETWORK, toolCount: Object.keys(CATALOG).length, baseUrl: BASE_URL, prices: TOOL_PRICES });
-  const snap = await cachedStatusSnapshot();
-  htmlCache(res, 60, 300).send(statusPage(BASE_URL, stats, snap));
-});
-app.get("/api/status", async (_req, res) => {
-  res.set("Cache-Control", "public, max-age=60").json(await cachedStatusSnapshot());
-});
-// Probe intake. Authenticated because it writes the record that /status is
-// built from — an open endpoint would let anyone forge our uptime history.
-// Accepts the probe-only STATUS_PROBE_TOKEN (see statusProbeAuthed) as well as
-// the operator token, so an observer on another platform need not hold a
-// credential that also reaches /__operator/refunds/update and friends.
-app.post("/api/status/probe", express.json({ limit: "256kb" }), (req, res) => {
-  if (!statusProbeAuthed(req)) return res.status(404).json({ error: "Not found" });
-  dropSurface("status:");
-  const body = req.body || {};
-  const rows = [];
-  const push = (component, ok, detail, ts, url) => {
-    const t = Number(ts ?? body.ts ?? Date.now());
-    if (!Number.isFinite(t) || !component) return;
-    rows.push({ ts: t, source: String(body.source || "heartbeat"), component: String(component), ok: !!ok, detail: detail || null, url: url || body.url || null });
-  };
-  if (Array.isArray(body.probes)) {
-    for (const p of body.probes.slice(0, 5000)) push(p.component, p.ok, p.detail, p.ts, p.url);
-  } else if (body.components && typeof body.components === "object") {
-    for (const [k, v] of Object.entries(body.components)) {
-      const ok = typeof v === "object" ? !!v.ok : !!v;
-      push(k, ok, typeof v === "object" ? v.detail : null, body.ts, body.url);
-    }
-  }
-  const written = recordProbes(rows);
-  res.json({ ok: true, received: rows.length, written });
-});
-app.get("/tollbooth", (_req, res) => htmlCache(res, 300, 900).send(tollboothLandingPage(BASE_URL)));
-// The hosted tollbooth pages are retired: both URLs move to the self-hosted
-// product page, and the intake answers 410 without reading, storing or sending
-// anything. The rows it stored are deleted at boot (src/leads-db.js).
-for (const retired of ["/tollbooth/cloud", "/tollbooth/waitlist"]) {
-  app.get(retired, (_req, res) => res.redirect(301, "/tollbooth"));
-}
-app.post("/api/tollbooth/waitlist", (_req, res) => {
-  res.status(410).json({ ok: false, error: "gone", message: "The tollbooth waitlist is closed. agent402-tollbooth is open source and self-hosted: see /tollbooth.", see: "/tollbooth" });
-});
+// @inline src/server/content-pages.js
+const contentPages = registerContentPages(app, { BASE_URL, CATALOG, getIndexSnapshot, hostEntryFigures, htmlCache, notFoundPage });
+// Declarations, so they hoist: code above this line calls them.
+function docsCanonicalTarget(path) { return contentPages.docsCanonicalTarget(path); }
+// @inline src/server/status-pages.js
+const statusPages = registerStatusPages(app, { BASE_URL, CATALOG, NETWORK, TOOL_PRICES, WALLET_ADDRESS, WALLET_ENS, dropSurface, htmlCache, memoSurface, statusProbeAuthed, surfaceMemo });
+// Declarations, so they hoist: code above this line calls them.
+function cachedStatusSnapshot() { return statusPages.cachedStatusSnapshot(); }
 
 // Operator dashboard — full per-tool usage + recent calls feed, gated by
 // AGENT402_OPERATOR_TOKEN. Off unless the env var is set. Timing-safe compare
@@ -7358,85 +6840,8 @@ app.get("/__operator/ledger-sync.json", async (req, res) => {
   ledgerSyncCache = { at: Date.now(), value: payload };
   res.json({ ...payload, cached: false });
 });
-// Short aliases for the Smart Order Router guide. It is the most linkable
-// thing we have (one payment reaches every proven x402 seller) and both /router
-// and /sor 404'd until 2026-07-28 - a shared link that dies is a discoverability
-// bug, not a nicety. 301 so the guide keeps the SEO weight.
-for (const alias of ["/router", "/sor", "/smart-order-router"]) {
-  app.get(alias, (_req, res) => res.redirect(301, "/guides/smart-order-router"));
-}
-app.get("/guides", (_req, res) => htmlCache(res, 300, 900).send(guidesIndex(BASE_URL)));
-app.get("/guides/:slug", (req, res) => {
-  const moved = Object.hasOwn(MOVED_GUIDES, req.params.slug) ? MOVED_GUIDES[req.params.slug] : null;
-  if (moved) { const q = req.originalUrl.indexOf("?"); return res.redirect(301, `/guides/${moved}${q >= 0 ? req.originalUrl.slice(q) : ""}`); }
-  const html = guidePage(BASE_URL, req.params.slug, CATALOG);
-  if (!html) return notFoundPage(res, { what: "Guide", href: "/guides", label: "All guides" });
-  htmlCache(res, 300, 900).send(html);
-});
-// /skills — curated multi-tool workflows. Index + per-pack detail pages, both
-// server-rendered from SKILL_PACKS in src/skills.js. The detail page looks each
-// tool slug up in the live CATALOG so prices/descriptions stay accurate.
-app.get("/skills", (_req, res) => htmlCache(res, 300, 900).send(skillsIndex(BASE_URL)));
-app.get("/skills/:slug", (req, res) => {
-  const html = skillPackPage(BASE_URL, req.params.slug, CATALOG);
-  if (!html) {
-    const gone = retiredEntryForSlug(`skill-${req.params.slug}`);
-    if (gone) return retiredPage(res, gone);
-    return notFoundPage(res, { what: "Skill pack", href: "/skills", label: "All skill packs" });
-  }
-  htmlCache(res, 300, 900).send(html);
-});
-// Machine-readable skill packs — the canonical source for the `agent402-mcp`
-// npm package's prompts surface (and any future discovery aggregator). The
-// stdio package fetches this at boot to register its prompts/list response.
-// `/api/skill-packs/:slug/prompt` renders the same MCP messages the hosted
-// /mcp returns, accepting query args matching the pack's promptArgs.
-app.get("/api/skill-packs.json", (_req, res) => {
-  res.set("Cache-Control", "public, max-age=300, s-maxage=900");
-  res.json(skillPacksJson());
-});
-app.get("/api/skill-packs/:slug/prompt", (req, res) => {
-  const pack = SKILL_PACKS.find((p) => p.slug === req.params.slug);
-  if (!pack) {
-    // A retired pack is gone on purpose (src/retired-tools.js): 410 with the
-    // replacement, never the unknown-pack 404 an outside index reads as broken.
-    const gone = retiredEntryFor(`/api/skill/${req.params.slug}`);
-    if (gone) {
-      const rep = gone.replacement ? Object.values(CATALOG).find((d) => d.slug === gone.replacement) : null;
-      const replacement = rep ? { slug: rep.slug, route: rep.route, url: `${BASE_URL}${rep.route.split(" ")[1] || rep.route}` } : null;
-      res.set(retirementHeaders(gone.retiredAt, replacement?.url));
-      return res.status(410).json({ ok: false, error: "gone", slug: gone.slug, retiredAt: gone.retiredAt, replacement, list: `${BASE_URL}/api/skill-packs.json`, hint: `Skill pack ${gone.slug} was retired on ${gone.retiredAt}.${replacement ? ` Use ${replacement.route} instead.` : ""} Live packs: /api/skill-packs.json`, ...errorCodeField(410) });
-    }
-    // Indexes that read the documented template call it with the placeholder
-    // itself; say so rather than answering as if the route were missing.
-    if (/^[{:]/.test(req.params.slug)) {
-      const example = SKILL_PACKS[0]?.slug;
-      return res.status(400).json({ ok: false, error: "placeholder", hint: `Replace ${req.params.slug} with a pack slug from /api/skill-packs.json${example ? `, e.g. /api/skill-packs/${example}/prompt` : ""}.`, list: `${BASE_URL}/api/skill-packs.json` });
-    }
-    return res.status(404).json({ error: `Unknown skill pack "${req.params.slug}". List: /api/skill-packs.json` });
-  }
-  // Pull args from the query string by promptArgs name. Anything not
-  // declared is ignored (no surprise substitutions). Compute freeSlugs from
-  // the live catalog so the access split in the rendered prompt is honest.
-  const args = {};
-  for (const a of pack.promptArgs || []) {
-    if (req.query[a.name] != null && req.query[a.name] !== "") args[a.name] = String(req.query[a.name]);
-  }
-  const freeSlugs = new Set(Object.values(CATALOG).filter((def) => isComputePayable(def)).map((def) => def.slug));
-  res.set("Cache-Control", "public, max-age=60");
-  res.json(buildPromptMessages(pack, args, { freeSlugs }));
-});
-// /docs hub — server-rendered from wiki/*.md (the same source of truth that
-// syncs to the GitHub wiki via CI). /docs/api is registered *before* the
-// parameterized /docs/:slug so the literal "api" path doesn't get captured
-// as a wiki slug lookup.
-app.get("/docs", (_req, res) => htmlCache(res, 300, 900).send(ledgerDocsPage(BASE_URL, CATALOG)));
-app.get("/docs/api", (_req, res) => htmlCache(res, 300, 900).send(docsApi(BASE_URL, Object.values(CATALOG), CATEGORIES)));
-app.get("/docs/:slug", (req, res) => {
-  const html = docsPage(BASE_URL, req.params.slug);
-  if (!html) return notFoundPage(res, { what: "Doc", href: "/docs", label: "All docs" });
-  htmlCache(res, 300, 900).send(html);
-});
+// @inline src/server/guide-pages.js
+registerGuidePages(app, { BASE_URL, CATALOG, htmlCache, notFoundPage, retiredPage });
 // Top-level machine-readable service manifest — one fetch tells a discovery
 // agent the whole story (identity, payment options, capability map, MCP, trust),
 // so this seller is the one selected. Per-resource terms still live in each
@@ -9993,27 +9398,8 @@ app.get("/api/leaderboard", (req, res) => {
 // Human-readable companion to /api/leaderboard. Same cached snapshot, rendered
 // as a dashboard so visitors (and the site nav) have something to land on.
 app.get("/leaderboard", (_req, res) => htmlCache(res, 60, 300).send(ledgerLeaderboardPage(BASE_URL, getLeaderboardSnapshot(), { stats: getStats({ wallet: WALLET_ADDRESS, walletName: WALLET_ENS, network: NETWORK, toolCount: Object.keys(CATALOG).length, baseUrl: BASE_URL, prices: TOOL_PRICES }), walletAddress: WALLET_ADDRESS, host: hostEntryFigures(), self: leaderboardSelfFigures(), standing: standingFigures(), solana: getSolanaLeaderboardSnapshot({ self: (process.env.SOLANA_WALLET_ADDRESS || "").trim() || null, window: getLeaderboardSnapshot()?.windowLabel === "24h" ? "24h" : "7d" }) })));
-app.get("/robots.txt", (_req, res) => res.type("text/plain").set("Cache-Control", "public, max-age=3600").send(robotsTxt(BASE_URL)));
-// IndexNow ownership key file (env-gated no-op like the other integrations).
-// The protocol verifies a submitted key by fetching /{key}.txt from the host;
-// scripts/indexnow-submit.js does the actual URL pings (Bing/Copilot/DDG/Yahoo
-// share the index). Key is an opaque self-generated hex string, not a secret.
-if (process.env.INDEXNOW_KEY) {
-  app.get(`/${process.env.INDEXNOW_KEY}.txt`, (_req, res) =>
-    res.type("text/plain").set("Cache-Control", "public, max-age=86400").send(process.env.INDEXNOW_KEY));
-}
-app.get("/sitemap.xml", async (_req, res) => (await programmaticThinReady(), res).type("application/xml").set("Cache-Control", "public, max-age=3600").send(sitemapXml(BASE_URL, CATALOG)));
-app.get("/llms.txt", (_req, res) => res.type("text/plain").set("Cache-Control", "public, max-age=3600").send(llmsTxt(BASE_URL, CATALOG)));
-app.get("/llms-full.txt", (_req, res) => res.type("text/plain").set("Cache-Control", "public, max-age=3600").send(llmsFullTxt(BASE_URL, CATALOG)));
-// /SKILL.md - agent-onboarding sheet ("Read <url>/SKILL.md and set up X" is
-// the prompt agent runtimes use for paid services). Lowercase alias too.
-const serveSkillMd = (_req, res) => res.type("text/markdown; charset=utf-8").set("Cache-Control", "public, max-age=3600").send(skillMd(BASE_URL, CATALOG));
-// /agents.md - the front door for an agent (src/front-door.js): the first
-// call and its price, access, when to use it, the recovery contract, then
-// how to connect and pay. Free, like every discovery surface.
-app.get(AGENTS_MD_PATH, (_req, res) => res.type("text/markdown; charset=utf-8").set("Cache-Control", "public, max-age=3600").send(agentsMd(BASE_URL, CATALOG)));
-app.get("/SKILL.md", serveSkillMd);
-app.get("/skill.md", serveSkillMd);
+// @inline src/server/text-surfaces.js
+registerTextSurfaces(app, { BASE_URL, CATALOG });
 // The runnable buyer demo, served from the site itself, so a visitor can run
 // it without cloning the repository.
 app.get("/demo.js", (_req, res) =>
@@ -10218,153 +9604,9 @@ app.get("/favicon.ico", sendFaviconPng);
 // The same PNG under a .png name: the x402 listing icon (BAZAAR_ICON_PATH).
 app.get("/favicon.png", sendFaviconPng);
 
-// 1200×630 social card for link previews (og:image / twitter:image).
-// `width`/`height` letterbox the same art onto other canvases — GitHub's
-// repo social preview wants exactly 1280×640.
-const cardSvg = (width = 1200, height = 630) => {
-  const n = Object.keys(CATALOG).length;
-  const s = Math.min(width / 1200, height / 630);
-  const tx = (width - 1200 * s) / 2;
-  const ty = (height - 630 * s) / 2;
-  const mono = JSON.stringify(BRAND.mono);
-  const display = JSON.stringify(BRAND.display);
-  const { subtitle, railsTag, toolsTag } = socialCardText(n);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${BRAND_FONT_STYLE}${BRAND_DEFS}
-  <rect width="${width}" height="${height}" fill="${BRAND.paper}"/>
-  <g transform="translate(${tx},${ty}) scale(${s})">
-  <!-- nav row: the brand mark + wordmark -->
-  ${brandMarkTile(72, 64, 44, { stroke: BRAND.hairline })}
-  <text x="132" y="96" font-size="30" font-weight="600" font-family=${display} letter-spacing="-0.5" fill="${BRAND.ink}">Agent402</text>
-  <text x="1128" y="95" font-size="20" font-family=${mono} text-anchor="end" fill="${BRAND.faint}">agent402.tools</text>
-  <!-- headline -->
-  <text x="72" y="238" font-size="86" font-weight="600" font-family=${display} letter-spacing="-3.5" fill="${BRAND.ink}">Payment and trust</text>
-  <text x="72" y="330" font-size="86" font-weight="600" font-family=${display} letter-spacing="-3.5" fill="${BRAND.faint}">for agentic commerce.</text>
-  <text x="72" y="392" font-size="23" font-family=${display} fill="${BRAND.muted}">${subtitle}</text>
-  <!-- handshake panel -->
-  <rect x="72" y="430" width="1056" height="140" rx="16" fill="url(#panel)" stroke="${BRAND.hairline}" stroke-width="1.5"/>
-  <text x="100" y="472" font-size="19" font-family=${mono} fill="${BRAND.faint}">$ curl agent402.tools/api/whois?domain=example.com</text>
-  <text x="100" y="506" font-size="19" font-family=${mono} fill="${BRAND.amber}">HTTP/2 402  <tspan fill="${BRAND.muted}">payment-required: usdc · base · 0.001</tspan></text>
-  <text x="100" y="540" font-size="19" font-family=${mono} fill="${BRAND.accent}">HTTP/2 200  <tspan fill="${BRAND.muted}">payment-response: settled · tx 0x9ec4…</tspan></text>
-  <text x="1100" y="472" font-size="15" font-family=${mono} text-anchor="end" fill="${BRAND.faint}">${railsTag}</text>
-  <text x="1100" y="506" font-size="15" font-family=${mono} text-anchor="end" fill="${BRAND.faint}">${RAILS.length} rails · USDC · USDG</text>
-  <text x="1100" y="540" font-size="15" font-family=${mono} text-anchor="end" fill="${BRAND.faint}">${toolsTag}</text>
-  </g>
-</svg>`;
-};
-// The card URL's version (set at boot by tool count, above) also carries a
-// short hash of the card itself, so a crawler refetches when its text changes
-// (the card clause follows the sales switches) and not only its count.
-setOgImageVersion(`${Object.keys(CATALOG).length}.${createHash("sha256").update(cardSvg()).digest("hex").slice(0, 8)}`);
-// X (Twitter) profile header, 1500x500 - the platform's own spec. Designed for
-// how X actually crops it: the avatar sits over the BOTTOM-LEFT, the sides are
-// shaved on narrow viewports, and the bottom strip is covered by profile text
-// on some clients. So everything that must be readable lives in the middle band
-// and away from the lower left; the corners carry only texture.
-const xHeaderSvg = (width = 1500, height = 500) => {
-  const n = Object.keys(CATALOG).length;
-  const mono = JSON.stringify(BRAND.mono);
-  const display = JSON.stringify(BRAND.display);
-  // LAYOUT IS DICTATED BY X'S CHROME, not by taste. The avatar is a circle that
-  // hangs over the BOTTOM-LEFT (roughly x < 400, y > 330 in these coordinates)
-  // and the buttons sit bottom-right, so the readable band is the top two
-  // thirds. Type is sized for that band: at profile width the header renders
-  // about 1160px wide, so anything under ~30px here reads as fine print.
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 1500 500">${BRAND_FONT_STYLE}${BRAND_DEFS}
-  <rect width="1500" height="500" fill="${BRAND.paper}"/>
-  <defs><linearGradient id="xfade" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stop-color="${BRAND.milledA}" stop-opacity="0"/>
-    <stop offset="1" stop-color="${BRAND.milledA}" stop-opacity="0.13"/>
-  </linearGradient></defs>
-  <rect x="760" y="0" width="740" height="500" fill="url(#xfade)"/>
-  ${brandMarkTile(88, 66, 62, { stroke: BRAND.hairline })}
-  <text x="170" y="115" font-size="50" font-weight="600" font-family=${display} letter-spacing="-1" fill="${BRAND.ink}">Agent402</text>
-  <text x="88" y="238" font-size="80" font-weight="600" font-family=${display} letter-spacing="-3" fill="${BRAND.ink}">The web, priced per call.</text>
-  <text x="88" y="292" font-size="30" font-family=${display} fill="${BRAND.muted}">${n.toLocaleString("en-US")} tools an agent can pay for and use, in one call.</text>
-  <text x="88" y="336" font-size="23" font-family=${mono} fill="${BRAND.faint}">x402 · MPP · prepaid card · ${RAILS.length} chains · USDC &amp; USDG</text>
-  <text x="1412" y="112" font-size="23" font-family=${mono} text-anchor="end" fill="${BRAND.faint}">agent402.tools</text>
-  <text x="1412" y="238" font-size="30" font-family=${mono} text-anchor="end" fill="${BRAND.amber}">HTTP/2 402</text>
-  <text x="1412" y="288" font-size="30" font-family=${mono} text-anchor="end" fill="${BRAND.accent}">HTTP/2 200</text>
-</svg>`;
-};
-app.get("/x-header.svg", (_req, res) => res.type("image/svg+xml").set("Cache-Control", "public, max-age=86400").send(xHeaderSvg()));
-let xHeaderPngCache = null;
-app.get("/x-header.png", async (_req, res) => {
-  try {
-    xHeaderPngCache ??= await rasterizeSvg(xHeaderSvg(), { width: 1500, height: 500 });
-    res.type("image/png").set("Cache-Control", "public, max-age=86400").send(xHeaderPngCache);
-  } catch {
-    res.redirect(302, "/x-header.svg");
-  }
-});
-// Section cards (src/og-cards.js): /og/<section>.png is the og:image the shell
-// derives for every section page, rendered once per process like /card.png.
-// Prices in the card copy are read from the booted catalog, never typed.
-const OG_SECTION_IDS = new Set(ogSectionIds());
-const ogSectionCache = new Map();
-const ogSectionCtx = () => ({
-  BRAND, BRAND_DEFS, BRAND_FONT_STYLE,
-  toolCount: Object.keys(CATALOG).length,
-  railCount: RAILS.length,
-  price: (slug) => { const d = Object.values(CATALOG).find((t) => t && t.slug === slug); return d && typeof d.price === "string" ? d.price : null; },
-  decide: CATALOG["POST /api/decide"] ? (() => { const d = decideConfig().prices; const f = (n) => `$${Number(n).toFixed(3).replace(/0+$/, "").replace(/\.$/, "")}`; return { quick: f(d.quick), full: f(d.full) }; })() : null,
-  monitorPrice: (() => { const c = Number(Object.values(MONITOR_PRODUCTS)[0]?.price); return Number.isFinite(c) && c > 0 ? `$${(c / 100).toFixed(0)}` : "$5"; })(),
-});
-// The decide card follows the decide page: no card for a product that is not live.
-const ogSectionServed = (id) => OG_SECTION_IDS.has(id) && (id !== "decide" || Boolean(CATALOG["POST /api/decide"]));
-app.get("/og/:id.svg", (req, res) => {
-  const id = String(req.params.id || "");
-  if (!ogSectionServed(id)) return res.status(404).type("text/plain").send("Not found");
-  res.type("image/svg+xml").set("Cache-Control", "public, max-age=86400").send(sectionCardSvg(id, ogSectionCtx()));
-});
-app.get("/og/:id.png", async (req, res) => {
-  const id = String(req.params.id || "");
-  if (!ogSectionServed(id)) return res.status(404).type("text/plain").send("Not found");
-  try {
-    if (!ogSectionCache.has(id)) ogSectionCache.set(id, await rasterizeSvg(sectionCardSvg(id, ogSectionCtx()), { width: 1200, height: 630 }));
-    res.type("image/png").set("Cache-Control", "public, max-age=86400").send(ogSectionCache.get(id));
-  } catch {
-    res.redirect(302, `/og/${id}.svg`);
-  }
-});
-app.get("/card.svg", (_req, res) => res.type("image/svg+xml").set("Cache-Control", "public, max-age=86400").send(cardSvg()));
-let cardPngCache = null;
-app.get("/card.png", async (_req, res) => {
-  try {
-    cardPngCache ??= await rasterizeSvg(cardSvg(), { width: 1200, height: 630 });
-    res.type("image/png").set("Cache-Control", "public, max-age=86400").send(cardPngCache);
-  } catch {
-    res.redirect(302, "/card.svg");
-  }
-});
-// Shared answers (src/answer-share.js): the page, its card and the expiry
-// sweep for web.answer calls made with share=true. The id is the bearer.
-mountAnswerShares(app, {
-  baseUrl: BASE_URL, notFoundPage, rasterizeSvg,
-  brand: { BRAND, BRAND_DEFS, BRAND_FONT_STYLE },
-  priceOf: () => CATALOG["GET /api/answer"]?.price || "",
-  nameOf: () => CATALOG["GET /api/answer"]?.name || "",
-});
-// Operator takedown of one shared answer: its page, JSON and card answer 410
-// "removed" from then on. Body {"id": "<share id>", "note": "<why>"}.
-app.post("/__operator/answer-shares/delete", express.json({ limit: "8kb" }), async (req, res) => {
-  if (!operatorAuthed(req)) return operatorNotFound(req, res);
-  res.set("Cache-Control", "private, no-store");
-  const id = String(req.body?.id || "").trim().replace(/^.*\/answers\//, "").replace(/(\.json|\/card\.(png|svg))$/, "");
-  let r;
-  try { r = await removeShare(id, req.body?.note); } catch { return res.status(503).json({ error: "the share store could not be written" }); }
-  if (r.status === "unknown") return res.status(404).json({ ok: false, status: "unknown", note: "no shared answer has that id" });
-  res.json({ ok: true, status: r.status, id });
-});
-// GitHub repo social preview (Settings → Social preview) wants 1280×640.
-let cardGithubCache = null;
-app.get("/card-1280.png", async (_req, res) => {
-  try {
-    cardGithubCache ??= await rasterizeSvg(cardSvg(1280, 640), { width: 1280, height: 640 });
-    res.type("image/png").set("Cache-Control", "public, max-age=86400").send(cardGithubCache);
-  } catch {
-    res.redirect(302, "/card.svg");
-  }
-});
+// @inline src/server/social-cards.js
+const socialCards = registerSocialCards(app, { BASE_URL, BRAND, BRAND_DEFS, BRAND_FONT_STYLE, CATALOG, notFoundPage, operatorAuthed, operatorNotFound });
+const { ogSectionCache } = socialCards;
 // Verifiers look for the spec at the conventional names too (Dexter-Verifier
 // asked /swagger.json and /api-docs/openapi.json, 2026-08-28).
 for (const alias of ["/swagger.json", "/api-docs/openapi.json", "/api/openapi.json"]) app.get(alias, (_req, res) => res.redirect(301, "/openapi.json"));
@@ -10620,52 +9862,9 @@ const retiredConvertHandler = (req, res) => {
 // covered too since agents commonly guess a route from a slug.
 const RETIRED_CONVERT_API_SLASH_RE = /^\/api\/convert\/[a-z0-9-]+-to-[a-z0-9-]+$/;
 // (mounted after the paywall — see "retired converters mount here")
-// The retired tool PAGES carry inbound links + SEO equity — those 301 to the
-// survivor's page (a page visit has no re-POST hazard, unlike the API).
-app.get(/^\/tools\/convert-[a-z0-9-]+-to-[a-z0-9-]+$/, (_req, res) => res.redirect(301, "/tools/unit-convert"));
-// The whole "convert" category page retired with its tools — same SEO-equity 301.
-app.get("/tools/category/convert", (_req, res) => res.redirect(301, "/tools/unit-convert"));
-app.get("/tools/category/:cat", (req, res) => {
-  const html = categoryPage(BASE_URL, CATALOG, req.params.cat);
-  if (!html) return notFoundPage(res, { what: "Category", href: "/tools", label: "All tools" });
-  htmlCache(res, 300, 900).send(html);
-});
-app.get("/tools/:slug", (req, res) => {
-  const tools = toolList(CATALOG);
-  const tool = tools.find((t) => t.slug === req.params.slug);
-  if (!tool) {
-    const gone = retiredEntryForSlug(req.params.slug);
-    if (gone) return retiredPage(res, gone);
-    return notFoundPage(res, { what: "Tool", href: "/tools", label: "All tools" });
-  }
-  const related = relatedTools(tool, tools, 6);
-  const cachePolicy = tool.method === "GET" ? CACHEABLE_ROUTES[tool.path] : null;
-  // The method alias (POST on a GET-only path, GET/HEAD on a POST-only path)
-  // runs only when the catalog has no route of the other method at this path.
-  const otherMethodRouted = !!CATALOG[`${tool.method === "GET" ? "POST" : "GET"} ${tool.path}`];
-  // A tier variant's page names its base tier's page as canonical (src/tier-canonical.js).
-  htmlCache(res, 300, 900).send(withTierCanonical(skillPackCanonical(tool.slug, toolPage(BASE_URL, tool, related, { computePayable: POW_SLUGS.has(tool.slug), powDifficulty: POW_DIFFICULTY, cacheTtl: cachePolicy?.ttl ?? null, otherMethodRouted, mpp: mppOffered() })), BASE_URL, tool.slug, (s) => tools.some((t) => t.slug === s)));
-});
-// A skill pack's catalog page points its canonical at the pack page (/skills/<pack>).
-function skillPackCanonical(toolSlug, html) {
-  const pack = skillPackOfToolSlug(toolSlug);
-  if (!pack) return html;
-  const from = `${BASE_URL}/tools/${toolSlug}`, to = `${BASE_URL}/skills/${pack}`;
-  return html
-    .replace(`<link rel="canonical" href="${from}">`, `<link rel="canonical" href="${to}">`)
-    .replace(`<meta property="og:url" content="${from}">`, `<meta property="og:url" content="${to}">`);
-}
-const toolCardCache = new Map();
-app.get("/tools/:slug/card.png", async (req, res) => {
-  const tools = toolList(CATALOG);
-  const tool = tools.find((t) => t.slug === req.params.slug);
-  if (!tool) return res.status(404).json({ error: "not found" });
-  const svg = toolCardSvg({ name: tool.name, description: tool.description, price: tool.price, method: tool.method, path: tool.path, categoryLabel: CATEGORIES[tool.category]?.label ?? tool.category, free: POW_SLUGS.has(tool.slug) }, { BRAND, BRAND_DEFS, BRAND_FONT_STYLE });
-  try {
-    if (!toolCardCache.has(tool.slug)) toolCardCache.set(tool.slug, await rasterizeSvg(svg, { width: 1200, height: 630 }));
-    res.set("Cache-Control", "public, max-age=86400").type("image/png").send(toolCardCache.get(tool.slug));
-  } catch { res.redirect(302, "/card.png"); }
-});
+// @inline src/server/tool-pages.js
+const toolPages = registerToolPages(app, { BASE_URL, BRAND, BRAND_DEFS, BRAND_FONT_STYLE, CATALOG, POW_SLUGS, htmlCache, notFoundPage, retiredPage });
+const { toolCardCache } = toolPages;
 // Free proof-of-work endpoints: agents without a wallet pay with CPU instead.
 app.get("/api/pow", (_req, res) => res.json(powInfo(BASE_URL, [...POW_SLUGS].sort())));
 // Light per-client rate limit on challenge issuance, keyed on the limiter's
@@ -13336,6 +12535,15 @@ import { registerOperatorCredits } from "./server/operator-credits.js";
 import { registerOperatorMonitors } from "./server/operator-monitors.js";
 import { registerOperatorMoney } from "./server/operator-money.js";
 import { registerOperatorMarketplace } from "./server/operator-marketplace.js";
+import { registerAgentDocuments } from "./server/agent-documents.js";
+import { registerSitePages } from "./server/site-pages.js";
+import { registerEntityPages } from "./server/entity-pages.js";
+import { registerContentPages } from "./server/content-pages.js";
+import { registerStatusPages } from "./server/status-pages.js";
+import { registerGuidePages } from "./server/guide-pages.js";
+import { registerTextSurfaces } from "./server/text-surfaces.js";
+import { registerSocialCards } from "./server/social-cards.js";
+import { registerToolPages } from "./server/tool-pages.js";
 if (!FREE_MODE) {
   try {
     const r = loadHangupForgiveness();
