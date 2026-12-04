@@ -84,8 +84,8 @@ const ENTRIES = [
     title: "BNB Chain",
     shownWhen: bnbRailEnabled,
     items: [
-      "Payments: On a server that sets `BNB_RAIL=on` and names its tokens in `BNB_PAYMENT_TOKENS`, x402 payments are also accepted on BNB Chain.",
-      "Packages: agent402-mcp 0.20.1, agent402-model-provider 0.8.1 and the adapter packages read the tokens such a server offers.",
+      "Payments: On a server that sets `BNB_RAIL=on` and names its token in `BNB_PAYMENT_TOKENS`, x402 payments are also accepted on BNB Chain.",
+      "Packages: agent402-mcp 0.20.1, agent402-model-provider 0.8.1 and the adapter packages read the token such a server offers.",
     ],
   },
   {
