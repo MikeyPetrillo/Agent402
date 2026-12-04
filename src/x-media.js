@@ -18,7 +18,7 @@ const IMAGE_REFUSED = new Set([400, 413, 415, 422]);
 const idOf = (v) => (/^\d{1,19}$/.test(String(v ?? "")) ? String(v) : null);
 
 // Ask each endpoint in turn until `read` takes an answer. `refused` is true
-// when X answered about the image itself, not the account or the endpoint.
+// when the documented endpoint answered about the image itself, not the account.
 async function firstAccepted(steps, read, { fetchImpl, timeoutMs }) {
   const statuses = [];
   let body = null;
@@ -32,8 +32,9 @@ async function firstAccepted(steps, read, { fetchImpl, timeoutMs }) {
     if (got) return { ok: true, mediaId: got };
     if (res.status === 429) break;
   }
-  const status = statuses.find((s) => IMAGE_REFUSED.has(s)) ?? statuses.at(-1);
-  return { ok: false, refused: IMAGE_REFUSED.has(status) && statuses.every((s) => s >= 400 && s < 500 && s !== 429), status: statuses.includes(429) ? 429 : status, cls: `http_${status}`, body };
+  const refused = IMAGE_REFUSED.has(statuses[0]) && statuses.every((s) => s >= 400 && s < 500 && s !== 429);
+  const status = refused ? statuses[0] : statuses.at(-1);
+  return { ok: false, refused, status, cls: `http_${status}`, body };
 }
 
 /** Upload an image. Resolves { ok: true, mediaId } or { ok: false, refused, status, cls, body }; never throws. */
@@ -64,17 +65,18 @@ export function setXAltText(mediaId, text, { creds, fetchImpl = null, timeoutMs 
 }
 
 /**
- * Whether a post carrying `mediaId` is on the account's timeline since
- * `sinceMs`: "landed" (a post carries that image), "absent" (no post since then
- * carries any attachment) or "unknown" (anything else, a failed read included).
+ * Whether a post carrying `mediaId` is on the account's timeline between
+ * `sinceMs` and `untilMs`: "landed" (a post carries that image), "absent" (no
+ * post in that time carries any attachment) or "unknown" (anything else, a failed read included).
  * X refuses a second copy of a text, but the same text with a newly uploaded
  * image is a new post to it, so this is what keeps a retry from posting twice.
  */
-export async function findPostWithMedia(mediaId, sinceMs, { creds, fetchImpl = null, timeoutMs = 20_000 }) {
+export async function findPostWithMedia(mediaId, sinceMs, untilMs, { creds, fetchImpl = null, timeoutMs = 20_000 }) {
   const user = /^(\d{1,19})-/.exec(String(creds?.accessToken || ""))?.[1]; // an OAuth 1.0a user token starts with the account's id
   if (!user || !idOf(mediaId)) return "unknown";
   const url = `${new URL(X_TWEETS_URL).origin}/2/users/${user}/tweets`;
-  const q = { max_results: "100", start_time: new Date(sinceMs).toISOString().replace(/\.\d{3}Z$/, "Z"), "tweet.fields": "attachments" };
+  const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const q = { max_results: "100", start_time: iso(sinceMs), end_time: iso(untilMs), "tweet.fields": "attachments" };
   try {
     const res = await (fetchImpl || globalThis.fetch)(`${url}?${Object.entries(q).map(([k, v]) => `${pct(k)}=${pct(v)}`).join("&")}`, { headers: { Authorization: oauthHeader("GET", url, creds, q) }, signal: AbortSignal.timeout(timeoutMs) });
     const body = await res.json();

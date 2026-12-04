@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { createTweetQueue, parseTweetQueue } from "../src/tweet-queue.js";
 import { MAX_IMAGES, MAX_IMAGE_BYTES, createTweetImages } from "../src/tweet-images.js";
 import { findPostWithMedia, uploadXImage } from "../src/x-media.js";
+import { JPEG, PNG, paddedPng } from "./lib/queue-images.js";
 import { bootServer } from "./lib/boot-server.js";
 
 let pass = 0, fail = 0;
@@ -21,8 +22,6 @@ const T0 = Date.UTC(2026, 0, 5, 10);
 const when = (ms) => new Date(ms).toISOString().replace(".000Z", "Z");
 const text = (n) => `PLACEHOLDER COPY ${n}`;
 const CREDS = { consumerKey: "ck", consumerSecret: "cs", accessToken: "777-at", accessSecret: "as" };
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)]);
-const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 9)]);
 
 const V2 = "https://api.x.com/2/media/upload", V2_ALT = "https://api.x.com/2/media/metadata";
 const V1 = "https://upload.twitter.com/1.1/media/upload.json", V1_ALT = "https://upload.twitter.com/1.1/media/metadata/create.json";
@@ -64,11 +63,11 @@ const plain = (id, o = {}) => ({ id, when: when(T0), text: text(id), ...o });
 // ---- 1. the item's fields ------------------------------------------------------
 {
   const p = parseTweetQueue(JSON.stringify([
-    pic("good", { alt: "a chart" }), pic("empty", { image: "" }), pic("path", { image: "../x" }), pic("long", { alt: "a".repeat(1001) }),
+    pic("good", { alt: "a chart" }), pic("empty", { image: "" }), pic("null", { image: null }), pic("number", { image: 7 }), pic("list", { image: ["pic"] }), pic("false", { image: false }), pic("path", { image: "../x" }), pic("long", { alt: "a".repeat(1001) }),
     plain("alt", { alt: "no image" }), pic("ai", { madeWithAi: "yes" }), plain("text"),
   ]));
   ok(p.items.map((i) => i.id).join() === "good,text", "an item with an image and one without are postable");
-  ok(p.refused.map((r) => r.reason).join() === "bad_image_id,bad_image_id,bad_alt,alt_without_image,bad_made_with_ai", "a malformed image id, alt text or disclosure, and alt text with no image, are refused (never posted without the picture)");
+  ok(p.refused.map((r) => r.reason).join() === "bad_image_id,bad_image_id,bad_image_id,bad_image_id,bad_image_id,bad_image_id,bad_alt,alt_without_image,bad_made_with_ai", "an image that is null, empty, not a string or malformed, bad alt text or disclosure, and alt text with no image, are refused (never posted without the picture)");
 }
 
 // ---- 2. upload, alt text, then the post ------------------------------------------
@@ -109,45 +108,82 @@ const plain = (id, o = {}) => ({ id, when: when(T0), text: text(id), ...o });
   await s.q.tick();
   ok(s.posts().length === 2 && s.posts()[1].media, "and the post goes out with it");
 
-  for (const [name, script, sent] of [
-    ["the upload", { [V2]: [errorOf(400)], [V1]: [errorOf(400)] }, 0],
-    ["the post for its media", { [POSTS]: [errorOf(400, "Your media IDs are invalid.")] }, 1],
-  ]) {
-    const f = mk([pic("a"), plain("b")], { script });
-    await f.q.storeImage("pic", PNG);
-    await f.q.tick();
-    ok(f.posts().at(-1).text === text("b") && f.posts().length === sent + 1 && f.record("a") === null && f.q.alarmStatus().status === "held", `X refusing ${name}: held, the other item posts`);
-    const uploads = f.x.at(V2).length;
-    f.set(T0 + H + MIN); await f.q.tick();
-    ok(f.x.at(V2).length === uploads && f.q.status().images[0].state === "refused", `X refusing ${name}: the same bytes are not sent again`);
-    await f.q.storeImage("pic", JPEG); await f.q.tick();
-    ok(f.posts().at(-1).text === text("a") && f.posts().at(-1).media, `X refusing ${name}: a newly stored image is posted`);
-  }
   const old = mk([pic("a")], { clock: T0 + 13 * H });
   await old.q.tick();
-  ok(old.record("a")?.state === "dropped" && old.q.alarmStatus().status === "ok", "a held item ages out of its window like any other");
+  ok(old.record("a")?.state === "dropped" && old.q.alarmStatus().status === "lost", "a held item ages out of its window like any other, and the word reads lost");
 }
 
-// ---- 4. an upload that fails is tried again; nothing was posted ----------------------
-{
-  const down = () => [errorOf(503), errorOf(503), errorOf(503)];
-  const s = mk([pic("a"), plain("b")], { script: { [V2]: [timeoutError(), ...down()], [V1]: down() } });
-  await s.q.storeImage("pic", PNG);
-  await s.q.tick();
-  ok(s.record("a") === null && s.posts().length === 1 && s.posts()[0].text === text("b"), "an upload that times out records nothing and leaves the hour to the next item");
-  ok(s.q.alarmStatus().status === "retrying", "the word says it is being tried again");
-  s.set(T0 + H + MIN); await s.q.tick(); s.set(T0 + H + 2 * MIN); await s.q.tick();
-  ok(s.x.at(V2).length === 2, "the next upload waits for the pause");
-  s.set(T0 + 2 * H); await s.q.tick();
-  ok(s.q.alarmStatus().status === "held", "several failures in a row read held");
-  s.set(T0 + 3 * H); await s.q.tick(); s.set(T0 + 3 * H + 6 * MIN); await s.q.tick();
-  ok(s.posts().length === 2 && s.posts()[1].media && s.q.alarmStatus().status === "ok", "the upload that goes through posts it, once");
+// Ticks every three minutes from T0 + `from` to T0 + `to`, as the server does.
+const run3 = async (s, from, to) => { for (let m = from; m <= to; m += 3 * MIN) { s.set(T0 + m); await s.q.tick(); } };
 
-  const alt = mk([pic("a", { alt: "x" })], { script: { [V2_ALT]: [errorOf(503)], [V1_ALT]: [errorOf(503)] } });
-  await alt.q.storeImage("pic", PNG); await alt.q.tick();
-  ok(alt.posts().length === 0 && alt.record("a") === null, "a post whose alt text could not be set is not sent without it");
-  alt.set(T0 + 10 * MIN); await alt.q.tick();
-  ok(alt.posts().length === 1, "and is tried again");
+// ---- 4. a failed try is tried again with a fresh upload; one item waits alone ---------
+{
+  // One brief refusal, in each place it can come from.
+  for (const [name, script, first] of [
+    ["an upload refused once", { [V2]: [errorOf(400)], [V1]: [errorOf(400)] }, 0],
+    ["an upload answered 403, then 400 by the endpoint behind it", { [V2]: [errorOf(403)], [V1]: [errorOf(400)] }, 0],
+    ["an upload that timed out", { [V2]: [timeoutError()] }, 0],
+    ["a post refused for its media id", { [POSTS]: [errorOf(400, "Your media IDs are invalid.")] }, 1],
+    ["a post with an image answered 403", { [POSTS]: [errorOf(403)] }, 1],
+    ["an alt text call answered 400, then 404", { [V2_ALT]: [errorOf(400)], [V1_ALT]: [errorOf(404)] }, 0],
+  ]) {
+    const s = mk([pic("a", { alt: "x" }), plain("b"), plain("c", { when: when(T0 + H) })], { script });
+    await s.q.storeImage("pic", PNG);
+    await s.q.tick();
+    ok(s.record("a") === null && s.posts().length === first + 1 && s.posts().at(-1).text === text("b") && s.q.alarmStatus().status === "retrying", `${name}: nothing recorded, and the text post goes out in the same hour`);
+    await run3(s, H, 3 * H);
+    const sent = s.x.at(POSTS).slice(first).map((c) => JSON.parse(c.body));
+    ok(sent.length === 3 && sent.filter((x) => x.media).length === 1 && s.record("a")?.state === "posted" && s.q.alarmStatus().status === "ok", `${name}: posted later with its picture, once`);
+    const ids = s.x.at(POSTS).map((c) => JSON.parse(c.body).media?.media_ids[0]).filter(Boolean);
+    ok(new Set(ids).size === ids.length && s.x.at(V2).length === 2, `${name}: by a fresh upload`);
+  }
+
+  // A post with an image X keeps refusing never holds the text posts back.
+  const many = (n, f) => Array.from({ length: n }, f);
+  const s = mk([pic("a"), ...[0, 1, 2, 3].map((k) => plain(`t${k}`, { when: when(T0 + k * H) }))], { script: { [POSTS]: [] } });
+  await s.q.storeImage("pic", PNG);
+  const byBody = s.x.fetchImpl; let forbidden = 0; const at = [];
+  let clock = 0;
+  const q = createTweetQueue({ queueJson: JSON.stringify([pic("a"), ...[0, 1, 2, 3].map((k) => plain(`t${k}`, { when: when(T0 + k * H) }))]), creds: CREDS, storePath: s.storePath, now: () => T0 + clock, log: () => {}, firstRunPostAfter: 0, fetchImpl: async (u, i) => {
+    if (u === POSTS && JSON.parse(i.body).media) { forbidden++; return new Response("{}", { status: 403 }); }
+    if (u === POSTS) at.push(`${JSON.parse(i.body).text.slice(-2)}@${Math.floor(clock / H)}`);
+    return byBody(u, i);
+  } });
+  await q.refreshImages();
+  for (clock = MIN; clock < 4 * H; clock += 3 * MIN) await q.tick();
+  ok(at.join() === "t0@0,t1@1,t2@2,t3@3" && forbidden > 1, `text posts keep their own hours while one with an image is refused ${forbidden} times (${at.join()})`);
+  ok(q.alarmStatus().status === "held", "and the word reads held");
+  const acct = mk([plain("a"), plain("b")], { script: { [POSTS]: [errorOf(403)] } });
+  await acct.q.tick(); acct.set(T0 + 10 * MIN);
+  ok((await acct.q.tick()).skipped === "backoff" && acct.posts().length === 1 && acct.q.alarmStatus().status === "refused", "a 403 on a text post still pauses the queue");
+
+  // The same bytes refused again and again are not sent for ever.
+  const bad = mk([pic("a")], { script: { [V2]: many(50, () => errorOf(400)), [V1]: many(50, () => errorOf(400)) } });
+  await bad.q.storeImage("pic", PNG);
+  await run3(bad, 0, 5 * H);
+  ok(bad.x.at(V2).length === 4 && bad.q.status().images[0].state === "refused" && bad.q.alarmStatus().status === "held", `an upload refused every time is sent ${bad.x.at(V2).length} times, then held`);
+  const again = mk([pic("a")], { dir: bad.dir, clock: T0 + 6 * H });
+  await again.q.storeImage("pic", JPEG); await again.q.tick();
+  ok(again.posts().length === 1 && again.posts()[0].media, "a newly stored image is posted");
+
+  // Alt text that keeps failing does not stop the post, at the end of its window either.
+  const alt = () => ({ [V2_ALT]: many(9, () => errorOf(503)), [V1_ALT]: many(9, () => errorOf(503)) });
+  const a1 = mk([pic("a", { alt: "x" })], { script: alt() });
+  await a1.q.storeImage("pic", PNG); await run3(a1, 0, 2 * H);
+  ok(a1.posts().length === 1 && a1.posts()[0].media && a1.x.at(V2_ALT).length === 3, "after three failed alt text calls the post goes out with its picture");
+  const a2 = mk([pic("a", { alt: "x" })], { clock: T0 + 12 * H - MIN, script: alt() });
+  await a2.q.storeImage("pic", PNG); await a2.q.tick();
+  ok(a2.posts().length === 1, "and at once when its window is about to close");
+}
+
+// ---- 4b. a post X rejects outright pages -------------------------------------------------
+{
+  const s = mk([plain("a")], { script: { [POSTS]: [errorOf(400, "bad text")] } });
+  await s.q.tick();
+  ok(s.record("a").state === "rejected" && s.q.alarmStatus().status === "lost", "a text post dropped on a 400: the word reads lost");
+  const p = mk([pic("a")], { script: { [POSTS]: [errorOf(400, "bad text")] } });
+  await p.q.storeImage("pic", PNG); await p.q.tick();
+  ok(p.record("a").state === "rejected" && p.q.alarmStatus().status === "lost", "and so does one with an image");
 }
 
 // ---- 5. a restart between the upload and the post; two containers at one slot ---------
@@ -185,22 +221,25 @@ const plain = (id, o = {}) => ({ id, when: when(T0), text: text(id), ...o });
 }
 
 // ---- 6. the one retry of a post in doubt --------------------------------------------
-for (const [name, answer, posts, state] of [
-  ["absent from the timeline", { status: 200, body: { meta: { result_count: 1 }, data: [{ id: "1" }] } }, 2, "posted"],
-  ["on the timeline", { status: 200, body: { meta: { result_count: 1 }, data: [{ id: "1", attachments: { media_keys: ["3_501"] } }] } }, 1, "posted"],
-  ["next to another image", { status: 200, body: { meta: { result_count: 1 }, data: [{ id: "1", attachments: { media_keys: ["3_9"] } }] } }, 1, "in_doubt"],
-  ["not readable", errorOf(403), 1, "in_doubt"],
+const timeline = (data) => ({ status: 200, body: { meta: { result_count: data.length }, data } });
+for (const [name, answers, posts, state, word] of [
+  ["absent from the timeline", [timeline([{ id: "1" }])], 2, "posted", "ok"],
+  ["on the timeline", [timeline([{ id: "1", attachments: { media_keys: ["3_501"] } }])], 1, "posted", "ok"],
+  ["not readable twice, then absent", [errorOf(503), errorOf(403), timeline([])], 2, "posted", "ok"],
+  ["not readable, then on the timeline", [timeoutError(), timeline([{ id: "1", attachments: { media_keys: ["3_501"] } }])], 1, "posted", "ok"],
+  ["next to another image every time", Array.from({ length: 60 }, () => timeline([{ id: "1", attachments: { media_keys: ["3_9"] } }])), 1, "in_doubt", "held"],
 ]) {
-  const s = mk([pic("a")], { script: { [POSTS]: [timeoutError()], [TIMELINE]: [answer] } });
+  const s = mk([pic("a")], { script: { [POSTS]: [timeoutError()], [TIMELINE]: answers } });
   await s.q.storeImage("pic", PNG);
   await s.q.tick();
-  ok(s.record("a")?.state === "in_doubt" && s.record("a").media === "501", `${name}: a post that timed out is in doubt, with its media id`);
-  s.set(T0 + 5 * MIN); await s.q.tick();
-  for (const m of [12, 20, 30, 75]) { s.set(T0 + m * MIN); await s.q.tick(); }
-  ok(s.posts().length === posts && s.record("a").state === state && s.x.at(TIMELINE).length === 1, `${name}: ${posts === 2 ? "retried once" : "never sent again"}, recorded ${state}`);
-  ok(s.q.alarmStatus().status === (state === "posted" ? "ok" : "in_doubt"), `${name}: the word reads ${state === "posted" ? "ok" : "in_doubt"}`);
+  ok(s.record("a")?.state === "in_doubt" && s.record("a").media === "501" && s.x.at(TIMELINE).length === 0, `${name}: a post that timed out is in doubt, with its media id`);
+  await run3(s, 3 * MIN, 5 * H);
+  ok(s.posts().length === posts && s.record("a").state === state && s.q.alarmStatus().status === word, `${name}: ${posts === 2 ? "retried once" : "never sent again"}, recorded ${state}, the word ${word}`);
+  const q = new URL(s.x.at(TIMELINE)[0].url).searchParams;
+  ok(Date.parse(q.get("start_time")) < T0 && Date.parse(q.get("end_time")) > T0 + MIN && Date.parse(q.get("end_time")) < T0 + 11 * MIN, `${name}: the read covers the first attempt and ends before the retry is due`);
+  if (state === "in_doubt") { s.set(T0 + 13 * H); await s.q.tick(); ok(s.posts().length === 1 && s.q.alarmStatus().status === "in_doubt", `${name}: final once its window closes`); }
 }
-ok(await findPostWithMedia("5", T0, { creds: { ...CREDS, accessToken: "odd" }, fetchImpl: () => { throw new Error("asked"); } }) === "unknown", "a token that names no account reads unknown");
+ok(await findPostWithMedia("5", T0, T0 + MIN, { creds: { ...CREDS, accessToken: "odd" }, fetchImpl: () => { throw new Error("asked"); } }) === "unknown", "a token that names no account reads unknown");
 
 // ---- 7. the endpoint behind the documented one ------------------------------------------
 {
@@ -216,7 +255,13 @@ ok(await findPostWithMedia("5", T0, { creds: { ...CREDS, accessToken: "odd" }, f
   const s = mk([pic("a"), plain("b")]);
   const st = async (id, b) => (await s.q.storeImage(id, b)).status;
   ok(await st("pic", Buffer.from("GIF89a.......")) === 415 && await st("pic", Buffer.from("<svg/>")) === 415, "a file that is not a PNG or JPEG by its bytes: 415");
-  ok(await st("pic", Buffer.concat([PNG, Buffer.alloc(MAX_IMAGE_BYTES)])) === 413 && await st("pic", Buffer.alloc(0)) === 400 && await st("../x", PNG) === 400 && await st("__proto__", PNG) === 400, "an oversized file, an empty one and a malformed id are refused");
+  const flipped = Buffer.from(PNG); flipped[PNG.length >> 1] ^= 1;
+  const bare = Buffer.concat([PNG.subarray(0, 33), PNG.subarray(PNG.length - 12)]); // a header and an end, no picture
+  for (const [what, b] of [["a truncated PNG", PNG.subarray(0, PNG.length - 20)], ["a PNG missing its last byte", PNG.subarray(0, -1)], ["a damaged PNG", flipped], ["a PNG with no picture", bare], ["a PNG followed by other data", Buffer.concat([PNG, Buffer.from("PK\x03\x04")])],
+    ["a script behind a PNG signature", Buffer.concat([PNG.subarray(0, 8), Buffer.from("<script>".repeat(20))])], ["a truncated JPEG", JPEG.subarray(0, JPEG.length >> 1)], ["a JPEG followed by other data", Buffer.concat([JPEG, Buffer.from("PK")])], ["text behind a JPEG signature", Buffer.concat([JPEG.subarray(0, 4), Buffer.alloc(200, 65), Buffer.from([0xff, 0xd9])])]]) {
+    ok(await st("pic", b) === 415, `${what}: 415`);
+  }
+  ok(await st("pic", paddedPng(MAX_IMAGE_BYTES)) === 413 && await st("pic", Buffer.alloc(0)) === 400 && await st("../x", PNG) === 400 && await st("__proto__", PNG) === 400, "an oversized file, an empty one and a malformed id are refused");
   ok(readdirSync(s.dir).length === 0, "a refused image writes nothing");
   for (let i = 0; i < MAX_IMAGES; i++) await s.q.storeImage(`n${i}`, PNG);
   ok(await st("pic", PNG) === 409 && await st("n0", JPEG) === 200, `${MAX_IMAGES} images are kept: one more is refused, a replacement is not`);
@@ -257,7 +302,7 @@ ok(await findPostWithMedia("5", T0, { creds: { ...CREDS, accessToken: "odd" }, f
     const send = (body, headers = { "x-operator-token": TOKEN }) => fetch(`${srv.url}/__operator/tweet-images/pic`, { method: "POST", body, headers });
     const queue = async () => (await (await fetch(`${srv.url}/__operator/tweet-queue.json`, { headers: { "x-operator-token": TOKEN } })).json()).images[0];
     ok((await send(PNG, {})).status === 404 && (await queue()).stored === false, "without the token: 404, nothing stored");
-    const big = Buffer.concat([PNG, Buffer.alloc(4_500_000, 1)]);
+    const big = paddedPng(4_500_000);
     const r = await send(big);
     const j = await r.json();
     ok(r.status === 200 && j.ok && j.bytes === big.length && j.type === "image/png" && /private/.test(r.headers.get("cache-control")) && /no-store/.test(r.headers.get("cache-control")), `a large PNG is stored, private and never cached (${r.status})`);

@@ -55,7 +55,7 @@
 //  - alarmStatus() is one bucketed word for /api/gateway-status, so the status
 //    Worker can open an issue: halted, no_credentials, refused (X refused the
 //    account: credentials or balance), held (a due post's image cannot be
-//    sent) and in_doubt (a post may not have landed
+//    sent), lost (a post X rejected, or one with an image that aged out) and in_doubt (a post may not have landed
 //    and will not be retried again) page; ok and off clear; retrying does
 //    neither.
 //  - An item may name an IMAGE the operator stored (src/tweet-images.js). It is
@@ -64,7 +64,8 @@
 //    leaves the item queued with nothing recorded, so it is tried again. An
 //    image that is missing, unreadable or refused by X HOLDS its item (the
 //    alarm word held) while the others post; a held item ages out of its window
-//    like any other. An in-doubt post with an image is retried only once the
+//    like any other, and the word then reads lost. A failed upload, alt text
+//    call or a post X refuses for its media is tried again with a fresh upload. An in-doubt post with an image is retried only once the
 //    account's timeline shows the first attempt did not land (src/x-media.js,
 //    findPostWithMedia), since X does not refuse its second copy.
 //  - Logs and the operator read carry ids, hours, counts and status codes.
@@ -114,7 +115,9 @@ const HOUR_MS = 3_600_000;
 const IMAGE_KEEP_MS = 3 * 24 * HOUR_MS; // after the last post that names it is done
 const IMAGE_UNUSED_MS = 14 * 24 * HOUR_MS; // after it was stored, when no item names it
 const DONE_STATES = new Set(["posted", "duplicate", "rejected", "dropped"]);
-const UPLOAD_FAILS_HELD = 3; // failed uploads in a row before the alarm word reads held
+const IMAGE_FAILS_HELD = 3; // failed tries in a row before the alarm word reads held
+const IMAGE_REFUSALS = 4; // uploads of the same bytes X refuses before they are not sent again
+const ALT_TRIES = 3; // failed alt text calls before the post goes out without it
 const BACKOFF = Object.freeze({ account: 30 * 60_000, rateLimit: 15 * 60_000, notSent: 5 * 60_000, max: 6 * HOUR_MS });
 
 export const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
@@ -219,7 +222,7 @@ export function parseTweetQueue(raw, { maxWeighted = DEFAULT_MAX_WEIGHTED } = {}
     if (x.card != null && x.card !== "") return refuse("card_not_posted_by_server");
     const weighted = weightedLength(x.text);
     if (weighted > maxWeighted) return refuse("over_weighted_limit", { weighted, limit: maxWeighted });
-    const hasImage = x.image != null;
+    const hasImage = Object.hasOwn(x, "image"); // null included: never posted without the picture it meant to name
     if (hasImage && (typeof x.image !== "string" || !IMAGE_ID_RE.test(x.image))) return refuse("bad_image_id");
     const hasAlt = x.alt != null && x.alt !== "";
     if (hasAlt && !hasImage) return refuse("alt_without_image");
@@ -361,7 +364,8 @@ function retryAtFrom(res) {
  *   rejected   X refused THIS request (4xx): final for the item
  *   account    401/402/403/429: credentials, balance or rate limit - pause the queue
  *   not_sent   the connection never opened: safe to try again later
- *   image_refused  X refused the attached image (400): nothing was posted
+ *   image_refused  X refused a post with an image (a 403, or a 400 about its
+ *              media): nothing was posted, only that item waits
  *   in_doubt   a timeout, dropped socket or 5xx: it may have landed - one retry, later
  * Only the status and error class are kept; the response body is read for the
  * duplicate marker and the new post's id, and never logged.
@@ -392,8 +396,8 @@ export function createXPoster({ creds, fetchImpl = null, timeoutMs = POST_TIMEOU
       .filter((x) => typeof x === "string").join(" ");
     if (/duplicate/i.test(said)) return { kind: "duplicate", status };
     if (status >= 500) return { kind: "in_doubt", status, cls: `http_${status}` };
+    if (media && (status === 403 || (status === 400 && /media/i.test(said)))) return { kind: "image_refused", status };
     if ([401, 402, 403, 429].includes(status)) return { kind: "account", status, retryAt: retryAtFrom(res) };
-    if (media && status === 400 && /media/i.test(said)) return { kind: "image_refused", status };
     return { kind: "rejected", status };
   };
 }
@@ -560,7 +564,10 @@ export function createTweetQueue({
   const imageItems = parsed.items.filter((it) => it.image);
   if (imageItems.length && images) void images.refresh(true);
   let uploadBackoffUntil = 0; // holds the items with an image only
-  let uploadFails = 0;
+  // Per item: its failed tries in a row, those that were refused uploads or
+  // failed alt text calls, and when it is tried again.
+  const imageTries = new Map();
+  const triesOf = (id) => imageTries.get(id) || { fails: 0, refusals: 0, alt: 0, until: 0 };
   let lastImageSweep = 0;
 
   let timer = null;
@@ -637,7 +644,7 @@ export function createTweetQueue({
     // A used hour is open only to its own in-doubt item's retry: if the first
     // attempt landed in this hour the retry is refused as a duplicate, and if
     // it did not, the retry is this hour's one post.
-    const open = (it) => !it.image || (!ctx.held.has(it.id) && t >= uploadBackoffUntil);
+    const open = (it) => !it.image || (!ctx.held.has(it.id) && t >= uploadBackoffUntil && t >= triesOf(it.id).until);
     const holder = st.slots.get(hour);
     let pick = null;
     if (holder) {
@@ -686,7 +693,7 @@ export function createTweetQueue({
       const stillInDoubt = (retryCls) => st.records.set(id, { id, state: "in_doubt", at: t, hour: firstHour, cls: prior.cls ?? null, retried: true, retryHour: hour, retryCls: safeCls(retryCls) });
       if (out.kind === "posted") { st.records.set(id, { id, state: "posted", at: t, hour, retried: true, firstHour, ...(out.tweetId ? { tweetId: out.tweetId } : {}) }); holdSlot(); }
       else if (out.kind === "duplicate") { st.records.set(id, { id, state: "posted", at: t, hour: firstHour, retried: true, via: out.via || "duplicate_on_retry" }); releaseRetrySlot(); }
-      else if (out.kind === "rejected") { stillInDoubt(out.cls || `http_${out.status}`); releaseRetrySlot(); }
+      else if (out.kind === "rejected") { stillInDoubt(`http_${out.status}`); releaseRetrySlot(); }
       else if (notPosted) {
         // X created nothing: the retry is still owed. Put the in-doubt record back.
         if (ours || !st.records.has(id)) st.records.set(id, prior);
@@ -722,19 +729,33 @@ export function createTweetQueue({
     }
   }
 
+  // One item with an image waits, longer each time; the others go on.
+  const imageWaitMs = (item) => Math.min((triesOf(item.id).fails + 1) * BACKOFF.notSent, HOUR_MS);
+  function imageFailed(item, ctx, why, { refusal = false, alt = false } = {}) {
+    const was = triesOf(item.id);
+    imageTries.set(item.id, { fails: was.fails + 1, refusals: was.refusals + (refusal ? 1 : 0), alt: was.alt + (alt ? 1 : 0), until: now() + imageWaitMs(item) });
+    ctx.held.add(item.id);
+    noteError("image", { cls: safeCls(why) });
+    log(`[tweet-queue] ${item.id} stays queued and is tried again later (${safeCls(why)})`);
+  }
+
   // Upload one item's image, outside the lock and before anything is recorded.
   // On success its media id is in ctx.media; otherwise the item is passed over
-  // for this tick and stays queued.
+  // for this tick and stays queued. Every try uploads again.
   async function prepareImage(item, prior, ctx) {
-    const hold = (why) => { ctx.held.add(item.id); log(`[tweet-queue] ${item.id} stays queued: ${why}`); };
     const img = images ? await images.get(item.image) : { state: "unreadable" };
-    if (img.state !== "stored") return hold(`its image is ${img.state}`);
+    if (img.state !== "stored") {
+      ctx.held.add(item.id);
+      log(`[tweet-queue] ${item.id} stays queued: its image is ${img.state}`);
+      return;
+    }
     if (prior) {
-      // The attempt left at most one request timeout before its record was written.
-      const found = await findPostWithMedia(prior.media, prior.at - POST_TIMEOUT_MS - 2 * 60_000, { creds, fetchImpl });
-      if (found !== "absent") {
+      // The attempt left at most one request timeout before its record was
+      // written, and the retry is due IN_DOUBT_RETRY_MS after it.
+      const found = await findPostWithMedia(prior.media, prior.at - POST_TIMEOUT_MS - 2 * 60_000, prior.at + IN_DOUBT_RETRY_MS - 60_000, { creds, fetchImpl });
+      if (found === "landed") {
         ctx.held.add(item.id);
-        const out = found === "landed" ? { kind: "duplicate", via: "found_on_timeline" } : { kind: "rejected", cls: "unconfirmed" };
+        const out = { kind: "duplicate", via: "found_on_timeline" };
         const done = await withLock(async () => {
           const r = (await store.read()).records.get(item.id);
           if (r?.state !== "in_doubt" || r.retried) return false; // another process moved it on
@@ -743,20 +764,23 @@ export function createTweetQueue({
         if (done.ok && done.value) report(item, hourOf(now()), out, prior);
         return;
       }
+      // Not known: the retry is still owed, and is never sent on a guess.
+      if (found !== "absent") return imageFailed(item, ctx, "timeline_unclear");
     }
-    let r = await uploadXImage(img.bytes, { creds, type: img.type, fetchImpl });
-    if (r.ok && item.alt) r = await setXAltText(r.mediaId, item.alt, { creds, fetchImpl });
-    if (r.ok) { uploadFails = 0; ctx.media.set(item.id, { id: r.mediaId, sha256: img.sha256, madeWithAi: item.madeWithAi }); return; }
-    if (r.refused) {
-      await images.markRefused(item.image, img.sha256);
-      noteError("image_refused", { status: r.status });
-      return hold(`X refused its image (HTTP ${r.status})`);
+    const up = await uploadXImage(img.bytes, { creds, type: img.type, fetchImpl });
+    if (!up.ok) {
+      if (!up.refused) uploadBackoffUntil = now() + (up.status === 429 ? BACKOFF.rateLimit : BACKOFF.notSent);
+      imageFailed(item, ctx, `upload_${up.cls}`, { refusal: up.refused });
+      if (triesOf(item.id).refusals >= IMAGE_REFUSALS) await images.markRefused(item.image, img.sha256);
+      return;
     }
-    // Nothing was posted: the items with an image wait, the others go on.
-    uploadFails++;
-    uploadBackoffUntil = now() + (r.status === 429 ? BACKOFF.rateLimit : BACKOFF.notSent);
-    noteError("image_upload", { cls: safeCls(r.cls) });
-    hold(`its image upload failed (${safeCls(r.cls)}), tried again later`);
+    if (item.alt) {
+      const alt = await setXAltText(up.mediaId, item.alt, { creds, fetchImpl });
+      const lastTry = triesOf(item.id).alt + 1 >= ALT_TRIES || now() + imageWaitMs(item) - item.when > windowMs;
+      if (!alt.ok && !lastTry) return imageFailed(item, ctx, `alt_${alt.cls}`, { alt: true });
+      if (!alt.ok) { noteError("alt_text", { cls: safeCls(alt.cls) }); log(`[tweet-queue] ${item.id} goes out without its alt text (${safeCls(alt.cls)})`); }
+    }
+    ctx.media.set(item.id, { id: up.mediaId, madeWithAi: item.madeWithAi });
   }
 
   // An image is removed some days after the last post that names it is done.
@@ -781,7 +805,9 @@ export function createTweetQueue({
     if (!images) return { ok: false, status: 503, error: "this server has no durable store for images" };
     let records = null;
     try { records = (await store.read()).records; } catch { /* nothing is expired on a guess */ }
-    return images.put(id, bytes, records ? imageExpired(records) : null);
+    const r = await images.put(id, bytes, records ? imageExpired(records) : null);
+    if (r.ok) for (const it of imageItems) if (it.image === id) imageTries.delete(it.id); // new bytes are tried at once
+    return r;
   }
 
   async function safePost(text, media) {
@@ -801,7 +827,7 @@ export function createTweetQueue({
       if (out.kind === "posted") { log(`[tweet-queue] posted ${item.id} on its retry in hour ${hour}: the attempt in hour ${firstHour} had not landed`); return; }
       if (out.kind === "duplicate") { log(`[tweet-queue] ${item.id} was already on X (${out.via ? "its image is on the timeline" : "its retry was refused as a duplicate"}): the attempt in hour ${firstHour} landed, recorded as posted`); return; }
       if (out.kind === "rejected" || out.kind === "in_doubt") {
-        const cls = out.kind === "rejected" && !out.cls ? `http_${out.status}` : safeCls(out.cls || `http_${out.status}`);
+        const cls = out.kind === "rejected" ? `http_${out.status}` : safeCls(out.cls || `http_${out.status}`);
         noteError("in_doubt", { cls, retried: true });
         log(`[tweet-queue] ${item.id} is still IN DOUBT after its one retry (${cls}): never re-sent; re-queue it under a new id if it did not land`);
         return;
@@ -810,7 +836,6 @@ export function createTweetQueue({
     if (out.kind === "posted") { log(`[tweet-queue] posted ${item.id} in hour ${hour}`); return; }
     if (out.kind === "duplicate") { log(`[tweet-queue] ${item.id} is already on X (duplicate refused): recorded, not re-sent`); return; }
     if (out.kind === "rejected") { noteError("rejected", { status: out.status }); log(`[tweet-queue] X rejected ${item.id} (HTTP ${out.status}): not retried`); return; }
-    if (out.kind === "image_refused") { noteError("image_refused", { status: out.status }); log(`[tweet-queue] X refused the image of ${item.id} (HTTP ${out.status}): nothing was posted, it stays queued`); return; }
     if (out.kind === "account") {
       const dflt = out.status === 429 ? BACKOFF.rateLimit : BACKOFF.account;
       const until = out.retryAt && out.retryAt > t ? Math.min(out.retryAt, t + BACKOFF.max) : t + dflt;
@@ -868,7 +893,6 @@ export function createTweetQueue({
           break;
         }
         const out = await safePost(c.item.text, c.media);
-        if (out.kind === "image_refused") { ctx.held.add(c.item.id); await images.markRefused(c.item.image, c.media.sha256); }
         let recorded;
         try { recorded = await withLock(() => recordWithRetry(c.item, c.hour, out, c.prior), 120); }
         catch (e) { recorded = { ok: false, error: e }; }
@@ -880,11 +904,12 @@ export function createTweetQueue({
           if (recorded.error instanceof StoreError) storeError = recorded.error.cls;
           break;
         }
+        if (out.kind === "image_refused") { ctx.media.delete(c.item.id); imageFailed(c.item, ctx, `post_http_${out.status}`); continue; }
+        imageTries.delete(c.item.id);
         report(c.item, c.hour, out, c.prior);
         if (c.prior) result.retried++;
         if (out.kind === "duplicate") { result.duplicate++; continue; }
         if (out.kind === "rejected") { result.rejected++; continue; }
-        if (out.kind === "image_refused") continue;
         if (out.kind === "posted") result.posted++;
         if (out.kind === "in_doubt") result.inDoubt++;
         break;
@@ -974,12 +999,14 @@ export function createTweetQueue({
    *   retrying        an in-doubt post is waiting for its one retry
    *                   (or a due post's image upload is being tried again)
    *   held            a due post waits for its image: missing, unreadable,
-   *                   refused by X, or not uploaded after several tries
+   *                   refused by X, or not sent after several tries
+   *   lost            X rejected a post outright, or a post with an image
+   *                   aged out of its window unsent
    *   in_doubt        a post may not have landed and will not be retried again
    *   refused         X's last answer was 401/402/403 (credentials or balance)
    *   no_credentials  an X key is missing
    *   halted          the queue or the state file cannot be read, or no volume
-   * Removing an in-doubt id from TWEET_QUEUE (after checking X) clears it.
+   * Removing an in-doubt or lost id from TWEET_QUEUE (after checking X) clears it.
    */
   function alarmStatus({ full = false } = {}) {
     const m = mode();
@@ -989,6 +1016,7 @@ export function createTweetQueue({
     let finalInDoubt = 0;
     let pending = 0;
     let held = 0;
+    let lost = 0;
     if (m === "off" || m === "switched_off" || m === "free_mode" || m === "not_production") status = "off";
     else if (m === "no_credentials") status = "no_credentials";
     else if (m !== "posting" && m !== "store_unreadable") status = "halted";
@@ -1003,14 +1031,16 @@ export function createTweetQueue({
           else if (r?.state === "sending" && t - r.at > SENDING_STALE_MS) finalInDoubt++;
           if (it.image && (r ? retryDue(r, it, t) : it.when <= t && t - it.when <= windowMs)) {
             const s = images ? images.state(it.image) : "unreadable";
-            if ((s !== "stored" && s !== "unknown") || uploadFails >= UPLOAD_FAILS_HELD) held++;
-            else if (uploadFails && !r) pending++;
+            const { fails } = triesOf(it.id);
+            if ((s !== "stored" && s !== "unknown") || fails >= IMAGE_FAILS_HELD) held++;
+            else if (fails && !r) pending++;
           }
+          if (r?.state === "rejected" || (it.image && r?.state === "dropped" && !r.firstRun)) lost++;
         }
-        status = finalInDoubt ? "in_doubt" : accountRefused ? "refused" : held ? "held" : pending ? "retrying" : "ok";
+        status = finalInDoubt ? "in_doubt" : accountRefused ? "refused" : held ? "held" : lost ? "lost" : pending ? "retrying" : "ok";
       }
     }
-    return full ? { status, mode: m, inDoubt: finalInDoubt, retryPending: pending, ...(held ? { held } : {}), ...(accountRefused ? { refusedStatus: accountRefused.status } : {}) } : { status };
+    return full ? { status, mode: m, inDoubt: finalInDoubt, retryPending: pending, ...(held ? { held } : {}), ...(lost ? { lost } : {}), ...(accountRefused ? { refusedStatus: accountRefused.status } : {}) } : { status };
   }
 
   function start({ intervalMs = DEFAULT_TICK_MS, firstMs = firstTickMs } = {}) {

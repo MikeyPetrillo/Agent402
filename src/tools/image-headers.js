@@ -207,19 +207,54 @@ export function pngPicture(buf, { profile = false } = {}) {
  *  read without holding it and off this thread (the zlib pool): for a decoder
  *  that inflates all of the data it is given. Damaged data answers true: that
  *  decoder stops at the same byte and says so. */
-export function pngDataWithinPicture(buf) {
+export async function pngDataWithinPicture(buf) {
   const size = pngDataSize(buf);
-  if (size === null) return Promise.resolve(true);
+  if (size === null) return true;
+  const length = await pngDataLength(buf, size + PNG_DATA_SLACK);
+  return length === null || length <= size + PNG_DATA_SLACK;
+}
+
+// What a PNG's image data inflates to, counted and not held: the count stops
+// past `max`, and damaged or unfinished data answers null.
+function pngDataLength(buf, max) {
   const { idat } = pngChunks(buf, { payloads: true });
   return new Promise((resolve) => {
     const inflate = zlib.createInflate({ chunkSize: 256 * 1024 });
     let total = 0;
-    const done = (within) => { resolve(within); inflate.destroy(); };
-    inflate.on("data", (d) => { total += d.length; if (total > size + PNG_DATA_SLACK) done(false); });
-    inflate.on("end", () => done(true));
-    inflate.on("error", () => done(true));
+    const done = (length) => { resolve(length); inflate.destroy(); };
+    inflate.on("data", (d) => { total += d.length; if (total > max) done(total); });
+    inflate.on("end", () => done(total));
+    inflate.on("error", () => done(null));
     inflate.end(Buffer.concat(idat));
   });
+}
+
+/** Whether the bytes are one whole PNG or JPEG and nothing else: every part of
+ *  the container inside the file, a picture in it, and the file ending where
+ *  the picture does. A PNG's chunks match their checksums and its data inflates
+ *  to the size its header declares; a JPEG's pixels are not decoded. */
+export async function isWholeImage(buf, format) {
+  try {
+    if (format === "jpeg") {
+      assertJpegHeader(buf);
+      const { frames, scans, end } = jpegWalk(buf, Infinity);
+      return frames.length === 1 && frames[0].width > 0 && frames[0].height > 0 && scans > 0 && end === buf.length;
+    }
+    if (format !== "png" || buf.length < 45) return false;
+    assertPngHeader(buf);
+    const size = pngDataSize(buf);
+    let i = 8, type = "";
+    while (type !== "IEND") {
+      if (i + 12 > buf.length) return false;
+      const next = i + 12 + buf.readUInt32BE(i);
+      if (next > buf.length || zlib.crc32(buf.subarray(i + 4, next - 4)) !== buf.readUInt32BE(next - 4)) return false;
+      type = buf.toString("latin1", i + 4, i + 8);
+      i = next;
+    }
+    if (size === null || i !== buf.length) return false;
+    const length = await pngDataLength(buf, size + PNG_DATA_SLACK);
+    return length !== null && length >= size && length <= size + PNG_DATA_SLACK;
+  } catch { return false; }
 }
 
 /** A GIF cut after its first image, for a decoder that decodes every image in
@@ -254,7 +289,7 @@ export function jpegFrameHeaders(buf, max = Infinity) { return jpegWalk(buf, max
 // `keep` false counts without holding a frame header.
 function jpegWalk(buf, max, maxScans = Infinity, keep = true) {
   const frames = [];
-  let scans = 0;
+  let scans = 0, end = null; // end: just past the end-of-image marker
   let i = 2;
   while (i + 3 < buf.length && frames.length < max) {
     if (buf[i] !== 0xff) { i++; continue; }
@@ -281,7 +316,8 @@ function jpegWalk(buf, max, maxScans = Infinity, keep = true) {
       }
     }
   }
-  return { frames, scans };
+  if (buf[i] === 0xff && buf[i + 1] === 0xd9) end = i + 2;
+  return { frames, scans, end };
 }
 
 // Scans a JPEG may hold. A decoder goes over the whole picture once for each,

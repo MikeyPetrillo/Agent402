@@ -14,6 +14,7 @@ import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PNG, paddedPng } from "./lib/queue-images.js";
 import { requireTestPg } from "./lib/test-pg.js";
 requireTestPg({ label: "test-tweet-queue-pg" });
 const sdb = await import("../src/state-db.js");
@@ -171,7 +172,7 @@ try {
   // ---- images: one container stores, another posts, and nothing lands on disk ----
   {
     const its = [{ id: "im1", when: when(T0), text: text("im1"), image: "pic" }];
-    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(4_900_000, 5)]);
+    const png = paddedPng(4_900_000);
     await sdb.documents.put(STATE_DOC_NAME, { v: 1, records: [], slots: [] });
     const calls = [];
     const container = (n, now = T0 + MIN) => createTweetQueue({
@@ -186,7 +187,7 @@ try {
     await B.tick(); await A.tick();
     const sent = calls.filter((c) => c.u.endsWith("/2/tweets"));
     ok(Buffer.from(await calls[0].body.get("media").arrayBuffer()).equals(png) && sent.length === 1 && JSON.parse(sent[0].body).media.media_ids[0] === "42", "and posts it with the same bytes, once");
-    const many = await Promise.all(Array.from({ length: 45 }, (_, i) => (i % 2 ? A : B).storeImage(`m${i}`, png.subarray(0, 100))));
+    const many = await Promise.all(Array.from({ length: 45 }, (_, i) => (i % 2 ? A : B).storeImage(`m${i}`, PNG)));
     ok(many.filter((r) => r.ok).length === 39 && many.filter((r) => r.status === 409).length === 6, `two containers storing at once keep 40 images (${many.filter((r) => r.ok).length} more stored)`);
     const later = container("c", T0 + 20 * 24 * H);
     await later.tick();
