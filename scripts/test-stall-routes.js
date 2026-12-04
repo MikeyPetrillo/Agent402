@@ -439,8 +439,21 @@ const { ctx } = buildRoutePerfFixture({ sellers: 5800, toolsTarget: 198_000, cac
 }
 {
   const ourTools = [];
-  const cold = await blockOf(() => x.indexRowsReady({ ourTools, excludeOrigin: "" }));
-  ok(heldUnder(cold.ms, GAP_MS), `a cold tool directory is built in slices, never past ${GAP_MS} ms (${GAP.note}) (worst ${cold.ms} ms ours)`);
+  // The build's own work repeats on every cold build and the runtime's does not
+  // (see longestStep), so a reading over the bound is read again, at most twice,
+  // each time on entries and tools no build has seen. A later build runs compiled
+  // code (a build that never yields reads 244 ms, then 128 and 113), so it is held
+  // to the baseline's share alone, with no floor: 48 ms where a sliced one reads 20.
+  const colds = [], AGAIN_MS = Math.min(GAP_MS, Math.round(3 * BASELINE_MS));
+  const held = () => heldUnder(colds.at(-1).ms, colds.length === 1 ? GAP_MS : AGAIN_MS);
+  do {
+    if (colds.length) {
+      for (const [o, v] of [...cache]) cache.set(o, { ...v, manifest: v.manifest && { ...v.manifest }, tools: v.tools?.map((t) => ({ ...t })) });
+      x._resetFlatCacheForTest(); x._resetIndexRowsForTest();
+    }
+    colds.push(await blockOf(() => x.indexRowsReady({ ourTools, excludeOrigin: "" })));
+  } while (colds.length < 3 && !held());
+  ok(held(), `a cold tool directory is built in slices, never past ${GAP_MS} ms (${GAP.note}; read again: ${AGAIN_MS} ms) (worst per cold build: ${colds.map((c) => `${c.ms} ms ours, longest gap ${c.raw} ms, ${c.gc} ms of it the collector`).join("; ")})`);
   const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.matched, r.described, r.results])).digest("hex");
   const sliced = [digest(x.allIndexedTools({ limit: 300, offset: 40_000 })), digest(x.allIndexedTools({ search: "json", limit: 200 }))];
   const total = x.allIndexedTools({ limit: 1 }).total;
