@@ -19,7 +19,7 @@ const fresh = (i, over = {}) => one({ seller: `https://f${i}.example`, payTo: W(
 if (process.argv[1] === SELF) {
   const { absorbUselessAnswer } = await import("../../src/delivery-guarantee.js");
   const [n, usd, base] = process.argv.slice(2).map(Number);
-  const out = await Promise.all(Array.from({ length: n }, (_, i) => absorbUselessAnswer(Number.isFinite(base) ? fresh(base + i, { usd }) : one({ usd, payer: `${process.pid}-${i}` }))));
+  const out = await Promise.all(Array.from({ length: n }, (_, i) => absorbUselessAnswer(Number.isFinite(base) ? fresh(base + i, { usd }) : one({ usd }))));
   console.log(`absorbed=${out.filter((r) => r.absorbed).length}`);
   process.exit(0);
 }
@@ -31,19 +31,19 @@ const compete = (...args) => new Promise((res, rej) => {
 });
 
 let sale = 0;
-/** One settled sale of this seller at this wallet, old enough to count, that earned `usd`. */
-export async function fundSeller({ seller, payTo }, usd = 100, over = {}) {
+/** One settled sale of this seller at this wallet to this buyer, old enough to count, that earned `usd`. */
+export async function fundSeller({ seller, payTo, payer = one().payer }, usd = 100, over = {}) {
   const { creditSettledSale, FUND_WAIT_MS } = await import("../../src/delivery-guarantee.js");
-  return creditSettledSale({ run: { kind: "external", delivered: true, sellerPaid: true, seller, paidTo: payTo, spentUsd: 1 }, paidUsd: usd + 1, listUsd: usd + 1, tx: `test-sale-${process.pid}-${++sale}`, now: Date.now() - FUND_WAIT_MS - 60_000, ...over });
+  return creditSettledSale({ run: { kind: "external", delivered: true, sellerPaid: true, seller, paidTo: payTo, spentUsd: 1 }, payer, paidUsd: usd + 1, listUsd: usd + 1, tx: `test-sale-${process.pid}-${++sale}`, now: Date.now() - FUND_WAIT_MS - 60_000, ...over });
 }
 
 /** `clear()` empties the store. */
 export async function runGuaranteeStoreCases({ ok, clear }) {
   const G = await import("../../src/delivery-guarantee.js");
-  // The cases below are about the other limits: every seller has earned enough.
+  // The cases below are about the other limits: every seller and buyer has earned enough.
   const paidFor = new Set();
   const absorb = async (a) => {
-    const k = `${a.seller} ${a.payTo}`;
+    const k = `${a.seller} ${a.payTo} ${a.payer}`;
     if (a.payTo && !paidFor.has(k)) { paidFor.add(k); await fundSeller(a); }
     return G.absorbUselessAnswer(a);
   };
@@ -99,15 +99,23 @@ export async function runGuaranteeStoreCases({ ok, clear }) {
   ok((await raw(one({ payTo: W(2) }))).rule === "seller_fund" && (await raw(one({ seller: "https://s2.example" }))).rule === "seller_fund", "what one host and wallet earned together covers no other wallet and no other host");
   ok((await raw(one())).absorbed && (await raw(one({ usd: 0.001 }))).rule === "seller_fund", "half of what was earned is absorbed, and not a tenth of a cent more");
   ok((await raw(one({ usd: 0.001, now: Date.now() + 40 * 24 * 3600_000 }))).rule === "seller_fund", "nor forty days later: the total never ages out");
+  await begin();
+  for (let i = 0; i < 20; i++) await fundSeller(one({ payer: `stranger-${i}` }), 1);
+  ok((await raw(one({ payer: "new-wallet", usd: 0.001 }))).rule === "buyer_fund", "what other buyers paid for a seller covers no buyer that never paid");
+  await fundSeller(one({ seller: "https://s2.example", payTo: W(2), payer: "0x" + "AA".repeat(20) }), 0.04);
+  const aa = one({ payer: "0x" + "aa".repeat(20), usd: 0.02 });
+  ok((await raw(aa)).absorbed && (await raw({ ...aa, usd: 0.001 })).rule === "buyer_fund", "a buyer is covered up to half of what its own purchases earned, from any seller");
+  await begin();
+  await fundSeller(one(), 0.1); await raw(one());
   const fund = async () => (await G.deliveryGuaranteeReport()).fund;
   const f1 = await fund();
   ok(f1.earnedUsd === 0.1 && f1.absorbedUsd === 0.05, `the operator view holds both totals (${JSON.stringify(f1)})`);
 
   const run = { kind: "external", delivered: true, sellerPaid: true, seller: "https://s1.example", paidTo: W(1), spentUsd: 0.004 };
   const old = Date.now() - 2 * 3600_000;
-  const credit = (over = {}, tx = "0xAB") => G.creditSettledSale({ run, paidUsd: 0.01, listUsd: 0.01, tx, now: old, ...over });
+  const credit = (over = {}, tx = "0xAB") => G.creditSettledSale({ run, payer: one().payer, paidUsd: 0.01, listUsd: 0.01, tx, now: old, ...over });
   await begin();
-  for (const [what, over, tx] of [["own tool", { run: { ...run, kind: "own" } }], ["answer not delivered", { run: { ...run, delivered: false } }], ["seller that was not paid", { run: { ...run, sellerPaid: false } }], ["purchase with no wallet", { run: { ...run, paidTo: null } }], ["sale with no settlement", {}, ""], ["price that is not a figure", { paidUsd: undefined }]]) ok((await credit(over, tx)) === false, `no credit for a ${what}`);
+  for (const [what, over, tx] of [["own tool", { run: { ...run, kind: "own" } }], ["answer not delivered", { run: { ...run, delivered: false } }], ["seller that was not paid", { run: { ...run, sellerPaid: false } }], ["purchase with no wallet", { run: { ...run, paidTo: null } }], ["sale with no settlement", {}, ""], ["sale to a buyer no payment proved", { payer: null }], ["price that is not a figure", { paidUsd: undefined }]]) ok((await credit(over, tx)) === false, `no credit for a ${what}`);
   ok((await credit({ paidUsd: 1e6 })) === true && (await fund()).earnedUsd === 0.006, "a paid figure over the list price credits the list price");
   ok((await credit({}, "0xab")) === false && (await credit({ run: { ...run, seller: "https://s2.example" } })) === false && (await fund()).earnedUsd === 0.006, "one settlement is one sale, whatever its case and whoever it is said to have bought from");
   await credit({ now: Date.now() }, "0x2");
@@ -123,17 +131,45 @@ export async function runGuaranteeStoreCases({ ok, clear }) {
   const put = async (body) => { G.__forgetForTest(); return store.update(() => body, { fallback: {} }); };
   await begin();
   await fundSeller(one(), 0.1); await raw(one());
-  const cur = (await store.read()).body, [mine] = Object.keys(cur.pairs);
-  const crowd = (over) => Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [`p${i}`, { e: 10, a: 0, t: Date.now(), ...over }]));
+  const cur = (await store.read()).body, [mine] = Object.keys(cur.pairs), [buyer] = Object.keys(cur.buyers);
+  const crowd = () => Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [`p${i}`, { e: 10, a: 0, t: Date.now() }]));
   await put({ ...cur, pairs: { ...cur.pairs, ...crowd() } });
   await fundSeller(fresh(1), 1, { now: Date.now() });
   let b = (await store.read()).body;
-  ok(!Object.hasOwn(b.pairs, mine) && Object.keys(b.pairs).length === 2_000 && b.sales.find((s) => s.k === mine).m === 0, "past the cap the seller sold longest ago is dropped, and its recent sales with it");
+  ok(!Object.hasOwn(b.pairs, mine) && Object.keys(b.pairs).length === 2_000 && b.sales.every((s) => s.k !== mine) && b.sales.some((s) => s.k === "" && s.b === buyer), "past the cap the seller sold longest ago is dropped, and its recent sales with it");
   await fundSeller(one(), 0.01);
   ok((await raw(one({ usd: 0.02 }))).rule === "seller_fund", "so a dropped seller comes back with nothing");
   await put({ ...cur, sales: [], pairs: { [mine]: { e: 0, a: 50_000, t: 1 }, ...crowd() } });
   await fundSeller(fresh(1), 1, { now: Date.now() });
   ok((await store.read()).body.pairs[mine]?.a === 50_000, "one that absorbed more than its share is never dropped");
+  // The buyers have a cap of their own.
+  const other = fresh(1);
+  await put({ ...cur, buyers: { ...cur.buyers, ...crowd() } });
+  await fundSeller(other, 1, { now: Date.now() });
+  b = (await store.read()).body;
+  ok(!Object.hasOwn(b.buyers, buyer) && Object.keys(b.buyers).length === 2_000 && Object.hasOwn(b.pairs, mine) && (await raw(one({ usd: 0.001 }))).rule === "seller_fund", "past the buyers' own cap the buyer that bought longest ago goes, and no seller does");
+  await fundSeller(one({ payer: "someone" }), 1);
+  ok((await raw(one({ usd: 0.001 }))).rule === "buyer_fund", "and it comes back with nothing");
+  await put({ ...cur, sales: [], buyers: { [buyer]: { e: 0, a: 50_000, t: 1 }, ...crowd() } });
+  await fundSeller(other, 1, { now: Date.now() });
+  ok((await store.read()).body.buyers[buyer]?.a === 50_000, "a buyer over its share is never dropped");
+  // The most this record can hold, and a new seller credited: the event loop is not held.
+  const many = (n, p) => Object.fromEntries(Array.from({ length: n }, (_, i) => [p + String(i).padStart(15, "0"), { e: 10_000, a: 0, t: Date.now() - i }]));
+  const pairs = many(2_000, "p"), buyers = many(2_000, "b"), pk = Object.keys(pairs), bk = Object.keys(buyers);
+  await put({ v: 1, rows: [], sellers: {}, days: {}, pairs, buyers, sales: Array.from({ length: 1_990 }, (_, i) => ({ t: Date.now() - 1000, i: String(i).padStart(16, "0"), k: pk[i % 2_000], b: bk[i % 2_000], m: 5_000 })) });
+  const holds = [];
+  for (let i = 0; i < 5; i++) {
+    let turn = performance.now(), longest = 0, on = true;
+    const tick = () => { const n = performance.now(); longest = Math.max(longest, n - turn); turn = n; if (on) setImmediate(tick); };
+    setImmediate(tick);
+    await fundSeller(fresh(70 + i), 1, { now: Date.now() });
+    await new Promise((r) => setImmediate(r));
+    on = false; holds.push(longest);
+  }
+  holds.sort((x, y) => x - y);
+  ok(Object.keys((await store.read()).body.pairs).length === 2_000, "a full record stays at its caps");
+  ok(holds[0] < 100, `and crediting a new seller does not hold the event loop (${holds.map((h) => h.toFixed(0))} ms)`);
+
   await put({ ...cur, pairs: {} });
   ok((await raw(one({ usd: 0.001 }))).rule === "seller_fund", "a lost pair leaves no earnings behind");
   await put({ ...cur, pairs: { [mine]: { e: 1e9, t: 1 } } });

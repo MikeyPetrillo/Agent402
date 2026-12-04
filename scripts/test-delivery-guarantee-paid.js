@@ -17,12 +17,17 @@ import { waitUntil } from "./lib/wait-until.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
 
+// The server's heartbeat secret and one wallet of its own, known to this suite.
+process.env.POW_SECRET = "guarantee-paid-suite-secret-0123456789";
+const { issueHeartbeatToken } = await import("../src/pow.js");
+const OURS = "0x" + "0f".repeat(20);
+
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const preload = pathToFileURL(fileURLToPath(new URL("./lib/router-seller-preload.js", import.meta.url))).href;
 const TMP = mkdtempSync(join(tmpdir(), "guarantee-paid-")), FILE = join(TMP, "record.json");
 const record = () => { try { return JSON.parse(readFileSync(FILE, "utf8")); } catch { return {}; } };
-const boot = (on) => bootPaidWires({ label: `guarantee-${on || "off"}`, env: { NODE_OPTIONS: `--import ${preload}`, DELIVERY_GUARANTEE: on, DELIVERY_GUARANTEE_FILE: FILE, EXTERNAL_MAX_UNSETTLED_USD: "0.02" } });
+const boot = (on) => bootPaidWires({ label: `guarantee-${on || "off"}`, env: { NODE_OPTIONS: `--import ${preload}`, POW_SECRET: process.env.POW_SECRET, OUR_WALLETS: OURS, DELIVERY_GUARANTEE: on, DELIVERY_GUARANTEE_FILE: FILE, EXTERNAL_MAX_UNSETTLED_USD: "0.02" } });
 const route = (answer) => ({ method: "POST", path: "/api/route/execute", body: { task: "weather forecast", include: "external", params: { answer } } });
 const JUNK = route({ error: "upstream timed out" }), GOOD = route({ temperature: 20 });
 const until = async (fn) => { let v = null; await waitUntil(async () => (v = await fn()), { stepMs: 100 }); return v || null; };
@@ -31,18 +36,30 @@ const WIRES = ["evm", "mpp-evm", "svm", "avm", "tempo"];
 let rig;
 try {
   rig = await boot("on");
+  // A Tempo push transfer is final before the handler.
+  const from = "0x1111111111111111111111111111111111111111";
+  const push = async (r) => {
+    const seen = (await rig.offerOf(r)).challenges.find((c) => c.method === "tempo" && c.intent === "charge");
+    const hash = "0x" + randomBytes(32).toString("hex");
+    const ch = rig.Challenge.from({ realm: seen.realm, method: "tempo", intent: "charge", expires: new Date(Date.now() + 120_000), request: { amount: seen.request.amount, currency: seen.request.currency, decimals: 6, recipient: seen.request.recipient, methodDetails: { chainId: 4217 } }, secretKey: rig.secret });
+    rig.pushTransfer(hash, ch, from);
+    return rig.send(r, { Authorization: rig.Credential.serialize({ challenge: ch, payload: { hash, type: "hash" }, source: `did:pkh:eip155:4217:${from}` }) });
+  };
+
   // Every wire earns: the seller's own settled sales are what covers it later.
   const first = await rig.wallet("evm");
   const early = await rig.pay(first, JUNK);
   ok(early.status === 200 && rig.outcomesOf(first).settled === 1, `a seller nothing was earned on: a useless answer is delivered and charged as before (${early.status})`);
   await until(async () => (record().sales || []).length === 1);
+  const buyers = {};
   for (const wire of WIRES) {
+    buyers[wire] = await rig.wallet(wire);
     const before = (record().sales || []).length;
-    for (let i = 0; i < 4; i++) { const r = await rig.pay(await rig.wallet(wire), GOOD); if (r.status !== 200) ok(false, `${wire}: a sale to earn on (${r.status} ${r.text?.slice(0, 160)})`); }
+    for (let i = 0; i < 4; i++) { const r = await rig.pay(buyers[wire], GOOD); if (r.status !== 200) ok(false, `${wire}: a sale to earn on (${r.status} ${r.text?.slice(0, 160)})`); }
     await until(async () => (record().sales || []).length >= before + 4);
     await sleep(300);
     const got = (record().sales || []).slice(before);
-    ok(got.length === 4 && got.every((s) => s.m === 6000), `${wire}: each settled sale is credited once with what it earned, $0.01 less the seller's $0.004 (${JSON.stringify(got)})`);
+    ok(got.length === 4 && got.every((s) => s.m === 6000 && s.b && s.b === got[0].b), `${wire}: each settled sale is credited once, to one buyer, with what it earned, $0.01 less the seller's $0.004 (${JSON.stringify(got)})`);
   }
   {
     const w = await rig.wallet("evm"), n = record().sales.length;
@@ -51,28 +68,43 @@ try {
     await sleep(800);
     ok(a.status === 200 && record().sales.length === n + 1, `one payment sent twice is credited once (${a.status}, ${again.status}, ${record().sales.length - n})`);
   }
+  { // Our own purchases earn nothing, by the wallet and by the signed token alike.
+    const n = record().sales.length;
+    const own = await rig.pay({ ...(await rig.wallet("evm")), address: OURS, id: `evm:${OURS}` }, GOOD);
+    await sleep(800);
+    ok(own.status === 200 && record().sales.length === n, `a sale to a wallet of ours is not credited (${own.status}, ${record().sales.length - n})`);
+    const probe = await rig.send(GOOD, { ...(await rig.credentialFor(await rig.wallet("evm"), GOOD)), "x-heartbeat-token": issueHeartbeatToken() });
+    await sleep(800);
+    ok(probe.status === 200 && record().sales.length === n, `nor is a sale that carries the heartbeat token (${probe.status}, ${record().sales.length - n})`);
+    for (let i = 0; i < 2; i++) await push(GOOD);
+    await until(async () => record().sales.length >= n + 2);
+    ok(record().sales.length === n + 2 && record().sales.at(-1).m === 6000, `control: two push transfers from one sender are (${record().sales.length - n})`);
+  }
+  { // A buyer that never paid draws on nobody's purchases.
+    const b = record(), kept = JSON.stringify(b);
+    for (const s of b.sales) s.t -= 2 * 3600_000;
+    writeFileSync(FILE, JSON.stringify(b));
+    const r = await rig.pay(await rig.wallet("evm"), JUNK);
+    ok(r.status === 200, `a wallet that never paid is charged as before, whatever others paid for the seller (${r.status})`);
+    await sleep(500);
+    writeFileSync(FILE, kept);
+  }
   const unaged = (await rig.operator("/__operator/delivery-guarantee.json"))?.fund;
   ok(unaged?.earnedUsd === 0 && unaged.sellers === 4, `and none of it counts yet (${JSON.stringify(unaged)})`);
   { const b = record(); for (const s of b.sales) s.t -= 2 * 3600_000; writeFileSync(FILE, JSON.stringify(b)); }
 
   for (const wire of WIRES) {
-    const w = await rig.wallet(wire);
+    const w = buyers[wire], was = { ...rig.outcomesOf(w) };
     const r = await rig.pay(w, JUNK);
     await sleep(400); // a settle that should not happen would have started
-    ok(r.status === 502 && /not usable \(error-shaped\).*Nothing was charged\./.test(r.json?.error || "") && rig.outcomesOf(w).attempts === 0, `${wire}: a useless paid answer is a 502 and no settlement is sent (${r.status} ${r.json?.error || r.text?.slice(0, 160)}, ${JSON.stringify(rig.outcomesOf(w))})`);
+    ok(r.status === 502 && /not usable \(error-shaped\).*Nothing was charged\./.test(r.json?.error || "") && rig.outcomesOf(w).attempts === was.attempts, `${wire}: a useless paid answer is a 502 and no settlement is sent (${r.status} ${r.json?.error || r.text?.slice(0, 160)}, ${JSON.stringify(rig.outcomesOf(w))})`);
     const g = await rig.pay(w, GOOD);
-    ok(g.status === 200 && g.json?.result?.temperature === 20 && rig.outcomesOf(w).settled === 1, `${wire}: control: a usable answer is delivered and settled once (${g.status} ${JSON.stringify(rig.outcomesOf(w))})`);
+    ok(g.status === 200 && g.json?.result?.temperature === 20 && rig.outcomesOf(w).settled === was.settled + 1, `${wire}: control: a usable answer is delivered and settled once (${g.status} ${JSON.stringify(rig.outcomesOf(w))})`);
   }
   const owed = async () => ((await rig.operator("/__operator/refunds.json?status=all"))?.refunds || []).filter((x) => x.status === "owed");
   ok((await owed()).length === 0, "nothing is owed for a payment that was never settled");
 
-  // A push transfer is final before the handler.
-  const seen = (await rig.offerOf(JUNK)).challenges.find((c) => c.method === "tempo" && c.intent === "charge");
-  const hash = "0x" + randomBytes(32).toString("hex");
-  const ch = rig.Challenge.from({ realm: seen.realm, method: "tempo", intent: "charge", expires: new Date(Date.now() + 120_000), request: { amount: seen.request.amount, currency: seen.request.currency, decimals: 6, recipient: seen.request.recipient, methodDetails: { chainId: 4217 } }, secretKey: rig.secret });
-  const from = "0x1111111111111111111111111111111111111111";
-  rig.pushTransfer(hash, ch, from);
-  const p = await rig.send(JUNK, { Authorization: rig.Credential.serialize({ challenge: ch, payload: { hash, type: "hash" }, source: `did:pkh:eip155:4217:${from}` }) });
+  const p = await push(JUNK);
   const row = await until(async () => (await owed()).find((x) => x.slug === "route-execute"));
   ok(p.status === 502 && row && Math.abs(row.priceUsd - 0.01) < 1e-9, `tempo push: the transfer is booked as owed to its sender (${p.status}, ${JSON.stringify(row)})`);
   ok(!/Nothing was charged\./.test(p.json?.error || "") && /owed|refund/i.test(p.text), `tempo push: and the answer says so instead (${p.json?.error})`);
@@ -85,7 +117,7 @@ try {
 
   // Never limit a buyer: more absorbed answers than the unsettled ceiling
   // ($0.02 on this server) holds, and the same wallet still buys.
-  const w = await rig.wallet("evm");
+  const w = buyers.evm;
   const got = [];
   for (let i = 0; i < 6; i++) got.push((await rig.pay(w, { ...JUNK, body: { ...JUNK.body, params: { answer: {} } } })).status);
   const after = await rig.pay(w, GOOD);

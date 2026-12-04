@@ -16,22 +16,24 @@
 //   - what was absorbed in the last 24 hours plus this price stays inside the
 //     limit for the service, for the seller's host, for the wallet paid and
 //     for the buyer (the window rolls, and nothing but time clears a row);
-//   - the seller's own sales cover it (THE FUND, next).
+//   - the seller's own sales and the buyer's own purchases cover it (THE FUND, next).
 //
 // THE FUND. What is absorbed for a seller comes out of what reselling that
 // seller earned: buyer price minus seller price, on sales whose buyer payment
-// settled, kept per seller host and wallet paid together. Over all time, what a
-// pair had absorbed plus this price stays at or below FUND_SHARE of what it
-// earned.
+// settled. Each sale is kept twice: for the seller host and wallet paid together
+// (a pair), and for the buyer, over every seller. Over all time, what the pair
+// had absorbed plus this price stays at or below FUND_SHARE of what it earned,
+// and so does the buyer's. A buyer is the wallet the payment proved
+// (provenPayerOf); one that proved none is never covered.
 //   - Coverage starts from zero: sales are recorded only while the guarantee is
-//     on, so a seller has none until it has been sold with the switch on.
+//     on, so a seller or a buyer has none until a sale with the switch on.
 //   - creditSettledSale is called where the router-call record is written, once
 //     the final response proves the settlement (src/server.js). A settlement
 //     counts once, whatever number of sales name it.
 //   - A sale counts after FUND_WAIT_MS, and not at all once a debt for its
 //     payment is on the refund ledger (uncreditSale), in either order. A debt
 //     booked more than SALES_KEPT_MS after the sale no longer finds it.
-//   - A pair is one record of both totals. It is dropped whole or kept whole,
+//   - A pair or a buyer is one record of both totals. It is dropped whole or kept whole,
 //     and one over its share is never dropped.
 //   - A leg decide-execute buys draws on the fund and never adds to it: that
 //     run's price covers several purchases.
@@ -67,8 +69,9 @@ const REFRESH_MS = 15_000;
 const FUND_SHARE = 0.5;
 export const FUND_WAIT_MS = 3600_000;
 const SALES_KEPT_MS = 7 * DAY_MS;
-const SALES_MAX = 5_000;
+const SALES_MAX = 2_000;
 const PAIRS_MAX = 2_000;
+const BUYERS_MAX = 2_000;
 const STORE_WAIT_MS = 2_000;
 // Payments into the seller's wallet that are not the router's own, on a chain
 // whose proof is a count read at that wallet.
@@ -134,8 +137,9 @@ export function guaranteeEvidence({ ext = {}, chain, paidTo, inbound = null, pur
 //                                  digests of the seller host, wallet and buyer
 //   pairs: { key: { e, a, t } }    the fund: micro-dollars earned and absorbed
 //                                  over all time, and the last sale
-//   sales: [{ t, i, k, m }]        recent sales not in `e` yet: time, digest of
-//                                  the settlement, pair, micro-dollars earned
+//   buyers: { key: { e, a, t } }   the same for each buyer
+//   sales: [{ t, i, k, b, m }]     recent sales not in `e` yet: time, digest of
+//                                  the settlement, pair, buyer, micro-dollars earned
 //   sellers: { key: { f: [[t, input digest, buyer digest]], g: [t], until } }
 //   days: { "YYYY-MM-DD": { absorbed, m, charged: { rule: n }, reasons: { class: n } } } }
 const FILE = process.env.DELIVERY_GUARANTEE_FILE || "/data/delivery-guarantee.json";
@@ -197,27 +201,43 @@ function trimSellers(all, now) {
 function trimDays(days) { return Object.fromEntries(Object.entries(days).sort().slice(-DAYS_KEPT)); }
 
 const pairOf = (seller, payTo) => digest("pair", `${hostOf(seller)}\n${exact(payTo)}`);
-/** The stored fund, with sales past SALES_KEPT_MS moved into their pair. */
+// The two sides of the fund: where its records are, the field of a sale that
+// names one, and how many are kept.
+const FUNDS = [["pairs", "k", PAIRS_MAX], ["buyers", "b", BUYERS_MAX]];
+/** The stored fund, with sales past SALES_KEPT_MS moved into their records. */
 function fundOf(b, now) {
-  const pairs = Object.fromEntries(Object.entries(b.pairs || {}).map(([k, p]) => [k, { ...p }]));
-  const sales = [];
+  const fund = { sales: [] };
+  for (const [set] of FUNDS) fund[set] = Object.fromEntries(Object.entries(b[set] || {}).map(([k, p]) => [k, { ...p }]));
   for (const s of Array.isArray(b.sales) ? b.sales : []) {
-    if (now - s.t < SALES_KEPT_MS) sales.push(Object.hasOwn(pairs, s.k) ? { ...s } : { ...s, m: 0 });
-    else if (Object.hasOwn(pairs, s.k)) pairs[s.k].e += s.m;
+    const kept = { ...s };
+    for (const [set, f] of FUNDS) {
+      if (!Object.hasOwn(fund[set], s[f])) kept[f] = "";
+      else if (now - s.t >= SALES_KEPT_MS) fund[set][s[f]].e += s.m;
+    }
+    if (now - s.t < SALES_KEPT_MS) fund.sales.push(kept);
   }
-  return { pairs, sales };
+  return fund;
 }
-/** What a pair has earned that counts now: a loss at once, a gain after the wait. */
-const earnedOf = ({ pairs, sales }, k, now) => sales.reduce((n, s) => (s.k === k && (s.m < 0 || now - s.t >= FUND_WAIT_MS) ? n + s.m : n), pairs[k].e);
-/** May this pair bear `m` more? False on any figure that is not a number. */
-const funded = (fund, k, m, now) => Object.hasOwn(fund.pairs, k) && fund.pairs[k].a + m <= earnedOf(fund, k, now) * FUND_SHARE;
-/** Past PAIRS_MAX the pairs sold longest ago go, whole: their sales count for nothing. */
+/** What each record of one side has earned that counts now, in one pass: a loss at once, a gain after the wait. */
+function earnedBy(fund, [set, f], now) {
+  const all = new Map(Object.entries(fund[set]).map(([k, p]) => [k, p.e]));
+  for (const s of fund.sales) if (all.has(s[f]) && (s.m < 0 || now - s.t >= FUND_WAIT_MS)) all.set(s[f], all.get(s[f]) + s.m);
+  return all;
+}
+/** May this record bear `m` more? False on any figure that is not a number. */
+const within = (p, earned, m = 0) => !!p && p.a + m <= earned * FUND_SHARE;
+const funded = (fund, side, key, m, now) => within(Object.hasOwn(fund[side[0]], key) ? fund[side[0]][key] : null, earnedBy(fund, side, now).get(key), m);
+/** Past its cap a side drops the records sold longest ago, whole: their sales no longer name them. */
 function trimFund(fund, now) {
-  const extra = Object.keys(fund.pairs).length - PAIRS_MAX;
-  if (extra <= 0) return fund;
-  const idle = Object.entries(fund.pairs).filter(([k]) => funded(fund, k, 0, now)).sort((a, b) => a[1].t - b[1].t);
-  for (const [k] of idle.slice(0, extra)) delete fund.pairs[k];
-  for (const s of fund.sales) if (!Object.hasOwn(fund.pairs, s.k)) s.m = 0;
+  for (const side of FUNDS) {
+    const [set, f, max] = side;
+    const extra = Object.keys(fund[set]).length - max;
+    if (extra <= 0) continue;
+    const earned = earnedBy(fund, side, now);
+    const idle = Object.entries(fund[set]).filter(([k, p]) => within(p, earned.get(k))).sort((x, y) => x[1].t - y[1].t);
+    for (const [k] of idle.slice(0, extra)) delete fund[set][k];
+    for (const s of fund.sales) if (!Object.hasOwn(fund[set], s[f])) s[f] = "";
+  }
   return fund;
 }
 /** The record without what is past its time; every write leaves it so. */
@@ -227,24 +247,26 @@ const settlementKey = (tx) => { const s = String(tx ?? "").trim(); return s ? di
 
 /**
  * A router sale whose buyer payment settled: what it earned goes to the fund of
- * the seller and wallet it was bought from. Resolves true when it was recorded.
+ * the seller and wallet it was bought from, and to the buyer's. Resolves true
+ * when it was recorded.
  *   run      what route-execute noted of the purchase (noteRouterRun)
+ *   payer    the buyer, as provenPayerOf names it
  *   paidUsd  what the buyer paid, never more than `listUsd`: the paid figure can
  *            be read from the buyer's own header
  *   tx       the buyer's settlement; one counts once
  */
-export async function creditSettledSale({ run, paidUsd, listUsd, tx, now = Date.now() } = {}) {
+export async function creditSettledSale({ run, payer, paidUsd, listUsd, tx, now = Date.now() } = {}) {
   if (!deliveryGuaranteeOn() || run?.kind !== "external" || run.delivered !== true || run.sellerPaid !== true || !hostOf(run.seller) || !exact(run.paidTo)) return false;
   const i = settlementKey(tx);
   const m = Math.floor(Math.min(Number(paidUsd), Number(listUsd)) * MICRO + 1e-6) - Math.ceil(Number(run.spentUsd) * MICRO - 1e-6);
-  if (!i || !Number.isFinite(m)) return false;
-  const k = pairOf(run.seller, run.paidTo);
+  if (!i || !exact(payer) || !Number.isFinite(m)) return false;
+  const keys = { k: pairOf(run.seller, run.paidTo), b: digest("buyer", exact(payer)) };
   const r = await write((body) => {
     const b = body && typeof body === "object" ? body : {};
     const fund = fundOf(b, now);
     if (fund.sales.length >= SALES_MAX || fund.sales.some((s) => s.i === i)) return SKIP_UPDATE;
-    fund.pairs[k] = { e: 0, a: 0, ...fund.pairs[k], t: now };
-    fund.sales.push({ t: now, i, k, m });
+    for (const [set, f] of FUNDS) fund[set][keys[f]] = { e: 0, a: 0, ...fund[set][keys[f]], t: now };
+    fund.sales.push({ t: now, i, ...keys, m });
     return { ...tidied(b, now), ...trimFund(fund, now) };
   });
   return r.ok && r.changed === true;
@@ -260,7 +282,7 @@ export async function uncreditSale(tx, { now = Date.now(), waits = [5_000, 60_00
     const fund = fundOf(b, now);
     const s = fund.sales.find((x) => x.i === i);
     if (s ? s.m <= 0 : fund.sales.length >= SALES_MAX) return SKIP_UPDATE;
-    if (s) s.m = 0; else fund.sales.push({ t: now, i, k: "", m: 0 });
+    if (s) s.m = 0; else fund.sales.push({ t: now, i, k: "", b: "", m: 0 });
     return { ...tidied(b, now), ...fund };
   });
   if (!r.ok && waits.length) setTimeout(() => { void uncreditSale(tx, { waits: waits.slice(1) }); }, waits[0]).unref?.();
@@ -298,8 +320,9 @@ export async function absorbUselessAnswer({ seller, payTo, payer, usd, why, evid
               : over(used("w"), L.walletDayUsd) ? "wallet_limit"
                 : over(used("s"), L.sellerDayUsd) ? "seller_limit"
                   : over(used(null), L.dayUsd) || rows.length >= ROWS_MAX ? "day_limit"
-                    : !funded(fund, pair, m, now) ? "seller_fund" : null);
-      if (!rule) { rows.push(row); fund.pairs[pair].a += m; }
+                    : !funded(fund, FUNDS[0], pair, m, now) ? "seller_fund"
+                      : !funded(fund, FUNDS[1], row.b, m, now) ? "buyer_fund" : null);
+      if (!rule) { rows.push(row); fund.pairs[pair].a += m; fund.buyers[row.b].a += m; }
       const all = { ...(b.sellers || {}) };
       const e = { ...(all[key] || {}) };
       const f = [...(e.f || []).filter(([t]) => now - t < STRIKE_WINDOW_MS), [now, inputKey, row.b]].slice(-PER_SELLER_MAX);
@@ -366,7 +389,7 @@ export async function deliveryGuaranteeReport(now = Date.now()) {
     // Over all time: what outside sellers' sales earned, and what of it was absorbed.
     fund: (() => {
       const f = fundOf(b, now), all = Object.keys(f.pairs);
-      return { sellers: all.length, earnedUsd: usd(all.reduce((s, k) => s + earnedOf(f, k, now), 0)), absorbedUsd: usd(all.reduce((s, k) => s + f.pairs[k].a, 0)) };
+      return { sellers: all.length, buyers: Object.keys(f.buyers).length, earnedUsd: usd([...earnedBy(f, FUNDS[0], now).values()].reduce((s, e) => s + e, 0)), absorbedUsd: usd(all.reduce((s, k) => s + f.pairs[k].a, 0)) };
     })(),
     // Per UTC day: answers absorbed and what they cost, the ones charged as
     // before by the rule that left them so, and every one by its class.
