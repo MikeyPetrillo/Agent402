@@ -117,7 +117,8 @@ if (ROLE === "replica") {
       const other = said();
       replica.send({ repay: id });
       const rs = [await repay(id), await other];
-      ok(rs.every((r) => r.code === 200) && await bal() === (i ? "19/1" : "18.75/1.25") && (await row(id)).status === "paid", `two processes at once pay once (${rs.map((r) => r.code)}, ${await bal()})`);
+      // The later one finds the row finished (200) or already paid (409).
+      ok(rs.some((r) => r.code === 200) && rs.every((r) => [200, 409].includes(r.code)) && await bal() === (i ? "19/1" : "18.75/1.25") && (await row(id)).status === "paid", `two processes at once pay once (${rs.map((r) => r.code)}, ${await bal()})`);
     }
     {
       const id = await owe();
