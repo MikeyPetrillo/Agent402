@@ -3,7 +3,7 @@
 // served files, the operating company and one press mailbox. The maintainer is
 // the company, never a person; nothing here is a figure that is not read from
 // the running server.
-import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { COMPANY_MAILBOXES } from "./company.js";
 import { COMPANY_NAME, mppOffered } from "./site-org.js";
 import { REPO_URL } from "./repo-link.js";
@@ -42,10 +42,11 @@ export function pressPage(baseUrl, { mpp = mppOffered() } = {}) {
     ["/card-1280.png", "Social card, PNG, 1280 by 640"],
   ];
   const table = (rows, code) => `<table class="pr-table" style="border-collapse:collapse;margin:0 0 14px;"><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${code ? `<a href="${esc(k)}" style="color:var(--ink);">${esc(k)}</a>` : esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table>`;
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Press", "/press"]]);
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;"><a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">press</span></nav>
+    ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 18px;color:var(--ink);max-width:900px;">Press kit.</h1>
     <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0;">${esc(leadSentence({ mpp, receipts: receiptsServed() }))} ${esc(SUPPORT_LINE)} It is built and operated by <a href="/company" style="color:var(--ink);">${esc(COMPANY_NAME)}</a>.</p>
   </div>
@@ -63,7 +64,7 @@ ${ledgerFooterCompact()}`;
 @media (max-width:600px){.pr-table tr{display:block;padding:6px 0}.pr-table th,.pr-table td{display:block;padding:0}}`;
   const jsonLd = [
     { "@type": "WebPage", "@id": canonical, url: canonical, name: "Agent402.Tools press kit", description, about: { "@id": `${baseUrl}/#organization` }, primaryImageOfPage: { "@type": "ImageObject", url: `${baseUrl}/logo.png` } },
-    { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` }, { "@type": "ListItem", position: 2, name: "Press", item: canonical }] },
+    crumbs.ld,
   ];
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "/press", extraCss, jsonLd, body });
 }

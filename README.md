@@ -15,7 +15,7 @@ Live at **[agent402.tools](https://agent402.tools)**.
 
 Operated by [Havok Holdings LLC](https://havok.holdings) · [Live](https://agent402.tools) · [Why pay here](https://agent402.tools/docs#why) · [Receipts](https://agent402.tools/proof) · [Status](https://agent402.tools/status) · [Security](https://agent402.tools/security) · [Company](https://agent402.tools/company)
 
-**Try it in 30 seconds:** `npx -y agent402-mcp@0.19.2 init` (sets up Claude Code, Codex, Cursor and OpenCode), `claude mcp add agent402 -- npx -y agent402-mcp@0.19.2`, or paste `https://agent402.tools/mcp` into any MCP client. The free tier needs no wallet. Verified setup blocks for Cursor, VS Code, Windsurf, Cline, Roo Code, Codex CLI, Gemini CLI, Continue, ElizaOS, Paperclip, HarnessRouter and AgentCore: [agent402.tools/guides/agent-hosts](https://agent402.tools/guides/agent-hosts) (shortlinks `agent402.sh/<host>`, e.g. `agent402.sh/cursor`).
+**Try it in 30 seconds:** `npx -y agent402-mcp@0.19.3 init` (sets up Claude Code, Codex, Cursor and OpenCode), `claude mcp add agent402 -- npx -y agent402-mcp@0.19.3`, or paste `https://agent402.tools/mcp` into any MCP client. The free tier needs no wallet. Verified setup blocks for Cursor, VS Code, Windsurf, Cline, Roo Code, Codex CLI, Gemini CLI, Continue, ElizaOS, Paperclip, HarnessRouter and AgentCore: [agent402.tools/guides/agent-hosts](https://agent402.tools/guides/agent-hosts) (shortlinks `agent402.sh/<host>`, e.g. `agent402.sh/cursor`).
 
 **Who pays:** agents pay per call (from $0.001; models quoted per request, an upto payment settling actual usage plus the per-request fixed part the quote carries); people buy finished reports ($2 to $5) and monitors ($5 a month) by card; sites charge crawlers with the tollbooth.
 
@@ -35,7 +35,7 @@ Operated by [Havok Holdings LLC](https://havok.holdings) · [Live](https://agent
 
 - Every settled x402 answer carries `PAYMENT-RESPONSE` (`success`, `transaction`, `network`, `payer`), and every MPP answer `Payment-Receipt` (`reference`). Look the x402 `transaction` up on its `network` to see the transfer to the `payTo` the 402 named.
 - [`/.well-known/agent402-conformance.json`](https://agent402.tools/.well-known/agent402-conformance.json) lists, per payment rail, settlement after the answer, idempotent re-sends, the replay guard, refunds of a charged failure and the receipt, computed from the serving code.
-- A server run with a receipt signing key (`RECEIPT_SIGNING_KEY`) also signs every settled paid answer on the direct routes (a tool bought through a referral link carries none; its transaction on chain is its record): `Agent402-Receipt`, a compact JWS (EdDSA, Ed25519) over the route, the request, the answer's sha256, the price, the rail, the payer and the settlement, checked against `/.well-known/agent402-receipt-key.json` or with `verifyReceipt` in agent402-client. A one-piece answer carries it as a header; a streamed answer ends with a `: agent402-receipt <receipt>` server-sent comment line, which event-stream parsers skip, over every byte streamed before it (and an `Agent402-Receipt` trailer when the client sends `TE: trailers`), checked with `verifyStreamedReceipt`. Every streamed paid answer's head also names `X-Agent402-Receipt-Url`, where `GET /api/receipt/<token>` with the token that header names (free, for 30 days) answers the same receipt once the answer finished, so a client that reads neither the comment line nor a trailer still gets it. A prepaid credits call names the key's id and its debit; a card-bought report carries one over the checkout and the report's text, on its page and in its email; the hosted MCP connector passes a paid result's receipt in `_meta["tools.agent402/receipt"]`. The `signedReceipt` cell of each conformance row reads true only while that server signs; without the key, the receipt is the settlement's own record.
+- A server run with a receipt signing key (`RECEIPT_SIGNING_KEY`) also signs every settled paid answer on the direct routes (a tool bought through a referral link carries none; its transaction on chain is its record): `Agent402-Receipt`, a compact JWS (EdDSA, Ed25519) over the route, the request, the answer's sha256, the price, the rail, the payer, the address paid and the settlement, checked against `/.well-known/agent402-receipt-key.json` or with `verifyReceipt` in agent402-client. A one-piece answer carries it as a header; a streamed answer ends with a `: agent402-receipt <receipt>` server-sent comment line, which event-stream parsers skip, over every byte streamed before it (and an `Agent402-Receipt` trailer when the client sends `TE: trailers`), checked with `verifyStreamedReceipt`. Every streamed paid answer's head also names `X-Agent402-Receipt-Url`, where `GET /api/receipt/<token>` with the token that header names (free, for 30 days) answers the same receipt once the answer finished, so a client that reads neither the comment line nor a trailer still gets it. A prepaid credits call names the key's id and its debit; a card-bought report carries one over the checkout and the report's text, on its page and in its email; the hosted MCP connector passes a paid result's receipt in `_meta["tools.agent402/receipt"]`. The `signedReceipt` cell of each conformance row reads true only while that server signs; without the key, the receipt is the settlement's own record.
 - `POST /api/attest` binds a paid call's response digest to its settlement on Base; `POST /api/receipts` returns the paying wallet's settled calls with each transaction and digest.
 - [/trust#verify](https://agent402.tools/trust#verify) walks one call end to end; [`/api/index?seller=<host>`](https://agent402.tools/api/index) shows an outside seller's crawl history, paywall probe and router verdict.
 
@@ -144,22 +144,22 @@ The pure-CPU tools run free there. A wallet-only tool is payable in the same cal
 **2. One command - run the MCP server locally** (the pure-CPU tools work with no key; it pays the tiny proof-of-work for you):
 
 ```bash
-npx -y agent402-mcp@0.19.2 init   # sets up Claude Code, Codex, Cursor and OpenCode, then makes one free check call
+npx -y agent402-mcp@0.19.3 init   # sets up Claude Code, Codex, Cursor and OpenCode, then makes one free check call
 ```
 
 `init` shows each config change before it makes it (`--yes` skips the questions), backs up any file it edits, and makes a new spending wallet on your computer only with `--wallet` or when you answer yes at the terminal. Or add it by hand:
 
 ```bash
 # Claude Code
-claude mcp add agent402 -- npx -y agent402-mcp@0.19.2
+claude mcp add agent402 -- npx -y agent402-mcp@0.19.3
 # Codex
-codex mcp add agent402 -- npx -y agent402-mcp@0.19.2
+codex mcp add agent402 -- npx -y agent402-mcp@0.19.3
 ```
 
 OpenCode, in `~/.config/opencode/opencode.json`:
 
 ```json
-{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.19.2"], "enabled": true } } }
+{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.19.3"], "enabled": true } } }
 ```
 
 **3. Clone and host the whole thing** (all 500+ tools as an HTTP API + MCP, free mode, no payments; Node.js 24.15.0 or later, the `engines` field in `package.json`):

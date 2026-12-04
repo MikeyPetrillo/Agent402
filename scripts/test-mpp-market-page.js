@@ -105,7 +105,7 @@ ok(!xssHtml.includes('href="javascript:'), "a non-http(s) seller-supplied URL ne
   const tempoRow = mppMarketPage("https://agent402.tools", { verifiedSellers: 1, discoveredTotal: 1, sellers: [] }, lb, { host: tf });
   ok(/outside buyers<\/span><span[^>]*>on Tempo \(MPP\)/.test(tempoRow), "MPP board: host row names the Tempo (MPP) scope");
   const srv = serverSource();
-  ok(/mppMarketPage\(BASE_URL, mppIndexSnapshot\(\), mppLeaderboardSnapshot\(\), \{ host: mppHostFigures\(\) \}\)/.test(srv) && /hostFiguresFromPayments\(externalTempoPayments\(\)/.test(srv), "/mpp-marketplace feeds the host row from external Tempo payments, not the all-rails total");
+  ok(/mppMarketPage\(BASE_URL, mppIndexServed\(\), mppLeaderboardSnapshot\(\), \{ host: mppHostFigures\(\) \}\)/.test(srv) && /hostFiguresFromPayments\(externalTempoPayments\(\)/.test(srv), "/mpp-marketplace feeds the host row from external Tempo payments, not the all-rails total");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

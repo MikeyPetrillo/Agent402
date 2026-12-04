@@ -69,5 +69,11 @@ await tool.handler({ limit: 9999 }, reqWithPayment).then(
   (e) => ok(e.statusCode === 400, "limit bounds enforced")
 );
 
+{
+  // The receipts tool lists settled calls; it issues no invoice and runs no payables.
+  const t = USAGE_TOOLS.find((x) => x.slug === "receipts");
+  ok(![...t.aliases, ...t.tags].some((w) => /^invoices?$|^accounts-payable$/.test(w)), "the receipts tool is not searched for by invoice or accounts payable");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

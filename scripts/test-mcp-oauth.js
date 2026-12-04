@@ -999,6 +999,7 @@ try {
   c = await call(T.access_token, "sql-guard", { sql: "SELECT 1" });
   let res0 = c.json?.result;
   ok(c.status === 200 && !res0?.isError && /verdict|risk|statement/i.test(res0?.content?.[0]?.text || ""), "a paid tool is served under the grant");
+  ok(/^Charged \$0\.\d+ from your credits\. Your balance: \S+\/credits\/account$/.test(res0?.content?.at(-1)?.text || ""), `and its last line says what was charged ("${res0?.content?.at(-1)?.text}")`);
   c = await call(T.access_token, "sql-guard", { sql: "SELECT 2" });
   ok(!c.json?.result?.isError, "a second call fits under the $0.01 cap");
   c = await call(T.access_token, "sql-guard", { sql: "SELECT 3" });

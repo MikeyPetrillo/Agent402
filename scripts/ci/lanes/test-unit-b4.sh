@@ -373,7 +373,7 @@ t node scripts/test-weather-energy.js
 t node scripts/test-climate-projection.js
 # Marine forecast and sea windows, flood outlook against return levels, air quality and pollen forecast, elevation profile, forecast accuracy (offline, stubbed fetch)
 t node scripts/test-weather-hazard.js
-# Site climate-risk report (past year, flood outlook, 2050 projection) and the weather watch monitor, both card products behind WEATHER_CARD_PRODUCTS (offline, stubbed fetch)
+# Site climate-risk report (past year, flood outlook, 2050 projection), and the two weather card products removed for good (offline, stubbed fetch)
 t node scripts/test-weather-report.js
 # Weather calculators against published values: sun times, heat index and wind chill, EPA AQI breakpoints, degree days, WMO codes (offline, no fetch)
 t node scripts/test-weather-calc-kit.js

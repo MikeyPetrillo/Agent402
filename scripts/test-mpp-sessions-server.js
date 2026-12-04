@@ -155,6 +155,7 @@ try {
     assert.equal(v.valid, true, `receipt: ${v.reason}`);
     assert.equal(v.record.rail, "mpp-session");
     assert.equal(v.record.network, "eip155:4217");
+    assert.match(v.record.payTo || "", /^0x[0-9a-f]{40}$/, "the receipt names the address paid");
     assert.equal(v.record.payer, buyer.account.address.toLowerCase());
     assert.ok(v.record.settlement.startsWith(`${channelId}:`));
     const second = await buyer.pay(`${on.url}/api/hash`, HASH);

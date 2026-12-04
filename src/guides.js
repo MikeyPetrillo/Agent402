@@ -13,7 +13,7 @@ import { networkFloorUsd, ROBINHOOD_CAIP2 } from "./network-floors.js";
 // are configured in one place, shared with the markdown-to-html tool.
 import { marked, headingId } from "./tools/markdown-render.js";
 export { headingId };
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, wrapCodeBlocks } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, wrapCodeBlocks, HOME_CRUMB } from "./ledger-chrome.js";
 import { fitTitle, firstFit } from "./seo-meta.js";
 import { GUIDE_INTEGRATIONS, integrationBySlug } from "./integration-pages.js";
 import { RAILS_COUNT, RAILS_COUNT_MD, resolveRailCountTokens, chainDisplayName } from "./rails.js";
@@ -166,7 +166,7 @@ function resolveGuideTokens(text, catalog) {
     })
     // {{receiptClause}}: the signed-receipt sentences, led by a space, only
     // while this boot signs receipts (receiptsServed); nothing otherwise.
-    .replace(/\{\{receiptClause\}\}/g, () => receiptsServed() ? ` A settled 200 also carries \`${RECEIPT_HEADER}\`: a receipt this server signs (EdDSA over Ed25519) over the method, path, request and answer digests, the price, rail, network, payer and settlement. The public keys are at [${RECEIPT_KEYS_PATH}](${RECEIPT_KEYS_PATH}), and \`POST ${RECEIPT_VERIFY_PATH}\` checks a receipt against them for free.` : "")
+    .replace(/\{\{receiptClause\}\}/g, () => receiptsServed() ? ` A settled 200 also carries \`${RECEIPT_HEADER}\`: a receipt this server signs (EdDSA over Ed25519) over the method, path, request and answer digests, the price, rail, network, payer, address paid and settlement. The public keys are at [${RECEIPT_KEYS_PATH}](${RECEIPT_KEYS_PATH}), and \`POST ${RECEIPT_VERIFY_PATH}\` checks a receipt against them for free.` : "")
     // {{powTools}}: how many catalog tools take a proof-of-work solution
     // (isComputePayable), as the subject of a sentence; without a catalog,
     // the tools in words.
@@ -362,7 +362,7 @@ const res = await fetch("https://agent402.tools/api/hash", {
 
 Or skip all of this: paste \`https://agent402.tools/mcp\` into Claude as a
 custom connector and the free tier just works, or run
-\`npx -y agent402-mcp@0.19.2\` with an \`AGENT_KEY\` for the full catalog with spend
+\`npx -y agent402-mcp@0.19.3\` with an \`AGENT_KEY\` for the full catalog with spend
 caps enforced before any payment is signed.
 
 ## Check it yourself
@@ -513,6 +513,7 @@ header names the key (\`kid\`) and the type \`${RECEIPT_TYP}\`. The record:
 | \`priceUsd\` | the price paid |
 | \`rail\`, \`network\` | how it was paid: x402, MPP, a credits key or a card |
 | \`payer\`, \`settlement\` | who paid, and the settlement reference (an on-chain transaction for a wallet payment) |
+| \`payTo\` | the address a wallet payment paid; absent for a card, a credits key or Lightning, and on receipts signed before the field was added |
 | \`iat\`, \`id\`, \`replay\` | when it was signed, its id, and whether the answer was a replay of an earlier paid one |
 
 ## Check it with one free call
@@ -2991,8 +2992,8 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 Paid tools from a wallet, through the stdio server:
 
 \`\`\`bash
-npx -y agent402-mcp@0.19.2 setup   # asks for the key once (hidden), stores it in the OS keychain
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.2
+npx -y agent402-mcp@0.19.3 setup   # asks for the key once (hidden), stores it in the OS keychain
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.3
 \`\`\`
 
 Or in \`.mcp.json\` at the project root:
@@ -3002,7 +3003,7 @@ Or in \`.mcp.json\` at the project root:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.19.2"],
+      "args": ["-y", "agent402-mcp@0.19.3"],
       "env": { "AGENT_KEY": "\${AGENT_KEY}" }
     }
   }
@@ -3024,7 +3025,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.19.2"],
+      "args": ["-y", "agent402-mcp@0.19.3"],
       "env": { "AGENT_KEY": "0x..." }
     }
   }
@@ -3242,7 +3243,7 @@ Paid tools from a wallet, the key in a prompted input:
     "agent402": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.19.2"],
+      "args": ["-y", "agent402-mcp@0.19.3"],
       "env": { "AGENT_KEY": "\${input:agent402-key}" }
     }
   }
@@ -3264,7 +3265,7 @@ Paid tools from a wallet, the key read from the environment:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.19.2"],
+      "args": ["-y", "agent402-mcp@0.19.3"],
       "env": { "AGENT_KEY": "\${env:AGENT_KEY}" }
     }
   }
@@ -3290,7 +3291,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.19.2"],
+      "args": ["-y", "agent402-mcp@0.19.3"],
       "env": { "AGENT_KEY": "0x..." },
       "disabled": false,
       "autoApprove": []
@@ -3324,7 +3325,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.19.2"],
+      "args": ["-y", "agent402-mcp@0.19.3"],
       "env": { "AGENT_KEY": "0x..." },
       "alwaysAllow": [],
       "disabled": false
@@ -3346,7 +3347,7 @@ Paid tools from a wallet, in \`~/.codex/config.toml\`:
 \`\`\`toml
 [mcp_servers.agent402]
 command = "npx"
-args = ["-y", "agent402-mcp@0.19.2"]
+args = ["-y", "agent402-mcp@0.19.3"]
 env = { AGENT_KEY = "0x..." }
 \`\`\`
 
@@ -3387,7 +3388,7 @@ Paid tools from a wallet, in \`~/.gemini/settings.json\`:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.19.2"],
+      "args": ["-y", "agent402-mcp@0.19.3"],
       "env": { "AGENT_KEY": "0x..." }
     }
   }
@@ -3600,7 +3601,7 @@ export function guidesIndex(baseUrl) {
     name: title,
     description,
     url: canonical,
-    isPartOf: { "@type": "WebSite", url: baseUrl },
+    isPartOf: { "@id": `${baseUrl}/#website` },
   };
 
   const items = visibleGuides().map(
@@ -3610,7 +3611,9 @@ export function guidesIndex(baseUrl) {
       </a>`
   ).join("\n      ");
 
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Guides", "/guides"]]);
   const body = `<div class="gi-wrap">
+  ${crumbs.nav}
   <section>
   <div class="gi-eyebrow">$ GET /guides</div>
   <h1>Guides</h1>
@@ -3623,7 +3626,7 @@ export function guidesIndex(baseUrl) {
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd, extraCss: GUIDE_INDEX_CSS, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_INDEX_CSS, body });
 }
 
 export function guidePage(baseUrl, slug, catalog = null) {
@@ -3648,7 +3651,7 @@ export function guidePage(baseUrl, slug, catalog = null) {
     publisher: siteOrgRef(baseUrl),
   };
 
-  const crumbs = breadcrumbTrail(baseUrl, [["Home", "/"], ["Guides", "/guides"], [g.title, `/guides/${g.slug}`]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Guides", "/guides"], [g.title, `/guides/${g.slug}`]]);
   const body = `<div class="gp-wrap">
   ${crumbs.nav}
   <h1 title="${esc(g.title)}">${esc(g.title)}</h1>

@@ -11,7 +11,7 @@ import { sampleLinkFor, SAMPLES } from "./sample-reports.js";
 // A long unbroken input (a token mint, a wallet) shows as head…tail in the
 // samples list, so it never breaks mid-string; the sample page shows it whole.
 const shortInput = (v) => (/^\S{25,}$/.test(String(v)) ? `${String(v).slice(0, 6)}…${String(v).slice(-4)}` : String(v));
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNavFromLd, sepRowCss } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNavFromLd, breadcrumbTrail, HOME_CRUMB, sepRowCss } from "./ledger-chrome.js";
 import { monitorMapJson } from "./report-upgrade.js";
 import { priceUsdFor } from "./report-tiers.js";
 import { INSIDER_TIERS, INSIDER_DEFAULT_DAYS } from "./tools/insider-flow-kit.js";
@@ -153,8 +153,10 @@ export function humanReportsPage(baseUrl) {
   // one. `data-price` also lets the tier buttons update it without a reload.
   const usd = (cents) => (cents % 100 === 0 ? `$${cents / 100}` : `$${(cents / 100).toFixed(2)}`);
   const buyBtn = (kind, key, label) => `<button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;margin-top:12px" data-buy="${esc(kind)}" data-price-for="${esc(kind)}">${esc(label)} <span class="bprice">${usd(R[key].price)}</span></button>`;
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Reports", "/reports"]]);
   const body = `
 <div class="wrap">
+  ${crumbs.nav}
   <div id="checkout-note" hidden class="note" style="margin:0 0 18px;padding:12px 16px;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);">
     Checkout canceled, the card was not charged. Pick a report below whenever you are ready. Every price is on its button.
   </div>
@@ -286,16 +288,6 @@ ${R["token-brief"] ? `
         ${buyBtn("contractor", "contractor-report", "Get report")}</form>
         <div class="note" style="margin-top:10px;">${sampleLink("contractor-report")}<a href="/tools/contractor-report" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>` : ""}
-      ${R["climate-risk"] ? `<div class="pcard receipt" data-kind="climate">
-        <div class="k">Site climate risk</div>
-        <h3>How exposed is this place?</h3>
-        <p>One report for a city, town or region: the last 12 months against the 1991-2020 normal with heating and cooling degree days, the 30-day river flood outlook against the river's own return levels, and the 2041-2050 climate model projection. Written by code from the data, no language model.</p>
-        <form class="pcard-form" data-kind="climate" novalidate>${cardField("climate", "City, town or region", "e.g. Cologne")}
-        <div class="gets"><b>What you get:</b> the monthly anomaly and degree-day table, the flood outlook word with return levels, the projected change in highs, hot days and heavy-rain days, and the figures to download.</div>
-        ${cardError("climate")}
-        ${buyBtn("climate", "climate-risk", "Get report")}</form>
-        <div class="note" style="margin-top:10px;"><a href="/tools/climate-risk-report" style="color:var(--muted);">Sample output + API docs →</a></div>
-      </div>` : ""}
       <div class="pcard receipt" data-kind="domain">
         <div class="k">Domain audit</div>
         <h3>Is your domain secure?</h3>
@@ -317,7 +309,7 @@ ${ledgerFooterCompact()}
     title: "Agent402 Reports: research, 13F, insider flow, audits",
     description: `Cited reports, $${cardLo} to $${cardHi} by card or $${agentLo} to $${agentHi} per call for an agent: deep research, company dossiers, fund 13F, insider flow and more.`,
     canonical: `${baseUrl}/reports`, baseUrl, activePath: "/reports", extraCss: REPORTS_CSS, body,
-    jsonLd: { "@context": "https://schema.org", "@type": "ItemList", "@id": `${baseUrl}/reports#products`, name: "Agent402 reports", itemListElement: Object.entries(R).map(([key, p], i) => ({ "@type": "ListItem", position: i + 1, item: { "@type": "Product", name: p.label, image: `${baseUrl}/tools/${p.slug}/card.png`, url: `${baseUrl}/reports`, brand: { "@type": "Brand", name: "Agent402" }, offers: { "@type": "Offer", price: (p.price / 100).toFixed(2), priceCurrency: "USD", availability: "https://schema.org/InStock", url: `${baseUrl}/reports`, seller: { "@type": "Organization", name: "Havok Holdings LLC" } } } })) },
+    jsonLd: [crumbs.ld, { "@context": "https://schema.org", "@type": "ItemList", "@id": `${baseUrl}/reports#products`, name: "Agent402 reports", itemListElement: Object.entries(R).map(([key, p], i) => ({ "@type": "ListItem", position: i + 1, item: { "@type": "Product", name: p.label, image: `${baseUrl}/tools/${p.slug}/card.png`, url: `${baseUrl}/reports`, brand: { "@type": "Brand", name: "Agent402" }, offers: { "@type": "Offer", price: (p.price / 100).toFixed(2), priceCurrency: "USD", availability: "https://schema.org/InStock", url: `${baseUrl}/reports`, seller: { "@type": "Organization", name: "Havok Holdings LLC" } } } })) }],
   });
 }
 

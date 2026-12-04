@@ -163,7 +163,7 @@ function receiptFields(r) {
   if (!r || typeof r !== "object") return null;
   return {
     route: r.method && r.path ? `${r.method} ${r.path}` : null, slug: r.slug ?? null,
-    priceUsd: r.priceUsd ?? null, rail: r.rail ?? null, network: r.network ?? null, payer: r.payer ?? null,
+    priceUsd: r.priceUsd ?? null, rail: r.rail ?? null, network: r.network ?? null, payer: r.payer ?? null, payTo: r.payTo ?? null,
     transaction: r.settlement ?? null, issuedAt: r.iat ?? null, issuer: r.iss ?? null, id: r.id ?? null, replay: r.replay === true,
   };
 }
@@ -289,7 +289,7 @@ const encoding = [
   },
   {
     route: "POST /api/receipt-verify", name: "Verify Agent402 signed receipt", slug: "receipt-verify", category: "payments", price: "$0.001",
-    description: "Verify the cryptographic signature on an Agent402 signed receipt (a compact JWS, EdDSA over Ed25519) against the receipt keys this server publishes. Optionally send the answer text (body) or its SHA-256 (bodySha256), and the request (method, path, body), to check them against what the receipt signs. Returns valid, the key id, a reason when invalid, and the signed fields: route, amount, rail, network, payer, transaction and issue time (trust them only when valid is true). With no published key, every receipt reads unknown_kid. For on-chain settlement of an x402 payment use x402-verify; for an HMAC JWT use jwt-verify.",
+    description: "Verify the cryptographic signature on an Agent402 signed receipt (a compact JWS, EdDSA over Ed25519) against the receipt keys this server publishes. Optionally send the answer text (body) or its SHA-256 (bodySha256), and the request (method, path, body), to check them against what the receipt signs. Returns valid, the key id, a reason when invalid, and the signed fields: route, amount, rail, network, payer, the address paid, transaction and issue time (trust them only when valid is true). With no published key, every receipt reads unknown_kid. For on-chain settlement of an x402 payment use x402-verify; for an HMAC JWT use jwt-verify.",
     tags: ["receipt", "signed-receipt", "receipt-signature", "verify", "signature", "ed25519", "eddsa", "jws", "agent402", "cryptographic", "proof-of-purchase"],
     discovery: {
       bodyType: "json",

@@ -18,7 +18,7 @@
 // routes whose data terms clear them: the SEC filing routes and the two
 // computed crypto statistics routes above. No route that answers a market
 // price is named, so the page says statistics, not prices.
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, codeBlock, HOME_CRUMB } from "./ledger-chrome.js";
 import { articleDates } from "./page-dates.js";
 import { toolList } from "./pages.js";
 import { isComputePayable } from "./pow.js";
@@ -81,7 +81,7 @@ const links = (pairs) => `<ul class="sl-links">${pairs.map(([href, label]) => `<
 
 function page(baseUrl, { path, title, description, h1, crumb, body }) {
   const canonical = `${baseUrl}${path}`;
-  const crumbs = breadcrumbTrail(baseUrl, [["Home", "/"], [crumb, path]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, [crumb, path]]);
   const dates = articleDates(path);
   const articleLd = { "@context": "https://schema.org", "@type": "TechArticle", headline: h1, description, url: canonical, author: siteOrgRef(baseUrl), publisher: siteOrgRef(baseUrl) };
   return ledgerShell({

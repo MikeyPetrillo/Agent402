@@ -16,8 +16,9 @@
 // curated top N instead, with real "raw JSON" and "browse every seller"
 // escape hatches for the rest - matches the design's own top=12 live poll.
 import { siteOrgLd } from "./site-org.js";
-import { ledgerShell, ledgerFooterCompact, esc, fmtNum } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, fmtNum, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { standingBand } from "./standing.js";
+import { serveSellerRow } from "./listing-text.js";
 import { rankBy, DEFAULTS as LEADERBOARD_DEFAULTS } from "./leaderboard.js";
 import { barChart, CHART_CSS } from "./svg-charts.js";
 import { hostRowHtml, wideLabel } from "./host-entry.js";
@@ -47,7 +48,7 @@ function boardWithoutHost(snapshot, walletAddress) {
 }
 /** The top ten by USDC settled, as bars against the first. */
 export function leaderboardChartHtml(snapshot, walletAddress) {
-  const top = rankBy(boardWithoutHost(snapshot, walletAddress), "usd").slice(0, 10).filter((r) => Number(r.totalUsd) > 0);
+  const top = rankBy(boardWithoutHost(snapshot, walletAddress), "usd").slice(0, 10).filter((r) => Number(r.totalUsd) > 0).map(serveSellerRow);
   return barChart({
     label: "The top sellers by USDC settled in the window",
     rows: top.map((r) => ({ label: r.name || `${String(r.wallet || "").slice(0, 6)}…${String(r.wallet || "").slice(-4)}`, value: Number(r.totalUsd), valueText: fmtUsd(Number(r.totalUsd)), href: safeHref(r.homepage) || undefined })),
@@ -60,7 +61,7 @@ function rankedBoardSize(snapshot, walletAddress) {
 
 function rankedRows(snapshot, walletAddress, limit = HTML_ROWS) {
   const filtered = boardWithoutHost(snapshot, walletAddress);
-  const ranked = rankBy(filtered, "usd").slice(0, limit);
+  const ranked = rankBy(filtered, "usd").slice(0, limit).map(serveSellerRow);
   return ranked.map((r) => {
     const calls = Number(r.callsSettled) || 0;
     const buyers = Number(r.uniqueBuyers) || 0;
@@ -101,7 +102,7 @@ export function solanaSectionHtml(sol) {
   // inboundTransfers is the field's name, set on every row when the board is
   // read (solana-leaderboard.js); the API's callsSettled alias is not read here.
   const transfersOf = (r) => Number(r.inboundTransfers) || 0;
-  const rows = sol.rows.filter((r) => !r.self && transfersOf(r) > 0).slice(0, SOLANA_ROWS);
+  const rows = sol.rows.filter((r) => !r.self && transfersOf(r) > 0).slice(0, SOLANA_ROWS).map(serveSellerRow);
   const hostOf = (u) => { try { return new URL(u).host; } catch { return String(u || ""); } };
   const body = rows.length ? rows.map((r, i) => {
     const origins = Array.isArray(r.origins) ? r.origins : [];
@@ -238,10 +239,11 @@ export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress,
 
   // --- Page body ---------------------------------------------------------------
 
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Leaderboard", "/leaderboard"]]);
   const body = `
   <header style="border-bottom:1px solid var(--hairline);">
     <div style="max-width:1180px;margin:0 auto;padding:48px 30px 40px;">
-      <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:20px;"><a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">leaderboard</span></nav>
+      ${crumbs.nav}
       <div class="lb-2col" style="display:grid;grid-template-columns:1.15fr .85fr;gap:50px;align-items:start;">
         <div>
           <h1 class="lb-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.95;margin:0 0 22px;color:var(--ink);">The <span style="color:var(--accent);">x402</span> seller leaderboard</h1>
@@ -340,10 +342,6 @@ ${solanaSectionHtml(solana)}
     "The public on-chain ranking of x402 sellers by Base USDC settled volume: calls settled, total USD and unique buyers per seller. Snapshot refreshed " + leaderboardCadence() + ", built from the x402 Bazaar discovery listing and eth_getLogs. This page shows the head of the board; the free JSON carries the rest. Agent402 excluded from its own ranking.";
 
   const orgLd = siteOrgLd(baseUrl);
-  const breadcrumbLd = { "@type": "BreadcrumbList", itemListElement: [
-    { "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` },
-    { "@type": "ListItem", position: 2, name: "Leaderboard", item: canonical },
-  ] };
   const datasetLd = { "@type": "Dataset", "@id": `${canonical}#dataset`, name: "x402 seller leaderboard - Base USDC settled volume", description: "On-chain snapshot, refreshed " + leaderboardCadence() + ", ranking every indexed x402 seller by Base USDC settled volume: calls settled, total USD and unique buyers per seller. Pipeline: x402 Bazaar discovery, eth_getLogs over recent blocks, a per-call USD ceiling to exclude non-payment transfers, then aggregation by payTo address. Agent402 is excluded from the default view.", creator: { "@id": `${baseUrl}/#organization` }, license: "https://www.gnu.org/licenses/agpl-3.0.html", isAccessibleForFree: true, temporalCoverage: "P7D", measurementTechnique: "On-chain event log aggregation by recipient address", variableMeasured: [
     { "@type": "PropertyValue", name: "totalUsd", description: "USDC settled to the seller's payTo addresses in the window" },
     { "@type": "PropertyValue", name: "callsSettled", description: "Count of settlement transfers observed" },
@@ -379,7 +377,7 @@ ${solanaSectionHtml(solana)}
     canonical,
     baseUrl,
     activePath: "/leaderboard",
-    jsonLd: [orgLd, breadcrumbLd, datasetLd, faqLd],
+    jsonLd: [orgLd, crumbs.ld, datasetLd, faqLd],
     extraCss: extraCss + CHART_CSS,
     body,
   });

@@ -13,7 +13,7 @@
 import { getWalletHtml } from "./get-a-wallet.js";
 import { startApps } from "./start-page.js";
 import { siteOrgRef } from "./site-org.js";
-import { ledgerShell, ledgerFooterCompact, fmtNum, codeBlock, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, fmtNum, codeBlock, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { docsLayoutHtml, DOCS_LAYOUT_CSS, docPrevNextHtml, DOCS_SEARCH_SCRIPT } from "./docs.js";
 import { toolList } from "./pages.js";
 import { isComputePayable } from "./pow.js";
@@ -98,7 +98,8 @@ export function ledgerDocsPage(baseUrl, catalog) {
   };
   // The "Why pay here" points render in full here (#why); the home page shows
   // three short claims that link to them.
-  const jsonLd = [articleLd, examplesJsonLd(baseUrl), whyJsonLd(baseUrl)];
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Docs", "/docs"]]);
+  const jsonLd = [crumbs.ld, articleLd, examplesJsonLd(baseUrl), whyJsonLd(baseUrl)];
 
   const extraCss = `${DOCS_LAYOUT_CSS}${WHY_SECTION_CSS}
   #quickstart, #why, #how, #add, #free, #gateway, #endpoints { scroll-margin-top: 110px; }
@@ -155,8 +156,8 @@ node demo.js`, { label: "terminal", name: "the terminal commands", html: true, w
 <span style="color:var(--on-panel-faint);"># Claude Code - npm server with a funded EVM key (paid tools settle via x402)
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-</span>npx -y agent402-mcp@0.19.2 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.2
+</span>npx -y agent402-mcp@0.19.3 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.3
 
 <span style="color:var(--on-panel-faint);"># Cursor - ~/.cursor/mcp.json
 </span>{
@@ -241,7 +242,7 @@ ${gateway.rows}
 
   const body = `
   <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
-    ${docsLayoutHtml("Home", main)}
+    ${docsLayoutHtml("Home", crumbs.nav + main)}
   </div>
 
   ${ledgerFooterCompact()}

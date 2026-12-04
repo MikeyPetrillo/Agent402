@@ -35,6 +35,7 @@ import { CRAWLER_UA } from "./user-agents.js";
 import { sellerLoad, landingGate, RequestHeld, SLOW_READ_INTERVAL_MS, runAsRegistrant } from "./seller-load.js";
 import { isSlowOrigin } from "./crawl-cadence.js";
 import { validateOriginInput, isMppChallenge, mppDualStackOrigins, listingFieldsFinding, servedSellerName, cleanListingText, untrustedMarker, LISTING_NAME_MAX, memoServeScreen } from "./x402-index.js";
+import { screenSellerNameForServe, screenSellerTemplateForServe } from "./listing-text.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { fetchLlmsExamples, attachInputExamples } from "./mpp-input-examples.js";
 import { sellerText, firstSellerText } from "./seller-text.js";
@@ -894,15 +895,24 @@ export function screenMppSellerForServe(s) {
   // The screened fields are memoized on the cache entry (memoServeScreen), so
   // a repeated /api/mpp-index read does no screening work; every other field
   // is spread from the entry as it is now.
-  const screened = memoServeScreen(s, "mppSeller", [s.name, s.description, s.origin, tags, categories, endpoints, endpoints.map((e) => e?.description)],
+  const screened = memoServeScreen(s, "mppSeller", [s.name, s.description, s.origin, s.url, s.icon, s.realm, s.docs, s.provider, tags, categories, endpoints, endpoints.map((e) => e?.description)],
     () => screenMppSellerText(s, endpoints, tags, categories));
   return { ...s, ...screened };
 }
+const addressForServe = (u) => (/^https?:\/\//i.test(u) ? screenSellerTemplateForServe(u) : null);
 function screenMppSellerText(s, endpoints, tags, categories) {
-  const finding = listingFieldsFinding([s.name, s.description, ...categories, ...tags, ...endpoints.map((e) => e?.description)]
-    .filter((x) => typeof x === "string"));
-  const fallback = String(s.origin || "").replace(/^https?:\/\//, "");
-  const out = { name: servedSellerName(s.name, s.origin) || fallback };
+  const text = (xs) => xs.filter((x) => typeof x === "string");
+  const short = text([s.name, ...categories, ...tags]), long = text([s.description, ...endpoints.map((e) => e?.description)]);
+  const finding = listingFieldsFinding([...short, ...long], [...short.map((x) => cleanListingText(x, LISTING_NAME_MAX)), ...long.map((x) => cleanListingText(x))]);
+  const out = { name: servedSellerName(s.name, s.origin) };
+  // The seller's own addresses and labels, each served whole or not at all.
+  if (s.url) out.url = addressForServe(s.url) || s.origin;
+  if (s.icon) out.icon = addressForServe(s.icon);
+  if (s.realm) out.realm = screenSellerNameForServe(s.realm).name;
+  for (const k of ["docs", "provider"]) {
+    if (s[k] && typeof s[k] === "object") out[k] = Object.fromEntries(Object.entries(s[k]).map(([f, v]) => [f, typeof v !== "string" ? v : /^[a-z][a-z0-9+.-]*:/i.test(v) ? addressForServe(v) : screenSellerNameForServe(v).name]));
+    else if (s[k]) out[k] = screenSellerNameForServe(s[k]).name;
+  }
   if (!finding) {
     if (typeof s.description === "string") out.description = cleanListingText(s.description);
     out.tags = tags.map((x) => (typeof x === "string" ? cleanListingText(x, LISTING_NAME_MAX) : x));
@@ -929,6 +939,12 @@ export function mppIndexSnapshot() {
     discoveryX402Crawl: x402CrawlSeedStatus,
     generatedAt: Date.now(),
   };
+}
+
+/** The snapshot as every public reader serves it (screenMppSellerForServe). */
+export function mppIndexServed() {
+  const snap = mppIndexSnapshot();
+  return { ...snap, sellers: snap.sellers.map(screenMppSellerForServe) };
 }
 
 // Operator heap read (/__operator/heap.json `stores`).

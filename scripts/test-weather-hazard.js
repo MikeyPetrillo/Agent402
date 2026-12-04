@@ -112,7 +112,7 @@ const hoursFrom = (day, n) => Array.from({ length: n }, (_, k) => `${isoDay(Date
   const mean = 1950, sd = Math.sqrt(Array.from({ length: 20 }, (_, k) => (1000 + k * 100 - mean) ** 2).reduce((x, y) => x + y, 0) / 19);
   const beta = sd * Math.sqrt(6) / Math.PI, u0 = mean - 0.5772156649 * beta;
   ok(a.returnLevels.years === 20 && a.returnLevels.firstYear === 2000 && Math.abs(a.returnLevels["10"] - Math.round(u0 - beta * Math.log(-Math.log(0.9)))) <= 1, `the 10-year level is the Gumbel fit to the annual maxima (${a.returnLevels["10"]})`);
-  ok(a.peak.date === days[4] && a.peak.median === 1540 && a.peak.max === 3100 && a.outlook === "high", `the peak is the highest median, and its highest member reaching the 20-year level reads high (${a.outlook})`);
+  ok(a.peak.date === days[4] && a.peak.median === 1540 && a.peak.max === 3100 && a.outlook === "normal" && a.highestMemberOutlook === "severe", `the outlook follows the highest median, and a highest member past the 20-year level is its own field (${a.outlook}, ${a.highestMemberOutlook})`);
   ok(a.daily.length === 5 && a.daily.every((r) => r.returnPeriodYears >= 1), "every day carries the return period of its median");
   ok(a.credit === CEMS_CREDIT && /not an official flood warning/.test(a.caveat), "the answer carries the GloFAS credit and the not-a-warning caveat");
   fetched.length = 0; histReads = 0;
@@ -124,7 +124,8 @@ const hoursFrom = (day, n) => Array.from({ length: n }, (_, k) => `${isoDay(Date
   fetched.length = 0;
   await t.handler({ lat: 50.94, lon: 6.96, days: 5, snap: false });
   ok(new URL(fetched[0]).searchParams.get("latitude").split(",").length === 1, "snap=false reads the point's own cell only");
-  ok(K.floodLevelOf({ 2: 10, 5: 20, 20: 40 }, 45, 50) === "severe" && K.floodLevelOf({ 2: 10, 5: 20, 20: 40 }, 25, 30) === "high" && K.floodLevelOf({ 2: 10, 5: 20, 20: 40 }, 5, 41) === "high" && K.floodLevelOf({ 2: 10, 5: 20, 20: 40 }, 5, 9) === "normal" && K.floodLevelOf(null, 100, 100) === "unrated", "the outlook words follow the documented rule");
+  const L = { 2: 10, 5: 20, 20: 40 };
+  ok(K.floodLevelOf(L, 45) === "severe" && K.floodLevelOf(L, 25) === "high" && K.floodLevelOf(L, 12) === "elevated" && K.floodLevelOf(L, 5) === "normal" && K.floodLevelOf(null, 100) === "unrated" && K.floodLevelOf(L, null) === "unrated", "the outlook words follow the documented rule");
   // Too few full years: unrated, said in a field.
   K._resetFloodCache();
   const shortT = histTimes.slice(0, 365 * 5), shortV = histVals.slice(0, 365 * 5);

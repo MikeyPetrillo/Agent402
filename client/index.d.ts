@@ -349,6 +349,10 @@ export interface ReceiptRecord {
   v: 1; id: string; iss: string | null; iat: string; method: string; path: string; slug: string | null;
   requestSha256: string; responseSha256: string; priceUsd: string | null; rail: string;
   network: string | null; payer: string | null; settlement: string | null; replay: boolean;
+  /** The token's address, only for a payment in a token whose units are not dollars. */
+  asset?: string;
+  /** The address the payment paid; absent on a rail that has none and on receipts signed before it was added. */
+  payTo?: string;
 }
 export interface ReceiptKey { kid: string; kty: "OKP"; crv: "Ed25519"; alg: "EdDSA"; x: string; status?: string; validFrom: string | null; validUntil: string | null }
 export const RECEIPT_HEADER: "Agent402-Receipt";

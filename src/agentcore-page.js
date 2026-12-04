@@ -17,7 +17,7 @@
 // answers, what this repository's samples do, or what AWS's documentation
 // says (attributed, with the link): never what AWS's product will do.
 import { siteOrgRef } from "./site-org.js";
-import { ledgerShell, ledgerFooterCompact, esc, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { repoUrl } from "./repo-link.js";
 import { failedCallFootnote } from "./settlement-footnote.js";
 import { displayPrice } from "./integration-pages.js";
@@ -82,15 +82,7 @@ export function agentcorePage(baseUrl, catalog = {}, { tempo = tempoEnabled(), e
       <div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:4px;"><span>${esc(t.slug)}</span>${t.modelBacked ? "<span>model-backed</span>" : ""}</div>
     </a>`).join("\n");
 
-  const breadcrumbLd = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      { "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` },
-      { "@type": "ListItem", position: 2, name: "Integrations", item: `${baseUrl}/integrations` },
-      { "@type": "ListItem", position: 3, name: AGENTCORE_NAME, item: canonical },
-    ],
-  };
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Integrations", "/integrations"], [AGENTCORE_NAME, "/integrations/agentcore"]]);
   const pageLd = {
     "@context": "https://schema.org",
     "@type": "TechArticle",
@@ -102,7 +94,7 @@ export function agentcorePage(baseUrl, catalog = {}, { tempo = tempoEnabled(), e
 
   const body = `
   <div style="max-width:980px;margin:0 auto;padding:50px 30px 64px;">
-    <nav class="ml-crumb" aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:0 0 20px;"><a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <a href="/integrations" style="color:var(--muted);text-decoration:none;">integrations</a><span class="ml-crumb-cur">&#160;/ <span style="color:var(--ink);">${esc(AGENTCORE_NAME)}</span></span></nav>
+    ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 10px;">Agent402 with ${esc(AGENTCORE_NAME)}</h1>
     <p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);margin:0 0 18px;max-width:760px;">${esc(AWS_MARK_NOTICE)}</p>
     <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 34px;max-width:760px;">Agent402 serves an AgentCore agent two things: a tool catalog to add as an AgentCore Gateway target, and an x402 offer on every paid call. The sample on this page pays that offer through AgentCore Payments.</p>
@@ -158,5 +150,5 @@ ${toolCards}
   ${ledgerFooterCompact()}`;
 
   const extraCss = `@media (max-width:720px){.ip-tools{grid-template-columns:minmax(0,1fr)!important}}`;
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [breadcrumbLd, pageLd], extraCss, body, article: articleDates("/integrations/agentcore") });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [crumbs.ld, pageLd], extraCss, body, article: articleDates("/integrations/agentcore") });
 }

@@ -2,7 +2,7 @@
 // (async jobs, idempotent retries, chaining, wallet-keyed state) and the one
 // piece still planned (a callback POST to the buyer's own URL).
 
-import { ledgerShell, ledgerFooterCompact, breadcrumbTrail, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, breadcrumbTrail, codeBlock, HOME_CRUMB } from "./ledger-chrome.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 
 import { REPO_URL } from "./repo-link.js";
@@ -18,7 +18,7 @@ export function webhooksPage(baseUrl) {
   }
   .ml-wh-cards { display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:14px 0 32px; }`;
 
-  const crumbs = breadcrumbTrail(baseUrl, [["Home", "/"], ["Docs", "/docs"], ["Webhooks & Callbacks", "/docs/webhooks"]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Docs", "/docs"], ["Webhooks & Callbacks", "/docs/webhooks"]]);
   const body = `
   <div class="ml-wh-grid" style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;display:grid;grid-template-columns:200px minmax(0,1fr);gap:44px;align-items:start;">
 

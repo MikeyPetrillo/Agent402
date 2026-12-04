@@ -1321,6 +1321,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     }
     const call = {
       channelId, callId, amountAtomic: challengeAmount, priceUsd: usdOf(challengeAmount), payer,
+      payTo: lower(credential.challenge.request?.recipient) || null, // the channel's payee, named on the signed receipt
       challengeId: credential.challenge.id, spent: String(receipt?.spent ?? ""), units: Number(receipt?.units) || 0, state: "held",
     };
     // The hold is on the books of the channel; write it down before the route

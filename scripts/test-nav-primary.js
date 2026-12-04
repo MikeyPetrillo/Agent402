@@ -27,7 +27,7 @@ const primaries = (s) => [...s.matchAll(/<a class="btn btn-primary[^"]*" href="(
 // region: the desktop bar or its panels, the tap menu, the footer.
 const BEFORE = {
   desktop: ["/", "/101", "/agentic-finance", "/blog", "/changelog", "/contribute", "/decide", "/docs", "/glossary", "/guides", "/guides/smart-order-router", "/how-to-pay", "/integrations", "/leaderboard", "/llms.txt", "/marketplace", "/marketplace/tools", "/markets", "/mpp-marketplace", "/playground", "/pricing", "/proof", "/quickstart", "/reports", "/revenue", "/sell", "/skills", "/speech", "/status", "/tollbooth", "/tools", "/tools/category/crypto", "/tools/category/llm", "/what-is-mpp", "/what-is-x402", "/x402-test", "https://live.agent402.tools"],
-  mobile: ["/101", "/agentic-finance", "/blog", "/changelog", "/contribute", "/decide", "/docs", "/glossary", "/guides", "/guides/smart-order-router", "/how-to-pay", "/integrations", "/leaderboard", "/llms.txt", "/marketplace", "/marketplace/tools", "/markets", "/mpp-marketplace", "/playground", "/pricing", "/proof", "/quickstart", "/reports", "/revenue", "/sell", "/skills", "/speech", "/status", "/tollbooth", "/tools", "/tools/category/crypto", "/tools/category/llm", "/what-is-x402", "https://live.agent402.tools"],
+  mobile: ["/101", "/agentic-finance", "/blog", "/changelog", "/contribute", "/decide", "/docs", "/glossary", "/guides", "/guides/smart-order-router", "/how-to-pay", "/integrations", "/leaderboard", "/llms.txt", "/marketplace", "/marketplace/tools", "/markets", "/mpp-marketplace", "/playground", "/pricing", "/proof", "/quickstart", "/reports", "/revenue", "/sell", "/skills", "/speech", "/status", "/tollbooth", "/tools", "/tools/category/crypto", "/tools/category/llm", "/what-is-mpp", "/what-is-x402", "/x402-test", "https://live.agent402.tools"],
   footer: ["/", "/.well-known/x402", "/SKILL.md", "/api/pricing", "/api/stats", "/api/status", "/crawler", "/decide", "/docs", "/docs/webhooks", "/llms.txt", "/marketplace", "/monitors", "/openapi.json", "/pricing", "/privacy", "/reports", "/revenue", "/security", "/sell", "/status", "/terms", "/tools", "/transparency", "/x402-test", "https://havok.holdings", "https://x.com/Agent402Tools", "mailto:help@agent402.tools"],
 };
 
@@ -76,6 +76,10 @@ for (const decide of [false, true]) {
       ok(missing.length === 0, `every ${region} destination linked before is still linked there (missing: ${missing.join(", ") || "none"})`);
     }
   }
+
+  // The tap menu offers every page the desktop menu does ("/" is the brand link above both).
+  const onlyDesktop = [...hrefs(page.desktop)].filter((h) => h !== "/" && !hrefs(page.mobile).has(h));
+  ok(hrefs(page.desktop).size > 30 && onlyDesktop.length === 0, `every desktop destination is in the tap menu${tag} (missing: ${onlyDesktop.join(", ") || "none"})`);
 
   // A page in the new links lights only its own link, not a panel trigger too.
   for (const [path, label] of [["/pricing", "Pricing"], ["/status", "Status"], ["/company", "Company"]]) {

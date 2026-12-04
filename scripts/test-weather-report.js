@@ -1,30 +1,23 @@
 // Weather report kit, offline (src/tools/weather-report-kit.js), against
-// stubbed Open-Meteo hosts, and the two card products behind
-// WEATHER_CARD_PRODUCTS (src/weather-card-switch.js):
+// stubbed Open-Meteo hosts:
 //
 //   1. climate-risk-report: the past 12 months against the normal with degree
 //      days, the flood outlook and the 2041-2050 projection against 2001-2010,
 //      read one upstream at a time in order; a leg's 4xx (no river in reach)
 //      is carried as "not available", a 429 or 5xx ends the run.
-//   2. The weather watch: the target's form, the forecast days that meet a
-//      rule, and the report the monitor sends.
-//   3. The monitor: a welcome report, a free daily check, a report only for a
-//      day no earlier report named, and the "weather" email.
-//   4. The switch: off (default), neither product is sold by card and the
-//      weather watch takes no subscriber (existing ones are still looked up);
-//      on, both are, the card price derived from the agent tier. The agent
-//      tool is listed either way, wallet-only, code-written (no model note).
+//   2. The card products that were removed (the site climate report and the
+//      weather watch): neither is sold under any environment; a report
+//      delivered earlier still renders under its own name, a paid session not
+//      yet fulfilled is still refunded, and a stored subscriber breaks nothing.
 //
 //   node scripts/test-weather-report.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { stubGuardResolver } from "./lib/guard-resolver-stub.js";
-import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 process.env.OPEN_METEO_READ_CACHE = "off";
 delete process.env.OPEN_METEO_API_KEY;
-delete process.env.WEATHER_CARD_PRODUCTS;
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -35,7 +28,6 @@ const { _resetNormalsCache, _resetClimateCache, CLIMATE_MODELS } = await import(
 const { _resetPlaceCache } = await import("../src/tools/weather-kit.js");
 const { WALLET_ONLY_SLUGS, isComputePayable } = await import("../src/pow.js");
 const { reportIsModelWritten } = await import("../src/report-disclosure.js");
-const { priceUsdFor, REPORT_TIERS, agentReportPriceRange } = await import("../src/report-tiers.js");
 const { createMonitorScheduler } = await import("../src/monitor-scheduler.js");
 
 stubGuardResolver((host, family) => (/(^|\.)open-meteo\.com$/.test(host) ? (family === 4 ? ["93.184.216.34"] : []) : undefined));
@@ -114,6 +106,8 @@ const reset = () => { _resetFloodCache(); _resetNormalsCache(); _resetClimateCac
   const span = (iso) => K.pastYearSpan(Date.parse(iso));
   ok(JSON.stringify(span("2026-12-03T12:00:00Z")) === JSON.stringify({ start: "2025-11-01", end: "2026-10-31" }) && JSON.stringify(span("2026-12-06T12:00:00Z")) === JSON.stringify({ start: "2025-12-01", end: "2026-11-30" }) && JSON.stringify(span("2026-01-05T00:00:00Z")) === JSON.stringify({ start: "2024-12-01", end: "2025-11-30" }) && JSON.stringify(span("2024-03-07T00:00:00Z")) === JSON.stringify({ start: "2023-03-01", end: "2024-02-29" }), "the span steps back to the last month the archive holds complete, across a year end and a leap February");
   ok(a.flood.outlook === "normal" && a.flood.returnLevels.years === 15, "the flood section carries the outlook and the return levels");
+  ok(a.flood.highestMemberOutlook === "normal" && !/highest ensemble member would read/.test(a.report), "a highest member at the median's level adds no line");
+  ok(/normal, peak median 5 m³\/s on 2026-12-29 \(the single highest ensemble member would read high\)\./.test(K.climateRiskMarkdown({ lat: 1, lon: 2, asOf: "2026-12-03", pastYear: a.pastYear, projection: { missing: "x" }, flood: { value: { outlook: "normal", highestMemberOutlook: "high", river: { cell: { lat: 1, lon: 2 } }, peak: { date: "2026-12-29", median: 5, max: 25 }, caveat: "" } } })), "a highest member at another level is named beside the outlook, which follows the median");
   ok(a.projection.meanHighC.change === 2 && a.projection.hotDays.baseline === 31 && a.projection.hotDays.future === 31 && a.projection.heavyRainDays.future === 12, `the projection compares 2041-2050 with 2001-2010 (${JSON.stringify(a.projection.meanHighC)})`);
   ok(/^# Site climate risk: /.test(a.report) && /## The past 12 months against the normal/.test(a.report) && /## River flood outlook/.test(a.report) && /## Climate model projection, 2041-2050 against 2001-2010/.test(a.report) && /CMIP6/.test(a.report) && /Copernicus Emergency Management Service/.test(a.report), "the markdown report has every section and the credits");
   ok(a.tables[0].rows.length === a.pastYear.months.length && a.meta.writtenBy === "code" && /not an engineering, insurance or investment assessment/.test(a.meta.disclaimer), "the figures ride as a table, with the code-written disclaimer");
@@ -131,67 +125,51 @@ const reset = () => { _resetFloodCache(); _resetNormalsCache(); _resetClimateCac
 }
 
 // ---------------------------------------------------------------------------
-// 2. The weather watch
+// 2. The removed card products, and the agent tool that stays
 // ---------------------------------------------------------------------------
 {
-  ok(JSON.stringify(K.parseWatch("Chicago, IL; frost")) === JSON.stringify({ place: "Chicago, IL", rule: "frost", threshold: 0 }) && K.parseWatch("Phoenix;HEAT 40").threshold === 40 && K.parseWatch("Phoenix; heat 40").rule === "heat", "a watch is a place and a rule, with an optional threshold");
-  for (const bad of ["Chicago", "Chicago; hail", "; frost", "Chicago; frost abc"]) ok((await errOf(() => K.parseWatch(bad)))?.statusCode === 400 && (await errOf(() => K.parseWatch(bad))).buyerSafe === true, `"${bad}" is refused with a message the buyer can read`);
-  ok(K.watchText({ place: "Chicago, Illinois, US", rule: "frost", threshold: 0 }) === "Chicago, Illinois, US; frost" && K.watchText({ place: "X", rule: "heat", threshold: 40 }) === "X; heat 40", "the canonical watch text drops a default threshold");
-  reset(); reply = world;
-  const pr = await K.probeWeatherWatch("Cologne; frost");
-  ok(pr.hits.length === 1 && pr.hits[0].value === -3 && pr.ids.length === 1 && pr.days.length === K.WATCH_DAYS, "the probe names the forecast days that meet the rule");
-  const rep = await K.weatherWatchReport({ watch: "Cologne; frost" });
-  ok(/^# Weather watch: frost at Cologne/.test(rep.report) && /1 day meet the rule|1 day meets the rule|\*\*1 day meet/.test(rep.report) && rep.tables[0].rows.length === 16 && rep.meta.writtenBy === "code", "the watch report covers 16 days and names the days that meet the rule");
-}
+  // The old switch is read by nothing: set here, it must sell neither product.
+  process.env.WEATHER_CARD_PRODUCTS = "on";
+  const { HUMAN_PRODUCTS, isReportPurchase, createHumanCheckout } = await import("../src/human-checkout.js");
+  const { MONITOR_PRODUCTS, MONITOR_PRODUCTS_ALL } = await import("../src/stripe-subscriptions.js");
+  const { humanReportsPage } = await import("../src/human-reports-page.js");
+  const { reportDoneHtml: renderReport } = await import("../src/report-prerender.js");
+  ok(!HUMAN_PRODUCTS["climate-risk"] && !MONITOR_PRODUCTS["weather-watch"] && !MONITOR_PRODUCTS_ALL["weather-watch"], "neither the site climate report nor the weather watch is sold by card");
+  ok(!/climate/i.test(humanReportsPage("https://agent402.tools")), "/reports does not offer the climate report");
 
-// ---------------------------------------------------------------------------
-// 3. The monitor
-// ---------------------------------------------------------------------------
-{
-  const STORE = join(tmpdir(), `test-weather-monitor-${process.pid}.json`);
-  try { rmSync(STORE); } catch { /* first run */ }
-  let clock = Date.parse("2026-12-01T12:00:00Z");
-  const recs = new Map([["sub_w", { subId: "sub_w", status: "active", product: "weather-watch", target: "Cologne, North Rhine-Westphalia, DE; frost", email: "w@x.com" }]]);
-  const gen = [], mail = [];
-  let hits = [{ date: "2026-12-03", value: -3 }];
-  const probe = async (target) => ({ watch: target, rule: "frost", unit: "°C", hits, ids: hits.map((h) => h.date) });
-  const sch = createMonitorScheduler({
-    subs: { listActive: () => [...recs.values()], get: (id) => recs.get(id) || null },
-    generate: async (kind, slug, input) => { gen.push({ kind, slug, input }); return { report: "# r", title: "t", sources: [], tables: [] }; },
-    notify: async (m) => { mail.push(m); return true; },
-    probeWeatherWatch: probe, baseUrl: "https://agent402.tools", storePath: STORE, now: () => clock, ownerId: "W", log: () => {}, sleep: async () => {},
+  // Delivered earlier: served from its record, with no read of Stripe.
+  const dir = mkdtempSync(join(tmpdir(), "weather-report-"));
+  const rec = { status: "done", kind: "climate", slug: "climate-risk-report", input: "Cologne", title: "Site climate risk: Cologne", report: "# Site climate risk: Cologne\n\nBody.", sources: [], tables: [], at: "2026-12-02T12:00:00Z" };
+  writeFileSync(join(dir, "cs_test_old.json"), JSON.stringify(rec));
+  let reads = 0, refunds = 0;
+  const session = { id: "cs_test_new", mode: "payment", payment_status: "paid", payment_intent: "pi_1", amount_total: 200, metadata: { product: "climate-risk", input: "Cologne" } };
+  const checkout = createHumanCheckout({
+    stripe: { checkout: { sessions: { retrieve: async () => { reads++; return session; } } }, refunds: { create: async () => { refunds++; return { id: "re_1", status: "succeeded" }; } } },
+    generate: async () => { throw new Error("must not run"); }, baseUrl: "https://agent402.tools", storeDir: dir, log: () => {},
   });
-  let r = await sch.tick();
-  ok(r.full === 1 && gen[0]?.kind === "weather" && gen[0]?.slug === "weather-watch-report" && gen[0]?.input?.watch === recs.get("sub_w").target && mail.at(-1)?.reason === "welcome", "first sight: a welcome report through weather-watch-report");
-  clock += DAY + 1;
-  r = await sch.tick();
-  ok(r.checked === 1 && gen.length === 1, "a day later with the same frost night: a free check, no report");
-  hits = [{ date: "2026-12-03", value: -3 }, { date: "2026-12-06", value: -1 }];
-  clock += DAY + 1;
-  r = await sch.tick();
-  ok(r.full === 1 && gen.length === 2 && mail.at(-1).reason === "weather" && mail.at(-1).changes.length === 1 && /2026-12-06/.test(mail.at(-1).changes[0]), "a new day that meets the rule: one report and a 'weather' email naming only that day");
-  clock += 3600_000;
-  r = await sch.tick();
-  ok(gen.length === 2, "inside the check interval nothing is read");
-  try { rmSync(STORE); } catch { /* gone */ }
-}
+  const old = await checkout.fulfill("cs_test_old");
+  ok(old.status === "done" && old.report === rec.report && reads === 0, "a report delivered earlier is still served from its record");
+  const html = renderReport(old);
+  ok(/Site Climate Risk Report/.test(html) && !/Deep Research/i.test(html), "its page names its own product");
+  ok(/<span>IPO Pipeline Digest<\/span>/.test(renderReport({ ...rec, kind: "ipo" })) && !/Deep Research/i.test(renderReport({ ...rec, kind: "a-new-kind" })), "a kind without a name never prints another product's");
+  const unfulfilled = await checkout.fulfill("cs_test_new");
+  ok(isReportPurchase(session) && unfulfilled.status === "error" && refunds === 1, `a paid session for it that was never fulfilled is refunded (${unfulfilled.status}, ${refunds})`);
+  rmSync(dir, { recursive: true, force: true });
 
-// ---------------------------------------------------------------------------
-// 4. The switch, the listing and the labels
-// ---------------------------------------------------------------------------
-{
-  const read = (env) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", `
-    const h = await import(${JSON.stringify(new URL("../src/human-checkout.js", import.meta.url).href)});
-    const s = await import(${JSON.stringify(new URL("../src/stripe-subscriptions.js", import.meta.url).href)});
-    console.log(JSON.stringify({ climate: h.HUMAN_PRODUCTS["climate-risk"] ?? null, buyable: h.isReportPurchase({ metadata: { product: "climate-risk" } }), watch: s.MONITOR_PRODUCTS["weather-watch"] ?? null, watchAll: Boolean(s.MONITOR_PRODUCTS_ALL["weather-watch"]) }));
-  `], { env: { ...process.env, ...env, STRIPE_SECRET_KEY: "" }, encoding: "utf8" }).trim().split("\n").at(-1));
-  const off = read({ WEATHER_CARD_PRODUCTS: "" });
-  ok(off.climate === null && off.watch === null && off.watchAll === true, "off (default): neither card product is sold; existing weather watches are still looked up");
-  const on = read({ WEATHER_CARD_PRODUCTS: "on" });
-  ok(on.climate?.slug === "climate-risk-report" && on.climate.price === 200 && on.buyable === true && on.watch?.kind === "weather" && on.watch.price === 500, "on: the climate report at the card price derived from its agent tier, and the weather watch at the monitor price");
-  ok(priceUsdFor("climate-risk-report") === 0.04 && !Object.hasOwn(REPORT_TIERS, "climate-risk-report") && agentReportPriceRange().min > 0.04, "the agent tier prices the card product without joining the model-written report tiers or their price range");
-  ok(!reportIsModelWritten("climate") && !reportIsModelWritten("weather") && reportIsModelWritten("research"), "both reports are labeled code-written, not model-written");
-  ok(WALLET_ONLY_SLUGS.has("climate-risk-report") && !isComputePayable(tool) && tool.endsAtCeiling === true && !tool.modelBacked, "the agent tool is wallet-only, ends at a run's ceiling and is not model-backed");
+  // A stored weather watch subscriber: the tick reads it and does nothing.
+  const STORE = join(tmpdir(), `test-weather-monitor-${process.pid}.json`);
+  const recs = [{ subId: "sub_w", status: "active", product: "weather-watch", target: "Cologne; frost", email: "w@x.com", createdAt: "2026-12-01T00:00:00Z" }];
+  let ran = 0;
+  const sch = createMonitorScheduler({
+    subs: { listActive: () => recs, get: () => recs[0] }, generate: async () => { ran++; return {}; }, notify: async () => { ran++; return true; },
+    baseUrl: "https://agent402.tools", storePath: STORE, ownerId: "W", log: () => {}, sleep: async () => {},
+  });
+  const r = await sch.tick();
+  ok(ran === 0 && !r.full && !(r.errors > 0), "a stored weather watch subscriber breaks no tick and runs nothing");
+  rmSync(STORE, { force: true });
+
+  ok(!reportIsModelWritten("climate") && !reportIsModelWritten("weather") && reportIsModelWritten("research"), "a delivered report of either kind stays labeled code-written");
+  ok(WALLET_ONLY_SLUGS.has("climate-risk-report") && !isComputePayable(tool) && tool.endsAtCeiling === true && !tool.modelBacked && tool.price === "$0.04", "the agent tool stays on sale: wallet-only, ends at a run's ceiling, not model-backed, at its price");
   ok(tool.upstreamHosts.some((h) => h === "climate-api.open-meteo.com") && tool.upstreamHosts.some((h) => h === "flood-api.open-meteo.com") && /Weather data by Open-Meteo\.com/.test(tool.description), "it declares its hosts and carries the Open-Meteo credit");
   ok(tool.description.length <= 500, `the description fits a listing whole (${tool.description.length} characters)`);
 }

@@ -159,16 +159,18 @@ export function annualMaxima(times, values) {
   }
   return [...by.entries()].filter(([, r]) => r.n >= MIN_YEAR_DAYS).sort(([a], [b]) => (a < b ? -1 : 1)).map(([year, r]) => ({ year: Number(year), max: r.max }));
 }
-/** The outlook word from the peak median and the peak of the highest member. */
-export function floodLevelOf(levels, peakMedian, peakMax) {
-  if (!levels) return "unrated";
-  if (peakMedian !== null && peakMedian >= levels["20"]) return "severe";
-  if ((peakMedian !== null && peakMedian >= levels["5"]) || (peakMax !== null && peakMax >= levels["20"])) return "high";
-  if ((peakMedian !== null && peakMedian >= levels["2"]) || (peakMax !== null && peakMax >= levels["5"])) return "elevated";
+/** The word for a discharge against the cell's own return levels. The outlook
+ *  is the word for the forecast's highest median; the highest single member's
+ *  word is a field of its own and never moves the outlook. */
+export function floodLevelOf(levels, q) {
+  if (!levels || q === null || q === undefined) return "unrated";
+  if (q >= levels["20"]) return "severe";
+  if (q >= levels["5"]) return "high";
+  if (q >= levels["2"]) return "elevated";
   return "normal";
 }
 export const FLOOD_CAVEAT = "GloFAS model output on a 5 km grid, not an official flood warning: the cell may not be the river you mean, and local defenses and small streams are not modeled. Follow your national hydrological service for warnings.";
-export const FLOOD_METHOD = `Return levels: a Gumbel fit (method of moments) to the cell's annual maximum daily discharge in the GloFAS reanalysis (${REANALYSIS_START.slice(0, 4)}-${REANALYSIS_END.slice(0, 4)}, years with at least ${MIN_YEAR_DAYS} days). Level: severe when the forecast median reaches the 20-year level; high at the 5-year level, or the highest member at the 20-year level; elevated at the 2-year level, or the highest member at the 5-year level; otherwise normal.`;
+export const FLOOD_METHOD = `Return levels: a Gumbel fit (method of moments) to the cell's annual maximum daily discharge in the GloFAS reanalysis (${REANALYSIS_START.slice(0, 4)}-${REANALYSIS_END.slice(0, 4)}, years with at least ${MIN_YEAR_DAYS} days). Outlook: severe when the forecast median reaches the 20-year level, high at the 5-year level, elevated at the 2-year level, otherwise normal. highestMemberOutlook reads the single highest ensemble member on the same scale: one possible outcome, not the expected one, and it never changes the outlook.`;
 
 // The return levels of a cell never change: read once per cell, kept in this
 // process, concurrent first reads sharing one request. The oldest cell leaves first.
@@ -434,7 +436,7 @@ export const WEATHER_HAZARD_TOOLS = [
           river: { cell: { lat: 50.975, lon: 6.925 }, distanceKm: 4.6, snapped: true, dischargeNow: 1184.8, unit: "m³/s" },
           returnLevels: { "2": 6006, "5": 7683, "10": 8792, "20": 9857, "50": 11235, years: 25, firstYear: 1997, lastYear: 2021 },
           peak: { date: "2026-12-29", median: 1357.3, max: 3889.5, returnPeriodYears: 1, returnPeriodYearsHighestMember: 1.1 },
-          outlook: "normal",
+          outlook: "normal", highestMemberOutlook: "normal",
           daily: [{ date: "2026-12-05", median: 971.8, p25: 967.3, p75: 976.2, min: 960.6, max: 992.1, returnPeriodYears: 1 }],
           method: FLOOD_METHOD,
           caveat: FLOOD_CAVEAT,
@@ -480,7 +482,8 @@ export const WEATHER_HAZARD_TOOLS = [
         returnLevels: levels ? { ...levels, years: history.years, firstYear: history.firstYear, lastYear: history.lastYear } : null,
         ...(levels ? {} : { unrated: `The reanalysis holds ${history.years} full years at this cell, fewer than the ${MIN_YEARS} a return level needs.` }),
         peak: peak ? { date: peak.date, median: peak.median, max: round(peakMax), returnPeriodYears: peak.returnPeriodYears, returnPeriodYearsHighestMember: returnPeriodOf(fit, peakMax) } : null,
-        outlook: floodLevelOf(levels, peak?.median ?? null, peakMax),
+        outlook: floodLevelOf(levels, peak?.median ?? null),
+        highestMemberOutlook: floodLevelOf(levels, peakMax),
         daily,
         method: FLOOD_METHOD,
         caveat: FLOOD_CAVEAT,

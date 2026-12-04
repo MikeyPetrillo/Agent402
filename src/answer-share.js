@@ -39,7 +39,7 @@ import { readdirSync, unlinkSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { ensurePrivateDir, privateReadFile, privateReadFileAsync, privateWriteAtomic } from "./private-file.js";
 import { join } from "node:path";
-import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, HOME_CRUMB } from "./ledger-chrome.js";
 import { sanitizeReportProse } from "./report-grounding.js";
 import { stateDbEnabled, stateDbSchema, stateQuery, records, leased } from "./state-db.js";
 import { payerFromRequest } from "./payer.js";
@@ -366,8 +366,6 @@ export function renderAnswerHtml(answer, citations) {
 
 const PAGE_CSS = `
 .as-wrap{max-width:1180px;margin:0 auto;padding:44px 30px 56px}
-.as-crumb{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:0 0 18px}
-.as-crumb a{color:var(--muted);text-decoration:none}
 .as-asked{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:0 0 8px}
 .as-q{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1.1;letter-spacing:-.02em;color:var(--ink);margin:0;max-width:76ch;text-wrap:balance;overflow-wrap:break-word}
 .as-note{font-size:var(--fs-md);color:var(--muted);margin:14px 0 0;max-width:76ch}
@@ -388,8 +386,8 @@ const PAGE_CSS = `
 @media(max-width:600px){.as-wrap{padding:30px 16px 40px}.as-q{font-size:var(--fs-2xl)}}
 `;
 
-/** The public page for one live share. `price` is the tool's catalog price ("$0.08"). */
-export function answerSharePage(rec, { baseUrl: origin = baseUrl, price = "" } = {}) {
+/** The public page for one live share. `price` is the tool's catalog price ("$0.08"), `toolName` its catalog name. */
+export function answerSharePage(rec, { baseUrl: origin = baseUrl, price = "", toolName = "" } = {}) {
   const canonical = `${origin}/answers/${rec.id}`;
   const cites = Array.isArray(rec.citations) ? rec.citations : [];
   const sources = cites.map((c) => {
@@ -400,7 +398,7 @@ export function answerSharePage(rec, { baseUrl: origin = baseUrl, price = "" } =
   }).join("");
   const body = `
 <div class="as-wrap">
-  <nav class="as-crumb" aria-label="Breadcrumb"><a href="/">agent402</a> / <a href="/tools/answer">web.answer</a> / shared answer</nav>
+  ${breadcrumbNav([HOME_CRUMB, [toolName || "web.answer", "/tools/answer"], ["Shared answer", `/answers/${rec.id}`]])}
   <p class="as-asked">Asked by the caller</p>
   <h1 class="as-q">${esc(rec.question)}</h1>
   <p class="as-note">A model-backed answer from web.answer, grounded in a live web search and generated for the caller who shared it on ${esc(day(rec.createdAt))}. This page is kept until ${esc(day(rec.expiresAt))}.</p>
@@ -503,9 +501,9 @@ const NOINDEX = "noindex, nofollow";
 /**
  * Mount GET /answers/:id (the page), /answers/:id.json (the record),
  * /answers/:id/card.png and /answers/:id/card.svg, and the hourly sweep.
- * deps: { baseUrl, notFoundPage(res, opts), rasterizeSvg(svg, size), brand: { BRAND, BRAND_DEFS, BRAND_FONT_STYLE }, priceOf() }
+ * deps: { baseUrl, notFoundPage(res, opts), rasterizeSvg(svg, size), brand: { BRAND, BRAND_DEFS, BRAND_FONT_STYLE }, priceOf(), nameOf() }
  */
-export function mountAnswerShares(app, { baseUrl: origin, notFoundPage, rasterizeSvg, brand, priceOf = () => "", now = () => Date.now(), sweepEveryMs = 3_600_000, countEveryMs = sweepEveryMs, countRetryMs = 20_000, countRetries = 3, log = console.warn } = {}) {
+export function mountAnswerShares(app, { baseUrl: origin, notFoundPage, rasterizeSvg, brand, priceOf = () => "", nameOf = () => "", now = () => Date.now(), sweepEveryMs = 3_600_000, countEveryMs = sweepEveryMs, countRetryMs = 20_000, countRetries = 3, log = console.warn } = {}) {
   setShareBaseUrl(origin);
   const pageLimit = createLimiter("answer-share-page", { perMin: 60, perHour: 600 });
   const cardLimit = createLimiter("answer-share-card", { perMin: 20, perHour: 200 });
@@ -553,7 +551,7 @@ export function mountAnswerShares(app, { baseUrl: origin, notFoundPage, rasteriz
         modelBacked: true, tool: "web.answer", url: `${origin}/answers/${rec.id}`,
       });
     }
-    res.type("html").send(cachedPage(rec, () => answerSharePage(rec, { baseUrl: origin, price: priceOf() })));
+    res.type("html").send(cachedPage(rec, () => answerSharePage(rec, { baseUrl: origin, price: priceOf(), toolName: nameOf() })));
   });
   app.get("/answers/:id/card.svg", async (req, res) => {
     if (limited(cardLimit, req, res)) return;

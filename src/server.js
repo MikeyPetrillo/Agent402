@@ -19,7 +19,7 @@ import { createOperatorResolver, payToOperatorOf } from "./payer-operators.js";
 import { summarizeOperators, composeScoreboard } from "./scoreboard.js";
 import { redisSharedSettled, createUnpaidQuoteBudget, looksLikePayment, unpaidQuoteBudgetPerHour, isMcpLoopback, normalizeCatalogPath, METERED_UNPAID_QUOTES_PER_MIN, METERED_UNPAID_QUOTES_PER_HOUR, PAID_CLIENT_METERED_QUOTES_PER_MIN, PAID_CLIENT_METERED_QUOTES_PER_HOUR, clientKeyOf as quoteClientKeyOf, workerEgressAddressKeyOf } from "./unpaid-quote-budget.js";
 import { createPaidQuoteTrust, paidAndSettled } from "./paid-quote-trust.js";
-import { stripMcpMarker, watchLoopbackOutcome, loopbackCallCut, noteLoopbackCounted, loopbackGrantOf } from "./mcp-loopback.js";
+import { stripMcpMarker, watchLoopbackOutcome, loopbackCallCut, noteLoopbackCounted, loopbackGrantOf, noteGrantCharge } from "./mcp-loopback.js";
 import { createMcpOAuth } from "./mcp-oauth.js";
 import { createMcpX402Gate, mcpX402PaymentSpecs } from "./mcp-x402-routes.js";
 import { canonicalizePaymentHeaders, decodePaymentHeader, encodePaymentHeader } from "./payment-header.js";
@@ -83,7 +83,7 @@ import {
   PERSISTENT as memoryPersistent,
 } from "./tools/memory.js";
 import { payerFromRequest, payerFromPaymentResponse, paymentHeaderOf, identityPayerOf, FREE_MODE_IDENTITY_NOTE, normalizePayerAddress } from "./payer.js";
-import { paidPriceUsd, quotedOnNetworkUsd, ticketPriceUsd, paidTokenOf } from "./paid-price.js";
+import { paidPriceUsd, quotedOnNetworkUsd, ticketPriceUsd, paidTokenOf, paidToOf } from "./paid-price.js";
 import { otherAssetsByNetwork, cashcatQuoteStatus } from "./cashcat-accept.js";
 import { isNonDollarAsset } from "./non-dollar-assets.js";
 import { runInAbortableScope, abortInFlightComposites, installDrainAwareFetch, isDrainAbort, drainSignal } from "./drain-abort.js";
@@ -320,10 +320,10 @@ function receiptFieldsOf(req, res) {
   // on its channel, which the statement and the chain's Settled events total.
   const sessionCall = mppSessionCallOf(req);
   if (sessionCall) {
-    return { rail: "mpp-session", network: "eip155:4217", payer: sessionCall.payer, settlement: `${sessionCall.channelId}:${sessionCall.callId}`, priceUsd: sessionCall.priceUsd, slug: def.slug, replay };
+    return { rail: "mpp-session", network: "eip155:4217", payer: sessionCall.payer, payTo: sessionCall.payTo, settlement: `${sessionCall.channelId}:${sessionCall.callId}`, priceUsd: sessionCall.priceUsd, slug: def.slug, replay };
   }
   if (req.tempoSettled === true) {
-    return { rail: "mpp-tempo", network: "eip155:4217", payer: tempoLedgerPayerPending(req) ? null : tempoLedgerPayer(req), settlement: tempoPushHashOf(req) || tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt")), priceUsd: settledPriceUsd(def, req, res), slug: def.slug, replay };
+    return { rail: "mpp-tempo", network: "eip155:4217", payer: tempoLedgerPayerPending(req) ? null : tempoLedgerPayer(req), payTo: Object.hasOwn(req, "mppTempoPaidTo") ? req.mppTempoPaidTo : null, settlement: tempoPushHashOf(req) || tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt")), priceUsd: settledPriceUsd(def, req, res), slug: def.slug, replay };
   }
   if (req.stripeSettled === true) {
     return { rail: "mpp-stripe", network: null, payer: null, settlement: stripeTxFromReceiptHeader(res.getHeader("Payment-Receipt")), priceUsd: settledPriceUsd(def, req, res), slug: def.slug, replay };
@@ -345,6 +345,7 @@ function receiptFieldsOf(req, res) {
     network: typeof r.network === "string" ? r.network : null,
     ...(asset ? { asset } : {}),
     payer: payerFromRequest(req) || payerFromPaymentResponse(h),
+    payTo: paidToOf(paymentHeaderOf(req)),
     settlement: typeof r.transaction === "string" && r.transaction ? r.transaction : null,
     priceUsd: paidUsdOf(def, req, res, r.network),
     slug: def.slug,
@@ -704,14 +705,15 @@ import { ROUTER_UA } from "./user-agents.js";
 import { startRouterPool, routerPoolStatus } from "./router-pool.js";
 import { stopCrawlParse, crawlParseStatus } from "./crawl-parse.js";
 import { discoveryKeptPrevious } from "./x402-index.js";
-import { allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, servedSellerNameOn, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey } from "./x402-index.js";
+import { allPayToOriginsAsync, allPayToPricesAsync, indexMemoryFigures, indexSnapshot, indexSnapshotAsync, warmStartSnapshot, indexCacheVersion, crawlInProgress, sellerDetail, sellerEntry, routableSellerSummaries, routeQueryAsync, startCrawler, validateOriginInput, registerOrigin, allIndexedToolsAsync, indexRowsReady, warmRoutableSellerSummaries, indexedToolCategoriesAsync, configureListingsStore, bazaarQualityEntries, bazaarQualityFor, indexWarmStartInProgress, indexReadiness, directoryReadiness, quoteIsStale, priceDisagreesWithOrigin, networksNeedLiveVerify, looksLikeListingInjection, screenSellerDetailForServe, crawlToolsByOrigin, listSuccessions, revokeSuccession, quoteProbeStatsSnapshot, removeOrigin, removalPreview, restoreOrigin, listRemovedOrigins, isRemovedOrigin, REMOVED_ORIGIN_ERROR, brokenListingsSummary, brokenListingsStatus, sellerEntriesForReputation, sellerEntryByKey } from "./x402-index.js";
 import { reputationStatus, startSellerReputation, sellerReputation, sellerDeliveryRoutes, reputationSummaryOf, toolReputationSummaryOf, sellerReputationDetail, reputationVersion, TOOL_REPUTATION_SUMMARY_LEGEND, requestRecheck, pendingRecheckOrigins, noteOurSideIssue, reputationEnabled, REPUTATION_INTERVAL_MS, RECHECK_PATH } from "./seller-reputation.js";
 import { setCrawlRecheckSource, setOurSideIssueHook, setOurSideControl } from "./x402-index.js";
 import { ourSideControlUrls, readOurSideControl } from "./our-side-control.js";
 import { CRAWL_INTERVAL_MS as REPUTATION_CRAWL_INTERVAL_MS } from "./crawl-cadence.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { crawlSwitch } from "./crawl-switch.js";
-import { startMppCrawler, registerMppOrigin, validateOriginInput as validateMppOriginInput, mppIndexSnapshot, screenMppSellerForServe } from "./mpp-index.js";
+import { startMppCrawler, registerMppOrigin, validateOriginInput as validateMppOriginInput, mppIndexSnapshot, mppIndexServed } from "./mpp-index.js";
+import { serveSellerRow } from "./listing-text.js";
 import { startMppLeaderboard, mppLeaderboardSnapshot } from "./mpp-leaderboard.js";
 import { addBoardRefreshQuietCheck, boardRefreshStatus } from "./board-refresh-slots.js";
 import { tempoSelfRecipient, tempoDiscoveryInfo, tempoEnabled, tempoSettlementMode, tempoRefusalProblem } from "./mpp-tempo.js";
@@ -874,8 +876,7 @@ import { WEATHER_PROBABILITY_TOOLS } from "./tools/weather-probability-kit.js";
 import { WEATHER_PLAN_TOOLS } from "./tools/weather-plan-kit.js";
 import { WEATHER_ENERGY_TOOLS } from "./tools/weather-energy-kit.js";
 import { WEATHER_HAZARD_TOOLS } from "./tools/weather-hazard-kit.js";
-import { WEATHER_REPORT_TOOLS, WEATHER_WATCH_REPORT, probeWeatherWatch, parseWatch, watchText } from "./tools/weather-report-kit.js";
-import { lookupPlaces } from "./tools/weather-kit.js";
+import { WEATHER_REPORT_TOOLS } from "./tools/weather-report-kit.js";
 import { BUNDLE_TOOLS } from "./tools/bundle-kit.js";
 import { errorCodeField } from "./stable-error-code.js";
 import { wholesaleIndex, wholesaleFamily, WHOLESALE_FAMILIES, WHOLESALE_WINDOW_HOURS } from "./wholesale.js";
@@ -992,7 +993,7 @@ import { workflowsPage } from "./workflows.js";
 import { badgeSvg } from "./badges.js";
 import { adapterDocsIndex, adapterRedirectTarget } from "./adapter-docs.js";
 import { webhooksPage } from "./webhooks.js";
-import { setOgImageVersion, setNavIndexProvider, setDecideLive, ledgerShell, ledgerFooterCompact, esc as escHtml, renderPathStore, ASSET_VERSION } from "./ledger-chrome.js";
+import { setOgImageVersion, setNavIndexProvider, setDecideLive, ledgerShell, ledgerFooterCompact, esc as escHtml, renderPathStore, ASSET_VERSION, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
 import { ledgerHomePage, socialCardText } from "./ledger-home.js";
 import { proofCell, homeProofFigures } from "./home-proof.js";
 import { ledgerCatalogPage } from "./ledger-catalog.js";
@@ -3762,16 +3763,6 @@ const _monitorTargetValidators = {
   // recurring charge never starts against a target we cannot watch.
   token: async (t) => (await probeTokenBrief(String(t).trim())).mint,
   insider: (t) => { const k = String(t).trim().toUpperCase(); if (!/^[A-Z][A-Z0-9.\-]{0,9}$/.test(k)) { const e = new Error(`"${t}" is not a valid US ticker`); e.statusCode = 400; e.buyerSafe = true; throw e; } return k; },
-  // A weather watch: "<place>; <rule>". The place must resolve (one place
-  // lookup, cached), so a recurring charge never starts on a name we cannot
-  // read the forecast for; the canonical form names the place it resolved to.
-  weather: async (t) => {
-    const w = parseWatch(t);
-    const { results } = await lookupPlaces({ q: w.place, count: 1 });
-    const hit = results[0];
-    if (!hit) { const e = new Error(`No place matched "${w.place.slice(0, 100)}". Enter a city, town or region name, not a street address.`); e.statusCode = 400; e.buyerSafe = true; throw e; }
-    return watchText({ ...w, place: [hit.name, hit.region, hit.countryCode].filter(Boolean).join(", ") });
-  },
 };
 
 // Free email alerts (src/free-alerts.js): the lead magnet on the free report
@@ -5712,6 +5703,8 @@ app.get("/speech", (_req, res) => htmlCache(res, 300, 900).send(speechPage(BASE_
 // The category page: Agentic Finance - the moniker the whole surface
 // positions under; DefinedTerm + Article + FAQPage structured data.
 app.get("/agentic-finance", (_req, res) => htmlCache(res, 300, 900).send(agenticFinancePage(BASE_URL)));
+// The home page under the two names a reader types for it, query string kept.
+app.get(["/home", "/index.html"], (req, res) => { const q = req.originalUrl.indexOf("?"); res.redirect(301, q >= 0 ? `/?${req.originalUrl.slice(q + 1)}` : "/"); });
 app.get("/aifi", (_req, res) => res.redirect(301, "/agentic-finance"));
 // /why - the seven first-party differences live in full in the #why section of
 // /docs (src/why.js renders it; the home page's #why shows three of them, short).
@@ -5790,7 +5783,7 @@ app.get("/reports/public/:publicId", async (req, res, next) => {
     api: "/api/reports/public/", baseUrl: BASE_URL, robots: "index, follow, max-image-preview:large", waitCopy: "Loading the report.", note: "",
     record: r, title: headline, description, canonical,
     jsonLd: [
-      { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Agent402", item: `${BASE_URL}/` }, { "@type": "ListItem", position: 2, name: "Reports", item: `${BASE_URL}/reports` }, { "@type": "ListItem", position: 3, name: headline, item: canonical }] },
+      breadcrumbLd(BASE_URL, [HOME_CRUMB, ["Reports", "/reports"], [headline, `/reports/public/${r.publicId}`]]),
       { "@type": "Report", "@id": `${canonical}#report`, headline, name: headline, about: r.input, isAccessibleForFree: true, ...(r.at ? { datePublished: r.at } : {}), author: siteOrgRef(BASE_URL), publisher: siteOrgRef(BASE_URL), mainEntityOfPage: canonical, description: description.slice(0, 300) },
     ],
   }));
@@ -6209,11 +6202,11 @@ app.get("/revenue", async (req, res) => {
 // monitor scheduler (recurring): slug -> the SAME handler agents buy over x402.
 // `input` is a string (wrapped per kind) or an object passed straight through
 // (the scheduler pins a resolved CIK for fund monitors that way).
-const _premiumHandlers = Object.fromEntries([...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...FILING_WATCH_TOOLS, ...TICKER_PACK_TOOLS, ...LINKEDIN_TOOLS, ...WEATHER_REPORT_TOOLS, WEATHER_WATCH_REPORT].map((t) => [t.slug, t.handler]));
+const _premiumHandlers = Object.fromEntries([...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...FILING_WATCH_TOOLS, ...TICKER_PACK_TOOLS, ...LINKEDIN_TOOLS].map((t) => [t.slug, t.handler]));
 const _humanGenerate = async (kind, slug, input, ctx = {}) => {
     const h = _premiumHandlers[slug];
     if (!h) throw new Error("no handler for " + slug);
-    const argOf = { dossier: (v) => ({ ticker: v }), fund: (v) => ({ manager: v }), domain: (v) => ({ domain: v }), research: (v) => ({ query: v }), recall: (v) => ({ query: v }), contractor: (v) => ({ recipient: v, match: "any" }), ipo: (v) => ({ days: 7, keyword: v }), insider: (v) => ({ ticker: v, days: 90 }), ticker: (v) => ({ ticker: v, days: 90 }), filing: (v) => ({ ticker: v, days: 30 }), token: (v) => ({ mint: v }), linkedin: (v) => ({ topic: v }), climate: (v) => ({ place: v }), weather: (v) => ({ watch: v }) };
+    const argOf = { dossier: (v) => ({ ticker: v }), fund: (v) => ({ manager: v }), domain: (v) => ({ domain: v }), research: (v) => ({ query: v }), recall: (v) => ({ query: v }), contractor: (v) => ({ recipient: v, match: "any" }), ipo: (v) => ({ days: 7, keyword: v }), insider: (v) => ({ ticker: v, days: 90 }), ticker: (v) => ({ ticker: v, days: 90 }), filing: (v) => ({ ticker: v, days: 30 }), token: (v) => ({ mint: v }), linkedin: (v) => ({ topic: v }) };
     const arg = (input && typeof input === "object") ? input : (argOf[kind] || argOf.research)(input);
     // A minimal request-shaped context so upstreamUserId() scopes OpenRouter's
     // per-user provider policy to THIS buyer (session / subscription), instead
@@ -6228,8 +6221,8 @@ const _humanGenerate = async (kind, slug, input, ctx = {}) => {
     // Deliver a BUNDLE, not just prose: the report plus the structured data
     // appendix (sources always; financials + insider tables on dossiers, holdings
     // + changes on fund reports, checks + headers on domain audits).
-    const fallbackTitle = typeof input === "string" ? input : (input?.manager || input?.cik || input?.domain || input?.ticker || input?.query || input?.recipient || input?.keyword || input?.place || input?.watch || "");
-    const titleOf = { filing: () => (out?.company ? `SEC filings: ${out.company}${out.ticker ? ` (${out.ticker})` : ""}` : fallbackTitle), ticker: () => (out?.company ? `${out.company} (${out.ticker})` : fallbackTitle), dossier: () => (out?.company ? `${out.company} (${out.ticker})` : fallbackTitle), fund: () => out?.manager || fallbackTitle, domain: () => out?.domain || fallbackTitle, recall: () => (out?.query ? `FDA recalls: ${out.query}` : fallbackTitle), contractor: () => (out?.query ? `Federal awards: ${out.query}` : fallbackTitle), ipo: () => out?.title || "IPO pipeline", insider: () => (out?.company ? `Insider flow: ${out.company} (${out.ticker})` : fallbackTitle), linkedin: () => out?.title || fallbackTitle, climate: () => (out?.place?.name ? `Site climate risk: ${out.place.name}${out.place.region ? `, ${out.place.region}` : ""}` : fallbackTitle), weather: () => out?.title || fallbackTitle };
+    const fallbackTitle = typeof input === "string" ? input : (input?.manager || input?.cik || input?.domain || input?.ticker || input?.query || input?.recipient || input?.keyword || "");
+    const titleOf = { filing: () => (out?.company ? `SEC filings: ${out.company}${out.ticker ? ` (${out.ticker})` : ""}` : fallbackTitle), ticker: () => (out?.company ? `${out.company} (${out.ticker})` : fallbackTitle), dossier: () => (out?.company ? `${out.company} (${out.ticker})` : fallbackTitle), fund: () => out?.manager || fallbackTitle, domain: () => out?.domain || fallbackTitle, recall: () => (out?.query ? `FDA recalls: ${out.query}` : fallbackTitle), contractor: () => (out?.query ? `Federal awards: ${out.query}` : fallbackTitle), ipo: () => out?.title || "IPO pipeline", insider: () => (out?.company ? `Insider flow: ${out.company} (${out.ticker})` : fallbackTitle), linkedin: () => out?.title || fallbackTitle };
     return {
       report,
       kind,
@@ -6789,7 +6782,6 @@ if (_allSubs) {
       probeRecalls, probeIpos, probeInsiderFilings,
       probeTokenBrief, describeTokenChanges,
       probeCompanyFilings, describeFilingChanges,
-      probeWeatherWatch,
     });
   } catch (e) { console.warn("[monitors] scheduler failed to initialize:", String(e?.message || e)); _monitors = null; }
 }
@@ -9228,7 +9220,7 @@ function mppHostFigures() {
 // on-chain join, unlike /marketplace above), same cache window.
 app.get("/mpp-marketplace", (_req, res) => {
   try {
-    htmlCache(res, 120, 600).send(mppMarketPage(BASE_URL, mppIndexSnapshot(), mppLeaderboardSnapshot(), { host: mppHostFigures() }));
+    htmlCache(res, 120, 600).send(mppMarketPage(BASE_URL, mppIndexServed(), mppLeaderboardSnapshot(), { host: mppHostFigures() }));
   } catch (e) {
     res.status(500).type("text/plain").send("temporarily unavailable");
   }
@@ -9237,10 +9229,9 @@ app.get("/mpp-marketplace", (_req, res) => {
 // free, unpaywalled, same cache window). The index carries each verified
 // seller's LIVE payment offers (method/recipient/currency/chain) as probed.
 app.get("/api/mpp-index", (_req, res) => {
-  const snap = mppIndexSnapshot();
+  const snap = mppIndexServed();
   res.set("Cache-Control", "public, max-age=120");
-  // Seller text is screened at serve time (screenMppSellerForServe).
-  res.json({ ...snap, sellers: (snap.sellers || []).map(screenMppSellerForServe), generatedAt: new Date(snap.generatedAt).toISOString() });
+  res.json({ ...snap, generatedAt: new Date(snap.generatedAt).toISOString() });
 });
 // Solana SPL leaderboard: settled USDC per seller payTo (calls, USDC settled,
 // distinct buyers over ?window=24h|7d|30d, default 7d), aggregates only, never
@@ -9250,7 +9241,7 @@ app.get("/api/solana-leaderboard", (req, res) => {
   const elevated = operatorView(req, res);
   const top = Math.min(Math.max(parseInt(req.query.top, 10) || 50, 1), elevated ? 1000 : 200);
   if (!elevated) res.set("Cache-Control", "public, max-age=120, stale-while-revalidate=600");
-  res.json({ ...snap, top, rows: snap.rows.slice(0, top), truncatedList: snap.rows.length > top });
+  res.json({ ...snap, top, rows: snap.rows.slice(0, top).map(serveSellerRow), truncatedList: snap.rows.length > top });
 });
 app.get("/api/mpp-leaderboard", (_req, res) => {
   const lb = mppLeaderboardSnapshot();
@@ -9359,13 +9350,10 @@ app.get("/api/index", (req, res) => {
   // and removes a way to be quietly wrong.
   const perPage = pageSizeOf(req.query.limit, req.query.perPage);
   const page = Math.max(parseInt(req.query.page, 10) || 0, 0);
-  // A third-party seller's own name is cleaned and capped at serve time,
-  // memoized on the snapshot row (servedSellerNameOn); the snapshot itself, and
-  // every page that renders from it, keep the name as written.
+  // The snapshot holds each seller's name and homepage in their served form.
   const slice = sellers.slice(page * perPage, page * perPage + perPage).map((row) => {
     const { history, ...rest } = row;
-    if (rest.local) return rest;
-    return withDispatchFields("displayName" in rest ? { ...rest, displayName: servedSellerNameOn(row, rest.displayName, rest.origin, "displayName") } : rest);
+    return rest.local ? rest : withDispatchFields(rest);
   });
   // PAGE IS ZERO-BASED, and the envelope has to SAY so. It shipped saying
   // `pages: 17` next to "Use ?page=N" with no base named, and the obvious
@@ -9909,7 +9897,7 @@ app.get("/api/leaderboard", (req, res) => {
     sortServed,
     windowRequested,
     windowServed: snap.windowLabel || "24h",
-    leaderboard: board.slice(0, top),
+    leaderboard: board.slice(0, top).map(serveSellerRow),
     // `totalSellers` counted the UNFILTERED board while `leaderboard` was the
     // filtered one, so on the default include=external a consumer comparing
     // "rows I got" against "rows there are" was comparing two populations and
@@ -10302,6 +10290,7 @@ mountAnswerShares(app, {
   baseUrl: BASE_URL, notFoundPage, rasterizeSvg,
   brand: { BRAND, BRAND_DEFS, BRAND_FONT_STYLE },
   priceOf: () => CATALOG["GET /api/answer"]?.price || "",
+  nameOf: () => CATALOG["GET /api/answer"]?.name || "",
 });
 // Operator takedown of one shared answer: its page, JSON and card answer 410
 // "removed" from then on. Body {"id": "<share id>", "note": "<why>"}.
@@ -11991,7 +11980,7 @@ if (!FREE_MODE) {
       return priceUsd ? { priceUsd, slug: def.slug, identityBound: isIdentityBoundRoute(def), paysThirdParty: paysThirdParty(def) } : null;
     // While receipts are signed, a final 200 is debited before its answer
     // ends, so the receipt names a landed debit (src/credits.js).
-    }, { settleBeforeEnd: () => gateMounted("receiptSigner"), grantOf: loopbackGrantOf }));
+    }, { settleBeforeEnd: () => gateMounted("receiptSigner"), grantOf: loopbackGrantOf, onCharge: noteGrantCharge }));
     markGateMounted("credits");
     console.log("Prepaid card credits enabled (Bearer a402_ keys)");
   }

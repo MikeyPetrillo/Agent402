@@ -6,7 +6,7 @@
 // playground (like CodePen/JSFiddle). Code runs entirely in the user's browser
 // and never reaches the server. The callTool wrapper authenticates via PoW.
 
-import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 
 const EXAMPLES = [
   {
@@ -64,8 +64,6 @@ export function sdkPlaygroundPage(baseUrl) {
 
   const extraCss = `
   .sp-wrap{max-width:1180px;margin:0 auto;padding:56px 30px 60px}
-  .sp-crumb{font-family:var(--font-mono);font-size:var(--fs-md);color:var(--faint);margin-bottom:1rem}
-  .sp-crumb a{color:var(--accent);text-decoration:none}
   .sp-title{font-family:var(--font-body);font-weight:800;font-size:var(--fs-5xl);line-height:.96;letter-spacing:-.03em;margin:0 0 .5rem}
   @media (max-width:600px){.sp-title{font-size:var(--fs-3xl)}}
   .sp-sub{color:var(--muted);margin:0 0 1.5rem;font-size:var(--fs-base)}
@@ -96,9 +94,10 @@ export function sdkPlaygroundPage(baseUrl) {
   .sp-note code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:.15rem .4rem;font-size:var(--fs-sm)}
   `;
 
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Playground", "/playground"], ["SDK Playground", "/sdk-playground"]]);
   const pageBody = `
 <div class="sp-wrap" data-base="${esc(baseUrl)}">
-<p class="sp-crumb"><a href="/">Home</a> &rsaquo; <a href="/playground">Playground</a> &rsaquo; SDK</p>
+${crumbs.nav}
 <h1 class="sp-title">SDK Playground</h1>
 <p class="sp-sub">Write code and run it against the live API. Proof-of-work handles payment automatically. Based on <a href="/docs/adapters">agent402-client</a>.</p>
 
@@ -136,6 +135,7 @@ ${ledgerFooterCompact()}
     baseUrl,
     activePath: "__none__",
     extraCss,
+    jsonLd: crumbs.ld,
     body: pageBody,
   });
 }

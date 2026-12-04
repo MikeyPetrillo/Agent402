@@ -877,6 +877,14 @@ export function tempoChallengeNotOurs(ch, { secretKey, realm, now = Date.now() }
   return null;
 }
 
+/** The address a settled charge paid: the recipient of its own challenge,
+ *  which the binding check held to our Tempo payTo and the settled transfer
+ *  was matched against. Lowercased; null when absent. */
+const paidToOfChallenge = (ch) => {
+  const to = ch?.request?.recipient;
+  return typeof to === "string" && to ? to.toLowerCase() : null;
+};
+
 /** The transfer a PUSH credential names, only when it paid THIS server: the
  *  challenge is one we issued (tempoChallengeNotOurs), and the chain shows a
  *  TransferWithMemo to our Tempo payTo, in a currency we offer, bound to that
@@ -2704,6 +2712,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
         });
         settleReplay();
         req.tempoSettled = true;
+        req.mppTempoPaidTo = paidToOfChallenge(binding.challenge);
         // A handler refusal from here on is a charge on a claimed transfer:
         // its "not charged" sentence is restated for this payer at send.
         installPushRefusalBody(req, res);
@@ -2939,6 +2948,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
       // involvement), so without this it would fall through that code's
       // default and get mislabeled as plain x402.
       req.tempoSettled = true;
+      req.mppTempoPaidTo = paidToOfChallenge(binding.challenge);
       try {
         replay();
       } catch (err) {

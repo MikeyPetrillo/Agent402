@@ -133,8 +133,19 @@ function extraForms(base, forms, spacedFrom = base, leetHint = null) {
   }
   return leetHint ? forms.filter((f) => (f === base ? baseMay : leetHint.test(f))) : forms;
 }
+// Numeric character references, read in one pass as a renderer reads them.
+const CHAR_REF = /&#(?:x0*([0-9a-f]{1,6})|0*([0-9]{1,7}));?/gi;
+const decodeCharRefs = (text) => text.replace(CHAR_REF, (m, hex, dec) => {
+  const n = hex ? parseInt(hex, 16) : Number(dec);
+  return n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : " ";
+});
 function injectionForms(text, leetHint = null) {
   const raw = String(text || "");
+  const forms = formsOf(raw, leetHint);
+  const read = raw.includes("&#") ? decodeCharRefs(raw) : raw;
+  return read === raw ? forms : forms.concat(formsOf(read, leetHint));
+}
+function formsOf(raw, leetHint) {
   if (PLAIN_LISTING.test(raw) && !MARKUP_CHARS.test(raw) && !raw.includes("](")) {
     const lower = raw.toLowerCase();
     if (!/[\t\n\r]| {2}/.test(lower)) return extraForms(lower, [lower], lower, leetHint);

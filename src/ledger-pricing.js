@@ -100,7 +100,7 @@ export function ledgerPricingPage(baseUrl, catalog) {
     name: "Agent402 Pricing",
     url: canonical,
     description,
-    isPartOf: { "@type": "WebSite", name: "Agent402.Tools", url: baseUrl + "/" },
+    isPartOf: { "@id": `${baseUrl}/#website` },
   };
 
   const body = `

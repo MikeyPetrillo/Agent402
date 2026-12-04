@@ -2,7 +2,7 @@ import { getWalletHtml } from "./get-a-wallet.js";
 import { siteOrgRef } from "./site-org.js";
 import { fitTitle, META_TITLE_MAX, firstFit } from "./seo-meta.js";
 import { routingProofSentence } from "./routing-proof.js";
-import { ledgerShell, ledgerFooterCompact, esc, decideLive, breadcrumbTrail, wrapCodeBlocks } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, decideLive, breadcrumbTrail, wrapCodeBlocks, HOME_CRUMB } from "./ledger-chrome.js";
 import { powCostPhrase } from "./pow.js";
 
 import { REPO_URL } from "./repo-link.js";
@@ -42,7 +42,7 @@ export const BLOG_POSTS = [
 <h2>Paying from your agent</h2>
 
 <ul>
-  <li><strong>MCP:</strong> <code>npx -y agent402-mcp@0.19.2</code> gives Claude, Cursor or any MCP client the catalog with a wallet. Set <code>AGENT402_NETWORKS=arc</code> and it pays the Arc offer.</li>
+  <li><strong>MCP:</strong> <code>npx -y agent402-mcp@0.19.3</code> gives Claude, Cursor or any MCP client the catalog with a wallet. Set <code>AGENT402_NETWORKS=arc</code> and it pays the Arc offer.</li>
   <li><strong>SDK:</strong> <code>agent402-client</code> wraps <code>fetch</code>: it reads the 402, signs the offer on your chosen chain and retries. <code>arc</code> is a network name it accepts.</li>
   <li><strong>Any x402 client:</strong> the offer is a standard x402 v2 <code>exact</code> accept on <code>eip155:5042</code>, so a stock x402 client that signs EVM transfers pays it as is.</li>
 </ul>
@@ -376,7 +376,7 @@ export function blogIndex(baseUrl) {
     name: pageTitle,
     description: pageDesc,
     url: canonical,
-    isPartOf: { "@type": "WebSite", url: baseUrl },
+    isPartOf: { "@id": `${baseUrl}/#website` },
     blogPost: BLOG_POSTS.map((p) => ({
       "@type": "BlogPosting",
       headline: p.title,
@@ -416,7 +416,9 @@ export function blogIndex(baseUrl) {
 @media(max-width:600px){.bl-wrap h1{font-size:var(--fs-3xl);}}
 `;
 
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Blog", "/blog"]]);
   const body = `<div class="bl-wrap">
+  ${crumbs.nav}
   <section>
   <div class="bl-eyebrow">$ GET /blog</div>
   <h1>Blog</h1>
@@ -431,7 +433,7 @@ ${cards}
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title: pageTitle, description: pageDesc, canonical, baseUrl, activePath: "__none__", jsonLd, extraCss, body });
+  return ledgerShell({ title: pageTitle, description: pageDesc, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss, body });
 }
 
 export function blogPost(baseUrl, slug) {
@@ -442,7 +444,7 @@ export function blogPost(baseUrl, slug) {
   // The blog suffix rides only when the whole title fits the search bar.
   const pageTitle = fitTitle([`${post.title} - Agent402 Blog`, post.title], META_TITLE_MAX);
 
-  const crumbs = breadcrumbTrail(baseUrl, [["Home", "/"], ["Blog", "/blog"], [post.title, `/blog/${post.slug}`]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Blog", "/blog"], [post.title, `/blog/${post.slug}`]]);
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "BlogPosting",

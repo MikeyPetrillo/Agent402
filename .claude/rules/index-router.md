@@ -453,6 +453,12 @@ Loaded when an index, discovery, router or buyer file is read.
   Its phrase rules are a mitigation; the primary defense is each prompt's own rule that seller
   text is quoted data, never instructions. A paraphrase the rules miss is expected: add it to
   `scripts/redteam-corpus.json` and extend the rule, rather than treat each one as a blocker.
+- **Seller text as served:** `src/listing-text.js` (a byte-identical copy ships in `mcp/`). A stored row
+  keeps the seller's own text; a public reader serves its served form and screens nothing itself:
+  `serveSellerRow` for a leaderboard row or a seller named on one (after the cut to the rows shown),
+  `screenListingForServe` for a tool row, `indexSnapshot` and `mppIndexServed` already hold it. The text
+  judged is the text served. `scripts/test-seller-text-readers.js` puts hostile sellers in every store and
+  reads every public GET route in the source, so a new reader that serves one raw fails there.
 - **Per-tool reliability:** `src/tool-reliability.js` serves `/api/reliability/tools`: per catalog
   route over `TOOL_RELIABILITY_WINDOW_HOURS` (168), a measured share once a route has
   `TOOL_RELIABILITY_MIN_SAMPLE` (20) calls, else "not enough data"; never a call count or a ranking

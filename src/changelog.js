@@ -1,4 +1,4 @@
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 import { upstreamKeyEnabled } from "./upstream-key.js";
 import { stockToolServed } from "./tools/stock-provider.js";
@@ -12,7 +12,6 @@ import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
 import { offerSigningEnabled } from "./offer-signing.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
-import { weatherCardProductsEnabled } from "./weather-card-switch.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { heicDecodeEnabled } from "./heic-switch.js";
@@ -30,6 +29,10 @@ import { tempoGasSponsorConfig, chargeSponsorAccount } from "./tempo-charge-spon
 import { settleFirstCopyOn, SETTLE_FIRST_TEXT, SETTLE_FIRST_MARK } from "./settle-first-copy.js";
 import { lifetimeMs as priceWebhookLifetimeMs, maxPerRegistrant as priceWebhookMaxPerRegistrant } from "./price-webhooks.js";
 import { REVISIT_CAP_MS, DAILY_BUDGET, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, REQUEST_LOG_KEEP_MS, revisitIntervalMs, probeShareLabel } from "./seller-load.js";
+
+// An entry about an offer that was removed before any server here sold it: kept
+// as CHANGELOG.md records it, shown nowhere.
+export const noLongerOffered = () => false;
 
 // A timer figure as an entry prints it, read from the module that runs it.
 const mins = (ms) => { const n = Math.round(ms / 60_000); return n === 1 ? "a minute" : `${n} minutes`; };
@@ -68,6 +71,25 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the feed show it only while that function reads true (CHANGELOG.md scopes
 // the same item to a server that sets the switch).
 const ENTRIES = [
+  {
+    date: "2026-12-04",
+    title: "Credits answers say what was charged",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, each answer paid from credits at /mcp/credits says what was charged and links to the balance page.",
+    ],
+  },
+  {
+    date: "2026-12-04",
+    title: "Who a receipt paid, and steadier lists",
+    items: [
+      "Payments: Signed receipts name the address paid (`payTo`) for wallet payments, and agent402-client 0.13.1 and agent402-receipt-verify 0.1.2 type it.",
+      "Discovery: Seller-written names, addresses and descriptions are checked once and served the same way on every public list.",
+      "Tools: `flood-outlook` and `climate-risk-report` rate a river by its median forecast and report the highest model run on its own.",
+      "Site: Every breadcrumb starts at Home, the docs, blog, guides, reports, integrations and changelog pages have one, and the setup steps match Claude's current buttons.",
+      "Packages: agent402-mcp 0.19.3 applies the same seller checks.",
+    ],
+  },
   {
     date: "2026-12-04",
     title: "Image limits and seller text",
@@ -156,9 +178,9 @@ const ENTRIES = [
   {
     date: "2026-12-02",
     title: "Site climate report and weather watch",
-    shownWhen: weatherCardProductsEnabled,
+    shownWhen: noLongerOffered,
     items: [
-      "Reports: On a server that sets `WEATHER_CARD_PRODUCTS=on`, the site climate risk report is sold by card on /reports, and a weather watch monitor on /monitors reads the forecast once a day and mails a report for each new day that meets the place and rule it was set up with.",
+      "Reports: On a server that set `WEATHER_CARD_PRODUCTS=on` (removed in v2.23.0), the site climate risk report was sold by card on /reports, and a weather watch monitor on /monitors read the forecast once a day and mailed a report for each new day that met its place and rule.",
     ],
   },
   {
@@ -3090,7 +3112,7 @@ export function changelogPage(baseUrl) {
     name: title,
     description,
     url: canonical,
-    isPartOf: { "@type": "WebSite", url: baseUrl },
+    isPartOf: { "@id": `${baseUrl}/#website` },
   };
 
   const { recent, older } = changelogSplit();
@@ -3099,7 +3121,9 @@ export function changelogPage(baseUrl) {
     ? `<p class="cl-more">These are the ${recent.length} most recent entries. The ${older.length} older ones, back to ${esc(older[older.length - 1].date)}, are in the <a href="/changelog/archive">changelog archive</a>.</p>`
     : "";
 
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Changelog", "/changelog"]]);
   const body = `<div class="cl-wrap">
+  ${crumbs.nav}
   <section>
   <div class="cl-eyebrow">$ GET /changelog</div>
   <h1>Changelog</h1>
@@ -3115,7 +3139,7 @@ ${timelineHtml}
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd, extraCss: CHANGELOG_CSS, body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: CHANGELOG_CSS, body });
 }
 
 /** Every entry older than the ones /changelog shows, by month, newest first. */
@@ -3131,7 +3155,7 @@ export function changelogArchivePage(baseUrl) {
     if (!m) months.push((m = { ym, entries: [] }));
     m.entries.push(e);
   }
-  const crumbs = breadcrumbTrail(baseUrl, [["Home", "/"], ["Changelog", "/changelog"], ["Archive", "/changelog/archive"]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Changelog", "/changelog"], ["Archive", "/changelog/archive"]]);
   const monthNav = months.length > 1
     ? `<ul class="cl-months" aria-label="Months">${months.map((m) => `<li><a href="#m-${m.ym}">${monthName(m.ym)}</a></li>`).join("")}</ul>`
     : "";
@@ -3151,7 +3175,7 @@ ${m.entries.map((e) => entryHtml(e, "h3")).join("\n")}
 ${sections}
 </div>
 ${ledgerFooterCompact()}`;
-  const jsonLd = [{ "@context": "https://schema.org", "@type": "WebPage", name: title, description, url: canonical, isPartOf: { "@type": "WebSite", url: baseUrl } }, crumbs.ld];
+  const jsonLd = [{ "@context": "https://schema.org", "@type": "WebPage", name: title, description, url: canonical, isPartOf: { "@id": `${baseUrl}/#website` } }, crumbs.ld];
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd, extraCss: CHANGELOG_CSS, body });
 }
 import { ERC8004_AGENT_ID } from "./tools/a2a-card.js";

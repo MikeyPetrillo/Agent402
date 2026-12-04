@@ -50,7 +50,7 @@ import { createPublicClient, custom } from "viem";
 import { mainnet } from "viem/chains";
 import { normalize as normalizeEns } from "viem/ens";
 import { notChargedHere } from "../not-charged.js";
-import { screenSellerNameForServe, screenSellerUrlForServe } from "../listing-text.js";
+import { serveSellerRow, sellerRowMarker } from "../listing-text.js";
 
 // ENS (Ethereum mainnet) forward resolution goes through ENS's universal
 // resolver, the path current clients use: a name whose records moved off the
@@ -293,25 +293,26 @@ export const X402_TOOLS = [
         const usdSettled = +(Number(r.totalUsd) || 0).toFixed(2);
         const calls = Number(r.callsSettled) || 0;
         const buyers = Number(r.uniqueBuyers) || 0;
-        // Seller-written text: screened as sellers.list serves it.
-        const host = String(r.homepage || "").replace(/^https?:\/\//, "") || null;
-        const named = isSelf(r) ? { name: r.name || host, marker: {} } : screenSellerNameForServe(r.name || host, host);
         return {
-          provider: named.name, ...named.marker,
+          row: r, // served below, for the rows the answer keeps
           usdSettled, calls, buyers,
           callsPerBuyer: buyers ? Math.round(calls / buyers) : calls, // intensity; noisy when buyers is tiny
-          homepage: screenSellerUrlForServe(r.homepage),
           ...(isSelf(r) ? { isSelf: true } : {}),
         };
       });
       const ranked = rows.sort((a, b) => SORTS[sort](b) - SORTS[sort](a) || b.usdSettled - a.usdSettled);
-      const topProviders = ranked.slice(0, top).map((r, idx) => ({ rank: idx + 1, ...r }));
+      // Seller-written text in its served form (serveSellerRow).
+      const provider = ({ row, usdSettled, calls, buyers, callsPerBuyer, ...rest }) => {
+        const s = serveSellerRow({ ...row, name: row.name || String(row.homepage || "").replace(/^https?:\/\//, "") || null });
+        return { provider: s.name, ...sellerRowMarker(s), usdSettled, calls, buyers, callsPerBuyer, homepage: s.homepage ?? null, ...rest };
+      };
+      const topProviders = ranked.slice(0, top).map((r, idx) => ({ rank: idx + 1, ...provider(r) }));
       // Always surface Agent402: if our row ranks outside the top-N on this lens,
       // append it at its TRUE rank (not a faked position) so the caller can always
       // see where we stand, whatever the sort or top value.
       if (!topProviders.some((r) => r.isSelf)) {
         const selfIdx = ranked.findIndex((r) => r.isSelf);
-        if (selfIdx >= 0) topProviders.push({ rank: selfIdx + 1, outsideTop: true, ...ranked[selfIdx] });
+        if (selfIdx >= 0) topProviders.push({ rank: selfIdx + 1, outsideTop: true, ...provider(ranked[selfIdx]) });
       }
       const market = await ecosystemMarket({ limit: 12 });
       return {
@@ -850,7 +851,7 @@ export function computeTrending(snap, input = {}, { selfWallet = "", history = [
     include,
     limit,
     totalSellers: rows.length,
-    sellers: rows.slice(0, limit).map((r, i2) => ({ rank: i2 + 1, ...r })),
+    sellers: rows.slice(0, limit).map((r, i2) => ({ rank: i2 + 1, ...serveSellerRow(r) })),
     wow: baseline
       ? { available: true, comparedTo: baseline.day, note: "deltaVsPrevWeek compares this window's aggregates to the persisted snapshot from ~7 days ago" }
       : { available: false, note: "no persisted snapshot ~7 days old yet - week-over-week deltas activate automatically as history accrues" },

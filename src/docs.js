@@ -12,7 +12,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { marked } from "./tools/markdown-render.js"; // the one renderer configuration
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, wrapCodeBlocks } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, wrapCodeBlocks, HOME_CRUMB } from "./ledger-chrome.js";
 import { sentenceFit } from "./seo-meta.js";
 import { REPO_SLUG } from "./repo-link.js";
 import { getWalletHtml } from "./get-a-wallet.js";
@@ -328,7 +328,7 @@ export const DOCS_SEARCH_SCRIPT = `<script src="/js/docs-sidebar.js"></script>`;
 function shell(baseUrl, title, description, path, body, currentSlug) {
   const extraCss = DOCS_LAYOUT_CSS;
   // One trail: the visible links above the article and the BreadcrumbList.
-  const crumbs = breadcrumbTrail(baseUrl, [["Home", "/"], ["Docs", "/docs"], ...(path === "/docs" ? [] : [[title, path]])]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Docs", "/docs"], ...(path === "/docs" ? [] : [[title, path]])]);
 
   const pageBody = `
   <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">

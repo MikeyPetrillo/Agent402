@@ -11,7 +11,7 @@
 // floors, javascript: href neutralization, testnet exclusion, >12-seller
 // compact roster, per-seller activity switching via ?seller=.
 import { fitTitle, META_TITLE_MAX } from "./seo-meta.js";
-import { ledgerShell, ledgerFooterCompact, decideLive, esc, safeHref, breadcrumbNavFromLd, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, decideLive, esc, safeHref, breadcrumbNavFromLd, codeBlock, breadcrumbLd, HOME_CRUMB } from "./ledger-chrome.js";
 import { x402RailsFor, RAILS } from "./rails.js";
 import { noSignupSentence } from "./credits-sales.js";
 import { onGatedRailOffered } from "./gated-rails.js";
@@ -979,15 +979,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
         itemListElement: { "@type": "AggregateOffer", priceCurrency: "USD", lowPrice: String(low), highPrice: String(high), offerCount: tools.length },
       },
     },
-    {
-      "@context": "https://schema.org",
-      "@type": "BreadcrumbList",
-      itemListElement: [
-        { "@type": "ListItem", position: 1, name: "Home", item: `${baseUrl}/` },
-        { "@type": "ListItem", position: 2, name: "Marketplace", item: `${baseUrl}/marketplace` },
-        { "@type": "ListItem", position: 3, name: C.chainName, item: `${baseUrl}/${chainKey}` },
-      ],
-    },
+    breadcrumbLd(baseUrl, [HOME_CRUMB, ["Marketplace", "/marketplace"], [C.chainName, `/${chainKey}`]]),
   ];
 
   const formHtml = `
@@ -1596,14 +1588,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
         numberOfItems: rosterSellers.length,
       },
     },
-    {
-      "@context": "https://schema.org",
-      "@type": "BreadcrumbList",
-      itemListElement: [
-        { "@type": "ListItem", position: 1, name: "Home", item: `${baseUrl}/` },
-        { "@type": "ListItem", position: 2, name: "Marketplace", item: `${baseUrl}/marketplace` },
-      ],
-    },
+    breadcrumbLd(baseUrl, [HOME_CRUMB, ["Marketplace", "/marketplace"]]),
     {
       "@context": "https://schema.org",
       "@type": "Dataset",

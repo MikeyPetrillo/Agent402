@@ -1458,7 +1458,7 @@ let liveSubId = null, liveHeader = null, liveToken = null, liveBuyer = null;
   const first = act.signedReceipts?.[0];
   ok(act.signedReceipts?.length === 1 && typeof first.receipt === "string" && typeof first.statement === "string", "activation: the first period's signed receipt is on the subscribe answer with its period statement");
   const v = verifyReceipt(first.receipt, { keys: keys.keys, responseBody: first.statement, request: { method: "POST", path: SUBSCRIPTION_RECEIPT_PATHS["mpp-subscription"], body: { product: "domain-monitor", target: "rcpt.example.com", subscription: act.subId } } });
-  ok(v.valid === true && v.record.rail === "mpp-subscription" && v.record.settlement === "0xactivation" && v.record.network === "eip155:4217" && v.record.priceUsd === "5" && v.record.payer === cred.account.address.toLowerCase(), `activation receipt verifies over the statement and the subscribe call, naming rail, transfer, network, amount and payer (${v.reason})`);
+  ok(v.valid === true && v.record.rail === "mpp-subscription" && v.record.settlement === "0xactivation" && v.record.network === "eip155:4217" && v.record.priceUsd === "5" && v.record.payer === cred.account.address.toLowerCase() && v.record.payTo === RECIPIENT.toLowerCase(), `activation receipt verifies over the statement and the subscribe call, naming rail, transfer, network, amount and payer (${v.reason})`);
   ok(JSON.parse(first.statement).period === "0" && JSON.parse(first.statement).subscription === act.subId, "the statement names the subscription and period 0");
   ok(h.engine.publicView(h.engine.get(act.subId)).signedReceipts.length === 1, "the status view shows the kept receipt");
   // A renewal that fails signs nothing.

@@ -2,7 +2,7 @@
 // live OpenAPI spec. Lets developers browse endpoints, see schemas, and try
 // tools via the playground's PoW solver.
 
-import { ledgerShell, ledgerFooterCompact, breadcrumbTrail } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 
 export function apiExplorerPage(baseUrl) {
   const canonical = `${baseUrl}/docs/api/explorer`;
@@ -40,7 +40,7 @@ export function apiExplorerPage(baseUrl) {
 @media(max-width:640px){.ae-ep-name{display:none}}
 `;
 
-  const crumbs = breadcrumbTrail(baseUrl, [["Home", "/"], ["Docs", "/docs"], ["API Explorer", "/docs/api/explorer"]]);
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Docs", "/docs"], ["API Explorer", "/docs/api/explorer"]]);
   const body = `
 <div class="ae-wrap">
 ${crumbs.nav}

@@ -7,7 +7,7 @@ import { stripHiddenCharacters, quotedCallerText } from "./hidden-chars.js";
 import { RAILS_PAREN, RAILS_OR, RAILS } from "./rails.js";
 import { gatewayOfferPublic, gatewayOfferNetworkNames } from "./gateway-nanopayments.js";
 import { inputDepthRefusal } from "./handler-input.js";
-import { runAsRouteCall } from "./not-charged.js";
+import { NOT_CHARGED, runAsRouteCall } from "./not-charged.js";
 import { runAsCallerOf } from "./dispatch-caller.js";
 // The report/monitor ladder, DERIVED from the same tables that sell them.
 // No cycle: report-tiers is a leaf over the kit tier tables, and neither
@@ -68,8 +68,8 @@ import { applySynonyms } from "./find-synonyms.js";
 import { buildPlanSketch } from "./plan-sketch.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { boundAnswer, withAnswerBound, mcpMaxAnswerBytes } from "./mcp-answer-bound.js";
-import { routableSellerSummaries, screenSellerNameOn } from "./x402-index.js";
-import { screenSellerUrlForServe, joinSellerNamesForServe } from "./listing-text.js";
+import { routableSellerSummaries } from "./x402-index.js";
+import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe } from "./listing-text.js";
 import { logSafe } from "./log-safe.js";
 import { withoutPaymentRequired } from "./payment-required-body.js";
 import { recordWish } from "./wish.js";
@@ -119,6 +119,28 @@ export function withSignedReceipt(out, r) {
   // result names it, where GET answers the same signed receipt.
   if (typeof url === "string" && /^https?:\/\/[^\s]+\/api\/receipt\/[A-Za-z0-9_.:%-]+$/.test(url)) return { ...out, _meta: { ...meta, [MCP_RECEIPT_URL_META]: url } };
   return out;
+}
+// How long a finished call waits for the credits gate to say what it took. The
+// debit lands before the answer ends while receipts are signed, else as it
+// ends; a debit still being retried past this is not put in figures.
+const CHARGE_WAIT_MS = 1_000;
+const exactUsd = (micro) => `$${(micro / 1e6).toFixed(6).replace(/(\.\d\d\d*?)0+$/, "$1")}`;
+/** The line a credits-paid answer ends with, from what the gate took
+ *  (micro-dollars), or null when it has not said. No balance is stated: the
+ *  sign-in page promises that a connected app cannot read it. */
+export function creditsChargeLine(chargedMicro, baseUrl) {
+  const page = `${baseUrl}/credits/account`;
+  if (!Number.isFinite(chargedMicro)) return `Paid from your credits. The charge is on your balance page: ${page}`;
+  return chargedMicro > 0 ? `Charged ${exactUsd(chargedMicro)} from your credits. Your balance: ${page}` : NOT_CHARGED;
+}
+/** A credits-paid result with that line as its last text block. The tool's own
+ *  structuredContent is left as it was; only catalog.call's envelope (`envelope`)
+ *  names the charge beside it, for a host that reads the fields alone. */
+export function withCreditsCharge(out, line, { envelope = false } = {}) {
+  return {
+    ...out, content: [...out.content, { type: "text", text: line }],
+    ...(envelope && out.structuredContent ? { structuredContent: { ...out.structuredContent, charge: line } } : {}),
+  };
 }
 /** The `_meta` key a paid result whose answer was streamed names its kept
  *  receipt's address under (GET answers the signed receipt). */
@@ -1246,9 +1268,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       }
       const idempotencyKey = reqParams?._meta?.["org.agent402/idempotency-key"];
       const callId = openLoopbackCall();
+      let noteCharge = null;
+      const charge = new Promise((resolve) => { noteCharge = resolve; });
       let r;
       try {
-        r = await creditsLoopback({ def, params, ip, signal, idempotencyKey, timeoutMs: PAID_LOOPBACK_TIMEOUT_MS, heartbeatToken, callId, grantHandle: openGrantHandle(grant) });
+        r = await creditsLoopback({ def, params, ip, signal, idempotencyKey, timeoutMs: PAID_LOOPBACK_TIMEOUT_MS, heartbeatToken, callId, grantHandle: openGrantHandle(grant, { onCharge: noteCharge }) });
         closeLoopbackCall(callId);
       } catch (err) {
         const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
@@ -1265,10 +1289,18 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         const detail = r.json ? JSON.stringify(withoutPaymentRequired(r.json)) : String(r.text || "").slice(0, 500);
         return { content: [{ type: "text", text: `Agent402 (${def.slug}) HTTP ${r.status} - not charged: ${detail}` }], isError: true };
       }
-      if (r.bytes) return withSignedReceipt(mcpBinaryResult({ slug: def.slug, bytes: r.bytes, contentType: r.contentType, headers: r.headers }), r);
+      let chargeTimer = null;
+      const taken = await Promise.race([charge, new Promise((resolve) => { chargeTimer = setTimeout(resolve, CHARGE_WAIT_MS, null); })]);
+      clearTimeout(chargeTimer);
+      return withSignedReceipt(withCreditsCharge(answerOf(def, isNamed, r), creditsChargeLine(taken?.chargedMicro ?? NaN, baseUrl), { envelope: !isNamed }), r);
+    }
+
+    /** A served loopback answer as a tool result. */
+    function answerOf(def, isNamed, r) {
+      if (r.bytes) return mcpBinaryResult({ slug: def.slug, bytes: r.bytes, contentType: r.contentType, headers: r.headers });
       const result = r.json !== undefined ? r.json : { text: r.text };
-      if (isNamed) return withSignedReceipt(mcpJsonResult(result), r);
-      return withSignedReceipt({ content: [{ type: "text", text: JSON.stringify(result, null, 2) }], structuredContent: { slug: def.slug, result } }, r);
+      if (isNamed) return mcpJsonResult(result);
+      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], structuredContent: { slug: def.slug, result } };
     }
 
     /** The params a paid call replays (flagship: args IS params; catalog.call:
@@ -1988,14 +2020,15 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // Seller-written names are cleaned and capped at serve time, and a
           // name that trips the listing screen is replaced and marked.
           const rows = board.map((r, i) => {
-            const named = r.self ? null : joinSellerNamesForServe((r.sellers || []).map((s) => screenSellerNameOn(s, s?.name, String(s?.url || "").replace(/^https?:\/\//, "") || null)));
+            const sellers = (r.sellers || []).map(serveSellerRow);
+            const named = r.self ? null : joinSellerNamesForServe(sellers);
             return {
             rank: i + 1,
             name: r.self ? "this host" : named.name || "unnamed recipient",
             ...(named ? named.marker : {}),
             network: "eip155:4217",
             wallet: r.recipient,
-            homepage: screenSellerUrlForServe(r.sellers?.[0]?.url),
+            homepage: sellers[0]?.url ?? null,
             transfersWindow: r.transfers,
             transfers7d: r.d7?.transfers || 0,
             transfers30d: r.d30?.transfers || 0,
@@ -2043,14 +2076,14 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             const isSelf = self && (r.wallet || "").toLowerCase() === self;
             // Seller-written name: cleaned and capped at serve time, replaced
             // and marked when it trips the listing screen.
-            const named = isSelf ? { name: r.name, marker: {} } : screenSellerNameOn(r, r.name, String(r.homepage || "").replace(/^https?:\/\//, "") || null);
+            const s = serveSellerRow(r);
             return {
               rank: r.rank,
-              name: named.name,
-              ...named.marker,
+              name: isSelf ? r.name : s.name,
+              ...(isSelf ? {} : sellerRowMarker(s)),
               network: r.network,
               wallet: r.wallet,
-              homepage: screenSellerUrlForServe(r.homepage),
+              homepage: s.homepage ?? null,
               callsSettled: r.callsSettled || 0,
               totalUsd: Math.round((r.totalUsd || 0) * 10000) / 10000,
               uniqueBuyers: r.uniqueBuyers || 0,

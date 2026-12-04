@@ -2,7 +2,7 @@
 // and how to reach the right mailbox. The maintainer is always the company,
 // never a person (house rule), and every claim links to the surface that
 // shows it.
-import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { fitTitle } from "./seo-meta.js";
 import { HUMAN_PRODUCTS } from "./human-checkout.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
@@ -83,10 +83,11 @@ export function companyPage(baseUrl) {
     <div class="co-links" style="display:flex;gap:18px;flex-wrap:wrap;"><a href="${OFFICIAL_DATA_PATH}" style="display:inline-flex;align-items:flex-end;min-height:24px;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:1px;">The list as data →</a></div></div>
   </div>
 </section>`;
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Company", "/company"]]);
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;"><a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">company</span></nav>
+    ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 18px;color:var(--ink);max-width:900px;text-wrap:balance;">Havok Holdings LLC, the company behind Agent402.</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">Agent402.Tools, the payment and trust layer for agentic commerce, is built and operated by <a href="https://havok.holdings" rel="noopener" style="color:var(--ink);">${LEGAL_ENTITY_NAME}</a> (formerly ${FORMER_LEGAL_NAME}), a North Carolina company. We run the hosted service at agent402.tools, publish the server under AGPL-3.0 and the client packages under MIT, and settle paid calls on public blockchains, or by card through Stripe.</p>
   </div>
@@ -127,7 +128,7 @@ ${OFFICIAL_LIST_CSS}
 @media (max-width:600px){.co-contacts tr{display:block;padding:6px 0}.co-contacts th,.co-contacts td{display:block;padding:0}}`;
   const jsonLd = [
     { "@type": "Organization", "@id": `${baseUrl}/#org`, name: "Havok Holdings LLC", legalName: LEGAL_ENTITY_NAME, alternateName: FORMER_LEGAL_NAME, duns: "142233542", foundingLocation: { "@type": "Place", address: { "@type": "PostalAddress", addressRegion: "NC", addressCountry: "US" } }, url: "https://havok.holdings", sameAs: ["https://havok.holdings", ...ORG_SAME_AS], brand: { "@type": "Brand", name: "Agent402", alternateName: "Agent402.Tools", url: baseUrl }, contactPoint: [{ "@type": "ContactPoint", contactType: "customer support", email: op, telephone: COMPANY_PHONE.tel }, { "@type": "ContactPoint", contactType: "security", email: sec }, { "@type": "ContactPoint", contactType: "billing support", email: op }, { "@type": "ContactPoint", contactType: "investor relations", email: co }, { "@type": "ContactPoint", contactType: "partnerships", email: co }], telephone: COMPANY_PHONE.tel },
-    { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` }, { "@type": "ListItem", position: 2, name: "Company", item: canonical }] },
+    crumbs.ld,
   ];
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "/company", extraCss, jsonLd, body });
 }

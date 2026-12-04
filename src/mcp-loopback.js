@@ -82,8 +82,8 @@ export function isMcpLoopback(req) {
   const grantH = headers ? headers[MCP_GRANT_HEADER] : undefined;
   if (grantH !== undefined) {
     if (genuine && typeof grantH === "string" && GRANT_RE.test(grantH.trim())) {
-      const g = takeGrantHandle(grantH.trim());
-      if (g) grantOfReq.set(req, g);
+      const e = takeGrantHandle(grantH.trim());
+      if (e) { grantOfReq.set(req, e.grant); if (e.onCharge) chargeSinkOf.set(req, e.onCharge); }
     }
     delete headers[MCP_GRANT_HEADER];
   }
@@ -100,17 +100,21 @@ export const MCP_GRANT_HEADER = "x-agent402-via-grant";
 const GRANT_RE = /^[0-9a-f]{48}$/;
 const GRANT_HANDLE_TTL_MS = 60_000;
 const GRANT_HANDLES_MAX = 5_000;
-const grantHandles = new Map(); // handle -> { at, grant }
+const grantHandles = new Map(); // handle -> { at, grant, onCharge }
 const grantOfReq = new WeakMap();
+const chargeSinkOf = new WeakMap(); // request -> the connector's onCharge (a genuine replay's only)
 function takeGrantHandle(h) {
   const e = grantHandles.get(h);
   grantHandles.delete(h);
-  return e && Date.now() - e.at < GRANT_HANDLE_TTL_MS ? e.grant : null;
+  return e && Date.now() - e.at < GRANT_HANDLE_TTL_MS ? e : null;
 }
-/** A handle for one paid replay under `grant` ({ id, keyId, capUsd }). */
-export function openGrantHandle(grant) {
+/** A handle for one paid replay under `grant` ({ id, keyId, capUsd }).
+ *  `onCharge({ chargedMicro })` hears what the credits gate took for that
+ *  replay, in this process and never over a header, so no caller can state a
+ *  charge and no answer carries one. */
+export function openGrantHandle(grant, { onCharge = null } = {}) {
   const h = randomBytes(24).toString("hex");
-  grantHandles.set(h, { at: Date.now(), grant: Object.freeze({ id: String(grant.id), keyId: String(grant.keyId), capUsd: Number(grant.capUsd) }) });
+  grantHandles.set(h, { at: Date.now(), grant: Object.freeze({ id: String(grant.id), keyId: String(grant.keyId), capUsd: Number(grant.capUsd) }), onCharge: typeof onCharge === "function" ? onCharge : null });
   const now = Date.now();
   for (const [k, e] of grantHandles) {
     if (grantHandles.size <= GRANT_HANDLES_MAX && now - e.at < GRANT_HANDLE_TTL_MS) break;
@@ -122,6 +126,15 @@ export function openGrantHandle(grant) {
 export function loopbackGrantOf(req) {
   if (!isMcpLoopback(req)) return null;
   return grantOfReq.get(req) || null;
+}
+
+/** The credits gate took `charge` ({ chargedMicro }) for this replay (0: the
+ *  hold went back). Told to the connector that opened the handle, once. */
+export function noteGrantCharge(req, charge) {
+  const sink = chargeSinkOf.get(req);
+  if (!sink) return;
+  chargeSinkOf.delete(req);
+  try { sink(charge); } catch { /* a notice never breaks a charge */ }
 }
 
 /** The task run's key on a genuine replay that names one, or null. */

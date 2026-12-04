@@ -38,7 +38,7 @@ const visible = (html) => {
   for (const el of doc.querySelectorAll("head, script, style")) el.remove();
   return (doc.body?.textContent || "").replace(/\s+/g, " ");
 };
-const main = (html) => { const v = visible(html); const a = v.indexOf("agent402 / integrations"); const b = v.indexOf("All integrations", a); return v.slice(a, b + "All integrations".length); };
+const main = (html) => { const v = visible(html); const a = v.indexOf("Home / Integrations"); const b = v.indexOf("All integrations", a); return v.slice(a, b + "All integrations".length); };
 const PLAIN = /^[a-zA-Z0-9_-]{1,113}$/; // the tool name rule Claude Managed Agents enforces
 
 // --- Part 1 -----------------------------------------------------------------

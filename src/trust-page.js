@@ -10,7 +10,7 @@
 // suites sit in a CI lane, and the alarm words are the ones the pagers read.
 import { siteOrgRef } from "./site-org.js";
 import { noAccountsSentence } from "./credits-sales.js";
-import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { repoUrl } from "./repo-link.js";
 import { backupKeepDays, backupUtcHour, backupStaleHours } from "./backup.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
@@ -106,7 +106,7 @@ export function trustPage(baseUrl) {
           step(`A settled x402 answer carries ${code("PAYMENT-RESPONSE")}: base64 JSON whose ${code("success")}, ${code("transaction")}, ${code("network")} and ${code("payer")} fields name the settlement. An MPP answer carries ${code("Payment-Receipt")}, whose ${code("reference")} names the payment.`),
           step(`Look up ${code("transaction")} on that network's block explorer: a stablecoin transfer from ${code("payer")} to the ${code("payTo")} the 402 named. A batched payment names its batch transfer instead.`),
           step(`Hash the exact bytes you received with sha256. To keep that digest beside the payment on chain, send the transaction to ${code("POST /api/attest")} from the paying EVM wallet; ${code("POST /api/receipts")} returns that wallet's settled calls with each transaction and response digest.`),
-          step(`Open ${link(CONFORMANCE_PATH, code(CONFORMANCE_PATH))}, find the row whose ${code("id")} names the rail and network you paid on, and read its ${code("receipt")}, ${code("settleAfterAnswer")} and ${code("refundOnChargedFailure")} cells. ${receiptsServed() ? `Where its ${code("signedReceipt")} cell reads true, the answer also carries ${code(RECEIPT_HEADER)}: a compact JWS this server signs over the route, the request, the sha256 of the answer, the price, the rail, the payer and the settlement, sent only after the payment settled. A streamed answer ends with a ${code(`: ${RECEIPT_SSE_COMMENT} <receipt>`)} server-sent comment line, which event-stream parsers skip, over every byte streamed before it (and an ${code(RECEIPT_HEADER)} trailer when you send ${code("TE: trailers")}); any streamed answer's head names ${code(RECEIPT_URL_HEADER)}, where ${code(`GET ${RECEIPT_FETCH_PATH}/<token>`)}, with the token that header names, answers the same receipt once it finished; a prepaid credits call's receipt names the key's id and its debit; a card-bought report's receipt is on its page and in its email; a monitor subscription gets one for each paid period, the first and every renewal, by card or over MPP, signed once the payment is final and shown with its period statement on the subscription's confirmation page or status link and in its monitor emails. Check it against the keys at ${link(RECEIPT_KEYS_PATH, code(RECEIPT_KEYS_PATH))}, or send it to ${code(`POST ${RECEIPT_VERIFY_PATH}`)} (free).${referralOffered() ? " A tool bought through a referral link carries no signed receipt from this server; the payment's transaction on chain is its record." : ""}` : `${code("signedReceipt")} reads false on every paid rail: the receipt is the settlement's own record, with no signature added by this server.`}`),
+          step(`Open ${link(CONFORMANCE_PATH, code(CONFORMANCE_PATH))}, find the row whose ${code("id")} names the rail and network you paid on, and read its ${code("receipt")}, ${code("settleAfterAnswer")} and ${code("refundOnChargedFailure")} cells. ${receiptsServed() ? `Where its ${code("signedReceipt")} cell reads true, the answer also carries ${code(RECEIPT_HEADER)}: a compact JWS this server signs over the route, the request, the sha256 of the answer, the price, the rail, the payer, the address paid and the settlement, sent only after the payment settled. A streamed answer ends with a ${code(`: ${RECEIPT_SSE_COMMENT} <receipt>`)} server-sent comment line, which event-stream parsers skip, over every byte streamed before it (and an ${code(RECEIPT_HEADER)} trailer when you send ${code("TE: trailers")}); any streamed answer's head names ${code(RECEIPT_URL_HEADER)}, where ${code(`GET ${RECEIPT_FETCH_PATH}/<token>`)}, with the token that header names, answers the same receipt once it finished; a prepaid credits call's receipt names the key's id and its debit; a card-bought report's receipt is on its page and in its email; a monitor subscription gets one for each paid period, the first and every renewal, by card or over MPP, signed once the payment is final and shown with its period statement on the subscription's confirmation page or status link and in its monitor emails. Check it against the keys at ${link(RECEIPT_KEYS_PATH, code(RECEIPT_KEYS_PATH))}, or send it to ${code(`POST ${RECEIPT_VERIFY_PATH}`)} (free).${referralOffered() ? " A tool bought through a referral link carries no signed receipt from this server; the payment's transaction on chain is its record." : ""}` : `${code("signedReceipt")} reads false on every paid rail: the receipt is the settlement's own record, with no signature added by this server.`}`),
         ].join("")}</ol></div>`,
         `A re-send with the same ${code("Idempotency-Key")}, credential, route and body within ${cacheMin} minutes replays the served JSON answer without a second charge. For an outside x402 seller the router buys from, ${code("/api/index?seller=<host>")} shows its crawl history, the live probe of its paywall and the router's verdict on paying it.`,
       ],
@@ -179,10 +179,11 @@ export function trustPage(baseUrl) {
       links: [["/security", "Security"], [repoUrl("security/advisories/new"), "Private advisory"], ["/.well-known/security.txt", "security.txt"]],
     },
   ];
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Trust", "/trust"]]);
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-bottom:22px;"><a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">trust</span></nav>
+    ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:.98;margin:0 0 18px;color:var(--ink);max-width:900px;">Trust at Agent402.</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">How to verify a paid call end to end, and how the hosted service handles data and incidents. Each statement links to the page, the live surface or the code that shows it.</p>
   </div>
@@ -204,7 +205,7 @@ ${ledgerFooterCompact()}`;
 .tr-table td{color:var(--muted);vertical-align:top;padding:10px 12px 10px 0;border-bottom:1px solid var(--hairline)}
 .tr-table td:first-child{color:var(--ink)}`;
   const jsonLd = [
-    { "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` }, { "@type": "ListItem", position: 2, name: "Trust", item: canonical }] },
+    crumbs.ld,
     { "@type": "WebPage", "@id": canonical, name: title, description, publisher: siteOrgRef(baseUrl) },
   ];
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "/trust", extraCss, jsonLd, body });

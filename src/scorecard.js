@@ -23,7 +23,7 @@
 // computation in flight at a time).
 import { explorerTxUrl, chainOf, lookupKeys } from "./refund-lookup.js";
 import { partialFields } from "./partial-answer.js";
-import { ledgerShell, ledgerFooterCompact, esc, fmtNum, breadcrumbTrail } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, fmtNum, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { columnChart, CHART_CSS } from "./svg-charts.js";
 
 export const SCORECARD_MONTHS = 7;
@@ -248,7 +248,7 @@ export function scorecardPage(baseUrl, body) {
   const description = "Outside paying wallets, repeat buyers, settled paid calls and USD by network, per UTC month, from our sales ledger. Our own wallets and test traffic are left out.";
   const months = [...(body?.months || [])].reverse();
   const asOf = body?.asOf ? `${body.asOf.slice(0, 16).replace("T", " ")} UTC` : "n/a";
-  const crumbs = breadcrumbTrail(baseUrl, [["Home", "/"], ["Buyer scorecard", "/scorecard"]], { style: "margin-bottom:22px;" });
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Buyer scorecard", "/scorecard"]], { style: "margin-bottom:22px;" });
   const page = `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">

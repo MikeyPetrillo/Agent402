@@ -16,7 +16,7 @@ import { firstFit } from "./seo-meta.js";
 // Copy that names a prepaid key as a way in reads the switch that sells it:
 // while sales are off, a key is something a buyer already holds.
 const PREPAID = creditsSalesEnabled() ? "a prepaid key" : "a prepaid key bought earlier";
-import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNavFromLd, codeBlock } from "./ledger-chrome.js";
+import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 
 const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -324,7 +324,7 @@ export const LEARN = [
     sections: [
       ["Two places payment can happen", [
         P(`The Model Context Protocol lets an assistant discover and call tools. It does not itself say how a tool gets paid for, so there are two practical patterns, and this server supports both.`),
-        `<ol><li><strong>A local MCP server pays underneath.</strong> The assistant talks to a stdio server on your machine (${C("npx -y agent402-mcp@0.19.2")}). When a tool call hits a 402, that server pays it with the key you configured and returns the result. The assistant never sees the payment.</li><li><strong>A hosted connector asks, and the client pays.</strong> The assistant talks to a remote MCP endpoint (${C("https://agent402.tools/mcp")}). A wallet-only tool answers with the payment offer attached, and a client that speaks ${CONNECTOR.phrase || "x402 or MPP, where the instance takes one in the call,"} pays and repeats the call.</li></ol>`,
+        `<ol><li><strong>A local MCP server pays underneath.</strong> The assistant talks to a stdio server on your machine (${C("npx -y agent402-mcp@0.19.3")}). When a tool call hits a 402, that server pays it with the key you configured and returns the result. The assistant never sees the payment.</li><li><strong>A hosted connector asks, and the client pays.</strong> The assistant talks to a remote MCP endpoint (${C("https://agent402.tools/mcp")}). A wallet-only tool answers with the payment offer attached, and a client that speaks ${CONNECTOR.phrase || "x402 or MPP, where the instance takes one in the call,"} pays and repeats the call.</li></ol>`,
       ]],
       ["The local server", [
         P(`Configure one of three things: ${C("AGENT_KEY")} (an EVM key holding USDC, signing x402 payments), ${C("AGENT402_CREDITS_KEY")} (${creditsSalesEnabled() ? "a prepaid card-credits key" : "a prepaid card-credits key bought earlier"}, sent as a Bearer token and debited only on success), or nothing, in which case the pure-CPU tools pay with proof-of-work. ${C("AGENT402_MAX_PER_CALL")} and ${C("AGENT402_BUDGET")} are checked before any payment is signed.`),
@@ -332,7 +332,7 @@ export const LEARN = [
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.19.2"],
+      "args": ["-y", "agent402-mcp@0.19.3"],
       "env": { "AGENT_KEY": "0xYOUR_FUNDED_KEY", "AGENT402_MAX_PER_CALL": "0.05" }
     }
   }
@@ -384,15 +384,7 @@ export function learnPage(baseUrl, slug) {
   const l = learnBySlug(slug);
   if (!l) return null;
   const canonical = `${baseUrl}/learn/${l.slug}`;
-  const breadcrumbLd = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      { "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` },
-      { "@type": "ListItem", position: 2, name: "Learn", item: `${baseUrl}/learn` },
-      { "@type": "ListItem", position: 3, name: l.term, item: canonical },
-    ],
-  };
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Learn", "/learn"], [l.term, `/learn/${l.slug}`]]);
   const termLd = {
     "@context": "https://schema.org",
     "@type": "DefinedTerm",
@@ -417,7 +409,7 @@ export function learnPage(baseUrl, slug) {
   const others = LEARN.filter((x) => x.slug !== l.slug).map((x) => `<a href="/learn/${x.slug}">${esc(x.term)}</a>`).join(" &middot; ");
   const body = `
   <article style="max-width:1000px;margin:0 auto;padding:50px 30px 60px;">
-    ${breadcrumbNavFromLd(baseUrl, breadcrumbLd)}
+    ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 18px;max-width:860px;">${esc(l.term)}</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--ink);margin:0 0 8px;max-width:780px;">${esc(l.summary)}</p>
     ${l.guide ? `<p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 8px;max-width:780px;">For an explainer on ${esc(l.guide[1])}, read ${guideLink(GUIDE_EXPLAINERS[l.guide[0]], esc(l.guide[2]))} on ${GUIDE_SITE_NAME}.</p>` : ""}
@@ -429,21 +421,14 @@ ${sections}
     </div>
   </article>
   ${ledgerFooterCompact()}`;
-  return ledgerShell({ title: l.title, description: firstFit([l.metaDescription, l.description]) || l.description, canonical, baseUrl, activePath: "/agentic-finance", extraCss: LEARN_CSS, jsonLd: [breadcrumbLd, termLd, articleLd], body, article: articleDates(`/learn/${l.slug}`) });
+  return ledgerShell({ title: l.title, description: firstFit([l.metaDescription, l.description]) || l.description, canonical, baseUrl, activePath: "/agentic-finance", extraCss: LEARN_CSS, jsonLd: [crumbs.ld, termLd, articleLd], body, article: articleDates(`/learn/${l.slug}`) });
 }
 
 export function learnIndex(baseUrl) {
   const canonical = `${baseUrl}/learn`;
   const title = "Learn: how AI agents pay for APIs over x402 and MPP";
   const description = "Explainers for the protocols behind pay-per-request APIs for AI agents: x402, HTTP 402, MPP, agent payments, pay-per-call pricing and MCP payments.";
-  const breadcrumbLd = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      { "@type": "ListItem", position: 1, name: "Agent402", item: `${baseUrl}/` },
-      { "@type": "ListItem", position: 2, name: "Learn", item: canonical },
-    ],
-  };
+  const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Learn", "/learn"]]);
   const listLd = {
     "@context": "https://schema.org",
     "@type": "ItemList",
@@ -456,7 +441,7 @@ export function learnIndex(baseUrl) {
     </a>`).join("\n");
   const body = `
   <section style="max-width:1180px;margin:0 auto;padding:52px 30px 64px;">
-    <nav aria-label="Breadcrumb" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:0 0 20px;"><a href="/" style="color:var(--muted);text-decoration:none;">agent402</a> / <span style="color:var(--ink);">learn</span></nav>
+    ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1;margin:0 0 16px;">How agents pay for APIs</h1>
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:720px;margin:0 0 34px;">Six explainers, each with a working example. For one-paragraph definitions of every term, see the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>; to wire payments into a framework, see <a href="/integrations" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">integrations</a>. For an explainer on x402 and MPP, read ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)}.</p>
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;">
@@ -464,5 +449,5 @@ ${cards}
     </div>
   </section>
   ${ledgerFooterCompact()}`;
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/agentic-finance", jsonLd: [breadcrumbLd, listLd], body });
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: "/agentic-finance", jsonLd: [crumbs.ld, listLd], body });
 }
