@@ -197,7 +197,7 @@ import { positiveNum as num } from "./env-num.js";
 import { limiterKey } from "./rate-limit.js";
 import { settleFirstBudgetMode, settleFirstMeterStatus, settleFirstMeterRead } from "./settle-first-meter.js";
 import { markPaymentRefusal } from "./refusal-mark.js";
-import { exactRequiredOf, settledFirstResendOf } from "./settle-first.js";
+import { exactRequiredOf, settledFirstResendOf, spentThenFailed } from "./settle-first.js";
 
 /** Settle failures a wallet may accumulate inside the window before it is refused. */
 export const MAX_FAILS = num(process.env.GATEWAY_SETTLE_BREAKER_MAX, 3);
@@ -960,10 +960,11 @@ export function recordGatewaySettleSuccess(key, now = Date.now(), { authKey = nu
   if (SHARED) sharedRecordSuccess(key, now, typeof authKey === "string" && authKey ? authKey : null);
 }
 
-/** A resend of a payment settled first that was not served: one more
+/** A run that was not served and that no payment covered (a resend of a
+ *  payment settled first, or a run that failed after its upstream was paid): one more
  *  unsettled run under a key that names a wallet (and its authorization), on
  *  this process and the shared store. Nothing else is counted. */
-function recordUnpaidResendRun(key, authKey, now) {
+function recordUnpaidRun(key, authKey, now) {
   if (!key || !payerOfKey(key)) return false;
   const a = typeof authKey === "string" && authKey ? authKey : null;
   noteUnsettledRun(key, a, now);
@@ -1197,7 +1198,7 @@ export function armGatewaySettleBreaker(req, key, { global = true } = {}) {
       // not the payment's). A served one is the payment's settled call.
       if (settledFirstResendOf(req) && st !== 200) {
         const sfRoute = !global && onSettleFirstRoute(req);
-        if ((global || sfRoute) && recordUnpaidResendRun(key, authKey, Date.now()) && typeof unsettledRunListener === "function") { try { unsettledRunListener(req); } catch { /* metering only */ } }
+        if ((global || sfRoute) && recordUnpaidRun(key, authKey, Date.now()) && typeof unsettledRunListener === "function") { try { unsettledRunListener(req); } catch { /* metering only */ } }
         return;
       }
       const receipt = decodeReceipt(res);
@@ -1247,6 +1248,13 @@ export function armGatewaySettleBreaker(req, key, { global = true } = {}) {
         // budget meter (src/settle-first-meter.js).
         if ((global || sfRoute) && typeof unsettledRunListener === "function") { try { unsettledRunListener(req); } catch { /* metering only */ } }
       } else if (st === 200) recordGatewaySettleSuccess(key, Date.now(), { authKey });
+      // A run that failed after its paid upstream answered, its authorization
+      // still good: counted toward settling this wallet's next runs first and
+      // on the budget meter, never toward refusing the wallet.
+      else if (st >= 500 && spentThenFailed(req)) {
+        recordUnpaidRun(key, authKey, Date.now());
+        if (typeof unsettledRunListener === "function") { try { unsettledRunListener(req); } catch { /* metering only */ } }
+      }
       // Anything else (a 4xx/5xx the handler threw) was never settled and is
       // not this wallet's doing: neither counted nor cleared.
     } catch { /* never break a response */ }

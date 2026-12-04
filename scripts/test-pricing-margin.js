@@ -854,6 +854,14 @@ console.log("\n# second-opinion - worst-case upstream vs its price");
   S.__setChatForTest(async (body) => { worst += w(body, TIERS["v1-chat"], 0).totalUsd; return { choices: [{ message: { content: "a reply with no marker ".repeat(60) } }] }; });
   await rejects(() => S.SECOND_OPINION_TOOLS[0].handler({ question: full("My landlord wants a two-year lease. ") }), "could not be combined", "second-opinion: a run that cannot be combined fails");
   ok(worst > 0 && worst <= budget + 1e-12, "second-opinion: every call it made, at its worst case, is inside the budget");
+  // The check before each combining call: at the longest question the kit takes, a second one no longer fits.
+  let lo = 1, hi = S.QUESTION_MAX_CHARS;
+  while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (S.worstCaseRunUsd(denseText(mid)) <= budget) lo = mid; else hi = mid - 1; }
+  ok(lo < S.QUESTION_MAX_CHARS && S.worstCaseRunUsd(denseText(lo)) > budget * 0.98, "second-opinion: the question is at the limit of the budget");
+  worst = 0; let made = 0, dearest = 0;
+  S.__setChatForTest(async (body) => { const usd = w(body, TIERS["v1-chat"], 0).totalUsd; worst += usd; made++; if (made > S.PANEL.length) dearest = Math.max(dearest, usd); return { choices: [{ message: { content: "a reply with no marker ".repeat(60) } }] }; });
+  await rejects(() => S.SECOND_OPINION_TOOLS[0].handler({ question: denseText(lo) }), "could not be combined", "second-opinion: at the limit, a draft that cannot be used ends the run");
+  ok(made === S.PANEL.length + 1 && worst <= budget + 1e-12 && worst + dearest > budget, "second-opinion: one combining call is made, inside the budget, and a second would pass it");
   S.__setChatForTest(null);
 }
 

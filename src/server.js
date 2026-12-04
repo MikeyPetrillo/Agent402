@@ -94,8 +94,8 @@ import { creditFromTx as solanaCreditFromTx } from "./solana-buyer.js";
 import { historyAwareRpc, solanaHistoryStatus } from "./solana-history-rpc.js";
 import { evmLogsStatus } from "./evm-logs-rpc.js";
 import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardAlarmStatus, recordCompositeSpendFailure, OWN_GLOBAL_BOUND_SLUGS, recordCompositeSpendSuccess, EXPENSIVE_COMPOSITE_SLUGS, isLongRunningSlug, spendsBeforeSettlement, _compositeGuardState, compositeUsageSnapshot, withCompositeContext } from "./composite-spend-guard.js";
-import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
-import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, settledFirstResendOf, markSettledFirstResend, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
+import { settleFirstEnabled, gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
+import { spentThenFailed, armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, settledFirstResendOf, markSettledFirstResend, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
 import { admitServedFirst, noteUnsettledRunCost, runUpstreamUsdOf, bindRunScope } from "./settle-first-meter.js";
 import { installSettledFirstBody } from "./settle-first-body.js";
@@ -789,7 +789,7 @@ import { LLM_CONTEXT_TOOLS } from "./tools/llm-context-kit.js";
 import { PDF_TOOLS } from "./tools/pdf-kit.js";
 import { PDF_SUMMARIZE_TOOLS } from "./tools/pdf-summarize-kit.js";
 import { SUMMARIZE_TOOLS } from "./tools/summarize-kit.js";
-import { SECOND_OPINION_TOOLS } from "./tools/second-opinion-kit.js";
+import { SECOND_OPINION_TOOLS, SECOND_OPINION_SLUG } from "./tools/second-opinion-kit.js";
 import { ACTION_GATE_TOOLS } from "./tools/action-gate-kit.js";
 import { DEMAND_TOOLS } from "./tools/demand-kit.js";
 import { MEDIA_TOOLS as MEDIA_TOOLS_RAW } from "./tools/media-kit.js";
@@ -13666,6 +13666,9 @@ const SETTLE_FIRST_CATALOG_SLUGS = new Set(SETTLE_FIRST_CATALOG_TOOLS.map((t) =>
 const SETTLE_FIRST_REPORT_SLUGS = new Set(SETTLE_FIRST_REPORT_TOOLS.map((t) => t.slug));
 const SETTLE_FIRST_SLUGS = settleFirstSlugs(GATEWAY_TOOLS_ENABLED);
 setSettleFirstRouteReader((req) => { const slug = CATALOG[`${req.method} ${req.path}`]?.slug; return SETTLE_FIRST_CATALOG_SLUGS.has(slug) || SETTLE_FIRST_REPORT_SLUGS.has(slug); });
+/** Who a run's unpaid upstream spend is counted against: the signed payer, the
+ *  verified Tempo sender, the credits key, else the client address. */
+const spendGuardKey = (req, payer) => payer || (req.mppTempoSender ? `tempo:${req.mppTempoSender}` : req.creditsKeyId ? `credits:${req.creditsKeyId}` : `ip:${limiterKey(clientIp(req))}`);
 /**
  * Arm this run to settle its payment before its upstream work, or null (it
  * settles after the handler, as every run does in normal operation). Armed
@@ -14085,7 +14088,7 @@ for (const tool of ALL_KIT) {
         // then), the
         // credits key, or the client IP (card/SPT buyers and any rail whose
         // payer is only known post-settlement) - nobody is unkeyed.
-        const guardKey = payer || (req.mppTempoSender ? `tempo:${req.mppTempoSender}` : req.creditsKeyId ? `credits:${req.creditsKeyId}` : `ip:${limiterKey(clientIp(req))}`);
+        const guardKey = spendGuardKey(req, payer);
         // ownGlobalBound: this slug's failures do not feed the burst alarm
         // (unsettledReports on /api/gateway-status). The alarm is reported,
         // never consulted here: no buyer is refused a run for other buyers'
@@ -14138,6 +14141,22 @@ for (const tool of ALL_KIT) {
             else if (st === 402 && (isGatewayPendingAnswer(req, receipt402) || isSettlementUnconfirmedReceipt(receipt402))) recordCompositeSpendFailure(null, { global: !ownGlobalBound });
             else if (st === 402 || st >= 500) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
           } catch { /* never break a response */ }
+        });
+      }
+
+      // A second opinion can fail after its models were paid, and the payment is
+      // then still good. An x402 wallet's next runs settle first (the settle
+      // breaker counts the run); a payment that cannot settle first (credits,
+      // Tempo, card) is held to the reports' own failure-share bound, on this
+      // route alone and for such runs only. A served call is never counted against it.
+      if (tool.slug === SECOND_OPINION_SLUG && !FREE_MODE && !(settleFirstEnabled() && settleFirstPaymentKindOf(req))) {
+        const spendKey = `${tool.slug}:${spendGuardKey(req, payer)}`;
+        if (await compositeGuardBlocked(spendKey)) {
+          throw Object.assign(new Error("Most of this buyer's recent calls here failed after their models had run, so this route is held for a short while. The hold lifts on its own."), { statusCode: 429, retryAfter: compositeGuardRetryAfterSeconds(spendKey) });
+        }
+        onSettleOutcome(req, res, () => {
+          if (res.statusCode === 200) recordCompositeSpendSuccess(spendKey);
+          else if (spentThenFailed(req)) recordCompositeSpendFailure(spendKey, { global: false });
         });
       }
 
