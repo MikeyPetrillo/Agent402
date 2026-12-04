@@ -301,6 +301,11 @@ ok(crawl.robotsTxt === "honoured" && typeof crawl.fetchedAt === "string" && type
   const off = await run({ sitemapFirst: true });
   ok(off.sitemap.sitemapsRead === 0 && off.pages.length === 3 && !fetched.some((u) => /sitemap/.test(u)), "site-crawl: a sitemap on another host, or one robots.txt disallows, is not read; the links are crawled");
 
+  set("/robots.txt", "text/plain", `User-agent: *\nDisallow: /sitemap.xml\nSitemap: ${SITE}/sitemap.xml\n`);
+  set("/sitemap.xml", "application/xml", locs(`${SITE}/deep/y`));
+  const closed = await run({ sitemapFirst: true });
+  ok(closed.sitemap.sitemapsRead === 0 && !fetched.some((u) => /sitemap/.test(u)), "site-crawl: the site's own sitemap is not read where robots.txt disallows it");
+
   set("/robots.txt", "text/plain", "User-agent: *\n");
   set("/sitemap.xml", "application/xml", locs(`${SITE}/deep/y`, ...Array.from({ length: 20_000 }, (_, i) => `${SITE}/many/${i}`)));
   const big = await run({ sitemapFirst: true, limit: 2 });
