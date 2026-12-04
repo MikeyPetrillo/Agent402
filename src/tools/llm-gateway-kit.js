@@ -50,6 +50,7 @@ setMergeCacheSize(2000);
 import { countTokens as countEmbeddingTokens, setMergeCacheSize as setEmbeddingMergeCacheSize } from "gpt-tokenizer/model/text-embedding-3-small";
 setEmbeddingMergeCacheSize(2000); // separate encoder instance, same retention hazard
 import { redactSecrets } from "./redact.js";
+import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
 import { payerFromRequest, paymentHeaderOf } from "../payer.js";
 // Settle-failure breaker: every gateway handler consults it FIRST (see the
 // module header) - refuses before any upstream call, arms the outcome listener.
@@ -4032,16 +4033,14 @@ export async function gatewayCreditsStatus() {
 
 // ---------------------------------------------------------------------------
 // /v1/embeddings — OpenAI wire-path embeddings, loop-priced with batching.
-// Upstream is OpenAI directly (OpenRouter serves chat only); env-gated on
-// OPENAI_API_KEY like llm-kit/embed-kit. Unlike the sampled chat tiers,
+// The OpenAI models go over OpenRouter or to OpenAI directly (openai-upstream.js;
+// ada-002, which OpenRouter does not list, only directly). Unlike the sampled chat tiers,
 // embeddings are DETERMINISTIC per model — so the response cache is
 // default-ON (opt out with cache:false): a byte-identical repeat within the
 // TTL is served free pre-paywall with zero freshness concerns.
 //
 // Cost discipline: caps 16k chars (~4k tokens) / 64 items per request,
 // plus the margin clamp in validateEmbeddingsRequest.
-const OPENAI_KEY = () => (process.env.OPENAI_API_KEY || "").trim();
-const OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings";
 export const EMBEDDINGS_PATH = "/v1/embeddings";
 const EMBEDDINGS_DEFAULT_MODEL = "text-embedding-3-small";
 const EMBEDDINGS_MODELS = new Set([EMBEDDINGS_DEFAULT_MODEL, "text-embedding-3-large", "text-embedding-ada-002"]);
@@ -4125,18 +4124,13 @@ export function embeddingsCacheKey(input) {
 async function embeddingsHandler(input, req) {
   await gatewaySettleBreakerCheck(req);
   const body = validateEmbeddingsRequest(input);
-  const key = OPENAI_KEY();
-  if (!key) throw bad("Embeddings gateway not configured (OPENAI_API_KEY unset)", 503);
+  if (!openAiRoutes(body.model).length) throw bad("Embeddings gateway not configured (OPENAI_API_KEY unset)", 503);
   await settleBeforeUpstream(req); // the settle point (src/settle-first.js)
   let res;
   try {
-    res = await fetch(OPENAI_EMBEDDINGS_URL, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
-    });
+    res = await postOpenAi("embeddings", { model: body.model, body, req, timeoutMs: 30_000 });
   } catch (e) {
+    if (Number.isInteger(e?.statusCode)) throw e;
     throw bad(`Upstream request failed: ${e.message}`, 504);
   }
   if (!res.ok) await throwUpstreamError(res);

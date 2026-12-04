@@ -1,6 +1,7 @@
-// LLM proxy kit — three tiers of x402-paywalled LLM inference via OpenAI.
+// LLM proxy kit — three tiers of x402-paywalled inference on OpenAI's models,
+// over OpenRouter or OpenAI directly (openai-upstream.js).
 // Callers send the OpenAI chat/completions format and get a response back.
-// Env-gated: missing API key → 503 at call time, not boot failure.
+// Env-gated: no key for either → 503 at call time, not boot failure.
 //
 // Capabilities:
 //   - Vision: image_url content blocks (max 2 images, low-detail forced on basic)
@@ -19,8 +20,8 @@
 import { redactSecrets } from "./redact.js";
 import { upstreamCosts } from "../upstream-costs.js";
 import { ourKeyRefusedError, readUpstreamBody } from "../upstream-deadline.js";
+import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
 
-const OPENAI_KEY = () => (process.env.OPENAI_API_KEY || "").trim();
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -264,9 +265,25 @@ function validateInput(input, tierSlug) {
   return { model, messages: normMessages, maxTokens, responseFormat, opts, substitutedFrom: successor ? requested : null, notSent };
 }
 
-async function callOpenAI(model, messages, maxTokens, responseFormat, opts, tierSlug) {
-  const key = OPENAI_KEY();
-  if (!key) throw bad("OpenAI not configured", 503);
+// Fields the reasoning models refuse. OpenRouter drops them without a word, so
+// a request carrying one keeps to OpenAI's own endpoint and its refusal; with
+// no key for that endpoint the same refusal is made here.
+const REASONING_MODEL_RE = /^(?:gpt-[56]|o\d)/;
+export function refusedFieldOf(model, opts) {
+  if (!REASONING_MODEL_RE.test(model)) return null;
+  const field = ["temperature", "top_p", "stop"].find((k) => opts[k] !== undefined);
+  if (field) return field;
+  const effort = opts.reasoning_effort;
+  return effort === "minimal" || (effort === "none" && model.startsWith("gpt-6.1-sol")) ? "reasoning_effort" : null;
+}
+
+async function callOpenAI(model, messages, maxTokens, responseFormat, opts, tierSlug, req = null) {
+  const refused = refusedFieldOf(model, opts);
+  const directOnly = refused !== null;
+  if (!openAiRoutes(model, { directOnly }).length) {
+    if (refused && openAiRoutes(model).length) throw bad(`OpenAI rejected the request: ${refused === "reasoning_effort" ? `Unsupported value: 'reasoning_effort' does not support '${opts.reasoning_effort}' with this model.` : `Unsupported parameter: '${refused}' is not supported with this model.`}`, 400);
+    throw bad("OpenAI not configured", 503);
+  }
 
   const body = {
     model,
@@ -278,17 +295,9 @@ async function callOpenAI(model, messages, maxTokens, responseFormat, opts, tier
 
   let res;
   try {
-    res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
-    });
+    res = await postOpenAi("chat/completions", { model, body, req, timeoutMs: 30_000, directOnly });
   } catch (e) {
-    if (e?.hardCap) throw e;
+    if (Number.isInteger(e?.statusCode)) throw e;
     throw bad(`OpenAI request failed: ${e.message}`, 504);
   }
 
@@ -349,9 +358,9 @@ async function callOpenAI(model, messages, maxTokens, responseFormat, opts, tier
 }
 
 function makeHandler(tierSlug) {
-  return async (input) => {
+  return async (input, req) => {
     const { model, messages, maxTokens, responseFormat, opts, substitutedFrom, notSent } = validateInput(input, tierSlug);
-    const out = await callOpenAI(model, messages, maxTokens, responseFormat, opts, tierSlug);
+    const out = await callOpenAI(model, messages, maxTokens, responseFormat, opts, tierSlug, req);
     if (substitutedFrom) out.agent402_model_substituted = { requested: substitutedFrom, served: model, reason: "the requested model is retired upstream; its named successor served instead" };
     if (notSent.length) out.agent402_params_not_sent = { params: notSent, model, reason: `${model} takes no sampling parameters; steer it with reasoning_effort` };
     return out;

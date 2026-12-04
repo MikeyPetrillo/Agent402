@@ -1,6 +1,7 @@
-// Speech-to-text kit — two tiers of x402-paywalled transcription via OpenAI.
-// Accepts an audio URL, fetches it, sends to OpenAI, returns transcript.
-// Env-gated: missing OPENAI_API_KEY → 503.
+// Speech-to-text kit — two tiers of x402-paywalled transcription on OpenAI's
+// gpt-transcribe, over OpenRouter or OpenAI directly (openai-upstream.js).
+// Accepts an audio URL, fetches it, sends it upstream, returns the transcript.
+// Env-gated: no key for either → 503.
 //
 // Tiers:
 //   transcribe      $0.028 - gpt-transcribe  (4 min max)
@@ -37,8 +38,7 @@
 // sends one gets a 400 before any fetch or spend rather than a transcript that
 // quietly ignored it. Offering them is a change here once a serving model
 // honors them live. Our data policy goes on every Scribe request
-// (src/openrouter-audio-policy.js: data_collection deny, zdr); the default
-// path calls OpenAI directly, outside OpenRouter's routing.
+// (src/openrouter-audio-policy.js: data_collection deny, zdr).
 //
 // RE-READ 2026-11-12: OpenRouter's published spec still says keyterms is
 // "only supported by some providers; 400 when the selected model cannot use
@@ -67,6 +67,7 @@ import { NOT_CHARGED, notChargedOn } from "../not-charged.js";
 import { upstreamCosts } from "../upstream-costs.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
 import { assertUpstreamBody } from "./llm-gateway-kit.js";
+import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
 import { capturePostHogGatewayUsage } from "../posthog.js";
 import { mediaMeterEnabled, setMeterSentinel } from "../gateway-meter.js";
 import { audioProviderPolicy } from "../openrouter-audio-policy.js";
@@ -76,7 +77,6 @@ import { wordsToSrt } from "./srt-cues.js";
 import { evmCredentialBudgetMs } from "../evm-validity.js";
 import { attributed, ATTRIBUTION, KIND, secondsOf, isDnsFailure, currentBudget, handlerBudgetMs, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 
-const OPENAI_KEY = () => (process.env.OPENAI_API_KEY || "").trim();
 const OPENROUTER_KEY = () => (process.env.OPENROUTER_API_KEY || "").trim();
 const OPENROUTER_STT_URL = "https://openrouter.ai/api/v1/audio/transcriptions";
 export const DIARIZE_MODEL = "elevenlabs/scribe-v2";
@@ -581,7 +581,7 @@ const isTimeout = (e) => e?.name === "TimeoutError" || e?.name === "AbortError" 
 function transportFailure(e, message, { label = "Transcription upstream", ms = null } = {}) {
   if (e?.hardCap) return e;
   // Our own limit passing is ours: it names the limit, never the upstream as down.
-  if (isTimeout(e)) {
+  if (isTimeout(e) || e?.upstreamTimeout) {
     return attributed(bad(`${label} did not answer within our ${ms ? `${secondsOf(ms)} s ` : ""}limit for this transcription`, 504), ATTRIBUTION.OURS, KIND.OUR_DEADLINE);
   }
   const err = isDnsFailure(e)
@@ -605,9 +605,8 @@ function rateLimited(res, message) {
   return wait !== null && wait <= STT_RETRY_AFTER_MAX_MS ? retryable(err, "unbilled", { sttCause: "HTTP 429", sttWaitMs: wait }) : err;
 }
 
-async function callOpenAI(audioBuffer, filename, model, language, probedDuration = null, timeoutMs = UPSTREAM_CAP_MS.default) {
-  const key = OPENAI_KEY();
-  if (!key) throw bad("OpenAI not configured", 503);
+async function callOpenAI(audioBuffer, filename, model, language, probedDuration = null, timeoutMs = UPSTREAM_CAP_MS.default, req = null, trace = null) {
+  if (!openAiRoutes(model).length) throw bad("OpenAI not configured", 503);
   // The settle point (src/settle-first.js): after the audio was read, decoded
   // and held to the tier's cap, before the paid transcription request (the
   // daily usage ceiling's unit taken first and held for the call). A run the
@@ -622,12 +621,7 @@ async function callOpenAI(audioBuffer, filename, model, language, probedDuration
 
   let res;
   try {
-    res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}` },
-      body: form,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    res = await postOpenAi("audio/transcriptions", { model, body: form, req, timeoutMs, trace });
   } catch (e) {
     throw transportFailure(e, `OpenAI request failed: ${e.message}`, { label: "OpenAI", ms: timeoutMs });
   }
@@ -798,7 +792,7 @@ function finalFailure(err, { attempts, diarize, req, named = null }) {
   const other = named
     ? ', or send the call without "model" (the route\'s own model serves it at the same price)'
     : diarize
-    ? (OPENAI_KEY() ? ", or send the call without diarize for a transcript without speaker labels (a different model serves it)" : "")
+    ? (openAiRoutes(TIERS.transcribe.model).length ? ", or send the call without diarize for a transcript without speaker labels (a different model serves it)" : "")
     : (OPENROUTER_KEY() ? ", or send diarize:true (a different model serves that at the same price)" : "");
   const what = err.message.replace(/\s+-\s+retry(?: shortly)?\s*$/i, "").replace(/[.\s]+$/, "");
   err.message = `${what}${tried}.${notChargedOn(req)} Retry in a minute${other}.`;
@@ -822,7 +816,8 @@ function finalFailure(err, { attempts, diarize, req, named = null }) {
  *     failure is the answer. Each attempt is one outbound fetch, so the egress
  *     meter and the daily ceiling count it; only a served attempt is recorded
  *     as spend, and the price does not change.
- * A served second attempt says so in `agent402_retried`.
+ * A served second attempt says so in `agent402_retried`. An attempt that went on
+ * to OpenAI's own endpoint (openai-upstream.js) was both: no third is made.
  */
 async function transcribeWithRetry(buf, filename, tierSlug, language, diarize, probedDuration, req, named = null) {
   const tier = TIERS[tierSlug];
@@ -832,12 +827,18 @@ async function transcribeWithRetry(buf, filename, tierSlug, language, diarize, p
   const capMs = retryKnobs.capMs ?? sttUpstreamCapMs(tierSlug, wire);
   const attempt = (timeoutMs) => (wire
     ? callScribe(buf, filename, model, language, probedDuration, timeoutMs, { diarize })
-    : callOpenAI(buf, filename, model, language, probedDuration, timeoutMs));
+    : callOpenAI(buf, filename, model, language, probedDuration, timeoutMs, req, trace));
+  const trace = {};
+  const retried = (out, cause) => Object.assign(out, { agent402_retried: { attempts: 2, reason: `the first upstream attempt failed (${cause}); a second attempt on the same model served this transcript` } });
   const startedAt = Date.now();
   let first;
-  try { return await attempt(capMs); } catch (e) { first = e; }
+  try {
+    const out = await attempt(capMs);
+    return trace.fellBack ? retried(out, trace.fellBack) : out;
+  } catch (e) { first = e; }
   // A payment that did not settle at the settle point ran nothing: its own answer.
   if (isSettleFirstRefusal(first)) throw first;
+  if (trace.fellBack) throw finalFailure(first, { attempts: 2, diarize, req, named });
   const cls = first?.sttRetry;
   if (!cls || (cls === "maybe-billed" && !twoBilledAttemptsWithinMargin(tierSlug, model, probedDuration))) throw finalFailure(first, { attempts: 1, diarize, req, named });
   const pause = Number.isFinite(first.sttWaitMs) ? first.sttWaitMs : retryKnobs.pauseMs();
@@ -846,8 +847,7 @@ async function transcribeWithRetry(buf, filename, tierSlug, language, diarize, p
   await retryKnobs.sleep(pause);
   let out;
   try { out = await attempt(Math.max(1, Math.floor(retryLeftMs(startedAt, capMs, req)))); } catch (e) { throw finalFailure(e, { attempts: 2, diarize, req, named }); }
-  out.agent402_retried = { attempts: 2, reason: `the first upstream attempt failed (${first.sttCause}); a second attempt on the same model served this transcript` };
-  return out;
+  return retried(out, first.sttCause);
 }
 
 async function transcribeBuffer(buf, filename, tierSlug, language, diarize, probedDuration, req, named = null) {

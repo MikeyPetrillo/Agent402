@@ -92,7 +92,7 @@ const reqOf = ({ pay = null, auth = null, ip = null } = {}) => ({ ip, headers: {
   const naming = files.filter((f) => /safety_identifier|prompt_cache_key/.test(readFileSync(new URL(f, import.meta.url), "utf8")));
   const images = readFileSync(new URL("../src/tools/image-gen-kit.js", import.meta.url), "utf8");
   ok(naming.join() === "../src/tools/image-gen-kit.js" && !/prompt_cache_key/.test(images) && (images.match(/safety_identifier/g) || []).length === 1
-    && /\{ safety_identifier: buyer \}/.test(images) && /callOpenAI\(prompt, size, tierSlug, moderation, upstreamUserId\(req\)\)/.test(images),
+    && /\{ safety_identifier: buyer \}/.test(images) && /const buyer = upstreamUserId\(req\);/.test(images),
   `only image generation sends a safety_identifier, the keyed digest, and nothing sends a prompt_cache_key (${naming.join(", ") || "none"})`);
   // Every `user` a kit puts in an outbound body is the digest: a kit that
   // builds one any other way is named here.

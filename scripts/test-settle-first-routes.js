@@ -70,8 +70,8 @@ function installUpstreams() {
     return false;
   };
   rig.st.llmHook = async ({ path, res, reply }) => {
-    if (failing.has("llm") && /\/(images\/generations|audio\/speech|audio\/transcriptions)$/.test(path)) { reply(500, { error: { message: "stub upstream failure" } }); return true; }
-    if (path.endsWith("/v1/images/generations")) { reply(200, { created: 1, data: [{ b64_json: PNG_1PX }], usage: { input_tokens: 5, output_tokens: 100 } }); return true; }
+    if (failing.has("llm") && /\/(images|images\/generations|audio\/speech|audio\/transcriptions)$/.test(path)) { reply(500, { error: { message: "stub upstream failure" } }); return true; }
+    if (/\/v1\/images(\/generations)?$/.test(path)) { reply(200, { created: 1, data: [{ b64_json: PNG_1PX }], usage: { input_tokens: 5, output_tokens: 100 } }); return true; }
     if (path.endsWith("/audio/speech")) { res.writeHead(200, { "Content-Type": "audio/mpeg" }); res.end(Buffer.from("ID3\u0003\u0000\u0000\u0000\u0000\u0000\u0000" + "x".repeat(400))); return true; }
     if (path.endsWith("/audio/transcriptions")) { reply(200, { text: "hello there", usage: { type: "duration", seconds: 1 } }); return true; }
     return false;

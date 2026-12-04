@@ -11,6 +11,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 
 process.env.OPENAI_API_KEY = "sk-test-not-real";
 process.env.OPENROUTER_API_KEY = "or-test-not-real";
+process.env.OPENAI_OVER_OPENROUTER = "off"; // one upstream per path, so a retry is on the same one; scripts/test-openai-upstream.js covers the OpenRouter route
 delete process.env.HARDCAP_OPENAI_CALLS;
 
 const U = await import("../src/upstream-costs.js");

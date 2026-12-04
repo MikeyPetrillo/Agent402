@@ -686,6 +686,7 @@
     "ONCHAIN_SQL_INFLIGHT_MAX": "Onchain-sql queries one server runs at once (1 to 16); past it a query waits up to the send-slot reach (about 3 s) for a place, then is refused with a 429 before any payment is settled.",
     "OPENAI_API_KEY": "Openai API key (a credential, set on the host).",
     "OPENAI_DECISIONS_URL": "Openai decisions URL.",
+    "OPENAI_OVER_OPENROUTER": "off sends calls to OpenAI's models (text, embeddings, transcription, images, decisions) to OpenAI's own API only; by default they go through the model aggregator first while its key is set.",
     "OPENFDA_API_KEY": "Openfda API key (a credential, set on the host).",
     "OPENROUTER_API_KEY": "Model aggregator key behind the /v1 gateway and the model-backed tools; unset answers 503 on those routes.",
     "OPENROUTER_FLEX": "Openrouter flex.",

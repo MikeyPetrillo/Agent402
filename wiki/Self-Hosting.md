@@ -78,7 +78,7 @@ Set these on your host. None are committed to the repo. This table is the common
 | `BRAVE_API_KEY` | No | Enables search-kit tools (Web, News, Images) |
 | `BRAVE_ANSWERS_API_KEY` | No | Distinct Brave subscription token for the `answer` tool; falls back to `BRAVE_API_KEY` |
 | `OPENROUTER_API_KEY` | No | Enables the `/v1` LLM gateway tiers (chat, metered, embeddings, rerank, images, speech); the routes answer `503` without it |
-| `OPENAI_API_KEY` | No | Enables the older `/api/llm*`, `/api/image-gen*`, `/api/transcribe*` and `/api/embed*` proxies |
+| `OPENAI_API_KEY` | No | Enables `/api/moderate` and `text-embedding-ada-002`, and is the fallback for the `/api/llm*`, `/api/image-gen*`, `/api/transcribe*` and `/api/embed*` proxies, which also run on `OPENROUTER_API_KEY` alone |
 | `REDIS_URL` | No | Enables Redis: response caching (see below), and, across replicas, the shared rate limits, breakers and budgets (`SHARED_LIMITS=off` turns those off), the payment replay guard and idempotency store. A plain `redis://` URL to a public host is refused at boot |
 | `STATE_DATABASE_URL` | No | Postgres connection string for the state database; unset keeps state in SQLite and files on `/data` |
 | `RATE_LIMIT_REPLICAS` | With replicas | How many server replicas share the limits; set it to the replica count (default 1) |
