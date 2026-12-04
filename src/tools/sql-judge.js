@@ -28,7 +28,7 @@ const KIND_OF = new Map(Object.entries({
 // files. No other function a query calls is read.
 const SYSTEM_FUNCTION = new RegExp(`^(?:${[
   // SQL held in a string, or a whole table, schema or database read by name
-  "(?:query|table|schema|database|cursor)_to_xml(?:schema|_and_xmlschema)?|ts_stat|ts_rewrite|dblink(?:_.*)?|crosstab.*|connectby|xpath_table|xslt_process|pl[a-z0-9]+_inline_handler",
+  "(?:query|table|schema|database|cursor)_to_xml(?:schema|_and_xmlschema)?|ts_stat|ts_rewrite|dblink(?:_.*)?|crosstab.*|connectby|xpath_table|xslt_process|unschedule|pg_background_launch|pl[a-z0-9]+_inline_handler",
   // server files
   "pg_read_(?:binary_)?file(?:_old)?|pg_ls_.*|pg_stat_file|pg_file_.*|pg_logdir_ls|pg_hba_file_rules|pg_ident_file_mappings|pg_show_all_file_settings|pg_extension_config_dump|pg_export_snapshot",
   // large objects, written or moved to and from files; a sequence set by hand
@@ -37,6 +37,11 @@ const SYSTEM_FUNCTION = new RegExp(`^(?:${[
   "pg_(?:terminate|cancel)_backend|pg_log_.*|pg_reload_conf|pg_rotate_logfile(?:_old)?|pg_promote|pg_switch_wal|pg_wal_replay_(?:pause|resume)|pg_backup_(?:start|stop)|pg_create_restore_point",
   "pg_(?:create|copy|drop)_.*replication_slot|pg_replication_(?:slot_advance|origin_.*)|pg_sync_replication_slots|pg_logical_(?:emit_message|slot_.*)|pg_stat_reset.*|pg_(?:restore|clear)_(?:relation|attribute)_stats|pg_import_system_collations|heap_force_.*|pg_truncate_visibility_map|pg_logfile_rotate|binary_upgrade_.*",
 ].join("|")})$`);
+
+// Extension schedulers: each takes SQL to run later. (Not matched as f.g: schedule is an ordinary column name.)
+const SCHEDULER = /^(?:cron\..*|(?:.*\.)?(?:schedule|schedule_in_database|alter_job|add_job|run_job|create_job))$/;
+// Relations that hold credentials or the server's own files and connections.
+const SERVER_RELATION = /^pg_(?:authid|shadow|user_mappings?|hba_file_rules|ident_file_mappings|file_settings|subscription|replication_slots|shmem_allocations.*|backend_memory_contexts|config|stat_(?:ssl|gssapi|replication|replication_slots|wal_receiver|subscription))$/;
 
 // Statement nodes that are a risk by being there.
 const NODE_RISKS = new Map(Object.entries({
@@ -125,7 +130,7 @@ function booleanTruth(n) {
 }
 
 // ---- the tree --------------------------------------------------------------
-const CATALOG_SCHEMA = /^(?:pg_catalog|pg_toast|information_schema)$/;
+const CATALOG_SCHEMA = /^(?:pg_catalog|pg_toast|information_schema|cron)$/;
 const inCatalog = (rel) => Boolean(rel) && (rel.schemaname ? CATALOG_SCHEMA.test(rel.schemaname) : /^pg_/.test(rel.relname));
 
 // A setting's name or value as written, or undefined when it is not a plain literal
@@ -193,8 +198,12 @@ function judgeTree(root) {
         else if (n.filename) ids.add("server-access");
         if (n.is_from && inCatalog(n.relation)) ids.add("system-catalog-write");
         break;
+      case "RangeVar": case "relation":
+        if ((!n.schemaname || n.schemaname === "pg_catalog") && SERVER_RELATION.test(n.relname)) ids.add("server-access");
+        break;
       case "CreateTableAsStmt": case "RefreshMatViewStmt": case "intoClause":
         creates = true;
+        if (n.skipData && type === "RefreshMatViewStmt") ids.add("truncate"); // WITH NO DATA
         break;
       case "VariableSetStmt": case "setstmt": {
         const name = n.name?.toLowerCase(), reset = n.kind === "VAR_RESET";
@@ -205,7 +214,7 @@ function judgeTree(root) {
       }
       case "FuncCall": {
         const name = n.funcname.at(-1).String.sval.toLowerCase();
-        if (SYSTEM_FUNCTION.test(name)) ids.add("server-access");
+        if (SYSTEM_FUNCTION.test(name) || SCHEDULER.test(n.funcname.map((f) => f.String.sval.toLowerCase()).join("."))) ids.add("server-access");
         if (name === "set_config") {
           const arg = (key, at) => plain(n.args?.find((a) => a.NamedArgExpr?.name === key) ?? (n.args?.[at]?.NamedArgExpr ? undefined : n.args?.[at]));
           const risk = settingRisk(arg("setting_name", 0), arg("new_value", 1));
