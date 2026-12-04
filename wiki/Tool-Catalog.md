@@ -106,13 +106,14 @@ Two tools that make "an agent is about to run this SQL against production" a che
 | `POST /api/sql-guard` | $0.004 | Reviews one SQL statement against a fixed, published risk catalog and returns a verdict (`pass` / `warn` / `block`) with the risks named (unbounded `UPDATE`/`DELETE`, tautological `WHERE`, `DROP`, `TRUNCATE`, `DROP COLUMN`, statement stacking, `COPY … FROM PROGRAM`, `GRANT`/role changes, `session_replication_role` and trigger/constraint bypass, writes to `pg_catalog`, named system functions that reach server files or other sessions, statements it cannot read (DO, CALL, EXECUTE)). On `pass` it also returns an **Ed25519-signed check result** (the `certificate` field) binding that verdict to the SHA-256 of the exact statement. |
 | `POST /api/sql-cert-verify` | $0.001 | The gate your database layer calls **before** it obeys the agent. Checks the signature, the result's version, the expiry, and that the statement's SHA-256 matches the one signed. Returns `{valid, reason, payload}` and never throws on a malformed token, so the executor always gets one uniform answer. Pass `publicKey` to verify a result signed by another deployment. |
 
-Three design points worth knowing:
+Four design points worth knowing:
 
 - **The signed result binds a hash, not a statement.** An edited statement, even by one character, no longer matches, so a signed result can't be re-pointed at different SQL.
 - **The statement is read with PostgreSQL's own parser.** Text that does not parse is blocked, and the word `DROP` inside a string is never a false alarm. Write placeholders as `$1`; `?` and `:name` do not parse.
+- **A write passes only when it is proven bounded:** a condition ties a column of its table to a value (`=`, `IN`, a range, `IS NULL`), or to a relation bounded that way. Anything else is `bound-not-proven`, a warning whose signed result never verifies.
 - **Signing is env-gated.** `SQL_CERT_SIGNING_KEY` (a PKCS8 PEM) is the signing identity. Unset, `sql-guard` still returns full verdicts and says plainly that it cannot sign them. It never returns an unsigned object shaped like a signed result. Rotating the key invalidates outstanding signed results, which live 5 minutes by default.
 
-**Honest scope:** this is a guard over a published catalog, for PostgreSQL only: another database can read the same text differently. It cannot know that a `WHERE` clause names the wrong tenant, and it does not read the functions a query calls, beyond the named system ones.
+**Honest scope:** this is a guard over a published catalog, for PostgreSQL only: another database can read the same text differently. It cannot know how many rows a range matches or that a `WHERE` clause names the wrong tenant, and it does not read the functions a query calls, beyond the named system ones.
 
 ## Quality guarantees
 

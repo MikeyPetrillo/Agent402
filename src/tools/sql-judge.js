@@ -5,6 +5,7 @@
 // is the statement under an EXPLAIN that does not run it.
 import { createHash } from "node:crypto";
 import { loadModule, parseSync } from "libpg-query";
+import { makeBounds } from "./sql-bound.js";
 import { RISK_CATALOGUE, scrubSql, splitStatements } from "./sql-guard.js";
 
 await loadModule();
@@ -22,13 +23,20 @@ const KIND_OF = new Map(Object.entries({
   session: "SET RESET",
 }).flatMap(([kind, list]) => list.split(" ").map((v) => [v, kind])));
 
-// System functions that do what a query should not, by name in any schema. No
-// other function a query calls is read.
-const SYSTEM_FUNCTIONS = set(
-  "pg_read_file pg_read_binary_file pg_ls_dir pg_stat_file pg_file_read pg_file_write pg_file_rename pg_file_unlink pg_logdir_ls lo_import lo_export " + // server files
-  "pg_terminate_backend pg_cancel_backend pg_reload_conf pg_promote pg_drop_replication_slot " + // other sessions, the server
-  "dblink dblink_exec dblink_open dblink_send_query dblink_connect dblink_connect_u query_to_xml query_to_xmlschema query_to_xml_and_xmlschema", // SQL in a string
-);
+// System functions that do what a query should not, by name in any schema: read
+// from pg_proc, plus the extensions that run SQL on another connection or touch
+// files. No other function a query calls is read.
+const SYSTEM_FUNCTION = new RegExp(`^(?:${[
+  // SQL held in a string, or a whole table, schema or database read by name
+  "(?:query|table|schema|database|cursor)_to_xml(?:schema|_and_xmlschema)?|ts_stat|ts_rewrite|dblink(?:_.*)?|plpgsql_inline_handler",
+  // server files
+  "pg_read_(?:binary_)?file(?:_old)?|pg_ls_.*|pg_stat_file|pg_file_.*|pg_logdir_ls|pg_hba_file_rules|pg_ident_file_mappings|pg_show_all_file_settings|pg_extension_config_dump|pg_export_snapshot",
+  // large objects, written or moved to and from files; a sequence set by hand
+  "lo_(?:import|export|unlink|put|truncate|truncate64|creat|create|from_bytea)|lowrite|setval",
+  // other sessions, the server, its settings, log, replication and statistics
+  "pg_(?:terminate|cancel)_backend|pg_log_.*|pg_reload_conf|pg_rotate_logfile(?:_old)?|pg_promote|pg_switch_wal|pg_wal_replay_(?:pause|resume)|pg_backup_(?:start|stop)|pg_create_restore_point",
+  "pg_(?:create|copy|drop)_.*replication_slot|pg_replication_(?:slot_advance|origin_.*)|pg_sync_replication_slots|pg_logical_(?:emit_message|slot_.*)|pg_stat_reset.*|pg_(?:restore|clear)_(?:relation|attribute)_stats|pg_import_system_collations|binary_upgrade_.*",
+].join("|")})$`);
 
 // Statement nodes that are a risk by being there.
 const NODE_RISKS = new Map(Object.entries({
@@ -41,12 +49,9 @@ const NODE_RISKS = new Map(Object.entries({
 const DISABLES = set("AT_DisableTrig AT_DisableTrigAll AT_DisableTrigUser AT_EnableReplicaTrig AT_DisableRule AT_EnableReplicaRule AT_DropConstraint AT_DisableRowSecurity AT_NoForceRowSecurity");
 
 // ---- conditions ------------------------------------------------------------
-// What a condition can be, read without running it: TRUE or FALSE for every row,
-// CONST (one value for the whole statement), PARAM (the same, bound later), or
-// ROW (it depends on the row, so it bounds the write).
-const TRUE = "true", FALSE = "false", CONST = "const", PARAM = "param", ROW = "row";
-const bounds = (state) => state === ROW || state === FALSE;
-
+// Provably true of every row (true), of none (false), or neither (null). Only
+// `true` is acted on: nothing passes for being read as false. Whether a write is
+// bounded is another question (./sql-bound.js).
 const sole = (node) => { for (const k in node) return k; };
 /** A literal's value, or undefined. A zero or empty value is left out of the tree. */
 function literal(node) {
@@ -59,107 +64,80 @@ function literal(node) {
   if (c.boolval) return c.boolval.boolval ?? false;
   return undefined;
 }
-const same = (a, b) => a !== undefined && b !== undefined && JSON.stringify(a) === JSON.stringify(b);
-const not = (s) => (s === TRUE ? FALSE : s === FALSE ? TRUE : s);
-const first = (order, states) => order.find((s) => states.includes(s));
-const and = (states) => first([FALSE, ROW, PARAM, CONST, TRUE], states) ?? TRUE;
-const or = (states) => first([TRUE, CONST, ROW, PARAM, FALSE], states) ?? FALSE;
+/** The same expression, where a column with no qualifier is any column of its name. */
+function same(a, b) {
+  if (a === b) return a !== undefined;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (a.ColumnRef && b.ColumnRef) {
+    const x = a.ColumnRef.fields, y = b.ColumnRef.fields;
+    return same(x.at(-1), y.at(-1)) && (x.length === 1 || y.length === 1 || same(x.at(-2), y.at(-2)));
+  }
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => same(a[k], b[k]));
+}
 
 function compare(e) {
   const op = e.name?.at(-1)?.String?.sval;
-  const { lexpr: l, rexpr: r, kind } = e;
+  const { lexpr: l, rexpr: r, kind } = e, bounds = r?.List?.items;
   if (same(l, r)) {
-    if (kind === "AEXPR_DISTINCT" || ["<>", "<", ">"].includes(op) && kind === "AEXPR_OP") return FALSE;
-    if (kind === "AEXPR_NOT_DISTINCT" || ["=", "<=", ">=", "~~", "~~*"].includes(op)) return TRUE;
+    if (kind === "AEXPR_DISTINCT" || ["<>", "<", ">"].includes(op) && kind === "AEXPR_OP") return false;
+    if (kind === "AEXPR_NOT_DISTINCT" || ["=", "<=", ">=", "~~", "~~*"].includes(op)) return true;
   }
-  if (kind === "AEXPR_IN" && op === "=" && r?.List?.items?.some((x) => same(l, x))) return TRUE;
+  if (kind === "AEXPR_IN" && op === "=" && bounds?.some((x) => same(l, x))) return true;
+  if (kind === "AEXPR_BETWEEN" && bounds?.every((x) => same(l, x))) return true;
+  if (kind === "AEXPR_LIKE" && op === "~~" && literal(r) === "%") return true;
   const a = literal(l), b = literal(r);
   if (kind !== "AEXPR_OP" || a === undefined || b === undefined) return null;
-  if (a === null || b === null) return FALSE;
+  if (a === null || b === null) return null;
   const [x, y] = typeof a === typeof b ? [a, b] : [Number(a), Number(b)];
   if (Number.isNaN(x) || Number.isNaN(y)) return null;
-  const is = { "=": x === y, "<>": x !== y, "<": x < y, ">": x > y, "<=": x <= y, ">=": x >= y }[op];
-  return is === undefined ? null : is ? TRUE : FALSE;
+  return { "=": x === y, "<>": x !== y, "<": x < y, ">": x > y, "<=": x <= y, ">=": x >= y }[op] ?? null;
 }
 
-function makeTruth() {
-  const seen = new WeakMap();
-  const truth = (node) => {
-    if (node === null || typeof node !== "object") return TRUE; // no condition
-    let s = seen.get(node);
-    if (!s) { s = read(node); seen.set(node, s); }
-    return s;
-  };
-  // The weakest reading of everything under a node: is a row's column in it?
-  const inside = (node) => {
-    if (node === null || typeof node !== "object") return CONST;
-    let s = CONST;
-    for (const k in node) {
-      const v = node[k];
-      if (v === null || typeof v !== "object") continue;
-      const t = k === "ColumnRef" ? (v.fields.every((f) => f.A_Star) ? CONST : ROW) : k === "CurrentOfExpr" ? ROW : k === "ParamRef" ? PARAM : truthless(v);
-      if (t === ROW) return ROW;
-      if (t === PARAM) s = PARAM;
-    }
-    return s;
-  };
-  const held = new WeakMap();
-  const truthless = (node) => {
-    let s = held.get(node);
-    if (!s) { s = inside(node); held.set(node, s); }
-    return s;
-  };
-  const read = (node) => {
-    const type = sole(node), n = node[type];
-    if (type === "A_Const") {
-      const v = literal(node);
-      return (typeof v === "string" ? /^\s*(?:t|y|on|1)/i.test(v) : v) ? TRUE : FALSE;
-    }
-    if (type === "TypeCast" && (n.arg?.A_Const || n.arg?.BoolExpr || n.arg?.A_Expr)) return truth(n.arg);
-    if (type === "BoolExpr") {
-      const states = n.args.map(truth);
-      if (n.boolop === "NOT_EXPR") return not(states[0]);
-      if (n.boolop === "AND_EXPR") return and(states);
-      // x IS NULL OR x IS NOT NULL
-      const tests = new Map();
-      for (const a of n.args) if (a.NullTest) {
-        const key = JSON.stringify(a.NullTest.arg), other = tests.get(key);
-        if (other && other !== a.NullTest.nulltesttype) return TRUE;
-        tests.set(key, a.NullTest.nulltesttype);
-      }
-      return or(states);
-    }
-    if (type === "BooleanTest" && (n.booltesttype === "IS_TRUE" || n.booltesttype === "IS_NOT_FALSE")) return truth(n.arg);
-    if (type === "BooleanTest" && (n.booltesttype === "IS_FALSE" || n.booltesttype === "IS_NOT_TRUE")) return not(truth(n.arg));
-    if (type === "A_Expr") {
-      const s = compare(n);
-      if (s) return s;
-    }
-    // EXISTS asks only whether a row is there, so what it selects is not read.
-    const q = type === "SubLink" && n.subLinkType === "EXISTS_SUBLINK" && n.subselect?.SelectStmt;
-    if (q && !q.larg && !q.withClause) {
-      const s = and([truthless(q.fromClause ?? {}), q.whereClause ? truth(q.whereClause) : TRUE, truthless(q.havingClause ?? {}), truthless(q.valuesLists ?? {})]);
-      return s === TRUE ? CONST : s;
-    }
-    return truthless(node);
-  };
-  return truth;
+function truthOf(node) {
+  if (node === null || typeof node !== "object") return true; // no condition
+  const type = sole(node), n = node[type];
+  if (type === "A_Const") {
+    const v = literal(node);
+    return v === null ? null : typeof v === "string" ? /^\s*(?:t|y|on|1)/i.test(v) : Boolean(v);
+  }
+  if (type === "TypeCast" && (n.arg?.A_Const || n.arg?.BoolExpr || n.arg?.A_Expr)) return truthOf(n.arg);
+  if (type === "BoolExpr") return booleanTruth(n);
+  if (type === "BooleanTest") {
+    const t = truthOf(n.arg);
+    if (t === null) return null;
+    if (n.booltesttype === "IS_TRUE" || n.booltesttype === "IS_NOT_FALSE") return t;
+    if (n.booltesttype === "IS_FALSE" || n.booltesttype === "IS_NOT_TRUE") return !t;
+  }
+  return type === "A_Expr" ? compare(n) : null;
+}
+function booleanTruth(n) {
+  const states = n.args.map(truthOf);
+  if (n.boolop === "NOT_EXPR") return states[0] === null ? null : !states[0];
+  const end = n.boolop === "OR_EXPR"; // the value that decides it alone
+  if (states.includes(end)) return end;
+  if (!states.includes(null)) return !end;
+  if (end) { // x IS NULL OR x IS NOT NULL
+    const tests = n.args.filter((a) => a.NullTest).map((a) => a.NullTest).slice(0, 20);
+    if (tests.some((a) => tests.some((b) => a.nulltesttype !== b.nulltesttype && same(a.arg, b.arg)))) return true;
+  }
+  return null;
 }
 
 // ---- the tree --------------------------------------------------------------
 const CATALOG_SCHEMA = /^(?:pg_catalog|pg_toast|information_schema)$/;
 const inCatalog = (rel) => Boolean(rel) && (rel.schemaname ? CATALOG_SCHEMA.test(rel.schemaname) : /^pg_/.test(rel.relname));
 
-// The text of a name or a value, under a cast or an argument name.
-function textOf(node) {
-  let n = node;
-  while (n?.TypeCast || n?.NamedArgExpr) n = (n.TypeCast || n.NamedArgExpr).arg;
-  const v = literal(n);
+// A setting's name or value as written, or undefined when it is not a plain literal
+// (a cast can cut or change the text).
+function plain(node) {
+  const v = literal(node?.NamedArgExpr ? node.NamedArgExpr.arg : node);
   return v === undefined ? undefined : String(v).toLowerCase();
 }
-/** The risk in setting a session variable: an unknown name may be either of these. */
+/** The risk in setting a session variable: an unknown name may be any of these. */
 function settingRisk(name, value) {
   if (name === undefined || name === "session_replication_role") return "replication-role-bypass";
+  if (name === "role" || name === "session_authorization") return "privilege-change";
   // Off, a backslash in an ordinary string is an escape, and later statements read otherwise than they were judged.
   if (name === "standard_conforming_strings" && !/^(?:on|true|yes|1)$/.test(value ?? "")) return "unread-statement";
   return null;
@@ -174,7 +152,7 @@ const explainRuns = (options = []) => options.some(({ DefElem: o }) => {
 
 /** The risk ids in one statement's tree, and whether it writes. */
 function judgeTree(root) {
-  const ids = new Set(), truth = makeTruth();
+  const ids = new Set(), bounds = makeBounds();
   let dml = false, creates = false, tautology = false;
   const stack = [root];
   const order = [];
@@ -188,22 +166,25 @@ function judgeTree(root) {
       else if (v !== null && typeof v === "object") stack.push(v);
     }
   }
-  const unbounded = (id, condition) => {
-    if (!condition) ids.add(id);
-    else if (!bounds(truth(condition))) ids.add("tautological-where");
+  const write = (type, n, id, conditions, truth) => {
+    if (truth === true) ids.add(conditions.length && type !== "MergeStmt" ? "tautological-where" : id);
+    else if (!bounds.bounded(type, n, conditions)) ids.add("bound-not-proven");
   };
   const visit = (type, n) => {
     if (NODE_RISKS.has(type)) ids.add(NODE_RISKS.get(type));
+    bounds.enter(n);
     switch (type) {
       case "InsertStmt": case "UpdateStmt": case "DeleteStmt": case "MergeStmt":
         dml = true;
         if (inCatalog(n.relation)) ids.add("system-catalog-write");
-        if (type === "UpdateStmt") unbounded("unbounded-update", n.whereClause);
-        if (type === "DeleteStmt") unbounded("unbounded-delete", n.whereClause);
+        if (type === "UpdateStmt" || type === "DeleteStmt") write(type, n, type === "UpdateStmt" ? "unbounded-update" : "unbounded-delete", [n.whereClause].filter(Boolean), truthOf(n.whereClause ?? null));
+        if (n.onConflictClause?.action === "ONCONFLICT_UPDATE" && !bounds.upsertBounded(n)) ids.add("bound-not-proven");
         for (const { MergeWhenClause: w } of n.mergeWhenClauses ?? []) {
           const id = { CMD_UPDATE: "unbounded-update", CMD_DELETE: "unbounded-delete" }[w.commandType];
-          const on = truth(n.joinCondition);
-          if (id && !bounds(and([w.matchKind === "MERGE_WHEN_NOT_MATCHED_BY_SOURCE" ? not(on) : on, truth(w.condition)]))) ids.add(id);
+          if (!id) continue;
+          const unmatched = w.matchKind === "MERGE_WHEN_NOT_MATCHED_BY_SOURCE", on = truthOf(n.joinCondition), when = truthOf(w.condition ?? null);
+          const reaches = unmatched && on !== null ? !on : on; // every row, when the source matches none
+          write(type, n, id, [...(unmatched ? [] : [n.joinCondition]), ...(w.condition ? [w.condition] : [])], reaches && when);
         }
         break;
       case "CopyStmt":
@@ -215,22 +196,30 @@ function judgeTree(root) {
         creates = true;
         break;
       case "VariableSetStmt": case "setstmt": {
-        const risk = n.kind === "VAR_RESET" || n.kind === "VAR_RESET_ALL" || n.kind === "VAR_SET_MULTI" ? null : settingRisk(n.name.toLowerCase(), textOf(n.args?.[0]) ?? "on");
+        const name = n.name?.toLowerCase(), reset = n.kind === "VAR_RESET";
+        const risk = !name || n.kind === "VAR_SET_MULTI" || (reset && name === "session_replication_role") ? null
+          : settingRisk(name, reset || n.kind === "VAR_SET_DEFAULT" ? "on" : plain(n.args?.[0]));
         if (risk) ids.add(risk);
         break;
       }
       case "FuncCall": {
         const name = n.funcname.at(-1).String.sval.toLowerCase();
-        if (SYSTEM_FUNCTIONS.has(name)) ids.add("server-access");
+        if (SYSTEM_FUNCTION.test(name)) ids.add("server-access");
         if (name === "set_config") {
-          const arg = (key, at) => textOf(n.args?.find((a) => a.NamedArgExpr?.name === key) ?? (n.args?.[at]?.NamedArgExpr ? undefined : n.args?.[at]));
+          const arg = (key, at) => plain(n.args?.find((a) => a.NamedArgExpr?.name === key) ?? (n.args?.[at]?.NamedArgExpr ? undefined : n.args?.[at]));
           const risk = settingRisk(arg("setting_name", 0), arg("new_value", 1));
           if (risk) ids.add(risk);
         }
         break;
       }
-      case "A_Indirection": // (x).f can call f(x)
-        if (n.indirection.some((i) => SYSTEM_FUNCTIONS.has(i.String?.sval))) ids.add("server-access");
+      case "ColumnRef": // f.g can call g(f)
+        if (n.fields.length > 1 && SYSTEM_FUNCTION.test(n.fields.at(-1).String?.sval)) ids.add("server-access");
+        break;
+      case "A_Indirection": // so can (x).g
+        if (n.indirection.some((i) => SYSTEM_FUNCTION.test(i.String?.sval))) ids.add("server-access");
+        break;
+      case "TransactionStmt":
+        if (/_PREPARED$/.test(n.kind)) ids.add("unread-statement");
         break;
       case "AlterTableCmd":
         if (n.subtype === "AT_DropColumn" || n.subtype === "AT_DropConstraint") ids.add("drop-column");
@@ -255,10 +244,10 @@ function judgeTree(root) {
         if (n.renameType === "OBJECT_ROLE") ids.add("privilege-change");
         break;
       case "BoolExpr":
-        if (n.boolop === "OR_EXPR" && truth({ BoolExpr: n }) === TRUE) tautology = true;
+        if (n.boolop === "OR_EXPR" && booleanTruth(n) === true) tautology = true;
         break;
       case "whereClause":
-        if (truth(n) === TRUE) tautology = true;
+        if (truthOf(n) === true) tautology = true;
         break;
     }
   };
