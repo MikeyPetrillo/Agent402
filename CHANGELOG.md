@@ -7,19 +7,9 @@ carries its own version on npm.
 ## v2.26.0 - 2026-12-05
 
 ### 2026-12-05 (Signed offers in the body)
-Payments:
-- On a server that sets `OFFER_SIGNING_KEY`, a signed offer is the
-  `signedOffer` field of the 402's JSON body.
 Packages:
 - agent402-client 0.13.2 and agent402-receipt-verify 0.1.3 read a signed offer
   from the 402's body in their examples.
-
-### 2026-12-05 (Reusable media and a launch check)
-Tools:
-- New: `licensed-media-search` finds photos and videos on Wikimedia Commons and
-  returns each with its license, author and a credit line to paste.
-- New: `launch-check` reads a website before it goes live and answers ready true
-  or false, with each check, what was found and how to fix it.
 
 ### 2026-12-05 (A second signature on receipts)
 Payments:
@@ -42,6 +32,13 @@ Tools:
 MCP:
 - On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
   table set, an app signed in at /mcp/credits sees `second.opinion` by name.
+
+### 2026-12-05 (Reusable media and a launch check)
+Tools:
+- New: `licensed-media-search` finds photos and videos on Wikimedia Commons and
+  returns each with its license, author and a credit line to paste.
+- New: `launch-check` reads a website before it goes live and answers ready true
+  or false, with each check, what was found and how to fix it.
 
 ## v2.25.0 - 2026-12-04
 

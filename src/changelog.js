@@ -81,7 +81,6 @@ const ENTRIES = [
     date: "2026-12-05",
     title: "Signed offers in the body",
     items: [
-      "Payments: On a server that sets `OFFER_SIGNING_KEY`, a signed offer is the `signedOffer` field of the 402's JSON body.",
       "Packages: agent402-client 0.13.2 and agent402-receipt-verify 0.1.3 read a signed offer from the 402's body in their examples.",
     ],
   },
