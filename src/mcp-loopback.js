@@ -83,7 +83,7 @@ export function isMcpLoopback(req) {
   if (grantH !== undefined) {
     if (genuine && typeof grantH === "string" && GRANT_RE.test(grantH.trim())) {
       const e = takeGrantHandle(grantH.trim());
-      if (e) { grantOfReq.set(req, e.grant); if (e.onCharge) chargeSinkOf.set(req, e.onCharge); }
+      if (e) { grantOfReq.set(req, e.grant); grantCallOf.set(req, e); }
     }
     delete headers[MCP_GRANT_HEADER];
   }
@@ -100,21 +100,23 @@ export const MCP_GRANT_HEADER = "x-agent402-via-grant";
 const GRANT_RE = /^[0-9a-f]{48}$/;
 const GRANT_HANDLE_TTL_MS = 60_000;
 const GRANT_HANDLES_MAX = 5_000;
-const grantHandles = new Map(); // handle -> { at, grant, onCharge }
+const grantHandles = new Map(); // handle -> { at, grant, onHold, onCharge, voided }
 const grantOfReq = new WeakMap();
-const chargeSinkOf = new WeakMap(); // request -> the connector's onCharge (a genuine replay's only)
+const grantCallOf = new WeakMap(); // request -> its handle's entry (a genuine replay's only)
 function takeGrantHandle(h) {
   const e = grantHandles.get(h);
   grantHandles.delete(h);
   return e && Date.now() - e.at < GRANT_HANDLE_TTL_MS ? e : null;
 }
 /** A handle for one paid replay under `grant` ({ id, keyId, capUsd }).
- *  `onCharge({ chargedMicro })` hears what the credits gate took for that
- *  replay, in this process and never over a header, so no caller can state a
- *  charge and no answer carries one. */
-export function openGrantHandle(grant, { onCharge = null } = {}) {
+ *  The connector hears the credits gate in this process and never over a
+ *  header, so no caller can state a charge and no answer carries one:
+ *  `onHold({ heldMicro })` once the price is held, `onCharge({ chargedMicro })`
+ *  once the hold is decided. `voided()` answering true gives the hold back
+ *  whatever the run answers (a job past its own time, src/credits-jobs.js). */
+export function openGrantHandle(grant, { onHold = null, onCharge = null, voided = null } = {}) {
   const h = randomBytes(24).toString("hex");
-  grantHandles.set(h, { at: Date.now(), grant: Object.freeze({ id: String(grant.id), keyId: String(grant.keyId), capUsd: Number(grant.capUsd) }), onCharge: typeof onCharge === "function" ? onCharge : null });
+  grantHandles.set(h, { at: Date.now(), grant: Object.freeze({ id: String(grant.id), keyId: String(grant.keyId), capUsd: Number(grant.capUsd) }), onHold, onCharge, voided });
   const now = Date.now();
   for (const [k, e] of grantHandles) {
     if (grantHandles.size <= GRANT_HANDLES_MAX && now - e.at < GRANT_HANDLE_TTL_MS) break;
@@ -131,10 +133,18 @@ export function loopbackGrantOf(req) {
 /** The credits gate took `charge` ({ chargedMicro }) for this replay (0: the
  *  hold went back). Told to the connector that opened the handle, once. */
 export function noteGrantCharge(req, charge) {
-  const sink = chargeSinkOf.get(req);
-  if (!sink) return;
-  chargeSinkOf.delete(req);
-  try { sink(charge); } catch { /* a notice never breaks a charge */ }
+  const e = grantCallOf.get(req);
+  if (!e?.onCharge || e.told) return;
+  e.told = true;
+  try { e.onCharge(charge); } catch { /* a notice never breaks a charge */ }
+}
+/** The credits gate held `hold` ({ heldMicro }) for this replay. */
+export function noteGrantHold(req, hold) {
+  try { grantCallOf.get(req)?.onHold?.(hold); } catch { /* a notice never breaks a hold */ }
+}
+/** True when the connector gave this replay up before it ended. */
+export function grantCallVoided(req) {
+  try { return grantCallOf.get(req)?.voided?.() === true; } catch { return false; }
 }
 
 /** The task run's key on a genuine replay that names one, or null. */
@@ -207,6 +217,19 @@ export function cutLoopbackCall(id) {
     if (fn) { try { fn(); } catch { /* booking never breaks the connector */ } }
   }
   return { routeCounted: counted };
+}
+// The answers the connector finished writing to its own caller (a request's
+// abort signal, noted as its response closes).
+const deliveredSignals = new WeakSet();
+/** The caller's response began to arrive: call before aborting `signal`. */
+export function noteDelivered(signal) { deliveredSignals.add(signal); }
+/** Runs `fn(delivered)` once the caller's request is over: false when it left,
+ *  or was cut off, before its answer began to arrive. With no signal there
+ *  is no caller to lose. */
+export function onceCallerDone(signal, fn) {
+  if (!signal) return fn(true);
+  if (signal.aborted) return fn(deliveredSignals.has(signal));
+  signal.addEventListener("abort", () => fn(deliveredSignals.has(signal)), { once: true });
 }
 /** The connector's call id on a genuine replay, or null. */
 export function loopbackCallIdOf(req) {

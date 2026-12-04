@@ -56,9 +56,11 @@ export const NETWORKS_VERIFY_AGE_MS = Number(process.env.NETWORKS_VERIFY_AGE_MS)
 // connection that did not finish) keeps one retry; a price the seller's
 // documents changed since the last read is read once; a registration reads
 // at once (src/x402-index.js routeHeldToInterval). The paywall check, one
-// request to a seller's cheapest paid route on a rotation across the index,
-// keeps its own cadence; only its repeat after a refusal of our request's
-// shape is held to this interval (paywallShapeRefusalHeld).
+// request to a seller's cheapest paid route on a rotation across the index
+// (and up to PAYWALL_PROBE_MORE_ROUTES next-cheapest routes when that one
+// refuses our request's shape), keeps its own cadence; only its repeat after
+// a refusal of our request's shape is held to this interval
+// (paywallShapeRefusalHeld).
 // ROUTE_PROBE_MIN_INTERVAL_DAYS: days, default 7, at most 30; `off` or 0
 // removes the interval. A value that is not a number reads as the default.
 export const ROUTE_PROBE_MIN_INTERVAL_MS = (() => {
@@ -83,3 +85,9 @@ export function spanLabel(ms) {
   if (n >= HOUR && n % HOUR === 0) return unit(n / HOUR, "an hour", "hours");
   return unit(Math.round(n / 60_000), "a minute", "minutes");
 }
+
+// How many more routes one paywall check may ask after its first route
+// answered a malformed-request status (400, 415 or 422), next-cheapest first:
+// at most 1 + this many unpaid requests per seller per check
+// (src/x402-index.js probePaywall), each counted in the seller's probe budget.
+export const PAYWALL_PROBE_MORE_ROUTES = 2;

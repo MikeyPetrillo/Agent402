@@ -1063,7 +1063,7 @@ await rejects(() => tool("onramp-link").handler({ address: "0x111111111111111111
     {
       const { cappedSql, subqueryDepth, SQL_NEST_MAX, SQL_MAX_ROWS, SQL_RECOVER_ROWS } = await import("../src/tools/cdp-kit.js");
       ok(SQL_NEST_MAX === 2, "the subquery depth the service allows is the measured one");
-      const deep = "SELECT a FROM (SELECT b FROM (SELECT c FROM t))";
+      const deep = "SELECT a FROM (SELECT b FROM (SELECT c FROM base.blocks))";
       ok(subqueryDepth("SELECT a FROM t") === 0 && subqueryDepth("SELECT a FROM (SELECT b FROM t)") === 1 && subqueryDepth(deep) === 2 && subqueryDepth("SELECT a FROM (SELECT b FROM ( WITH 1 AS k SELECT c FROM t))") === 2, "subquery depth counts each parenthesis that opens a SELECT or WITH");
       ok(subqueryDepth("SELECT a FROM (SELECT b FROM t WHERE x = '(select' /* (select */)") === 1 && subqueryDepth("SELECT a, (SELECT 1) FROM t") === 1, "a subquery marker inside a string or a comment is not a subquery; one in the select list is");
       const c = cappedSql(deep + " LIMIT 60000");
@@ -1123,9 +1123,9 @@ await rejects(() => tool("onramp-link").handler({ address: "0x111111111111111111
         const { _resetCdpLogThrottleForTest } = await import("../src/tools/cdp-kit.js");
         _resetCdpLogThrottleForTest();
         const warnedN = []; const realWarnN = console.warn; console.warn = (m) => warnedN.push(String(m));
-        const f = await sqlRun("SELECT a FROM (SELECT b FROM t) LIMIT 50").catch((x) => x);
+        const f = await sqlRun("SELECT a FROM (SELECT b FROM base.blocks) LIMIT 50").catch((x) => x);
         console.warn = realWarnN;
-        ok(!(f instanceof Error) && sent.length === 2 && /^SELECT \* FROM \(/.test(sent[0]) && sent[1] === "SELECT a FROM (SELECT b FROM t) LIMIT 50" && f.rowCount === 3 && f.complete === true, `a nesting refusal of the wrapper is answered by the query under its own LIMIT (${sent.length} calls${f instanceof Error ? `, ${f.statusCode}` : ""})`);
+        ok(!(f instanceof Error) && sent.length === 2 && /^SELECT \* FROM \(/.test(sent[0]) && sent[1] === "SELECT a FROM (SELECT b FROM base.blocks) LIMIT 50" && f.rowCount === 3 && f.complete === true, `a nesting refusal of the wrapper is answered by the query under its own LIMIT (${sent.length} calls${f instanceof Error ? `, ${f.statusCode}` : ""})`);
         ok(!warnedN.some((w) => w.startsWith("[cdp] failed buyer query")), `the wrapper's own refusal is not logged as a failed buyer query (${warnedN.length} warnings)`);
         // The same refusal of an unwrapped query is the buyer's, answered once.
         sent = [];
@@ -1141,7 +1141,7 @@ await rejects(() => tool("onramp-link").handler({ address: "0x111111111111111111
         // A syntax error the service places by line is named on the query as
         // written: one line up for a wrapped query, as is for an unwrapped one.
         globalThis.fetch = async () => J(400, { errorMessage: "invalid syntax at line 3, column 0 (position start: 20, position end: 164)" });
-        const w = await sqlRun("SELECT a FROM t\nWHERE").catch((x) => x);
+        const w = await sqlRun("SELECT a FROM base.blocks\nWHERE").catch((x) => x);
         const n = await sqlRun(deep + "\nWHERE").catch((x) => x);
         ok(w?.statusCode === 422 && /at line 2, column 0 \(position start: 4, position end: 148\)/.test(w.message) && n?.statusCode === 422 && /at line 3, column 0 \(position start: 20, position end: 164\)/.test(n.message), `a line and a position in the service's refusal are the buyer's (wrapped: "${w?.message?.slice(-60)}", unwrapped: "${n?.message?.slice(-60)}")`);
       } finally { globalThis.fetch = realFetchN; }

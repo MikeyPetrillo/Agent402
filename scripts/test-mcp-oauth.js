@@ -165,6 +165,7 @@ process.env.CREDITS_SALES = "on"; process.env.MCP_OAUTH = "on";
 const BASE_TABLE = guardsTable();
 const { createMcpOAuth } = await import("../src/mcp-oauth.js");
 const { connectorNextStep } = await import("../src/next-step-copy.js");
+const { PERSON_PROMPTS } = await import("../src/mcp-http.js");
 const { SKIP_UPDATE } = await import("../src/json-document.js");
 const { createMemoryLimits } = await import("../src/shared-limits.js");
 const { default: express } = await import("express");
@@ -679,7 +680,7 @@ const waitMail = async (to, n, which = isCode) => { let got = []; return await w
 const LIMITS = { MCP_OAUTH_AUTH_CODE_TTL_SECONDS: "3", MCP_OAUTH_ACCESS_TTL_SECONDS: "1800" };
 const OL = guardsTable().mcpOAuth;
 const OPERATOR = randomBytes(16).toString("hex");
-const envFor = (on) => ({
+const envFor = (on) => ({ OPENAI_API_KEY: "",
   STRIPE_SECRET_KEY: "sk_test_stub", STRIPE_STUB_PORT: String(stripeStub.address().port), STRIPE_WEBHOOK_SECRET: "",
   CREDITS_SALES: "on", MCP_OAUTH: on ? "on" : "", ...LIMITS, CREDITS_GUARDS_JSON: process.env.CREDITS_GUARDS_JSON,
   ZEPTOMAIL_URL: `http://127.0.0.1:${mailSink.address().port}/send`, ZEPTOMAIL_TOKEN: "t", RESEND_API_KEY: "", EMAIL_FROM: "credits@agent402.tools", COMPANY_POSTAL_ADDRESS: "PO Box 1, Test Town, NC 00000",
@@ -1011,16 +1012,14 @@ try {
   ok(c.json?.result?.isError && /only on Agent402's own services/.test(c.json.result.content[0].text), "a route that buys from an outside seller is refused under a grant");
   c = await call(T.access_token, "base64", { text: "hello" });
   ok(c.status === 200 && !c.json?.result?.isError, "a free tool stays free under a grant");
-  // A tool whose run outlasts the connector's wait is refused before it runs,
-  // in words for a person who holds no credits key.
+  // A tool whose run outlasts the connector's wait is not refused for its
+  // length: it meets the credits gate, which holds the price before it runs
+  // (here the day's cap, already spent), in words for a person with no key.
   {
-    let longText = "";
-    for (const slug of ["dossier", "research", "image-gen-premium", "v1-videos"]) {
-      const lc = await call(T.access_token, slug, { ticker: "AAPL", query: "x", prompt: "x" });
-      const tx = lc.json?.result?.content?.[0]?.text || "";
-      if (lc.json?.result?.isError && /cannot run here/.test(tx)) { longText = tx; break; }
-    }
-    ok(longText && /Nothing was charged/.test(longText) && !/credits key/.test(longText) && /Prefer: respond-async/.test(longText), `a long run under a grant is refused without offering a key the person lacks ("${longText.slice(0, 120)}")`);
+    const lc = await call(T.access_token, "image-gen-premium", { prompt: "x" });
+    const tx = lc.json?.result?.content?.[0]?.text || "";
+    ok(lc.json?.result?.isError && /daily spending cap is reached/.test(tx) && /Nothing was charged/.test(tx) && !/credits key|cannot run here/.test(tx), `a long run under a grant meets the credits gate ("${tx.slice(0, 120)}")`);
+    ok((await get(`${B}/r/job/${"0".repeat(48)}`)).status === 404, "and the link page is served, with no result at a made-up link");
   }
   // A notice is mailed once an app is connected, with where to undo it.
   {
@@ -1029,6 +1028,15 @@ try {
   }
   c = await mcp(B, rpc(5, "tools/list", {}), { token: T.access_token, path: "/mcp/credits" });
   ok(c.status === 200 && Array.isArray(c.json?.result?.tools) && c.json.result.tools.length > 3, "/mcp/credits serves the connector with a token");
+  // A chat app prints every prompt as a menu row, so a signed-in app is listed
+  // the everyday ones; any pack is still answered by name.
+  const namesOf = (r) => (r.json?.result?.prompts || []).map((x) => x.name);
+  const listed = namesOf(await mcp(B, rpc(6, "prompts/list", {}), { token: T.access_token, path: "/mcp/credits" }));
+  const packs = namesOf(await mcp(B, rpc(7, "prompts/list", {})));
+  ok(listed.length === PERSON_PROMPTS.size && listed.every((n) => PERSON_PROMPTS.has(n)), `a signed-in app is listed ${PERSON_PROMPTS.size} prompts (${listed.length})`);
+  ok(packs.length > 50, `CONTROL: a caller with no sign-in is listed every pack (${packs.length})`);
+  const unlisted = await mcp(B, rpc(8, "prompts/get", { name: "json-pipeline", arguments: {} }), { token: T.access_token, path: "/mcp/credits" });
+  ok(unlisted.json?.result?.messages?.length > 0 || /argument/i.test(unlisted.json?.error?.message || ""), "a pack that is not listed there is still answered by name");
 
   // A grant handle cannot be named from outside: the header alone pays nothing.
   const spoof = await fetch(`${B}/api/sql-guard`, { method: "POST", headers: { "content-type": "application/json", "x-agent402-via-grant": "a".repeat(48), "x-agent402-via": "mcp;k=" + "0".repeat(48) }, body: JSON.stringify({ sql: "SELECT 1" }) });
@@ -1055,6 +1063,10 @@ try {
   await new Promise((res) => setTimeout(res, 50));
   c = await call(T.access_token, "sql-guard", { sql: "SELECT 4" });
   ok(!c.json?.result?.isError, "and the next call is served under the new cap");
+  // A long tool with the cap to pay for it runs as a job: this server holds no
+  // provider key, so the run ends at once, uncharged.
+  c = await call(T.access_token, "image-gen-premium", { prompt: "x" });
+  ok(c.json?.result?.isError && /HTTP 503 - not charged/.test(c.json.result.content[0].text), `a long tool runs through the real gates and a failed run is not charged ("${(c.json?.result?.content?.[0]?.text || "").slice(0, 160)}")`);
 
   // ---- refresh rotation and reuse detection ----
   t = await tok({ grant_type: "refresh_token", refresh_token: T.refresh_token, client_id: cr.client_id });

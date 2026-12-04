@@ -46,8 +46,10 @@
   watch(card.querySelector("[data-st-qr]"), "connector_qr_view");
   watch(card.querySelector('.ml-code[data-name="the first prompt"]'), "connector_test_view");
   // A tap on Add to Claude leaves for the app's own page: sent now (beacon) or never.
-  var add = card.querySelector("[data-st-install]");
-  if (add) add.addEventListener("click", function () { ga("connector_add_click"); });
+  // At phone width the page opens with the same button, above the card.
+  document.querySelectorAll("[data-st-install]").forEach(function (add) {
+    add.addEventListener("click", function () { ga("connector_add_click"); });
+  });
 
   function copyText(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);

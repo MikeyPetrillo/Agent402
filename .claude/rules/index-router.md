@@ -206,7 +206,7 @@ Loaded when an index, discovery, router or buyer file is read.
   row keeps `originDeclaredPrice`, and a carried quote that confirms a snapshot price keeps its age,
   so a rebuilt row is not due every cycle. A route above every route-execute tier
   (`readThisWeekAboveRouterCaps`) is read weekly at most whatever else makes it due, except on a
-  re-registration; the paywall probe asks the cheapest paid GET route
+  re-registration; the paywall probe asks the cheapest paid route, whatever its verb
   (`scripts/test-quote-weekly.js`).
   The unpaid quote probe never runs a seller's free route: a row the seller's own documents
   mark free (`sellerDeclaresFree`: `paid:false` or a zero price, not our own live-200 reading)
@@ -246,6 +246,14 @@ Loaded when an index, discovery, router or buyer file is read.
   (`scripts/test-dispatch-eligibility.js`, `scripts/test-crawl-unchanged-reuse.js`,
   `scripts/test-route-index-retention.js`, `scripts/test-payment-identifier-buyer.js`).
 - **Paywall probe:** one unpaid request per seller checks that its paid route answers a 402,
+  to its cheapest paid route whatever the verb (a GET first at the same price; `paywallProbeOrder`),
+  built from the route's own declared example when the crawl recorded one (`paywallProbeRequest`:
+  a GET's query from the manifest entry's example or discovery-extension `queryParams`, or the
+  OpenAPI parameters' examples; a POST's JSON body; flat, bounded, no credential-named key, only the
+  declared query names when the route declares them; src/probe-example.js), else the bare request;
+  the verdict records the route URL without the example's query. A 400, 415 or 422 asks the next
+  cheapest route, at most `PAYWALL_PROBE_MORE_ROUTES` (2, src/crawl-cadence.js) more per check, each
+  through `probeSellerRoute` and the seller's probe budget (`scripts/test-paywall-probe-examples.js`);
   on a rotation capped at `X402_PAYWALL_PROBES_PER_CYCLE` sellers per crawl cycle (default 25; 0 turns
   every paywall probe off, re-checks included). The verdict is kept apart from crawl health: it reports
   and does not re-rank. A failed verdict older than `X402_PAYWALL_FAILED_RECHECK_HOURS` (default 24; a
@@ -265,7 +273,7 @@ Loaded when an index, discovery, router or buyer file is read.
   is under `INDEX_CRAWL_HOLD_HOURS` old (default 6), or whatever its age when at least half of the last
   cycle's crawls ended on our side (`oursShare` in the cycle summary); past that it reads unroutable
   with `errorKind: "our-read-incomplete"` (`scripts/test-crawl-read-incomplete.js`). A paywall probe
-  that read no status, or a 400/415/422 to our bare request, is no verdict (`ok: null`, `unknown`), never
+  that read no status, or a 400/415/422 from every route it asked, is no verdict (`ok: null`, `unknown`), never
   a failure. A chain count we could not read is unknown, never 0: Algorand keeps the last completed count
   and re-reads the catalog in minutes; Solana throws `countUnknown` when unread transactions could reach
   the floor. The delivery memo counts one payer's same request (method, URL, body) once, and again at its

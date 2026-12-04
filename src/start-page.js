@@ -49,7 +49,10 @@ const entry = (server) => `"agent402": ${JSON.stringify(server, null, 2)}`;
 // A command wraps at its spaces only: each token is held whole (a browser
 // would otherwise break after a hyphen, splitting --transport or -s), and a
 // token wider than the card scrolls inside its block. The copied text is unchanged.
-const block = (text, name, style = "margin:auto 0 0") => codeBlock(`<code>${esc(text).replace(/\S+/g, (t) => `<span class="st-tok">${t}</span>`)}</code>`, { html: true, name, wrap: true, style });
+// An address on its own, wider than a phone card, breaks before its last part.
+const tok = (t) => `<span class="st-tok">${t}</span>`;
+const tokens = (text) => (/^https:\/\/\S+\/\S+$/.test(text) ? text.replace(/^(.*\/)(.+)$/, (_, head, tail) => `${tok(head)}<wbr>${tok(tail)}`) : text.replace(/\S+/g, tok));
+const block = (text, name, style = "margin:auto 0 0") => codeBlock(`<code>${tokens(esc(text))}</code>`, { html: true, name, wrap: true, style });
 
 // The first prompt a new connection is checked with: it asks for one free tool
 // (a slug on the free list, run by the hosted connector with no wallet;
@@ -170,6 +173,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   const reportRange = storefront ? cardReportPriceRange(HUMAN_PRODUCTS) : null;
   const viaCredits = Boolean(credits && connector);
   const apps = startApps(baseUrl, { connector: viaCredits, creditsOnSale: Boolean(credits) });
+  const phone = apps.find((a) => a.id === START_PHONE_ID);
   const wallet = walletSetup(baseUrl);
   const explorer = CHAIN_PAGES.base.explorerUrl;
   const hosted = mcpInstallHints(baseUrl).hostedUrl;
@@ -278,6 +282,11 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 16px;text-wrap:balance;">${esc(START_TITLE)}</h1>
     <p class="ml-measure st-foryou" style="color:var(--ink);font-size:var(--fs-lg);line-height:1.55;margin:0 0 32px;text-wrap:pretty;">${esc(FOR_YOU_LINE)}</p>
 
+    <div class="st-first">
+      <p class="st-act" style="margin:0;"><a class="btn btn-primary" href="${esc(phone.install)}" rel="noopener" data-st-install>Add to Claude</a></p>
+      ${phone.after ? `<p ${P}>${esc(phone.after)}</p>` : ""}
+    </div>
+
     <section id="${START_NEW_HERE_ID}" style="margin-bottom:56px;">
       <h2 ${H2}>New here?</h2>
       <ol class="ml-measure st-steps" style="padding-left:22px;margin:0 0 12px;color:var(--ink);font-size:var(--fs-base);line-height:1.6;">
@@ -316,6 +325,6 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     // target that reads Copied after a copy; stacked full width on a phone.
     // The QR code is for a desktop screen, so a phone or a tablet (1100px and
     // under, where it would narrow the steps beside it) does not show it.
-    + `.st-url{display:flex;align-items:stretch;gap:8px;margin:0}.st-url code{flex:1 1 auto;min-width:0;display:flex;align-items:center;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);background:var(--card-zebra);border:1px solid var(--hairline);border-radius:var(--radius);padding:10px 12px;overflow-wrap:anywhere}.st-copy{min-height:48px;min-width:132px}.st-copy[hidden]{display:none}.st-copy.is-done{border-color:var(--accent);color:var(--accent)}.st-act .btn{min-height:48px}.st-say{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.st-head{display:flex;align-items:flex-start;gap:20px}.st-head>div{flex:1 1 auto;min-width:0}.st-qr{flex:0 0 132px;margin:0 0 16px}.st-qr svg{display:block;width:132px;height:132px;border-radius:var(--radius)}.st-qr figcaption{color:var(--muted);font-size:var(--fs-sm);line-height:1.4;margin-top:6px;white-space:nowrap}@media (max-width:1100px){.st-qr{display:none}}@media (max-width:900px){.st-url{margin-bottom:12px}}@media (max-width:600px){.st-url{flex-direction:column}.st-copy{width:100%}.st-act .btn{width:100%}}`;
+    + `.st-url{display:flex;align-items:stretch;gap:8px;margin:0}.st-url code{flex:1 1 auto;min-width:0;display:flex;align-items:center;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);background:var(--card-zebra);border:1px solid var(--hairline);border-radius:var(--radius);padding:10px 12px;overflow-wrap:anywhere}.st-copy{min-height:48px;min-width:132px}.st-copy[hidden]{display:none}.st-copy.is-done{border-color:var(--accent);color:var(--accent)}.st-act .btn{min-height:48px}.st-first{display:none}@media (max-width:600px){.st-first{display:grid;gap:12px;margin:0 0 40px}}.st-say{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.st-head{display:flex;align-items:flex-start;gap:20px}.st-head>div{flex:1 1 auto;min-width:0}.st-qr{flex:0 0 132px;margin:0 0 16px}.st-qr svg{display:block;width:132px;height:132px;border-radius:var(--radius)}.st-qr figcaption{color:var(--muted);font-size:var(--fs-sm);line-height:1.4;margin-top:6px;white-space:nowrap}@media (max-width:1100px){.st-qr{display:none}}@media (max-width:900px){.st-url{margin-bottom:12px}}@media (max-width:600px){.st-url{flex-direction:column}.st-copy{width:100%}.st-act .btn{width:100%}}`;
   return ledgerShell({ title, description, canonical, baseUrl, activePath: START_PATH, jsonLd: [pageLd], extraCss, body });
 }

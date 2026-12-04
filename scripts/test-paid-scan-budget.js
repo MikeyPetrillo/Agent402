@@ -46,10 +46,12 @@ ok(/const SQL_SCAN_DAILY_BUDGET/.test(src), "a daily ceiling on paid scans exist
 // attached to revenue.
 ok(/SQL_SCAN_DAILY_BUDGET\) \|\| 0;/.test(src),
   "the paid scanner is OFF by default - it must be opted INTO, not out of");
-const baseBranch = src.slice(src.indexOf('if (chainKey === "base")'), src.indexOf('if (chainKey === "base")') + 400);
-ok(/paidScanAllowed\(\)/.test(baseBranch), "the Base branch consults the budget");
-ok(baseBranch.indexOf("paidScanAllowed()") < baseBranch.indexOf("baseActivityViaSql"),
-  "the budget is checked BEFORE the query - checking after would still spend");
+const baseBranch = src.slice(src.indexOf('if (chainKey === "base")'), src.indexOf('if (chainKey === "base")') + 700);
+// The budget is handed to the SQL read, which asks it only when queries
+// would be sent and before they are (scripts/test-base-activity.js drives
+// that order against a stub query service): an answer it still holds spends
+// none of the budget.
+ok(/baseActivityViaSql\(wallet, \{ mayQuery: paidScanAllowed \}\)/.test(baseBranch), "the Base branch hands the budget to the SQL read");
 // Matches the CALL, not its argument list: the scanner grew a `prior` option
 // for the incremental resume, and pinning the exact arguments would fail on a
 // change that leaves this guarantee untouched. What must hold is that the

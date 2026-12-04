@@ -5,7 +5,7 @@
 # exactly as it would inside the step's own run block.
 
 # @step 1: Offline suites (5 scripts, one process each)
-# MCP Skills on /mcp (io.modelcontextprotocol/skills behind MCP_SKILLS - negotiated only, manifests verify, prompts unchanged - offline)
+# MCP Skills on /mcp (io.modelcontextprotocol/skills behind MCP_SKILLS - advertised to every client while on, manifests verify, prompts unchanged - offline)
 t node scripts/test-mcp-skills.js
 # MCP Tasks on /mcp (io.modelcontextprotocol/tasks - handle then poll to completed, failures never a silent empty success, cancel aborts the paid run, restart resolves orphans,
 t node scripts/test-mcp-tasks.js

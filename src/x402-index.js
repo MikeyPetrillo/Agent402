@@ -24,7 +24,7 @@
 //   • The router uses the same lexical scoring shape as /api/find so rankings
 //     are consistent whether a buyer searches local-only or cross-seller.
 import { resolveLocalRefs } from "./openapi-deref.js";
-import { manifestEntryExample, openapiOperationExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES } from "./probe-example.js";
+import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, boundedProbeExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES } from "./probe-example.js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -197,7 +197,7 @@ import { responseContractOf, packResponseContract, responseContractProjection } 
 import { deliveryProjection } from "./response-observation.js";
 import { sellerReputation, sellerDeliveryRoutes, reputationSummaryOf, toolReputationSummaryOf, TOOL_REPUTATION_SUMMARY_LEGEND } from "./seller-reputation.js";
 import { capabilityGap, gapNamedBy } from "./capability-gaps.js";
-import { requestContractOf, requestContractFromInputSchema, packRequestContract, requestContractProjection, requestContractStrength } from "./request-contract.js";
+import { requestContractOf, requestContractFromInputSchema, packRequestContract, unpackRequestContract, requestContractProjection, requestContractStrength } from "./request-contract.js";
 import { toolList } from "./pages.js";
 import { walkBazaarPages, isBazaarDiscoveryUrl } from "./bazaar-pager.js";
 import { RAILS } from "./rails.js";
@@ -306,7 +306,7 @@ export function isSelfSeller(origin, { baseUrl = "", redirectedTo = null } = {})
 // this is the multiplier.
 // 30 min crawl, 1 hr discovery: defined in src/crawl-cadence.js so the pages
 // that quote the cadence read the same constants without importing this file.
-import { CRAWL_INTERVAL_MS, DISCOVERY_INTERVAL_MS, isSlowOrigin, SLOW_ORIGINS, LIVE_QUOTE_MAX_AGE_MS, NETWORKS_VERIFY_AGE_MS, QUOTE_REFUSED_BACKOFF_MS, QUOTE_REFUSED_BACKOFF_MAX_MS, ROUTE_PROBE_MIN_INTERVAL_MS } from "./crawl-cadence.js";
+import { CRAWL_INTERVAL_MS, DISCOVERY_INTERVAL_MS, isSlowOrigin, SLOW_ORIGINS, LIVE_QUOTE_MAX_AGE_MS, NETWORKS_VERIFY_AGE_MS, QUOTE_REFUSED_BACKOFF_MS, QUOTE_REFUSED_BACKOFF_MAX_MS, ROUTE_PROBE_MIN_INTERVAL_MS, PAYWALL_PROBE_MORE_ROUTES } from "./crawl-cadence.js";
 import { operatorKey } from "./operator-key.js";
 import { CRAWLER_UA, CRAWLER_TOKEN } from "./user-agents.js";
 import { sellerLoad, bodyHash, landingGate, RequestHeld, runAsRegistrant, revisitHintMsOf } from "./seller-load.js";
@@ -3846,10 +3846,11 @@ export function normaliseManifestTools(manifest, originUrl, { examples = null } 
   return scopeRowsToSeller(rows, originUrl);
 }
 
-/** The example request bodies a seller's OpenAPI publishes for its POST
- *  operations, into the crawl-local `examples` Map, keyed by the route the
- *  OpenAPI reader gives the operation. For the unpaid quote probe only (see
- *  src/probe-example.js); never put on a row. */
+/** The example requests a seller's OpenAPI publishes (a POST operation's body,
+ *  a GET operation's query parameters), into the crawl-local `examples` Map,
+ *  keyed by verb and the route the OpenAPI reader gives the operation. For the
+ *  unpaid quote and paywall probes only (see src/probe-example.js); never put
+ *  on a row. */
 export function openapiProbeExamples(openapi, originUrl, examples) { return runSteps(openapiProbeExamplesSteps(openapi, originUrl, examples)); }
 /** The same walk as steps (a yield every WALK_STEP_PATHS paths), for the crawl
  *  lane: the paths are read in the document's order, as Object.entries reads them. */
@@ -3863,12 +3864,16 @@ function* openapiProbeExamplesSteps(openapi, originUrl, examples) {
     if (at && at % WALK_STEP_PATHS === 0) yield;
     const rawPath = names[at], methods = paths[rawPath];
     if (examples.size >= MAX_PROBE_EXAMPLES) break;
-    if (!methods || typeof methods !== "object" || !Object.hasOwn(methods, "post")) continue;
-    const ex = openapiOperationExample(methods.post, openapi);
-    if (!ex) continue;
+    if (!methods || typeof methods !== "object") continue;
+    // A POST's example body; a GET's example query, from its parameters.
+    const post = Object.hasOwn(methods, "post") ? openapiOperationExample(methods.post, openapi) : null;
+    const get = Object.hasOwn(methods, "get") ? openapiQueryExample(methods.get, methods, openapi) : null;
+    if (!post && !get) continue;
     const pathStr = base && !rawPath.startsWith(base + "/") && rawPath !== base ? base + rawPath : rawPath;
     const route = scopeRouteToSeller(originUrl, pathStr);
-    if (route != null) noteProbeExample(examples, "POST", route, ex);
+    if (route == null) continue;
+    if (post) noteProbeExample(examples, "POST", route, post);
+    if (get) noteProbeExample(examples, "GET", route, get);
   }
   return examples;
 }
@@ -4055,7 +4060,13 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
         }
       }
       if (!ref) continue;
-      const example = exampleByKey && typeof raw === "object" ? manifestEntryExample(raw) : null;
+      // The entry's example per verb (a GET's query, a POST's body), read once each.
+      const exampleMemo = new Map();
+      const exampleFor = (m) => {
+        if (!exampleByKey || !raw || typeof raw !== "object") return null;
+        if (!exampleMemo.has(m)) exampleMemo.set(m, manifestEntryExample(raw, m || null));
+        return exampleMemo.get(m);
+      };
       // "POST /exchange/sell-clams" — a verb glued to a path.
       const verb = /^([A-Za-z]+)\s+(\/.*)$/.exec(ref);
       if (verb && MANIFEST_HTTP_METHODS.has(verb[1].toUpperCase())) {
@@ -4103,6 +4114,7 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
           ...(pay === null ? {} : paymentRowFields(pay)),
         };
         byKey.set(key, mergeManifestToolRows(byKey.get(key), row));
+        const example = exampleFor(method);
         if (example && !exampleByKey.has(key)) exampleByKey.set(key, example);
       }
     }
@@ -5168,7 +5180,8 @@ export function paywallShapeRefusalHeld(pw, now = Date.now()) {
   if (!(ROUTE_PROBE_MIN_INTERVAL_MS > 0) || !pw || typeof pw !== "object") return false;
   const at = Number(pw.at);
   if (!(at > 0) || now - at >= ROUTE_PROBE_MIN_INTERVAL_MS) return false;
-  return pw.unknown === true && Number(pw.status) > 0 && !paywallVerdictOnTemplate(pw);
+  // So is a POST that ran the seller's own example unpaid: asking again runs it again.
+  return (pw.unknown === true || pw.ran === true) && Number(pw.status) > 0 && !paywallVerdictOnTemplate(pw);
 }
 /** Does THIS crawl of the origin probe its paywall? `force` is an explicit
  *  re-registration (bounded upstream by the per-origin forced-crawl window);
@@ -6436,6 +6449,9 @@ function paywallCandidates(tools) {
       // A slow origin is probed with GET only: a POST would send a body to its
       // write routes (feedback, reviews) just to read a price.
       && !(isSlowOrigin(t.seller) && String(t.method || "GET").toUpperCase() !== "GET")
+      // Never a PUT, PATCH or DELETE: with the paywall down it would change or
+      // remove something at the seller.
+      && ["GET", "POST"].includes(String(t.method || "GET").toUpperCase())
       // A documentation template (`/token/{symbol}`, `/token/:id`) is not a
       // callable URL: probing the placeholder reads the seller's 400 for a bad
       // parameter and files it as a broken paywall.
@@ -6456,7 +6472,69 @@ export function paywallReadThisWeekAboveRouterCaps(prev, tools, now = Date.now()
     return usd > 0 && routeExecuteHint(usd) == null;
   });
 }
-async function probePaywall(tools, { redirectedTo = null, gated = false } = {}) {
+/** The order the paywall probe asks this seller's routes in: cheapest first
+ *  whatever the verb (the reputation record's metric is "the seller's
+ *  cheapest paid route"), a GET before another verb at the same price (no
+ *  body to send), then the listing's own order. One row per verb and route. */
+export { PAYWALL_PROBE_MORE_ROUTES };
+export function paywallProbeOrder(tools) {
+  const seen = new Set();
+  const rows = [];
+  for (const t of paywallCandidates(tools)) {
+    const method = String(t.method || "GET").toUpperCase();
+    const k = `${method} ${t.route}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    rows.push({ t, method, usd: priceUsdOf(t.price) ?? Infinity, at: rows.length });
+  }
+  rows.sort((a, b) => (a.usd - b.usd) || ((a.method === "GET" ? 0 : 1) - (b.method === "GET" ? 0 : 1)) || (a.at - b.at));
+  return rows.map((r) => r.t);
+}
+
+/** The unpaid request the paywall probe sends to one route: built from the
+ *  route's own declared example when one is recorded (a GET's query, another
+ *  verb's JSON body), bounded again here whoever built the text; else today's
+ *  bare request (no parameters, or `{}`). `target` carries the example's query;
+ *  `routeUrl` is the route's URL as listed, the one a verdict records. */
+export function paywallProbeRequest(tool, routeUrl, probeExamples = null) {
+  const method = String(tool?.method || "GET").toUpperCase();
+  // Never for a route the seller itself marks free: only a paid route answers
+  // a well-formed request with a 402.
+  const text = tool?.paid === false ? null : probeExampleFor(probeExamples, method, tool?.route);
+  if (method === "GET") {
+    const contract = unpackRequestContract(tool);
+    const names = contract && contract.state === "declared"
+      ? new Set([...(contract.required?.query || []), ...(contract.optional?.query || [])]) : null;
+    const pairs = text ? probeQueryFromExample(text, { allow: names }) : null;
+    if (pairs) {
+      try {
+        const u = new URL(routeUrl);
+        let added = 0;
+        for (const [k, v] of pairs) if (!u.searchParams.has(k)) { u.searchParams.set(k, v); added++; }
+        if (added) return { method, target: u.toString(), routeUrl, body: null, shape: "example" };
+      } catch { /* the bare request below */ }
+    }
+    return { method, target: routeUrl, routeUrl, body: null, shape: "bare" };
+  }
+  let body = null;
+  if (typeof text === "string" && text.length <= MAX_PROBE_EXAMPLE_BYTES) {
+    try { body = boundedProbeExample(JSON.parse(text)); } catch { body = null; }
+  }
+  if (body && body !== "{}") return { method, target: routeUrl, routeUrl, body, shape: "example" };
+  return { method, target: routeUrl, routeUrl, body: "{}", shape: "bare" };
+}
+/** The answering URL as a verdict records it: the route's own query, never
+ *  the one an example added (the sample is never stored or projected). */
+function paywallVerdictUrl(answered, req) {
+  if (!answered || req.target === req.routeUrl) return answered || req.routeUrl;
+  try {
+    const u = new URL(answered);
+    u.search = new URL(req.routeUrl).search;
+    return u.toString();
+  } catch { return req.routeUrl; }
+}
+
+async function probePaywall(tools, { redirectedTo = null, gated = false, probeExamples = null } = {}) {
   // A cached tool row has NO `url` field — the callable URL is derived as
   // seller + route, the same way routeQuery builds it (see the `url:` mapping
   // further down this file). The first version of this filtered on
@@ -6464,33 +6542,45 @@ async function probePaywall(tools, { redirectedTo = null, gated = false } = {}) 
   // returned null for every seller and `paywall` was permanently null. It read
   // as "not probed yet" and was really "never probes anything" — the same
   // inert-feature defect this module's own header warns about, one field over.
-  const paid = paywallCandidates(tools);
-  // Prefer a GET: no body to guess, and a wrong body shape would produce a 400
-  // that says nothing about the paywall. Among those, the cheapest: an unpaid
-  // request to a seller's dearest product (a report priced in the thousands)
-  // reads the same paywall as one to its cheapest route, and is the request a
-  // seller least wants from a crawler.
-  const cheapestFirst = (list) => list.reduce((best, t) => (best && (priceUsdOf(best.price) ?? Infinity) <= (priceUsdOf(t.price) ?? Infinity) ? best : t), null);
-  const pick = cheapestFirst(paid.filter((t) => String(t.method || "GET").toUpperCase() === "GET")) || cheapestFirst(paid);
-  if (!pick) return null;
-  const method = String(pick.method || "GET").toUpperCase();
-  // Built from the origin the manifest was redirected to, when one is recorded:
-  // a stored http origin whose seller answers over https would otherwise read
-  // 301 here on every probe while its paywall is healthy.
-  const target = sellerRouteUrl(probeOriginOf(pick.seller, redirectedTo), pick.route);
-  if (!target) return null;
-  let url = target;
-  try {
-    // Same guard as the router's live probe: crawled URLs are external data and
-    // could DNS-rebind between crawl and now, so validate then pin.
-    const probed = await probeSellerRoute(target, {
-      method,
-      headers: { Accept: "application/json", ...(method !== "GET" ? { "Content-Type": "application/json" } : {}) },
-      ...(method !== "GET" ? { body: "{}" } : {}),
-      load: { kind: "paywall", gate: gated, chargeTo: pick.seller },
-    });
-    const res = probed.res;
-    url = probed.url;
+  //
+  // The cheapest route first, whatever its verb: an unpaid request to a
+  // seller's dearest product (a report priced in the thousands) reads the same
+  // paywall as one to its cheapest route, and is the request a seller least
+  // wants from a crawler. A GET was once asked first at any price and with no
+  // input, so a seller whose cheapest routes were POSTs, or whose GET
+  // validated its parameters before its paywall, read no verdict forever.
+  const order = paywallProbeOrder(tools);
+  if (!order.length) return null;
+  let lastNoVerdict = null;
+  for (const pick of order.slice(0, 1 + PAYWALL_PROBE_MORE_ROUTES)) {
+    // Built from the origin the manifest was redirected to, when one is recorded:
+    // a stored http origin whose seller answers over https would otherwise read
+    // 301 here on every probe while its paywall is healthy.
+    const routeUrl = sellerRouteUrl(probeOriginOf(pick.seller, redirectedTo), pick.route);
+    if (!routeUrl) continue;
+    const req = paywallProbeRequest(pick, routeUrl, probeExamples);
+    const { method } = req;
+    let url = routeUrl;
+    let res;
+    try {
+      // Same guard as the router's live probe: crawled URLs are external data and
+      // could DNS-rebind between crawl and now, so validate then pin.
+      const probed = await probeSellerRoute(req.target, {
+        method,
+        headers: { Accept: "application/json", ...(method !== "GET" ? { "Content-Type": "application/json" } : {}) },
+        ...(method !== "GET" ? { body: req.body } : {}),
+        load: { kind: "paywall", gate: gated, chargeTo: pick.seller },
+      });
+      res = probed.res;
+      url = paywallVerdictUrl(probed.url, req);
+    } catch (e) {
+      // Not sent (the host's load controls held it back): a reading this pass
+      // already took stands, else the stored verdict does.
+      if (e?.sellerLoadSkip) return lastNoVerdict || PAYWALL_NOT_SENT;
+      // No status was read: our time limit, a connection that did not finish,
+      // our resolver. That is our probe not completing, not the route failing.
+      return paywallUnknown(paywallVerdictUrl(e?.probedUrl, req), `our unpaid probe did not complete (${String(e?.message || e).slice(0, 100)}); no paywall verdict`, 0, "probe_incomplete");
+    }
     // 402 is the ONLY healthy answer for an unpaid call to a paid route. A 200
     // means the route is not actually paywalled; a 5xx means it is broken.
     //
@@ -6501,24 +6591,21 @@ async function probePaywall(tools, { redirectedTo = null, gated = false } = {}) 
     // live-verified signal (we made the request and read the actual header),
     // never a claim inferred from a registry or a manifest field.
     const mpp = isMppChallenge(res.headers.get("www-authenticate"));
-    // A 400, 415 or 422 to our bare request (no parameters, or the `{}` body
-    // above) answers OUR request's shape before any paywall is reached: it
-    // says nothing about whether a well-formed call gets a 402. No verdict.
+    // A 400, 415 or 422 answers OUR request's shape before any paywall is
+    // reached: it says nothing about whether a well-formed call gets a 402.
+    // No verdict from this route; the next cheapest is asked, within the bound.
     if (PAYWALL_PROBE_SHAPE_STATUSES.has(res.status)) {
       await res.body?.cancel?.().catch?.(() => {});
-      return paywallUnknown(url, `our unpaid probe was not a well-formed request for this route (HTTP ${res.status} to ${method === "GET" ? "a request without parameters" : "an empty JSON body"}); no paywall verdict`, res.status, "probe_malformed");
+      const sent = req.shape === "example" ? "the route's own declared example" : method === "GET" ? "a request without parameters" : "an empty JSON body";
+      lastNoVerdict = paywallUnknown(url, `our unpaid probe was not a well-formed request for this route (HTTP ${res.status} to ${sent}); no paywall verdict`, res.status, "probe_malformed");
+      continue;
     }
     // `url` is the URL that answered, which is the upgraded one after a 301/308.
     const ms = probeAnswerMs.get(res);
     const reason = res.status === 402 ? null : paywallFailureReason(res.status);
-    return { ok: res.status === 402, status: res.status, url, at: Date.now(), mpp, ...(reason ? { reason } : {}), ...(Number.isFinite(ms) ? { ms } : {}) };
-  } catch (e) {
-    // Not sent (the host's load controls held it back): the stored verdict stands.
-    if (e?.sellerLoadSkip) return PAYWALL_NOT_SENT;
-    // No status was read: our time limit, a connection that did not finish,
-    // our resolver. That is our probe not completing, not the route failing.
-    return paywallUnknown(e?.probedUrl || url, `our unpaid probe did not complete (${String(e?.message || e).slice(0, 100)}); no paywall verdict`, 0, "probe_incomplete");
+    return { ok: res.status === 402, status: res.status, url, at: Date.now(), mpp, ...(reason ? { reason } : {}), ...(reason === "answered_free" && method !== "GET" && req.shape === "example" ? { ran: true } : {}), ...(Number.isFinite(ms) ? { ms } : {}) };
   }
+  return lastNoVerdict;
 }
 
 // WHY A PAYWALL PROBE DID NOT READ A 402, in a fixed vocabulary. A failed
@@ -6561,9 +6648,9 @@ export function paywallWithReason(p) {
 const PAYWALL_NOT_SENT = Symbol("paywall-not-sent");
 /** The paywall verdict a crawl stores: a fresh probe on this seller's turn,
  *  else (or when the probe was held back) the last reading carried forward. */
-async function paywallForCrawl(prev, tools, { redirectedTo, force, pastDeadline, gated }) {
+async function paywallForCrawl(prev, tools, { redirectedTo, force, pastDeadline, gated, probeExamples = null }) {
   if (pastDeadline() || !paywallProbeTurn(prev, { force, tools })) return prev?.paywall ?? null;
-  const v = await probePaywall(tools, { redirectedTo, gated });
+  const v = await probePaywall(tools, { redirectedTo, gated, probeExamples });
   return v === PAYWALL_NOT_SENT ? (prev?.paywall ?? null) : v;
 }
 // The answers to our own malformed probe request, read as no verdict.
@@ -7598,7 +7685,7 @@ async function crawlReadUnchanged({ originUrl, prev, reuse, manifestRes, manifes
   let tools = await enrichLiveQuotes(was, originUrl, { deadlineAt, redirectedTo, probeExamples: probeExampleMemo.merged(originUrl), gated: scheduled, x402Listed: reuse.x402Listed, candidatePass, laneTurn: crawlLaneTurn, copyOnWrite: true });
   const changed = tools.length !== was.length || tools.some((t, i) => t !== was[i]);
   if (!changed) tools = was;
-  const paywall = await paywallForCrawl(prev, tools, { redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled });
+  const paywall = await paywallForCrawl(prev, tools, { redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples: probeExampleMemo.merged(originUrl) });
   // The packed manifest for a later 304: the one held (the same bytes), or
   // packed now when the origin has just started sending a validator.
   const manifestBody = manifestRes.notModified
@@ -7669,7 +7756,7 @@ async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, force
   let tools = await enrichLiveQuotes(was, originUrl, { deadlineAt, redirectedTo: prev?.redirectedTo ?? null, probeExamples: probeExampleMemo.get(originUrl, "openapi"), gated: scheduled, laneTurn: crawlLaneTurn, candidatePass, copyOnWrite: true });
   const changed = tools.length !== was.length || tools.some((t, i) => t !== was[i]);
   if (!changed) tools = was;
-  const paywall = await paywallForCrawl(prev, tools, { redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled });
+  const paywall = await paywallForCrawl(prev, tools, { redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples: probeExampleMemo.get(originUrl, "openapi") });
   await crawlLaneTurn();
   const listBase = freshListBase(prev); // the stored list is not capped (reusableFallback)
   cache.set(originUrl, {
@@ -7902,7 +7989,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     tools = await enrichLiveQuotes(tools, originUrl, { deadlineAt, redirectedTo, probeExamples, gated: scheduled, x402Listed, candidatePass, laneTurn: crawlLaneTurn });
     // Not this seller's turn: carry the last reading forward rather than
     // dropping it — null must mean "never probed", not "not probed today".
-    const paywall = await paywallForCrawl(prev, tools, { redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled });
+    const paywall = await paywallForCrawl(prev, tools, { redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
     // The store (the cap, the cleaning, the route index's queue) in a lane
     // turn of its own, like the passes above.
     await crawlLaneTurn();
@@ -8231,7 +8318,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       if (passTurn) await passTurn();
       // Registry rows alone, and a read of ours did not complete: no verdict.
       if (!openapiTools.length && holdOnOurs()) return;
-      const paywall = await paywallForCrawl(prev, tools, { redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled });
+      const paywall = await paywallForCrawl(prev, tools, { redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
       // The store in a crawl-lane turn of its own (see the manifest path).
       await crawlLaneTurn();
       cache.set(originUrl, {
@@ -8686,7 +8773,8 @@ export function screenListingForServe({ name, description, category, tags, slug,
     ...(slug === undefined ? {} : { slug: cleanListingSlug(slug) }),
     finding: null,
   };
-  const finding = listingFieldsFinding([name, description, category, ...tagList, ...ids], [served.name, served.description, served.category, ...served.tags, ...ids]);
+  const finding = listingFieldsFinding([name, description, category, ...tagList, ...ids], [served.name, served.description, served.category, ...served.tags, ...ids],
+    category === "other" && !tagList.includes("other") ? 2 : -1);
   if (!finding) return served;
   return {
     ...served,

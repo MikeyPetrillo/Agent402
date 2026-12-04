@@ -19,8 +19,9 @@ import { createOperatorResolver, payToOperatorOf } from "./payer-operators.js";
 import { summarizeOperators, composeScoreboard } from "./scoreboard.js";
 import { redisSharedSettled, createUnpaidQuoteBudget, looksLikePayment, unpaidQuoteBudgetPerHour, isMcpLoopback, normalizeCatalogPath, METERED_UNPAID_QUOTES_PER_MIN, METERED_UNPAID_QUOTES_PER_HOUR, PAID_CLIENT_METERED_QUOTES_PER_MIN, PAID_CLIENT_METERED_QUOTES_PER_HOUR, clientKeyOf as quoteClientKeyOf, workerEgressAddressKeyOf } from "./unpaid-quote-budget.js";
 import { createPaidQuoteTrust, paidAndSettled } from "./paid-quote-trust.js";
-import { stripMcpMarker, watchLoopbackOutcome, loopbackCallCut, noteLoopbackCounted, loopbackGrantOf, noteGrantCharge } from "./mcp-loopback.js";
+import { stripMcpMarker, watchLoopbackOutcome, loopbackCallCut, noteLoopbackCounted, loopbackGrantOf, noteGrantCharge, noteGrantHold, grantCallVoided } from "./mcp-loopback.js";
 import { createMcpOAuth } from "./mcp-oauth.js";
+import { createCreditsJobs, creditsRunChargeOf } from "./credits-jobs.js";
 import { createMcpX402Gate, mcpX402PaymentSpecs } from "./mcp-x402-routes.js";
 import { canonicalizePaymentHeaders, decodePaymentHeader, encodePaymentHeader } from "./payment-header.js";
 import { RAILS_OR, RAILS, x402EvmOnly, x402RailsFor, chainDisplayName } from "./rails.js";
@@ -371,6 +372,9 @@ function x402WireOf(req) {
   return req.mppCredential ? "mpp" : "x402";
 }
 function recordHangupDebt(req, res, { reason = null } = {}) {
+  // A credits answer written in full after the connector stopped waiting: its
+  // ordinary debit is the charge that did not reach the buyer.
+  if (reason === "connector stopped waiting" && req.creditsSettled && !req.creditsChargedOnClose) req.creditsChargedOnClose = req.creditsCharged;
   const def = CATALOG[`${req.method} ${req.path}`];
   if (!def) return null;
   // A first-call allowance grant was never settled: nothing to owe.
@@ -4158,7 +4162,7 @@ try {
     // taxStatus: consumer-unverified for a VAT number not yet confirmed,
     // reverse-charge once it is (src/credits.js taxStatusOf).
     onLoad: ({ pack, priceUsd, keyId, paymentIntent, source, billing, taxStatus }) => recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", source, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }),
-    onDebit: ({ slug, priceUsd, keyId, via, billing, taxStatus }) => recordSale({ slug, priceUsd, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }),
+    onDebit: ({ slug, priceUsd, keyId, via, billing, taxStatus, runKey = null }) => recordSale({ slug, priceUsd, runKey, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }),
     // A VAT number confirmed after the sale: the key's sales are relabeled
     // reverse-charge; no balance changes.
     onTaxVerified: ({ paymentIntents }) => relabelCreditsTax(paymentIntents),
@@ -8709,10 +8713,10 @@ async function scanActivity(chainKey, wallet, prior = null) {
   if (chainKey === "robinhood") return robinhoodActivity(wallet);
   if (chainKey === "base") {
     // Budget checked BEFORE the query, not after: the point is to not spend.
-    if (paidScanAllowed()) {
-      const viaSql = await baseActivityViaSql(wallet).catch(() => null);
-      if (viaSql && !viaSql.error) return viaSql; // exact + fast
-    }
+    // It is asked only when queries would be sent: an answer the SQL read
+    // still holds (an hour, src/revenue-live.js) spends none of it.
+    const viaSql = await baseActivityViaSql(wallet, { mayQuery: paidScanAllowed }).catch(() => null);
+    if (viaSql && !viaSql.error) return viaSql; // exact + fast
     return evmActivity("base", wallet, { prior });  // free fallback, always available
   }
   return evmActivity(chainKey, wallet, { prior });
@@ -10780,7 +10784,14 @@ app.get("/analytics", async (req, res) => {
 // The port the connector's loopback replays reach: PORT until the listener
 // is bound, then the bound port (a PORT=0 boot learns it only then).
 let loopbackPort = PORT;
+// A long tool paid from credits on the connector runs as a job with a link
+// (src/credits-jobs.js), in the async jobs' own store (made below).
+const creditsJobs = !FREE_MODE && _mcpOAuth ? createCreditsJobs({
+  store: () => asyncJobStore, loopback: createMcpMppLoopback({ port: () => loopbackPort }), baseUrl: BASE_URL,
+  defOf: (slug) => Object.values(CATALOG).find((d) => d.slug === slug) || null,
+}) : null;
 const mcpMountOpts = {
+  creditsJobs,
   baseUrl: BASE_URL,
   // The operator's own find_tool searches (X-Operator-Token) record no find-miss.
   quietMiss: (req) => operatorElevated(req),
@@ -11141,6 +11152,7 @@ const bookAsyncChargedFailure = async ({ slug, receipt, priceUsd, requestId = nu
 };
 const asyncJobStore = createTaskStore({
   dir: taskDataDir("async-jobs"), label: "async-jobs",
+  chargeOf: creditsRunChargeOf(_credits),
   onChargedFailure: bookAsyncChargedFailure,
 });
 let asyncProfilesBySlug = null;
@@ -11209,6 +11221,7 @@ if (CDN_PROXY_ON) app.use(cdnSyncWindowMiddleware({ asyncRouteOf, wantsAsync, ca
 app.use(slowSyncWindowMiddleware({ asyncRouteOf, wantsAsync, carriesPaymentAttempt, followsJobAnswer, isInternal: isInternalReplay, isTempoPush }));
 app.use(asyncJobs.middleware);
 app.get("/api/jobs/:id", asyncJobs.statusHandler);
+creditsJobs?.mount(app);
 // A metered /v1 body that cannot be served (a model id the upstream does not
 // serve, an input over the model's character cap) is refused before any
 // payment gate on every wire: chat completions, Messages, Responses and
@@ -11980,7 +11993,7 @@ if (!FREE_MODE) {
       return priceUsd ? { priceUsd, slug: def.slug, identityBound: isIdentityBoundRoute(def), paysThirdParty: paysThirdParty(def) } : null;
     // While receipts are signed, a final 200 is debited before its answer
     // ends, so the receipt names a landed debit (src/credits.js).
-    }, { settleBeforeEnd: () => gateMounted("receiptSigner"), grantOf: loopbackGrantOf, onCharge: noteGrantCharge }));
+    }, { settleBeforeEnd: () => gateMounted("receiptSigner"), grantOf: loopbackGrantOf, onCharge: noteGrantCharge, onHold: noteGrantHold, voidedOf: grantCallVoided, runKeyOf: saleRunKeyOf }));
     markGateMounted("credits");
     console.log("Prepaid card credits enabled (Bearer a402_ keys)");
   }

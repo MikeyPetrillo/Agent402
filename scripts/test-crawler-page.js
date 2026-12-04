@@ -47,6 +47,30 @@ ok(new Set(UA.SELLER_FACING_USER_AGENTS.map((u) => u.ua)).size === UA.SELLER_FAC
 ok(UA.SELLER_FACING_USER_AGENTS.every((u) => u.ua !== UA.RETIRED_BARE_UA && u.ua.includes(UA.INFO_URL)), "none is the bare Agent402/1.0, and each links to /crawler");
 ok(text.includes(`No request to a site in our index, or to a URL a caller names, carries the older ${UA.RETIRED_BARE_UA} token`), "the page says the older token never reaches a seller or a caller's URL (scoped: test-user-agents pins where it remains)");
 
+// ---- what the MPP index's check asks, as /crawler and /mpp-marketplace say ----
+{
+  const mpp = await import("../src/mpp-index.js");
+  const O = "https://mpp-order.example.invalid";
+  const asked = [];
+  const verify = (fetchDoc) => mpp.verifyMppSeller(O, { fetchDoc, probe: async (t) => { asked.push(`${t.method} ${t.url}`); return { ok: false, status: 404, url: t.url, at: Date.now(), offers: [], error: "stub" }; } });
+  const order = [
+    mpp.pickProbeTarget(O, { endpoints: [{ method: "GET", path: "/listed" }] }, { path: "/named" }).url === `${O}/listed`,
+    mpp.pickProbeTarget(O, null, { path: "/named" }).url === `${O}/named`,
+  ];
+  await verify(async () => ({ html: JSON.stringify({ paths: { "/free": { get: {} }, "/paid": { post: { "x-payment-info": {} } } } }) }));
+  order.push(asked.at(-1) === `POST ${O}/paid`);
+  const O2 = "https://mpp-root.example.invalid";
+  await mpp.verifyMppSeller(O2, { fetchDoc: async () => { throw new Error("no document"); }, probe: async (t) => { asked.push(`${t.method} ${t.url}`); return { ok: false, status: 404, url: t.url, at: Date.now(), offers: [], error: "stub" }; } });
+  order.push(asked.at(-1) === `GET ${O2}`);
+  ok(order.every(Boolean) && asked.length === 2, `the MPP check asks one address: the registry's, the named path, the document's paid operation, then the root (${order.join(", ")})`);
+  const probeSrc = mppSrc.slice(mppSrc.indexOf("async function probeMppChallenge"), mppSrc.indexOf("export async function parseOffers"));
+  ok(/body: "\{\}"/.test(probeSrc) && !/example/i.test(probeSrc.slice(0, probeSrc.indexOf("\n}\n"))), "and its request is bare: `{}` for a body, no example");
+  ok(text.includes("with a single unpaid request to one address: an endpoint the public MPP registry lists for that server, else the path given when it was registered, else an operation its /openapi.json marks paid, else the server's root. That request carries no example input: a GET has no parameters and a POST carries an empty JSON object."), "/crawler states that order and what the request carries");
+  ok(/fetchLlmsExamples\(origin/.test(mppSrc) && text.includes("its /llms.txt is read too, for the field names its requests take"), "/crawler names the one other document the MPP index reads");
+  const marketSrc = readFileSync(new URL("../src/mpp-market-page.js", import.meta.url), "utf8");
+  ok(marketSrc.includes("to an endpoint the registry lists for it, else the path its submitter named, else an operation its own /openapi.json marks paid, else its root. The request carries no example input.") && !/registry probes the bare origin root unless/.test(marketSrc), "/mpp-marketplace states the same order, not the earlier root-only one");
+}
+
 // ---- every figure on the page and in its changelog entries comes from code ----------
 {
   const { spanLabel, LIVE_QUOTE_MAX_AGE_MS, slowOriginIntervalLabel } = await import("../src/crawl-cadence.js");
@@ -59,7 +83,8 @@ ok(text.includes(`No request to a site in our index, or to a URL a caller names,
   {
     const { ROUTE_PROBE_MIN_INTERVAL_MS } = await import("../src/crawl-cadence.js");
     ok(ROUTE_PROBE_MIN_INTERVAL_MS > 0 && text.includes(`Whatever makes a route due, the scheduled crawl sends it this price request at most once in ${spanLabel(ROUTE_PROBE_MIN_INTERVAL_MS)}. One more is sent inside that time when the first got a server error, a redirect or no answer, when a route your documents do not list answered not found (read once more to confirm), or when the price your documents state has changed since.`), "the page states the per-route interval and each read it allows inside it, from code");
-    ok(text.includes(`is one request to its cheapest paid route, on a rotation across the index. When that route refuses the shape of our request, the check is not repeated for ${spanLabel(ROUTE_PROBE_MIN_INTERVAL_MS)}.`), "and what the paywall check sends, with the wait after a refusal of our request's shape");
+    const { PAYWALL_PROBE_MORE_ROUTES } = await import("../src/crawl-cadence.js");
+    ok(text.includes(`is one request to its cheapest paid route, with the example input your own documents give for that route when they give one, on a rotation across the index. When that route refuses the shape of our request, the next cheapest is asked, at most ${1 + PAYWALL_PROBE_MORE_ROUTES} routes in one check; when the last one asked refuses it too, the check is not repeated for ${spanLabel(ROUTE_PROBE_MIN_INTERVAL_MS)}.`), "and what the paywall check sends, how many routes it may ask, and the wait after a refusal of our request's shape");
   }
   ok(text.includes(`The unpaid price checks take at most ${SL.probeShareLabel()} of that`) && text.includes("counted apart and never use that allowance"), "the probes' share and the registration reads' own count are stated, from code");
   // The rule for requests that follow a redirect onto another site

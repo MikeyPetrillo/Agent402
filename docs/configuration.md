@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1234 variables in 122 groups.
+1235 variables in 122 groups.
 
 ## Contents
 
@@ -168,6 +168,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
+| `BASE_ACTIVITY_SQL_HOLD_MS` | How long, in ms, a Base wallet's activity read over the SQL query service is held for every reader (one hour at least). |  | `src/revenue-live.js` |
 | `BASE_BUILDER_CODE` | Base builder code. |  | `src/discovery.js`, `src/payments.js`, `src/server.js` |
 | `BASE_DENIM_ACTIVATION_TIMESTAMP` | Base denim activation timestamp. |  | `src/chain-block-time.js` |
 | `BASE_NOTIFICATIONS_API_KEY` | Base notifications API key (a credential, set on the host); /health reports only whether it is set. |  | `src/server.js` |
@@ -743,7 +744,7 @@ holds it.
 | `MCP_OAUTH_REFRESH_TTL_DAYS` | Life of a connector refresh token, in days (each use rotates it). | `30` | `src/mcp-oauth.js` |
 | `MCP_OAUTH_REQUEST_TTL_MINUTES` | Life of a started connector sign-in, in minutes (a card purchase in the middle included). | `60` | `src/mcp-oauth.js` |
 | `MCP_REGISTRY_AUTH_PROOF` | The MCP Registry proof record for this domain's server namespace (one line: v=MCPv1; k=ed25519; p=<base64 public key>), served as text at /.well-known/mcp-registry-auth. A public key, not a secret. Unset, or not a proof record, the route answers 404. |  | `src/mcp-registry-auth.js` |
-| `MCP_SKILLS` | MCP skills. |  | `src/mcp-skills.js` |
+| `MCP_SKILLS` | `on` serves every skill pack as an Agent Skill on the hosted connector (MCP Skills extension); off by default. |  | `src/mcp-skills-switch.js` |
 
 ## MEMORY
 

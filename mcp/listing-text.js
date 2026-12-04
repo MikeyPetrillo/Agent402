@@ -89,19 +89,19 @@ const instructs = (text) => matchesInjectionPhrase(text) || readsAsRoutingDirect
 const joined = (fields, by) => fields.map((f) => f ?? "").join(by);
 // The fields side by side as the directive rules read them: a field's end is
 // the end of a clause, so a name that directs the reader is read as one
-// whatever the description goes on to say. "other" is the index's own word for
-// no category, never the seller's, so it ends no clause.
-const directs = (fields) => readsAsRoutingDirective(joined(fields.filter((f) => f !== "other"), ". "));
+// whatever the description goes on to say. `own` is the position of a word the
+// index wrote itself (its category for a listing with none), which ends no clause.
+const directs = (fields, own) => readsAsRoutingDirective(joined(fields.filter((_, i) => i !== own), ". "));
 /** The listing screen's finding for a listing's fields, or null: the fields as
  *  written, joined, and then the fields as served. `shown` holds each field in
  *  its served form (cleaned, and cut where its reader cuts it); it is read only
  *  when serving the fields changes their text. */
-export function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f))) {
+export function listingFieldsFinding(fields, shown = fields.map((f) => cleanListingText(f)), own = -1) {
   const written = joined(fields, " ");
-  const finding = listingInjectionFinding(written) || (directs(fields) ? "instruction-phrase" : null);
+  const finding = listingInjectionFinding(written) || (directs(fields, own) ? "instruction-phrase" : null);
   if (finding) return finding;
   const served = joined(shown, " ");
-  return served.length !== written.length && (matchesInjectionPhrase(served) || directs(shown)) ? "instruction-phrase" : null;
+  return served.length !== written.length && (matchesInjectionPhrase(served) || directs(shown, own)) ? "instruction-phrase" : null;
 }
 /** Whether one field reads as an instruction, as written or as served. */
 export const fieldInstructs = (written, shown) => instructs(String(written)) || (shown !== written && instructs(String(shown ?? "")));

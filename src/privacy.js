@@ -149,7 +149,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-02.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-04.</p>
 <!--lg-top-->
 </section>
 
@@ -213,7 +213,7 @@ so every claim below is verifiable in code.</p>
     deleted ${wishRetentionDays()} days after it was sent, leaving only its counts, kept under a keyed hash
     of the text (never the text);</li>
     <li>a call sent with <code>Prefer: respond-async</code>, and a long call the MCP connector runs as a
-    task, keeps its result (up to ${jobs.maxSize}) under the job or task id so you can fetch it, and a random key
+    task or answers with a link, keeps its result (up to ${jobs.maxSize}) under the job or task id so you can fetch it, and a random key
     for the run that the sales ledger also books on the sale made for it, so a run a restart cut off can be checked
     against its own sale; the record is deleted ${jobs.keptFor} after the job was created. It is stored in the state database, so a nightly backup
     made inside that time copies it (see Backups below);</li>

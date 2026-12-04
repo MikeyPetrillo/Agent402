@@ -34,6 +34,7 @@ import { currentRequestScope } from "./request-timing.js";
 import { priceToMicroUsd } from "./price-usd.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { repoUrl } from "./repo-link.js";
+import { PAYWALL_PROBE_MORE_ROUTES } from "./crawl-cadence.js";
 
 /** The method document (the project wiki). */
 export const REPUTATION_METHOD_URL = repoUrl("wiki/Seller-Reputation");
@@ -95,7 +96,7 @@ export const DELIVERY_LABEL = "measured from purchases Agent402's router made fo
 
 export const METHODS = Object.freeze({
   manifestUptime: "each pass records the seller's newest crawl, if newer than the last one recorded: 1 when its own documents answered with routes, 0 when the seller's host answered with an error or nothing usable; a read that failed on our side (our time limit, resolver or size limit), a robots.txt exclusion and a registry-only record are left out",
-  paywallUptime: "each pass records the newest unpaid probe of the seller's cheapest paid route, if newer than the last one recorded: 1 when it answered 402, 0 for any other status; a probe that read no status or a malformed-request answer (400, 415, 422) is left out",
+  paywallUptime: `each pass records the newest unpaid probe of the seller's cheapest paid route (sent with the example input the seller's own documents give for that route, when they give one; when that route answers a malformed-request status, the next cheapest is asked, at most ${1 + PAYWALL_PROBE_MORE_ROUTES} routes in one probe), if newer than the last one recorded: 1 when it answered 402, 0 for any other status; a probe that read no status or a malformed-request answer (400, 415, 422) from every route it asked is left out`,
   responsiveness: `time from our unpaid paywall probe to the seller's response headers, measured from this server; the score is the share of probes answered within ${RESPONSIVE_MS} ms, beside the median`,
   priceMatchesListing: "routes whose 402 we read live in the window and whose own documents list a price: the share where the price the 402 asks matches the listed price",
   delivery: `${DELIVERY_LABEL}: 1 when the seller answered 200 after taking the payment, 0 when the router recorded a delivery failure (a 5xx after payment, or a 4xx the seller or the chain shows was charged); a caller's own input error, and calls made for our own probes, canaries and wallets, are left out`,

@@ -259,6 +259,20 @@ export function signReceipt(record, signer = receiptKeys().signer) {
   return `${input}.${b64u(edSign(null, Buffer.from(input), signer.privateKey))}`;
 }
 
+/**
+ * Sign another published document with the receipt key, under its own JWS
+ * typ (`agent402-<name>+jws`, never the receipt's), so a receipt check
+ * (verifyReceipt) refuses it and the receipt key document verifies it.
+ */
+export function signDocumentJws(payload, typ, signer = receiptKeys().signer) {
+  if (!signer) throw new Error("receipt signing is off");
+  if (typeof typ !== "string" || !/^agent402-[a-z0-9-]{1,48}\+jws$/.test(typ) || typ === RECEIPT_TYP) throw new Error("a document JWS needs its own typ");
+  const head = b64u(JSON.stringify({ alg: "EdDSA", kid: signer.kid, typ }));
+  const body = b64u(JSON.stringify(payload));
+  const input = `${head}.${body}`;
+  return `${input}.${b64u(edSign(null, Buffer.from(input), signer.privateKey))}`;
+}
+
 const VERIFY_KEY_CACHE = new Map();
 function publicKeyOf(x) {
   let k = VERIFY_KEY_CACHE.get(x);

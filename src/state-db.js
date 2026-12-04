@@ -573,10 +573,11 @@ export const records = {
     const r = await stateQuery(`DELETE FROM ${T("records")} WHERE collection = $1 AND id = $2`, [checkName(collection, "collection"), checkName(id, "id")]);
     return r.rowCount > 0;
   },
-  async list(collection, { limit = 1000, after = "", timeoutMs = 0 } = {}) {
+  /** `omit` leaves one top-level field out of each body (a large one the caller does not read). */
+  async list(collection, { limit = 1000, after = "", timeoutMs = 0, omit = "" } = {}) {
     const r = await stateQuery(
-      `SELECT id, body FROM ${T("records")} WHERE collection = $1 AND id > $2 ORDER BY id LIMIT $3`,
-      [checkName(collection, "collection"), String(after), Math.max(1, Math.min(100_000, Number(limit) || 1000))],
+      `SELECT id, ${omit ? "body - $4::text AS body" : "body"} FROM ${T("records")} WHERE collection = $1 AND id > $2 ORDER BY id LIMIT $3`,
+      [checkName(collection, "collection"), String(after), Math.max(1, Math.min(100_000, Number(limit) || 1000)), ...(omit ? [String(omit)] : [])],
       { timeoutMs },
     );
     return r.rows.map((x) => ({ id: x.id, body: x.body }));

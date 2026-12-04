@@ -4,6 +4,37 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
+## v2.24.0 - 2026-12-04
+
+### 2026-12-04 (Pictures and videos from a chat app)
+MCP:
+- On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
+  table set, an app signed in at /mcp/credits sees `image.create` and
+  `video.create` by name and is listed five prompts. A tool that takes minutes
+  answers with a private link where its result appears.
+
+### 2026-12-04 (Tool fingerprints)
+MCP:
+- Every listed tool carries a fingerprint of its definition, also published at
+  /mcp/fingerprints.json, so a client can tell when a tool it approved changed.
+Tools:
+- `onchain-sql` refuses a query the query service cannot run before sending it.
+- `sol-price` reads USDC again.
+Discovery:
+- The paywall check asks a seller's cheapest paid route with the example its
+  seller declared.
+Site:
+- /start opens with Add to Claude on a phone.
+Packages:
+- agent402-mcp 0.20.0 lists each tool's fingerprint.
+
+### 2026-12-04 (Skill packs as connector skills)
+MCP:
+- On a server that sets `MCP_SKILLS=on`, the hosted connector advertises the
+  MCP Skills extension in every initialize and server/discover answer, so a
+  host that loads skills from MCP servers lists every skill pack without
+  declaring the extension first; server.describe names them under workflows.
+
 ## v2.23.0 - 2026-12-04
 
 ### 2026-12-04 (Credits answers say what was charged)

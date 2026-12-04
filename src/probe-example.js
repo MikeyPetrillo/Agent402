@@ -1,10 +1,13 @@
-// The seller's own published example request, used as the body of ONE unpaid
-// quote probe to that seller's own route, and for nothing else.
+// The seller's own published example request, used for the unpaid probes of
+// that seller's own route (the quote probe and the paywall probe) and for
+// nothing else: as the JSON body of a POST, or as the query of a GET.
 //
-// A POST route that validates its body before its paywall answers the bare
-// `{}` probe (and the name-shaped placeholders of probeBodyFor) with a 400, so
-// the 402 that names its price and chains is never read. The seller's own
-// example request is the one body that route is documented to accept.
+// A route that validates its input before its paywall answers a bare probe
+// (no parameters, `{}`, or the name-shaped placeholders of probeBodyFor) with
+// a 400, so the 402 that names its price and chains is never read. The
+// seller's own example request is the one input that route is documented to
+// accept. A paywall verdict records the route's URL without the query an
+// example added.
 //
 // PRIVATE BY CONSTRUCTION. request-contract.js projects the shape and never the
 // sample, for every projection. This module is the one private use of a
@@ -23,7 +26,9 @@
 //
 // Bounded: a JSON object only (never an array or a scalar), at most
 // MAX_EXAMPLE_BYTES serialized and MAX_EXAMPLE_DEPTH deep, no
-// prototype-addressing key anywhere, at most MAX_EXAMPLES routes per seller. Anything
+// prototype-addressing or credential-named key anywhere, at most MAX_EXAMPLES
+// routes per seller; a query example is flat and bounded again
+// (probeQueryFromExample). Anything
 // outside the bounds is refused whole, never trimmed into something the seller
 // did not write.
 
@@ -31,6 +36,18 @@ export const MAX_EXAMPLE_BYTES = 8 * 1024;
 export const MAX_EXAMPLE_DEPTH = 6;
 export const MAX_EXAMPLES = 500;
 const RESERVED = new Set(["__proto__", "constructor", "prototype"]);
+// A key that names a credential: a seller that pasted a live key into its
+// published example gets the example refused, never echoed back in a probe.
+// Matched on the key lowercased with separators removed; a key such as
+// `token` (a coin symbol on many routes) is not one.
+const CREDENTIAL_KEYS = new Set([
+  "apikey", "xapikey", "apisecret", "secret", "secretkey", "clientsecret", "password", "passwd", "passphrase",
+  "privatekey", "accesstoken", "refreshtoken", "idtoken", "authtoken", "authorization", "bearer",
+  "mnemonic", "seedphrase", "sessiontoken", "cookie", "xpayment", "paymentsignature",
+]);
+export function isCredentialKey(k) {
+  return typeof k === "string" && CREDENTIAL_KEYS.has(k.toLowerCase().replace(/[^a-z0-9]/g, ""));
+}
 const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 // Depth counts containers: `{}` is depth 1, `{a:{}}` depth 2, `{a:[{}]}` depth 3.
@@ -43,7 +60,7 @@ function withinBounds(v, depth) {
   // Own keys only, the reserved names refused wherever they sit. JSON.parse
   // makes "__proto__" an own key, so this sees it.
   for (const k of Reflect.ownKeys(v)) {
-    if (typeof k !== "string" || RESERVED.has(k)) return false;
+    if (typeof k !== "string" || RESERVED.has(k) || isCredentialKey(k)) return false;
     if (!withinBounds(v[k], depth + 1)) return false;
   }
   return true;
@@ -65,14 +82,105 @@ export function boundedProbeExample(value) {
 /** The example request a manifest catalogue entry publishes: its payment
  *  block's `exampleRequest`, else the entry's own `exampleRequest` or
  *  `example`. Bounded; null when none passes. */
-export function manifestEntryExample(raw) {
+export function manifestEntryExample(raw, method = null) {
   if (!isRecord(raw)) return null;
   const pay = isRecord(raw.payment) ? raw.payment : null;
-  for (const v of [pay ? pay.exampleRequest : undefined, raw.exampleRequest, raw.example]) {
+  for (const v of [pay ? pay.exampleRequest : undefined, raw.exampleRequest, raw.example, ...declaredInputExamples(raw, method)]) {
     const text = boundedProbeExample(v);
     if (text) return text;
   }
   return null;
+}
+
+/** The example input an entry declares in the discovery extension's shape:
+ *  `extensions.bazaar.info.input` (and `discovery.input`), whose `queryParams`
+ *  is a GET's example query and `body` a POST's example body, then
+ *  `discovery.example`. The verb picks the part; an entry that names no verb
+ *  offers the body first. */
+function declaredInputExamples(raw, method) {
+  const out = [];
+  const ext = isRecord(raw.extensions) && isRecord(raw.extensions.bazaar) ? raw.extensions.bazaar : null;
+  const info = ext && isRecord(ext.info) ? ext.info : null;
+  const disc = isRecord(raw.discovery) ? raw.discovery : null;
+  const m = method ? String(method).toUpperCase() : null;
+  const parts = m === "GET" || m === "HEAD" ? ["queryParams"] : m ? ["body"] : ["body", "queryParams"];
+  for (const input of [info ? info.input : null, disc ? disc.input : null]) {
+    if (!isRecord(input)) continue;
+    for (const part of parts) if (isRecord(input[part])) out.push(input[part]);
+  }
+  if (disc && Object.hasOwn(disc, "example")) out.push(disc.example);
+  return out;
+}
+
+export const MAX_QUERY_PARAMS = 16;
+export const MAX_QUERY_VALUE_CHARS = 256;
+export const MAX_QUERY_CHARS = 2048;
+const QUERY_NAME = /^[A-Za-z0-9_.\-[\]]{1,64}$/;
+const queryNameOk = (k) => typeof k === "string" && QUERY_NAME.test(k) && !RESERVED.has(k) && !isCredentialKey(k);
+const queryValueText = (x) => (typeof x === "string" ? x
+  : typeof x === "number" && Number.isFinite(x) ? String(x)
+    : typeof x === "boolean" ? String(x) : null);
+
+/** A GET probe's query from an example (bounded JSON text): the [name, value]
+ *  pairs to set, or null. Flat only: each value a string, a finite number or a
+ *  boolean; each name a plain parameter name (no prototype or credential
+ *  name); at most MAX_QUERY_PARAMS pairs, MAX_QUERY_VALUE_CHARS per value and
+ *  MAX_QUERY_CHARS in all. `allow` (a Set of the names the route declares)
+ *  keeps only the declared fields. Anything else refuses the example whole. */
+export function probeQueryFromExample(text, { allow = null } = {}) {
+  if (typeof text !== "string" || !text || text.length > MAX_EXAMPLE_BYTES) return null;
+  let v;
+  try { v = JSON.parse(text); } catch { return null; }
+  if (boundedProbeExample(v) == null) return null;
+  const pairs = [];
+  let chars = 0;
+  for (const k of Object.keys(v)) {
+    if (!queryNameOk(k)) return null;
+    const s = queryValueText(v[k]);
+    if (s == null || s.length > MAX_QUERY_VALUE_CHARS) return null;
+    if (allow instanceof Set && allow.size && !allow.has(k)) continue;
+    pairs.push([k, s]);
+    chars += encodeURIComponent(k).length + encodeURIComponent(s).length + 2;
+    if (pairs.length > MAX_QUERY_PARAMS || chars > MAX_QUERY_CHARS) return null;
+  }
+  return pairs.length ? pairs : null;
+}
+
+/** The example query an OpenAPI GET operation publishes: each `in: query`
+ *  parameter's `example`, else its schema's `example`, else the first of its
+ *  `examples[*].value` (path-level parameters included, the operation's own
+ *  winning by name). Bounded JSON text of the flat object, or null when no
+ *  parameter carries one or the whole is outside the query bounds. */
+export function openapiQueryExample(op, pathItem, doc) {
+  if (!isRecord(op)) return null;
+  const params = new Map();
+  for (const list of [isRecord(pathItem) ? pathItem.parameters : null, op.parameters]) {
+    if (!Array.isArray(list)) continue;
+    for (const raw of list.slice(0, 64)) {
+      const p = deref(raw, doc);
+      if (p && p.in === "query" && typeof p.name === "string") params.set(p.name, p);
+    }
+  }
+  const out = {};
+  let n = 0;
+  for (const [name, p] of params) {
+    let val;
+    const schema = deref(p.schema, doc);
+    if (Object.hasOwn(p, "example")) val = p.example;
+    else if (schema && Object.hasOwn(schema, "example")) val = schema.example;
+    else if (isRecord(p.examples)) {
+      const first = Object.keys(p.examples)[0];
+      const ex = first != null ? deref(p.examples[first], doc) : null;
+      if (ex && Object.hasOwn(ex, "value")) val = ex.value;
+    }
+    if (val === undefined) continue;
+    if (!queryNameOk(name) || queryValueText(val) == null) return null;
+    out[name] = val;
+    if (++n > MAX_QUERY_PARAMS) return null;
+  }
+  if (!n) return null;
+  const text = boundedProbeExample(out);
+  return text && probeQueryFromExample(text) ? text : null;
 }
 
 // One local "#/..." reference, walked by own keys only, a few hops at most.

@@ -4,10 +4,15 @@
 // with skills on), so nothing reaches the network.
 //
 // What this pins:
-//  - with MCP_SKILLS=on, a client that declares the extension at initialize
-//    (or in the per-request client-capabilities _meta) sees `resources` and
-//    the extension in the answer; one that does not sees the same initialize
-//    answer as with the switch off;
+//  - with MCP_SKILLS=on, every initialize and server/discover answer shows
+//    `resources` and the extension, whether or not the client declared it (a
+//    host reads the server's advertisement before it sends skills/list, and
+//    Claude Code sends server/discover declaring only the tasks extension);
+//    with the switch off the answer shows neither;
+//  - the listing stays inside what Claude Code loads from one server (at most
+//    100 skills and 512 KiB of listing, a SKILL.md under 1 MB, a URI under
+//    2,048 bytes, a name of 1 to 64 lowercase letters, digits and single
+//    hyphens equal to the URI's last segment);
 //  - skills/list carries one entry per skill pack, each a complete manifest
 //    (uri, verbatim frontmatter, resources with digest and size) plus
 //    resultType, ttlMs and cacheScope; skills/get answers each uri and refuses
@@ -35,7 +40,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 const { mountMcp } = await import("../src/mcp-http.js");
 const { SKILL_PACKS } = await import("../src/skills.js");
-const { SKILLS_EXTENSION, skillUriOf, mcpSkillsEnabled, clientDeclaresSkills, buildSkillSet } = await import("../src/mcp-skills.js");
+const { SKILLS_EXTENSION, skillUriOf, mcpSkillsEnabled, buildSkillSet } = await import("../src/mcp-skills.js");
 const { hiddenCharacters } = await import("../src/hidden-chars.js");
 
 let pass = 0, fail = 0;
@@ -96,14 +101,7 @@ const init = (path, capabilities = {}, extra = {}) => rpc(path, "initialize", { 
 const DECLARE = { extensions: { [SKILLS_EXTENSION]: {} } };
 
 try {
-  // ---- unit: declaration reader
-  ok(clientDeclaresSkills({ capabilities: DECLARE }), "declaration read from initialize capabilities");
-  ok(clientDeclaresSkills({ _meta: { "io.modelcontextprotocol/clientCapabilities": DECLARE } }), "declaration read from per-request _meta");
-  ok(!clientDeclaresSkills({ capabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } } }), "another extension is not a skills declaration");
-  ok(!clientDeclaresSkills({ capabilities: { extensions: [SKILLS_EXTENSION] } }), "an array is not an extensions map");
-  ok(!clientDeclaresSkills(undefined), "no params, no declaration");
-
-  // ---- negotiation
+  // ---- advertisement
   const negotiated = await init("/mcp", DECLARE);
   const caps = negotiated.result?.capabilities || {};
   ok(caps.extensions?.[SKILLS_EXTENSION] && typeof caps.extensions[SKILLS_EXTENSION] === "object", `negotiating client sees the skills extension (got ${JSON.stringify(caps.extensions)})`);
@@ -116,8 +114,13 @@ try {
 
   const plain = await init("/mcp", {});
   const plainOff = await init("/mcp-off", {});
-  ok(!plain.result?.capabilities?.extensions?.[SKILLS_EXTENSION] && !plain.result?.capabilities?.resources, "non-negotiating client sees no skills extension and no resources");
-  ok(JSON.stringify(plain.result?.capabilities) === JSON.stringify(plainOff.result?.capabilities), "non-negotiating client's capabilities equal the switch-off capabilities");
+  ok(plain.result?.capabilities?.extensions?.[SKILLS_EXTENSION] && plain.result?.capabilities?.resources, `a client that declares nothing is still shown the skills extension and resources (got ${JSON.stringify(plain.result?.capabilities)})`);
+  ok(!plainOff.result?.capabilities?.extensions?.[SKILLS_EXTENSION] && !plainOff.result?.capabilities?.resources, "switch off: no skills extension and no resources");
+  {
+    const { extensions: _e, resources: _r, ...restOn } = plain.result?.capabilities || {};
+    const { extensions: _e2, resources: _r2, ...restOff } = plainOff.result?.capabilities || {};
+    ok(JSON.stringify(restOn) === JSON.stringify(restOff), "switch on adds only the extension and resources to the capabilities");
+  }
   ok(plain.result?.instructions === plainOff.result?.instructions, "instructions unchanged");
   const offNegotiating = await init("/mcp-off", DECLARE);
   ok(!offNegotiating.result?.capabilities?.extensions?.[SKILLS_EXTENSION] && !offNegotiating.result?.capabilities?.resources, "switch off: a declaring client is not offered skills");
@@ -142,6 +145,13 @@ try {
     if (good) shape++; else console.error(`  bad entry ${JSON.stringify(s).slice(0, 300)}`);
   }
   ok(shape === skills.length, `every entry is a complete manifest with a valid name (${shape}/${skills.length})`);
+  // What Claude Code loads from one server: 100 skills, the first 512 KiB of
+  // the listing, a SKILL.md up to 1 MB, a URI up to 2,048 bytes. Past these it
+  // drops skills without telling the user which.
+  ok(skills.length <= 100, `at most 100 skills on one server (got ${skills.length})`);
+  const listBytes = Buffer.byteLength(JSON.stringify(skills));
+  ok(listBytes <= 512 * 1024, `the listing is under 512 KiB (got ${listBytes} bytes)`);
+  ok(skills.every((s) => Buffer.byteLength(s.uri) <= 2048 && s.resources.every((r) => r.size <= 1024 * 1024)), "every URI under 2,048 bytes and every SKILL.md under 1 MB");
   ok(new Set(skills.map((s) => s.uri)).size === skills.length, "skill URIs are unique");
   ok((await rpc("/mcp", "skills/list", { cursor: "nope" })).error?.code === -32602, "skills/list refuses a cursor it never issued");
 
@@ -241,6 +251,18 @@ try {
   const gBad = await rpc("/mcp", "prompts/get", { name: "no-such-prompt-here", arguments: {} });
   ok(gBad.error?.code === -32602 && /Unknown prompt/.test(gBad.error?.message || ""), `prompts/get with an unknown name answers -32602 (got ${JSON.stringify(gBad.error || gBad.result).slice(0, 160)})`);
 
+  // ---- server.describe names the skills only while they are served
+  {
+    const describe = async (path) => {
+      const r = await rpc(path, "tools/call", { name: "server.describe", arguments: {} });
+      try { return JSON.parse(r.result?.content?.[0]?.text || "null"); } catch { return null; }
+    };
+    const dOnDesc = await describe("/mcp");
+    const dOffDesc = await describe("/mcp-off");
+    ok(typeof dOnDesc?.workflows?.skills === "string" && dOnDesc.workflows.skills.includes("skills/list") && dOnDesc.workflows.skills.includes(skillUriOf("<slug>")), `server.describe names the skills while on (got ${JSON.stringify(dOnDesc?.workflows?.skills)})`);
+    ok(dOffDesc?.workflows && !("skills" in dOffDesc.workflows), "server.describe says nothing of skills while off");
+  }
+
   // ---- switch off and scoped mounts
   for (const [path, label] of [["/mcp-off", "switch off"], ["/mcp-scoped", "scoped profile"]]) {
     ok((await rpc(path, "skills/list", {})).error?.code === -32601, `${label}: skills/list is method-not-found`);
@@ -265,10 +287,12 @@ try {
     };
     const dOn = await mrpc("/mcp", "server/discover", {}, DECLARE);
     ok(dOn.result?.capabilities?.extensions?.[SKILLS_EXTENSION] && dOn.result?.capabilities?.resources, "2026-07-28: server/discover shows skills and resources to a declaring request");
-    const dPlain = await mrpc("/mcp", "server/discover", {}, {});
+    // Claude Code's own server/discover declares the tasks extension only, and
+    // sends skills/list only when the answer advertises skills.
+    const dPlain = await mrpc("/mcp", "server/discover", {}, { extensions: { "io.modelcontextprotocol/tasks": {} } });
     const dOff = await mrpc("/mcp-off", "server/discover", {}, DECLARE);
-    ok(!dPlain.result?.capabilities?.extensions?.[SKILLS_EXTENSION] && !dPlain.result?.capabilities?.resources, "2026-07-28: a request that does not declare skills is not shown them");
-    ok(JSON.stringify(dPlain.result?.capabilities) === JSON.stringify(dOff.result?.capabilities), "2026-07-28: an undeclared discover equals the switch-off discover");
+    ok(dPlain.result?.capabilities?.extensions?.[SKILLS_EXTENSION] && dPlain.result?.capabilities?.resources, `2026-07-28: a discover that declares only tasks is shown skills and resources (got ${JSON.stringify(dPlain.result?.capabilities)})`);
+    ok(!dOff.result?.capabilities?.extensions?.[SKILLS_EXTENSION] && !dOff.result?.capabilities?.resources, "2026-07-28: switch off, a declaring discover is not shown skills");
     ok(dPlain.result?.instructions === plain.result?.instructions, "2026-07-28: discover carries the initialize instructions");
     // The revision's cache fields: on resources/list, resources/read and
     // server/discover here, at the values the connector states; never on the
@@ -325,9 +349,37 @@ try {
   const plainClient = new Client({ name: "test-mcp-skills-sdk-plain", version: "1" });
   await plainClient.connect(new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`)));
   const pc = plainClient.getServerCapabilities() || {};
-  ok(!pc.extensions?.[SKILLS_EXTENSION] && !pc.resources, "SDK client without the declaration: no skills, no resources");
+  ok(pc.extensions?.[SKILLS_EXTENSION] && pc.resources, "SDK client without the declaration: skills and resources advertised");
   ok((await plainClient.listPrompts()).prompts.length === SKILL_PACKS.length, "SDK client without the declaration: prompts unchanged");
   await plainClient.close();
+
+  // ---- the SDK's own host-side skills client (SkillsClient, SEP-2640): it
+  // lists, gets and reads every skill and verifies each file against its entry
+  // (size, digest, frontmatter), on 2026-07-28 with Claude Code's declaration
+  // (tasks only) and on a 2025-era initialize that declares nothing.
+  {
+    const v2 = await import("@modelcontextprotocol/client");
+    const { SkillsClient } = await import("@modelcontextprotocol/client/ext/skills");
+    for (const [label, opts] of [
+      ["2026-07-28, tasks declared only", { capabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } }, versionNegotiation: { mode: { pin: "2026-07-28" } } }],
+      ["2025-11-25, nothing declared", { capabilities: {} }],
+    ]) {
+      const hc = new v2.Client({ name: "test-mcp-skills-host", version: "1" }, opts);
+      await hc.connect(new v2.StreamableHTTPClientTransport(new URL(`${BASE}/mcp`)));
+      const sc = new SkillsClient(hc);
+      ok(sc.supported, `SkillsClient (${label}): the server supports skills`);
+      const listing = sc.supported ? await sc.list() : { skills: [], invalid: [] };
+      ok(listing.skills.length === SKILL_PACKS.length && listing.invalid.length === 0, `SkillsClient (${label}): every entry valid (${listing.skills.length} valid, ${listing.invalid.length} invalid)`);
+      let read = 0;
+      for (const s of listing.skills) {
+        const g = await sc.get(s.uri);
+        const f = await sc.read(g.skill);
+        if (f.verified && f.frontmatter?.name === s.frontmatter.name && f.body?.includes(`# `)) read++;
+      }
+      ok(read === listing.skills.length && read > 0, `SkillsClient (${label}): every SKILL.md read and verified (${read}/${listing.skills.length})`);
+      await hc.close();
+    }
+  }
 } catch (err) {
   fail++;
   console.error(`  FAIL threw: ${err?.stack || err}`);

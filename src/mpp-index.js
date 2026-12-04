@@ -452,26 +452,11 @@ function noteProbeOutcome(origin, ok, now = Date.now()) {
 
 /** Pick a real, priced endpoint to probe from a registry row - prefer GET (no
  *  body to guess). Falls back to the bare origin root for self-serve entries
- *  with no registry backing (best-effort; a seller with no advertised paths
- *  is probed at "/").
- *
- *  KNOWN LIMITATION (measured live 2026-08-17): unlike x402, which defines a
- *  standard discovery path (/.well-known/x402) every seller can be probed at
- *  regardless of their own API layout, MPP has no equivalent well-known
- *  convention (confirmed: no such path anywhere in the mppx package source).
- *  So a self-serve submission for a genuinely NEW seller not yet in the
- *  mpp.dev registry can only be verified at the bare origin root, which fails
- *  for any seller whose paywall is scoped to specific API paths rather than
- *  the root itself (live-verified: a REAL, working MPP seller correctly fails
- *  root-only verification and only succeeds once its real endpoint is known
- *  from the registry). Self-serve
- *  registration today works well for registry-known sellers (the common
- *  case) but is honestly limited for brand-new ones; the natural follow-up is
- *  accepting an optional path in the registration request so a submitter can
- *  point at their own real endpoint, mirroring what the registry already
- *  provides for discovered sellers. Not built here - out of Stage 1's scope,
- *  and not a silent gap: it fails HONESTLY (unverified, real reason given),
- *  never a false positive. */
+ *  with no registry backing and no hint; resolveProbeTarget then tries the
+ *  paid operation the seller's own /openapi.json names before that root. MPP
+ *  has no well-known discovery path, so a seller none of the three describes
+ *  is verified at its root only, and reads unverified when its paywall sits on
+ *  its API paths. */
 export function pickProbeTarget(origin, svc, hint = submittedHints.get(origin)) {
   const endpoints = Array.isArray(svc?.endpoints) ? svc.endpoints : [];
   const priced = endpoints.filter((e) => e && typeof e.path === "string" && e.path.startsWith("/"));
@@ -494,7 +479,8 @@ async function resolveProbeTarget(origin, svc, opts = {}) {
 }
 
 /** Make one unpaid request to `target` and confirm a genuine MPP challenge.
- *  Mirrors x402-index.js's probePaywall() exactly: probePublicUrl() (assertPublicUrl
+ *  It sends no seller example (a bare GET, `{}` otherwise; /crawler says so).
+ *  As x402-index.js's probePaywall() does, it goes through probePublicUrl() (assertPublicUrl
  *  + ssrfDispatcher, no redirect followed), NOT safeFetch() - safeFetch() throws on the 401/402 this
  *  probe is specifically trying to observe, and doesn't expose headers. */
 async function probeMppChallenge({ method, url }) {

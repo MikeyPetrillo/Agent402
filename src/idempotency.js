@@ -10,6 +10,7 @@ import { createIdempotencyStore, IDEM_TTL_MS, INFLIGHT_RENEW_MS, INFLIGHT_MAX_MS
 import { onResponseEnd } from "./hangup-settlement.js";
 import { allowanceServed } from "./allowance-state.js";
 import { isX402McpRequest } from "./mcp-x402-routes.js";
+import { loopbackGrantOf } from "./mcp-loopback.js";
 import { MAX_SETTLED_VALIDITY_HOLD_MS, paymentReplayKey } from "./replay-guard.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { base64BytesOf } from "./base64-bytes.js";
@@ -326,16 +327,21 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = cr
     // the plugin README promised this and the server ignored the header).
     const creditsCred = /^Bearer a402_[A-Za-z0-9_-]{16,80}$/.test(String(req.headers?.authorization || ""))
       ? "credits:" + createHash("sha256").update(req.headers.authorization.slice(7)).digest("hex") : null;
+    // A connector grant's call (src/mcp-oauth.js) carries no key: it binds to the
+    // grant and the key id it spends, read only off the connector's own genuine
+    // loopback, so no other grant or caller can name it.
+    const grant = loopbackGrantOf(req);
+    const creditsBound = grant ? "grant:" + createHash("sha256").update(JSON.stringify([grant.id, grant.keyId])).digest("hex") : creditsCred;
     // A credits-settled request binds to its key hash FIRST: the gate already
     // authorized it, and an unverified x-pow-solution riding alongside would
     // otherwise bind a paid entry to a public string anyone could replay.
     const x402Cred = paymentHeaderOf(req);
     const powCred = req.header("x-pow-solution");
-    const cred = x402Cred || (req.creditsSettled === true ? creditsCred : null) || powCred || creditsCred;
+    const cred = x402Cred || (req.creditsSettled === true ? creditsBound : null) || powCred || creditsBound;
     if (!cred) return null; // nothing to securely bind the key to → don't cache
     // Which presented credential the key is bound to, so the store step can
     // require that it is the one the gate actually verified.
-    const kind = cred === x402Cred ? "x402" : cred === creditsCred ? "credits" : "pow";
+    const kind = cred === x402Cred ? "x402" : cred === creditsBound ? "credits" : "pow";
     if (!IDEMPOTENCY_CREDENTIALS.includes(kind)) return null;
     // Bind to the exact route AND the request body, so the same key+credential
     // can't be used to retrieve a cached response from a different payload or

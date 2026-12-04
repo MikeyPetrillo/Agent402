@@ -948,6 +948,69 @@ export function solanaRangeRefusal(sql) {
   return `A query on solana.instructions that filters, groups, orders or aggregates needs a block_time range: add, for example, WHERE block_time > now() - INTERVAL 1 DAY (a day answers in seconds; the full history does not finish within the query service's limit).${notChargedHere()}`;
 }
 
+// What the query service refuses whatever the data, read before the query is
+// sent, so a query that cannot run costs no upstream query (each one sent is
+// metered, answered or refused). From the service's own documentation: one
+// SELECT statement (its grammar ends at an optional `;`), at most
+// SQL_MAX_JOINS joins, and every table named with its network prefix, from
+// the tables it lists (src/tools/onchain-sql-schema.js; base_sepolia. holds
+// the base tables). A name this reader is not sure of is sent as written:
+// a CTE's name (also an unqualified one), a table function or subquery after
+// FROM, a quoted name it cannot read, FROM inside EXTRACT, TRIM, SUBSTRING,
+// OVERLAY or IS DISTINCT FROM, and the column list of an ARRAY JOIN.
+export const SQL_MAX_JOINS = 12;
+const SQL_TABLES_BY_NETWORK = (() => {
+  const base = new Set(), solana = new Set();
+  for (const t of ONCHAIN_SQL_SCHEMA.tables) {
+    const [net, name] = String(t.name).toLowerCase().split(".");
+    if (net === "base") base.add(name); else if (net === "solana") solana.add(name);
+  }
+  return new Map([["base", base], ["base_sepolia", base], ["solana", solana]]);
+})();
+const SQL_TABLE_LIST = ONCHAIN_SQL_SCHEMA.tables.map((t) => t.name).join(", ");
+// Functions whose arguments may hold FROM (a FROM there is no table).
+const FROM_TAKING_CALL = /(?:^|[^\w.])(?:extract|trim|substring|substr|overlay)\s*$/i;
+const SQL_IDENT = String.raw`(?:"([A-Za-z_][\w]*)"|\x60([A-Za-z_][\w]*)\x60|([A-Za-z_][\w]*))`;
+const TABLE_AFTER = new RegExp(String.raw`\s+` + SQL_IDENT + String.raw`(?:\s*\.\s*` + SQL_IDENT + ")?" + String.raw`(?![\w"\x60.])(\s*\()?`, "y");
+export function sqlStatementRefusal(sql) {
+  const code = sqlCode(sql); // strings and comments blanked, quoted names kept
+  const clauses = sqlClauses(sql); // quoted names blanked too: keywords only
+  if (/;\s*\S/.test(clauses)) return `"sql" holds more than one statement: send one SELECT (or WITH … SELECT) per call.${notChargedHere()}`;
+  const joins = (clauses.match(/\bjoin\b/gi) || []).length;
+  if (joins > SQL_MAX_JOINS) return `"sql" has ${joins} JOINs; the query service runs at most ${SQL_MAX_JOINS} per query. Split it into smaller queries.${notChargedHere()}`;
+  // Names a CTE takes: `name AS (` and `name(col, ...) AS (`.
+  const ctes = new Set();
+  for (const m of code.matchAll(/(?:"([A-Za-z_]\w*)"|\x60([A-Za-z_]\w*)\x60|\b([A-Za-z_]\w*))\s*(?:\([^()]{0,2000}\)\s*)?as\s*\(/gi)) ctes.add(String(m[1] || m[2] || m[3]).toLowerCase());
+  // Which open parenthesis is a call whose arguments may hold FROM.
+  const fnParen = [];
+  for (let i = 0; i < clauses.length; i++) {
+    const c = clauses[i];
+    if (c === "(") { fnParen.push(FROM_TAKING_CALL.test(clauses.slice(Math.max(0, i - 40), i))); continue; }
+    if (c === ")") { fnParen.pop(); continue; }
+    if ((c !== "f" && c !== "F" && c !== "j" && c !== "J") || (i > 0 && /[\w"`.$]/.test(clauses[i - 1]))) continue;
+    const kw = /^(from|join)\b/i.exec(clauses.slice(i, i + 5));
+    if (!kw) continue;
+    if (fnParen.length && fnParen[fnParen.length - 1]) continue;
+    const before = clauses.slice(Math.max(0, i - 20), i);
+    if (/\bas\s+$/i.test(before)) continue; // an alias: the service takes a keyword as one
+    if (kw[1].toLowerCase() === "from" && /\bdistinct\s+$/i.test(before)) continue;
+    if (kw[1].toLowerCase() === "join" && /\barray\s+$/i.test(before)) continue;
+    TABLE_AFTER.lastIndex = i + kw[1].length;
+    const m = TABLE_AFTER.exec(code);
+    if (!m || m[7]) continue; // a subquery, a quoted name it cannot read, or a table function
+    const first = String(m[1] || m[2] || m[3]);
+    const second = m[4] || m[5] || m[6] ? String(m[4] || m[5] || m[6]) : null;
+    if (!second) {
+      if (ctes.has(first.toLowerCase())) continue;
+      return `"sql" reads the table "${first}", which has no network prefix: the query service names every table with its network (${SQL_TABLE_LIST}; Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
+    }
+    const tables = SQL_TABLES_BY_NETWORK.get(first.toLowerCase());
+    if (tables && tables.has(second.toLowerCase())) continue;
+    return `"sql" reads the table "${first}.${second}", which the query service does not hold. Its tables: ${SQL_TABLE_LIST} (Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
+  }
+  return null;
+}
+
 // The query service reads at most 100 GB per query (its documented limit;
 // its own refusal names about 93 GiB). What a solana.instructions query
 // reads depends on its columns and filters, not its range alone (measured
@@ -1372,6 +1435,10 @@ function sqlRun(route) {
     if (!/^\s*(select|with)\b/i.test(sqlNorm(sql))) throw bad('"sql" must be a read-only SELECT (or WITH … SELECT) statement');
     const unbounded = solanaRangeRefusal(sql);
     if (unbounded) { const e = bad(unbounded); e.hint = "add-block-time"; throw e; }
+    // A query the service refuses whatever the data is answered here, before
+    // a query is sent (each one sent is metered).
+    const refused = sqlStatementRefusal(sql);
+    if (refused) { const e = bad(refused); e.hint = "fix-query"; throw e; }
     const body = { sql };
     const cacheSeconds = Number(input?.cacheSeconds);
     if (Number.isFinite(cacheSeconds) && cacheSeconds > 0) {

@@ -9,16 +9,16 @@
 //     (the installed SDK has no such methods);
 //   - resources/list and resources/read run on the SDK's own schemas;
 //   - the capability (`resources` plus `extensions["io.modelcontextprotocol/skills"]`)
-//     is in the initialize answer only when the client declared the extension
-//     there (or in the per-request client-capabilities _meta).
+//     is in every initialize and server/discover answer while the switch is
+//     on: a host reads the server's advertisement before it sends skills/list,
+//     and need not declare the extension itself.
 // The prompts path (prompts/list, prompts/get) is unchanged either way.
 //
-// Rollout switch: MCP_SKILLS=on (exactly "on"); off by default.
+// Rollout switch: MCP_SKILLS=on (src/mcp-skills-switch.js); off by default.
 import { createHash } from "node:crypto";
 import { SKILL_PACKS } from "./skills.js";
 import { packAttributions } from "./data-attribution.js";
 import { META_MCP_NAMES } from "./mcp-flagship.js";
-import { CLIENT_CAPABILITIES_META } from "./mcp-tasks.js";
 
 export const SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 const SKILL_METHODS = new Set(["skills/list", "skills/get"]);
@@ -38,17 +38,7 @@ export const SKILLS_CACHE_SCOPE = "public";
 
 const INVALID_PARAMS = -32602;
 
-export function mcpSkillsEnabled() {
-  return String(process.env.MCP_SKILLS || "").trim().toLowerCase() === "on";
-}
-
-/** True when the client declared the skills extension, at initialize
- *  (params.capabilities.extensions) or per request (the 2026-07-28 client
- *  capabilities _meta). */
-export function clientDeclaresSkills(params) {
-  const has = (ext) => Boolean(ext && typeof ext === "object" && !Array.isArray(ext) && Object.hasOwn(ext, SKILLS_EXTENSION));
-  return has(params?.capabilities?.extensions) || has(params?._meta?.[CLIENT_CAPABILITIES_META]?.extensions);
-}
+export { mcpSkillsEnabled } from "./mcp-skills-switch.js";
 
 // YAML frontmatter whose values are JSON strings. A JSON string is a valid
 // YAML double-quoted scalar, so a host that parses the frontmatter reads back

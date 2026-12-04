@@ -1577,12 +1577,49 @@ const BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 // buyer count isn't the sum of per-day uniques, so it needs its own aggregate).
 // Injection-safe: wallet is regex-validated then lowercased, days is clamped to
 // an integer, the contract + internal-wallet set are server-owned.
-export async function baseActivityViaSql(wallet, { days = 30, now = Date.now() } = {}) {
+//
+// Each query is metered upstream, and the figures are 30-day aggregates, so a
+// wallet's answer is held BASE_SQL_HOLD_MS (an hour at least) for every
+// reader in this process, with one refresh in flight per wallet and window;
+// a failed read is held BASE_SQL_FAIL_HOLD_MS, so a failing wallet is not
+// asked again on every view. `mayQuery` (the caller's paid-scan budget) is
+// asked only when the queries would be sent: an answer served from the hold
+// spends none of it. Declined, the answer says so in `error` and the caller
+// falls back as on any other error.
+export const BASE_SQL_HOLD_MS = Math.max(60 * 60_000, Number(process.env.BASE_ACTIVITY_SQL_HOLD_MS) || 0);
+export const BASE_SQL_FAIL_HOLD_MS = 10 * 60_000;
+const BASE_SQL_HOLD_MAX = 500;
+const baseSqlHeld = new Map(); // "wallet|days" -> { at, out, failed, inFlight }
+const baseSqlCounters = { sent: 0, held: 0, joined: 0, declined: 0 };
+/** Counts since restart: query pairs sent, answers served from the hold, callers that joined a refresh, refreshes the caller declined. */
+export function baseActivitySqlStatus() { return { ...baseSqlCounters, wallets: baseSqlHeld.size, holdMs: BASE_SQL_HOLD_MS }; }
+/** Tests only. */
+export function _resetBaseActivitySqlForTest() { baseSqlHeld.clear(); for (const k of Object.keys(baseSqlCounters)) baseSqlCounters[k] = 0; }
+export async function baseActivityViaSql(wallet, { days = 30, now = Date.now(), mayQuery = null } = {}) {
   const out = { rail: "Base", wallet: wallet || null, days, buckets: [], totals: { tx: 0, usd: 0, buyers: 0, internalTx: 0, internalUsd: 0 }, truncated: false, error: null, source: "cdp-sql" };
   if (!wallet || !/^0x[0-9a-fA-F]{40}$/.test(wallet)) { out.error = "invalid wallet"; return out; }
   if (!cdpConfigured()) { out.error = "cdp not configured"; return out; }
-  const w = wallet.toLowerCase();
   const D = Math.max(1, Math.min(Math.floor(days) || 30, 90));
+  const key = `${wallet.toLowerCase()}|${D}`;
+  let entry = baseSqlHeld.get(key);
+  if (entry?.inFlight) { baseSqlCounters.joined++; return entry.inFlight; }
+  if (entry && now - entry.at < (entry.failed ? BASE_SQL_FAIL_HOLD_MS : BASE_SQL_HOLD_MS)) { baseSqlCounters.held++; return entry.out; }
+  if (typeof mayQuery === "function" && !mayQuery()) { baseSqlCounters.declined++; out.error = "paid scan declined"; return out; }
+  if (!entry) {
+    if (baseSqlHeld.size >= BASE_SQL_HOLD_MAX) baseSqlHeld.delete(baseSqlHeld.keys().next().value);
+    entry = { at: 0, out: null, failed: false, inFlight: null };
+    baseSqlHeld.set(key, entry);
+  }
+  const held = entry;
+  held.inFlight = baseActivitySqlRead(wallet, D, out, now).then((res) => {
+    held.at = now; held.out = res; held.failed = !!res.error;
+    return res;
+  }).finally(() => { held.inFlight = null; });
+  return held.inFlight;
+}
+async function baseActivitySqlRead(wallet, D, out, now) {
+  baseSqlCounters.sent++;
+  const w = wallet.toLowerCase();
   const ours = [...OUR_EVM_WALLETS].map((a) => `'${String(a).replace(/[^0-9a-fx]/gi, "")}'`).join(",") || "''";
   const toS = (p) => `variantElement(${p}, 'String')`;
   const val = `toFloat64(variantElement(parameters['value'], 'UInt256')) / 1e6`;
@@ -1612,6 +1649,9 @@ export async function baseActivityViaSql(wallet, { days = 30, now = Date.now() }
     tx: N(t.tx), usd: Number(N(t.usd).toFixed(6)), buyers: N(t.buyers),
     internalTx: N(t.itx), internalUsd: Number(N(t.iusd).toFixed(6)),
   };
+  // When these figures were read: a held answer says so on the page once it
+  // is older than the market page's note threshold (activityAsOfNote).
+  out.asOf = new Date(now).toISOString();
   return out;
 }
 

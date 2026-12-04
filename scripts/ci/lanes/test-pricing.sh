@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (105 scripts, one process each)
+# @step 1: Offline suites (106 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -132,6 +132,8 @@ t node scripts/test-paid-settle-breaker.js
 t node scripts/test-onchain-sql-queries-route.js
 # onchain-sql paid on Solana with the keyed CDP facilitator client at its production URL: a query leaves within 300 ms of its own verify answer and is served beside other facilitator traffic; an unreadable 200 is an unsettled 502 (paid boot, CDP origin answered by the test, offline)
 t node scripts/test-onchain-sql-paid-path.js
+# onchain-sql refuses a table the query service does not hold, an unprefixed table, a second statement or too many JOINs before any query is sent; valid shapes are sent once and served as before (FREE_MODE boot, CDP origin answered by the test, offline)
+t node scripts/test-onchain-sql-local-refusals.js
 # Refund debts for sales named by settle tx: dry by default, ledger row decides payer and price, skips named, idempotent, operator only (FREE_MODE boot, seeded ledger)
 t node scripts/test-refund-backfill-sales.js
 # Algorand leaves sub-cent 402s while the facilitator's sponsored sub-cent allowance is spent; a quota refusal is never the buyer's (paid boot, stub facilitators + stub sponsorship status)

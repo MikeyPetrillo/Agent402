@@ -55,7 +55,7 @@ import {
   TASKS_EXTENSION, CLIENT_CAPABILITIES_META, TASK_INVALID_PARAMS, TASK_MISSING_CAPABILITY, TASK_INTERNAL_ERROR,
   mcpTasksEnabled, clientDeclaresTasks, createTaskStore, createTaskResult, detailedTask, taskAck, isTaskMethod, newRunKey,
 } from "./mcp-tasks.js";
-import { SKILLS_EXTENSION, mcpSkillsEnabled, clientDeclaresSkills, isSkillMethod, buildSkillSet, handleSkillsRpc } from "./mcp-skills.js";
+import { SKILLS_EXTENSION, mcpSkillsEnabled, isSkillMethod, skillUriOf, buildSkillSet, handleSkillsRpc } from "./mcp-skills.js";
 import { EXPENSIVE_COMPOSITE_SLUGS, isLongRunningSlug } from "./composite-spend-guard.js";
 import { registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
 import { tempoEnabled, pushHashOf, tempoOfferedFor, tempoCurrencyPhrase } from "./mpp-tempo.js";
@@ -82,6 +82,7 @@ import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { meteredFromPrice, meteredQuoteSentence, flatTiersLine } from "./metered-lead.js";
 import { leadSentence, SUPPORT_LINE } from "./positioning.js";
 import { receiptsServed, RECEIPT_HEADER, RECEIPT_URL_HEADER } from "./receipt-signing.js";
+import { withFingerprints, fingerprintsDocument, FINGERPRINTS_SUBPATH } from "./mcp-fingerprints.js";
 import { stockQuoteEnabled } from "./tools/stock-provider.js";
 
 /** The `_meta` key a paid tools/call result carries the route's signed
@@ -124,7 +125,6 @@ export function withSignedReceipt(out, r) {
 // debit lands before the answer ends while receipts are signed, else as it
 // ends; a debit still being retried past this is not put in figures.
 const CHARGE_WAIT_MS = 1_000;
-const exactUsd = (micro) => `$${(micro / 1e6).toFixed(6).replace(/(\.\d\d\d*?)0+$/, "$1")}`;
 /** The line a credits-paid answer ends with, from what the gate took
  *  (micro-dollars), or null when it has not said. No balance is stated: the
  *  sign-in page promises that a connected app cannot read it. */
@@ -145,6 +145,7 @@ export function withCreditsCharge(out, line, { envelope = false } = {}) {
 /** The `_meta` key a paid result whose answer was streamed names its kept
  *  receipt's address under (GET answers the signed receipt). */
 export const MCP_RECEIPT_URL_META = "tools.agent402/receipt-url";
+import { exactUsd, mediaOf } from "./credits-jobs.js";
 import { mppMethodsSummary, mppOfferGateClauseIfOffered } from "./mpp-offers.js";
 import { decideUpgradeOffer } from "./tools/decide-kit.js";
 import { networkFloorUsd, ROBINHOOD_CAIP2 } from "./network-floors.js";
@@ -164,6 +165,8 @@ import {
   FLAGSHIP_SLUGS,
   FLAGSHIP_MCP_NAMES,
   FORMER_FLAGSHIP_MCP_NAMES,
+  PERSON_MCP_NAMES,
+  PERSON_TOOL_COPY,
   META_MCP_NAMES,
   MCP_CALL_ALIASES,
   resolveListedName,
@@ -202,7 +205,7 @@ import {
 import { maxHeaderSize } from "node:http";
 import { mcpX402Entries, mcpX402PathOf, MCP_X402_PREFIX, isFixedPriceDef } from "./mcp-x402-routes.js";
 import { decodesAsMppCredential, decodesAsX402Payment } from "./payment-attempt.js";
-import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, openGrantHandle } from "./mcp-loopback.js";
+import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, openGrantHandle, noteDelivered, onceCallerDone } from "./mcp-loopback.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
 // The global parser's limit: a free tool's input through the connector
 // stays under it unless the tool declares largeInput.
@@ -516,6 +519,9 @@ export const MODERN_PROTOCOL_VERSION = "2026-07-28";
 // so a client reads it again when it needs it. The SDK writes these on a
 // 2026-07-28 answer only; a 2025-era answer never carries them.
 const PRIVATE_NO_REUSE = Object.freeze({ ttlMs: 0, cacheScope: "private" });
+// The prompts a person's chat app lists: each takes one plain answer (a
+// question, a topic, a link or a site name).
+export const PERSON_PROMPTS = new Set(["search-and-cite", "article-digest", "document-brief", "any-to-markdown", "domain-age"]);
 export const MCP_CACHE_HINTS = Object.freeze({
   "tools/list": PRIVATE_NO_REUSE, "prompts/list": PRIVATE_NO_REUSE, "resources/list": PRIVATE_NO_REUSE,
   "resources/templates/list": PRIVATE_NO_REUSE, "resources/read": PRIVATE_NO_REUSE, "server/discover": PRIVATE_NO_REUSE,
@@ -532,11 +538,11 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
     repository: { url: REPO_URL, source: "github" },
     icons: [{ src: `${site}/logo.svg`, mimeType: "image/svg+xml", sizes: ["any"] }, { src: `${site}/logo.png`, mimeType: "image/png", sizes: ["512x512"] }],
     remotes: [{ type: "streamable-http", url: `${site}${path}`, supportedProtocolVersions: [MODERN_PROTOCOL_VERSION, ...SUPPORTED_PROTOCOL_VERSIONS] }],
-    _meta: { [SERVER_CARD_META_KEY]: { tools: toolCount } },
+    _meta: { [SERVER_CARD_META_KEY]: { tools: toolCount, fingerprints: `${site}${path}${FINGERPRINTS_SUBPATH}` } },
   };
 }
 
-export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false }) {
+export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false }) {
   // The wires this mount takes in the call. `payWires` is the boot's own
   // account (src/connector-pay.js connectorWires, the source the pages read):
   // a wire it denies has no loopback here, so the capability advertisement,
@@ -666,9 +672,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // Whether the credits connector (/mcp/credits) would pay for this tool: the
   // credits gate refuses wallet-identity routes and routes that buy from an
   // outside seller (src/credits.js, on the same two readings server.js hands
-  // it), and payOverCredits refuses a long call. A refusal's next step offers
+  // it); a long call runs as a job (src/credits-jobs.js). A refusal's next step offers
   // the credits connector only where it would pay (src/next-step-copy.js).
-  const creditsConnectorPays = (def) => !(Boolean(def?.identityBound) || isIdentityBoundRoute(def) || paysThirdParty(def) || isLongCall(def));
+  const creditsConnectorPays = (def) => !(Boolean(def?.identityBound) || isIdentityBoundRoute(def) || paysThirdParty(def));
   const longCallNote = payX402
     ? `a tool whose run can outlast this connector's blocking wait (${Math.round(PAID_LOOPBACK_TIMEOUT_MS / 1000)} s) is not paid here over x402: ${payMpp ? "pay it here over MPP as an MCP task, or call" : "call"} its HTTP route with Prefer: respond-async`
     : "";
@@ -735,7 +741,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // priced and paid on the tool's own HTTP route, as catalog.call is.
   if (!profile?.flagshipSlugs) {
     const formerBySlug = Object.fromEntries(Object.entries(FORMER_FLAGSHIP_MCP_NAMES).map(([slug, dotted]) => [dotted, slug]));
-    for (const [slug, dotted] of Object.entries(FORMER_FLAGSHIP_MCP_NAMES)) {
+    for (const [slug, dotted] of Object.entries({ ...FORMER_FLAGSHIP_MCP_NAMES, ...PERSON_MCP_NAMES })) {
       if (!tools.has(slug) || namedToolSlugs.has(dotted)) continue;
       namedToolSlugs.set(dotted, slug);
       namedToolSlugs.set(dotted.replace(/\./g, "_"), slug);
@@ -837,11 +843,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     ].join(" ");
   }
 
-  // `skillsCaps`: the skills capability is on THIS server instance. True for an
-  // initialize whose client declared the extension (the only answer that
-  // shows capabilities), and for every other request while skills are armed,
-  // so resources/list and resources/read are answered for a client that saw
-  // the declaration on its own initialize.
+  // `skillsCaps`: the skills capability is on THIS server instance: true on
+  // every request while skills are armed, so initialize and server/discover
+  // advertise it and resources/list and resources/read answer it.
   /** The catalog entry a tools/call names: a flagship by any of its
    *  spellings, or catalog.call's slug. The dispatch and the payment-limit
    *  test below both read it, so they cannot disagree on the target. */
@@ -872,6 +876,239 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       if (credentialHeaderFromMeta(meta)) return Boolean(mppLoopback) && !entry.free;
       return Boolean(x402Loopback);
     } catch { return false; }
+  }
+
+  // Titles + safety annotations on every tool are required for listing in
+  // Anthropic's connector directory. A host may run a read-only tool without
+  // asking its user, so readOnlyHint is true only for a tool that can never
+  // charge and never writes on any path here: the catalog lookups, the
+  // leaderboard read, describe and payment info. Every tool that can charge
+  // (each flagship, catalog.call) or leaves something behind is not.
+  const SAFE = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  const OPEN = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
+  const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+  const CALL_PAID = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+  // A flagship reaches the network and can charge: not read-only, open-world.
+  const NET = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
+  // memory.write replaces the value a key held.
+  const OVERWRITE = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
+  const flagshipHints = (slug) => (slug === "memory-write" ? OVERWRITE : NET);
+  /** The tools this mount lists, in order and dotted names, before any
+   *  plain-names rewrite or fingerprint (listingFor). */
+  // An app signed in to credits (`signedIn`) is told that its balance pays.
+  const listedTools = (signedIn = false) => listable([
+      {
+        name: META_MCP_NAMES.search_tools,
+        title: "Search the Agent402 tool catalog",
+        annotations: { title: "Search the Agent402 tool catalog", ...SAFE },
+        description:
+          `Keyword search over the Agent402 catalog of 500+ tools (${tools.size} loaded by this connector). Returns { results, workflows }; run one with catalog.call. ${freeCount} pure-CPU tools run free here (proof-of-work). The others are paid per call${signedIn ? " from the person's credits." : inCallWires ? `, payable here in the call over ${inCallWires} (the payment rides in _meta), or through npx agent402-mcp with a wallet.` : ", through npx agent402-mcp with a wallet."}`,
+        inputSchema: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: 'What you need, e.g. "search the web for x402", "answer a question with citations", "decode JWT"' },
+            limit: { type: "number", description: "Max results (default 10)" },
+          },
+          required: ["query"],
+        },
+        outputSchema: META_OUTPUT_SCHEMAS["catalog.search"],
+      },
+      {
+        name: META_MCP_NAMES.find_tool,
+        title: "Resolve a task to the one best Agent402 tool",
+        annotations: { title: "Resolve a task to the one best Agent402 tool", ...SAFE },
+        description:
+          "Resolve a task description to the single best-matching Agent402 tool, returned call-ready: slug, price, input schema and a worked example. Use catalog.search to compare several candidates. Returns { task, results } with the top pick first; run it with catalog.call and the slug and params it lists.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            task: { type: "string", description: 'What you want to do, e.g. "search the web for x402 adoption" or "convert miles to km"' },
+            limit: { type: "number", description: "Max results (default 5)" },
+          },
+          required: ["task"],
+        },
+        outputSchema: META_OUTPUT_SCHEMAS["catalog.find"],
+      },
+      {
+        name: META_MCP_NAMES.call_tool,
+        title: "Run an Agent402 tool",
+        // Honest hints, read from what this connector can do. Without MPP it
+        // runs only the pure-CPU tools (no egress, no state, no spend), which
+        // is read-only and closed-world. With MPP a call can carry a payment
+        // and run any slug, including ones that write or delete wallet-keyed
+        // memory, attest on-chain or buy from another seller, so it is
+        // neither read-only nor idempotent, can be destructive, and reaches
+        // the outside world. Hosts read readOnlyHint to skip confirmation.
+        annotations: { title: "Run an Agent402 tool", ...CALL_PAID },
+        description:
+          `Run an Agent402 tool by slug, with params matching that tool's inputSchema; find slugs with catalog.find or catalog.search. The ${freeCount} pure-CPU tools run free here, rate-limited, through proof-of-work. ${signedIn ? "Paid tools are paid from the person's credits." : inCallWires ? `Paid tools are payable here, in the call, over ${inCallWires} (the first answer carries the ask).` : "A paid tool answers with payment setup; see payment.info."} An unknown slug returns an error.`,
+        inputSchema: {
+          type: "object",
+          properties: {
+            slug: { type: "string", description: 'Tool slug, e.g. "search" or "unit-convert"' },
+            params: { type: "object", description: "Tool input, matching the tool's inputSchema" },
+          },
+          required: ["slug"],
+        },
+        outputSchema: META_OUTPUT_SCHEMAS["catalog.call"],
+      },
+      {
+        name: META_MCP_NAMES.get_payment_info,
+        title: "Payment and wallet setup",
+        annotations: { title: "Payment and wallet setup", ...SAFE },
+        description:
+          signedIn ? `How paying for Agent402 tools works: this app is signed in to the person's credits, which pay for paid tools under a daily cap. Balance and caps: ${baseUrl}/credits/account.` : `How paying for Agent402 tools works. This connector holds no wallet: ${freeCount} pure-CPU tools run free through proof-of-work, and the rest settle in USDC over x402${payMpp ? " or MPP" : ""}${inCallWires ? ` (payable here, in the call, over ${inCallWires})` : ""}. Covers wallet setup, per-call and session spend caps, the payment rails, and checking a wallet's balance. Returns { connector, freeTier, pay, spendControls, balanceAndHistory }.`,
+        inputSchema: { type: "object", properties: {} },
+        outputSchema: META_OUTPUT_SCHEMAS["payment.info"],
+      },
+      // Flagship demand tools — listed first-class so agents see them
+      // without a discovery round-trip. Wallet-only on this authless
+      // connector: calling returns the payment offer or paid-access setup.
+      ...[...flagshipSet].map((slug) => {
+        const { def, free } = tools.get(slug);
+        const ann = flagshipHints(slug);
+        const access = free
+          ? "[free, no wallet]"
+          : `Paid (${def.price}/call):`;
+        const walletNote = free
+          ? ""
+          : signedIn && creditsConnectorPays(def) ? " Paid from the person's credits."
+          : ` This hosted connector holds no wallet: ${inCallWires ? `pay it here, in the call, over ${inCallWires}, or ` : ""}run npx agent402-mcp with a funded wallet (AGENT_KEY) or a prepaid credits key${creditsKeyQualifier()} (AGENT402_CREDITS_KEY), or any x402 client.`;
+        const outSchema = flagshipOutputSchemaOf(def);
+        return {
+          name: mcpNameOf(slug),
+          title: def.name,
+          annotations: { title: def.name, ...ann },
+          description: clipToolDescription(`${access} ${def.description}${returnsHint(def)}${walletNote}`),
+          inputSchema: schemaOf(def),
+          outputSchema: outSchema,
+        };
+      }),
+      // request_tool is the only meta tool that WRITES (a wish row).
+      {
+        name: META_MCP_NAMES.request_tool,
+        title: "Request a tool Agent402 does not have",
+        annotations: {
+          title: "Request a tool Agent402 does not have",
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+        },
+        description: `[free] Report a capability the 500+ tools do not cover, after catalog.search or catalog.find found nothing that fits. Requests are clustered by need, and frequent ones get built. Records demand only: it runs nothing. Same intake as POST ${baseUrl}/api/wish; aggregate demand is public at ${baseUrl}/api/wishes.`,
+        inputSchema: {
+          type: "object",
+          properties: {
+            need: { type: "string", maxLength: 500, description: 'What you needed and could not find, in your own words, e.g. "convert a HEIC image to JPEG" or "look up a UK company by registration number"' },
+            context: { type: "string", maxLength: 300, description: "Optional: what you were trying to accomplish, or the input you had - helps disambiguate similar-sounding requests." },
+          },
+          required: ["need"],
+          additionalProperties: false,
+        },
+        outputSchema: META_OUTPUT_SCHEMAS["demand.request"],
+      },
+      {
+        // Dotted Smithery Naming (server.describe). Prior snake/digit names
+        // remain CallTool aliases via resolveListedName.
+        name: META_MCP_NAMES.describe_server,
+        title: "About this Agent402 connector",
+        annotations: { title: "About this Agent402 connector", ...SAFE },
+        description: "[free] Describe this connector: the tools it lists, how to install (Claude Code / Cursor / npm), free vs paid tiers, and discovery URLs.",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        outputSchema: META_OUTPUT_SCHEMAS["server.describe"],
+      },
+      ...(decideFeedback ? [{
+        name: "decide.feedback",
+        title: "Report how a decide plan step went",
+        annotations: { title: "Report how a decide plan step went", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+        description: "[free] Report whether one step of a decide.plan decision worked (success or failure, optional 1-5 quality and latency). Needs the decisionId and feedbackToken that decide.plan returned; one verdict per step, a later report replaces it. Reports feed tool reliability in future rankings.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            decisionId: { type: "string" },
+            feedbackToken: { type: "string" },
+            step: { type: "integer", minimum: 1 },
+            outcome: { type: "string", enum: ["success", "failure"] },
+            quality: { type: "integer", minimum: 1, maximum: 5 },
+            latencyMs: { type: "integer", minimum: 0 },
+            toolId: { type: "string", description: "Optional: a fallback you used instead of the step's primary tool" },
+          },
+          required: ["decisionId", "feedbackToken", "step", "outcome"],
+          additionalProperties: false,
+        },
+        outputSchema: {
+          type: "object",
+          properties: {
+            ok: { type: "boolean" }, decisionId: { type: "string" }, step: { type: "integer" },
+            toolId: { type: "string" }, outcome: { type: "string" }, replaced: { type: "boolean" },
+          },
+        },
+      }] : []),
+      ...(sellersListed ? [{
+        // Dotted Smithery Naming (sellers.list). Prior snake/digit names
+        // remain CallTool aliases via resolveListedName.
+        name: META_MCP_NAMES.list_top_sellers,
+        title: "List top x402 sellers",
+        annotations: { title: "List top x402 sellers", ...OPEN },
+        description: "[free] List ranked sellers from the on-chain settlement leaderboards. wire=x402 (default): x402 sellers by settled calls, USDC totals and distinct buyers. wire=mpp: MPP sellers ranked by inbound USDC.e transfers on Tempo. This host's own wallet is excluded unless include is all.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            limit: { type: "integer", minimum: 1, maximum: 50, description: "How many sellers to return (default 10)." },
+            sort: { type: "string", enum: ["usd", "calls"], description: "x402: rank by settled USDC (default) or by settled call count. mpp: usd = 7-day volume, calls = 7-day transfers (default)." },
+            include: { type: "string", enum: ["external", "all"], description: "external (default) hides this host's own wallet; all includes it." },
+            wire: { type: "string", enum: ["x402", "mpp"], description: "Which leaderboard: x402 (default, Base USDC settlements) or mpp (Tempo USDC.e transfers to MPP sellers)." },
+          },
+          additionalProperties: false,
+        },
+        outputSchema: META_OUTPUT_SCHEMAS["sellers.list"],
+      }] : []),
+  ]);
+  /** What an app signed in to credits is listed besides (PERSON_MCP_NAMES). */
+  const personTools = () => (profile?.flagshipSlugs ? [] : Object.entries(PERSON_MCP_NAMES)).filter(([slug]) => tools.has(slug)).map(([slug, name]) => {
+    const { def } = tools.get(slug);
+    return { name, title: def.name, annotations: { title: def.name, ...NET }, description: `${PERSON_TOOL_COPY[slug]} AI-generated. $${Number(String(def.price).replace("$", "")).toFixed(2)} from your credits.`, inputSchema: schemaOf(def) };
+  });
+  // List prices of the listed priced tools, by listed name (dotted and plain).
+  const listedPrice = new Map();
+  for (const slug of flagshipSet) {
+    const price = tools.get(slug)?.def?.price;
+    if (typeof price === "string" && price) { listedPrice.set(mcpNameOf(slug), price); listedPrice.set(plainToolName(mcpNameOf(slug)), price); }
+  }
+  for (const t of personTools()) {
+    const price = tools.get(namedToolSlugs.get(t.name))?.def?.price;
+    if (typeof price === "string" && price) { listedPrice.set(t.name, price); listedPrice.set(plainToolName(t.name), price); }
+  }
+  const listedPriceOf = (name) => listedPrice.get(name) ?? null;
+  /** The tools/list entries exactly as this mount answers them (plain names
+   *  for a ?tool_names=underscore listing), each with its definition
+   *  fingerprint in _meta (src/mcp-fingerprints.js). tools/list and
+   *  <path>/fingerprints.json both read this, so the two always agree. */
+  const listingFor = (plain, signedIn = false) => {
+    const base = signedIn ? [...listedTools(true), ...personTools()] : listedTools();
+    const named = plain ? plainToolText(base.map((t) => ({ ...t, name: plainToolName(t.name) }))) : base;
+    return withFingerprints(named, listedPriceOf);
+  };
+  const signedFingerprints = new Map();
+
+  /** A served loopback answer as a tool result. */
+  function answerOf(def, isNamed, r) {
+    if (r.bytes) return mcpBinaryResult({ slug: def.slug, bytes: r.bytes, contentType: r.contentType, headers: r.headers });
+    const result = r.json !== undefined ? r.json : { text: r.text };
+    if (isNamed) return mcpJsonResult(result);
+    return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], structuredContent: { slug: def.slug, result } };
+  }
+  /** A result that is a link and its state, in the shape the called tool lists. */
+  function linkResult(def, isNamed, text, state) {
+    return { content: [{ type: "text", text }], structuredContent: isNamed ? state : { slug: def.slug, result: state } };
+  }
+  /** A finished credits job as the result of its task: the answer itself, or a
+   *  link where the answer is a file. */
+  function creditsJobResult(rec) {
+    const { body, chargedMicro, headers = {} } = rec.result || {};
+    const url = creditsJobs.urlOf(rec.taskId), def = tools.get(rec.slug)?.def || { slug: rec.slug }, named = rec.named === true;
+    const out = mediaOf(body) ? linkResult(def, named, `The result is ready: ${url}`, { status: "succeeded", url }) : answerOf(def, named, { json: body });
+    return withSignedReceipt(withCreditsCharge(out, creditsChargeLine(chargedMicro, baseUrl), { envelope: !named }), { status: 200, headers: new Headers(headers) });
   }
 
   function buildServer(ip, signal, heartbeatToken = null, { skillsCaps = false, reqHeaders = {}, paymentCall = false, quiet = false, grant = null, plainNames = false, largeBody = false, ownTraffic = false } = {}) {
@@ -920,8 +1157,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     // the HTML pages at /skills/<slug>. buildPromptMessages does the args
     // substitution + tool-plan rendering, and gets freeSlugs so it can pre-
     // split free vs wallet-only tools for the caller.
+    // An app signed in to credits is a person's chat app, which prints every
+    // prompt as a row of its own menu: it is listed the everyday ones
+    // (PERSON_PROMPTS). prompts/get answers every pack either way.
     server.setRequestHandler("prompts/list", async () => ({
-      prompts: SKILL_PACKS.map((p) => ({
+      prompts: (grant ? SKILL_PACKS.filter((p) => PERSON_PROMPTS.has(p.slug)) : SKILL_PACKS).map((p) => ({
         name: p.slug,
         title: p.title,
         description: p.tagline,
@@ -966,190 +1206,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       });
     }
 
-    // Titles + safety annotations on every tool are required for listing in
-    // Anthropic's connector directory. A host may run a read-only tool without
-    // asking its user, so readOnlyHint is true only for a tool that can never
-    // charge and never writes on any path here: the catalog lookups, the
-    // leaderboard read, describe and payment info. Every tool that can charge
-    // (each flagship, catalog.call) or leaves something behind is not.
-    const SAFE = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
-    const OPEN = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
-    const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
-    const CALL_PAID = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
-    // A flagship reaches the network and can charge: not read-only, open-world.
-    const NET = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
-    // memory.write replaces the value a key held.
-    const OVERWRITE = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
-    const flagshipHints = (slug) => (slug === "memory-write" ? OVERWRITE : NET);
-    server.setRequestHandler("tools/list", async () => ({
-      tools: listable([
-        {
-          name: META_MCP_NAMES.search_tools,
-          title: "Search the Agent402 tool catalog",
-          annotations: { title: "Search the Agent402 tool catalog", ...SAFE },
-          description:
-            `Keyword search over the Agent402 catalog of 500+ tools (${tools.size} loaded by this connector). Returns { results, workflows }; run one with catalog.call. ${freeCount} pure-CPU tools run free here (proof-of-work). The others are paid per call${inCallWires ? `, payable here in the call over ${inCallWires} (the payment rides in _meta), or through` : ", through"} npx agent402-mcp with a wallet.`,
-          inputSchema: {
-            type: "object",
-            properties: {
-              query: { type: "string", description: 'What you need, e.g. "search the web for x402", "answer a question with citations", "decode JWT"' },
-              limit: { type: "number", description: "Max results (default 10)" },
-            },
-            required: ["query"],
-          },
-          outputSchema: META_OUTPUT_SCHEMAS["catalog.search"],
-        },
-        {
-          name: META_MCP_NAMES.find_tool,
-          title: "Resolve a task to the one best Agent402 tool",
-          annotations: { title: "Resolve a task to the one best Agent402 tool", ...SAFE },
-          description:
-            "Resolve a task description to the single best-matching Agent402 tool, returned call-ready: slug, price, input schema and a worked example. Use catalog.search to compare several candidates. Returns { task, results } with the top pick first; run it with catalog.call and the slug and params it lists.",
-          inputSchema: {
-            type: "object",
-            properties: {
-              task: { type: "string", description: 'What you want to do, e.g. "search the web for x402 adoption" or "convert miles to km"' },
-              limit: { type: "number", description: "Max results (default 5)" },
-            },
-            required: ["task"],
-          },
-          outputSchema: META_OUTPUT_SCHEMAS["catalog.find"],
-        },
-        {
-          name: META_MCP_NAMES.call_tool,
-          title: "Run an Agent402 tool",
-          // Honest hints, read from what this connector can do. Without MPP it
-          // runs only the pure-CPU tools (no egress, no state, no spend), which
-          // is read-only and closed-world. With MPP a call can carry a payment
-          // and run any slug, including ones that write or delete wallet-keyed
-          // memory, attest on-chain or buy from another seller, so it is
-          // neither read-only nor idempotent, can be destructive, and reaches
-          // the outside world. Hosts read readOnlyHint to skip confirmation.
-          annotations: { title: "Run an Agent402 tool", ...CALL_PAID },
-          description:
-            `Run an Agent402 tool by slug, with params matching that tool's inputSchema; find slugs with catalog.find or catalog.search. The ${freeCount} pure-CPU tools run free here, rate-limited, through proof-of-work. ${inCallWires ? `Paid tools are payable here, in the call, over ${inCallWires} (the first answer carries the ask).` : "A paid tool answers with payment setup; see payment.info."} An unknown slug returns an error.`,
-          inputSchema: {
-            type: "object",
-            properties: {
-              slug: { type: "string", description: 'Tool slug, e.g. "search" or "unit-convert"' },
-              params: { type: "object", description: "Tool input, matching the tool's inputSchema" },
-            },
-            required: ["slug"],
-          },
-          outputSchema: META_OUTPUT_SCHEMAS["catalog.call"],
-        },
-        {
-          name: META_MCP_NAMES.get_payment_info,
-          title: "Payment and wallet setup",
-          annotations: { title: "Payment and wallet setup", ...SAFE },
-          description:
-            `How paying for Agent402 tools works. This connector holds no wallet: ${freeCount} pure-CPU tools run free through proof-of-work, and the rest settle in USDC over x402${payMpp ? " or MPP" : ""}${inCallWires ? ` (payable here, in the call, over ${inCallWires})` : ""}. Covers wallet setup, per-call and session spend caps, the payment rails, and checking a wallet's balance. Returns { connector, freeTier, pay, spendControls, balanceAndHistory }.`,
-          inputSchema: { type: "object", properties: {} },
-          outputSchema: META_OUTPUT_SCHEMAS["payment.info"],
-        },
-        // Flagship demand tools — listed first-class so agents see them
-        // without a discovery round-trip. Wallet-only on this authless
-        // connector: calling returns the payment offer or paid-access setup.
-        ...[...flagshipSet].map((slug) => {
-          const { def, free } = tools.get(slug);
-          const ann = flagshipHints(slug);
-          const access = free
-            ? "[free, no wallet]"
-            : `Paid (${def.price}/call):`;
-          const walletNote = free
-            ? ""
-            : ` This hosted connector holds no wallet: ${inCallWires ? `pay it here, in the call, over ${inCallWires}, or ` : ""}run npx agent402-mcp with a funded wallet (AGENT_KEY) or a prepaid credits key${creditsKeyQualifier()} (AGENT402_CREDITS_KEY), or any x402 client.`;
-          const outSchema = flagshipOutputSchemaOf(def);
-          return {
-            name: mcpNameOf(slug),
-            title: def.name,
-            annotations: { title: def.name, ...ann },
-            description: clipToolDescription(`${access} ${def.description}${returnsHint(def)}${walletNote}`),
-            inputSchema: schemaOf(def),
-            outputSchema: outSchema,
-          };
-        }),
-        // request_tool is the only meta tool that WRITES (a wish row).
-        {
-          name: META_MCP_NAMES.request_tool,
-          title: "Request a tool Agent402 does not have",
-          annotations: {
-            title: "Request a tool Agent402 does not have",
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-            openWorldHint: true,
-          },
-          description: `[free] Report a capability the 500+ tools do not cover, after catalog.search or catalog.find found nothing that fits. Requests are clustered by need, and frequent ones get built. Records demand only: it runs nothing. Same intake as POST ${baseUrl}/api/wish; aggregate demand is public at ${baseUrl}/api/wishes.`,
-          inputSchema: {
-            type: "object",
-            properties: {
-              need: { type: "string", maxLength: 500, description: 'What you needed and could not find, in your own words, e.g. "convert a HEIC image to JPEG" or "look up a UK company by registration number"' },
-              context: { type: "string", maxLength: 300, description: "Optional: what you were trying to accomplish, or the input you had - helps disambiguate similar-sounding requests." },
-            },
-            required: ["need"],
-            additionalProperties: false,
-          },
-          outputSchema: META_OUTPUT_SCHEMAS["demand.request"],
-        },
-        {
-          // Dotted Smithery Naming (server.describe). Prior snake/digit names
-          // remain CallTool aliases via resolveListedName.
-          name: META_MCP_NAMES.describe_server,
-          title: "About this Agent402 connector",
-          annotations: { title: "About this Agent402 connector", ...SAFE },
-          description: "[free] Describe this connector: the tools it lists, how to install (Claude Code / Cursor / npm), free vs paid tiers, and discovery URLs.",
-          inputSchema: { type: "object", properties: {}, additionalProperties: false },
-          outputSchema: META_OUTPUT_SCHEMAS["server.describe"],
-        },
-        ...(decideFeedback ? [{
-          name: "decide.feedback",
-          title: "Report how a decide plan step went",
-          annotations: { title: "Report how a decide plan step went", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-          description: "[free] Report whether one step of a decide.plan decision worked (success or failure, optional 1-5 quality and latency). Needs the decisionId and feedbackToken that decide.plan returned; one verdict per step, a later report replaces it. Reports feed tool reliability in future rankings.",
-          inputSchema: {
-            type: "object",
-            properties: {
-              decisionId: { type: "string" },
-              feedbackToken: { type: "string" },
-              step: { type: "integer", minimum: 1 },
-              outcome: { type: "string", enum: ["success", "failure"] },
-              quality: { type: "integer", minimum: 1, maximum: 5 },
-              latencyMs: { type: "integer", minimum: 0 },
-              toolId: { type: "string", description: "Optional: a fallback you used instead of the step's primary tool" },
-            },
-            required: ["decisionId", "feedbackToken", "step", "outcome"],
-            additionalProperties: false,
-          },
-          outputSchema: {
-            type: "object",
-            properties: {
-              ok: { type: "boolean" }, decisionId: { type: "string" }, step: { type: "integer" },
-              toolId: { type: "string" }, outcome: { type: "string" }, replaced: { type: "boolean" },
-            },
-          },
-        }] : []),
-        ...(sellersListed ? [{
-          // Dotted Smithery Naming (sellers.list). Prior snake/digit names
-          // remain CallTool aliases via resolveListedName.
-          name: META_MCP_NAMES.list_top_sellers,
-          title: "List top x402 sellers",
-          annotations: { title: "List top x402 sellers", ...OPEN },
-          description: "[free] List ranked sellers from the on-chain settlement leaderboards. wire=x402 (default): x402 sellers by settled calls, USDC totals and distinct buyers. wire=mpp: MPP sellers ranked by inbound USDC.e transfers on Tempo. This host's own wallet is excluded unless include is all.",
-          inputSchema: {
-            type: "object",
-            properties: {
-              limit: { type: "integer", minimum: 1, maximum: 50, description: "How many sellers to return (default 10)." },
-              sort: { type: "string", enum: ["usd", "calls"], description: "x402: rank by settled USDC (default) or by settled call count. mpp: usd = 7-day volume, calls = 7-day transfers (default)." },
-              include: { type: "string", enum: ["external", "all"], description: "external (default) hides this host's own wallet; all includes it." },
-              wire: { type: "string", enum: ["x402", "mpp"], description: "Which leaderboard: x402 (default, Base USDC settlements) or mpp (Tempo USDC.e transfers to MPP sellers)." },
-            },
-            additionalProperties: false,
-          },
-          outputSchema: META_OUTPUT_SCHEMAS["sellers.list"],
-        }] : []),
-      ]).map((t) => (plainNames ? { ...t, name: plainToolName(t.name) } : t)),
-    }));
+    server.setRequestHandler("tools/list", async () => ({ tools: listingFor(plainNames, Boolean(grant)) }));
 
     /** Paid tool over native MPP: loopback to the real paid route.
      *
@@ -1226,7 +1283,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       const callId = credentialHeader ? openLoopbackCall() : null;
       try {
         r = await mppLoopback({ def: entry.def, params, credentialHeader, ip, signal, idempotencyKey, timeoutMs: PAID_LOOPBACK_TIMEOUT_MS, heartbeatToken, callId });
-        if (callId) closeLoopbackCall(callId);
+        if (callId) onceCallerDone(signal, (delivered) => { if (delivered) closeLoopbackCall(callId); else cutLoopbackCall(callId); });
       } catch (err) {
         const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
         console.warn(`[mcp] tools/call failed class=${timedOut ? "paid-timeout" : "paid-loopback-error"} tool=${entry.def.slug} after=${Date.now() - startedAt}ms`);
@@ -1257,23 +1314,29 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
      *  with a one-call grant handle beside the loopback marker; the credits
      *  gate holds the price (and the grant's daily cap) before the handler and
      *  debits only a final 200. Blocking only. */
-    async function payOverCredits(entry, reqParams, args, isNamed, ip, signal, grant) {
+    async function payOverCredits(entry, reqParams, args, isNamed, ip, signal, grant, declaredCapabilities) {
       const def = entry.def;
       const params = paidParamsOf(args, isNamed);
       const startedAt = Date.now();
-      if (isLongCall(def)) {
-        // A person signed in here holds no credits key, so the answer does not
-        // send them to one: it names what this connector can run instead.
-        return { content: [{ type: "text", text: `${def.slug} can take up to ${Number(def.asyncProfile?.maxSeconds)} s, longer than this connector waits for a call paid from credits (${Math.round(PAID_LOOPBACK_TIMEOUT_MS / 1000)} s), so it cannot run here. Nothing was charged. Pick a tool that answers within ${Math.round(PAID_LOOPBACK_TIMEOUT_MS / 1000)} s (catalog.find), or run this one over HTTP with the header Prefer: respond-async from a client that pays per call (x402 or MPP).` }], isError: true };
-      }
       const idempotencyKey = reqParams?._meta?.["org.agent402/idempotency-key"];
+      if (isLongCall(def)) {
+        // Outlasts this connector's wait: a job with a link (src/credits-jobs.js),
+        // and a task for a client that takes one.
+        const job = await creditsJobs.start({ def, params, ip, signal, grant, idempotencyKey, heartbeatToken, named: isNamed });
+        if (job.refused) return { content: [{ type: "text", text: `Agent402 (${def.slug}): ${job.refused}` }], isError: true };
+        if (job.answered) return creditsAnswer(def, isNamed, job.answered, job.chargedMicro);
+        const text = creditsJobs.startedText({ def, ...job });
+        if (tasks && clientDeclaresTasks({ _meta: { [CLIENT_CAPABILITIES_META]: declaredCapabilities } })) return { ...createTaskResult(job.rec), statusMessage: text };
+        return linkResult(def, isNamed, text, { status: "running", url: job.url });
+      }
       const callId = openLoopbackCall();
       let noteCharge = null;
       const charge = new Promise((resolve) => { noteCharge = resolve; });
       let r;
       try {
         r = await creditsLoopback({ def, params, ip, signal, idempotencyKey, timeoutMs: PAID_LOOPBACK_TIMEOUT_MS, heartbeatToken, callId, grantHandle: openGrantHandle(grant, { onCharge: noteCharge }) });
-        closeLoopbackCall(callId);
+        // A debited answer whose caller left before it was written is owed.
+        onceCallerDone(signal, (delivered) => { if (delivered) closeLoopbackCall(callId); else cutLoopbackCall(callId); });
       } catch (err) {
         const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
         console.warn(`[mcp] tools/call failed class=${timedOut ? "paid-timeout" : "paid-loopback-error"} wire=credits tool=${def.slug} after=${Date.now() - startedAt}ms`);
@@ -1281,6 +1344,14 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         onPaidCutoff(def.slug, { statusCode: timedOut ? 504 : 502, errorMessage: timedOut ? "paid loopback timed out" : "paid loopback failed", latencyMs: Date.now() - startedAt, heartbeatToken, routeCounted });
         return { content: [{ type: "text", text: connectorCutoffText({ label: `Agent402 (${def.slug})`, seconds: Math.round(PAID_LOOPBACK_TIMEOUT_MS / 1000), paid: true, route: def.route, error: timedOut ? null : (err?.message || err) }) }], isError: true };
       }
+      let chargeTimer = null;
+      const taken = r.status < 400 ? await Promise.race([charge, new Promise((resolve) => { chargeTimer = setTimeout(resolve, CHARGE_WAIT_MS, null); })]) : null;
+      clearTimeout(chargeTimer);
+      return creditsAnswer(def, isNamed, r, taken?.chargedMicro ?? null);
+    }
+
+    /** The route's answer to a call paid from credits. */
+    function creditsAnswer(def, isNamed, r, chargedMicro) {
       if (r.status === 402) {
         const why = typeof r.json?.error === "string" ? r.json.error : "This call could not be paid from your credits.";
         return { content: [{ type: "text", text: `Agent402 (${def.slug}): ${why} Your balance, connected apps and caps: ${baseUrl}/credits/account. Nothing was charged.` }], isError: true };
@@ -1289,18 +1360,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         const detail = r.json ? JSON.stringify(withoutPaymentRequired(r.json)) : String(r.text || "").slice(0, 500);
         return { content: [{ type: "text", text: `Agent402 (${def.slug}) HTTP ${r.status} - not charged: ${detail}` }], isError: true };
       }
-      let chargeTimer = null;
-      const taken = await Promise.race([charge, new Promise((resolve) => { chargeTimer = setTimeout(resolve, CHARGE_WAIT_MS, null); })]);
-      clearTimeout(chargeTimer);
-      return withSignedReceipt(withCreditsCharge(answerOf(def, isNamed, r), creditsChargeLine(taken?.chargedMicro ?? NaN, baseUrl), { envelope: !isNamed }), r);
-    }
-
-    /** A served loopback answer as a tool result. */
-    function answerOf(def, isNamed, r) {
-      if (r.bytes) return mcpBinaryResult({ slug: def.slug, bytes: r.bytes, contentType: r.contentType, headers: r.headers });
-      const result = r.json !== undefined ? r.json : { text: r.text };
-      if (isNamed) return mcpJsonResult(result);
-      return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], structuredContent: { slug: def.slug, result } };
+      return withSignedReceipt(withCreditsCharge(answerOf(def, isNamed, r), creditsChargeLine(chargedMicro, baseUrl), { envelope: !isNamed }), r);
     }
 
     /** The params a paid call replays (flagship: args IS params; catalog.call:
@@ -1366,7 +1426,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       const callId = openLoopbackCall();
       try {
         r = await x402Loopback({ def: target, params, paymentSignature, ip, signal, idempotencyKey, timeoutMs: PAID_LOOPBACK_TIMEOUT_MS, heartbeatToken, callId });
-        closeLoopbackCall(callId);
+        onceCallerDone(signal, (delivered) => { if (delivered) closeLoopbackCall(callId); else cutLoopbackCall(callId); });
       } catch (err) {
         const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
         console.warn(`[mcp] tools/call failed class=${timedOut ? "paid-timeout" : "paid-loopback-error"} wire=x402 tool=${def.slug} after=${Date.now() - startedAt}ms`);
@@ -1962,7 +2022,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             // the same first-call sentence, so the answer has one first call.
             frontDoor,
             service: baseUrl,
-            connector: "hosted free tier (authless)",
+            connector: grant ? `signed in to credits: paid tools are paid from the person's balance, under a daily cap (${baseUrl}/credits/account)` : "hosted free tier (authless)",
             maintainer: "Havok Holdings LLC",
             positioning: `${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })} ${SUPPORT_LINE} It is the applied layer of Agentic Finance: software agents that pay and get paid on their own, per request, ${mppMethodsSummary().enabled ? "over the two open wires - x402 and MPP (Machine Payments Protocol) - both answered on the same 402" : "over x402"}. Definition + glossary: ${baseUrl}/agentic-finance, ${baseUrl}/glossary.`,
             // Flagship-first positioning: the front door's first call,
@@ -1973,7 +2033,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
                 mcpName: mcpNameOf(slug),
                 slug,
                 price: tools.get(slug).def.price,
-                access: tools.get(slug).free ? "free here" : inCallWires ? `paid: payable here over ${inCallWires}, or with a wallet on the npm server` : "wallet required on this hosted connector",
+                access: tools.get(slug).free ? "free here" : grant && creditsConnectorPays(tools.get(slug).def) ? "paid from credits" : inCallWires ? `paid: payable here over ${inCallWires}, or with a wallet on the npm server` : "wallet required on this hosted connector",
               })),
               llmGateway: `Call a model at ${baseUrl}/v1/metered/chat/completions, the default (also /v1/metered/messages and /v1/metered/responses; model-backed, from ${meteredFromPrice()} a call). ${meteredQuoteSentence().replace(/`/g, "")} No API key: a funded wallet IS the account. ${flatTiersLine().replace(/`/g, "")} Reach the gateway via catalog.call (slugs v1-chat-metered, v1-chat-nano, v1-chat-auto, v1-embeddings) on the npm server.`,
               freeTier: `${freeCount} pure-CPU tools run free right here with no wallet - payable with ~milliseconds of proof-of-work CPU (discover via catalog.find / catalog.search).`,
@@ -1987,6 +2047,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             workflows: {
               count: SKILL_PACKS.length,
               usage: "prompts/list → prompts/get { name: '<slug>', arguments: { … } } - same slugs as below.",
+              // Only while this connector serves them (MCP_SKILLS, src/mcp-skills.js).
+              ...(skillSet ? { skills: `Each workflow is also an Agent Skill (MCP Skills extension): skills/list, then resources/read ${skillUriOf("<slug>")}. A host that loads skills from MCP servers offers them by name.` } : {}),
               items: SKILL_PACKS.map((p) => ({
                 slug: p.slug,
                 title: p.title,
@@ -1998,6 +2060,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...(sellersListed ? { ecosystem: "Call sellers.list to see which x402 sellers (any wallet, not just this host) are settling the most USDC (primarily on Base) in the last 24h, or sellers.list with wire=mpp for MPP sellers ranked by on-chain USDC.e transfers on Tempo - discovers the live economy beyond this catalog." } : {}),
             missingATool: "Call demand.request (or POST /api/wish) with what you needed. We cluster and track demand - repeated requests get built.",
             docs: `${baseUrl}/llms.txt`,
+            toolFingerprints: `${baseUrl}${path}${FINGERPRINTS_SUBPATH}${grant ? "?signed_in=1" : ""}`,
           });
         }
         if (name === "decide.feedback" && decideFeedback) {
@@ -2070,8 +2133,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // JSON compact.
           // F09: a seller's name/homepage is self-reported, external content.
           // Mark every non-self row as untrusted data so a downstream selecting
-          // agent never treats seller copy as an instruction. Our own row
-          // (matching WALLET_ADDRESS) is trusted and unmarked.
+          // agent never treats seller copy as an instruction. The name on our own
+          // row (matching WALLET_ADDRESS) is read through the same screen.
           const rows = board.map((r) => {
             const isSelf = self && (r.wallet || "").toLowerCase() === self;
             // Seller-written name: cleaned and capped at serve time, replaced
@@ -2079,8 +2142,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             const s = serveSellerRow(r);
             return {
               rank: r.rank,
-              name: isSelf ? r.name : s.name,
-              ...(isSelf ? {} : sellerRowMarker(s)),
+              name: s.name,
+              ...sellerRowMarker(s),
               network: r.network,
               wallet: r.wallet,
               homepage: s.homepage ?? null,
@@ -2107,7 +2170,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // call_tool but use `name` as the slug and `args` as params directly.
         if (name === "payment.info") {
           return mcpJsonResult({
-            connector: "hosted free tier - no wallet is held on this connector (authless)",
+            connector: grant ? `signed in to credits: call a paid tool and it is paid from the person's balance, under a daily cap, with no wallet. A tool that takes minutes answers with a link to its result. Balance and caps: ${baseUrl}/credits/account` : "hosted free tier - no wallet is held on this connector (authless)",
             credits: { onSale: creditsSalesEnabled(), how: `${creditsSalesEnabled() ? `packs are sold by card at ${baseUrl}/credits` : "new credits are not on sale; a key already issued keeps working"}: Authorization: Bearer a402_<key> on any paid HTTP route except the wallet-identity-bound ones and the routes that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which take a wallet payment, or AGENT402_CREDITS_KEY on the agent402-mcp npm server; the list price is held before the call and debited only on success`, balance: `${baseUrl}/api/credits/balance`,
               // Named only while credits are on sale and the connector sign-in is on.
               ...(creditsConnectorOn() ? { connector: `${baseUrl}${CREDITS_CONNECTOR_PATH}`, connectorHow: "add this address as the connector instead of /mcp: the app asks you to sign in with your email and pays for paid tool calls from your credits balance under a daily cap you set, with no key or wallet" } : {}) },
@@ -2209,7 +2272,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         if (!entry.free && grant && !credentialHeaderFromMeta(req.params?._meta)) {
           // Signed in through the connector sign-in: paid from the grant's
           // credits balance, under its daily cap, by the credits gate.
-          return await payOverCredits(entry, req.params, args, isNamed, ip, signal, grant);
+          return await payOverCredits(entry, req.params, args, isNamed, ip, signal, grant, ctx?.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META]);
         }
         if (!entry.free) {
           // Native MPP (2026-08-19): with the MPP gates mounted, a paid tool is
@@ -2438,7 +2501,12 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     if (typeof taskId !== "string" || !taskId) return err(TASK_INVALID_PARAMS, "Failed to retrieve task: taskId is required and must be a string");
 
     let rec;
-    try { rec = await tasks.get(taskId); } catch { return err(TASK_INTERNAL_ERROR, "Internal error reading task state"); }
+    let credits = false;
+    try {
+      rec = await tasks.get(taskId);
+      // A long call paid from credits is a job (src/credits-jobs.js) and a task by the same id.
+      if (!rec && creditsJobs) { rec = await creditsJobs.taskOf(taskId, creditsJobResult); credits = true; }
+    } catch { return err(TASK_INTERNAL_ERROR, "Internal error reading task state"); }
     if (rec === "expired") return err(TASK_INVALID_PARAMS, "Failed to retrieve task: Task has expired");
     if (!rec) return err(TASK_INVALID_PARAMS, "Failed to retrieve task: Task not found");
 
@@ -2446,7 +2514,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     if (body.method === "tasks/cancel") {
       // Cooperative and eventually consistent: we abort the live run, which
       // makes the paid request a non-200 and CANCELS settlement.
-      try { await tasks.cancel(taskId); } catch { return err(TASK_INTERNAL_ERROR, "Internal error canceling task"); }
+      try { await (credits ? creditsJobs : tasks).cancel(taskId); } catch { return err(TASK_INTERNAL_ERROR, "Internal error canceling task"); }
       return okResult(taskAck());
     }
     // tasks/update: this connector never elicits, so it never surfaces
@@ -2569,10 +2637,13 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     }
     const isInitialize = req.body?.method === "initialize";
     const isDiscover = req.body?.method === "server/discover";
-    // The answers that show capabilities: initialize (2025 era) and
-    // server/discover (2026-07-28). Skills appear there only for a client that
-    // declared the extension on that request.
-    const skillsCaps = Boolean(skillSet) && (!(isInitialize || isDiscover) || clientDeclaresSkills(req.body?.params));
+    // The answers that show capabilities, initialize (2025 era) and
+    // server/discover (2026-07-28), advertise skills whenever they are armed,
+    // whatever the client declared: a host gates skills/list on the server's
+    // advertised extension (the SDK's SkillsExtension declares it the same
+    // way), and Claude Code sends server/discover without declaring it, so an
+    // advertisement that waited for the client's declaration was never seen.
+    const skillsCaps = Boolean(skillSet);
     // R-11 outer gate #2: global in-flight transport ceiling, BEFORE building
     // the server/transport (bounds allocation under an initialize/malformed flood).
     if (mcpInFlight >= MCP_MAX_CONCURRENT) {
@@ -2613,7 +2684,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       const serverOpts = { skillsCaps, reqHeaders: req.headers, paymentCall, quiet, ownTraffic, grant: creditsLoopback ? req.mcpCreditsGrant || null : null, plainNames, largeBody: readOnLargePath(req) };
       // Client disconnect: abort in-flight handler work AND close the transport
       // (F14) — not just close the transport while the handler keeps running.
-      res.on("close", () => { ac.abort(); try { transport?.close(); } catch { /* already closing */ } });
+      // An answer that began to arrive was delivered, as on an HTTP route: a
+      // caller who reads it and hangs up is owed nothing.
+      res.on("close", () => { if (res.headersSent) noteDelivered(ac.signal); ac.abort(); try { transport?.close(); } catch { /* already closing */ } });
       if (modern) {
         // 2026-07-28: the SDK's handler validates the envelope and the
         // standard headers, answers server/discover, and builds this
@@ -2695,6 +2768,16 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     app.get(`${path}/server-card`, sendCard(SERVER_CARD_MEDIA_TYPE));
     for (const alias of serverCardAliases) app.get(alias, sendCard("application/json"));
   }
+
+  // Every listed tool's definition fingerprint (src/mcp-fingerprints.js),
+  // from the same listing tools/list answers (?tool_names=underscore for the
+  // plain-names listing, ?signed_in=1 for the one an app signed in to credits is
+  // given). Free, no state, signed while a receipt key is loaded.
+  app.get(`${path}${FINGERPRINTS_SUBPATH}`, (req, res) => {
+    const plain = req.query?.tool_names === PLAIN_TOOL_NAMES_VALUE;
+    const doc = fingerprintsDocument({ tools: listingFor(plain, req.query?.signed_in === "1"), endpoint: `${baseUrl}${path}`, baseUrl, plainNames: plain, priceOf: listedPriceOf, signed: signedFingerprints });
+    res.set("Cache-Control", "public, max-age=300").set("Access-Control-Allow-Origin", "*").type("application/json").send(JSON.stringify(doc, null, 2));
+  });
 
   // Stateless servers have no notification stream or session to manage.
   app.get(path, (_req, res) => res.status(405).json({
