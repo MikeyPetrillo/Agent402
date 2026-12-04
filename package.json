@@ -59,6 +59,7 @@
   "type": "module",
   "dependencies": {
     "@aws/fiat-extension-for-x402": "1.0.2",
+    "@jimp/core": "^2.2.1",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
     "@mozilla/readability": "^0.6.0",
@@ -81,7 +82,7 @@
     "docx": "9.16.2",
     "express": "^5.3.0",
     "gpt-tokenizer": "^4.1.2",
-    "jimp": "^2.0.0",
+    "jimp": "^2.2.1",
     "jpeg-js": "^0.4.4",
     "js-sha3": "^0.16.0",
     "js-yaml": "^5.5.0",

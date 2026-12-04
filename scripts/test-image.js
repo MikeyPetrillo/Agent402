@@ -6,6 +6,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { leastOurs, oursMs } from "./lib/ours-clock.js";
 import { fileURLToPath } from "node:url";
 import { childJson } from "./lib/child-json.js";
+import { gifFile } from "./lib/gif-file.js";
 import { Jimp, JimpMime } from "jimp";
 import { IMAGE_TOOLS, extractExifBuffer, parseTiff, sniffFormat } from "../src/tools/image-kit.js";
 
@@ -262,11 +263,9 @@ const fuzzSeeds = { gif: [], png: [], jpeg: [], bmp: [], tiff: [] };
 const cpuMs = (fn) => { let best = Infinity; for (let k = 0; k < 5; k++) { const c0 = process.cpuUsage(); try { fn(); } catch { /* a refusal is timed too */ } const c = process.cpuUsage(c0); best = Math.min(best, (c.user + c.system) / 1000); } return best; };
 const hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
 
-// GIF. Frame 0 is decoded at the FRAME's size, and the decoder steps over an
-// application extension whose first sub-block is not 11 bytes by a fixed
-// count, not by its sub-block chain. So the frame is read with the decoder's
-// own parser, and a 10x10 screen with a 20000x20000 frame behind such an
-// extension is refused like any other frame larger than its screen.
+// GIF. Frame 0 is decoded at the FRAME's size, by the reader that checks it
+// (src/tools/gif-first-frame.js). An extension is stepped over by its sub-block
+// chain, so a frame spelled out inside one is data, not an image.
 {
   const head = (w, h) => Buffer.from([...Buffer.from("GIF89a"), ...le16(w), ...le16(h), 0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
   const frame = (x, y, w, h) => Buffer.from([0x2c, ...le16(x), ...le16(y), ...le16(w), ...le16(h), 0, 2, 2, 0x44, 0x01, 0]);
@@ -277,7 +276,7 @@ const hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
   };
   const hidden = behindExtension(20000, 20000);
   ok(hidden.length === 53, `the hidden-frame GIF is 53 bytes (got ${hidden.length})`);
-  await refusedBy("a GIF frame hidden behind an application extension", hidden, /^gif frame \(20000x20000 at 0,0\) extends past its 10x10 canvas/);
+  await refusedBy("a GIF whose only frame is spelled out inside an extension", hidden, /^gif has no image frame/);
 
   // Both axes, size and offset, each on its own.
   const convert = [["image-convert", tool("image-convert"), { format: "png" }]];
@@ -285,69 +284,75 @@ const hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
   await refusedBy("a GIF frame wider than its canvas", Buffer.concat([head(10, 10), frame(0, 0, 30000, 10), END]), /^gif frame \(30000x10 at 0,0\)/, convert);
   await refusedBy("a GIF frame pushed past the bottom edge", Buffer.concat([head(10, 10), frame(0, 5, 10, 10), END]), /^gif frame \(10x10 at 0,5\)/, convert);
   await refusedBy("a GIF frame pushed past the right edge", Buffer.concat([head(10, 10), frame(5, 0, 10, 10), END]), /^gif frame \(10x10 at 5,0\)/, convert);
-  await refusedBy("a hidden GIF frame that is only too tall", behindExtension(10, 20000), /^gif frame \(10x20000 at 0,0\)/, convert);
   await refusedBy("a GIF with no frame", Buffer.concat([head(10, 10), END]), /^gif has no image frame/, convert);
-  await refusedBy("a GIF the reader rejects", Buffer.concat([head(10, 10), Buffer.from([0]), frame(0, 0, 10, 10), END]), /^gif could not be read: Unknown gif block/, convert);
+  await refusedBy("a GIF the reader rejects", Buffer.concat([head(10, 10), Buffer.from([0]), frame(0, 0, 10, 10), END]), /^gif could not be read: unknown block 0x0/, convert);
 
-  // Ordinary GIFs, written with the same library the decoder comes from.
-  const viaJimp = createRequire(createRequire(import.meta.url).resolve("jimp"));
-  const omggif = createRequire(viaJimp.resolve("@jimp/js-gif"))("omggif");
+  await refusedBy("a GIF cut inside its image data", Buffer.concat([head(10, 10), frame(0, 0, 10, 10).subarray(0, 12)]), /^gif could not be read: the file is cut short/, convert);
+
+  // Ordinary GIFs.
   const palette = [0x000000, 0xff0000, 0x00ff00, 0x0000ff];
-  const write = (w, h, opts, frames) => {
-    const out = Buffer.alloc(64 * 1024); const gw = new omggif.GifWriter(out, w, h, opts);
-    for (const [x, y, fw, fh, index, fopts] of frames) gw.addFrame(x, y, fw, fh, new Uint8Array(fw * fh).fill(index), fopts);
-    return out.subarray(0, gw.end());
-  };
   const RED = "ff0000ff";
-  let g = await decoded(write(64, 48, { palette, loop: 0 }, [[8, 4, 40, 30, 1, { delay: 5 }], [20, 10, 10, 10, 2, { delay: 5 }], [0, 0, 64, 48, 3, { delay: 5 }]]));
+  let g = await decoded(gifFile(64, 48, { palette }, [[8, 4, 40, 30, 1], [20, 10, 10, 10, 2], [0, 0, 64, 48, 3]]));
   ok(g.width === 64 && g.height === 48 && hex(g.getPixelColor(10, 10)) === RED && hex(g.getPixelColor(0, 0)) !== RED, `an animated GIF whose first frame is a sub-rectangle decodes (${g.width}x${g.height}, ${hex(g.getPixelColor(10, 10))})`);
-  g = await decoded(write(32, 32, {}, [[0, 0, 32, 32, 1, { palette }]]));
+  g = await decoded(gifFile(32, 32, {}, [[0, 0, 32, 32, 1, { palette }]]));
   ok(g.width === 32 && hex(g.getPixelColor(5, 5)) === RED, `a GIF with only a local palette decodes (${hex(g.getPixelColor(5, 5))})`);
-  g = await decoded(write(32, 32, { palette }, [[16, 16, 16, 16, 1, {}]]));
+  g = await decoded(gifFile(32, 32, { palette }, [[16, 16, 16, 16, 1, {}]]));
   ok(g.width === 32 && hex(g.getPixelColor(31, 31)) === RED && hex(g.getPixelColor(15, 15)) !== RED, `a GIF frame flush with the bottom-right edge decodes (${hex(g.getPixelColor(31, 31))})`);
-  const plain = write(32, 32, { palette }, [[0, 0, 32, 32, 1, {}]]);
-  fuzzSeeds.gif.push(plain, write(64, 48, { palette, loop: 0 }, [[8, 4, 40, 30, 1, { delay: 5 }], [20, 10, 10, 10, 2, { delay: 5 }]]), write(32, 32, {}, [[0, 0, 32, 32, 1, { palette }]]));
+  const plain = gifFile(32, 32, { palette }, [[0, 0, 32, 32, 1, {}]]);
+  fuzzSeeds.gif.push(plain, gifFile(64, 48, { palette }, [[8, 4, 40, 30, 1], [20, 10, 10, 10, 2]]), gifFile(32, 32, {}, [[0, 0, 32, 32, 1, { palette }]]));
   const xmp = Buffer.concat([Buffer.from([0x21, 0xff, 0x0b]), Buffer.from("XMP DataXMP"), Buffer.from([200]), Buffer.alloc(200, 0x20), Buffer.from([0])]);
   g = await decoded(Buffer.concat([plain.subarray(0, 25), xmp, plain.subarray(25)]));
   ok(g.width === 32 && hex(g.getPixelColor(5, 5)) === RED, `a GIF with an XMP application extension decodes (${hex(g.getPixelColor(5, 5))})`);
   g = await decoded(await new Jimp({ width: 120, height: 80, color: 0x3366ccff }).getBuffer("image/gif"));
   ok(g.width === 120 && g.height === 80, `the GIF encoder's own output decodes (${g.width}x${g.height})`);
 
-  // Image data the decoder's table walk would not come back from. After a
-  // clear code (4) the next free slot is 6: code 6 there, or code 7 one step
-  // later, names an entry that does not exist yet; the decoder stores it as a
-  // prefix, an entry ends up naming itself, and following it never ends. The
-  // check reads the codes the way the decoder does and refuses the first one
-  // the table does not define. Codes are 3 bits, packed low bit first.
+  // Codes the table does not define yet. After a clear code (4) the next free
+  // slot is 6: code 6 there, or code 7 one step later, names an entry that does
+  // not exist. Codes are 3 bits, packed low bit first.
   const codes = (list) => { let v = 0n, n = 0n; for (const c of list) { v |= BigInt(c) << n; n += 3n; } const out = []; for (let k = 0n; k < n; k += 8n) out.push(Number((v >> k) & 255n)); return out; };
   const withData = (bytes) => { const blocks = []; for (let k = 0; k < bytes.length; k += 255) { const part = bytes.slice(k, k + 255); blocks.push(part.length, ...part); } return Buffer.concat([head(10, 10), Buffer.from([0x2c, 0, 0, 0, 0, 10, 0, 10, 0, 0, 2, ...blocks, 0]), END]); };
   await refusedBy("a GIF that uses the next free code right after a clear code", withData(codes([4, 6, 0, 6])), /^gif image data uses a code its table does not define/);
   await refusedBy("a GIF that uses a code past the next free one", withData(codes([4, 0, 7, 0, 7])), /^gif image data uses a code its table does not define/, convert);
-  // The decoder's table keeps a literal in 8 bits, so a minimum code size past
-  // 8 (the format allows 2 to 8) breaks it; 1 and 8 decode.
+  // The format allows minimum code sizes 2 to 8; 1 is read too.
   const widths = (list, minCodeSize) => { let v = 0n, n = 0n; for (const [c, w] of list) { v |= BigInt(c) << n; n += BigInt(w); } const out = []; for (let k = 0n; k < n; k += 8n) out.push(Number((v >> k) & 255n)); return Buffer.concat([head(10, 10), Buffer.from([0x2c, 0, 0, 0, 0, 10, 0, 10, 0, 0, minCodeSize, out.length, ...out, 0]), END]); };
   for (const size of [9, 11, 12]) await refusedBy(`a GIF with minimum code size ${size}`, widths([[1 << size, size + 1], [5, size + 1], [(1 << size) + 1, size + 1]], size), new RegExp(`^gif minimum code size ${size} is outside the format's 2 to 8`), convert);
   for (const [size, list] of [[1, [[2, 2], [0, 2], [1, 2], [3, 3]]], [8, [[256, 9], [5, 9], [257, 9]]]]) {
     g = await decoded(widths(list, size));
     ok(g.width === 10 && g.height === 10, `a GIF with minimum code size ${size} still decodes (${g.width}x${g.height})`);
   }
-  // Past 64 KB of frame data the main thread leaves the read to the worker,
-  // which runs the same check before it decodes: still a 400, not a deadline.
-  const longData = withData(codes([...Array(200000).fill(4), 6, 0, 6]));
-  const { assertGifHeader } = await import("../src/tools/image-headers.js");
-  let deferred = true; try { assertGifHeader(longData, { mainThread: true }); } catch { deferred = false; }
-  const late = await attempt(tool("image-convert"), longData, { format: "png" });
-  ok(deferred && late.code === 400 && /^gif image data uses a code its table does not define/.test(late.msg || "") && late.ms < 2000, `a ${longData.length}-byte GIF with an undefined code is refused by the worker's check (got ${late.code} "${late.msg}" in ${late.ms}ms)`);
+  const late = await attempt(tool("image-convert"), withData(codes([...Array(200000).fill(4), 6, 0, 6])), { format: "png" });
+  ok(late.code === 400 && /^gif image data uses a code its table does not define/.test(late.msg || "") && late.ms < 2000, `an undefined code behind 75 KB of clear codes is refused (got ${late.code} "${late.msg}" in ${late.ms}ms)`);
   g = await decoded(withData(codes([4, 1, 6, 5])));
   ok(g.width === 10 && g.height === 10, `a GIF that uses the next free code after a literal (a repeat) still decodes (${g.width}x${g.height})`);
 
-  // The check runs on the main thread, so it has to stay a walk of the block
-  // list: 5 MB of the smallest frames a GIF can hold (measured 8 ms warm).
-  const many = Buffer.concat([head(100, 100), ...Array(Math.floor(5e6 / 16)).fill(frame(0, 0, 100, 100)), END]);
-  assertDeclaredWithinPixelCap(many.subarray(0, 64), 16e6); // load the parser outside the timing
+  // The pixels themselves: a transparent color, rows stored in four passes, an
+  // index with no color, data that ends early, and data past the last pixel.
+  const { decodeGifFirstFrame } = await import("../src/tools/gif-first-frame.js");
+  const pixel = (d, x, y) => d.data.readUInt32BE((y * d.width + x) * 4).toString(16).padStart(8, "0");
+  let d = decodeGifFirstFrame(gifFile(8, 8, { palette }, [[2, 2, 4, 4, Uint8Array.from({ length: 16 }, (_, i) => i % 4), { transparent: 1 }]]));
+  ok([[0, 0], [2, 2], [3, 2], [4, 2], [5, 5]].map(([x, y]) => pixel(d, x, y)).join() === "00000000,000000ff,00000000,00ff00ff,0000ffff", "a transparent color and the screen outside the frame stay clear");
+  for (const h of [1, 2, 3, 4, 5, 9, 17]) {
+    const order = [[0, 8], [4, 8], [2, 4], [1, 2]].flatMap(([from, step]) => Array.from({ length: h }, (_, y) => y).filter((y) => y >= from && (y - from) % step === 0));
+    d = decodeGifFirstFrame(gifFile(3, h, { palette }, [[0, 0, 3, h, Uint8Array.from(order.flatMap((y) => [y % 4, y % 4, y % 4])), { interlaced: true }]]));
+    ok(order.every((y) => pixel(d, 2, y) === `${palette[y % 4].toString(16).padStart(6, "0")}ff`), `an interlaced GIF ${h} rows high puts each row in its place`);
+  }
+  const noise = Uint8Array.from({ length: 300 * 200 }, (_, i) => (Math.imul(i, 2654435761) >>> 13) & 255), many256 = Array.from({ length: 256 }, (_, i) => i * 65793);
+  d = decodeGifFirstFrame(gifFile(300, 200, { palette: many256 }, [[0, 0, 300, 200, noise]]));
+  ok(noise.every((v, i) => d.data[i * 4] === v && d.data[i * 4 + 3] === 255), "60,000 pixels of noise come back one for one (full code table, twelve-bit codes)");
+  d = decodeGifFirstFrame(withData(codes([4, 3, 5])));
+  ok(pixel(d, 0, 0) === "000000ff" && pixel(d, 9, 9) === "000000ff", "an index its color table lacks is black, and data that ends early leaves the first color");
+  d = decodeGifFirstFrame(Buffer.concat([head(1, 1), Buffer.from([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, ...codes([4, 1, 6, 5]), 0]), END]));
+  ok(d.data.toString("hex") === "ffffffff", "a run past the last pixel is dropped");
+
+  // Small files that ask for a lot, and the walk the serving thread makes.
+  await refusedBy("a GIF whose few bytes of data cannot fill its frame", Buffer.concat([head(4000, 4000), frame(0, 0, 4000, 4000), END]), /^gif image data is too short for a 4000x4000 frame/, convert);
+  const blocks = (n, tail) => Buffer.concat([head(10, 10), Buffer.alloc(n * 3, Buffer.from([0x21, 0xfe, 0])), tail, END]);
+  const many = blocks(85000, frame(0, 0, 10, 10));
   // Synchronous, so read as the time the thread had a core, least of three.
-  const { ms } = leastOurs(() => assertDeclaredWithinPixelCap(many, 16e6), { giveUp: 1500 });
-  ok(ms < 150, `a 5 MB GIF of 312,500 frames is checked in ${ms.toFixed(1)} ms (< 150 ms)`);
+  for (const [what, file] of [["255 KB of empty extensions", many], ["5 MB of them", blocks(1.7e6, frame(0, 0, 10, 10))]]) {
+    const { ms } = leastOurs(() => assertDeclaredWithinPixelCap(file, 16e6, { mainThread: true }), { giveUp: 1500 });
+    ok(ms < 50, `a GIF with ${what} before its image is checked on the serving thread in ${ms.toFixed(1)} ms (< 50 ms)`);
+  }
 }
 
 // PNG. The decoder takes its size from the LAST IHDR chunk it meets, and it
@@ -439,6 +444,9 @@ const hex = (n) => (n >>> 0).toString(16).padStart(8, "0");
   // Bytes after the end-of-image marker are not part of the picture, whatever they spell.
   j = await decoded(Buffer.concat([photo, Buffer.from([0, 2]), bigSof]));
   ok(j.width === 200 && j.height === 100, `a JPEG with frame-header bytes after its end marker still decodes (${j.width}x${j.height})`);
+  // Stray bytes between header segments and a missing end marker are stepped over.
+  const whole = await decoded(photo), strayed = await decoded(Buffer.concat([photo.subarray(0, 20), Buffer.from("8BIM stray"), photo.subarray(20, photo.length - 2)]));
+  ok(whole.bitmap.data.equals(strayed.bitmap.data), "a JPEG with stray bytes after its first segment and no end marker decodes to the same pixels");
   // Progressive: one SOF2, then a DC scan and an AC scan (8x8 gray, hand-built).
   const table = (cls) => seg(0xc4, Buffer.from([cls << 4, 1, ...Array(15).fill(0), 0]));
   const scan = (from, to) => Buffer.concat([seg(0xda, Buffer.from([1, 1, 0, from, to, 0])), Buffer.from([0x7f])]);
