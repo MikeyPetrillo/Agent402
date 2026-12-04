@@ -262,10 +262,6 @@ export class Agent402 {
    *                                         malformed value keeps the default and warns
    * @param {number|null} [opts.dailyLimitUsd]  opt-in ceiling on rolling-24h paid spend (USD). No cap unless set
    * @param {number} [opts.maxPerHostUsd]    hard ceiling on rolling-24h paid spend to one seller host (USD)
-   * @param {boolean} [opts.permit2Payments=false]  let the x402Client below sign "exact" payments made
-   *                                         through Permit2. USDT on BNB Chain is paid that way: it needs
-   *                                         a one-time approval transaction first, paid in BNB, which you
-   *                                         send yourself (this client never sends or signs an approval)
    * @param {object} [opts.x402Client]       the @x402/core x402Client your `fetch` wraps: the caps are then
    *                                         enforced on the payment that is signed (see guardX402Client)
    * @param {string[]} [opts.payNetworks]    the chains your pre-wrapped `fetch` pays on (e.g. ["base"], the
@@ -300,7 +296,7 @@ export class Agent402 {
    *        abandoned (RequestTimeoutError); null waits as long as the connection stays open
    */
   constructor({ baseUrl = DEFAULT_BASE_URL, fetch: payFetch, cache = true, fetchImpl = undefined, tlsDistrust = true,
-    maxPerCallUsd = undefined, dailyLimitUsd = null, maxPerHostUsd = null, creditsKey = null, x402Client = null, permit2Payments = false, payNetworks = null,
+    maxPerCallUsd = undefined, dailyLimitUsd = null, maxPerHostUsd = null, creditsKey = null, x402Client = null, payNetworks = null,
     maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES, outputValidator = null,
     respondAsync = "auto", asyncTimeoutMs = DEFAULT_ASYNC_TIMEOUT_MS, onProgress = null, gateway = null, userAgent = null, retryResets = true,
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, walletSigner = null } = {}) {
@@ -374,8 +370,6 @@ export class Agent402 {
     this._guarded = false;
     // Paid calls the server served free under its first-call allowance.
     this._freeCalls = 0;
-    // Read by guardX402Client: Permit2 payments are signed only on opt-in.
-    this._permit2 = permit2Payments === true;
     if (x402Client) this.guardX402Client(x402Client);
     // The chains a pre-wrapped fetch pays on, as CAIP-2 ids (null = unknown).
     this._payNetworks = Array.isArray(payNetworks) && payNetworks.length
@@ -403,7 +397,6 @@ export class Agent402 {
   guardX402Client(client) {
     guardSigning(client, {
       allowance: () => this._signAllowance().cap,
-      permit2: this._permit2,
       onSign: (usd) => {
         const ctx = this._signCtx.getStore();
         if (!ctx) return;
@@ -886,7 +879,7 @@ export class Agent402 {
               ? `refusing to pay for "${slug}" - no payment option it asked to sign is in a known asset, so none can be priced`
               : d.reason === "signed-amount" || d.reason === "signed-validity"
               ? `refusing to pay for "${slug}" - ${d.detail}, so the payment was not sent`
-              : d.reason === "validity" || d.reason === "permit2"
+              : d.reason === "validity"
               ? `refusing to pay for "${slug}" - ${d.detail}, so nothing was signed`
               : `refusing to pay $${d.priceUsd} for "${slug}" - the payment it asked to sign is over ${d.limit || "the cap"} ($${d.allowanceUsd} left to sign)`,
             { limit: d.limit || "signing", slug, priceUsd: d.priceUsd, cap: d.allowanceUsd, atSigning: true, cause: e, ...(e?.paid === "unknown" ? { paid: "unknown", heldUsd: e.heldUsd } : {}) });
