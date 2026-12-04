@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
 import { connectMcp } from "./lib/mcp-x402-client.js";
+import { waitUntil } from "./lib/wait-until.js";
 import { PROVIDER_REGION_LISTS as LISTS, PLACE_CODES } from "../src/provider-region-lists.js";
 import { companiesNotServing, companyOfModel, __asPlaceForTest as at, allowedModels, modelHere, assertModelHere, answerBlockedHere, modelRefusal, outsideProviderRegions, providerRegionsMiddleware, companiesBlockedHere, VIA_PLACE_HEADER } from "../src/provider-regions.js";
 import { wireProviderRegions } from "../src/provider-region-tools.js";
@@ -384,7 +385,7 @@ try {
       models.length = 0;
       const r = await rig.send({ ...route, headers: from("HK") }, { ...cred, ...extra });
       let status = r.status;
-      if (status === 202) { for (let i = 0; i < 100; i++) { const j = await (await fetch(`${rig.url}${r.json.statusUrl}`)).json(); if (["succeeded", "failed"].includes(j.state)) { status = j.error?.httpStatus; break; } await sleep(50); } }
+      if (status === 202) { await waitUntil(async () => { const j = await (await fetch(`${rig.url}${r.json.statusUrl}`)).json(); if (!["succeeded", "failed"].includes(j.state)) return false; status = j.error?.httpStatus; return true; }, { stepMs: 50 }); }
       await sleep(250);
       ok(status === 403 && models.length === 0 && rig.outcomesOf(w).attempts === 0, `${what}: refused in HK with nothing sent upstream and nothing settled (${r.status}/${status}, ${models.length} calls, ${rig.outcomesOf(w).attempts} settles)`);
     }
@@ -422,7 +423,7 @@ try {
   {
     models.length = 0;
     const r = await ask({ method: "GET", path: "/api/r/cs_test_region1" }, from("HK"));
-    for (let i = 0; i < 200 && !models.some((m) => companyOfModel(m) === "anthropic"); i++) await sleep(50);
+    await waitUntil(() => models.some((m) => companyOfModel(m) === "anthropic"), { stepMs: 50 });
     ok(r.status === 200 && models.some((m) => companyOfModel(m) === "anthropic"), `a sold card report reaches its model from an HK poll (${r.json?.status}; ${[...new Set(models)].join(", ")})`);
   }
   await rig.stop(); stripe.closeAllConnections(); stripe.close();
