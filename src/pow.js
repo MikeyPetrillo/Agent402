@@ -531,6 +531,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   "pdf-summarize",
   // Summarize (a page or a text): the same v1-chat tier in-process, as pdf-summarize.
   "summarize",
+  // A second opinion: several models asked per call over the model gateway.
+  "second-opinion",
   // TTS kit: every call burns upstream speech credit (ElevenLabs, Kokoro and the backup speech models).
   "tts", "tts-hd", "tts-lite",
   // Dub: runs a chat gateway tier and a tts tier in-process (both above).

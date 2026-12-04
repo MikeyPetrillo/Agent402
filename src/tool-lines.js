@@ -81,6 +81,7 @@ export const TOOL_LINES = Object.freeze({
   "multi-search": "Run several web searches in one call at a volume discount.",
   "pdf-info": "Inspect a PDF: page count, title, author, dates, encryption flag and size.",
   "pdf-summarize": "Fetch a PDF from a URL and return a concise AI-generated summary.",
+  "second-opinion": "One answer from several AI models, saying where they disagreed.",
   "summarize": "A concise AI-generated summary of a web page or any text you send.",
   "pdf-to-markdown": "Convert a PDF to clean markdown from its text layer.",
   "media-info": "Inspect an audio or video URL with ffprobe: container, duration and stream codecs.",

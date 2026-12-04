@@ -69,10 +69,11 @@ export const FORMER_FLAGSHIP_MCP_NAMES = {
  * things a chat model cannot make itself, named so it sees them without a
  * search. Any caller may call them by name; the price is the tool's own.
  */
-export const PERSON_MCP_NAMES = { "image-gen": "image.create", "v1-videos": "video.create" };
+export const PERSON_MCP_NAMES = { "image-gen": "image.create", "v1-videos": "video.create", "second-opinion": "second.opinion" };
 export const PERSON_TOOL_COPY = {
   "image-gen": "Make a photo, drawing or other picture from a description. Returns the PNG as base64: save it as a file and show it.",
   "v1-videos": "Make a silent 4-second video clip from a description. The answer is a link where the clip appears, usually in about a minute.",
+  "second-opinion": "Use when the person asks for a second opinion, or to ask another AI or the other AIs. Asks several companies' AI models one question and returns one combined answer that says where they disagreed. Not for ordinary questions you can answer yourself. Send the whole question with its context: the models see nothing else.",
 };
 
 /** Meta tools listed alongside flagships — dotted canonical names. */
@@ -721,6 +722,7 @@ export function signedInInstructions(baseUrl, { has = () => true } = {}) {
     [
       has("image-gen") && "make a photo or picture with image.create",
       has("v1-videos") && "make a short video with video.create",
+      has("second-opinion") && "get a second opinion from several AI models with second.opinion",
       has("transcribe") && "turn a recording into text with audio.transcribe",
     ].filter(Boolean).reduce((t, x, i) => t + (i ? "; " : "Use it to ") + x, "") + ".",
     "For anything else, catalog.find returns the best tool with its price and inputs, and catalog.call runs it.",

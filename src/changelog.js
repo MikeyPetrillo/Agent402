@@ -73,6 +73,17 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
+    date: "2026-12-06",
+    title: "Second opinion",
+    items: ["Tools: `second-opinion` asks several companies' AI models one question and returns one AI-generated answer that says where they disagreed."],
+  },
+  {
+    date: "2026-12-06",
+    title: "Second opinion from a chat app",
+    shownWhen: creditsConnectorOn,
+    items: ["MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, an app signed in at /mcp/credits sees `second.opinion` by name."],
+  },
+  {
     date: "2026-12-05",
     title: "Where an AI company does not serve",
     items: [

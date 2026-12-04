@@ -171,7 +171,7 @@ try {
   // Every model-backed tool either names the models it needs, or reaches
   // another company's model by itself (checked below or in its own kit).
   const wired = new Set(wireProviderRegions(listed.map((slug) => ({ slug }))));
-  const MOVES = new Set(["answer", "dub", "redact-chat", "summarize", "pdf-summarize", "loop-gate", "decide", "decide-execute", "v1-rerank", "v1-audio-speech", "v1-images", "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos", "image-animate", "tts", "tts-hd", "tts-lite", "v1-audio-transcriptions", "v1-audio-transcriptions-pro"]);
+  const MOVES = new Set(["answer", "dub", "redact-chat", "summarize", "second-opinion", "pdf-summarize", "loop-gate", "decide", "decide-execute", "v1-rerank", "v1-audio-speech", "v1-images", "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos", "image-animate", "tts", "tts-hd", "tts-lite", "v1-audio-transcriptions", "v1-audio-transcriptions-pro"]);
   const loose = listed.filter((s) => !wired.has(s) && !MOVES.has(s) && !/^skill-|-pack$/.test(s));
   ok(listed.length > 30 && loose.length === 0, `every listed model-backed tool is classified (${listed.length}; unclassified: ${loose.join(", ") || "none"})`);
 
@@ -199,6 +199,19 @@ try {
   {
     const hk = await buy({ method: "POST", path: "/api/summarize", body: { text: "x402 lets an agent pay for a request. ".repeat(20) } }, from("HK"));
     ok(summaryModel() === SUMMARY_MODEL && companyOfModel(SUMMARY_MODEL) === "openai" && hk.status === 200 && hk.model && companyOfModel(hk.model) === null, `summarize moves to another company's model in HK (${hk.status} ${hk.model})`);
+  }
+  // second-opinion asks several companies' models and leaves out the ones not served.
+  {
+    const so = { method: "POST", path: "/api/second-opinion", body: { question: "Should I sign a two-year lease?" } };
+    const combine = (j) => /^You combine/.test(j.messages?.[0]?.content);
+    rig.st.llmContent = (j) => (combine(j) ? "No.\nDISAGREEMENT: They agreed." : "stub reply");
+    const us = await buy(so, from("US")), hk = await buy(so, from("HK"));
+    ok(us.status === 200 && us.paid === 1 && us.json?.aiGenerated === true && new Set(us.all.map(companyOfModel)).size === 3, `second-opinion: a US call asks every company's model and settles (${us.status} ${us.all.join(", ")})`);
+    ok(hk.status === 200 && hk.paid === 1 && hk.all.length === 3 && hk.all.every((m) => companyOfModel(m) === null), `second-opinion: an HK call is answered by the rest and settles (${hk.status} ${hk.all.join(", ")})`);
+    rig.st.llmContent = (j) => (j.model === "openai/gpt-6-luna" ? "stub reply" : "");
+    const one = await buy(so, from("US"));
+    ok(one.status === 502 && one.paid === 0, `second-opinion: one reply only is an error and is not charged (${one.status}, ${one.paid} settled)`);
+    rig.st.llmContent = null;
   }
 
   // Only such a model can answer: refused before any payment, in the wire's words.
