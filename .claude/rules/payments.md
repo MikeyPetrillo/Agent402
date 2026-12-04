@@ -14,6 +14,8 @@ paths:
   - "src/credits.js"
   - "src/credits-sales.js"
   - "src/rails.js"
+  - "src/rail-decimals.js"
+  - "src/bnb-rail.js"
   - "src/idempotency-store.js"
   - "src/composite-spend-guard.js"
   - "src/circle-*.js"
@@ -997,6 +999,16 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   by default; `NETWORK_PRICE_FLOORS` sets one and /api/pricing
   `minPriceUsdByNetwork` publishes any offered chain's floor (`scripts/test-ink-rail.js`,
   `scripts/test-ink-graduation.js`).
+- **BNB Chain (`eip155:56`, off unless `BNB_RAIL=on`; `src/bnb-rail.js`):** a gated rail whose dollar
+  tokens have **18 decimals**. One token is offered (`BNB_PAYMENT_TOKEN`: `usd1`, the default, or `u`;
+  read the issuer's terms before changing it). On, it joins any multi-chain offer, PayAI alone settles
+  it (`exclusiveNetworkOwners`, no settle fallback) and it is offered only when PayAI's own `/supported`
+  lists exact there. Exact only: never upto, channels or a Gateway batched accept. A route whose listing
+  leaves no room for the accept (`BNB_ACCEPT_JSON_BYTES`) does not carry it; `/api/hash` does, and the
+  canary and the heartbeat read it there. Base units become dollars by network through
+  `src/rail-decimals.js` (or a read-config's `decimals`), never a typed 6. The scheduled checks follow the
+  repo variable `BNB_RAIL`. Graduating it is the Ink step: move the `GATED_RAILS` entry into `RAILS`
+  (`scripts/test-bnb-rail.js`).
   `src/facilitator-gas.js` reads each listed facilitator's settlement signers (from
   `/supported`) for gas runway every 10 minutes under a lease, one check per listed-facilitator
   rail whose readings replace only that network's rows (`scripts/test-settle-fallback.js`,

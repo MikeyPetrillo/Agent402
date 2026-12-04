@@ -81,6 +81,7 @@ import { pathToFileURL } from "node:url";
 import { createHash, createHmac } from "node:crypto";
 import { hasLastingEffect } from "../src/hangup-forgiveness.js";
 import { EVM_RPCS } from "../src/evm-rpcs.js";
+import { usdToBaseUnits } from "../src/base-units.js";
 import { alchemyRpcFor } from "../src/rpc-terms.js";
 import { isGatewayWire } from "../src/gateway-wire.js";
 import { ALGORAND_MAINNET_CAIP2, canonicalAvmNetwork } from "../src/avm-network.js";
@@ -233,7 +234,7 @@ const CAIP2_BY_SHORT_NAME = {
   base: "eip155:8453", optimism: "eip155:10", polygon: "eip155:137",
   arbitrum: "eip155:42161", celo: "eip155:42220", avalanche: "eip155:43114",
   sei: "eip155:1329", monad: "eip155:143", robinhood: "eip155:4663",
-  arc: "eip155:5042", ink: "eip155:57073",
+  arc: "eip155:5042", ink: "eip155:57073", bnb: "eip155:56",
   solana: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
   // MPP on Tempo books its debts under the short name (src/server.js,
   // src/tempo-push-debts.js).
@@ -626,7 +627,7 @@ export async function prepareEvm(row, accepts, { clientFor = evmClientFor, token
   const decimals = decimalsCache.get(decKey);
   // A CASHCAT row repays the exact units its payment moved, from CASHCAT the
   // refund wallet holds; short of it, nothing is claimed or sent.
-  const amount = tokenUnits !== null ? BigInt(tokenUnits) : BigInt(Math.round(row.priceUsd * 10 ** Number(decimals)));
+  const amount = tokenUnits !== null ? BigInt(tokenUnits) : usdToBaseUnits(row.priceUsd, Number(decimals));
   if (tokenUnits !== null) {
     if (!(amount > 0n)) throw new Error("no CASHCAT amount to repay (nothing was claimed or sent)");
     const held = await client.readContract({ address: token, abi: [{ type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ type: "address" }], outputs: [{ type: "uint256" }] }], functionName: "balanceOf", args: [account.address] });

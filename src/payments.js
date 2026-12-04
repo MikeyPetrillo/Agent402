@@ -58,6 +58,7 @@ import { chargeCancelledForClientGone, registerSettleSentHook, settleSentWhileCo
 import { markCoveredRunSettled } from "./inflight-cover.js";
 import { ARC_CAIP2, ARC_USDC, ARC_PROFILE, CIRCLE_LABEL, CircleFacilitatorClient, circleClientFromEnv, circleKeyConfigured, withoutArcKinds, arcContractWalletsEnabled, isContractWalletPayment, CIRCLE_EVM_LABEL, CIRCLE_EVM_FALLBACK_NETWORKS, CIRCLE_EVM_FALLBACK_PROFILES, circleEvmFallbackEnabled, circleEvmFallbackFromEnv } from "./circle-facilitator.js";
 import { markGatedRailOffered } from "./gated-rails.js";
+import { BNB_CAIP2, BNB_ACCEPT_JSON_BYTES, BNB_FACILITATOR_LABEL, bnbRailEnabled, bnbRailRefusal, bnbToken } from "./bnb-rail.js";
 import { gatedRailWasOffered, recordGatedRailOffered } from "./gated-rail-history.js";
 import { shared } from "./shared-limits.js";
 import { spendsBeforeSettlement, isLongRunningSlug } from "./composite-spend-guard.js";
@@ -141,6 +142,11 @@ const EVM_NETWORKS = {
   // the Robinhood shape without our own relayer): unset, Ink is never offered,
   // even when listed in PAYMENT_NETWORKS. A gated rail (src/rails.js).
   ink: "eip155:57073",
+  // BNB Chain (eip155:56, an 18-decimal dollar token with EIP-3009). Its
+  // switch is BNB_RAIL=on (src/bnb-rail.js): unset, it is never configured,
+  // even when listed in PAYMENT_NETWORKS. Settled by PayAI alone, and offered
+  // only when PayAI's /supported lists it. A gated rail (src/rails.js).
+  bnb: BNB_CAIP2,
 };
 const SVM_NETWORKS = {
   solana: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
@@ -370,6 +376,8 @@ const TIER1_USDC = {
   // Ink: native Circle USDC, standard EIP-3009 (name() "USDC", version() "2",
   // decimals 6, TRANSFER_WITH_AUTHORIZATION_TYPEHASH present; verified 2026-11-06).
   "eip155:57073": { asset: "0x2D270e6886d130D724215A266106e6832161EAEd", decimals: 6, name: "USDC", version: "2" },
+  // BNB Chain: the one token the rail is offered in, 18 DECIMALS (src/bnb-rail.js).
+  [BNB_CAIP2]: bnbToken(),
 };
 function makeTier1UsdcScheme(caip2) {
   const cfg = TIER1_USDC[caip2];
@@ -439,6 +447,7 @@ function makeCeloUsdcScheme() {
  *  resource + is what the facilitator must support). */
 let warnedArcWithoutKey = false;
 let warnedInkWithoutUrl = false;
+let warnedBnbOff = false;
 // The Arc pending book (src/circle-pending.js), built only when Circle's
 // client is; null otherwise. Read by /api/gateway-status as one word.
 let circlePendingBook = null;
@@ -566,6 +575,18 @@ export function enabledNetworks(network) {
       console.warn("WARNING: PAYMENT_NETWORKS enables `ink` but INK_FACILITATOR_URL is unset - Ink is not configured (other chains unaffected). Set INK_FACILITATOR_URL to enable it.");
     }
     for (let i = names.length - 1; i >= 0; i--) if (names[i] === "ink") names.splice(i, 1);
+  }
+  // BNB Chain's switch is BNB_RAIL: on, it joins a multi-chain list; off, a
+  // `bnb` entry is not configured. The primary network is never removed here.
+  if (bnbRailEnabled()) {
+    if (names.length > 1 && !names.includes("bnb")) names.push("bnb");
+  } else {
+    const why = bnbRailRefusal();
+    if (!warnedBnbOff && (why !== "off" || names.includes("bnb"))) {
+      warnedBnbOff = true;
+      console.warn(`WARNING: BNB Chain is not configured (other chains unaffected): ${why === "off" ? "PAYMENT_NETWORKS enables `bnb` but BNB_RAIL is not on" : why}`);
+    }
+    if (network !== "bnb") for (let i = names.length - 1; i >= 0; i--) if (names[i] === "bnb") names.splice(i, 1);
   }
   const seen = new Set();
   const out = [];
@@ -1809,6 +1830,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     // An operator-tagged request may settle here on purpose while the boot
     // order stays CDP first for everyone else (src/settle-preference.js).
     registerSettlePreference("payai", payAiClient, "PayAI");
+    // BNB Chain is PayAI's alone: no other routing client may list it, so its
+    // accept is never verified or settled by a facilitator that was not asked
+    // whether it knows the token.
+    if (bnbRailEnabled() && evmCaip2.includes(BNB_CAIP2)) exclusiveNetworkOwners.set(BNB_CAIP2, payAiClient);
     console.log(
       `Multi-chain facilitator routing: ${cdpConfig ? "CDP first on every chain its /supported lists (Base, Bazaar; Solana since its table grew), PayAI for the rest and as the settle fallback" : "PayAI (all chains)"}`
     );
@@ -2567,6 +2592,31 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       evmCaip2 = evmCaip2.filter((c) => c !== ARC_CAIP2);
     }
   }
+  // BNB Chain fails CLOSED the same way, on PayAI's own answer: offered only
+  // when its /supported lists exact on eip155:56. The guard above fails open
+  // when every probe fails and is skipped offline, with its escape hatch and
+  // on a single-network server (no PayAI client there).
+  if (evmCaip2.includes(BNB_CAIP2)) {
+    let why = bnbRailEnabled() ? "" : "BNB_RAIL is not on";
+    if (!why && !payAiClient) why = `${BNB_FACILITATOR_LABEL} is not a facilitator of this server (a single-network PAYMENT_NETWORKS)`;
+    if (!why && !syncOnStart) why = "boot probe skipped (X402_SYNC_ON_START=false)";
+    if (!why) {
+      const idx = facilitatorClients.indexOf(payAiClient);
+      const r = probedReads && idx >= 0 ? probedReads[idx] : await readAtBoot(payAiClient);
+      if (!r.supported) why = `${BNB_FACILITATOR_LABEL}'s /supported was not read (${r.reason})`;
+      else if (!(r.supported.kinds || []).some((k) => k?.scheme === "exact" && k?.network === BNB_CAIP2)) why = `${BNB_FACILITATOR_LABEL}'s /supported does not list exact on ${BNB_CAIP2}`;
+      if (why) railDropWords.set(BNB_CAIP2, r.supported ? "not-advertised" : r.reason);
+    }
+    if (why) {
+      console.warn(`WARNING: dropping ${BNB_CAIP2} (BNB Chain) from the offered networks - ${why}. Other chains are unaffected.`);
+      evmCaip2 = evmCaip2.filter((c) => c !== BNB_CAIP2);
+    } else {
+      console.log(`BNB Chain: settling ${bnbToken().symbol} (${bnbToken().asset}, ${bnbToken().decimals} decimals) via ${BNB_FACILITATOR_LABEL}`);
+    }
+  }
+  // The networks that may carry an accept beyond plain exact (upto, Gateway
+  // batched, channels): never BNB Chain.
+  const beyondExact = () => evmCaip2.filter((c) => c !== BNB_CAIP2);
   // The Circle Gateway batched option (GATEWAY_NANOPAYMENTS=on): a second
   // exact accept on the networks GATEWAY_NANOPAYMENT_NETWORKS names that are
   // in the plain offer above AND that Gateway's /v1/x402/supported lists at
@@ -2580,7 +2630,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   let gatewayKinds = new Map();
   if (gatewayOn) {
     const configured = gatewayConfigured;
-    const wanted = gatewayWantedAtBoot.filter((c) => evmCaip2.includes(c));
+    const wanted = gatewayWantedAtBoot.filter((c) => beyondExact().includes(c));
     const skipped = configured.filter((c) => !evmCaip2.includes(c));
     if (skipped.length) console.warn(`[gateway] batched option not offered on ${skipped.join(", ")}: not in the plain offer`);
     let why = "boot probe skipped (X402_SYNC_ON_START=false)";
@@ -2650,7 +2700,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   if (uptoWanted) {
     // "all" never adds Arc: Arc offers upto only when listed by name
     // (src/upto-gas-sponsoring.js UPTO_EXPLICIT_ONLY).
-    const wanted = uptoNetworksWanted(process.env, evmCaip2);
+    const wanted = uptoNetworksWanted(process.env, beyondExact());
     // Ask each facilitator CLIENT, not its URL.
     //
     // The first version fetched `${url}/supported` directly, which bypasses
@@ -2736,7 +2786,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   let batchCaip2 = [];
   let batchNetworks = [];
   if (batchSettlementRequested(process.env)) {
-    const wanted = batchNetworksWanted(process.env, evmCaip2);
+    const wanted = batchNetworksWanted(process.env, beyondExact());
     const storeMode = batchStoreMode(process.env);
     let stores = null;
     try { stores = storeMode ? await makeBatchStores(storeMode) : null; } catch (e) { console.warn(`x402 batch-settlement: store unavailable (${String(e?.message || e).slice(0, 120)})`); }
@@ -2919,6 +2969,8 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   }
   const settleFallbackOverrides = {
     [ARC_CAIP2]: [],
+    // BNB Chain: PayAI is the one facilitator that settles it.
+    [BNB_CAIP2]: [],
     // With a second Solana facilitator, no Solana settle fallback: the
     // transaction names one facilitator's fee payer, and no other can co-sign it.
     ...(svmSplit ? { [SVM_SPLIT_NETWORK]: [] } : {}),
@@ -3092,9 +3144,12 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   const batchWithheld = new WeakSet();
   // Routes whose 402 leaves no room for the CASHCAT accept beside their listing.
   const cashcatWithheld = new WeakSet();
+  // Routes whose 402 leaves no room for the BNB Chain accept beside their listing.
+  const bnbWithheld = new WeakSet();
   const acceptsFor = (item) => {
     let rails = railsNow();
     if (batchWithheld.has(item)) { const { batchCaip2: _withheld, ...rest } = rails; rails = rest; }
+    if (bnbWithheld.has(item)) rails = { ...rails, evmCaip2: rails.evmCaip2.filter((c) => c !== BNB_CAIP2) };
     if (cashcatWithheld.has(item)) rails = { ...rails, cashcatWithheld: true };
     if (!uptoWithheld.has(item)) return acceptsForItem(item, rails);
     const kept = uptoNetworkKept(rails.uptoCaip2);
@@ -3225,6 +3280,14 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       if (acceptsFor(item).some(isCashcatOption)) {
         const spent = fitted.bytes + (uptoWithheld.has(item) ? 0 : uptoBytes) + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0);
         if (spent + CASHCAT_ACCEPT_JSON_BYTES > CHALLENGE_VARIABLE_MAX_BYTES) cashcatWithheld.add(item);
+      }
+      // The BNB Chain accept (src/bnb-rail.js) the same way, ahead of no
+      // other accept's room. Judged on the configured rails, so a rail
+      // restored after boot meets the same verdict.
+      if (configuredRails.evm.includes(BNB_CAIP2)) {
+        const extra = acceptsFor(item).some(isCashcatOption) ? CASHCAT_ACCEPT_JSON_BYTES : 0;
+        const spent = fitted.bytes + extra + (uptoWithheld.has(item) ? 0 : uptoBytes) + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0);
+        if (spent + BNB_ACCEPT_JSON_BYTES > CHALLENGE_VARIABLE_MAX_BYTES) bnbWithheld.add(item);
       }
       if (fitted.slim) Object.assign(ext, declareFor(fitted.slim));
       if (ext.bazaar) LISTED_BAZAAR.set(route, ext.bazaar);
@@ -4202,7 +4265,7 @@ let railsOfferFinal = false;
 /** The offered network names in configured order (primary first), or null
  *  before the paywall has finalized its offer (free mode, early boot). */
 export function offeredNetworkNames() { return railsOfferFinal ? [...railsOffered] : null; }
-const PRIMARY_DROP_VARIABLES = { ink: "INK_FACILITATOR_URL", robinhood: "ROBINHOOD_FACILITATOR_URL", monad: "MONAD_FACILITATOR_URL", celo: "CELO_FACILITATOR_URL", arc: "CIRCLE_FACILITATOR_API_KEY" };
+const PRIMARY_DROP_VARIABLES = { bnb: "BNB_RAIL", ink: "INK_FACILITATOR_URL", robinhood: "ROBINHOOD_FACILITATOR_URL", monad: "MONAD_FACILITATOR_URL", celo: "CELO_FACILITATOR_URL", arc: "CIRCLE_FACILITATOR_API_KEY" };
 export function primaryNotOfferedWarning(configured, named) {
   const v = PRIMARY_DROP_VARIABLES[configured];
   return `WARNING: NETWORK is \`${configured}\` but \`${configured}\` is not offered (${v ? `${v} is unset or incomplete` : "its facilitator configuration is incomplete; see the drop warning above"}) - public surfaces name \`${named}\` as the primary network. Set ${v || "the missing facilitator configuration"} or change NETWORK.`;

@@ -72,9 +72,11 @@ import { positiveNum as num } from "./env-num.js";
 import { settleClaimStateOf } from "./settlement-claims.js";
 import { isComplianceSettleRefusal } from "./settle-compliance.js";
 import { refundAnswerStatus, REMITTED_ANSWER } from "./refund-status-word.js";
+import { railUnitsToUsd } from "./rail-decimals.js";
+import { BNB_CAIP2, bnbRailEnabled } from "./bnb-rail.js";
 
-/** The networks the table covers, by name (CAIP-2). Every one settles USDC
- *  (6 decimals) with EIP-3009 and has an RPC the late book reads. */
+/** The networks the table covers, by name (CAIP-2). Every one settles a
+ *  dollar token with EIP-3009 and has an RPC the late book reads. */
 export const SETTLE_DEADLINE_NETWORKS = Object.freeze({
   base: "eip155:8453",
   polygon: "eip155:137",
@@ -84,6 +86,7 @@ export const SETTLE_DEADLINE_NETWORKS = Object.freeze({
   celo: "eip155:42220",
   monad: "eip155:143",
   sei: "eip155:1329",
+  bnb: BNB_CAIP2,
 });
 const NAME_OF = Object.freeze(Object.fromEntries(Object.entries(SETTLE_DEADLINE_NETWORKS).map(([n, c]) => [c, n])));
 /** The cap's floor: over any settle that succeeds today (so nothing served
@@ -170,7 +173,7 @@ export function deadlineFor(network, { now = Date.now(), env = process.env } = {
 
 /** The table as it stands now: one row per network (operator detail, docs). */
 export function settleDeadlineTable({ now = Date.now(), env = process.env } = {}) {
-  return Object.values(SETTLE_DEADLINE_NETWORKS).map((c) => deadlineFor(c, { now, env }) || { network: c, name: NAME_OF[c], off: true });
+  return Object.values(SETTLE_DEADLINE_NETWORKS).filter((c) => c !== BNB_CAIP2 || bnbRailEnabled(env)).map((c) => deadlineFor(c, { now, env }) || { network: c, name: NAME_OF[c], off: true });
 }
 
 // ---- the slow-primary record --------------------------------------------------
@@ -520,7 +523,7 @@ export async function cappedResendVerdict(p, deps) {
   try { c = await deps.claimTx(p.network, tx, cappedResendHolder(p)); } catch { return null; }
   const receipt = Buffer.from(JSON.stringify({ success: true, transaction: tx, network: p.network, payer: p.from })).toString("base64");
   const serve = async () => {
-    try { await deps.book({ tx, network: p.network, payer: p.from, priceUsd: Number(p.amount) / 1e6 }); } catch { /* the serve does not wait on the books */ }
+    try { await deps.book({ tx, network: p.network, payer: p.from, priceUsd: railUnitsToUsd(p.amount, p.network) }); } catch { /* the serve does not wait on the books */ }
     return { serve: true, tx, receipt };
   };
   if (c?.claimed === true) return serve();
