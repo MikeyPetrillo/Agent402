@@ -60,6 +60,7 @@ import { termsPage } from "../terms.js";
 import { rasterizeSvg } from "../tools/render.js";
 import { repoTraffic, transparencyPage } from "../transparency.js";
 import { trustPage } from "../trust-page.js";
+import { weatherPage, WEATHER_PATH } from "../weather-page.js";
 import { whatIsMppPage } from "../what-is-mpp.js";
 import { whatIsX402Page } from "../what-is-x402.js";
 import { x402101Page } from "../x402-101.js";
@@ -90,6 +91,8 @@ app.get("/what-is-mpp", (_req, res) => htmlCache(res, 300, 900).send(whatIsMppPa
 app.get("/how-to-pay", (_req, res) => htmlCache(res, 300, 900).send(howToPayPage(BASE_URL, CATALOG, { networks: publicNetworks() })));
 // The speech tools; prices and the served routes from the live catalog.
 app.get("/speech", (_req, res) => htmlCache(res, 300, 900).send(speechPage(BASE_URL, CATALOG)));
+// The weather tools; prices and the served tools from the live catalog.
+app.get(WEATHER_PATH, (_req, res) => htmlCache(res, 300, 900).send(weatherPage(BASE_URL, CATALOG)));
 // The category page: Agentic Finance - the moniker the whole surface
 // positions under; DefinedTerm + Article + FAQPage structured data.
 app.get("/agentic-finance", (_req, res) => htmlCache(res, 300, 900).send(agenticFinancePage(BASE_URL)));

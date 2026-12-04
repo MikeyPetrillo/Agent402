@@ -13,6 +13,7 @@ import { ledgerShell, ledgerFooterCompact, esc, decideLive, sectionMeta, fmtNum,
 import { whyHomeClaims, WHY_POINTS } from "./why.js";
 import { decideConfig } from "./decide/config.js";
 import { toolList, priceWords } from "./pages.js";
+import { weatherJobs, WEATHER_PATH } from "./weather-page.js";
 import { paidCallFigure, paidCallScript, PAID_CALL_CSS } from "./paid-call-figure.js";
 import { RAILS, RAILS_SHORT } from "./rails.js";
 import { CAIP2_NAMES } from "./stats.js";
@@ -265,8 +266,9 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 .hm-door-agents strong { color: var(--on-panel); font-weight: 600; }
 .hm-door-people p { color: var(--muted); }
 .hm-door-people strong { color: var(--ink); font-weight: 600; }
-/* The shorter card ends under its own buttons: it takes its content's height, so no empty band opens above them beside the taller card. */
-.hm-door-people { align-self: start; }
+/* The right column holds the people card and the weather card beside the taller agents card; each takes its content's height. */
+.hm-door-side .hm-card { padding-top: 22px; padding-bottom: 22px; }
+.hm-door-side { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .hm-door-people .hm-door-act { margin-top: 0; }
 .hm-door .ml-ticks { margin: 0; }
 .hm-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 18px; color: var(--muted); }
@@ -299,6 +301,16 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   const panelLink = 'style="color:var(--on-panel);text-decoration:none;border-bottom:1px solid var(--panel-rule-2);"';
   const rowStyle = 'style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.07);text-decoration:none;color:var(--on-panel-soft);"';
   const priceStyle = 'style="color:var(--accent-lit);white-space:nowrap;"';
+
+  // The featured product: its jobs with the price of each, linking to /weather.
+  const wxJobs = weatherJobs(catalog);
+  const weatherCardHtml = wxJobs.length ? `<div class="hm-card hm-door hm-door-people" id="hm-weather">
+      <h2 class="hm-h2" style="font-size:var(--fs-2xl);">Weather your agent can plan with.</h2>
+      <div class="hm-ptable" style="font-family:var(--font-mono);display:flex;flex-direction:column;border:1px solid var(--hairline);border-radius:var(--radius);overflow:hidden;font-size:var(--fs-sm);">
+        ${wxJobs.map((j, i) => `<a href="${WEATHER_PATH}#${esc(j.id)}" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;${i < wxJobs.length - 1 ? "border-bottom:1px solid var(--hairline);" : ""}text-decoration:none;color:var(--ink);"><span>${esc(j.h)}</span><span style="color:var(--accent);white-space:nowrap;">${esc(j.price)}</span></a>`).join("\n        ")}
+      </div>
+      <div class="hm-door-act"><a class="btn btn-secondary btn-sm" href="${WEATHER_PATH}">See the weather tools</a></div>
+    </div>` : "";
 
   const body = `
 <header style="position:relative;overflow:hidden;">
@@ -365,6 +377,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
       <p><strong>The pure-CPU tools are free:</strong> your machine solves a short proof-of-work instead of paying (${esc(powCostPhrase())}).</p>
       <div class="hm-door-act"><a class="btn btn-secondary btn-sm" href="/playground">Try them in the playground</a><a class="btn btn-secondary btn-sm" href="/docs">Read the docs</a></div>
     </div>
+    <div class="hm-door-side">
     <div class="hm-milled hm-door hm-door-people">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--faint);">For people</div>
       <h2 class="hm-h2" style="font-size:var(--fs-2xl);">A cited report, by card.</h2>
@@ -381,6 +394,8 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
         <li>Cancel a monitor anytime from the link in its emails.</li>` : ""}
       </ul>
       <div class="hm-door-act"><a class="btn btn-secondary btn-sm" href="/reports">Browse reports</a>${monitorSalesEnabled() ? '<a class="btn btn-secondary btn-sm" href="/monitors">See monitors</a>' : ""}</div>
+    </div>
+    ${weatherCardHtml}
     </div>
   </div>
 </section>

@@ -916,6 +916,7 @@ function ourToolsPanelNav() {
                 <a href="/skills" class="mlnav-row"><span style="font-weight:700;">skill packs</span><span class="mlnav-faint">one payment, several tools</span></a>
                 <a href="/tools/category/crypto" class="mlnav-row"><span style="font-weight:700;">crypto, DeFi &amp; Solana</span><span class="mlnav-faint">perps · yields · token risk</span></a>
                 <a href="/tools/category/llm" class="mlnav-row"><span style="font-weight:700;">LLM gateway</span><span class="mlnav-faint">chat · messages · metered · images</span></a>
+                <a href="/weather" class="mlnav-row"><span style="font-weight:700;">weather</span><span class="mlnav-faint">forecasts · history · site risk</span></a>
                 <a href="/speech" class="mlnav-row"><span style="font-weight:700;">speech &amp; transcription</span><span class="mlnav-faint">text-to-speech · audio to text</span></a>
                 <a href="/markets" class="mlnav-row"><span style="font-weight:700;">market data</span><span class="mlnav-faint">quotes · funding · on-chain</span></a>
                 <a href="/playground" class="mlnav-row"><span style="font-weight:700;">playground</span><span class="mlnav-faint">try free · PoW</span></a>
@@ -999,6 +1000,7 @@ function mobileMenuHtml(chainInfo, activePath, credits = true) {
       ${mmLink("/skills", "skill packs", activePath === "/skills")}
       ${mmLink("/tools/category/crypto", "crypto, DeFi & Solana", activePath === "/tools/category/crypto")}
       ${mmLink("/tools/category/llm", "images, video & LLM gateway", activePath === "/tools/category/llm")}
+      ${mmLink("/weather", "weather", activePath === "/weather")}
       ${mmLink("/speech", "speech & transcription", activePath === "/speech")}
       ${mmLink("/playground", "playground · free", activePath === "/playground")}
     </div>
@@ -1057,7 +1059,7 @@ function nav(activePath, credits = true) {
     // /status and /pricing light their own top-level link, not a panel's.
     docs: new Set(["/docs", "/start", "/quickstart", "/how-to-pay", "/guides", "/integrations", "/blog", "/changelog", "/proof", "/101", "/what-is-x402", "/what-is-mpp", "/agentic-finance", "/glossary"]),
     sell: new Set(["/sell", "/tollbooth", "/contribute"]),
-    tools: new Set(["/tools", "/skills", "/speech", "/playground"]),
+    tools: new Set(["/tools", "/skills", "/weather", "/speech", "/playground"]),
   };
 
   const zone1 = (DECIDE_LIVE ? [DECIDE_NAV_ITEM, ...NAV_ZONES[0]] : NAV_ZONES[0]).map((item) => navItemHtml(item, activePath, chainInfo, groupHrefs)).join("\n      ");
