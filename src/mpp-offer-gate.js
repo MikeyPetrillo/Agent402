@@ -17,6 +17,13 @@
 // well-formed `method/intent` entry (either side may be `*`) whose q is not 0
 // is enough. A payment manager that sends neither keeps the x402 offer alone.
 //
+// X402 ONLY. `X-Payment-Offers: x402` (with neither `mpp` nor `all` in the
+// list) withholds the MPP challenges from that one request, whatever its
+// User-Agent and whatever the switch says: the 402 carries the x402 offer
+// alone. A buyer whose spending caps are held at x402 signing sends it so a
+// payment fetch that could pay MPP has only the x402 offer to pay. Such a 402
+// varies on X-Payment-Offers.
+//
 // NEVER GATED. A request that arrives with an MPP credential (`Authorization:
 // Payment ...`) is verified as before, and its 402 carries fresh challenges as
 // before. The MPP shim removes the header once it translates the credential, so
@@ -38,11 +45,13 @@ export const OFFER_REQUEST_HEADER = "X-Payment-Offers";
 export const ACCEPT_PAYMENT_HEADER = "Accept-Payment";
 /** The values of that header that restore them. */
 export const OFFER_OPT_IN_VALUES = Object.freeze(["mpp", "all"]);
+/** The value of that header that asks for the x402 offer alone. */
+export const X402_ONLY_VALUE = "x402";
 /** The User-Agent prefixes gated when the switch is unset. */
 export const DEFAULT_WITHHELD_USER_AGENT_PREFIXES = Object.freeze(["python-httpx/"]);
 
 const DECISION = Symbol.for("agent402.mppOfferGateDecision");
-const counts = { withheld: 0, optedIn: 0 };
+const counts = { withheld: 0, optedIn: 0, x402Only: 0 };
 
 /** The gated prefixes, lowercased; empty when the gate is off. */
 export function withheldUserAgentPrefixes(env = process.env) {
@@ -98,6 +107,13 @@ function acceptPaymentEntryTakes(part) {
   return true;
 }
 
+/** True when the request asks for the x402 offer alone: X-Payment-Offers
+ *  names `x402` and neither `mpp` nor `all`. */
+export function requestAsksX402Only(req) {
+  const tokens = headerList(req, OFFER_REQUEST_HEADER).split(",").map((t) => t.trim().toLowerCase());
+  return tokens.includes(X402_ONLY_VALUE) && !tokens.some((t) => OFFER_OPT_IN_VALUES.includes(t));
+}
+
 /** True when the request asks for the MPP offers: the opt-in header, or an
  *  Accept-Payment header that names an MPP method. */
 export function requestOptsIntoMppOffers(req) {
@@ -132,9 +148,15 @@ export function mppOffersWithheldFor(req) {
   if (!req || typeof req !== "object") return false;
   if (typeof req[DECISION] === "boolean") return req[DECISION];
   const decide = () => {
+    if (arrivedWithMppCredential(req)) return false;
+    if (requestAsksX402Only(req)) {
+      try { req.res?.vary?.(OFFER_REQUEST_HEADER); } catch { /* a Vary is never load-bearing for the decision */ }
+      counts.withheld++;
+      counts.x402Only++;
+      return true;
+    }
     const prefixes = withheldUserAgentPrefixes();
     if (prefixes.length === 0) return false;
-    if (arrivedWithMppCredential(req)) return false;
     if (!userAgentGated(req, prefixes)) return false;
     try { req.res?.vary?.(OFFER_REQUEST_HEADER); req.res?.vary?.(ACCEPT_PAYMENT_HEADER); } catch { /* a Vary is never load-bearing for the decision */ }
     if (requestOptsIntoMppOffers(req)) { counts.optedIn++; return false; }
@@ -150,11 +172,12 @@ export function mppOffersWithheldFor(req) {
  *  started. Never published. */
 export function mppOfferGateStatus() {
   const prefixes = withheldUserAgentPrefixes();
-  return { enabled: prefixes.length > 0, userAgentPrefixes: prefixes, withheld: counts.withheld, optedIn: counts.optedIn };
+  return { enabled: prefixes.length > 0, userAgentPrefixes: prefixes, withheld: counts.withheld, optedIn: counts.optedIn, x402Only: counts.x402Only };
 }
 
 /** Test seam only. */
 export function _resetMppOfferGate() {
   counts.withheld = 0;
   counts.optedIn = 0;
+  counts.x402Only = 0;
 }

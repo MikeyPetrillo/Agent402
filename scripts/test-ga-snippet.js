@@ -45,18 +45,21 @@ ok(/"Asia\/Nicosia"/.test(consentJs) && /"Indian\/Reunion"/.test(consentJs), "co
 {
   // Session replay skips exactly the paths GA skips.
   const ph = readFileSync(new URL("../assets/js/posthog-loader.js", import.meta.url), "utf8");
-  const ga = readFileSync(new URL("../src/ledger-chrome.js", import.meta.url), "utf8").match(/GA_BEARER_PATH = (\/.*\/);/)[1];
-  ok(ph.includes(ga + ".test(location.pathname)) cfg.disable_session_recording = true"), "posthog loader: no session replay on the bearer paths (same regex as GA_BEARER_PATH)");
+  const ga = String((await import("../src/bearer-paths.js")).BEARER_PAGE_PATH);
+  ok(ph.includes(`var BEARER_PATH = ${ga};`) && ph.includes("if (BEARER_PATH.test(location.pathname)) cfg.disable_session_recording = true"), "posthog loader: no session replay on the bearer paths, and URL properties redacted by them (same regex as BEARER_PAGE_PATH)");
 }
 ok(/googletagmanager\.com\/gtag\/js\?id=/.test(loader), "loader: loads Google's tag for the configured id");
 
 {
   // The browser's own bearer-path rule must be the server's, character for character.
+  const { BEARER_PAGE_PATH } = await import("../src/bearer-paths.js");
   const chrome = readFileSync(new URL("../src/ledger-chrome.js", import.meta.url), "utf8");
-  const serverRe = /const GA_BEARER_PATH = (\/.+\/);/.exec(chrome)?.[1];
-  const loaderRe = /if \((\/\^.+\/)\.test\(location\.pathname\)\) return;/.exec(loader)?.[1];
-  ok(!!serverRe && serverRe === loaderRe, `loader: refuses the same bearer paths as the server (${loaderRe})`);
-  ok(/page_location: location\.origin \+ location\.pathname/.test(loader) && /\^utm_\[a-z_\]\+\$/.test(loader), "loader: the URL sent drops every query parameter but utm_*");
+  ok(/const GA_BEARER_PATH = BEARER_PAGE_PATH;/.test(chrome), "the shell's GA rule is the shared bearer-page list");
+  const serverRe = String(BEARER_PAGE_PATH);
+  const loaderRe = /var BEARER_PATH = (\/\^.+\/i?);\n\s*if \(BEARER_PATH\.test\(location\.pathname\)\) return;/.exec(loader)?.[1];
+  ok(serverRe === loaderRe, `loader: refuses the same bearer paths as the server (${loaderRe})`);
+  ok(BEARER_PAGE_PATH.test("/R/cs_1") && BEARER_PAGE_PATH.test("/Answers/a1"), "the bearer list reads a path in any case, as the router matches one");
+  ok(/page_location: sentUrl\(location\.href\)/.test(loader) && /page_referrer = sentUrl\(document\.referrer\)/.test(loader) && /\^utm_\[a-z_\]\+\$/.test(loader), "loader: both URLs sent (page_location, page_referrer) drop every query parameter but utm_*");
 }
 
 const { contentSecurityPolicy, securityHeaders } = await import("../src/security-headers.js");
@@ -79,6 +82,19 @@ ok(![csp, cspGa].some((c) => /script-src[^;]*('unsafe-inline'|'unsafe-eval'|\*)/
   ok(answer("/r/cs_1", `<html>${gaSnippet(`${B}/r/cs_1`)}</html>`) === csp, "a bearer page (no loader) keeps the site policy");
   ok(answer("/", Buffer.from(`<html>${gaSnippet(`${B}/`)}</html>`)) === cspGa, "a Buffer body is read the same way");
   delete process.env.GA_MEASUREMENT_ID;
+}
+
+{
+  // A bearer page sends no referrer, so the next page's document.referrer
+  // never carries its address; every other page keeps the site policy.
+  const policy = (path) => {
+    const h = {};
+    const res = { headersSent: false, setHeader: (k, v) => { h[k.toLowerCase()] = v; }, getHeader: (k) => h[k.toLowerCase()], send() { return this; } };
+    securityHeaders()({ path }, res, () => {});
+    return h["referrer-policy"];
+  };
+  for (const p of ["/r/cs_1", "/R/cs_1", "/answers/a1", "/monitors/manage/tok", "/credits/thanks", "/digest/x", "/__operator/x"]) ok(policy(p) === "no-referrer", `${p} sends Referrer-Policy: no-referrer`);
+  for (const p of ["/", "/reports", "/answersheet", "/api/pricing"]) ok(policy(p) === "strict-origin-when-cross-origin", `${p} keeps the site referrer policy`);
 }
 
 const privacy = readFileSync(new URL("../src/privacy.js", import.meta.url), "utf8");

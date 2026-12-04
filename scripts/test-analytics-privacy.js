@@ -27,13 +27,13 @@ const { ledgerFooterCompact, analyticsSnippets } = await import("../src/ledger-c
 
 // A page with the shell's islands and footer. `region` is what the server's
 // /api/consent-region answers ({asksFirst}), "fail" for a request that errors.
-function page({ url = "https://agent402.tools/monitors", gpc = false, tz = "America/New_York", stored = null, webdriver = false, region = { asksFirst: false, source: "country" }, ga = true, ph = true, phHost = "https://agent402.tools/e", phCfg = {} } = {}) {
+function page({ url = "https://agent402.tools/monitors", gpc = false, tz = "America/New_York", stored = null, webdriver = false, region = { asksFirst: false, source: "country" }, ga = true, ph = true, phHost = "https://agent402.tools/e", phCfg = {}, referrer = undefined } = {}) {
   const island = JSON.stringify({ key: "phc_test", cfg: { api_host: phHost, persistence: "memory", ...phCfg } }).replace(/</g, "\\u003c");
   const html = `<!doctype html><html><head><script id="unused"></script></head><body>
 ${ph ? `<script type="application/json" id="posthog-config">${island}</script>` : ""}
 ${ga ? '<script type="application/json" id="ga-config">{"id":"G-TEST1234"}</script>' : ""}
 <main>page</main>${ledgerFooterCompact()}</body></html>`;
-  const dom = new JSDOM(html, { url, runScripts: "outside-only" });
+  const dom = new JSDOM(html, { url, runScripts: "outside-only", ...(referrer ? { referrer } : {}) });
   const w = dom.window;
   if (gpc) Object.defineProperty(w.navigator, "globalPrivacyControl", { value: true, configurable: true });
   Object.defineProperty(w.navigator, "webdriver", { value: webdriver, configurable: true });
@@ -176,6 +176,13 @@ for (const [label, opts] of [
   ok(out.$set.$current_url === "https://agent402.tools/x", "$set URLs drop a session id");
   ok(out.$set_once.$initial_current_url === "https://agent402.tools/alerts/[redacted]", `$set_once bearer URL redacted with no query (${out.$set_once.$initial_current_url})`);
   ok(out.$set_once.$initial_referrer === "$direct", "\"$direct\" is left alone");
+  {
+    // Every bearer section is redacted, in any case; a section page alone is not.
+    const urls = { a: "https://agent402.tools/answers/ans_secret1", b: "https://agent402.tools/Monitors/Manage/tok_secret2?x=1", c: "/digest/dg_secret3", d: "https://agent402.tools/credits/thanks?session_id=cs_secret4", e: "https://agent402.tools/reports/public/rp_secret5", f: "https://agent402.tools/answers" };
+    const o = send({ event: "$pageview", properties: { $current_url: urls.a, $referrer: urls.b, $pathname: urls.c, $session_entry_url: urls.d, $initial_url: urls.e, $last_url: urls.f } }).properties;
+    ok(o.$current_url === "https://agent402.tools/answers/[redacted]" && o.$referrer === "https://agent402.tools/monitors/manage/[redacted]" && o.$pathname === "/digest/[redacted]" && o.$session_entry_url === "https://agent402.tools/credits/thanks" && o.$initial_url === "https://agent402.tools/reports/public/[redacted]" && o.$last_url === "https://agent402.tools/answers", `every bearer section is redacted (${JSON.stringify(o)})`);
+    ok(!JSON.stringify(o).includes("secret"), "no bearer token survives in any URL property");
+  }
   ok(out.$set_once.$initial_person_info.u === "https://agent402.tools/m" && out.$set_once.$initial_person_info.r === "https://search.example/", "compressed person info (u, r) is cleaned");
   ok(!JSON.stringify(out).includes("metformin") && !JSON.stringify(out).includes("aspirin"), "no typed subject survives anywhere in the event");
   ok(init[1].disable_session_recording === true && init[1].disable_surveys === true, "an island with no replay or survey flag means no session recording and no surveys");
@@ -230,6 +237,28 @@ for (const [label, opts] of [
   ok(gaConfig(human) && !("traffic_type" in gaConfig(human)), "control: a browser without navigator.webdriver carries no traffic_type");
   const marked = await run(page({ url: "https://agent402.tools/monitors?internal=1", stored: "granted" }));
   ok(gaConfig(marked)?.traffic_type === "internal", "control: ?internal=1 still tags the browser");
+}
+
+// --- GA: the referring URL goes out in the page URL's shape -------------------
+{
+  const gaConfig = (w) => dl(w).find((a) => a[0] === "config")?.[2];
+  for (const [ref, want] of [
+    ["https://agent402.tools/r/cs_secret123?k=sig#x", "https://agent402.tools/r"],
+    ["https://agent402.tools/answers/ans_secret456", "https://agent402.tools/answers"],
+    ["https://agent402.tools/Answers/ans_secret456", "https://agent402.tools/answers"],
+    ["https://agent402.tools/monitors/manage/tok_secret789?utm_source=mail", "https://agent402.tools/monitors/manage?utm_source=mail"],
+    ["https://agent402.tools/reports?target=aspirin&utm_medium=mail", "https://agent402.tools/reports?utm_medium=mail"],
+  ]) {
+    const w = await run(page({ stored: "granted", referrer: ref }));
+    const c = gaConfig(w);
+    ok(w.document.referrer === ref && c?.page_referrer === want, `page_referrer for ${ref.slice(22, 60)} is ${want.slice(22)} (got ${c?.page_referrer})`);
+  }
+  const none = await run(page({ stored: "granted" }));
+  ok(gaConfig(none) && !("page_referrer" in gaConfig(none)), "control: no referrer, no page_referrer");
+  const outside = await run(page({ stored: "granted", referrer: "https://search.example/results?q=metformin" }));
+  ok(gaConfig(outside)?.page_referrer === "https://search.example/results", "an outside referrer keeps its path and drops its query");
+  const loc = await run(page({ stored: "granted", url: "https://agent402.tools/monitors?target=x&utm_source=a#f" }));
+  ok(gaConfig(loc)?.page_location === "https://agent402.tools/monitors?utm_source=a", "page_location keeps only utm_* (unchanged rule)");
 }
 
 // --- Footer button reopens the strip, outside Europe too ---------------------

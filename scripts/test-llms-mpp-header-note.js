@@ -55,7 +55,7 @@ ok(dualStackIdx > 0 && noteIdx > dualStackIdx, "the note appears after the MPP d
   ok(para.includes("X-Payment-Offers: mpp") && para.includes("python-httpx/") && para.includes("Accept-Payment"), "the 'MPP clients are first-class' paragraph names the gated prefix and both ways back");
   process.env.MPP_OFFER_WITHHOLD_USER_AGENTS = "off";
   const off = llmsFullTxt("https://agent402.tools", FIXTURE_CATALOG);
-  ok(/BOTH headers, always/.test(off) && !off.includes("X-Payment-Offers"), "with the gate off the note says both headers, always, and names no opt-in header");
+  ok(/BOTH headers unless the request asks for x402 offers only/.test(off) && !off.includes("X-Payment-Offers"), "with the gate off the note scopes both headers to a request that does not ask for x402 only, and names no opt-in header");
   for (const [k, v] of [["MPP_SECRET_KEY", saved.key], ["MPP_OFFER_WITHHOLD_USER_AGENTS", saved.gate]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 }
 

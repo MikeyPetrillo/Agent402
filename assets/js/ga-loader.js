@@ -24,11 +24,24 @@
   var cfg;
   try { cfg = JSON.parse(el.textContent); } catch (e) { return; }
   if (!cfg || !/^G-[A-Z0-9]{4,16}$/.test(cfg.id || "")) return;
-  // Belt beside the server's rule (GA_BEARER_PATH in src/ledger-chrome.js, kept
+  // Belt beside the server's rule (BEARER_PAGE_PATH in src/bearer-paths.js, kept
   // identical by scripts/test-ga-snippet.js): a 404 or error page rendered at a
   // bearer path carries its own canonical, so the server may stamp the island
   // there; the browser's own path decides.
-  if (/^\/(r|m|reports\/public|answers|alerts|followups|credits\/thanks|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/.test(location.pathname)) return;
+  var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts|followups|credits\/thanks|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/i;
+  if (BEARER_PATH.test(location.pathname)) return;
+  // A URL as Google receives it: campaign (utm_*) parameters only (a query
+  // string elsewhere can carry a session id or a signed link), no fragment,
+  // and a bearer path cut to its section (/r/<session> is sent as /r).
+  function sentUrl(href) {
+    var u;
+    try { u = new URL(href, location.href); } catch (e) { return ""; }
+    var keep = new URLSearchParams();
+    u.searchParams.forEach(function (v, k) { if (/^utm_[a-z_]+$/.test(k)) keep.append(k, v); });
+    var qs = keep.toString();
+    var m = BEARER_PATH.exec(u.pathname);
+    return u.origin + (m ? "/" + m[1].toLowerCase() : u.pathname) + (qs ? "?" + qs : "");
+  }
 
   var store = { get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: function (k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* private mode */ } } };
   var q = new URLSearchParams(location.search);
@@ -47,12 +60,11 @@
     window.gtag = gtag;
     gtag("consent", "default", { analytics_storage: "granted", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied" });
     gtag("js", new Date());
-    // The URL Google receives keeps only campaign (utm_*) parameters: a query
-    // string elsewhere can carry a session id or a signed link.
-    var keep = new URLSearchParams();
-    q.forEach(function (v, k) { if (/^utm_[a-z_]+$/.test(k)) keep.append(k, v); });
-    var qs = keep.toString();
-    var config = { allow_google_signals: false, allow_ad_personalization_signals: false, page_location: location.origin + location.pathname + (qs ? "?" + qs : "") };
+    // Both URLs a page view carries go out in the same shape: gtag would
+    // otherwise send document.referrer as it is, and a step out of a bearer
+    // page on a browser that ignored its no-referrer policy would carry it.
+    var config = { allow_google_signals: false, allow_ad_personalization_signals: false, page_location: sentUrl(location.href) };
+    if (document.referrer) config.page_referrer = sentUrl(document.referrer);
     var automated = false;
     try { automated = navigator.webdriver === true; } catch (e) { /* no navigator */ }
     if (automated || store.get("a402-internal") === "1") config.traffic_type = "internal";

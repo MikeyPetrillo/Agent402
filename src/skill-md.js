@@ -121,10 +121,10 @@ Run these in order. Do not skip steps.
 
 \`\`\`bash
 # free tier (proof-of-work tools only)
-claude mcp add agent402 -- npx -y agent402-mcp@0.19.0
+claude mcp add agent402 -- npx -y agent402-mcp@0.19.1
 # full catalog: store a wallet key (EVM, holding USDC) in the OS keychain once; setup asks for it at a hidden prompt
-npx -y agent402-mcp@0.19.0 setup
-claude mcp add agent402 -- npx -y agent402-mcp@0.19.0
+npx -y agent402-mcp@0.19.1 setup
+claude mcp add agent402 -- npx -y agent402-mcp@0.19.1
 \`\`\`
 
 **Use a new wallet holding only a few dollars of USDC. Never your main wallet.**
@@ -132,7 +132,7 @@ claude mcp add agent402 -- npx -y agent402-mcp@0.19.0
 Generic MCP host config:
 
 \`\`\`json
-{ "mcpServers": { "agent402": { "command": "npx", "args": ["-y", "agent402-mcp@0.19.0"],
+{ "mcpServers": { "agent402": { "command": "npx", "args": ["-y", "agent402-mcp@0.19.1"],
   "env": { "AGENT_KEY": "0x...", "AGENT402_MAX_PER_CALL": "0.05", "AGENT402_BUDGET": "1.00" } } } }
 \`\`\`
 
@@ -290,7 +290,7 @@ of the response you hold, without trusting this document. ${SETTLE_FIRST_SENTENC
 | Issue | Cause | Fix |
 |-------|-------|-----|
 | 402 after paying with PoW | You sent the \`challenge\` instead of the \`token\`, or reused a solution | Submit \`<token>:<nonce>\`; each challenge is single-use and slug-scoped |
-| "no supported rail" from an MPP client | Client parsed \`WWW-Authenticate\` only and bailed | ${offerGate ? `\`PAYMENT-REQUIRED\` is always present: check it too, or use an x402 client. ${offerGate}` : "Both headers are always present; check `PAYMENT-REQUIRED` too, or use an x402 client"} |
+| "no supported rail" from an MPP client | Client parsed \`WWW-Authenticate\` only and bailed | ${offerGate ? `\`PAYMENT-REQUIRED\` is always present: check it too, or use an x402 client. ${offerGate}` : "Both headers are present unless the request asks for x402 offers only; check `PAYMENT-REQUIRED` too, or use an x402 client"} |
 | 402 with \`success: false\` receipt | Facilitator rejected settlement (empty wallet, wrong chain, expired auth) | Fund the wallet / pick a chain from \`accepts\`; you were not charged on x402. ${UNCONFIRMED_RECEIPT_EXCEPTION} |
 | Tool not found by \`/api/find\` | Wording too broad | Rephrase with the concrete input/output; browse ${baseUrl}/api/pricing; or request it via \`/api/wish\` |
 | 413 on \`/api/memory*\` | Namespace quota (10k keys / 32MB) | Delete keys or use another wallet namespace |

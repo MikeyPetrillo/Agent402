@@ -25,10 +25,10 @@ export interface Agent402ToolOptions {
   dailyLimitUsd?: number | null;
   /**
    * The @x402/core x402Client the payment fetch wraps (recommended). With a
-   * cap set, a guard is registered on it once: it drops every payment option it cannot
-   * price or that asks more than the caps leave (less what the call already
-   * signed), aborts before signing when the selected one does, checks the
-   * signed payload before it is sent, and records what each call signed.
+   * cap set, the adapter reads each paid call's 402 itself, has this client
+   * sign one payment inside the caps and sends the request with it through
+   * `fetchImpl`. `fetch` is then used only for a 402 this client cannot pay
+   * inside the caps and whose MPP challenges fit them.
    */
   x402Client?: X402ClientLike;
 }

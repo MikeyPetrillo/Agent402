@@ -54,8 +54,10 @@
   // Every URL property leaves the browser with its query string reduced to
   // campaign (utm_*) parameters, as the GA loader does, and without its
   // fragment: a query string elsewhere can carry a session id, a signed link
-  // or a subject someone typed (a monitor link's ?target=). Bearer paths
-  // (report links, signed alert and follow-up links) are also redacted.
+  // or a subject someone typed (a monitor link's ?target=). A bearer path
+  // (every section of src/bearer-paths.js: report, answer, alert, follow-up,
+  // manage and digest links) keeps its section and redacts the rest.
+  var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts|followups|credits\/thanks|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/i;
   var URL_KEY = /(url|referrer|pathname)$/i;
   function clean(v) {
     if (typeof v !== "string" || !v) return v;
@@ -63,7 +65,8 @@
     if (!relative && !/^https?:\/\//i.test(v)) return v; // "$direct" and other non-URLs
     var u;
     try { u = new URL(v, location.origin); } catch (e) { return v; }
-    var path = u.pathname.replace(/\/(r|m|reports\/public|alerts\/[a-z]+|followups\/[a-z]+)\/[^/]+.*$/, "/$1/[redacted]").replace(/\/(alerts|followups)\/[a-z]+$/, "/$1/[redacted]");
+    var b = BEARER_PATH.exec(u.pathname);
+    var path = b ? "/" + b[1].toLowerCase() + (u.pathname.length > b[0].length ? "/[redacted]" : "") : u.pathname;
     var keep = new URLSearchParams();
     u.searchParams.forEach(function (val, k) { if (/^utm_[a-z_]+$/.test(k)) keep.append(k, val); });
     var qs = keep.toString();
@@ -87,10 +90,10 @@
     return event;
   };
   // No session replay on a page whose URL is a bearer link or a checkout
-  // return (same paths GA skips, src/ledger-chrome.js GA_BEARER_PATH; kept
+  // return (same paths GA skips, src/bearer-paths.js BEARER_PAGE_PATH; kept
   // identical by scripts/test-ga-snippet.js). The project's URL blocklist is a
   // second layer; this one ships with the code and cannot drift from it.
-  if (/^\/(r|m|reports\/public|answers|alerts|followups|credits\/thanks|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/.test(location.pathname)) cfg.disable_session_recording = true;
+  if (BEARER_PATH.test(location.pathname)) cfg.disable_session_recording = true;
   posthog.init(data.key, cfg);
   // The AI assistant that linked this page, by name only, on every event of
   // this page view (assets/js/referrer-class.js; the referrer itself is

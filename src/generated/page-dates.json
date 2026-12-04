@@ -7,7 +7,7 @@
     "src/agentic-finance.js": "2026-12-01",
     "src/api-explorer.js": "2026-11-18",
     "src/base-no-gas.js": "2026-11-23",
-    "src/blog.js": "2026-12-01",
+    "src/blog.js": "2026-12-03",
     "src/changelog.js": "2026-12-03",
     "src/company.js": "2026-12-01",
     "src/contribute.js": "2026-12-01",
@@ -15,15 +15,15 @@
     "src/credits-page.js": "2026-12-02",
     "src/decide-page.js": "2026-12-01",
     "src/glossary.js": "2026-12-01",
-    "src/guides.js": "2026-12-02",
+    "src/guides.js": "2026-12-03",
     "src/help-pages.js": "2026-12-02",
-    "src/how-to-pay.js": "2026-12-01",
+    "src/how-to-pay.js": "2026-12-03",
     "src/human-reports-page.js": "2026-12-02",
     "src/index-tools-page.js": "2026-11-30",
     "src/integration-pages.js": "2026-12-03",
-    "src/learn.js": "2026-12-02",
+    "src/learn.js": "2026-12-03",
     "src/ledger-catalog.js": "2026-12-02",
-    "src/ledger-docs.js": "2026-12-01",
+    "src/ledger-docs.js": "2026-12-03",
     "src/ledger-home.js": "2026-12-02",
     "src/ledger-integrations.js": "2026-12-01",
     "src/ledger-leaderboard.js": "2026-12-01",
@@ -33,7 +33,7 @@
     "src/markets.js": "2026-12-01",
     "src/monitors-page.js": "2026-12-01",
     "src/mpp-market-page.js": "2026-12-01",
-    "src/pages.js": "2026-12-02",
+    "src/pages.js": "2026-12-03",
     "src/playground.js": "2026-11-23",
     "src/press-page.js": "2026-11-18",
     "src/programmatic-pages.js": "2026-12-03",
@@ -51,7 +51,7 @@
     "src/sell.js": "2026-12-01",
     "src/seo.js": "2026-12-03",
     "src/server.js": "2026-12-03",
-    "src/skill-md.js": "2026-12-01",
+    "src/skill-md.js": "2026-12-03",
     "src/skill-page-copy.js": "2026-12-02",
     "src/skills.js": "2026-12-03",
     "src/speech-page.js": "2026-12-01",
@@ -71,7 +71,7 @@
     "src/tools/audit-report-kit.js": "2026-11-20",
     "src/tools/b20-kit.js": "2026-11-29",
     "src/tools/b2b-enrich-kit.js": "2026-11-21",
-    "src/tools/barcode-kit.js": "2026-11-30",
+    "src/tools/barcode-kit.js": "2026-12-03",
     "src/tools/browser-measure-kit.js": "2026-12-01",
     "src/tools/browser-session-kit.js": "2026-11-30",
     "src/tools/browser-session.js": "2026-11-30",
@@ -130,7 +130,7 @@
     "src/tools/finance-math-kit.js": "2026-11-08",
     "src/tools/flights-kit.js": "2026-11-24",
     "src/tools/forecast-kit.js": "2026-10-29",
-    "src/tools/frame-diff.js": "2026-11-09",
+    "src/tools/frame-diff.js": "2026-12-03",
     "src/tools/frankfurter.js": "2026-11-24",
     "src/tools/fund-report-kit.js": "2026-12-03",
     "src/tools/gov-kit.js": "2026-11-24",
@@ -146,12 +146,12 @@
     "src/tools/hyperliquid-shared.js": "2026-11-24",
     "src/tools/image-child.js": "2026-11-09",
     "src/tools/image-gen-kit.js": "2026-12-01",
-    "src/tools/image-headers.js": "2026-11-12",
+    "src/tools/image-headers.js": "2026-12-03",
     "src/tools/image-heif-worker.js": "2026-11-29",
     "src/tools/image-heif.js": "2026-11-29",
     "src/tools/image-input-tokens.js": "2026-12-03",
     "src/tools/image-kit.js": "2026-12-01",
-    "src/tools/image-ops.js": "2026-11-19",
+    "src/tools/image-ops.js": "2026-12-03",
     "src/tools/image-pool.js": "2026-11-26",
     "src/tools/image-size.js": "2026-11-23",
     "src/tools/image-worker.js": "2026-11-26",
@@ -180,7 +180,7 @@
     "src/tools/markdown-worker.js": "2026-11-10",
     "src/tools/market-calendar-data.js": "2026-11-24",
     "src/tools/market-computed.js": "2026-12-01",
-    "src/tools/mcp-package-kit.js": "2026-12-01",
+    "src/tools/mcp-package-kit.js": "2026-12-03",
     "src/tools/media-kit.js": "2026-12-01",
     "src/tools/memory.js": "2026-12-03",
     "src/tools/mev-and-l2-kit.js": "2026-11-24",
@@ -188,7 +188,7 @@
     "src/tools/network-kit.js": "2026-12-01",
     "src/tools/network-kit2.js": "2026-12-01",
     "src/tools/nft-market-kit.js": "2026-11-24",
-    "src/tools/ocr-kit.js": "2026-12-01",
+    "src/tools/ocr-kit.js": "2026-12-03",
     "src/tools/office-kit.js": "2026-11-21",
     "src/tools/office-ops.js": "2026-11-04",
     "src/tools/office-pool.js": "2026-11-24",
@@ -201,7 +201,7 @@
     "src/tools/parse-kit.js": "2026-11-23",
     "src/tools/pdf-kit.js": "2026-11-29",
     "src/tools/pdf-offthread.js": "2026-12-03",
-    "src/tools/pdf-ops.js": "2026-11-28",
+    "src/tools/pdf-ops.js": "2026-12-03",
     "src/tools/pdf-summarize-kit.js": "2026-11-26",
     "src/tools/pdf-text-worker.js": "2026-12-03",
     "src/tools/pdf-worker.js": "2026-11-28",
@@ -304,14 +304,14 @@
     "wiki/Decide.md": "2026-12-01",
     "wiki/Embeddings.md": "2026-11-06",
     "wiki/FAQ.md": "2026-12-02",
-    "wiki/Getting-Started.md": "2026-12-01",
+    "wiki/Getting-Started.md": "2026-12-03",
     "wiki/Glossary.md": "2026-12-01",
     "wiki/Home.md": "2026-12-02",
     "wiki/Image-Gen.md": "2026-11-12",
     "wiki/Ink.md": "2026-11-06",
     "wiki/LLM-Gateway.md": "2026-12-02",
     "wiki/LLM-Proxy.md": "2026-11-26",
-    "wiki/MCP-Connector.md": "2026-12-02",
+    "wiki/MCP-Connector.md": "2026-12-03",
     "wiki/Memory-and-Coordination.md": "2026-10-11",
     "wiki/Model-Provider.md": "2026-12-02",
     "wiki/Operations.md": "2026-11-24",
@@ -368,7 +368,7 @@
     },
     "/blog/pay-per-call-tools-on-arc": {
       "published": "2026-10-21",
-      "modified": "2026-12-01"
+      "modified": "2026-12-03"
     },
     "/blog/proof-of-work-free-tier": {
       "published": "2026-06-23",
@@ -384,7 +384,7 @@
     },
     "/guides/agent-hosts": {
       "published": "2026-08-27",
-      "modified": "2026-12-02"
+      "modified": "2026-12-03"
     },
     "/guides/agent-to-agent-payments": {
       "published": "2026-11-27",
@@ -468,7 +468,7 @@
     },
     "/guides/x402-in-5-minutes": {
       "published": "2026-06-13",
-      "modified": "2026-12-02"
+      "modified": "2026-12-03"
     },
     "/guides/x402-payments-toolkit": {
       "published": "2026-06-14",
@@ -520,7 +520,7 @@
     },
     "/integrations/mcp": {
       "published": "2026-09-24",
-      "modified": "2026-12-01"
+      "modified": "2026-12-03"
     },
     "/integrations/openai": {
       "published": "2026-09-24",
@@ -560,7 +560,7 @@
     },
     "/learn/mcp-payments": {
       "published": "2026-09-24",
-      "modified": "2026-12-01"
+      "modified": "2026-12-03"
     },
     "/learn/mpp": {
       "published": "2026-09-24",

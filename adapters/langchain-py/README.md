@@ -75,12 +75,13 @@ the amount signed; without it they hold to the amount the call's 402 quotes:
   after-creation check is not recovered. A call that signs more than
   once (a seller answering the paid retry with another 402) is held to
   `max_per_call_usd` by its total and counts once in the daily total. Every
-  payment that client signs counts, made through the toolkit or not. The client signs
-  only x402 payments, so a paid call first reads its 402 unpaid and prices its
-  MPP challenges: a 402 with MPP challenges and no x402 accepts is held to its
-  quote, and a call paid with no x402 signing is booked at its dearest MPP
-  challenge, after which that fetch's MPP challenges are held to the caps
-  before it pays.
+  payment that client signs counts, made through the toolkit or not.
+  The toolkit pays over x402 itself: it sends the request, reads that 402, has
+  your client sign one payment option and sends the request with it. The 402
+  that is priced is the one that is paid, and `x402_fetch` is not used, so no
+  MPP charge is paid in that call. To pay over MPP instead, leave
+  `x402_client` out. `x402_fetch` is still used for a 402 that offers nothing
+  your client can sign inside the caps and whose MPP challenges fit them.
 - **Without `x402_client`, the caps hold to the amount the call's 402
   quotes.** A capped paid call first reads its 402 unpaid and is held to the
   dearest payment option it names, x402 accepts and MPP challenges alike
@@ -88,7 +89,10 @@ the amount signed; without it they hold to the amount the call's 402 quotes:
   tokens). A 402 with an option that cannot be priced, or a quote over what
   the caps leave, is refused before `x402_fetch` is used; a quote that fits
   counts against the caps, and an unpaid 2xx answer is used with nothing
-  paid. A notice recommending `x402_client` is printed once per process. With
+  paid. `x402_fetch`
+  then sends its own request and pays what that one asks: the check is evidence
+  about the request it read and cannot bound the next one, so use this mode
+  with servers you trust. A notice recommending `x402_client` is printed once per process. With
   the caps off (`max_per_call_usd=0` or `"off"`, and `daily_limit_usd`
   unset), `x402_fetch` pays what its own 402 asks.
 

@@ -46,15 +46,15 @@ export function assertPngHeader(buf) {
   if (ihdr > 1) throw bad(`png carries ${ihdr} IHDR chunks; exactly one is allowed`);
 }
 
-/** Bytes an interlaced PNG's image data inflates to: seven Adam7 passes, each
- *  row one filter byte plus its packed samples. Null for a header pngjs
- *  refuses on its own (it never inflates those). */
-export function pngInterlacedSize(buf) {
+/** Bytes a PNG's image data inflates to, exactly: each row one filter byte plus
+ *  its packed samples, over the whole picture or the seven Adam7 passes of an
+ *  interlaced one. Null for a header that names no valid layout. */
+export function pngDataSize(buf) {
   if (buf.length < 29) return null;
-  const width = buf.readUInt32BE(16), height = buf.readUInt32BE(20);
+  const width = buf.readUInt32BE(16), height = buf.readUInt32BE(20), interlace = buf[28];
   const bits = buf[24] * (PNG_CHANNELS[buf[25]] || 0);
-  if (!bits || ![1, 2, 4, 8, 16].includes(buf[24])) return null;
-  const passes = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
+  if (!width || !height || !bits || ![1, 2, 4, 8, 16].includes(buf[24]) || interlace > 1) return null;
+  const passes = interlace ? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]] : [[0, 0, 1, 1]];
   let total = 0;
   for (const [x0, y0, dx, dy] of passes) {
     const w = Math.ceil((width - x0) / dx), h = Math.ceil((height - y0) / dy);
@@ -76,6 +76,150 @@ function inflatedLength(data, bound, raw) {
 
 const INFLATE_SLACK = 64;
 
+// Chunks no pixel depends on and a decoder still reads whole: text (one
+// decoder inflates each compressed one and keeps it) and the frames of an
+// animated PNG (one decoder sizes a buffer from each frame's own header; the
+// tools use the still image). Keyed by the chunk type as a big-endian uint32.
+const u32Type = (t) => Buffer.from(t, "latin1").readUInt32BE(0);
+const PNG_UNREAD = new Set(["tEXt", "zTXt", "iTXt", "acTL", "fcTL", "fdAT"].map(u32Type));
+const PNG_ICCP = u32Type("iCCP"), PNG_IDAT = u32Type("IDAT"), PNG_IEND = u32Type("IEND");
+// The largest color profile kept, inflated. Display and camera profiles run
+// from under 1 KB to a few hundred KB; the largest print tables are 2 to 3 MB.
+export const PNG_PROFILE_MAX_BYTES = 4 * 1024 * 1024;
+
+// A profile chunk is kept only when its data inflates whole inside the bound:
+// damaged data is dropped too, since two inflaters can disagree on it.
+function profileWithinBound(data) {
+  const nameEnd = data.indexOf(0);
+  if (nameEnd < 1 || data[nameEnd + 1] !== 0) return false;
+  const length = inflatedLength(data.subarray(nameEnd + 2), PNG_PROFILE_MAX_BYTES, false);
+  return length !== null && length >= 0;
+}
+
+/** The PNG a decoder is handed: the same file without the chunks no pixel
+ *  depends on (above) and without its color profile, or with `profile` (the
+ *  decoder that writes the profile back out) with one profile that inflates
+ *  inside PNG_PROFILE_MAX_BYTES. The pixels are unchanged, so an image is never
+ *  refused for its metadata. Answers `buf` itself when nothing is dropped.
+ *  With `profile` this inflates, so that call belongs in a worker. */
+export function pngDecoderView(buf, { profile = false } = {}) {
+  if (buf.length < 8 || buf.readUInt32BE(0) !== 0x89504e47) return buf;
+  let out = null, used = 0, kept = 0; // [kept, i) is the run not copied yet
+  let mayKeepProfile = profile;
+  let i = 8;
+  while (i + 8 <= buf.length) {
+    const type = buf.readUInt32BE(i + 4);
+    if (type === PNG_IEND) break;
+    const end = Math.min(i + 12 + buf.readUInt32BE(i), buf.length);
+    let drop = PNG_UNREAD.has(type);
+    if (type === PNG_IDAT) mayKeepProfile = false; // a profile after the image data is not read
+    else if (type === PNG_ICCP) {
+      drop = !(mayKeepProfile && profileWithinBound(buf.subarray(i + 8, Math.max(i + 8, end - 4))));
+      mayKeepProfile = false;
+    }
+    if (drop) {
+      out ??= Buffer.allocUnsafe(buf.length);
+      used += buf.copy(out, used, kept, i);
+      kept = end;
+    }
+    i = end;
+  }
+  if (!out) return buf;
+  used += buf.copy(out, used, kept, buf.length);
+  return out.subarray(0, used);
+}
+
+// Image data past the last row that a file may hold: an encoder's spare rows or
+// padding. More than this is no picture's, and the file is refused.
+export const PNG_DATA_SLACK = 64 * 1024;
+
+const pngChunk = (type, data) => {
+  const out = Buffer.allocUnsafe(data.length + 12);
+  out.writeUInt32BE(data.length, 0);
+  out.write(type, 4, "latin1");
+  data.copy(out, 8);
+  out.writeUInt32BE(zlib.crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+  return out;
+};
+
+// The picture's rows: `clean` when the data is one whole stream of exactly
+// `size` bytes with nothing after it, which every decoder reads alike.
+function pngRows(data, size) {
+  const opts = { maxOutputLength: size + PNG_DATA_SLACK, chunkSize: size + PNG_DATA_SLACK, info: true };
+  try {
+    const { buffer, engine } = zlib.inflateSync(data, opts);
+    return { rows: buffer, clean: buffer.length === size && engine.bytesWritten === data.length };
+  } catch (e) {
+    if (e?.code === "ERR_BUFFER_TOO_LARGE") return { over: true };
+  }
+  // A damaged checksum after whole rows: the rows are the picture.
+  try { return { rows: zlib.inflateRawSync(data.subarray(2), { ...opts, finishFlush: zlib.constants.Z_SYNC_FLUSH }).buffer, clean: false }; }
+  catch (e) { return e?.code === "ERR_BUFFER_TOO_LARGE" ? { over: true } : { rows: null }; }
+}
+
+/** The PNG a decoder is handed, its image data proven to be the picture its
+ *  header declares: the data is inflated here first, with the picture's own
+ *  size as the limit, and a file that holds less or more than it is refused
+ *  (400): the decoders do not all check this themselves. A whole picture
+ *  followed by stray bytes is handed on without them. Includes pngDecoderView. This
+ *  inflates, so it belongs in a worker. */
+export function pngPicture(buf, { profile = false } = {}) {
+  const view = pngDecoderView(buf, { profile });
+  const size = pngDataSize(view);
+  if (size === null) throw bad("png header names no valid size, color type, bit depth or interlacing");
+  const idat = [];
+  let headEnd = 8, whole = true; // where the image data starts; every chunk ends inside the file
+  for (let i = 8; i + 8 <= view.length;) {
+    const type = view.readUInt32BE(i + 4), next = i + 12 + view.readUInt32BE(i);
+    if (type === PNG_IEND) break;
+    if (next > view.length) whole = false;
+    if (type === PNG_IDAT) idat.push(view.subarray(i + 8, next > view.length ? view.length : next - 4));
+    else if (!idat.length) headEnd = next;
+    i = next;
+  }
+  if (!idat.length) throw bad("png has no image data");
+  const { rows, clean, over } = pngRows(idat.length === 1 ? idat[0] : Buffer.concat(idat), size);
+  if (over) throw bad(`png image data inflates past the ${view.readUInt32BE(16)}x${view.readUInt32BE(20)} image its header declares`);
+  if (!rows || rows.length < size) throw bad("png image data is damaged or cut short");
+  if (clean && whole) return view;
+  return Buffer.concat([view.subarray(0, headEnd), pngChunk("IDAT", zlib.deflateSync(rows.subarray(0, size), { level: 1 })), pngChunk("IEND", Buffer.alloc(0))]);
+}
+
+/** Whether a PNG's image data stays inside the picture its header declares,
+ *  read without holding it and off this thread (the zlib pool): for a decoder
+ *  that inflates all of the data it is given. Damaged data answers true: that
+ *  decoder stops at the same byte and says so. */
+export function pngDataWithinPicture(buf) {
+  const size = pngDataSize(buf);
+  if (size === null) return Promise.resolve(true);
+  const { idat } = pngChunks(buf, { payloads: true });
+  return new Promise((resolve) => {
+    const inflate = zlib.createInflate({ chunkSize: 256 * 1024 });
+    let total = 0;
+    const done = (within) => { resolve(within); inflate.destroy(); };
+    inflate.on("data", (d) => { total += d.length; if (total > size + PNG_DATA_SLACK) done(false); });
+    inflate.on("end", () => done(true));
+    inflate.on("error", () => done(true));
+    inflate.end(Buffer.concat(idat));
+  });
+}
+
+/** A GIF cut after its first image, for a decoder that decodes every image in
+ *  the file and answers with the first. `buf` itself when nothing follows it. */
+export function gifFirstImageView(buf) {
+  if (buf.length < 13 || buf.toString("latin1", 0, 3) !== "GIF") return buf;
+  const colorTable = (flags) => (flags & 0x80 ? 3 * (2 << (flags & 7)) : 0);
+  const subBlocks = (p) => { while (p < buf.length && buf[p] !== 0) p += buf[p] + 1; return p + 1; };
+  let i = 13 + colorTable(buf[10]);
+  while (i < buf.length) {
+    if (buf[i] === 0x21) { i = subBlocks(i + 2); continue; }
+    if (buf[i] !== 0x2c) return buf; // trailer, or a file the decoder refuses
+    const end = subBlocks(i + 10 + colorTable(buf[i + 9]) + 1);
+    return end >= buf.length || buf[end] === 0x3b ? buf : Buffer.concat([buf.subarray(0, end), Buffer.from([0x3b])]);
+  }
+  return buf;
+}
+
 // ---------------------------------------------------------------- JPEG -----
 
 const isFrameHeader = (m) => m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc;
@@ -86,8 +230,12 @@ const isFrameHeader = (m) => m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 
  *  after a start-of-scan the entropy-coded data is skipped to the next marker
  *  (0xFF followed by anything but a stuffed zero or a restart marker). Stops at
  *  the end-of-image marker, as the decoder does. */
-export function jpegFrameHeaders(buf, max = Infinity) {
+export function jpegFrameHeaders(buf, max = Infinity) { return jpegWalk(buf, max).frames; }
+
+// The walk itself, which also counts the scans it passes, up to `maxScans`.
+function jpegWalk(buf, max, maxScans = Infinity) {
   const frames = [];
+  let scans = 0;
   let i = 2;
   while (i + 3 < buf.length && frames.length < max) {
     if (buf[i] !== 0xff) { i++; continue; }
@@ -102,6 +250,7 @@ export function jpegFrameHeaders(buf, max = Infinity) {
     if (len < 2) break;
     i += 2 + len;
     if (marker === 0xda) {
+      if (++scans >= maxScans) break;
       // Entropy-coded data: hop between 0xFF bytes (native search) to the next
       // real marker.
       for (;;) {
@@ -113,12 +262,20 @@ export function jpegFrameHeaders(buf, max = Infinity) {
       }
     }
   }
-  return frames;
+  return { frames, scans };
 }
 
-/** The decoder keeps the last frame header it meets, so more than one is refused. */
+// Scans a JPEG may hold. A decoder goes over the whole picture once for each,
+// however little data the scan carries. A progressive file has about ten, and
+// the reference encoder takes no scan script longer than this.
+export const JPEG_SCANS_MAX = 100;
+export const jpegHasTooManyScans = (buf) => jpegWalk(buf, Infinity, JPEG_SCANS_MAX + 1).scans > JPEG_SCANS_MAX;
+
+/** The decoder keeps the last frame header it meets, so more than one is
+ *  refused, and so are more scans than any encoder writes. */
 export function assertJpegHeader(buf) {
-  const frames = jpegFrameHeaders(buf, 2);
+  const { frames, scans } = jpegWalk(buf, 2, JPEG_SCANS_MAX + 1);
+  if (scans > JPEG_SCANS_MAX) throw bad(`jpeg carries more than ${JPEG_SCANS_MAX} scans`);
   if (frames.length > 1) throw bad("jpeg carries more than one frame header (SOF); exactly one is allowed");
 }
 
@@ -603,25 +760,6 @@ export function assertTiffStreams(buf, layout, maxPixels) {
           scan(offset + h, offset + h + 16 + codes);
         }
       }
-    }
-  }
-}
-
-// ---------------------------------------------------------------- inflate --
-
-/** Where a decoder inflates with no output bound, runs the same inflate first
- *  under the size the header declares, and throws a 400 when the data inflates
- *  past it. `format` is sniffFormat's answer. This is real work (it inflates),
- *  so it runs in the worker, never on the main thread. A deflate TIFF is
- *  bounded the same way by assertTiffStreams. */
-export function assertInflateWithinDeclared(buf, format) {
-  // pngjs bounds its inflate by the image size only when the PNG is not interlaced.
-  if (format === "png" && buf.length >= 29 && buf[28] === 1) {
-    const size = pngInterlacedSize(buf);
-    if (size === null) return;
-    const { idat } = pngChunks(buf, { payloads: true });
-    if (inflatedLength(Buffer.concat(idat), size + INFLATE_SLACK, false) === -1) {
-      throw bad(`interlaced png inflates past the ${buf.readUInt32BE(16)}x${buf.readUInt32BE(20)} image its header declares`);
     }
   }
 }

@@ -69,6 +69,16 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
+    date: "2026-12-03",
+    title: "Spend caps across both wires, and private links",
+    items: [
+      "Payments: A request that sends `X-Payment-Offers: x402` gets a 402 with no MPP challenges.",
+      "Payments: agent402-structured-tools 0.4.1, agent402-stream-tools 0.4.1, agent402-dev-kit-tools 0.3.1 and agent402-runner-tools 0.3.1, and for Python agent402-structured-tools 0.2.1 and agent402-worker-functions 0.1.1, sign each x402 payment through the client the buyer passes, from the same 402 the spend caps priced, and refuse a 402 whose payment options cannot be read while a cap is set.",
+      "Privacy: Report and answer links send no referrer, and analytics drop their paths.",
+      "Packages: agent402-mcp 0.19.1 cleans, caps and screens seller names in `sellers.list` as the hosted connector does.",
+    ],
+  },
+  {
     date: "2026-12-02",
     title: "Signed purchase receipts and clearer quotes",
     items: [

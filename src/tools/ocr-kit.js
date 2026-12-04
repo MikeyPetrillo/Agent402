@@ -21,6 +21,7 @@ import { freeModeOn } from "../payer.js";
 import { notChargedOn } from "../not-charged.js";
 import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
+import { pngDecoderView, pngDataWithinPicture, gifFirstImageView, jpegHasTooManyScans } from "./image-headers.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -867,6 +868,15 @@ async function readImageText(i, req) {
   const fmt = imageFormatOf(buf);
   if (!fmt) throw notAnImage(buf, from);
   const { width, height } = checkImageHeader(buf, fmt);
+  // The engine inflates a PNG's text chunks and decodes every image of a GIF,
+  // and reads text from neither: it is handed the one picture.
+  // It also inflates all of a PNG's image data, and goes over the picture once
+  // for each scan of a JPEG, so both are held to what a picture needs.
+  if (fmt === "png") {
+    buf = pngDecoderView(buf);
+    if (!(await pngDataWithinPicture(buf))) throw undecodable(fmt, `its image data inflates past the ${width}x${height} image its header declares`);
+  } else if (fmt === "gif") buf = gifFirstImageView(buf);
+  else if (fmt === "jpeg" && jpegHasTooManyScans(buf)) throw undecodable(fmt, "it holds more scans than any encoder writes");
   // What this call holds while it waits: the image, and its base64 text when sent that way.
   const heldBytes = buf.length + (typeof i.image === "string" ? i.image.length : isDataUrl(i.url) ? i.url.length : 0);
   const data = await doRecognize(buf, lang, fmt, width * height, ocrCallerOf(req), req, heldBytes);

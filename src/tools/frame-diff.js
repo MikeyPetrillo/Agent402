@@ -14,7 +14,7 @@
 // cost of a compare a fixed few hundred thousand byte reads per still.
 import { PNG } from "pngjs";
 import { partialFields } from "../partial-answer.js";
-import { declaredDimensions, sniffFormat, assertPngHeader } from "./image-ops.js";
+import { declaredDimensions, sniffFormat, assertPngHeader, pngPicture } from "./image-ops.js";
 
 export const FRAME_DIFF = Object.freeze({
   columns: 32,
@@ -59,7 +59,7 @@ export function decodePng(buf, opts = {}) {
   const label = opts.label || "png";
   assertPngWithin(buf, opts);
   let png;
-  try { png = PNG.sync.read(buf); } catch (e) { throw bad(`${label} could not be decoded: ${String(e?.message || e).slice(0, 120)}`); }
+  try { png = PNG.sync.read(pngPicture(buf)); } catch (e) { throw bad(`${label} could not be decoded: ${String(e?.message || e).slice(0, 120)}`); }
   return { width: png.width, height: png.height, data: png.data };
 }
 

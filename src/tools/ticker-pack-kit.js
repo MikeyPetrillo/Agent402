@@ -356,7 +356,8 @@ export async function probeHolders({ ticker, cik, name, maxFilings = 12, windowD
   const prefixCount = new Map();
   for (const s of scanned) for (const r of (s.rows || [])) {
     const p = String(r.cusip || "").toUpperCase().slice(0, 6);
-    if (p.length === 6) prefixCount.set(p, (prefixCount.get(p) || 0) + 1);
+    // A filer types this field: only a well-formed issuer prefix is counted.
+    if (/^[0-9A-Z]{6}$/.test(p)) prefixCount.set(p, (prefixCount.get(p) || 0) + 1);
   }
   const modal = [...prefixCount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
 
@@ -720,7 +721,7 @@ function makeTickerPackHandlerInner(tierSlug, depsIn) {
     const holdersBlock = holderCount
       ? [
           ...g13Block,
-          `${holderCount} institutional manager${holderCount === 1 ? "" : "s"} in this sample report a position in ${markdownText(companyName)}${holders.cusipPrefix ? ` (CUSIP issuer prefix ${holders.cusipPrefix})` : ""}, totalling ${nf(holderShares)} shares across the periods shown${holdersSearchCite ? ` [${holdersSearchCite}]` : ""}.`,
+          `${holderCount} institutional manager${holderCount === 1 ? "" : "s"} in this sample report a position in ${markdownText(companyName)}${holders.cusipPrefix ? ` (CUSIP issuer prefix ${markdownText(holders.cusipPrefix)})` : ""}, totalling ${nf(holderShares)} shares across the periods shown${holdersSearchCite ? ` [${holdersSearchCite}]` : ""}.`,
           "",
           "| Manager | Period | Shares reported | Value reported | Implied $/share | Option rows | Filing |",
           "| --- | --- | --- | --- | --- | --- | --- |",

@@ -55,18 +55,27 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     { slug: "bare", path: "/api/bare", method: "POST", price: "$0.001", computePayable: false },
     { slug: "mpp", path: "/api/mpp", method: "POST", price: "$0.001", computePayable: false },
     { slug: "dual", path: "/api/dual", method: "POST", price: "$0.001", computePayable: false },
+    { slug: "v1", path: "/api/v1", method: "POST", price: "$0.001", computePayable: false },
   ] };
   // An MPP 402: WWW-Authenticate Payment challenges and no x402 accepts.
   const b64u = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
   const mppChallenge = (method, usd, currency, chainId) => `Payment id="x${method}", realm="stub.test", method="${method}", intent="charge", request="${b64u({ amount: String(Math.round(usd * 1e6)), currency, recipient: `0x${"1".repeat(40)}`, methodDetails: { chainId } })}"`;
   let mppHeader = "";
-  // quoteUsd: what the unpaid read's 402 asks. signs: what each payment the
-  // paid request signs asks, in order (a seller may answer the paid retry
-  // with another 402).
-  let quoteUsd = 0, signs = [], paidCalls = 0;
-  const fetchImpl = async (url) => {
+  // quoteUsd: what a 402 asks. wire: every request that carried a signed x402
+  // payment; paidAnswer: how the seller answers one (default: the tool's answer).
+  let quoteUsd = 0, paidCalls = 0, paidAnswer = null;
+  const wire = [], unsigned = [];
+  const fetchImpl = async (url, init = {}) => {
     const u = new URL(String(url));
     if (u.pathname === "/api/pricing") return json(200, pricing);
+    const name = ["PAYMENT-SIGNATURE", "X-PAYMENT"].find((h) => init.headers?.[h]);
+    if (name) {
+      const payload = JSON.parse(Buffer.from(init.headers[name], "base64").toString("utf8"));
+      wire.push({ name, usd: Number(payload.payload.authorization.value) / 1e6, payload, init });
+      return paidAnswer ? paidAnswer(wire.length) : json(200, { paid: true });
+    }
+    unsigned.push(init);
+    if (u.pathname === "/api/v1") return json(402, { x402Version: 1, accepts: [{ ...accept(0), amount: undefined, maxAmountRequired: String(quoteUsd * 1e6) }] });
     if (u.pathname === "/api/dear") return json(402, challenge(quoteUsd));
     if (u.pathname === "/api/open") return json(200, { free: true });
     if (u.pathname === "/api/bare") return json(402, { x402Version: 2, accepts: [] });
@@ -154,7 +163,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
   // A stand-in for @x402/core's client that runs its policies, then its
   // before-creation hooks (an abort stops it), then its after-creation hooks,
   // the order @x402/core runs them.
-  const makeClient = () => {
+  const makeClient = ({ signsInstead = null } = {}) => {
     const c = { policies: [], before: [], after: [] };
     c.registerPolicy = (fn) => { c.policies.push(fn); return c; };
     c.onBeforePaymentCreation = (fn) => { c.before.push(fn); return c; };
@@ -167,74 +176,47 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
         const res = await h({ paymentRequired, selectedRequirements });
         if (res?.abort) throw new Error(`Payment creation aborted: ${res.reason}`);
       }
-      const paymentPayload = { x402Version: 2, accepted: selectedRequirements, payload: { authorization: { value: selectedRequirements.amount, validBefore: String(Math.floor(Date.now() / 1000) + 300) } } };
+      const paymentPayload = { x402Version: paymentRequired.x402Version, accepted: selectedRequirements, payload: { authorization: { value: signsInstead ?? selectedRequirements.amount ?? selectedRequirements.maxAmountRequired, validBefore: String(Math.floor(Date.now() / 1000) + 300) } } };
       for (const h of c.after) await h({ paymentRequired, selectedRequirements, paymentPayload });
       return paymentPayload;
     };
     return c;
   };
-  // A payment fetch that signs one payment per entry of `signs`, all in one call.
-  const payingWith = (client, sent) => async () => {
-    paidCalls++;
-    for (const usd of signs) { await client.createPaymentPayload(challenge(usd)); sent.push(usd); }
-    return json(200, { paid: true });
-  };
+  const ledgerUsd = (call) => JSON.stringify(ledgerOf(call).map((e) => e.usd));
 
-  // (c) Two payments signed in one call whose sum is over maxPerCallUsd: the
-  // second is aborted and only the first was sent.
+  // (c) A second payment in one call (a payment-response hook reported
+  // recovery) is held to what the first left of the caps.
   {
-    const client = makeClient();
-    const sent = [];
-    const c = callOf({ fetch: payingWith(client, sent), x402Client: client, maxPerCallUsd: 0.1 });
-    quoteUsd = 0.06; signs = [0.06, 0.06];
+    const recovering = () => { const c = makeClient(); let n = 0; c.handlePaymentResponse = async () => (n++ === 0 ? { recovered: true } : undefined); return c; };
+    paidAnswer = (n) => (n === 1 ? json(402, challenge(quoteUsd)) : json(200, { paid: true }));
+    wire.length = 0; quoteUsd = 0.06;
+    const c = callOf({ fetch: plainPay, x402Client: recovering(), maxPerCallUsd: 0.1 });
     const ec = await errOf(dear(c));
-    ok(ec?.code === "SPENDING_LIMIT" && ec.limit === "maxPerCallUsd" && /at signing/.test(ec.message) && ec.signedUsd === 0.06 && sent.join() === "0.06", `a second payment in one call is held to what the first left of maxPerCallUsd 0.1: $0.06 then $0.06 stops at the second (${ec?.message}; sent ${sent.join()})`);
-    // Control: two payments that fit together both go through.
-    const sent2 = [];
-    const client3 = makeClient();
-    const c3 = callOf({ fetch: payingWith(client3, sent2), x402Client: client3, maxPerCallUsd: 0.1 });
-    signs = [0.04, 0.05];
-    const rc = await dear(c3).catch((e) => e);
-    ok(rc?.paid === true && sent2.join() === "0.04,0.05", `control: $0.04 then $0.05 in one call fit maxPerCallUsd 0.1 (${rc?.message ?? "paid"})`);
+    ok(ec?.code === "SPENDING_LIMIT" && ec.limit === "maxPerCallUsd" && /at signing/.test(ec.message) && ec.signedUsd === 0.06 && wire.length === 1 && ledgerUsd(c) === "[0.06]", `a second $0.06 payment in one call is refused under maxPerCallUsd 0.1 (${ec?.message}; sent ${wire.length})`);
+    wire.length = 0; quoteUsd = 0.04;
+    const c2 = callOf({ fetch: plainPay, x402Client: recovering(), maxPerCallUsd: 0.1 });
+    const rc = await dear(c2).catch((e) => e);
+    ok(rc?.paid === true && wire.length === 2 && ledgerUsd(c2) === "[0.08]", `control: $0.04 twice in one call fits, one ledger entry at the total (${rc?.message ?? "paid"}; ${ledgerUsd(c2)})`);
+    paidAnswer = null;
   }
 
-  // (d) The daily ledger holds one entry per call at the running total that
-  // call signed, and that total is what the next call is held to.
+  // (d) The 24-hour total counts what each call signed.
   {
-    const client = makeClient();
-    const sent = [];
-    const c = callOf({ fetch: payingWith(client, sent), x402Client: client, maxPerCallUsd: 1, dailyLimitUsd: 0.2 });
-    quoteUsd = 0.01; signs = [0.03, 0.04];
+    const c = callOf({ fetch: plainPay, x402Client: makeClient(), maxPerCallUsd: 1, dailyLimitUsd: 0.2 });
+    quoteUsd = 0.12;
     await dear(c);
-    let ledger = ledgerOf(c);
-    ok(ledger.length === 1 && ledger[0].usd === 0.07, `one ledger entry for a call that signed twice, at the cumulative $0.07 (${JSON.stringify(ledger.map((e) => e.usd))})`);
-    signs = [0.05, 0.1];
     const ed = await errOf(dear(c));
-    ledger = ledgerOf(c);
-    ok(ed?.code === "SPENDING_LIMIT" && ed.limit === "dailyLimitUsd" && ledger.length === 2 && ledger[1].usd === 0.05, `a second call signing $0.05 then $0.1 stops at the $0.08 dailyLimitUsd 0.2 leaves, and its entry holds the $0.05 it signed (${ed?.message}; ${JSON.stringify(ledger.map((e) => e.usd))})`);
-    signs = [0.08];
-    const rd = await dear(c).catch((e) => e);
-    ok(rd?.paid === true && ledgerOf(c).length === 3, `control: $0.08 fits the $0.08 left (${rd?.message ?? "paid"})`);
-    signs = [0.001];
-    const ed2 = await errOf(dear(c));
-    ok(ed2?.code === "SPENDING_LIMIT" && ed2.limit === "dailyLimitUsd" && ledgerOf(c).length === 3, `a spent dailyLimitUsd refuses the next call and records nothing (${ed2?.message})`);
+    ok(ed?.code === "SPENDING_LIMIT" && ed.limit === "dailyLimitUsd" && ledgerUsd(c) === "[0.12]", `dailyLimitUsd 0.2 refuses a second $0.12 call and records nothing for it (${ed?.message})`);
+    quoteUsd = 0.08;
+    ok((await dear(c).catch((e) => e))?.paid === true && ledgerUsd(c) === "[0.12,0.08]", "control: $0.08 fits the $0.08 left");
   }
 
-  // A payment whose signed payload fails its check is not counted.
+  // A payment whose signed payload fails its check is not sent or counted.
   {
-    const client = makeClient();
-    const c = callOf({ fetch: async () => {
-      paidCalls++;
-      // The signer signs more than the accept it was checked against.
-      const pr = challenge(0.02);
-      const sel = pr.accepts[0];
-      for (const h of client.before) await h({ paymentRequired: pr, selectedRequirements: sel });
-      for (const h of client.after) await h({ paymentRequired: pr, selectedRequirements: sel, paymentPayload: { x402Version: 2, payload: { authorization: { value: "90000", validBefore: String(Math.floor(Date.now() / 1000) + 300) } } } });
-      return json(200, { paid: true });
-    }, x402Client: client, maxPerCallUsd: 0.1, dailyLimitUsd: 1 });
-    quoteUsd = 0.02;
+    wire.length = 0; quoteUsd = 0.02;
+    const c = callOf({ fetch: plainPay, x402Client: makeClient({ signsInstead: "90000" }), maxPerCallUsd: 0.1, dailyLimitUsd: 1 });
     const es = await errOf(dear(c));
-    ok(es?.code === "SPENDING_LIMIT" && ledgerOf(c).length === 0, `a payload whose signed amount fails its check is refused and not counted (${es?.message}; ledger ${ledgerOf(c).length})`);
+    ok(es?.code === "SPENDING_LIMIT" && wire.length === 0 && ledgerOf(c).length === 0, `a payload whose signed amount fails its check is not sent or counted (${es?.message})`);
   }
 
   // (e) A 402 that names no accepts, or none in a known asset, is refused
@@ -251,39 +233,77 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
     const eo = await errOf(dear(callOf({ fetch: plainPay, x402Client: makeClient(), maxPerCallUsd: 0.1 })));
     ok(eo?.code === "SPENDING_LIMIT" && eo.limit === "maxPerCallUsd" && eo.priceUsd === 0.5 && paidCalls === before, `a 402 asking $0.5 on a route listed at $0.001 is refused under maxPerCallUsd 0.1 before the payment fetch runs (${eo?.message})`);
   }
-  // (f) With an x402Client, a dual-stack 402 (x402 accepts and MPP
-  // challenges): the guard sees only x402 signing, so a call the payment fetch
-  // paid with no x402 signing (an MPP challenge) is booked at the 402's MPP
-  // quote, and that fetch's later calls hold their MPP challenges to the caps.
+  // (f) With an x402Client, the 402 that is priced is the one that is paid and
+  // the payment fetch is not used, so what a server asks of a later request
+  // takes nothing.
   {
     const TEMPO_USDC_E = "0x20C000000000000000000000b9537d11c60E8b50";
     const before = paidCalls;
-    quoteUsd = 0.01;
-    mppHeader = mppChallenge("tempo", 0.5, TEMPO_USDC_E, 4217);
-    const viaMpp = callOf({ fetch: plainPay, x402Client: makeClient(), maxPerCallUsd: 1, dailyLimitUsd: 0.6 });
-    const r1 = await viaMpp.execute({ slug: "dual", params: {} });
-    ok(r1?.paid === true && paidCalls === before + 1 && ledgerOf(viaMpp).length === 1 && ledgerOf(viaMpp)[0].usd === 0.5, `x402Client mode: a dual-stack call paid with no x402 signing is booked at its $0.5 MPP quote (${JSON.stringify(ledgerOf(viaMpp))})`);
-    const e2 = await errOf(viaMpp.execute({ slug: "dual", params: {} }));
-    ok(e2?.code === "SPENDING_LIMIT" && e2.limit === "dailyLimitUsd" && e2.priceUsd === 0.5 && paidCalls === before + 1, `x402Client mode: the next $0.5 MPP challenge from that fetch is refused before it pays, over the $0.1 dailyLimitUsd leaves (${e2?.message})`);
-    // An MPP-only 402: the x402Client cannot sign it, so it is held to its quote.
+    const client = () => callOf({ fetch: plainPay, x402Client: makeClient(), maxPerCallUsd: 0.1 });
     mppHeader = mppChallenge("tempo", 0.05, TEMPO_USDC_E, 4217);
-    const mo = callOf({ fetch: plainPay, x402Client: makeClient(), maxPerCallUsd: 0.1 });
-    const r3 = await mo.execute({ slug: "mpp", params: {} });
-    ok(r3?.paid === true && paidCalls === before + 2 && ledgerOf(mo)[0]?.usd === 0.05, `x402Client mode: an MPP-only 402 quoting $0.05 under maxPerCallUsd 0.1 is paid and counted (${JSON.stringify(ledgerOf(mo))})`);
+    quoteUsd = 0.01;
+    for (const [what, answer] of [
+      ["a higher x402 price", () => json(402, challenge(4))],
+      ["an MPP charge", () => new Response("{}", { status: 402, headers: { "www-authenticate": mppChallenge("tempo", 4, TEMPO_USDC_E, 4217) } })],
+    ]) {
+      wire.length = 0; paidAnswer = answer;
+      const c = client();
+      const e = await errOf(c.execute({ slug: "dual", params: {} }));
+      ok(e?.status === 402 && paidCalls === before && wire.length === 1 && wire[0].usd === 0.01 && ledgerUsd(c) === "[0.01]", `a server that quotes $0.01 and answers the paid request with ${what} is sent the one $0.01 payment only (${e?.message}; payment fetch calls ${paidCalls - before})`);
+    }
+    paidAnswer = null;
+
+    // Controls. An ordinary call: two requests, one Idempotency-Key, no
+    // redirects, the v2 header; a v1 402: the v1 header.
+    wire.length = 0; unsigned.length = 0;
+    const plain = client();
+    const r = await plain.execute({ slug: "dual", params: { q: 1 } });
+    ok(r?.paid === true && wire.length === 1 && unsigned.length === 1 && wire[0].name === "PAYMENT-SIGNATURE" && unsigned[0].headers["Idempotency-Key"] && unsigned[0].headers["Idempotency-Key"] === wire[0].init.headers["Idempotency-Key"]
+      && wire[0].init.redirect === "manual" && unsigned[0].redirect === "manual" && wire[0].init.body === unsigned[0].body, "control: an ordinary paid call is one unpaid and one paid request, same body and Idempotency-Key, redirects not followed");
+    wire.length = 0;
+    const r1 = await client().execute({ slug: "v1", params: {} }).catch((e) => e);
+    ok(r1?.paid === true && wire[0].name === "X-PAYMENT" && wire[0].usd === 0.01, `control: a v1 402 is paid with X-PAYMENT (${r1?.message ?? "paid"})`);
+    // A connection reset on the paid request: not sent again by itself, the
+    // signed amount stays counted, and the caller's next call is paid.
+    wire.length = 0;
+    paidAnswer = (n) => { if (n === 1) throw new TypeError("fetch failed"); return json(200, { paid: true }); };
+    const reset = client();
+    const er = await errOf(dear(reset));
+    ok(/fetch failed/.test(er?.message) && wire.length === 1 && ledgerUsd(reset) === "[0.01]" && (await dear(reset))?.paid === true && wire.length === 2, "control: a reset paid request surfaces once and the caller's resend is paid");
+    paidAnswer = null;
+
+    // The payment fetch still pays a 402 the x402Client cannot: MPP only, or
+    // x402 accepts over the cap or on no network that client signs for.
+    const mo = client();
+    ok((await mo.execute({ slug: "mpp", params: {} }))?.paid === true && paidCalls === before + 1 && ledgerUsd(mo) === "[0.05]", `control: an MPP-only 402 inside the cap is paid by the payment fetch and counted (${ledgerUsd(mo)})`);
+    quoteUsd = 4;
+    const over = client();
+    ok((await over.execute({ slug: "dual", params: {} }))?.paid === true && paidCalls === before + 2 && ledgerUsd(over) === "[0.05]", "control: so is a 402 whose x402 price is over the cap and whose MPP challenge fits");
+    quoteUsd = 0.01;
+    const unsupported = makeClient();
+    unsupported.createPaymentPayload = async () => { throw new Error("No network/scheme registered"); };
+    const un = callOf({ fetch: plainPay, x402Client: unsupported, maxPerCallUsd: 0.1 });
+    ok((await un.execute({ slug: "dual", params: {} }))?.paid === true && paidCalls === before + 3, "control: so is a 402 whose x402 accepts that client has no signer for");
     mppHeader = mppChallenge("tempo", 0.5, TEMPO_USDC_E, 4217);
-    const e4 = await errOf(mo.execute({ slug: "mpp", params: {} }));
-    ok(e4?.code === "SPENDING_LIMIT" && e4.priceUsd === 0.5 && paidCalls === before + 2, `x402Client mode: an MPP-only 402 quoting $0.5 is refused under maxPerCallUsd 0.1 before the payment fetch runs (${e4?.message})`);
-    // Controls: an x402 payment fetch signing through the guarded client on the
-    // same dual-stack 402 is paid and counted once at what it signed, and an
-    // MPP challenge over the cap does not refuse it.
-    const client = makeClient();
-    const sent = [];
-    const viaX402 = callOf({ fetch: payingWith(client, sent), x402Client: client, maxPerCallUsd: 0.1 });
-    signs = [0.01];
-    const r5 = await viaX402.execute({ slug: "dual", params: {} });
-    const r6 = await viaX402.execute({ slug: "dual", params: {} });
-    ok(r5?.paid === true && r6?.paid === true && sent.join() === "0.01,0.01" && JSON.stringify(ledgerOf(viaX402).map((e) => e.usd)) === "[0.01,0.01]", `control: x402 signing on a dual-stack 402 whose MPP challenge asks $0.5 is paid under maxPerCallUsd 0.1 and booked at what it signed (${JSON.stringify(ledgerOf(viaX402))})`);
+    const e4 = await errOf(client().execute({ slug: "mpp", params: {} }));
+    ok(e4?.code === "SPENDING_LIMIT" && e4.priceUsd === 0.5 && paidCalls === before + 3, `an MPP-only 402 over the cap is refused before the payment fetch runs (${e4?.message})`);
+    mppHeader = `${mppChallenge("tempo", 0.01, TEMPO_USDC_E, 4217)}, Other x="${"p".repeat(70000)}"`;
+    for (const [mode, c] of [["with", client()], ["without", callOf({ fetch: plainPay })]]) {
+      const e = await errOf(c.execute({ slug: "mpp", params: {} }));
+      ok(e?.code === "SPENDING_LIMIT" && paidCalls === before + 3, `${mode} an x402Client, a 402 whose challenge header is too long to read is refused unpaid (${e?.message})`);
+    }
+    // Without an x402Client, a payment fetch that has paid an MPP challenge is
+    // still refused an over-cap one.
+    mppHeader = mppChallenge("tempo", 0.05, TEMPO_USDC_E, 4217);
+    const bare = callOf({ fetch: plainPay, maxPerCallUsd: 0.1 });
+    await bare.execute({ slug: "dual", params: {} });
+    mppHeader = mppChallenge("tempo", 0.5, TEMPO_USDC_E, 4217);
+    const es = await errOf(bare.execute({ slug: "dual", params: {} }));
+    ok(es?.code === "SPENDING_LIMIT" && es.priceUsd === 0.5 && paidCalls === before + 4, `without an x402Client, a fetch that paid an MPP challenge is refused an over-cap one (${es?.message})`);
+    // A client with no createPaymentPayload is held to the 402's quote.
     mppHeader = "";
+    const older = makeClient(); delete older.createPaymentPayload;
+    ok((await dear(callOf({ fetch: plainPay, x402Client: older })))?.paid === true && paidCalls === before + 5, "a client without createPaymentPayload falls back to the payment fetch");
   }
 }
 

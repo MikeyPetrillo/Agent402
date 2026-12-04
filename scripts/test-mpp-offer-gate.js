@@ -157,6 +157,16 @@ try {
     const refused = await read(url, method, HTTPX, { "X-Payment-Offers": "x402" });
     ok(refused.methods.length === 0, `· ${method} ${path}: X-Payment-Offers: x402 restores nothing`);
     httpx402++;
+    // Any client that asks for the x402 offer alone gets it: no Payment
+    // challenge, the x402 header and body byte for byte, varying on the header.
+    {
+      const only = await read(url, method, "node", { "X-Payment-Offers": " X402 " });
+      ok(only.status === 402 && only.methods.length === 0 && only.pr === node.pr && only.body === node.body && only.vary.includes("x-payment-offers"),
+        `· ${method} ${path}: Node with X-Payment-Offers: x402 gets the x402 offer alone (methods ${only.methods.join() || "none"})`);
+      httpx402++;
+      const both = await read(url, method, "node", { "X-Payment-Offers": "x402, all" });
+      ok(both.methods.join() === node.methods.join(), `· ${method} ${path}: Node with X-Payment-Offers: x402, all keeps its challenges`);
+    }
   }
   ok(seen.tempo > 0 && seen.evm > 0 && seen.stripe > 0, `the sweep covered every challenge kind (tempo ${seen.tempo}, evm ${seen.evm}, card ${seen.stripe})`);
   ok(true, `on all ${routes.length} routes: curl, no User-Agent and python-requests get Node's 402; python-httpx gets no challenge with the x402 header and body unchanged; the opt-in header restores Node's challenges`);
@@ -223,11 +233,14 @@ try {
     const node = await read(u, "GET", "node");
     const httpx = await read(u, "GET", HTTPX);
     ok(httpx.methods.length > 0 && httpx.methods.join() === node.methods.join() && httpx.vary.join() === node.vary.join(), "off: python-httpx gets Node's 402, Vary included");
+    const only = await read(u, "GET", "node", { "X-Payment-Offers": "x402" });
+    ok(only.status === 402 && only.methods.length === 0 && only.pr === node.pr, "off: a request asking X-Payment-Offers: x402 still gets the x402 offer alone");
     const op = await (await fetch(`${srv.url}/api/gateway-status`, { headers: { "X-Operator-Token": TOKEN } })).json();
-    ok(op?.mppEvmDomainFallback?.offerGate?.enabled === false && op.mppEvmDomainFallback.offerGate.withheld === 0, "off: the operator view says the gate is off and counts nothing");
+    ok(op?.mppEvmDomainFallback?.offerGate?.enabled === false && op.mppEvmDomainFallback.offerGate.withheld === 1 && op.mppEvmDomainFallback.offerGate.x402Only === 1, "off: the operator view says the gate is off and counts only the x402-only request");
     const s = await gateSurfaces(srv.url);
     for (const [name, text] of Object.entries(s)) ok(!String(text).includes("X-Payment-Offers"), `off: ${name} names no opt-in header`);
-    ok(/BOTH headers, always/.test(s["/llms-full.txt"]), "off: /llms-full.txt says every 402 carries both headers, always");
+    ok(/BOTH headers unless the request asks for x402 offers only/.test(s["/llms-full.txt"]), "off: /llms-full.txt says a 402 carries both headers unless x402 offers only are asked for");
+    ok(/Both headers are present unless the request asks for x402 offers only/.test(s["/skill.md"]), "off: /skill.md says the same");
   }
   await srv.stop();
   srv = null;

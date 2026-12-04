@@ -255,7 +255,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (44 scripts, one process each)
+# @step 3: Offline suites (45 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -314,6 +314,8 @@ t node scripts/test-self-listing-exclusion.js
 t node scripts/test-ocr-crash.js
 # OCR language workers stay under their cap, evicted ones are terminated, data is read only from the local directory
 t node scripts/test-ocr-workers.js
+# A color profile, text and further frames inside an image cost each decoder bounded memory and never get the image refused (offline)
+t node scripts/test-image-metadata-bounds.js
 # HEIC photos decode in their own thread under the tool caps; pixel bombs, damaged files, deadline and memory ceiling
 t node scripts/test-image-heic.js
 # HEIC_DECODE off (the default): HEIC photos answer 415 with no decoder loaded, no listing offers HEIC, image-exif still answers

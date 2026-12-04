@@ -2,16 +2,15 @@
 // gap scan found zero x402 suppliers for this, and it's one of the few gaps
 // that's honestly serveable: fully deterministic, pure-CPU (proof-of-work
 // eligible), no network, no LLM. Accepts a base64 PNG or JPEG and returns the
-// decoded payload + format. zxing MultiFormatReader covers QR, DataMatrix, and
+// decoded payload + format. zxing readers cover QR, DataMatrix, and
 // 1D symbologies (EAN/UPC/Code39/Code128/ITF/Codabar); jsQR is a QR fallback.
 import { PNG } from "pngjs";
 import jpeg from "jpeg-js";
 // zxing and jsQR load on the first decode (./lazy-deps.js), not at boot.
 // zxing is read through its default export, not named ESM imports:
-// @zxing/library 0.23 ships CJS only, so a named import stops resolving there.
-// The default export carries every symbol on both 0.21 and 0.23.
+// @zxing/library ships CJS only, so a named import does not resolve.
 import { loadZxing, loadJsQR } from "./lazy-deps.js";
-import { declaredDimensions, assertInflateWithinDeclared } from "./image-ops.js";
+import { declaredDimensions, pngPicture } from "./image-ops.js";
 import { runImageOffThread } from "./image-pool.js";
 import { readInlineImage, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
@@ -58,10 +57,9 @@ function toRgba(buf) {
   let img;
   try {
     if (isPng) {
-      // pngjs inflates an interlaced PNG with no output bound, so the same
-      // inflate runs first under the size the header declares (a 400 past it).
-      assertInflateWithinDeclared(buf, "png");
-      const png = PNG.sync.read(buf);
+      // The image data is proven to be the picture the header declares first
+      // (a 400 otherwise): the decoder itself does not check that.
+      const png = PNG.sync.read(pngPicture(buf));
       img = { data: png.data, width: png.width, height: png.height };
     } else {
       // The decoder applies the pixel cap to whichever frame header it acts on.
@@ -86,22 +84,30 @@ function luminance(rgba, width, height) {
   return lum;
 }
 
+// The readers this tool runs, in order. They are named here, not taken from
+// zxing's MultiFormatReader: since 0.22 that one also runs the Micro QR and
+// MaxiCode readers, and Micro QR reads a short number out of an image that
+// holds no code; since 0.23 it prints a stack trace for every reader that finds
+// nothing. The 1D list leaves out RSS Expanded, which zxing marks not ready.
+function barcodeReaders(zxing) {
+  const { QRCodeReader, DataMatrixReader, AztecCodeReader, PDF417Reader, MultiFormatOneDReader, BarcodeFormat: F, DecodeHintType } = zxing;
+  const hints = new Map([
+    [DecodeHintType.TRY_HARDER, true],
+    [DecodeHintType.POSSIBLE_FORMATS, [F.EAN_13, F.UPC_A, F.EAN_8, F.UPC_E, F.CODE_39, F.CODE_93, F.CODE_128, F.ITF, F.RSS_14]],
+  ]);
+  return { hints, readers: [new QRCodeReader(), new DataMatrixReader(), new AztecCodeReader(), new PDF417Reader(), new MultiFormatOneDReader(hints)] };
+}
+
 function decodeBarcode({ data, width, height }, zxing, jsQR) {
-  const {
-    RGBLuminanceSource, BinaryBitmap, HybridBinarizer, MultiFormatReader, BarcodeFormat, DecodeHintType,
-  } = zxing;
-  // Primary: zxing multi-format.
-  try {
-    const src = new RGBLuminanceSource(luminance(data, width, height), width, height);
-    const bitmap = new BinaryBitmap(new HybridBinarizer(src));
-    const reader = new MultiFormatReader();
-    const hints = new Map();
-    hints.set(DecodeHintType.TRY_HARDER, true);
-    reader.setHints(hints);
-    const res = reader.decode(bitmap);
-    return { found: true, format: BarcodeFormat[res.getBarcodeFormat()], text: res.getText(), decoder: "zxing" };
-  } catch {
-    /* fall through to QR-specific fallback */
+  const { RGBLuminanceSource, BinaryBitmap, HybridBinarizer, BarcodeFormat } = zxing;
+  // Primary: zxing, the first reader that finds its code.
+  const bitmap = new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(luminance(data, width, height), width, height)));
+  const { hints, readers } = barcodeReaders(zxing);
+  for (const reader of readers) {
+    try {
+      const res = reader.decode(bitmap, hints);
+      return { found: true, format: BarcodeFormat[res.getBarcodeFormat()], text: res.getText(), decoder: "zxing" };
+    } catch { /* not this symbology: the next reader, then the QR fallback */ }
   }
   // Fallback: jsQR (robust on noisy/low-contrast QR).
   const code = jsQR(new Uint8ClampedArray(data), width, height);

@@ -6,6 +6,9 @@
 //     the amount signed through the x402Client the payment fetch wraps (not
 //     the catalog's list price); 0 or "off" turns it off; dailyLimitUsd is an
 //     opt-in rolling 24-hour total;
+//   - with a real @x402/core client, the request the adapter pays carries the
+//     payment @x402/fetch would send for the same 402, and the payment fetch
+//     is not used;
 //   - with a cap set and no x402Client, the caps hold to the amount the
 //     call's own 402 quotes, checked before the payment fetch runs: a quote
 //     over them is refused unpaid, one under them is paid and counted;
@@ -17,6 +20,10 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { x402Client } from "@x402/core/client";
+import { wrapFetchWithPayment } from "@x402/fetch";
+import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -27,6 +34,7 @@ const CLIENT_POW = Number(/^export const MAX_POW_DIFFICULTY = (\d+);$/m.exec(rea
 ok(CLIENT_DEFAULT > 0 && CLIENT_POW > 0, `agent402-client's defaults are read ($${CLIENT_DEFAULT} per call, ${CLIENT_POW}-bit proof of work)`);
 
 let difficulty = 60;
+let onPaid = () => {}; // hears each request that carries a payment
 const stub = createServer((req, res) => {
   const send = (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
   const u = new URL(req.url, "http://x");
@@ -41,11 +49,13 @@ const stub = createServer((req, res) => {
   }
   if (u.pathname === "/api/pow/challenge") return send(200, { challenge: "abc", difficulty, token: "tok" });
   if (u.pathname.startsWith("/api/paid/")) {
-    if (req.headers["x-payment"]) return send(200, { paid: true });
+    if (req.headers["x-payment"] || req.headers["payment-signature"]) { onPaid(req); return send(200, { paid: true }); }
     // Base USDC, 6 decimals; "unpriced" asks in an asset no table knows.
     const usd = { cheap: 1, dear: CLIENT_DEFAULT + 1, unpriced: 0.01 }[u.pathname.slice("/api/paid/".length)];
     const asset = u.pathname.endsWith("/unpriced") ? `0x${"2".repeat(40)}` : "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
-    return send(402, { x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453", asset, amount: String(Math.round(usd * 1e6)), payTo: `0x${"1".repeat(40)}`, maxTimeoutSeconds: 300 }] });
+    const required = { x402Version: 2, resource: { url: `${BASE}${u.pathname}` }, accepts: [{ scheme: "exact", network: "eip155:8453", asset, amount: String(Math.round(usd * 1e6)), payTo: `0x${"1".repeat(40)}`, maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2" } }] };
+    res.setHeader("PAYMENT-REQUIRED", Buffer.from(JSON.stringify(required)).toString("base64"));
+    return send(402, required);
   }
   if (u.pathname === "/api/pow-only") {
     const sol = String(req.headers["x-pow-solution"] || "");
@@ -68,6 +78,7 @@ try {
     ok(mod.DEFAULT_MAX_PER_CALL_USD === CLIENT_DEFAULT, `${name}: the default per-call ceiling is agent402-client's ($${mod.DEFAULT_MAX_PER_CALL_USD})`);
     ok(mod.MAX_POW_DIFFICULTY === CLIENT_POW, `${name}: the proof-of-work bound is agent402-client's (${mod.MAX_POW_DIFFICULTY})`);
     const sent = [];
+    onPaid = (req) => sent.push(req);
     // Stands in for @x402/core's x402Client: policies, then before-creation
     // hooks (an abort stops it), then after-creation hooks.
     const makeClient = () => {
@@ -93,7 +104,6 @@ try {
         const first = await fetch(url, init);
         if (first.status === 402) await client.createPaymentPayload(await first.json());
       }
-      sent.push(String(url));
       return fetch(url, { ...init, headers: { ...init.headers, "x-payment": "1" } });
     };
     const callOf = (opts) => {
@@ -116,7 +126,7 @@ try {
     e = await refusal(call({ slug: "dear", params: {} }));
     ok(e && e.code === "SPENDING_LIMIT" && e.limit === "maxPerCallUsd" && e.priceUsd === CLIENT_DEFAULT + 1 && sent.length === 0 && /maxPerCallUsd/.test(e.message),
       `${name}: a tool whose 402 asks $${CLIENT_DEFAULT + 1} is refused by the default ceiling, unpaid (${e?.message})`);
-    ok((await call({ slug: "cheap", params: {} }))?.paid === true && sent.length === 1, `${name}: control: a $1 tool is paid through the payment fetch`);
+    ok((await call({ slug: "cheap", params: {} }))?.paid === true && sent.length === 1, `${name}: control: a $1 tool is paid`);
     for (const off of [0, "0", "off", null]) {
       const before = sent.length;
       ok((await callOf({ maxPerCallUsd: off, x402Client: undefined })({ slug: "dear", params: {} }))?.paid === true && sent.length === before + 1, `${name}: maxPerCallUsd ${JSON.stringify(off)} turns the ceiling off (no x402Client needed)`);
@@ -129,6 +139,23 @@ try {
       e = await refusal(callOf({ maxPerCallUsd: "five" })({ slug: "dear", params: {} }));
     } finally { console.warn = origWarn; }
     ok(e?.limit === "maxPerCallUsd" && warned.some((w) => w.includes(name) && /keeping the default/.test(w)), `${name}: a malformed maxPerCallUsd keeps the default and warns`);
+
+    // The real SDK: the same 402 paid by @x402/fetch and by the adapter.
+    {
+      const real = new x402Client();
+      real.setSpendControls?.(false);
+      registerExactEvmScheme(real, { signer: privateKeyToAccount(generatePrivateKey()) });
+      const n = sent.length;
+      await wrapFetchWithPayment(fetch, real)(`${BASE}/api/paid/cheap`, { method: "POST", body: "{}" });
+      let fetchCalls = 0;
+      const r = await callOf({ x402Client: real, fetch: async () => { fetchCalls++; return new Response("{}"); } })({ slug: "cheap", params: {} });
+      const [sdk, ours] = sent.slice(n).map((q) => JSON.parse(Buffer.from(q.headers["payment-signature"] || "", "base64").toString("utf8")));
+      const { authorization: a, signature } = ours.payload;
+      const same = (p) => JSON.stringify({ ...p, payload: { ...Object.fromEntries(Object.keys(p.payload).sort().map((k) => [k, typeof p.payload[k]])), to: p.payload.authorization.to, value: p.payload.authorization.value } });
+      ok(r?.paid === true && fetchCalls === 0 && sent.length === n + 2 && same(sdk) === same(ours) && a.value === "1000000" && /^0x[0-9a-f]{130}$/.test(signature), `${name}: with a real x402Client the adapter sends the payment @x402/fetch sends, and the payment fetch is not used`);
+      e = await refusal(callOf({ x402Client: real })({ slug: "dear", params: {} }));
+      ok(e?.code === "SPENDING_LIMIT" && sent.length === n + 2, `${name}: a real x402Client is held to the ceiling (${e?.message})`);
+    }
 
     // Daily limit (opt-in): the call that would pass it is refused.
     const day = callOf({ dailyLimitUsd: 1.5 });
