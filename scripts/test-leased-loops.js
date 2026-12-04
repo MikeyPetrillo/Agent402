@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
+import { srcFiles } from "./lib/src-files.js";
 requireTestPg({ label: "test-leased-loops" });
 const sdb = await import("../src/state-db.js");
 
@@ -77,7 +78,7 @@ try {
   const { readdirSync } = await import("node:fs");
   const leasedCall = /\b(?:leased|withLease)\(\s*([`"][^`"]+[`"])\s*,\s*\{([^}]*)\}/g;
   let sites = 0;
-  const files = [...readdirSync(new URL("../src/", import.meta.url)).filter((x) => x.endsWith(".js") && x !== "state-db.js"),
+  const files = [...srcFiles().filter((x) => x.endsWith(".js") && x !== "state-db.js"),
     ...readdirSync(new URL("../src/tools/", import.meta.url)).filter((x) => x.endsWith(".js")).map((x) => `tools/${x}`)];
   for (const f of files) {
     const src = readFileSync(new URL("../src/" + f, import.meta.url), "utf8");

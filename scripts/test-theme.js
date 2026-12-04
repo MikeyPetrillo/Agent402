@@ -17,6 +17,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { ledgerShell, LEDGER_CSS } from "../src/ledger-chrome.js";
 import { readFileSync } from "node:fs";
+import { srcFiles } from "./lib/src-files.js";
 
 let passed = 0, failed = 0;
 const ok = (cond, msg) => {
@@ -121,7 +122,7 @@ ok(/\.rvz\{--s1:#3987e5/.test(revenueSrc), "the chart's dark series palette is t
   const LIGHT_GROUND = /background(?:-color)?:\s*var\(--(?:paper|card|card-zebra|milled-bg)\)/;
   const DARK_INK = /color:\s*var\(--on-panel(?:-soft|-muted|-dim|-faint)?\)/;
   const offenders = [];
-  for (const f of readdirSync(new URL("../src/", import.meta.url)).filter((n) => n.endsWith(".js"))) {
+  for (const f of srcFiles().filter((n) => n.endsWith(".js"))) {
     const src = readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
     for (const m of src.matchAll(/style="([^"]*)"/g)) {
       if (LIGHT_GROUND.test(m[1]) && DARK_INK.test(m[1])) offenders.push(`${f}: ${m[1].slice(0, 90)}`);

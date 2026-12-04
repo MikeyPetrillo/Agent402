@@ -6,6 +6,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { vatReport, quarterOf, quarterBounds, VAT_STANDARD_RATES, VAT_COUNTRIES } from "../src/vat-report.js";
 import { serverSource } from "./lib/server-source.js";
+import { srcFiles } from "./lib/src-files.js";
 
 let failed = 0;
 const ok = (c, m) => { if (c) console.log("ok - " + m); else { failed++; console.log("FAIL - " + m); } };
@@ -67,7 +68,7 @@ ok(/vatReport\(salesForBuyerCountries\(VAT_COUNTRIES, since, until\)\)/.test(ser
   const { readFileSync, readdirSync } = await import("node:fs");
   const files = ["credits.js", "checkout-tax.js", "vat-report.js", "human-checkout.js", "stripe-subscriptions.js"].map((f) => [f, readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8")]);
   const calls = files.filter(([, t]) => /ec\.europa\.eu\/taxation_customs|\bvies\b[^\n]{0,40}(?:fetch|rest-api|checkVat)|api\.service\.hmrc\.gov\.uk|check-vat-number/i.test(t)).map(([f]) => f);
-  ok(calls.length === 0 && readdirSync(new URL("../src/", import.meta.url)).every((f) => !/vies|hmrc/i.test(f)), `no checkout or tax module asks the EU's or the UK's own number check (${calls.join(", ") || "none"})`);
+  ok(calls.length === 0 && srcFiles().every((f) => !/vies|hmrc/i.test(f)), `no checkout or tax module asks the EU's or the UK's own number check (${calls.join(", ") || "none"})`);
   const credits = files[0][1];
   ok(/No second lookup is made when Stripe has not confirmed a number/.test(credits) && /rec\?\.taxIdStatus === "unverified" \? "consumer-unverified"/.test(credits), "the credits store says so where the status is decided, and an unconfirmed number reads consumer-unverified");
 }
