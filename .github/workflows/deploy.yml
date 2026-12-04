@@ -1472,7 +1472,7 @@ jobs:
         if: matrix.shard == 1
         run: node scripts/test-payment-guide.js
 
-      - name: Offline suites (50 scripts, one process each)
+      - name: Offline suites (51 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 6
 
   test-unit-a4:

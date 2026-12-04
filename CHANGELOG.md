@@ -21,8 +21,8 @@ Payments:
 
 ### 2026-12-05 (Weather page)
 Site:
-- `/weather` ranks up to 50 sites by weather risk in one call and lists the
-  weather tools, with three worked examples.
+- `/weather` shows what an agent can do with the weather tools, starting with
+  ranking up to 50 sites by weather risk in one call.
 
 ### 2026-12-05 (Answers with their data)
 Tools:

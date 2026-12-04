@@ -98,7 +98,7 @@ const ENTRIES = [
     date: "2026-12-05",
     title: "Weather page",
     items: [
-      "Site: `/weather` ranks up to 50 sites by weather risk in one call and lists the weather tools, with three worked examples.",
+      "Site: `/weather` shows what an agent can do with the weather tools, starting with ranking up to 50 sites by weather risk in one call.",
     ],
   },
   {
