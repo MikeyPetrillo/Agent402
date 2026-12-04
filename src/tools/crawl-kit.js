@@ -48,6 +48,7 @@ import { notChargedHere } from "../not-charged.js";
 // of our User-Agents (src/user-agents.js).
 import { SITE_CRAWL_UA, SITE_CRAWL_TOKEN } from "../user-agents.js";
 import { sitemapTexts, sitemapsDeclared } from "./sitemap-scan.js";
+import { ReadPages, encodeCrawlCursor, decodeCrawlCursor, CURSOR_MAX_CHARS, CURSOR_MAX_PAGES } from "./crawl-cursor.js";
 import { noteHostRequest } from "../seller-load.js"; // the request log /crawler describes
 export const CRAWL_USER_AGENT = SITE_CRAWL_UA;
 const ROBOTS_UA_PRODUCT = SITE_CRAWL_TOKEN;
@@ -592,8 +593,20 @@ async function* sitemapPages({ origin, robotsText, budget, hostPolicy, allowed, 
   }
 }
 
-async function siteCrawlRun(input) {
-  const startUrl = takeStartUrl(input.url);
+// The settings a cursor carries, so the next call needs only the start URL and
+// the cursor; a setting that call sends wins.
+const CURSOR_SETTINGS = ["limit", "maxDepth", "sameHost", "sitemapFirst", "includePatterns", "excludePatterns", "format", "maxCharsPerPage"];
+const isSent = (v) => v !== undefined && v !== null && v !== "";
+
+async function siteCrawlRun(sent) {
+  const startUrl = takeStartUrl(sent.url);
+  let resumed = null;
+  if (isSent(sent.cursor)) {
+    resumed = decodeCrawlCursor(sent.cursor, startUrl);
+    if (!resumed) throw bad('"cursor" is not one this tool returned for this start URL: send the "url" of the first call with the "cursor" it answered, unchanged');
+  }
+  const input = { ...sent };
+  if (resumed) for (const k of CURSOR_SETTINGS) if (!isSent(input[k])) input[k] = resumed.options[k];
   const limit = takeInt(input, "limit", { min: 1, max: CRAWL_MAX_LIMIT, def: CRAWL_DEFAULT_LIMIT });
   const maxDepth = takeInt(input, "maxDepth", { min: 0, max: CRAWL_MAX_DEPTH, def: CRAWL_DEFAULT_DEPTH });
   const sameHost = takeBool(input, "sameHost", true);
@@ -623,6 +636,8 @@ async function siteCrawlRun(input) {
     return robotsAllowsForToken(robotsGroups, ROBOTS_UA_PRODUCT, p.pathname + p.search);
   };
   const robotsAllowed = (u) => robotsVerdict(u).allowed;
+  // Pages read by this crawl's earlier calls and this one (src/tools/crawl-cursor.js).
+  const readPages = resumed ? resumed.read : new ReadPages();
   {
     const v = robotsVerdict(startUrl);
     if (!v.allowed) throw robotsStartRefusal(`${start.origin}/robots.txt`, v.matchedRule);
@@ -638,7 +653,7 @@ async function siteCrawlRun(input) {
   const pages = [];
   const skipped = { robots: 0, offsite: 0, unsafe: 0, limit: 0, depth: 0, pattern: 0, binary: 0, error: 0 };
   const seen = new Set([startUrl]);
-  const queue = [{ url: startUrl, depth: 0 }];
+  const queue = resumed ? [] : [{ url: startUrl, depth: 0 }];
   let attempts = 0; // fetch slots taken (pages + failed attempts), bounded by limit
   let startFailure = null;
   let timedOut = false;
@@ -646,6 +661,7 @@ async function siteCrawlRun(input) {
   const consider = (link, depth) => {
     if (seen.has(link)) return;
     seen.add(link);
+    if (readPages.has(link)) return;
     const h = new URL(link).hostname;
     if (isPrivateLiteral(h)) { skipped.unsafe++; return; }
     if (!hostPolicy(h)) { skipped.offsite++; return; }
@@ -678,8 +694,9 @@ async function siteCrawlRun(input) {
   const processOne = async ({ url, depth }) => {
     const r = await budgetedFetch(url, budget, { hostPolicy, maxBytes: CONFIG.CRAWL_PAGE_BYTES });
     const isStart = url === startUrl;
+    if (!r.ok && r.kind === "budget") { timedOut = true; queue.unshift({ url, depth }); seen.add(url); attempts--; return; }
+    readPages.add(url);
     if (!r.ok) {
-      if (r.kind === "budget") { timedOut = true; queue.unshift({ url, depth }); seen.add(url); attempts--; return; }
       if (isStart) { startFailure = r; return; }
       if (r.kind === "offsite") skipped.offsite++;
       else if (r.kind === "unsafe") skipped.unsafe++;
@@ -688,7 +705,7 @@ async function siteCrawlRun(input) {
       else skipped.error++;
       return;
     }
-    if (r.finalUrl !== url) seen.add(r.finalUrl);
+    if (r.finalUrl !== url) { seen.add(r.finalUrl); readPages.add(r.finalUrl); }
     let title = null;
     let content = "";
     let links = [];
@@ -717,8 +734,14 @@ async function siteCrawlRun(input) {
 
   // Pool of CRAWL_CONCURRENCY workers over the BFS queue. The start URL runs
   // alone first so a dead start answers 422 before anything else is spent.
-  attempts++;
-  await processOne(queue.shift());
+  if (resumed) {
+    if (sitemapFirst) await queueSitemapPages();
+    for (const item of resumed.queue) { const u = normalizeUrl(item.url, start.origin); if (u) consider(u, item.depth); }
+    if (!queue.length) throw bad("No page is left to read: every page in the cursor is ruled out by this call's settings or the site's robots.txt", 422);
+  } else {
+    attempts++;
+    await processOne(queue.shift());
+  }
   if (startFailure) {
     const f = startFailure;
     if (f.kind === "http") throw bad(f.status >= 500 ? `Start URL returned HTTP ${f.status} - upstream issue, try again later` : `Start URL returned HTTP ${f.status} - check the URL is correct and publicly reachable`, f.status >= 500 ? 502 : 422);
@@ -729,11 +752,14 @@ async function siteCrawlRun(input) {
     if (f.kind === "toolarge") throw bad("Start URL document exceeds the size cap", 422);
     throw bad("Could not connect to the start URL", 422);
   }
-  if (timedOut) throw bad("Time budget exhausted before the start URL was read", 504);
+  if (timedOut && !resumed) throw bad("Time budget exhausted before the start URL was read", 504);
 
   const inflight = new Set();
+  // A resumed call has no start page to count on, so past its limit it tries
+  // one page at a time, up to the most any call reads, until one is read.
+  const mayTry = () => attempts < limit || Boolean(resumed && !pages.length && !inflight.size && attempts < CRAWL_MAX_LIMIT);
   for (;;) {
-    while (!timedOut && inflight.size < CONFIG.CRAWL_CONCURRENCY && queue.length && attempts < limit && budget.canFetch()) {
+    while (!timedOut && inflight.size < CONFIG.CRAWL_CONCURRENCY && queue.length && mayTry() && budget.canFetch()) {
       const item = queue.shift();
       attempts++;
       const p = processOne(item).catch(() => { skipped.error++; });
@@ -749,8 +775,12 @@ async function siteCrawlRun(input) {
   const truncated = timedOut || (attempts >= limit && leftover > 0) || budget.exhausted;
   if (!pages.length) {
     // Nothing delivered: never a paid empty answer.
-    throw bad(timedOut ? "Budget exhausted before any page was read" : "No page could be read", timedOut ? 504 : 422);
+    throw bad(timedOut ? "Budget exhausted before any page was read" : `No page could be read${resumed && leftover ? '. To go on past these pages, send the same cursor with "excludePatterns" naming them' : ""}`, timedOut ? 504 : 422);
   }
+  const next = encodeCrawlCursor({
+    startUrl, queue, read: readPages,
+    options: { limit, maxDepth, sameHost, sitemapFirst, includePatterns, excludePatterns, format, maxCharsPerPage: maxChars },
+  });
 
   return markUntrusted({
     url: startUrl,
@@ -760,6 +790,7 @@ async function siteCrawlRun(input) {
     skipped,
     truncated,
     queued: leftover,
+    ...(next ? { cursor: next.cursor, cursorPages: next.queued } : {}),
     ...(sitemap ? { sitemap } : {}),
     robotsTxt: robotsGroups ? "honoured" : "not readable",
     fetches: budget.fetches,
@@ -820,7 +851,7 @@ export const CRAWL_TOOLS = [
     category: "web",
     price: "$0.02",
     description:
-      `Crawl a website breadth-first from a start URL over its internal links and return each page as clean markdown (or plain text) with title, HTTP status, depth and internal links. Honors robots.txt for Agent402Bot, follows redirects within the site only, skips binaries, supports include/exclude substring patterns and, with sitemapFirst, takes pages from the site's sitemap before links. Hard budgets: up to 20 pages, depth 2, 3 concurrent fetches, 8 s per page, 25 s and ${CONFIG.CRAWL_TOTAL_BYTES / 1024 / 1024} MB total; a partial crawl is returned with truncated:true. Page content is marked as untrusted external data.`,
+      `Crawl a website breadth-first from a start URL over its internal links and return each page as clean markdown (or plain text) with title, HTTP status, depth and internal links. Honors robots.txt for Agent402Bot, follows redirects within the site only, skips binaries, supports include/exclude substring patterns and, with sitemapFirst, takes pages from the site's sitemap before links. Hard budgets: up to 20 pages, depth 2, 3 concurrent fetches, 8 s per page, 25 s and ${CONFIG.CRAWL_TOTAL_BYTES / 1024 / 1024} MB total; a partial crawl is returned with truncated:true and, while pages are left, a cursor the next call continues from at the same price. Page content is marked as untrusted external data.`,
     tags: ["web", "crawl", "scrape", "markdown", "pages", "site", "spider", "robots"],
     discovery: {
       bodyType: "json",
@@ -836,10 +867,15 @@ export const CRAWL_TOOLS = [
           excludePatterns: { type: "array", items: { type: "string" }, description: "Links whose URL contains any of these substrings are not followed (max 20)" },
           format: { type: "string", enum: ["markdown", "text"], description: "Page content format (default markdown)" },
           maxCharsPerPage: { type: "integer", description: "Cap on content characters per page, 200-20000 (default 8000)" },
+          cursor: { type: "string", maxLength: CURSOR_MAX_CHARS, description: "The cursor an earlier call returned for the same url: this call reads the next pages, with that call's settings unless you send others. Nothing is stored, and each call is charged on its own" },
         },
         required: ["url"],
       },
       output: {
+        optional: {
+          cursor: { type: "string", maxLength: CURSOR_MAX_CHARS, description: "Present while pages are left to read: send it with the same url to go on from here, up to " + CURSOR_MAX_PAGES + " pages in all" },
+          cursorPages: { type: "integer", description: "How many queued pages the cursor holds" },
+        },
         example: {
           url: "https://agent402.tools/",
           format: "markdown",
