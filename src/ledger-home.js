@@ -13,7 +13,7 @@ import { ledgerShell, ledgerFooterCompact, esc, decideLive, sectionMeta, fmtNum,
 import { whyHomeClaims, WHY_POINTS } from "./why.js";
 import { decideConfig } from "./decide/config.js";
 import { toolList, priceWords } from "./pages.js";
-import { weatherJobs, WEATHER_PATH } from "./weather-page.js";
+import { weatherJobs, weatherLead, WEATHER_LEAD_HEADING, WEATHER_PATH } from "./weather-page.js";
 import { paidCallFigure, paidCallScript, PAID_CALL_CSS } from "./paid-call-figure.js";
 import { RAILS, RAILS_SHORT } from "./rails.js";
 import { CAIP2_NAMES } from "./stats.js";
@@ -302,14 +302,16 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   const rowStyle = 'style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;border-bottom:1px solid rgba(255,255,255,.07);text-decoration:none;color:var(--on-panel-soft);"';
   const priceStyle = 'style="color:var(--accent-lit);white-space:nowrap;"';
 
-  // The featured product: its jobs with the price of each, linking to /weather.
-  const wxJobs = weatherJobs(catalog);
-  const weatherCardHtml = wxJobs.length ? `<div class="hm-card hm-door hm-door-people" id="hm-weather">
-      <h2 class="hm-h2" style="font-size:var(--fs-2xl);">Weather your agent can plan with.</h2>
+  // The featured product: many sites ranked by weather risk in one call, then the other jobs on /weather, each with its price.
+  const wxLead = weatherLead(catalog);
+  const [wxFirst, ...wxRest] = weatherJobs(catalog);
+  const wxRows = wxLead && wxFirst ? [{ id: wxFirst.id, h: `Up to ${wxLead.maxSites} sites`, price: wxLead.price }, ...wxRest] : [];
+  const weatherCardHtml = wxRows.length ? `<div class="hm-card hm-door hm-door-people" id="hm-weather">
+      <h2 class="hm-h2" style="font-size:var(--fs-2xl);">${esc(WEATHER_LEAD_HEADING)}.</h2>
       <div class="hm-ptable" style="font-family:var(--font-mono);display:flex;flex-direction:column;border:1px solid var(--hairline);border-radius:var(--radius);overflow:hidden;font-size:var(--fs-sm);">
-        ${wxJobs.map((j, i) => `<a href="${WEATHER_PATH}#${esc(j.id)}" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;${i < wxJobs.length - 1 ? "border-bottom:1px solid var(--hairline);" : ""}text-decoration:none;color:var(--ink);"><span>${esc(j.h)}</span><span style="color:var(--accent);white-space:nowrap;">${esc(j.price)}</span></a>`).join("\n        ")}
+        ${wxRows.map((j, i) => `<a href="${WEATHER_PATH}#${esc(j.id)}" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;${i < wxRows.length - 1 ? "border-bottom:1px solid var(--hairline);" : ""}text-decoration:none;color:var(--ink);"><span>${esc(j.h)}</span><span style="color:var(--accent);white-space:nowrap;">${esc(j.price)}</span></a>`).join("\n        ")}
       </div>
-      <div class="hm-door-act"><a class="btn btn-secondary btn-sm" href="${WEATHER_PATH}">See the weather tools</a></div>
+      <div class="hm-door-act"><a class="btn btn-secondary btn-sm" href="${WEATHER_PATH}">Rank your sites</a></div>
     </div>` : "";
 
   const body = `

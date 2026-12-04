@@ -39,6 +39,7 @@ for (const j of jobs) {
   ok(Math.abs(Number(j.price.slice(1)) - j.calls.reduce((n, c) => n + c.usd, 0)) < 1e-9, `${j.id}: the price is the sum of its calls (${j.price})`);
 }
 const quoted = jobs[0].calls[0];
+ok(quoted.slug === P.WEATHER_LEAD_SLUG, "the first job opens with the lead tool");
 ok(quoted.usd > Number(quoted.tool.price.slice(1)), "a tool priced by input is priced for the sites the request names");
 
 const html = P.weatherPage("https://agent402.tools", catalog, { mpp: true, connector: false });
@@ -50,8 +51,11 @@ for (const t of P.weatherTools(catalog)) {
 ok(html.includes('href="https://open-meteo.com/"') && html.includes('href="https://creativecommons.org/licenses/by/4.0/"') && html.includes(esc(COPERNICUS_DISCLAIMER)), "the source and its license are linked, with the Copernicus disclaimer");
 ok(!/weather-market|kalshi|\bbets?\b|betting|wager/i.test(html), "no market or betting tool is on the page");
 
+ok(new RegExp(`<a class="btn btn-primary" href="/tools/${P.WEATHER_LEAD_SLUG}"`).test(html), "the page's primary action is the lead tool");
+
 const home = ledgerHomePage("https://agent402.tools", catalog, {}, {}, []);
 ok(jobs.every((j) => home.includes(`href="/weather#${j.id}"`) && html.includes(`id="${j.id}"`)), "the home card links each job on the page");
+ok(home.includes(P.WEATHER_LEAD_HEADING) && home.includes(P.weatherLead(catalog).price), "the home card leads with the same use and its catalog price");
 ok(!ledgerHomePage("https://agent402.tools", {}, {}, {}, []).includes('id="hm-weather"'), "a catalog without the tools shows no home card");
 
 console.log(`\n${pass} passed, ${fail} failed`);

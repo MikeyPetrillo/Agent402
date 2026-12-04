@@ -1,5 +1,5 @@
-// /weather: the weather tools in one place, for someone building an agent:
-// three jobs with their requests, the ways to call, every tool with its price,
+// /weather: the weather tools in one place, for someone building an agent. It
+// leads with WEATHER_LEAD_SLUG (many sites ranked in one call), then three jobs with their requests, the ways to call, every tool with its price,
 // the data credit and the limits.
 //
 // Prices, names, one-line descriptions and counts are read from the catalog.
@@ -22,16 +22,20 @@ import { creditsConnectorOn } from "./credits-sales.js";
 import { START_APPS_PATH, START_WALLET_PATH } from "./next-step-copy.js";
 import { failedCallFootnote } from "./settlement-footnote.js";
 import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, OPEN_METEO_SITE_URL, CC_BY_4_URL } from "./data-attribution.js";
+import { WEATHER_RISK_MAX_SITES } from "./tools/bundle-kit.js";
 import { CLIMATE_REPORT_DISCLAIMER } from "./tools/weather-report-kit.js";
 
 export const WEATHER_PATH = "/weather";
+/** The tool the page and the home card lead with; its job is the first one. */
+export const WEATHER_LEAD_SLUG = "weather-risk-brief";
+export const WEATHER_LEAD_HEADING = "Rank your sites by weather risk";
 
 export const WEATHER_GROUPS = [
+  { id: "risk", h: "Site risk and climate", slugs: ["weather-risk-brief", "climate-risk-report", "climate-projection", "elevation-profile"] },
   { id: "forecast", h: "Now and next", slugs: ["weather-current", "weather-hourly", "weather-daily", "weather-forecast", "weather-alerts", "seasonal-outlook"] },
   { id: "plan", h: "Check a plan", slugs: ["weather-window", "weather-thresholds", "weather-probability", "forecast-skill", "forecast-accuracy"] },
   { id: "history", h: "Past weather", slugs: ["weather-history", "weather-anomaly", "degree-days"] },
   { id: "air-water", h: "Air, sea and rivers", slugs: ["weather-air-quality", "air-quality-forecast", "marine-forecast", "flood-outlook"] },
-  { id: "risk", h: "Site risk and climate", slugs: ["weather-risk-brief", "climate-risk-report", "climate-projection", "elevation-profile"] },
   { id: "energy", h: "Solar and wind", slugs: ["solar-forecast", "solar-history", "wind-power-forecast"] },
   { id: "packs", h: "Several tools in one call", slugs: ["skill-weather-brief", "skill-energy-weather", "skill-marine-weather"] },
   { id: "calc", h: "Places and calculators", slugs: ["place-lookup", "sun-times", "heat-index-calc", "aqi-calc", "degree-days-calc", "wmo-weather-code"] },
@@ -47,7 +51,7 @@ export const WEATHER_JOBS = [
     id: "delivery", h: "Delivery planner",
     ask: "Which depot has the roughest week ahead, and when can the Denver crew load without rain?",
     calls: [
-      { slug: "weather-risk-brief", input: { sites: [{ place: "Denver" }, { place: "Chicago" }, { place: "Houston" }] }, says: "ranks the depots by a 0 to 100 risk score, with the frost, gust, rain and snow flags behind it." },
+      { slug: "weather-risk-brief", input: { sites: [{ place: "Denver" }, { place: "Chicago" }, { place: "Houston" }] }, says: "scores each depot 0 to 100 from the signals present in the week ahead, names them, and ranks the depots." },
       { slug: "weather-window", input: { place: "Denver", days: 7, minHours: 4, maxPrecipProbability: 20 }, says: "lists the daylight stretches of four hours or more with a rain chance of 20% or less." },
     ],
   },
@@ -60,7 +64,7 @@ export const WEATHER_JOBS = [
     ],
   },
   {
-    id: "property", h: "Insurance or property check",
+    id: "property", h: "Property check",
     ask: "What was the weather at this property in the first week of June 2025, and what are its flood and climate figures?",
     calls: [
       { slug: "weather-history", input: { lat: 29.76, lon: -95.37, start: "2025-06-01", end: "2025-06-07" }, says: "gives each day's high, low, rain and wind at the point." },
@@ -93,6 +97,12 @@ export function weatherJobs(catalog) {
   });
 }
 
+/** The lead tool as this catalog serves it, with its price in words, or null. */
+export function weatherLead(catalog) {
+  const tool = bySlugOf(catalog).get(WEATHER_LEAD_SLUG);
+  return tool ? { tool, price: priceWords(tool).short, maxSites: WEATHER_RISK_MAX_SITES } : null;
+}
+
 /** The lowest price among the listed tools, as the catalog states it. */
 export function weatherFloor(catalog) {
   const nums = weatherTools(catalog).map((t) => usdOf(t.price)).filter((n) => n > 0);
@@ -123,8 +133,9 @@ export function weatherPage(baseUrl, catalog, { mpp = mppMethodsSummary().enable
   const bySlug = new Map(tools.map((t) => [t.slug, t]));
   const jobs = weatherJobs(catalog);
   const floor = weatherFloor(catalog);
+  const lead = weatherLead(catalog);
   const title = "Weather tools for AI agents, paid per call";
-  const description = `${tools.length} weather tools an AI agent can call: forecasts, history, air quality, alerts, flood and climate risk. From ${floor} a call, no API key.`;
+  const description = `Rank up to ${WEATHER_RISK_MAX_SITES} sites by weather risk in one call, then ask about forecasts, history, air quality and climate. ${tools.length} tools, from ${floor} a call.`;
   const install = mcpInstallHints(baseUrl);
   const toolHref = (t) => (t.slug.startsWith("skill-") ? `/skills/${t.slug.slice(6)}` : `/tools/${t.slug}`);
 
@@ -192,9 +203,9 @@ export function weatherPage(baseUrl, catalog, { mpp = mppMethodsSummary().enable
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
     ${crumbs.nav}
-    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.98;margin:0 0 18px;color:var(--ink);text-wrap:balance;">Weather tools for agents</h1>
-    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 22px;">${tools.length} tools for what the weather is now, whether a plan holds, what happened on a past day and how exposed a site is. From ${esc(floor)} a call over x402${mpp ? " or MPP" : ""}, with no API key.</p>
-    <div style="display:flex;gap:11px;flex-wrap:wrap;"><a class="btn btn-primary" href="/start">Add to your agent</a><a class="btn btn-secondary" href="#tools">See the tools</a></div>
+    <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.98;margin:0 0 18px;color:var(--ink);text-wrap:balance;">${lead ? esc(WEATHER_LEAD_HEADING) : "Weather tools for agents"}</h1>
+    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 22px;">${lead ? `One call to ${code(lead.tool.slug)} reads the week ahead for up to ${lead.maxSites} sites, scores each 0 to 100 from the signals present (frost, heat, gusts, rain, snow, poor air) and ranks them, ${esc(lead.price)}. ` : ""}Other weather tools answer one question at a time, from ${esc(floor)}. Pay per call over x402${mpp ? " or MPP" : ""}, with no API key.</p>
+    <div style="display:flex;gap:11px;flex-wrap:wrap;">${lead ? `<a class="btn btn-primary" href="${toolHref(lead.tool)}">Rank your sites</a>` : ""}<a class="btn btn-secondary" href="#tools">See the tools</a></div>
     <p style="font-size:var(--fs-sm);color:var(--muted);margin:22px 0 0;"><a href="${OPEN_METEO_SITE_URL}" rel="noopener" ${A}>Weather data by Open-Meteo.com</a> (<a href="${CC_BY_4_URL}" rel="noopener license" ${A}>CC BY 4.0</a>)</p>
   </div>
 </header>
