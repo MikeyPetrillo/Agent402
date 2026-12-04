@@ -19,6 +19,11 @@ Payments:
 - On a server that sets `CREDITS_PERSONAL_US=on` while it sells credits, buyers
   in the US with a card issued there can buy credits for personal use.
 
+### 2026-12-05 (Weather page)
+Site:
+- `/weather` ranks up to 50 sites by weather risk in one call and lists the
+  weather tools, with three worked examples.
+
 ### 2026-12-05 (Answers with their data)
 Tools:
 - When a data source answers without its data, 40 tools, among them

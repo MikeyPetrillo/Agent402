@@ -96,6 +96,13 @@ const ENTRIES = [
   },
   {
     date: "2026-12-05",
+    title: "Weather page",
+    items: [
+      "Site: `/weather` ranks up to 50 sites by weather risk in one call and lists the weather tools, with three worked examples.",
+    ],
+  },
+  {
+    date: "2026-12-05",
     title: "Answers with their data",
     items: [
       "Tools: When a data source answers without its data, 40 tools, among them `weather-alerts`, `vehicle-recalls`, `wallet-balance` and `whois`, return an uncharged 502 instead of an empty or zero result.",
