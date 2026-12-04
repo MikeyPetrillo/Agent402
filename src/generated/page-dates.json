@@ -22,9 +22,9 @@
     "src/index-tools-page.js": "2026-11-30",
     "src/integration-pages.js": "2026-12-04",
     "src/learn.js": "2026-12-04",
-    "src/ledger-catalog.js": "2026-12-03",
+    "src/ledger-catalog.js": "2026-12-04",
     "src/ledger-docs.js": "2026-12-04",
-    "src/ledger-home.js": "2026-12-02",
+    "src/ledger-home.js": "2026-12-04",
     "src/ledger-integrations.js": "2026-12-04",
     "src/ledger-leaderboard.js": "2026-12-03",
     "src/ledger-pricing.js": "2026-12-03",
@@ -291,6 +291,7 @@
     "src/tools/xml-dom-ops.js": "2026-11-22",
     "src/transparency.js": "2026-11-30",
     "src/trust-page.js": "2026-12-03",
+    "src/weather-page.js": "2026-12-04",
     "src/webhooks.js": "2026-12-03",
     "src/what-is-mpp.js": "2026-12-03",
     "src/what-is-x402.js": "2026-12-03",
@@ -469,7 +470,7 @@
     },
     "/guides/weather-for-agents": {
       "published": "2026-12-02",
-      "modified": "2026-12-02"
+      "modified": "2026-12-04"
     },
     "/guides/why-many-chains": {
       "published": "2026-11-23",

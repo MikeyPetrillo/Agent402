@@ -1673,7 +1673,7 @@ or a place name, and every answer names its source and credits it.
 
 [\`weather-probability\`](/tools/weather-probability) ({{price:weather-probability}}) counts up to 82 ensemble
 members and returns the share past your threshold or inside your bracket: the
-chance of frost, of 20 mm of rain, of a high above a market's strike.
+chance of frost, of 20 mm of rain, of a high above your limit.
 [\`forecast-skill\`](/tools/forecast-skill) ({{price:forecast-skill}}) shows how the forecast for one date
 moved across the last seven runs, which says how settled it is.
 
