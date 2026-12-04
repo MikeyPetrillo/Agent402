@@ -530,7 +530,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (48 scripts, one process each)
+# @step 2: Offline suites (49 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -618,6 +618,8 @@ t node scripts/test-judge-kit.js
 t node scripts/test-loop-gate.js
 # Judgment backends: order, the private-table bound on Luna, one answer shape per route, /v1/decisions wire (offline, stubbed)
 t node scripts/test-judge-luna.js
+# OpenAI's models over OpenRouter with OpenAI's own API as the fallback: same answers and errors, what is retried, what never is (offline, stubbed)
+t node scripts/test-openai-upstream.js
 # Judge timing: p50 and p95 per backend read and per walk, outcomes and fallbacks, on the operator view and an hourly log line (offline)
 t node scripts/test-judge-timing.js
 # The returning-wallet price: settings, routes never discounted, price math, the payment signer decides (never the hint), settle check, bounded ledger read (offline)

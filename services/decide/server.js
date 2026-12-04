@@ -21,7 +21,8 @@ import { ToolIndex } from "./tool-index.js";
 import { PgToolStore, MemoryToolStore } from "./tool-store.js";
 import { migrate } from "./migrations.js";
 import { syncIndex, loadIndex } from "./sync.js";
-import { embedTexts, embedBudgetStatus } from "./embed.js";
+import { embedTexts, embedBudgetStatus, EMBED_MODEL } from "./embed.js";
+import { companyOfModel } from "../../src/provider-regions.js";
 import { decideConfig } from "../../src/decide/config.js";
 import { makeLlm, judgeText, plannerVersion } from "./llm.js";
 import { planShape } from "../../src/decide/plan-shape.js";
@@ -64,7 +65,12 @@ export async function decide(body, { now = Date.now(), fresh = false } = {}) {
   const late = () => Object.assign(new Error("decision deadline passed"), { statusCode: 503 });
   if (Date.now() >= callerDeadline) throw late();
   const cfg = decideConfig();
-  const key = cacheKeyFor(input.task, input.constraints, input.depth);
+  // Companies whose models the caller's place is not served (the main app
+  // names them): the plan is made without them and kept apart from the others.
+  const avoid = ["openai", "anthropic"].filter((c) => Array.isArray(body?.avoidModelsOf) && body.avoidModelsOf.includes(c));
+  const usable = (model) => !avoid.includes(companyOfModel(model));
+  const models = [cfg.model, cfg.modelFallback];
+  const key = cacheKeyFor(input.task, input.constraints, input.depth) + avoid.map((c) => `:${c}`).join("");
   let result = fresh ? null : state.cache.get(key, now);
   let cached = false;
   const meter = [];
@@ -73,16 +79,17 @@ export async function decide(body, { now = Date.now(), fresh = false } = {}) {
     result = { ...structuredClone(result), decisionId: newDecisionId() };
     cached = true;
   } else {
+    const llm = state.llm || (state.llm = makeLlm({ models }));
     result = await state.gate.run(() => Date.now() >= callerDeadline - 500 ? Promise.reject(late()) : buildDecision(input, {
       index: state.index,
-      embed: (t, o) => embedTexts(t, o),
+      embed: (t, o) => (usable(EMBED_MODEL) ? embedTexts(t, o) : Promise.reject(new Error("the embedding model is not served where the caller is"))),
       meter,
-      llm: state.llm || (state.llm = makeLlm({ models: [cfg.model, cfg.modelFallback] })),
+      llm: avoid.length ? { call: (s, u, o = {}) => llm.call(s, u, { ...o, only: (o.only || models).filter(usable) }) } : llm,
       judge: (state.jev || (state.jev = makeJevJudge())).judge,
       choose: (t, items, o) => state.jev.choose(t, items, { ...o, textOf: judgeText }),
       checkParams: (t, items, o) => state.jev.checkParams(t, items, { ...o, textOf: judgeText }),
       reliability: (id) => state.reliability.get(id),
-      cfg, now,
+      cfg: usable(cfg.modelFallback) ? cfg : { ...cfg, modelFallback: "" }, now,
       deadline: Math.min(now + cfg.budgetMs[input.depth], callerDeadline - 500),
     }));
     if (!result.partial) state.cache.set(key, result, now);
@@ -227,7 +234,7 @@ export const routes = {
     const b = await readJson(req);
     const saved = await state.decisions.get(String(b.decisionId || ""));
     if (!saved?.result?.task) throw Object.assign(new Error("unknown decision"), { statusCode: 404 });
-    return decide({ task: saved.result.task, constraints: saved.constraints || {}, depth: saved.result.depth, payer: b.payer, rail: b.rail, priceUsd: b.priceUsd, synthetic: b.synthetic === true, deadlineAt: b.deadlineAt }, { fresh: true });
+    return decide({ task: saved.result.task, constraints: saved.constraints || {}, depth: saved.result.depth, payer: b.payer, rail: b.rail, priceUsd: b.priceUsd, synthetic: b.synthetic === true, avoidModelsOf: b.avoidModelsOf, deadlineAt: b.deadlineAt }, { fresh: true });
   },
   "POST /internal/decision": async (req) => {
     const b = await readJson(req);

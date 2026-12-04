@@ -50,6 +50,8 @@ setMergeCacheSize(2000);
 import { countTokens as countEmbeddingTokens, setMergeCacheSize as setEmbeddingMergeCacheSize } from "gpt-tokenizer/model/text-embedding-3-small";
 setEmbeddingMergeCacheSize(2000); // separate encoder instance, same retention hazard
 import { redactSecrets } from "./redact.js";
+import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
+import { allowedModels, assertModelHere, modelHere, modelBlockedHere } from "../provider-regions.js";
 import { payerFromRequest, paymentHeaderOf } from "../payer.js";
 // Settle-failure breaker: every gateway handler consults it FIRST (see the
 // module header) - refuses before any upstream call, arms the outcome listener.
@@ -220,6 +222,7 @@ export const TIERS = {
   // self-correcting 400s and /v1/models lead with the cheapest home.
   "v1-chat-nano": {
     defaultModel: "openai/gpt-6-luna", // 2026-09-24: gpt-6-luna (live call at a 64-token budget, effort low, answered cleanly). Before that gpt-5.6-luna; gpt-4.1-nano retires 2026-10-23 (OpenAI deprecations, read 2026-08-28); luna is its named successor. served when the caller names no model (2026-08-28: 82 refusals in 30 days for a missing "model")
+    defaultsElsewhere: ["google/gemini-3.1-flash-lite"], // the default where the default's company does not serve (defaultModelFor)
     route: "POST /v1/nano/chat/completions",
     price: 0.003,
     // The settlement is a material share of this price: the clamp holds the
@@ -276,6 +279,7 @@ export const TIERS = {
     // is served by the Gemini wire's base default, which does (defaultModelFor).
     defaultModelCompat: "google/gemini-3.5-flash-lite",
     reasoningDefault: "lowest", // budget tier: lowest non-none effort on default-on reasoning models
+    defaultsElsewhere: ["google/gemini-3.5-flash-lite"],
     route: "POST /v1/chat/completions",
     price: 0.02,
     maxInputChars: 32_000,
@@ -334,6 +338,7 @@ export const TIERS = {
     // is served by the Gemini wire's pro default, which does (defaultModelFor).
     defaultModelCompat: "google/gemini-3.6-flash",
     reasoningDefault: "low", // real reasoning, but never medium/high by default under a 4k cap
+    defaultsElsewhere: ["google/gemini-3.6-flash"],
     route: "POST /v1/pro/chat/completions",
     price: 0.10,
     maxInputChars: 48_000,
@@ -399,6 +404,7 @@ export const TIERS = {
   "v1-chat-premium": {
     defaultModel: "anthropic/claude-opus-5.5", // 2026-11-12: Opus 5.5 (listed below Opus 5, which stays admitted by the claude-opus prefix); served when the caller names no model (2026-08-28: 82 refusals in 30 days for a missing "model")
     reasoningDefault: "model", // premium buyers bought depth; 8k cap leaves room for the model default
+    defaultsElsewhere: ["google/gemini-3.1-pro-preview"],
     route: "POST /v1/premium/chat/completions",
     price: 0.50,
     // Raised from 64k -> 200k chars (2026-08-11) for genuine long-context use
@@ -567,6 +573,7 @@ TIERS["v1-chat-metered"] = {
   // 400 (defaultModelFor). A caller naming either model gets that model.
   defaultModel: "anthropic/claude-haiku-5.5", // served when the caller names no model (quoted like any explicit model)
   defaultModelCompat: "anthropic/claude-haiku-4.5",
+  defaultsElsewhere: ["google/gemini-3.5-flash-lite"],
   metered: true,
   reasoningDefault: "lowest", // the buyer pays for reasoning tokens: default to the cheapest effort, opt up explicitly
   route: "POST /v1/metered/chat/completions",
@@ -943,7 +950,7 @@ export function failoverChain(model, tierSlug, { fallback = true } = {}) {
   if (!fallback) return [model];
   const succ = successorsOf(model).find((m) => m !== model && tierAllows(tierSlug, m));
   const head = succ ? [model, succ] : [model];
-  return [...head, ...((TIERS[tierSlug] && TIERS[tierSlug].fallbacks) || []).filter((m) => !head.includes(m))];
+  return allowedModels([...head, ...((TIERS[tierSlug] && TIERS[tierSlug].fallbacks) || []).filter((m) => !head.includes(m))]);
 }
 
 /** Ids in the direct upstream's model map (DIRECT_UPSTREAM_MODELS) that can
@@ -1344,6 +1351,23 @@ export function adaptiveOnlyClaude(model) {
  *  wire builds ONE ctx and passes the same object here and to
  *  refuseUnsupportedParams, so the two can never read the request apart. */
 export function defaultModelFor(tier, ctx = {}) {
+  const model = tierDefaultFor(tier, ctx);
+  // In a place the default's company does not serve, the tier's own stand-in
+  // from another company, at the same price (src/provider-regions.js).
+  return model && modelBlockedHere(model) ? modelHere(model, ...(tier.defaultsElsewhere || [])) : model;
+}
+/** The effort a buyer set, on a model that stood in for `usual` (the one this
+ *  call gets elsewhere): the nearest one the stand-in takes, so a call that
+ *  names no model is never refused for it; undefined where it takes none. Any
+ *  other model: as sent. */
+export function effortOnDefault(effort, model, usual) {
+  if (effort === undefined || model === usual || !modelBlockedHere(usual)) return effort;
+  const takes = reasoningProfile(model)?.efforts || [];
+  if (takes.includes(effort)) return effort;
+  const at = takes.filter((e) => REASONING_EFFORTS.indexOf(e) <= REASONING_EFFORTS.indexOf(effort));
+  return at[at.length - 1] ?? takes[0];
+}
+function tierDefaultFor(tier, ctx) {
   if (!tier?.defaultModel) return null;
   if (!tier.defaultModelCompat) return tier.defaultModel;
   const sampling = Object.values(ctx.sampling || {}).some((v) => v !== undefined);
@@ -2293,6 +2317,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   modelFallbackPref(input); // shape-validate before payment; read again at serve time
 
   let model = canonicalModel(input.model);
+  let usualModel = null; // the model a call that names none gets where every company serves
   const substituted = substitutedFrom(input.model);
   // Locked-model tiers (the stealth tier): the route IS the model. A buyer
   // sending a different model gets a self-explaining 400 naming where that
@@ -2321,7 +2346,9 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
     if (!AUTO_QUALITIES.includes(quality)) {
       throw bad(`"quality" must be one of: ${AUTO_QUALITIES.join(", ")} (default balanced)`);
     }
-    model = AUTO_RANKINGS[quality][classifyPrompt(input.messages)][0];
+    const ranked = AUTO_RANKINGS[quality][classifyPrompt(input.messages)];
+    model = allowedModels(ranked)[0];
+    usualModel = ranked[0];
   } else if (tier.router === true && input.quality !== undefined) {
     throw bad('"quality" applies only when the gateway picks the model - omit "model" (or send "auto") to use it');
   }
@@ -2333,6 +2360,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
     // serve the tier default, never refuse a missing model (2026-08-28)
     model = defaultModelFor(tier, paramCtx);
     defaultedModel = model;
+    usualModel = tier.defaultModel;
   }
   if (model) model = aliasModelFor(input.model, model, { ...paramCtx, effort: input.reasoning?.effort ?? input.reasoning_effort });
   if (!model) throw bad('"model" is required (e.g. "openai/gpt-6-luna" or "gpt-6-luna")');
@@ -2364,6 +2392,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   // The metered route takes any id under its vendor prefixes; one the live
   // list does not carry is refused here (and before payment, server.js).
   refuseUnlistedMeteredModel(tier, model);
+  assertModelHere(model);
 
   const messages = input.messages;
   if (!Array.isArray(messages) || messages.length === 0) throw bad('"messages" must be a non-empty array of {role, content} objects');
@@ -2419,6 +2448,7 @@ export function validateRequest(input, tierSlug, { clamp = true } = {}) {
   refuseUnsupportedParams(model, paramCtx);
   // Buyer reasoning preference (changes the answer -> normalized body).
   const reasoning = validateReasoning(input, tier);
+  if (usualModel && reasoning?.effort !== undefined) reasoning.effort = effortOnDefault(reasoning.effort, model, usualModel);
   if (reasoning !== undefined) body.reasoning = reasoning;
   // An effort the model does not support is refused with the model's own list
   // (GPT-6 Astra has no "none": reasoning is mandatory there, and OpenRouter
@@ -3329,6 +3359,7 @@ export function assertOpenRouterConfigured() {
   return key;
 }
 export async function fetchOpenRouter(body, { timeoutMs, signal, url = OPENROUTER_URL } = {}) {
+  assertModelHere(body?.model); // a place the model's company does not serve: refused, nothing settled
   const key = assertOpenRouterConfigured();
   // THE SETTLE POINT (src/settle-first.js): a run the server armed has its
   // payment settled here, before the first paid upstream call; a payment
@@ -4032,16 +4063,14 @@ export async function gatewayCreditsStatus() {
 
 // ---------------------------------------------------------------------------
 // /v1/embeddings — OpenAI wire-path embeddings, loop-priced with batching.
-// Upstream is OpenAI directly (OpenRouter serves chat only); env-gated on
-// OPENAI_API_KEY like llm-kit/embed-kit. Unlike the sampled chat tiers,
+// The OpenAI models go over OpenRouter or to OpenAI directly (openai-upstream.js;
+// ada-002, which OpenRouter does not list, only directly). Unlike the sampled chat tiers,
 // embeddings are DETERMINISTIC per model — so the response cache is
 // default-ON (opt out with cache:false): a byte-identical repeat within the
 // TTL is served free pre-paywall with zero freshness concerns.
 //
 // Cost discipline: caps 16k chars (~4k tokens) / 64 items per request,
 // plus the margin clamp in validateEmbeddingsRequest.
-const OPENAI_KEY = () => (process.env.OPENAI_API_KEY || "").trim();
-const OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings";
 export const EMBEDDINGS_PATH = "/v1/embeddings";
 const EMBEDDINGS_DEFAULT_MODEL = "text-embedding-3-small";
 const EMBEDDINGS_MODELS = new Set([EMBEDDINGS_DEFAULT_MODEL, "text-embedding-3-large", "text-embedding-ada-002"]);
@@ -4125,24 +4154,22 @@ export function embeddingsCacheKey(input) {
 async function embeddingsHandler(input, req) {
   await gatewaySettleBreakerCheck(req);
   const body = validateEmbeddingsRequest(input);
-  const key = OPENAI_KEY();
-  if (!key) throw bad("Embeddings gateway not configured (OPENAI_API_KEY unset)", 503);
+  assertModelHere(body.model);
+  if (!openAiRoutes(body.model).length) throw bad("Embeddings gateway not configured (no key set for this model: OPENROUTER_API_KEY or OPENAI_API_KEY)", 503);
   await settleBeforeUpstream(req); // the settle point (src/settle-first.js)
   let res;
   try {
-    res = await fetch(OPENAI_EMBEDDINGS_URL, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
-    });
+    res = await postOpenAi("embeddings", { model: body.model, body, req, timeoutMs: 30_000 });
   } catch (e) {
+    if (Number.isInteger(e?.statusCode)) throw e;
     throw bad(`Upstream request failed: ${e.message}`, 504);
   }
   if (!res.ok) await throwUpstreamError(res);
-  const text = await readUpstreamBody(res, { req });
-  let data;
-  try { data = JSON.parse(text); } catch { throw bad("Upstream returned non-JSON", 502); }
+  let data = res.parsed; // read once already: a large batch is slow to parse twice
+  if (!data) {
+    const text = await readUpstreamBody(res, { req });
+    try { data = JSON.parse(text); } catch { throw bad("Upstream returned non-JSON", 502); }
+  }
   assertUpstreamBody(data);
   if (!Array.isArray(data?.data) || data.data.length === 0) throw bad("Upstream returned no embeddings - retry", 502);
   // Embeddings bill input tokens only: the upstream's reported count (the
@@ -4678,7 +4705,7 @@ function makeHandler(routeTier) {
     const routedCategory = isRouted ? classifyPrompt(input.messages) : null;
     const routedQuality = isRouted ? (input.quality === undefined ? "balanced" : String(input.quality)) : null;
     const chain = routedCategory
-      ? [...AUTO_RANKINGS[routedQuality][routedCategory]]
+      ? allowedModels([...AUTO_RANKINGS[routedQuality][routedCategory]])
       : failoverChain(body.model, tierSlug, { fallback: modelFallbackPref(input) });
     // Hard upstream price cap (see the maxPrice note on TIERS): rides on every
     // call, buyer-invisible, and never part of the cache key (validateRequest

@@ -595,7 +595,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   the receipt key in the same format (PKCS8 Ed25519 PEM, base64, one line) with `OFFER_SIGNING_KEY_ID`,
   `OFFER_SIGNING_KEY_VALID_FROM` and `OFFER_RETIRED_KEYS` for rotation; an unusable setting is logged
   `[offers] signing refused: ...` (never the value) and signing stays off. With a key (never in
-  FREE_MODE) every 402 that carries PAYMENT-REQUIRED also carries `Agent402-Offer`: a compact JWS
+  FREE_MODE) a 402 that carries PAYMENT-REQUIRED and has room also carries `Agent402-Offer`: a compact JWS
   (`alg` EdDSA, `typ` `agent402-offer+jws`, `kid`) over `{v,id,iss,iat,exp,method,resource,accepts}`,
   `iss` the server's did:web, `iat` and `exp` unix seconds (`OFFER_TTL_SECONDS`, default 300),
   `accepts` one digest per accept: 16 bytes of sha256 over `scheme\nnetwork\nasset\npayTo\namount`

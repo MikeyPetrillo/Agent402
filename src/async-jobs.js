@@ -44,6 +44,7 @@ import { SETTLED_FIRST_FAILURE_NOTE } from "./settle-first-body.js";
 import { JOB_PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { PROGRESS_HEADER, registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
 import { newRunKey } from "./mcp-tasks.js";
+import { viaPlaceHeaders } from "./provider-regions.js";
 import { jobNotices as defaultJobNotices, NOTIFY_HEADER, NOTIFY_EMAIL_HEADER, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
 
 /** What a failed run's job says about the charge. The loopback answer is the
@@ -244,6 +245,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     headers["x-forwarded-for"] = ip || "127.0.0.1";
     headers[LOOPBACK_HEADER] = loopbackToken;
     headers[RUN_HEADER] = runKey;
+    Object.assign(headers, viaPlaceHeaders()); // the caller's place, read beside the token above
     // The handler's progress reaches this job's record through a sink keyed
     // on the loopback (src/job-progress.js); writes are throttled and never
     // reopen a terminal record.

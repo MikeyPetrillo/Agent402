@@ -247,7 +247,7 @@ export async function chargedReplayVerdict(tx, { voidOnClaim, rowOf }) {
  *  answered from its first answer (the server excludes routes with a lasting
  *  effect and streamed calls); absent, no implicit key is derived.
  *  onReplay(req, { implicit, key, charged }): awaited once per stored answer
- *  before it is served; `charged` names the charge ({ tx, network, wire }) when
+ *  before it is served (`body`); `charged` names the charge ({ tx, network, wire }) when
  *  the stored answer was charged and never delivered (see below), else null.
  *  Resolving { serve: false, status, body, retryAfter? } answers that instead
  *  of the stored body (the charge was refunded, or its debt's void has not
@@ -263,7 +263,7 @@ export async function chargedReplayVerdict(tx, { voidOnClaim, rowOf }) {
  *  settledFirstResendSpent(req, credit): the answer ({ status, body }) to a
  *  resend past SETTLE_FIRST_MAX_RESENDS (src/settle-first.js THE RESEND
  *  BOUND): nothing runs and nothing is charged. */
-export function createIdempotency({ isCatalogRoute, freeMode = false, store = createIdempotencyStore(), implicitReplay = null, onReplay = null, onCappedResend = null, settledFirstCredit = null, onSettledFirstResend = null, settledFirstResendSpent = null }) {
+export function createIdempotency({ isCatalogRoute, freeMode = false, store = createIdempotencyStore(), implicitReplay = null, onReplay = null, onCappedResend = null, settledFirstCredit = null, onCreditReader = null, onSettledFirstResend = null, settledFirstResendSpent = null }) {
   // Opt-in idempotency (safe retry for paid/proven calls). If a client sends an
   // `Idempotency-Key`, a successful gated call is cached keyed by that key + the
   // gate credential it presented (the x402 payment authorization or the
@@ -515,6 +515,14 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = cr
     });
     return false;
   };
+  // Whether this request's payment was taken for an earlier run that settled
+  // first (its own signature only): read, never spent or claimed.
+  if (typeof onCreditReader === "function") onCreditReader(async (req) => {
+    const cred = paymentHeaderOf(req);
+    if (!cred || typeof settledFirstCredit !== "function") return false;
+    const hit = await store.get(settledFirstCreditKeyOf(req, cred));
+    return Boolean(hit && typeof hit === "object" && hit[CREDIT] === 1 && hit.sig === unconfirmedSignatureOf(req, cred));
+  });
   return async (req, res, next) => {
     if (!isCatalogRoute(req)) return next();
     const cred = freeMode ? null : paymentHeaderOf(req);
@@ -563,7 +571,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = cr
         // ({ serve: false, status, body }: the charge behind the stored
         // answer was refunded); anything else serves it.
         let verdict;
-        try { verdict = await onReplay(req, { implicit, key, charged }); } catch { verdict = undefined; }
+        try { verdict = await onReplay(req, { implicit, key, charged, body }); } catch { verdict = undefined; }
         if (verdict && typeof verdict === "object" && verdict.serve === false) {
           if (Number(verdict.retryAfter) > 0) res.setHeader("Retry-After", String(Math.ceil(Number(verdict.retryAfter))));
           return res.status(Number(verdict.status) || 402).json(verdict.body && typeof verdict.body === "object" ? verdict.body : { error: "replay_refused" });

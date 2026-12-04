@@ -184,6 +184,7 @@ function logEntry(r) {
 // Actors (the paying wallets) are never rewritten: attribution stays as signed.
 import { AUDIT_RETENTION_DEFAULT_DAYS, auditRetentionDays, AUDIT_SWEEP_MS } from "../memory-retention.js";
 import { enableWal } from "../sqlite-wal.js";
+import { modelBlockedHere } from "../provider-regions.js";
 export { AUDIT_RETENTION_DEFAULT_DAYS, auditRetentionDays, AUDIT_SWEEP_MS };
 const KEY_ACTIONS = "('put','delete','incr','cas-set','cas-del')";
 const DOC_ACTIONS = "('remember','forget')";
@@ -299,8 +300,8 @@ async function embedRemote(text) {
 
 /** Embed text into an L2-normalized vector. Returns { vec, model }. */
 async function embedText(text) {
-  if (EMBEDDINGS_URL) return { vec: await embedRemote(text), model: EMBEDDER };
-  return { vec: embedLocal(text), model: EMBEDDER };
+  if (EMBEDDINGS_URL && !modelBlockedHere(EMBEDDINGS_MODEL)) return { vec: await embedRemote(text), model: EMBEDDER };
+  return { vec: embedLocal(text), model: "local-v1" };
 }
 
 function cosine(a, b) {
@@ -335,7 +336,8 @@ function rankDocs(docs, qv, model, topK, owner, query) {
   scored.sort((a, b) => b.score - a.score);
   const out = { owner, query, embedder: model, results: scored.slice(0, topK).filter((r) => r.score > 0) };
   const skipped = docs.length - comparable.length;
-  if (skipped > 0) out.note = `${skipped} doc(s) embedded with a different model were skipped; re-remember them to use ${model}.`;
+  if (skipped > 0 && model !== EMBEDDER) out.note = `${skipped} doc(s) embedded with a model whose company does not serve your location were left out of this search; they are stored unchanged.`;
+  else if (skipped > 0) out.note = `${skipped} doc(s) embedded with a different model were skipped; re-remember them to use ${model}.`;
   return out;
 }
 

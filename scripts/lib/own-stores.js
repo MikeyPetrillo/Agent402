@@ -70,6 +70,8 @@ export function ownStoreEnv(label = "server") {
     WIND_DOWN_FILE: join(dir, "wind-down.json"),
     PAYEE_TOTALS_FILE: join(dir, "payee-totals.json"),
     CHILD_SAFETY_EVENTS_FILE: join(dir, "child-safety-events.json"),
+    // What the delivery guarantee absorbed (src/delivery-guarantee.js).
+    DELIVERY_GUARANTEE_FILE: join(dir, "delivery-guarantee.json"),
     WIND_DOWN_BOOK_FILE: join(dir, "wind-down-book.json"),
   };
 }

@@ -115,6 +115,7 @@ import { translateV1Accepts, v1AcceptsTranslationEnabled } from "./x402-v1-accep
 import { mountShortlinks } from "./shortlinks.js";
 import { withHouseStyle } from "./house-style.js";
 import { withNextCall, nextCallFor } from "./next-call.js";
+import { lightningProofOf } from "./lightning-hold.js";
 import { createHumanCheckout, humanCheckoutEnabled, HUMAN_PRODUCTS, reportHeadline, readPublicReportFresh } from "./human-checkout.js";
 import { humanReportsPage, reportDeliveryPage } from "./human-reports-page.js";
 import { kitDisclaimer } from "./report-disclosure.js";
@@ -593,6 +594,8 @@ import { assertAvmValidityCovers } from "./avm-validity.js";
 import { assertEvmValidityCovers, EVM_RUN_SECONDS, runTimeNote } from "./evm-validity.js";
 import { createAsyncJobs, wantsAsync } from "./async-jobs.js";
 import { isOwnReplay } from "./own-replay.js";
+import { providerRegionsMiddleware, providerRegionGate, modelRefusal, refusalBody, outsideProviderRegions, answerBlockedHere, KEPT_ANSWER_REFUSAL } from "./provider-regions.js";
+import { wireProviderRegions } from "./provider-region-tools.js";
 import { cdnClientIpMiddleware, cdnProxyEnabled, cdnOriginStatus, refreshCdnOriginShared } from "./cdn-client-ip.js";
 import { trustProxyHops, replayClientIpMiddleware, forwardedWithoutHopsWarning } from "./trust-proxy.js";
 import { paidNoStoreMiddleware } from "./paid-no-store.js";
@@ -724,7 +727,7 @@ import { tempoSelfRecipient, tempoDiscoveryInfo, tempoEnabled, tempoSettlementMo
 import { startSanctionsScreen, sanctionsScreenStarted, sanctionsScreenStatus, sanctionsScreenOperatorView, screenAddresses, sanctionsListRefreshMs } from "./sanctions-screen.js";
 import { createX402PayerScreen, x402PayerScreenView } from "./x402-payer-screen.js";
 import { settleComplianceView } from "./settle-compliance.js";
-import { sanctionedRegionsMiddleware, sanctionedRegionsView, sanctionsReportWord, geoBlockProvenance, warnGeoBlockProvenance } from "./sanctioned-regions.js";
+import { isPaymentScheme, sanctionedRegionsMiddleware, sanctionedRegionsView, sanctionsReportWord, geoBlockProvenance, warnGeoBlockProvenance } from "./sanctioned-regions.js";
 import { applyActualCharge } from "./actual-charge.js";
 import { startLedgerRetention, ledgerRetentionStatus } from "./ledger-retention.js";
 import { recordSanctionsEvent, recordSanctionsAggregate, flushSanctionsEvents, startSanctionsJournalReplay, sanctionsReportStatus, sanctionsEventsOperatorView, markSanctionsEventsFiled, refreshSanctionsEvents } from "./sanctions-events.js";
@@ -1044,6 +1047,7 @@ import { routeExcludedCategory } from "./route-category.js";
 import { handOffFamilyOf } from "./capability-gaps.js";
 import { sellerListedOnly } from "./router-listed-only.js";
 import { loadPeopleDelivery } from "./router-people-delivery.js";
+import { creditSettledSale, loadDeliveryGuarantee, uncreditSale } from "./delivery-guarantee.js";
 import { tempoCandidateOf, resolvedCandidateOf } from "./sor-candidates.js";
 import { baseUnprovenAllowanceUsd, configureUnprovenSharedPayTos } from "./base-unproven.js";
 import { pageSizeOf, pagingEnvelope, pagingNote } from "./index-paging.js";
@@ -1114,6 +1118,8 @@ export function isModelBacked(slugOrDef) {
   return MODEL_BACKED_SLUGS.has(String(slug || ""));
 }
 for (const def of ALL_KIT) if (MODEL_BACKED_SLUGS.has(def.slug)) def.modelBacked = true;
+// The tools only an OpenAI or Anthropic model can answer (src/provider-regions.js).
+wireProviderRegions(ALL_KIT);
 
 for (const def of ALL_KIT) if (Object.hasOwn(REPORT_TIERS, def.slug) && typeof def.handler === "function" && !def.handler.__houseStyled) { def.handler = withHouseStyle(def.handler); def.handler.__houseStyled = true; }
 // web.search -> web.answer and decide.plan -> decide.execute: see src/next-call.js.
@@ -1215,7 +1221,7 @@ import { settleBreakerOtherLane } from "./gateway-settle-breaker.js";
 import { PAID_QUOTE_TRUST_MINUTES } from "./paid-quote-trust.js";
 import { createTempoPushDebts, startTempoHeldClaimSweep, tempoLedgerPayerPending, whenTempoLedgerPayerKnown } from "./tempo-push-debts.js";
 import { refundLedgerBackend, recordRefundOwed, claimRefundForSend, markRefundPaid, releaseStuckSend, refundByEvidence, refundsByTransaction, refundByEvidenceFresh, voidOwedOnClaim, voidOwedOnResend, noteResendAnswerSent, voidOwedForServe, reopenHeldClaim, renoteVoidRefund, renoteOwedRefund, promoteOwedToHangup, restateOwedAsHandlerFailure, receiptProvesCharge, listRefunds, refundAlarmStatus, refundTotals, refundsCreatedBetween, refundLedgerFlush, owedRowsCreatedBy } from "./refund-ledger.js";
-import { recordRefundOwedVerdict } from "./refund-ledger.js";
+import { onRefundOwed, recordRefundOwedVerdict } from "./refund-ledger.js";
 import { lastReportCutoff, unclaimedReportWordShared } from "./refund-dormancy.js";
 import { recordServedCall, recordChargedFailure, networkFromPaymentResponse, decodeSettleReceipt, CAIP2_NAMES, getStats, getOperatorBreakdown, dbHealthy, statsPersistent, getDailyCalls, dailyCallsRecordingSince, getDailyUpstreamCalls, getSellerRegistrations, getDailyUpstreamSpend, chargedFailuresGenuineSince, statsFlush, recordReferralAnswer, referralAnswersByDay, recordFreeRoutingAnswer, freeRoutingUsage } from "./stats.js";
 import { timingSafeEqual, createHash, createHmac, randomUUID, randomBytes } from "node:crypto";
@@ -3296,6 +3302,10 @@ if (CDN_PROXY_ON) {
   }));
   app.use(cdnSyncDeadlineMiddleware());
 }
+// The buyer's place, where OpenAI or Anthropic does not serve it
+// (src/provider-regions.js): after the resolver above, which proves it, and
+// before everything that picks a model, keeps an answer or takes a payment.
+app.use(providerRegionsMiddleware({ isReplay: isOwnReplay }));
 // Paid answers, every 402 and operator surfaces are never kept by a shared
 // cache (src/paid-no-store.js).
 app.use(paidNoStoreMiddleware());
@@ -6219,7 +6229,8 @@ const _humanGenerate = async (kind, slug, input, ctx = {}) => {
     const pseudoReq = { header: (n) => (String(n).toLowerCase() === "authorization" ? key : undefined), headers: { authorization: key } };
     // Margin telemetry sees the door and the price it sold for (card/monitor),
     // not the kit's agent-tier price - see withCompositeContext.
-    const out = await runInAbortableScope(() => withCompositeContext({ rail: ctx?.rail || "card", priceUsd: ctx?.priceUsd }, () => h(arg, pseudoReq)));
+    // Already sold: written whoever's poll happens to start it.
+    const out = await outsideProviderRegions(() => runInAbortableScope(() => withCompositeContext({ rail: ctx?.rail || "card", priceUsd: ctx?.priceUsd }, () => h(arg, pseudoReq))));
     const report = out?.dossier || out?.report;
     if (!report) throw new Error("empty report");
     // Deliver a BUNDLE, not just prose: the report plus the structured data
@@ -6492,6 +6503,14 @@ app.post("/__operator/wind-down/settle", express.json({ limit: "4kb" }), async (
   if (!/^[0-9a-f]{12}$/.test(keyId)) return res.status(400).json({ error: "keyId must be a 12-character key id" });
   try { const r = await _credits.windDownSettle(keyId, { action: req.body?.action, note: req.body?.note }); res.status(r.status === "invalid" ? 400 : r.status === "not_found" ? 404 : r.status === "not_listed" ? 409 : 200).json(r); }
   catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
+// The card and subscription doors sell the same reports: never sold there, so
+// never refused after the sale.
+app.use(["/api/buy", "/api/subscribe", "/api/mpp/monitors/subscribe"], (req, res, next) => {
+  const p = req.body?.product;
+  const slug = typeof p !== "string" ? null : (Object.hasOwn(HUMAN_PRODUCTS, p) ? HUMAN_PRODUCTS[p] : Object.hasOwn(MONITOR_PRODUCTS_ALL, p) ? MONITOR_PRODUCTS_ALL[p] : null)?.slug;
+  const refusal = slug && req.method === "POST" ? modelRefusal(ALL_KIT.find((d) => d.slug === slug), {}) : null;
+  return refusal ? res.status(refusal.status).set("Cache-Control", "no-store").json(refusalBody(req.path, slug, refusal)) : next();
 });
 if (!humanCheckoutEnabled()) {
   app.post("/api/buy", (_req, res) => res.status(503).json({ error: "Card checkout is not configured on this server." }));
@@ -11209,6 +11228,22 @@ const isTempoPush = (req) => tempoGateMounted && isTempoPushCredential(req.heade
 // recorded as owed, so a refusal to one says so (PUSH_EXCEPTION), as the
 // sync-window refusals do.
 const withPushException = (req, message) => withPushExceptionText(message, isTempoPush(req));
+// A call only an OpenAI or Anthropic model can answer, from a place that company
+// does not serve: refused here, before a job is made, a price quoted or a payment
+// taken (src/provider-regions.js). A payment already final before the request
+// (a Tempo push transfer, a Lightning proof) goes on to its own gate, which says
+// what happened to it. A GET or HEAD that reads a price is left to the paywall.
+// The other method's route too: the method alias below serves a GET or HEAD of a
+// POST tool from its query. Mounted again after the alias and the gates, where an
+// MPP credential and an aliased call read as the x402 payment they carry, and read
+// once more by the dispatcher (any header a caller adds only moves the refusal there).
+const regionDefOf = (req) => CATALOG[`${req.method === "HEAD" ? "GET" : req.method} ${req.path}`] || CATALOG[`${req.method === "POST" ? "GET" : "POST"} ${req.path}`] || null;
+let settledFirstHeld = async () => false;
+const regionGate = (skip) => providerRegionGate({
+  defOf: regionDefOf, inputOf: handlerInputOf, skip, takenOf: (req) => settledFirstHeld(req),
+  record: (req, slug, status, message) => recordPrePaymentRefusal(req, slug, status, message),
+});
+app.use(regionGate((req) => isPaymentScheme(req.headers.authorization) || Boolean(lightningProofOf(req)) || (req.method !== "POST" && carriesPaymentAttempt(req))));
 // Through the CDN proxy, a paid call to a route that can outlast the proxy's
 // wait runs as a job when the client follows a 202 on its own, and is
 // refused before any gate otherwise (src/cdn-sync-window.js).
@@ -12064,6 +12099,8 @@ app.use(upstreamKeyGate((req) => CATALOG[`${req.method} ${req.path}`] || null, {
   claimedOf: (req) => req.tempoSettled === true && !!tempoPushHashOf(req),
 }));
 
+app.use(regionGate((req) => ownTrue(req, "tempoSettled") || Boolean(lightningPaymentOf(req))));
+
 // Opt-in idempotency (safe paid retry): src/idempotency.js. Mounted after the
 // credits gate and the method alias, and before the paywall, so a replay hit
 // skips settlement.
@@ -12077,8 +12114,11 @@ app.use(upstreamKeyGate((req) => CATALOG[`${req.method} ${req.path}`] || null, {
 app.use(createIdempotency({
   isCatalogRoute: (req) => Boolean(CATALOG[`${req.method} ${req.path}`]),
   freeMode: FREE_MODE,
+  onCreditReader: (read) => { settledFirstHeld = read; },
   implicitReplay: (req) => implicitReplayAllowed(CATALOG[`${req.method} ${req.path}`], req, { hasLastingEffect, isIdentityBound: isIdentityBoundRoute }),
-  onReplay: async (req, { implicit, charged }) => {
+  onReplay: async (req, { implicit, charged, body }) => {
+    // An answer a model not served here wrote is not handed out here.
+    if (answerBlockedHere(CATALOG[`${req.method} ${req.path}`], body)) return { serve: false, status: 403, body: KEPT_ANSWER_REFUSAL };
     const def = CATALOG[`${req.method} ${req.path}`];
     if (def) toolFailureMonitor().noteReplay(def.slug, { implicit });
     if (!(charged && typeof charged.tx === "string" && charged.tx)) return;
@@ -12964,6 +13004,14 @@ app.use((req, res, next) => {
               priceUsd: charged ? (x402Path ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network) : lightningPaymentOf(req)?.usdQuote ?? settledPriceUsd(def, req, res)) : 0,
               internal: isSyntheticRequest(req) || isOwnWallet(payer),
             });
+            // What the sale earned funds the delivery guarantee of that seller
+            // (src/delivery-guarantee.js). Never our own purchase, nor one whose payer nothing proved.
+            if (charged && payer && !isSyntheticRequest(req) && !isOwnWallet(payer)) {
+              void creditSettledSale({
+                run, listUsd: settledPriceUsd(def, req, res), paidUsd: x402Path ? paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network) : settledPriceUsd(def, req, res),
+                tx: req.tempoSettled ? (tempoPushHashOf(req) || tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt"))) : txFromPaymentResponse(settleReceipt),
+              }).catch(() => {});
+            }
           };
           if (charged) whenTempoLedgerPayerKnown(req, "router-calls", book); else setImmediate(contained("router-call-book", book));
         } catch { /* the report never touches a payment */ }
@@ -14001,6 +14049,10 @@ for (const tool of ALL_KIT) {
       // URLs to a one-URL tool): a self-explaining 400, never charged.
       const shapeRefused = shapeRefusal(input, tool);
       if (shapeRefused) throw Object.assign(new Error(shapeRefused), { statusCode: 400 });
+      // However the call arrived, a model not served where the buyer is refuses
+      // it here, ahead of the settle-first plan and of any upstream call.
+      const region = modelRefusal(tool, input, { taken: Boolean(settledFirstResendOf(req) || lightningPaymentOf(req)) });
+      if (region) throw Object.assign(new Error(region.message), { statusCode: region.status });
 
       // Composite-abuse guard: research/dossier run ~90s of expensive upstream
       // work BEFORE settlement, and a non-200 releases the (reusable) EIP-3009
@@ -14068,6 +14120,8 @@ for (const tool of ALL_KIT) {
             // and repaid from the refund ledger), and a payment refused at its
             // settle point ran no paid call: neither is an unpaid report run.
             if (settledFirstOf(req) || settleFirstRefusalOf(req)) return;
+            // Nor is a run that failed on answers the delivery guarantee bears.
+            if (Object.hasOwn(req, "__deliveryGuaranteeFailed")) return;
             const st = res.statusCode;
             const receipt402 = st === 402 ? decodeSettleReceipt(res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE")) : null;
             if (st === 200) recordCompositeSpendSuccess(guardKey);
@@ -14582,6 +14636,9 @@ await Promise.race([ledgerFiguresBoot, new Promise((ok) => setTimeout(ok, LEDGER
 // is still found when it is served after it (src/discovery-refusals.js). Not awaited.
 void loadDiscoveryRefusals();
 void loadPeopleDelivery();
+void loadDeliveryGuarantee();
+// A router sale whose payment is owed back earned nothing.
+onRefundOwed(({ slug, tx }) => { if (tx && (!slug || isRouterCallSlug(slug))) void uncreditSale(tx).catch(() => {}); });
 // Test seam (READY_TEST_HOOKS=1): a boot that spends READY_TEST_LISTEN_DELAY_MS
 // more before it listens, as a slow store load does, so the readiness suite can
 // tell a hold measured from process start from one measured from listen.

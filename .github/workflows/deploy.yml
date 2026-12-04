@@ -2234,7 +2234,7 @@ jobs:
         env:
           BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
 
-      - name: Offline suites (48 scripts, one process each)
+      - name: Offline suites (49 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 2
 
       - name: Crawl revalidates instead of re-downloading (ETag/If-None-Match, 304 is success not an upstream error - offline)
@@ -2853,7 +2853,7 @@ jobs:
           node mcp/test.js
 
 
-      - name: Offline suites (39 scripts, one process each)
+      - name: Offline suites (41 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid2 1
 
 
@@ -3492,7 +3492,7 @@ jobs:
           COINGECKO_API_KEY: ""
         run: npm ci
 
-      - name: Offline suites (106 scripts, one process each)
+      - name: Offline suites (108 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-pricing 1
       - name: Runner kills and memory (on failure)
         if: failure()

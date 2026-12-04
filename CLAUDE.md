@@ -33,7 +33,7 @@ LLC: credit the entity, never a personal name.
   is set (`.claude/rules/payments.md`).
 - `src/mpp-shim.js`, `src/mpp-tempo.js`, `src/mpp-stripe.js`, `src/mpp-subscriptions.js`: MPP
   wire support. x402 keeps sole settlement authority on the evm path; the shim only translates.
-- `src/offer-signing.js`: signed offers (an `Agent402-Offer` JWS on every 402 that carries
+- `src/offer-signing.js`: signed offers (an `Agent402-Offer` JWS on a 402 with header room that carries
   PAYMENT-REQUIRED, one digest per accept; keys as a JWK Set and a did:web document; off unless
   `OFFER_SIGNING_KEY`; `.claude/rules/payments.md`).
 - `src/mpp-sessions.js`, `src/mpp-session-store.js`: MPP session payments (`tempo` `session`: a
@@ -48,6 +48,9 @@ LLC: credit the entity, never a personal name.
 - `src/find.js` (`/api/find`), `src/discovery.js` (`/.well-known/x402`, `/api/reliability`),
   `src/x402-index.js` (crawled seller index), `src/dispatch-eligibility.js` (router labels).
   Submissions, parts, tool cap and the paywall probe: `.claude/rules/index-router.md`.
+- `src/delivery-guarantee.js` (off unless `DELIVERY_GUARANTEE=on`): a paid outside answer that answers
+  nothing is not charged to the buyer, inside limits and out of what that seller's settled sales earned;
+  `.claude/rules/index-router.md`.
 - `src/tools/route-execute.js`: route-and-execute, buys from proven external sellers per chain
   (`src/x402-buyer.js`, `src/solana-buyer.js` whose external leg runs under `SOR_SVM_BUDGET_MS`,
   inside a recent blockhash's life, `src/tempo-buyer.js`, `src/algorand-sellers.js`).
@@ -115,6 +118,10 @@ LLC: credit the entity, never a personal name.
   pages under `/integrations/<slug>`: one list feeds the integrations index, the sitemap and `/llms.txt`;
   an entry with `listedWith` is served noindex and linked from none until its switch reads `on`:
   `MANAGED_AGENTS_PAGE` for the Claude Managed Agents page).
+- `src/provider-regions.js` (OpenAI and Anthropic models are not served to a buyer where the company does
+  not serve: another company's model answers, else the call is refused before payment),
+  `src/provider-region-lists.js` (each company's own list, its page and the day it was read),
+  `src/provider-region-tools.js` (`modelsFor`: the tools only such a model can answer; `.claude/rules/gateway.md`).
 - `src/tools/dns-name-filter.js` (`canonicalDnsName`, `assertQueryableName`: a caller-chosen name
   is judged and queried in one canonical form), `src/tools/mailbox-provider.js` (email-validate's
   `mailboxProvider`, from the MX hosts already read), `src/tools/price-webhook-kit.js` (the

@@ -77,6 +77,8 @@ Each tier also answers Google's generateContent wire (`/v1/nano/gemini`, `/v1/ge
 
 Bare OpenAI-style names (`gpt-4o-mini`) are accepted and mapped to the same model under its provider prefix (`openai/gpt-4o-mini`); requesting a model that another flat tier serves is priced at that tier: the 402 quotes its price, the paid call is served under its caps and failover, and the answer says so in `agent402_tier`. All tiers are **wallet-only** - every call burns real upstream credit, so there is no proof-of-work free tier (see [[Security Model]]). The pro and premium chat tiers also accept three server tools (web search, web fetch and the current date) under a server-owned bound, each with a hard use cap; `GET /v1/models` names their types and caps per tier; other server tools are refused by name.
 
+OpenAI and Anthropic models are not served where the company that makes them does not serve. Leave out `model` and another company's model answers; a call there that names one of theirs is answered `403` with `reason: "provider_region"` before payment.
+
 ## Typed judgment (`/v1/judge`, `/v1/decisions`)
 
 Questions your code can branch on instead of prose to parse. Model-backed, wallet-only (no proof-of-work).

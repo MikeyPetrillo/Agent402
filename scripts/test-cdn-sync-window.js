@@ -154,7 +154,7 @@ const waitFor = async (cond, ms = 15000) => { const t0 = Date.now(); while (Date
     ok(server.indexOf("const isInternalReplay = ") < server.indexOf("app.use(cdnSyncWindowMiddleware("), "...defined before the CDN window is mounted");
     // ONE replay proof for every exemption: the windows read the predicate
     // the address resolvers read, so they cannot drift apart.
-    ok(/const isInternalReplay = isOwnReplay;/.test(server) && (server.match(/isReplay: isOwnReplay\b/g) || []).length === 3 && !/LOOP_?BACK_ADDRESSES|\[ASYNC_LOOPBACK_HEADER\] !== undefined/.test(server), "every replay exemption in server.js reads the one predicate, none a header's presence on a local socket");
+    ok(/const isInternalReplay = isOwnReplay;/.test(server) && (server.match(/isReplay: isOwnReplay\b/g) || []).length === 4 && !/LOOP_?BACK_ADDRESSES|\[ASYNC_LOOPBACK_HEADER\] !== undefined/.test(server), "every replay exemption in server.js reads the one predicate, none a header's presence on a local socket");
   }
   // The predicate itself: a forged marker on a loopback socket is not a
   // replay; the live runner's token and the MCP loopback marker are. Both

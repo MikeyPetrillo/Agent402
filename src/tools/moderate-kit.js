@@ -4,6 +4,9 @@
 
 import { redactSecrets } from "./redact.js";
 import { ourKeyRefusedError } from "../upstream-deadline.js";
+import { assertModelHere } from "../provider-regions.js";
+
+const MODERATION_MODEL = "omni-moderation-latest";
 
 const OPENAI_KEY = () => (process.env.OPENAI_API_KEY || "").trim();
 
@@ -25,6 +28,7 @@ function validateInput(input) {
 async function callOpenAI(text) {
   const key = OPENAI_KEY();
   if (!key) throw bad("OpenAI not configured", 503);
+  assertModelHere(MODERATION_MODEL);
 
   let res;
   try {
@@ -34,7 +38,7 @@ async function callOpenAI(text) {
         Authorization: `Bearer ${key}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ model: "omni-moderation-latest", input: text }),
+      body: JSON.stringify({ model: MODERATION_MODEL, input: text }),
       signal: AbortSignal.timeout(15_000),
     });
   } catch (e) {
