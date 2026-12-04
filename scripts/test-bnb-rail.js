@@ -195,6 +195,9 @@ for (const [label, opts, why] of [
 {
   const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
   check(read(".github/workflows/paid-canary.yml").includes("CANARY_BNB: ${{ vars.BNB_RAIL == 'on' }}") && read(".github/workflows/heartbeat.yml").split("BNB_RAIL_INTENDED: ${{ vars.BNB_RAIL == 'on' }}").length === 3, "the paid canary's leg and the heartbeat's rails check follow the BNB_RAIL repo variable");
+  const { railRecovered } = await import("./lib/rail-recovered.js");
+  const answer = (...nets) => ({ ok: true, status: 200, body: { kinds: nets.map((network) => ({ scheme: "exact", network })) } });
+  check(railRecovered("bnb", answer(BASE_NET, BNB)) && !railRecovered("bnb", answer(BASE_NET)), "the rail self-heal restarts for it only when its facilitator lists it");
   check(/,eip155:56,/.test(read("scripts/heartbeat-probe.sh")), "the heartbeat matches eip155:56 whole");
 }
 console.log(`test-bnb-rail: ${failed ? `FAILED (${failed})` : "all passed"}`);
