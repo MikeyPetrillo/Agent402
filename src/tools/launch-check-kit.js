@@ -123,6 +123,7 @@ export function launchChecks({ url, head, http, twin, tls, robots, robotsFile = 
 export async function launchCheck(input = {}, run = runTool) {
   const raw = typeof input.url === "string" ? input.url.trim() : "";
   if (!raw) throw bad(`"url" is required: the page to check, e.g. "https://example.com"`);
+  if (raw.length > 2048) throw bad('"url" is at most 2048 characters');
   const given = await assertPublicUrl(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
   const at = new URL(given);
   if (at.port) throw bad(`"url" must use the standard https port: a launch check reads the public site`);

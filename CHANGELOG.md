@@ -61,6 +61,11 @@ Tools:
   true or false (null when a blocking check could not be made), with each
   check, what was found and how to fix it.
 
+### 2026-12-05 (Coin price alerts)
+Tools:
+- On a server with its market data key (`COINGECKO_API_KEY`) set, `coin-alert`
+  sends a signed POST to your URL when a coin's price crosses a level you set.
+
 ### 2026-12-05 (Lightning refund claims)
 Payments:
 - On a server with Lightning payments on, a refund claim also needs `offerProof`,

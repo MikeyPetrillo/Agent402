@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1243 variables in 123 groups.
+1245 variables in 123 groups.
 
 ## Contents
 
@@ -254,7 +254,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `COINGECKO_API_KEY` | Key for the crypto market data provider (a credential, set on the host). |  | `src/tools/coingecko-endpoint.js`, `src/tools/coingecko-rate.js` |
+| `COINGECKO_API_KEY` | Key for the crypto market data provider (a credential, set on the host). |  | `src/changelog.js`, `src/coin-alert-switch.js`, `src/tools/coingecko-endpoint.js` and 1 more |
 | `COINGECKO_API_TIER` | Plan tier of the crypto market data key (selects its host). |  | `src/tools/coingecko-endpoint.js` |
 | `COINGECKO_DAILY_MAX` | Coingecko daily maximum. | `300` | `src/tools/coingecko-rate.js` |
 | `COINGECKO_MAX_PER_MIN` | Coingecko maximum per minute. | `80` | `src/tools/coingecko-rate.js` |
@@ -987,7 +987,7 @@ holds it.
 | --- | --- | --- | --- |
 | `PRICE_MATCH_MAX_USD` | Price match maximum, in USD. | `25` | `src/leaderboard.js` |
 | `PRICE_WEBHOOKS_FILE` | File for price webhook registrations, the kept list prices and queued deliveries. | `/data/price-webhooks.json` | `src/price-webhooks.js` |
-| `PRICE_WEBHOOK_DELIVERIES` | Runtime switch for outbound price webhook deliveries (on; off: registrations and removals keep working and queued deliveries wait). |  | `src/price-webhooks.js` |
+| `PRICE_WEBHOOK_DELIVERIES` | Runtime switch for outbound price webhook and coin price alert deliveries (on; off: registrations and removals keep working and queued deliveries wait). |  | `src/price-webhooks.js` |
 | `PRICE_WEBHOOK_DELIVERY_INTERVAL_MS` | How often due price webhook deliveries are sent, in milliseconds. | `60000` | `src/price-webhooks.js` |
 | `PRICE_WEBHOOK_LIFETIME_DAYS` | How long a price webhook registration lasts, in days; registering the same URL again from the same payer renews it. | `90` | `src/changelog.js`, `src/price-webhooks.js` |
 | `PRICE_WEBHOOK_MAX` | Number of price webhook registrations from which a new one first removes those whose deliveries fail (default 6000); twice this number is the most the server keeps (about 32 MB in memory at the largest registration allowed). There a new one removes only failing subscriptions, never a working one, and when none is failing it is refused with 503 and Retry-After before its payment is settled. | `6000` | `src/price-webhooks.js` |
@@ -1755,6 +1755,8 @@ holds it.
 | `CI` | Set by CI runners; while set, the index crawlers stay off unless their switch is on. |  | `src/crawl-switch.js` |
 | `COHORT_CALLS_PER_HOUR` | Cohort calls per hour. |  | `src/sales-ledger.js` |
 | `COHORT_TOOLS_PER_DAY` | Cohort tools per day. |  | `src/sales-ledger.js` |
+| `COIN_ALERTS` | off stops new coin price alerts (unlisted, free 503); alerts already kept are still checked. They are offered only while COINGECKO_API_KEY is set. |  | `src/coin-alert-switch.js` |
+| `COIN_ALERTS_FILE` | File for coin price alerts and their queued deliveries. | `/data/coin-alerts.json` | `src/coin-alerts.js` |
 | `COMPANY_POSTAL_ADDRESS` | Company postal address. |  | `src/email.js` |
 | `CONTRACTOR_REPORT` | on offers the federal contractor report (listed, sold by card and served); unset or any other value leaves it unlisted and unsold, and its route answers a free 503. |  | `src/contractor-report-switch.js` |
 | `CRYPTO_USER_AGENT` | Crypto user agent. |  | `src/tools/crypto-kit.js`, `src/tools/crypto-markets-kit.js` |

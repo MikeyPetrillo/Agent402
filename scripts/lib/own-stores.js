@@ -44,6 +44,8 @@ export function ownStoreEnv(label = "server") {
     STOCK_TOKEN_BARS_FILE: join(dir, "stock-token-swap-bars.json"),
     // Price webhook registrations, kept prices and queued deliveries (src/price-webhooks.js).
     PRICE_WEBHOOKS_FILE: join(dir, "price-webhooks.json"),
+    // Coin price alerts and their queued deliveries (src/coin-alerts.js).
+    COIN_ALERTS_FILE: join(dir, "coin-alerts.json"),
     SANCTIONS_EVENTS_FILE: join(dir, "sanctions-events.jsonl"),
     // The payment refusal record (src/payment-refusals.js).
     PAYMENT_REFUSALS_FILE: join(dir, "payment-refusals.json"),

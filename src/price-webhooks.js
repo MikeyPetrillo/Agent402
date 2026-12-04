@@ -103,6 +103,9 @@
 // (src/feature-flags.js): nothing is sent; registrations and removals work and
 // queued deliveries wait.
 //
+// COIN PRICE ALERTS (src/coin-alerts.js) are a second store of this same code,
+// told apart by its `kind`.
+//
 // A documentation host (example.com, example.org, example.net, *.example) is
 // accepted and answered in full, and nothing is stored or sent for it: the
 // published example names one.
@@ -219,15 +222,15 @@ export function parseSlugs(raw, known) {
   return out.sort();
 }
 
-const emptyBody = () => ({ v: 2, subs: {}, prices: null, sets: {}, queue: [] });
-function bodyOf(b) {
+export const emptyBody = () => ({ v: 2, subs: {}, prices: null, sets: {}, queue: [] });
+export function bodyOf(b) {
   if (!(b && typeof b === "object" && b.subs && typeof b.subs === "object" && Array.isArray(b.queue))) return emptyBody();
   if (!b.sets || typeof b.sets !== "object") b.sets = {};
   return b;
 }
 /** When a subscription ends; one stored with no expiry has not ended. */
 const expOf = (sub) => (Number.isFinite(sub?.exp) ? sub.exp : Infinity);
-const liveAt = (sub, t) => Boolean(sub) && !sub.pending && expOf(sub) > t;
+export const liveAt = (sub, t) => Boolean(sub) && !sub.pending && expOf(sub) > t;
 
 /** The changes between two price maps: slugs present in both whose price differs. */
 export function priceChanges(before, after) {
@@ -286,6 +289,30 @@ export function changesOf(body, item, sub, memo = null) {
   return watched ? all.filter((c) => watched.has(c.slug)) : all;
 }
 
+/**
+ * What a store of this kind keeps and sends: the one thing that differs
+ * between price webhooks and coin price alerts (src/coin-alerts.js). The URL
+ * check, the registrant's cap, the settle rule, the signature, the retries and
+ * the delivery turn are the same code for both.
+ *   fields(input, known)   what is stored beside the URL (a 400 when refused)
+ *   prepare(fields)        optional: more stored fields, read before the store
+ *   admit(body, fields)    optional: an error when there is no room for it
+ *   shown(sub)             the fields the answer shows
+ *   content(...)           the payload's own fields, or null for nothing to say
+ *   renews / once          the same URL again renews it / it ends when delivered
+ */
+export const PRICE_CHANGES = Object.freeze({
+  log: "price-webhooks", one: "price webhook", many: "price webhooks", prefix: "pw",
+  event: EVENT_PRICE_CHANGED, unsubscribePath: UNSUBSCRIBE_PATH, renews: true, once: false,
+  lifeMs: lifetimeMs, hardMax: hardMaxSubscriptions,
+  fields: (input, known) => ({ slugs: parseSlugs(input?.slugs, known) }),
+  shown: (sub) => ({ slugs: sub.slugs || "all" }),
+  content: (body, item, sub, memo, base) => {
+    const changes = changesOf(body, item, sub, memo);
+    return changes.length ? { changes, pricing: `${base}/api/pricing` } : null;
+  },
+});
+
 /** `promise`, or a rejection after `ms`; a result that arrives later is released. */
 function within(promise, ms) {
   let timer = null;
@@ -301,6 +328,7 @@ function within(promise, ms) {
  */
 export function createPriceWebhooks({
   doc,
+  kind = PRICE_CHANGES,
   now = () => Date.now(),
   env = process.env,
   baseUrl = () => String(process.env.BASE_URL || "").replace(/\/$/, ""),
@@ -321,11 +349,11 @@ export function createPriceWebhooks({
   const describe = (id, sub, key) => ({
     id,
     url: sub.url,
-    slugs: sub.slugs || "all",
+    ...kind.shown(sub),
     secret: secretFor(key, id),
     signature: { header: SIGNATURE_HEADER, scheme: SIGNATURE_SCHEME },
-    event: EVENT_PRICE_CHANGED,
-    unsubscribe: { method: "POST", url: `${baseUrl()}${UNSUBSCRIBE_PATH}`, body: { id, secret: "<the secret above>" } },
+    event: kind.event,
+    unsubscribe: { method: "POST", url: `${baseUrl()}${kind.unsubscribePath}`, body: { id, secret: "<the secret above>" } },
     expiresAt: new Date(sub.exp).toISOString(),
   });
 
@@ -354,7 +382,7 @@ export function createPriceWebhooks({
    *  behind. True when anything changed. */
   function sweep(body, t, tally) {
     let changed = false;
-    const life = lifetimeMs(env);
+    const life = kind.lifeMs(env);
     for (const [id, sub] of Object.entries(body.subs)) {
       if (!sub || typeof sub !== "object") { delete body.subs[id]; changed = true; continue; }
       if (!Number.isFinite(sub.exp)) { sub.exp = t + life; changed = true; }
@@ -424,21 +452,22 @@ export function createPriceWebhooks({
   async function store(input, { known = null, registrant = null, deferred = false } = {}) {
     const key = signingKeyOf(env);
     const target = parseTarget(input?.url);
-    const slugs = parseSlugs(input?.slugs, known);
+    let fields = kind.fields(input, known);
     if (isDocumentationHost(target.host)) {
       // Nothing is kept for it, so with no signing key set the secret shown is
       // derived from a key of this process's own: the answer has every field.
-      const id = `pw_${randomBytes(16).toString("hex")}`;
-      const answer = { ...describe(id, { url: target.url, slugs, exp: now() + lifetimeMs(env) }, key || (processKey ||= randomBytes(32).toString("hex"))), registered: false, delivers: false, note: `${target.host} is a documentation host: the registration is answered as a real one would be, and nothing is stored or sent.` };
+      const id = `${kind.prefix}_${randomBytes(16).toString("hex")}`;
+      const answer = { ...describe(id, { url: target.url, ...fields, exp: now() + kind.lifeMs(env) }, key || (processKey ||= randomBytes(32).toString("hex"))), registered: false, delivers: false, note: `${target.host} is a documentation host: the registration is answered as a real one would be, and nothing is stored or sent.` };
       return { answer, settle: async () => true };
     }
-    if (!key) throw bad("Price webhooks are not configured on this server (no signing key), so nothing was registered.", 503);
+    if (!key) throw bad(`${kind.many[0].toUpperCase()}${kind.many.slice(1)} are not configured on this server (no signing key), so nothing was registered.`, 503);
     // The host is resolved and refused when it is not public (a 400 from the guard).
     await checkUrl(target.url);
+    if (kind.prepare) fields = { ...fields, ...(await kind.prepare(fields)) };
     const who = typeof registrant === "string" && registrant ? registrant : null;
     const owner = who ? ownerDigest(key, who) : null;
-    const renewable = who !== null && PROVEN_REGISTRANT_RE.test(who);
-    const cap = maxPerRegistrant(env), soft = maxSubscriptions(env), hard = hardMaxSubscriptions(env), life = lifetimeMs(env);
+    const renewable = kind.renews && who !== null && PROVEN_REGISTRANT_RE.test(who);
+    const cap = maxPerRegistrant(env), soft = maxSubscriptions(env), hard = kind.hardMax(env), life = kind.lifeMs(env);
     let refusal = null, placed = null;
     const tally = { expired: 0, unsettled: 0, removedForRoom: 0 };
     const r = await doc.update((b) => {
@@ -452,27 +481,30 @@ export function createPriceWebhooks({
       const same = renewable ? mine.find(([, s]) => s.url === target.url && !s.pending) : null;
       if (same) {
         const [id, sub] = same;
-        if (deferred) sub.renew = { exp: t + life, slugs, until: t + PENDING_MS };
-        else { sub.exp = t + life; sub.slugs = slugs; delete sub.renew; }
+        if (deferred) sub.renew = { exp: t + life, ...fields, until: t + PENDING_MS };
+        else { Object.assign(sub, fields, { exp: t + life }); delete sub.renew; }
         placed = { id, exp: t + life, renewed: true };
         return body;
       }
       if (owner && mine.length >= cap) {
-        refusal = bad(`This registrant already holds ${cap} price webhooks, the most one may hold, so this one was not registered. Remove one first (POST ${UNSUBSCRIBE_PATH}, free), or register a URL it already holds to renew that one.`, 409, { own: true });
+        refusal = bad(`This registrant already holds ${cap} ${kind.many}, the most one may hold, so this one was not registered. Remove one first (POST ${kind.unsubscribePath}, free)${kind.renews ? ", or register a URL it already holds to renew that one" : ""}.`, 409, { own: true });
         return swept ? body : SKIP_UPDATE;
       }
+      refusal = kind.admit?.(body, fields) || null;
+      if (refusal) return swept ? body : SKIP_UPDATE;
       let n = Object.keys(body.subs).length;
-      if (n >= soft) n -= removeFailing(body, n - soft + 1, tally);
-      if (n >= hard) n -= removeFailingAtBound(body, n - hard + 1, tally);
+      if (kind.once) { /* one that ends when delivered is never removed for room */ }
+      else if (n >= soft) n -= removeFailing(body, n - soft + 1, tally);
+      if (!kind.once && n >= hard) n -= removeFailingAtBound(body, n - hard + 1, tally);
       if (n >= hard) {
         // Nothing failing is left to remove, and a working subscription never
         // is: this registration is refused (thrown inside the handler, so its
         // call is never settled) and nothing is stored for it.
-        refusal = bad(`This server holds ${hard} price webhooks, the most it keeps, and none of them is failing, so this one was not registered and nothing was charged. Room opens as subscriptions expire or are removed; retry later.`, 503, { full: true, retryAfter: FULL_RETRY_AFTER_SECONDS, charged: false, shed: true });
+        refusal = bad(`This server holds ${hard} ${kind.many}, the most it keeps${kind.once ? "" : ", and none of them is failing"}, so this one was not registered and nothing was charged. Room opens as subscriptions expire or are removed; retry later.`, 503, { full: true, retryAfter: FULL_RETRY_AFTER_SECONDS, charged: false, shed: true });
         return (swept || tally.removedForRoom) ? body : SKIP_UPDATE;
       }
-      const id = `pw_${randomBytes(16).toString("hex")}`;
-      body.subs[id] = { url: target.url, host: target.host, slugs, at: t, exp: t + life, ...(owner ? { owner } : {}), ...(deferred ? { pending: t + PENDING_MS } : {}) };
+      const id = `${kind.prefix}_${randomBytes(16).toString("hex")}`;
+      body.subs[id] = { url: target.url, host: target.host, ...fields, at: t, exp: t + life, ...(owner ? { owner } : {}), ...(deferred ? { pending: t + PENDING_MS } : {}) };
       placed = { id, exp: t + life, renewed: false };
       return body;
     }, { fallback: emptyBody() });
@@ -481,13 +513,13 @@ export function createPriceWebhooks({
       if (refusal.own) counts.refusedOwn++;
       if (refusal.full) {
         counts.refusedFull++;
-        if (now() - saidFullAt >= 3_600_000) { saidFullAt = now(); log(`[price-webhooks] the store is at its hard bound (${hard} subscriptions) with none failing: a registration was refused before settlement; PRICE_WEBHOOK_MAX raises the bound`); }
+        if (now() - saidFullAt >= 3_600_000) { saidFullAt = now(); log(`[${kind.log}] the store is at its hard bound (${hard} subscriptions) with none failing: a registration was refused before settlement; PRICE_WEBHOOK_MAX raises the bound`); }
       }
       throw refusal;
     }
     if (!r?.ok || !placed) throw bad("The registration could not be stored; nothing was registered.", 503, { retryAfter: 30 });
     const { id, exp, renewed } = placed;
-    const answer = { ...describe(id, { url: target.url, slugs, exp }, key), registered: true, delivers: true, ...(renewed ? { renewed: true } : {}) };
+    const answer = { ...describe(id, { url: target.url, ...fields, exp }, key), registered: true, delivers: true, ...(renewed ? { renewed: true } : {}) };
     return { answer, settle: deferred ? (ok) => settleStored(id, renewed, ok === true) : async () => true };
   }
 
@@ -505,7 +537,7 @@ export function createPriceWebhooks({
           if (!sub) return SKIP_UPDATE;
           if (renewed) {
             if (!sub.renew) return SKIP_UPDATE;
-            if (ok) { sub.exp = sub.renew.exp; sub.slugs = sub.renew.slugs; }
+            if (ok) { const { until, ...renewed } = sub.renew; Object.assign(sub, renewed); }
             delete sub.renew;
             return body;
           }
@@ -516,7 +548,7 @@ export function createPriceWebhooks({
         }, { fallback: emptyBody() });
       } catch { r = null; }
       if (r?.ok) { if (!ok && !renewed) counts.unsettled++; return true; }
-      if (attempt >= settleRetryDelaysMs.length) { log(`[price-webhooks] a registration's outcome could not be stored; its pending mark ends it`); return false; }
+      if (attempt >= settleRetryDelaysMs.length) { log(`[${kind.log}] a registration's outcome could not be stored; its pending mark ends it`); return false; }
       await new Promise((resolve) => { const timer = setTimeout(resolve, settleRetryDelaysMs[attempt]); timer.unref?.(); });
     }
   }
@@ -526,7 +558,7 @@ export function createPriceWebhooks({
     const key = signingKeyOf(env);
     const id = typeof input?.id === "string" ? input.id.trim() : "";
     const secret = typeof input?.secret === "string" ? input.secret.trim() : "";
-    if (!/^pw_[0-9a-f]{32}$/.test(id) || !secret) throw bad('Send "id" and "secret", as the registration returned them.');
+    if (!id.startsWith(`${kind.prefix}_`) || !/^[a-z]+_[0-9a-f]{32}$/.test(id) || !secret) throw bad('Send "id" and "secret", as the registration returned them.');
     if (!key || !safeEqual(secret, secretFor(key, id))) return { removed: false };
     let removed = false;
     const r = await doc.update((b) => {
@@ -609,22 +641,21 @@ export function createPriceWebhooks({
   }
 
   /** The request a delivery sends: { url, body, headers }. */
-  function buildDelivery(item, sub, key, at, changes) {
+  function buildDelivery(item, sub, key, at, content) {
     const payload = {
-      type: EVENT_PRICE_CHANGED,
+      type: kind.event,
       id: item.sub,
       deliveryId: item.k,
       sentAt: new Date(at).toISOString(),
       attempt: (Number(item.tries) || 0) + 1,
-      changes,
-      pricing: `${baseUrl()}/api/pricing`,
-      unsubscribe: { method: "POST", url: `${baseUrl()}${UNSUBSCRIBE_PATH}`, body: { id: item.sub, secret: "<your secret>" } },
+      ...content,
+      ...(kind.once ? {} : { unsubscribe: { method: "POST", url: `${baseUrl()}${kind.unsubscribePath}`, body: { id: item.sub, secret: "<your secret>" } } }),
     };
     const body = JSON.stringify(payload);
     const t = Math.floor(at / 1000);
     return {
       url: sub.url, body,
-      headers: { "Content-Type": "application/json", [SIGNATURE_HEADER]: signatureFor(secretFor(key, item.sub), t, body), [EVENT_HEADER]: EVENT_PRICE_CHANGED, [DELIVERY_HEADER]: item.k },
+      headers: { "Content-Type": "application/json", [SIGNATURE_HEADER]: signatureFor(secretFor(key, item.sub), t, body), [EVENT_HEADER]: kind.event, [DELIVERY_HEADER]: item.k },
     };
   }
 
@@ -680,9 +711,9 @@ export function createPriceWebhooks({
     const attempt = async (item) => {
       const sub = body.subs[item.sub];
       const carried = Array.isArray(item.sets) ? item.sets.length : 0;
-      const changes = changesOf(body, item, sub, memo);
-      if (!changes.length) return { how: "done", sets: carried, silent: true };
-      const req = buildDelivery(item, sub, key, now(), changes);
+      const content = kind.content(body, item, sub, memo, baseUrl());
+      if (!content) return { how: "done", sets: carried, silent: true };
+      const req = buildDelivery(item, sub, key, now(), content);
       let status = 0;
       try {
         const res = await within(Promise.resolve().then(() => send(req.url, { method: "POST", headers: req.headers, body: req.body })), attemptTimeoutMs);
@@ -719,6 +750,7 @@ export function createPriceWebhooks({
         const sub = cur.subs[q.sub];
         if (o.how === "done") {
           if (!o.silent) tally.delivered++;
+          if (kind.once && !o.silent) { delete cur.subs[q.sub]; continue; }
           if (sub) { delete sub.miss; delete sub.fails; if (!o.silent) sub.ok = now(); }
           // A set that joined while this one was on its way is still to be announced.
           const later = Array.isArray(q.sets) ? q.sets.slice(o.sets) : [];
@@ -728,7 +760,7 @@ export function createPriceWebhooks({
         if (o.how === "gone") { if (sub) { delete cur.subs[q.sub]; tally.removedOn410++; } continue; }
         const tries = (Number(q.tries) || 0) + 1;
         if (sub) sub.miss = (Number(sub.miss) || 0) + 1; // attempts in a row with no 2xx: it stands behind what has not failed
-        if (tries > RETRY_DELAYS_MS.length) { tally.dropped++; if (sub) sub.fails = (Number(sub.fails) || 0) + 1; continue; }
+        if (tries > RETRY_DELAYS_MS.length) { tally.dropped++; if (kind.once) delete cur.subs[q.sub]; else if (sub) sub.fails = (Number(sub.fails) || 0) + 1; continue; }
         tally.retried++;
         keep.push({ ...q, tries, next: now() + RETRY_DELAYS_MS[tries - 1] });
       }
@@ -749,13 +781,13 @@ export function createPriceWebhooks({
     return {
       configured: Boolean(signingKeyOf(env)), deliveries: deliveriesOn() ? "on" : "off",
       subscriptions: subs.length, pending: subs.filter((s) => s.pending).length, failing: subs.filter((s) => Number(s.fails) >= 1).length,
-      bound: maxSubscriptions(env), hardBound: hardMaxSubscriptions(env),
+      bound: maxSubscriptions(env), hardBound: kind.hardMax(env),
       queued: body.queue.length, changeSets: Object.keys(body.sets).length, pricesKept: body.prices ? Object.keys(body.prices).length : 0,
       sinceBoot: { ...counts },
     };
   }
 
-  return { register, registerPending, unsubscribe, notePrices, deliverDue, status, buildDelivery };
+  return { register, registerPending, unsubscribe, notePrices, deliverDue, status, buildDelivery, sweep };
 }
 
 // ---------------------------------------------------------------- the default instance

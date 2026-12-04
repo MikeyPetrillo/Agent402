@@ -84,6 +84,8 @@ LLC: credit the entity, never a personal name.
   that fails open to the voice tables), `src/report-synth-model.js` (the report kits' synthesis
   model, the newer one only with its own cost row),
   `src/feature-flags.js` (runtime switches: a flag provider, then the variable, then the default).
+- `src/coin-alerts.js` (one signed POST when a coin's price crosses a level; a second store of
+  `src/price-webhooks.js` with one shared price read; `.claude/rules/cdn.md`).
 - `src/returning-wallet.js` (a lower x402 EVM `exact` quote for the wallet a request names in
   `X-Agent402-Wallet` and proves in `X-Agent402-Wallet-Proof`, off unless `RETURNING_WALLET_PRICE=on`;
   an unproven hint is never read; the price is decided again from the payment's signer;

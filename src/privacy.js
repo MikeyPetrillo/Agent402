@@ -30,6 +30,7 @@ import { firstCallAllowanceEnabled } from "./first-call-allowance.js";
 import { returningWalletEnabled, returningWalletDataHandling, WALLET_HINT_HEADER } from "./returning-wallet.js";
 import { upstreamKeyPrivacyItem, withUpstreamKeyDate } from "./upstream-key.js";
 import { lifetimeMs as priceWebhookLifetimeMs } from "./price-webhooks.js";
+import { COIN_ALERT_DAYS } from "./coin-alert-switch.js";
 import { directUpstreamPrivacyText, directUpstreamThirdPartyText, directUpstreamLocationText, withDirectUpstreamDate } from "./gateway-direct-upstream.js";
 import { taskRetentionPublic } from "./mcp-tasks.js";
 import { solanaActivityStoreEnabled, solanaActivityMaxWallets, SOLANA_ACTIVITY_KEEP_DAYS } from "./solana-activity-store.js";
@@ -247,6 +248,10 @@ so every claim below is verifiable in code.</p>
     record, until the subscription ends (${Math.round(priceWebhookLifetimeMs() / 86_400_000)} days after the registration or its last renewal) or is
     removed, an ended one being deleted the next time the server takes a registration or restarts; a delivery sends your
     receiver the price changes and the subscription's id, never who registered it;</li>
+    <li>a coin price alert made on <code>/api/coin-alert</code> keeps the URL you register, the coin, the level,
+    whether the price was above it and the same keyed digest of the registrant, until the alert is delivered, its
+    delivery is given up, you cancel it or ${COIN_ALERT_DAYS} days pass (up to seven days more for a delivery still
+    being tried), an ended one being deleted the next time alerts are checked or made;</li>
     <li>for a paid call, the sales ledger keeps the tool's name and a SHA-256 hash of the response we
     served, so a receipt can prove what was delivered; the response itself is not kept. It also keeps
     how the call arrived: through our hosted MCP connector, from one of our client packages (its name

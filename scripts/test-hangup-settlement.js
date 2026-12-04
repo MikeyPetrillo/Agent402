@@ -729,6 +729,8 @@ const startServer = async () => {
     // The flight routes exist only while their seller list is set (key-gated);
     // a placeholder list registers them so the lasting-effect check covers them.
     FLIGHT_SELLERS_JSON: JSON.stringify({ search: [{ url: "https://fares.example.invalid/s?d={from}", method: "GET", format: "fare-search-v1", maxUsd: 0.02, payTo: "0x" + "a1".repeat(20) }], status: [{ url: "https://track.example.invalid/f/{flight}", method: "GET", format: "flight-track-v1", maxUsd: 0.01, payTo: "0x" + "b2".repeat(20) }] }),
+    // Coin price alerts are listed only while the market data key is set.
+    COINGECKO_API_KEY: "listing-only-not-a-key",
     GATEWAY_SETTLE_BREAKER_MAX: "3", GATEWAY_SETTLE_BREAKER_WINDOW_MS: "600000", GATEWAY_SETTLE_BREAKER_GLOBAL_MAX: "3",
     COMPOSITE_GUARD_MAX_FAILS: "3", COMPOSITE_GUARD_GLOBAL_MAX_FAILS: "3",
     // The scenarios below read runs settled AFTER their handler; the count
