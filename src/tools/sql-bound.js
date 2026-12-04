@@ -43,6 +43,9 @@ function booleans(node, cast = false) {
   return /^(?:0|off?)$/.test(word) || "false".startsWith(word) || "no".startsWith(word) ? [false] : [];
 }
 
+// $1::int[] or '{1,2}'::int[]: an array of a type no boolean column compares with.
+const castArray = (n) => Boolean(n.TypeCast?.typeName.arrayBounds && (n.TypeCast.arg.ParamRef || n.TypeCast.arg.A_Const) && plainType(n.TypeCast.typeName));
+
 /** The name of the table's own column this is, or null. */
 function columnOf(node, table) {
   const f = node?.ColumnRef?.fields.map((x) => x.String?.sval);
@@ -63,7 +66,7 @@ function bounds(node, table) {
 
   const op = ownName(n.name), l = n.lexpr, r = n.rexpr, items = r?.List?.items;
   if (n.kind === "AEXPR_IN") return op === "=" && own(l) && items.every(isValue) && new Set(items.flatMap((v) => booleans(v))).size < 2;
-  if (n.kind === "AEXPR_OP_ANY") return op === "=" && own(l) && Boolean(r.ParamRef || r.A_ArrayExpr?.elements?.every((v) => v.A_Const && !booleans(v).length));
+  if (n.kind === "AEXPR_OP_ANY") return op === "=" && own(l) && Boolean(r.ParamRef || castArray(r) || r.A_ArrayExpr?.elements?.every((v) => v.A_Const && !booleans(v).length));
   if (n.kind === "AEXPR_BETWEEN") return ranges(l) && items.every((v) => isValue(v) && !booleans(v).length);
   if (n.kind === "AEXPR_LIKE" || n.kind === "AEXPR_ILIKE") return /^~~\*?$/.test(op) && own(l) && /^_*[^_%]/.test(r.A_Const?.sval?.sval ?? "");
   if (n.kind !== "AEXPR_OP") return false;
