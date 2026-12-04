@@ -166,7 +166,7 @@ function resourceUrlOf(res) {
   if (res && typeof res === "object" && typeof res.url === "string") return res.url.trim() || null;
   return null;
 }
-const pathKey = (p) => { let d = String(p || "/"); try { d = decodeURIComponent(d); } catch { /* keep raw */ } return d.replace(/\/+$/, "") || "/"; };
+const pathKey = (p) => { let d = String(p || "/"); try { d = decodeURIComponent(d); } catch { /* keep raw */ } return d.replace(/(?<!\/)\/+$/, "") || "/"; };
 const queryKey = (search) => [...new URLSearchParams(search)].map(([k, v]) => `${k}=${v}`).sort();
 /** Does the challenge's named resource (top level and the accept to be signed)
  *  name the URL requested? Same host and port, same path (trailing slash and
@@ -521,7 +521,7 @@ export async function refreshSellerMemos(items = [], now = Date.now()) {
 // and host are lowercased, the prefix keeps its case (it is part of the key
 // as the index stores it), a trailing slash is dropped.
 export function deliveryMemoKey(seller, chain) {
-  const raw = String(seller || "").replace(/\/+$/, "");
+  const raw = String(seller || "").replace(/(?<!\/)\/+$/, "");
   const scheme = raw.indexOf("://");
   const slash = scheme >= 0 ? raw.indexOf("/", scheme + 3) : -1;
   return `${chain}|${slash < 0 ? raw.toLowerCase() : raw.slice(0, slash).toLowerCase() + raw.slice(slash)}`;
@@ -541,11 +541,11 @@ function refusalRoute(url) {
   try {
     const u = new URL(String(url));
     if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-    return `${u.origin.toLowerCase()}${u.pathname.replace(/\/+$/, "")}`;
+    return `${u.origin.toLowerCase()}${u.pathname.replace(/(?<!\/)\/+$/, "")}`;
   } catch { return null; }
 }
 function originOf(originOrUrl) {
-  try { return new URL(String(originOrUrl)).origin.toLowerCase(); } catch { return String(originOrUrl || "").toLowerCase().replace(/\/+$/, ""); }
+  try { return new URL(String(originOrUrl)).origin.toLowerCase(); } catch { return String(originOrUrl || "").toLowerCase().replace(/(?<!\/)\/+$/, ""); }
 }
 const refusalLive = (hit, now) => !!hit && now - hit.at <= SELLER_REFUSAL_TTL_MS;
 const refusalActionable = (hit, now) => refusalLive(hit, now) && (hit.strikes || 0) >= SELLER_REFUSAL_MIN_STRIKES;

@@ -173,7 +173,7 @@ export function localToolRow(def, { baseUrl = "https://agent402.tools", networks
  */
 export function remoteToolRow(t, { requestContract = null, injected = false, lastLiveAt = null, mppOrigins = new Set(), executable = true } = {}) {
   if (!t || injected) return null;
-  const origin = typeof t.seller === "string" ? t.seller.replace(/\/+$/, "") : "";
+  const origin = typeof t.seller === "string" ? t.seller.replace(/(?<!\/)\/+$/, "") : "";
   const host = hostOf(origin);
   if (!host || !/^https:\/\//.test(origin)) return null;
   const rawRoute = typeof t.route === "string" ? t.route : "";
@@ -184,7 +184,7 @@ export function remoteToolRow(t, { requestContract = null, injected = false, las
   // can price its prefix root: route "/" or "/?q". Its URL is the prefix
   // itself, never "<prefix>/" (function hosts 404 or redirect that), the same
   // join the index's /api/route rows use (joinSellerRoute in x402-live-quote).
-  const prefix = (() => { try { return new URL(origin).pathname.replace(/\/+$/, ""); } catch { return ""; } })();
+  const prefix = (() => { try { return new URL(origin).pathname.replace(/(?<!\/)\/+$/, ""); } catch { return ""; } })();
   const endpoint = prefix && (route === "/" || route.startsWith("/?")) ? `${origin}${route.slice(1)}` : `${origin}${route}`;
   // Two path sellers on one host can share a route; their ids must not.
   const idHost = prefix ? `${host}${prefix}` : host;

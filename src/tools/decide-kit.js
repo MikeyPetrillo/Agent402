@@ -899,7 +899,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
             // A seller that refuses a valid payment, or rejects the paid retry,
             // failed on its own side whatever status the router relays: it counts
             // against the seller's reliability, so the next plans rank it lower.
-            const sellerRefused = /refused the payment|rejected the paid retry|Seller .* failed/i.test(String(e?.message || ""));
+            const sellerRefused = /refused the payment|rejected the paid retry|Seller .* failed/i.test(String(e?.message || "").slice(0, 4000));
             // The router is handed this run's request, so its refusal carries
             // the shared charge sentence; a step error is recorded inside a
             // run that can be delivered and charged, so it is taken out here.

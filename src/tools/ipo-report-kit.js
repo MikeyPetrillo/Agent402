@@ -30,7 +30,7 @@ function H(slug) {
 const urlHost = (u) => { try { return new URL(u).hostname; } catch { return " "; } };
 export function filerText(v) {
   return neutralizeQuoteMarkers(v).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
-    .replace(/\b(?:https?|ftp):\/\/[^\s<>()[\]"']+/gi, (u) => urlHost(u.replace(/[.,;:!?]+$/, "")))
+    .replace(/\b(?:https?|ftp):\/\/[^\s<>()[\]"']+/gi, (u) => urlHost(u.replace(/(?<![.,;:!?])[.,;:!?]+$/, "")))
     .replace(/[<>]/g, " ").replace(/[[\]`*_\\]/g, (c) => `\\${c}`).replace(/\s{2,}/g, " ").trim();
 }
 const clampInt = (v, d, lo, hi) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(Math.max(n, lo), hi) : d; };

@@ -1371,7 +1371,7 @@ export function gatewayAmbiguousNoneMs(env = process.env) {
  *  catalog does not list): the booked path, without its /api/ prefix. */
 export function slugOfResource(resource) {
   const path = typeof resource === "string" ? String(resource.split(" ").pop() || "") : "";
-  const p = path.replace(/\/+$/, "");
+  const p = path.replace(/(?<!\/)\/+$/, "");
   const s = (p.startsWith("/api/") ? p.slice(5) : p.replace(/^\//, "")).slice(0, 120);
   return /^[a-z0-9][a-z0-9._/-]{0,119}$/i.test(s) ? s : "gateway-pending";
 }

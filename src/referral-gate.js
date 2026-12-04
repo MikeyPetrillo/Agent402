@@ -370,7 +370,7 @@ function cleanUrl(value) {
     const loopback = u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]";
     if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) return null;
     if (u.username || u.password || u.hash) return null;
-    return u.toString().replace(/\/+$/, "");
+    return u.toString().replace(/(?<!\/)\/+$/, "");
   } catch { return null; }
 }
 function msKnob(env, name, dflt, { min = 1000, max = 3_600_000 } = {}) {
@@ -816,7 +816,7 @@ export function referralSlugOfPath(path) {
   try { p = decodeURIComponent(p); } catch { /* a malformed escape stays as written */ }
   p = p.toLowerCase().replace(/\/{2,}/g, "/");
   if (!p.startsWith("/ref/")) return null;
-  const slug = p.slice(5).replace(/\/+$/, "");
+  const slug = p.slice(5).replace(/(?<!\/)\/+$/, "");
   return SLUG.test(slug) ? slug : null;
 }
 /** True for exactly `/ref/<slug>`: no escape, no case change, no extra slash. */

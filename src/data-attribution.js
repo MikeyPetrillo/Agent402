@@ -192,7 +192,7 @@ export const WORLD_BANK_LICENSE = "CC BY 4.0";
 export const WORLD_BANK_LICENSE_URL = "https://datacatalog.worldbank.org/public-licenses#cc-by";
 /** The World Bank's credit form: "The World Bank: <dataset>: <data source>". */
 export function worldBankCredit(dataset, source) {
-  const clean = (v) => String(v ?? "").replace(/\s*[\r\n]+\s*/g, " ").replace(/\s+/g, " ").replace(/[;,.\s]+$/, "").trim().slice(0, 300);
+  const clean = (v) => String(v ?? "").replace(/\s+/g, " ").replace(/(?<![;,.\s])[;,.\s]+$/, "").trim().slice(0, 300);
   const d = clean(dataset) || "World Development Indicators";
   const src = clean(source);
   return src ? `The World Bank: ${d}: ${src}` : `The World Bank: ${d}`;

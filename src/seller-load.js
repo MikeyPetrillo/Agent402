@@ -172,7 +172,7 @@ export function bodyHash(body) {
   return createHash("sha256").update(body).digest("hex").slice(0, 16);
 }
 
-const normOrigin = (o) => String(o || "").trim().replace(/\/+$/, "");
+const normOrigin = (o) => String(o || "").trim().replace(/(?<!\/)\/+$/, "");
 function hostnameOf(u) {
   try { return new URL(String(u)).hostname.toLowerCase() || null; } catch { return null; }
 }

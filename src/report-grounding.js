@@ -56,6 +56,7 @@
 // not that it is wrong.
 import { partialFields } from "./partial-answer.js";
 import { stripHiddenCharacters } from "./hidden-chars.js";
+import { replaceLabelled, runTail } from "./linear-text.js";
 
 export const GROUNDING_CLAIM_CAP = 400;      // claims matched per report
 export const GROUNDING_LIST_CAP = 25;         // unsupported claims listed
@@ -68,7 +69,7 @@ const MONTH = "(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|Jul
 const STRUCTURAL = [
   /```[\s\S]*?(?:```|$)/g,                                   // fenced code
   /`[^`\n]*`/g,                                              // inline code
-  /\]\([^)\s]*\)/g,                                          // markdown link target
+  /(?<!\]\([^)\s]*?)\]\([^)\s]*\)/g,                                          // markdown link target
   /\b(?:https?:\/\/|www\.)[^\s)>\]]+/gi,                     // bare URL
   /\[\s*\d{1,3}(?:\s*[-\u2013,]\s*\d{1,3})*\s*\]/g,          // citation [3] [1, 2] [4-6]
   /^[ \t]{0,3}#{1,6}[ \t].*$/gm,                             // heading line
@@ -405,7 +406,7 @@ export function cleanSourceTitle(title, max = 200) {
   return stripHiddenCharacters(String(title ?? ""))
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
     .replace(/<<<|>>>|={3,}/g, " ")
-    .replace(/\b(?:https?|ftp):\/\/[^\s<>()[\]"']+/gi, (u) => hostOf(u.replace(/[.,;:!?]+$/, "")) || " ")
+    .replace(/\b(?:https?|ftp):\/\/[^\s<>()[\]"']+/gi, (u) => hostOf(u.replace(/(?<![.,;:!?])[.,;:!?]+$/, "")) || " ")
     .replace(/[[\]()<>]/g, " ")
     .replace(/\s{2,}/g, " ")
     .trim()
@@ -417,8 +418,7 @@ export function cleanSourceTitle(title, max = 200) {
 // [domain.com] tags. They are stripped from the sub-answers so the
 // synthesizer cites the numbered source list instead of copying them.
 export function stripInlineCites(s) {
-  return String(s || "")
-    .replace(/\[([^\]]+)\]\((?:https?:)?\/\/[^)]+\)/g, "$1")                           // [text](url) -> text
+  return replaceLabelled(String(s || ""), "[", runTail(/\((?:https?:)?\/\/(?=[^)])/y, /\)/g, /\)/y), (m, label) => label, { lines: true, min: 1 })                           // [text](url) -> text
     .replace(/\[[a-z0-9][a-z0-9.\-]*\.[a-z]{2,}(?:\s*,\s*[a-z0-9][a-z0-9.\-]*\.[a-z]{2,})*\]/gi, "") // [domain.com] / [d1, d2] -> ""
     .replace(/[ \t]{2,}/g, " ")
     .trim();
@@ -658,7 +658,7 @@ function codeText(code) {
   return code.replace(/<(\/?)([A-Za-z][A-Za-z0-9-]*)>|<(?=[a-zA-Z!/?])/g, (m, slash, name) => (name && !CODE_RISKY_TAGS.has(name.toLowerCase()) ? m : `< ${m.slice(1)}`));
 }
 function stripMarkup(text) {
-  let out = "";
+  let out = "", gt = 0; // gt: the first ">" at or after the last place asked from
   for (let i = 0; i < text.length; ) {
     const c = text[i];
     if (c === "`") {
@@ -683,7 +683,8 @@ function stripMarkup(text) {
     const next = text[i + 1] || "";
     const afterSlash = next === "/" ? text[i + 2] || "" : next;
     if (/[a-zA-Z]/.test(afterSlash)) {
-      const close = text.indexOf(">", i + 1);
+      if (gt >= 0 && gt <= i) gt = text.indexOf(">", i + 1);
+      const close = gt;
       const reopen = text.indexOf("<", i + 1);
       if (close >= 0 && (reopen < 0 || close < reopen)) { i = close + 1; continue; }
     }
@@ -696,15 +697,15 @@ function stripMarkup(text) {
 export function sanitizeReportProse(prose, sources = []) {
   const hosts = new Set((sources || []).map((s) => hostOf(s?.url)).filter(Boolean));
   const allowed = (u) => { const h = hostOf(u); return !!h && hosts.has(h) && /^https?:$/.test(new URL(u).protocol); };
-  return stripMarkup(String(prose ?? ""))
-    .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, "")
-    .replace(/!\[[^\]\n]*\]\[[^\]\n]*\]/g, "")
-    .replace(/^[ \t]*\[[^\]\n]+\]:[ \t]*\S+.*$/gm, (m) => { const u = m.replace(/^[ \t]*\[[^\]\n]+\]:[ \t]*/, "").split(/\s/)[0].replace(/^<|>$/g, ""); return allowed(u) ? m : ""; })
-    .replace(/\[([^\]\n]*)\]\(\s*<?([^)\s>]*)>?(?:\s+"[^"\n]*")?\s*\)/g, (m, label, url) => (allowed(url) ? `[${label}](${url})` : (/^\d{1,3}$/.test(label) ? `[${label}]` : label)))
+  let text = stripMarkup(String(prose ?? ""));
+  text = replaceLabelled(text, "![", runTail(/\(/y, /[)\n]/g, /\)/y), () => "");
+  text = replaceLabelled(text, "![", runTail(/\[/y, /[\]\n]/g, /\]/y), () => "")
+    .replace(/^[ \t]*\[[^\]\n]+\]:[ \t]*\S+.*$/gm, (m) => { const u = m.replace(/^[ \t]*\[[^\]\n]+\]:[ \t]*/, "").split(/\s/)[0].replace(/^<|>$/g, ""); return allowed(u) ? m : ""; });
+  return replaceLabelled(text, "[", runTail(/\(\s*<?/y, /[)\s>]/g, />?(?:\s+"[^"\n]*")?\s*\)/y), (m, label, url) => (allowed(url) ? `[${label}](${url})` : (/^\d{1,3}$/.test(label) ? `[${label}]` : label)))
     .replace(/<((?:https?|ftp|mailto|javascript|data):[^<>\s]*)>/gi, (m, url) => (allowed(url) ? url : (hostOf(url) || "")))
     .replace(/https?:\/\/[^\s<>()"'\]]+/gi, (url, at, s) => {
-      if (s.slice(Math.max(0, at - 2), at) === "](" || /\w$/.test(s.slice(0, at))) return url;
-      const u = url.replace(/[.,;:!?]+$/, "");
+      if (s.slice(Math.max(0, at - 2), at) === "](" || /\w/.test(s[at - 1] ?? "")) return url;
+      const u = url.replace(/(?<![.,;:!?])[.,;:!?]+$/, "");
       return allowed(u) ? url : `${hostOf(u) || ""}${url.slice(u.length)}`;
     });
 }

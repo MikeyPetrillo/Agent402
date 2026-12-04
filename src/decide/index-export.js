@@ -91,7 +91,7 @@ export async function* unifiedRows({ catalog, baseUrl, networks = [], now = Date
     if (row && !emitted.has(row.id)) { emitted.add(row.id); yield row; }
     await tick();
   }
-  const mppOrigins = new Set(mppDualStackOrigins().map((o) => String(o).replace(/\/+$/, "")));
+  const mppOrigins = new Set(mppDualStackOrigins().map((o) => String(o).replace(/(?<!\/)\/+$/, "")));
   for await (const [, tools] of routableRemoteEntriesSliced({ baseUrl, sliceMs })) {
     for (const t of tools) {
       const row = remoteRowOf(t, {

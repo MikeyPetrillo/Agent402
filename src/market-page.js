@@ -52,7 +52,7 @@ const ROSTER_CSS = `
 // (safeHref, from ledger-chrome.js).
 // A seller with no declared homepage links to its API origin, which often
 // answers a browser with a 404; the link says what it is.
-const apiOriginTitle = (s) => (!s?.local && s?.origin && String(s.homepage || "").replace(/\/+$/, "") === String(s.origin).replace(/\/+$/, "") ? ' title="API origin: this seller declares no homepage"' : "");
+const apiOriginTitle = (s) => (!s?.local && s?.origin && String(s.homepage || "").replace(/(?<!\/)\/+$/, "") === String(s.origin).replace(/(?<!\/)\/+$/, "") ? ' title="API origin: this seller declares no homepage"' : "");
 // Dollar formatter that never lies about a nonzero settle: normal amounts get
 // 2-3 decimals, but a tiny real payment (e.g. a $0.0004 canary buy) must not
 // round down to "$0" - widen to up to 6 decimals until a nonzero digit shows.

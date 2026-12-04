@@ -37,7 +37,7 @@ export const discoveryIntervalLabel = () => everyLabel(DISCOVERY_INTERVAL_MS);
 export const SLOW_ORIGINS = Object.freeze(new Set(String(process.env.CRAWL_SLOW_ORIGINS || "").split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean)));
 export const SLOW_ORIGIN_EVERY_CYCLES = 12; // 12 x 30 minutes = every 6 hours
 export function isSlowOrigin(origin) {
-  return SLOW_ORIGINS.has(String(origin || "").replace(/\/+$/, ""));
+  return SLOW_ORIGINS.has(String(origin || "").replace(/(?<!\/)\/+$/, ""));
 }
 
 /** "every 6 hours": the slower cycle an operator can ask us for (CRAWL_SLOW_ORIGINS). */

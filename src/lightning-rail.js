@@ -50,7 +50,7 @@ export function lightningFailureBody(text, { paymentHash, refundClaimUrl, surfac
   try { body = JSON.parse(String(text)); } catch { return text; }
   if (!body || typeof body !== "object" || Array.isArray(body)) return text;
   const out = { ...body };
-  for (const k of ["error", "message", "detail", "hint", "note", "reason"]) if (typeof out[k] === "string") out[k] = withoutChargeSentences(out[k]) || out[k].replace(/[^.]*charged[^.]*\.?/gi, "").trim() || "The request could not be completed.";
+  for (const k of ["error", "message", "detail", "hint", "note", "reason"]) if (typeof out[k] === "string") out[k] = withoutChargeSentences(out[k]) || out[k].replace(/(?<![^.])[^.]*charged[^.]*\.?/gi, "").trim() || "The request could not be completed.";
   if (out.charged === false) delete out.charged;
   return JSON.stringify({ ...out, charged: true, refundOwed: true, payment: `This call was paid over Lightning before it ran. The payment is ${OWED_TEXT}: ${claimText(refundClaimUrl, surface)}`, paymentHash, refundClaim: refundClaimUrl });
 }

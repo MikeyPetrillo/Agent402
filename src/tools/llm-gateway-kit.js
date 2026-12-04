@@ -3434,8 +3434,8 @@ export function upstreamHttpError(res, model) {
 /** The actionable part of an upstream refusal: no URLs, no "learn more" tail. */
 export function upstreamRefusalText(msg) {
   const t = String(msg || "")
-    .replace(/\s*To learn more[^]*$/i, "")
-    .replace(/\s*\(?https?:\/\/\S+\)?/g, "")
+    .replace(/(?<!\s)\s*To learn more[^]*$/i, "")
+    .replace(/(?<!\s)\s*\(?https?:\/\/\S+\)?/g, "")
     .replace(/\s+/g, " ")
     .trim();
   return t || "the request is not supported by the chosen model";

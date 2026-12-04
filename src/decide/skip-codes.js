@@ -23,7 +23,7 @@ export function attemptErrorCode(e, { sellerRefused = false, timedOut = false } 
  *  (runs recorded before codes existed). Always one of SKIP_CODES. */
 export function skipCodeOf(a) {
   if (a && SKIP_CODES.includes(a.code)) return a.code;
-  const t = String(a?.skipped || a?.reason || a?.error || "");
+  const t = String(a?.skipped || a?.reason || a?.error || "").slice(0, 4000);
   if (a?.error !== undefined && !a?.skipped) {
     if (/refused the payment|rejected the paid retry|Seller .* failed/i.test(t)) return "seller_refused";
     if (/^the run was stopped/.test(t)) return "halt";

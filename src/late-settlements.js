@@ -172,7 +172,7 @@ export function lateSlugOfTwin(ctx) {
     const twin = x402McpEntryOf(ctx?.transportContext?.request?.adapter?.req);
     if (twin) return twin.slug;
     const url = ctx?.paymentPayload?.resource?.url;
-    if (typeof url !== "string" || new URL(url).pathname.replace(/\/+$/, "") !== "/mcp") return null;
+    if (typeof url !== "string" || new URL(url).pathname.replace(/(?<!\/)\/+$/, "") !== "/mcp") return null;
     return mcpX402SlugOfToolName(ctx?.paymentPayload?.extensions?.bazaar?.info?.input?.toolName);
   } catch { return null; }
 }
@@ -180,7 +180,7 @@ export function lateSlugOfTwin(ctx) {
 /** The route slug a refund row names, from the resource URL the buyer paid. */
 function slugOf(resourceUrl) {
   try {
-    const p = new URL(String(resourceUrl)).pathname.replace(/\/+$/, "");
+    const p = new URL(String(resourceUrl)).pathname.replace(/(?<!\/)\/+$/, "");
     return (p.startsWith("/api/") ? p.slice(5) : p.replace(/^\//, "")).slice(0, 120) || "unknown";
   } catch { return "unknown"; }
 }
@@ -961,7 +961,7 @@ export function createLateSettleBook({
   async function indexersPast(e) {
     if (!Number.isSafeInteger(e.lastValid) || !avmIndexers.length) return false;
     for (const base of avmIndexers) {
-      const res = await fetchImpl(`${String(base).replace(/\/+$/, "")}/health`, { signal: AbortSignal.timeout(RPC_TIMEOUT_MS) });
+      const res = await fetchImpl(`${String(base).replace(/(?<!\/)\/+$/, "")}/health`, { signal: AbortSignal.timeout(RPC_TIMEOUT_MS) });
       if (!res.ok) throw new Error(`indexer health HTTP ${res.status}`);
       const round = Number((await res.json())?.round);
       if (!Number.isSafeInteger(round) || round <= 0) throw new Error("indexer round unreadable");

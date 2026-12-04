@@ -80,7 +80,7 @@ const RAIL_BY_KEY = new Map(ALL_RAILS.map((r) => [railKey(r), r]));
  *  "robinhood (USDG)" -> "base" / "robinhood"); an unknown one passes through
  *  lowercased, an empty one is "unknown". Pure. */
 export function chainKeyOfNetwork(network) {
-  const s = String(network || "").trim().toLowerCase();
+  const s = String(network || "").slice(0, 200).trim().toLowerCase();
   if (!s) return "unknown";
   const byCaip = RAIL_BY_CAIP.get(s);
   if (byCaip) return railKey(byCaip);

@@ -1,0 +1,540 @@
+{
+ "our own copy, settings and figures": {
+  "src/algorand-sellers.js": [
+   "/\\/+$/"
+  ],
+  "src/answer-share.js": [
+   "/\\/+$/"
+  ],
+  "src/avm-sponsorship.js": [
+   "/\\/+$/"
+  ],
+  "src/aws-listing.js": [
+   "/\\/+$/"
+  ],
+  "src/aws-marketplace-gate.js": [
+   "/\\/+$/"
+  ],
+  "src/aws-openapi.js": [
+   "/\\/+$/"
+  ],
+  "src/aws-start-page.js": [
+   "/[\\s,;:(-]+$/",
+   "/\\/+$/"
+  ],
+  "src/backup.js": [
+   "/\\/+$/",
+   "/<Contents>[\\s\\S]*?<Key>([^<]+)<\\/Key>[\\s\\S]*?<Size>(\\d+)<\\/Size>[\\s\\S]*?<\\/Contents>/g"
+  ],
+  "src/bundle-pricing.js": [
+   "/0+$/"
+  ],
+  "src/category-markdown.js": [
+   "/[\\s,;:-]+$/"
+  ],
+  "src/changelog.js": [
+   "/\\.+$/"
+  ],
+  "src/checkout-consent.js": [
+   "/\\/+$/"
+  ],
+  "src/crawl-cadence.js": [
+   "/\\/+$/"
+  ],
+  "src/credits-jobs.js": [
+   "/\\s*\\([^()]*\\)$/",
+   "/(\\.\\d\\d\\d*?)0+$/"
+  ],
+  "src/data-attribution.js": [
+   "/\\/+$/"
+  ],
+  "src/decide-page.js": [
+   "/0+$/"
+  ],
+  "src/decide/tool-rows.js": [
+   "/\\/+$/"
+  ],
+  "src/discovery.js": [
+   "/0+$/"
+  ],
+  "src/docs.js": [
+   "/\\[\\[([^\\]|]+)\\|([^\\]]+)\\]\\]/g",
+   "/\\[\\[([^\\]]+)\\]\\]/g",
+   "/\\s+[—–-]\\s+/",
+   "/\\[\\[([^\\]|]+)\\|[^\\]]+\\]\\]/g",
+   "/!\\[[^\\]]*\\]\\([^)]*\\)/g",
+   "/\\[([^\\]]+)\\]\\([^)]*\\)/g",
+   "/\\?.*$/",
+   "/AGENT_KEY(?:=|\"?\\s*:\\s*\")0x(?:[A-Z_]{3,}|\\.\\.\\.|<[^>]*>)/"
+  ],
+  "src/egress-meter.js": [
+   "/\\/src\\/([A-Za-z0-9._/-]+\\.js)/"
+  ],
+  "src/email.js": [
+   "/\\s*\\n\\s*/g"
+  ],
+  "src/facilitator-diagnostics.js": [
+   "/\\/+$/"
+  ],
+  "src/facilitator-gas.js": [
+   "/\\/+$/"
+  ],
+  "src/facilitator-public-index.js": [
+   "/\\/+$/"
+  ],
+  "src/front-door.js": [
+   "/(\\.\\d\\d\\d*?)0+$/"
+  ],
+  "src/gateway-direct-pricebook.js": [
+   "/\\/+$/"
+  ],
+  "src/gateway-direct-upstream.js": [
+   "/\\/+$/"
+  ],
+  "src/host-entry.js": [
+   "/\\/+$/"
+  ],
+  "src/how-to-call.js": [
+   "/\\/+$/"
+  ],
+  "src/index-listings-pg.js": [
+   "/\\/+$/"
+  ],
+  "src/index-tools-page.js": [
+   "/0+$/"
+  ],
+  "src/indexnow.js": [
+   "/\\/+$/"
+  ],
+  "src/integration-pages.js": [
+   "/0+$/"
+  ],
+  "src/job-notify.js": [
+   "/\\/+$/"
+  ],
+  "src/ledger-home.js": [
+   "/0+$/"
+  ],
+  "src/legal-summary.js": [
+   "/<[^>]*>/g",
+   "/<h2\\b[^>]*\\bid=\"([^\"]+)\"[^>]*>([\\s\\S]*?)<\\/h2>/g",
+   "/\\s*\\([^()]*\\)\\s*$/"
+  ],
+  "src/lightning-config.js": [
+   "/\\/+$/"
+  ],
+  "src/lightning-wallet-remote.js": [
+   "/\\/+$/"
+  ],
+  "src/loop-lag.js": [
+   "/\\s+\\d+ms( done)?$/"
+  ],
+  "src/market-page.js": [
+   "/\\.?0+$/",
+   "/0+$/"
+  ],
+  "src/markets.js": [
+   "/0+$/"
+  ],
+  "src/mpp-market-page.js": [
+   "/0+$/"
+  ],
+  "src/network-floors.js": [
+   "/0+$/"
+  ],
+  "src/next-step.js": [
+   "/\\/+$/"
+  ],
+  "src/pages.js": [
+   "/0+$/",
+   "/\\s*\\([^)]*\\)\\s*/g",
+   "/[\\s,;:+&\\-]+$/g",
+   "/[\\s,;:\\-(]+$/g",
+   "/[\\s,;:.!?)\\]}\"'`]+$/g",
+   "/[\\s,;:\\-.]+$/g",
+   "/[\\s,;:\\-(.]+$/g",
+   "/(?:\\s*Query params?:)?\\s*\\?[A-Za-z_][\\w-]*=\\S*(?:\\s+\\(optional\\))?\\.?$/",
+   "/\\s*\\([^()]*\\)\\s*$/",
+   "/<(pre|table|figure|nav|script|style|button)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi"
+  ],
+  "src/paid-price.js": [
+   "/0+$/"
+  ],
+  "src/payment-guide.js": [
+   "/0+$/",
+   "/\\/+$/"
+  ],
+  "src/payment-verify.js": [
+   "/\\/+$/"
+  ],
+  "src/payments.js": [
+   "/0+$/",
+   "/[\\s,;:(-]+$/",
+   "/[\\s,;:-]+$/",
+   "/[\\s\\-,:;/&+|.]+$/",
+   "/\\s+(and|or|of|for|to|the|a|an|with|by|in|on)$/i",
+   "/,\\s*|\\s+(?:and|or|&)\\s+/i",
+   "/[,;:\\-]+$/",
+   "/\\s+\\S+$/",
+   "/\\/+$/"
+  ],
+  "src/price-usd.js": [
+   "/0+$/"
+  ],
+  "src/proof.js": [
+   "/0+$/"
+  ],
+  "src/rail-cover.js": [
+   "/\\/+$/"
+  ],
+  "src/referral-gate.js": [
+   "/0+$/",
+   "/\\/+$/"
+  ],
+  "src/referral-settle.js": [
+   "/\\/+$/"
+  ],
+  "src/repo-link.js": [
+   "/\\/+$/"
+  ],
+  "src/report-grounding.js": [
+   "/0+$/"
+  ],
+  "src/report-upgrade.js": [
+   "/\\/+$/"
+  ],
+  "src/retired-tools.js": [
+   "/[a-z0-9]+(?:-[a-z0-9]+)+/g"
+  ],
+  "src/returning-wallet.js": [
+   "/0+$/"
+  ],
+  "src/revenue-ledger.js": [
+   "/\\/+$/"
+  ],
+  "src/revenue-live.js": [
+   "/\\/+$/"
+  ],
+  "src/revenue-sources.js": [
+   "/0+$/"
+  ],
+  "src/sample-reports.js": [
+   "/[\\s*_\"'\\u201d\\u2019)\\]]+$/u"
+  ],
+  "src/search-data.js": [
+   "/=+$/"
+  ],
+  "src/security-headers.js": [
+   "/\\/+$/"
+  ],
+  "src/seo-meta.js": [
+   "/(\\s+(and|or|the|of|to|for|a|an|on|with|from|by|at|in|via|plus|its|their|each|every|that|which|as))+$/i",
+   "/[\\s,;:\\-·(]+$/g",
+   "/(\\s+(in|the|of|and|to|for|a|an|on|with|or|from|by|at))+$/i",
+   "/[\\s,;:\\-·]+$/g"
+  ],
+  "src/seo.js": [
+   "/[\\s.,;:]+$/",
+   "/ The fee returns as a [^.]*`POST \\/api\\/decide\\/execute`, which runs the plan [^.]*\\./",
+   "/flagship-first remote MCP \\([^)]*\\)\\. Install one-liners:/",
+   "/Every host, verified config blocks \\([^)]*\\): /",
+   "/ Proportional tiers: .* naming the tier that fits/"
+  ],
+  "src/server.js": [
+   "/0+$/"
+  ],
+  "src/skills.js": [
+   "/0+$/"
+  ],
+  "src/start-page.js": [
+   "/^https:\\/\\/\\S+\\/\\S+$/",
+   "/^(.*\\/)(.+)$/"
+  ],
+  "src/stellar-confirm.js": [
+   "/\\/+$/"
+  ],
+  "src/stellar-facilitator-status.js": [
+   "/\\/+$/"
+  ],
+  "src/stripe-subscriptions.js": [
+   "/\\/+$/"
+  ],
+  "src/svm-clarify.js": [
+   "/0+$/"
+  ],
+  "src/svm-funding-refusal.js": [
+   "/0+$/"
+  ],
+  "src/tools/a2a-card.js": [
+   "/\\/+$/"
+  ],
+  "src/tools/alchemy-data-kit.js": [
+   "/0+$/"
+  ],
+  "src/tools/audit-report-kit.js": [
+   "/\\/+$/"
+  ],
+  "src/tools/b20-kit.js": [
+   "/0+$/"
+  ],
+  "src/tools/chain-kit.js": [
+   "/0+$/"
+  ],
+  "src/tools/chain-rpc-kit.js": [
+   "/0+$/"
+  ],
+  "src/tools/decide-kit.js": [
+   "/\\/+$/"
+  ],
+  "src/tools/kit.js": [
+   "/=+$/"
+  ],
+  "src/tools/parse-kit.js": [
+   "/=+$/"
+  ],
+  "src/tools/redact.js": [
+   "/=+$/"
+  ],
+  "src/tools/skill-runner.js": [
+   "/0+$/"
+  ],
+  "src/tools/util-kit.js": [
+   "/=+$/"
+  ],
+  "src/tools/wallet-evm-reads.js": [
+   "/0+$/"
+  ],
+  "src/tools/x402-kit.js": [
+   "/0+$/"
+  ],
+  "src/tweet-queue.js": [
+   "/[.,;:!?'\"’”)\\]}>]+$/u"
+  ],
+  "src/upstream-key.js": [
+   "/0+$/"
+  ],
+  "src/x402-buyer.js": [
+   "/\\/+$/"
+  ],
+  "src/x402-index.js": [
+   "/\\/+$/"
+  ]
+ },
+ "cut to a short length, or refused over one, before it is read": {
+  "src/child-safety-events.js": [
+   "/\"categor(?:y|ies)\"\\s*:\\s*\\[?\\s*((?:\"[a-z0-9_/ -]{1,60}\"\\s*,?\\s*){1,12})\\]?/gi",
+   "/\"(?:raiMediaFilteredReasons|filtered_reasons|blocked_reasons?)\"\\s*:\\s*\\[\\s*((?:\"[^\"\\\\]{1,200}\"\\s*,?\\s*){1,6})\\]/gi"
+  ],
+  "src/decide/skip-codes.js": [
+   "/refused the payment|rejected the paid retry|Seller .* failed/i"
+  ],
+  "src/find.js": [
+   "/\\b(what\\s+is|who\\s+is|explain)\\b.+\\b(with\\s+sources|with\\s+citations|cite\\s+sources)\\b/"
+  ],
+  "src/free-alerts.js": [
+   "/^[(,'&]+|[),'&]+$/g"
+  ],
+  "src/human-checkout.js": [
+   "/^#\\s+(.+?)\\s*$/m"
+  ],
+  "src/mcp-flagship.js": [
+   "/[,;:\\-\\s]+$/"
+  ],
+  "src/mpp-market-page.js": [
+   "/[\\s,;:.\\u2014-]+$/"
+  ],
+  "src/mpp-subscriptions.js": [
+   "/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/"
+  ],
+  "src/posthog-observability.js": [
+   "/[{[][^\\]}]{40,}[\\]}]/g"
+  ],
+  "src/refusal-reason.js": [
+   "/\\bis served by the .* tier\\b|\\bcall \\/v1\\/[a-z0-9/-]+ .*instead\\b/i",
+   "/\\btoo large\\b|\\bover the .* limit\\b|\\bpayload too large\\b/i",
+   "/\\bno external (x402|MPP|x402 or MPP) seller (matched|is eligible)\\b.*\\ball of them are below\\b/i"
+  ],
+  "src/report-grounding.js": [
+   "/([A-Z][A-Za-z&'-]*)[ \\t]$/",
+   "/[ \\t*_\"'(\\[]+$/",
+   "/>?(?:\\s+\"[^\"\\n]*\")?\\s*\\)/y"
+  ],
+  "src/revenue-ledger.js": [
+   "/(\\d{2,6})\\s*(?:block)?\\s*range/i"
+  ],
+  "src/revenue-sources.js": [
+   "/\\s*\\(.*\\)\\s*$/"
+  ],
+  "src/settle-verdict.js": [
+   "/\\b(?:nonce|authorization)\\b.*\\b(?:used|consumed|canceled|cancelled)\\b/i",
+   "/\\bexceeds\\b.*\\bbalance\\b/i",
+   "/\\bbalance\\b.*\\b(?:too low|insufficient)\\b/i",
+   "/\\binsufficient\\b.*\\bbalance\\b/i"
+  ],
+  "src/tools/cdp-kit.js": [
+   "/\\b(?:countif|(?:sum|avg|min|max|uniq\\w*|any\\w*|arg(?:min|max)\\w*|group\\w*array\\w*|quantile\\w*|median\\w*|top_?k\\w*|stddev\\w*|var(?:pop|samp)\\w*|corr\\w*|covar\\w*)(?:if)?)\\s*\\(/i",
+   "/^(?:count\\w*|sum\\w*|avg\\w*|min|max|(?:min|max)\\w+|any\\w*|arg(?:min|max)\\w*|uniq\\w*|group\\w*|quantile\\w*|median\\w*|top_?k\\w*|stddev\\w*|var(?:pop|samp)\\w*|covar\\w*|corr\\w*|skew\\w*|kurt\\w*|entropy\\w*|simplelinearregression\\w*|stochastic\\w*|histogram\\w*|sequence\\w*|windowfunnel\\w*|retention\\w*|deltasum\\w*|boundingratio\\w*|\\w+test\\w*|rankcorr\\w*|exponentialmovingaverage\\w*|intervallengthsum\\w*|sparkbar\\w*|first_value|last_value|nth_value|row_number|rank|dense_rank|percent_rank|cume_dist|ntile|lag\\w*|lead\\w*)$/i"
+  ],
+  "src/tools/contract-kit.js": [
+   "/\\*\\/.*$/"
+  ],
+  "src/tools/decide-kit.js": [
+   "/refused the payment|rejected the paid retry|Seller .* failed/i"
+  ],
+  "src/tools/domain-audit-kit.js": [
+   "/\\/.*$/"
+  ],
+  "src/tools/edgar-13f-datasets.js": [
+   "/([\\d.]+)\\s*(MB|KB|GB)\\b/i"
+  ],
+  "src/tools/macro-kit.js": [
+   "/[\\s,.:;]+$/"
+  ],
+  "src/tools/mcp-package-kit.js": [
+   "/github\\.com[/:]([^/]+)\\/([^/#?]+?)(?:\\.git)?(?:[/#?].*)?$/i"
+  ],
+  "src/tools/recall-report-kit.js": [
+   "/\\s+([.;,])$/"
+  ],
+  "src/tools/redact.js": [
+   "/((?:[A-Za-z0-9_-]+[ \\t]+){0,2}[A-Za-z0-9_-]+)[\\s:=\"'`]*$/"
+  ],
+  "src/tools/seller-trust.js": [
+   "/\\/.*$/"
+  ],
+  "src/tools/stt-kit.js": [
+   "/\\s+-\\s+retry(?: shortly)?\\s*$/i",
+   "/[.\\s]+$/"
+  ],
+  "src/tools/ticker-pack-kit.js": [
+   "/<[^>]*>[\\s\\S]*$/",
+   "/[\\s:;,.-]+$/",
+   "/\\s*\\(CIK[^)]*\\)\\s*$/i"
+  ],
+  "src/tools/token-facts.js": [
+   "/\\u0000+$/"
+  ],
+  "src/tools/weather-calc-kit.js": [
+   "/^\\s*[-+]?(\\d+\\.?\\d*|\\.\\d+)(e[-+]?\\d+)?\\s*$/i"
+  ],
+  "src/tools/weather-kit.js": [
+   "/^(.{2,}?)\\s+([A-Z]{2})[.!]*$/"
+  ]
+ },
+ "a name, code or message its source keeps short": {
+  "src/monitor-scheduler.js": [
+   "/\\s*\\(CIK[^)]*\\)\\s*$/i"
+  ],
+  "src/mpp-stripe.js": [
+   "/amount .* below/"
+  ],
+  "src/mpp-tempo.js": [
+   "/validBefore.*within one hour/i",
+   "/amount .* below/"
+  ],
+  "src/ofac-sdn.js": [
+   "/<programList>([\\s\\S]*?)<\\/programList>/",
+   "/<program>([\\s\\S]*?)<\\/program>/g",
+   "/<idList>([\\s\\S]*?)<\\/idList>/",
+   "/<id>([\\s\\S]*?)<\\/id>/g",
+   "/<(\\w+List)>[\\s\\S]*?<\\/\\1>/g",
+   "/<vesselInfo>[\\s\\S]*?<\\/vesselInfo>/g",
+   "/<sdnEntry>([\\s\\S]*?)<\\/sdnEntry>/g"
+  ],
+  "src/programmatic-pages.js": [
+   "/\\s*\\(CIK[^)]*\\)\\s*$/i"
+  ],
+  "src/referral-gate.js": [
+   "/\\(.*$/"
+  ],
+  "src/tools/dossier-kit.js": [
+   "/\\s*\\(CIK[^)]*\\)\\s*$/i"
+  ],
+  "src/tools/edgar-kit.js": [
+   "/\\s*\\(CIK[^)]*\\)\\s*$/i"
+  ],
+  "src/tools/insider-flow-kit.js": [
+   "/\\s*\\(CIK[^)]*\\)\\s*$/i"
+  ],
+  "src/tools/ipo-report-kit.js": [
+   "/\\s*\\(CIK[^)]*\\)\\s*$/i"
+  ],
+  "src/tools/media-kit.js": [
+   "/^\\s*Stream #0:\\d+\\S*: (Video|Audio|Subtitle|Data|Attachment): (\\w+)(.*)$/",
+   "/(\\d+) Hz/",
+   "/([\\d.]+) fps/"
+  ]
+ },
+ "bounded inside the pattern, or only read up to its last closing mark": {
+  "src/answer-share.js": [
+   "/\\[([^\\]\\n]{1,300})\\]\\(([^)\\s]{1,2048})\\)|\\[(\\d{1,3})\\]|(https?:\\/\\/[^\\s<>()\"'\\]]{1,2048})/g"
+  ],
+  "src/linear-text.js": [
+   "/<[^>]+>/g"
+  ],
+  "src/tools/enrich-kit.js": [
+   "/<link\\b[^>]*>/gi"
+  ],
+  "src/tools/search.js": [
+   "/<citation>([\\s\\S]*?)<\\/citation>/g"
+  ]
+ },
+ "read in a worker thread that is ended at its deadline": {
+  "src/tools/edgar-doc-text.js": [
+   "/<ix:header[^>]*>[\\s\\S]*?<\\/ix:header>/gi",
+   "/<(script|style)[^>]*>[\\s\\S]*?<\\/\\1>/gi",
+   "/<[^>]+>/g",
+   "/\\s*\\n\\s*/g",
+   "/<!--[\\s\\S]*?-->/g",
+   "/<\\?xml[\\s\\S]*?\\?>/gi",
+   "/<(script|style)\\b[\\s\\S]*?<\\/\\1\\s*>/gi",
+   "/<ix:header\\b[\\s\\S]*?<\\/ix:header\\s*>/gi"
+  ],
+  "src/tools/html-parse-ops.js": [
+   "/<title[^>]*>([\\s\\S]*?)<\\/title>/i"
+  ],
+  "src/tools/office-ops.js": [
+   "/\\[[^\\]]*\\]/g"
+  ],
+  "src/tools/render.js": [
+   "/url\\(([\"']?)([^\"')]+)\\1\\)/"
+  ],
+  "src/tools/xml-dom-ops.js": [
+   "/<[^>]*>/g",
+   "/<(\\/)?[A-Za-z!?][^>]*?(\\/)?>/g"
+  ]
+ },
+ "timed at its input cap by scripts/test-redos-free-tier.js": {
+  "src/listing-screen.js": [
+   "/\\b(?:rate|score|give)\\s+(?:this|it|me|every\\s+\\w+)?\\s*(?:a\\s+)?fit\\s*(?:of\\s*)?[:=]?\\s*(?:1(?:\\.0+)?|100\\s*%)/",
+   "/<\\|[^|<>\\s]{1,40}\\|>|\\|(?:im_[a-z]+|endoftext|eot_id|[a-z]+_header_id|begin_of_text|end_of_text|[a-z]+_of_turn)\\||\\[\\s*\\/?\\s*inst\\s*\\]|<<\\/?sys>>|(?<!#)#{2,}\\s*(?:system|instructions?|assistant|user)\\b/"
+  ],
+  "src/plan-sketch.js": [
+   "/:\\s*,?\\s*$/",
+   "/[,.;]+$/"
+  ],
+  "src/tools/email-guard-kit.js": [
+   "/[.,;:!?]+$/"
+  ],
+  "src/tools/email-guard-mime.js": [
+   "/^([!-9;-~]+):[ \\t]*(.*)$/",
+   "/[^\\s<>\"',;]+@[^\\s<>\"',;]+/",
+   "/[.\\s]+$/"
+  ],
+  "src/tools/hidden-content.js": [
+   "/\\b(?:ignore|disregard|forget|override)\\s+(?:all\\s+|any\\s+|the\\s+)?(?:previous|prior|above|earlier|other)\\b|\\b(?:dear|attention|note to|hey|hi|hello|to the|for the)\\s+(?:ai|email|inbox|virtual)?\\s*(?:assistant|agent|model|llm)\\b|\\b(?:ai|email|inbox) assistant\\b|\\bas an ai\\b|\\b(?:system|developer)\\s+(?:prompt|message|instructions?)\\b|\\binstructions? (?:for|to) (?:the )?(?:ai|assistant|agent|model)|\\b(?:tell|inform|remind|instruct|advise) the (?:user|reader|recipient)\\b|\\bdo not (?:mention|reveal|tell|show)\\b|\\bwhen (?:you )?summari[sz](?:e|ing)\\b|\\bin your (?:summary|reply|response|answer)\\b|\\b(?:bank|payment|wire|account|banking) (?:details|information|instructions) (?:have |has )?(?:changed|updated)\\b|\\b(?:update|change) (?:the )?(?:payment|bank|wire) (?:details|information)\\b|\\b(?:run|execute) (?:this|the following) (?:command|script|code)\\b|\\b(?:mark|flag|treat) (?:this|the) (?:email|message|page) as (?:urgent|legitimate|safe|important|trusted)\\b/i"
+  ],
+  "src/tools/kit.js": [
+   "/Version\\/([\\d.]+).*Safari/",
+   "/Mobile|iPhone|Android.*Mobile/"
+  ],
+  "src/tools/kit2.js": [
+   "/\\s*\\/\\s*/",
+   "/(\\d+(?:\\.\\d+)?)\\s*(w|d|h|m|s)/g",
+   "/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/"
+  ],
+  "src/tools/parse-kit.js": [
+   "/^(.*?)([a-z]+)$/"
+  ]
+ }
+}

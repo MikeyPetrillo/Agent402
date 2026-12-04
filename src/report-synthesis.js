@@ -72,12 +72,12 @@ export const lengthRetryNote = (words) =>
 /** Drop a trailing block that does not end cleanly (a sentence, a table row,
  *  a list item, a fenced block), so a cut report ends at a boundary. */
 export function trimToCompleteBlock(text) {
-  const t = String(text || "").replace(/\s+$/, "");
+  const t = String(text || "").trimEnd();
   if (!t) return t;
   const lastLine = t.slice(t.lastIndexOf("\n") + 1).trim();
   if (/[.!?:)"'`|\]]$/.test(lastLine) || /^(```|---|\|.*\|)$/.test(lastLine)) return t;
   const cut = t.lastIndexOf("\n\n");
-  return cut > 0 ? t.slice(0, cut).replace(/\s+$/, "") : t;
+  return cut > 0 ? t.slice(0, cut).trimEnd() : t;
 }
 
 export const SHORTENED_NOTE = "_This report was shortened to fit its length budget; every section above is complete and the data appendix is whole._";

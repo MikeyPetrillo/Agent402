@@ -111,7 +111,7 @@ export function normalizeCatalogPath(path) {
   let p = String(path || "");
   try { p = decodeURIComponent(p); } catch { /* a malformed escape stays as written */ }
   p = p.toLowerCase().replace(/\/{2,}/g, "/");
-  if (p.length > 1 && p.endsWith("/")) p = p.replace(/\/+$/, "");
+  if (p.length > 1 && p.endsWith("/")) p = p.replace(/(?<!\/)\/+$/, "");
   return p || "/";
 }
 
