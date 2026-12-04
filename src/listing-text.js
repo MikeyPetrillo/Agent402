@@ -89,8 +89,9 @@ const instructs = (text) => matchesInjectionPhrase(text) || readsAsRoutingDirect
 const joined = (fields, by) => fields.map((f) => f ?? "").join(by);
 // The fields side by side as the directive rules read them: a field's end is
 // the end of a clause, so a name that directs the reader is read as one
-// whatever the description goes on to say.
-const directs = (fields) => readsAsRoutingDirective(joined(fields, ". "));
+// whatever the description goes on to say. "other" is the index's own word for
+// no category, never the seller's, so it ends no clause.
+const directs = (fields) => readsAsRoutingDirective(joined(fields.filter((f) => f !== "other"), ". "));
 /** The listing screen's finding for a listing's fields, or null: the fields as
  *  written, joined, and then the fields as served. `shown` holds each field in
  *  its served form (cleaned, and cut where its reader cuts it); it is read only
