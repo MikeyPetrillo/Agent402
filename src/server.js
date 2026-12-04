@@ -6513,6 +6513,15 @@ function docsCanonicalTarget(path) { return contentPages.docsCanonicalTarget(pat
 const statusPages = registerStatusPages(app, { BASE_URL, CATALOG, NETWORK, TOOL_PRICES, WALLET_ADDRESS, WALLET_ENS, dropSurface, htmlCache, memoSurface, statusProbeAuthed, surfaceMemo });
 // Declarations, so they hoist: code above this line calls them.
 function cachedStatusSnapshot() { return statusPages.cachedStatusSnapshot(); }
+// The hosted tollbooth pages are retired: both URLs move to the self-hosted
+// product page, and the intake answers 410 without reading, storing or sending
+// anything. The rows it stored are deleted at boot (src/leads-db.js).
+for (const retired of ["/tollbooth/cloud", "/tollbooth/waitlist"]) {
+  app.get(retired, (_req, res) => res.redirect(301, "/tollbooth"));
+}
+app.post("/api/tollbooth/waitlist", (_req, res) => {
+  res.status(410).json({ ok: false, error: "gone", message: "The tollbooth waitlist is closed. agent402-tollbooth is open source and self-hosted: see /tollbooth.", see: "/tollbooth" });
+});
 
 // Operator dashboard — full per-tool usage + recent calls feed, gated by
 // AGENT402_OPERATOR_TOKEN. Off unless the env var is set. Timing-safe compare

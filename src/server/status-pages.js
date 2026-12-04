@@ -77,15 +77,6 @@ app.post("/api/status/probe", express.json({ limit: "256kb" }), (req, res) => {
   res.json({ ok: true, received: rows.length, written });
 });
 app.get("/tollbooth", (_req, res) => htmlCache(res, 300, 900).send(tollboothLandingPage(BASE_URL)));
-// The hosted tollbooth pages are retired: both URLs move to the self-hosted
-// product page, and the intake answers 410 without reading, storing or sending
-// anything. The rows it stored are deleted at boot (src/leads-db.js).
-for (const retired of ["/tollbooth/cloud", "/tollbooth/waitlist"]) {
-  app.get(retired, (_req, res) => res.redirect(301, "/tollbooth"));
-}
-app.post("/api/tollbooth/waitlist", (_req, res) => {
-  res.status(410).json({ ok: false, error: "gone", message: "The tollbooth waitlist is closed. agent402-tollbooth is open source and self-hosted: see /tollbooth.", see: "/tollbooth" });
-});
 // @inline-end
 return { cachedStatusSnapshot };
 }
