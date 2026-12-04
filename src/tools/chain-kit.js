@@ -18,6 +18,7 @@
 
 import { ssrfDispatcher } from "./fetch-guard.js";
 import { sourceField, sourceFieldMissing } from "./source-field.js";
+import { relaysStrangersText, shownLink } from "./provenance.js";
 import { redactSecrets } from "./redact.js";
 import { answerRpcLanes } from "../rpc-terms.js";
 import { notChargedHere } from "../not-charged.js";
@@ -484,7 +485,7 @@ export const CHAIN_TOOLS = [
         symbol: meta?.symbol ?? null,
         name: meta?.name ?? null,
         decimals: typeof meta?.decimals === "number" ? meta.decimals : null,
-        logo: meta?.logo ?? null,
+        logo: shownLink(meta?.logo),
       };
     },
   },
@@ -648,7 +649,7 @@ export const CHAIN_TOOLS = [
         standard: n.tokenType ?? null,
         title: n.name ?? n.contract?.name ?? null,
         collection: n.contract?.name ?? null,
-        image: n.image?.cachedUrl ?? n.image?.originalUrl ?? null,
+        image: shownLink(n.image?.cachedUrl) ?? shownLink(n.image?.originalUrl),
         balance: n.balance ?? "1",
       }));
       return {
@@ -717,7 +718,7 @@ export const CHAIN_TOOLS = [
         collection: data.contract?.name ?? null,
         standard: data.tokenType ?? null,
         description: data.description || data.raw?.metadata?.description || null,
-        image: data.image?.cachedUrl ?? data.image?.originalUrl ?? null,
+        image: shownLink(data.image?.cachedUrl) ?? shownLink(data.image?.originalUrl),
         attributes: data.raw?.metadata?.attributes ?? data.raw?.metadata?.traits ?? [],
       };
     },
@@ -1190,6 +1191,9 @@ export const CHAIN_TOOLS = [
     },
   },
 ];
+
+// A token's or NFT's name, symbol and description are its maker's own words.
+relaysStrangersText(CHAIN_TOOLS, ["wallet-balance", "token-metadata", "token-price", "nft-holdings", "nft-metadata"]);
 
 // Every handler runs under one budget (src/upstream-deadline.js).
 underBudgetAll(CHAIN_TOOLS, PAYMENT_WINDOW_BUDGET_MS);

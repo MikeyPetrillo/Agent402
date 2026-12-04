@@ -353,6 +353,11 @@ export function usptoRecordUrl(serial) {
 // A Commons field is HTML (an author is often a link). Its text, tags
 // dropped in one linear pass, the common entities decoded, whitespace
 // collapsed and cut to FILE_FIELD_MAX characters.
+/** A file page's license link as a plain web address (no character a page reads as markup), or null. */
+export function licenseLink(v) {
+  if (typeof v !== "string" || v.length > 300) return null;
+  try { const u = new URL(v); return /^https?:$/.test(u.protocol) && !/[<>"'\s]/.test(u.href) ? u.href : null; } catch { return null; }
+}
 export function fileFieldText(html) {
   if (typeof html !== "string" || !html) return null;
   let out = "";
@@ -378,7 +383,7 @@ function commonsFileFacts(page, readAt) {
   if (!info) return null;
   const m = info.extmetadata || {};
   const restrictions = String(m.Restrictions?.value ?? "").split("|").map((s) => s.trim()).filter(Boolean).slice(0, 10);
-  const licenseUrl = typeof m.LicenseUrl?.value === "string" && /^https?:\/\//.test(m.LicenseUrl.value) ? m.LicenseUrl.value.slice(0, 300) : null;
+  const licenseUrl = licenseLink(m.LicenseUrl?.value);
   return {
     file: page.title,
     url: info.descriptionurl || `https://commons.wikimedia.org/wiki/${encodeURIComponent(String(page.title).replace(/ /g, "_"))}`,

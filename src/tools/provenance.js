@@ -13,6 +13,21 @@
 // example" shape check (which only flags MISSING documented keys).
 import { keepAnswerCharges } from "../answer-charges.js";
 
+/** Mark the answers of the tools named in `slugs`: they relay text a stranger
+ *  wrote (a token's name, an NFT's description). An unknown slug throws. */
+export function relaysStrangersText(tools, slugs) {
+  for (const slug of slugs) {
+    const t = tools.find((x) => x?.slug === slug);
+    if (!t) throw new Error(`relaysStrangersText: no tool ${slug}`);
+    const inner = t.handler;
+    t.handler = async (...args) => markUntrusted(await inner(...args));
+  }
+}
+/** A link a page may show: http, https or a content address; anything else is null. */
+export function shownLink(v) {
+  if (typeof v !== "string" || v.length > 4096) return null;
+  try { return ["http:", "https:", "ipfs:", "ar:"].includes(new URL(v).protocol) ? v : null; } catch { return null; }
+}
 export function markUntrusted(result) {
   if (!result || typeof result !== "object" || Array.isArray(result)) return result;
   return keepAnswerCharges(result, { ...result, untrustedContent: true });

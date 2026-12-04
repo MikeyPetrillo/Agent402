@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJsonDocument } from "../src/json-document.js";
-import { createCoinAlerts, CHECK_EVERY_MS, SLOW_EVERY_MS, DARK_MS, MAX_COINS, MAX_IDS_CHARS, READS_PER_CHECK, readGroups, CANCEL_PATH, EVENT_CROSSED } from "../src/coin-alerts.js";
+import { createCoinAlerts, CHECK_EVERY_MS, checkEveryMs, SLOW_EVERY_MS, DARK_MS, MAX_COINS, MAX_IDS_CHARS, READS_PER_CHECK, readGroups, CANCEL_PATH, EVENT_CROSSED } from "../src/coin-alerts.js";
 import { verifySignature, SIGNATURE_HEADER, DELIVERY_HEADER, RETRY_DELAYS_MS } from "../src/price-webhooks.js";
 import { coinAlertsEnabled, coinAlertsRun, COIN_ALERT_DAYS, COIN_ALERT_SLUG } from "../src/coin-alert-switch.js";
 import { COIN_ALERT_TOOLS } from "../src/tools/coin-alert-kit.js";
@@ -27,6 +27,7 @@ const refuses = async (fn, status, re, m) => {
   let err = null; try { await fn(); } catch (e) { err = e; }
   ok(err?.statusCode === status && re.test(err.message), `${m} (${err ? `${err.statusCode} ${err.message}` : "no refusal"})`);
 };
+process.env.COINGECKO_DAILY_MAX = "30000"; // checks every five minutes fit inside this day
 const dir = mkdtempSync(join(tmpdir(), "coin-alerts-"));
 const KEY = "a-signing-key-for-the-test";
 const URL1 = "https://hooks.buyer.test/h";
@@ -91,6 +92,11 @@ try {
     code = 500; r.usd.bitcoin = 90_000; await r.alert(); r.usd.bitcoin = 100_500; await r.next();
     for (const d of RETRY_DELAYS_MS) { r.clock.t += d; await r.ca.run(); }
     eq([r.sent.length, r.body().subs], [3 + RETRY_DELAYS_MS.length + 1, {}], "a POST never accepted is dropped after every attempt, with its alert");
+  }
+  { // Checks stay inside their share of the day, whatever is watched.
+    const perDay = (groups, screens) => groups * (86_400_000 / checkEveryMs(groups, { screens }));
+    eq([240, 2400, 24_000].map((x) => perDay(1, x) <= x / 4 && perDay(4, x) <= x / 4), [true, true, true], "one alert or many, a day of checks reads at most a quarter of what the paid tools share");
+    eq(checkEveryMs(1, { screens: 2400 }), CHECK_EVERY_MS, "a day with room checks every few minutes");
   }
   { // A refused registration spends no source read.
     const r = rig({ env: { PRICE_WEBHOOK_SIGNING_KEY: KEY, PRICE_WEBHOOK_MAX_PER_PAYER: "2" } });
@@ -165,9 +171,9 @@ try {
     r.source = async (ids) => { if (await cgTake()) throw new Error("allowance"); took++; return Object.fromEntries(ids.map((i) => [i, { usd: 90_000, last_updated_at: r.clock.t / 1000 }])); };
     for (let i = 0; i < 40; i++) await cgTake();
     await r.next(); eq(took, 0, "near the day's ceiling a check takes no read");
-    r.clock.t += SLOW_EVERY_MS; await r.ca.run(); await r.next();
+    r.clock.t += Math.max(SLOW_EVERY_MS, checkEveryMs()); await r.ca.run(); await r.next();
     eq(took, 1, "and then at most one an hour");
-    delete process.env.COINGECKO_API_KEY; delete process.env.COINGECKO_DAILY_MAX; resetCgRateLimit();
+    delete process.env.COINGECKO_API_KEY; process.env.COINGECKO_DAILY_MAX = "30000"; resetCgRateLimit();
   }
   { // Inputs, room for coins, private targets, settling, cancelling.
     const r = rig();
