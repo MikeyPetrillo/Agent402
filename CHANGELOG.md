@@ -174,10 +174,10 @@ Router:
 
 ### 2026-12-02 (Site climate report and weather watch)
 Reports:
-- On a server that sets `WEATHER_CARD_PRODUCTS=on`, the site climate risk
-  report is sold by card on /reports, and a weather watch monitor on /monitors
-  reads the forecast once a day and mails a report for each new day that meets
-  the place and rule it was set up with.
+- On a server that set `WEATHER_CARD_PRODUCTS=on` (removed in v2.23.0), the site
+  climate risk report was sold by card on /reports, and a weather watch monitor
+  on /monitors read the forecast once a day and mailed a report for each new day
+  that met its place and rule.
 
 ### 2026-12-02 (Seller reputation detail, people-data checks)
 Router:

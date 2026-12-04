@@ -88,8 +88,8 @@ export function paidTokenOf(paymentHeader, settleReceipt = null) {
  * recipient the buyer signed (EIP-3009 `to`, or a Permit2 witness's `to`),
  * which verify holds equal to the requirement's payTo; else the accepted
  * payTo of a v2 payment, which the paywall matches field for field against
- * its own offer before it verifies. Null when neither is there: a v1 header's
- * accepted payTo is matched by nothing, so it is never read. Read only where
+ * its own offer before it verifies. Null when neither is there (a v1 header's
+ * accepted payTo is not read). Read only where
  * the payment settled. An EVM address is lowercased, any other kept as it is.
  */
 export function paidToOf(paymentHeader) {

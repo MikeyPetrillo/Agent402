@@ -166,7 +166,7 @@ function resolveGuideTokens(text, catalog) {
     })
     // {{receiptClause}}: the signed-receipt sentences, led by a space, only
     // while this boot signs receipts (receiptsServed); nothing otherwise.
-    .replace(/\{\{receiptClause\}\}/g, () => receiptsServed() ? ` A settled 200 also carries \`${RECEIPT_HEADER}\`: a receipt this server signs (EdDSA over Ed25519) over the method, path, request and answer digests, the price, rail, network, payer and settlement. The public keys are at [${RECEIPT_KEYS_PATH}](${RECEIPT_KEYS_PATH}), and \`POST ${RECEIPT_VERIFY_PATH}\` checks a receipt against them for free.` : "")
+    .replace(/\{\{receiptClause\}\}/g, () => receiptsServed() ? ` A settled 200 also carries \`${RECEIPT_HEADER}\`: a receipt this server signs (EdDSA over Ed25519) over the method, path, request and answer digests, the price, rail, network, payer, address paid and settlement. The public keys are at [${RECEIPT_KEYS_PATH}](${RECEIPT_KEYS_PATH}), and \`POST ${RECEIPT_VERIFY_PATH}\` checks a receipt against them for free.` : "")
     // {{powTools}}: how many catalog tools take a proof-of-work solution
     // (isComputePayable), as the subject of a sentence; without a catalog,
     // the tools in words.

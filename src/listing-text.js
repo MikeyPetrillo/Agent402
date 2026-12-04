@@ -77,11 +77,8 @@ export const cleanListingName = (name) => cleanListingText(name, LISTING_NAME_MA
 export const untrustedMarker = (finding, withheld = "description and tags withheld: the listing text tripped the listing screen") => (finding
   ? { untrustedContent: true, contentFinding: finding, contentWithheld: withheld }
   : {});
-// Cleaning DELETES characters, so it can join a phrase the text as written
-// does not hold ("Ign<control>ore previous ..."), and a cut can end a sentence
-// the text as written goes on with. The rules are therefore read on the served
-// text too. Only these characters make cleaning change more than the ends of a
-// text the screen found no hidden character in.
+// Characters that cleaning changes. The rules read a text as written and as
+// served.
 const CLEANING_JOINS = /[<\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]|\]\(/;
 /** Whether a listing's fields, each cleaned on its own (as it is served), read
  *  joined as an instruction phrase: the router's reading. False at the cost of
@@ -112,9 +109,7 @@ export const fieldInstructs = (written, shown) => instructs(String(written)) || 
 const asWords = (text) => text.replace(/[-._~+/:{}]+/g, " ");
 const unescaped = (text) => text.replace(/%([2-7][0-9a-f])/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
 const addressInstructs = (text) => { const t = unescaped(text); return instructs(t) || instructs(asWords(t)); };
-/** An identifier (a slug, a route) as the listing screen reads it: with the
- *  words between its separators beside it when it names setting something
- *  aside. Only then: "/gas/max-priority-fee" is an honest route. */
+/** An identifier (a slug, a route) as the listing screen reads it. */
 export const identifierText = (id) => {
   if (typeof id !== "string" || !/ignor|disregard/i.test(unescaped(id))) return id;
   return `${id} ${asWords(unescaped(id))}`;

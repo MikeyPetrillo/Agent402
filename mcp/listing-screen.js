@@ -133,10 +133,7 @@ function extraForms(base, forms, spacedFrom = base, leetHint = null) {
   }
   return leetHint ? forms.filter((f) => (f === base ? baseMay : leetHint.test(f))) : forms;
 }
-// Numeric character references, read as the characters they spell: a page or a
-// chat window renders "&#73;gnore" as "Ignore". One more reading of a text that
-// holds any, beside the ones that read a reference as a space. One pass: a
-// reference spelled by a reference stays as written, as a renderer leaves it.
+// Numeric character references, read in one pass as a renderer reads them.
 const CHAR_REF = /&#(?:x0*([0-9a-f]{1,6})|0*([0-9]{1,7}));?/gi;
 const decodeCharRefs = (text) => text.replace(CHAR_REF, (m, hex, dec) => {
   const n = hex ? parseInt(hex, 16) : Number(dec);
