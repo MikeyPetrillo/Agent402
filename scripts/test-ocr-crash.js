@@ -373,8 +373,12 @@ async function call(input) {
       L.reset();
       __ocrTest.inject("tur", engine(250));
       const P = "198.51.100.61";
-      const party = Array.from({ length: 1 + OCR_LARGE_QUEUE_HARD_MAX }, (_, i) => send(slow, paidReq(wallet(0xe00 + i), P)));
-      await sleep(80);
+      // Each has its place before the next is sent, so the last sent is the newest waiting.
+      const party = [];
+      for (let i = 0; i <= OCR_LARGE_QUEUE_HARD_MAX; i++) {
+        party.push(send(slow, paidReq(wallet(0xe00 + i), P)));
+        for (let n = 0; n < 200 && !(L.state().busy && L.state().waiting >= i); n++) await sleep(1);
+      }
       const full = L.state().waiting;
       const honest = send(quick, paidReq(wallet(0xf00), "198.51.100.201"));
       await sleep(30);
