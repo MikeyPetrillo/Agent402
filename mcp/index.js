@@ -21,8 +21,6 @@
 //   AGENT402_MAX_PER_CALL refuse any single call priced above this many USD (default 5; 0 or off disables)
 //   AGENT402_CREDITS_KEY  a prepaid credits key (a402_...); pays per successful call with no wallet,
 //                         on Agent402's own services only (outside-seller routes need a wallet)
-//   AGENT402_PERMIT2      "on" signs payments made through Permit2 (USDT on BNB Chain), which need a one-time
-//                         approval transaction first, paid in BNB, that you send yourself (off by default)
 //   AGENT402_BUDGET       optional hard cap on total USD spent this session (no cap by default)
 //   AGENT402_MAX_USD_PER_DAY / AGENT402_MAX_USD_PER_MONTH
 //                         optional caps per UTC day / month that hold across restarts (./spend-ledger.js)
@@ -104,8 +102,6 @@ Environment (all optional):
   AGENT402_MAX_PER_CALL     refuse any single call priced above this many USD
   AGENT402_BUDGET           cap on total USD spent this session
   AGENT402_NETWORKS         chains to pay on, in order (for example base,solana)
-  AGENT402_PERMIT2          on: sign Permit2 payments (USDT on BNB Chain; needs a one-time
-                            approval paid in BNB, which you send yourself)
   AGENT402_URL              target service (default https://agent402.tools)
 With no key, proof-of-work tools still run free.
 
@@ -282,8 +278,6 @@ const capFromEnv = (name, def, { zeroIsOff = false } = {}) => {
   console.error(`[agent402-mcp] ${name}=${original.length <= 16 ? JSON.stringify(original) : "(a long value, not shown)"} is not a USD amount${zeroIsOff ? ", 0" : ""} or "off"; keeping the default (${def === Infinity ? "no cap" : `$${def} per call`})`);
   return def;
 };
-// Permit2 "exact" payments (USDT on BNB Chain) are signed only on opt-in.
-const PERMIT2_PAYMENTS = /^on$/i.test(String(process.env.AGENT402_PERMIT2 || "").trim());
 const MAX_PER_CALL = capFromEnv("AGENT402_MAX_PER_CALL", DEFAULT_MAX_PER_CALL_USD, { zeroIsOff: true });
 const BUDGET = capFromEnv("AGENT402_BUDGET", DEFAULT_BUDGET_USD);
 let spentUsd = 0;
@@ -422,7 +416,6 @@ function getPayFetch() {
     client.setSpendControls?.(false);
     guardSigning(client, {
       allowance: signAllowance,
-      permit2: PERMIT2_PAYMENTS,
       onSign: (usd) => { const e = signCtx.getStore(); if (e) { e.usd = usd; e.signed = true; } },
       onRefuse: (detail) => { const e = signCtx.getStore(); if (e) e.refusal = detail; },
     });
@@ -936,7 +929,7 @@ function signingRefusal(tool, d) {
     ? `Refused without paying: "${tool.slug}" asked to be paid in an asset this server cannot price (USDC or USDG on a known network), so nothing was signed.`
     : d.reason === "signed-amount" || d.reason === "signed-validity"
     ? `Refused without paying: for "${tool.slug}", ${d.detail}, so the payment was not sent.`
-    : d.reason === "validity" || d.reason === "permit2"
+    : d.reason === "validity"
     ? `Refused without paying: for "${tool.slug}", ${d.detail}, so nothing was signed.`
     : `Refused without paying: "${tool.slug}" asked for $${d.priceUsd} on the paid request, above the $${Number(d.allowanceUsd.toFixed(6))} this server may sign (AGENT402_MAX_PER_CALL ${MAX_PER_CALL === Infinity ? "off" : `$${MAX_PER_CALL}`}, AGENT402_BUDGET ${BUDGET === Infinity ? "off" : `$${BUDGET}`} with $${spentUsd.toFixed(4)} spent${LEDGER.summary()}). Nothing was signed; raise the setting that refused it (AGENT402_MAX_PER_CALL also takes 0 or off) on this MCP server to allow it.`;
   return { content: [{ type: "text", text }], isError: true };

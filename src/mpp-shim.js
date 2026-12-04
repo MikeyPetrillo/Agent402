@@ -277,8 +277,6 @@ export function challengeHeaderFromPaymentRequired(paymentRequiredHeader, { secr
     const chainId = Number(accepts.network.slice("eip155:".length));
     if (!Number.isInteger(chainId)) continue;
     if (!challengeEnabledForChain(chainId)) continue;
-    // An evm charge is an EIP-3009 authorization; a Permit2 accept is x402 only.
-    if (accepts.extra?.assetTransferMethod === "permit2") continue;
     challenges.push(
       Challenge.from({
         realm,
