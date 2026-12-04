@@ -355,7 +355,7 @@ holds it.
 | `DELIVERY_GUARANTEE_BUYER_DAY_USD` | The most the delivery guarantee bears for one buyer in any 24 hours, in USD. | `0.1` | `src/delivery-guarantee.js` |
 | `DELIVERY_GUARANTEE_DAY_USD` | The most the delivery guarantee bears for everyone together in any 24 hours, in USD. | `1` | `src/delivery-guarantee.js` |
 | `DELIVERY_GUARANTEE_FILE` | The delivery guarantee's record when there is no state database; with neither, nothing is borne. | `/data/delivery-guarantee.json` | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_HOLD_HOURS` | How long the router does not buy from a seller whose paid answers kept failing, in hours. | `24` | `src/delivery-guarantee.js` |
+| `DELIVERY_GUARANTEE_HOLD_HOURS` | How long the router asks a seller last after its paid answers kept failing, in hours. | `24` | `src/delivery-guarantee.js` |
 | `DELIVERY_GUARANTEE_SELLER_DAY_USD` | The most the delivery guarantee bears for one seller's host in any 24 hours, in USD. | `0.1` | `src/delivery-guarantee.js` |
 | `DELIVERY_GUARANTEE_SELLER_FAILURES` | Unusable paid answers inside a week, from two buyers or more and outnumbering the usable ones, after which a seller is held (twice as many from one buyer). | `3` | `src/delivery-guarantee.js` |
 | `DELIVERY_GUARANTEE_WALLET_DAY_USD` | The most the delivery guarantee bears for one seller payout wallet in any 24 hours, in USD. | `0.1` | `src/delivery-guarantee.js` |
