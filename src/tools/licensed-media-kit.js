@@ -3,7 +3,7 @@
 //
 // Terms. Commons hosts only files whose license allows commercial reuse; each
 // file keeps its own license, so every row carries it with its link. The API
-// usage guidelines bar passing the API on under another name ("white label"),
+// usage guidelines bar passing the API on under another name,
 // so the description and every answer name Wikimedia Commons, and the robot
 // policy asks for one request at a time from an unauthenticated client: the
 // read goes through the kit's shared line (enrich-kit.js getJson), one per
