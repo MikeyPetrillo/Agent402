@@ -84,7 +84,7 @@ Operational bounds: a target is validated at checkout (the domain must parse, th
 
 ## Credits keys
 
-Prepaid credits are a prepayment for Agent402's own services, for business and builder use; they are not transferable or redeemable for cash, never expire and carry no fees. A balance with no activity for three years is paid to North Carolina's unclaimed property program, where the owner can claim it. [`/credits`](https://agent402.tools/credits) says whether packs are on sale (on a self-hosted instance, sales are switched on with `CREDITS_SALES=on`). A key (`a402_…`) pays per call:
+Prepaid credits are a prepayment for Agent402's own services, for business and builder use; they are not transferable or redeemable for cash, never expire and carry no fees. A balance with no activity for three years is paid to the unclaimed property program of your state (North Carolina's when we have no address for you), where the owner can claim it. [`/credits`](https://agent402.tools/credits) says whether packs are on sale (on a self-hosted instance, sales are switched on with `CREDITS_SALES=on`). A key (`a402_…`) pays per call:
 
 ```bash
 curl -H 'Authorization: Bearer a402_…' 'https://agent402.tools/api/whois?domain=example.com'

@@ -2,6 +2,7 @@
   "note": "Purpose lines for docs/configuration.md (node scripts/gen-config-reference.js --write). vars: one line per environment variable src/ reads; notEnv: ALL_CAPS literals in src/ that are not settings this server reads, with the reason; patterns: names built at run time; defaults: the default the code falls back to where it is not a plain literal at the read site (a named constant, an expression or a branch), each checked against the code; withheldDefaults: variables whose default reads as a cost, printed as not listed; builtInDefaults: variables whose default is an outside party's endpoint, printed as built in. Never a configured value, a rate or a cost. Enforced by scripts/test-config-reference.js.",
   "scope": "the server that runs as node src/server.js (every file under src/). The facilitator service (facilitator/), the Cloudflare workers (workers/), the scripts and the published packages are separate programs with their own settings.",
   "notEnv": {
+    "VAR_RESET_ALL": "PostgreSQL parse tree term, read by sql-judge.js and sql-bound.js.",
     "AEXPR_BETWEEN": "PostgreSQL parse tree term, read by sql-judge.js and sql-bound.js.",
     "AEXPR_DISTINCT": "PostgreSQL parse tree term, read by sql-judge.js and sql-bound.js.",
     "AEXPR_ILIKE": "PostgreSQL parse tree term, read by sql-judge.js and sql-bound.js.",
