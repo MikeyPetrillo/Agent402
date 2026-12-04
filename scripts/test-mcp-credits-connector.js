@@ -43,6 +43,7 @@ process.env.AGENT402_TASK_DATA_DIR = TMP;
 
 const { mountMcp } = await import("../src/mcp-http.js");
 const { createMcpMppLoopback } = await import("../src/mcp-mpp.js");
+const { waitUntil } = await import("./lib/wait-until.js");
 const loop = await import("../src/mcp-loopback.js");
 const { createIdempotency } = await import("../src/idempotency.js");
 const { createHangupSettlementHook, clientGoneBeforeFirstByte } = await import("../src/hangup-settlement.js");
@@ -105,7 +106,7 @@ app.use(loop.stripMcpMarker);
 // The sign-in's part (src/mcp-oauth.js): a bearer resolves to its grant.
 app.use("/mcp", (req, res, next) => { req.mcpCreditsGrant = GRANTS[req.headers.authorization] || null;
   // A response written late, so a caller can leave between the debit and its answer.
-  const hold = Number(req.headers["x-test-late"]) || 0;
+  const hold = req.headers["x-test-late"] === "400" ? 400 : 0;
   if (hold) for (const m of ["writeHead", "write", "end"]) { const now = res[m]; res[m] = (...a) => { setTimeout(() => { try { now.apply(res, a); } catch { /* the caller left */ } }, hold); return m === "writeHead" ? res : true; }; }
   next();
 });
@@ -219,7 +220,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
 const held = () => credits.balance(K.key).heldUsd;
 const linkOf = (out) => (/https:\/\/agent402\.tools(\/r\/job\/[0-9a-f]{48})/.exec(texts(out)[0] || "") || [])[1];
 const open = (path, headers = {}) => fetch(`http://127.0.0.1:${port}${path}`, { headers, redirect: "manual" });
-const untilDone = async (path) => { for (let i = 0; i < 60; i++) { const html = await (await open(path)).text(); if (!/This page updates by itself/.test(html)) return html; await sleep(100); } return "never finished"; };
+const untilDone = async (path) => { let html = ""; return (await waitUntil(async () => !/This page updates by itself/.test(html = await (await open(path)).text()), { stepMs: 100 })) ? html : "never finished"; };
 let videoLink = null;
 {
   const before = bal();
@@ -284,7 +285,7 @@ let videoLink = null;
   const t = await rpc("tools/call", { name: "catalog.call", arguments: { slug: "slow-report", params: {} }, _meta: CAPS });
   ok(t.resultType === "task" && /\/r\/job\//.test(t.statusMessage || ""), "a client that takes MCP tasks gets a task, which names the link too");
   let g;
-  for (let i = 0; i < 60; i++) { g = await rpc("tasks/get", { taskId: t.taskId, _meta: CAPS }); if (g.status !== "working") break; await sleep(100); }
+  await waitUntil(async () => (g = await rpc("tasks/get", { taskId: t.taskId, _meta: CAPS })).status !== "working", { stepMs: 100 });
   ok(g.status === "completed" && g.result.structuredContent.result.report && /^Charged \$0\.10 from/.test(last(g.result)), "whose result is the answer and the charge");
   const v = await rpc("tasks/get", { taskId: videoLink.split("/").at(-1), _meta: CAPS });
   ok(/The result is ready: https/.test(texts(v.result)[0]) && !JSON.stringify(v).includes(MP4.toString("base64")), "a file is handed over as its link, never as text");

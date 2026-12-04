@@ -96,7 +96,7 @@ const req = (headers, viaCdn) => ({ headers, viaCdn });
   ok(/bookCappedServe\(\{[^}]*\.\.\.saleLocationOf\(req\)/.test(server), "a resend served after a cut carries it");
   ok(/onSale: \(\{[^}]*billing \}\) => \{\s*recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\)/.test(server), "a card report sale carries the billing location");
   ok(/onInvoicePaid: \(\{[^}]*billing \}\) => \{\s*recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\)/.test(server), "a card monitor invoice carries the billing location");
-  ok(/onLoad: \(\{[^}]*billing, taxStatus \}\) => recordSale\(\{[^\n]*\.\.\.billingLocationOf\(billing\), taxStatus, creditsKey: keyId \}/.test(server) && /onDebit: \(\{[^}]*billing, taxStatus \}\) => recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\), taxStatus, creditsKey: keyId \}/.test(server), "credits packs and debits carry the key's billing location and tax status");
+  ok(/onLoad: \(\{[^}]*billing, taxStatus \}\) => recordSale\(\{[^\n]*\.\.\.billingLocationOf\(billing\), taxStatus, creditsKey: keyId \}/.test(server) && /onDebit: \(\{[^}]*billing, taxStatus(?:, runKey = null)? \}\) => recordSale\(\{[^}]*\.\.\.billingLocationOf\(billing\), taxStatus, creditsKey: keyId \}/.test(server), "credits packs and debits carry the key's billing location and tax status");
   ok(/\.\.\.\(req \? saleLocationOf\(req\) : \{\}\)/.test(src("referral-gate.js")), "a referral sale carries it");
   const ledger = src("sales-ledger.js");
   // The readers that select the location are the two operator tax reports'

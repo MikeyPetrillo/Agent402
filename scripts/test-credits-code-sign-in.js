@@ -200,6 +200,7 @@ const typeCode = (cookie, code, ip = "198.51.100.1") => req("/credits/account/si
   // The page's script opens that checkout when the session names a pack.
   const js = readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
   ok(/s\.continuePack/.test(js) && /post\("\/sign-in\/code"/.test(js) && /if \(chosenPack\) b\.pack = chosenPack/.test(js), "the page script sends the pack with the email, types the code and opens the chosen pack's checkout");
+  ok(js.includes('"Buy $" + pack[1] + " of credits."'), "and the sign-in page names the pack being bought");
 }
 
 // ---- (7) the thanks page reveal, when the webhook claims first ---------------------

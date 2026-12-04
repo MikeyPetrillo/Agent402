@@ -54,6 +54,12 @@
     root.textContent = "";
     if (tpl) root.appendChild(tpl.content.cloneNode(true));
     bind(root);
+    // A buyer who tapped a pack is still buying it: the page says which one.
+    var pack = /^credits-(\d+)$/.exec(chosenPack), h1 = document.querySelector(".hero h1"), lede = document.querySelector(".hero .lede");
+    if (pack && h1 && lede) {
+      h1.textContent = "Buy $" + pack[1] + " of credits.";
+      lede.textContent = "Sign in with your email, then pay by card.";
+    }
     var form = document.getElementById("acct-signin-form");
     if (!form) return;
     form.addEventListener("submit", function (e) {

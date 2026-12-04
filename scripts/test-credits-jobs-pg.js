@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireTestPg } from "./lib/test-pg.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const CHILD = process.argv[2] === "child";
 if (!CHILD) requireTestPg({ label: "test-credits-jobs-pg" });
@@ -63,7 +64,7 @@ if (CHILD) {
     await sdb.stateQuery(`CREATE TRIGGER hold_debit BEFORE UPDATE ON ${T} FOR EACH ROW WHEN (NEW.collection = 'credits') EXECUTE FUNCTION ${sdb.stateDbSchema()}.hold_debit()`);
     const sleeping = async () => (await sdb.stateQuery("SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep'")).rows;
     let pids = [];
-    for (let i = 0; i < 100 && !pids.length; i++) { await wait(50); pids = await sleeping(); }
+    await waitUntil(async () => (pids = await sleeping()).length > 0, { stepMs: 50 });
     const marked = Object.values((await row()).holds || {}).some((h) => h.s);
     const gone = new Promise((r) => child.once("exit", r));
     child.kill("SIGKILL");
