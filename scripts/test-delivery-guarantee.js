@@ -180,9 +180,15 @@ for (const [m, over, extra] of [
     if (r.status === 502) taken += 0.03; else if (r.status === 200) charged++; else refused++;
   }
   ok(taken <= 0.1 + 1e-9 && taken > 0, `one buyer with one seller takes at most $0.10 in a day ($${taken.toFixed(2)})`);
-  ok(refused === 0 && charged > 0 && G.deliveryHeld(mine.seller), `the seller is then asked last, and as the only match it is still bought from and charged (${charged} charged, ${refused} refused)`);
+  ok(refused === 0 && charged > 0 && !G.deliveryHeld(mine.seller), `past that it is charged, never refused, and it alone does not move the seller (${charged} charged, ${refused} refused)`);
+  // Three buyers that had bought from it before: asked last, never left out.
+  for (const n of [1, 2]) await buy({ list: [mine], result: JUNK, req: reqOn("base", { ip: `192.0.2.${n}` }) });
+  ok(G.deliveryHeld(mine.seller), "three buyers' failures hold it");
   const next = await buy({ list: [mine, cand("base", 67)], result: { price: 1 }, req: req() });
-  ok(next.status === 200 && next.pays[0] === "https://s67.example/x", "and that buyer is served by the next seller, never refused");
+  ok(next.status === 200 && next.pays[0] === "https://s67.example/x", "the next seller is then asked first");
+  const down = (url) => { if (url !== mine.url) throw Object.assign(new Error("unreachable"), { statusCode: 502 }); return { price: 2 }; };
+  const last = await buy({ list: [mine, ...[70, 71, 72, 73].map((n) => cand("base", n))], result: down, req: req() });
+  ok(last.status === 200 && last.out.result.price === 2 && last.pays.length === 4, `and with three others down it is still asked (${last.status} ${last.pays})`);
   // A seller the hold has not reached: past the money limit it is charged.
   await clear();
   process.env.DELIVERY_GUARANTEE_SELLER_FAILURES = "1000";

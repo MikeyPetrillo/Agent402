@@ -32,7 +32,11 @@
 //     counts once, whatever number of sales name it.
 //   - A sale counts after FUND_WAIT_MS, and not at all once a debt for its
 //     payment is on the refund ledger (uncreditSale), in either order. A debt
-//     booked more than SALES_KEPT_MS after the sale no longer finds it.
+//     booked after the sale moved into its totals (SALES_KEPT_MS, or a day when
+//     room is made) no longer finds it.
+//   - The recent sales have room for everybody: a buyer and a seller each have a
+//     share, and past a share or the whole the oldest go (makeRoom). A day-old
+//     sale moves into its totals; a younger one is not counted.
 //   - A pair or a buyer is one record of both totals. It is dropped whole or kept whole,
 //     and one over its share is never dropped.
 //   - A leg decide-execute buys draws on the fund and never adds to it: that
@@ -45,11 +49,11 @@
 // nothing.
 //
 // A seller whose paid answers keep failing this way is asked last for
-// DELIVERY_GUARANTEE_HOLD_HOURS: DELIVERY_GUARANTEE_SELLER_FAILURES of them
-// inside a week from two buyers or more (twice as many from one), and more of
-// them than usable answers since the first. One input sent again counts every
-// second time, so a client that retries one call, or one buyer that sends bad
-// inputs, does not soon hold a working seller out for everyone.
+// DELIVERY_GUARANTEE_HOLD_HOURS: DELIVERY_GUARANTEE_SELLER_FAILURES buyers (never
+// fewer than two) had such an answer inside a week, and more of them than usable
+// answers since the first. A buyer counts once, and only when an earlier purchase
+// it made from that seller settled, so no buyer alone changes how a seller is
+// routed for anyone else.
 import { createHmac, randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 import { SKIP_UPDATE, createJsonDocument } from "./json-document.js";
@@ -70,6 +74,9 @@ const FUND_SHARE = 0.5;
 export const FUND_WAIT_MS = 3600_000;
 const SALES_KEPT_MS = 7 * DAY_MS;
 const SALES_MAX = 2_000;
+const SALES_PER_BUYER = 100;
+const SALES_PER_PAIR = 400;
+const VOIDS_MAX = 1_000;
 const PAIRS_MAX = 2_000;
 const BUYERS_MAX = 2_000;
 const STORE_WAIT_MS = 2_000;
@@ -140,7 +147,8 @@ export function guaranteeEvidence({ ext = {}, chain, paidTo, inbound = null, pur
 //   buyers: { key: { e, a, t } }   the same for each buyer
 //   sales: [{ t, i, k, b, m }]     recent sales not in `e` yet: time, digest of
 //                                  the settlement, pair, buyer, micro-dollars earned
-//   sellers: { key: { f: [[t, input digest, buyer digest]], g: [t], until } }
+//   voids: [[t, i]]                settlements owed back, whose sale never counts
+//   sellers: { key: { f: [[t, buyer digest]], g: [t], until } }
 //   days: { "YYYY-MM-DD": { absorbed, m, charged: { rule: n }, reasons: { class: n } } } }
 const FILE = process.env.DELIVERY_GUARANTEE_FILE || "/data/delivery-guarantee.json";
 let doc = null;
@@ -184,14 +192,6 @@ async function refresh() {
 export async function loadDeliveryGuarantee() { if (deliveryGuaranteeOn()) await refresh(); }
 
 const freshRows = (rows, now) => (Array.isArray(rows) ? rows : []).filter((r) => r && Number.isFinite(r.m) && now - r.t < DAY_MS);
-/** Failures of one seller: one input counts every second time it is sent. */
-function strikesOf(f) {
-  const by = new Map();
-  for (const [, k] of f) by.set(k, (by.get(k) || 0) + 1);
-  let n = 0;
-  for (const c of by.values()) n += Math.ceil(c / 2);
-  return n;
-}
 function trimSellers(all, now) {
   const last = (e) => Math.max(Number(e?.until) || 0, Number(e?.f?.at(-1)?.[0]) || 0);
   const recent = (e) => (e?.f?.some(([t]) => now - t >= STRIKE_WINDOW_MS) ? { ...e, f: e.f.filter(([t]) => now - t < STRIKE_WINDOW_MS) } : e);
@@ -206,7 +206,7 @@ const pairOf = (seller, payTo) => digest("pair", `${hostOf(seller)}\n${exact(pay
 const FUNDS = [["pairs", "k", PAIRS_MAX], ["buyers", "b", BUYERS_MAX]];
 /** The stored fund, with sales past SALES_KEPT_MS moved into their records. */
 function fundOf(b, now) {
-  const fund = { sales: [] };
+  const fund = { sales: [], voids: (Array.isArray(b.voids) ? b.voids : []).filter(([t]) => now - t < SALES_KEPT_MS) };
   for (const [set] of FUNDS) fund[set] = Object.fromEntries(Object.entries(b[set] || {}).map(([k, p]) => [k, { ...p }]));
   for (const s of Array.isArray(b.sales) ? b.sales : []) {
     const kept = { ...s };
@@ -240,9 +240,27 @@ function trimFund(fund, now) {
   }
   return fund;
 }
+/**
+ * Room for one more sale of this pair and buyer: none is refused, and no buyer,
+ * seller or burst keeps the others out. The one to go is the oldest, once a day
+ * old; younger, it is the oldest of whichever buyer holds the most. What was
+ * absorbed is in the records and is never touched.
+ */
+function makeRoom(fund, keys, now) {
+  const oldest = (rows) => rows.reduce((o, s) => (s.t < o.t ? s : o));
+  const heaviest = (rows) => { const by = Map.groupBy(rows, (s) => s.b); return [...by.values()].reduce((m, r) => (r.length > m.length ? r : m)); };
+  for (const [f, max] of [["b", SALES_PER_BUYER], ["k", SALES_PER_PAIR], [null, SALES_MAX]]) {
+    const rows = f ? fund.sales.filter((s) => s[f] === keys[f]) : fund.sales;
+    if (rows.length < max) continue;
+    let out = oldest(rows);
+    if (now - out.t < DAY_MS) out = oldest(heaviest(rows));
+    if (out.m < 0 || now - out.t >= DAY_MS) for (const [set, g] of FUNDS) if (Object.hasOwn(fund[set], out[g])) fund[set][out[g]].e += out.m;
+    fund.sales = fund.sales.filter((s) => s !== out);
+  }
+}
 /** The record without what is past its time; every write leaves it so. */
 const tidied = (b, now) => ({ v: 1, ...b, ...fundOf(b, now), rows: freshRows(b.rows, now), sellers: trimSellers(b.sellers || {}, now) });
-const overdue = (b, now) => !!b && (b.rows?.some((r) => now - r.t >= DAY_MS) || b.sales?.some((s) => now - s.t >= SALES_KEPT_MS) || Object.values(b.sellers || {}).some((e) => e?.f?.some(([t]) => now - t >= STRIKE_WINDOW_MS)));
+const overdue = (b, now) => !!b && (b.rows?.some((r) => now - r.t >= DAY_MS) || b.sales?.some((s) => now - s.t >= SALES_KEPT_MS) || b.voids?.some(([t]) => now - t >= SALES_KEPT_MS) || Object.values(b.sellers || {}).some((e) => e?.f?.some(([t]) => now - t >= STRIKE_WINDOW_MS)));
 const settlementKey = (tx) => { const s = String(tx ?? "").trim(); return s ? digest("settlement", /^0x[0-9a-f]+$/i.test(s) ? s.toLowerCase() : s) : null; };
 
 /**
@@ -264,7 +282,8 @@ export async function creditSettledSale({ run, payer, paidUsd, listUsd, tx, now 
   const r = await write((body) => {
     const b = body && typeof body === "object" ? body : {};
     const fund = fundOf(b, now);
-    if (fund.sales.length >= SALES_MAX || fund.sales.some((s) => s.i === i)) return SKIP_UPDATE;
+    if (fund.sales.some((s) => s.i === i) || fund.voids.some((v) => v[1] === i)) return SKIP_UPDATE;
+    makeRoom(fund, keys, now);
     for (const [set, f] of FUNDS) fund[set][keys[f]] = { e: 0, a: 0, ...fund[set][keys[f]], t: now };
     fund.sales.push({ t: now, i, ...keys, m });
     return { ...tidied(b, now), ...trimFund(fund, now) };
@@ -280,9 +299,10 @@ export async function uncreditSale(tx, { now = Date.now(), waits = [5_000, 60_00
   const r = await write((body) => {
     const b = body && typeof body === "object" ? body : {};
     const fund = fundOf(b, now);
-    const s = fund.sales.find((x) => x.i === i);
-    if (s ? s.m <= 0 : fund.sales.length >= SALES_MAX) return SKIP_UPDATE;
-    if (s) s.m = 0; else fund.sales.push({ t: now, i, k: "", b: "", m: 0 });
+    if (fund.voids.some((v) => v[1] === i)) return SKIP_UPDATE;
+    // A sale made at a loss stays counted.
+    fund.sales = fund.sales.filter((s) => s.i !== i || s.m < 0);
+    fund.voids = [...fund.voids, [now, i]].slice(-VOIDS_MAX);
     return { ...tidied(b, now), ...fund };
   });
   if (!r.ok && waits.length) setTimeout(() => { void uncreditSale(tx, { waits: waits.slice(1) }); }, waits[0]).unref?.();
@@ -291,20 +311,18 @@ export async function uncreditSale(tx, { now = Date.now(), waits = [5_000, 60_00
 
 /**
  * A paid answer that answered nothing: may we absorb it? Books the answer in
- * the same write when we may, and counts it against the seller either way.
+ * the same write when we may, and counts it against the seller either way (the header's last note).
  * Resolves { absorbed, rule }: `rule` names what left it to the buyer. Never
  * throws.
  *   usd       what the signed payment could move
  *   evidence  guaranteeEvidence's answer (null = proven by others)
- *   input     what the seller was asked, for the repeat rule
  */
-export async function absorbUselessAnswer({ seller, payTo, payer, usd, why, evidence = null, input = "", now = Date.now() } = {}) {
+export async function absorbUselessAnswer({ seller, payTo, payer, usd, why, evidence = null, now = Date.now() } = {}) {
   try {
     const L = guaranteeLimits();
     const m = Math.ceil(Number(usd) * MICRO - 1e-6);
     const key = sellerKeyOf(seller);
     const row = { t: now, m, s: digest("seller", hostOf(seller)), w: digest("wallet", exact(payTo)), b: digest("buyer", exact(payer)) };
-    const inputKey = digest("input", input);
     const pair = pairOf(seller, payTo);
     const over = (usedMicro, limitUsd) => usedMicro + m > Math.round(limitUsd * MICRO);
     let rule = null;
@@ -325,12 +343,12 @@ export async function absorbUselessAnswer({ seller, payTo, payer, usd, why, evid
       if (!rule) { rows.push(row); fund.pairs[pair].a += m; fund.buyers[row.b].a += m; }
       const all = { ...(b.sellers || {}) };
       const e = { ...(all[key] || {}) };
-      const f = [...(e.f || []).filter(([t]) => now - t < STRIKE_WINDOW_MS), [now, inputKey, row.b]].slice(-PER_SELLER_MAX);
-      const g = (e.g || []).filter((t) => t >= f[0][0]);
-      const n = strikesOf(f);
-      const needed = new Set(f.map((x) => x[2])).size > 1 ? L.sellerFailures : 2 * L.sellerFailures;
+      const counts = !!payer && !(e.f || []).some(([t, who]) => who === row.b && now - t < STRIKE_WINDOW_MS)
+        && fund.sales.some((s) => s.k === pair && s.b === row.b && now - s.t >= FUND_WAIT_MS);
+      const f = [...(e.f || []).filter(([t]) => now - t < STRIKE_WINDOW_MS), ...(counts ? [[now, row.b]] : [])].slice(-PER_SELLER_MAX);
+      const g = f.length ? (e.g || []).filter((t) => t >= f[0][0]) : [];
       // Held: the count starts again when the hold ends.
-      all[key] = n >= needed && n > g.length ? { f: [], g: [], until: now + L.holdHours * 3600_000 } : { ...e, f, g };
+      all[key] = f.length >= Math.max(2, L.sellerFailures) && f.length > g.length ? { f: [], g: [], until: now + L.holdHours * 3600_000 } : { ...e, f, g };
       const day = new Date(now).toISOString().slice(0, 10);
       const d = { absorbed: 0, m: 0, charged: {}, reasons: {}, ...(b.days?.[day] || {}) };
       if (rule) d.charged = { ...d.charged, [rule]: (d.charged[rule] || 0) + 1 };
@@ -395,7 +413,7 @@ export async function deliveryGuaranteeReport(now = Date.now()) {
     // before by the rule that left them so, and every one by its class.
     days: Object.entries(b.days || {}).sort().reverse().map(([day, d]) => ({ day, absorbed: d.absorbed, absorbedUsd: usd(d.m), charged: d.charged, reasons: d.reasons })),
     held: Object.entries(b.sellers || {}).filter(([, e]) => heldNow(e, now)).map(([seller, e]) => ({ seller, until: new Date(e.until).toISOString() })),
-    failing: Object.entries(b.sellers || {}).filter(([, e]) => !heldNow(e, now) && e.f?.length).map(([seller, e]) => ({ seller, failures: strikesOf(e.f), usable: (e.g || []).length })),
+    failing: Object.entries(b.sellers || {}).filter(([, e]) => !heldNow(e, now) && e.f?.length).map(([seller, e]) => ({ seller, failures: e.f.length, usable: (e.g || []).length })),
   };
 }
 

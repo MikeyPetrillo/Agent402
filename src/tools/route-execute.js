@@ -816,7 +816,8 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             || (req?.ip ? `ip:${req.ip}` : null);
           const notForThisPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer) || unscannedHeld(c?.url) || unscannedHeld(c?.seller);
           // A seller whose answers were useless lately is asked last, never left
-          // out: two buyers with bad inputs could otherwise shut out an honest one.
+          // out (it stays in the list past MAX_CANDIDATES): what buyers send could
+          // otherwise shut out an honest one.
           const heldLast = (items) => (deliveryHeldCount() ? [...items.filter((c) => !deliveryHeld(c?.seller || c?.url)), ...items.filter((c) => deliveryHeld(c?.seller || c?.url))] : items);
           const extraCandidates = Math.min(5, excludedSellerCount(routePayer) + unscannedHeldCount() + deliveryHeldCount());
           let filteredForPayer = 0;
@@ -830,7 +831,8 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             const named = gapNamedCandidates(input.task, Array.isArray(found) ? found : (found ? [found] : []));
             let list = named.items;
             if (extraCandidates > 0) {
-              const kept = heldLast(list.filter((x) => !notForThisPayer(x))).slice(0, MAX_CANDIDATES);
+              const ordered = heldLast(list.filter((x) => !notForThisPayer(x)));
+              const kept = ordered.filter((x, i) => i < MAX_CANDIDATES || deliveryHeld(x?.seller || x?.url));
               filteredForPayer += list.filter(notForThisPayer).length;
               if (list.__gateDrops) kept.__gateDrops = list.__gateDrops;
               list = kept;
@@ -1348,7 +1350,6 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               const verdict = await absorbUselessAnswer({
                 seller: ext.seller, payTo: paidTo, payer: await provenPayer(req), usd: spentUsd, why,
                 evidence: guaranteeEvidence({ ext, chain, paidTo, inbound: paid.sellerInbound }),
-                input: `${extMethod} ${extUrl} ${extBody === undefined ? "" : JSON.stringify(extBody)}`,
               });
               traceStep(req, "useless", { origin: ext.seller, why, absorbed: verdict.absorbed, rule: verdict.rule });
               if (verdict.absorbed) {
