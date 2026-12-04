@@ -137,9 +137,9 @@ names (the defect that silently makes a whole catalog unpayable to every stock
 client), whether a stock client's signed payment was accepted, the settlement
 receipt and transaction, a slice of the response body, and how long each leg
 took. Up to $0.02 of the seller's price per check. Point it at your own endpoint
-before you launch. Sellers of the jobs route-and-execute never buys (messages,
-calls and mail to people, data whose source bars resale, personal data) are not
-covered: the check answers 409, pays nobody and charges nothing.
+before you launch. The check leaves out sellers of the jobs route-and-execute
+hands off (messages, calls and mail to people, data whose source bars resale,
+personal data): it answers 409 without a payment or a charge.
 
 ### Signed SQL check results
 
