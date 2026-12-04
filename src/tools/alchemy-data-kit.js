@@ -706,7 +706,7 @@ export const ALCHEMY_DATA_TOOLS = [
       const result = await rpc(network, "alchemy_getTokenAllowance", [{ contract, owner, spender }]);
       // No value read back: not a token when the address has no decimals
       // either; a token whose allowance is missing is the source's failure.
-      if (!isKind(result, "value") || /^\s*(0x)?\s*$/i.test(String(result))) {
+      if (!isKind(result, "value") || ["", "0x"].includes(String(result).trim().toLowerCase())) {
         const m = await tokenMetadata(network, contract);
         if (m.unavailable || m.decimals !== null) throw sourceFieldMissing("The allowance source", "allowance");
         throw bad(`"contract" ${contract} is not an ERC-20 token contract on ${network.name}: it answers no allowance and no decimals. Check the address and the network.`, 422);
