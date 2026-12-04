@@ -433,7 +433,7 @@ Packages: 512. Licenses: MIT 388, Apache-2.0 79, ISC 21, BSD-2-Clause 7, BSD-3-C
   punycode@2.3.1  MIT
   qrcode@1.5.4  MIT
   qs@6.16.1  BSD-3-Clause
-  railway@3.17.0  MIT
+  railway@3.19.0  MIT
   range-parser@1.2.1  MIT
   raw-body@3.0.2  MIT
   readable-stream@2.3.8  MIT

@@ -99,7 +99,7 @@
     "posthog-node": "^6.2.1",
     "pptxgenjs": "4.0.1",
     "qrcode": "^1.5.4",
-    "railway": "3.17.0",
+    "railway": "3.19.0",
     "redis": "^6.4.0",
     "stripe": "^23.2.0",
     "tesseract.js": "^7.0.0",
