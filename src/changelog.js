@@ -80,6 +80,17 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
+    date: "2026-12-06",
+    title: "Scripts and jobs",
+    items: [
+      "Site: `/docs/scripts` has examples to copy in curl, Python and Node for paid calls from a plain script, with a credits key or a wallet.",
+      "Surfaces: Each `/api/find` result carries the tool's output schema and a sample answer, and links that tool's part of `/openapi.json` (`?tool=<slug>`).",
+      "Tools: While pages are left, `site-crawl` answers a `cursor` that the next call continues from, at the same price per call.",
+      "Packages: agent402-client 0.14.0 takes `maxTotalUsd`, a spending limit for one job, prices a list of calls with `estimate` and returns the running total with `callWithSpend`.",
+      "Packages: agent402-mcp 0.21.0 ends each delivered paid answer with what the session has spent, and `payment.info` prices a list of calls without paying.",
+    ],
+  },
+  {
     date: "2026-12-05",
     title: "BNB Chain",
     shownWhen: bnbRailEnabled,
