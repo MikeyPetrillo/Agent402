@@ -226,6 +226,7 @@ for (const bookFirst of [false, true]) {
   const http = readFileSync(new URL("../src/mcp-http.js", import.meta.url), "utf8");
   const fn = server.slice(server.indexOf("function noteToolOutcomeOnClose("), server.indexOf("function noteToolOutcomeOnClose(") + 4000);
   ok(/watchLoopbackOutcome\(req, res, \{\s*settled: \(r\) => r\.statusCode === 200,\s*onSettledCut: \(\) => \{ try \{ recordHangupDebt\(req, res, \{ reason: "connector stopped waiting" \}\);/.test(fn), "server: every catalog answer watches the connector's replay and books a settled answer it stopped waiting for (recordHangupDebt, on the receipt's proof)");
+  ok(/if \(reason === "connector stopped waiting" && req\.creditsSettled && !req\.creditsChargedOnClose\) req\.creditsChargedOnClose = req\.creditsCharged;/.test(server), "server: a credits debit of such an answer is booked at what it took");
   ok(/if \(loopbackCallCut\(req\)\) \{ \/\* counted by the connector \*\/ \}\s*else \{\s*toolFailureMonitor\(\)\.noteTool\(/.test(fn) && /noteLoopbackCounted\(req\);/.test(fn), "server: a replay the connector cut is counted by the connector only; otherwise the route counts and says so");
   ok(/onPaidCutoff: \(slug, \{[^}]*routeCounted = false \} = \{\}\) => \{[\s\S]{0,400}if \(!routeCounted\) \{ try \{ toolFailureMonitor\(\)\.noteTool\(/.test(server), "server: the connector's cut-off is not counted when the route counted the call");
   const x402Leg = http.slice(http.indexOf("async function payOverX402("), http.indexOf("async function payOverX402(") + 4000);

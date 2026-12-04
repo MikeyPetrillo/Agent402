@@ -171,7 +171,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <section>
 <div class="tm-eyebrow">$ GET /terms</div>
 <h1 class="tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-02.</p>
+<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-04.</p>
 <!--lg-top-->
 </section>
 
@@ -201,8 +201,9 @@ If you do not agree to these terms, do not use the service.</p>
   <li>You must be <b>18 or older</b> (or the age of majority where you live, if higher) to use the service or buy anything on it. The service is not directed at children, and we do not knowingly collect anything from anyone under 13.</li>
   <li>Don't use the service to break the law, infringe others' rights, or attack the service or third parties (e.g. using the URL-fetching tools against targets you don't control).</li>
   <li>Don't attempt to bypass rate limits, payment, or the proof-of-work gate, or to disrupt availability for others.</li>
-  <li><b>Generative paths:</b> don't use the AI gateway or any generative tool to create or attempt to create: child sexual abuse material (zero tolerance: we block the wallet and report it to the National Center for Missing &amp; Exploited Children); non-consensual intimate imagery or sexual content depicting real people; content that impersonates a real person to deceive; material that infringes others' intellectual-property rights; or content whose creation or distribution is otherwise illegal in your jurisdiction or ours.</li>
-  <li>Traffic through the AI gateway is also subject to the <b>usage policies of the upstream model providers</b> (including OpenAI's usage policies, Anthropic's usage policy and the terms of OpenRouter and the model operators it serves). Those providers apply their own safety filtering and may refuse requests; their policies apply to your use through us. The GPT Image tools (image-gen, image-gen-hd and image-gen-premium) ask the provider for its less restrictive filtering level by default, and a caller may choose its stricter level; the provider's usage policies apply at either level. Don't attempt to circumvent, probe, or disable that safety filtering.</li>
+  <li><b>Generative paths:</b> don't use the AI gateway or any generative tool to create or attempt to create: child sexual abuse material (zero tolerance: we block the wallet and report it to the National Center for Missing &amp; Exploited Children); sexually explicit content; non-consensual intimate imagery or sexual content depicting real people; content that impersonates a real person to deceive; material that infringes others' intellectual-property rights; or content whose creation or distribution is otherwise illegal in your jurisdiction or ours.</li>
+  <li>Traffic through the AI gateway is also subject to the <b>usage policies of the upstream model providers</b> (including OpenAI's usage policies, Anthropic's usage policy and the terms of OpenRouter and the model operators it serves). Those providers apply their own safety filtering and may refuse requests; their policies apply to your use through us, and you may not use a provider's models from a place that provider does not serve. The GPT Image tools (image-gen, image-gen-hd and image-gen-premium) ask the provider for its less restrictive filtering level by default (its stricter level for an app signed in to credits), and a caller may choose its stricter level; the provider's usage policies apply at either level. Don't attempt to circumvent, probe, or disable that safety filtering.</li>
+  <li>Posts and profiles from X are also subject to <b>X's own terms</b>: don't use them to train a model, and delete them when X or their author does.</li>
   <li>Don't use the service to create malware or exploits for unauthorized use, to defraud, phish, spam, or deceive, or to process other people's personal data unlawfully.</li>
   <li><b>High-risk use is prohibited:</b> the service is not designed for, and must not be relied on in, any context where failure or inaccuracy could lead to death, personal injury, or severe damage - including medical treatment, life-safety systems, and operation of critical infrastructure.</li>
   <li><b>Sanctions and export controls:</b> don't use or export the service or its outputs in violation of U.S. sanctions or U.S. export control laws (the Export Administration Regulations), including for a prohibited end use or by a prohibited end user. We screen the paying wallets on our crypto rails against U.S. sanctions lists.${sanctionsGeoBlockEnabled() ? ` ${esc(refusedRegionsText())}` : ""}</li>
@@ -214,7 +215,7 @@ ${upstreamKeyTermsItem()}  <li>You are responsible for the inputs you send and h
 them, do not claim ownership of them, and do not publish or host them - they are returned to you and
 not retained, with ${referralOn ? "three" : "two"} exceptions: short-lived caches that make repeated identical calls cheaper, ${referralOn ? "" : "and "}the
 result of a call you run as an async job or an MCP task, which is kept for ${taskRetentionPublic().keptFor} after the job was
-created so you can fetch it${referralOn ? `, and the answer to a call bought through a referral link, which is kept with its payment for up to
+created so you can fetch it (a result given to you as a link opens for anyone who has that link in that time)${referralOn ? `, and the answer to a call bought through a referral link, which is kept with its payment for up to
 ${Math.round(IDEM_TTL_MS / 60000)} minutes so that the same payment sent again gets the same answer` : ""}. Generated
 content may be inaccurate, incomplete, or unsuitable for your purpose; it is not professional, legal,
 financial, or medical advice. Your use of generated content, including any obligation to verify it or
@@ -247,7 +248,7 @@ requires it. To report abuse, infringement, or illegal content involving this se
 <p>We publish an index of services that advertise machine payments over x402 or MPP. It is built by
 reading the discovery documents those services publish for that purpose - <code>/.well-known/x402</code>,
 <code>/openapi.json</code>, <code>/llms.txt</code> - and the HTTP 402 challenge a paid route returns to an
-unpaid request. We do not authenticate, submit forms, or read anything behind a paywall. Our crawler
+unpaid request, which may carry example parameters those documents give. We do not authenticate, submit forms, or read anything behind a paywall. Our crawler
 identifies itself by name and honors <code>robots.txt</code>. See <a href="/crawler">/crawler</a> for the
 User-Agent, the cadence, and how to have a service removed - by email or by disallowing the User-Agent,
 with no reason required either way.</p>
@@ -265,7 +266,7 @@ redistributed by us.</p>
 
 <h2 id="copyright">Copyright complaints</h2>
 <p>Some material on the service is stored or shown at a caller's request: memory-tool data, shared
-answer pages, reports made public, and listings in the published index. Content our tools fetch from a
+answer pages, results given as a link, reports made public, and listings in the published index. Content our tools fetch from a
 URL a caller names is passed to that caller (see <a href="#caller-urls">URLs you ask us to fetch</a>);
 a notice may concern that content too, and a site can stop those reads for every caller with its
 robots.txt. If you believe material on the service, or content it fetched for a caller, infringes your

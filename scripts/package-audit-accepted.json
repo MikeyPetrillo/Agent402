@@ -1,7 +1,7 @@
 {
   "_note": "High or critical advisories accepted in a consumer install of a published package, read by scripts/test-package-audit.js. Key: \"<package>@<version>:<dependency>\" (one exact version of ours, so the next release is judged afresh). Value: why it cannot be fixed yet and when the entry goes. Empty is the goal.",
-  "agent402-mcp@0.19.3:ws": "viem 2.58.8 pins ws 8.21.0 exactly, and an overrides block does not reach an installer; ws runs only as a WebSocket client inside viem. The entry goes when viem ships ws 8.23.0 or later.",
-  "agent402-mcp@0.19.3:viem": "viem 2.58.8 pins ws 8.21.0 exactly, and an overrides block does not reach an installer; ws runs only as a WebSocket client inside viem. The entry goes when viem ships ws 8.23.0 or later.",
-  "agent402-mcp@0.19.3:@x402/evm": "viem 2.58.8 pins ws 8.21.0 exactly, and an overrides block does not reach an installer; ws runs only as a WebSocket client inside viem. The entry goes when viem ships ws 8.23.0 or later.",
-  "agent402-mcp@0.19.3:agent402-mcp": "viem 2.58.8 pins ws 8.21.0 exactly, and an overrides block does not reach an installer; ws runs only as a WebSocket client inside viem. The entry goes when viem ships ws 8.23.0 or later."
+  "agent402-mcp@0.20.0:ws": "viem 2.58.8 pins ws 8.21.0 exactly, and an overrides block does not reach an installer; ws runs only as a WebSocket client inside viem. The entry goes when viem ships ws 8.23.0 or later.",
+  "agent402-mcp@0.20.0:viem": "viem 2.58.8 pins ws 8.21.0 exactly, and an overrides block does not reach an installer; ws runs only as a WebSocket client inside viem. The entry goes when viem ships ws 8.23.0 or later.",
+  "agent402-mcp@0.20.0:@x402/evm": "viem 2.58.8 pins ws 8.21.0 exactly, and an overrides block does not reach an installer; ws runs only as a WebSocket client inside viem. The entry goes when viem ships ws 8.23.0 or later.",
+  "agent402-mcp@0.20.0:agent402-mcp": "viem 2.58.8 pins ws 8.21.0 exactly, and an overrides block does not reach an installer; ws runs only as a WebSocket client inside viem. The entry goes when viem ships ws 8.23.0 or later."
 }

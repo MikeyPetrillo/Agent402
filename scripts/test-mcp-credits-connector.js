@@ -10,8 +10,21 @@
 //  - a charge named by a caller's header, or by a tool's own answer header, is
 //    never read;
 //  - a tool's own structuredContent is unchanged; a failed call says it was not
-//    charged, and a free one says nothing about money.
+//    charged, and a free one says nothing about money;
+//  - a tool that outlasts the connector's wait answers at once with a link: the
+//    price is held, debited only when the run succeeds, and given back when it
+//    fails or outlives its bound, with the page saying so;
+//  - the link opens with its whole id only, is kept by no cache, carries the
+//    AI-generated mark, answers byte ranges and expires;
+//  - a client that takes MCP tasks gets the same run as a task;
+//  - a served run whose result cannot be kept is booked as owed, and one whose
+//    answer was delivered in the call is not;
+//  - a person who leaves before the link (or a short answer) is written pays
+//    nothing, or what was debited is owed, once;
+//  - a call repeated with its idempotency key runs and is charged once, and only
+//    under the grant that made it.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import "./lib/credits-loose-checks.js"; // wide purchase checks: this suite tests paid calls, not them
 process.env.AGENT402_MCP_MAX_PER_MIN = "1000000";
 process.env.AGENT402_MCP_MAX_PER_HOUR = "1000000";
 process.env.AGENT402_MCP_REQ_PER_MIN = "1000000";
@@ -30,7 +43,13 @@ process.env.AGENT402_TASK_DATA_DIR = TMP;
 
 const { mountMcp } = await import("../src/mcp-http.js");
 const { createMcpMppLoopback } = await import("../src/mcp-mpp.js");
+const { waitUntil } = await import("./lib/wait-until.js");
 const loop = await import("../src/mcp-loopback.js");
+const { createIdempotency } = await import("../src/idempotency.js");
+const { createHangupSettlementHook, clientGoneBeforeFirstByte } = await import("../src/hangup-settlement.js");
+const { reserveHangupForgiveness, settleHangupTicket } = await import("../src/hangup-forgiveness.js");
+const { createCreditsJobs } = await import("../src/credits-jobs.js");
+const { createTaskStore, TASKS_EXTENSION } = await import("../src/mcp-tasks.js");
 const { createCredits, CREDIT_PACKS } = await import("../src/credits.js");
 
 let pass = 0, fail = 0;
@@ -43,15 +62,19 @@ const stripe = {
   checkout: { sessions: { retrieve: async (id) => ({ id, mode: "payment", payment_status: "paid", payment_intent: `pi_${id}`, customer_details: { email: "a@x.com" }, metadata: { credits_pack: pack } }) } },
   paymentIntents: { retrieve: async (pi) => ({ id: pi, latest_charge: { amount: CREDIT_PACKS[pack].cents, amount_refunded: 0, payment_method_details: { card: { fingerprint: `fp_${pi}` } } } }) },
 };
-const credits = createCredits({ stripe, baseUrl: BASE, storeDir: join(TMP, "credits"), log: () => {} });
+const debits = [];
+const credits = createCredits({ onDebit: (d) => debits.push(d), stripe, baseUrl: BASE, storeDir: join(TMP, "credits"), log: () => {} });
 const K = await credits.claim("cs_one");
 ok(K.status === "minted", "a credits balance is loaded");
-const grant = { id: "g1", keyId: K.keyId, capUsd: 4 };
+const grant = { id: "g1", keyId: K.keyId, capUsd: 20 };
+const GRANTS = { "Bearer t": grant, "Bearer t2": { id: "g2", keyId: K.keyId, capUsd: 4 } };
 
 const def = (slug, price, handler, extra = {}) => ({
   route: `POST /api/${slug}`, slug, name: slug, category: "test", price, description: `${slug} test tool`, tags: [slug],
   discovery: { inputSchema: { properties: { q: { type: "string" } } }, input: { q: "x" }, output: { example: { markdown: "x" } } }, handler, ...extra,
 });
+const SLOW = { asyncProfile: { slow: true, expectedSeconds: 40, maxSeconds: 240, basisSeconds: 40 } };
+const MP4 = Buffer.from("0000001866747970" + "ab".repeat(92), "hex"); // 100 bytes
 const PNG = Buffer.from("89504e470d0a1a0a", "hex");
 const CATALOG = Object.fromEntries([
   def("paid-json", "$0.03", async (i) => { await sleep(Number(i.wait) || 0); return { answer: i.q ?? "x" }; }),
@@ -62,6 +85,17 @@ const CATALOG = Object.fromEntries([
   // An answer that names a charge of its own: never read.
   def("paid-liar", "$0.03", async (_i, res) => { for (const h of ["X-Credits-Charged", "X-Agent402-Charge", "X-Charged-Usd"]) res.setHeader(h, "9.99"); return { answer: "liar" }; }),
   def("pdf-to-markdown", "$0.03", async () => ({ markdown: "# hi" })), // a flagship (pdf.markdown), with a listed outputSchema
+  def("slow-video", "$0.25", async (i, res) => {
+    if (i.bad) throw Object.assign(new Error("Pass a prompt"), { statusCode: 400 });
+    await sleep(Number(i.wait) || 400);
+    if (i.fail) throw Object.assign(new Error("The video provider is down. Nothing was charged."), { statusCode: 502 });
+    res.setHeader("X-AI-Generated", "true");
+    return i.huge ? { text: "x".repeat(20_000) } : { data: [{ b64_json: MP4.toString("base64"), media_type: "video/mp4" }] };
+  }, SLOW),
+  def("slow-dossier", "$0.10", async () => { await sleep(400); return { dossier: "# Facts\n\nRevenue rose [1].\n\n| Year | **Revenue** |\n|---|---|\n| 2025 | <b>5</b> |", sources: [{ n: 1, title: "10-K", url: "https://s.example/k" }], aiGenerated: true }; }, SLOW),
+  def("slow-report", "$0.10", async () => { await sleep(400); return { report: "# Title\n\nA line <script>x</script> [1].", sources: [{ n: 1, title: "S", url: "https://s.example/a" }], aiGenerated: true }; }, SLOW),
+  def("paid-big", "$0.03", async () => ({ text: "x".repeat(3_000_000) })),
+  def("image-gen", "$0.030", async (i) => ({ image: PNG.toString("base64"), filter: i.moderation ?? null }), { discovery: { inputSchema: { properties: { prompt: { type: "string" }, moderation: { type: "string" } } }, input: { prompt: "x" }, output: { example: { image: "x" } } } }), // listed to a signed-in app (image.create)
   def("base64", "$0.001", async () => ({ result: "aGk=" })),
 ].map((d) => [d.route, d]));
 
@@ -71,18 +105,40 @@ const port = server.address().port;
 app.use(express.json({ limit: "1mb" }));
 app.use(loop.stripMcpMarker);
 // The sign-in's part (src/mcp-oauth.js): a bearer resolves to its grant.
-app.use("/mcp", (req, _res, next) => { if (req.headers.authorization === "Bearer t") req.mcpCreditsGrant = grant; next(); });
+app.use("/mcp", (req, res, next) => { req.mcpCreditsGrant = GRANTS[req.headers.authorization] || null;
+  // A response written late, so a caller can leave between the debit and its answer.
+  const hold = req.headers["x-test-late"] === "400" ? 400 : 0;
+  if (hold) for (const m of ["writeHead", "write", "end"]) { const now = res[m]; res[m] = (...a) => { setTimeout(() => { try { now.apply(res, a); } catch { /* the caller left */ } }, hold); return m === "writeHead" ? res : true; }; }
+  next();
+});
 let receiptsOn = false; // a server that signs receipts debits before the answer ends
 const creditsLoopback = createMcpMppLoopback({ port });
-mountMcp(app, CATALOG, { baseUrl: BASE, isComputePayable: (d) => d.slug === "base64", creditsLoopback, x402Loopback: null, mppLoopback: null });
+// What the server books for an answer nobody received (src/server.js recordHangupDebt).
+const owed = [];
+const owe = (req) => { const usd = Number(req.creditsChargedOnClose || req.creditsCharged); if (usd > 0) owed.push(usd); };
+app.use(createHangupSettlementHook({ onUndelivered: (req) => { if (Number(req.creditsChargedOnClose) > 0) owe(req); } }));
+let clock = 0;
+const jobStore = createTaskStore({ dir: join(TMP, "jobs"), label: "jobs", log: () => {}, now: () => Date.now() + clock, limits: { runMs: 1500, maxResultBytes: 10_000 }, onChargedFailure: (d) => { if (d.receipt?.success) owed.push(d.priceUsd); } });
+const creditsJobs = createCreditsJobs({ store: () => jobStore, loopback: creditsLoopback, baseUrl: BASE, defOf: (slug) => CATALOG[`POST /api/${slug}`], refusalWaitMs: 150, log: () => {} });
+creditsJobs.mount(app);
+mountMcp(app, CATALOG, { creditsJobs, baseUrl: BASE, isComputePayable: (d) => d.slug === "base64", creditsLoopback, x402Loopback: null, mppLoopback: createMcpMppLoopback({ port }), taskStore: createTaskStore({ dir: join(TMP, "tasks"), log: () => {} }) });
 app.use(credits.gate((m, p) => {
   const d = CATALOG[`${m} ${p}`];
   return d ? { priceUsd: Number(d.price.slice(1)), slug: d.slug } : null;
-}, { settleBeforeEnd: () => receiptsOn, grantOf: loop.loopbackGrantOf, onCharge: loop.noteGrantCharge }));
+}, { settleBeforeEnd: () => receiptsOn, grantOf: loop.loopbackGrantOf, onCharge: loop.noteGrantCharge, onHold: loop.noteGrantHold, voidedOf: loop.grantCallVoided, runKeyOf: loop.loopbackRunKeyOf }));
+app.use(createIdempotency({ isCatalogRoute: (req) => Boolean(CATALOG[`${req.method} ${req.path}`]) }));
+let runs = 0;
 app.use(async (req, res) => {
   const d = CATALOG[`${req.method} ${req.path}`];
   if (!d) return res.status(404).json({ error: "none" });
   if (!req.creditsSettling) return res.status(402).json({ error: "pay" });
+  loop.watchLoopbackOutcome(req, res, { settled: (r) => r.statusCode === 200, onSettledCut: () => owe(req) });
+  // The hang-up ticket a run holds (src/hangup-forgiveness.js).
+  if (req.body?.ticket) {
+    reserveHangupForgiveness(req, { keys: [`credits:${req.creditsKeyId}`], priceUsd: 0.25 });
+    res.once("close", () => settleHangupTicket(req, { abandoned: clientGoneBeforeFirstByte(req) }));
+  }
+  runs++;
   try {
     const out = await d.handler(req.body || {}, res);
     if (out.__binary) return res.type(out.contentType).send(out.__binary);
@@ -91,10 +147,12 @@ app.use(async (req, res) => {
 });
 
 let id = 0;
-async function call(slug, params = {}, { name = "catalog.call", headers = {} } = {}) {
+const CAPS = { "io.modelcontextprotocol/clientCapabilities": { extensions: { [TASKS_EXTENSION]: {} } } };
+const rpc = async (method, params) => (await (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer t" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) })).json()).result;
+async function call(slug, params = {}, { name = "catalog.call", headers = {}, meta = null, signal = null } = {}) {
   const r = await fetch(`http://127.0.0.1:${port}/mcp`, {
-    method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer t", ...headers },
-    body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, arguments: name === "catalog.call" ? { slug, params } : params } }),
+    method: "POST", signal, headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer t", ...headers },
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, arguments: name === "catalog.call" ? { slug, params } : params, ...(meta ? { _meta: meta } : {}) } }),
   });
   return (await r.json()).result;
 }
@@ -127,6 +185,26 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   const fits = (n, out) => { const s = schemaOf(n); return Boolean(s) && new Ajv({ strict: false }).validate(s, out.structuredContent); };
   const named = await call("pdf-to-markdown", { url: "https://x.example/a.pdf" }, { name: "pdf.markdown" });
   ok(Object.keys(named.structuredContent).join() === "markdown" && /^Charged \$0\.03/.test(last(named)), "a flagship's structuredContent is the tool's answer alone, with the charge in text");
+  // What a chat model cannot make itself is listed by name to a signed-in app,
+  // and to nobody else: the anonymous listing is unchanged.
+  const rpcList = async (headers) => (await (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/list", params: {} }) })).json()).result.tools;
+  const signedIn = await rpcList({ authorization: "Bearer t" });
+  const made = signedIn.find((t) => t.name === "image.create");
+  ok(made && /\$0\.03 from your credits/.test(made.description) && !list.result.tools.some((t) => t.name === "image.create"), "image.create is listed to a signed-in app, with its price, and not to a caller with no sign-in");
+  ok(signedIn.length === list.result.tools.length + 1, `nothing else is added: a tool this server does not have is not listed (${signedIn.length})`);
+  ok(!/wallet/i.test(signedIn.filter((t) => t.name !== "catalog.call").map((t) => t.name === "pdf.markdown" || t.name === "payment.info" || t.name === "catalog.search" ? t.description : "").join(" ")) && /wallet/i.test(list.result.tools.find((t) => t.name === "pdf.markdown").description), "a signed-in app is told its credits pay, and no tool sends it to a wallet");
+  for (const n of ["payment.info", "server.describe"]) ok(/^signed in to credits/.test((await call("x", {}, { name: n })).structuredContent.connector), `${n} says this app is signed in to credits`);
+  ok((await call("image-gen", { prompt: "a cat" }, { name: "image.create" })).structuredContent.image === PNG.toString("base64"), "image.create answers with the picture itself");
+  ok((await call("image-gen", { prompt: "a" }, { name: "image.create" })).structuredContent.filter === "auto" && (await call("image-gen", { prompt: "a", moderation: "low" }, { name: "image.create" })).structuredContent.filter === "low" && !("moderation" in made.inputSchema.properties), "a chat app's picture runs under the stricter filter unless it asks for another");
+  const rpcAs = async (method, params, headers) => (await (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) })).json()).result;
+  const hello = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } };
+  const mineSays = (await rpcAs("initialize", hello, { authorization: "Bearer t" })).instructions, anySays = (await rpcAs("initialize", hello, {})).instructions;
+  ok(/image\.create/.test(mineSays) && /credits/.test(mineSays) && !/wallet|npm|x402/i.test(mineSays) && /wallet/.test(anySays), "a signed-in app is told what to use this for and that credits pay");
+  const found = await call("x", { task: "paid image test tool" }, { name: "catalog.find" });
+  ok(!/wallet required/.test(JSON.stringify(found)) && /paid from credits/.test(JSON.stringify(found)), "catalog.find says credits pay, not a wallet");
+  const doc = await (await fetch(`http://127.0.0.1:${port}/mcp/fingerprints.json?signed_in=1`)).json();
+  ok(JSON.stringify(doc.tools.map((t) => [t.name, t.fingerprint])) === JSON.stringify(signedIn.map((t) => [t.name, t._meta["tools.agent402/fingerprint"]])), "the published fingerprints cover the signed-in listing too");
+  for (const n of ["image.create", "image_create"]) ok(/^Charged \$0\.03 from/.test(last(await call("image-gen", { prompt: "a cat" }, { name: n }))), `${n} runs the image tool, paid from credits`);
   ok(fits("pdf.markdown", named) && fits("catalog.call", j) && fits("catalog.call", im), "each fits the outputSchema its tool lists");
 }
 
@@ -144,6 +222,168 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   const [a, b] = await Promise.all([call("paid-json", { wait: 250 }), call("paid-cheap", { wait: 50 })]);
   ok(/^Charged \$0\.03 from/.test(last(a)) && /^Charged \$0\.004 from/.test(last(b)) && near(before - bal(), 0.034), "two calls at once each name their own charge");
   ok([a, b].every((r) => (JSON.stringify(r).match(/\$[0-9.]+/g) || []).every((x) => ["$0.03", "$0.004"].includes(x))), "and neither states a balance, so none can be wrong");
+}
+
+// ---- a long run: a link at once, charged only when it succeeds ---------------------------
+const held = () => credits.balance(K.key).heldUsd;
+const linkOf = (out) => (/https:\/\/agent402\.tools(\/r\/job\/[0-9a-f]{48})/.exec(texts(out)[0] || "") || [])[1];
+const open = (path, headers = {}) => fetch(`http://127.0.0.1:${port}${path}`, { headers, redirect: "manual" });
+const untilDone = async (path) => { let html = ""; return (await waitUntil(async () => !/This page updates by itself/.test(html = await (await open(path)).text()), { stepMs: 100 })) ? html : "never finished"; };
+let videoLink = null;
+{
+  const before = bal();
+  const t0 = Date.now();
+  const out = await call("slow-video", { prompt: "a cat", wait: 600 });
+  const text = texts(out)[0] || "";
+  const path = videoLink = linkOf(out);
+  ok(!out.isError && path && Date.now() - t0 < 550, "a long tool answers at once with a link");
+  ok(text.startsWith(`Started: slow-video. The result will be at this link in about 40 seconds: ${BASE}${path}\n$0.25 is held from your credits and charged only if the run succeeds. The link works for 1 hour`), `in these words ("${text}")`);
+  ok(near(before - bal(), 0.25) && near(held(), 0.25) && out.structuredContent.result.status === "running" && out.structuredContent.result.url === `${BASE}${path}`, "the price is held, and nothing is debited yet");
+  const wait = await open(path);
+  ok(wait.status === 200 && wait.headers.get("refresh") === "5" && /in progress/.test(await wait.text()), "the link shows the run in progress and updates by itself");
+  const done = await open(path, {}).then(() => untilDone(path));
+  ok(new RegExp(`<video controls playsinline src="${path}/file">`).test(done) && /AI-generated\./.test(done) && /\$0\.25 was charged from your credits/.test(done), "then the finished video, marked AI-generated, with the charge");
+  ok(near(before - bal(), 0.25) && near(held(), 0), "which is debited once the run succeeds");
+  const run = (await jobStore.get(path.split("/").at(-1))).runKey;
+  ok(/^[0-9a-f]{32}$/.test(run) && debits.filter((d) => d.runKey === run).length === 1 && debits.filter((d) => d.runKey).length === 1, "and its sale names the run, so a run a restart cuts off is read against its own sale");
+  const f = await open(`${path}/file`);
+  ok(Buffer.from(await f.arrayBuffer()).equals(MP4) && f.headers.get("content-type") === "video/mp4" && f.headers.get("x-ai-generated") === "true" && f.headers.get("cache-control") === "private, no-store" && f.headers.get("referrer-policy") === "no-referrer" && /noindex/.test(f.headers.get("x-robots-tag")), "the file is served with the mark, kept by no cache");
+  const part = await open(`${path}/file`, { range: "bytes=0-1" });
+  ok(part.status === 206 && part.headers.get("content-range") === "bytes 0-1/100" && (await part.arrayBuffer()).byteLength === 2 && (await open(`${path}/file`, { range: "bytes=900-" })).status === 416, "and in byte ranges, as a phone's player asks");
+  ok(/^attachment; filename="slow-video\.mp4"$/.test((await open(`${path}/file?download=1`)).headers.get("content-disposition")), "and as a download");
+}
+{
+  const id48 = videoLink.split("/").at(-1);
+  const other = id48.slice(0, 47) + (id48.endsWith("0") ? "1" : "0");
+  const bad = [];
+  for (const x of [other, id48.slice(0, 24), id48.toUpperCase().replace(/^[0-9]*$/, "x"), "", "..%2F..%2Fpackage", "%2e%2e"]) for (const tail of ["", "/file"]) { const r = await open(`/r/job/${x}${tail}`); if (r.status === 200) bad.push(x + tail); }
+  ok(bad.length === 0, `the link is not read without its whole id (${bad.join(", ") || "none"})`);
+  const plain = await jobStore.create({ slug: "slow-video" });
+  ok((await open(`/r/job/${plain.taskId}`)).status === 404, "nor does it read another buyer's job of the same store");
+  await jobStore.fail(plain.taskId, {}, "x");
+}
+{
+  const before = bal();
+  const out = await call("slow-video", { fail: true });
+  const path = linkOf(out);
+  const html = await untilDone(path);
+  ok(/The video provider is down\. Nothing was charged\.</.test(html) && near(before, bal()) && near(held(), 0), "a run that fails is not charged, the balance is back, and the link says so");
+  ok((await open(`${path}/file`)).status === 404, "and it has no file");
+  const bad = await call("slow-video", { bad: true });
+  ok(bad.isError && /HTTP 400 - not charged/.test(texts(bad)[0]) && /Pass a prompt/.test(texts(bad)[0]) && near(before, bal()), "a refused input is answered in the call, not charged");
+  const slow = await call("slow-video", { wait: 2500 });
+  const late = await untilDone(linkOf(slow));
+  await sleep(1500);
+  ok(/did not finish in time\. Nothing was charged\./.test(late) && near(before, bal()) && near(held(), 0), `a run past its bound is not charged, though it answered later (${before} -> ${bal()})`);
+  const quick = await call("slow-video", { wait: 20 });
+  ok(!quick.isError && quick.structuredContent.result.data && /^Charged \$0\.25 from/.test(last(quick)), "a run that ends before the answer leaves is answered in the call");
+}
+{
+  const n = owed.length;
+  const out = await call("slow-video", { huge: true });
+  const html = await untilDone(linkOf(out));
+  ok(/could not be stored for delivery\. The charge is recorded as owed and repaid\./.test(html) && owed.length === n + 1 && owed[n] === 0.25, "a charged result that cannot be kept is booked as owed, at the debit's figure");
+  const quick = await call("slow-video", { huge: true, wait: 20 });
+  await sleep(100);
+  ok(/^x+$/.test(quick.structuredContent.result.text) && /^Charged \$0\.25 from/.test(last(quick)) && owed.length === n + 1, "one delivered in the call is charged and not owed, though the store could not keep its copy");
+  const rep = await untilDone(linkOf(await call("slow-report")));
+  ok(/<h3>Title<\/h3>/.test(rep) && !/<script>x/.test(rep) && /AI-generated\./.test(rep), "a report is readable at its link, its text escaped");
+}
+{
+  const t = await rpc("tools/call", { name: "catalog.call", arguments: { slug: "slow-report", params: {} }, _meta: CAPS });
+  ok(t.resultType === "task" && /\/r\/job\//.test(t.statusMessage || ""), "a client that takes MCP tasks gets a task, which names the link too");
+  let g;
+  await waitUntil(async () => (g = await rpc("tasks/get", { taskId: t.taskId, _meta: CAPS })).status !== "working", { stepMs: 100 });
+  ok(g.status === "completed" && g.result.structuredContent.result.report && /^Charged \$0\.10 from/.test(last(g.result)), "whose result is the answer and the charge");
+  const v = await rpc("tasks/get", { taskId: videoLink.split("/").at(-1), _meta: CAPS });
+  ok(/The result is ready: https/.test(texts(v.result)[0]) && !JSON.stringify(v).includes(MP4.toString("base64")), "a file is handed over as its link, never as text");
+}
+{
+  const html = await untilDone(linkOf(await call("slow-dossier")));
+  ok(/<td>2025<\/td><td>&lt;b&gt;5&lt;\/b&gt;<\/td>/.test(html) && /<th>Revenue<\/th>/.test(html) && /href="#source-1"/.test(html) && /<li id="source-1">\[1\] <a href="https:\/\/s\.example\/k"/.test(html) && !/cj-json">/.test(html), "a dossier reads as text: its table, its sources and its citations");
+}
+
+// ---- the person leaves before the answer is written ------------------------------------
+async function leave(slug, params, afterMs, headers = {}) {
+  const before = bal(), n = owed.length;
+  let left = false;
+  await call(slug, params, { headers, signal: AbortSignal.timeout(afterMs) }).catch(() => { left = true; });
+  await sleep(1300);
+  return { left, charged: Math.round((before - bal()) * 1e4) / 1e4, held: held(), owed: owed.slice(n) };
+}
+{
+  const a = await leave("slow-video", { prompt: "t", wait: 700, ticket: true }, 60);
+  ok(a.left && a.charged === 0 && a.held === 0 && a.owed.length === 0, `leaving before the link arrives cancels the run: nothing is charged (${JSON.stringify(a)})`);
+  const b = await leave("slow-video", { prompt: "n", wait: 700 }, 60);
+  ok(b.left && b.charged === 0.25 && b.owed.join() === "0.25", `with the hang-up allowance spent it is charged and owed, once (${JSON.stringify(b)})`);
+  const c = await leave("slow-video", { prompt: "d", wait: 20 }, 150, { "x-test-late": "400" });
+  ok(c.left && c.charged === 0.25 && c.owed.join() === "0.25", `a debit that landed before they left is owed, once (${JSON.stringify(c)})`);
+  const d = await leave("paid-json", { q: "late" }, 150, { "x-test-late": "400" });
+  ok(d.left && d.charged === 0.03 && d.owed.join() === "0.03", `and so on a short call (${JSON.stringify(d)})`);
+}
+
+{
+  // Reading an answer and hanging up before its last byte is owed nothing.
+  const before = bal(), n = owed.length;
+  const { request } = await import("node:http");
+  const got = await new Promise((resolve) => {
+    const r = request({ port, host: "127.0.0.1", path: "/mcp", method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer t" } }, (res) => {
+      res.once("data", (d) => { res.pause(); setTimeout(() => { r.destroy(); resolve(d.length); }, 100); });
+      res.on("error", () => {});
+    });
+    r.on("error", () => {});
+    r.end(JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "paid-big", params: {} } } }));
+  });
+  await sleep(600);
+  ok(got > 0 && near(before - bal(), 0.03) && owed.length === n, `an answer read in part, then dropped, is charged and owed nothing (${got} bytes, owed ${owed.length - n})`);
+}
+
+// ---- one idempotency key, one run, one charge -------------------------------------------
+{
+  const meta = { "org.agent402/idempotency-key": "k-1" };
+  let before = bal(), n = runs;
+  const a = await call("paid-json", { q: "idem" }, { meta });
+  const b = await call("paid-json", { q: "idem" }, { meta });
+  await sleep(100); // the repeat's hold goes back as its answer ends
+  ok(runs === n + 1 && near(before - bal(), 0.03) && b.structuredContent.result.answer === "idem" && /^Charged/.test(last(a)) && last(b) === "Nothing was charged.", `a repeated short call runs and is charged once ("${last(b)}")`);
+  const other = await call("paid-json", { q: "idem" }, { meta, headers: { authorization: "Bearer t2" } });
+  ok(runs === n + 2 && /^Charged \$0\.03/.test(last(other)), "another grant with the same key never reads that answer, on the same balance either");
+  before = bal(); n = runs;
+  const [x, y] = await Promise.all([call("slow-video", { prompt: "i" }, { meta }), call("slow-video", { prompt: "i" }, { meta })]);
+  await untilDone(linkOf(x));
+  const z = await call("slow-video", { prompt: "i" }, { meta });
+  ok(runs === n + 1 && near(before - bal(), 0.25) && linkOf(x) && [linkOf(y), linkOf(z)].every((l) => l === linkOf(x)) && /already made with the same idempotency key/.test(texts(z)[0]), "a repeated long call is handed the same link, charged once");
+  // The first caller leaves while a repeat is being handed the same link: the run goes on.
+  const k2 = { meta: { "org.agent402/idempotency-key": "k-2" } };
+  before = bal(); n = runs;
+  const first = call("slow-video", { prompt: "shared", wait: 700 }, { ...k2, signal: AbortSignal.timeout(60) }).catch(() => null);
+  await sleep(35);
+  // Its link is still being written when the first caller leaves.
+  const second = await call("slow-video", { prompt: "shared", wait: 700 }, { ...k2, headers: { "x-test-late": "400" } });
+  await first;
+  await untilDone(linkOf(second));
+  await sleep(50);
+  ok(runs === n + 1 && near(before - bal(), 0.25) && !/cancel/i.test(await (await open(linkOf(second))).text()), "a run whose link another caller holds is not canceled when the first one leaves");
+  // A caller who leaves a keyed call before any of its answer: one kept for
+  // replay is read again free and not owed; any other is owed, and the repeat is
+  // a run of its own.
+  for (const [slug, params, usd, kept] of [["paid-json", { q: "keyed" }, 0.03, true], ["paid-image", { q: "keyed" }, 0.03, false], ["paid-big", { q: "keyed" }, 0.03, false], ["slow-video", { prompt: "keyed", wait: 20 }, 0.25, false]]) {
+    const k = { meta: { "org.agent402/idempotency-key": `k-left-${slug}` } }, b0 = bal(), o0 = owed.length;
+    await call(slug, params, { ...k, headers: { "x-test-late": "400" }, signal: AbortSignal.timeout(200) }).catch(() => null);
+    await sleep(1300);
+    const again = await call(slug, params, k);
+    if (linkOf(again)) await untilDone(linkOf(again));
+    await sleep(200);
+    ok(!again.isError && near(b0 - bal(), kept ? usd : 2 * usd) && owed.length - o0 === (kept ? 0 : 1), `${slug}: a keyed call left early is ${kept ? "read again, charged once and not owed" : "owed, and its repeat charged as a run of its own"} (spent ${Math.round((b0 - bal()) * 1e4) / 1e4}, owed ${owed.length - o0})`);
+  }
+  const w = await call("slow-video", { prompt: "i" }, { meta, headers: { authorization: "Bearer t2" } });
+  ok(linkOf(w) && linkOf(w) !== linkOf(x), "and another grant a run of its own");
+  await untilDone(linkOf(w));
+}
+{
+  clock = 61 * 60_000;
+  const r = await open(videoLink);
+  ok(r.status === 410 && /no longer available/.test(await r.text()) && (await open(`${videoLink}/file`)).status !== 200, "the link expires");
 }
 
 server.close();

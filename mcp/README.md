@@ -9,7 +9,7 @@ MCP server for [Agent402](https://agent402.tools), the applied layer of Agentic 
 One command sets it up for Claude Code, Codex, Cursor and OpenCode:
 
 ```
-npx -y agent402-mcp@0.19.3 init
+npx -y agent402-mcp@0.20.0 init
 ```
 
 Requires Node.js 22 or later.
@@ -23,27 +23,27 @@ Or pick one setup by hand. Both run locally through `npx`.
 **1. Free, no wallet.** Pure-CPU tools (no outbound calls, keys or models) run free. Each call solves a proof-of-work puzzle with your CPU, typically well under a second on a laptop. Tools that reach the network or a model ask for a wallet.
 
 ```
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.3
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.20.0
 ```
 
-Codex: `codex mcp add agent402 -- npx -y agent402-mcp@0.19.3`, or in `~/.codex/config.toml`:
+Codex: `codex mcp add agent402 -- npx -y agent402-mcp@0.20.0`, or in `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.agent402]
 command = "npx"
-args = ["-y", "agent402-mcp@0.19.3"]
+args = ["-y", "agent402-mcp@0.20.0"]
 ```
 
 OpenCode, in `~/.config/opencode/opencode.json`:
 
 ```json
-{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.19.3"], "enabled": true } } }
+{ "mcp": { "agent402": { "type": "local", "command": ["npx", "-y", "agent402-mcp@0.20.0"], "enabled": true } } }
 ```
 
 **2. Paid, with a wallet.** Paid tools are settled in USDC on each call. Run setup once:
 
 ```
-npx -y agent402-mcp@0.19.3 setup
+npx -y agent402-mcp@0.20.0 setup
 ```
 
 It asks for the wallet's private key (the input is hidden), stores it in your OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux through `secret-tool`; elsewhere a file readable only by your user, with a warning), and prints the config for Claude Code, Claude Desktop and Cursor. That config needs no `AGENT_KEY`: the server reads the stored key whenever `AGENT_KEY` is not set. It sets no daily cap: no daily budget is written or applied by default, and setup prints one line showing how to add `AGENT402_MAX_USD_PER_DAY` if you want one. Fund the wallet with USDC on Base. A Base payment needs no ETH: you sign an authorization and the facilitator pays the network fee.
@@ -51,7 +51,7 @@ It asks for the wallet's private key (the input is hidden), stores it in your OS
 No wallet yet? Make one on this computer:
 
 ```
-npx -y agent402-mcp@0.19.3 wallet new
+npx -y agent402-mcp@0.20.0 wallet new
 ```
 
 It makes a new wallet key, stores it the same way (the key is never shown), and prints the wallet's address and the same config. Send a few dollars of USDC on Base to that address, no ETH needed. It never replaces a key already stored.
@@ -63,7 +63,7 @@ Or put the key in the config instead (with or without the `0x` prefix):
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.19.3"],
+      "args": ["-y", "agent402-mcp@0.20.0"],
       "env": { "AGENT_KEY": "0xYOUR_PRIVATE_KEY" }
     }
   }
@@ -74,7 +74,7 @@ Or put the key in the config instead (with or without the `0x` prefix):
 
 Use `SOLANA_AGENT_KEY` instead for USDC on Solana. Each call is capped at $5 by default to protect your wallet (`AGENT402_MAX_PER_CALL`, `0` or `off` turns it off); there is no session budget unless you set `AGENT402_BUDGET`, and no daily or monthly cap unless your config sets `AGENT402_MAX_USD_PER_DAY` or `AGENT402_MAX_USD_PER_MONTH` (these two hold across restarts). No daily budget is written or applied by default, for a new setup or an existing one: the config `setup` and `wallet new` print has no cap, they print one line showing how to set `AGENT402_MAX_USD_PER_DAY`, and a server with no daily cap says so in one line when it starts.
 
-Claude Code with a wallet: run `npx -y agent402-mcp@0.19.3 setup` once, then `claude mcp add agent402 -s user -- npx -y agent402-mcp@0.19.3`. The key stays in the OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux; a file readable only by your user, mode 0600, where none of those is available) and never appears on a command line, so it is not kept in your shell history.
+Claude Code with a wallet: run `npx -y agent402-mcp@0.20.0 setup` once, then `claude mcp add agent402 -s user -- npx -y agent402-mcp@0.20.0`. The key stays in the OS keychain (the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux; a file readable only by your user, mode 0600, where none of those is available) and never appears on a command line, so it is not kept in your shell history.
 Use a new wallet holding only a few dollars of USDC, never your main wallet.
 
 Advanced setup (chains, MPP, error codes, the hosted connector) is in [Advanced](#advanced).
@@ -185,6 +185,7 @@ to the keychain on stdin, never on a command line.
 - Proof-of-work challenges are solved on a worker thread, so the server keeps answering while it searches, and a challenge asking for more than 28 bits (the most an Agent402 server asks) is refused rather than searched (since 0.14.0).
 - `catalog.search` returns at most 25 results (`limit`, default 10); `catalog.call` and `router.execute` take `params` as an object or as a JSON string of one, for hosts that serialize nested arguments (since 0.14.0).
 - Tool annotations match the hosted connector's: the catalog lookups, `payment.info` and `server.describe` are read-only; `catalog.call` and `router.execute` can run a tool that writes, deletes or buys, so they are marked destructive, as is `memory.write`.
+- Each `tools/list` entry carries its definition's fingerprint in `_meta["tools.agent402/fingerprint"]`: sha256 over the RFC 8785 canonical JSON of its `name`, `title`, `description`, `inputSchema`, `outputSchema` and `annotations`, plus `price` (as `/api/pricing` writes it) for a priced tool. The hosted connector computes it the same way, so the same definition has the same value on both. Pin it when you approve a tool and review the tool again when it changes. `catalog.search` states how many tools are loaded, so its fingerprint also changes with that number.
 - At start, a wallet key that does not parse is named in the log (never printed) instead of being reported as a configured wallet.
 - TypeScript: `index.d.ts` types the configuration (`Agent402McpEnv`) and the tools' `structuredContent` (`CatalogSearchResult`, `CatalogFindResult`, `PaymentInfoResult`, ...) for code that drives this server through an MCP client.
 - `payment.info` tells the model which mode it's in and what a wallet or a credits key would unlock.

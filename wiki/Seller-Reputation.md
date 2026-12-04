@@ -30,7 +30,7 @@ handful of readings cannot support.
 | Metric | Sample | Minimum | Score |
 |---|---|---|---|
 | `manifestUptime` | The seller's newest crawl, recorded once per hourly pass when newer than the last one recorded | 10 | Share of crawls where the seller's own documents answered with routes |
-| `paywallUptime` | The newest unpaid probe of the seller's cheapest paid route | 5 | Share of probes answered with a 402 |
+| `paywallUptime` | The newest unpaid probe of one of the seller's paid routes | 5 | Share of probes answered with a 402 |
 | `responsiveness` | The time from that probe to the seller's response headers, measured from this server | 5 | Share answered within 2,000 ms, beside `medianMs` |
 | `priceMatchesListing` | Routes whose 402 we read live in the window and whose own documents list a price | 3 | Share where the price the 402 asks is within 1% of the listed price |
 | `delivery` | Calls measured from purchases Agent402's router made for buyers (our own probes, canaries and wallets left out) | 5 | Share where the seller answered 200 after taking the payment |

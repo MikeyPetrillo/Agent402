@@ -52,7 +52,7 @@ t node scripts/test-mcp-loopback-cut.js
 t node scripts/test-mcp-oauth.js
 # Connector sign-in pages as a person and a screen reader meet them: one h1 per step and on the error page, error lines with role=alert tied to their field and in the error color after the cascade, a lockout that disables the code form and offers a new code, Allow before Deny, the balance page linked, no key named (paid boot, Stripe stub, mail sink)
 t node scripts/test-mcp-oauth-pages.js
-# Credits connector: every answer paid from credits ends with what the debit took, never a balance, never a charge a header names (real connector, loopback and credits gate over a file store, port 0)
+# Credits connector: every answer paid from credits ends with what the debit took, never a balance, never a charge a header names; a long tool answers with a private link, held then debited only on success (real connector, loopback and credits gate over a file store, port 0)
 t node scripts/test-mcp-credits-connector.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js

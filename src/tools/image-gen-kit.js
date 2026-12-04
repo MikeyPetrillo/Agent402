@@ -41,6 +41,7 @@ import { ourKeyRefusedError, readUpstreamBody } from "../upstream-deadline.js";
 import { settleBeforeUpstreamHolding } from "../settle-first.js";
 import { hardCapHold } from "../upstream-hard-caps.js";
 import { notChargedHere } from "../not-charged.js";
+import { upstreamUserId } from "./llm-gateway-kit.js";
 import { providerContentFiltered, withProviderRefusal } from "./content-filter.js";
 
 const OPENAI_KEY = () => (process.env.OPENAI_API_KEY || "").trim();
@@ -194,7 +195,7 @@ function parseError(text) {
   return { msg, error, code: error?.code ?? null };
 }
 
-async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATION) {
+async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATION, buyer = null) {
   const key = OPENAI_KEY();
   if (!key) throw bad("OpenAI not configured", 503);
   // THE SETTLE POINT (src/settle-first.js): after the input checks and the
@@ -211,6 +212,8 @@ async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATIO
     quality: tier.quality,
     ...(tier.complexity ? { complexity: tier.complexity } : {}),
     moderation,
+    // A keyed digest, so a provider limit on one buyer stays with that buyer.
+    ...(buyer ? { safety_identifier: buyer } : {}),
   };
   // The level the request actually ran under: the provider's default ("auto")
   // once the parameter has been dropped.
@@ -308,9 +311,9 @@ function recordImageSpend(tierSlug, usage) {
 }
 
 function makeHandler(tierSlug) {
-  return async (input) => {
+  return async (input, req) => {
     const { prompt, size, moderation } = validateInput(input, tierSlug);
-    return callOpenAI(prompt, size, tierSlug, moderation);
+    return callOpenAI(prompt, size, tierSlug, moderation, upstreamUserId(req));
   };
 }
 

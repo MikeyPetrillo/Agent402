@@ -36,7 +36,7 @@ export const creditsHoldersServed = () => creditsSalesSwitch() && creditsGuardsR
 
 // The terms version a credits checkout records (the date printed on /terms;
 // scripts/test-nc-sales-tax.js checks they match).
-export const TERMS_VERSION = "2026-12-02";
+export const TERMS_VERSION = "2026-12-04";
 
 // Hard ceilings in code: credits stay a small, closed-loop balance spent only
 // on our own services whatever the settings say. A setting may lower either

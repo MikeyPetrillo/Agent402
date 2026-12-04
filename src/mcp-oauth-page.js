@@ -113,6 +113,7 @@ export function consentPage(baseUrl, v) {
           <li>It cannot read or move the balance, or buy from outside sellers.</li>
           <li>You can see what it spent today, change the cap or disconnect it on your <a href="${ACCOUNT_PATH}">balance page</a> at any time (up to ${esc(usd(capMaxUsd))} a day).</li>
         </ul>
+        <p class="note">You must be 18 or older and agree to the <a href="/terms">Terms</a>.</p>
         <div class="oc-row"><button class="btn btn-primary" type="submit" name="action" value="approve">Allow</button><button class="btn btn-secondary" type="submit" name="action" value="deny" formnovalidate>Deny</button></div>
       </form>`;
   } else {

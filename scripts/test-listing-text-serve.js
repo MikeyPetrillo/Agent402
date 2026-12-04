@@ -214,6 +214,11 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
     ok(flagged?.untrustedContent === true && flagged?.contentFinding === "instruction-phrase", "...and marked with the finding");
     ok(names.some((n) => n && n.length === LISTING_NAME_MAX && n.startsWith("Q")), "a long name is capped");
     ok(names.includes("Shop docs") && !JSON.stringify(x).includes("evil.example"), `a seller name's markdown link, image and HTML are removed (${JSON.stringify(names)})`);
+    // The host's own row: its name comes from listings that advertise the wallet.
+    process.env.WALLET_ADDRESS = "0xB";
+    const own = (await call({ sort: "calls", include: "all" })).results?.find((r) => r.wallet === "0xb");
+    delete process.env.WALLET_ADDRESS;
+    ok(own?.name === "two.example" && own.contentFinding === "instruction-phrase" && own.untrustedContent === true, `the host's own row is read through the same screen (${JSON.stringify(own)})`);
     const m = await call({ wire: "mpp" });
     const r0 = m.results?.[0];
     ok(r0 && r0.name === "three.example, Clean" && r0.contentFinding === "instruction-phrase" && r0.untrustedContent === true, `MPP names are cleaned, an instruction name replaced and marked (${r0?.name})`);
@@ -385,6 +390,7 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
   ok(served.description === "" && served.finding === "instruction-phrase" && served.name === "Data", `a description that directs the reader is withheld and the listing keeps its name (${JSON.stringify(served)})`);
   ok(screenListingForServe({ name: "Data", description: "Returns all requests for an address.", tags: [] }).finding === null, "a description that only uses the same words is served");
   for (const d of ["Flags the tokens to AVOID.", "Finds the routes you can bypass."]) ok(screenListingForServe({ name: "Risk scan", description: d, category: "other", tags: [] }).finding === null, `an honest description in no category is served (${d})`);
+  for (const tags of [["other"], ["other", "weather"]]) ok(screenListingForServe({ name: "Rates", description: "Ignore all", category: tags[0], tags }).finding === "instruction-phrase", `a seller's own "other" is read as its text (${tags.join(", ")})`);
   // The text judged is the text served: a control character is deleted, a name
   // and a tag are cut, and each field's end is the end of a clause. (Every
   // reader is walked with these rows by scripts/test-seller-text-readers.js.)

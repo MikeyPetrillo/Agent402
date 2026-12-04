@@ -15,6 +15,7 @@ import { lightningAnyEnabled } from "./lightning-config.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { heicDecodeEnabled } from "./heic-switch.js";
+import { mcpSkillsEnabled } from "./mcp-skills-switch.js";
 import { webBotAuthEnabled } from "./web-bot-auth.js";
 import { mppSubscriptionsEnabled } from "./mpp-subscriptions.js";
 import { walletSignInEnabled } from "./wallet-sign-in.js";
@@ -71,6 +72,33 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the feed show it only while that function reads true (CHANGELOG.md scopes
 // the same item to a server that sets the switch).
 const ENTRIES = [
+  {
+    date: "2026-12-04",
+    title: "Pictures and videos from a chat app",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, an app signed in at /mcp/credits sees `image.create` and `video.create` by name and is listed five prompts. A tool that takes minutes answers with a private link where its result appears.",
+    ],
+  },
+  {
+    date: "2026-12-04",
+    title: "Tool fingerprints",
+    items: [
+      "MCP: Every listed tool carries a fingerprint of its definition, also published at /mcp/fingerprints.json, so a client can tell when a tool it approved changed.",
+      "Tools: `onchain-sql` refuses a query the query service cannot run before sending it.",
+      "Tools: `sol-price` reads USDC again.",
+      "Site: /start opens with Add to Claude on a phone.",
+      "Packages: agent402-mcp 0.20.0 lists each tool's fingerprint.",
+    ],
+  },
+  {
+    date: "2026-12-04",
+    title: "Skill packs as connector skills",
+    shownWhen: mcpSkillsEnabled,
+    items: [
+      "MCP: On a server that sets `MCP_SKILLS=on`, the hosted connector advertises the MCP Skills extension in every initialize and server/discover answer, so a host that loads skills from MCP servers lists every skill pack without declaring the extension first; server.describe names them under workflows.",
+    ],
+  },
   {
     date: "2026-12-04",
     title: "Credits answers say what was charged",

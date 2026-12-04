@@ -185,6 +185,37 @@ try {
     await lockDone.catch(() => {});
     ok(await until(async () => (await B.balance(RKEY)).balanceUsd === Math.round((before - 0.002) * 1e6) / 1e6 && (await B.balance(RKEY)).heldUsd === 0, 5000), "pg receipts: the retried debit takes the hold once");
     delete process.env.CREDITS_DEBIT_WAIT_MS;
+    // A hold is marked as due when its answer leaves ahead of its debit, and
+    // before the debit when the answer (a stream) has been read already.
+    {
+      const T = `${sdb.stateDbSchema()}.records`, fn = `${sdb.stateDbSchema()}.stop_debit`;
+      const stopDebits = async (when) => {
+        await sdb.stateQuery(`CREATE OR REPLACE FUNCTION ${fn}() RETURNS trigger AS $$ BEGIN IF (NEW.body->>'spentMicro')::bigint > (OLD.body->>'spentMicro')::bigint AND ${when} THEN RAISE EXCEPTION 'stopped'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+        await sdb.stateQuery(`DROP TRIGGER IF EXISTS stop_debit ON ${T}`);
+        await sdb.stateQuery(`CREATE TRIGGER stop_debit BEFORE UPDATE ON ${T} FOR EACH ROW WHEN (NEW.collection = 'credits') EXECUTE FUNCTION ${fn}()`);
+      };
+      const run = async (headersSent) => {
+        const g = A.gate(priceFor, { settleBeforeEnd: () => true });
+        const r = fakeRes(); const req = { method: "GET", path: "/api/whois", headers: { authorization: `Bearer ${RKEY}` } };
+        const o = { ended: false, req }; r.end = () => { o.ended = true; return r; };
+        await g(req, r, () => {});
+        r.headersSent = headersSent; r.statusCode = 200; r.end("answer");
+        await until(async () => o.ended, 4000);
+        return o;
+      };
+      const b0 = (await B.balance(RKEY)).balanceUsd;
+      await stopDebits("true");
+      const a = await run(false);
+      const holds = Object.values((await rowRec(RHASH)).holds || {});
+      ok(a.ended && holds.length === 1 && holds[0].s, `pg receipts: an answer that leaves with its debit failing marks its hold as due (${JSON.stringify(holds)})`);
+      await sdb.stateQuery(`DROP TRIGGER stop_debit ON ${T}`);
+      ok(await until(async () => (await B.balance(RKEY)).balanceUsd === Math.round((b0 - 0.001) * 1e6) / 1e6 && (await B.balance(RKEY)).heldUsd === 0, 20000), "pg receipts: and the retried debit takes it once");
+      await stopDebits(`(OLD.body->'holds')::text NOT LIKE '%"s":%'`);
+      const s = await run(true);
+      ok(s.ended && s.req.creditsDebitId, "pg receipts: a stream's hold is marked as due before its debit");
+      await sdb.stateQuery(`DROP TRIGGER stop_debit ON ${T}`);
+      await until(async () => (await B.balance(RKEY)).heldUsd === 0, 20000);
+    }
     // A buyer who hangs up while the debit is in flight: the debit left while
     // the buyer was connected, so it stands once and the hang-up hook is told
     // what it took (creditsChargedOnClose), so the undelivered answer is

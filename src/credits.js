@@ -542,12 +542,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         if (!rec || !(rec.heldMicro > 0)) return { result: null };
         const holds = { ...(rec.holds || {}) };
         let back = 0, leaving = 0, n = 0;
-        const spends = []; // settling holds: [id, held, taken, slug, via]
+        const spends = []; // settling holds: [id, held, taken, slug, via, run key]
         for (const [id, h] of Object.entries(holds)) {
           if (liveHolds.has(id) || !(Number(h?.at) < cut)) continue;
           const held = Number(h.m) || 0;
           leaving += held;
-          if (h.s) { const taken = Math.max(0, Math.min(held, Number(h.s.m) || 0)); spends.push([id, held, taken, h.s.slug ?? null, h.s.via ?? null]); back += held - taken; grantHoldDone(rec, h, held, taken); }
+          if (h.s) { const taken = Math.max(0, Math.min(held, Number(h.s.m) || 0)); spends.push([id, held, taken, h.s.slug ?? null, h.s.via ?? null, h.r ?? null]); back += held - taken; grantHoldDone(rec, h, held, taken); }
           else { back += held; n++; grantHoldDone(rec, h, held, 0); }
           delete holds[id];
         }
@@ -564,13 +564,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         if (spends.length) {
           const at = now();
           rec.calls = (rec.calls || 0) + spends.length; rec.lastUsedAt = new Date(at).toISOString();
-          rec.settledHolds = recentSettled({ ...(rec.settledHolds || {}), ...Object.fromEntries(spends.map(([id, held, taken]) => [id, { m: taken, h: held, at, booked: true }])) });
+          rec.settledHolds = recentSettled({ ...(rec.settledHolds || {}), ...Object.fromEntries(spends.map(([id, held, taken, , , r]) => [id, { m: taken, h: held, at, booked: true, ...(r ? { r } : {}) }])) });
           for (const [, , taken, slug] of spends) note(rec, { k: "charge", slug: slug ?? null, m: taken });
           if (lowCrossed(rec, spent)) low = lowNotice(rec);
         }
         const keyId = rec.keyId;
         const billing = rec.billing || null, taxStatus = taxStatusOf(rec);
-        return { rec, result: { n, back, s: spends.length, spent, keyId }, after: () => { for (const [, , taken, slug, via] of spends) onDebit?.({ slug, priceUsd: microToUsd(taken), keyId, via, billing, taxStatus }); low?.(); } };
+        return { rec, result: { n, back, s: spends.length, spent, keyId }, after: () => { for (const [, , taken, slug, via, r] of spends) onDebit?.({ slug, priceUsd: microToUsd(taken), keyId, via, billing, taxStatus, ...(r ? { runKey: r } : {}) }); low?.(); } };
       });
       if (out?.n) { released += out.n; micro += out.back; log(`[credits] released ${out.n} abandoned hold(s) on key ${out.keyId} ($${microToUsd(out.back)}): no settle or release landed within ${Math.round(age / 1000)} s`); }
       if (out?.s) { settled += out.s; settledMicro += out.spent; log(`[credits] debited ${out.s} settling hold(s) on key ${out.keyId} ($${microToUsd(out.spent)}): their calls answered 200 and no settle landed within ${Math.round(age / 1000)} s`); }
@@ -1385,7 +1385,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // `grant` (a connector grant, src/mcp-oauth.js): { id, capUsd }. Its day's
   // spend and holds live on the key's own record (rec.grantDays), so the cap
   // is checked and held under the same lock as the balance, on every replica.
-  function authorizeOn(rec, hash, need, priceUsd, holdId = null, grant = null) {
+  function authorizeOn(rec, hash, need, priceUsd, holdId = null, grant = null, runKey = null) {
     if (!rec) return { result: { ok: false, reason: "unknown" } };
     // A key frozen while a payment that loaded it is questioned (a dispute or
     // a fraud warning, FROZEN) spends nothing, on a key or a connector grant.
@@ -1413,7 +1413,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       rec.grantDays = { ...pruneGrantDays(rec.grantDays, day), [grant.id]: g };
     }
     rec.balanceMicro -= need; rec.heldMicro = (rec.heldMicro || 0) + need;
-    if (holdId) rec.holds = { ...(rec.holds || {}), [holdId]: { m: need, at: now(), ...(g ? { g: grant.id, gd: g.d } : {}) } };
+    if (holdId) rec.holds = { ...(rec.holds || {}), [holdId]: { m: need, at: now(), ...(g ? { g: grant.id, gd: g.d } : {}), ...(runKey ? { r: runKey } : {}) } };
     return { rec, result: { ok: true, hash, keyId: rec.keyId, heldMicro: need, balanceUsd: microToUsd(rec.balanceMicro), priceUsd, ...(holdId ? { holdId } : {}) } };
   }
   // A grant hold ends: what it held leaves the grant's day, and what the
@@ -1444,6 +1444,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     delete rec.holds[holdId];
     return heldMicro;
   }
+  // The job run a hold belongs to (`r`, kept through the settle and the sweep):
+  // its sale names it, and endRun finds it after a restart.
+  const runOf = (h) => (h?.r ? { runKey: h.r } : {});
   function settleOn(rec, heldMicro, slug, chargeUsd, holdId = null, via = null, debitId = null) {
     if (!rec) return { result: null };
     // A retried settle whose first attempt landed (its reply was lost): the
@@ -1453,7 +1456,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // A hold the sweep debited (`booked`) already booked its sale.
     if (prior) {
       const taken = Number(prior.m) || 0;
-      return { result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(Number(prior.h) || taken), returnedUsd: microToUsd(Math.max(0, (Number(prior.h) || taken) - taken)) }, ...(prior.booked ? {} : { after: () => onDebit?.({ slug, priceUsd: microToUsd(taken), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus: taxStatusOf(rec) }) }) };
+      return { result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(Number(prior.h) || taken), returnedUsd: microToUsd(Math.max(0, (Number(prior.h) || taken) - taken)) }, ...(prior.booked ? {} : { after: () => onDebit?.({ slug, priceUsd: microToUsd(taken), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus: taxStatusOf(rec), ...runOf(prior) }) }) };
     }
     // A key frozen while this call ran (a dispute or a fraud warning on the
     // payment that loaded it) takes nothing more: the hold goes back.
@@ -1470,11 +1473,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const returned = held - taken;
     rec.heldMicro = (rec.heldMicro || 0) - held; rec.balanceMicro += returned; rec.spentMicro += taken; rec.calls += 1; rec.lastUsedAt = new Date(now()).toISOString();
     addDaySpent(rec, taken);
-    if (holdId) rec.settledHolds = recentSettled({ ...(rec.settledHolds || {}), [holdId]: { m: taken, h: held, at: now() } });
+    if (holdId) rec.settledHolds = recentSettled({ ...(rec.settledHolds || {}), [holdId]: { m: taken, h: held, at: now(), ...(entry?.r ? { r: entry.r } : {}) } });
     // `d`: the debit id a signed receipt names as its settlement.
     note(rec, { k: "charge", slug: slug ?? null, m: taken, ...(typeof debitId === "string" && debitId ? { d: debitId } : {}) });
     const low = lowCrossed(rec, taken) ? lowNotice(rec) : null;
-    return { rec, result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(held), returnedUsd: microToUsd(returned) }, after: () => { onDebit?.({ slug, priceUsd: microToUsd(taken), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus: taxStatusOf(rec) }); low?.(); } };
+    return { rec, result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(held), returnedUsd: microToUsd(returned) }, after: () => { onDebit?.({ slug, priceUsd: microToUsd(taken), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus: taxStatusOf(rec), ...runOf(entry) }); low?.(); } };
   }
   // What each recent settle took, by hold id (database only): kept long
   // enough for a retry of a settle whose reply was lost, then dropped.
@@ -1510,22 +1513,22 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // hold, every call passed the balance check and only floor(balance/price)
   // debits landed - the rest were served free). settle() converts the hold to
   // spend on a final 200; release() returns it on any other outcome.
-  function authorize(keyString, priceUsd) {
+  function authorize(keyString, priceUsd, runKey = null) {
     if (typeof keyString !== "string" || !KEY_RE.test(keyString)) return answer({ ok: false, reason: "malformed" });
     const hash = hashKey(keyString);
     const need = usdToMicro(priceUsd);
     const holdId = usePg ? `${hash.slice(0, 12)}:${randomBytes(8).toString("hex")}` : null;
-    return mutate(hash, (rec) => authorizeOn(rec, hash, need, priceUsd, holdId));
+    return mutate(hash, (rec) => authorizeOn(rec, hash, need, priceUsd, holdId, null, runKey));
   }
   // A connector grant's hold (src/mcp-oauth.js): by key id (a grant never
   // holds the key), under the grant's daily cap. Always a named hold, so the
   // settle or release finds the grant it counts against. Async on both backends.
-  async function authorizeGrant(keyId, priceUsd, grant) {
+  async function authorizeGrant(keyId, priceUsd, grant, runKey = null) {
     const hash = await keyHashById(String(keyId || ""));
     if (!hash) return { ok: false, reason: "unknown" };
     const need = usdToMicro(priceUsd);
     const holdId = `${hash.slice(0, 12)}:${randomBytes(8).toString("hex")}`;
-    return mutate(hash, (rec) => (rec && rec.keyId === keyId ? authorizeOn(rec, hash, need, priceUsd, holdId, grant) : { result: { ok: false, reason: "unknown" } }));
+    return mutate(hash, (rec) => (rec && rec.keyId === keyId ? authorizeOn(rec, hash, need, priceUsd, holdId, grant, runKey) : { result: { ok: false, reason: "unknown" } }));
   }
   /** What a grant spent on its key today (USD), for the balance page. */
   async function grantSpentToday(keyId, grantId) {
@@ -1566,6 +1569,29 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // the hold goes back to the balance - nothing was charged.
   function release(hash, heldMicro, holdId = null) {
     return mutate(hash, (rec) => releaseOn(rec, heldMicro, holdId));
+  }
+  /** A job run died with its process and its result was never kept: its hold
+   *  goes back, a settling one included (its answer reached nobody), so no
+   *  later sweep debits it. Answers { releasedMicro }, { chargedMicro, keyId }
+   *  when its debit had landed, or null when no key holds it. Throws when the
+   *  store cannot say. */
+  async function endRun(runKey) {
+    if (!/^[0-9a-f]{32}$/.test(String(runKey))) return null;
+    let hashes;
+    if (usePg) {
+      await readyP();
+      hashes = (await stateQuery(`SELECT id FROM ${RT()} WHERE collection = $1 AND id LIKE 'k\\_%' ESCAPE '\\' AND ((body->'holds')::text LIKE $2 OR (body->'settledHolds')::text LIKE $2)`, [COLL, `%${runKey}%`])).rows.map((r) => r.id.slice(2));
+    } else hashes = allKeys().filter((x) => [...Object.values(x.rec.holds || {}), ...Object.values(x.rec.settledHolds || {})].some((h) => h?.r === runKey)).map((x) => x.hash);
+    for (const hash of hashes) {
+      const out = await mutate(hash, (rec) => {
+        const hold = Object.entries(rec?.holds || {}).find(([, h]) => h?.r === runKey);
+        if (hold) return { ...releaseOn(rec, Number(hold[1].m) || 0, hold[0]), result: { releasedMicro: Number(hold[1].m) || 0 } };
+        const done = Object.values(rec?.settledHolds || {}).find((h) => h?.r === runKey);
+        return { result: done ? { chargedMicro: Number(done.m) || 0, keyId: rec.keyId } : null };
+      });
+      if (out) return out;
+    }
+    return null;
   }
   // Kept for direct callers/tests: an immediate debit without a prior hold.
   function charge(hash, priceUsd, slug) {
@@ -1639,6 +1665,32 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // computed afresh (a read begun before it landed is not kept).
     if (out?.status === "remitted") { dormantRead = null; forgetUnclaimedReportWord(); }
     return out;
+  }
+  /** Put one owed debt (src/credits-repay.js) back on the key it was charged
+   *  to, once: `repaid` names every debt this record was given back, in the
+   *  same write as the money, and moves with it to a new key. The charge stays
+   *  in the history and the sale on the books, as after any refund; the key's
+   *  activity times are the owner's own and do not move. */
+  async function repayDebt(keyId, { debt, usd, slug = null, write = false }) {
+    const micro = usdToMicro(usd), hash = await keyHashById(String(keyId || ""));
+    if (!debt || !(micro > 0)) return { refused: "that debt has no amount to repay" };
+    const unknown = { result: { refused: "no key with that debt's key id" } };
+    return hash ? mutate(hash, (rec) => {
+      if (!rec || rec.keyId !== keyId) return unknown;
+      const out = (balanceMicro, more) => ({ keyId, amountUsd: micro / 1e6, balanceUsd: balanceMicro / 1e6, ...more });
+      if (Object.hasOwn(rec.repaid || {}, debt)) return { result: out(rec.balanceMicro, { alreadyOnBalance: true }) };
+      // A key its holder revoked still holds a refundable balance.
+      const why = rec.refundRequest && rec.refundRequest.state !== "returned" ? "refunded" : disputeHolds(rec) ? "disputed" : rec.disabled && rec.disabledReason !== "revoked" ? rec.disabledReason || "operator" : null;
+      if (why) return { result: { refused: `that key cannot be repaid (${why})` } };
+      const balanceMicro = rec.balanceMicro + micro;
+      if (creditListedForReport({ ...rec, balanceMicro }, now())) return { result: { refused: "that key's balance is listed for the unclaimed-property report" } };
+      if (!write) return { result: out(balanceMicro) };
+      rec.balanceMicro = balanceMicro; rec.spentMicro = Math.max(0, (rec.spentMicro || 0) - micro);
+      rec.repaid = { ...rec.repaid, [debt]: micro };
+      if (Object.hasOwn(rec.byTool || {}, slug)) rec.byTool = { ...rec.byTool, [slug]: { ...rec.byTool[slug], m: Math.max(0, rec.byTool[slug].m - micro) } };
+      note(rec, { k: "repaid", slug, m: micro });
+      return { rec, result: out(balanceMicro) };
+    }) : unknown.result;
   }
   function status() {
     if (usePg) return allKeysLite().then((xs) => statusOf(xs.map((x) => x.rec)));
@@ -2422,7 +2474,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // pass through untouched. On the database the middleware is async (the
   // hold is a row lock away); on the files it is synchronous, as before.
   // `settleBeforeEnd()`: when it answers true (src/server.js: signed receipts
-  // are served), a final 200 is debited as its answer ENDS, before the last
+  // are served), and always on a connector grant's call, a final 200 is debited as its answer ENDS, before the last
   // bytes leave, so the receipt signer (mounted before this gate) signs a
   // landed debit: req.creditsDebitId names it. A debit that does not land
   // in CREDITS_DEBIT_WAIT_MS (default 3000) ends the answer without a
@@ -2431,8 +2483,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // the connector's own loopback names it beside its secret marker), or null.
   // A grant spends its key by id, under the grant's daily cap.
   // `onCharge(req, { chargedMicro })`: what this call's hold became once decided
-  // (0: it went back).
-  function gate(priceFor, { settleBeforeEnd = null, grantOf = null, onCharge = null } = {}) {
+  // (0: it went back). `onHold(req, { heldMicro })`: the hold was placed.
+  // `voidedOf(req)`: true gives the hold back whatever the answer (the connector
+  // gave the run up). `runKeyOf(req)`: the job run this call is, booked on its sale.
+  function gate(priceFor, { settleBeforeEnd = null, grantOf = null, onCharge = null, onHold = null, voidedOf = null, runKeyOf = null } = {}) {
+    // An answer that takes nothing from the hold.
+    const takesNothing = (req, res) => servedWithoutRun(req, res) || voidedOf?.(req) === true;
     // What every request does before the hold: null = not ours, pass through;
     // `{ done: true }` = answered here; else the key (or grant) and the priced item.
     const begin = (req, res) => {
@@ -2464,7 +2520,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         res.status(402).json({ error: "Prepaid credits are spent only on Agent402's own services. This route buys from an outside seller with our wallet and is sold for a wallet payment only (x402, or MPP on a chain).", reason: "third-party-purchase" });
         return { done: true };
       }
-      return { key, grant, item };
+      return { key, grant, item, runKey: runKeyOf?.(req) || null };
     };
     // After the hold: the refusal, or the settle-on-finish wiring.
     const arm = (req, res, next, a, item, heldShared = false) => {
@@ -2512,6 +2568,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // The id of this call's debit: recorded on the key's history and named
       // as the settlement of its signed receipt (never the key or its hash).
       const debitId = `cd_${randomBytes(12).toString("base64url")}`;
+      onHold?.(req, { heldMicro: a.heldMicro });
       // What a landed debit took, kept on the request and told to onCharge.
       const charged = (c) => { if (!c) return; req.creditsCharged = c.chargedUsd; onCharge?.(req, { chargedMicro: c.chargedMicro }); };
       // The two outcomes of the hold. On the files they answer at once; on the
@@ -2546,7 +2603,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         // hold and a credits buyer's keyed retry was debited a second time - on
         // a metered route at the FULL worst-case hold, since no X-Metered-Usd
         // header exists on a replay (found in the 2026-08-26 security review).
-        const cacheHit = servedWithoutRun(req, res);
+        const cacheHit = takesNothing(req, res);
         // A metered route reports actual usage x markup on X-Metered-Usd, or,
         // for a stream whose usage frame came after the headers, on the
         // request (gateway-meter.js); the debit is that, never more than the hold.
@@ -2582,7 +2639,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       let goneEarly = false;
       const decideGone = () => {
         if (done) return; done = true;
-        const cacheHit = servedWithoutRun(req, res);
+        const cacheHit = takesNothing(req, res);
         if (res.statusCode >= 400 || cacheHit || chargeCancelledForClientGone(req)) { releaseHold(); return; }
         // The debit leaves from here (a buyer already gone records nothing).
         markSettleSent(req);
@@ -2606,7 +2663,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       res.end = function creditsAwareEnd(...args) {
         // Debit first, then end: a settled 200 whose answer is still being
         // written, while signed receipts are served.
-        if (!goneEarly && !goneAfterHeaders && !done && res.statusCode === 200 && !servedWithoutRun(req, res) && settleBeforeEnd?.() === true) {
+        if (!goneEarly && !goneAfterHeaders && !done && res.statusCode === 200 && !takesNothing(req, res) && (settleBeforeEnd?.() === true || grantOf?.(req))) {
           done = true;
           const metered = meteredUsdOf(req, res);
           const chargeUsd = Number.isFinite(metered) && metered > 0 ? metered : null;
@@ -2617,6 +2674,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
             return priorEnd.apply(this, args);
           }
           const self = this;
+          // What a debit still being retried takes, for a debt read before it lands.
+          const willTake = chargeUsd ?? microToUsd(a.heldMicro);
           // A buyer already gone with a granted forgiveness ticket is not
           // debited: the hold is released and nothing is sent. Otherwise the
           // debit leaves from here while the buyer is connected.
@@ -2631,20 +2690,33 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           debitInFlight = true;
           let timer = null;
           const waitMs = Math.max(100, envPositive("CREDITS_DEBIT_WAIT_MS", 3000));
-          markSettling(a.hash, a.holdId, chargeUsd, slug, via).catch(() => { /* the settle below retries */ });
+          // The answer waits for the debit, so a hold a dead process leaves here
+          // paid for nothing and goes back. It is marked settling only when the
+          // answer leaves ahead of its debit (below).
+          const leaveUndebited = () => Promise.race([
+            markSettling(a.hash, a.holdId, chargeUsd, slug, via).catch(() => { /* the retried settle stands */ }),
+            new Promise((r) => { setTimeout(r, 1000).unref?.(); }),
+          ]);
+          // A stream has been read already: its hold is due whatever happens next.
+          if (res.headersSent) leaveUndebited();
           const first = settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId, via, debitId);
           Promise.race([first.then((c) => ({ c })), new Promise((r) => { timer = setTimeout(() => r({ late: true }), waitMs); timer.unref?.(); })])
             .then((out) => {
               if (out.late) {
+                req.creditsCharged ??= willTake;
+                const marked = leaveUndebited();
                 // Still in flight: a retry of the same hold takes what the
                 // first landed and never moves the balance twice.
                 later(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId, via, debitId), charged, a.holdId, { persist: true });
-                return;
+                return marked;
               }
               landed(out.c);
               liveHolds.delete(a.holdId); stopHoldFresh(a.holdId);
             }, () => {
+              req.creditsCharged ??= willTake;
+              const marked = leaveUndebited();
               later(`debit of key ${a.keyId}`, () => settle(a.hash, a.heldMicro, slug, chargeUsd, a.holdId, via, debitId), charged, a.holdId, { persist: true });
+              return marked;
             })
             .finally(() => {
               clearTimeout(timer);
@@ -2659,7 +2731,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           return this;
         }
         if (goneEarly) decideGone();
-        else if (usePg && a.holdId && !done && res.statusCode === 200 && !servedWithoutRun(req, res)) {
+        else if (usePg && a.holdId && !done && res.statusCode === 200 && !takesNothing(req, res)) {
           const metered = meteredUsdOf(req, res);
           markSettling(a.hash, a.holdId, Number.isFinite(metered) && metered > 0 ? metered : null, slug, via).catch(() => { /* the settle that follows retries */ });
         }
@@ -2687,7 +2759,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       res.setHeader("X-Credits-Error", "unavailable");
       return res.status(503).json({ error: "Prepaid credits are unavailable right now; nothing was charged. Retry shortly.", reason: "unavailable" });
     };
-    const hold = (b) => (b.grant ? authorizeGrant(b.grant.keyId, b.item.priceUsd, { id: b.grant.id, capUsd: b.grant.capUsd }) : authorize(b.key, b.item.priceUsd));
+    const hold = (b) => (b.grant ? authorizeGrant(b.grant.keyId, b.item.priceUsd, { id: b.grant.id, capUsd: b.grant.capUsd }, b.runKey) : authorize(b.key, b.item.priceUsd, b.runKey));
     if (!usePg) {
       return (req, res, next) => {
         const b = begin(req, res);
@@ -3046,5 +3118,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const pick = (xs) => { const hit = xs.find((x) => x.rec && x.rec.keyId === keyId); return hit ? microToUsd(hit.rec.balanceMicro) : null; };
     return usePg ? allKeys().then(pick) : pick(allKeys());
   }
-  return { authorizeGrant, grantSpentToday, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { endRun, authorizeGrant, grantSpentToday, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

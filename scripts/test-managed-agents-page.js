@@ -179,7 +179,9 @@ try {
   for (const t of plainTools) { const left = namedIn(t); ok(left.length === 0, `plain listing: ${t.name} (name, title, description, schemas) names no dotted tool (${left.join(", ") || "none"})`); }
   // The plain listing is the default one with each dotted tool name in its plain spelling, nothing else changed.
   const swapped = JSON.parse(dottedNames.reduce((t, n) => t.replace(tokenOf(n), n.replace(/\./g, "_")), JSON.stringify(dottedTools)));
-  assert.deepEqual(plainTools, swapped, "the plain listing differs from the default only in the tool names"); pass++;
+  // Each entry's fingerprint covers its name, so it is the listing's own (scripts/test-mcp-fingerprints.js).
+  const noMeta = (list) => list.map(({ _meta, ...rest }) => rest);
+  assert.deepEqual(noMeta(plainTools), noMeta(swapped), "the plain listing differs from the default only in the tool names"); pass++;
   ok(namedIn(initPlain.result).length === 0 && namedIn(initDotted.result).length > 0, `initialize instructions: plain names under the query (${namedIn(initPlain.result).join(", ") || "none"}), dotted without it`);
   const plainAnswers = {
     "server_describe": await rpc("/mcp?tool_names=underscore", "tools/call", { name: "server_describe", arguments: {} }, 20),

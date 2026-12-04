@@ -42,6 +42,8 @@ import { solvePowAsync } from "./pow-solver.js";
 // The hosted connector's serve-time screen for seller-written names, shipped as
 // a byte-identical copy of src/listing-text.js and its three leaves.
 import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe } from "./listing-text.js";
+// The hosted connector's tool fingerprint, a byte-identical copy of src/tool-fingerprint.js.
+import { withFingerprints } from "./tool-fingerprint.js";
 import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
@@ -1164,10 +1166,12 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
   const NET = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
   const CALL_PAID = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
   const OVERWRITE = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+  const prices = new Map(); // listed name -> list price, which the fingerprint of a priced tool covers
   const tools = curated.map((t) => {
     // verb_noun exposed names (match hosted /mcp). CallTool accepts kebab + plain snake too.
     const name = FLAGSHIP_MCP_NAMES[t.slug] || t.slug.replace(/-/g, "_");
     const ann = t.slug === "memory-write" ? OVERWRITE : NET;
+    prices.set(name, t.price);
     return {
       name,
       title: t.slug,
@@ -1288,7 +1292,8 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
   // are listed only when this server can pay (a wallet or credits key) or when
   // AGENT402_SHOW_ROUTER=1 opts in. Calls to them still route when unlisted.
   const listed = SHOW_ROUTER ? tools : tools.filter((t) => !HIDDEN_WITHOUT_WALLET.has(t.name));
-  return { tools: listed };
+  // Each entry carries its definition's fingerprint in _meta, as the hosted connector's do.
+  return { tools: withFingerprints(listed, (name) => prices.get(name) ?? null) };
 })));
 
 server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) => {

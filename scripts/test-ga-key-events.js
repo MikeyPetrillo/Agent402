@@ -137,7 +137,7 @@ async function monitorsForm(opts = {}) {
   }
   ok(sent.length >= 8 && sent.every(([, ev]) => KEY_EVENTS.has(ev)), `site scripts send only the named key events to GA (${sent.length} call sites)`);
   const phone = src("start-phone.js");
-  ok(/querySelector\("\[data-st-install\]"\)[\s\S]{0,80}\n\s*if \(add\) add\.addEventListener\("click", function \(\) \{ ga\("connector_add_click"\); \}\)/.test(phone), "the /start Add to Claude button sends connector_add_click with no parameters");
+  ok(/querySelectorAll\("\[data-st-install\]"\)\.forEach\(function \(add\) \{\s*add\.addEventListener\("click", function \(\) \{ ga\("connector_add_click"\); \}\)/.test(phone), "each /start Add to Claude button sends connector_add_click with no parameters");
   ok(/watch\(card\.querySelector\('\.ml-code\[data-name="the first prompt"\]'\), "connector_test_view"\)/.test(phone), "the /start test prompt sends connector_test_view once it is in view (held until consent)");
   ok([...phone.matchAll(/\bga\("(connector_url_copy|test_prompt_copy)"([^)]*)\)/g)].length === 2 && [...phone.matchAll(/\bga\("(?:connector_url_copy|test_prompt_copy)"\)/g)].length === 2, "the /start copy buttons send their event with no parameters");
 }

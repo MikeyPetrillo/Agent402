@@ -874,6 +874,12 @@ export async function refundRowUpdate({ id, action, tx, note, reference } = {}) 
   return v === FAILED ? "store_failed" : v ? "updated" : "conflict";
 }
 
+/** One row by id, read from the store itself, or null. Throws when it cannot be read. */
+export async function refundRowFresh(id) {
+  if (USE_PG) { await readyP(); await refreshWhere("id = $1", [Number(id)]); }
+  return db.prepare("SELECT * FROM refunds WHERE id = ?").get(Number(id)) || null;
+}
+
 /** The row recorded under this evidence (a settle tx or push hash), or null.
  *  Database mode: from the mirror (this process's landed writes, plus other
  *  containers' writes as of the last refresh). */

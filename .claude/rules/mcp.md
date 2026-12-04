@@ -13,7 +13,9 @@ Loaded when a connector or front-door file is read.
 
 - **Connector modules:** `src/mcp-mpp.js` makes wallet-only tools payable on the connector by replaying the call as a
   loopback request to the real paid route; `src/mcp-tasks.js` handles long calls as MCP tasks;
-  `src/mcp-skills.js` serves skill packs over the Skills extension (`MCP_SKILLS=on`, negotiated only).
+  `src/mcp-skills.js` serves skill packs over the Skills extension (`MCP_SKILLS=on`, `src/mcp-skills-switch.js`): while on, every
+  initialize and server/discover answer advertises it (Claude Code gates skills/list on that advertisement and does not
+  declare the extension itself), and server.describe names the skills under `workflows`.
   `src/mcp-x402-routes.js` holds internal x402 twins of six fixed-price flagships at `/__mcp-x402/<slug>`:
   reachable only with the loopback secret (anything else is the ordinary 404), rewritten to the tool's route
   and priced by its accepts with resource `/mcp` and an MCP discovery extension; a flagged request the twin
@@ -141,6 +143,15 @@ Loaded when a connector or front-door file is read.
   A served answer paid from credits ends with what the gate took (`withCreditsCharge`, `src/mcp-http.js`): the gate tells
   the connector in this process through the grant handle (`noteGrantCharge`, `src/mcp-loopback.js`), never a header, and
   no balance is stated (`scripts/test-mcp-credits-connector.js`).
+  A long call (`isLongConnectorCall`) runs as a job in the async job store (`src/credits-jobs.js`): the price is held, the
+  connector answers at once with a link (`/r/job/<job id>`, the id its only credential, kept as long as the job), and the
+  debit is made only on a final 200; a job past its own bound voids its hold (`grantCallVoided`). A client that declared
+  the tasks extension gets the same record as a task (`taskOf`). A debited answer nobody received is owed once
+  (`cutLoopbackCall`): not kept by the store, or the person left before the link was written (`onceCallerDone`), which
+  also cancels a run still going. After a restart `creditsRunChargeOf` ends the run's hold (`endRun`, by the run key the
+  hold carries) before the job is worded (`scripts/test-credits-jobs-pg.js`). `POST /__operator/credits/remove-result` (`{ id }`) takes
+  one finished result down at once: its page and file answer 410. An idempotency key on a grant's call is
+  bound to the grant and its key id, on `src/idempotency.js` and on the job's link.
   Under a grant a refusal names no balance and no key. The sign-in pages (one h1 each, errors with
   `role="alert"` tied to their field, a disabled form on lockout with a resend) are held by
   `scripts/test-mcp-oauth-pages.js`. Authorize errors are shown on this site, never redirected to the app's address. A refusal never
@@ -163,6 +174,10 @@ Loaded when a connector or front-door file is read.
   asking. Every flagship (it can charge) and `catalog.call`, `demand.request`, `decide.feedback` are not read-only;
   `memory.write` is also `destructiveHint: true`. `scripts/test-mcp-http.js` derives this from the free-tier table.
   The stdio package keeps its own copy.
+- **Tool fingerprints:** every `tools/list` entry, hosted and stdio, carries sha256 over its canonical definition in
+  `_meta["tools.agent402/fingerprint"]`. The algorithm is `src/tool-fingerprint.js`, and `mcp/tool-fingerprint.js` is
+  a byte-identical copy (`scripts/test-mcp-fingerprints.js`; `mcp/test.js` reads the stdio listing). The signed
+  document at `<connector>/fingerprints.json` is hosted only.
 - **429:** the transport limiter's refusal carries `Retry-After` (seconds, from `src/rate-limit.js` `retryAfterSeconds`).
 - **stdio package on SDK v2:** `mcp/index.js` runs `@modelcontextprotocol/server` (exact pin in `mcp/package.json`,
   in the signing list of `scripts/test-supply-chain-guards.js`) with handlers registered by method name and the

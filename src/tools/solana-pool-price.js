@@ -39,6 +39,7 @@ const key = (b, o) => base58Of(b.subarray(o, o + 32));
 export const POOL_PROGRAMS = Object.freeze({
   whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: "sqrt-a",
   CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: "sqrt-b",
+  HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq: "sqrt-b",
   LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: "bins",
   "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8": "vaults-a",
   CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C: "vaults-b",

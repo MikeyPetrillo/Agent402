@@ -669,11 +669,18 @@ try {
     ok(base58Of(b58bytes(JUP)) === JUP && base58Of(b58bytes(SOL)) === SOL && base58Of(new Uint8Array(32)) === "1".repeat(32), "base58: 32 bytes round-trip, leading zero bytes included");
     const sq = decodePool(WHIRL, bytes(SQRT_POOL(JUP, SOL, 2)));
     ok(sq.kind === "sqrt" && sq.mintA === JUP && sq.mintB === SOL && Math.abs(poolPriceAinB(sq, 6, 9) - 0.002) < 1e-12, "decodePool: a concentrated pool's mints and square-root price");
+    // Two programs share one concentrated layout: each decodes to the same pool.
+    const sharedLayout = new Uint8Array(1544);
+    sharedLayout.set(b58bytes(SOL), 73); sharedLayout.set(b58bytes(USDC), 105); sharedLayout[261] = 1; // sqrt price 2^64
+    for (const program of ["CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK", "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq"]) {
+      const p = decodePool(program, sharedLayout);
+      ok(p?.kind === "sqrt" && p.mintA === SOL && p.mintB === USDC && p.sqrtPriceX64 === 2n ** 64n, `decodePool reads a concentrated pool of program ${program.slice(0, 6)}`);
+    }
     const vp = decodePool(CPMM, bytes(VAULT_POOL(PUMP, USDC, VAULT_A, VAULT_B)));
     ok(vp.kind === "vaults" && vp.vaultA === VAULT_A && vp.vaultB === VAULT_B && poolPriceAinB(vp, 6, 6, new Map([[VAULT_A, 200n], [VAULT_B, 50n]])) === 0.25 && poolPriceAinB(vp, 6, 6, new Map()) === null && poolPriceAinB(vp, 6, 6, new Map([[VAULT_A, 0n], [VAULT_B, 50n]])) === null, "decodePool: a constant-product pool's vaults; the price is the balance ratio, null without balances or with an empty side");
     ok(poolPriceAinB({ kind: "bins", activeId: 100, binStep: 25 }, 6, 6) === Number((1.0025 ** 100).toPrecision(10)) && poolPriceAinB(sq, null, 9) === null, "poolPriceAinB: a bin pool's active bin; no price without decimals");
     ok(decodePool("UnknownProgram1111111111111111111111111111", bytes(SQRT_POOL(JUP, SOL, 2))) === null && decodePool(WHIRL, new Uint8Array(100)) === null && decodePool(WHIRL, "not bytes") === null, "decodePool: an unlisted program, short bytes or a non-buffer decode to null");
-    ok(POOL_PROGRAMS[WHIRL] && Object.keys(POOL_PROGRAMS).length === 6 && Object.keys(POOL_PROGRAMS).every((k) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(k)), "POOL_PROGRAMS: six pool programs, each a base58 address");
+    ok(POOL_PROGRAMS[WHIRL] && Object.keys(POOL_PROGRAMS).length === 7 && Object.keys(POOL_PROGRAMS).every((k) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(k)), "POOL_PROGRAMS: seven pool programs, each a base58 address");
     ok(decodeMint(bytes(MINT_BYTES(9))).decimals === 9 && decodeMint(bytes(MINT_BYTES(9))).mintAuthority === null && decodeMint(new Uint8Array(82)) === null, "decodeMint: decimals and a revoked authority; an uninitialized account is not a mint");
     const md = decodeTokenMetadata(bytes(METADATA(JUP, "Jupiter", "JUP")));
     ok(md.mint === JUP && md.name === "Jupiter" && md.symbol === "JUP" && decodeTokenMetadata(new Uint8Array(10)) === null, "decodeTokenMetadata: the mint, name and symbol, padding stripped");

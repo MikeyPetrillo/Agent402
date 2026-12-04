@@ -73,6 +73,8 @@ import { retryingLoad } from "./store-retry.js";
 import { positiveNum as num } from "./env-num.js";
 import { noticeFinished, noticeForget } from "./job-notify.js";
 
+/** The error of a finished run whose result the store could not keep. */
+export const UNRETAINED = "Result could not be retained.";
 export const TASKS_EXTENSION = "io.modelcontextprotocol/tasks";
 export const CLIENT_CAPABILITIES_META = "io.modelcontextprotocol/clientCapabilities";
 
@@ -301,6 +303,8 @@ export function taskRetentionPublic() {
   const keptFor = minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? "" : "s"}` : `${minutes} minutes`;
   return { ttlMs, maxBytes, keptFor, maxSize: `${Math.round(maxBytes / (1024 * 1024))} MB` };
 }
+// What a record taken down early no longer holds.
+const REMOVED_FIELDS = ["result", "error", "statusMessage"];
 export function createTaskStore({ dir, now = () => Date.now(), log = console.log, onChargedFailure = null, chargeOf = salesLedgerChargeOf, bootId = BOOT_ID, limits = {}, label = "mcp-tasks", freeMode = process.env.FREE_MODE === "true" } = {}) {
   const root = dir || DEFAULT_DIR();
   try { ensurePrivateDir(root); } catch { /* writes fail loudly below */ }
@@ -367,8 +371,9 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
   // `runKey`: the run's key (newRunKey), which its loopback sends and the
   // route books on the sale it makes for it, so an orphan's payment is read
   // by that key. Internal: never on the wire (publicTask). No payer is
-  // recorded: the one a sale carries is the one the gate verified.
-  const newRecord = (slug, runKey = null) => {
+  // recorded: the one a sale carries is the one the gate verified. `extra`:
+  // the caller's own internal fields (src/credits-jobs.js).
+  const newRecord = (slug, runKey = null, extra = null) => {
     const iso = new Date(now()).toISOString();
     return {
       taskId: newTaskId(),
@@ -386,6 +391,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       pid: process.pid,
       ...(freeMode ? { freeMode: true } : {}),
       ...(isRunKey(runKey) ? { runKey } : {}),
+      ...(extra || {}),
     };
   };
   // A record made by a FREE_MODE process is not this paid store's to serve.
@@ -429,14 +435,16 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     delete rec.result;
     rec.status = "failed";
     rec.statusMessage = "The report was produced but could not be stored for delivery.";
-    rec.error = { code: TASK_INTERNAL_ERROR, message: "Result could not be retained." };
+    rec.error = { code: TASK_INTERNAL_ERROR, message: UNRETAINED };
   }
-  function reportCharged(rec, bytes, receipt, priceUsd, why = null) {
+  function reportCharged(rec, bytes, receipt, priceUsd, why = null, onLost = null) {
     // We hold a delivered 200 we cannot hand over (it cannot be retained, or
     // the task was closed elsewhere). These are the ONLY paths here that can
     // leave a buyer charged for nothing, so they are the only ones that record
     // a debt - and only on the ledger's positive proof of charge.
-    try { onChargedFailure?.({ slug: rec.slug, receipt, priceUsd }); } catch { /* never break the path */ }
+    // `onLost`: the caller books it itself (src/credits-jobs.js, whose answer
+    // may have been delivered in the call).
+    try { if (onLost) onLost(); else onChargedFailure?.({ slug: rec.slug, receipt, priceUsd }); } catch { /* never break the path */ }
     log(`[${label}] result for ${rec.slug} could not be ${why ? `delivered (${why})` : `retained (${bytes} bytes)`}; recorded for refund review`);
   }
 
@@ -537,8 +545,8 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
      * a tasks/get for that id would resolve, so this writes to disk FIRST and
      * reports failure rather than handing out a handle that does not exist.
      */
-    function create({ slug, controller = null, runKey = null } = {}) {
-      const rec = newRecord(slug, runKey);
+    function create({ slug, controller = null, runKey = null, extra = null } = {}) {
+      const rec = newRecord(slug, runKey, extra);
       if (!write(rec)) return null;             // fail closed: no handle without durability
       if (controller) runs.set(rec.taskId, controller);
       return rec;
@@ -557,12 +565,12 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         if (p.startsWith(resolve(root) + sep)) { try { unlinkSync(p); } catch { /* gone */ } }
         return "expired";
       }
-      return rec;
+      return rec.removed ? "expired" : rec;
     }
 
     /** Terminal transition. A terminal task NEVER transitions again (spec), so a
      *  late-arriving result can not overwrite a cancellation. */
-    function settle(id, { status, result, error, statusMessage, receipt, priceUsd } = {}) {
+    function settle(id, { status, result, error, statusMessage, receipt, priceUsd, onLost = null } = {}) {
       const rec = read(id);
       if (!rec) return false;
       runs.delete(id);
@@ -573,12 +581,23 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         if (!retained) {
           markUnretained(rec);
           write(rec);
-          reportCharged(rec, t.bytes, receipt, priceUsd);
+          reportCharged(rec, t.bytes, receipt, priceUsd, null, onLost);
         }
       } else write(rec);
       // A job-done notice, when the caller asked for one (src/job-notify.js).
       void noticeFinished(id, rec.status);
       return true;
+    }
+
+    /** Delete a finished record's content now: its id then reads "expired".
+     *  Answers "removed", "working" (nothing to delete yet) or null (unknown). */
+    function remove(id) {
+      const rec = get(id);
+      if (!rec || rec === "expired") return rec ? "removed" : null;
+      if (!isTerminal(rec.status)) return "working";
+      for (const k of REMOVED_FIELDS) delete rec[k];
+      if (!write({ ...rec, removed: true })) throw new Error("the record could not be written");
+      return "removed";
     }
 
     const complete = (id, result, opts = {}) => settle(id, { status: "completed", result, ...opts });
@@ -622,7 +641,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     sweep();
 
     return {
-      create, get, complete, fail, cancel, settle, sweep, update,
+      create, get, remove, complete, fail, cancel, settle, sweep, update,
       activeCount, atCapacity, isRunning: (id) => runs.has(id),
       orphansChecked: () => orphansChecked,
       backend: "file", ready: () => Promise.resolve(), close: () => {},
@@ -700,7 +719,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     async function sweep() {
       let orphaned = 0, pruned = 0, cancelled = 0, waiting = 0;
       try {
-        const rows = await records.list(collection, { limit: 100_000 });
+        const rows = await records.list(collection, { limit: 100_000, omit: "result" });
         const alive = new Map(); // owner -> boolean
         for (const { id, body: rec } of rows) {
           if (!rec || rec.taskId !== id) { await delRow(id); continue; }
@@ -794,9 +813,9 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     const atCapacity = () => activeCount() >= MAX_ACTIVE;
 
     /** Resolves the record once its row is stored, or null (fail closed). */
-    async function create({ slug, controller = null, runKey = null } = {}) {
+    async function create({ slug, controller = null, runKey = null, extra = null } = {}) {
       await ready;
-      const rec = newRecord(slug, runKey);
+      const rec = newRecord(slug, runKey, extra);
       try { if (!(await putRow(rec))) return null; }
       catch { return null; }
       mine.set(rec.taskId, rec);
@@ -810,10 +829,22 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       const rec = await rowOf(String(id || ""));
       if (!rec || !servedHere(rec)) return null;
       if (expired(rec)) { await delRow(id); mine.delete(id); return "expired"; }
-      return rec;
+      return rec.removed ? "expired" : rec;
     }
 
-    async function settle(id, { status, result, error, statusMessage, receipt, priceUsd } = {}) {
+    /** As the file store's: one UPDATE, so every replica reads it at once. */
+    async function remove(id) {
+      const rec = await get(id);
+      if (!rec || rec === "expired") return rec ? "removed" : null;
+      const r = await stateQuery(
+        `UPDATE ${T("records")} SET body = (body - $3::text[]) || '{"removed": true}', updated_at = now()
+         WHERE collection = $1 AND id = $2 AND body->>'status' IN ('completed', 'failed', 'cancelled')`,
+        [collection, id, REMOVED_FIELDS],
+      );
+      return r.rowCount ? "removed" : "working";
+    }
+
+    async function settle(id, { status, result, error, statusMessage, receipt, priceUsd, onLost = null } = {}) {
       await ready;
       let rec;
       try { rec = await rowOf(String(id || "")); } catch { rec = mine.get(id) || null; }
@@ -825,7 +856,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         // cancel), yet the run delivered a settled 200: the buyer may have
         // paid for a result they will not get, so the debt is recorded (on
         // the ledger's positive proof of charge, like reportCharged).
-        if (status === "completed" && rec.status !== "completed") reportCharged(rec, 0, receipt, priceUsd, `the task was already ${rec.status}`);
+        if (status === "completed" && rec.status !== "completed") reportCharged(rec, 0, receipt, priceUsd, `the task was already ${rec.status}`, onLost);
         return false;
       }
       const t = transition(rec, { status, result, error, statusMessage });
@@ -835,13 +866,13 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         if (!stored) {
           markUnretained(rec);
           try { await putRow(stamp(rec)); } catch { /* the row keeps its last state */ }
-          reportCharged(rec, t.bytes, receipt, priceUsd);
+          reportCharged(rec, t.bytes, receipt, priceUsd, null, onLost);
         }
       } else {
         try { stored = await putRow(stamp(rec)); } catch { stored = false; }
         if (!stored) log(`[${label}] could not store the ${status} state of a ${rec.slug} task`);
       }
-      mine.set(id, rec);
+      mine.delete(id); // the row holds the result; a copy here outlived it
       void noticeFinished(id, rec.status);
       return true;
     }
@@ -883,7 +914,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     }
 
     return {
-      create, get, complete, fail, cancel, settle, sweep, update,
+      create, get, remove, complete, fail, cancel, settle, sweep, update,
       activeCount, atCapacity, isRunning: (id) => runs.has(id),
       backend: "pg", collection, ready: () => ready, close, _renewLease: renewLease,
       bootId, TTL_MS, POLL_MS, RUN_TIMEOUT_MS, MAX_ACTIVE, MAX_RESULT_BYTES, dir: root,

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (53 scripts, one process each)
+# @step 1: Offline suites (54 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
@@ -33,6 +33,7 @@ t node scripts/test-path-scoped-sellers.js
 t node scripts/test-index-probe-redirect.js
 # A failed paywall verdict expires and is re-probed; a registration probes at once (offline, loopback)
 t node scripts/test-index-paywall-recheck.js
+t node scripts/test-paywall-probe-examples.js
 # re-registration re-check: per-origin window + hourly route allowance
 t node scripts/test-register-recheck-cooldown.js
 # A registration answers by its deadline (202 pending) and stops starting probes past it.

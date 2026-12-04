@@ -11,8 +11,9 @@
 //      goes to the model aggregator only (its abuse scoping and the sticky
 //      routing that prompt caching needs).
 //   3. The direct inference upstream is sent none of it: `user` and
-//      `session_id` are dropped there, and no module names a
-//      `safety_identifier` to send.
+//      `session_id` are dropped there. One module sends a
+//      `safety_identifier`: image generation, whose provider asks for one
+//      (/privacy says so), and it is the same keyed digest.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync, readdirSync } from "node:fs";
 process.env.OPENROUTER_API_KEY = "test-key-never-used";
@@ -89,7 +90,10 @@ const reqOf = ({ pay = null, auth = null, ip = null } = {}) => ({ ip, headers: {
   ok(/"user"/.test(dropped) && /"session_id"/.test(dropped), "the direct inference upstream drops user and session_id");
   const files = [...readdirSync(new URL("../src/", import.meta.url)).filter((f) => f.endsWith(".js")).map((f) => `../src/${f}`), ...readdirSync(new URL("../src/tools/", import.meta.url)).filter((f) => f.endsWith(".js")).map((f) => `../src/tools/${f}`)];
   const naming = files.filter((f) => /safety_identifier|prompt_cache_key/.test(readFileSync(new URL(f, import.meta.url), "utf8")));
-  ok(naming.length === 0, `no module sends a safety_identifier or a prompt_cache_key (${naming.join(", ") || "none"})`);
+  const images = readFileSync(new URL("../src/tools/image-gen-kit.js", import.meta.url), "utf8");
+  ok(naming.join() === "../src/tools/image-gen-kit.js" && !/prompt_cache_key/.test(images) && (images.match(/safety_identifier/g) || []).length === 1
+    && /\{ safety_identifier: buyer \}/.test(images) && /callOpenAI\(prompt, size, tierSlug, moderation, upstreamUserId\(req\)\)/.test(images),
+  `only image generation sends a safety_identifier, the keyed digest, and nothing sends a prompt_cache_key (${naming.join(", ") || "none"})`);
   // Every `user` a kit puts in an outbound body is the digest: a kit that
   // builds one any other way is named here.
   const odd = [];

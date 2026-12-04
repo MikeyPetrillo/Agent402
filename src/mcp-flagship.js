@@ -64,6 +64,17 @@ export const FORMER_FLAGSHIP_MCP_NAMES = {
   "search-news": "web.news",
 };
 
+/**
+ * Tools listed to an app signed in to credits only (a person's chat app):
+ * things a chat model cannot make itself, named so it sees them without a
+ * search. Any caller may call them by name; the price is the tool's own.
+ */
+export const PERSON_MCP_NAMES = { "image-gen": "image.create", "v1-videos": "video.create" };
+export const PERSON_TOOL_COPY = {
+  "image-gen": "Make a photo, drawing or other picture from a description. Returns the PNG as base64: save it as a file and show it.",
+  "v1-videos": "Make a silent 4-second video clip from a description. The answer is a link where the clip appears, usually in about a minute.",
+};
+
 /** Meta tools listed alongside flagships — dotted canonical names. */
 export const META_MCP_NAMES = {
   search_tools: "catalog.search",
@@ -110,6 +121,7 @@ export const MCP_CALL_ALIASES = {
 const LISTED_DOTTED = new Set([
   ...Object.values(FLAGSHIP_MCP_NAMES),
   ...Object.values(FORMER_FLAGSHIP_MCP_NAMES),
+  ...Object.values(PERSON_MCP_NAMES),
   ...Object.values(META_MCP_NAMES),
   ...Object.values(MCP_CALL_ALIASES),
   "decide.feedback",
@@ -396,6 +408,7 @@ export const META_OUTPUT_SCHEMAS = {
       ecosystem: { type: "string" },
       missingATool: { type: "string" },
       docs: { type: "string" },
+      toolFingerprints: { type: "string" },
     },
     required: ["service", "maintainer", "startHere"],
     additionalProperties: true,
@@ -639,7 +652,7 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj, null, 2)) {
  * Hosted URL is parameterized; npm / Claude Code / Cursor notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.19.3";
+export const AGENT402_MCP_VERSION = "0.20.0";
 
 /** A listed MCP tool description, at most `max` characters. Hosts truncate or
  *  skip long descriptions, so the listing keeps the first whole sentences; the
@@ -671,12 +684,12 @@ export function mcpInstallHints(baseUrl) {
       mcpServers: {
         agent402: {
           command: "npx",
-          args: ["-y", "agent402-mcp@0.19.3"],
+          args: ["-y", "agent402-mcp@0.20.0"],
           env: { AGENT_KEY: "0xYOUR_PRIVATE_KEY" },
         },
       },
     },
-    npm: "npx -y agent402-mcp@0.19.3",
+    npm: "npx -y agent402-mcp@0.20.0",
     // One command: the client configs, a wallet only when asked, a free proof call.
     init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
     codexHosted: `codex mcp add agent402 --url ${hosted}`,
@@ -700,6 +713,22 @@ export function mcpTermsLine(baseUrl) {
  */
 // `mpp`: a paid call can be settled over MPP on this connector (the loopback);
 // `mppOffered`: the MPP switch, which sets the wires the lead sentence names.
+/** The instructions an app signed in to credits is given: what this connector
+ *  adds to a chat model, and that the balance pays. */
+export function signedInInstructions(baseUrl, { has = () => true } = {}) {
+  return [
+    `Agent402, signed in to this account's credits: most paid tools are paid from the balance, under a daily cap, and each answer says what it charged.`,
+    [
+      has("image-gen") && "make a photo or picture with image.create",
+      has("v1-videos") && "make a short video with video.create",
+      has("transcribe") && "turn a recording into text with audio.transcribe",
+    ].filter(Boolean).reduce((t, x, i) => t + (i ? "; " : "Use it to ") + x, "") + ".",
+    "For anything else, catalog.find returns the best tool with its price and inputs, and catalog.call runs it.",
+    `Balance, caps and connected apps: ${baseUrl}/credits/account`,
+    mcpTermsLine(baseUrl),
+  ].join("\n");
+}
+
 export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false, x402 = false, mppOffered = true, receipts = true, demand = true, stock = stockQuoteEnabled() } = {}) {
   const install = mcpInstallHints(baseUrl);
   const hosted = install.hostedUrl;

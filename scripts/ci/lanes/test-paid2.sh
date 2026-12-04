@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (38 scripts, one process each)
+# @step 1: Offline suites (39 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -79,5 +79,7 @@ t node scripts/test-mcp-sec.js
 t node scripts/test-mcp-protocol-input-bound.js
 # MCP wire: every listed protocol version is served by header, _meta claim or envelope, with the same payment asks; a made-up version gets the documented refusals (boots a free server)
 t node scripts/test-mcp-protocol-versions.js
+# MCP tool-definition fingerprints: tools/list _meta and /mcp/fingerprints.json agree, stay put across a restart, move on any covered edit, and sign with the receipt key (boots two free servers)
+t node scripts/test-mcp-fingerprints.js
 # Prepared Railway IaC file carries the facilitator and worker service settings as a named partial with unmanaged variables
 t node scripts/test-railway-iac.js
