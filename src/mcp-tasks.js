@@ -303,6 +303,8 @@ export function taskRetentionPublic() {
   const keptFor = minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? "" : "s"}` : `${minutes} minutes`;
   return { ttlMs, maxBytes, keptFor, maxSize: `${Math.round(maxBytes / (1024 * 1024))} MB` };
 }
+// What a record taken down early no longer holds.
+const REMOVED_FIELDS = ["result", "error", "statusMessage"];
 export function createTaskStore({ dir, now = () => Date.now(), log = console.log, onChargedFailure = null, chargeOf = salesLedgerChargeOf, bootId = BOOT_ID, limits = {}, label = "mcp-tasks", freeMode = process.env.FREE_MODE === "true" } = {}) {
   const root = dir || DEFAULT_DIR();
   try { ensurePrivateDir(root); } catch { /* writes fail loudly below */ }
@@ -563,7 +565,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         if (p.startsWith(resolve(root) + sep)) { try { unlinkSync(p); } catch { /* gone */ } }
         return "expired";
       }
-      return rec;
+      return rec.removed ? "expired" : rec;
     }
 
     /** Terminal transition. A terminal task NEVER transitions again (spec), so a
@@ -585,6 +587,17 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       // A job-done notice, when the caller asked for one (src/job-notify.js).
       void noticeFinished(id, rec.status);
       return true;
+    }
+
+    /** Delete a finished record's content now: its id then reads "expired".
+     *  Answers "removed", "working" (nothing to delete yet) or null (unknown). */
+    function remove(id) {
+      const rec = get(id);
+      if (!rec || rec === "expired") return rec ? "removed" : null;
+      if (!isTerminal(rec.status)) return "working";
+      for (const k of REMOVED_FIELDS) delete rec[k];
+      if (!write({ ...rec, removed: true })) throw new Error("the record could not be written");
+      return "removed";
     }
 
     const complete = (id, result, opts = {}) => settle(id, { status: "completed", result, ...opts });
@@ -628,7 +641,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     sweep();
 
     return {
-      create, get, complete, fail, cancel, settle, sweep, update,
+      create, get, remove, complete, fail, cancel, settle, sweep, update,
       activeCount, atCapacity, isRunning: (id) => runs.has(id),
       orphansChecked: () => orphansChecked,
       backend: "file", ready: () => Promise.resolve(), close: () => {},
@@ -816,7 +829,19 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       const rec = await rowOf(String(id || ""));
       if (!rec || !servedHere(rec)) return null;
       if (expired(rec)) { await delRow(id); mine.delete(id); return "expired"; }
-      return rec;
+      return rec.removed ? "expired" : rec;
+    }
+
+    /** As the file store's: one UPDATE, so every replica reads it at once. */
+    async function remove(id) {
+      const rec = await get(id);
+      if (!rec || rec === "expired") return rec ? "removed" : null;
+      const r = await stateQuery(
+        `UPDATE ${T("records")} SET body = (body - $3::text[]) || '{"removed": true}', updated_at = now()
+         WHERE collection = $1 AND id = $2 AND body->>'status' IN ('completed', 'failed', 'cancelled')`,
+        [collection, id, REMOVED_FIELDS],
+      );
+      return r.rowCount ? "removed" : "working";
     }
 
     async function settle(id, { status, result, error, statusMessage, receipt, priceUsd, onLost = null } = {}) {
@@ -889,7 +914,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     }
 
     return {
-      create, get, complete, fail, cancel, settle, sweep, update,
+      create, get, remove, complete, fail, cancel, settle, sweep, update,
       activeCount, atCapacity, isRunning: (id) => runs.has(id),
       backend: "pg", collection, ready: () => ready, close, _renewLease: renewLease,
       bootId, TTL_MS, POLL_MS, RUN_TIMEOUT_MS, MAX_ACTIVE, MAX_RESULT_BYTES, dir: root,

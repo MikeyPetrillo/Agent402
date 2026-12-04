@@ -87,7 +87,6 @@ const ENTRIES = [
       "MCP: Every listed tool carries a fingerprint of its definition, also published at /mcp/fingerprints.json, so a client can tell when a tool it approved changed.",
       "Tools: `onchain-sql` refuses a query the query service cannot run before sending it.",
       "Tools: `sol-price` reads USDC again.",
-      "Discovery: The paywall check asks a seller's cheapest paid route with the example its seller declared.",
       "Site: /start opens with Add to Claude on a phone.",
       "Packages: agent402-mcp 0.20.0 lists each tool's fingerprint.",
     ],

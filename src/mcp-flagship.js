@@ -71,7 +71,7 @@ export const FORMER_FLAGSHIP_MCP_NAMES = {
  */
 export const PERSON_MCP_NAMES = { "image-gen": "image.create", "v1-videos": "video.create" };
 export const PERSON_TOOL_COPY = {
-  "image-gen": "Make a photo, drawing or other picture from a description. Returns the PNG as base64: save it as a file and show it to the person.",
+  "image-gen": "Make a photo, drawing or other picture from a description. Returns the PNG as base64: save it as a file and show it.",
   "v1-videos": "Make a silent 4-second video clip from a description. The answer is a link where the clip appears, usually in about a minute.",
 };
 
@@ -713,6 +713,22 @@ export function mcpTermsLine(baseUrl) {
  */
 // `mpp`: a paid call can be settled over MPP on this connector (the loopback);
 // `mppOffered`: the MPP switch, which sets the wires the lead sentence names.
+/** The instructions an app signed in to credits is given: what this connector
+ *  adds to a chat model, and that the balance pays. */
+export function signedInInstructions(baseUrl, { has = () => true } = {}) {
+  return [
+    `Agent402, signed in to this account's credits: most paid tools are paid from the balance, under a daily cap, and each answer says what it charged.`,
+    [
+      has("image-gen") && "make a photo or picture with image.create",
+      has("v1-videos") && "make a short video with video.create",
+      has("transcribe") && "turn a recording into text with audio.transcribe",
+    ].filter(Boolean).reduce((t, x, i) => t + (i ? "; " : "Use it to ") + x, "") + ".",
+    "For anything else, catalog.find returns the best tool with its price and inputs, and catalog.call runs it.",
+    `Balance, caps and connected apps: ${baseUrl}/credits/account`,
+    mcpTermsLine(baseUrl),
+  ].join("\n");
+}
+
 export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false, x402 = false, mppOffered = true, receipts = true, demand = true, stock = stockQuoteEnabled() } = {}) {
   const install = mcpInstallHints(baseUrl);
   const hosted = install.hostedUrl;

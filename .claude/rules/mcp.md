@@ -149,7 +149,8 @@ Loaded when a connector or front-door file is read.
   the tasks extension gets the same record as a task (`taskOf`). A debited answer nobody received is owed once
   (`cutLoopbackCall`): not kept by the store, or the person left before the link was written (`onceCallerDone`), which
   also cancels a run still going. After a restart `creditsRunChargeOf` ends the run's hold (`endRun`, by the run key the
-  hold carries) before the job is worded (`scripts/test-credits-jobs-pg.js`). An idempotency key on a grant's call is
+  hold carries) before the job is worded (`scripts/test-credits-jobs-pg.js`). `POST /__operator/credits/remove-result` (`{ id }`) takes
+  one finished result down at once: its page and file answer 410. An idempotency key on a grant's call is
   bound to the grant and its key id, on `src/idempotency.js` and on the job's link.
   Under a grant a refusal names no balance and no key. The sign-in pages (one h1 each, errors with
   `role="alert"` tied to their field, a disabled form on lockout with a resend) are held by

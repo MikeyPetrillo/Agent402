@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The unpaid paywall probe asks the seller's cheapest paid route WHATEVER its
-// verb, with the route's own declared example when the crawl recorded one, and
+// The unpaid paywall probe asks the seller's cheapest paid GET route (else a
+// POST, bare), with a GET's own declared example when the crawl recorded one, and
 // asks a bounded number of next-cheapest routes when a route refuses the
 // request's shape. Before this a GET was asked first at any price, always with
 // no parameters (or a `{}` POST body), so a seller that validates its inputs
@@ -19,8 +19,7 @@
 //     402 when its manifest entry declares an example (discovery-extension
 //     queryParams), and the stored verdict URL carries no example value;
 //   * the same seller re-registering is probed by the same probe;
-//   * a seller whose POST route is cheaper than its GET route is probed on
-//     the POST route, with the entry's example body;
+//   * a GET is probed before a cheaper POST, and a POST carries no example;
 //   * a route that keeps refusing the shape moves the probe to the next
 //     cheapest, at most PAYWALL_PROBE_MORE_ROUTES more, in price order;
 //   * CONTROL: a seller that declares no example is probed with the bare
@@ -68,11 +67,11 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   ok(boundedProbeExample({ password: "x" }) === null && boundedProbeExample({ q: { client_secret: "x" } }) === null, "a body example naming a credential anywhere is refused");
   ok(boundedProbeExample({ token: "USDC", amount: 1 }) === JSON.stringify({ token: "USDC", amount: 1 }), "an ordinary body example is kept");
 
-  // Route order: price first whatever the verb, a GET first at a tie.
+  // Route order: a GET first, then price.
   const S = "https://order.example.test";
   const row = (method, route, price) => ({ seller: S, method, route, price });
   const order = paywallProbeOrder([row("GET", "/dear", "$0.05"), row("POST", "/cheap-post", "$0.01"), row("POST", "/tie", "$0.02"), row("GET", "/tie-get", "$0.02"), row("GET", "/free", "$0")]);
-  ok(order.map((t) => `${t.method} ${t.route}`).join(",") === "POST /cheap-post,GET /tie-get,POST /tie,GET /dear", `price first, GET first at a tie, free rows out (${order.map((t) => `${t.method} ${t.route}`).join(",")})`);
+  ok(order.map((t) => `${t.method} ${t.route}`).join(",") === "GET /tie-get,GET /dear,POST /cheap-post,POST /tie", `a GET first, then price, free rows out (${order.map((t) => `${t.method} ${t.route}`).join(",")})`);
 
   // The request built for a route.
   const ex = new Map();
@@ -82,7 +81,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   const g = paywallProbeRequest(row("GET", "/g", "$0.01"), `${S}/g`, ex);
   ok(g.target === `${S}/g?x=1` && g.routeUrl === `${S}/g` && g.shape === "example", `a GET example becomes the query (${g.target})`);
   const p = paywallProbeRequest(row("POST", "/p", "$0.01"), `${S}/p`, ex);
-  ok(p.body === JSON.stringify({ q: "abc" }) && p.target === `${S}/p`, "a POST example becomes the body");
+  ok(p.body === "{}" && p.shape === "bare" && p.target === `${S}/p`, "a POST example is never sent");
   const big = paywallProbeRequest(row("GET", "/big", "$0.01"), `${S}/big`, ex);
   ok(big.target === `${S}/big` && big.shape === "bare", "an over-long GET example is not sent: the bare request goes");
   const free = paywallProbeRequest({ ...row("GET", "/g", "$0.01"), paid: false }, `${S}/g`, ex);
@@ -219,21 +218,15 @@ const TIMER_EXAMPLE = { clock_hz: 72000000, freq_hz: 1000, duty_pct: 50 };
   ok(w?.paywall?.ok === true && seen(p).length === 1 && seen(p)[0].body === "{}", `a POST with no example still sends \`{}\` (${JSON.stringify(seen(p))})`);
 }
 
-// 4. A seller whose POST route is cheaper than its GET is probed on the POST,
-// with the entry's own example body.
+// 4. A GET is asked before a cheaper POST.
 {
   const o = seller("postcheap", (o) => [
     { resource: `${o}/v1/report`, method: "GET", description: "A report.", price: "$0.05", accepts },
     { resource: `${o}/v1/lookup`, method: "POST", description: "A lookup.", price: "$0.01", accepts, exampleRequest: { part: "abc", count: 2 } },
   ]);
-  behavior.set(hostOf(o), (method, path, q, body) => {
-    if (method === "POST" && path === "/v1/lookup") { try { return JSON.parse(body).part ? 402 : 422; } catch { return 415; } }
-    return method === "GET" && path === "/v1/report" ? 402 : 404;
-  });
+  behavior.set(hostOf(o), () => 402);
   const v = await crawl(o);
-  ok(v?.paywall?.ok === true && v.paywall.url === `${o}/v1/lookup`, `the cheaper POST route is the one probed (${JSON.stringify(v?.paywall)})`);
-  const sent = seen(o);
-  ok(sent.length === 1 && sent[0].method === "POST" && sent[0].body === JSON.stringify({ part: "abc", count: 2 }), `one POST with the example body (${JSON.stringify(sent)})`);
+  ok(v?.paywall?.ok === true && v.paywall.url === `${o}/v1/report` && seen(o).length === 1 && seen(o)[0].method === "GET", `the GET is the one probed (${JSON.stringify(seen(o))})`);
 }
 
 // 5. A route that keeps refusing the shape moves the probe on, cheapest
@@ -267,17 +260,16 @@ const TIMER_EXAMPLE = { clock_hz: 72000000, freq_hz: 1000, duty_pct: 50 };
   ok(x?.paywall?.ok === false && x.paywall.reason === "server_error" && seen(f).length === 1, `a 5xx is the verdict and asks nothing more (${JSON.stringify(x?.paywall)})`);
 }
 
-// A verb that changes or removes something is never asked, however cheap; and
-// a POST that ran the seller's own example unpaid is not asked again for a week.
+// A verb that changes or removes something is never asked, however cheap, and a
+// POST never carries the seller's example.
 {
-  const { paywallShapeRefusalHeld, paywallProbeOrder } = await import("../src/x402-index.js");
+  const { paywallProbeOrder } = await import("../src/x402-index.js");
   const row = (method, price) => ({ seller: "https://verbs.example", route: `/v1/${method.toLowerCase()}`, method, price });
-  ok(paywallProbeOrder([row("DELETE", "$0.001"), row("PUT", "$0.002"), row("PATCH", "$0.003"), row("POST", "$0.01"), row("GET", "$0.02")]).map((t) => t.method).join() === "POST,GET", "only GET and POST routes are asked");
+  ok(paywallProbeOrder([row("DELETE", "$0.001"), row("PUT", "$0.002"), row("PATCH", "$0.003"), row("POST", "$0.01"), row("GET", "$0.02")]).map((t) => t.method).join() === "GET,POST", "only GET and POST routes are asked, a GET first");
   const o = seller("openpost", (o) => [{ resource: `${o}/v1/send`, method: "POST", description: "Sends.", price: "$0.01", accepts, extensions: { bazaar: { info: { input: { type: "http", method: "POST", bodyType: "json", body: { text: "hi" } } } } } }]);
   behavior.set(hostOf(o), () => 200);
-  const v = await crawl(o);
-  ok(v?.paywall?.reason === "answered_free" && v.paywall.ran === true && paywallShapeRefusalHeld(v.paywall), `an example that ran is held (${JSON.stringify(v?.paywall)})`);
-  ok(!paywallShapeRefusalHeld({ ...v.paywall, ran: undefined }) && !paywallShapeRefusalHeld(v.paywall, Date.now() + 8 * 86_400_000), "CONTROL: any other failure keeps its window, and the hold ends");
+  await crawl(o);
+  ok(seen(o).length === 1 && seen(o)[0].body === "{}", `a POST whose paywall is down is never sent its working example (${JSON.stringify(seen(o))})`);
 }
 
 // 6. An example outside the bounds is never sent.

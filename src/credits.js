@@ -1666,6 +1666,32 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (out?.status === "remitted") { dormantRead = null; forgetUnclaimedReportWord(); }
     return out;
   }
+  /** Put one owed debt (src/credits-repay.js) back on the key it was charged
+   *  to, once: `repaid` names every debt this record was given back, in the
+   *  same write as the money, and moves with it to a new key. The charge stays
+   *  in the history and the sale on the books, as after any refund; the key's
+   *  activity times are the owner's own and do not move. */
+  async function repayDebt(keyId, { debt, usd, slug = null, write = false }) {
+    const micro = usdToMicro(usd), hash = await keyHashById(String(keyId || ""));
+    if (!debt || !(micro > 0)) return { refused: "that debt has no amount to repay" };
+    const unknown = { result: { refused: "no key with that debt's key id" } };
+    return hash ? mutate(hash, (rec) => {
+      if (!rec || rec.keyId !== keyId) return unknown;
+      const out = (balanceMicro, more) => ({ keyId, amountUsd: micro / 1e6, balanceUsd: balanceMicro / 1e6, ...more });
+      if (Object.hasOwn(rec.repaid || {}, debt)) return { result: out(rec.balanceMicro, { alreadyOnBalance: true }) };
+      // A key its holder revoked still holds a refundable balance.
+      const why = rec.refundRequest && rec.refundRequest.state !== "returned" ? "refunded" : disputeHolds(rec) ? "disputed" : rec.disabled && rec.disabledReason !== "revoked" ? rec.disabledReason || "operator" : null;
+      if (why) return { result: { refused: `that key cannot be repaid (${why})` } };
+      const balanceMicro = rec.balanceMicro + micro;
+      if (creditListedForReport({ ...rec, balanceMicro }, now())) return { result: { refused: "that key's balance is listed for the unclaimed-property report" } };
+      if (!write) return { result: out(balanceMicro) };
+      rec.balanceMicro = balanceMicro; rec.spentMicro = Math.max(0, (rec.spentMicro || 0) - micro);
+      rec.repaid = { ...rec.repaid, [debt]: micro };
+      if (Object.hasOwn(rec.byTool || {}, slug)) rec.byTool = { ...rec.byTool, [slug]: { ...rec.byTool[slug], m: Math.max(0, rec.byTool[slug].m - micro) } };
+      note(rec, { k: "repaid", slug, m: micro });
+      return { rec, result: out(balanceMicro) };
+    }) : unknown.result;
+  }
   function status() {
     if (usePg) return allKeysLite().then((xs) => statusOf(xs.map((x) => x.rec)));
     return statusOf(allKeys().map((x) => x.rec));
@@ -3092,5 +3118,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const pick = (xs) => { const hit = xs.find((x) => x.rec && x.rec.keyId === keyId); return hit ? microToUsd(hit.rec.balanceMicro) : null; };
     return usePg ? allKeys().then(pick) : pick(allKeys());
   }
-  return { endRun, authorizeGrant, grantSpentToday, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { endRun, authorizeGrant, grantSpentToday, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

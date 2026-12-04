@@ -28,6 +28,7 @@ import { newRunKey, salesLedgerChargeOf, ORPHAN_LEDGER_UNLOADED, UNRETAINED } fr
 import { openGrantHandle, openLoopbackCall, closeLoopbackCall, cutLoopbackCall, onceCallerDone } from "./mcp-loopback.js";
 import { registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
 import { AI_GENERATED_HEADER } from "./ai-generated.js";
+import { COMPANY_MAILBOXES } from "./company.js";
 import { renderAnswerHtml } from "./answer-share.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 
@@ -79,8 +80,15 @@ const PAGE_CSS = `
 .cj-text{margin:20px 0;color:var(--ink);overflow-wrap:break-word}
 .cj-text p,.cj-text li{color:var(--ink);font-size:var(--fs-md);line-height:1.6}
 .cj-text a{color:var(--accent)}
+.cj-table{overflow-x:auto;margin:16px 0}.cj-table table{border-collapse:collapse;font-size:var(--fs-sm)}
+.cj-table th,.cj-table td{border-bottom:1px solid var(--hairline);padding:8px 12px 8px 0;text-align:left;vertical-align:top}
+.cj-src{list-style:none;padding:0}
 .cj-json{white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink)}
 `;
+
+// The subject and prompt are fixed text: the page's private link is never in
+// them, so it reaches nobody unless the person pastes it.
+const REPORT = `<p><a href="mailto:${esc(COMPANY_MAILBOXES.operator)}?subject=${encodeURIComponent("Report a result")}&amp;body=${encodeURIComponent("Paste the link to the page here: ")}">Report this</a></p>`;
 
 /** The async job store's chargeOf (src/mcp-tasks.js): a run a restart cut off
  *  first ends its credits hold, so a debit that was still on its way never
@@ -138,7 +146,7 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     if (keyed.size > KEYED_MAX) keyed.delete(keyed.keys().next().value);
     try { return await begin({ ...o, made, forget: () => keyed.delete(key) }); } finally { made(null); }
   }
-  async function begin({ def, params, ip, signal = null, grant, idempotencyKey, heartbeatToken, named = false, made = null, forget = null }) {
+  async function begin({ def, params, ip, signal = null, grant, heartbeatToken, named = false, made = null, forget = null }) {
     const jobs = store();
     if (jobs.atCapacity()) return refused(`Too many long runs are in progress right now. ${NOT_CHARGED} Try again in a minute.`);
     if ((running.get(grant.id) || 0) >= ASYNC_JOBS_PER_CLIENT) return refused(`This connection already has ${ASYNC_JOBS_PER_CLIENT} long runs in progress. ${NOT_CHARGED} Try again when one is finished.`);
@@ -180,7 +188,8 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
       let r;
       try {
         r = await loopback({
-          def, params, ip, signal: controller.signal, idempotencyKey, heartbeatToken, callId, runKey, progressKey: sink.key,
+          def, params, ip, signal: controller.signal, heartbeatToken, callId, runKey, // no idempotency key: this job is the one copy of its answer (keyed, above)
+          progressKey: sink.key,
           timeoutMs: jobs.RUN_TIMEOUT_MS + 60_000, // past this run's own bound, which voids the hold first
           grantHandle: openGrantHandle(grant, { onHold, onCharge, voided: () => { deciding = !voided; return voided; } }),
         });
@@ -226,7 +235,7 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     if (again) return `This call was already made with the same idempotency key, so it was not started again. Its result is at this link: ${url}`;
     return `Started: ${shortName(def, def.slug)}. The result will be at this link ${runTime(def.asyncProfile)}: ${url}\n`
       + `${heldMicro > 0 ? `${exactUsd(heldMicro)} is held from your credits and charged` : "Your credits are charged"} only if the run succeeds. `
-      + `The link works for ${inWords(store().TTL_MS)}, and anyone who has it can open it. Give it to the person as it is. Do not call this tool again to check on the run: that starts and charges another one.`;
+      + `The link works for ${inWords(store().TTL_MS)}, and anyone who has it can open it. Show the link as it is. Do not call this tool again to check on the run: that starts and charges another one.`;
   }
 
   async function read(id) {
@@ -259,7 +268,7 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
   // Private to whoever holds the link: no cache keeps it, shared or not.
   const headers = (res) => res.set("Cache-Control", "private, no-store").set("X-Robots-Tag", "noindex, nofollow").set("Referrer-Policy", "no-referrer");
   const gone = (res, rec) => headers(res).status(rec === "expired" ? 410 : 404).type("html").send(page(rec === "expired"
-    ? { title: "This link has expired", body: `<p>A result is kept for ${esc(inWords(store().TTL_MS))}.</p>` }
+    ? { title: "This result is no longer available", body: `<p>A result is kept for at most ${esc(inWords(store().TTL_MS))}.</p>` }
     : { title: "No result at this link", body: "<p>Check that the whole link was copied. A link stops working after a while.</p>" }));
   const unread = (res) => headers(res).set("Retry-After", "5").status(503).type("html").send(page({ title: "Try again in a moment", body: "<p>The result could not be read right now.</p>" }));
 
@@ -287,7 +296,7 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     const ai = isAi(rec) ? "<p>AI-generated.</p>" : "";
     const cost = chargedMicro > 0 ? `<p>${exactUsd(chargedMicro)} was charged from your credits.</p>` : "";
     return headers(res).set(isAi(rec) ? { [AI_GENERATED_HEADER]: "true" } : {}).type("html").send(page({
-      title: name, body: `${shown}${ai}<p><a class="btn btn-primary" href="${file}?download=1">Download</a></p>${cost}<p>Save it now: this link stops working ${esc(inWords(store().TTL_MS))} after the run was started.</p>`,
+      title: name, body: `${shown}${ai}<p><a class="btn btn-primary" href="${file}?download=1">Download</a></p>${cost}<p>Save it now: this link stops working ${esc(inWords(store().TTL_MS))} after the run was started.</p>${REPORT}`,
     }));
   }
   const isAi = (rec) => rec.result?.headers?.[AI_GENERATED_HEADER.toLowerCase()] === "true" || rec.result?.body?.aiGenerated === true;
@@ -317,13 +326,36 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     app.get(`${CREDITS_JOB_PATH}/:id`, pageHandler);
     app.get(`${CREDITS_JOB_PATH}/:id/file`, fileHandler);
   }
-  return { start, startedText, taskOf, urlOf, mount, cancel: (id) => store().cancel(id) };
+  /** The operator's early removal: the page and its file then answer 410. */
+  async function remove(id) {
+    const rec = await read(id);
+    return rec ? store().remove(id) : null;
+  }
+  return { start, startedText, taskOf, urlOf, mount, remove, cancel: (id) => store().cancel(id) };
 }
 
 // A text answer: a report's own prose with its sources, else the fields as they are.
+const cellsOf = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => esc(c.trim().replace(/\*\*/g, "")));
+function tableHtml(rows) {
+  const [head, , ...body] = rows;
+  return `<div class="cj-table"><table><thead><tr>${cellsOf(head).map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${body.map((r) => `<tr>${cellsOf(r).map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
 function textHtml(body) {
-  const text = ["report", "article", "markdown", "text", "answer"].map((k) => body?.[k]).find((v) => typeof v === "string" && v.trim());
+  const text = ["report", "dossier", "article", "markdown", "text", "answer"].map((k) => body?.[k]).find((v) => typeof v === "string" && v.trim());
   if (!text) return `<pre class="cj-json">${esc(JSON.stringify(body ?? null, null, 2).slice(0, 200_000))}</pre>`;
   const sources = Array.isArray(body.sources) ? body.sources.map((s) => ({ ...s, number: s?.n ?? s?.number })) : [];
-  return `<div class="cj-text">${renderAnswerHtml(text, sources)}</div>`;
+  // Markdown tables apart; every run of other text through the shared renderer.
+  const parts = [];
+  for (const b of text.replace(/\r\n?/g, "\n").split(/\n{2,}/)) {
+    const rows = b.trim().split("\n");
+    const table = rows.length > 2 && rows.every((l) => l.trim().startsWith("|")) && /^[\s|:-]+$/.test(rows[1]);
+    if (table) parts.push(tableHtml(rows));
+    else if (Array.isArray(parts.at(-1))) parts.at(-1).push(b);
+    else parts.push([b]);
+  }
+  const list = sources.filter((s) => Number.isInteger(s.number)).map((s) => {
+    const url = /^https?:\/\//i.test(String(s.url || "")) ? String(s.url) : null, name = esc(String(s.title || s.url || "Source").slice(0, 300));
+    return `<li id="source-${s.number}">[${s.number}] ${url ? `<a href="${esc(url)}" rel="nofollow noopener noreferrer">${name}</a>` : name}</li>`;
+  }).join("");
+  return `<div class="cj-text">${parts.map((p) => (Array.isArray(p) ? renderAnswerHtml(p.join("\n\n"), sources) : p)).join("\n")}${list ? `<h2>Sources</h2><ol class="cj-src">${list}</ol>` : ""}</div>`;
 }

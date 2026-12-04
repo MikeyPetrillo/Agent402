@@ -980,7 +980,7 @@ export function sqlStatementRefusal(sql) {
   if (joins > SQL_MAX_JOINS) return `"sql" has ${joins} JOINs; the query service runs at most ${SQL_MAX_JOINS} per query. Split it into smaller queries.${notChargedHere()}`;
   // Names a CTE takes: `name AS (` and `name(col, ...) AS (`.
   const ctes = new Set();
-  for (const m of code.matchAll(/(?:"([A-Za-z_]\w*)"|\x60([A-Za-z_]\w*)\x60|\b([A-Za-z_]\w*))\s*(?:\([^()]{0,2000}\)\s*)?as\s*\(/gi)) ctes.add(String(m[1] || m[2] || m[3]).toLowerCase());
+  for (const m of code.matchAll(/(?:"([A-Za-z_]\w*)"|\x60([A-Za-z_]\w*)\x60|\b([A-Za-z_]\w*))\s*(?:\([^()]{0,2000}\)\s*)?as\s*(?:(?:not\s+)?materialized\s*)?\(/gi)) ctes.add(String(m[1] || m[2] || m[3]).toLowerCase());
   // Which open parenthesis is a call whose arguments may hold FROM.
   const fnParen = [];
   for (let i = 0; i < clauses.length; i++) {
@@ -993,7 +993,7 @@ export function sqlStatementRefusal(sql) {
     if (fnParen.length && fnParen[fnParen.length - 1]) continue;
     const before = clauses.slice(Math.max(0, i - 20), i);
     if (/\bas\s+$/i.test(before)) continue; // an alias: the service takes a keyword as one
-    if (kw[1].toLowerCase() === "from" && /\bdistinct\s+$/i.test(before)) continue;
+    if (kw[1].toLowerCase() === "from" && /\b(?:distinct|fill)\s+$/i.test(before)) continue;
     if (kw[1].toLowerCase() === "join" && /\barray\s+$/i.test(before)) continue;
     TABLE_AFTER.lastIndex = i + kw[1].length;
     const m = TABLE_AFTER.exec(code);

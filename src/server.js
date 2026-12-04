@@ -7273,7 +7273,7 @@ app.post("/__operator/seller-funding", express.json(), async (req, res) => {
   res.set("Cache-Control", "no-store").json({ ok: true, wallet: r.wallet, cleared: r.listed, source: r.source ?? null, changed: r.changed });
 });
 // @inline src/server/operator-index.js
-registerOperatorIndex(app, { BASE_URL, operatorAuthed, operatorDossier, operatorHeavyLimited, operatorLedgerLimited, operatorNotFound, creditsStore: () => _credits });
+registerOperatorIndex(app, { BASE_URL, operatorAuthed, operatorDossier, operatorHeavyLimited, operatorLedgerLimited, operatorNotFound, creditsStore: () => _credits, creditsJobs: () => creditsJobs });
 // Lightning refunds in sats on the buyer's claim (src/lightning-refunds.js).
 // Registered on the app itself (the operator route list reads it); each
 // route passes to the not-found answer while the rail is off.

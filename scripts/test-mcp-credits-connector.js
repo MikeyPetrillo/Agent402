@@ -92,9 +92,10 @@ const CATALOG = Object.fromEntries([
     res.setHeader("X-AI-Generated", "true");
     return i.huge ? { text: "x".repeat(20_000) } : { data: [{ b64_json: MP4.toString("base64"), media_type: "video/mp4" }] };
   }, SLOW),
+  def("slow-dossier", "$0.10", async () => { await sleep(400); return { dossier: "# Facts\n\nRevenue rose [1].\n\n| Year | **Revenue** |\n|---|---|\n| 2025 | <b>5</b> |", sources: [{ n: 1, title: "10-K", url: "https://s.example/k" }], aiGenerated: true }; }, SLOW),
   def("slow-report", "$0.10", async () => { await sleep(400); return { report: "# Title\n\nA line <script>x</script> [1].", sources: [{ n: 1, title: "S", url: "https://s.example/a" }], aiGenerated: true }; }, SLOW),
   def("paid-big", "$0.03", async () => ({ text: "x".repeat(3_000_000) })),
-  def("image-gen", "$0.030", async () => ({ image: PNG.toString("base64") })), // listed to a signed-in app (image.create)
+  def("image-gen", "$0.030", async (i) => ({ image: PNG.toString("base64"), filter: i.moderation ?? null }), { discovery: { inputSchema: { properties: { prompt: { type: "string" }, moderation: { type: "string" } } }, input: { prompt: "x" }, output: { example: { image: "x" } } } }), // listed to a signed-in app (image.create)
   def("base64", "$0.001", async () => ({ result: "aGk=" })),
 ].map((d) => [d.route, d]));
 
@@ -194,6 +195,13 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   ok(!/wallet/i.test(signedIn.filter((t) => t.name !== "catalog.call").map((t) => t.name === "pdf.markdown" || t.name === "payment.info" || t.name === "catalog.search" ? t.description : "").join(" ")) && /wallet/i.test(list.result.tools.find((t) => t.name === "pdf.markdown").description), "a signed-in app is told its credits pay, and no tool sends it to a wallet");
   for (const n of ["payment.info", "server.describe"]) ok(/^signed in to credits/.test((await call("x", {}, { name: n })).structuredContent.connector), `${n} says this app is signed in to credits`);
   ok((await call("image-gen", { prompt: "a cat" }, { name: "image.create" })).structuredContent.image === PNG.toString("base64"), "image.create answers with the picture itself");
+  ok((await call("image-gen", { prompt: "a" }, { name: "image.create" })).structuredContent.filter === "auto" && (await call("image-gen", { prompt: "a", moderation: "low" }, { name: "image.create" })).structuredContent.filter === "low" && !("moderation" in made.inputSchema.properties), "a chat app's picture runs under the stricter filter unless it asks for another");
+  const rpcAs = async (method, params, headers) => (await (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) })).json()).result;
+  const hello = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } };
+  const mineSays = (await rpcAs("initialize", hello, { authorization: "Bearer t" })).instructions, anySays = (await rpcAs("initialize", hello, {})).instructions;
+  ok(/image\.create/.test(mineSays) && /credits/.test(mineSays) && !/wallet|npm|x402/i.test(mineSays) && /wallet/.test(anySays), "a signed-in app is told what to use this for and that credits pay");
+  const found = await call("x", { task: "paid image test tool" }, { name: "catalog.find" });
+  ok(!/wallet required/.test(JSON.stringify(found)) && /paid from credits/.test(JSON.stringify(found)), "catalog.find says credits pay, not a wallet");
   const doc = await (await fetch(`http://127.0.0.1:${port}/mcp/fingerprints.json?signed_in=1`)).json();
   ok(JSON.stringify(doc.tools.map((t) => [t.name, t.fingerprint])) === JSON.stringify(signedIn.map((t) => [t.name, t._meta["tools.agent402/fingerprint"]])), "the published fingerprints cover the signed-in listing too");
   for (const n of ["image.create", "image_create"]) ok(/^Charged \$0\.03 from/.test(last(await call("image-gen", { prompt: "a cat" }, { name: n }))), `${n} runs the image tool, paid from credits`);
@@ -290,6 +298,11 @@ let videoLink = null;
   const v = await rpc("tasks/get", { taskId: videoLink.split("/").at(-1), _meta: CAPS });
   ok(/The result is ready: https/.test(texts(v.result)[0]) && !JSON.stringify(v).includes(MP4.toString("base64")), "a file is handed over as its link, never as text");
 }
+{
+  const html = await untilDone(linkOf(await call("slow-dossier")));
+  ok(/<td>2025<\/td><td>&lt;b&gt;5&lt;\/b&gt;<\/td>/.test(html) && /<th>Revenue<\/th>/.test(html) && /href="#source-1"/.test(html) && /<li id="source-1">\[1\] <a href="https:\/\/s\.example\/k"/.test(html) && !/cj-json">/.test(html), "a dossier reads as text: its table, its sources and its citations");
+}
+
 // ---- the person leaves before the answer is written ------------------------------------
 async function leave(slug, params, afterMs, headers = {}) {
   const before = bal(), n = owed.length;
@@ -345,11 +358,24 @@ async function leave(slug, params, afterMs, headers = {}) {
   before = bal(); n = runs;
   const first = call("slow-video", { prompt: "shared", wait: 700 }, { ...k2, signal: AbortSignal.timeout(60) }).catch(() => null);
   await sleep(35);
-  const second = await call("slow-video", { prompt: "shared", wait: 700 }, k2);
+  // Its link is still being written when the first caller leaves.
+  const second = await call("slow-video", { prompt: "shared", wait: 700 }, { ...k2, headers: { "x-test-late": "400" } });
   await first;
   await untilDone(linkOf(second));
   await sleep(50);
   ok(runs === n + 1 && near(before - bal(), 0.25) && !/cancel/i.test(await (await open(linkOf(second))).text()), "a run whose link another caller holds is not canceled when the first one leaves");
+  // A caller who leaves a keyed call before any of its answer: one kept for
+  // replay is read again free and not owed; any other is owed, and the repeat is
+  // a run of its own.
+  for (const [slug, params, usd, kept] of [["paid-json", { q: "keyed" }, 0.03, true], ["paid-image", { q: "keyed" }, 0.03, false], ["paid-big", { q: "keyed" }, 0.03, false], ["slow-video", { prompt: "keyed", wait: 20 }, 0.25, false]]) {
+    const k = { meta: { "org.agent402/idempotency-key": `k-left-${slug}` } }, b0 = bal(), o0 = owed.length;
+    await call(slug, params, { ...k, headers: { "x-test-late": "400" }, signal: AbortSignal.timeout(200) }).catch(() => null);
+    await sleep(1300);
+    const again = await call(slug, params, k);
+    if (linkOf(again)) await untilDone(linkOf(again));
+    await sleep(200);
+    ok(!again.isError && near(b0 - bal(), kept ? usd : 2 * usd) && owed.length - o0 === (kept ? 0 : 1), `${slug}: a keyed call left early is ${kept ? "read again, charged once and not owed" : "owed, and its repeat charged as a run of its own"} (spent ${Math.round((b0 - bal()) * 1e4) / 1e4}, owed ${owed.length - o0})`);
+  }
   const w = await call("slow-video", { prompt: "i" }, { meta, headers: { authorization: "Bearer t2" } });
   ok(linkOf(w) && linkOf(w) !== linkOf(x), "and another grant a run of its own");
   await untilDone(linkOf(w));
@@ -357,7 +383,7 @@ async function leave(slug, params, afterMs, headers = {}) {
 {
   clock = 61 * 60_000;
   const r = await open(videoLink);
-  ok(r.status === 410 && /expired/.test(await r.text()) && (await open(`${videoLink}/file`)).status !== 200, "the link expires");
+  ok(r.status === 410 && /no longer available/.test(await r.text()) && (await open(`${videoLink}/file`)).status !== 200, "the link expires");
 }
 
 server.close();

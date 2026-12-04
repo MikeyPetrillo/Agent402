@@ -290,7 +290,7 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
     <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">Crawled and verified, not curated</h2>
     <div style="display:flex;flex-direction:column;">${[
       "Discovery: the public mpp.dev services registry, a public MPP explorer's origin list, and anyone who self-registers at POST /api/mpp-index/register.",
-      "Every listed origin gets one real, unpaid request: to an endpoint the registry lists for it, else the path its submitter named, else an operation its own /openapi.json marks paid, else its root. The request carries no example input.",
+      "Every listed origin gets one real, unpaid request. It carries no example input.",
       "A listing counts as verified only when that request genuinely comes back with a WWW-Authenticate: Payment challenge.",
       `A crawl cycle re-probes every known origin ${mppCrawlIntervalLabel()}; a seller that stops answering drops out of the verified count on its own.`,
     ].map((body_, i) => `<div style="display:grid;grid-template-columns:26px 1fr;gap:12px;padding:11px 0;border-bottom:1px solid var(--hairline);"><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${String(i + 1).padStart(2, "0")}</span><span style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);">${esc(body_)}</span></div>`).join("")}</div>

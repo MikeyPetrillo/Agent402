@@ -20,9 +20,6 @@ MCP:
 Tools:
 - `onchain-sql` refuses a query the query service cannot run before sending it.
 - `sol-price` reads USDC again.
-Discovery:
-- The paywall check asks a seller's cheapest paid route with the example its
-  seller declared.
 Site:
 - /start opens with Add to Claude on a phone.
 Packages:

@@ -96,6 +96,9 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   debit took to the day, a release or sweep gives the hold back. A grant on an unpriced route is a 402,
   never served free; identity-bound and third-party routes are refused as for a key; a `frozen` or
   disabled key refuses (`reason` frozen or disabled), and the cap answers `reason: daily_cap`.
+- **Credits debts:** an owed row on network `credits` goes back on its key's balance by
+  `POST /__operator/credits/repay` (`{ id }` is a dry run, `"live": true` repays; `src/credits-repay.js`), once per
+  debt: the key's record names each debt repaid to it, in the write that moves the money. Never on a schedule.
 - **Credits indexes:** `CREDITS_INDEXES` (default on; `off` leaves the build to an operator) builds the prepaid credits lookup indexes in the background (`ensureCreditsIndexes`, `src/credits.js`).
 - **Credits index delay:** `CREDITS_INDEX_DELAY_MS` (default 60000, 60 s) is how long after the credits store's first load that build starts.
 - **Credits ceilings in code:** `CREDITS_BALANCE_MAX_USD` and `CREDITS_DAILY_MAX_USD` may only lower

@@ -167,6 +167,7 @@ import {
   FORMER_FLAGSHIP_MCP_NAMES,
   PERSON_MCP_NAMES,
   PERSON_TOOL_COPY,
+  signedInInstructions,
   META_MCP_NAMES,
   MCP_CALL_ALIASES,
   resolveListedName,
@@ -205,6 +206,7 @@ import {
 import { maxHeaderSize } from "node:http";
 import { mcpX402Entries, mcpX402PathOf, MCP_X402_PREFIX, isFixedPriceDef } from "./mcp-x402-routes.js";
 import { decodesAsMppCredential, decodesAsX402Payment } from "./payment-attempt.js";
+import { IDEM_MAX_BODY_BYTES } from "./idempotency-limits.js";
 import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, openGrantHandle, noteDelivered, onceCallerDone } from "./mcp-loopback.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
 // The global parser's limit: a free tool's input through the connector
@@ -902,7 +904,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         title: "Search the Agent402 tool catalog",
         annotations: { title: "Search the Agent402 tool catalog", ...SAFE },
         description:
-          `Keyword search over the Agent402 catalog of 500+ tools (${tools.size} loaded by this connector). Returns { results, workflows }; run one with catalog.call. ${freeCount} pure-CPU tools run free here (proof-of-work). The others are paid per call${signedIn ? " from the person's credits." : inCallWires ? `, payable here in the call over ${inCallWires} (the payment rides in _meta), or through npx agent402-mcp with a wallet.` : ", through npx agent402-mcp with a wallet."}`,
+          `Keyword search over the Agent402 catalog of 500+ tools (${tools.size} loaded by this connector). Returns { results, workflows }; run one with catalog.call. ${freeCount} pure-CPU tools run free here (proof-of-work). The others are paid per call${signedIn ? ", most of them from this account's credits." : inCallWires ? `, payable here in the call over ${inCallWires} (the payment rides in _meta), or through npx agent402-mcp with a wallet.` : ", through npx agent402-mcp with a wallet."}`,
         inputSchema: {
           type: "object",
           properties: {
@@ -941,7 +943,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // the outside world. Hosts read readOnlyHint to skip confirmation.
         annotations: { title: "Run an Agent402 tool", ...CALL_PAID },
         description:
-          `Run an Agent402 tool by slug, with params matching that tool's inputSchema; find slugs with catalog.find or catalog.search. The ${freeCount} pure-CPU tools run free here, rate-limited, through proof-of-work. ${signedIn ? "Paid tools are paid from the person's credits." : inCallWires ? `Paid tools are payable here, in the call, over ${inCallWires} (the first answer carries the ask).` : "A paid tool answers with payment setup; see payment.info."} An unknown slug returns an error.`,
+          `Run an Agent402 tool by slug, with params matching that tool's inputSchema; find slugs with catalog.find or catalog.search. The ${freeCount} pure-CPU tools run free here, rate-limited, through proof-of-work. ${signedIn ? "Most paid tools are paid from this account's credits." : inCallWires ? `Paid tools are payable here, in the call, over ${inCallWires} (the first answer carries the ask).` : "A paid tool answers with payment setup; see payment.info."} An unknown slug returns an error.`,
         inputSchema: {
           type: "object",
           properties: {
@@ -957,14 +959,15 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         title: "Payment and wallet setup",
         annotations: { title: "Payment and wallet setup", ...SAFE },
         description:
-          signedIn ? `How paying for Agent402 tools works: this app is signed in to the person's credits, which pay for paid tools under a daily cap. Balance and caps: ${baseUrl}/credits/account.` : `How paying for Agent402 tools works. This connector holds no wallet: ${freeCount} pure-CPU tools run free through proof-of-work, and the rest settle in USDC over x402${payMpp ? " or MPP" : ""}${inCallWires ? ` (payable here, in the call, over ${inCallWires})` : ""}. Covers wallet setup, per-call and session spend caps, the payment rails, and checking a wallet's balance. Returns { connector, freeTier, pay, spendControls, balanceAndHistory }.`,
+          signedIn ? `How paying for Agent402 tools works: this app is signed in to this account's credits, which pay for paid tools under a daily cap. Balance and caps: ${baseUrl}/credits/account.` : `How paying for Agent402 tools works. This connector holds no wallet: ${freeCount} pure-CPU tools run free through proof-of-work, and the rest settle in USDC over x402${payMpp ? " or MPP" : ""}${inCallWires ? ` (payable here, in the call, over ${inCallWires})` : ""}. Covers wallet setup, per-call and session spend caps, the payment rails, and checking a wallet's balance. Returns { connector, freeTier, pay, spendControls, balanceAndHistory }.`,
         inputSchema: { type: "object", properties: {} },
         outputSchema: META_OUTPUT_SCHEMAS["payment.info"],
       },
       // Flagship demand tools — listed first-class so agents see them
       // without a discovery round-trip. Wallet-only on this authless
       // connector: calling returns the payment offer or paid-access setup.
-      ...[...flagshipSet].map((slug) => {
+      // A tool credits cannot pay for is not listed to an app signed in to them.
+      ...[...flagshipSet].filter((slug) => !signedIn || tools.get(slug).free || creditsConnectorPays(tools.get(slug).def)).map((slug) => {
         const { def, free } = tools.get(slug);
         const ann = flagshipHints(slug);
         const access = free
@@ -972,7 +975,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           : `Paid (${def.price}/call):`;
         const walletNote = free
           ? ""
-          : signedIn && creditsConnectorPays(def) ? " Paid from the person's credits."
+          : signedIn && creditsConnectorPays(def) ? " Paid from this account's credits."
           : ` This hosted connector holds no wallet: ${inCallWires ? `pay it here, in the call, over ${inCallWires}, or ` : ""}run npx agent402-mcp with a funded wallet (AGENT_KEY) or a prepaid credits key${creditsKeyQualifier()} (AGENT402_CREDITS_KEY), or any x402 client.`;
         const outSchema = flagshipOutputSchemaOf(def);
         return {
@@ -1064,10 +1067,14 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         outputSchema: META_OUTPUT_SCHEMAS["sellers.list"],
       }] : []),
   ]);
+  const withoutModeration = (schema) => {
+    const { moderation: _m, ...properties } = schema.properties || {};
+    return { ...schema, properties };
+  };
   /** What an app signed in to credits is listed besides (PERSON_MCP_NAMES). */
   const personTools = () => (profile?.flagshipSlugs ? [] : Object.entries(PERSON_MCP_NAMES)).filter(([slug]) => tools.has(slug)).map(([slug, name]) => {
     const { def } = tools.get(slug);
-    return { name, title: def.name, annotations: { title: def.name, ...NET }, description: `${PERSON_TOOL_COPY[slug]} AI-generated. $${Number(String(def.price).replace("$", "")).toFixed(2)} from your credits.`, inputSchema: schemaOf(def) };
+    return { name, title: def.name, annotations: { title: def.name, ...NET }, description: `${PERSON_TOOL_COPY[slug]} AI-generated. $${Number(String(def.price).replace("$", "")).toFixed(2)} from your credits.`, inputSchema: withoutModeration(schemaOf(def)) };
   });
   // List prices of the listed priced tools, by listed name (dotted and plain).
   const listedPrice = new Map();
@@ -1141,7 +1148,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // paid call here cannot be settled at all.
           ...(mppLoopback ? { experimental: { payment: { methods: mcpPaymentMethods() } } } : {}),
         },
-        instructions: plainText(profile?.instructions ? `${profile.instructions}\n${mcpTermsLine(baseUrl)}` : mcpInitializeInstructions(baseUrl, { decide: !!catalog["POST /api/decide"], stock: flagshipSet.has("stock-quote"), mpp: payMpp, x402: payX402, mppOffered: payWires ? Boolean(payWires.mpp) : mppMethodsSummary().enabled, receipts: receiptsServed() })),
+        instructions: plainText(grant && !profile?.instructions ? signedInInstructions(baseUrl, { has: (slug) => tools.has(slug) }) : profile?.instructions ? `${profile.instructions}\n${mcpTermsLine(baseUrl)}` : mcpInitializeInstructions(baseUrl, { decide: !!catalog["POST /api/decide"], stock: flagshipSet.has("stock-quote"), mpp: payMpp, x402: payX402, mppOffered: payWires ? Boolean(payWires.mpp) : mppMethodsSummary().enabled, receipts: receiptsServed() })),
       },
     );
     // A plain-names listing (?tool_names=underscore) names every tool in its
@@ -1283,7 +1290,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       const callId = credentialHeader ? openLoopbackCall() : null;
       try {
         r = await mppLoopback({ def: entry.def, params, credentialHeader, ip, signal, idempotencyKey, timeoutMs: PAID_LOOPBACK_TIMEOUT_MS, heartbeatToken, callId });
-        if (callId) onceCallerDone(signal, (delivered) => { if (delivered) closeLoopbackCall(callId); else cutLoopbackCall(callId); });
+        if (callId) closeLoopbackCall(callId);
       } catch (err) {
         const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
         console.warn(`[mcp] tools/call failed class=${timedOut ? "paid-timeout" : "paid-loopback-error"} tool=${entry.def.slug} after=${Date.now() - startedAt}ms`);
@@ -1316,7 +1323,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
      *  debits only a final 200. Blocking only. */
     async function payOverCredits(entry, reqParams, args, isNamed, ip, signal, grant, declaredCapabilities) {
       const def = entry.def;
-      const params = paidParamsOf(args, isNamed);
+      const asked = paidParamsOf(args, isNamed);
+      // A person's chat app gets the model's stricter filter unless it asked for another.
+      const params = def.discovery?.inputSchema?.properties?.moderation && asked?.moderation === undefined ? { ...asked, moderation: "auto" } : asked;
       const startedAt = Date.now();
       const idempotencyKey = reqParams?._meta?.["org.agent402/idempotency-key"];
       if (isLongCall(def)) {
@@ -1336,7 +1345,12 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       try {
         r = await creditsLoopback({ def, params, ip, signal, idempotencyKey, timeoutMs: PAID_LOOPBACK_TIMEOUT_MS, heartbeatToken, callId, grantHandle: openGrantHandle(grant, { onCharge: noteCharge }) });
         // A debited answer whose caller left before it was written is owed.
-        onceCallerDone(signal, (delivered) => { if (delivered) closeLoopbackCall(callId); else cutLoopbackCall(callId); });
+        // An answer kept under its idempotency key (src/idempotency.js: JSON, within
+        // its limits) is read again free by the same call, so it is never owed too.
+        onceCallerDone(signal, (delivered) => {
+          const kept = !delivered && idempotencyKey && String(idempotencyKey).length <= 256 && r.json !== undefined && Buffer.byteLength(JSON.stringify(r.json)) <= IDEM_MAX_BODY_BYTES;
+          if (delivered || kept) closeLoopbackCall(callId); else cutLoopbackCall(callId);
+        });
       } catch (err) {
         const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
         console.warn(`[mcp] tools/call failed class=${timedOut ? "paid-timeout" : "paid-loopback-error"} wire=credits tool=${def.slug} after=${Date.now() - startedAt}ms`);
@@ -1426,7 +1440,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       const callId = openLoopbackCall();
       try {
         r = await x402Loopback({ def: target, params, paymentSignature, ip, signal, idempotencyKey, timeoutMs: PAID_LOOPBACK_TIMEOUT_MS, heartbeatToken, callId });
-        onceCallerDone(signal, (delivered) => { if (delivered) closeLoopbackCall(callId); else cutLoopbackCall(callId); });
+        closeLoopbackCall(callId);
       } catch (err) {
         const timedOut = err?.name === "TimeoutError" || err?.name === "AbortError";
         console.warn(`[mcp] tools/call failed class=${timedOut ? "paid-timeout" : "paid-loopback-error"} wire=x402 tool=${def.slug} after=${Date.now() - startedAt}ms`);
@@ -1910,7 +1924,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           const results = r.results.map((t) => ({
             slug: t.slug,
             price: t.price,
-            access: t.computePayable ? "free here (rate-limited)" : "wallet required (USDC via x402 - use the agent402-mcp npm server)",
+            access: t.computePayable ? "free here (rate-limited)" : grant && creditsConnectorPays(tools.get(t.slug)?.def) ? "paid from credits: catalog.call runs it" : "wallet required (USDC via x402 - use the agent402-mcp npm server)",
             // Discovery up top: same ordering as /api/find — the answer to
             // "how do I call this" (callWith / example / required) should be
             // visible before the verbose description/schema fields. `required`
@@ -1995,7 +2009,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             // The stated conversion direction and whether any tool serves it (src/find.js).
             ...(r.direction ? { direction: r.direction } : {}),
             ...(routeFields || (weak && !relatedSellers && !plan ? { hint: WISH_HINT_TEXT } : {})),
-            usage: `Run catalog.call with the chosen {slug, params}. Free results execute here; paid tools are ${inCallWires ? `payable here, in the call, over ${inCallWires}, or` : "paid"} via the agent402-mcp npm server (a wallet, or a prepaid credits key${creditsKeyQualifier()}).`,
+            usage: grant ? "Run catalog.call with the chosen {slug, params}. Paid tools are paid from credits." : `Run catalog.call with the chosen {slug, params}. Free results execute here; paid tools are ${inCallWires ? `payable here, in the call, over ${inCallWires}, or` : "paid"} via the agent402-mcp npm server (a wallet, or a prepaid credits key${creditsKeyQualifier()}).`,
           });
         }
         if (name === "demand.request") {
@@ -2022,7 +2036,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             // the same first-call sentence, so the answer has one first call.
             frontDoor,
             service: baseUrl,
-            connector: grant ? `signed in to credits: paid tools are paid from the person's balance, under a daily cap (${baseUrl}/credits/account)` : "hosted free tier (authless)",
+            connector: grant ? `signed in to credits: paid tools are paid from this account's balance, under a daily cap (${baseUrl}/credits/account)` : "hosted free tier (authless)",
             maintainer: "Havok Holdings LLC",
             positioning: `${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })} ${SUPPORT_LINE} It is the applied layer of Agentic Finance: software agents that pay and get paid on their own, per request, ${mppMethodsSummary().enabled ? "over the two open wires - x402 and MPP (Machine Payments Protocol) - both answered on the same 402" : "over x402"}. Definition + glossary: ${baseUrl}/agentic-finance, ${baseUrl}/glossary.`,
             // Flagship-first positioning: the front door's first call,
@@ -2170,7 +2184,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // call_tool but use `name` as the slug and `args` as params directly.
         if (name === "payment.info") {
           return mcpJsonResult({
-            connector: grant ? `signed in to credits: call a paid tool and it is paid from the person's balance, under a daily cap, with no wallet. A tool that takes minutes answers with a link to its result. Balance and caps: ${baseUrl}/credits/account` : "hosted free tier - no wallet is held on this connector (authless)",
+            connector: grant ? `signed in to credits: call a paid tool and it is paid from this account's balance, under a daily cap, with no wallet. A tool that takes minutes answers with a link to its result. Balance and caps: ${baseUrl}/credits/account` : "hosted free tier - no wallet is held on this connector (authless)",
             credits: { onSale: creditsSalesEnabled(), how: `${creditsSalesEnabled() ? `packs are sold by card at ${baseUrl}/credits` : "new credits are not on sale; a key already issued keeps working"}: Authorization: Bearer a402_<key> on any paid HTTP route except the wallet-identity-bound ones and the routes that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which take a wallet payment, or AGENT402_CREDITS_KEY on the agent402-mcp npm server; the list price is held before the call and debited only on success`, balance: `${baseUrl}/api/credits/balance`,
               // Named only while credits are on sale and the connector sign-in is on.
               ...(creditsConnectorOn() ? { connector: `${baseUrl}${CREDITS_CONNECTOR_PATH}`, connectorHow: "add this address as the connector instead of /mcp: the app asks you to sign in with your email and pays for paid tool calls from your credits balance under a daily cap you set, with no key or wallet" } : {}) },
@@ -2186,7 +2200,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
                 "pure-CPU tools run free here (rate-limited)",
                 ...(payX402 ? ["wallet-only tools are payable in the call on this connector over x402 (the first ask is an isError tool result whose first text block is the x402 PaymentRequired as JSON; send the signed payment in _meta[\"x402/payment\"] and the settle receipt returns in _meta[\"x402/payment-response\"] - an x402 MCP client handles it; a free tool at its rate limit offers the same, so a paying client is served past it)"] : []),
                 ...(payMpp ? [`${payX402 ? "and" : "wallet-only tools are payable on this connector"} over MPP (the first ask is a tool result whose challenges ride in _meta[\"org.paymentauth/payment-required\"]; on the tasks path the ask is JSON-RPC error -32042, and a presented credential that is refused is -32043; send the credential in _meta[\"org.paymentauth/credential\"], receipt returns in _meta[\"org.paymentauth/receipt\"] - mppx's McpClient.wrap() handles it)`] : []),
-                ...(longCallNote ? [longCallNote] : []),
+                ...(longCallNote && !grant ? [longCallNote] : []),
                 payX402 || payMpp ? "or via the npm server with a wallet" : "wallet-only tools are not payable on this connector, so run the npm server with a wallet or call them over HTTP with an x402 client",
               ].join("; "),
               proofOfWork: "a walletless client can solve a proof-of-work puzzle instead of paying on eligible tools",

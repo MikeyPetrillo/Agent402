@@ -59,6 +59,8 @@ const REFUSED = [
   [joins(SQL_MAX_JOINS + 1), new RegExp(`${SQL_MAX_JOINS + 1} JOINs`)],
 ];
 const SENT = [
+  "WITH a AS MATERIALIZED (SELECT block_number FROM base.blocks LIMIT 1) SELECT * FROM a",
+  "SELECT block_number FROM base.blocks ORDER BY block_number WITH FILL FROM start_block LIMIT 1",
   // A keyword as an alias.
   "SELECT to_address, from_address AS from FROM base.transactions LIMIT 1",
   "SELECT block_number AS join FROM base.blocks LIMIT 1",

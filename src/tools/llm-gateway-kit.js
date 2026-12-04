@@ -25,6 +25,7 @@
 // the stream finishes.) Streamed responses are not idempotency-replayable (the
 // cache hooks res.json only).
 
+import { loopbackGrantOf } from "../mcp-loopback.js";
 import { patchFamilyOf, patchFamilyMost, imagePartsOf, partTokens, sentDetailOf, DETAILS, DEFAULT_DETAIL } from "./image-input-tokens.js";
 import { markAiVoice } from "../ai-voice.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
@@ -3103,7 +3104,9 @@ export function upstreamUserId(req) {
   if (!req) return null;
   let basis = null;
   const payer = payerFromRequest(req);
+  const grant = loopbackGrantOf(req); // a call paid from credits through the connector
   if (payer) basis = `payer:${payer}`;
+  else if (grant) basis = `credits:${grant.keyId}`;
   else {
     const cred = paymentHeaderOf(req) || (typeof req.header === "function" ? req.header("authorization") : null);
     if (cred) basis = `credential:${cred}`;

@@ -24,7 +24,7 @@
 //   • The router uses the same lexical scoring shape as /api/find so rankings
 //     are consistent whether a buyer searches local-only or cross-seller.
 import { resolveLocalRefs } from "./openapi-deref.js";
-import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, boundedProbeExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES } from "./probe-example.js";
+import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES } from "./probe-example.js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -5180,8 +5180,7 @@ export function paywallShapeRefusalHeld(pw, now = Date.now()) {
   if (!(ROUTE_PROBE_MIN_INTERVAL_MS > 0) || !pw || typeof pw !== "object") return false;
   const at = Number(pw.at);
   if (!(at > 0) || now - at >= ROUTE_PROBE_MIN_INTERVAL_MS) return false;
-  // So is a POST that ran the seller's own example unpaid: asking again runs it again.
-  return (pw.unknown === true || pw.ran === true) && Number(pw.status) > 0 && !paywallVerdictOnTemplate(pw);
+  return pw.unknown === true && Number(pw.status) > 0 && !paywallVerdictOnTemplate(pw);
 }
 /** Does THIS crawl of the origin probe its paywall? `force` is an explicit
  *  re-registration (bounded upstream by the per-origin forced-crawl window);
@@ -6472,10 +6471,9 @@ export function paywallReadThisWeekAboveRouterCaps(prev, tools, now = Date.now()
     return usd > 0 && routeExecuteHint(usd) == null;
   });
 }
-/** The order the paywall probe asks this seller's routes in: cheapest first
- *  whatever the verb (the reputation record's metric is "the seller's
- *  cheapest paid route"), a GET before another verb at the same price (no
- *  body to send), then the listing's own order. One row per verb and route. */
+/** The order the paywall probe asks this seller's routes in: a GET before
+ *  another verb (it changes nothing at the seller), cheapest first within each,
+ *  then the listing's own order. One row per verb and route. */
 export { PAYWALL_PROBE_MORE_ROUTES };
 export function paywallProbeOrder(tools) {
   const seen = new Set();
@@ -6487,14 +6485,13 @@ export function paywallProbeOrder(tools) {
     seen.add(k);
     rows.push({ t, method, usd: priceUsdOf(t.price) ?? Infinity, at: rows.length });
   }
-  rows.sort((a, b) => (a.usd - b.usd) || ((a.method === "GET" ? 0 : 1) - (b.method === "GET" ? 0 : 1)) || (a.at - b.at));
+  rows.sort((a, b) => ((a.method === "GET" ? 0 : 1) - (b.method === "GET" ? 0 : 1)) || (a.usd - b.usd) || (a.at - b.at));
   return rows.map((r) => r.t);
 }
 
 /** The unpaid request the paywall probe sends to one route: built from the
- *  route's own declared example when one is recorded (a GET's query, another
- *  verb's JSON body), bounded again here whoever built the text; else today's
- *  bare request (no parameters, or `{}`). `target` carries the example's query;
+ *  route's own declared example when one is recorded (a GET's query only),
+ *  bounded again here whoever built the text; else the bare request (no parameters, or `{}`). `target` carries the example's query;
  *  `routeUrl` is the route's URL as listed, the one a verdict records. */
 export function paywallProbeRequest(tool, routeUrl, probeExamples = null) {
   const method = String(tool?.method || "GET").toUpperCase();
@@ -6516,11 +6513,8 @@ export function paywallProbeRequest(tool, routeUrl, probeExamples = null) {
     }
     return { method, target: routeUrl, routeUrl, body: null, shape: "bare" };
   }
-  let body = null;
-  if (typeof text === "string" && text.length <= MAX_PROBE_EXAMPLE_BYTES) {
-    try { body = boundedProbeExample(JSON.parse(text)); } catch { body = null; }
-  }
-  if (body && body !== "{}") return { method, target: routeUrl, routeUrl, body, shape: "example" };
+  // A POST carries no example: with the paywall down, a working input would
+  // run the seller's operation.
   return { method, target: routeUrl, routeUrl, body: "{}", shape: "bare" };
 }
 /** The answering URL as a verdict records it: the route's own query, never
@@ -6543,12 +6537,9 @@ async function probePaywall(tools, { redirectedTo = null, gated = false, probeEx
   // as "not probed yet" and was really "never probes anything" — the same
   // inert-feature defect this module's own header warns about, one field over.
   //
-  // The cheapest route first, whatever its verb: an unpaid request to a
-  // seller's dearest product (a report priced in the thousands) reads the same
-  // paywall as one to its cheapest route, and is the request a seller least
-  // wants from a crawler. A GET was once asked first at any price and with no
-  // input, so a seller whose cheapest routes were POSTs, or whose GET
-  // validated its parameters before its paywall, read no verdict forever.
+  // The cheapest GET first: an unpaid request to a seller's dearest product (a
+  // report priced in the thousands) reads the same paywall as one to its
+  // cheapest route, and is the request a seller least wants from a crawler.
   const order = paywallProbeOrder(tools);
   if (!order.length) return null;
   let lastNoVerdict = null;
@@ -6603,7 +6594,7 @@ async function probePaywall(tools, { redirectedTo = null, gated = false, probeEx
     // `url` is the URL that answered, which is the upgraded one after a 301/308.
     const ms = probeAnswerMs.get(res);
     const reason = res.status === 402 ? null : paywallFailureReason(res.status);
-    return { ok: res.status === 402, status: res.status, url, at: Date.now(), mpp, ...(reason ? { reason } : {}), ...(reason === "answered_free" && method !== "GET" && req.shape === "example" ? { ran: true } : {}), ...(Number.isFinite(ms) ? { ms } : {}) };
+    return { ok: res.status === 402, status: res.status, url, at: Date.now(), mpp, ...(reason ? { reason } : {}), ...(Number.isFinite(ms) ? { ms } : {}) };
   }
   return lastNoVerdict;
 }

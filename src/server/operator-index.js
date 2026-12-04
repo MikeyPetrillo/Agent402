@@ -21,7 +21,7 @@ import { refundTotals } from "../refund-ledger.js";
 import { sanctionedRegionsView, sanctionsReportWord } from "../sanctioned-regions.js";
 
 export function registerOperatorIndex(app, ctx) {
-const { BASE_URL, operatorAuthed, operatorDossier, operatorHeavyLimited, operatorLedgerLimited, operatorNotFound, creditsStore } = ctx;
+const { BASE_URL, operatorAuthed, operatorDossier, operatorHeavyLimited, operatorLedgerLimited, operatorNotFound, creditsStore, creditsJobs } = ctx;
 // @inline-begin
 // Remove ONE seller origin from the index and the router, permanently (until
 // restored). Exact origin only - no name matching, no wildcards - so a typo
@@ -265,6 +265,34 @@ app.post("/__operator/credits/remit", express.json(), async (req, res) => {
   if (out?.status === "not_found") return res.status(404).json({ error: "no key with that id" });
   if (out?.status !== "remitted") return res.status(409).json({ error: "not remitted - that key's balance is not listed by the last June 30 cutoff's report (activity within three years, a call in flight, no balance, or a payment returned to the buyer)" });
   res.json({ ok: true, ...out });
+});
+// Repay one owed credits debt to its key's balance (src/credits-repay.js).
+// Body { id, live }: the refund row's id; without live: true nothing changes.
+app.post("/__operator/credits/repay", express.json(), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  const store = typeof creditsStore === "function" ? creditsStore() : null;
+  if (!store?.repayDebt) return res.status(404).json({ error: "prepaid credits are not built on this server" });
+  const id = req.body?.id;
+  if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: "id must be the refund row's id (a number)" });
+  try {
+    const { repayCreditsDebt } = await import("../credits-repay.js");
+    const { code, body } = await repayCreditsDebt({ id, live: req.body.live === true, credits: store });
+    res.status(code).json(body);
+  } catch { res.status(503).json({ error: "a store did not answer; send the same request again, the balance is never credited twice" }); }
+});
+// Take down the result of one long credits call before its link expires
+// (src/credits-jobs.js). Body { id }: the 48 characters that end its link.
+app.post("/__operator/credits/remove-result", express.json(), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  const id = String(req.body?.id || "");
+  if (!/^[0-9a-f]{48}$/.test(id)) return res.status(400).json({ error: "id must be the 48 characters that end the result's link" });
+  let out;
+  try { out = await creditsJobs()?.remove(id); } catch { return res.status(503).json({ error: "the result store did not confirm the removal; send it again" }); }
+  if (out === "working") return res.status(409).json({ error: "that run has not finished, so it has no result yet" });
+  if (out !== "removed") return res.status(404).json({ error: "no result with that id" });
+  res.json({ ok: true, removed: true });
 });
 // @inline-end
 }

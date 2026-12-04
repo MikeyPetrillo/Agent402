@@ -62,6 +62,13 @@ try {
   try { await bySlug("image-gen-premium").handler({ prompt: "a", orientation: "wide" }); } catch {}
   ok(sent.length === 0, "a refused orientation never reaches upstream");
 
+  // ---- one buyer, one anonymous id ----
+  {
+    const as = async (ip) => { sent = []; await bySlug("image-gen").handler({ prompt: "apple" }, { headers: {}, header: () => undefined, ip }); return sent[0].body.safety_identifier; };
+    const [x, y, z] = [await as("198.51.100.7"), await as("198.51.100.7"), await as("198.51.100.8")];
+    ok(typeof x === "string" && x.length >= 16 && x.length <= 128 && x === y && x !== z && !x.includes("198.51") && !("safety_identifier" in gen.req), `each buyer's image calls carry one keyed id, with nothing readable in it (${x.length} characters)`);
+  }
+
   // ---- prompt caps, unchanged ----
   await rejects(() => call("image-gen-premium", { prompt: "x".repeat(4001) }), "Prompt too long", "premium prompt cap 4000");
   ok((await call("image-gen-premium", { prompt: "x".repeat(4000) })).req.prompt.length === 4000, "control: a 4000-char prompt is served");

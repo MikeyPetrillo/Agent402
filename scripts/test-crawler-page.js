@@ -65,10 +65,10 @@ ok(text.includes(`No request to a site in our index, or to a URL a caller names,
   ok(order.every(Boolean) && asked.length === 2, `the MPP check asks one address: the registry's, the named path, the document's paid operation, then the root (${order.join(", ")})`);
   const probeSrc = mppSrc.slice(mppSrc.indexOf("async function probeMppChallenge"), mppSrc.indexOf("export async function parseOffers"));
   ok(/body: "\{\}"/.test(probeSrc) && !/example/i.test(probeSrc.slice(0, probeSrc.indexOf("\n}\n"))), "and its request is bare: `{}` for a body, no example");
-  ok(text.includes("with a single unpaid request, with no example input, to one address: an endpoint the public MPP registry lists for it, else the path given at registration, else a paid operation in its /openapi.json, else its root."), "/crawler states that order and what the request carries");
-  ok(/fetchLlmsExamples\(origin/.test(mppSrc) && text.includes("has its /llms.txt read too, for field names"), "/crawler names the one other document the MPP index reads");
+  ok(text.includes("with a single unpaid request that carries no example input, and may read its /llms.txt."), "/crawler states what the request carries");
+  ok(/fetchLlmsExamples\(origin/.test(mppSrc) && text.includes("may read its /llms.txt"), "/crawler names the one other document the MPP index reads");
   const marketSrc = readFileSync(new URL("../src/mpp-market-page.js", import.meta.url), "utf8");
-  ok(marketSrc.includes("to an endpoint the registry lists for it, else the path its submitter named, else an operation its own /openapi.json marks paid, else its root. The request carries no example input.") && !/registry probes the bare origin root unless/.test(marketSrc), "/mpp-marketplace states the same order, not the earlier root-only one");
+  ok(marketSrc.includes("Every listed origin gets one real, unpaid request. It carries no example input.") && !/registry probes the bare origin root unless/.test(marketSrc), "/mpp-marketplace states the same order, not the earlier root-only one");
 }
 
 // ---- every figure on the page and in its changelog entries comes from code ----------
@@ -84,7 +84,7 @@ ok(text.includes(`No request to a site in our index, or to a URL a caller names,
     const { ROUTE_PROBE_MIN_INTERVAL_MS } = await import("../src/crawl-cadence.js");
     ok(ROUTE_PROBE_MIN_INTERVAL_MS > 0 && text.includes(`The scheduled crawl sends a route this price request at most once in ${spanLabel(ROUTE_PROBE_MIN_INTERVAL_MS)}. One more is sent inside that time when the first got a server error, a redirect or no answer, when a route your documents do not list answered not found, or when the price your documents state has changed since.`), "the page states the per-route interval and each read it allows inside it, from code");
     const { PAYWALL_PROBE_MORE_ROUTES } = await import("../src/crawl-cadence.js");
-    ok(text.includes(`is one request to its cheapest paid route, with the example input your own documents give for it, on a rotation across the index. When that route refuses the shape of our request, the next cheapest is asked, at most ${1 + PAYWALL_PROBE_MORE_ROUTES} routes in one check; when the last refuses it too, or a POST ran unpaid, the check is not repeated for ${spanLabel(ROUTE_PROBE_MIN_INTERVAL_MS)}.`), "and what the paywall check sends, how many routes it may ask, and the wait after a refusal of our request's shape");
+    ok(text.includes(`is one request to a paid route, on a rotation across the index, with the example parameters your own documents give for a GET. When that route refuses the shape of our request, another may be asked, at most ${1 + PAYWALL_PROBE_MORE_ROUTES} in one check; when the last refuses it too, the check is not repeated for ${spanLabel(ROUTE_PROBE_MIN_INTERVAL_MS)}.`), "and what the paywall check sends, how many routes it may ask, and the wait after a refusal of our request's shape");
   }
   ok(text.includes(`The unpaid price checks take at most ${SL.probeShareLabel()} of that`) && text.includes("counted apart and never use that allowance"), "the probes' share and the registration reads' own count are stated, from code");
   // The rule for requests that follow a redirect onto another site

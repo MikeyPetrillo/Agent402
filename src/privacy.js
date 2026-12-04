@@ -215,7 +215,7 @@ so every claim below is verifiable in code.</p>
     <li>a call sent with <code>Prefer: respond-async</code>, and a long call the MCP connector runs as a
     task or answers with a link, keeps its result (up to ${jobs.maxSize}) under the job or task id so you can fetch it, and a random key
     for the run that the sales ledger also books on the sale made for it, so a run a restart cut off can be checked
-    against its own sale; the record is deleted ${jobs.keptFor} after the job was created. It is stored in the state database, so a nightly backup
+    against its own sale; the record is deleted ${jobs.keptFor} after the job was created, and until then anyone who has a result's link can open it. It is stored in the state database, so a nightly backup
     made inside that time copies it (see Backups below);</li>
     <li>a job or task you start with a job-done notice keeps what the notice needs in the server's memory only,
     never in the job record, the state database or a backup: a notify URL (the <code>X-Agent402-Notify-Url</code>
@@ -336,7 +336,7 @@ so every claim below is verifiable in code.</p>
   endpoints that do not train on or publish request data, and does not let OpenRouter use inputs or
   outputs to improve its product. Request metadata such as the model, token counts and cost is still
   recorded for billing and monitoring, without the prompt or completion text. Each request sent
-  via OpenRouter also carries a one-way keyed digest that stands for the buyer: it holds no wallet address, client
+  via OpenRouter, and each image request sent to OpenAI, also carries a one-way keyed digest that stands for the buyer: it holds no wallet address, client
   address or other identity and cannot be turned back into one, and it lets abuse limits apply to one buyer and
   repeated prompts be served from the provider's cache.${directUpstream}</li>
   <li><b>On-chain payments.</b> A per-call x402 or MPP payment carries no card number, name or email.
@@ -535,6 +535,7 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   Report products and <code>/v1</code> calls that search the web send their search queries to Exa, through OpenRouter's web search.</li>
   <li><code>/api/route</code>, <code>/api/route/execute</code> and <code>/api/decide</code> may send the
   task text you give them to a judgment model operated by TypeSafe to choose among candidate tools;
+  the <code>judge</code> tool sends it the content you ask about, and <code>/v1/decisions</code> may;
   <code>/api/decide</code> also sends it to AI models via OpenRouter and to an OpenAI embedding model to
   build the plan. That task text, and the text of a search or request recorded on the demand board
   (a search that found nothing, or a <code>demand.request</code>), which we review to tell missing tools

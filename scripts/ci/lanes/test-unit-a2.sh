@@ -250,6 +250,8 @@ t node scripts/test-decide-ledger-failures-pg.js
 t node scripts/test-credits-pg.js
 # A credits job whose process dies mid-debit: its hold is ended before the page is worded, or the debit is read by its run key and owed (real Postgres, child process killed)
 t node scripts/test-credits-jobs-pg.js
+# An owed credits debt is repaid to its key once (two processes at once, a crash between the writes), and a finished run's result is taken down at once: file store and real Postgres
+t node scripts/test-credits-operator-actions-pg.js
 # The Lightning invoice table on real Postgres: three containers racing one preimage, exactly one claim wins every round.
 t node scripts/test-lightning-invoices-pg.js
 # The Lightning wallet as a separate service, on a booted paid server and REAL postgres: invoices minted by the service and paid; a paid proof from a blocked region held (451, listed for the operator, never claimed, owed or planned for a refund); the service unreachable drops only the Lightning option and reads unavailable
