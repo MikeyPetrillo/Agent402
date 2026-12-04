@@ -21,7 +21,7 @@ const CHILD = fileURLToPath(new URL("./sql-guard-child.js", import.meta.url));
 const POOL_MAX = 2;
 const DEADLINE_MS = 2_000;
 const START_MS = 8_000; // a new process's own start, on a busy host
-const LARGE_CHARS = 10_000;
+const LARGE_CHARS = 20_000;
 const OPERATOR_RUNS = /[~!@#^&|`?+\-*/%<>=]+/g; // whole runs: one pass over the text
 const IDLE_MS = 5 * 60_000;
 

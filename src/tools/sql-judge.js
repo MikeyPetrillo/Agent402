@@ -5,7 +5,7 @@
 // is the statement under an EXPLAIN that does not run it.
 import { createHash } from "node:crypto";
 import { loadModule, parseSync } from "libpg-query";
-import { makeBounds } from "./sql-bound.js";
+import { provenBounded } from "./sql-bound.js";
 import { RISK_CATALOGUE, scrubSql, splitStatements } from "./sql-guard.js";
 
 await loadModule();
@@ -28,14 +28,14 @@ const KIND_OF = new Map(Object.entries({
 // files. No other function a query calls is read.
 const SYSTEM_FUNCTION = new RegExp(`^(?:${[
   // SQL held in a string, or a whole table, schema or database read by name
-  "(?:query|table|schema|database|cursor)_to_xml(?:schema|_and_xmlschema)?|ts_stat|ts_rewrite|dblink(?:_.*)?|plpgsql_inline_handler",
+  "(?:query|table|schema|database|cursor)_to_xml(?:schema|_and_xmlschema)?|ts_stat|ts_rewrite|dblink(?:_.*)?|crosstab.*|connectby|xpath_table|xslt_process|pl[a-z0-9]+_inline_handler",
   // server files
   "pg_read_(?:binary_)?file(?:_old)?|pg_ls_.*|pg_stat_file|pg_file_.*|pg_logdir_ls|pg_hba_file_rules|pg_ident_file_mappings|pg_show_all_file_settings|pg_extension_config_dump|pg_export_snapshot",
   // large objects, written or moved to and from files; a sequence set by hand
   "lo_(?:import|export|unlink|put|truncate|truncate64|creat|create|from_bytea)|lowrite|setval",
   // other sessions, the server, its settings, log, replication and statistics
   "pg_(?:terminate|cancel)_backend|pg_log_.*|pg_reload_conf|pg_rotate_logfile(?:_old)?|pg_promote|pg_switch_wal|pg_wal_replay_(?:pause|resume)|pg_backup_(?:start|stop)|pg_create_restore_point",
-  "pg_(?:create|copy|drop)_.*replication_slot|pg_replication_(?:slot_advance|origin_.*)|pg_sync_replication_slots|pg_logical_(?:emit_message|slot_.*)|pg_stat_reset.*|pg_(?:restore|clear)_(?:relation|attribute)_stats|pg_import_system_collations|binary_upgrade_.*",
+  "pg_(?:create|copy|drop)_.*replication_slot|pg_replication_(?:slot_advance|origin_.*)|pg_sync_replication_slots|pg_logical_(?:emit_message|slot_.*)|pg_stat_reset.*|pg_(?:restore|clear)_(?:relation|attribute)_stats|pg_import_system_collations|heap_force_.*|pg_truncate_visibility_map|pg_logfile_rotate|binary_upgrade_.*",
 ].join("|")})$`);
 
 // Statement nodes that are a risk by being there.
@@ -152,7 +152,11 @@ const explainRuns = (options = []) => options.some(({ DefElem: o }) => {
 
 /** The risk ids in one statement's tree, and whether it writes. */
 function judgeTree(root) {
-  const ids = new Set(), bounds = makeBounds();
+  const ids = new Set();
+  // The statement that runs, under an EXPLAIN, PREPARE or COPY: the one write that can be certified.
+  let top = root;
+  for (let inner; (inner = (top.ExplainStmt ?? top.PrepareStmt ?? top.CopyStmt)?.query);) top = inner;
+  top = Object.values(top)[0];
   let dml = false, creates = false, tautology = false;
   const stack = [root];
   const order = [];
@@ -166,25 +170,22 @@ function judgeTree(root) {
       else if (v !== null && typeof v === "object") stack.push(v);
     }
   }
-  const write = (type, n, id, conditions, truth) => {
-    if (truth === true) ids.add(conditions.length && type !== "MergeStmt" ? "tautological-where" : id);
-    else if (!bounds.bounded(type, n, conditions)) ids.add("bound-not-proven");
-  };
   const visit = (type, n) => {
     if (NODE_RISKS.has(type)) ids.add(NODE_RISKS.get(type));
-    bounds.enter(n);
     switch (type) {
       case "InsertStmt": case "UpdateStmt": case "DeleteStmt": case "MergeStmt":
         dml = true;
         if (inCatalog(n.relation)) ids.add("system-catalog-write");
-        if (type === "UpdateStmt" || type === "DeleteStmt") write(type, n, type === "UpdateStmt" ? "unbounded-update" : "unbounded-delete", [n.whereClause].filter(Boolean), truthOf(n.whereClause ?? null));
-        if (n.onConflictClause?.action === "ONCONFLICT_UPDATE" && !bounds.upsertBounded(n)) ids.add("bound-not-proven");
-        for (const { MergeWhenClause: w } of n.mergeWhenClauses ?? []) {
-          const id = { CMD_UPDATE: "unbounded-update", CMD_DELETE: "unbounded-delete" }[w.commandType];
-          if (!id) continue;
-          const unmatched = w.matchKind === "MERGE_WHEN_NOT_MATCHED_BY_SOURCE", on = truthOf(n.joinCondition), when = truthOf(w.condition ?? null);
-          const reaches = unmatched && on !== null ? !on : on; // every row, when the source matches none
-          write(type, n, id, [...(unmatched ? [] : [n.joinCondition]), ...(w.condition ? [w.condition] : [])], reaches && when);
+        if (n !== top || !provenBounded(type, n)) ids.add("bound-not-proven");
+        if (type === "UpdateStmt" && !n.whereClause) ids.add("unbounded-update");
+        if (type === "DeleteStmt" && !n.whereClause) ids.add("unbounded-delete");
+        if (type === "MergeStmt") {
+          const on = truthOf(n.joinCondition);
+          for (const { MergeWhenClause: w } of n.mergeWhenClauses) {
+            const id = { CMD_UPDATE: "unbounded-update", CMD_DELETE: "unbounded-delete" }[w.commandType];
+            // Every row, also when a condition that is never true leaves them all unmatched.
+            if (id && on === (w.matchKind !== "MERGE_WHEN_NOT_MATCHED_BY_SOURCE") && truthOf(w.condition ?? null) === true) ids.add(id);
+          }
         }
         break;
       case "CopyStmt":
@@ -217,6 +218,9 @@ function judgeTree(root) {
         break;
       case "A_Indirection": // so can (x).g
         if (n.indirection.some((i) => SYSTEM_FUNCTION.test(i.String?.sval))) ids.add("server-access");
+        break;
+      case "DiscardStmt": // ALL also resets the role
+        if (n.target === "DISCARD_ALL") ids.add("privilege-change");
         break;
       case "TransactionStmt":
         if (/_PREPARED$/.test(n.kind)) ids.add("unread-statement");
