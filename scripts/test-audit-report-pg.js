@@ -35,11 +35,28 @@ const rec = (payer, settlement, now = Date.now(), rail = "x402", resp = "b") => 
 
 try {
   ok(store.receiptStoreBackend === "pg", "the store is on the database");
+  // The streamed table as an earlier build made it (no second signature).
+  await sdb.withSchemaLock((c) => c.query(`CREATE TABLE ${sdb.stateDbSchema()}.streamed_receipts (id BIGSERIAL PRIMARY KEY, fetch_key TEXT NOT NULL UNIQUE, ts BIGINT NOT NULL, jws TEXT NOT NULL)`));
   // Two writes at once on an empty schema: one table, both rows.
   const r1 = rec(A, "0xp1"), r2 = rec(A, "0xp2");
   const [w1, w2] = await Promise.all([store.storeIssuedReceipt(signReceipt(r1, signer), r1), store.storeIssuedReceipt(signReceipt(r2, signer), r2)]);
   await store.receiptStoreFlush();
   ok(w1 !== false && (await count()) === 2, "two writes on an empty schema create the table once and land");
+  // A table an earlier build made gains the second-signature column, and a
+  // kept receipt's second signature is read back by that exact receipt only.
+  {
+    const { resetPostQuantumKeys, verifyPostQuantum } = await import("../src/receipt-post-quantum.js");
+    const pq = resetPostQuantumKeys({ RECEIPT_PQ_SIGNING_KEY: pemB64(generateKeyPairSync("ml-dsa-65").privateKey), RECEIPT_PQ_SIGNING_KEY_ID: "pq1" });
+    const rs = rec(A, "0xpq");
+    const jws = signReceipt(rs, signer);
+    await store.storeIssuedReceipt(jws, rs);
+    await store.receiptStoreFlush();
+    const sig = await store.secondSignatureOf(jws);
+    ok(verifyPostQuantum(jws, sig, { keys: pq.keys }).valid === true && (await store.secondSignatureOf(signReceipt({ ...rs, priceUsd: "9" }, signer))) === null, "a kept receipt's second signature is in its row, for that receipt only");
+    resetPostQuantumKeys({});
+    ok((await store.secondSignatureOf(signReceipt(r1, signer))) === null, "a receipt kept with no second key has none");
+    await sdb.stateQuery(`DELETE FROM ${T} WHERE settlement = '0xpq'`);
+  }
   // Offered again (an idempotent replay of the same bytes): written once.
   await store.storeIssuedReceipt(signReceipt(r1, signer), r1);
   await store.receiptStoreFlush();
@@ -50,6 +67,7 @@ try {
   await store.storeIssuedReceipt(signReceipt(rb, signer), rb);
   await store.storeIssuedReceipt(signReceipt(rt, signer), rt);
   await store.receiptStoreFlush();
+  ok((await store.storeStreamedReceipt("t".repeat(22), signReceipt(r1, signer), r1)) === true && (await store.streamedReceiptRow("t".repeat(22))).secondSignature === null, "a streamed table made by an earlier build takes the new column and its writes");
   ok((await count()) === 4, "another payer's receipt under the same settlement is its own row");
   const got = await store.receiptsForSettlements(A, ["0xp1", "0xp2", "0xp3"]);
   ok(got.get("0xp1").length === 1 && got.get("0xp1")[0].payer === A && got.get("0xp2").length === 1 && got.get("0xp3")[0].payer === null, "a lookup returns this payer's receipts and the payer-less Tempo one, never another payer's under the same settlement");

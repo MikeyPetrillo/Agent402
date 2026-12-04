@@ -4,6 +4,14 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
+## Unreleased
+
+### 2026-12-06 (A second signature on receipts)
+Payments:
+- On a server that sets `RECEIPT_PQ_SIGNING_KEY`, the receipts it keeps carry a
+  second, post-quantum signature (ML-DSA-65), which `POST /api/receipts/verify`
+  answers beside its verdict. The receipt itself is unchanged.
+
 ## v2.25.0 - 2026-12-05
 
 ### 2026-12-05 (Where an AI company does not serve)

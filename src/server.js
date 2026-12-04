@@ -966,7 +966,8 @@ import { STT_TOOLS, sttUnmeasuredSinceBoot } from "./tools/stt-kit.js";
 import { EMBED_TOOLS } from "./tools/embed-kit.js";
 import { USAGE_TOOLS } from "./tools/usage-kit.js";
 import { AUDIT_TOOLS, setAuditReportContext } from "./tools/audit-report-kit.js";
-import { keepReceiptOnFinalOk, startReceiptStoreSweep, receiptStoreCounts, keepStreamedReceiptOnFinalOk, streamedReceipt, RECEIPT_FETCH_DAYS } from "./receipt-store.js";
+import { keepReceiptOnFinalOk, startReceiptStoreSweep, receiptStoreCounts, keepStreamedReceiptOnFinalOk, streamedReceiptRow, secondSignatureOf, RECEIPT_FETCH_DAYS } from "./receipt-store.js";
+import { postQuantumKeys, postQuantumVerdict } from "./receipt-post-quantum.js";
 import { FEEDBACK_TOOLS } from "./tools/feedback-kit.js";
 import { PRICE_WEBHOOK_TOOLS, setPriceWebhookCatalog } from "./tools/price-webhook-kit.js";
 import { startRailwayFlags } from "./feature-flags-railway.js";
@@ -5604,6 +5605,10 @@ app.get(REFUND_TERMS_PATH, (_req, res) => res.set("Cache-Control", "public, max-
   const rk = receiptKeys();
   if (rk.error) console.error(`[receipts] signing refused: ${rk.error}`);
   else if (rk.signer) console.log(`[receipts] signing on, key ${rk.signer.kid}`);
+  // The second signature on kept receipts (src/receipt-post-quantum.js).
+  const pq = postQuantumKeys();
+  if (pq.error) console.error(`[receipts] second signature off: ${pq.error}`);
+  else if (pq.signer) console.log(`[receipts] second signature on, key ${pq.signer.kid}`);
 }
 app.get(RECEIPT_KEYS_PATH, (_req, res) => res.set("Cache-Control", "public, max-age=300").json(receiptKeyDocument(BASE_URL)));
 // Signed offers: the public keys as a JWK Set and as a did:web document, and
@@ -5625,7 +5630,7 @@ if (OFFER_SIGNING_ON) {
   });
 }
 const receiptVerifyLimiter = createRateLimiter("receipt-verify", { perMin: 60, perHour: 1200 });
-app.post(RECEIPT_VERIFY_PATH, express.json({ limit: "256kb" }), (req, res) => {
+app.post(RECEIPT_VERIFY_PATH, express.json({ limit: "256kb" }), async (req, res) => {
   res.set("Cache-Control", "no-store");
   if (receiptVerifyLimiter.check(clientIp(req)).limited) {
     res.set("Retry-After", "60");
@@ -5641,7 +5646,10 @@ app.post(RECEIPT_VERIFY_PATH, express.json({ limit: "256kb" }), (req, res) => {
     if (err?.statusCode !== 400) throw err;
     return res.status(400).json({ error: redactSecrets(String(err.message)).slice(0, 300), field: err.field ?? null });
   }
-  return res.json(verdict);
+  // With a post-quantum key published, the second signature: the caller's own
+  // copy checked, or the one kept with this receipt. `valid` never reads it.
+  const postQuantum = await postQuantumVerdict({ receipt: b.receipt, submitted: b.postQuantumSignature, receiptValid: verdict.valid, kept: secondSignatureOf });
+  return res.json(postQuantum === undefined ? verdict : { ...verdict, postQuantum });
 });
 // A streamed paid answer's receipt, kept where its head said
 // (X-Agent402-Receipt-Url): the same receipt a trailer would carry. Keyed by
@@ -5656,10 +5664,10 @@ app.get(`${RECEIPT_FETCH_PATH}/:key`, async (req, res) => {
   }
   const key = String(req.params.key || "");
   if (!isReceiptFetchKey(key)) return res.status(400).json({ error: "Send the address a streamed answer's X-Agent402-Receipt-Url header named: GET /api/receipt/<token>." });
-  let jws = null;
-  try { jws = await streamedReceipt(key); } catch { return res.status(503).json({ error: "The receipt store did not answer; retry shortly.", retryAfterSeconds: 5 }); }
-  if (!jws) return res.status(404).json({ error: `No receipt is kept under that key. A streamed paid answer's receipt is kept for ${RECEIPT_FETCH_DAYS} days once the answer finished; a failed, free or trial call has none.` });
-  return res.json({ receipt: jws, header: RECEIPT_HEADER, keys: `${BASE_URL}${RECEIPT_KEYS_PATH}`, verify: `${BASE_URL}${RECEIPT_VERIFY_PATH}` });
+  let kept = null;
+  try { kept = await streamedReceiptRow(key); } catch { return res.status(503).json({ error: "The receipt store did not answer; retry shortly.", retryAfterSeconds: 5 }); }
+  if (!kept) return res.status(404).json({ error: `No receipt is kept under that key. A streamed paid answer's receipt is kept for ${RECEIPT_FETCH_DAYS} days once the answer finished; a failed, free or trial call has none.` });
+  return res.json({ receipt: kept.jws, header: RECEIPT_HEADER, keys: `${BASE_URL}${RECEIPT_KEYS_PATH}`, verify: `${BASE_URL}${RECEIPT_VERIFY_PATH}`, ...(kept.secondSignature ? { postQuantumSignature: kept.secondSignature } : {}) });
 });
 // The MCP Registry's HTTP proof of this domain's namespace
 // (src/mcp-registry-auth.js): the public proof record as text, on while

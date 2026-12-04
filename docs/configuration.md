@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1246 variables in 124 groups.
+1250 variables in 124 groups.
 
 ## Contents
 
@@ -1051,6 +1051,10 @@ holds it.
 | `RECEIPT_FETCH_DAYS` | Days a streamed paid answer's signed receipt stays fetchable at /api/receipt/<token> (the token its head names). | `30` | `src/receipt-store.js` |
 | `RECEIPT_FETCH_MAX_ROWS` | Row bound of the streamed-receipt store; past it the oldest go first. | `500000` | `src/receipt-store.js` |
 | `RECEIPT_FETCH_MEMORY` | How many recent streamed receipts are also held in memory (served before a queued database write lands). | `2000` | `src/receipt-store.js` |
+| `RECEIPT_PQ_RETIRED_KEYS` | Optional JSON array of earlier ML-DSA-65 public keys still published: [{"kid","pub","validFrom","validUntil"}], pub the raw 1952-byte public key in base64url. |  | `src/receipt-post-quantum.js` |
+| `RECEIPT_PQ_SIGNING_KEY` | ML-DSA-65 private key (base64 of a PKCS8 PEM) that adds a second, post-quantum signature to the receipts this server keeps; unset leaves it off. Never sent in a response header: POST /api/receipts/verify answers it. |  | `src/changelog.js`, `src/receipt-post-quantum.js` |
+| `RECEIPT_PQ_SIGNING_KEY_ID` | Key id published with the post-quantum receipt key; required with RECEIPT_PQ_SIGNING_KEY. |  | `src/receipt-post-quantum.js` |
+| `RECEIPT_PQ_SIGNING_KEY_VALID_FROM` | Optional ISO date the post-quantum receipt key signs from (published as validFrom). |  | `src/receipt-post-quantum.js` |
 | `RECEIPT_RETIRED_KEYS` | Optional JSON array of earlier public keys still published: [{"kid","x","validFrom","validUntil"}], x the raw 32-byte public key in base64url. |  | `src/receipt-signing.js` |
 | `RECEIPT_SIGNING_KEY` | Ed25519 private key (base64 of a PKCS8 PEM) that signs paid-answer receipts; unset leaves receipts off. |  | `src/changelog.js`, `src/receipt-signing.js` |
 | `RECEIPT_SIGNING_KEY_ID` | Key id published with the receipt key; required with RECEIPT_SIGNING_KEY. |  | `src/receipt-signing.js` |

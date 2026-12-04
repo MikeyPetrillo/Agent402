@@ -11,6 +11,7 @@ import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
 import { offerSigningEnabled } from "./offer-signing.js";
+import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
@@ -72,6 +73,14 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the feed show it only while that function reads true (CHANGELOG.md scopes
 // the same item to a server that sets the switch).
 const ENTRIES = [
+  {
+    date: "2026-12-06",
+    title: "A second signature on receipts",
+    shownWhen: postQuantumPublished,
+    items: [
+      "Payments: On a server that sets `RECEIPT_PQ_SIGNING_KEY`, the receipts it keeps carry a second, post-quantum signature (ML-DSA-65), which `POST /api/receipts/verify` answers beside its verdict. The receipt itself is unchanged.",
+    ],
+  },
   {
     date: "2026-12-05",
     title: "Where an AI company does not serve",
