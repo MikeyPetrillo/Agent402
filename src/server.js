@@ -83,7 +83,7 @@ import {
   PERSISTENT as memoryPersistent,
 } from "./tools/memory.js";
 import { payerFromRequest, payerFromPaymentResponse, paymentHeaderOf, identityPayerOf, FREE_MODE_IDENTITY_NOTE, normalizePayerAddress } from "./payer.js";
-import { paidPriceUsd, quotedOnNetworkUsd, ticketPriceUsd, paidTokenOf } from "./paid-price.js";
+import { paidPriceUsd, quotedOnNetworkUsd, ticketPriceUsd, paidTokenOf, paidToOf } from "./paid-price.js";
 import { otherAssetsByNetwork, cashcatQuoteStatus } from "./cashcat-accept.js";
 import { isNonDollarAsset } from "./non-dollar-assets.js";
 import { runInAbortableScope, abortInFlightComposites, installDrainAwareFetch, isDrainAbort, drainSignal } from "./drain-abort.js";
@@ -320,10 +320,10 @@ function receiptFieldsOf(req, res) {
   // on its channel, which the statement and the chain's Settled events total.
   const sessionCall = mppSessionCallOf(req);
   if (sessionCall) {
-    return { rail: "mpp-session", network: "eip155:4217", payer: sessionCall.payer, settlement: `${sessionCall.channelId}:${sessionCall.callId}`, priceUsd: sessionCall.priceUsd, slug: def.slug, replay };
+    return { rail: "mpp-session", network: "eip155:4217", payer: sessionCall.payer, payTo: sessionCall.payTo, settlement: `${sessionCall.channelId}:${sessionCall.callId}`, priceUsd: sessionCall.priceUsd, slug: def.slug, replay };
   }
   if (req.tempoSettled === true) {
-    return { rail: "mpp-tempo", network: "eip155:4217", payer: tempoLedgerPayerPending(req) ? null : tempoLedgerPayer(req), settlement: tempoPushHashOf(req) || tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt")), priceUsd: settledPriceUsd(def, req, res), slug: def.slug, replay };
+    return { rail: "mpp-tempo", network: "eip155:4217", payer: tempoLedgerPayerPending(req) ? null : tempoLedgerPayer(req), payTo: Object.hasOwn(req, "mppTempoPaidTo") ? req.mppTempoPaidTo : null, settlement: tempoPushHashOf(req) || tempoTxFromReceiptHeader(res.getHeader("Payment-Receipt")), priceUsd: settledPriceUsd(def, req, res), slug: def.slug, replay };
   }
   if (req.stripeSettled === true) {
     return { rail: "mpp-stripe", network: null, payer: null, settlement: stripeTxFromReceiptHeader(res.getHeader("Payment-Receipt")), priceUsd: settledPriceUsd(def, req, res), slug: def.slug, replay };
@@ -345,6 +345,7 @@ function receiptFieldsOf(req, res) {
     network: typeof r.network === "string" ? r.network : null,
     ...(asset ? { asset } : {}),
     payer: payerFromRequest(req) || payerFromPaymentResponse(h),
+    payTo: paidToOf(paymentHeaderOf(req)),
     settlement: typeof r.transaction === "string" && r.transaction ? r.transaction : null,
     priceUsd: paidUsdOf(def, req, res, r.network),
     slug: def.slug,
@@ -875,8 +876,7 @@ import { WEATHER_PROBABILITY_TOOLS } from "./tools/weather-probability-kit.js";
 import { WEATHER_PLAN_TOOLS } from "./tools/weather-plan-kit.js";
 import { WEATHER_ENERGY_TOOLS } from "./tools/weather-energy-kit.js";
 import { WEATHER_HAZARD_TOOLS } from "./tools/weather-hazard-kit.js";
-import { WEATHER_REPORT_TOOLS, WEATHER_WATCH_REPORT, probeWeatherWatch, parseWatch, watchText } from "./tools/weather-report-kit.js";
-import { lookupPlaces } from "./tools/weather-kit.js";
+import { WEATHER_REPORT_TOOLS } from "./tools/weather-report-kit.js";
 import { BUNDLE_TOOLS } from "./tools/bundle-kit.js";
 import { errorCodeField } from "./stable-error-code.js";
 import { wholesaleIndex, wholesaleFamily, WHOLESALE_FAMILIES, WHOLESALE_WINDOW_HOURS } from "./wholesale.js";
@@ -3763,16 +3763,6 @@ const _monitorTargetValidators = {
   // recurring charge never starts against a target we cannot watch.
   token: async (t) => (await probeTokenBrief(String(t).trim())).mint,
   insider: (t) => { const k = String(t).trim().toUpperCase(); if (!/^[A-Z][A-Z0-9.\-]{0,9}$/.test(k)) { const e = new Error(`"${t}" is not a valid US ticker`); e.statusCode = 400; e.buyerSafe = true; throw e; } return k; },
-  // A weather watch: "<place>; <rule>". The place must resolve (one place
-  // lookup, cached), so a recurring charge never starts on a name we cannot
-  // read the forecast for; the canonical form names the place it resolved to.
-  weather: async (t) => {
-    const w = parseWatch(t);
-    const { results } = await lookupPlaces({ q: w.place, count: 1 });
-    const hit = results[0];
-    if (!hit) { const e = new Error(`No place matched "${w.place.slice(0, 100)}". Enter a city, town or region name, not a street address.`); e.statusCode = 400; e.buyerSafe = true; throw e; }
-    return watchText({ ...w, place: [hit.name, hit.region, hit.countryCode].filter(Boolean).join(", ") });
-  },
 };
 
 // Free email alerts (src/free-alerts.js): the lead magnet on the free report
@@ -6210,11 +6200,11 @@ app.get("/revenue", async (req, res) => {
 // monitor scheduler (recurring): slug -> the SAME handler agents buy over x402.
 // `input` is a string (wrapped per kind) or an object passed straight through
 // (the scheduler pins a resolved CIK for fund monitors that way).
-const _premiumHandlers = Object.fromEntries([...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...FILING_WATCH_TOOLS, ...TICKER_PACK_TOOLS, ...LINKEDIN_TOOLS, ...WEATHER_REPORT_TOOLS, WEATHER_WATCH_REPORT].map((t) => [t.slug, t.handler]));
+const _premiumHandlers = Object.fromEntries([...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...FILING_WATCH_TOOLS, ...TICKER_PACK_TOOLS, ...LINKEDIN_TOOLS].map((t) => [t.slug, t.handler]));
 const _humanGenerate = async (kind, slug, input, ctx = {}) => {
     const h = _premiumHandlers[slug];
     if (!h) throw new Error("no handler for " + slug);
-    const argOf = { dossier: (v) => ({ ticker: v }), fund: (v) => ({ manager: v }), domain: (v) => ({ domain: v }), research: (v) => ({ query: v }), recall: (v) => ({ query: v }), contractor: (v) => ({ recipient: v, match: "any" }), ipo: (v) => ({ days: 7, keyword: v }), insider: (v) => ({ ticker: v, days: 90 }), ticker: (v) => ({ ticker: v, days: 90 }), filing: (v) => ({ ticker: v, days: 30 }), token: (v) => ({ mint: v }), linkedin: (v) => ({ topic: v }), climate: (v) => ({ place: v }), weather: (v) => ({ watch: v }) };
+    const argOf = { dossier: (v) => ({ ticker: v }), fund: (v) => ({ manager: v }), domain: (v) => ({ domain: v }), research: (v) => ({ query: v }), recall: (v) => ({ query: v }), contractor: (v) => ({ recipient: v, match: "any" }), ipo: (v) => ({ days: 7, keyword: v }), insider: (v) => ({ ticker: v, days: 90 }), ticker: (v) => ({ ticker: v, days: 90 }), filing: (v) => ({ ticker: v, days: 30 }), token: (v) => ({ mint: v }), linkedin: (v) => ({ topic: v }) };
     const arg = (input && typeof input === "object") ? input : (argOf[kind] || argOf.research)(input);
     // A minimal request-shaped context so upstreamUserId() scopes OpenRouter's
     // per-user provider policy to THIS buyer (session / subscription), instead
@@ -6229,8 +6219,8 @@ const _humanGenerate = async (kind, slug, input, ctx = {}) => {
     // Deliver a BUNDLE, not just prose: the report plus the structured data
     // appendix (sources always; financials + insider tables on dossiers, holdings
     // + changes on fund reports, checks + headers on domain audits).
-    const fallbackTitle = typeof input === "string" ? input : (input?.manager || input?.cik || input?.domain || input?.ticker || input?.query || input?.recipient || input?.keyword || input?.place || input?.watch || "");
-    const titleOf = { filing: () => (out?.company ? `SEC filings: ${out.company}${out.ticker ? ` (${out.ticker})` : ""}` : fallbackTitle), ticker: () => (out?.company ? `${out.company} (${out.ticker})` : fallbackTitle), dossier: () => (out?.company ? `${out.company} (${out.ticker})` : fallbackTitle), fund: () => out?.manager || fallbackTitle, domain: () => out?.domain || fallbackTitle, recall: () => (out?.query ? `FDA recalls: ${out.query}` : fallbackTitle), contractor: () => (out?.query ? `Federal awards: ${out.query}` : fallbackTitle), ipo: () => out?.title || "IPO pipeline", insider: () => (out?.company ? `Insider flow: ${out.company} (${out.ticker})` : fallbackTitle), linkedin: () => out?.title || fallbackTitle, climate: () => (out?.place?.name ? `Site climate risk: ${out.place.name}${out.place.region ? `, ${out.place.region}` : ""}` : fallbackTitle), weather: () => out?.title || fallbackTitle };
+    const fallbackTitle = typeof input === "string" ? input : (input?.manager || input?.cik || input?.domain || input?.ticker || input?.query || input?.recipient || input?.keyword || "");
+    const titleOf = { filing: () => (out?.company ? `SEC filings: ${out.company}${out.ticker ? ` (${out.ticker})` : ""}` : fallbackTitle), ticker: () => (out?.company ? `${out.company} (${out.ticker})` : fallbackTitle), dossier: () => (out?.company ? `${out.company} (${out.ticker})` : fallbackTitle), fund: () => out?.manager || fallbackTitle, domain: () => out?.domain || fallbackTitle, recall: () => (out?.query ? `FDA recalls: ${out.query}` : fallbackTitle), contractor: () => (out?.query ? `Federal awards: ${out.query}` : fallbackTitle), ipo: () => out?.title || "IPO pipeline", insider: () => (out?.company ? `Insider flow: ${out.company} (${out.ticker})` : fallbackTitle), linkedin: () => out?.title || fallbackTitle };
     return {
       report,
       kind,
@@ -6790,7 +6780,6 @@ if (_allSubs) {
       probeRecalls, probeIpos, probeInsiderFilings,
       probeTokenBrief, describeTokenChanges,
       probeCompanyFilings, describeFilingChanges,
-      probeWeatherWatch,
     });
   } catch (e) { console.warn("[monitors] scheduler failed to initialize:", String(e?.message || e)); _monitors = null; }
 }

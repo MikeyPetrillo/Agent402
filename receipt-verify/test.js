@@ -26,6 +26,10 @@ const pin = pinKeys(doc, { source: "test" });
 const good = mint(CUR, "cur", record("2026-11-20T00:00:00.000Z"));
 const v = verifyReceipt(good, { keys: pin, body: answer, request: req });
 ok(v.valid && v.checks.response && v.checks.request && v.kid === "cur", "a current-key receipt verifies with its answer and request");
+{
+  const w = verifyReceipt(mint(CUR, "cur", { ...record("2026-11-20T00:00:00.000Z"), payTo: "0xdef" }), { keys: pin, body: answer });
+  ok(w.valid && w.record.payTo === "0xdef" && !("payTo" in v.record), "a receipt that names the address paid verifies, and one signed before that field does too");
+}
 const [h, , s] = good.split(".");
 ok(verifyReceipt(`${h}.${b64u(JSON.stringify({ ...record("2026-11-20T00:00:00.000Z"), priceUsd: "9" }))}.${s}`, { keys: pin }).reason === "bad_signature", "a tampered payload is bad_signature");
 ok(verifyReceipt(`${good.slice(0, -4)}AAAA`, { keys: pin }).valid === false, "a tampered signature does not verify");

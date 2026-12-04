@@ -24,7 +24,6 @@ import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { trackStoreReady, stateDbSchema, stateQuery } from "./state-db.js";
 import { createDeadLetter, everyMs } from "./ledger-mirror.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
-import { weatherCardProductsEnabled } from "./weather-card-switch.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { appendPeriodReceipt } from "./receipt-signing.js";
 import { shared } from "./shared-limits.js";
@@ -70,11 +69,6 @@ export const MONITOR_PRODUCTS_ALL = {
     inputField: "query", inputLabel: "your research question",
     blurb: "Your question researched again about once a week from live sources, within the monthly report cap: a fresh, fully cited deep-research report in your inbox, so you see what changed since last time. The same report sold at /reports, run on a schedule.",
   },
-  "weather-watch": {
-    label: "Weather watch", price: 500, kind: "weather", slug: "weather-watch-report",
-    inputField: "watch", inputLabel: 'a place and what to watch, e.g. Chicago, IL; frost (frost, heat, wind, rain or snow)',
-    blurb: "We check the forecast for your place every day and email you a 16-day report when a day ahead meets your rule: frost, heat, strong gusts, heavy rain or snow, at our default threshold or yours. Computed by code from the forecast; a forecast, not a warning.",
-  },
   "ipo-monitor": {
     label: "IPO pipeline watch", price: 500, kind: "ipo", slug: "ipo-report",
     inputField: "keyword", inputLabel: "a keyword in the filer's name, or \"all\"",
@@ -84,9 +78,7 @@ export const MONITOR_PRODUCTS_ALL = {
 // What is sold today. The token watch needs the RugCheck reads
 // (RUGCHECK_TOOLS=on); while they are off it takes no new subscribers, and
 // existing ones stay active and are looked up in MONITOR_PRODUCTS_ALL.
-// The weather watch takes new subscribers only with WEATHER_CARD_PRODUCTS=on
-// (src/weather-card-switch.js), like the token watch with its switch.
-export const MONITOR_PRODUCTS = Object.fromEntries(Object.entries(MONITOR_PRODUCTS_ALL).filter(([k]) => (k !== "token-monitor" || rugcheckEnabled()) && (k !== "weather-watch" || weatherCardProductsEnabled())));
+export const MONITOR_PRODUCTS = Object.fromEntries(Object.entries(MONITOR_PRODUCTS_ALL).filter(([k]) => k !== "token-monitor" || rugcheckEnabled()));
 
 // The renewal terms, one sentence, shown beside every Subscribe button on
 // /monitors and above the pay button on the Stripe Checkout page, so the two

@@ -21,6 +21,7 @@ whose payload is the receipt record:
 | `responseSha256` | sha256 of the answer bytes |
 | `priceUsd`, `rail`, `network` | What was paid, over which rail, on which chain |
 | `payer`, `settlement` | The paying wallet (when one signed) and the settlement transaction |
+| `payTo` | The address the payment paid; absent for a card or credits payment, and on receipts signed before the field was added |
 | `iat` | When it was issued |
 
 Where it rides:

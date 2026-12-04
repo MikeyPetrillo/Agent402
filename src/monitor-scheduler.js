@@ -44,7 +44,6 @@ export const RECALL_CHECK_MS = DAY;
 export const TOKEN_CHECK_MS = DAY;
 export const FILING_CHECK_MS = DAY;
 export const INSIDER_CHECK_MS = DAY;
-export const WEATHER_CHECK_MS = DAY;
 export const IPO_DIGEST_MS = 7 * DAY;
 export const MIN_FULL_GAP_MS = 12 * HOUR;
 export const TLS_ALERT_DAYS = 14;
@@ -115,7 +114,6 @@ function inputFor(kind, target, st) {
   if (kind === "ipo") return { days: 7, keyword: target === "all" ? "" : target };
   if (kind === "insider") return { ticker: target, days: 90 };
   if (kind === "token") return { mint: target };
-  if (kind === "weather") return { watch: target };
   if (kind === "filing") return { ticker: target, days: 30, allowEmpty: true, ...(st?.filingNew?.length ? { focus: st.filingNew } : {}) };
   return target;
 }
@@ -155,7 +153,7 @@ export function describeDomainChanges(prev, next) {
  * @param {(s:string)=>void} [deps.log]
  * @param {(ms:number)=>Promise<void>} [deps.sleep]
  */
-export function createMonitorScheduler({ subs, generate, probeDomain, normDomain, latestFiling, resolveManager, notify, baseUrl, storePath, now = () => Date.now(), ownerId, log = console.log, uptimeMs = () => process.uptime() * 1000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), manageUrlFor = () => `${baseUrl}/monitors`, billingFor = () => null, refreshStatus = null, probeRecalls = null, probeIpos = null, probeInsiderFilings = null, probeTokenBrief = null, describeTokenChanges = null, probeCompanyFilings = null, describeFilingChanges = null, probeWeatherWatch = null, termsNoticeDate = () => process.env.MONITOR_TERMS_NOTICE_DATE }) {
+export function createMonitorScheduler({ subs, generate, probeDomain, normDomain, latestFiling, resolveManager, notify, baseUrl, storePath, now = () => Date.now(), ownerId, log = console.log, uptimeMs = () => process.uptime() * 1000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), manageUrlFor = () => `${baseUrl}/monitors`, billingFor = () => null, refreshStatus = null, probeRecalls = null, probeIpos = null, probeInsiderFilings = null, probeTokenBrief = null, describeTokenChanges = null, probeCompanyFilings = null, describeFilingChanges = null, termsNoticeDate = () => process.env.MONITOR_TERMS_NOTICE_DATE }) {
   const path = storePath || STORE_PATH();
   const doc = createJsonDocument({ file: path, log });
   const usePg = doc.backend === "pg";
@@ -588,36 +586,6 @@ export function createMonitorScheduler({ subs, generate, probeDomain, normDomain
     } catch (e) { fail(st, e, rec); return "error"; }
   }
 
-  // weather: one forecast read a day (WEATHER_CHECK_MS) for the days in the
-  // next WATCH_DAYS that meet the watch's rule. First sight = welcome report;
-  // later, a report only when a day meets the rule that no earlier report
-  // named (a day keeps its place in weatherDays for 30 days, so the same
-  // frost night is reported once). A day that stops meeting it sends nothing.
-  async function processWeather(rec, st, { force, budget }) {
-    if (typeof probeWeatherWatch !== "function") return "skip";
-    const retryPending = (st.failures || 0) > 0;
-    const first = !st.weatherDays;
-    const checkDue = force || retryPending || first || !st.lastCheckAt || now() - st.lastCheckAt >= WEATHER_CHECK_MS;
-    if (!checkDue) return "skip";
-    let pr;
-    try { pr = await probeWeatherWatch(rec.target); }
-    catch (e) { fail(st, e, rec); return "error"; }
-    st.lastCheckAt = now();
-    const seen = new Set(st.weatherDays || []);
-    const fresh = first ? pr.hits : pr.hits.filter((h) => !seen.has(h.date));
-    const keepFrom = new Date(now() - 30 * DAY).toISOString().slice(0, 10);
-    const remember = () => { st.weatherDays = [...new Set([...(st.weatherDays || []), ...pr.ids])].filter((d) => d >= keepFrom).sort().slice(-60); };
-    if (!first && !fresh.length) { recovered(st); persist(); return "checked"; }
-    const changes = fresh.slice(0, 10).map((h) => `${h.date}: ${pr.rule} (${h.value} ${pr.unit})`);
-    if (!first && capReached(st)) { await alertOnly(rec, st, "weather", changes); remember(); recovered(st); persist(); return "alert"; }
-    if (!budget.allow()) { persist(); return "skip"; }
-    try {
-      await runFull(rec, st, first ? "welcome" : "weather", changes);
-      remember(); persist();
-      return "full";
-    } catch (e) { fail(st, e, rec); return "error"; }
-  }
-
   // ipo: a weekly digest (deterministic, cheap). First sight = welcome; then
   // every IPO_DIGEST_MS a "digest" run - only when the week had filings
   // matching the keyword (a no-filings week is a checked, no email).
@@ -704,7 +672,6 @@ export function createMonitorScheduler({ subs, generate, probeDomain, normDomain
     if (p.kind === "ipo") return processIpo(rec, st, opts);
     if (p.kind === "research") return processResearch(rec, st, opts);
     if (p.kind === "insider") return processInsider(rec, st, opts);
-    if (p.kind === "weather") return processWeather(rec, st, opts);
     return "skip";
   }
 

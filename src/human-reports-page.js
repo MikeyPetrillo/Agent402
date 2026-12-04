@@ -286,16 +286,6 @@ ${R["token-brief"] ? `
         ${buyBtn("contractor", "contractor-report", "Get report")}</form>
         <div class="note" style="margin-top:10px;">${sampleLink("contractor-report")}<a href="/tools/contractor-report" style="color:var(--muted);">Sample output + API docs →</a></div>
       </div>` : ""}
-      ${R["climate-risk"] ? `<div class="pcard receipt" data-kind="climate">
-        <div class="k">Site climate risk</div>
-        <h3>How exposed is this place?</h3>
-        <p>One report for a city, town or region: the last 12 months against the 1991-2020 normal with heating and cooling degree days, the 30-day river flood outlook against the river's own return levels, and the 2041-2050 climate model projection. Written by code from the data, no language model.</p>
-        <form class="pcard-form" data-kind="climate" novalidate>${cardField("climate", "City, town or region", "e.g. Cologne")}
-        <div class="gets"><b>What you get:</b> the monthly anomaly and degree-day table, the flood outlook word with return levels, the projected change in highs, hot days and heavy-rain days, and the figures to download.</div>
-        ${cardError("climate")}
-        ${buyBtn("climate", "climate-risk", "Get report")}</form>
-        <div class="note" style="margin-top:10px;"><a href="/tools/climate-risk-report" style="color:var(--muted);">Sample output + API docs →</a></div>
-      </div>` : ""}
       <div class="pcard receipt" data-kind="domain">
         <div class="k">Domain audit</div>
         <h3>Is your domain secure?</h3>

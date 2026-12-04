@@ -547,7 +547,6 @@
     "JUDGE_MAX_STATE_CHARS": "Judge maximum state chars.",
     "HEIC_DECODE": "on decodes HEIC (HEVC-coded) photos for the image tools, image-ocr, barcode-decode and images-to-pdf, when the optional decoder package (libheif-js) is installed; unset or any other value runs no HEVC decoder and a HEIC photo sent to them answers 415 (image-exif reads HEIC EXIF either way).",
     "CONTRACTOR_REPORT": "on offers the federal contractor report (listed, sold by card and served); unset or any other value leaves it unlisted and unsold, and its route answers a free 503.",
-    "WEATHER_CARD_PRODUCTS": "on sells the site climate-risk report on /reports and the weather watch monitor on /monitors by card; unset or any other value leaves both off the storefronts (the climate-risk-report agent tool is listed either way).",
     "KALSHI_TOOLS": "on lists the prediction-market tools that read the Kalshi API; unset or any other value leaves them unlisted and their routes answer a free 503.",
     "LARGE_BODY_INFLIGHT_MAX_MB": "Large body inflight maximum MB.",
     "LATE_SETTLE_FILE": "Late settle file path.",

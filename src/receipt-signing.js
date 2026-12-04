@@ -218,9 +218,13 @@ export function responseDigest(bytes) { return sha256hex(bytes ?? Buffer.alloc(0
 /** The canonical record, keys in a fixed order. `asset` (the token's
  *  address) is present only for a payment in a token whose base units are not
  *  dollars (CASHCAT on Robinhood Chain, src/non-dollar-assets.js), so a
- *  receipt names what moved when priceUsd alone would not; every other
- *  receipt carries exactly the keys it always did. */
-export function buildReceiptRecord({ iss = null, method, path, slug = null, requestSha256, responseSha256, priceUsd = null, rail, network = null, payer = null, settlement = null, replay = false, now = Date.now(), id = null, asset = null }) {
+ *  receipt names what moved when priceUsd alone would not. `payTo` is the
+ *  address the settled payment paid, present only on a rail that has one (a
+ *  wallet payment: never a card, a credits key or Lightning). Both are added
+ *  fields of the version 1 record: a verifier checks the signature over the
+ *  bytes as sent and reads the fields it knows, while every published one
+ *  refuses a record of another version, so RECEIPT_VERSION stays 1. */
+export function buildReceiptRecord({ iss = null, method, path, slug = null, requestSha256, responseSha256, priceUsd = null, rail, network = null, payer = null, settlement = null, replay = false, now = Date.now(), id = null, asset = null, payTo = null }) {
   const price = Number.isFinite(Number(priceUsd)) && priceUsd !== null && priceUsd !== "" ? String(Number(Number(priceUsd).toFixed(8))) : null;
   const rid = id || (settlement
     ? b64u(createHash("sha256").update(`${rail}|${network}|${settlement}|${requestSha256}|${responseSha256}`).digest()).slice(0, 22)
@@ -242,6 +246,7 @@ export function buildReceiptRecord({ iss = null, method, path, slug = null, requ
     settlement: cap(settlement),
     replay: !!replay,
     ...(typeof asset === "string" && asset ? { asset: cap(asset) } : {}),
+    ...(typeof payTo === "string" && payTo ? { payTo: cap(payTo) } : {}),
   };
 }
 
@@ -354,10 +359,10 @@ export const PURCHASE_RAIL = "router-purchase";
  * method and URL paid, the seller's price, the chain and its settlement
  * transaction, the digest of the request sent (requestDigest over the URL
  * paid and the body sent) and of the result as the buyer receives it
- * (JSON.stringify of the answer's `result`). The payer is not named (the
- * router's own wallet). Checked at RECEIPT_VERIFY_PATH like any receipt.
+ * (JSON.stringify of the answer's `result`), and `payTo`, the seller address
+ * paid. The payer is not named (the router's own wallet). Checked at RECEIPT_VERIFY_PATH like any receipt.
  */
-export function createPurchaseReceipt({ iss = null, method, url, slug = null, requestBody = null, result, priceUsd = null, network = null, settlement, now = Date.now() }, signer = receiptKeys().signer) {
+export function createPurchaseReceipt({ iss = null, method, url, slug = null, requestBody = null, result, priceUsd = null, network = null, settlement, payTo = null, now = Date.now() }, signer = receiptKeys().signer) {
   if (!signer) throw new Error("receipt signing is off");
   if (typeof settlement !== "string" || !settlement) throw new Error("a purchase receipt names its settlement transaction");
   const m = String(method || "POST").toUpperCase();
@@ -365,7 +370,7 @@ export function createPurchaseReceipt({ iss = null, method, url, slug = null, re
     iss, method: m, path: url, slug,
     requestSha256: requestDigest(m, url, requestBody),
     responseSha256: responseDigest(Buffer.from(JSON.stringify(result ?? null), "utf8")),
-    priceUsd, rail: PURCHASE_RAIL, network, payer: null, settlement, now,
+    priceUsd, rail: PURCHASE_RAIL, network, payer: null, settlement, now, payTo,
   });
   return signReceipt(record, signer);
 }
@@ -460,7 +465,7 @@ export function subscriptionPeriodStatement({ rail, subscription, product, targe
  * transfer's hash on Tempo). The request digest covers the subscribe call
  * (product, target and subscription), the answer digest the period statement.
  */
-export function createSubscriptionReceipt({ iss = null, rail, network = null, payer = null, subscription, product, target, period = null, settlement, priceUsd, paidAt = Date.now() }, signer = receiptKeys().signer) {
+export function createSubscriptionReceipt({ iss = null, rail, network = null, payer = null, payTo = null, subscription, product, target, period = null, settlement, priceUsd, paidAt = Date.now() }, signer = receiptKeys().signer) {
   const path = SUBSCRIPTION_RECEIPT_PATHS[rail];
   if (!signer || !path || typeof settlement !== "string" || !settlement || typeof subscription !== "string" || !subscription) return null;
   const statement = subscriptionPeriodStatement({ rail, subscription, product, target, period, settlement, priceUsd });
@@ -469,7 +474,7 @@ export function createSubscriptionReceipt({ iss = null, rail, network = null, pa
     iss, method: "POST", path, slug: product,
     requestSha256: requestDigest("POST", path, { product: product ?? null, target: target ?? null, subscription }),
     responseSha256: responseDigest(Buffer.from(statement, "utf8")),
-    priceUsd, rail, network, payer, settlement, replay: false, now: at,
+    priceUsd, rail, network, payer, settlement, replay: false, now: at, payTo,
   });
   const receipt = signReceipt(record, signer);
   if (receipt.length > RECEIPT_MAX_BYTES) return null;
@@ -493,7 +498,7 @@ const TE_TRAILERS_RE = /(?:^|,)\s*trailers\s*(?:;|,|$)/i;
 /**
  * Middleware. Mount before every payment gate (beside answerHeadersGuard).
  * `describe(req, res)` answers the settlement fields of a final settled paid
- * answer ({ rail, network, payer, settlement, priceUsd, slug, replay }) or
+ * answer ({ rail, network, payer, settlement, priceUsd, slug, replay, payTo? }) or
  * null. `onSigned(jws, record, req, res)`, when given, is told of each
  * receipt as it is attached. Never throws into the response: a failure to
  * sign sends the answer without a receipt.
@@ -531,7 +536,7 @@ export function receiptSignerMiddleware({ describe, iss = null, signer = () => r
         iss, method: sentMethod, path: req.path, slug: d.slug,
         requestSha256: requestDigest(sentMethod, `${req.path}${q >= 0 ? url.slice(q) : ""}`, req.body),
         responseSha256: bytesDigest,
-        priceUsd: d.priceUsd, rail: d.rail, network: d.network, payer: d.payer, settlement: d.settlement, replay: d.replay, asset: d.asset ?? null,
+        priceUsd: d.priceUsd, rail: d.rail, network: d.network, payer: d.payer, settlement: d.settlement, replay: d.replay, asset: d.asset ?? null, payTo: d.payTo ?? null,
       });
       const jws = signReceipt(record, s);
       if (jws.length > RECEIPT_MAX_BYTES) return null;

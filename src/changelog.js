@@ -12,7 +12,6 @@ import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
 import { offerSigningEnabled } from "./offer-signing.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
-import { weatherCardProductsEnabled } from "./weather-card-switch.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { heicDecodeEnabled } from "./heic-switch.js";
@@ -30,6 +29,10 @@ import { tempoGasSponsorConfig, chargeSponsorAccount } from "./tempo-charge-spon
 import { settleFirstCopyOn, SETTLE_FIRST_TEXT, SETTLE_FIRST_MARK } from "./settle-first-copy.js";
 import { lifetimeMs as priceWebhookLifetimeMs, maxPerRegistrant as priceWebhookMaxPerRegistrant } from "./price-webhooks.js";
 import { REVISIT_CAP_MS, DAILY_BUDGET, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, REQUEST_LOG_KEEP_MS, revisitIntervalMs, probeShareLabel } from "./seller-load.js";
+
+// An entry about an offer that was removed before any server here sold it: kept
+// as CHANGELOG.md records it, shown nowhere.
+export const noLongerOffered = () => false;
 
 // A timer figure as an entry prints it, read from the module that runs it.
 const mins = (ms) => { const n = Math.round(ms / 60_000); return n === 1 ? "a minute" : `${n} minutes`; };
@@ -156,7 +159,7 @@ const ENTRIES = [
   {
     date: "2026-12-02",
     title: "Site climate report and weather watch",
-    shownWhen: weatherCardProductsEnabled,
+    shownWhen: noLongerOffered,
     items: [
       "Reports: On a server that sets `WEATHER_CARD_PRODUCTS=on`, the site climate risk report is sold by card on /reports, and a weather watch monitor on /monitors reads the forecast once a day and mails a report for each new day that meets the place and rule it was set up with.",
     ],
