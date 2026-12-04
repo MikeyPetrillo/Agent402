@@ -9499,8 +9499,8 @@ app.get("/js/:file", (req, res) => {
 });
 
 // Page media (assets/media/): the /start phone walkthrough, its poster and
-// captions, each made by scripts/build-phone-walkthrough.js from this
-// server's own pages. A closed allowlist like /fixtures/:file; sendFile
+// captions, made by scripts/build-phone-walkthrough.js from this server's own
+// pages (phone-credits.* is filmed on a phone). A closed allowlist like /fixtures/:file; sendFile
 // answers byte ranges, which a phone's video player asks for. The page's
 // URLs carry ?v=<build> (jsSrc's rule): that exact version is immutable.
 const MEDIA_FILES = {
@@ -9508,6 +9508,10 @@ const MEDIA_FILES = {
   "phone-walkthrough.mp4": "video/mp4",
   "phone-walkthrough.jpg": "image/jpeg",
   "phone-walkthrough.vtt": "text/vtt; charset=utf-8",
+  "phone-credits.webm": "video/webm",
+  "phone-credits.mp4": "video/mp4",
+  "phone-credits.jpg": "image/jpeg",
+  "phone-credits.vtt": "text/vtt; charset=utf-8",
 };
 const MEDIA_DIR = fileUrlToPath(new URL("../assets/media/", import.meta.url));
 app.get("/media/:file", (req, res) => {

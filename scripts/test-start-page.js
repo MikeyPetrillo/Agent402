@@ -120,6 +120,9 @@ ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claud
       ok(tag[2] && /<track kind="captions" src="\/media\/phone-walkthrough\.vtt\?v=[^"]+" srclang="en" label="English">/.test(tag[2]) && /type="video\/webm"/.test(tag[2]) && /type="video\/mp4"/.test(tag[2]), "it carries a WebM, an MP4 fallback and an English captions track");
       const dir = join(ROOT, "assets/media");
       ok(["webm", "mp4"].every((f) => existsSync(join(dir, `phone-walkthrough.${f}`)) && statSync(join(dir, `phone-walkthrough.${f}`)).size < 1_000_000) && existsSync(join(dir, "phone-walkthrough.jpg")), "the video files are committed and each under 1 MB");
+      // With credits on, the video that shows buying them, never without.
+      const cv = readFileSync(join(dir, "phone-credits.vtt"), "utf8");
+      ok(/poster="\/media\/phone-credits\.jpg/.test(onHtml) && !onHtml.includes("phone-walkthrough") && !offHtml.includes("phone-credits") && onHtml.includes("The photo in this video is AI-generated.") && ["webm", "mp4", "jpg"].every((f) => statSync(join(dir, `phone-credits.${f}`)).size < 1_000_000) && cv.startsWith("WEBVTT\n"), "with credits on, the page shows the credits video and says its photo is AI-generated");
       const vtt = readFileSync(join(dir, "phone-walkthrough.vtt"), "utf8");
       ok(phoneOff.step.endsWith("then choose Continue, then Confirm and add.") && vtt.includes("then choose Continue, then Confirm and add."), "the phone step and its caption name claude.ai's last button, Confirm and add");
       // No figure in a frame: the recording stays on /start's phone card, every step reads the viewport's text
