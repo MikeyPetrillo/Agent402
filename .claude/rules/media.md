@@ -128,15 +128,17 @@ Loaded when a media, document or worker-pool tool file is read.
   `src/tools/image-headers.js` holds each format to the field its decoder sizes from: one PNG
   IHDR, and it comes first; one JPEG frame header on the marker chain, with the cap also handed
   to the JPEG decoder (`maxResolutionInMP`), which applies it to whichever frame header it acts
-  on; GIF frame 0 inside its screen, read with the omggif copy jimp loads, and its LZW data
-  read once for a code the table does not define yet (the decoder's prefix walk does not come
-  back from one); a minimum code size past 8 is refused (the decoder keeps literals in 8 bits).
+  on; GIF frame 0 inside its screen, checked and decoded by one reader of ours
+  (`src/tools/gif-first-frame.js`: nothing past the first image is read, and a code its table does not
+  define or a minimum code size past 8 is refused).
   `assertInflateWithinDeclared` runs in the worker and bounds the inflate of an interlaced PNG.
   No WebP decoder is installed. The pool's call (`mainThread`) holds its own work to a fixed
-  budget (4,096 TIFF entries and strip rows, a 256 KB GIF, 64 KB of GIF frame data, no per-chunk
-  state for a PNG) and leaves a larger file
+  budget (4,096 TIFF entries and strip rows, a 256 KB GIF, no per-chunk state for a PNG) and leaves a larger file
   to the worker, which runs the whole check before it decodes. `scripts/test-image.js` ends
   with a seeded fuzz of every format (300 mutated files each, about a second).
+- **Image codecs:** the image tools use the Jimp class in `src/tools/image-codecs.js` (`loadJimp`), never
+  `import "jimp"`: it keeps our GIF reader and the jpeg-js codec, since jimp's own JPEG codec (2.2 on)
+  halves color resolution below quality 90. `scripts/test-jimp-zod.js` pins the output bytes.
 - **HEIC:** off unless `HEIC_DECODE=on` and the decoder package is installed (`libheif-js`
   is an optional dependency: `npm ci --omit=optional` leaves the HEVC decoder out, and the
   switch then reads off; the image keeps it, since `--omit=optional` would also drop the

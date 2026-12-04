@@ -6,7 +6,7 @@ import { OFFER_SWEEP_FIRST_MS, OFFER_SWEEP_INTERVAL_MS } from "./mpp-subscriptio
 import { READBACK_FIRST_MS, READBACK_INTERVAL_MS, READBACK_PENDING_INTERVAL_MS } from "./card-refund-readback.js";
 import { DEFAULT_WITHHELD_USER_AGENT_PREFIXES, mppOfferGateEnabled } from "./mpp-offer-gate.js";
 import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
-import { creditsSalesEnabled, creditsConnectorOn } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn } from "./credits-sales.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
@@ -90,8 +90,25 @@ const ENTRIES = [
   },
   {
     date: "2026-12-05",
-    title: "SQL guard",
-    items: ["Tools: `sql-guard` reads a statement with PostgreSQL's own parser, judges what would run, and blocks text that does not parse."],
+    title: "Credits for personal use",
+    shownWhen: creditsPersonalUsOn,
+    items: ["Payments: On a server that sets `CREDITS_PERSONAL_US=on` while it sells credits, buyers in the US with a card issued there can buy credits for personal use."],
+  },
+  {
+    date: "2026-12-05",
+    title: "Weather page",
+    items: [
+      "Site: `/weather` shows what an agent can do with the weather tools, starting with ranking up to 50 sites by weather risk in one call.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Answers with their data",
+    items: [
+      "Tools: When a data source answers without its data, 40 tools, among them `weather-alerts`, `vehicle-recalls`, `wallet-balance` and `whois`, return an uncharged 502 instead of an empty or zero result.",
+      "Tools: `l2-gas-comparison` is not charged when no requested chain answers.",
+      "Tools: `weather-window` names the weather limit that ruled out the most daylight hours, not the night.",
+    ],
   },
   {
     date: "2026-12-05",
@@ -173,6 +190,11 @@ const ENTRIES = [
     items: [
       "Payments: On a server with Lightning payments on, a refund claim also needs `offerProof`, a value from the buyer's own 402: the MPP challenge id, the x402 `extra.refundToken` or the L402 macaroon. The preimage alone claims nothing.",
     ],
+  },
+  {
+    date: "2026-12-04",
+    title: "SQL guard",
+    items: ["Tools: `sql-guard` reads a statement with PostgreSQL's own parser, judges what would run, and blocks text that does not parse."],
   },
   {
     date: "2026-12-04",

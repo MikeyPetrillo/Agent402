@@ -596,7 +596,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
           // One-shot PAYMENT sessions (credit packs, reports) reach the optional
           // hook so a buyer whose success redirect never loaded still gets
           // fulfilled (credits: key minted + emailed) - claim is idempotent.
-          if (s.mode === "payment" && typeof onPaymentSession === "function") { try { await onPaymentSession(s); } catch { /* never fail the webhook on a hook */ } }
+          if (s.mode === "payment" && typeof onPaymentSession === "function") { try { await onPaymentSession(s); } catch (e) { if (e?.retryEvent) stored = false; /* decided on a later delivery; any other failure never fails the webhook */ } }
           if (s.mode === "subscription" && s.subscription) {
             const id = idOf(s.subscription);
             const promo = store.get(id)?.firstPeriodCents != null ? {} : await promoPricesOf(s, id);

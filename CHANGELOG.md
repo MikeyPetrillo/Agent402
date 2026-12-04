@@ -14,10 +14,24 @@ Packages:
 - agent402-mcp 0.20.1, agent402-model-provider 0.8.1 and the adapter packages
   read the token such a server offers.
 
-### 2026-12-05 (SQL guard)
+### 2026-12-05 (Credits for personal use)
+Payments:
+- On a server that sets `CREDITS_PERSONAL_US=on` while it sells credits, buyers
+  in the US with a card issued there can buy credits for personal use.
+
+### 2026-12-05 (Weather page)
+Site:
+- `/weather` shows what an agent can do with the weather tools, starting with
+  ranking up to 50 sites by weather risk in one call.
+
+### 2026-12-05 (Answers with their data)
 Tools:
-- `sql-guard` reads a statement with PostgreSQL's own parser, judges what
-  would run, and blocks text that does not parse.
+- When a data source answers without its data, 40 tools, among them
+  `weather-alerts`, `vehicle-recalls`, `wallet-balance` and `whois`, return an
+  uncharged 502 instead of an empty or zero result.
+- `l2-gas-comparison` is not charged when no requested chain answers.
+- `weather-window` names the weather limit that ruled out the most daylight
+  hours, not the night.
 
 ### 2026-12-05 (Long request paths)
 Server:
@@ -89,6 +103,11 @@ Payments:
 - On a server with Lightning payments on, a refund claim also needs `offerProof`,
   a value from the buyer's own 402: the MPP challenge id, the x402
   `extra.refundToken` or the L402 macaroon. The preimage alone claims nothing.
+
+### 2026-12-04 (SQL guard)
+Tools:
+- `sql-guard` reads a statement with PostgreSQL's own parser, judges what
+  would run, and blocks text that does not parse.
 
 ## v2.25.0 - 2026-12-04
 

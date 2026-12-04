@@ -179,6 +179,7 @@ const DEFAULTS = {
   "src/upstream-deadline.js": { n: 1, cls: "wrapper", note: "deadline helper; callers pass fixed vendor URLs" },
   "src/verify-hint.js": { n: 1, cls: "fixed" },
   "src/wish-classify.js": { n: 2, cls: "fixed" },
+  "src/x-media.js": { n: 2, cls: "fixed", note: "X's media and timeline endpoints, AbortSignal timeout" },
   "src/x402-buyer.js": { n: 1, cls: "input", note: "sellerServesModel: the model list read asserts the URL and pins the connection" },
 };
 

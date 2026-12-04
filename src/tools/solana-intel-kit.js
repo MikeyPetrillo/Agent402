@@ -41,6 +41,7 @@
 // scripts/test-solana-intel-kit.js (stubbed fetch).
 
 import { markUntrusted } from "./provenance.js";
+import { sourceList } from "./source-field.js";
 import { partialFields } from "../partial-answer.js";
 import { createTtlCache } from "./ttl-dedupe.js";
 import { HANDLER_BUDGET_MS, OPTIONAL_READ_FLOOR_MS, budgetOf, budgetSpentError, upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, capOf, currentBudget } from "../upstream-deadline.js";
@@ -1314,7 +1315,7 @@ export const SOLANA_INTEL_TOOLS = [
       const mint = takeMint(i.mint);
       const limit = takeLimit(i.limit, 10, 30);
       const list = await upstreamJson(`${DEXSCREENER}/token-pairs/v1/solana/${mint}`, { label: "DexScreener", step: "token pairs", timeoutMs: DEXSCREENER_MS });
-      const rows = (Array.isArray(list) ? list : []).filter((p) => p?.chainId === "solana").map(shapePair).sort(byLiquidity);
+      const rows = sourceList(list, "The pair index").filter((p) => p?.chainId === "solana").map(shapePair).sort(byLiquidity);
       return {
         mint,
         totalPairs: rows.length,
@@ -1475,8 +1476,8 @@ export const SOLANA_INTEL_TOOLS = [
         wantBoosts ? upstreamJson(`${DEXSCREENER}/token-boosts/top/v1`, { label: "DexScreener", step: "top boosts", timeoutMs: DEXSCREENER_MS, budget }) : Promise.resolve([]),
         wantProfiles ? upstreamJson(`${DEXSCREENER}/token-profiles/latest/v1`, { label: "DexScreener", step: "latest profiles", timeoutMs: DEXSCREENER_MS, budget }) : Promise.resolve([]),
       ]);
-      const bAll = Array.isArray(boosts) ? boosts : [];
-      const pAll = Array.isArray(profiles) ? profiles : [];
+      const bAll = sourceList(boosts, "The boost list");
+      const pAll = sourceList(profiles, "The profile list");
       const bSol = bAll.filter((t) => t?.chainId === "solana");
       const pSol = pAll.filter((t) => t?.chainId === "solana");
       // Computed over every Solana row the index returned, not only the rows

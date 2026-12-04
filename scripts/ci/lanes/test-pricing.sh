@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (107 scripts, one process each)
+# @step 1: Offline suites (108 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -95,6 +95,8 @@ t node scripts/test-followups.js
 t node scripts/test-erase-subject.js
 # Server-side tweet queue: one post per clock hour oldest first, recorded before it is sent (a killed child never re-sends), two processes post once, drops past the window, an
 t node scripts/test-tweet-queue.js
+# Images in the post queue: uploaded before the item is claimed, a missing or refused one holds its post and never the others, a restart or a second container posts once, the operator route and its command (stub X).
+t node scripts/test-tweet-queue-images.js
 # tweet.js media upload: --upload-only honors DRY_RUN=1 and --dry-run (no request at all), a refused STATUS read while a video processes is exit 2 with the status (stub fetch
 t node scripts/test-tweet-cli.js
 # Public reports: buyer toggle by session id, unguessable public id, indexable page, revocable (boots FREE_MODE)

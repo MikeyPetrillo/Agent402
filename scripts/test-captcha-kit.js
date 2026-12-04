@@ -43,6 +43,21 @@ const threw = async (fn) => { try { await fn(); return null; } catch (e) { retur
 ok((await threw(() => verify.handler({ provider: "solvr", secret: "x", token: "y" })))?.statusCode === 400, "unknown provider → 400 (allowlist, no SSRF)");
 ok((await threw(() => verify.handler({ provider: "turnstile", token: "y" })))?.statusCode === 400, "missing secret → 400");
 ok((await threw(() => verify.handler({ provider: "hcaptcha", secret: "x" })))?.statusCode === 400, "missing token → 400");
+// --- captcha-verify: what the provider answered ------------------------------
+{
+  const realFetch = globalThis.fetch;
+  const answer = (status, body) => { globalThis.fetch = async () => new Response(body, { status, headers: { "content-type": "application/json" } }); };
+  const ask = () => verify.handler({ provider: "turnstile", secret: "bad", token: "x" });
+  // Turnstile's live reply to a bad secret.
+  answer(400, '{"error-codes":["invalid-input-secret"],"success":false,"messages":[]}');
+  const v = await ask().catch((e) => e);
+  ok(v.success === false && v.errorCodes?.[0] === "invalid-input-secret", `a 400 that carries a verdict is the verdict (${v.message ?? "answered"})`);
+  for (const [status, body] of [[400, "{}"], [400, "<html>"], [400, '{"success":true}'], [500, '{"success":false}']]) {
+    answer(status, body);
+    ok((await threw(ask))?.statusCode === 502, `HTTP ${status} ${body} is a 502`);
+  }
+  globalThis.fetch = realFetch;
+}
 ok(/turnstile|recaptcha|hcaptcha/.test(verify.discovery.inputSchema.properties.provider.description), "provider allowlist documented");
 
 console.log(`\n${failed ? "FAILED" : "OK"}: ${passed} passed, ${failed} failed`);

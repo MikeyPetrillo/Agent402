@@ -21,6 +21,7 @@
 // Covered by scripts/test-onchain-identity-kit.js (offline + opt-in live).
 
 import { creditAnswers, EAS_ATTRIBUTION } from "../data-attribution.js";
+import { sourceField } from "./source-field.js";
 import { redactSecrets } from "./redact.js";
 import { partialFields } from "../partial-answer.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget, isUpstreamFailure, budgetSpentError } from "../upstream-deadline.js";
@@ -101,7 +102,7 @@ async function gqlFetch(url, query, variables, label) {
     const msg = json.errors.map((e) => e.message).join("; ").slice(0, 240);
     throw bad(`${label} GraphQL errors: ${msg}`, 502);
   }
-  return json.data;
+  return sourceField(json, "data", "object", label);
 }
 
 function pickEasNetwork(value) {
@@ -139,7 +140,7 @@ async function ensBulkResolve({ addresses } = {}) {
       continue;
     }
     const batchRes = await Promise.allSettled(
-      batch.map((a) => fetchJson(`${ENS_API}/resolve/${a}`, "ENS resolver", undefined, "resolve", ENS_READ_MS)),
+      batch.map((a) => fetchJson(`${ENS_API}/resolve/${a}`, "ENS resolver", undefined, "resolve", ENS_READ_MS).then((v) => { sourceField(v, "address", "text", "ENS resolver"); return v; })),
     );
     batch.forEach((addr, idx) => {
       const r = batchRes[idx];

@@ -24,6 +24,7 @@
 //   veo-3.1-lite 4s 720p   40 s   mp4, no audio
 //   recraft-v4.1-flash     2 s    webp 1024x1024 (2026-11-05)
 //   mai-image-2.6-flash   11 s    png  1024x1024 (2026-11-05)
+//   mai-image-2.7-flash   12 s    png  1024x1024 (2026-12-04)
 //
 // Repricing guard: the Image API has no documented `max_price`, so a silent
 // upstream reprice cannot be refused per request the way the chat tiers do.
@@ -173,10 +174,10 @@ export const IMAGE_TIERS = {
     ],
     // Links that join the walk, after the chain, only while the private table
     // holds their own row (tierLinks below); without it the route is the chain
-    // above and nothing else. The successor of the token-priced link: the
-    // public listing gives it the same provider, billing unit and parameters.
-    // Its row is added after a supervised call has measured what it answers
-    // (container, size) and bills, so the row is the switch.
+    // above and nothing else. The successor of the token-priced link: same
+    // provider, billing unit and parameters, and a supervised call with this
+    // request answered the PNG at 1024x1024 the route documents (2026-12-04,
+    // 12 s; 1024 image tokens). The row is the switch.
     rowGated: [
       { model: "microsoft/mai-image-2.7-flash", provider: "azure", params: { aspect_ratio: "1:1" },
         listed: { unit: "token" }, output: "png" },

@@ -1,0 +1,249 @@
+// Personal-use credits for US buyers (CREDITS_PERSONAL_US, off by default):
+// who is offered it, what the buyer reads before paying, a purchase billed
+// outside the US refunded with the reason, the use kept on the key, and the
+// Gemini models such a balance reaches only through Google Cloud. Each rule has
+// a control: the same step on a business key, or with the switch off.
+// Offline: file backend, stubbed Stripe, email and model upstream.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { costsOrStandIn } from "./lib/stand-in-costs.js";
+import "./lib/credits-loose-checks.js"; // wide purchase checks: this suite tests other rules
+import express from "express";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { stripTags } from "./lib/html-text.js";
+
+const TMP = mkdtempSync(join(tmpdir(), "credits-personal-"));
+process.on("exit", () => rmSync(TMP, { recursive: true, force: true }));
+Object.assign(process.env, { OPENROUTER_API_KEY: "test-key", TYPESAFE_API_KEY: "test-key", RESEND_API_KEY: "test-mail", EMAIL_FROM: "a@x.com", EMAIL_STATUS_FILE: join(TMP, "mail.json"), SALES_LEDGER_DB: join(TMP, "sales.db"), CREDITS_SALES: "on" });
+delete process.env.CREDITS_PERSONAL_US; delete process.env.ZEPTOMAIL_TOKEN;
+
+costsOrStandIn("test-credits-personal");
+const { createCredits, CREDIT_PACKS, buyerUseOf } = await import("../src/credits.js");
+const { personalUseOffered, PERSONAL_USE_NOTE, BUSINESS_USE } = await import("../src/credits-sales.js");
+const { creditsPage } = await import("../src/credits-page.js");
+const { termsPage } = await import("../src/terms.js");
+const { privacyPage } = await import("../src/privacy.js");
+const { LLM_GATEWAY_TOOLS } = await import("../src/tools/llm-gateway-kit.js");
+const { judge } = await import("../src/tools/judge-kit.js");
+const { heldToGoogleCloud, runGoogleCloudOnly } = await import("../src/google-cloud-only.js");
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+const same = (a, b, m) => { let e = null; try { assert.deepEqual(a, b); } catch { e = JSON.stringify(a); } ok(e === null, e === null ? m : `${m} (got ${String(e).slice(0, 300)})`); };
+const personal = (on) => { if (on) process.env.CREDITS_PERSONAL_US = "on"; else delete process.env.CREDITS_PERSONAL_US; };
+const B = "https://agent402.tools", PACK = "credits-5", CENTS = CREDIT_PACKS[PACK].cents;
+
+// ---- the model upstream and the mail provider, recorded -----------------------
+const sent = [], mails = [];
+let upstreamStatus = 200;
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  const u = String(url);
+  if (u.startsWith("http://127.0.0.1")) return realFetch(url, init);
+  if (u.includes("resend")) { mails.push(JSON.parse(init.body)); return Response.json({ id: "m" }); }
+  const body = JSON.parse(init.body);
+  sent.push({ url: u, body });
+  if (upstreamStatus !== 200) return Response.json({ error: { code: upstreamStatus, message: "No allowed providers are available for the selected model." } }, { status: upstreamStatus });
+  if (body.stream) return new Response(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "hi" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  return Response.json({ id: "g", model: body.model, choices: [{ index: 0, message: { role: "assistant", content: "hi" }, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 1 } });
+};
+
+// ---- Stripe, stubbed -----------------------------------------------------------
+const creates = [], refunds = [], sessions = {}, cards = {};
+const paid = (id, { country = "US", use = "business", meta = {}, email = `${id}@x.com`, card = "US" } = {}) => {
+  cards[`pi_${id}`] = card;
+  sessions[id] = { id, mode: "payment", payment_status: "paid", payment_intent: `pi_${id}`, customer_details: { email, address: { country, state: "NY", postal_code: "10001" } }, custom_fields: use ? [{ key: "use", dropdown: { value: use } }, { key: "terms", dropdown: { value: "agreed" } }] : [], metadata: { credits_pack: PACK, terms: "t", ...meta } };
+  return id;
+};
+const stripe = {
+  checkout: { sessions: { create: async (a) => { creates.push(a); return { id: "cs_new", url: "https://checkout.stripe.com/c/x" }; }, retrieve: async (id) => sessions[id] } },
+  paymentIntents: { retrieve: async (pi) => { if (cards[pi] === "down") throw new Error("read down"); return { id: pi, latest_charge: { amount: CENTS, amount_refunded: 0, payment_method_details: { card: { fingerprint: `fp_${pi}`, country: cards[pi] } } } }; } },
+  refunds: { create: async (a) => { refunds.push(a); return { id: "re_1", status: "succeeded" }; } },
+};
+const loads = [];
+const cr = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: (l) => loads.push(l) });
+const checkout = async (country) => { await cr.createCheckout(PACK, { email: "a@x.com", country }); return creates.pop(); };
+const usesOf = (c) => c.custom_fields.find((f) => f.key === "use").dropdown.options.map((o) => o.label);
+
+// ---- who is offered personal use ------------------------------------------------
+const off = await checkout("US");
+same(usesOf(off), ["Business or builder use"], "switch off: a US buyer is offered business or builder use only");
+ok(!/18 or older|personal/i.test(JSON.stringify(off)) && off.custom_text.submit.message.includes(`Credits are ${BUSINESS_USE}, are spent`), "...and the checkout names no personal use");
+personal(true);
+for (const c of [null, "CA", "PR", "DE"]) same(await checkout(c), off, `switch on, buyer ${c || "with no proven country"}: the checkout is the one made with the switch off`);
+const on = await checkout("US");
+same(usesOf(on), ["Business or builder use", "Personal use (US only)"], "switch on, buyer in the US: both uses are offered");
+const said = on.custom_text.submit.message;
+ok(/18 or older/.test(said) && said.includes("AI answers can be wrong. Check important ones.") && /in the US, with a card issued there/.test(said) && /issued elsewhere, is refunded in full/.test(said) && /By paying you agree to the Terms of Service/.test(said), "before paying the buyer reads the age, AI and US-billing sentences beside the terms agreement");
+ok(said.length <= 1200 && on.line_items[0].price_data.product_data.description.length <= 1500, `the checkout text fits Stripe's 1,200 characters (${said.length})`);
+process.env.CREDITS_SALES = "off";
+ok(!personalUseOffered("US"), "personal use is never offered while credits are not on sale");
+process.env.CREDITS_SALES = "on";
+
+// ---- the billing country at payment ----------------------------------------------
+const P = await cr.claim(paid("cs_us", { use: "personal" }));
+ok(P.status === "minted" && cr.balance(P.key).use === "personal", "a personal purchase billed in the US issues a personal key");
+const D = await cr.claim(paid("cs_de", { use: "business", country: "DE" }));
+ok(D.status === "minted" && cr.balance(D.key).use === undefined, "control: a business purchase billed in Germany issues a business key");
+const O = await cr.claim(paid("cs_old", { use: null, country: "FR" }));
+ok(O.status === "minted" && buyerUseOf({}) === "business" && buyerUseOf({ consent: { use: null } }) === "business", "control: a purchase with no answer, and an old key, count as business");
+mails.length = 0;
+const before = loads.length;
+const C = await cr.claim(paid("cs_ca", { use: "personal", country: "CA" }));
+ok(C.status === "not_completed" && C.reason === "personal_us_only" && C.refunded === true && /US billing address/.test(C.error) && !C.key && loads.length === before, "a personal purchase billed outside the US issues nothing and says why");
+same(refunds.map((r) => [r.payment_intent, r.amount]), [["pi_cs_ca", undefined]], "...and is refunded in full, once");
+ok(mails.length === 1 && /card issued in the US/.test(JSON.stringify(mails[0])) && /refunded in full/.test(JSON.stringify(mails[0])), "...and the reason is emailed");
+const C2 = await cr.claim("cs_ca");
+ok(C2.reason === "personal_us_only" && refunds.length === 1 && mails.length === 1, "a second claim answers the same and refunds nothing more");
+const N = await cr.claim(paid("cs_none", { use: "personal", country: "" }));
+ok(N.reason === "personal_us_only" && refunds.length === 2, "a personal purchase with no billing country is refunded too");
+
+const F = await cr.claim(paid("cs_fcard", { use: "personal", card: "GB" }));
+ok(F.reason === "personal_us_only" && F.refunded && refunds.length === 3 && !F.key, "a US billing address with a card issued elsewhere is refunded and issues nothing");
+const FB = await cr.claim(paid("cs_fbiz", { card: "GB" }));
+ok(FB.status === "minted", "control: a business purchase with that card issues its key");
+paid("cs_down", { use: "personal", card: "down" });
+let threw = null; try { await cr.claim("cs_down"); } catch (e) { threw = e; }
+ok(threw?.statusCode === 503 && refunds.length === 3, "a card that cannot be read decides nothing: no refund, no key");
+{
+  // The payment webhook, for a buyer who closed the page: not acknowledged, so Stripe delivers it again.
+  const { createStripeSubscriptions } = await import("../src/stripe-subscriptions.js");
+  process.env.STRIPE_WEBHOOK_SECRET = "whsec_t";
+  let fails = null;
+  const subs = createStripeSubscriptions({ stripe: { webhooks: { constructEvent: (raw) => JSON.parse(raw) } }, baseUrl: B, storePath: join(TMP, "subs.json"), onPaymentSession: (s) => { if (fails) throw fails; return cr.claim(s.id); } });
+  const deliver = (id, s) => subs.handleWebhook(JSON.stringify({ id, type: "checkout.session.completed", created: 1, data: { object: sessions[s] } }), "sig").then(() => "ok", (e) => e.statusCode);
+  ok((await deliver("evt_1", "cs_down")) === 503, "...and the payment webhook asks to be delivered again");
+  cards.pi_cs_down = "US";
+  ok((await deliver("evt_1", "cs_down")) === "ok" && (await cr.claim("cs_down")).status === "claimed", "...and that delivery issues the key");
+  fails = new Error("any other failure");
+  ok((await deliver("evt_2", "cs_us")) === "ok", "control: any other hook failure is acknowledged, as before");
+}
+
+// ---- top-ups keep the use the key was bought for ----------------------------------
+const topup = async (keyId, email, country) => { try { await cr.createTopupCheckout(keyId, email, PACK, { country }); return creates.pop(); } catch (e) { return e; } };
+same(usesOf(await topup(P.keyId, "cs_us@x.com", "US")), ["Personal use (US only)"], "a personal balance is topped up as personal use");
+ok((await topup(P.keyId, "cs_us@x.com", "CA")).statusCode === 400, "...not from outside the US, before any payment");
+const bizTop = await topup(D.keyId, "cs_de@x.com", "US");
+same(usesOf(bizTop), ["Business or builder use"], "control: a business balance is topped up as business use");
+personal(false);
+same(await topup(D.keyId, "cs_de@x.com", "US"), bizTop, "control: ...with the same checkout when the switch is off");
+ok((await topup(P.keyId, "cs_us@x.com", "US")).statusCode === 400, "switch off: a personal balance takes no top-up");
+personal(true);
+const T = await cr.claim(paid("cs_t1", { use: "personal", country: "CA", email: "cs_us@x.com", meta: { credits_topup: P.keyId, credits_account: "cs_us@x.com" } }));
+ok(T.reason === "personal_us_only" && T.refunded && cr.balance(P.key).balanceUsd === CENTS / 100, "a personal top-up billed outside the US is refunded and adds nothing");
+const TF = await cr.claim(paid("cs_t3", { card: "GB", email: "cs_us@x.com", meta: { credits_topup: P.keyId, credits_account: "cs_us@x.com" } }));
+ok(TF.reason === "personal_us_only" && TF.refunded && cr.balance(P.key).balanceUsd === CENTS / 100, "...and so is one paid with a card issued elsewhere");
+const T2 = await cr.claim(paid("cs_t2", { country: "FR", email: "cs_de@x.com", meta: { credits_topup: D.keyId, credits_account: "cs_de@x.com" } }));
+ok(T2.status === "topped_up", "control: a business top-up billed in France lands");
+
+// ---- the key keeps its use; the operator counts accounts, no names ----------------
+const rotated = await cr.issueNewKey(P.keyId, "cs_us@x.com");
+ok(rotated.status === "issued" && cr.balance(rotated.key).use === "personal", "a new key for the balance keeps the use");
+ok((await cr.balancesForEmail("cs_us@x.com"))[0].use === "personal" && (await cr.balancesForEmail("cs_de@x.com"))[0].use === undefined, "the account's balances name the use");
+await cr.claim(paid("cs_us2", { use: "personal", email: "CS_US@x.com" }));
+const st = cr.status();
+ok(st.personalAccounts === 2 && !JSON.stringify(st).includes("@"), "the operator view counts personal accounts (three keys on two emails are two) and names nobody");
+
+// ---- Gemini models, through the real gate and the real chat handler ----------------
+const chat = LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-chat");
+const grants = { g: null };
+const app = express();
+app.use(express.json());
+app.use(cr.gate(() => ({ priceUsd: 0.02, slug: "v1-chat" }), { grantOf: (req) => (req.headers["x-grant"] ? grants.g : null) }));
+app.post("/judge", async (req, res) => { try { res.json(await judge(req.body)); } catch (e) { res.status(e.statusCode || 500).json({ error: e.message }); } });
+app.post("/chat", async (req, res) => {
+  try { const out = await chat.handler(req.body, req); if (out?.__sse) return void await out.__sse(res); res.json(out); }
+  catch (e) { if (!res.headersSent) res.status(e.statusCode || 500).json({ error: e.message }); }
+});
+const srv = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
+const call = async (headers, body, path = "/chat") => {
+  sent.length = 0;
+  const r = await realFetch(`http://127.0.0.1:${srv.address().port}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  return { status: r.status, text: await r.text(), bodies: sent.map((s) => s.body) };
+};
+const GEMINI = "google/gemini-3.5-flash-lite";
+const ask = (model = GEMINI, more = {}) => ({ model, max_tokens: 50, messages: [{ role: "user", content: "hi" }], ...more });
+const mine = { authorization: `Bearer ${rotated.key}` }, biz = { authorization: `Bearer ${D.key}` };
+const only = (r) => r.bodies.map((b) => JSON.stringify(b.provider?.only ?? null)).join();
+const CLOUD = '["google-vertex"]';
+let r = await call(mine, ask());
+ok(r.status === 200 && r.bodies.length === 1 && only(r) === CLOUD && r.bodies[0].service_tier === undefined, `a personal key's Gemini call names Google Cloud only (${r.status} ${only(r)})`);
+r = await call(mine, ask(GEMINI, { stream: true }));
+ok(r.status === 200 && only(r) === CLOUD, "...streamed too");
+grants.g = { id: "g1", keyId: P.keyId, capUsd: 5 };
+r = await call({ "x-grant": "1" }, ask());
+ok(r.status === 200 && only(r) === CLOUD, "...and from an app connected to the balance (the connector's grant)");
+r = await call(biz, ask());
+ok(r.status === 200 && only(r) === "null" && r.bodies[0].service_tier === "flex", "control: a business key's Gemini call is sent as before");
+r = await call(mine, ask("openai/gpt-6-luna"));
+ok(r.status === 200 && only(r) === "null", "control: another company's model on a personal key is sent as before");
+// Google Cloud has no endpoint for the request: refused, never sent elsewhere, uncharged.
+const balance = () => cr.balance(rotated.key).balanceUsd;
+const had = balance();
+upstreamStatus = 404;
+r = await call(mine, ask(GEMINI, { model_fallback: false }));
+ok(r.status === 503 && /only through Google Cloud/.test(r.text) && r.bodies.filter((b) => /gemini/.test(b.model)).every((b) => b.provider.only.join() === "google-vertex"), `a Gemini call Google Cloud cannot take is refused with the reason (${r.status} ${r.text.slice(0, 120)})`);
+ok(balance() === had, "...and nothing is charged");
+upstreamStatus = 200;
+const q = { state: "x", questions: { a: { type: "noul", instructions: "ok?" } } };
+r = await call(mine, { ...q, model: "gemini-decision-1" }, "/judge");
+ok(r.status === 503 && /only through Google Cloud/.test(r.text) && r.bodies.length === 0 && balance() === had, `the Gemini decisions model, which Google Cloud does not serve, is refused unsent (${r.status} ${r.text.slice(0, 100)})`);
+r = await call(biz, { ...q, model: "gemini-decision-1" }, "/judge");
+ok(r.bodies[0]?.model === "google/gemini-decision-1", "control: a business key's call is sent to it");
+srv.close();
+
+// ---- the decide service, which calls a Gemini model of its own ------------------------
+{
+  Object.assign(process.env, { DECIDE_SERVICE_URL: "http://127.0.0.1:1", DECIDE_INTERNAL_TOKEN: "t".repeat(32) });
+  const { callService } = await import("../src/tools/decide-kit.js");
+  const { decide, state } = await import("../services/decide/server.js");
+  const { makeLlm } = await import("../services/decide/llm.js");
+  const { decideConfig } = await import("../src/decide/config.js");
+  state.loadedRows = 1;
+  state.llm = makeLlm({ apiKey: "k", models: [decideConfig().model] });
+  state.jev = { judge: async () => null, choose: async () => null, checkParams: async () => null };
+  // What the main app sends is what the service is asked, as in production: the
+  // service is another process, so it runs outside the caller's own scope.
+  const { AsyncLocalStorage } = await import("node:async_hooks");
+  const elsewhere = AsyncLocalStorage.snapshot();
+  const plan = async (task) => {
+    sent.length = 0;
+    await callService("/internal/decide", { task, depth: "plan", deadlineAt: Date.now() + 8000 }, { fetchImpl: async (_u, i) => { await elsewhere(() => decide(JSON.parse(i.body)).catch(() => null)); return Response.json({}); } });
+    return sent.filter((s) => /gemini/.test(s.body.model || "")).map((s) => s.body.provider?.only?.join() ?? null);
+  };
+  const held = await runGoogleCloudOnly(() => plan("resolve an ENS name"));
+  ok(held.length > 0 && held.every((p) => p === "google-vertex"), `decide, personal key: the planning model is asked through Google Cloud only (${held.join()})`);
+  const free = await plan("look up a domain owner");
+  ok(free.length > 0 && free.every((p) => p === null), `control: any other caller's plan is asked as before (${free.length} call(s))`);
+}
+same(runGoogleCloudOnly(() => heldToGoogleCloud({ model: GEMINI, provider: { only: ["google-vertex/global", "google-ai-studio"], order: ["google-ai-studio"], max_price: 1 } })).provider, { max_price: 1, only: ["google-vertex/global"] }, "a call's own provider list keeps only its Google Cloud entries, and its price cap");
+
+// ---- the pages ---------------------------------------------------------------------
+const text = (h) => stripTags(h).replace(/\s+/g, " ");
+const pages = () => [creditsPage(B, true, {}), termsPage(B), privacyPage(B)].map(text);
+const [cOn, tOn, pOn] = pages();
+personal(false);
+const [cOff, tOff, pOff] = pages();
+ok(cOn.includes(PERSONAL_USE_NOTE) && cOn.includes(`${BUSINESS_USE}, or for personal use in the US`), "/credits says who may buy for personal use");
+ok(/For 30 days after a personal-use purchase you can ask for a full refund of the unused balance to the card that paid/.test(tOn) && /buyers in the United States, with a card issued there, who are 18 or older/.test(tOn) && !/by check/.test(tOn), "/terms states the refund to the card that paid, the US card and the age");
+ok(/use \(business or personal\) and terms questions/.test(pOn), "/privacy says which answer is kept");
+ok(![cOff, tOff].some((t) => /personal use|personal-use/i.test(t)) && /business-use and terms questions/.test(pOff), "control: none of it is there with the switch off");
+// The refund the terms state, from the code that makes it.
+refunds.length = 0;
+const back = await cr.requestRefund(rotated.key);
+ok(["refunded", "pending"].includes(back.status) && refunds.length >= 1, `a personal balance is refunded on request (${back.status})`);
+
+// ---- sales by state ------------------------------------------------------------------
+const sl = await import("../src/sales-ledger.js");
+const sale = (o) => sl.recordSale({ network: "stripe", payer: null, tx: null, buyerCountry: "US", buyerRegion: "US-NY", ...o });
+sale({ slug: "credits:credits-5", priceUsd: 5, rail: "card-prepaid", tx: "pi_s1" });
+sale({ slug: "whois", priceUsd: 0.01, rail: "credits" });
+sale({ slug: "whois", priceUsd: 0.02, rail: "credits" });
+sale({ slug: "whois", priceUsd: 0.02, rail: "credits", buyerCountry: "DE", buyerRegion: "DE-BY" });
+await new Promise((res) => setTimeout(res, 200));
+same(sl.creditsSalesByState().map((x) => ({ ...x })), [{ year: String(new Date().getUTCFullYear()), state: "NY", packs: 1, packsUsd: 5, calls: 2, callsUsd: 0.03 }], "credits sales are counted by US state and year, packs and calls apart");
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

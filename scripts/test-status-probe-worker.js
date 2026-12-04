@@ -840,12 +840,12 @@ for (const [name, over, detail] of failCases) {
     assert.deepEqual(r.opened, ["Scheduled check needs review: buyer-wallet"]);
   });
 
-  // The server tweet queue (src/tweet-queue.js) publishes one word. Four words
+  // The server tweet queue (src/tweet-queue.js) publishes one word. Six words
   // page, ok and off close, and retrying (a post waiting for its one retry) or
   // an unrecognised word does neither.
   const TQ = "Scheduled check needs review: post-queue";
   await acheck("each tweet-queue word maps to page, clear or quiet", async () => {
-    for (const w of ["halted", "no_credentials", "refused", "in_doubt"]) assert.equal(judge(withGateway({ tweetQueue: { status: w } }))[TQ], "bad", w);
+    for (const w of ["halted", "no_credentials", "refused", "held", "lost", "in_doubt"]) assert.equal(judge(withGateway({ tweetQueue: { status: w } }))[TQ], "bad", w);
     for (const w of ["ok", "off"]) assert.equal(judge(withGateway({ tweetQueue: { status: w } }))[TQ], "good", w);
     for (const w of ["retrying", "unknown", "something-new"]) assert.equal(judge(withGateway({ tweetQueue: { status: w } }))[TQ], "quiet", w);
     assert.equal(judge(HEALTHY)[TQ], "quiet", "a gateway without the field (an older build) changes nothing");

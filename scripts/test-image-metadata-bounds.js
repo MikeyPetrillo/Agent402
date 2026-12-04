@@ -16,9 +16,9 @@
 //   node scripts/test-image-metadata-bounds.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
+import { gifFile } from "./lib/gif-file.js";
 
 const MB = 1024 * 1024;
 const chunk = (type, data) => {
@@ -48,11 +48,7 @@ function animation(side) {
   return [chunk("acTL", actl), chunk("fcTL", fctl), chunk("fdAT", Buffer.concat([seq, zlib.deflateSync(Buffer.alloc(1000))]))];
 }
 function gif(side, frames) {
-  const viaJimp = createRequire(createRequire(import.meta.url).resolve("jimp"));
-  const { GifWriter } = createRequire(viaJimp.resolve("@jimp/js-gif"))("omggif");
-  const out = Buffer.alloc(4 * MB), w = new GifWriter(out, side, side, { palette: [0, 0xffffff] });
-  w.addFrame(0, 0, side, side, new Uint8Array(side * side));
-  const one = out.subarray(0, w.end()), head = 13 + 6; // header, two-color table
+  const one = gifFile(side, side, { palette: [0, 0xffffff] }, [[0, 0, side, side, 0]]), head = 13 + 6; // header, two-color table
   return Buffer.concat([one.subarray(0, head), ...Array(frames).fill(one.subarray(head, one.length - 1)), Buffer.from([0x3b])]);
 }
 

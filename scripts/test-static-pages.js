@@ -66,6 +66,7 @@ const PAGES = [
   { path: "/agentic-finance", titleSubstr: "Agentic Finance" },
   { path: "/docs",         titleSubstr: "Docs" },
   { path: "/x402-test",    titleSubstr: "Test your x402 client" },
+  { path: "/weather",     titleSubstr: "Weather tools" },
   { path: "/markets",     titleSubstr: "market data" },
   { path: "/security",    titleSubstr: "Security" },
   { path: "/trust",       titleSubstr: "Trust" },

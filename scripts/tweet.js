@@ -31,6 +31,7 @@
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { X_TWEETS_URL, pct, oauthHeader, xCredentialsFromEnv } from "../src/x-oauth.js";
+import { X_MEDIA_V1_URL, uploadXImage } from "../src/x-media.js";
 
 const API_URL = X_TWEETS_URL;
 
@@ -78,27 +79,18 @@ function resolveText(args) {
 // body params in as well.
 const authHeader = (method, url, bodyParams = {}) => oauthHeader(method, url, CREDS, bodyParams);
 
-// Upload an image via the v1.1 media endpoint (form-encoded base64 — the same
-// signed-form pattern as profile-image updates); returns a media_id string for
-// attaching to the v2 tweet.
+// Upload an image through the uploader the server's post queue uses
+// (src/x-media.js); returns a media id for attaching to the v2 tweet.
 async function uploadMedia(path) {
-  const MEDIA_URL = "https://upload.twitter.com/1.1/media/upload.json";
-  const media_data = readFileSync(path).toString("base64");
-  const res = await fetch(MEDIA_URL, {
-    method: "POST",
-    headers: {
-      Authorization: authHeader("POST", MEDIA_URL, { media_data }),
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: `media_data=${pct(media_data)}`,
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok || !json.media_id_string) {
-    console.error(`media upload ${res.status}:`, JSON.stringify(json).slice(0, 300));
+  const ext = extname(path).toLowerCase();
+  const r = await uploadXImage(readFileSync(path), { creds: CREDS, type: IMAGE_TYPES[ext] || "", category: ext === ".gif" ? "tweet_gif" : "tweet_image" });
+  if (!r.ok) {
+    console.error(`media upload ${r.status ?? r.cls}:`, JSON.stringify(r.body ?? {}).slice(0, 300));
     process.exit(2);
   }
-  return json.media_id_string;
+  return r.mediaId;
 }
+const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 
 // A video goes up in chunks (INIT, APPEND per 4 MB segment, FINALIZE), then
 // STATUS is read until X finishes processing it. The APPEND body is multipart,
@@ -106,7 +98,7 @@ async function uploadMedia(path) {
 // and sign their body like the image upload above.
 const VIDEO_TYPES = { ".mp4": "video/mp4", ".mov": "video/quicktime" };
 async function uploadVideo(path, mediaType) {
-  const MEDIA_URL = "https://upload.twitter.com/1.1/media/upload.json";
+  const MEDIA_URL = X_MEDIA_V1_URL;
   const bytes = readFileSync(path);
   const form = async (params) => {
     const res = await fetch(MEDIA_URL, {

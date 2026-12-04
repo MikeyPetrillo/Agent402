@@ -23,6 +23,7 @@
 // use the same assertPublicUrl + native fetch pattern as finance-kit for
 // consistency and to keep the per-host UA option open.
 import { assertPublicUrl } from "./fetch-guard.js";
+import { sourceField } from "./source-field.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget } from "../upstream-deadline.js";
 const CRYPTO_READ_MS = 10_000;
 const CRYPTO_RETRY_READ_MS = 12_000;
@@ -675,7 +676,7 @@ export const CRYPTO_TOOLS = [
       await currencyGate(currency);
       const url = `${cgBase()}/coins/${encodeURIComponent(id)}/market_chart?vs_currency=${encodeURIComponent(currency)}&days=${encodeURIComponent(daysRaw)}`;
       const data = await jsonGet(url);
-      const prices = Array.isArray(data?.prices) ? data.prices : [];
+      const prices = sourceField(data, "prices", "list", "The market data source");
       // The answer is statistics computed from the series (crypto-markets-kit
       // lookbackAnswer); no price, market cap or volume of the series is in it.
       const col = (rows) => (Array.isArray(rows) ? rows.map((r) => r?.[1]) : null);
@@ -713,7 +714,7 @@ export const CRYPTO_TOOLS = [
     },
     handler: async () => {
       const data = await jsonGet(`${cgBase()}/search/trending`);
-      const items = Array.isArray(data?.coins) ? data.coins : [];
+      const items = sourceField(data, "coins", "list", "The market data source");
       const moves = [];
       const coins = items.map((entry, idx) => {
         const c = entry?.item ?? {};

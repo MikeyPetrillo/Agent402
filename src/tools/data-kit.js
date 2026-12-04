@@ -15,6 +15,7 @@
 // All keyless. Network tools are wallet-only (country-info is pure CPU and
 // PoW-eligible); covered by scripts/test-data-kit.js.
 import { readFileSync } from "node:fs";
+import { sourceField } from "./source-field.js";
 import { safeFetch } from "./fetch-guard.js";
 import { markEndsAtCeiling, ceilingPassed } from "../run-ceiling.js";
 import { ratesUrl, latestShape, isUnknownCurrency, ECB_FX_SOURCE, fxSourceUnavailable, ecbRateBasis } from "./frankfurter.js";
@@ -33,14 +34,14 @@ function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
 
-async function getJson(url, { allowEmpty = false, userAgent } = {}) {
+async function getJson(url, { allowEmpty = false, userAgent, errorBodyMaxBytes = 0 } = {}) {
   let html;
   // Retry once on upstream 5xx/timeout — community-run upstreams
   // intermittently flap on the first attempt then succeed immediately. Same
   // convention as gov-kit/finance-kit getJson.
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      ({ html } = await safeFetch(url, { maxBytes: 3 * 1024 * 1024, ownUpstream: true, ...(userAgent ? { userAgent } : {}) }));
+      ({ html } = await safeFetch(url, { maxBytes: 3 * 1024 * 1024, ownUpstream: true, errorBodyMaxBytes, ...(userAgent ? { userAgent } : {}) }));
       break;
     } catch (e) {
       // No second attempt once a run's ceiling has passed (src/run-ceiling.js; never on a direct route).
@@ -139,7 +140,14 @@ export const DATA_TOOLS = [
       }
       let j;
       try {
-        j = await getJson(url, { userAgent: DATA_UA });
+        j = await getJson(url, { userAgent: DATA_UA, errorBodyMaxBytes: 2048 }).catch((err) => {
+          // An unknown product is a 404 whose body says `status: 0`: an answer.
+          let body = null;
+          if (err?.upstreamStatus === 404) try { body = JSON.parse(err.upstreamBody); } catch { /* not its answer */ }
+          if (body?.status === 0) return body;
+          throw err;
+        });
+        sourceField(j, "status", "value", "Open Food Facts");
       } catch (e) {
         return serveStaleOrThrow(BARCODE_CACHE, code, "barcode-lookup", e);
       }

@@ -30,6 +30,7 @@
 // Covered by scripts/test-nft-market-kit.js (offline + opt-in live).
 
 import { redactSecrets } from "./redact.js";
+import { sourceField } from "./source-field.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 
 // DEADLINES (src/upstream-deadline.js): one read per handler, under its own
@@ -110,6 +111,7 @@ async function nftCollection({ contract, network } = {}) {
   const c = takeAddress(contract, "contract");
   const net = pickNetwork(network);
   const json = await alchemyGet(net.name, "getContractMetadata", { contractAddress: c }, "Alchemy NFT");
+  sourceField(json, "address", "text", "The NFT source");
   const meta = json.openSeaMetadata || {};
   return {
     contract: c,
