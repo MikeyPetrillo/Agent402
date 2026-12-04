@@ -47,6 +47,7 @@ import { notChargedHere } from "../not-charged.js";
 // Its own string and robots.txt product token (RFC 9309), from the one list
 // of our User-Agents (src/user-agents.js).
 import { SITE_CRAWL_UA, SITE_CRAWL_TOKEN } from "../user-agents.js";
+import { sitemapTexts, sitemapsDeclared } from "./sitemap-scan.js";
 import { noteHostRequest } from "../seller-load.js"; // the request log /crawler describes
 export const CRAWL_USER_AGENT = SITE_CRAWL_UA;
 const ROBOTS_UA_PRODUCT = SITE_CRAWL_TOKEN;
@@ -356,7 +357,7 @@ async function budgetedFetch(startUrl, budget, { hostPolicy, maxBytes, accept = 
 // Parsers (pure)
 // ---------------------------------------------------------------------------
 export function sitemapDeclarations(robotsText) {
-  return [...String(robotsText || "").matchAll(/^\s*sitemap\s*:\s*(\S+)/gim)].map((m) => m[1]).slice(0, 50);
+  return sitemapsDeclared(robotsText, 50);
 }
 
 // Returns { index: boolean, locs: string[] } from sitemap XML, or a plain-text
@@ -366,11 +367,10 @@ export function parseSitemap(text) {
   if (/<(urlset|sitemapindex)[\s>]/i.test(s)) {
     const index = /<sitemapindex[\s>]/i.test(s);
     const locs = [];
-    for (const m of s.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/gi)) {
+    for (const loc of sitemapTexts(s, "loc", 5000)) {
       // ONE pass: decoding &amp; first would turn "&amp;lt;" into "<" (the
       // classic double-unescape), so every entity is replaced in a single scan.
-      locs.push(m[1].replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" }[e])));
-      if (locs.length >= 5000) break;
+      locs.push(loc.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" }[e])));
     }
     return { index, locs };
   }
@@ -378,8 +378,9 @@ export function parseSitemap(text) {
   return { index: false, locs: lines };
 }
 
-const HREF_RE = /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
-const BASE_RE = /<base\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+// A tag ends at the next "<".
+const HREF_RE = /<a\b[^<>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+const BASE_RE = /<base\b[^<>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
 
 // Absolute, normalized, deduped http(s) links from an HTML document, in
 // document order. Regex-based on purpose: cheap enough for site-map's single
