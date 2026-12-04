@@ -1,4 +1,4 @@
-// Browser measurement kit: two tools on the shared headless Chromium pool in
+// Browser measurement kit: three tools on the shared headless Chromium pool in
 // render.js (same admission control, exec deadline and slot accounting as
 // render and screenshot). Deterministic code: no model, no outside API, no key.
 //
@@ -14,13 +14,16 @@
 //                adds a frame check: per-frame similarity and changed regions
 //                (src/tools/frame-diff.js).
 //
-// Both are wallet-only: neither is on the free-tier allowlist (src/free-tier.js).
+//   page-images  every image a page shows, galleries included (page-images.js).
+//
+// All are wallet-only: none is on the free-tier allowlist (src/free-tier.js).
 // This module imports only render.js, the fetch guard and pure helpers, so the
 // secretless worker (worker/server.js) runs these handlers unchanged.
 import {
   measurePageSpeed, renderHtmlFrames,
   PAGE_SPEED_DEVICES, PAGE_SPEED_MEASUREMENT, HTML_FRAMES_LIMITS,
 } from "./render.js";
+import { PAGE_IMAGES_TOOL } from "./page-images.js";
 import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { assertPngWithin, compareStills, decodePng, FRAME_DIFF } from "./frame-diff.js";
@@ -482,4 +485,5 @@ export const BROWSER_MEASURE_TOOLS = [
       return attachFrameCheck(result, baselineByT, { width, height, source: "baseline", baselineInfo: { baselineStills: compare.baseline.length } });
     },
   },
+  PAGE_IMAGES_TOOL,
 ];

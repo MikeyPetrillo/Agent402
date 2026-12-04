@@ -39,6 +39,7 @@ export const METERED_SLUGS = new Set([
   // Calls the v1-chat gateway handler in-process — same OpenRouter key dependency.
   "pdf-summarize",
   "second-opinion", // second-opinion-kit.js: several models per call, same OpenRouter key
+  "image-describe", // image-describe-kit.js: the same in-process v1-chat call, one per picture
   "summarize", // summarize-kit.js: the same in-process v1-chat call, on a page or a text
   // research-deep composites — fan out to grounded search + rerank + synthesis
   // over OpenRouter (503 without OPENROUTER_API_KEY), same key dependency.

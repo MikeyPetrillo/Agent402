@@ -62,6 +62,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 |---|---|---|
 | [**seo-audit**](https://agent402.tools/skills/seo-audit) | $0.008 | Can search engines and AI crawlers index this page? Reachability, TLS, robots, sitemap, meta/OG, link graph. |
 | [**page-audit**](https://agent402.tools/skills/page-audit) | $0.007 | Full page SEO + security audit: content, metadata, HTTP headers, robots policy, and sitemap health. |
+| [**room-types**](https://agent402.tools/skills/room-types) | $0.018 | Which room types have what? One row per type from a hotel or rental page, "not listed" where it is silent, and one question asked of its photos. |
 | [**competitor-scan**](https://agent402.tools/skills/competitor-scan) | $0.006 | What's a competitor running? Tech stack, HTTP headers, WHOIS, and page metadata in one call. |
 | [**status-snapshot**](https://agent402.tools/skills/status-snapshot) | $0.007 | "Is this site healthy, addressable, and crawlable - right now?" DNS → HTTP → headers → TLS → robots. |
 

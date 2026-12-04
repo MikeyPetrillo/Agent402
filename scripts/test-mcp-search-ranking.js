@@ -60,6 +60,9 @@ async function rpc(method, params) {
 const TOP1 = [
   ["qr code",                       "qr"],
   // A page or a text goes to summarize; a PDF still goes to pdf-summarize.
+  ["what is in this photo",         "image-describe"],
+  ["is there a cat in this picture", "image-describe"],
+  ["image understanding",           "image-describe"],
   ["summarize a news article about renewable energy", "summarize"],
   ["summarize a web page url",      "summarize"],
   ["summarize text",                "summarize"],

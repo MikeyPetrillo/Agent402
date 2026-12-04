@@ -212,6 +212,7 @@ const COMPOSERS = {
   "src/tools/redact-chat-kit.js": { n: 2, fixedSum: "/api/redact plus the v1-chat tier" },
   "src/tools/pdf-summarize-kit.js": { n: 1, fixedSum: "the PDF read plus the v1-chat tier" },
   "src/tools/summarize-kit.js": { n: 2, fixedSum: "its own list price: the page read plus the v1-chat tier" },
+  "src/tools/image-describe-kit.js": { n: 2, ownsCharge: /setActualCharge\(out, usd\(out\.answered\), req, \{ credits: true \}\)/ }, // charges the pictures it answered
   "src/tools/dub-kit.js": { n: 1, fixedSum: "the translate tier plus the speech tier's quote (speech reports a figure only under METERED_MEDIA)" },
   "src/tools/skill-runner.js": { n: 1, fixedSum: "a pack's generated price over its steps (scripts/pack-prices.js)" },
 };

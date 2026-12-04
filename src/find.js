@@ -189,6 +189,13 @@ const OPENING_STRONG_SCORE = 12;
 const OPENING_LEAD = 1.2;
 const OPENING_CLEAR_SCORE = 30;
 
+// The words a picture question asks about that another tool reads: its printed
+// text, its codes, its colors, its file data.
+const OTHER_PICTURE_READS = /\b(?:text|words|ocr|qr|barcodes?|colou?rs?|exif|metadata|gps)\b/;
+const PICTURE_QUESTION = /^\s*(?:what|is|are|does|do|how many|which|can you see|describe|tell me)\b.{0,120}\b(?:in|on|about) (?:this|that|the|my|an?|these|those) (?:photos?|pictures?|images?|pics?)\b/;
+/** True when a task asks a question about a picture, or for image understanding by name. */
+export const picturesAsked = (ql) => /\b(?:image|photo|picture|visual) understanding\b/.test(ql) || (PICTURE_QUESTION.test(ql) && !OTHER_PICTURE_READS.test(ql));
+
 /**
  * Append curated front-door tags for web-search / answer / news phrasing.
  * Shared by /api/find and the hosted MCP search_tools lexical scorer so both
@@ -203,6 +210,12 @@ const OPENING_CLEAR_SCORE = 30;
  */
 export function applyFrontDoorTerms(terms, q, { opening = true } = {}) {
   const ql = String(q || "").toLowerCase();
+  // A question about a picture ("what is in this photo", "is there a dog in
+  // this picture") is image understanding, not a web question.
+  if (picturesAsked(ql)) {
+    if (!terms.includes("image-describe")) terms.push("image-describe");
+    return null;
+  }
   // Web search: "search the web", "google X", "look up online", "web search for".
   // "google" or "bing" before one of its own products ("google maps places",
   // "bing maps") names that product, not a web search.

@@ -729,6 +729,7 @@ ${flatTiersLine()}
 - [/crypto-history-stats-api](${baseUrl}/crypto-history-stats-api): a coin's past year as computed statistics by API (one-year return, largest drawdown, annualized volatility) and a stablecoin's worst distance from its peg over 24 hours and 7 days; computed figures, not a price series; Powered by CoinGecko (https://www.coingecko.com/en/api); information only, not investment advice
 - [/api/search](${baseUrl}/api/search): live web search (title, URL, snippet). Start here to discover pages; follow with extract or answer
 - [/api/answer](${baseUrl}/api/answer): cited answer grounded in live web search results
+- [/api/image-describe](${baseUrl}/api/image-describe): image understanding (vision): ask a question about one or several photos, ${priceOfSlug("image-describe")} an image, model-backed; \`POST /api/page-images\` (${priceOfSlug("page-images")}) lists a page's photos, galleries included
 - [/api/search-news](${baseUrl}/api/search-news): live news search for current events / headlines
 - [/api/find](${baseUrl}/api/find): resolve a task description to the best-matching tools with route, price, input schema, and a ready example (GET \`?q={task}\` or POST \`{"task":"..."}\`) - long-tail discovery behind the flagships. A task that names several steps ("get the price, then compute RSI") also returns a free \`plan\`: each step ranked the same way, with an estimated total. The same search answers at [/.well-known/search](${baseUrl}/.well-known/search): GET \`?q={task}\`, or QUERY with the task in the body, as JSON or, with \`Accept: text/markdown\`, a Markdown list
 - [/api/route](${baseUrl}/api/route): Smart Order Router - rank tools across every x402 seller crawled from public registries; \`include:"external"\` excludes Agent402 for neutral cross-seller discovery
@@ -917,6 +918,7 @@ export function llmsTxt(baseUrl, catalog) {
     [`- [/guides/agent-to-agent-payments](`, `- [/guides/agent-to-agent-payments](${baseUrl}/guides/agent-to-agent-payments): one agent paying another's endpoint over x402`],
     [`- [/api/search](`, `- [/api/search](${baseUrl}/api/search): live web search`],
     [`- [/api/answer](`, `- [/api/answer](${baseUrl}/api/answer): cited answer from live web search`],
+    [`- [/api/image-describe](`, `- [/api/image-describe](${baseUrl}/api/image-describe): image understanding: ask about a photo (model-backed)`],
     [`- [/api/route](`, `- [/api/route](${baseUrl}/api/route): Smart Order Router: rank tools across every crawled x402 seller`],
     [`- [/api/find](`, `- [/api/find](${baseUrl}/api/find): resolve a task to matching tools, also at \`/.well-known/search\` (GET or QUERY)`],
     [`- [/api/search-news](`, `- [/api/search-news](${baseUrl}/api/search-news): live news search`],

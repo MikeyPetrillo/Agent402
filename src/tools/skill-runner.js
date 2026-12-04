@@ -31,6 +31,7 @@ import { SKILL_PACKS, PACK_PRICES, STOCK_TRIMMED_PACK_SLUGS, packServedInFull } 
 import { STOCK_SLUGS, stockDataEnabled } from "./stock-provider.js";
 import { packAttributions, withAttributions } from "../data-attribution.js";
 import { safeFetch } from "./fetch-guard.js";
+import { photosFor, roomTypesAnswer } from "./room-rows.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { capturePostHogPackStep } from "../posthog.js";
 import { callerInputError } from "../caller-input-errors.js";
@@ -1471,6 +1472,22 @@ export const PACK_STEPS = {
     ],
   },
 
+  // Room types: one rendered read of a page with room or unit types, then one
+  // question asked of its photos. `finish` adds the rows (room-rows.js).
+  "room-types": {
+    mode: "chain",
+    steps: [
+      { slug: "page-images", mapInput: (a) => ({ url: a.url, minWidth: 100, includeText: true }) },
+      { slug: "image-describe", when: (a) => !!String(a.question ?? "").trim(), skipReason: "no question was asked of the photos",
+        mapInput: (a, p) => {
+          const imageUrls = photosFor(p["page-images"]?.images).map((i) => i.url);
+          if (!imageUrls.length) throw Object.assign(new Error("the page showed no photo to ask about"), { statusCode: 424 });
+          return { question: String(a.question), imageUrls };
+        } },
+    ],
+    finish: roomTypesAnswer,
+  },
+
   // ──────────────────────────────────────────────────────────────────────
   // Light tier — batch 2 (2026-07). All pure-CPU, PoW-eligible.
   // ──────────────────────────────────────────────────────────────────────
@@ -2274,8 +2291,11 @@ async function runPack(packSlug, args, ctx) {
     const { credit: _credit, ...rest } = r;
     return { ...s, result: rest };
   });
+  // A pack may add fields of its own, read from its steps' answers.
+  const own = typeof config.finish === "function" ? config.finish(args, prior) : null;
   return {
     pack: packSlug,
+    ...own,
     // Echo the caller's args back MINUS anything named as a secret. The pack that
     // takes one says in its own schema "the provider signing secret (never echoed
     // back)", and the step result honours that - but this envelope was handing it
@@ -2341,6 +2361,7 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {} }) {
         output: {
           example: {
             pack: slug,
+            ...pack.answerExample,
             args: exampleArgs,
             steps: pack.toolSlugs.map((s) => ({ slug: s, ok: true, result: {} })),
             summary: `${pack.toolSlugs.length}/${pack.toolSlugs.length} steps succeeded`,
