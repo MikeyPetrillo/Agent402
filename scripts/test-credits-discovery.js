@@ -101,7 +101,7 @@ try {
       ok(/<code>cardCredits<\/code>/.test(r.x402test), `${tag}: /x402-test describes the cardCredits field`);
       // The page sells on the terms /terms and the checkout state (src/terms.js, src/credits.js).
       const lede = (r.credits.match(/<p class="lede">([^<]*)<\/p>/) || [])[1] || "";
-      ok(/^Buy credits once by card and get a key, for business and developer use: /.test(lede), `${tag}: the /credits lede says credits are for business and developer use (${lede.slice(0, 90)})`);
+      ok(/^Buy credits once by card and get a key, for business and builder use: /.test(lede), `${tag}: the /credits lede says credits are for business and builder use (${lede.slice(0, 90)})`);
       const meta = (r.credits.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
       const want = cap === "50" ? "$5, $10, $20 or $50" : "$5, $10, $20, $50 or $100";
       ok(meta.startsWith(`Buy ${want} by card,`) && meta.length <= 155 && /\.$/.test(meta), `${tag}: the /credits description lists the packs on offer, whole, in ${meta.length} characters ("${meta}")`);

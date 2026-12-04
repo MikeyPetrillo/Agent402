@@ -77,7 +77,7 @@ const SCENE = `<!doctype html><meta charset="utf-8"><meta name="viewport" conten
 header{display:flex;align-items:center;justify-content:space-between;padding:18px 20px;background:#fff;border-bottom:1px solid #dfe3e5;font-weight:600}header span{font-size:13px;font-weight:500;color:#56616a;border:1px solid #cfd6d9;border-radius:999px;padding:3px 10px}
 main{flex:1;padding:22px 18px;display:flex;flex-direction:column;gap:14px}.b{max-width:82%;border-radius:16px;padding:12px 15px;opacity:0;transform:translateY(8px);transition:.35s}.on{opacity:1;transform:none}.me{align-self:flex-end;background:#0f1a1e;color:#fff}.app{background:#fff;border:1px solid #dfe3e5}.s{font-size:15px;color:#56616a}
 img{display:block;width:100%;border-radius:10px;margin:8px 0 6px}footer{padding:16px 20px;color:#56616a;font-size:14px;text-align:center}</style>
-<header>Your AI app<span>Illustration</span></header><main><div class="b me">Make a photo of ripe tomatoes in a garden for my blog.</div><div class="b app s">Using Agent402 to make the photo</div><div class="b app">Here is your photo.<img alt="" src="data:image/jpeg;base64,${PHOTO}"><span class="s">Paid from your card credits. AI-generated.</span></div></main>`;
+<header>Your work chat<span>Illustration</span></header><main><div class="b me">Make a photo of ripe tomatoes in a garden for our company blog.</div><div class="b app s">Using Agent402 to make the photo</div><div class="b app">Here is your photo.<img alt="" src="data:image/jpeg;base64,${PHOTO}"><span class="s">Paid from your company's card credits. AI-generated.</span></div></main>`;
 if (CREDITS) await page.route((u) => u.pathname === "/scene", (r) => r.fulfill({ contentType: "text/html", body: SCENE }));
 await page.goto(`${BASE}/start#phone`, { waitUntil: "load" });
 await glide("#phone"); await wait(300);
@@ -97,10 +97,10 @@ if (CREDITS) {
 if (CREDITS) {
   await page.goto(`${BASE}/scene`); await wait(500);
   const show = (n) => page.locator(".b").nth(n).evaluate((e) => e.classList.add("on"));
-  cue("Ask your AI app for a photo.");
+  cue("At work, ask your AI app for a photo.");
   await show(0); await noFigure("the question"); await wait(1900);
   await show(1); await wait(2000);
-  cue("It uses Agent402, and your card credits pay for it. The photo is AI-generated.");
+  cue("It uses Agent402, and your company's card credits pay for it. The photo is AI-generated.");
   await show(2); await noFigure("the photo"); await wait(4600);
 } else {
   await glide('#phone .ml-code[data-name="the first prompt"]', "center"); await wait(900);
