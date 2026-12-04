@@ -50,6 +50,7 @@ import { createPublicClient, custom } from "viem";
 import { mainnet } from "viem/chains";
 import { normalize as normalizeEns } from "viem/ens";
 import { notChargedHere } from "../not-charged.js";
+import { screenSellerNameForServe, screenSellerUrlForServe } from "../listing-text.js";
 
 // ENS (Ethereum mainnet) forward resolution goes through ENS's universal
 // resolver, the path current clients use: a name whose records moved off the
@@ -292,11 +293,14 @@ export const X402_TOOLS = [
         const usdSettled = +(Number(r.totalUsd) || 0).toFixed(2);
         const calls = Number(r.callsSettled) || 0;
         const buyers = Number(r.uniqueBuyers) || 0;
+        // Seller-written text: screened as sellers.list serves it.
+        const host = String(r.homepage || "").replace(/^https?:\/\//, "") || null;
+        const named = isSelf(r) ? { name: r.name || host, marker: {} } : screenSellerNameForServe(r.name || host, host);
         return {
-          provider: r.name || String(r.homepage || "").replace(/^https?:\/\//, ""),
+          provider: named.name, ...named.marker,
           usdSettled, calls, buyers,
           callsPerBuyer: buyers ? Math.round(calls / buyers) : calls, // intensity; noisy when buyers is tiny
-          homepage: r.homepage || null,
+          homepage: screenSellerUrlForServe(r.homepage),
           ...(isSelf(r) ? { isSelf: true } : {}),
         };
       });

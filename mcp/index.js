@@ -41,7 +41,7 @@ import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEO
 import { solvePowAsync } from "./pow-solver.js";
 // The hosted connector's serve-time screen for seller-written names, shipped as
 // a byte-identical copy of src/listing-text.js and its three leaves.
-import { screenSellerNameForServe } from "./listing-text.js";
+import { screenSellerNameForServe, screenSellerUrlForServe, joinSellerNamesForServe } from "./listing-text.js";
 import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
@@ -1456,14 +1456,14 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       // Seller-written names are cleaned and capped, and a name that trips the
       // listing screen is replaced and marked: the hosted connector's rule.
       const rows = board.map((r, i) => {
-        const named = r.self ? null : (Array.isArray(r.sellers) ? r.sellers : []).map((s) => screenSellerNameForServe(s?.name, String(s?.url || "").replace(/^https?:\/\//, "") || null));
+        const named = r.self ? null : joinSellerNamesForServe((Array.isArray(r.sellers) ? r.sellers : []).map((s) => screenSellerNameForServe(s?.name, String(s?.url || "").replace(/^https?:\/\//, "") || null)));
         return {
         rank: i + 1,
-        name: r.self ? "this host" : named.map((n) => n.name).filter(Boolean).join(", ") || "unnamed recipient",
-        ...(named ? (named.find((n) => n.marker.untrustedContent)?.marker || {}) : {}),
+        name: r.self ? "this host" : named.name || "unnamed recipient",
+        ...(named ? named.marker : {}),
         network: "eip155:4217",
         wallet: r.recipient,
-        homepage: r.sellers?.[0]?.url || null,
+        homepage: screenSellerUrlForServe(r.sellers?.[0]?.url),
         transfersWindow: r.transfers,
         transfers7d: r.d7?.transfers || 0,
         transfers30d: r.d30?.transfers || 0,
@@ -1521,7 +1521,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         ...named.marker,
         network: r.network,
         wallet: r.wallet,
-        homepage: r.homepage || null,
+        homepage: screenSellerUrlForServe(r.homepage),
         callsSettled: r.callsSettled || 0,
         totalUsd: Math.round((r.totalUsd || 0) * 10000) / 10000,
         uniqueBuyers: r.uniqueBuyers || 0,

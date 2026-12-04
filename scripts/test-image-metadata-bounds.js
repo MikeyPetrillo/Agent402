@@ -189,5 +189,24 @@ for (const [name, [, , , refusal]] of Object.entries(CASES)) {
   ok(growthMb < GROWTH_MAX_MB && ms < MS_MAX, `${name}: a ${kb} KB file adds under ${GROWTH_MAX_MB} MB to the plain file's peak (${growthMb} MB, ${ms} ms)`);
 }
 
+// --- the checks themselves hold one picture at a time ------------------------
+{
+  const { pngPicture: picture, jpegHasTooManyScans } = await import("../src/tools/image-headers.js");
+  const side = 2400, row = 1 + side * 8, data = zlib.deflateSync(Buffer.alloc(side * row));
+  data[data.length - 1] ^= 1; // whole rows, wrong checksum
+  const file = pngOf(side, side, 16, 6, 0, data), one = side * row;
+  let peak = 0, answered = 0;
+  const before = process.memoryUsage().arrayBuffers;
+  for (let i = 0; i < 8; i++) { if (zlib.inflateSync(picture(file).subarray(41, -16)).length === one) answered++; peak = Math.max(peak, process.memoryUsage().arrayBuffers - before - (i + 1) * one); }
+  ok(answered === 8, `a whole picture with a wrong checksum is answered each time (${answered} of 8)`);
+  ok(peak < 1.5 * one, `eight of them leave no picture behind each (${Math.round(peak / MB)} MB over the test's own, a picture is ${Math.round(one / MB)} MB)`);
+  const headers = Buffer.alloc(4 * MB); // frame headers and nothing else
+  for (let i = 2; i + 4 <= headers.length; i += 4) { headers[i] = 0xff; headers[i + 1] = 0xc0; headers[i + 3] = 2; }
+  headers[0] = 0xff; headers[1] = 0xd8;
+  const heap = process.memoryUsage().heapUsed;
+  ok(jpegHasTooManyScans(headers) === false, "a JPEG of frame headers holds no scan");
+  ok(process.memoryUsage().heapUsed - heap < 8 * MB, "counting its scans keeps none of them");
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -1012,7 +1012,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   have broadcast) notes nothing. Settle failures are labeled with the facilitator that handled
   them and the call's chain: CDP's label is `cdpLabelOf(network)` ("CDP (Solana)" on Solana),
   and `settle_failed` carries `facilitator` (`settleFacilitatorOf`).
-  `FACILITATOR_PUBLIC_INDEX_CHAINS` (`robinhood` and `ink` are the known values; unset = none;
+  `FACILITATOR_PUBLIC_INDEX_CHAINS` (`robinhood`, `ink` and `solana` are the known values; unset = none;
   any other value renders nothing and warns at boot; a listed chain renders only while the
   final offer carries it, and one it leaves out is named in a boot warning,
   `publicIndexUnofferedWarnings`) renders the /privacy paragraph (every field the index
@@ -1024,7 +1024,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `FACILITATOR_PUBLIC_INDEX_NAME` (display name, escaped), `FACILITATOR_PUBLIC_INDEX_POLICY_URL`
   (linked only as a parsed https URL) and `FACILITATOR_PUBLIC_INDEX_SINCE` (YYYY-MM-DD; /privacy
   and /terms print the later of their own date and it, once reached) are optional. The boot warns
-  when a listed chain's facilitator list (`ROBINHOOD_FACILITATOR_URL`, `INK_FACILITATOR_URL`) has no parsable first host, and for an
+  when a listed chain's facilitator list (`ROBINHOOD_FACILITATOR_URL`, `INK_FACILITATOR_URL`, `SOLANA_FACILITATOR_URL`) has no parsable first host, and for an
   invalid URL or date (`publicIndexBootWarnings`); there is no status word for it
   (`src/facilitator-public-index.js`, `scripts/test-public-index-copy.js`). `ROBINHOOD_RELAYER_KEY` (key present = on) adds our own
   settler after the listed ones (`src/robinhood-relayer.js`): our 4663 sales only (token, call and

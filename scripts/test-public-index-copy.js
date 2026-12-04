@@ -23,7 +23,7 @@ const { llmsTxt } = await import("../src/seo.js");
 const { marketPage } = await import("../src/market-page.js");
 const { publicIndexBootWarnings, publicIndexPageDate, setPublicIndexBootFacilitator, setPublicIndexOfferedChains, publicIndexUnofferedWarnings } = await import("../src/facilitator-public-index.js");
 
-const ENV = ["FACILITATOR_PUBLIC_INDEX_CHAINS", "FACILITATOR_PUBLIC_INDEX_NAME", "FACILITATOR_PUBLIC_INDEX_POLICY_URL", "FACILITATOR_PUBLIC_INDEX_SINCE", "ROBINHOOD_FACILITATOR_URL", "INK_FACILITATOR_URL"];
+const ENV = ["FACILITATOR_PUBLIC_INDEX_CHAINS", "FACILITATOR_PUBLIC_INDEX_NAME", "FACILITATOR_PUBLIC_INDEX_POLICY_URL", "FACILITATOR_PUBLIC_INDEX_SINCE", "ROBINHOOD_FACILITATOR_URL", "INK_FACILITATOR_URL", "SOLANA_FACILITATOR_URL"];
 const setEnv = (vars) => { for (const k of ENV) { if (vars[k] === undefined) delete process.env[k]; else process.env[k] = vars[k]; } };
 const BASE = "https://agent402.tools";
 const DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
@@ -39,7 +39,7 @@ const render = (vars, offered = ["robinhood", "ink"]) => {
 };
 const dateOf = (html) => (html.match(DATE_LINE) || [])[1];
 
-const FIELDS = "publishes each settlement it relays on its public index: payer and payee wallets, amount, time, transaction hash, the service name, and the endpoint host and price paid. It also keeps a page for each seller that lists that seller's frequent payers. Entries on that index are permanent and outside our control, and the data sent to it is processed where that facilitator operates. Pay on another chain to keep a payment off that index.";
+const FIELDS = "publishes each settlement it relays on its public index: payer and payee wallets, amount, time, transaction hash, the service name, and the endpoint host and price paid. It also keeps a page for each seller that lists that seller's frequent payers. Entries on that index are permanent and outside our control, and the data sent to it is processed where that facilitator operates. That index also reads payments from other public chains, so a payment made on another chain can appear on it too.";
 const TERMS = "On Robinhood Chain, the facilitator that settles a payment publishes it on its public index, as the privacy policy describes.";
 // The wording before the facilitator's own use of settlement data was stated: printed in no state.
 const NO_SALE_OFF = "We do not sell or share data with anyone for advertising or any other purpose.";
@@ -136,7 +136,7 @@ for (const value of ["robinhood", " Robinhood ,solana", "robinhood,stellar"]) {
 // --- boot warnings: the switch tied to the config ----------------------------
 {
   const w = (vars) => { setEnv(vars); return publicIndexBootWarnings().join("\n"); };
-  ok(/lists solana: only robinhood and ink are known; nothing renders for it/.test(w({ FACILITATOR_PUBLIC_INDEX_CHAINS: "robinhood,solana", ROBINHOOD_FACILITATOR_URL: "https://a.example.test" })), "solana listed: a boot warning names it");
+  ok(/lists polygon: only robinhood, ink and solana are known; nothing renders for it/.test(w({ FACILITATOR_PUBLIC_INDEX_CHAINS: "robinhood,polygon", ROBINHOOD_FACILITATOR_URL: "https://a.example.test" })), "an unknown chain listed: a boot warning names it");
   ok(/lists robinhood but ROBINHOOD_FACILITATOR_URL has no parsable first host/.test(w({ FACILITATOR_PUBLIC_INDEX_CHAINS: "robinhood" })), "robinhood with no facilitator URL: a boot warning");
   ok(/lists robinhood but ROBINHOOD_FACILITATOR_URL has no parsable first host/.test(w({ FACILITATOR_PUBLIC_INDEX_CHAINS: "robinhood", ROBINHOOD_FACILITATOR_URL: "not a url" })), "robinhood with an unparsable facilitator URL: a boot warning");
   ok(/POLICY_URL is not an https URL/.test(w({ FACILITATOR_PUBLIC_INDEX_CHAINS: "robinhood", ROBINHOOD_FACILITATOR_URL: "https://a.example.test", FACILITATOR_PUBLIC_INDEX_POLICY_URL: "http://a.example.test/p" })), "an http policy URL: a boot warning");
@@ -147,6 +147,21 @@ for (const value of ["robinhood", " Robinhood ,solana", "robinhood,stellar"]) {
   ok(/lists ink but INK_FACILITATOR_URL has no parsable first host; the \/privacy paragraph names no host$/.test(w({ FACILITATOR_PUBLIC_INDEX_CHAINS: "ink", ROBINHOOD_FACILITATOR_URL: "https://a.example.test" })), "ink with no Ink facilitator URL: a boot warning (the Robinhood list is not read for it)");
   ok(/lists ink but INK_FACILITATOR_URL has no parsable first host; the \/privacy paragraph names no host for Ink/.test(w({ FACILITATOR_PUBLIC_INDEX_CHAINS: "robinhood,ink", ROBINHOOD_FACILITATOR_URL: "https://a.example.test" })) && !/lists robinhood but/.test(w({ FACILITATOR_PUBLIC_INDEX_CHAINS: "robinhood,ink", ROBINHOOD_FACILITATOR_URL: "https://a.example.test" })), "both listed, Ink without a URL: only Ink is warned about");
   ok(w({ FACILITATOR_PUBLIC_INDEX_CHAINS: "robinhood,ink", ROBINHOOD_FACILITATOR_URL: "https://a.example.test", INK_FACILITATOR_URL: "https://a.example.test" }) === "", "both listed with their URLs: nothing to warn");
+}
+
+// --- solana: the same disclosure, only while its listed facilitator takes a share
+{
+  const URLS = { ROBINHOOD_FACILITATOR_URL: "https://same.example.test", INK_FACILITATOR_URL: "https://same.example.test", SOLANA_FACILITATOR_URL: "https://same.example.test" };
+  let r = render({ FACILITATOR_PUBLIC_INDEX_CHAINS: "robinhood,ink,solana", ...URLS }, ["robinhood", "ink", "solana"]);
+  ok(r.pt.includes(`On Robinhood Chain, Ink and Solana, the facilitator that settles the payment (same.example.test) ${FIELDS}`), "all three: the paragraph names Solana");
+  ok(r.tt.includes("On Robinhood Chain, Ink and Solana, the facilitator that settles a payment publishes it"), "all three: terms names Solana");
+  ok(r.llms.includes("(`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`); the facilitator that settles it publishes"), "all three: Solana's llms.txt line says it");
+  r = render({ FACILITATOR_PUBLIC_INDEX_CHAINS: "robinhood,ink,solana", ...URLS });
+  ok(!/Ink and Solana/.test(r.pt + r.tt), "solana listed but not offered through that facilitator: not named");
+  const { publicIndexOfferedChains } = await import("../src/payments.js");
+  const sol = new Set(["solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"]);
+  const split = (share) => ({ status: () => ({ share }) });
+  ok(publicIndexOfferedChains(sol, split(100)).join() === "solana" && publicIndexOfferedChains(sol, split(0)).join() === "" && publicIndexOfferedChains(sol, null).join() === "" && publicIndexOfferedChains(new Set(["eip155:4663"]), split(100)).join() === "robinhood", "Solana is reported only while offered and given a share");
 }
 
 // --- ink: the same disclosure on Ink, alone or with Robinhood ----------------

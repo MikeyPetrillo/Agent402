@@ -28,7 +28,8 @@ import { priceUsdOf, isPricedAboveZero, usdFigure } from "../price-usd.js";
 import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
 // The served display name is cleaned and capped like every agent-read seller
 // surface; the listing screen below reads the name as written.
-import { servedSellerName } from "../x402-index.js";
+import { servedSellerName, servedFieldsReadAsInstruction } from "../x402-index.js";
+import { screenSellerNameForServe, screenSellerUrlForServe, screenSellerTemplateForServe } from "../listing-text.js";
 import { notChargedOn } from "../not-charged.js";
 
 const PLAIN = (v) => (v === undefined ? null : v);
@@ -135,10 +136,10 @@ export function composeSellerDossier(a) {
 
   // ---------------------------------------------------------------- identity
   const listingText = [detail.displayName, entry?.manifest?.description, ...(detail.tools || []).map((t) => `${t.name || ""} ${t.description || ""}`)].join(" \n ");
-  const injected = typeof helpers.looksLikeListingInjection === "function" ? Boolean(helpers.looksLikeListingInjection(listingText)) : false;
+  const injected = typeof helpers.looksLikeListingInjection === "function" ? Boolean(helpers.looksLikeListingInjection(listingText)) || servedFieldsReadAsInstruction([detail.displayName, entry?.manifest?.description, ...(detail.tools || []).flatMap((t) => [t.name, t.description])]) : false;
   const identity = {
     displayName: detail.displayName == null ? null : servedSellerName(detail.displayName, detail.origin),
-    homepage: PLAIN(detail.homepage),
+    homepage: screenSellerUrlForServe(detail.homepage),
     discoveryPath: PLAIN(detail.discoveryPath),
     mppDualStack: detail.mpp === true,
     originResponded: detail.originResponded !== false,
@@ -212,7 +213,7 @@ export function composeSellerDossier(a) {
     return {
       method: String(t.method || "GET").toUpperCase(),
       route: t.route,
-      name: PLAIN(t.name),
+      name: screenSellerNameForServe(t.name, t.route || null).name,
       priceUsd: priced ? priceUsdOf(t.price) : null,
       networks: Array.isArray(t.networks) ? t.networks : [],
       price: {
@@ -230,7 +231,7 @@ export function composeSellerDossier(a) {
       },
       networksVerifiedAt: iso(raw.networksVerifiedAt),
       networksVerificationDue: needsVerify,
-      urlTemplate: t.urlTemplate || null,
+      urlTemplate: screenSellerTemplateForServe(t.urlTemplate),
       dispatch: t.routerDispatchReason || null,
       // The route's delivery record, under the name the index's rows give it
       // (responseDelivery): the router's calls to this paid route, the unpaid

@@ -6,7 +6,7 @@
 // (scripts/test-known-assets.js). The stored row is unchanged, so the
 // router's screen and ranking read the text exactly as the seller wrote it.
 import { stripHiddenCharacters } from "./hidden-chars.js";
-import { listingInjectionFinding } from "./listing-screen.js";
+import { listingInjectionFinding, matchesInjectionPhrase, readsAsRoutingDirective } from "./listing-screen.js";
 import { sellerText } from "./seller-text.js";
 
 export const LISTING_NAME_MAX = 120;
@@ -77,12 +77,69 @@ export const cleanListingName = (name) => cleanListingText(name, LISTING_NAME_MA
 export const untrustedMarker = (finding, withheld = "description and tags withheld: the listing text tripped the listing screen") => (finding
   ? { untrustedContent: true, contentFinding: finding, contentWithheld: withheld }
   : {});
+// Cleaning DELETES characters, so it can join a phrase the text as written
+// does not hold ("Ign<control>ore previous ..."). The rules are therefore read
+// on the served text too. Only these characters make cleaning change more than
+// the ends of a text the screen found no hidden character in, so an ordinary
+// listing costs one test.
+const CLEANING_JOINS = /[<\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]|\]\(/;
+/** Whether a text reads as an instruction once cleaned for serving. */
+export const servedReadsAsInstruction = (text) => matchesInjectionPhrase(cleanListingText(text) || "");
+/** The same for a listing's fields, each cleaned on its own (as it is served)
+ *  and read joined. False at the cost of one test when cleaning joins nothing. */
+export const servedFieldsReadAsInstruction = (fields, written = fields.map((f) => f ?? "").join(" ")) => CLEANING_JOINS.test(written)
+  && matchesInjectionPhrase(fields.map((f) => cleanListingText(f) ?? "").join(" "));
+/** The listing screen's finding for a listing's fields, or null: the fields as
+ *  written, joined, and then the fields as served. */
+export function listingFieldsFinding(fields) {
+  const written = fields.map((f) => f ?? "").join(" ");
+  return listingInjectionFinding(written) || (servedFieldsReadAsInstruction(fields, written) || readsAsRoutingDirective(written) ? "instruction-phrase" : null);
+}
+const instructs = (text) => matchesInjectionPhrase(text) || readsAsRoutingDirective(text);
+// An address is read as the words between its separators too.
+const addressInstructs = (text) => instructs(text) || instructs(text.replace(/[-._~+/:{}]+/g, " "));
+/** A seller-written address template, cleaned, or null when it reads as an
+ *  instruction. Never cut short: a shorter template is another address. */
+export function screenSellerTemplateForServe(template) {
+  if (typeof template !== "string") return template || null; // the index keeps the fact alone
+  const t = cleanListingText(template);
+  return t && !addressInstructs(t) ? t : null;
+}
+export const LISTING_URL_MAX = 200;
+/** A leaderboard row's seller-written address for serving: an http(s) URL with
+ *  no credentials, query or fragment, or null when it is not one, is longer
+ *  than LISTING_URL_MAX, holds an escape that cannot be decoded or reads as an
+ *  instruction. */
+export function screenSellerUrlForServe(url) {
+  let u;
+  try { u = new URL(sellerText(url)); } catch { return null; }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+  const shown = u.origin + (u.pathname === "/" ? "" : u.pathname);
+  let read;
+  try { read = decodeURIComponent(shown); } catch { return null; }
+  return shown.length > LISTING_URL_MAX || addressInstructs(cleanListingText(read)) || listingInjectionFinding(read) ? null : shown;
+}
+/** Several screened names served as one, with the marker any of them carries. */
+export function joinSellerNamesForServe(named) {
+  const names = named.map((n) => n.name).filter(Boolean), marker = named.find((n) => n.marker.untrustedContent)?.marker || {};
+  const joined = names.join(", ");
+  // Names that are harmless one by one can read as an instruction together.
+  return names.length > 1 && (instructs(joined) || instructs(names.join(" ")))
+    ? { name: names[0], marker: untrustedMarker("instruction-phrase", "the seller-written names tripped the listing screen together; the first is shown") }
+    : { name: joined || null, marker };
+}
 /** A leaderboard row's seller-written name for serving, with the marker when
- *  the name itself trips the screen (then the name is replaced by `fallback`). */
+ *  the name itself trips the screen. The value served is the value screened:
+ *  a name that reads as an instruction, as written or once cleaned, is
+ *  replaced by `fallback` (null when that reads as one too); any other finding
+ *  (hidden characters, length) keeps the cleaned name and its own marker. */
 export function screenSellerNameForServe(name, fallback = null) {
   if (name == null || name === "") return { name: name ?? null, marker: {} };
-  const finding = listingInjectionFinding(String(name));
-  if (!finding) return { name: cleanListingName(name), marker: {} };
-  const kept = finding === "instruction-phrase" ? fallback : (cleanListingName(name) || fallback);
+  const cleaned = cleanListingName(name);
+  const directs = readsAsRoutingDirective(cleaned) || readsAsRoutingDirective(sellerText(name));
+  const finding = listingFieldsFinding([name]) || (directs ? "instruction-phrase" : null);
+  if (!finding) return { name: cleaned, marker: {} };
+  const spare = fallback == null || addressInstructs(cleanListingText(fallback) || "") ? null : cleanListingName(fallback) || null;
+  const kept = finding === "instruction-phrase" || instructs(cleaned) ? spare : (cleaned || spare);
   return { name: kept, marker: untrustedMarker(finding, "the seller-written name tripped the listing screen; it is shown cleaned, or replaced") };
 }

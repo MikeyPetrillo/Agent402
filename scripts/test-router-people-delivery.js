@@ -577,6 +577,11 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   ok(scanPersonData({ rows: [["Widget", "(415) 555-0199"]] }) === null, "control: a bracketed area code is still part of a phone, and a product is no name");
   // (4) HTML.
   ok(strong(scanPersonData({ html: "<table><tr><td>Jane Doe</td><td>Owner</td><td>+1 919 555 0142</td></tr></table>" })), "an HTML lead table is read through its tags");
+  for (const v of ["Jane Doe <jdoe@acme.example>", "Jane Doe &lt;jdoe@acme.example&gt;", "<li>Jane Doe <jdoe@acme.example></li>"]) ok(scanPersonData({ contacts: [v] })?.pattern === "person_contact", `a name and its address in mailbox form are read (${v})`);
+  ok(scanPersonData({ a: "Array<string>", b: "if a <b and c> d", html: "<p class=x>Opening hours</p><!-- note --><br/>" }) === null, "markup and code that hold nobody are no hit");
+  // A later name never hides the one an address belongs to.
+  for (const later of ["Mary Ann Van Dyke", "John Smith"]) ok(scanPersonData({ rows: [{ n: "Jane Doe", m: later, e: "jdoe@acme.example" }] })?.pattern === "person_contact", `an address is read against every name beside it (${later} after it)`);
+  ok(scanPersonData({ rows: [{ n: "Jane Doe", m: "John Smith", e: "support@acme.example" }] }) === null, "a role address beside two names is no contact");
   ok(strong(scanPersonData({ rows: [["Jane&nbsp;Doe", "Owner", P]] })), "an entity-joined name is decoded");
   ok(strong(scanPersonData({ rows: [["Jane&#160;Doe", "Owner", P]] })), "a numeric entity is decoded");
   // (5) Case, script and length of a name.
