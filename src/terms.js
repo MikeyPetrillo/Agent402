@@ -235,7 +235,7 @@ of answers to rebuild a competing catalog or dataset is not permitted.</p>
 example CC BY 4.0, ODbL 1.0 or the UK government's open license). Such an answer names its source and license in its
 fields. If you publish or redistribute that data, you must keep the attribution and license notice with it and follow
 that license, including its share-alike terms for a database you build from ODbL data.</p>
-<p id="crypto-data"><b>Crypto market data.</b> It comes from the CoinGecko API, which belongs to CoinGecko. We are
+<p id="crypto-data"><b>Crypto market data.</b> Some of it comes from the CoinGecko API, which belongs to CoinGecko. We are
 responsible for our tools that use it, and CoinGecko is not liable for them or for a decision made with them.</p>
 ${modelOutputsSection}${callerUrlSection}
 <h2 id="enforcement">Enforcement</h2>

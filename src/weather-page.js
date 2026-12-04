@@ -18,7 +18,7 @@ import { toolList, toolLine, priceWords, displayPrice } from "./pages.js";
 import { isComputePayable } from "./pow.js";
 import { mcpInstallHints } from "./mcp-flagship.js";
 import { mppMethodsSummary } from "./mpp-offers.js";
-import { creditsConnectorOn } from "./credits-sales.js";
+import { creditsConnectorOn, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
 import { START_APPS_PATH, START_WALLET_PATH } from "./next-step-copy.js";
 import { failedCallFootnote } from "./settlement-footnote.js";
 import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, OPEN_METEO_SITE_URL, CC_BY_4_URL } from "./data-attribution.js";
@@ -169,7 +169,7 @@ export function weatherPage(baseUrl, catalog, { mpp = mppMethodsSummary().enable
     ? `Paid tools are paid from prepaid credits after an email sign-in: <a href="${START_APPS_PATH}" ${A}>connect your app</a>.`
     : `Paid tools are paid from a wallet: <a href="${START_WALLET_PATH}" ${A}>set one up</a>.`;
   const ways = daily ? [
-    { h: "Claude", p: `Add the hosted connector, then ask in your own words. ${payLine}`, code: install.claudeCodeHosted, name: "the connector command" },
+    { h: "Claude", p: `Add the hosted connector, then ask in your own words. ${payLine}`, code: connector ? install.claudeCodeHosted.replace(install.hostedUrl, `${baseUrl}${CREDITS_CONNECTOR_PATH}`) : install.claudeCodeHosted, name: "the connector command" },
     { h: "curl", p: "An unpaid call to a paid tool answers 402 with its price. A paying client signs that and sends the call again.", code: weatherCurl(baseUrl, daily, callInput), name: "the request" },
     { h: "JavaScript", p: `${code("payFetch")} is a fetch that pays from your wallet: <a href="/how-to-pay" ${A}>how to make one</a>.`, code: `import { Agent402 } from "agent402-client";\n\nconst a = new Agent402({ fetch: payFetch });\nconst week = await a.call(\n  "weather-daily",\n  ${JSON.stringify(callInput)},\n);`, name: "the SDK call" },
   ] : [];
@@ -213,7 +213,7 @@ export function weatherPage(baseUrl, catalog, { mpp = mppMethodsSummary().enable
   <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
     ${crumbs.nav}
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.98;margin:0 0 18px;color:var(--ink);text-wrap:balance;">${lead ? esc(WEATHER_LEAD_HEADING) : "Weather tools for agents"}</h1>
-    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 22px;">${lead ? `One call to ${code(lead.tool.slug)} reads the week ahead for up to ${lead.maxSites} sites, scores each 0 to 100 from the signals present (frost, heat, gusts, rain, snow, poor air) and ranks them, at ${esc(lead.price)}. ` : ""}Other weather tools answer one question at a time, from ${esc(floor)}. Pay per call over x402${mpp ? " or MPP" : ""}, with no API key.</p>
+    <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 22px;">${lead ? `One call to ${code(lead.tool.slug)} reads the week ahead and the air quality now for up to ${lead.maxSites} sites, scores each 0 to 100 from the signals present (frost, heat, gusts, rain, snow, poor air) and ranks them, at ${esc(lead.price)}. ` : ""}Other weather tools answer one question at a time, from ${esc(floor)}. Pay per call over x402${mpp ? " or MPP" : ""}, with no API key.</p>
     <div style="display:flex;gap:11px;flex-wrap:wrap;">${lead ? `<a class="btn btn-primary" href="${toolHref(lead.tool)}">Rank your sites</a>` : ""}<a class="btn btn-secondary" href="#tools">See the tools</a></div>
     <p style="font-size:var(--fs-sm);color:var(--muted);margin:22px 0 0;"><a href="${OPEN_METEO_SITE_URL}" rel="noopener" ${A}>Weather data by Open-Meteo.com</a> (<a href="${CC_BY_4_URL}" rel="noopener license" ${A}>CC BY 4.0</a>)</p>
   </div>

@@ -43,6 +43,11 @@ ok(quoted.slug === P.WEATHER_LEAD_SLUG, "the first job opens with the lead tool"
 ok(quoted.usd > Number(quoted.tool.price.slice(1)), "a tool priced by input is priced for the sites the request names");
 
 const html = P.weatherPage("https://agent402.tools", catalog, { mpp: true, connector: false });
+{
+  const credits = P.weatherPage("https://agent402.tools", catalog, { mpp: true, connector: true });
+  const cmd = (h) => /claude mcp add[^<]*/.exec(h)?.[0] || "";
+  ok(cmd(credits).trim().endsWith("https://agent402.tools/mcp/credits") && cmd(html).trim().endsWith("https://agent402.tools/mcp"), `the command that pays from credits names the credits address (${cmd(credits)})`);
+}
 for (const t of P.weatherTools(catalog)) {
   ok(html.includes(`href="/tools/${t.slug}"`), `${t.slug} is linked`);
   // The page prints the combined credit sentence by sentence; each must be there.

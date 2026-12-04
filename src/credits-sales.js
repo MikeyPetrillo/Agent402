@@ -1,13 +1,10 @@
 import { creditsGuards, creditsGuardsReady } from "./credits-guards.js";
-import { DORMANCY_YEARS } from "./refund-dormancy.js";
 import { windDownOn } from "./wind-down.js";
 
-// The sentence every surface that says credits never expire carries beside
-// it (scripts/test-credits-inactive-copy.js): a balance with no activity for
-// the dormancy rule's years is paid to the state's unclaimed property program
-// (src/credits.js remitDormant, src/refund-dormancy.js creditListedForReport).
-const YEARS_WORD = { 3: "three", 5: "five" };
-export const CREDITS_INACTIVE_SENTENCE = `A balance with no activity for ${YEARS_WORD[DORMANCY_YEARS] || DORMANCY_YEARS} years is paid to the unclaimed property program of your state (North Carolina's when we have no address for you), where the owner can claim it.`;
+// The sentence every surface that says credits never expire carries beside it
+// (scripts/test-credits-inactive-copy.js). The years and the state depend on
+// where the owner is, so it names neither.
+export const CREDITS_INACTIVE_SENTENCE = "A balance with no activity for several years may have to be paid to a state's unclaimed property program, where the owner can claim it.";
 
 // Whether prepaid card credits are on sale, in a leaf module so page renderers
 // can state it without importing server.js. Off unless CREDITS_SALES is set;

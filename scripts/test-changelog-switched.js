@@ -93,6 +93,13 @@ for (const s of SWITCHED) {
   ok(para.replace(/\s+/g, " ").includes("ROBINHOOD_CASHCAT_ACCEPT=on"), "the CHANGELOG.md CASHCAT item names ROBINHOOD_CASHCAT_ACCEPT=on");
 }
 
+// BNB Chain needs its switch and a token: its entries read the rail's own state.
+{
+  const { bnbRailEnabled } = await import("../src/bnb-rail.js");
+  const entries = CHANGELOG_ENTRIES.filter((e) => e.items.some((i) => i.includes("BNB Chain") && i.includes("BNB_RAIL")));
+  ok(entries.length > 0 && entries.every((e) => e.shownWhen === bnbRailEnabled), `every entry that offers BNB Chain is shown only while the rail is on (${entries.length})`);
+}
+
 // The markdown carries the same item, scoped to the switch.
 const md = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8");
 for (const s of SWITCHED) {

@@ -112,11 +112,6 @@ const ENTRIES = [
   },
   {
     date: "2026-12-05",
-    title: "SQL guard",
-    items: ["Tools: `sql-guard` reads a statement with PostgreSQL's own parser, judges what would run, and blocks text that does not parse."],
-  },
-  {
-    date: "2026-12-05",
     title: "Long request paths",
     items: ["Server: A request path longer than 4,096 characters is answered 414; the query string is not counted."],
   },
@@ -195,6 +190,11 @@ const ENTRIES = [
     items: [
       "Payments: On a server with Lightning payments on, a refund claim also needs `offerProof`, a value from the buyer's own 402: the MPP challenge id, the x402 `extra.refundToken` or the L402 macaroon. The preimage alone claims nothing.",
     ],
+  },
+  {
+    date: "2026-12-04",
+    title: "SQL guard",
+    items: ["Tools: `sql-guard` reads a statement with PostgreSQL's own parser, judges what would run, and blocks text that does not parse."],
   },
   {
     date: "2026-12-04",

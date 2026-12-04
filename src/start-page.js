@@ -63,7 +63,7 @@ export const START_NEW_HERE_ID = "new-here";
 // The phone walkthrough (assets/media/, made by scripts/build-phone-walkthrough.js at this size).
 export const START_VIDEO = { width: 390, height: 844, label: "Video of the phone steps on the Start here page", file: "phone-walkthrough" };
 // The steps through card credits (the same script, CREDITS=on): shown while the connector takes credits.
-export const START_CREDITS_VIDEO = { width: 390, height: 844, label: "Video: add Agent402 to Claude on a phone, add credits, and ask for a photo", file: "phone-credits" };
+export const START_CREDITS_VIDEO = { width: 390, height: 844, label: "Video: add Agent402 to Claude on a phone and ask for a photo", file: "phone-credits" };
 // The menu path in the Claude desktop app and on claude.ai, as the app's own
 // connector documentation gives it; /docs prints this step for both.
 export const CONNECTOR_MENU_STEP = "In the sidebar, open Customize, then Connectors. Choose Add, then Add custom connector, name it Agent402 and paste this address:";
