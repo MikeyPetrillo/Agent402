@@ -35,7 +35,7 @@ import { upstreamRefusalText } from "../src/tools/llm-gateway-kit.js";
 import { __testOutsideText as enrich } from "../src/tools/enrich-kit.js";
 import { __testOutsideText as tech } from "../src/tools/network-kit2.js";
 import { __testOutsideText as solidity } from "../src/tools/contract-kit.js";
-import { analyzeSql } from "../src/tools/sql-guard.js";
+import { scrubSql } from "../src/tools/sql-guard.js";
 import { cappedSql, SQL_MAX_CHARS } from "../src/tools/cdp-kit.js";
 import { normDomain } from "../src/tools/domain-audit-kit.js";
 import { sellerFieldReadings } from "./lib/seller-fields.js";
@@ -84,7 +84,7 @@ const MB = 1_000_000;
     freeBodyByStructure: [(t) => freeBodyByStructure(JSON.stringify({ state: t, message: t })), MB / 4],
     isPaymentVerdictReason: [isPaymentVerdictReason, MB], refusalReason: [(t) => refusalReason(t, 400), MB], upstreamRefusalText: [upstreamRefusalText, MB / 4],
     pageTech: [(t) => tech.detectTech({}, t), 2 * MB], pageIcons: [(t) => enrich.pickIcon(enrich.parseDeclaredIcons(t, U)), MB], scanSolidity: [solidity.scanSolidity, 512 * 1024],
-    analyzeSql: [noThrow(analyzeSql), 95_000], cappedSql: [cappedSql, SQL_MAX_CHARS], normDomain: [noThrow((t) => normDomain({ domain: t })), 95_000],
+    scrubSql: [scrubSql, 95_000], cappedSql: [cappedSql, SQL_MAX_CHARS], normDomain: [noThrow((t) => normDomain({ domain: t })), 95_000],
   };
   // [before, repeated, after]
   const SHAPES = [
