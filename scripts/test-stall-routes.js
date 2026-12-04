@@ -528,22 +528,24 @@ const { ctx } = buildRoutePerfFixture({ sellers: 5800, toolsTarget: 198_000, cac
   // so a rebuild parses URLs for the changed sellers only.
   // A seller key's own check (isPlainSellerKey, and sellerKeyFixedAnswer for a
   // key that is not plain) is one parse each the first time a key is seen,
-  // kept for the process. The route index is still adding sellers
-  // in its own turns while this runs, so those first sights land in the window
-  // on a slow host: they are counted apart and held to one per key, and every
-  // other parse is held to the bound.
+  // kept for the process: counted apart and held to one per key, and every
+  // other parse is held to the bound. The rebuild is one synchronous call, and
+  // only its own parses count: the seller list and the route index also build in
+  // turns of their own, which land in the measured window on a slow host.
   const RealURL = globalThis.URL;
   let parses = 0;
   const keyParses = [];
+  let inRebuild = false;
   globalThis.URL = class extends RealURL {
     constructor(...args) {
+      if (!inRebuild) { super(...args); return; }
       const reader = /\b(isPlainSellerKey|sellerKeyFixedAnswer)\b/.exec(String(new Error().stack));
       if (reader) keyParses.push(`${reader[1]} ${String(args[0])}`); else parses++;
       super(...args);
     }
   };
   let rebuilt;
-  try { rebuilt = await blockOf(() => x.routableSellerSummaries()); } finally { globalThis.URL = RealURL; }
+  try { rebuilt = await blockOf(() => { inRebuild = true; try { return x.routableSellerSummaries(); } finally { inRebuild = false; } }); } finally { globalThis.URL = RealURL; }
   const projected = x._routableRowBuildsForTest() - before;
   ok(rebuilt.value.length === first.length + 2 && projected === 3, `a seller-summary rebuild projects only the changed sellers (${projected} of ${rebuilt.value.length})`);
   const upperRows = v.tools.length;
