@@ -38,9 +38,9 @@ const { usd1: USD1, u: U, usdt: USDT } = bnb.BNB_TOKENS;
   const { EVM_TOKEN_DOMAINS } = await import("../src/evm-usdc-domain.js");
   const { KNOWN_ASSETS } = await import("../client/known-assets.js");
   check(NETWORKS.bnb === BNB && rails.GATED_RAILS.some((r) => r.caip2 === BNB && r.chainId === 56) && !rails.RAILS.some((r) => r.caip2 === BNB) && rails.liveRails() === rails.RAILS, "BNB Chain is a gated rail, in no static list, and not live");
-  check(!bnb.bnbRailEnabled({}) && !bnb.bnbRailEnabled({ BNB_RAIL: "yes" }) && bnb.bnbRailEnabled({ BNB_RAIL: "on" }), "the switch is exactly `on`");
+  check(!bnb.bnbRailEnabled({}) && !bnb.bnbRailEnabled({ BNB_RAIL: "yes", BNB_PAYMENT_TOKENS: "usd1" }) && bnb.bnbRailEnabled({ BNB_RAIL: "on", BNB_PAYMENT_TOKENS: "usd1" }) && !bnb.bnbRailEnabled({ BNB_RAIL: "on" }), "the switch is exactly `on`, with a token named");
   const set = (v) => { const e = { BNB_RAIL: "on", BNB_PAYMENT_TOKENS: v }; return bnb.bnbRailEnabled(e) ? [bnb.bnbToken(e).symbol, bnb.bnbPermit2Token(e)?.symbol || null].join() : "off"; };
-  check(set("") === "U," && set("usd1") === "USD1," && set("U, USDT") === "U,USDT" && set("usd1,usdt") === "USD1,USDT", "U alone by default; USD1 and USDT only when named, USDT after a token that needs no BNB");
+  check(set("") === "off" && set("u") === "U," && set("usd1") === "USD1," && set("U, USDT") === "U,USDT" && set("usd1,usdt") === "USD1,USDT", "no token is offered by default; USD1 and USDT only when named, USDT after a token that needs no BNB");
   check(["usdc", "usdt", "usdt,u", "u,usd1", "u,usdt,usd1"].every((v) => set(v) === "off"), "any other setting turns the rail off");
   for (const t of Object.values(bnb.BNB_TOKENS)) {
     const d = EVM_TOKEN_DOMAINS.find((r) => r.network === BNB && r.asset === t.asset.toLowerCase());
@@ -177,7 +177,7 @@ async function boot({ rail = "on", networks = "base,polygon", payai = true, paya
   await Promise.all(servers.map((s) => new Promise((r) => s.listen(0, "127.0.0.1", r))));
   const [CDP, PAYAI] = servers.map((s) => `http://127.0.0.1:${s.address().port}`);
   const srv = await bootServer({ stores: "bnb-rail", args: ["--import", "./scripts/lib/loopback-only-preload.js"], timeoutMs: 80_000, env: {
-    FREE_MODE: "", NODE_ENV: "test", WALLET_ADDRESS: TREASURY, NETWORK: "base", PAYMENT_NETWORKS: networks, BNB_RAIL: rail, BNB_PAYMENT_TOKENS: "",
+    FREE_MODE: "", NODE_ENV: "test", WALLET_ADDRESS: TREASURY, NETWORK: "base", PAYMENT_NETWORKS: networks, BNB_RAIL: rail, BNB_PAYMENT_TOKENS: "u",
     CDP_FACILITATOR_URL: CDP, PAYAI_FACILITATOR_URL: PAYAI, FACILITATOR_URL: CDP, AGENT402_BASE_RPC: `${CDP}/rpc`, EVM_RPC_56: `${CDP}/rpc`,
     CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", MPP_SECRET_KEY: "", CIRCLE_FACILITATOR_API_KEY: "", SOLVADOR_KEY: "", STATE_DATABASE_URL: "", REDIS_URL: "", ALCHEMY_API_KEY: "",
     NETWORK_PRICE_FLOORS: "", NETWORK_PRICE_PREMIUMS: "", PAYMENT_SETTLE_FALLBACK: "true", FACILITATOR_GAS_CHECK: "off", STATS_ALLOW_EPHEMERAL: "true", AGENT402_OPERATOR_TOKEN: OPERATOR, INFLIGHT_COVER: "off",

@@ -1081,9 +1081,9 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   included) is a 402 with the authorization booked in the late-settlement book, which never
   closes a used authorization as not landed (`scripts/test-rh-outage.js`).
 - **BNB Chain (`eip155:56`, off unless `BNB_RAIL=on`; `src/bnb-rail.js`):** a gated rail whose dollar
-  tokens have **18 decimals**. `BNB_PAYMENT_TOKENS` names one EIP-3009 token (`u`, the default, or
+  tokens have **18 decimals**. `BNB_PAYMENT_TOKENS` names one EIP-3009 token (`u` or
   `usd1`), optionally followed by `usdt`, which is paid through Permit2 (read each issuer's terms first:
-  those of `u` exclude U.S. persons). On, it joins any multi-chain offer, PayAI alone settles it
+  those of `u` and `usdt` exclude U.S. persons, and a token is named on purpose: there is no default). On, it joins any multi-chain offer, PayAI alone settles it
   (`exclusiveNetworkOwners`, no settle fallback) and it is offered only when PayAI's own `/supported`
   lists exact there. Exact only: never upto, channels or a Gateway batched accept. An accept a route's
   listing leaves no room for (`bnbAcceptJsonBytes`) is not on that route, USDT going first; the Permit2
