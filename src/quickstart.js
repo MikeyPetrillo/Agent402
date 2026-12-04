@@ -209,12 +209,12 @@ r = client.chat.completions.create(model="auto", messages=[{"role": "user", "con
 # also: agent402-messages-tools, agent402-stream-tools</code></pre></div>
 
 <span class="qs-label">Wire into your LLM call</span>
-<div class="ml-code" style="margin:0 0 20px"><pre><code>import { agent402Tools } from "agent402-function-calling";
-// same shape: agent402-messages-tools
+<div class="ml-code" style="margin:0 0 20px"><pre><code>import { agent402Toolkit } from "agent402-function-calling";
+// same shape: agent402-messages-tools (its function is agent402Tools)
 // payFetch: the wallet-paying fetch from the Pay with USDC tab
 
 // web search, then a cited answer: both paid per call from the wallet
-const { tools, execute } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools, execute } = await agent402Toolkit({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
 
 // pass tools to your LLM call, e.g. "search the web for x402 adoption, then answer: what is x402?"
 // for each tool_call it returns, run:
@@ -227,7 +227,7 @@ const result = await execute(call.function.name, JSON.parse(call.function.argume
 
 <p class="qs-alt"><strong>No wallet yet?</strong> The pure-CPU tools (hash, uuid, base64, markdown-to-html, json-to-csv and more) run free with proof-of-work and no wallet:</p>
 <div class="ml-code" style="margin:0 0 20px"><pre><code>// free tier: every compute-payable tool, paid with proof-of-work
-const { tools, execute } = await agent402Tools({ slugs: ["hash", "markdown-to-html"] });</code></pre></div>
+const { tools, execute } = await agent402Toolkit({ slugs: ["hash", "markdown-to-html"] });</code></pre></div>
 
 <div class="qs-next">
 <div class="qs-next-title">What to try next</div>
