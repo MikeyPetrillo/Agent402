@@ -7,7 +7,7 @@
 //   node scripts/test-run-test-job.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -252,6 +252,49 @@ ok(rewritePort("sudo dmesg | x || true\n  sudo -n ls", 1) === "sudo -n dmesg | x
     ok(Object.keys(none).length === 0, "a python3 that cannot make one leaves the step's environment as it was");
     const src = readFileSync(RUNNER, "utf8");
     ok(/if \(stepInstallsWithPip\(s\.run\)\) Object\.assign\(env, pipStepEnv\(env, tmp\)\);/.test(src), "the runner gives every such step that environment");
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// A step that adds a pinned test package: the package is put in place when it is
+// missing, its directory only, and never through a symlinked node_modules.
+{
+  const { pinnedPackages, placePinned, refreshMain, mainRefusal } = await import("./ci/run-test-job.js");
+  const pins = laneJobs().flatMap((job) => jobShards(job).flatMap((shard) => planJob(job, undefined, undefined, { shard }).steps.flatMap((s) => s.pinned || [])));
+  ok(pins.some((p) => p.name === "@x402/mcp" && /^\d+\.\d+\.\d+$/.test(p.version)), `the plan carries the packages a lane installs beside the lockfile's (${pins.map((p) => `${p.name}@${p.version}`).join(", ")})`);
+  ok(pinnedPackages("npm ci --ignore-scripts").length === 0 && pinnedPackages("npm install --no-save --ignore-scripts a@1.2.3 @b/c@4.5.6").length === 2, "npm ci names none, and each pinned package of a --no-save install is read");
+  const tmp = mkdtempSync(join(tmpdir(), "rtj-pin-"));
+  try {
+    const calls = [];
+    const run = (cmd, args, o) => {
+      calls.push(cmd);
+      if (cmd === "npm") writeFileSync(join(o.cwd, "x.tgz"), "");
+      else { mkdirSync(join(o.cwd, "package")); writeFileSync(join(o.cwd, "package", "package.json"), '{"version":"1.0.1"}'); }
+      return { status: 0 };
+    };
+    const own = join(tmp, "own"), linked = join(tmp, "linked"), pin = { name: "@x/y", version: "1.0.1" };
+    mkdirSync(join(own, "node_modules", "other"), { recursive: true });
+    mkdirSync(linked);
+    symlinkSync(join(own, "node_modules"), join(linked, "node_modules"));
+    const refused = placePinned(pin, tmp, { root: linked, run });
+    ok(!refused.ok && calls.length === 0 && !existsSync(join(own, "node_modules", "@x")), `a symlinked node_modules is not written (${refused.note})`);
+    const put = placePinned(pin, tmp, { root: own, run });
+    ok(put.ok && calls.length === 2 && existsSync(join(own, "node_modules", "@x", "y", "package.json")) && existsSync(join(own, "node_modules", "other")), "a missing package is put in place and the others stay");
+    ok(placePinned(pin, tmp, { root: linked, run }).ok && calls.length === 2, "one already there at the pinned version is used as it is");
+    ok(!placePinned({ ...pin, version: "1.0.2" }, tmp, { root: own, run: () => ({ status: 1 }) }).ok && existsSync(join(own, "node_modules", "@x", "y", "package.json")), "a package that cannot be fetched fails the step and leaves what was there");
+    // origin/main: a checkout whose copy is behind its remote reads the current one.
+    const g = (cwd, ...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8" }).stdout.trim();
+    const up = join(tmp, "up"), co = join(tmp, "co");
+    g(tmp, "init", "-q", "-b", "main", up); g(up, "commit", "-q", "--allow-empty", "-m", "a");
+    g(tmp, "clone", "-q", up, co); g(up, "commit", "-q", "--allow-empty", "-m", "b");
+    const stale = g(co, "rev-parse", "origin/main");
+    ok(refreshMain({ root: co }) && stale !== g(up, "rev-parse", "main") && g(co, "rev-parse", "origin/main") === g(up, "rev-parse", "main"), "a stale origin/main is brought up to date");
+    ok(refreshMain({ root: up }) === false, "a remote that cannot be read is reported");
+    g(up, "commit", "-q", "--allow-empty", "-m", "c");
+    ok(mainRefusal({ root: co, env: {} }) === null && g(co, "rev-parse", "origin/main") === g(up, "rev-parse", "main"), "a suite that compares with origin/main brings its copy up to date first");
+    ok(mainRefusal({ root: up, env: {} }) === null, "a checkout with no remote compares with its own main");
+    g(co, "remote", "set-url", "origin", join(tmp, "gone"));
+    ok(/stale/.test(mainRefusal({ root: co, env: {} }) || "") && mainRefusal({ root: co, env: { GITHUB_ACTIONS: "true" } }) === null, "a copy that cannot be brought up to date is refused, except on a runner's own checkout");
+    ok(/mainRefusal\(\)/.test(readFileSync(new URL("./test-bazaar-listing-parity.js", import.meta.url), "utf8")), "the listing parity suite asks before it reads origin/main");
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 

@@ -192,6 +192,10 @@ jobs:
           # The Ink leg and its funding check run while the operator intends
           # the rail (the Ink facilitator list secret is set; never its value).
           CANARY_INK: ${{ secrets.INK_FACILITATOR_URL != '' }}
+          # The BNB Chain leg and its funding check run while the BNB_RAIL repo
+          # variable is on; BNB_PAYMENT_TOKENS names the token, as on the server.
+          CANARY_BNB: ${{ vars.BNB_RAIL == 'on' }}
+          BNB_PAYMENT_TOKENS: ${{ vars.BNB_PAYMENT_TOKENS }}
         run: |
           if [ -z "$BURNER_KEY" ]; then
             echo "No BURNER_KEY secret — canary cannot run (configure a funded test wallet)."

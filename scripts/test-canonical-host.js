@@ -16,6 +16,7 @@ import { request as httpRequest } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
 import { mcpShortDescription } from "../src/mcp-flagship.js";
 import { SERVER_CARD_SCHEMA } from "../src/mcp-http.js";
+import { srcFiles } from "./lib/src-files.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -23,7 +24,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Static: no served module writes a URL on the www host, so nothing links it.
 const WWW_URL = /https?:\/\/www\.agent402\.tools/i;
-const www = readdirSync(join(ROOT, "src")).filter((f) => f.endsWith(".js") && WWW_URL.test(readFileSync(join(ROOT, "src", f), "utf8")));
+const www = srcFiles().filter((f) => f.endsWith(".js") && WWW_URL.test(readFileSync(join(ROOT, "src", f), "utf8")));
 ok(www.length === 0, `no src module writes a URL on the www host${www.length ? `: ${www.join(", ")}` : ""}`);
 ok(WWW_URL.test(`canonical: "https://www.agent402.tools/"`) && !WWW_URL.test(`new Set(["www.agent402.tools"])`), "control: a www URL is caught and a bare host name is not");
 

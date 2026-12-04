@@ -1844,7 +1844,8 @@ await check("agent402-client with the gateway option pays the batched accept and
     assert.ok(out2 && typeof out2 === "object" && !out2.error, "served on the resend");
     const settles = st.gwHits.filter((h) => h.url === "/v1/x402/settle");
     assert.equal(settles.length, 1, "Gateway was asked to settle once; the resend was served on its transfer record");
-    await sleep(400);
+    assert.ok(await waitUntil(() => sales(run).length > before), "the resent payment's sale lands inside the 60 s deadline");
+    await sleep(400); // a second one would land by now
     const after = sales(run);
     assert.equal(after.length, before + 1, "one sale for the pending payment");
     assert.equal(after[after.length - 1].wire, GATEWAY_WIRE);

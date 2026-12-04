@@ -45,6 +45,7 @@ Beside the rows: `totals`, `byTool` and `byDay` cover the whole window, whatever
 
 The key published at [`/.well-known/agent402-receipt-key.json`](https://agent402.tools/.well-known/agent402-receipt-key.json) signs every receipt, and each receipt is a compact JWS (Ed25519, `alg` EdDSA).
 
+- **With the package.** Run `npx agent402-receipt-verify pin` once; then `npx agent402-receipt-verify check-report report.json` checks the saved JSON answer offline: the summary, every call's receipt, repeated calls and the totals, and lists what no receipt proves.
 - **The summary.** `summaryReceipt` signs the SHA-256 of `JSON.stringify(report)` (`reportSha256`), or of the CSV bytes. Its `payer` is the wallet, its `rail` is `audit-summary`, and it names no price or settlement. Check it with `POST /api/receipts/verify` and `{ "receipt": summaryReceipt, "body": JSON.stringify(report) }`: `valid: true` means this server signed exactly this report for this wallet. A changed amount, a dropped row or another wallet named fails it.
 - **Each row.** `POST /api/receipts/verify` with the row's `receipt`, and the answer bytes you kept as `body`. The record's `settlement` is the row's.
 - **Offline.** Take the key whose `kid` the JWS header names; verify the Ed25519 signature over the ASCII bytes `header.record`; check the record's `iat` falls inside the key's `validFrom` and `validUntil`; compare `responseSha256` and `requestSha256` with your own copies. The report's `verification` section lists the same steps.

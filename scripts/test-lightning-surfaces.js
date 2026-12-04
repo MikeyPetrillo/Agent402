@@ -134,7 +134,7 @@ try {
   const sats = Number(fch.request.amount);
   const refundInvoice = encodeBolt11({ network: "regtest", amountMsat: BigInt(sats) * 1000n, paymentHash: randomBytes(32).toString("hex"), paymentSecret: randomBytes(32).toString("hex"), description: "refund", expirySeconds: 3 * 86400, privateKey: refundKey });
   const wrongAmount = encodeBolt11({ network: "regtest", amountMsat: BigInt(sats + 1) * 1000n, paymentHash: randomBytes(32).toString("hex"), description: "refund", expirySeconds: 3 * 86400, privateKey: refundKey });
-  const claim = (invoice, preimage = preimageFor(hash)) => fetch(`${srv.url}/api/lightning/refund-claim`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preimage, invoice }) });
+  const claim = (invoice, preimage = preimageFor(hash)) => fetch(`${srv.url}/api/lightning/refund-claim`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preimage, offerProof: fch.id, invoice }) });
   ok((await claim(refundInvoice, randomBytes(32).toString("hex"))).status === 404, "claim: a preimage of no owed payment is refused");
   ok((await claim(wrongAmount)).status === 400, "claim: an invoice for another amount is refused");
   const c1 = await claim(refundInvoice);

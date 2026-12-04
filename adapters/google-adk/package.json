@@ -1,6 +1,6 @@
 {
   "name": "agent402-dev-kit-tools",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Agent402 tools for use with the Agent Development Kit (ADK) from Google (Agentic Finance over x402 or MPP): turn Agent402's catalog of 500+ pay-per-call tools and skill packs into FunctionTool instances via four meta-tools (find/route/call/about), with auto-payment: proof-of-work for the pure-CPU tools, or x402 in USDC on 13 chains or USDG on Robinhood Chain through your payment-wrapped fetch. Zero deps beyond peer deps. Formerly agent402-google-adk.",
   "type": "module",
   "main": "index.js",

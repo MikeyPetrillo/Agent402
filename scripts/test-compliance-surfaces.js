@@ -245,7 +245,7 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
 }
 // The region block's sentences follow its switch on both pages, by content.
 {
-  const geoPrivacy = /we read only the country and the region, in memory, to refuse requests from the countries and regions we do not serve \(see the terms\) and, for the analytics choice above, the country, and we do not store or log any of them, with one exception: a request refused from a region under U\.S\. sanctions that carried a payment keeps the country or region code as the reason it was refused, in an hourly count, or, when it named a transfer already sent whose sender the chain shows, with that sender \(see Retention\)/;
+  const geoPrivacy = /we read only the country and the region, to refuse requests from the countries and regions we do not serve \(see the terms\), to leave out an AI model its provider does not offer there or refuse a call that needs it \(counted by country, in memory only\), for the tax record each sale keeps \(see On-chain payments\) and, for the analytics choice above, the country\. Apart from that tax record we do not store or log any of them, with one exception: a request refused from a region under U\.S\. sanctions that carried a payment keeps the country or region code as the reason it was refused, in an hourly count, or, when it named a transfer already sent whose sender the chain shows, with that sender \(see Retention\)/;
   ok(geoPrivacy.test(privacyText) && /or refused because it came from a region under U\.S\. sanctions/.test(privacyText), "privacy: the location sentence and the retention clause, as worded, while the block is on");
   ok(/a transfer that a payment credential says was already sent is not claimed for it/.test(termsText), "terms: a push transfer from a refused region is not claimed");
   const prior = process.env.SANCTIONS_GEO_BLOCK;
@@ -253,7 +253,12 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
   try {
     const t = strip(termsPage(BASE)), p = strip(privacyPage(BASE));
     ok(!/We do not serve requests from/.test(t) && !/comprehensive U\.S\. sanctions/.test(t) && !/refused before its payment is verified or settled/.test(t), "terms (block off): no region sentence");
-    ok(!/countries and regions we do not serve/.test(p) && !/region under U\.S\. sanctions/.test(p) && /we read only the country, in memory, for the analytics choice above, and we do not store or log it/.test(p), "privacy (block off): no region sentence; the country is read only for the analytics choice");
+    ok(!/countries and regions we do not serve/.test(p) && !/region under U\.S\. sanctions/.test(p) && /we read only the country and the region, to leave out an AI model its provider does not offer there or refuse a call that needs it \(counted by country, in memory only\), for the tax record each sale keeps \(see On-chain payments\) and, for the analytics choice above, the country\. Apart from that tax record we do not store or log them/.test(p), "privacy (block off): no sanctions sentence; the place is read for the models and the analytics choice");
+    const priorRegions = process.env.PROVIDER_REGIONS;
+    process.env.PROVIDER_REGIONS = "off"; // src/provider-regions.js
+    const q = strip(privacyPage(BASE));
+    if (priorRegions === undefined) delete process.env.PROVIDER_REGIONS; else process.env.PROVIDER_REGIONS = priorRegions;
+    ok(/we read only the country and the region, for the tax record each sale keeps \(see On-chain payments\) and, for the analytics choice above, the country\. Apart from that tax record we do not store or log them/.test(q), "privacy (both off): the place is read only for the tax record and the analytics choice");
   } finally { if (prior === undefined) delete process.env.SANCTIONS_GEO_BLOCK; else process.env.SANCTIONS_GEO_BLOCK = prior; }
 }
 // Router call records: what is kept, for how long, and who sees it (src/router-calls.js).

@@ -19,6 +19,7 @@
 //      node scripts/test-motion-tokens.js --self-test (proves it can fail)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync, readdirSync } from "node:fs";
+import { srcFiles } from "./lib/src-files.js";
 
 const ROOT = new URL("../", import.meta.url);
 const TOKEN_FILE = "src/ledger-chrome.js";
@@ -118,7 +119,7 @@ export function scriptMotionProblems(rel, src) {
 
 function modules() {
   const out = [];
-  for (const f of readdirSync(new URL("src/", ROOT))) if (f.endsWith(".js")) out.push(`src/${f}`);
+  for (const f of srcFiles()) if (f.endsWith(".js")) out.push(`src/${f}`);
   for (const f of readdirSync(new URL("assets/js/", ROOT))) if (f.endsWith(".js")) out.push(`assets/js/${f}`);
   for (const f of readdirSync(new URL("assets/credits/", ROOT))) if (f.endsWith(".js")) out.push(`assets/credits/${f}`);
   return out.sort();

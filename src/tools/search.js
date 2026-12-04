@@ -17,7 +17,8 @@ import { wantsShare, reserveShare, prepareShare, answerShareEnabled, SHARE_TTL_D
 // The share option is offered only while its switch is on (read at boot, as the catalog is built).
 const SHARE_OFFERED = answerShareEnabled();
 import { SETTLE_FIRST_SENTENCE } from "../settle-first-copy.js";
-import { recordUpstreamCall } from "../stats.js";
+import { recordUpstreamCall, getDailyUpstreamSpend } from "../stats.js";
+import { meterUpstreamSpend } from "../posthog.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { settleBeforeUpstreamHolding } from "../settle-first.js";
 import { hardCapHold } from "../upstream-hard-caps.js";
@@ -71,6 +72,26 @@ export function meterBraveCall(path, caller) {
  *  to compare against the Brave dashboard's daily CSV. */
 export function braveCallMeter() {
   return { since: braveMeter.since, total: braveMeter.total, byPath: { ...braveMeter.byPath }, byCaller: { ...braveMeter.byCaller } };
+}
+// What each answer call used, as the upstream itself reports it: a <usage>
+// element near the end of the stream, whose last copy holds the call's total.
+// Kept in the server-side spend meter under ANSWER_SPEND_SOURCE, beside every
+// other kit's upstream spend; read by the operator only.
+export const ANSWER_SPEND_SOURCE = "web-answer";
+function meterAnswerUsage(raw) {
+  const at = raw.lastIndexOf("<usage>");
+  const end = at < 0 ? -1 : raw.indexOf("</usage>", at);
+  if (end < 0) return;
+  try { meterUpstreamSpend(ANSWER_SPEND_SOURCE, Number(JSON.parse(raw.slice(at + 7, end))["X-Request-Total-Cost"])); }
+  catch { /* a tag that does not parse records nothing */ }
+}
+/** The metered answer calls per UTC day and over all days kept: how many
+ *  reported their usage, and the average per call. Operator view only. */
+export function answerUsageReport() {
+  const rows = getDailyUpstreamSpend().filter((r) => r.source === ANSWER_SPEND_SOURCE);
+  const row = (n, micro) => ({ calls: n, averageUsd: n ? +(micro / n / 1e6).toFixed(6) : null });
+  const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
+  return { ...row(sum("n"), sum("usd_micro")), daily: rows.map((r) => ({ day: r.day, ...row(r.n, r.usd_micro) })) };
 }
 // DEADLINES (src/upstream-deadline.js): each read has its own cap, composed
 // with the handler budget; a read that outlives its cap is a 503 naming the
@@ -261,6 +282,7 @@ async function braveAnswerPost(query, opts = {}) {
       } catch { /* ignore malformed chunks — Brave occasionally emits keep-alives */ }
     }
   }
+  meterAnswerUsage(content);
   // An error event in the stream, or no answer text at all, is not an answer.
   if (upstreamError || !content.trim()) throw bad("Web answer upstream returned no answer - retry", 502);
   return content;

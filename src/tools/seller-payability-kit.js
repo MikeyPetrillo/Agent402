@@ -185,7 +185,7 @@ export function challengeDescriptions({ header, body } = {}) {
  *  Read from the index's listings of the URL when it has any, and from what the
  *  endpoint's path and its own 402 say. */
 export function notCoveredReason({ url, listings = [], descriptions = [] }) {
-  const family = listings.map(handOffFamilyOf).find(Boolean)
+  const family = listings.map((t) => handOffFamilyOf(t)).find(Boolean)
     || handOffFamilyOfEndpoint({ path: listings.length ? "" : new URL(url).pathname, descriptions });
   if (family) return family.handOff;
   if (listings.some((t) => routeExcludedCategory(t) !== null) || peopleDataBarred(url)) return "the router does not buy personal data about individuals";

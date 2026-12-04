@@ -360,13 +360,14 @@ export const RECEIPT_KEYS_PATH: string;
 export function receiptRequestDigest(method: string, pathWithQuery: string, body?: unknown): string;
 /** Check an Agent402-Receipt against the published keys (fetched from baseUrl when `keys` is absent). */
 export function verifyReceipt(receipt: string, opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike; body?: string | Uint8Array; request?: { method: string; path: string; body?: unknown } }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: ReceiptRecord }>;
-/** The record a signed Agent402-Offer carries: the 402's quote, one digest per accept. */
+/** The record a signed offer carries: the 402's quote, one digest per accept. */
 export interface OfferRecord { v: 1; id: string; iss: string | null; iat: number; exp: number; method: string; resource: string; accepts: string[]; /** Each accept's signed payment window in seconds, index-aligned with accepts (absent on older offers). */ maxTimeoutSeconds?: (number | null)[] }
+/** Kept for code that imports it; a 402 carries its offer in the body (`signedOffer`). */
 export const OFFER_HEADER: "Agent402-Offer";
 export const OFFER_KEYS_PATH: string;
 /** The digest an offer lists for one accept (scheme, network, asset, payTo, amount). */
 export function offerAcceptDigest(accept: { scheme?: string; network?: string; asset?: string; payTo?: string; amount?: string; maxAmountRequired?: string }): string;
-/** Check an Agent402-Offer against the published offer keys (fetched from baseUrl when `keys` is absent), and, when given, the method, resource, the accept about to be paid and the decoded PAYMENT-REQUIRED. */
+/** Check a signed offer (a 402 body's `signedOffer`) against the published offer keys (fetched from baseUrl when `keys` is absent), and, when given, the method, resource, the accept about to be paid and the decoded PAYMENT-REQUIRED. */
 export function verifyOffer(offer: string, opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike; method?: string; resource?: string; accept?: object; paymentRequired?: object; now?: number; clockSkewSeconds?: number }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: OfferRecord; checks?: Record<string, boolean> }>;
 /** The tag of the server-sent comment line (`: agent402-receipt <receipt>`) that ends a settled streamed answer with its receipt. */
 export const RECEIPT_SSE_COMMENT: "agent402-receipt";

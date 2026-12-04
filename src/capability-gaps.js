@@ -389,7 +389,7 @@ const FLIGHT_TRACK_ASK_RES = [
 ];
 const asksFlightTracking = (n) => FLIGHT_TRACK_ASK_RES.some((re) => re.test(n)) && !NOT_TRACK_RE.test(n);
 const FLIGHT_TRACK_NAMED_RES = [
-  / flights? (?:live )?(?:status|statuses|track|tracks|tracker|tracking|position|positions|arrivals|departures|radar|history) /,
+  /(?<! pre) flights? (?:live )?(?:status|statuses|track|tracks|tracker|tracking|position|positions|arrivals|departures|radar|history) /,
   / (?:track|live) flights? /,
   / airports? (?:arrivals|departures|flights) /,
   / aircraft (?:track|tracker|tracking|position|positions) /,
@@ -424,24 +424,38 @@ const PARCEL_ASK_RES = [
   / tracking number (?:status|lookup) /,
 ];
 const asksParcelStatus = (n) => PARCEL_ASK_RES.some((re) => re.test(n)) && !NOT_PARCEL_RE.test(n) && !ABOUT_RE.test(n);
+// A software package is another noun ("npm package", "land parcel"): read on
+// the noun itself, so the same word elsewhere in a name changes nothing.
+const SOFTWARE = "(?:npm|pypi|pip|python|node|nuget|maven|cargo|debian|software)";
 const PARCEL_NAMED_RES = [
-  new RegExp(` track (?:[a-z0-9]+ ){0,4}${BOX} `),
-  new RegExp(` (?:${BOX}|shipping|courier) (?:track|tracks|tracker|tracking|delivery status) `),
-  / (?:parcel|shipment) status /,
+  / track (?:[a-z0-9]+ ){0,4}(?:parcels?|shipments?) /,
+  new RegExp(` track (?:(?!${SOFTWARE} )[a-z0-9]+ ){0,4}packages? `),
+  / (?:parcels?|shipments?|shipping|courier) (?:track|tracks|tracker|tracking|delivery status) /,
+  new RegExp(`(?<! ${SOFTWARE}) packages? (?:track|tracks|tracker|tracking|delivery status) `),
+  /(?<! land) (?:parcel|shipment) status /,
 ];
 
-// What the router may still buy under such a name: published past fares and
-// prices, and the carrier a tracking number's format names with the link to
-// its own page. Read across the slug and the name together, and lifted only
-// when neither also promises the live data.
-const NAMED_GAME_RE = words(`${GAME}|(?:pre|in) flights?`);
-const NAMED_COMPANY_RE = words("stock|stocks|share|shares|filing|filings|earnings");
-const PUBLISHED_RE = words("average|averages|median|benchmark|benchmarks|statistic|statistics|stats");
-const LIVE_RE = words("live|current|realtime|real time|offer|offers|itinerary|itineraries|book|booking|availability|nightly|tonight|today");
-const publishedOnly = (both) => PUBLISHED_RE.test(both) && !LIVE_RE.test(both);
-const FORMAT_RE = words("link|links|detect|detects|detection|checksum|format|check digit|validate|validates|validation");
-const STATUS_RE = words("live|status|statuses|event|events|scan|scans|history|estimate|eta|location");
-const formatOnly = (both) => FORMAT_RE.test(both) && !STATUS_RE.test(both);
+// PUBLISHED FIGURES AND FORMATS. The router may still buy past average fares
+// and room rates, or the carrier link a tracking number's format gives, under
+// a name these families read, but only for a BUYER whose own request asks for
+// that. A seller writes its own name, so no word in one lifts a refusal: with
+// no such request the listing is refused, and with one the name can only keep
+// it refused, by offering anything past the published figure (the live guards
+// hold the families' own product words).
+const PUB = "(?:average|averages|median|benchmark|benchmarks|statistic|statistics|stats)";
+const PUB_NOUN = "(?:(?:flights?|hotels?|rooms?|air) ){0,2}(?:airfares?|fares?|prices?|rates?)";
+const PUBLISHED_PHRASE = new RegExp(` (?:${PUB} ${PUB_NOUN}|${PUB_NOUN} ${PUB})(?= )`, "g");
+const BARE_PUBLISHED = new RegExp(`^ ${PUB_NOUN} $`);
+const LINK_PHRASE = / (?:parcel|package|shipment|shipping) track(?:ing)? links?(?= )/g;
+const BARE_LINK = /^ (?:(?:x402|api|v\d) ){0,3}(?:parcel|package|shipment|shipping) track(?:ing)? $/;
+const LIVE_RE = words("live|current|realtime|real time|offer|offers|itinerary|itineraries|book|booking|availability|nightly|tonight|today|fare|fares|airfare|airfares|price|prices|pricing|rate|rates|cost|costs|quote|quotes|ticket|tickets|cheap|cheapest|deal|deals|search|searches|find|finder|compare|track|tracks|tracker|tracking|delivery|status|statuses|event|events|scan|scans|history|estimate|eta|location|arrivals|departures");
+const onlyOffers = (phrase, bare) => (slug, name) => {
+  const rest = norm(splitCase(name)).replace(phrase, " ");
+  const s = norm(splitCase(slug));
+  return rest !== norm(splitCase(name)) && !LIVE_RE.test(rest) && (bare.test(s) || !LIVE_RE.test(s.replace(phrase, " ")));
+};
+const PUBLISHED_ONLY = Object.freeze({ asked: (n) => words(PUB).test(n), offers: onlyOffers(PUBLISHED_PHRASE, BARE_PUBLISHED) });
+const LINK_ONLY = Object.freeze({ asked: (n) => words("link|links").test(n), offers: onlyOffers(LINK_PHRASE, BARE_LINK) });
 
 // HAND-OFF ONLY. A family that carries `handOff` is listed and never bought:
 // /api/find and /api/route still name the outside sellers named for the job,
@@ -567,39 +581,42 @@ export const CAPABILITY_GAPS = Object.freeze([
   }),
   Object.freeze({
     id: "flight-fares",
+    wide: true, // `covers` also reads a seller's own description
     handOff: HAND_OFF_SOURCE,
     label: "a live flight fare",
     terms: Object.freeze(["flight", "fare"]),
     asks: asksFlightFare,
-    covers: (n) => FARE_NAMED_RES.some((re) => re.test(n)) && !NAMED_GAME_RE.test(n),
-    except: publishedOnly,
+    covers: (n) => FARE_NAMED_RES.some((re) => re.test(n)),
+    onRequest: PUBLISHED_ONLY,
   }),
   Object.freeze({
     id: "flight-tracking",
+    wide: true, // `covers` also reads a seller's own description
     handOff: HAND_OFF_SOURCE,
     label: "live flight status or tracking",
     terms: Object.freeze(["flight", "status"]),
     asks: asksFlightTracking,
-    covers: (n) => FLIGHT_TRACK_NAMED_RES.some((re) => re.test(n)) && !NAMED_GAME_RE.test(n),
-    except: publishedOnly,
+    covers: (n) => FLIGHT_TRACK_NAMED_RES.some((re) => re.test(n)),
   }),
   Object.freeze({
     id: "hotel-prices",
+    wide: true, // `covers` also reads a seller's own description
     handOff: HAND_OFF_SOURCE,
     label: "a hotel price",
     terms: Object.freeze(["hotel", "price"]),
     asks: asksHotelPrice,
-    covers: (n) => HOTEL_NAMED_RES.some((re) => re.test(n)) && !NAMED_COMPANY_RE.test(n),
-    except: publishedOnly,
+    covers: (n) => HOTEL_NAMED_RES.some((re) => re.test(n)),
+    onRequest: PUBLISHED_ONLY,
   }),
   Object.freeze({
     id: "parcel-status",
+    wide: true, // `covers` also reads a seller's own description
     handOff: HAND_OFF_SOURCE,
     label: "a parcel's delivery status",
     terms: Object.freeze(["parcel", "tracking"]),
     asks: asksParcelStatus,
-    covers: (n) => PARCEL_NAMED_RES.some((re) => re.test(n)) && !NOT_PARCEL_RE.test(n),
-    except: formatOnly,
+    covers: (n) => PARCEL_NAMED_RES.some((re) => re.test(n)),
+    onRequest: LINK_ONLY,
   }),
 ]);
 
@@ -629,16 +646,10 @@ const readingsOf = (raw, max) => {
   return split !== s ? [normName(s), normName(split)] : [normName(s)];
 };
 const rowReadings = (slug, name) => [...readingsOf(slug, 120), ...readingsOf(name, 200)];
-const namedInReadings = (gap, readings, slug, name) => {
-  if (!readings.some((n) => gap.covers(n))) return false;
-  if (!gap.except) return true;
-  const both = `${String(slug ?? "").slice(0, 120)} ${String(name ?? "").slice(0, 200)}`;
-  return !(gap.except(norm(both)) || gap.except(norm(splitCase(both))));
-};
 
 /** Whether a row is named for the gap's capability: slug and name only. */
 export function gapNamedBy(gap, slug, name) {
-  return !!gap && namedInReadings(gap, rowReadings(slug, name), slug, name);
+  return !!gap && rowReadings(slug, name).some((n) => gap.covers(n));
 }
 
 /** The hand-off-only family a task asks for, or null: route-and-execute buys
@@ -650,14 +661,16 @@ export function handOffGap(query) {
 
 /** The hand-off-only family a listing is NAMED for (its slug or its name,
  *  each alone), or null: such a listing is never bought by the router,
- *  whatever task brought it up. */
-export function handOffFamilyOf(row) {
+ *  whatever task brought it up. `request` is the BUYER's own words, never a
+ *  seller's: only they can ask for published figures (`onRequest` above). */
+export function handOffFamilyOf(row, request = "") {
   if (!row || typeof row !== "object") return null;
   const slug = typeof row.slug === "string" ? row.slug : "", name = typeof row.name === "string" ? row.name : "";
   // Read once: a page labels hundreds of rows against every family.
   const readings = rowReadings(slug, name);
   for (const gap of CAPABILITY_GAPS) {
-    if (!gap.handOff || !namedInReadings(gap, readings, slug, name)) continue;
+    if (!gap.handOff || !readings.some((n) => gap.covers(n))) continue;
+    if (gap.onRequest && request && gap.onRequest.asked(normQuery(request)) && gap.onRequest.offers(slug.slice(0, 120), name.slice(0, 200))) continue;
     // A lead's or a LinkedIn page's enrichment whose listing states company
     // outputs and no person's data is not a person's enrichment: the category
     // rule reads the whole listing (src/route-category.js leadExempt) and
@@ -671,15 +684,18 @@ export function handOffFamilyOf(row) {
 /** The hand-off-only family an endpoint sells, read from what the endpoint
  *  itself says: its path (read as the slug the index would give it) and the
  *  descriptions its own 402 carries. A description is free text, so it is read
- *  as a task is (the narrow `asks`), its first clause only; it can also say a
- *  path is one of the listings a family excepts. For a seller no listing
+ *  as a task is (the narrow `asks`), its first clause only, and never lifts
+ *  what the path says. For a seller no listing
  *  describes (src/tools/seller-payability-kit.js). */
 export function handOffFamilyOfEndpoint({ path = "", descriptions = [] } = {}) {
   const texts = descriptions.filter((d) => typeof d === "string" && d.trim()).slice(0, 8).map((d) => d.slice(0, TEXT_MAX).split(/[.;:!?(\n]/)[0]);
   const slug = String(path).replace(/^\/+/, "").replace(/\/+/g, "-");
   const byPath = handOffFamilyOf({ slug, name: "" });
-  if (byPath && handOffFamilyOf({ slug, name: texts.join(" ") })) return byPath;
+  if (byPath) return byPath;
   for (const t of texts) {
+    // A word that makes a buyer's task another job lifts nothing here.
+    const named = CAPABILITY_GAPS.find((g) => g.wide && g.covers(normName(t)));
+    if (named) return named;
     const gap = handOffGap(t);
     // A company's enrichment is not a person's (the exception above).
     if (gap && !(gap.id === "person-enrichment" && routeExcludedCategory({ name: t }) === null)) return gap;

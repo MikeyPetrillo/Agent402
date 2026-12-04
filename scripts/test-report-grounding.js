@@ -305,7 +305,10 @@ for (const [kit, f] of Object.entries(KITS)) {
 // ------------------------------------------------------------ 6. wiring (static)
 {
   const kitDir = new URL("tools/", SRC);
-  const synthKits = readdirSync(kitDir).filter((f) => f.endsWith(".js")).filter((f) => {
+  // Not reports over fetched sources: launch-check runs no model, and
+  // second-opinion answers a question from no documents to trace a figure to.
+  const NO_SOURCES = new Set(["launch-check-kit.js", "second-opinion-kit.js"]);
+  const synthKits = readdirSync(kitDir).filter((f) => f.endsWith(".js") && !NO_SOURCES.has(f)).filter((f) => {
     const s = readFileSync(new URL(f, kitDir), "utf8");
     return /report-synthesis\.js/.test(s) || /\bsynthPrompt\b/.test(s) || (/const SYNTH = /.test(s) && /synthesize\(/.test(s));
   });

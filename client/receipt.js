@@ -91,11 +91,12 @@ export async function verifyStreamedReceipt(streamed, opts = {}) {
   return verifyReceipt(receipt, { ...opts, body });
 }
 
-// verifyOffer(): check an Agent402-Offer header (a signed 402 quote: a compact
+// verifyOffer(): check a signed offer (a 402 body's `signedOffer`: a compact
 // JWS, EdDSA over Ed25519, typ agent402-offer+jws) against the server's
 // published OFFER keys, a key set of their own, offline once the keys are in
 // hand. Same key rules as verifyReceipt. Optional: the client never calls it
 // on its own.
+// Kept for code that imports it; a 402 carries its offer in the body (`signedOffer`).
 export const OFFER_HEADER = "Agent402-Offer";
 export const OFFER_KEYS_PATH = "/.well-known/agent402-offer-jwks.json";
 const OFFER_TYP = "agent402-offer+jws";
@@ -153,7 +154,7 @@ const isPlainObject = (v) => v != null && typeof v === "object" && !Array.isArra
 const offerResourceOf = (pr) => (typeof pr?.resource === "string" ? pr.resource : typeof pr?.resource?.url === "string" ? pr.resource.url : null);
 
 /**
- * @param {string} offer  the Agent402-Offer header value
+ * @param {string} offer  a 402 body's signedOffer value
  * @param {object} [opts]
  * @param {Array}  [opts.keys]      the `keys` of the published offer key set
  * @param {string} [opts.baseUrl]   fetch the key set from here when `keys` is absent

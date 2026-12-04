@@ -265,7 +265,7 @@ printf '%s\\x1f' "$@" >> "$GH_LOG"; printf '\\x1e' >> "$GH_LOG"
 // ---- the caller path: /api/gateway-status reads the module ----------------------
 {
   const server = serverSource();
-  ok(/directUpstreamSpend: \(\(\) => \{ try \{ return directUpstreamSpendStatus\(\{ full \}\); \} catch \{ return \{ status: "unknown" \}; \} \}\)\(\),/.test(server) && /directUpstreamBalance: \(\(\) => \{ try \{ return directUpstreamBalanceStatus\(\{ full \}\); \} catch \{ return \{ status: "unknown" \}; \} \}\)\(\),/.test(server), "gateway-status publishes both words, full only for the operator");
+  ok(/directUpstreamSpend: statusWord\(directUpstreamSpendStatus, \{ full \}\),/.test(server) && /directUpstreamBalance: statusWord\(directUpstreamBalanceStatus, \{ full \}\),/.test(server), "gateway-status publishes both words, full only for the operator");
   ok(/refreshDirectSpendShared\(\)\]\);/.test(server), "gateway-status reads the shared day before the word");
 }
 

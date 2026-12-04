@@ -127,7 +127,7 @@ export function mppMethodsProse() {
   if (s.tempo) parts.push(`\`tempo\` charge (${listOr(s.tempo.currencies.map((c) => c.label))} on Tempo, settled natively via Tempo's own relay; not offered on identity-bound or long-running routes)`);
   if (s.evm) parts.push(`\`evm\` charge (USDC on ${listOr(s.evm.rails.map((r) => r.chain))}, EIP-3009, settles on-chain identically to x402)`);
   if (s.stripe) parts.push(`\`stripe\` charge (card, on routes priced $${s.stripe.minUsd.toFixed(2)} or more)`);
-  if (s.lightning) parts.push(`\`lightning\` charge (sats over Lightning on our own tools priced $${s.lightning.minUsd.toFixed(3)} or more; paid before the tool runs, and a run that then fails is repaid in sats on your claim)`);
+  if (s.lightning) parts.push(`\`lightning\` charge (sats over Lightning on our own tools priced $${s.lightning.minUsd.toFixed(3)} or more; paid before the tool runs, and a run that then fails is repaid in sats on your claim: POST /api/lightning/refund-claim with the preimage, an invoice for the sats and, as offerProof, the id of the challenge you paid)`);
   return parts.join(", then ");
 }
 

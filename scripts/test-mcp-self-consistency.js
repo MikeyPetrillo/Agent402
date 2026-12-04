@@ -27,6 +27,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CATALOG_FLOOR } from "./sync-count.js";
 import { referencedToolNames, referencedSlugs, referencedPaths, checkSurfaceRoutes } from "./lib/self-consistency-refs.js";
+import { srcFiles } from "./lib/src-files.js";
 
 const TARGET = process.env.TARGET_URL || "http://127.0.0.1:3000";
 
@@ -124,7 +125,7 @@ assert(!slugForMcpName.has("web.search") && !slugForMcpName.has("web.answer"), "
 // resolve from a GET 404.
 const routePaths = new Set();
 const mountPrefixes = new Set();
-for (const file of readdirSync(SRC).filter((f) => f.endsWith(".js"))) {
+for (const file of srcFiles().filter((f) => f.endsWith(".js"))) {
   const text = readFileSync(join(SRC, file), "utf8");
   for (const m of text.matchAll(/\bapp\.(get|post|put|patch|delete|all|use)\(\s*"([^"]+)"/g)) {
     if (m[1] === "use") mountPrefixes.add(m[2].replace(/\/$/, ""));

@@ -1569,6 +1569,12 @@ export const SOLANA_INTEL_TOOLS = [
       // 1) DISCOVERY: which pools trade each mint.
       const lists = await Promise.all(chunks.map((ids) => upstreamJson(`${DEXSCREENER}/tokens/v1/solana/${ids.join(",")}`, { label: "DexScreener", step: "pairs by mint", timeoutMs: DEXSCREENER_MS, budget })));
       const pairs = lists.flatMap((l) => (Array.isArray(l) ? l : [])).filter((p) => p?.chainId === "solana");
+      // No pool for any mint: a listing that has none for SOL either says nothing
+      // about a mint, so the answer is an outage, never "no price" (never charged).
+      if (!pairs.length) {
+        const sol = await upstreamJson(`${DEXSCREENER}/tokens/v1/solana/${MINTS.SOL}`, { label: "DexScreener", step: "pairs by mint", timeoutMs: DEXSCREENER_MS, budget });
+        if (!(Array.isArray(sol) && sol.some((p) => p?.chainId === "solana"))) throw Object.assign(bad("The pool listing gave no pools at all, so no price could be computed - retry shortly", 503), { retryAfter: 5 });
+      }
       const plans = new Map(mints.map((m) => [m, pricePoolsOf(m, pairs)]));
       const poolKeys = [...new Set([...plans.values()].flatMap((p) => p.candidates.map((c) => c.pool)))];
       // 2) THE POOLS, the SOL reference pool and the mints (their decimals),

@@ -27,7 +27,7 @@ import {
   probeRows, probeCounts, latestByComponent, latestBySource, earliestObservation, totalObservations, statusPersistent,
   uptimeFrom, dailyFrom, incidentsFrom, stateFrom, stateFromSources,
 } from "./status-store.js";
-import { RAILS, railKey } from "./rails.js";
+import { RAILS, GATED_RAILS, liveRails, railKey } from "./rails.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 
 import { REPO_URL } from "./repo-link.js";
@@ -79,14 +79,15 @@ const DAILY = 26 * 3600_000; // a day plus slack for a late scheduled run
 // scripts/paid-canary.js). Observations arrive once per canary run (up to
 // 3x/day via its cron), so DAILY is the right staleness bound, same as the
 // existing "settlement" component below.
+const railComponentOf = (r) => ({
+  key: `rail_${railKey(r)}`,
+  label: r.name,
+  blurb: `Real ${r.asset} settlement on ${r.name}, proven daily by the paid canary.`,
+  asset: r.asset,
+  staleAfterMs: DAILY,
+});
 export const RAIL_COMPONENTS = [
-  ...RAILS.map((r) => ({
-    key: `rail_${railKey(r)}`,
-    label: r.name,
-    blurb: `Real ${r.asset} settlement on ${r.name}, proven daily by the paid canary.`,
-    asset: r.asset,
-    staleAfterMs: DAILY,
-  })),
+  ...RAILS.map(railComponentOf),
   // Tempo is NOT in RAILS (it settles over its own native MPP relay, never
   // @x402/express — see src/mpp-tempo.js), so it can't derive from the map
   // above. Added by hand, same shape/cadence as every other rail row, keyed
@@ -114,9 +115,11 @@ export const CASHCAT_RAIL_COMPONENT = Object.freeze({
   asset: "CASHCAT",
   staleAfterMs: DAILY,
 });
-/** The rail rows shown now: every rail, plus CASHCAT while its accept is on. */
+/** The rail rows shown now: every rail, plus CASHCAT while its accept is on
+ *  and each gated rail (src/gated-rails.js) while the 402 offers it. */
 export function railComponentsNow(cashcatOn = cashcatAcceptOn()) {
-  return cashcatOn ? [...RAIL_COMPONENTS, CASHCAT_RAIL_COMPONENT] : RAIL_COMPONENTS;
+  const gated = liveRails().filter((r) => !RAILS.includes(r)).map(railComponentOf);
+  return cashcatOn || gated.length ? [...RAIL_COMPONENTS, ...gated, ...(cashcatOn ? [CASHCAT_RAIL_COMPONENT] : [])] : RAIL_COMPONENTS;
 }
 
 // A rail the latest paid canary run did not reach. One run proves every rail
@@ -397,7 +400,7 @@ function componentRow(c) {
 // The rails read as one table: each chain's word, asset, daily strip and
 // window figure, the same values its card carried. A rail's blurb is the one
 // sentence the section lead says for all of them.
-const RAIL_ASSET = new Map([...RAIL_COMPONENTS, CASHCAT_RAIL_COMPONENT].map((c) => [c.key, c.asset]));
+const RAIL_ASSET = new Map([...RAIL_COMPONENTS, ...GATED_RAILS.map(railComponentOf), CASHCAT_RAIL_COMPONENT].map((c) => [c.key, c.asset]));
 function railRow(c) {
   const w = c.windows[`${STRIP_DAYS}d`];
   const asset = RAIL_ASSET.get(c.key);

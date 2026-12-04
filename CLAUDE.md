@@ -33,7 +33,11 @@ LLC: credit the entity, never a personal name.
   is set (`.claude/rules/payments.md`).
 - `src/mpp-shim.js`, `src/mpp-tempo.js`, `src/mpp-stripe.js`, `src/mpp-subscriptions.js`: MPP
   wire support. x402 keeps sole settlement authority on the evm path; the shim only translates.
-- `src/offer-signing.js`: signed offers (an `Agent402-Offer` JWS on a 402 with header room that carries
+- `src/receipt-post-quantum.js`: a second, post-quantum signature on the receipts this server keeps (off
+  unless `RECEIPT_PQ_SIGNING_KEY`; never in a header; `.claude/rules/payments.md`).
+- `src/svm-structure-check.js`: reads whether a Solana payment's transaction can pay the route, before verify
+  (off unless `SVM_STRUCTURE_CHECK` is `observe` or `refuse`; `.claude/rules/payments.md`).
+- `src/offer-signing.js`: signed offers (a JWS in the `signedOffer` body field of a 402 that carries
   PAYMENT-REQUIRED, one digest per accept; keys as a JWK Set and a did:web document; off unless
   `OFFER_SIGNING_KEY`; `.claude/rules/payments.md`).
 - `src/mpp-sessions.js`, `src/mpp-session-store.js`: MPP session payments (`tempo` `session`: a
@@ -48,9 +52,6 @@ LLC: credit the entity, never a personal name.
 - `src/find.js` (`/api/find`), `src/discovery.js` (`/.well-known/x402`, `/api/reliability`),
   `src/x402-index.js` (crawled seller index), `src/dispatch-eligibility.js` (router labels).
   Submissions, parts, tool cap and the paywall probe: `.claude/rules/index-router.md`.
-- `src/delivery-guarantee.js` (off unless `DELIVERY_GUARANTEE=on`): a paid outside answer that answers
-  nothing is not charged to the buyer, inside limits and out of what that seller's settled sales earned;
-  `.claude/rules/index-router.md`.
 - `src/tools/route-execute.js`: route-and-execute, buys from proven external sellers per chain
   (`src/x402-buyer.js`, `src/solana-buyer.js` whose external leg runs under `SOR_SVM_BUDGET_MS`,
   inside a recent blockhash's life, `src/tempo-buyer.js`, `src/algorand-sellers.js`).
@@ -83,6 +84,8 @@ LLC: credit the entity, never a personal name.
   that fails open to the voice tables), `src/report-synth-model.js` (the report kits' synthesis
   model, the newer one only with its own cost row),
   `src/feature-flags.js` (runtime switches: a flag provider, then the variable, then the default).
+- `src/coin-alerts.js` (one signed POST when a coin's price crosses a level; a second store of
+  `src/price-webhooks.js` with one shared price read; `.claude/rules/cdn.md`).
 - `src/returning-wallet.js` (a lower x402 EVM `exact` quote for the wallet a request names in
   `X-Agent402-Wallet` and proves in `X-Agent402-Wallet-Proof`, off unless `RETURNING_WALLET_PRICE=on`;
   an unproven hint is never read; the price is decided again from the payment's signer;

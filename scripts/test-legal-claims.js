@@ -142,7 +142,7 @@ ok(/payerBalanceBucket/.test(posthog) && /coarse balance bucket/.test(privacy), 
       // The credits item's own sentence (#credits-inactive, owner-approved
       // wording for every surface that says credits never expire) is the one
       // place /terms says "where the owner can claim it".
-      && !/where the owner can claim it\./.test(terms.replace(/A balance with no activity for three years is paid to North Carolina\S{1,6}s unclaimed property program, where the owner can claim it\./, "")), "/terms: an owed amount is presumed abandoned after the dormancy rule's years, remitted as the law requires, and claimed from the program");
+      && !/where the owner can claim it\./.test(terms.replace(/A balance with no activity for three years is paid to the unclaimed property program of your state \(North Carolina\S{1,6}s when we have no address for you\), where the owner can claim it\./, "")), "/terms: an owed amount is presumed abandoned after the dormancy rule's years, remitted as the law requires, and claimed from the program");
     const note = publicRefundView("0x" + "6a".repeat(32), { status: "remitted", priceUsd: 0.01, network: "eip155:8453", evidence: "0x" + "6a".repeat(32) }).note;
     ok(/write to us at help@agent402\.tools for the report reference/.test(note), "the lookup's remitted note says the owner can write to us for the report reference");
   }
@@ -240,10 +240,12 @@ ok(/\?trial=1/.test(terms) && /\?trial=1/.test(privacy), "/terms and /privacy bo
   ok(!/issue #\d+/.test(llms), "llms.txt cites no issue number");
 }
 
-// The connector's npm setup line names the EVM presets agent402-mcp knows by name.
+// The connector's npm setup line names the EVM presets agent402-mcp knows by
+// name, less a gated rail's (src/rails.js), which no static copy names.
 {
   const { NETWORK_CAIP2 } = await import("../mcp/networks.js");
-  const named = Object.entries(NETWORK_CAIP2).filter(([k, v]) => v.startsWith("eip155:") && !/sepolia/.test(k)).map(([k]) => k).sort();
+  const gated = new Set((await import("../src/rails.js")).GATED_RAILS.map((r) => r.caip2));
+  const named = Object.entries(NETWORK_CAIP2).filter(([k, v]) => v.startsWith("eip155:") && !gated.has(v) && !/sepolia/.test(k)).map(([k]) => k).sort();
   const block = (src("src/mcp-http.js").match(/const NPM_EVM_PRESETS = \{([^}]*)\}/) || [])[1] || "";
   const listed = [...block.matchAll(/(\w+):/g)].map((m) => m[1]).sort();
   ok(JSON.stringify(named) === JSON.stringify(listed), `connector setup names the npm package's EVM presets (${listed.join(", ")} vs ${named.join(", ")})`);

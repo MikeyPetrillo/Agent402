@@ -93,8 +93,8 @@ export const CREDITS_TAX_CODE = "txcd_00000000";
 export function creditsProductData(p, { topup = false } = {}) {
   const usd = `$${(p.cents / 100).toFixed(0)}`;
   return topup
-    ? { name: `Agent402 credits top-up (${usd})`, description: `Added to your existing Agent402 credits balance. A prepayment for Agent402's own pay-per-call services, for business and developer use. Spent per request at list price; never expire; no fees; the unspent balance is refunded to the card that paid on request; not cash, not transferable. ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE }
-    : { name: `Agent402 credits - ${p.label} (${usd})`, description: `A prepayment for Agent402's own pay-per-call services, for business and developer use. Spent per request at list price; never expire; no fees; the unspent balance is refunded to this card on request; not cash, not transferable. ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE };
+    ? { name: `Agent402 credits top-up (${usd})`, description: `Added to your existing Agent402 credits balance. A prepayment for Agent402's own pay-per-call services, for business and builder use. Spent per request at list price; never expire; no fees; the unspent balance is refunded to the card that paid on request; not cash, not transferable. ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE }
+    : { name: `Agent402 credits - ${p.label} (${usd})`, description: `A prepayment for Agent402's own pay-per-call services, for business and builder use. Spent per request at list price; never expire; no fees; the unspent balance is refunded to this card on request; not cash, not transferable. ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE };
 }
 // A key: the recognizable prefix KEY_PREFIX and 32 random bytes (base64url).
 // Keys issued before the prefix ("a402_" and 24 random bytes) keep working;
@@ -778,7 +778,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       payment_method_options: guard.payment_method_options,
       line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, product_data: creditsProductData(p) } }],
       // A billing address sources sales tax (src/nc-sales-tax.js); a business
-      // may add its tax ID; the buyer confirms business or developer use and
+      // may add its tax ID; the buyer confirms business or builder use and
       // accepts the terms, both required and kept on the key's record. Tax is
       // included in the price and accounted at use, so Stripe adds none here.
       billing_address_collection: "required",
@@ -787,11 +787,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // authority only once it is saved to one (taxIdVerification below).
       customer_creation: "always",
       custom_fields: [
-        { key: "use", label: { type: "custom", custom: "Use" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "Business or developer use", value: "business" }] } },
+        { key: "use", label: { type: "custom", custom: "Use" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "Business or builder use", value: "business" }] } },
         { key: "terms", label: { type: "custom", custom: "Terms of Service" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "I agree to the Terms of Service", value: "agreed" }] } },
       ],
       // The buyer sees the terms and the credit rules on the pay button's page.
-      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). Credits are for business and developer use, are spent only on Agent402's own services, never expire and carry no fees, and the unspent balance on the key is refunded to this card on request. ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` } },
+      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). Credits are for business and builder use, are spent only on Agent402's own services, never expire and carry no fees, and the unspent balance on the key is refunded to this card on request. ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` } },
       metadata: { credits_pack: packKey, terms: creditsTermsVersion(), ...(email ? { credits_account: emailKeyOf(email) } : {}), ...(REVEAL_DIGEST_RE.test(String(revealDigest || "")) ? { credits_reveal: revealDigest } : {}), ...(from ? { source: from } : {}) },
       success_url: returnTo?.success || `${baseUrl}/credits/thanks?session={CHECKOUT_SESSION_ID}`,
       cancel_url: returnTo?.cancel || `${baseUrl}/credits?canceled=1`,
@@ -1361,7 +1361,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // authority only once it is saved to one (taxIdVerification below).
       customer_creation: "always",
       custom_fields: [
-        { key: "use", label: { type: "custom", custom: "Use" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "Business or developer use", value: "business" }] } },
+        { key: "use", label: { type: "custom", custom: "Use" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "Business or builder use", value: "business" }] } },
         { key: "terms", label: { type: "custom", custom: "Terms of Service" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "I agree to the Terms of Service", value: "agreed" }] } },
       ],
       custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). The top-up is added to your existing balance, is spent only on Agent402's own services, never expires and carries no fees, and the unspent balance is refunded to the card that paid on request. ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` } },

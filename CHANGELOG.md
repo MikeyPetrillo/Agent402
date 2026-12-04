@@ -4,6 +4,92 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
+## v2.26.0 - 2026-12-05
+
+### 2026-12-05 (BNB Chain)
+Payments:
+- On a server that sets `BNB_RAIL=on` and names its token in
+  `BNB_PAYMENT_TOKENS`, x402 payments are also accepted on BNB Chain.
+Packages:
+- agent402-mcp 0.20.1, agent402-model-provider 0.8.1 and the adapter packages
+  read the token such a server offers.
+
+### 2026-12-05 (SQL guard)
+Tools:
+- `sql-guard` reads a statement with PostgreSQL's own parser, judges what
+  would run, and blocks text that does not parse.
+
+### 2026-12-05 (Long request paths)
+Server:
+- A request path longer than 4,096 characters is answered 414; the query
+  string is not counted.
+
+### 2026-12-05 (Site crawl)
+Tools:
+- `site-crawl` takes `sitemapFirst`: it then reads the pages the site's sitemap
+  names before the ones the start page links to, within the same limits and at
+  the same price.
+- The `site-crawl` description states the size limit the tool holds: 4 MB in all.
+
+### 2026-12-05 (A setting removed)
+Server:
+- The `DELIVERY_GUARANTEE` setting, off by default, is gone.
+
+### 2026-12-05 (Signed offers moved to the body)
+Payments:
+- On a server that sets `OFFER_SIGNING_KEY`, the signed offer moved from the
+  `Agent402-Offer` header, which is no longer sent, to `signedOffer` in the
+  402's JSON body.
+
+### 2026-12-05 (Verifier packages)
+Packages:
+- agent402-client 0.13.2 and agent402-receipt-verify 0.1.3 read a signed offer
+  from the 402's body in their examples.
+- agent402-receipt-verify 0.1.3 checks a whole spend report offline
+  (`check-report`, `verifyReport`): every receipt, repeated calls, totals by day
+  and by route, and what no receipt proves.
+
+### 2026-12-05 (A second signature on receipts)
+Payments:
+- On a server that sets `RECEIPT_PQ_SIGNING_KEY`, the receipts it keeps carry a
+  second, post-quantum signature (ML-DSA-65), which `POST /api/receipts/verify`
+  answers beside its verdict. The receipt itself is unchanged.
+
+### 2026-12-05 (Solana payment check)
+Payments:
+- On a server that sets `SVM_STRUCTURE_CHECK=refuse`, a Solana transaction that
+  cannot pay the call is refused before it is sent for verification, and the
+  answer says what is wrong with it.
+
+### 2026-12-05 (Second opinion)
+Tools:
+- `second-opinion` asks several companies' AI models one question and returns
+  one AI-generated answer that says where they disagreed.
+
+### 2026-12-05 (Second opinion from a chat app)
+MCP:
+- On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
+  table set, an app signed in at /mcp/credits sees `second.opinion` by name.
+
+### 2026-12-05 (Reusable media and a launch check)
+Tools:
+- New: `licensed-media-search` finds photos and videos on Wikimedia Commons and
+  returns each with its license, author and a credit line to paste.
+- New: `launch-check` reads a website before it goes live and answers ready
+  true or false (null when a blocking check could not be made), with each
+  check, what was found and how to fix it.
+
+### 2026-12-05 (Coin price alerts)
+Tools:
+- On a server with its market data key (`COINGECKO_API_KEY`) set, `coin-alert`
+  sends a signed POST to your URL when a coin's price crosses a level you set.
+
+### 2026-12-05 (Lightning refund claims)
+Payments:
+- On a server with Lightning payments on, a refund claim also needs `offerProof`,
+  a value from the buyer's own 402: the MPP challenge id, the x402
+  `extra.refundToken` or the L402 macaroon. The preimage alone claims nothing.
+
 ## v2.25.0 - 2026-12-04
 
 ### 2026-12-04 (Where an AI company does not serve)

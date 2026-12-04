@@ -28,7 +28,7 @@ import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { batchOfferPublic } from "./batch-settlement.js";
 import { mppSessionOfferPublic, mppSessionsConfigured, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
-import { offersServed, OFFER_HEADER, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
+import { offersServed, OFFER_BODY_FIELD, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
 import { CHAIN_PAGES, thinChainKeys } from "./market-page.js";
 import { robinhoodAssetText } from "./cashcat-accept.js";
 import { EXEC_TIERS } from "./tools/route-execute.js";
@@ -526,7 +526,7 @@ function mppSessionsLine(baseUrl) {
  *  while no 402 carries one. */
 function signedOffersLine(baseUrl) {
   if (!offersServed()) return "";
-  return ` **Signed offers.** A 402 that carries \`PAYMENT-REQUIRED\` and has room in its headers also carries \`${OFFER_HEADER}\`: a compact JWS (Ed25519) over the resource, the method, an expiry and one digest per accept (its scheme, network, asset, payTo and amount) with its payment window, so the quote can be checked before paying and shown to someone else afterwards. Keys: \`${baseUrl}${OFFER_JWKS_PATH}\` (a JWK Set) and \`${baseUrl}${OFFER_DID_PATH}\` (did:web). Free check: \`POST ${baseUrl}${OFFER_VERIFY_PATH}\` with \`{ offer, paymentRequired }\`.`;
+  return ` **Signed offers.** A JSON 402 on a direct route that carries \`PAYMENT-REQUIRED\` also carries \`${OFFER_BODY_FIELD}\` in its JSON body: a compact JWS (Ed25519) over the resource, the method, an expiry and one digest per accept (its scheme, network, asset, payTo and amount) with its payment window, so the quote can be checked before paying and shown to someone else afterwards. Keys: \`${baseUrl}${OFFER_JWKS_PATH}\` (a JWK Set) and \`${baseUrl}${OFFER_DID_PATH}\` (did:web). Free check: \`POST ${baseUrl}${OFFER_VERIFY_PATH}\` with \`{ offer, paymentRequired }\`.`;
 }
 
 /** The full llms text: every section, the skill packs and every tool category.
@@ -769,7 +769,7 @@ ${mppSessionsConfigured() ? `- [/guides/${MPP_SESSIONS_GUIDE_SLUG}](${baseUrl}/g
   - Codex: \`codex mcp add agent402 --url ${baseUrl}/mcp\`; OpenCode: ${baseUrl}/start#opencode
   - ${connectorPayShort()}
   - Every host, verified config blocks (Claude Code, Cursor, VS Code, Windsurf, Cline, Roo Code, OpenAI Codex CLI, Gemini CLI, Continue, ElizaOS, Bedrock AgentCore, any OpenAI or Anthropic SDK): [/guides/agent-hosts](${baseUrl}/guides/agent-hosts). Shortlinks: agent402.sh/claude, /cursor, /vscode, /windsurf, /cline, /roo, /codex, /gemini. Install script: \`curl -fsSL agent402.sh/install | sh\`
-- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@0.20.0\`; \`init\` sets up Claude Code, Codex, Cursor, OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.20.0\`
+- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@0.20.1\`; \`init\` sets up Claude Code, Codex, Cursor, OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.20.1\`
 ${listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug}): ${p.llms}`).join("\n")}
 
 ## Framework adapters (zero-dependency npm)

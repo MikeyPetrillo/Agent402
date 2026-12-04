@@ -81,7 +81,7 @@ import requests
 # The first x402 SDK release with register_policy and the before- and
 # after-creation hooks the spending guard registers.
 _MIN_X402 = "2.0.0"
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 DEFAULT_BASE = "https://agent402.tools"
 # The User-Agent product token that names this package on every request.
 _USER_AGENT = f"agent402-worker-functions-py/{__version__}"
@@ -175,6 +175,7 @@ _KNOWN_ASSETS = _json.loads("""{
   "eip155:10": [{"asset":"0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85","decimals":6,"symbol":"USDC"}],
   "eip155:5042": [{"asset":"0x3600000000000000000000000000000000000000","decimals":6,"symbol":"USDC"}],
   "eip155:57073": [{"asset":"0x2D270e6886d130D724215A266106e6832161EAEd","decimals":6,"symbol":"USDC","name":"USDC","version":"2"}],
+  "eip155:56": [{"asset":"0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d","decimals":18,"symbol":"USD1","name":"World Liberty Financial USD","version":"1"},{"asset":"0xcE24439F2D9C6a2289f741120FE202248B666666","decimals":18,"symbol":"U","name":"United Stables","version":"1"}],
   "eip155:4663": [{"asset":"0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168","decimals":6,"symbol":"USDG"}],
   "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp": [{"asset":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","decimals":6,"symbol":"USDC"}],
   "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1": [{"asset":"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU","decimals":6,"symbol":"USDC"}],

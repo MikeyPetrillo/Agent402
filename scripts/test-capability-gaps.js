@@ -804,8 +804,9 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
   }
   // Travel and parcel listings are read by slug or name, wider than a task is:
   // each of these is never bought, whatever task or pinned URL brought it up.
-  // A listing of published past figures, or of the carrier and link a tracking
-  // number's format gives, stays buyable unless it also promises the live data.
+  // No word a seller writes lifts that. A listing of published past figures, or
+  // of a tracking number's link, is bought only for a buyer whose own request
+  // asks for that, and only when its name offers nothing past it.
   {
     const REFUSED = {
       "flight-fares": ["api-travel-flights", "v1-flights-search", "flightSearch", "Global Flights and Airfare Search", "Search current flight offers", "awardFlightSearch", "Live flight prices with averages"],
@@ -816,8 +817,20 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
     for (const [id, names] of Object.entries(REFUSED)) for (const nm of names) {
       ok(handOffFamilyOf({ slug: nm, name: "x" })?.id === id && handOffFamilyOf({ slug: "x", name: nm })?.id === id, `a listing named only ${nm} is never bought (${handOffFamilyOf({ slug: nm })?.id ?? "none"}, ${handOffFamilyOf({ slug: "x", name: nm })?.id ?? "none"})`);
     }
-    for (const row of [{ slug: "flight_prices", name: "Flight price benchmark, domestic routes" }, { slug: "airfare", name: "Average airfare statistics by city pair" },
-      { slug: "shipping-track", name: "Shipment Tracking Links" }, { slug: "detect-carrier", name: "Detect the carrier from a tracking number" }, { slug: "tracking-number-checksum", name: "Tracking number check digit" },
+    const EXEMPTING = ["average", "benchmark", "statistics", "historical", "link", "links", "format", "detect", "checksum", "game", "simulator", "stock", "filings", "npm", "software", "land", "news", "weather"];
+    for (const [id, nm] of [["flight-fares", "Flight fare prices"], ["flight-tracking", "Flight status tracking"], ["hotel-prices", "Hotel room rates"], ["parcel-status", "Parcel delivery status"]]) {
+      const lifted = EXEMPTING.flatMap((w) => [`${w} ${nm}`, `${nm} ${w}`, `${nm}, ${w}`, `${w}: ${nm}`]).filter((n) => handOffFamilyOf({ slug: "x", name: n })?.id !== id)
+        .concat(EXEMPTING.filter((w) => handOffFamilyOf({ slug: nm, name: w })?.id !== id));
+      ok(lifted.length === 0, `${id}: no exempting word in a listing's name lifts the refusal (${lifted.slice(0, 3).join(" / ") || "none"})`);
+      const asked = ["average flight prices", "average hotel rates", "tracking link for a parcel"].filter((q) => !handOffFamilyOf({ slug: "x", name: `Average ${nm} search with link` }, q));
+      ok(asked.length === 0, `${id}: a name that also offers the live data is refused whatever the buyer asks (${asked.join() || "none"})`);
+    }
+    for (const [row, q] of [[{ slug: "flight_prices", name: "Flight price benchmark, domestic routes" }, "average airfare by route"], [{ slug: "airfare", name: "Average airfare statistics by city pair" }, "average flight price by route"],
+      [{ slug: "hotel-rates", name: "Average hotel rates" }, "average hotel rate in a city"], [{ slug: "shipping-track", name: "Shipment Tracking Links" }, "tracking link for a parcel"]]) {
+      ok(handOffFamilyOf(row, q) === null, `CONTROL "${q}" may buy ${row.slug} / "${row.name}"`);
+      ok(!!handOffFamilyOf(row) && !!handOffFamilyOf(row, "get the latest for my trip"), `...and no other request may (${row.slug})`);
+    }
+    for (const row of [{ slug: "detect-carrier", name: "Detect the carrier from a tracking number" }, { slug: "tracking-number-checksum", name: "Tracking number check digit" },
       { slug: "npm-package-tracker", name: "Track npm packages" }, { slug: "preflight-status", name: "Pre-flight status" }, { slug: "flight-game", name: "Flight game history" }, { slug: "airport-weather", name: "Airport weather" },
       { slug: "airport-lookup", name: "Airport codes" }, { slug: "hotel-filings", name: "Hotel stock prices" }, { slug: "air-quality", name: "Air quality" }, { slug: "parcel-tax", name: "Land parcel status" },
       { slug: "tool", name: "Tool", description: "flight search hotel prices track a package" }]) {

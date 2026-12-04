@@ -404,6 +404,33 @@ export function svmSignedTransfer(txBase64, { index = 2 } = {}) {
 }
 
 /**
+ * What a wire transaction does, as far as its own bytes say: each instruction
+ * with its program, data and accounts (null where a lookup table holds the
+ * address), and `signedBy(address)`: true or false for a required signer whose
+ * ed25519 signature over the message does or does not verify, null for an
+ * address that is not a required signer or is the fee payer (it signs last, at
+ * the facilitator). Null when the bytes do not parse. Pure, no RPC.
+ * @param {string} txBase64
+ */
+export function svmStructureOf(txBase64) {
+  try {
+    const m = readMessage(txBase64);
+    if (!m || m.numRequiredSignatures < 1 || m.numRequiredSignatures !== m.sigCount || m.numRequiredSignatures > m.keyCount) return null;
+    const at = (i) => (i < m.keyCount ? base58Encode(m.keyBytes(i)) : null);
+    const signers = Array.from({ length: m.numRequiredSignatures }, (_, i) => at(i));
+    return {
+      instructions: m.instructions.map((ix) => ({ program: at(ix.program), accounts: ix.accountIdx.map(at), data: m.bytes.subarray(ix.dataAt, ix.dataAt + ix.dataLen) })),
+      signedBy(address) {
+        const i = address === null ? -1 : signers.indexOf(address);
+        if (i < 1) return null;
+        const key = createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, m.keyBytes(i)]), format: "der", type: "spki" });
+        return cryptoVerify(null, m.bytes.subarray(m.messageStart, m.messageEnd), key, m.bytes.subarray(m.sigsAt + 64 * i, m.sigsAt + 64 * (i + 1)));
+      },
+    };
+  } catch { return null; }
+}
+
+/**
  * The buyer's address for an SVM x402 payment: the first required signer that
  * is not the fee payer named by the accept (`requirements.extra.feePayer`).
  * When no fee payer is known, a two-signer transaction still resolves to its

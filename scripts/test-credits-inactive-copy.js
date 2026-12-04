@@ -21,7 +21,7 @@ looseCreditsChecks();
 
 const { CREDITS_INACTIVE_SENTENCE } = await import("../src/credits-sales.js");
 const { DORMANCY_YEARS } = await import("../src/refund-dormancy.js");
-ok(CREDITS_INACTIVE_SENTENCE === "A balance with no activity for three years is paid to North Carolina's unclaimed property program, where the owner can claim it." && DORMANCY_YEARS === 3, "the sentence states the dormancy rule's three years");
+ok(CREDITS_INACTIVE_SENTENCE === "A balance with no activity for three years is paid to the unclaimed property program of your state (North Carolina's when we have no address for you), where the owner can claim it." && DORMANCY_YEARS === 3, "the sentence states the dormancy rule's three years");
 ok(!/\blaw\b|statute|G\.S\.|presumed|abandon/i.test(CREDITS_INACTIVE_SENTENCE), "the sentence carries no legal framing");
 
 // ---- every "never expire" about credits has the sentence beside it ----------
@@ -58,14 +58,14 @@ const { howToPayPage } = await import("../src/how-to-pay.js");
 const { buildReceiptEmail } = await import("../src/credits-account.js");
 const { creditsProductData, CREDIT_PACKS } = await import("../src/credits.js");
 const terms = termsPage("https://agent402.tools");
-ok(/Credits never expire and carry no fees\. <span id="credits-inactive">A balance with no activity for three years is paid to North Carolina(&#39;|&#x27;|')s unclaimed property program, where the owner can claim it\.<\/span>/.test(terms), "/terms: the credits item carries the sentence, anchored #credits-inactive");
+ok(/Credits never expire and carry no fees\. <span id="credits-inactive">A balance with no activity for three years is paid to the unclaimed property program of your state \(North Carolina(&#39;|&#x27;|')s when we have no address for you\), where the owner can claim it\.<\/span>/.test(terms), "/terms: the credits item carries the sentence, anchored #credits-inactive");
 for (const on of [true, false]) {
   const page = creditsPage("https://agent402.tools", on, {});
-  ok(/id="credits-inactive">A balance with no activity for three years is paid to North Carolina/.test(page), `/credits (${on ? "on sale" : "not on sale"}) shows the sentence under the trust row`);
+  ok(/id="credits-inactive">A balance with no activity for three years is paid to the unclaimed property program of your state/.test(page), `/credits (${on ? "on sale" : "not on sale"}) shows the sentence under the trust row`);
   const said = (page.match(/unclaimed property program/g) || []).length;
   ok(said === 1 && !/nothing expires/i.test(page), `/credits (${on ? "on sale" : "not on sale"}) says the rule once and nowhere says nothing expires (${said})`);
 }
-ok(/Credits never expire\. A balance with no activity for three years is paid to North Carolina/.test(howToPayPage("https://agent402.tools")), "/how-to-pay carries the sentence after \"Credits never expire\"");
+ok(/Credits never expire\. A balance with no activity for three years is paid to the unclaimed property program of your state/.test(howToPayPage("https://agent402.tools")), "/how-to-pay carries the sentence after \"Credits never expire\"");
 const rcpt = buildReceiptEmail({ kind: "purchase", amountUsd: 20, balanceUsd: 20, keyId: "abcdefabcdef", at: "2026-12-01T00:00:00Z", paymentIntent: "pi_x", accountUrl: "https://agent402.tools/credits/account", termsUrl: "https://agent402.tools/terms", termsVersion: "2026-12-01" });
 ok(rcpt.text.includes(CREDITS_INACTIVE_SENTENCE), "the purchase receipt email carries the sentence");
 const p = Object.values(CREDIT_PACKS)[0];

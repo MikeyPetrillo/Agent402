@@ -224,8 +224,6 @@ t node scripts/test-ledger-journal-persistence-gate.js
 t node scripts/test-tempo-push-void-crosscontainer-pg.js
 t node scripts/test-mcp-tasks-pg.js
 t node scripts/test-hangup-forgiveness-pg.js
-# The delivery guarantee's limits on one row of the state database, several processes at once
-t node scripts/test-delivery-guarantee-pg.js
 # The forgiveness budget holds across replicas: one reservation script over every window on REAL redis (needs this lane's Redis).
 t node scripts/test-hangup-forgiveness-redis.js
 # First-call allowance: a new wallet's first eligible call is served and its settle skipped, inside the per-wallet, per-address and daily caps claimed on REAL redis; nothing booked

@@ -820,6 +820,7 @@ export const CAIP2_NAMES = {
   "eip155:10": "optimism",
   "eip155:5042": "arc",
   "eip155:57073": "ink",
+  "eip155:56": "bnb",
 };
 
 /** Fold a raw CAIP-2 counter key into its friendly name.

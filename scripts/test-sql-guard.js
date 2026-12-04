@@ -163,7 +163,7 @@ for (const tool of SQL_GUARD_TOOLS) {
   B("unbounded-update", "EXPLAIN (ANALYZE) UPDATE t SET a=1", "UPDATE t SET a=(SELECT b FROM c WHERE id=1)", "UPDATE \"users\" SET \"role\" = 'admin'", "UPDATE public . users SET a = 1", "WITH d AS (UPDATE \"t\" SET a = 1 RETURNING *) SELECT * FROM d WHERE id = 1", "UPDATE t SET a = 1 FROM s JOIN u ON s.id = u.id",
     "WITH RECURSIVE a AS (SELECT 1 b UNION SELECT b FROM a) SEARCH DEPTH FIRST BY b SET c UPDATE t SET a=1", "WITH RECURSIVE a AS (SELECT 1 b UNION SELECT b FROM a) CYCLE b SET c USING p UPDATE t SET a=1");
   P("EXPLAIN DELETE FROM t", "EXPLAIN (COSTS OFF, FORMAT JSON) UPDATE t SET a = 1", "EXPLAIN (ANALYZE false) DELETE FROM t", "EXPLAIN (ANALYZE off, VERBOSE) DELETE FROM t", "EXPLAIN (ANALYZE 0) DELETE FROM t", "EXPLAIN ANALYZE SELECT 1", "EXPLAIN(ANALYZE)DELETE FROM users WHERE id = 1",
-    "COPY (SELECT * FROM t) TO STDOUT", "COPY t FROM STDIN", "PREPARE w AS DELETE FROM users WHERE id = $1", "DECLARE c CURSOR FOR SELECT * FROM t", "SELECT * INTO x FROM t", "SELECT $é$ DELETE FROM users; $é$",
+    "COPY (SELECT * FROM t) TO STDOUT", "COPY t TO STDOUT", "PREPARE w AS DELETE FROM users WHERE id = $1", "DECLARE c CURSOR FOR SELECT * FROM t", "EXPLAIN CREATE TABLE x AS SELECT 1", "SELECT $é$ DELETE FROM users; $é$",
     "UPDATE ONLY t SET a=(SELECT 1) WHERE id=1", "UPDATE public.t AS x SET a=1 WHERE id=1", "INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b=2");
 
   W("WITH d AS (DELETE FROM t WHERE id=1 RETURNING *) SELECT * FROM d", "DELETE FROM t WHERE CURRENT OF c", "WITH RECURSIVE a AS (SELECT 1 b UNION SELECT b FROM a) SEARCH DEPTH FIRST BY b SET c UPDATE t SET a=1 WHERE id = 1", "DELETE FROM t USING (SELECT 1) u WHERE t.id=1");
@@ -211,7 +211,27 @@ for (const tool of SQL_GUARD_TOOLS) {
   B("replication-role-bypass", "SELECT set_config('session_replication_role', 'replica', false)", "SELECT set_config('session_' || 'replication_role', 'replica', false)", "SELECT set_config(new_value => 'replica', setting_name => 'session_replication_role', is_local => false)", "SET LOCAL \"session_replication_role\" TO replica", "ALTER ROLE a SET session_replication_role = replica", "SELECT set_config($1, 'replica', false)", "SELECT set_config('session_replication_roleX'::varchar(24), 'replica', false)", "SELECT set_config(U&'session\\005freplication_role', 'replica', false)", "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET session_replication_role = replica AS 'select 1'");
   B("system-catalog-write", "UPDATE pg_authid SET rolsuper = true WHERE rolname = 'a'", "DELETE FROM \"pg_catalog\".pg_class WHERE oid = 1", "MERGE INTO pg_catalog.pg_class t USING s ON t.oid = s.id WHEN MATCHED THEN DELETE", "INSERT INTO pg_catalog.pg_class VALUES (1)");
   B("truncate", "REFRESH MATERIALIZED VIEW m WITH NO DATA");
-  P("REFRESH MATERIALIZED VIEW m", "REFRESH MATERIALIZED VIEW CONCURRENTLY m WITH DATA");
+  W("REFRESH MATERIALIZED VIEW m", "REFRESH MATERIALIZED VIEW CONCURRENTLY m WITH DATA", "COPY t FROM STDIN", "COPY t (a, b) FROM STDIN WITH (FORMAT csv)");
+  // a statement that creates is ddl wherever it sits
+  for (const q of ["SELECT * INTO x FROM t", "WITH a AS (SELECT 1) SELECT * INTO x FROM a", "PREPARE p AS SELECT * INTO x FROM t", "EXPLAIN ANALYZE CREATE TABLE x AS SELECT 1", "EXPLAIN (ANALYZE) CREATE MATERIALIZED VIEW x AS SELECT 1", "CREATE TABLE x AS SELECT 1"]) {
+    const a = analyzeSql(q);
+    ok(a.verdict === "warn" && a.mutating && a.statements[0].kind === "ddl" && a.risks.some((x) => x.id === "ddl"), `ddl, a warning: ${q} (${a.verdict} ${a.statements[0].kind})`);
+  }
+  P("PREPARE p AS SELECT * FROM t", "EXPLAIN ANALYZE SELECT * FROM t");
+  // settings that name the server's commands, files, libraries and connections
+  for (const name of ["archive_command", "restore_command", "primary_conninfo", "hba_file", "data_directory", "ssl_key_file", "ssl_ciphers", "krb_server_keyfile", "shared_preload_libraries", "archive_library", "SSL_KEY_FILE"]) {
+    B("server-access", `SHOW ${name}`, `SELECT current_setting('${name}')`, `SET ${name} = 'x'`, `RESET ${name}`, `SELECT set_config('${name}', 'x', false)`);
+  }
+  B("server-access", "SELECT f.current_setting FROM lower('archive_command') f", "SELECT * FROM pg_show_all_settings()", "SELECT pg_settings_get_flags('x')", "SELECT current_setting('archive_' || 'command')");
+  P("SHOW search_path", "SHOW server_version", "SELECT current_setting('app.key_file')", "SELECT current_setting('timezone')", "SET work_mem = '64MB'", "RESET work_mem");
+  // a search_path changed beside a write leaves its table unproven
+  for (const path of ["SET search_path = app", "SET LOCAL search_path TO app", "SET SCHEMA 'app'", "RESET search_path", "RESET ALL", "SELECT set_config('search_path', 'app', false)"]) {
+    const a = analyzeSql(`${path}; DELETE FROM t WHERE id = 1`, { allowMultiStatement: true });
+    ok(a.verdict === "warn" && a.risks.some((x) => x.id === "bound-not-proven" && x.statement === 1), `a write beside "${path}" warns (${a.verdict})`);
+    ok(analyzeSql(path).verdict === "pass", `control: "${path}" alone is a pass`);
+  }
+  ok(analyzeSql("SET work_mem = '1MB'; DELETE FROM t WHERE id = 1", { allowMultiStatement: true }).verdict === "pass", "control: another setting beside a write is a pass");
+  W("DELETE FROM t WHERE id = 1 AND set_config('search_path', 'app', false) <> ''");
   B("server-access", ...["pg_authid", "pg_catalog.pg_shadow", "pg_user_mapping", "pg_user_mappings", "pg_hba_file_rules", "pg_file_settings", "pg_stat_ssl", "information_schema.user_mapping_options", "information_schema._pg_user_mappings", "pg_stats", "pg_statistic", "pg_settings"].map((t) => `SELECT * FROM ${t}`), "COPY pg_authid TO STDOUT", "SHOW ALL", "SHOW primary_conninfo", "SELECT current_setting('primary_conninfo')", "SELECT current_setting(name) FROM t", "TABLE pg_authid", "SELECT 1 WHERE EXISTS (SELECT 1 FROM pg_shadow)",
     "SELECT cron.schedule('x', '* * * * *', 'DELETE FROM t')", "SELECT schedule('x', '* * * * *', 'DELETE FROM t')", "SELECT cron.schedule_in_database('a', 'b', 'c', 'd')", "SELECT cron.alter_job(1)", "SELECT cron.unschedule(1)", "SELECT add_job('f', '1 h')", "SELECT pg_background_launch('DELETE FROM t')");
   B("system-catalog-write", "INSERT INTO cron.job (command) VALUES ('DELETE FROM t')");
@@ -228,8 +248,8 @@ for (const tool of SQL_GUARD_TOOLS) {
   ok(noTree.every((q) => analyzeSql(q, all).verdict === "block"), "no policy allows a text with no parse tree");
   ok(analyzeSql("CALL f()", all).verdict === "warn", "control: a statement that parses can be allowed");
   // text PostgreSQL reads as a comment and another database runs
-  B("other-dialect", "/*!50000 DROP TABLE t */ SELECT 1", "SELECT 1 /*M! , 2 */", "DELETE FROM t WHERE id = 1 --1 OR 1=1", "/* a /* b */ DROP TABLE t */ SELECT 1", "DELETE FROM t WHERE a = b #1\n + 1");
-  P("SELECT 1 -- 1", "SELECT 1 --", "-------- users --------\nSELECT 1", "--> statement-breakpoint\nSELECT 1", "/* note */ SELECT 1", "SELECT '/*! x */', '--x', $$ /* /* $$", "SELECT d #>> '{a,b}' FROM t", "UPDATE t SET a = d #> '{b}' WHERE id = 1");
+  B("other-dialect", "SELECT $a$ /*! DROP TABLE t */ $a$", "SELECT $$ /*M! x */ $$", "SELECT $a$ `x` $a$", "SELECT $$ x\n# note $$", "/*!50000 DROP TABLE t */ SELECT 1", "SELECT 1 /*M! , 2 */", "DELETE FROM t WHERE id = 1 --1 OR 1=1", "/* a /* b */ DROP TABLE t */ SELECT 1", "DELETE FROM t WHERE a = b #1\n + 1");
+  P("SELECT $a$ DROP TABLE t; /* x */ -- y $a$", "SELECT $$ a #>> b $$", "SELECT 1 -- 1", "SELECT 1 --", "-------- users --------\nSELECT 1", "--> statement-breakpoint\nSELECT 1", "/* note */ SELECT 1", "SELECT '/*! x */', '--x', $$ /* /* $$", "SELECT d #>> '{a,b}' FROM t", "UPDATE t SET a = d #> '{b}' WHERE id = 1");
 
   // statements stacked in one submission are judged one by one
   const m = analyzeSql("SELECT 'é'; /* é */ DELETE FROM t WHERE id = 1; UPDATE t SET a = 1", { allowMultiStatement: true });

@@ -34,7 +34,7 @@
 // the HTML worker (src/tools/html-parse-ops.js pageContentFromHtml); robots.txt
 // parsing is kit.js's parseRobots/robotsAllowsForToken. Covered by scripts/test-crawl-kit.js.
 
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, constants as zlib } from "node:zlib";
 import { isIP } from "node:net";
 import { runHtml } from "./html-pool.js";
 import { cleanText } from "./html-parse-ops.js";
@@ -75,6 +75,11 @@ const CONFIG = {
   // keeps a page under ~150 ms so a crawl's pages share the workers fairly.
   // Anything larger is truncated, never refused.
   CRAWL_PAGE_BYTES: 300 * 1024,
+  // sitemapFirst: the sitemaps are read inside the crawl's own time and byte
+  // budget, and never take more of it than this.
+  CRAWL_SITEMAP_FETCHES: 4,
+  CRAWL_SITEMAP_MS: 6_000,
+  CRAWL_SITEMAP_BYTES: 256 * 1024, // each; a longer one is read that far
 };
 // Global in-flight cap across ALL concurrent site-crawl callers (per process).
 // Overflow answers 503, not 400: the input was fine, and a >= 400 cancels
@@ -235,7 +240,7 @@ function classifyError(err) {
 }
 
 // Read a body under a byte cap. Returns { buffer, overflow }.
-async function readBody(response, maxBytes) {
+async function readBody(response, maxBytes, partial) {
   if (!response.body) return { buffer: Buffer.alloc(0), overflow: false };
   const reader = response.body.getReader();
   const chunks = [];
@@ -245,6 +250,7 @@ async function readBody(response, maxBytes) {
     if (done) break;
     received += value.length;
     if (received > maxBytes) {
+      if (partial) chunks.push(value.subarray(0, value.length - (received - maxBytes)));
       try { await reader.cancel(); } catch { /* ignore */ }
       return { buffer: Buffer.concat(chunks), overflow: true };
     }
@@ -263,8 +269,10 @@ async function readBody(response, maxBytes) {
  *   { ok: false, kind: "unsafe" }                          guard refused a hop
  *   { ok: false, kind: "timeout" | "error" | "toolarge" | "budget" }
  * Never throws for upstream conditions; never relays upstream bodies in errors.
+ * With `partial`, a body past maxBytes is cut there and served, and a gzipped
+ * one is read from its first 64 KB.
  */
-async function budgetedFetch(startUrl, budget, { hostPolicy, maxBytes, accept = "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5", textualOnly = true }) {
+async function budgetedFetch(startUrl, budget, { hostPolicy, maxBytes, partial = false, accept = "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5", textualOnly = true }) {
   if (!budget.canFetch()) return { ok: false, kind: "budget" };
   budget.takeFetch();
   let url = startUrl;
@@ -331,20 +339,22 @@ async function budgetedFetch(startUrl, budget, { hostPolicy, maxBytes, accept = 
     const cap = Math.min(maxBytes, budget.bytesLeft);
     let body;
     try {
-      body = await readBody(res, cap);
+      body = await readBody(res, cap, partial);
     } catch (err) {
       const kind = classifyError(err);
       return { ok: false, kind: kind === "timeout" ? (budget.timeUp() ? "budget" : "timeout") : "error", finalUrl };
     }
     budget.bytesLeft -= body.buffer.length;
-    if (body.overflow) {
+    if (body.overflow && !partial) {
       if (budget.bytesLeft <= 0) budget.exhausted = true;
       return { ok: false, kind: "toolarge", status: res.status, finalUrl };
     }
     let buffer = body.buffer;
     if (GZIP_TYPES.test(mime) || /\.gz$/i.test(new URL(finalUrl).pathname) || (buffer[0] === 0x1f && buffer[1] === 0x8b)) {
       try {
-        buffer = gunzipSync(buffer, { maxOutputLength: cap });
+        buffer = partial
+          ? gunzipSync(buffer.subarray(0, 64 * 1024), { maxOutputLength: 4 * 1024 * 1024, finishFlush: zlib.Z_SYNC_FLUSH })
+          : gunzipSync(buffer, { maxOutputLength: cap });
       } catch {
         return { ok: false, kind: "error", finalUrl };
       }
@@ -548,11 +558,46 @@ async function siteCrawlHandler(input) {
   try { return await siteCrawlRun(input); } finally { crawlInFlight--; }
 }
 
+// Page URLs from the site's sitemaps, in document order: the ones robots.txt
+// names, else /sitemap.xml, an index expanded as it is met. `allowed` decides
+// each sitemap URL. The reads are charged to the crawl's own budget.
+async function* sitemapPages({ origin, robotsText, budget, hostPolicy, allowed, read }) {
+  const own = new Budget({
+    totalMs: Math.min(CONFIG.CRAWL_SITEMAP_MS, budget.remainingMs()),
+    fetchMs: CONFIG.CRAWL_SITEMAP_MS,
+    totalBytes: budget.bytesLeft,
+    maxFetches: CONFIG.CRAWL_SITEMAP_FETCHES,
+  });
+  const queue = [];
+  const seen = new Set();
+  const add = (raw) => {
+    const u = normalizeUrl(raw, origin);
+    if (!u || seen.has(u)) return;
+    seen.add(u);
+    const h = new URL(u).hostname;
+    if (hostPolicy(h) && !isPrivateLiteral(h) && allowed(u)) queue.push(u);
+  };
+  for (const u of sitemapDeclarations(robotsText)) add(u);
+  if (!queue.length) add(`${origin}/sitemap.xml`);
+  while (queue.length && own.canFetch()) {
+    const left = own.bytesLeft;
+    const r = await budgetedFetch(queue.shift(), own, { hostPolicy, maxBytes: CONFIG.CRAWL_SITEMAP_BYTES, partial: true });
+    budget.fetches++;
+    budget.bytesLeft -= left - own.bytesLeft;
+    if (!r.ok) continue; // many sites have none
+    read.count++;
+    const doc = parseSitemap(r.text);
+    if (doc.index) for (const u of doc.locs.slice(0, CONFIG.CRAWL_SITEMAP_FETCHES)) add(u);
+    else yield* doc.locs;
+  }
+}
+
 async function siteCrawlRun(input) {
   const startUrl = takeStartUrl(input.url);
   const limit = takeInt(input, "limit", { min: 1, max: CRAWL_MAX_LIMIT, def: CRAWL_DEFAULT_LIMIT });
   const maxDepth = takeInt(input, "maxDepth", { min: 0, max: CRAWL_MAX_DEPTH, def: CRAWL_DEFAULT_DEPTH });
   const sameHost = takeBool(input, "sameHost", true);
+  const sitemapFirst = takeBool(input, "sitemapFirst", false);
   const includePatterns = takePatterns(input, "includePatterns");
   const excludePatterns = takePatterns(input, "excludePatterns");
   const format = input.format === undefined || input.format === null || input.format === "" ? "markdown" : input.format;
@@ -610,6 +655,26 @@ async function siteCrawlRun(input) {
     queue.push({ url: link, depth });
   };
 
+  // sitemapFirst: the pages the sitemap names are queued ahead of the start
+  // page's links, one link from the start, under the same rules as a link.
+  let sitemap = null;
+  const queueSitemapPages = async () => {
+    sitemap = { sitemapsRead: 0, pagesQueued: 0 };
+    if (limit < 2 || maxDepth < 1) return;
+    const read = { count: 0 };
+    let refusals = 0;
+    for await (const loc of sitemapPages({ origin: start.origin, robotsText: robots.ok ? robots.text : "", budget, hostPolicy, allowed: robotsAllowed, read })) {
+      const u = normalizeUrl(loc);
+      if (!u) continue;
+      const before = skipped.robots;
+      consider(u, 1);
+      refusals += skipped.robots - before;
+      // One more than the crawl can read, so a longer sitemap reads as truncated.
+      if (queue.length >= limit || refusals >= CRAWL_LINKS_PER_PAGE_QUEUE) break;
+    }
+    sitemap = { sitemapsRead: read.count, pagesQueued: queue.length };
+  };
+
   const processOne = async ({ url, depth }) => {
     const r = await budgetedFetch(url, budget, { hostPolicy, maxBytes: CONFIG.CRAWL_PAGE_BYTES });
     const isStart = url === startUrl;
@@ -646,6 +711,7 @@ async function siteCrawlRun(input) {
     if (hiddenContent?.total) page.hiddenContent = hiddenContent;
     if (r.redirects) page.redirectedFrom = url;
     pages.push(page);
+    if (isStart && sitemapFirst) await queueSitemapPages();
     for (const l of links) consider(l, depth + 1);
   };
 
@@ -694,10 +760,11 @@ async function siteCrawlRun(input) {
     skipped,
     truncated,
     queued: leftover,
+    ...(sitemap ? { sitemap } : {}),
     robotsTxt: robotsGroups ? "honoured" : "not readable",
     fetches: budget.fetches,
     elapsedMs: CONFIG.CRAWL_TOTAL_MS - Math.max(0, budget.remainingMs()),
-    source: "live fetch over internal links (breadth-first), robots.txt honored for Agent402Bot",
+    source: `live fetch over ${sitemap ? "the site's sitemap, then " : ""}internal links (breadth-first), robots.txt honored for Agent402Bot`,
     fetchedAt,
   });
 }
@@ -753,7 +820,7 @@ export const CRAWL_TOOLS = [
     category: "web",
     price: "$0.02",
     description:
-      "Crawl a website breadth-first from a start URL over its internal links and return each page as clean markdown (or plain text) with title, HTTP status, depth and internal links. Honors robots.txt for Agent402Bot, follows redirects within the site only, skips binaries, supports include/exclude substring patterns. Hard budgets: up to 20 pages, depth 2, 3 concurrent fetches, 8 s per page, 25 s and 10 MB total; a partial crawl is returned with truncated:true. Page content is marked as untrusted external data.",
+      `Crawl a website breadth-first from a start URL over its internal links and return each page as clean markdown (or plain text) with title, HTTP status, depth and internal links. Honors robots.txt for Agent402Bot, follows redirects within the site only, skips binaries, supports include/exclude substring patterns and, with sitemapFirst, takes pages from the site's sitemap before links. Hard budgets: up to 20 pages, depth 2, 3 concurrent fetches, 8 s per page, 25 s and ${CONFIG.CRAWL_TOTAL_BYTES / 1024 / 1024} MB total; a partial crawl is returned with truncated:true. Page content is marked as untrusted external data.`,
     tags: ["web", "crawl", "scrape", "markdown", "pages", "site", "spider", "robots"],
     discovery: {
       bodyType: "json",
@@ -763,6 +830,7 @@ export const CRAWL_TOOLS = [
           url: { type: "string", maxLength: 2048, description: "Start URL" },
           limit: { type: "integer", description: "Max pages to fetch, 1-20 (default 10); failed fetches count toward it" },
           maxDepth: { type: "integer", description: "Link depth from the start URL, 0-2 (default 1)" },
+          sitemapFirst: { type: "boolean", description: "true: after the start URL, read the pages the site's sitemap names before the ones it links to, within the same limits (default false; needs limit 2 or more and maxDepth 1 or more)" },
           sameHost: { type: "boolean", description: "true (default): stay on the start host (www and bare host count as one); false: also follow subdomains of the start site" },
           includePatterns: { type: "array", items: { type: "string" }, description: "Only follow links whose URL contains at least one of these substrings (max 20)" },
           excludePatterns: { type: "array", items: { type: "string" }, description: "Links whose URL contains any of these substrings are not followed (max 20)" },

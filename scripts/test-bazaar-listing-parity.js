@@ -26,6 +26,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { withoutLicenseFields, REWORDED_ATTRIBUTIONS } from "../src/data-attribution.js";
 import { WITHDRAWN_SOURCE_FIELDS } from "../src/resale-terms.js";
+import { mainRefusal } from "./ci/run-test-job.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
@@ -191,8 +192,11 @@ export function listingLosses(then, now, withdrawn = WITHDRAWN_SOURCE_FIELDS) {
   ok(/mode dropped/.test(listingLosses(withInput(full), withInput({ url: full.url })).join()), "control: a dropped input field is a loss");
 }
 
-const ref = baseRef();
-if (!ref) {
+// A local clone's origin/main is fetched first; one that cannot be is refused.
+const stale = process.env.BAZAAR_PARITY_BASE ? null : mainRefusal();
+const ref = stale ? null : baseRef();
+if (stale) ok(false, `${stale} (name the base with BAZAAR_PARITY_BASE to compare without a remote)`);
+else if (!ref) {
   ok(!process.env.CI, "a base commit to compare with (origin/main, main or BAZAAR_PARITY_BASE) is readable");
   if (!process.env.CI) console.log("SKIP - no base commit readable (set BAZAAR_PARITY_BASE)");
 } else {

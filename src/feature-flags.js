@@ -23,7 +23,7 @@
 export const RUNTIME_FLAGS = Object.freeze({
   // Price webhook deliveries (src/price-webhooks.js): off stops every outbound
   // delivery; registrations, listings and removals keep working.
-  PRICE_WEBHOOK_DELIVERIES: Object.freeze({ default: true, purpose: "outbound price webhook deliveries" }),
+  PRICE_WEBHOOK_DELIVERIES: Object.freeze({ default: true, purpose: "outbound price webhook and coin price alert deliveries" }),
 });
 
 let provider = null;

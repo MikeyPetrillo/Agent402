@@ -30,12 +30,15 @@ import { firstCallAllowanceEnabled } from "./first-call-allowance.js";
 import { returningWalletEnabled, returningWalletDataHandling, WALLET_HINT_HEADER } from "./returning-wallet.js";
 import { upstreamKeyPrivacyItem, withUpstreamKeyDate } from "./upstream-key.js";
 import { lifetimeMs as priceWebhookLifetimeMs } from "./price-webhooks.js";
+import { COIN_ALERT_DAYS } from "./coin-alert-switch.js";
 import { directUpstreamPrivacyText, directUpstreamThirdPartyText, directUpstreamLocationText, withDirectUpstreamDate } from "./gateway-direct-upstream.js";
 import { taskRetentionPublic } from "./mcp-tasks.js";
 import { solanaActivityStoreEnabled, solanaActivityMaxWallets, SOLANA_ACTIVITY_KEEP_DAYS } from "./solana-activity-store.js";
 import { evmActivityStoreEnabled, evmActivityMaxWallets, EVM_ACTIVITY_KEEP_DAYS } from "./evm-activity-store.js";
 import { oneHopPublicBounds } from "./sanctions-screen.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
+import { providerRegionsEnabled } from "./provider-regions.js";
+import { lightningAnyEnabled } from "./lightning-config.js";
 import { endedRecordRetentionPublic, offerRetentionPublic } from "./mpp-subscription-retention.js";
 import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
 import { BREACH_NOTICE_SENTENCE } from "./breach-notice.js";
@@ -88,6 +91,8 @@ export function privacyPage(baseUrl) {
   // The region block (src/sanctioned-regions.js): the location sentences
   // follow the same switch /terms reads.
   const geoBlockOn = sanctionsGeoBlockEnabled();
+  // The places OpenAI or Anthropic does not serve (src/provider-regions.js).
+  const modelRegions = providerRegionsEnabled();
   // Job and task results, and the funding screen's bounds, as the server runs
   // them (src/mcp-tasks.js, src/sanctions-screen.js).
   const jobs = taskRetentionPublic();
@@ -149,7 +154,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-04.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-05.</p>
 <!--lg-top-->
 </section>
 
@@ -243,6 +248,10 @@ so every claim below is verifiable in code.</p>
     record, until the subscription ends (${Math.round(priceWebhookLifetimeMs() / 86_400_000)} days after the registration or its last renewal) or is
     removed, an ended one being deleted the next time the server takes a registration or restarts; a delivery sends your
     receiver the price changes and the subscription's id, never who registered it;</li>
+    <li>a coin price alert made on <code>/api/coin-alert</code> keeps the URL you register, the coin, the level,
+    whether the price was above it and the same keyed digest of the registrant, until the alert is delivered, its
+    delivery is given up, you cancel it or ${COIN_ALERT_DAYS} days pass (up to seven days more for a delivery still
+    being tried), an ended one being deleted the next time alerts are checked or made;</li>
     <li>for a paid call, the sales ledger keeps the tool's name and a SHA-256 hash of the response we
     served, so a receipt can prove what was delivered; the response itself is not kept. It also keeps
     how the call arrived: through our hosted MCP connector, from one of our client packages (its name
@@ -318,12 +327,12 @@ so every claim below is verifiable in code.</p>
   connection is excused from payment (24 hours), in the record that an address paid recently, which
   raises its limit on unpaid price quotes (one hour at most), and on the demand board (combined with the day).
   Requests reach our server through Cloudflare, which adds headers locating the visitor from the IP address
-  (country, region, city and approximate coordinates); we read only ${geoBlockOn ? `the country and the region, in memory, to
-  refuse requests from the countries and regions we do not serve (see the terms) and, for the analytics choice
-  above, the country, and we do not store or log any of them, with one exception: a request refused from a region
+  (country, region, city and approximate coordinates); we read only ${geoBlockOn ? `the country and the region, to
+  refuse requests from the countries and regions we do not serve (see the terms)${modelRegions ? ", to leave out an AI model its provider does not offer there or refuse a call that needs it (counted by country, in memory only)" : ""}, for the tax record each
+  sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and a Lightning payment's record" : ""} we do not store or log any of them, with one exception: a request refused from a region
   under U.S. sanctions that carried a payment keeps the country or region code as the reason it was refused, in an
   hourly count, or, when it named a transfer already sent whose sender the chain shows, with that sender (see
-  Retention).` : `the country, in memory, for the analytics choice above, and we do not store or log it.`}
+  Retention).` : modelRegions ? `the country and the region, to leave out an AI model its provider does not offer there or refuse a call that needs it (counted by country, in memory only), for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and a Lightning payment's record" : ""} we do not store or log them.` : `the country and the region, for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and a Lightning payment's record" : ""} we do not store or log them.`}
   The tollbooth waitlist form is closed, and every record it collected has been deleted from our
   database; those records were never part of our offsite backups.</li>
   <li><b>AI gateway inputs.</b> Prompts and inputs sent to the <code>/v1</code> endpoints (chat in the
@@ -362,7 +371,7 @@ so every claim below is verifiable in code.</p>
   and for refunding a call that was charged but failed. For tax records each sale in that ledger also keeps the
   buyer's country and first-level region (such as a US state): for a wallet payment, as the network that carries our
   traffic reports them for the request; for a card or credits sale, from the billing address. Never the IP address,
-  city or postal code.  The public <a href="/scorecard">buyer scorecard</a> is computed from that ledger and publishes monthly
+  city or postal code.${String(process.env.TEMPO_SESSION_OPERATOR_KEY || "").trim() ? " When you pay from a deposit (an MPP session), we keep the channel's record with our accounting records: the paying wallet, the deposit, the payments you signed and what was used." : ""}${lightningAnyEnabled() ? " For a Lightning payment we keep with our accounting records the invoice, its amount and times, the route it paid for, the country the request came from, a hash of the request and, if you claim a refund, the invoice you give for it." : ""}  The public <a href="/scorecard">buyer scorecard</a> is computed from that ledger and publishes monthly
   counts only (paying wallets, returning wallets, settled payments and amounts by chain), never a wallet
   address; a count under 3 reads "&lt;3", and a month with fewer than 3 wallets is withheld.${scorecardPublishesTx() ? " It also links a few sample settlement transactions on public block explorers, which show the paying wallet on chain." : ""}</li>${solanaActivityStoreEnabled() ? `
   <li><b>Solana wallet activity.</b> To draw a Solana wallet's 30-day activity on its chain page, we read the payments that

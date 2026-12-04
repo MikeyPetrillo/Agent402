@@ -81,6 +81,7 @@ export const TOOL_LINES = Object.freeze({
   "multi-search": "Run several web searches in one call at a volume discount.",
   "pdf-info": "Inspect a PDF: page count, title, author, dates, encryption flag and size.",
   "pdf-summarize": "Fetch a PDF from a URL and return a concise AI-generated summary.",
+  "second-opinion": "One answer from several AI models, saying where they disagreed.",
   "summarize": "A concise AI-generated summary of a web page or any text you send.",
   "pdf-to-markdown": "Convert a PDF to clean markdown from its text layer.",
   "media-info": "Inspect an audio or video URL with ffprobe: container, duration and stream codecs.",
@@ -370,6 +371,7 @@ export const TOOL_LINES = Object.freeze({
   "action-gate": "Deterministic preflight check for a proposed agent action before it executes.",
   "attest": "Write an on-chain attestation binding a call you paid for to its bytes.",
   "feedback-summary": "What paying buyers said about each tool here, over a window you choose.",
+  "coin-alert": "Get one signed POST when a coin's price crosses a level you set.",
   "price-webhook": "Get a signed POST when the list price of a tool you watch changes.",
   // perpetuals, Solana
   "perp-markets": "Snapshot of every listed perpetual on Hyperliquid in one call.",

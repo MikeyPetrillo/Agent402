@@ -105,5 +105,14 @@ const rep = (hosts) => ({ day: "2026-09-14", hosts });
   delete process.env.BUDGET_HUNTER_CALLS;
 }
 
+{
+  const { noteFailedRunSpend } = await import("../src/upstream-budgets.js");
+  const row = () => upstreamBudgetStatus(rep([{ host: "api.openai.com", calls: 5 }])).upstreams["failed-runs"];
+  for (let i = 0; i < 99; i++) noteFailedRunSpend(0.01);
+  ok(row().callsToday === 99 && row().status === "ok", "model spend on failed runs is counted in cents, not from host traffic");
+  noteFailedRunSpend(0.01); noteFailedRunSpend(NaN); noteFailedRunSpend(-1);
+  eq(upstreamBudgetStatus(rep([])).status, "elevated", "past the day's amount the operator alarm reads elevated");
+}
+
 console.log(`\ntest-upstream-budgets: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -243,12 +243,13 @@ export function priceMatches(microUsd, prices) {
  *  Base's (2 s, 200 ms from Denim), which is the whole reason this is not one constant).
  *
  *  Returns null for a chain we have no config for, so a caller can never
- *  silently scan the wrong token on the wrong rail. */
+ *  silently scan the wrong token on the wrong rail, and for one whose token is
+ *  not 6 decimals: the board reads every transfer at 6. */
 export function chainScanConfig(chainKey) {
   const key = String(chainKey || "base").toLowerCase();
   const rail = EVM[key];
   const caip2 = NETWORKS[key];
-  if (!rail || !caip2 || !rail.token || !(rail.rpcs || []).length) return null;
+  if (!rail || !caip2 || !rail.token || !(rail.rpcs || []).length || (rail.decimals ?? 6) !== 6) return null;
   return {
     key,
     label: rail.label || key,

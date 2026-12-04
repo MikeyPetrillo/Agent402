@@ -96,6 +96,7 @@ const CATALOG = Object.fromEntries([
   def("slow-report", "$0.10", async () => { await sleep(400); return { report: "# Title\n\nA line <script>x</script> [1].", sources: [{ n: 1, title: "S", url: "https://s.example/a" }], aiGenerated: true }; }, SLOW),
   def("paid-big", "$0.03", async () => ({ text: "x".repeat(3_000_000) })),
   def("image-gen", "$0.030", async (i) => ({ image: PNG.toString("base64"), filter: i.moderation ?? null }), { discovery: { inputSchema: { properties: { prompt: { type: "string" }, moderation: { type: "string" } } }, input: { prompt: "x" }, output: { example: { image: "x" } } } }), // listed to a signed-in app (image.create)
+  def("second-opinion", "$0.02", async (i) => ({ answer: `Both say ${i.question}` }), { discovery: { inputSchema: { properties: { question: { type: "string" } } }, input: { question: "x" }, output: { example: { answer: "x" } } } }),
   def("base64", "$0.001", async () => ({ result: "aGk=" })),
 ].map((d) => [d.route, d]));
 
@@ -191,11 +192,13 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   const signedIn = await rpcList({ authorization: "Bearer t" });
   const made = signedIn.find((t) => t.name === "image.create");
   ok(made && /\$0\.03 from your credits/.test(made.description) && !list.result.tools.some((t) => t.name === "image.create"), "image.create is listed to a signed-in app, with its price, and not to a caller with no sign-in");
-  ok(signedIn.length === list.result.tools.length + 1, `nothing else is added: a tool this server does not have is not listed (${signedIn.length})`);
+  ok(signedIn.length === list.result.tools.length + 2, `nothing else is added: a tool this server does not have is not listed (${signedIn.length})`);
   ok(!/wallet/i.test(signedIn.filter((t) => t.name !== "catalog.call").map((t) => t.name === "pdf.markdown" || t.name === "payment.info" || t.name === "catalog.search" ? t.description : "").join(" ")) && /wallet/i.test(list.result.tools.find((t) => t.name === "pdf.markdown").description), "a signed-in app is told its credits pay, and no tool sends it to a wallet");
   for (const n of ["payment.info", "server.describe"]) ok(/^signed in to credits/.test((await call("x", {}, { name: n })).structuredContent.connector), `${n} says this app is signed in to credits`);
   ok((await call("image-gen", { prompt: "a cat" }, { name: "image.create" })).structuredContent.image === PNG.toString("base64"), "image.create answers with the picture itself");
   ok((await call("image-gen", { prompt: "a" }, { name: "image.create" })).structuredContent.filter === "auto" && (await call("image-gen", { prompt: "a", moderation: "low" }, { name: "image.create" })).structuredContent.filter === "low" && !("moderation" in made.inputSchema.properties), "a chat app's picture runs under the stricter filter unless it asks for another");
+  const opinion = signedIn.find((t) => t.name === "second.opinion"), said = await call("second-opinion", { question: "yes" }, { name: "second.opinion" });
+  ok(/second opinion/.test(opinion?.description) && /AI-generated\. \$0\.02 from your credits/.test(opinion.description) && said.structuredContent.answer === "Both say yes" && /^Charged \$0\.02 from/.test(last(said)), "second.opinion is listed beside it with its price, and paid from credits");
   const rpcAs = async (method, params, headers) => (await (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) })).json()).result;
   const hello = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } };
   const mineSays = (await rpcAs("initialize", hello, { authorization: "Bearer t" })).instructions, anySays = (await rpcAs("initialize", hello, {})).instructions;

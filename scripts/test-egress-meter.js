@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 // outbound call, so the properties that keep it safe there matter as much as
 // the counting.
 import { recordEgress, egressReport, needsCaller, __resetEgressMeter } from "../src/egress-meter.js";
+import { srcFiles } from "./lib/src-files.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -208,7 +209,7 @@ export async function fetchAtDepth(url, depth) {
   // hand-kept list missed request-timing.js and every host read as it from
   // 2026-09-25 to 2026-09-26.
   const { readdirSync } = await import("node:fs");
-  const wrappers = readdirSync(new URL("../src/", import.meta.url))
+  const wrappers = srcFiles()
     .filter((f) => f.endsWith(".js"))
     .filter((f) => /globalThis\.fetch\s*=/.test(readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8")));
   ok(wrappers.length >= 3, `found the global fetch wrappers (${wrappers.join(", ")})`);

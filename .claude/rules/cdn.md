@@ -10,6 +10,7 @@ paths:
   - "src/mcp-loopback.js"
   - "src/price-webhooks.js"
   - "src/tools/price-webhook-kit.js"
+  - "src/coin-alerts.js"
   - "src/feature-flags.js"
 ---
 
@@ -87,3 +88,10 @@ Loaded when an edge, job or fetch-guard file is read.
   (`src/feature-flags.js`: a flag provider when one is registered, else the variable, else the declared
   default; the provider is Railway's flags while `FEATURE_FLAGS_RAILWAY_TOKEN` is set, unset by default,
   `.claude/rules/ops.md`). Suite: `scripts/test-price-webhooks.js`.
+- **Coin price alerts** (`src/coin-alerts.js`, `POST /api/coin-alert`): a second store of `src/price-webhooks.js` (its
+  `kind`), so the URL check, cap, settle rule, signature, retries and delivery turn are that code. The message says a
+  level was crossed and which way and never carries the price (the source's terms), and no answer or refusal may depend
+  on which side of a level the price is on. One leased poller reads every watched coin in one request every
+  `CHECK_EVERY_MS`, stops at the day's "screens" ceiling (then hourly), and reads nothing with no alert. An alert fires
+  once and ends when delivered. Offered while `COINGECKO_API_KEY` is set and `COIN_ALERTS` is not `off`
+  (`src/coin-alert-switch.js`). A dark source trips `containedTurns`. Suite: `scripts/test-coin-alerts.js`.

@@ -75,6 +75,52 @@ const v = verifyReceipt(receipt, { keys: pin, body: answerText });
 | `key_not_valid_at_issue` | Issued outside the key's validity window |
 | `response_mismatch`, `request_mismatch` | The answer or request given is not the one it signs |
 
+## Check a whole spend report
+
+A spend report is the JSON answer of
+[`POST /api/audit-report`](https://agent402.tools/tools/audit-report): one
+wallet's paid calls, with the receipt kept for each. Save the answer to a file
+and check it, with no network and no wallet:
+
+```bash
+npx agent402-receipt-verify check-report report.json --keys agent402-receipt-keys.json
+```
+
+```
+AS SIGNED, NOT ALL PROVEN: the report is as signed; what no receipt proves is listed below.
+Wallet 0xb0b0000000000000000000000000000000000b0b, 2026-10-01T00:00:00.000Z to 2026-11-01T00:00:00.000Z
+Claimed: 2 calls, $0.006. Proven by receipts: 1 call, $0.005.
+
+By day (UTC)
+  2026-10-02: 1 call, $0.001 (0 with a receipt, $0)
+  2026-10-03: 1 call, $0.005 (1 with a receipt, $0.005)
+
+By route
+  POST /api/hash: 1 call, $0.001 (0 with a receipt, $0)
+  POST /api/my-usage: 1 call, $0.005 (1 with a receipt, $0.005)
+
+Not proven by a receipt
+  no_receipt (1 call, $0.001): The call has no receipt in the report.
+```
+
+It checks that the report is the one its summary receipt signed, that every
+call's receipt verifies and describes that call, that no call is counted twice,
+and that the totals are the sum of the calls. Give every page of a long report
+at once. `--json` prints the full verdict.
+
+Exit code 0 when every call is proven, 1 when the report is not valid (the
+problems are listed), 2 on a usage error, 3 when it is as signed but holds
+something no receipt proves.
+
+From code, `verifyReport(answer, { keys: pin })` returns the same verdict;
+`answer` is the parsed JSON, or an array of pages. `REPORT_REASONS` words each
+finding.
+
+Not checked: the settlements themselves, which can be read on their networks,
+the network's name, and the price quoted ahead of a metered call. For a CSV
+report, use `check` with the `Agent402-Audit-Summary` header and
+`--body report.csv`.
+
 ## Refresh a pin
 
 `refreshPin(pinned, document)` adds the key ids a newer document publishes and
@@ -84,8 +130,8 @@ pinned one.
 
 ## Check a signed offer
 
-When the server signs offers, a 402 that carries `PAYMENT-REQUIRED` also
-carries an `Agent402-Offer` header: a compact JWS (EdDSA, Ed25519, typ
+When the server signs offers, a JSON 402 on a direct route that carries `PAYMENT-REQUIRED` also
+carries `signedOffer` in its JSON body: a compact JWS (EdDSA, Ed25519, typ
 `agent402-offer+jws`) over the resource, the method, `iat` and `exp`, and one
 digest per x402 accept (`acceptDigest`: scheme, network, asset, payTo,
 amount), with each accept's payment window (`maxTimeoutSeconds`) beside it on

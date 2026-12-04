@@ -69,10 +69,11 @@ export const FORMER_FLAGSHIP_MCP_NAMES = {
  * things a chat model cannot make itself, named so it sees them without a
  * search. Any caller may call them by name; the price is the tool's own.
  */
-export const PERSON_MCP_NAMES = { "image-gen": "image.create", "v1-videos": "video.create" };
+export const PERSON_MCP_NAMES = { "image-gen": "image.create", "v1-videos": "video.create", "second-opinion": "second.opinion" };
 export const PERSON_TOOL_COPY = {
   "image-gen": "Make a photo, drawing or other picture from a description. Returns the PNG as base64: save it as a file and show it.",
   "v1-videos": "Make a silent 4-second video clip from a description. The answer is a link where the clip appears, usually in about a minute.",
+  "second-opinion": "Use when the person asks for a second opinion, or to ask another AI or the other AIs. Asks several companies' AI models one question and returns one combined answer that says where they disagreed. Not for ordinary questions you can answer yourself. Send the whole question with its context: the models see nothing else.",
 };
 
 /** Meta tools listed alongside flagships — dotted canonical names. */
@@ -652,7 +653,7 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj, null, 2)) {
  * Hosted URL is parameterized; npm / Claude Code / Cursor notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.20.0";
+export const AGENT402_MCP_VERSION = "0.20.1";
 
 /** A listed MCP tool description, at most `max` characters. Hosts truncate or
  *  skip long descriptions, so the listing keeps the first whole sentences; the
@@ -684,12 +685,12 @@ export function mcpInstallHints(baseUrl) {
       mcpServers: {
         agent402: {
           command: "npx",
-          args: ["-y", "agent402-mcp@0.20.0"],
+          args: ["-y", "agent402-mcp@0.20.1"],
           env: { AGENT_KEY: "0xYOUR_PRIVATE_KEY" },
         },
       },
     },
-    npm: "npx -y agent402-mcp@0.20.0",
+    npm: "npx -y agent402-mcp@0.20.1",
     // One command: the client configs, a wallet only when asked, a free proof call.
     init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
     codexHosted: `codex mcp add agent402 --url ${hosted}`,
@@ -721,6 +722,7 @@ export function signedInInstructions(baseUrl, { has = () => true } = {}) {
     [
       has("image-gen") && "make a photo or picture with image.create",
       has("v1-videos") && "make a short video with video.create",
+      has("second-opinion") && "get a second opinion from several AI models with second.opinion",
       has("transcribe") && "turn a recording into text with audio.transcribe",
     ].filter(Boolean).reduce((t, x, i) => t + (i ? "; " : "Use it to ") + x, "") + ".",
     "For anything else, catalog.find returns the best tool with its price and inputs, and catalog.call runs it.",

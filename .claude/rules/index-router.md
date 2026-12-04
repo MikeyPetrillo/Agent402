@@ -109,7 +109,8 @@ Loaded when an index, discovery, router or buyer file is read.
   recorded under `crawl-walk <name>` (a fallback pass under `crawl-fallback <name>`) for the
   `[loop-lag]` line. The quote probes' row passes (`enrichLiveQuotes`: gone-route drop, carries, POST
   marks, the pick of a short list) take a lane turn of their own in the crawl, timed as
-  `crawl-quote-prep`. On a heap of gigabytes the long turns left in a cycle are V8's marking steps
+  `crawl-quote-prep` (a list past 2,000 rows: a turn per pass, and its paywall probe's pick runs as
+  `crawl-walk paywall-pick`). On a heap of gigabytes the long turns left in a cycle are V8's marking steps
   inside whichever turn allocates while a full collection marks; no gc entry reports them and no
   slice ends them (`scripts/test-crawl-cycle-heap-turns.js` lists them apart and bounds the rest);
   a stall inside such a window carries `gc-marking` among its turns (`markingDuring`, `src/loop-lag.js`;
@@ -338,8 +339,9 @@ Loaded when an index, discovery, router or buyer file is read.
   `/api/find`'s hint, every row weak, and records no wish (`scripts/test-mcp-find-route-across.js`).
   Four more are hand-off only because their source bars automated reading or resale: `flight-fares`,
   `flight-tracking`, `hotel-prices` and `parcel-status`. Their `asks` is narrow and their `covers` wider
-  (it decides what the router never buys); `except` keeps a listing of published past averages, or of a
-  tracking number's carrier and link, buyable unless its name also promises the live data.
+  (it decides what the router never buys). No seller-written word lifts one: `onRequest` lets a listing of
+  published past averages, or of a tracking link, be bought only when the buyer's own request asks for that
+  (`handOffFamilyOf(row, request)`; a pinned target's task is no request) and its name offers nothing more.
   A hand-off listing stays listed and its row label reads `listed_only`; `seller-payability` refuses to
   pay one too (`notCoveredReason`: the index's listings at the URL, else its path and its own 402's text).
   A new family adds `asks`, `covers`, `terms` and a case with controls in
@@ -372,23 +374,6 @@ Loaded when an index, discovery, router or buyer file is read.
   the answer). A role inbox (info@, sales@ ...) passes. The operator lifts a bar with
   `POST /__operator/people-delivery/unbar` `{seller, note}`, recorded with who, when and the note
   (`scripts/test-router-people-delivery.js`).
-- **Delivery guarantee** (`src/delivery-guarantee.js`, off unless `DELIVERY_GUARANTEE=on`): a seller the
-  router PAID whose answer answers nothing (`paidNonAnswerReason`, `src/response-observation.js`: empty,
-  a payment challenge, an error envelope, none of the promised fields) is not sold to the buyer: a 502, so
-  no rail settles; a Tempo push transfer is booked as owed. An answer is
-  absorbed only when the wallet paid has a history that is not the router's own buying
-  (`guaranteeEvidence`; the unproven lane is out), up to `DELIVERY_GUARANTEE_ANSWER_MAX_USD` each, inside
-  rolling 24-hour limits for the service, the seller host, the payout wallet and the buyer, and out of THE
-  FUND: what a seller host and payout wallet together had absorbed, over all time, stays at or below
-  `FUND_SHARE` of what reselling them earned on sales whose buyer payment settled (`creditSettledSale`, called beside
-  the router-call record; a payment later owed back is taken off by `uncreditSale`, through `onRefundOwed`).
-  Coverage starts from zero. All of it is one atomic state document. Otherwise
-  the answer is delivered and charged as before; no buyer is refused for it, and an absorbed answer counts
-  toward no breaker or unsettled ceiling of the buyer's. A seller that keeps failing is asked last
-  (`deliveryHeld`) for `DELIVERY_GUARANTEE_HOLD_HOURS`. `paidNonAnswerReason` stays narrower than the
-  unpaid rule: a wrong verdict hides an answer somebody paid for. Operator view:
-  `/__operator/delivery-guarantee.json` (`scripts/test-delivery-guarantee.js`, `-pg.js`, `-paid.js`,
-  `-cheater.js`).
 - **Phrase aliases and arithmetic in words:** `src/phrase-aliases.js` is an opt-in table
   (`PHRASE_ALIASES`, slug to phrases) beside the curated `aliases`, read by `/api/find` and
   `/api/route` for this host's own rows only. A phrase scores each of its words like a covered name

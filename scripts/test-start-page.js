@@ -120,14 +120,17 @@ ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claud
       ok(tag[2] && /<track kind="captions" src="\/media\/phone-walkthrough\.vtt\?v=[^"]+" srclang="en" label="English">/.test(tag[2]) && /type="video\/webm"/.test(tag[2]) && /type="video\/mp4"/.test(tag[2]), "it carries a WebM, an MP4 fallback and an English captions track");
       const dir = join(ROOT, "assets/media");
       ok(["webm", "mp4"].every((f) => existsSync(join(dir, `phone-walkthrough.${f}`)) && statSync(join(dir, `phone-walkthrough.${f}`)).size < 1_000_000) && existsSync(join(dir, "phone-walkthrough.jpg")), "the video files are committed and each under 1 MB");
+      // With credits on, the video that shows buying them, never without.
+      const cv = readFileSync(join(dir, "phone-credits.vtt"), "utf8");
+      ok(/poster="\/media\/phone-credits\.jpg/.test(onHtml) && !onHtml.includes("phone-walkthrough") && !offHtml.includes("phone-credits") && onHtml.includes("The photo in this video is AI-generated. Agent402 is not affiliated with or endorsed by Anthropic.") && ["webm", "mp4", "jpg"].every((f) => statSync(join(dir, `phone-credits.${f}`)).size < 1_000_000) && cv.startsWith("WEBVTT\n"), "with credits on, the page shows the credits video and says its photo is AI-generated");
       const vtt = readFileSync(join(dir, "phone-walkthrough.vtt"), "utf8");
       ok(phoneOff.step.endsWith("then choose Continue, then Confirm and add.") && vtt.includes("then choose Continue, then Confirm and add."), "the phone step and its caption name claude.ai's last button, Confirm and add");
       // No figure in a frame: the recording stays on /start's phone card, every step reads the viewport's text
       // and stops the build on a count, a price or a floor figure, and the page is never changed for it.
       const builder = readFileSync(join(ROOT, "scripts/build-phone-walkthrough.js"), "utf8");
       const gotos = [...builder.matchAll(/page\.goto\(`\$\{BASE\}([^`]*)`/g)].map((m) => m[1]);
-      const steps = (builder.match(/^cue\(/gm) || []).length, guarded = (builder.match(/await noFigure\(/g) || []).length;
-      ok(gotos.length === 1 && gotos[0] === "/start#phone" && steps >= 5 && guarded >= steps && !/addStyleTag|addInitScript|\.evaluate\([^)]*style/.test(builder), `the walkthrough records only /start's phone card and checks every step's frame for figures (${guarded} checks, ${steps} steps), never restyling the page`);
+      const steps = (builder.match(/^ *cue\(/gm) || []).length, guarded = (builder.match(/await noFigure\(/g) || []).length;
+      ok(gotos.join() === "/start#phone,/scene" && steps >= 5 && guarded >= steps && !/addStyleTag|addInitScript|\.evaluate\([^)]*style/.test(builder), `the walkthrough records /start's phone card, and a scene drawn in the script, and checks every step's frame for figures (${guarded} checks, ${steps} steps), never restyling the page`);
       const figure = /\$\s?\d|\b\d[\d,]*\+?\s+(?:tools?|routes?|packs?|sellers?)\b|\bfloor\b/i;
       ok(!figure.test(vtt) && !/tools page|Works on phone/i.test(vtt) && START_VIDEO.label === "Video of the phone steps on the Start here page", "the captions and the label name no count, price or floor figure and no other page");
       ok(/^WEBVTT\n/.test(vtt) && vtt.split("\n").filter((l) => l.includes(" --> ")).length >= 5 && !/\u2014/.test(vtt) && vtt.includes("Copy address") && vtt.includes(START_FIRST_ANSWER_PREFIX), "the captions describe each step (Copy address, the answer's prefix) with no em dash");

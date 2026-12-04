@@ -39,6 +39,7 @@ const CHAINS = [
   ["optimism", ["opt", "optimism"], 2000, 140_000_000],
   ["arc", ["arc"], 500, 30_000_000],
   ["ink", ["ink", "inkonchain"], 1000, 62_000_000],
+  ["bnb", ["bnb", "bsc"], 450, 137_500_000],
   ["robinhood", ["robinhood"], 150, 50_000_000],
   ["ethereum", ["eth", "ethereum"], 12000, 23_000_000],
 ];

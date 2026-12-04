@@ -23,6 +23,13 @@
 //     for a fork PR (`github.event.pull_request.head.repo.fork` reads true, and
 //     the cost table is optional); --with-secrets reads `${{ secrets.X }}` from
 //     this shell's X (export UPSTREAM_COSTS_JSON to run as a push does).
+//   - a step that adds a pinned test package to node_modules (npm install --no-save
+//     name@version) is not run, and the package is put in place when it is missing
+//     (placePinned): its own tarball, unpacked, with no other package touched. A
+//     node_modules that is a symlink is another checkout's and is never written:
+//     the step fails there and names what is missing.
+//   - origin/main is fetched before the first step: suites compare this tree with
+//     it, and a checkout on a runner always has the current one.
 //   - a step that installs with pip gets a Python virtual environment of the
 //     run's own first on PATH (pipStepEnv): a system Python marked externally
 //     managed refuses the install the step makes on a CI runner.
@@ -52,7 +59,7 @@
 //     --list. A step no rule covers and the runner cannot evaluate stops the plan.
 // scripts/test-run-test-job.js holds --list to the workflow for EVERY lane job and
 // shard: every run step that calls a test is planned to run, never skipped.
-import { readFileSync, readdirSync, writeFileSync, mkdtempSync, mkdirSync, openSync, closeSync, rmSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync, mkdtempSync, mkdirSync, openSync, closeSync, rmSync, existsSync, lstatSync, cpSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer, connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -262,7 +269,8 @@ export function planJob(jobName = "test", workflowText = rawDeployWorkflow(), ro
     // A setup-node step names the Node major the later steps run on (a lane
     // that tests the published packages on their floor switches to it and back).
     const nodeVersion = rule && /^actions\/setup-node@/.test(String(s.uses || "")) && s.with?.["node-version"] !== undefined ? String(s.with["node-version"]) : null;
-    if (rule) return { ...base, action: "skip", rule: rule.id, reason: rule.reason, ...(nodeVersion ? { nodeVersion } : {}) };
+    const pinned = rule?.id === "install" ? pinnedPackages(s.run) : [];
+    if (rule) return { ...base, action: "skip", rule: rule.id, reason: rule.reason, ...(nodeVersion ? { nodeVersion } : {}), ...(pinned.length ? { pinned } : {}) };
     if (s.uses) throw new Error(`step ${index} (${name}) uses ${s.uses}, which no skip rule covers: add a rule with its reason to SKIP_RULES`);
     if (typeof s.run !== "string") throw new Error(`step ${index} (${name}) has neither run nor uses`);
     if (s.shell || s["working-directory"]) throw new Error(`step ${index} (${name}) sets shell or working-directory, which this runner does not mirror yet`);
@@ -366,6 +374,54 @@ export function pipStepEnv(env, runnerTemp, { run = spawnSync } = {}) {
     if (!made || made.status !== 0) return {};
   }
   return { PATH: `${join(dir, "bin")}:${env.PATH || ""}`, VIRTUAL_ENV: dir };
+}
+
+/** The exact name@version packages an `npm install --no-save` step adds beside the lockfile's. */
+export function pinnedPackages(run) {
+  const out = [];
+  for (const line of String(run || "").split("\n")) {
+    if (!/^\s*npm\s+install\b.*\s--no-save\b/.test(line)) continue;
+    for (const m of line.matchAll(/\s((?:@[\w.-]+\/)?[\w.-]+)@(\d+\.\d+\.\d+)(?=\s|$)/g)) out.push({ name: m[1], version: m[2] });
+  }
+  return out;
+}
+
+/**
+ * Have one pinned test package in `root`/node_modules. Returns { ok, note }.
+ * Only the package's own directory is written, and never through a symlink.
+ */
+export function placePinned({ name, version }, tmp, { root = ROOT, run = spawnSync } = {}) {
+  const modules = join(root, "node_modules"), dir = join(modules, ...name.split("/"));
+  let have = null;
+  try { have = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version; } catch { /* not installed */ }
+  if (have === version) return { ok: true, note: `${name}@${version} is installed` };
+  const found = have ? `${name}@${have} is installed` : `${name} is not installed`;
+  let own = false;
+  try { own = lstatSync(modules).isDirectory(); } catch { /* no node_modules */ }
+  if (!own) return { ok: false, note: `${found} and the step pins ${version}; node_modules is not this checkout's own directory, so it is left as it is` };
+  const work = mkdtempSync(join(tmp, "pinned-"));
+  const packed = run("npm", ["pack", `${name}@${version}`, "--ignore-scripts", "--silent"], { cwd: work, encoding: "utf8", timeout: 120_000 });
+  const file = packed?.status === 0 ? readdirSync(work).find((f) => f.endsWith(".tgz")) : null;
+  if (!file || run("tar", ["-xzf", file], { cwd: work }).status !== 0) return { ok: false, note: `${found} and ${name}@${version} could not be fetched` };
+  rmSync(dir, { recursive: true, force: true });
+  cpSync(join(work, "package"), dir, { recursive: true });
+  return { ok: true, note: `${name}@${version} put in node_modules` };
+}
+
+/** Bring origin/main up to date; false when the remote could not be read. */
+export function refreshMain({ root = ROOT, run = spawnSync } = {}) {
+  return run("git", ["fetch", "--quiet", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"], { cwd: root, stdio: "ignore", timeout: 60_000 })?.status === 0;
+}
+
+/**
+ * Why a suite that compares this tree with origin/main may not read it here, or
+ * null: outside GitHub Actions (whose checkout is current) the copy is fetched
+ * first, and one that cannot be is refused rather than compared with stale.
+ */
+export function mainRefusal({ root = ROOT, env = process.env, run = spawnSync } = {}) {
+  if (env.GITHUB_ACTIONS === "true") return null;
+  if (run("git", ["remote", "get-url", "origin"], { cwd: root, stdio: "ignore" })?.status !== 0) return null; // no remote to be behind
+  return refreshMain({ root, run }) ? null : "origin/main could not be fetched, so this checkout's copy may be stale";
 }
 
 /** The server step's environment: the job's, then a store directory of its
@@ -517,6 +573,9 @@ async function runJob(plan, o) {
           if (!bin) { results.push({ s, status: "failed", code: 1, secs: 0 }); failed = true; console.log(`\n==> [${label} ${s.index}] no local Node ${s.nodeVersion} (install it with nvm): the steps after it would not run on the version CI uses`); continue; }
           base = { ...base, PATH: `${bin}:${String(base.PATH || "").split(":").filter((d) => !/\/\.nvm\/versions\/node\//.test(d) && d !== dirname(process.execPath)).join(":")}` };
         }
+        const placed = (s.pinned || []).map((p) => placePinned(p, tmp));
+        for (const p of placed) console.log(`\n==> [${label} ${s.index}] ${p.note}`);
+        if (placed.some((p) => !p.ok)) { results.push({ s, status: "failed", code: 1, secs: 0 }); failed = true; continue; }
         results.push({ s, status: "skipped", why: s.nodeVersion ? `${s.rule}, Node ${s.nodeVersion}` : s.rule });
         continue;
       }
@@ -614,6 +673,7 @@ async function main() {
     for (const f of made) { try { rmSync(join(ROOT, f), { force: true }); } catch { /* left for the person */ } }
     if (made.length) console.log(`run-test-job: removed ${made.length} untracked file(s) the steps wrote into the checkout (${made.slice(0, 8).join(", ")}${made.length > 8 ? ", ..." : ""})`);
   });
+  if (!refreshMain()) console.log("run-test-job: origin/main could not be fetched: suites that compare with it read this checkout's last copy");
   const summary = [];
   for (const plan of plans) {
     let r;

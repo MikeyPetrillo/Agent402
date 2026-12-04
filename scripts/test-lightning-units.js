@@ -14,7 +14,7 @@
 //   refused in production; lnbtc mainnet only.
 // - The wallet adapter over a stub SDK; an error is reduced to its class (no
 //   seed or key text survives).
-// - Refunds: a claim is matched by the preimage's hash only; the operator send
+// - Refunds: a claim is matched by the preimage's hash and needs the buyer's offerProof; the operator send
 //   pays the claimed invoice once (idempotent per row) and marks the row paid,
 //   and a failed send puts it back to owed.
 // - The read-back of minted, never-spent, expired invoices books a paid one
@@ -187,19 +187,35 @@ const L = await import("../src/lightning-rail.js");
   const wallet = W.createFakeLightningWallet({ seed: "refunds", network: "regtest" });
   const offer = await wallet.createInvoice({ amountSats: 50, memo: "t", expirySeconds: 600 });
   const pre = wallet.__markPaid(offer.id);
-  await store.record({ paymentHash: offer.paymentHash, network: "regtest", invoice: offer.invoice, sats: 50, usdQuote: 0.02, rateUsd: 40000, rateAt: Date.now(), slug: "t", walletId: offer.id, createdAt: Date.now(), expiresAt: Date.now() + 600_000 });
+  await store.record({ paymentHash: offer.paymentHash, network: "regtest", challengeId: "challenge-1", invoice: offer.invoice, sats: 50, usdQuote: 0.02, rateUsd: 40000, rateAt: Date.now(), slug: "t", walletId: offer.id, createdAt: Date.now(), expiresAt: Date.now() + 600_000 });
   const rows = [{ id: 7, evidence: offer.paymentHash, network: "lightning", status: "owed", priceUsd: 0.02 }];
   const refundByEvidence = (h) => rows.find((r) => r.evidence === h) || null;
   const key = randomBytes(32);
   const rinv = B.encodeBolt11({ network: "regtest", amountMsat: 50_000n, paymentHash: randomBytes(32).toString("hex"), description: "r", expirySeconds: 2 * 86400, privateKey: key });
   const shortLived = B.encodeBolt11({ network: "regtest", amountMsat: 50_000n, paymentHash: randomBytes(32).toString("hex"), description: "r", expirySeconds: 3600, privateKey: key });
   const mainnet = B.encodeBolt11({ network: "mainnet", amountMsat: 50_000n, paymentHash: randomBytes(32).toString("hex"), description: "r", expirySeconds: 2 * 86400, privateKey: key });
-  const deps = { store, refundByEvidence, network: "regtest" };
-  ok((await F.judgeRefundClaim({ preimage: pre, invoice: shortLived }, deps)).status === 400, "a refund invoice that expires within a day is refused (refunds are sent by hand)");
-  ok((await F.judgeRefundClaim({ preimage: pre, invoice: mainnet }, deps)).status === 400, "a refund invoice for another network is refused");
-  ok((await F.judgeRefundClaim({ preimage: pre, invoice: offer.invoice }, deps)).status === 400, "the paid invoice itself is not a refund invoice");
-  const j = await F.judgeRefundClaim({ preimage: pre, invoice: rinv }, deps);
-  ok(j.status === 200 && (await store.get(offer.paymentHash)).refundInvoice === rinv, "a claim by the preimage stores the refund invoice");
+  const deps = { store, refundByEvidence, network: "regtest", secret: randomBytes(16).toString("hex") };
+  {
+    const bare = await wallet.createInvoice({ amountSats: 50, memo: "t", expirySeconds: 600 });
+    await store.record({ paymentHash: bare.paymentHash, network: "regtest", invoice: bare.invoice, sats: 50, usdQuote: 0.02, rateUsd: 40000, rateAt: Date.now(), slug: "t", walletId: bare.id, createdAt: Date.now(), expiresAt: Date.now() + 600_000 });
+    const barePre = wallet.__markPaid(bare.id);
+    const got = [];
+    for (const offerProof of [undefined, null, "", "null", {}, [], "challenge-1"]) got.push((await F.judgeRefundClaim({ preimage: barePre, offerProof, invoice: rinv }, { ...deps, refundByEvidence: () => ({ status: "owed" }) })).status);
+    ok(got.every((x) => x === 403), `a row with no challenge id is not claimable by its preimage (${got})`);
+    const noKey = { paymentHash: bare.paymentHash, challengeId: "x" };
+    ok(!F.offerProofMatches("x", noKey, "") && !F.offerProofMatches(F.lightningRefundToken(bare.paymentHash, ""), noKey, ""), "with no server secret nothing matches");
+  }
+  ok((await F.judgeRefundClaim({ preimage: pre, offerProof: "challenge-1", invoice: shortLived }, deps)).status === 400, "a refund invoice that expires within a day is refused (refunds are sent by hand)");
+  ok((await F.judgeRefundClaim({ preimage: pre, offerProof: "challenge-1", invoice: mainnet }, deps)).status === 400, "a refund invoice for another network is refused");
+  ok((await F.judgeRefundClaim({ preimage: pre, offerProof: "challenge-1", invoice: offer.invoice }, deps)).status === 400, "the paid invoice itself is not a refund invoice");
+  const j = await F.judgeRefundClaim({ preimage: pre, offerProof: "challenge-1", invoice: rinv }, deps);
+  ok(j.status === 200 && (await store.get(offer.paymentHash)).refundInvoice === rinv, "a claim by the preimage and the challenge id stores the refund invoice");
+  {
+    const L = await import("../src/l402.js");
+    const row = await store.get(offer.paymentHash), k = L.l402RootKey(deps.secret);
+    const mac = (paymentHash, rootKey) => L.mintL402Macaroon({ paymentHash, expiresAt: Date.now() - 86_400_000, rootKey });
+    ok(F.offerProofMatches(mac(offer.paymentHash, k), row, deps.secret) && !F.offerProofMatches(mac(offer.paymentHash, randomBytes(32)), row, deps.secret) && !F.offerProofMatches(mac(randomBytes(32).toString("hex"), k), row, deps.secret), "an L402 macaroon past its expiry still claims its own payment; a forged one or another payment's does not");
+  }
   const state = { claimed: 0, paid: null, released: null };
   const ledger = {
     listRefunds: () => rows.filter((r) => r.status === "owed"),
