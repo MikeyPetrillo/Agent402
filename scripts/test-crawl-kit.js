@@ -283,9 +283,12 @@ ok(crawl.robotsTxt === "honoured" && typeof crawl.fetchedAt === "string" && type
   const set = (path, type, body) => ROUTES.set(path, { type, body });
   const locs = (...urls) => `<urlset>${urls.map((u) => `<url><loc>${u}</loc></url>`).join("")}</urlset>`;
   const run = async (input) => { fetched = []; return h("site-crawl")({ url: SITE, limit: 3, ...input }); };
+  const lanes = __test.CONFIG.CRAWL_CONCURRENCY;
+  __test.CONFIG.CRAWL_CONCURRENCY = 1; // two answers compare only when their pages finish in one order
   const plain = await run({});
   const plainReads = fetchedPaths().join();
   ok(strip(await run({ sitemapFirst: false })) === strip(plain) && fetchedPaths().join() === plainReads && !("sitemap" in plain) && !/sitemap/.test(plainReads), "site-crawl: without sitemapFirst no sitemap is read and the answer is the same");
+  __test.CONFIG.CRAWL_CONCURRENCY = lanes;
 
   set("/sitemap-a.xml", "application/xml", locs(`${SITE}/`, `${SITE}/private/secret`, `${SITE}/bot-only/x`, "https://iana.org/x", "http://10.0.0.5/x", `${SITE}/deep/y`));
   const sm = await run({ sitemapFirst: true });
