@@ -1,6 +1,7 @@
 // Image generation kit - three tiers of x402-paywalled image generation
-// via OpenAI GPT Image API. Quality and size are locked per tier to bound
-// upstream cost. Env-gated: missing OPENAI_API_KEY → 503, not boot failure.
+// on OpenAI's GPT Image models, over OpenRouter or OpenAI directly
+// (openai-upstream.js). Quality and size are locked per tier to bound upstream
+// cost. Env-gated: no key for either → 503, not boot failure.
 //
 // Tiers:
 //   image-gen          gpt-image-2.6-flare, low quality, 1024x1024
@@ -42,9 +43,10 @@ import { settleBeforeUpstreamHolding } from "../settle-first.js";
 import { hardCapHold } from "../upstream-hard-caps.js";
 import { notChargedHere } from "../not-charged.js";
 import { upstreamUserId } from "./llm-gateway-kit.js";
+import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
+import { assertModelHere } from "../provider-regions.js";
 import { providerContentFiltered, withProviderRefusal } from "./content-filter.js";
 
-const OPENAI_KEY = () => (process.env.OPENAI_API_KEY || "").trim();
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -168,18 +170,11 @@ function refusalCategories(message) {
   return m ? m[1].split(",").map((x) => x.trim()).filter(Boolean).join(", ") : "";
 }
 
-async function postImages(key, body, timeoutMs) {
+async function postImages(body, timeoutMs, req) {
   try {
-    return await fetch("https://api.openai.com/v1/images/generations", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    return await postOpenAi("images/generations", { model: body.model, body, req, timeoutMs });
   } catch (e) {
+    if (Number.isInteger(e?.statusCode)) throw e;
     throw bad(`OpenAI request failed: ${e.message}`, 504);
   }
 }
@@ -195,15 +190,16 @@ function parseError(text) {
   return { msg, error, code: error?.code ?? null };
 }
 
-async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATION, buyer = null) {
-  const key = OPENAI_KEY();
-  if (!key) throw bad("OpenAI not configured", 503);
+async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATION, req = null) {
+  const buyer = upstreamUserId(req);
+  const tier = TIERS[tierSlug];
+  if (!openAiRoutes(tier.model).length) throw bad("OpenAI not configured", 503);
+  assertModelHere(tier.model);
   // THE SETTLE POINT (src/settle-first.js): after the input checks and the
   // key check, before the paid images request (a unit of the daily usage
   // ceiling taken first and held for the call). A run the server did not arm: nothing.
   await settleBeforeUpstreamHolding(hardCapHold("openai"));
 
-  const tier = TIERS[tierSlug];
   const body = {
     model: tier.model,
     prompt,
@@ -221,7 +217,7 @@ async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATIO
   let fellBack = false;
   if (skipsModeration(tier.model)) { delete body.moderation; sentLevel = "auto"; fellBack = true; }
 
-  let res = await postImages(key, body, tier.timeoutMs);
+  let res = await postImages(body, tier.timeoutMs, req);
   let text = await readUpstreamBody(res);
   if (res.status === 400 && "moderation" in body) {
     const first = parseError(text);
@@ -236,14 +232,14 @@ async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATIO
       delete body.moderation;
       sentLevel = "auto";
       fellBack = true;
-      res = await postImages(key, body, tier.timeoutMs);
+      res = await postImages(body, tier.timeoutMs, req);
       text = await readUpstreamBody(res);
     }
   }
   if (res.status === 400 && "complexity" in body && isParamError(res.status, parseError(text).error, "complexity")) {
     // Once: a model that does not take the planning level renders without it.
     delete body.complexity;
-    res = await postImages(key, body, tier.timeoutMs);
+    res = await postImages(body, tier.timeoutMs, req);
     text = await readUpstreamBody(res);
   }
   if (!res.ok) {
@@ -313,7 +309,7 @@ function recordImageSpend(tierSlug, usage) {
 function makeHandler(tierSlug) {
   return async (input, req) => {
     const { prompt, size, moderation } = validateInput(input, tierSlug);
-    return callOpenAI(prompt, size, tierSlug, moderation, upstreamUserId(req));
+    return callOpenAI(prompt, size, tierSlug, moderation, req);
   };
 }
 

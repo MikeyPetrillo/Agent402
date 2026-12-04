@@ -33,10 +33,11 @@ import {
   createAnswerWatch, EMPTY_REFUSAL_MESSAGE,
   validateReasoning, reasoningForLink, lowestEffortRetry, recoveryRunAffordable, retryEmptyAtLowestEffort,
   setReasoningAdjustedHeader, REASONING_ADJUSTED, LINK_PROBE,
-  refuseCostVariants, refuseUnsupportedParams, defaultModelFor, aliasModelFor, defaultModelCompatNote,
+  refuseCostVariants, refuseUnsupportedParams, defaultModelFor, effortOnDefault, aliasModelFor, defaultModelCompatNote,
   assertUpstreamBody,
   stripBilling,
 } from "./llm-gateway-kit.js";
+import { allowedModels, assertModelHere } from "../provider-regions.js";
 
 import { METER_MIN_SETTLE_USD, setMeterSentinel } from "../gateway-meter.js";
 import { gatewaySettleBreakerCheck } from "../gateway-settle-breaker.js";
@@ -229,6 +230,7 @@ export function validateResponsesRequest(input, tierSlug) {
     }
     // Metered: an id the live list does not carry is refused, as on the chat wire.
     refuseUnlistedMeteredModel(tier, model);
+    assertModelHere(model);
   }
   // An image part that names no level is sent, and estimated, at the default on a patch family.
   forwardDetail = patchFamilyOf(model) ? DEFAULT_DETAIL : null;
@@ -341,6 +343,7 @@ export function validateResponsesRequest(input, tierSlug) {
   if (reasoning?.max_tokens !== undefined && reasoning.max_tokens >= maxOut) {
     throw bad(`"reasoning.max_tokens" (${reasoning.max_tokens}) must be below "max_output_tokens" (${maxOut}) - reasoning tokens are output tokens and the whole output is what is priced`);
   }
+  if (defaultedModel && reasoning?.effort !== undefined) reasoning.effort = effortOnDefault(reasoning.effort, model, tier.defaultModel);
   if (reasoning !== undefined) body.reasoning = reasoning;
   if (input.stream === true) body.stream = true;
   if (input.zdr === true || input.provider?.zdr === true) body.zdr = true;
@@ -358,7 +361,8 @@ export function validateResponsesRequest(input, tierSlug) {
   const routedCategory = isRouted ? classifyPrompt(probeMessages) : null;
   const routedQuality = isRouted ? (input.quality === undefined ? "balanced" : String(input.quality)) : null;
   if (isRouted && !AUTO_RANKINGS[routedQuality]) throw bad('"quality" must be "fast", "balanced", or "best"');
-  const chain = isRouted ? [...AUTO_RANKINGS[routedQuality][routedCategory]] : failoverChain(model, tierSlug, { fallback: modelFallbackPref(input) });
+  const chain = isRouted ? allowedModels([...AUTO_RANKINGS[routedQuality][routedCategory]]) : failoverChain(model, tierSlug, { fallback: modelFallbackPref(input) });
+  if (isRouted && reasoning?.effort !== undefined) reasoning.effort = effortOnDefault(reasoning.effort, chain[0], AUTO_RANKINGS[routedQuality][routedCategory][0]);
   return { body, probe, imageCount: acc.images, isRouted, routedCategory, routedQuality, chain, defaultedModel, substituted: isRouted ? null : substituted, namespaceOf };
 }
 

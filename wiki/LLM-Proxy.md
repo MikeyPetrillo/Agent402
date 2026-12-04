@@ -7,7 +7,7 @@
 
 > **Looking for the OpenAI-compatible wire paths?** The [[LLM Gateway (OpenAI /v1)|LLM-Gateway]] serves standard `chat/completions`, `embeddings`, `rerank`, `images/generations`, `videos/generations` and `audio/speech` at `https://agent402.tools/v1` (plus the Anthropic Messages and OpenAI Responses wires) - flat chat tiers from $0.003 per call, a metered tier quoted per request, embeddings and rerank from $0.002, model-optional auto-routing, streaming, and response caching. Any OpenAI SDK adopts it by changing `base_url`. The `/api/llm*` tools below remain available as the simpler custom-JSON proxy.
 
-Three tiers of OpenAI inference, paywalled via x402. An agent sends a standard `chat/completions` request and pays per call over x402 (USDC on Base and the other rails its 402 lists, or USDG on Robinhood Chain) or over MPP. No model API key is needed on the caller's side, no signup, no account. The operator's own `OPENAI_API_KEY` handles upstream auth; per-tier input and output caps bound what one call can ask for.
+Three tiers of OpenAI inference, paywalled via x402. An agent sends a standard `chat/completions` request and pays per call over x402 (USDC on Base and the other rails its 402 lists, or USDG on Robinhood Chain) or over MPP. No model API key is needed on the caller's side, no signup, no account. The operator's own `OPENROUTER_API_KEY` (or `OPENAI_API_KEY`) handles upstream auth; per-tier input and output caps bound what one call can ask for.
 
 ## Tiers
 
@@ -122,7 +122,7 @@ These caps are enforced server-side before the upstream call is made.
 
 ## Environment gating
 
-The kit reads `OPENAI_API_KEY` at call time, not at boot. If the key is missing or empty, calls return `503 Service Unavailable` and the rest of the server continues running normally. Self-hosters who don't want to offer LLM proxy simply omit the env var: no code change needed.
+The kit reads `OPENROUTER_API_KEY` and `OPENAI_API_KEY` at call time, not at boot. The models are OpenAI's either way; with both keys set, the second is the fallback. If both are missing or empty, calls return `503 Service Unavailable` and the rest of the server continues running normally. Self-hosters who don't want to offer LLM proxy simply omit both: no code change needed.
 
 ## See also
 

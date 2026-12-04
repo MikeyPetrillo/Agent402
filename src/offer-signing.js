@@ -50,8 +50,9 @@ export const OFFER_TTL_DEFAULT_SECONDS = 300;
 // A 402's headers share one budget (a common client reads at most 16 KB of
 // response headers; scripts/test-challenge-size.js). The offer is the last
 // header added and the first left out: it is set only while PAYMENT-REQUIRED,
-// WWW-Authenticate and the offer together stay under this.
-export const OFFER_402_HEADER_BUDGET_BYTES = 15_000;
+// WWW-Authenticate and the offer together stay under this. The other headers
+// (about 1,100 bytes, and the CDN may add a cookie) need the rest.
+export const OFFER_402_HEADER_BUDGET_BYTES = 14_000;
 const headerBytes = (v) => (Array.isArray(v) ? v.join(", ").length : typeof v === "string" ? v.length : 0);
 const OFFER_CACHE_MAX = 4000;
 const ACCEPTS_MAX = 64;

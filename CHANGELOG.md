@@ -4,6 +4,26 @@ All notable user-facing changes to the Agent402 server and site. Package
 releases are listed under the server version they shipped with; each package
 carries its own version on npm.
 
+## v2.25.0 - 2026-12-04
+
+### 2026-12-04 (Where an AI company does not serve)
+Gateway:
+- Unless `PROVIDER_REGIONS=off`, OpenAI and Anthropic models are not served to
+  a buyer whose known location the company that makes the model does not
+  serve. Another company's model answers where one can; a call that needs one
+  of theirs is refused before payment.
+Server:
+- The language model, embedding, transcription and GPT Image tools also run on
+  `OPENROUTER_API_KEY` alone, with `OPENAI_API_KEY` as the fallback.
+
+### 2026-12-04 (Unusable outside answers)
+Router:
+- On a server with `DELIVERY_GUARANTEE=on`, a buyer is not charged when an
+  outside seller was paid and its answer was empty, an error, a payment
+  challenge, or held none of the promised fields. It applies within limits,
+  and only to a seller whose earlier sales here earned enough to cover it. A
+  Tempo transfer already sent is recorded as owed.
+
 ## v2.24.0 - 2026-12-04
 
 ### 2026-12-04 (Pictures and videos from a chat app)
@@ -148,8 +168,7 @@ Payments:
 
 ### 2026-12-02 (Signed offers)
 Payments:
-- On a server that sets `OFFER_SIGNING_KEY`, every 402 that carries
-  PAYMENT-REQUIRED also carries `Agent402-Offer`, a signed record of the quote
+- On a server that sets `OFFER_SIGNING_KEY`, a 402 that carries PAYMENT-REQUIRED and has room in its headers also carries `Agent402-Offer`, a signed record of the quote
   (the resource, the method, issue and expiry times, and one digest per accept
   over its scheme, network, asset, payTo and amount); the 402's other headers
   and its body are unchanged.

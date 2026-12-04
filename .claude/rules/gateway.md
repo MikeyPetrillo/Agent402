@@ -115,6 +115,25 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   non-charge (refused, 5xx, 429, credentials) passes to the next leg. The internal judges stop after
   an OpenRouter leg that may have billed, but a TypeSafe-leg timeout or unusable 200 still goes on to
   OpenRouter: that spend is ours, bounded by the daily ceilings. Suite: `scripts/test-decision-one.js`.
+- **OpenAI's models by name** (`src/tools/openai-upstream.js`: `llm*`, `embed*`, `/v1/embeddings`,
+  `transcribe*`, `image-gen*`): `postOpenAi` sends an id in `OVER_OPENROUTER` over OpenRouter pinned to OpenAI's
+  endpoint, then to api.openai.com while `OPENAI_API_KEY` is set, and answers OpenAI's wire either way. Only a
+  failure that billed nothing is tried again; OpenAI's refusal, a content check, a timeout and a lost connection are
+  final. Both routes count in the `openai` daily ceiling. An id joins the list only once read there with the same
+  model, inputs and rate. `moderate` and ada-002 are direct only; so is a field OpenRouter would drop
+  (`refusedFieldOf`). gpt-6-luna decisions are judge-kit's `luna-openrouter` leg; a JSON part or a score question on
+  `/v1/decisions` asks OpenAI's API first. `OPENAI_OVER_OPENROUTER=off` sends everything direct.
+  Suite: `scripts/test-openai-upstream.js`.
+- **Places a model's company does not serve** (`src/provider-regions.js`): the buyer's country is the CDN's proven one
+  (`saleLocationOf`; unproven: every model is served), and a loopback replay carries it in `X-Agent402-Via-Place`, read
+  only beside this process's own secret. From such a place the request runs in a scope that `allowedModels` (a chain),
+  `modelHere` (a kit's own pick) and `defaultModelFor` (a tier's `defaultsElsewhere`) read; a call only OpenAI or
+  Anthropic can answer is a 403 before any job, quote or payment (`modelsFor` on the definition,
+  `src/provider-region-tools.js`), and `preValidateInput` gives the same refusal on every other gate. `assertModelHere`
+  stands ahead of the settle point of each upstream call. A new call to either company's model goes behind it, and a
+  new model-backed tool is wired there or listed in the suite. Card reports and monitors are refused at the sale, and a
+  sold one is always written (`outsideProviderRegions`). `PROVIDER_REGIONS=off` turns it off; counts by country on
+  `/__operator/provider-regions.json`. Suite: `scripts/test-provider-regions.js`.
 - **Report products:** kits under `src/tools/*-report-kit.js`, `src/report-tiers.js`,
   house style in `src/house-style.js`, samples in `src/sample-reports.js`. The synthesis model is one
   decision for every kit (`reportSynthModel()`, `src/report-synth-model.js`): the newer model while the

@@ -269,7 +269,7 @@ const reject = (p) => p.then(() => null, (e) => e);
       await until(() => held.length > 2, 500);
       ok(held.length === 2, `a third waits for a slot while two run (${held.length} started)`);
       const o = held[0].opts || {};
-      ok(held[0].bin === "ffmpeg" && o.timeout === 10_000, `each decode has a 10 s time bound (${o.timeout})`);
+      ok(held[0].bin === "ffmpeg" && o.timeout > 9_000 && o.timeout <= 10_000, `each decode has a 10 s time bound (${o.timeout})`);
       ok(Number.isFinite(o.maxBuffer) && o.maxBuffer > 0 && o.maxBuffer <= 8 * 1024 * 1024, `each decode's output is bounded (${o.maxBuffer} bytes)`);
       ok(held[0].args.includes("0:a:0") && held[0].args.includes("-vn"), "the decode reads the first audio stream only");
       // Answer the two running decodes: one finished, one failed after printing progress.

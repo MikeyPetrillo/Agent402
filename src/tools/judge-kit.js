@@ -20,19 +20,22 @@
 // retired a data source once already for deriving income without permission.
 
 import { upstreamCosts } from "../upstream-costs.js";
-import { askDecisionOne, decisionOneEnabled, openRouterDecisionsEnabled, jevOpenRouterModel, decisionOneModel, decisionOneRateKey, GEMINI_DECISION_MODEL, JUDGMENT_KEY_REFUSED, JUDGMENT_BALANCE_OUT, decisionsRequestBytes } from "../decision-one.js";
+import { askDecisionOne, decisionOneEnabled, openRouterDecisionsEnabled, jevOpenRouterModel, decisionOneModel, decisionOneRateKey, GEMINI_DECISION_MODEL, LUNA_DECISION_MODEL, JUDGMENT_KEY_REFUSED, JUDGMENT_BALANCE_OUT, decisionsRequestBytes } from "../decision-one.js";
 import { capturePostHogGatewayUsage } from "../posthog.js";
 import { upstreamFetch, bodyUnderDeadline, withBudget, currentBudget, handlerBudgetMs, PAYMENT_WINDOW_BUDGET_MS, attributed, ATTRIBUTION, KIND } from "../upstream-deadline.js";
 import { noteJudgeBackend, noteJudgeWalk } from "../judge-timing.js";
-import { settleBeforeUpstream, isSettleFirstRefusal } from "../settle-first.js";
+import { settleBeforeUpstream, settleBeforeUpstreamHolding, isSettleFirstRefusal } from "../settle-first.js";
+import { hardCapHold } from "../upstream-hard-caps.js";
 import { notChargedHere } from "../not-charged.js";
+import { allowedModels, assertModelHere } from "../provider-regions.js";
+import { upstreamUserId } from "./llm-gateway-kit.js";
 
 // FOUR MODELS, one answer shape. On /v1/judge TypeSafe's Jev answers first,
 // then the same Jev version over OpenRouter (a second route to one model),
 // then Microsoft Decision-1 and Gemini Decision-1 (over OpenRouter, the Jev
-// wire with another model id), then OpenAI's Decisions API (gpt-6-luna); on
-// /v1/decisions, OpenAI's own wire, Luna answers first, then the rest in that
-// order. A buyer of /v1/judge can name any model first with "model". All return
+// wire with another model id), then OpenAI's gpt-6-luna (over OpenRouter, then
+// OpenAI's own Decisions API); on /v1/decisions, OpenAI's own wire, Luna answers
+// first, then the rest in that order. A buyer of /v1/judge can name any model first with "model". All return
 // probabilities over the same three question kinds, so a Luna answer is
 // translated into the shape /v1/judge has always published, the OpenRouter
 // answers already have it, and the answer names the model that served.
@@ -59,10 +62,11 @@ const geminiRate = () => upstreamCosts().vendor?.decisions?.gemini ?? null;
 const jevRate = () => upstreamCosts().vendor?.decisions?.jev ?? null;
 export const jevEnabled = () => !!keyOf();
 export const lunaEnabled = () => !!openaiKey() && lunaRate() != null && lunaMaxShare() != null;
+export const lunaOpenRouterOffered = () => openRouterDecisionsEnabled(LUNA_DECISION_MODEL) && lunaRate() != null && lunaMaxShare() != null;
 export const decisionOneOffered = () => decisionOneEnabled() && decisionOneRate() != null && lunaMaxShare() != null;
 export const geminiDecisionOffered = () => openRouterDecisionsEnabled(GEMINI_DECISION_MODEL) && geminiRate() != null && lunaMaxShare() != null;
 export const jevOpenRouterOffered = () => { const m = jevOpenRouterModel(JEV_PINNED); return !!m && openRouterDecisionsEnabled(m) && jevRate() != null && lunaMaxShare() != null; };
-export const judgeEnabled = () => jevEnabled() || jevOpenRouterOffered() || lunaEnabled() || decisionOneOffered() || geminiDecisionOffered();
+export const judgeEnabled = () => jevEnabled() || jevOpenRouterOffered() || lunaOpenRouterOffered() || lunaEnabled() || decisionOneOffered() || geminiDecisionOffered();
 // Both routes sell at this price. Luna and Decision-1 are tried only when the
 // request's worst case (one token per byte of the body we send) stays within
 // the table's share of it; a larger request goes to Jev, whose rate fits the
@@ -178,15 +182,18 @@ async function callJev(body, fetchImpl = fetch) {
 
 // The Jev body with only the model changed, to one of the OpenRouter models.
 // Same error classes as post().
-const openRouterModelOf = (b) => (b === "jev-openrouter" ? jevOpenRouterModel(JEV_PINNED) : b === "decision-one" ? decisionOneModel() : b === "gemini" ? GEMINI_DECISION_MODEL : undefined);
-async function callOpenRouter(b, body, fetchImpl = fetch) {
+const openRouterModelOf = (b) => (b === "jev-openrouter" ? jevOpenRouterModel(JEV_PINNED) : b === "decision-one" ? decisionOneModel() : b === "gemini" ? GEMINI_DECISION_MODEL : b === "luna-openrouter" ? LUNA_DECISION_MODEL : undefined);
+// `user`: the buyer's keyed digest, as every gateway call carries it.
+async function callOpenRouter(b, body, fetchImpl = fetch, user = null) {
+  assertModelHere(openRouterModelOf(b));
   await settleBeforeUpstream();
-  return askDecisionOne(body, { fetchImpl, timeoutMs: TIMEOUT_MS, model: openRouterModelOf(b) });
+  return askDecisionOne(user ? { ...body, user } : body, { fetchImpl, timeoutMs: TIMEOUT_MS, model: openRouterModelOf(b) });
 }
 const openRouterBytes = (b, body) => decisionsRequestBytes(body, openRouterModelOf(b));
 
 async function callLuna(request, fetchImpl = fetch) {
-  await settleBeforeUpstream();
+  assertModelHere(LUNA);
+  await settleBeforeUpstreamHolding(hardCapHold("openai"));
   return post(LUNA_ENDPOINT, openaiKey(), request, fetchImpl, (j) => Array.isArray(j?.answers));
 }
 
@@ -297,21 +304,22 @@ function checkJev(answers, body) {
  *  then the rest in the default order, each only when it is configured and
  *  (every model priced from the table) fits. The default order is jev,
  *  jev-openrouter (the same pinned Jev version over OpenRouter; never for
- *  jev-preview), decision-one, gemini, luna. Named Luna (and /v1/decisions):
- *  luna first. Named Jev: both Jev routes first. */
-const DEFAULT_ORDER = ["jev", "jev-openrouter", "decision-one", "gemini", "luna"];
+ *  jev-preview), decision-one, gemini, luna-openrouter, luna (the same model at
+ *  OpenAI's own API). Named Luna (and /v1/decisions): both Luna routes first. Named Jev: both Jev routes first. */
+const DEFAULT_ORDER = ["jev", "jev-openrouter", "decision-one", "gemini", "luna-openrouter", "luna"];
 function backends(body, lunaBytes) {
   const usable = {
     jev: jevEnabled(),
     "jev-openrouter": body.model !== "jev-preview" && jevOpenRouterOffered() && jevOpenRouterFits(openRouterBytes("jev-openrouter", body)),
     "decision-one": decisionOneOffered() && decisionOneFits(openRouterBytes("decision-one", body)),
     gemini: geminiDecisionOffered() && geminiDecisionFits(openRouterBytes("gemini", body)),
+    "luna-openrouter": lunaOpenRouterOffered() && lunaFits(openRouterBytes("luna-openrouter", body)),
     luna: lunaEnabled() && lunaFits(lunaBytes),
   };
-  const first = body.model === LUNA ? ["luna"] : body.model === DECISION_ONE ? ["decision-one"] : body.model === GEMINI_DECISION ? ["gemini"] : [];
-  return [...first, ...DEFAULT_ORDER.filter((b) => !first.includes(b))].filter((b) => usable[b]);
+  const first = body.model === LUNA ? ["luna-openrouter", "luna"] : body.model === DECISION_ONE ? ["decision-one"] : body.model === GEMINI_DECISION ? ["gemini"] : [];
+  return allowedModels([...first, ...DEFAULT_ORDER.filter((b) => !first.includes(b))].filter((b) => usable[b]), nameOf);
 }
-const nameOf = (b) => (b === "luna" ? LUNA : b === "decision-one" ? DECISION_ONE : b === "gemini" ? GEMINI_DECISION : "jev-latest");
+const nameOf = (b) => (b === "luna" || b === "luna-openrouter" ? LUNA : b === "decision-one" ? DECISION_ONE : b === "gemini" ? GEMINI_DECISION : "jev-latest");
 // The answer's fallback field names a different MODEL only: Jev served over
 // OpenRouter is the model the buyer was first offered.
 const fellBack = (backend, order) => nameOf(backend) !== nameOf(order[0]);
@@ -327,7 +335,7 @@ const servedName = (b) => (b === "jev-openrouter" ? JEV_PINNED : nameOf(b));
 function recordJudgeSpend(tier, backend, out) {
   try {
     // Jev direct has no meter row (as before); over OpenRouter it is priced.
-    const rate = backend === "luna" ? lunaRate() : backend === "decision-one" ? decisionOneRate() : backend === "gemini" ? geminiRate() : backend === "jev-openrouter" ? jevRate() : null;
+    const rate = backend === "luna" || backend === "luna-openrouter" ? lunaRate() : backend === "decision-one" ? decisionOneRate() : backend === "gemini" ? geminiRate() : backend === "jev-openrouter" ? jevRate() : null;
     const tokens = Number(out?.j?.usage?.input_tokens) || 0;
     const upstreamUsd = rate != null && tokens > 0 ? Math.round((tokens / 1e6) * rate * 1e6) / 1e6 : null;
     capturePostHogGatewayUsage({ tier, model: out?.model, priceUsd: JUDGE_PRICE_USD, upstreamUsd, promptTokens: tokens, source: "judge" });
@@ -380,7 +388,7 @@ export function judge(input, opts = {}) {
 // route's own slug when another kit (the loop gate) sells a judgment.
 // `strictProbabilities`: a caller that reads every noul as a number (the loop
 // gate) has a no-probability answer refused as unreadable, as before.
-async function judgeUnderBudget(input, { fetchImpl = fetch, tier = "judge", strictProbabilities = false } = {}) {
+async function judgeUnderBudget(input, { fetchImpl = fetch, user = null, tier = "judge", strictProbabilities = false } = {}) {
   if (!judgeEnabled()) { const e = new Error("Judgment is not configured on this server."); e.statusCode = 503; throw e; }
   const body = validateJudgeRequest(input);
   const { ids, request } = toDecisions(body);
@@ -388,7 +396,7 @@ async function judgeUnderBudget(input, { fetchImpl = fetch, tier = "judge", stri
   const { backend, out } = await firstAnswer(order, async (b) => {
     const strict = (answers) => { if (strictProbabilities && Object.values(answers).some((a) => a?.noProbability)) throw unreadable(); return answers; };
     if (b === "jev") { const j = await callJev(body, fetchImpl); return { j, answers: strict(checkJev(j.answers, body)), model: j.model || "jev-latest" }; }
-    if (b !== "luna") { const j = await callOpenRouter(b, body, fetchImpl); return { j, answers: strict(checkJev(j.answers, body)), model: servedName(b) }; }
+    if (b !== "luna") { const j = await callOpenRouter(b, body, fetchImpl, user); return { j, answers: strict(checkJev(j.answers, body)), model: servedName(b) }; }
     const j = await callLuna(request, fetchImpl);
     return { j, answers: strict(fromDecisions(j, body, ids)), model: j.model || LUNA };
   });
@@ -548,13 +556,19 @@ export function toDecisionsAnswers(answers, request, levels) {
   });
 }
 
-export async function decisions(input, { fetchImpl = fetch } = {}) {
+export async function decisions(input, { fetchImpl = fetch, user = null } = {}) {
   if (!judgeEnabled()) { const e = new Error("Decisions are not configured on this server."); e.statusCode = 503; throw e; }
   const { body, request, levels } = validateDecisionsRequest(input);
   const order = backends(body, Buffer.byteLength(JSON.stringify(request)));
+  // JSON parts and named score levels exist on OpenAI's own wire only: a request
+  // with either asks OpenAI's API first, and the same model over OpenRouter next.
+  if (typeof request.input !== "string" || request.questions.some((q) => q.type === "score")) {
+    const own = order.indexOf("luna"), over = order.indexOf("luna-openrouter");
+    if (own > over && over >= 0) [order[over], order[own]] = [order[own], order[over]];
+  }
   const { backend, out } = await firstAnswer(order, async (b) => {
     if (b === "luna") { const j = await callLuna(request, fetchImpl); return { j, answers: checkLuna(j.answers, request), model: j.model || LUNA }; }
-    const j = b === "jev" ? await callJev(body, fetchImpl) : await callOpenRouter(b, body, fetchImpl);
+    const j = b === "jev" ? await callJev(body, fetchImpl) : await callOpenRouter(b, body, fetchImpl, user);
     return { j, answers: toDecisionsAnswers(checkJev(j.answers, body), request, levels), model: b === "jev" ? j.model || "jev-latest" : servedName(b) };
   });
   recordJudgeSpend("decisions", backend, out);
@@ -619,7 +633,7 @@ export const JUDGE_TOOLS = [{
   // round trip (the Tempo gate's pre-validation): a body the handler would
   // refuse is refused in milliseconds instead of after relay validation.
   validateInput: (input) => { validateJudgeRequest(input); },
-  handler: (input) => judge(input),
+  handler: (input, req) => judge(input, { user: upstreamUserId(req) }),
 }, {
   route: "POST /v1/decisions",
   name: "Decisions (OpenAI wire)",
@@ -661,5 +675,5 @@ export const JUDGE_TOOLS = [{
     } },
   },
   validateInput: (input) => { validateDecisionsRequest(input); },
-  handler: (input) => decisions(input),
+  handler: (input, req) => decisions(input, { user: upstreamUserId(req) }),
 }];

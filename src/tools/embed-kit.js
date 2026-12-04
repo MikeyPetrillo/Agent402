@@ -1,5 +1,6 @@
-// Embeddings kit — two tiers of x402-paywalled text embeddings via OpenAI.
-// Env-gated: missing OPENAI_API_KEY → 503.
+// Embeddings kit — two tiers of x402-paywalled text embeddings on OpenAI's
+// models, over OpenRouter or OpenAI directly (openai-upstream.js: the same
+// models, so a vector from either is interchangeable). No key for either → 503.
 //
 // Tiers:
 //   embed        $0.005  — text-embedding-3-small  (32k chars)
@@ -12,8 +13,8 @@ import { mediaMeterEnabled, setMeterSentinel } from "../gateway-meter.js";
 
 const withMediaMeter = (upstreamUsd, result) => (mediaMeterEnabled() ? setMeterSentinel(result, upstreamUsd) : result);
 import { ourKeyRefusedError } from "../upstream-deadline.js";
+import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
 
-const OPENAI_KEY = () => (process.env.OPENAI_API_KEY || "").trim();
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -34,23 +35,15 @@ function validateInput(input, tierSlug) {
   return { text };
 }
 
-async function callOpenAI(text, tierSlug) {
-  const key = OPENAI_KEY();
-  if (!key) throw bad("OpenAI not configured", 503);
-
+async function callOpenAI(text, tierSlug, req = null) {
   const tier = TIERS[tierSlug];
+  if (!openAiRoutes(tier.model).length) throw bad("OpenAI not configured", 503);
+
   let res;
   try {
-    res = await fetch("https://api.openai.com/v1/embeddings", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ model: tier.model, input: text }),
-      signal: AbortSignal.timeout(15_000),
-    });
+    res = await postOpenAi("embeddings", { model: tier.model, body: { model: tier.model, input: text }, req, timeoutMs: 15_000 });
   } catch (e) {
+    if (Number.isInteger(e?.statusCode)) throw e;
     throw bad(`OpenAI request failed: ${e.message}`, 504);
   }
 
@@ -114,9 +107,9 @@ function recordEmbedSpend(tierSlug, usage) {
 }
 
 function makeHandler(tierSlug) {
-  return async (input) => {
+  return async (input, req) => {
     const { text } = validateInput(input, tierSlug);
-    return callOpenAI(text, tierSlug);
+    return callOpenAI(text, tierSlug, req);
   };
 }
 

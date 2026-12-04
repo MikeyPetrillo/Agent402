@@ -18,6 +18,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 process.env.TYPESAFE_API_KEY = "ts-test-not-real";
 process.env.OPENROUTER_API_KEY = "or-test-not-real";
 process.env.OPENAI_API_KEY = "sk-test-not-real";
+process.env.OPENAI_OVER_OPENROUTER = "off"; // gpt-6-luna at OpenAI's own API; scripts/test-openai-upstream.js covers the OpenRouter route
 delete process.env.DECIDE_OPENROUTER_API_KEY;
 delete process.env.DECIDE_TYPESAFE_API_KEY;
 delete process.env.DECISION_ONE;

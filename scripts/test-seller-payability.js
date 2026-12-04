@@ -31,7 +31,7 @@ const delay = (ms, signal) => new Promise((resolve, reject) => {
 /** A tool wired to stubs; `spent` records what the guard was asked for. The
  *  unpaid call may take `bareDelayMs` of real time (honouring its abort
  *  signal) and move the tool's clock on by `bareAdvanceMs`. */
-function toolWith({ bare, pay, spendOk = true, bareDelayMs = 0, bareAdvanceMs = 0, wallet = async () => null } = {}) {
+function toolWith({ listingsOf, bare, pay, spendOk = true, bareDelayMs = 0, bareAdvanceMs = 0, wallet = async () => null } = {}) {
   const spent = { may: [], note: [], adjust: [], payOpts: [] };
   let clock = 1_757_000_000_000;
   const tool = buildSellerPayabilityTool({
@@ -47,6 +47,7 @@ function toolWith({ bare, pay, spendOk = true, bareDelayMs = 0, bareAdvanceMs = 
     adjustSpend: (h, usd) => spent.adjust.push(usd),
     now: () => clock,
     spendingWalletStatus: wallet,
+    ...(listingsOf ? { listingsOf } : {}),
   });
   return { tool, spent };
 }
@@ -92,6 +93,61 @@ function toolWith({ bare, pay, spendOk = true, bareDelayMs = 0, bareAdvanceMs = 
   ok(r.flags.length === 1 && /nothing to fix/.test(r.flags[0]), `a clean seller gets one flag saying so (got ${JSON.stringify(r.flags)})`);
   ok(r.untrustedContent === true, "the seller's own text is marked untrusted");
   ok(typeof r.responseSlice === "string" && r.responseSlice.length <= 2000, "the response body is bounded");
+}
+
+// --- what route-execute hands off is never paid here either ----------------
+{
+  const described = (description) => ({ ...res402([accept()]), headers: new Map([["payment-required", Buffer.from(JSON.stringify({ x402Version: 2, resource: { description }, accepts: [accept()] })).toString("base64")], ["content-type", "application/json"]]) });
+  const check = async (url, opts = {}) => {
+    const { tool, spent } = toolWith(opts);
+    try { return { r: await tool.handler({ url }, { headers: {} }), spent }; } catch (e) { return { e, spent }; }
+  };
+  const listed = (slug, name, over = {}) => ({ listingsOf: () => [{ route: "/v1/x", method: "POST", slug, name, description: "", tags: [], ...over }] });
+  for (const [why, url, opts] of [
+    ["listed as a text sender", "https://s.example/v1/x", listed("send-sms", "Send SMS")],
+    ["listed as a caller", "https://s.example/v1/x", listed("dial", "Outbound phone call")],
+    ["listed as hotel prices", "https://s.example/v1/x", listed("hotels-search", "Hotels Search")],
+    ["listed as a person's email finder", "https://s.example/v1/x", listed("email-finder", "Email finder")],
+    ["unlisted, named by its path", "https://s.example/v1/sms", {}],
+    ["unlisted, named by its own 402", "https://s.example/v1/x", { bare: described("Place an outbound AI phone call with a task prompt; poll the transcript.") }],
+    ["unlisted, its 402 sells parcel status", "https://s.example/v1/x", { bare: described("Track a package. Any carrier.") }],
+  ]) {
+    const { e, spent } = await check(url, opts);
+    ok(e?.statusCode === 409 && /payability test does not cover this kind of seller/.test(e.message) && /Nothing was charged/.test(e.message) && spent.payOpts.length === 0 && spent.adjust.join() === "0",
+      `${why}: not paid, its booking given back (${e?.statusCode} ${String(e?.message).slice(0, 110)})`);
+  }
+  const base = JSON.stringify((await check("https://s.example/v1/x")).r);
+  for (const [why, url, opts] of [
+    ["unknown to the index", "https://s.example/v1/x", { listingsOf: () => [] }],
+    ["listed for an ordinary job", "https://s.example/v1/x", listed("summarize", "Summarize a page")],
+    ["listed as published average fares", "https://s.example/v1/x", listed("flight_prices", "Flight price benchmark")],
+    ["listed as a tracking number's carrier", "https://s.example/v1/x", listed("detect-carrier", "Detect the carrier from a tracking number")],
+    ["unlisted, its 402 reads text messages", "https://s.example/v1/x", { bare: described("Score the sentiment of a text message.") }],
+    ["unlisted, its 402 transcribes calls", "https://s.example/v1/x", { bare: described("Transcribe a phone call recording.") }],
+    ["unlisted, its 402 checks npm packages", "https://s.example/v1/x", { bare: described("Track npm package downloads.") }],
+  ]) {
+    const { r, e, spent } = await check(url, opts);
+    ok(JSON.stringify(r) === base && spent.payOpts.length === 1, `CONTROL ${why}: paid and answered exactly as before (${e?.message ?? "same answer"})`);
+  }
+  const fares = await check("https://s.example/flight-prices", { bare: described("Average fares people paid, by route") });
+  ok(fares.r?.payable === true, "CONTROL an unlisted path its 402 says is past averages is paid");
+  const open = await check("https://s.example/v1/sms", { bare: plain(200) });
+  ok(open.r?.payment.attempted === false && /not paywalled/.test(open.r.flags[0]), "CONTROL an endpoint that asks for no payment is reported as before");
+}
+
+// --- what the index lists at a URL -----------------------------------------
+{
+  const { indexedRoutesAt, _cacheForTests } = await import("../src/x402-index.js");
+  const cache = _cacheForTests();
+  const t = (method, route, slug) => ({ method, route, slug, name: slug });
+  cache.set("https://idx.example", { tools: [t("POST", "/v1/sms", "send-sms"), t("GET", "/v1/sms", "read"), t("POST", "/n/{id}/send", "send")] });
+  cache.set("https://idx.example/app", { tools: [t("POST", "/go", "go")] });
+  cache.set("https://agent402.tools", { tools: [t("POST", "/api/hash", "hash")] });
+  const at = (url, m) => indexedRoutesAt(url, m, { baseUrl: "https://agent402.tools" }).map((x) => x.slug).join();
+  ok(at("https://idx.example/v1/sms", "POST") === "send-sms" && at("https://idx.example/v1/sms", "GET") === "read", "a URL is matched with its method");
+  ok(at("https://IDX.example//v1/%73ms/?a=1", "POST") === "send-sms", "other spellings of the same URL match");
+  ok(at("https://idx.example/n/42/send", "POST") === "send" && at("https://idx.example/app/go", "POST") === "go", "a template route and a path seller's route match");
+  ok(at("https://idx.example/v1", "POST") === "" && at("https://other.example/v1/sms", "POST") === "" && at("https://agent402.tools/api/hash", "POST") === "" && at("nope") === "", "another path, an unknown seller, this host and an unreadable URL match nothing");
 }
 
 // --- the wrong-domain seller: the case this product exists for -------------

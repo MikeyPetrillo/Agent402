@@ -343,6 +343,106 @@ const ENRICH_RE = / (?:enrich|enriches|enriching|enrichment|enriched) /;
 const PERSON_RE = / (?:person|persons|people|peoples|contact|contacts|lead|leads|prospect|prospects|individual|individuals|candidate|candidates|linkedin) /;
 const asksPersonEnrichment = (n) => ENRICH_RE.test(n) && PERSON_RE.test(n);
 
+// ---- travel prices, flight tracking and parcel status ----
+// Data whose source bars automated reading or resale, and which no tool here
+// answers. Two readings, on purpose of different width. `asks` is narrow: the
+// task's defining words together, and none of the words that make it another
+// job (an npm "package", a hotel company's shares, a "flight" in a game, a
+// published average fare). `covers` reads a listing's slug or name wider,
+// since it decides what the router never buys whatever the task said.
+const words = (list) => new RegExp(` (?:${list}) `);
+// Published figures about the past, not a price anyone can buy at now.
+const PUBLISHED = "average|averages|averaged|median|historical|historic|history|benchmark|benchmarks|statistic|statistics|stats|trend|trends|index|inflation|cpi";
+const COMPANY = "stock|stocks|share|shares|equity|ticker|sec|filing|filings|10k|10q|earnings|revenue|insider|investor|investors|dividend|company|domain|whois";
+const GAME = "game|games|gaming|simulator|simulators|simulation|unity|unreal|drone|drones|rocket|rockets|spaceflight|satellite|satellites|launch|preflight|inflight|prefetch|request|requests";
+// A task about the subject, not for the data: news on hotel prices, a refund
+// policy, a message to read or write.
+const ABOUT = "news|headlines|article|articles|blog|essay|write|draft|translate|summarize|summary|sentiment|tweet|tweets|post|posts|sql|csv|json|regex|chart|image|logo|email|emails|policy|refund|refunds|law|regulation|weather|parse|extract|forecast|predict|prediction";
+const DET1 = "(?:(?:an?|the|my|your|our|this|that|these|some|any|live|current|cheap|cheapest) ){0,2}";
+const AIRFARE = "(?:airfares?|air fares?|plane tickets?|airline tickets?|flight tickets?)";
+
+const NOT_FARE_RE = words(`${PUBLISHED}|${COMPANY}|${GAME}|${ABOUT}`);
+const FARE_ASK_RES = [
+  / flights? (?:price|prices|pricing|fare|fares|cost|costs|offer|offers|deal|deals|search) /,
+  new RegExp(` ${AIRFARE} (?:$|(?:price|prices|cost|costs|search|deals|from|to|for|between) )`),
+  new RegExp(` (?:price|prices|cost|fare|fares) (?:of|for) ${DET1}(?:flight|flights) `),
+  new RegExp(` (?:search|search for|find|compare|get) ${DET1}flights `),
+  / (?:cheap|cheapest) flights? /,
+  / flights (?:from|between) /,
+  new RegExp(` how much (?:is|are|does|do) ${DET1}flights? `),
+];
+const asksFlightFare = (n) => FARE_ASK_RES.some((re) => re.test(n)) && !NOT_FARE_RE.test(n);
+const FARE_NAMED_RES = [
+  / flights? (?:(?:and|ticket|tickets|live) )?(?:search|searches|price|prices|pricing|fare|fares|airfare|offer|offers|deal|deals|finder|availability) /,
+  / (?:airfare|airfares|air fares?) /,
+  / (?:search|find|compare|travel) (?:(?:for|live|current|cheap) ){0,2}flights? /,
+];
+
+// "pre-flight" and "in-flight" are a request's, not an aircraft's.
+const NOT_TRACK_RE = words(`${PUBLISHED}|${COMPANY}|${GAME}|${ABOUT}|(?:pre|in) flights?`);
+const FLIGHT_NO = "(?:[a-z0-9]{2,8} (?:\\d{1,4} )?)?";
+const FLIGHT_TRACK_ASK_RES = [
+  new RegExp(` flights? ${FLIGHT_NO}(?:status|tracker|tracking|arrivals|departures) `),
+  new RegExp(` (?:track|tracking|status of|status for) ${DET1}flights? `),
+  new RegExp(` (?:is|was) ${DET1}flight ${FLIGHT_NO}(?:delayed|on time|late|cancelled|canceled|landed) `),
+  new RegExp(` where is ${DET1}flight `),
+];
+const asksFlightTracking = (n) => FLIGHT_TRACK_ASK_RES.some((re) => re.test(n)) && !NOT_TRACK_RE.test(n);
+const FLIGHT_TRACK_NAMED_RES = [
+  / flights? (?:live )?(?:status|statuses|track|tracks|tracker|tracking|position|positions|arrivals|departures|radar|history) /,
+  / (?:track|live) flights? /,
+  / airports? (?:arrivals|departures|flights) /,
+  / aircraft (?:track|tracker|tracking|position|positions) /,
+];
+
+const HOTEL = "(?:hotels?|motels?|lodging)";
+const NOT_HOTEL_RE = words(`${PUBLISHED}|${COMPANY}|${GAME}|${ABOUT}|target|tax|taxes|wifi`);
+const HOTEL_ASK_RES = [
+  / (?:hotel|motel|lodging) (?:rooms? )?(?:price|prices|pricing|rate|rates|cost|costs|deal|deals|offer|offers|availability|search) /,
+  / hotels (?:prices|rates|deals|search) /,
+  new RegExp(` (?:price|prices|rates?|cost) (?:of|for) ${DET1}${HOTEL} `),
+  new RegExp(` (?:search|search for|compare|cheap|cheapest) ${HOTEL} `),
+  new RegExp(` how much (?:is|are|does|do) ${DET1}${HOTEL} `),
+];
+const asksHotelPrice = (n) => HOTEL_ASK_RES.some((re) => re.test(n)) && !NOT_HOTEL_RE.test(n);
+const HOTEL_NAMED_RES = [
+  new RegExp(` ${HOTEL} (?:(?:room|rooms|stay|nightly) )?(?:search|searches|price|prices|pricing|rate|rates|offer|offers|deal|deals|finder|availability) `),
+  new RegExp(` (?:search|find|compare|travel) (?:(?:for|live|current|cheap) ){0,2}${HOTEL} `),
+];
+
+// A "package" is software as often as a box, and a "parcel" can be land.
+const NOT_PARCEL_RE = words("npm|npx|pypi|pip|python|node|nodejs|javascript|typescript|cargo|crate|crates|rust|gem|gems|ruby|maven|nuget|packagist|composer|golang|debian|apt|homebrew|brew|conda|docker|software|dependency|dependencies|library|libraries|registry|version|versions|release|releases|download|downloads|install|installs|mcp|sdk|github|repo|vulnerability|vulnerabilities|cve|land|property|county|zoning|tax|gis|apn|stimulus|aid");
+const ABOUT_RE = words(`${ABOUT}|link|links|carrier`);
+const BOX = "(?:package|packages|parcel|parcels|shipment|shipments)";
+const PARCEL_ASK_RES = [
+  new RegExp(` (?:track|tracking) ${DET1}${BOX} `),
+  new RegExp(` (?:track|tracking) my [a-z0-9]{2,12} ${BOX} `),
+  new RegExp(` (?:${BOX}|courier) (?:tracking|tracker|delivery status) `),
+  / (?:parcel|shipment) status /,
+  new RegExp(` (?:where is|where s|wheres|status of|delivery status of|delivery status for) ${DET1}${BOX} `),
+  / (?:status of|status for|track|lookup|look up) (?:(?:a|the|my|this|by) )?tracking number /,
+  / tracking number (?:status|lookup) /,
+];
+const asksParcelStatus = (n) => PARCEL_ASK_RES.some((re) => re.test(n)) && !NOT_PARCEL_RE.test(n) && !ABOUT_RE.test(n);
+const PARCEL_NAMED_RES = [
+  new RegExp(` track (?:[a-z0-9]+ ){0,4}${BOX} `),
+  new RegExp(` (?:${BOX}|shipping|courier) (?:track|tracks|tracker|tracking|delivery status) `),
+  / (?:parcel|shipment) status /,
+];
+
+// What the router may still buy under such a name: published past fares and
+// prices, and the carrier a tracking number's format names with the link to
+// its own page. Read across the slug and the name together, and lifted only
+// when neither also promises the live data.
+const NAMED_GAME_RE = words(`${GAME}|(?:pre|in) flights?`);
+const NAMED_COMPANY_RE = words("stock|stocks|share|shares|filing|filings|earnings");
+const PUBLISHED_RE = words("average|averages|median|benchmark|benchmarks|statistic|statistics|stats");
+const LIVE_RE = words("live|current|realtime|real time|offer|offers|itinerary|itineraries|book|booking|availability|nightly|tonight|today");
+const publishedOnly = (both) => PUBLISHED_RE.test(both) && !LIVE_RE.test(both);
+const FORMAT_RE = words("link|links|detect|detects|detection|checksum|format|check digit|validate|validates|validation");
+const STATUS_RE = words("live|status|statuses|event|events|scan|scans|history|estimate|eta|location");
+const formatOnly = (both) => FORMAT_RE.test(both) && !STATUS_RE.test(both);
+
 // HAND-OFF ONLY. A family that carries `handOff` is listed and never bought:
 // /api/find and /api/route still name the outside sellers named for the job,
 // so a buyer can pay one directly, and route-and-execute never buys one with
@@ -465,6 +565,42 @@ export const CAPABILITY_GAPS = Object.freeze([
     asks: asksPersonEnrichment,
     covers: asksPersonEnrichment,
   }),
+  Object.freeze({
+    id: "flight-fares",
+    handOff: HAND_OFF_SOURCE,
+    label: "a live flight fare",
+    terms: Object.freeze(["flight", "fare"]),
+    asks: asksFlightFare,
+    covers: (n) => FARE_NAMED_RES.some((re) => re.test(n)) && !NAMED_GAME_RE.test(n),
+    except: publishedOnly,
+  }),
+  Object.freeze({
+    id: "flight-tracking",
+    handOff: HAND_OFF_SOURCE,
+    label: "live flight status or tracking",
+    terms: Object.freeze(["flight", "status"]),
+    asks: asksFlightTracking,
+    covers: (n) => FLIGHT_TRACK_NAMED_RES.some((re) => re.test(n)) && !NAMED_GAME_RE.test(n),
+    except: publishedOnly,
+  }),
+  Object.freeze({
+    id: "hotel-prices",
+    handOff: HAND_OFF_SOURCE,
+    label: "a hotel price",
+    terms: Object.freeze(["hotel", "price"]),
+    asks: asksHotelPrice,
+    covers: (n) => HOTEL_NAMED_RES.some((re) => re.test(n)) && !NAMED_COMPANY_RE.test(n),
+    except: publishedOnly,
+  }),
+  Object.freeze({
+    id: "parcel-status",
+    handOff: HAND_OFF_SOURCE,
+    label: "a parcel's delivery status",
+    terms: Object.freeze(["parcel", "tracking"]),
+    asks: asksParcelStatus,
+    covers: (n) => PARCEL_NAMED_RES.some((re) => re.test(n)) && !NOT_PARCEL_RE.test(n),
+    except: formatOnly,
+  }),
 ]);
 
 /** The gap family a query asks for, or null (nearly every query). `now` is
@@ -486,16 +622,23 @@ const splitCase = (s) => s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z
 // lookup, email security" is not named for finding an email; a slash and a
 // colon ("Email/finder", "Work email: lookup") join words and break nothing.
 const normName = (s) => segmentWords(s.toLowerCase(), (seg) => seg.replace(/[^a-z0-9]+/g, " ").trim());
-const namedAs = (gap, raw, max) => {
+// The readings of one field, and of a row's slug and name (each read alone).
+const readingsOf = (raw, max) => {
   const s = String(raw ?? "").slice(0, max);
-  if (gap.covers(normName(s))) return true;
   const split = splitCase(s);
-  return split !== s && gap.covers(normName(split));
+  return split !== s ? [normName(s), normName(split)] : [normName(s)];
+};
+const rowReadings = (slug, name) => [...readingsOf(slug, 120), ...readingsOf(name, 200)];
+const namedInReadings = (gap, readings, slug, name) => {
+  if (!readings.some((n) => gap.covers(n))) return false;
+  if (!gap.except) return true;
+  const both = `${String(slug ?? "").slice(0, 120)} ${String(name ?? "").slice(0, 200)}`;
+  return !(gap.except(norm(both)) || gap.except(norm(splitCase(both))));
 };
 
 /** Whether a row is named for the gap's capability: slug and name only. */
 export function gapNamedBy(gap, slug, name) {
-  return !!gap && (namedAs(gap, slug, 120) || namedAs(gap, name, 200));
+  return !!gap && namedInReadings(gap, rowReadings(slug, name), slug, name);
 }
 
 /** The hand-off-only family a task asks for, or null: route-and-execute buys
@@ -510,14 +653,36 @@ export function handOffGap(query) {
  *  whatever task brought it up. */
 export function handOffFamilyOf(row) {
   if (!row || typeof row !== "object") return null;
+  const slug = typeof row.slug === "string" ? row.slug : "", name = typeof row.name === "string" ? row.name : "";
+  // Read once: a page labels hundreds of rows against every family.
+  const readings = rowReadings(slug, name);
   for (const gap of CAPABILITY_GAPS) {
-    if (!gap.handOff || !gapNamedBy(gap, typeof row.slug === "string" ? row.slug : "", typeof row.name === "string" ? row.name : "")) continue;
+    if (!gap.handOff || !namedInReadings(gap, readings, slug, name)) continue;
     // A lead's or a LinkedIn page's enrichment whose listing states company
     // outputs and no person's data is not a person's enrichment: the category
     // rule reads the whole listing (src/route-category.js leadExempt) and
     // refuses every other listing this family names.
     if (gap.id === "person-enrichment" && routeExcludedCategory(row) === null) continue;
     return gap;
+  }
+  return null;
+}
+
+/** The hand-off-only family an endpoint sells, read from what the endpoint
+ *  itself says: its path (read as the slug the index would give it) and the
+ *  descriptions its own 402 carries. A description is free text, so it is read
+ *  as a task is (the narrow `asks`), its first clause only; it can also say a
+ *  path is one of the listings a family excepts. For a seller no listing
+ *  describes (src/tools/seller-payability-kit.js). */
+export function handOffFamilyOfEndpoint({ path = "", descriptions = [] } = {}) {
+  const texts = descriptions.filter((d) => typeof d === "string" && d.trim()).slice(0, 8).map((d) => d.slice(0, TEXT_MAX).split(/[.;:!?(\n]/)[0]);
+  const slug = String(path).replace(/^\/+/, "").replace(/\/+/g, "-");
+  const byPath = handOffFamilyOf({ slug, name: "" });
+  if (byPath && handOffFamilyOf({ slug, name: texts.join(" ") })) return byPath;
+  for (const t of texts) {
+    const gap = handOffGap(t);
+    // A company's enrichment is not a person's (the exception above).
+    if (gap && !(gap.id === "person-enrichment" && routeExcludedCategory({ name: t }) === null)) return gap;
   }
   return null;
 }

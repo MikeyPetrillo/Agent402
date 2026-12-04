@@ -15,7 +15,8 @@
 // happens - the inner call is pure code reuse, not a nested paywall; only
 // this tool's own catalog price is ever charged to the buyer.
 import { pdfToText } from "./pdf.js";
-import { LLM_GATEWAY_TOOLS } from "./llm-gateway-kit.js";
+import { LLM_GATEWAY_TOOLS, TIERS } from "./llm-gateway-kit.js";
+import { modelHere } from "../provider-regions.js";
 
 // The Unicode replacement character (U+FFFD) that Buffer#toString("utf8")
 // silently emits when a byte-boundary truncation splits a multi-byte
@@ -41,6 +42,8 @@ if (!chatHandler) throw new Error("pdf-summarize-kit: v1-chat tool missing from 
 export const MAX_SUMMARY_INPUT_BYTES = 28_000;
 /** The model both summarize tools name to the v1-chat tier. */
 export const SUMMARY_MODEL = "openai/gpt-4o-mini";
+/** SUMMARY_MODEL, or the chat tier's stand-in where its company does not serve. */
+export const summaryModel = () => modelHere(SUMMARY_MODEL, ...TIERS["v1-chat"].defaultsElsewhere);
 
 /** The caller's maxWords, clamped to 50-500 (default 200). */
 export function summaryMaxWords(value) {
@@ -109,7 +112,7 @@ export const PDF_SUMMARIZE_TOOLS = [
       const maxWords = summaryMaxWords(i.maxWords);
       const { clipped, overCap } = clipForSummary(text);
       const completion = await chatHandler({
-        model: SUMMARY_MODEL,
+        model: summaryModel(),
         messages: [{
           role: "user",
           content: `Summarize the following document in about ${maxWords} words. Be factual and concise - do not add information that isn't in the text.\n\n${clipped}`,

@@ -203,7 +203,7 @@ const speechListed = () => G.modelsList().data.filter((m) => m.x402?.tier === "v
     // The default call still goes to the tier's own model on its own wire.
     calls.length = 0;
     const own = await tool.handler({ url: AUDIO_URL });
-    ok(calls.length === 1 && new URL(calls[0].url).host === "api.openai.com" && calls[0].fields.model === S.STT_TIERS.transcribe.model && own.model === S.STT_TIERS.transcribe.model, "a call that names no model is served by the tier's own, as before");
+    ok(calls.length === 1 && calls[0].fields.model === `openai/${S.STT_TIERS.transcribe.model}` && JSON.parse(calls[0].fields.provider).only[0] === "openai" && own.model === S.STT_TIERS.transcribe.model, "a call that names no model is served by the tier's own, as before");
     // diarize keeps its own model and its fields.
     calls.length = 0;
     await tool.handler({ url: AUDIO_URL, diarize: true });

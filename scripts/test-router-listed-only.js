@@ -84,6 +84,19 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
   ok(typeof DISPATCH_REASONS.listed_only === "string" && !/https?:|\.ai\b|\.com\b/.test(DISPATCH_REASONS.listed_only), "listed_only is documented in DISPATCH_REASONS and names no host");
 }
 
+// A route named for a job the router hands off carries the same word, so a row
+// never reads buyable when route-and-execute refuses it.
+{
+  const label = (slug, name) => dispatchEligibility({ ...PASSING, seller: CONTROL, routeText: { route: `/api/${slug}`, slug, name, description: "" } });
+  for (const [slug, name] of [["send-sms", "Send SMS"], ["voice-call", "Outbound phone call"], ["travel-flights", "Flight search"], ["flight-status", "Flight status"], ["hotels-search", "Hotels Search"], ["trackPackage", "Track one package"], ["youtube-transcript", "x"]]) {
+    const v = label(slug, name);
+    ok(!v.eligible && v.reason === "listed_only" && v.chains.base?.reason === "listed_only" && v.chains.solana?.reason === "listed_only", `a route named ${slug} reads listed_only on every chain (${v.reason})`);
+  }
+  for (const [slug, name] of [["summarize", "Summarize a page"], ["flight_prices", "Flight price benchmark"], ["npm-package", "npm package check"]]) {
+    ok(label(slug, name).reason === "eligible", `CONTROL a route named ${slug} keeps its label (${label(slug, name).reason})`);
+  }
+}
+
 // ------------------------------------------------------------- (c) route-execute at buy time
 {
   const tier = { slug: "route-execute-max", execPriceUsd: 0.55, underlyingMaxUsd: 0.5 };

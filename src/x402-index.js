@@ -440,6 +440,39 @@ export function sellerRouteUrl(key, route) {
   return isUnderSeller(u.href, key) ? u.href : null;
 }
 
+// A URL path as compared with a listed route: decoded, one slash between
+// segments, no trailing slash, no query, lower case.
+const comparablePath = (p) => {
+  let s = String(p || "").split(/[?#]/)[0];
+  try { s = decodeURIComponent(s); } catch { /* read as written */ }
+  return s.toLowerCase().split("/").filter(Boolean);
+};
+const PATH_PARAM_RE = /^(?:\{[^{}]+\}|:[a-z_]\w*|<[^<>]+>)$/;
+/** The routes this index lists at one absolute URL (a template route matches
+ *  any value in its place), with the method asked for when one is listed there,
+ *  else any method. Empty for an unknown URL and for this host's own routes. */
+export function indexedRoutesAt(url, method = null, { baseUrl = "" } = {}) {
+  let u;
+  try { u = new URL(String(url)); } catch { return []; }
+  const path = comparablePath(u.pathname);
+  const out = [];
+  // The origin's own key, and each path seller above this path.
+  const segs = u.pathname.split("/").filter(Boolean).slice(0, SELLER_PREFIX_MAX_SEGMENTS);
+  for (const scheme of ["https:", "http:"]) {
+    const origin = `${scheme}//${u.host.toLowerCase()}`;
+    if (isSelfSeller(origin, { baseUrl })) continue;
+    for (let i = 0; i <= segs.length; i++) {
+      const key = i ? `${origin}/${segs.slice(0, i).join("/")}` : origin;
+      for (const t of cache.get(key)?.tools || []) {
+        const want = comparablePath(`${sellerPrefixOf(key)}${typeof t?.route === "string" ? t.route : ""}`);
+        if (want.length === path.length && want.every((s, k) => s === path[k] || PATH_PARAM_RE.test(s))) out.push(t);
+      }
+    }
+  }
+  const same = method ? out.filter((t) => String(t.method || "").toUpperCase() === String(method).toUpperCase()) : [];
+  return same.length ? same : out;
+}
+
 /** Is this absolute URL served by the seller - same scheme+host+port and, for a
  *  path seller, at or under its prefix (a segment boundary, never a substring:
  *  /app/x does not own /app/x2)? */

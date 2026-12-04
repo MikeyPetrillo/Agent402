@@ -14,6 +14,7 @@ import { OPENROUTER_ATTRIBUTION } from "./openrouter-attribution.js";
 import { upstreamFetch, bodyUnderDeadline, attributed, ATTRIBUTION, KIND } from "./upstream-deadline.js";
 import { notChargedHere } from "./not-charged.js";
 import { vendorRate } from "./upstream-costs.js";
+import { assertModelHere } from "./provider-regions.js";
 
 export const DECISION_ONE_MODEL = "microsoft/microsoft-decision-1";
 // Its successor on the same wire. The Decision-1 leg is sent to it only while
@@ -39,19 +40,23 @@ export function jevOpenRouterModel(pinned) {
   const m = /^jev-(\d{1,3})\.(\d{1,3})\.0$/.exec(String(pinned || "").trim());
   return m ? `typesafe/jev-${m[1]}.${m[2]}` : null;
 }
+// OpenAI's decisions model (gpt-6-luna) on the same wire, pinned by its listing
+// to OpenAI's own endpoint. Its switch is the one the other OpenAI models read
+// (src/tools/openai-upstream.js).
+export const LUNA_DECISION_MODEL = "openai/gpt-6-luna-decisions";
 const JEV_OPENROUTER_ID = /^typesafe\/jev-\d{1,3}\.\d{1,3}$/;
 // Each model has its own off switch; any other model id is refused unsent.
-const switchOf = (model) => (isDecisionOne(model) ? "DECISION_ONE" : model === GEMINI_DECISION_MODEL ? "GEMINI_DECISION" : JEV_OPENROUTER_ID.test(String(model)) ? "JEV_OPENROUTER" : null);
-const labelOf = (model) => (isDecisionOne(model) ? "Decision-1" : model === GEMINI_DECISION_MODEL ? "Gemini Decision-1" : "Jev on OpenRouter");
+const switchOf = (model) => (isDecisionOne(model) ? "DECISION_ONE" : model === GEMINI_DECISION_MODEL ? "GEMINI_DECISION" : model === LUNA_DECISION_MODEL ? "OPENAI_OVER_OPENROUTER" : JEV_OPENROUTER_ID.test(String(model)) ? "JEV_OPENROUTER" : null);
+const labelOf = (model) => (isDecisionOne(model) ? "Decision-1" : model === GEMINI_DECISION_MODEL ? "Gemini Decision-1" : model === LUNA_DECISION_MODEL ? "gpt-6-luna on OpenRouter" : "Jev on OpenRouter");
 // Our data policy on every Decisions request. OpenRouter's Decisions body
 // takes the same `provider` preferences as chat (DecisionsRequest.provider,
 // read 2026-11-12), so the request states the account's posture itself:
 // data_collection "deny" always, and zdr:true only for a model whose every
 // endpoint is a zero-data-retention endpoint, so the flag never narrows
 // routing or refuses a call (the same rule as src/openrouter-audio-policy.js).
-// Decision-1, its successor and TypeSafe's Jev endpoints are ZDR; Gemini
+// Decision-1, its successor, gpt-6-luna and TypeSafe's Jev endpoints are ZDR; Gemini
 // Decision-1's is not. scripts/test-gateway-model-ids.js checks the set live.
-export const DECISIONS_ZDR_MODELS = Object.freeze([DECISION_ONE_MODEL, DECISION_ONE_SUCCESSOR_MODEL]);
+export const DECISIONS_ZDR_MODELS = Object.freeze([DECISION_ONE_MODEL, DECISION_ONE_SUCCESSOR_MODEL, LUNA_DECISION_MODEL]);
 const zdrModel = (model) => DECISIONS_ZDR_MODELS.includes(model) || JEV_OPENROUTER_ID.test(String(model));
 /** The `provider` object a Decisions request to `model` carries. */
 export function decisionsProviderPolicy(model) {
@@ -89,7 +94,7 @@ function bookBytes(n) {
 export function _decisionOneSpendReset() { spend.day = ""; spend.bytes = 0; }
 
 /** The OpenRouter key is set and `model`'s own switch (DECISION_ONE,
- *  GEMINI_DECISION, JEV_OPENROUTER) is not "off". */
+ *  GEMINI_DECISION, JEV_OPENROUTER, OPENAI_OVER_OPENROUTER) is not "off". */
 export function openRouterDecisionsEnabled(model, apiKey = keyOf()) {
   const sw = switchOf(model);
   return !!sw && !!String(apiKey || "").trim() && String(process.env[sw] || "").trim().toLowerCase() !== "off";
@@ -113,6 +118,7 @@ const fail = (msg, statusCode, mayBeBilled = false) => {
  *  may have been billed (a timeout, or a 200 we could not use). The upstream
  *  body is never relayed: it can echo the caller's own state back. */
 export async function askDecisionOne(body, { fetchImpl = fetch, timeoutMs = TIMEOUT_MS, apiKey = keyOf(), model = decisionOneModel() } = {}) {
+  assertModelHere(model);
   const label = labelOf(model);
   if (!openRouterDecisionsEnabled(model, apiKey)) throw fail(`${label} is not configured on this server.`, 503);
   const payload = decisionsPayload(body, model);

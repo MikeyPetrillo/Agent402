@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (106 scripts, one process each)
+# @step 1: Offline suites (108 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -156,6 +156,10 @@ t node scripts/test-router-people-data.js
 t node scripts/test-router-people-judge.js
 # An outside answer holding a person's data is never handed on: 502 (never settled), echoes of the request never a hit, the seller barred and stored after two distinct payers, the event without the answer; general business contacts delivered; 100k hostile answers in linear time; the operator's unbar route (offline, stub payer, one free boot)
 t node scripts/test-router-people-delivery.js
+# The delivery guarantee: which paid answers answer nothing (with controls), every chain the router pays from, the buyer who owns the seller, decide-execute, and every limit on the file store (offline)
+t node scripts/test-delivery-guarantee.js
+# The delivery guarantee's fund over 30 simulated days, with the rule and with it taken out (offline)
+t node scripts/test-delivery-guarantee-cheater.js
 # A lead list worded as company data: each listing passes the rule on its words, the judge is asked where its words touch people, and the delivery check withholds every such answer uncharged (offline)
 t node scripts/test-router-people-company-worded.js
 # Sellers whose terms forbid passing their data on stay listed and are never labeled eligible or paid, on any chain (synthetic digests, offline, one free boot)

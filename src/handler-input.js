@@ -1,4 +1,5 @@
 import { howToCallField } from "./how-to-call.js";
+import { modelRefusal } from "./provider-regions.js";
 import { applyInputAliases, applyShapeAliases, ignoredShapeParams, shapeRefusal } from "./input-aliases.js";
 // The ONE construction of the object a tool handler is served, shared by the
 // dispatcher and by every place that PRICES a request from its body.
@@ -127,7 +128,8 @@ function aliasInto(req, input, def) {
 }
 
 /** Cheap input check a paid gate can run BEFORE its payment round trip.
- *  Returns null when the input may proceed, else `{status: 400, body}` with the
+ *  Returns null when the input may proceed, else `{status: 400, body}` (403 for a
+ *  model not served where the buyer is, src/provider-regions.js) with the
  *  same self-correcting envelope the dispatcher's 400 carries (error, tool,
  *  errorCode, expected, required, example, howToCall). Two checks only, both of which the handler
  *  makes anyway:
@@ -145,6 +147,10 @@ export function preValidateInput(def, req) {
     if (Number(e?.statusCode) !== 400) throw e;
     return { status: 400, body: { error: e.message, tool: def.slug, errorCode: "invalid_input", expected: def.discovery?.inputSchema?.properties || {}, required: def.discovery?.inputSchema?.required || [], example: def.discovery?.input || {}, ...howToCallField(def) } };
   }
+  // The one model that can answer this is not served where the buyer is. A
+  // marketplace copy of a route names no other tool of this server.
+  const region = modelRefusal(def, input, { instead: !/^\/(?:ref|aws)(?:\/|$)/.test(String(req.path || "")) });
+  if (region) return { status: region.status, body: { error: region.message, tool: def.slug, errorCode: "invalid_input", reason: "provider_region" } };
   const schema = def.discovery?.inputSchema || {};
   const required = Array.isArray(schema.required) ? schema.required : [];
   const missing = required.filter((k) => input[k] === undefined || input[k] === null);

@@ -21,6 +21,7 @@
 // other, and every refusal is a 400 that charges nothing. A model failure is
 // the judge's uncharged 5xx.
 import { judge, judgeEnabled, validateJudgeRequest, JUDGE_PRICE_USD, LIMITS as JUDGE_LIMITS } from "./judge-kit.js";
+import { upstreamUserId } from "./llm-gateway-kit.js";
 
 export const LOOP_GATE_PRICE_USD = JUDGE_PRICE_USD;
 
@@ -238,13 +239,13 @@ export function composeDecision({ req, checks, repeats = [] }, answers, model) {
   return { decision, reason, confidence: pct(confidence), checks: out, nextStep: ns.choice, model };
 }
 
-export async function loopGate(input, { fetchImpl = fetch } = {}) {
+export async function loopGate(input, { fetchImpl = fetch, user = null } = {}) {
   const prepared = prepareLoopGate(input);
   if (prepared.verdict) return prepared.verdict;
   if (!judgeEnabled()) { const e = new Error("Judgment is not configured on this server; only the budget and iteration checks can answer here."); e.statusCode = 503; throw e; }
   // The judge re-validates the request it is handed (the same bounds) and
   // walks its backends under the route's payment-window budget.
-  const j = await judge({ state: prepared.request.state, questions: prepared.request.questions }, { fetchImpl, tier: "loop-gate", strictProbabilities: true });
+  const j = await judge({ state: prepared.request.state, questions: prepared.request.questions }, { fetchImpl, user, tier: "loop-gate", strictProbabilities: true });
   return composeDecision(prepared, j.answers, j.model);
 }
 
@@ -302,5 +303,5 @@ export const LOOP_GATE_TOOLS = [{
   // Pure, synchronous input check the paid gates can run BEFORE a payment
   // round trip (src/handler-input.js preValidateInput).
   validateInput: (input) => { validateLoopGateRequest(input); },
-  handler: (input) => loopGate(input),
+  handler: (input, req) => loopGate(input, { user: upstreamUserId(req) }),
 }];
