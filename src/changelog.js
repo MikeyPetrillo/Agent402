@@ -76,8 +76,8 @@ const ENTRIES = [
     date: "2026-12-05",
     title: "Where an AI company does not serve",
     items: [
-      "Models: OpenAI and Anthropic models are not served to a buyer in a country the company does not serve. Another company's model answers where one can; a call that needs one of theirs is refused before payment.",
-      "Self-hosting: The language model, embedding, transcription and GPT Image tools also run on `OPENROUTER_API_KEY` alone, with `OPENAI_API_KEY` as the fallback.",
+      "Gateway: OpenAI and Anthropic models are not served to a buyer in a country the company does not serve. Another company's model answers where one can; a call that needs one of theirs is refused before payment.",
+      "Server: The language model, embedding, transcription and GPT Image tools also run on `OPENROUTER_API_KEY` alone, with `OPENAI_API_KEY` as the fallback.",
     ],
   },
   {
