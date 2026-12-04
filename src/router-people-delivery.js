@@ -456,6 +456,7 @@ const CELL_SPLIT = new Set([9, 44, 59, 124]);
 // own. A sentence's end: the line holding it reads as prose.
 const LINE = Symbol("line");
 const SENTENCE = Symbol("sentence");
+const TAG_OPEN = /^<\/?[a-z][a-z0-9:-]{0,40}(?:[\s/>]|$)/i;
 const isAsciiL = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 // The cells of a value, by one pass: split on line breaks, tabs, commas,
 // semicolons, pipes, a spaced dash or slash, a bracket after a word ("Jane
@@ -470,18 +471,19 @@ function cellsOf(s, budget) {
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
     if (c === 10 || c === 13) { end(i); out.push(LINE); start = i + 1; continue; }
-    // An HTML tag: a "<" before a letter, "/" or "!" up to its ">".
+    // An HTML tag: a "<" before a tag name, "/" or "!" up to its ">". Any
+    // other "<" before a letter ("Jane Doe <jdoe@acme.example>") parts cells.
     // Once no ">" follows, none is looked for again (each search reads the
     // rest of the text at most once).
     if (c === 60 && !noClose && i + 1 < s.length) {
       const d = s.charCodeAt(i + 1);
-      if (isAsciiL(d) || d === 47 || d === 33) {
+      if (d === 33 || ((isAsciiL(d) || d === 47) && TAG_OPEN.test(s.slice(i, i + 44)))) {
         const close = s.indexOf(">", i + 2);
         if (close > 0) { end(i); start = close + 1; i = close; continue; }
         noClose = true;
       }
     }
-    let cut = CELL_SPLIT.has(c) || c === 41 ? 1 : 0;
+    let cut = CELL_SPLIT.has(c) || c === 41 || (c === 60 && i + 1 < s.length && isAsciiL(s.charCodeAt(i + 1))) ? 1 : 0;
     if (!cut && c === 40 && i >= 2 && s.charCodeAt(i - 1) === 32 && isAsciiL(s.charCodeAt(i - 2))) cut = 1;
     if (!cut && c === 32 && i + 2 < s.length && s.charCodeAt(i + 2) === 32) { const d = s.charCodeAt(i + 1); if (d === 45 || d === 8211 || d === 8212 || d === 47) cut = 3; }
     // A sentence's end (". " after a lowercase letter, so an initial such as
@@ -539,13 +541,18 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
   // near however far apart, so padding a row does not part them.
   let at = -1, group = 0, groups = 0, src = 0, srcs = 0;
   let name = null, job = null, contact = null, word = null;
+  // The newest names: a record may name more than one person, and an address
+  // carries the name of the one it belongs to.
+  const names = [];
+  const setName = (n) => { name = n; names.push(n); if (names.length > LEAD_WINDOW) names.shift(); };
   const near = (x) => x && (at - x.at <= LEAD_WINDOW || x.group === group);
   // A match whose pieces all came from one piece of running text (a value
   // that is prose, not a table) is weak: withheld, never a reason to bar.
   const prose = (...xs) => xs.every((x) => x.src && x.src === xs[0].src);
   const check = () => {
     if (!near(name)) return;
-    if (near(contact) && contact.kind === "email" && localNamesPerson(contact.local, name.words) && !(name.sent && contact.sent)) { out.row = true; out.pattern = "person_contact"; out.prose = prose(name, contact); return; }
+    const of = near(contact) && contact.kind === "email" ? names.findLast((n) => near(n) && !(n.sent && contact.sent) && localNamesPerson(contact.local, n.words)) : null;
+    if (of) { out.row = true; out.pattern = "person_contact"; out.prose = prose(of, contact); return; }
     if (near(job) && near(contact) && !(name.sent && job.sent)) { out.row = true; out.pattern = "person_role_row"; out.prose = prose(name, job, contact); }
   };
   // A cell's letters core (padding and format characters dropped) read as
@@ -553,15 +560,15 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
   const nameAtom = (raw, sent, { words: singleWords = true } = {}) => {
     if (raw.length > 80 || raw.length < 2) return false;
     const core = titleCased(raw);
-    if (PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { name = { at, group, src, words: core.split(" ").filter((w) => !w.endsWith(".")), sent: sent() }; return true; }
-    if (LAST_FIRST_RE.test(core)) { const [l, f] = core.split(", "); if (!COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { name = { at, group, src, words: [f, l], sent: sent() }; return true; } }
+    if (PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { setName({ at, group, src, words: core.split(" ").filter((w) => !w.endsWith(".")), sent: sent() }); return true; }
+    if (LAST_FIRST_RE.test(core)) { const [l, f] = core.split(", "); if (!COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { setName({ at, group, src, words: [f, l], sent: sent() }); return true; } }
     // A first and a last name in columns of their own: joined when they are
     // at most two atoms apart or in one container (a middle-name column or
     // blank cells between them), the first of the container's words kept.
     if (singleWords && NAME_WORD_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) {
       const w = { at, group, w: core, src, sent: sent() };
       const joined = word && (at - word.at <= 2 || word.group === group);
-      if (joined) name = { at, group, src: word.src === src ? src : 0, words: [word.w, core], sent: word.sent && w.sent };
+      if (joined) setName({ at, group, src: word.src === src ? src : 0, words: [word.w, core], sent: word.sent && w.sent });
       if (!word || word.group !== group || !joined) word = w;
       return joined;
     }
