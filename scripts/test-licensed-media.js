@@ -78,6 +78,14 @@ try {
   ok(![by.url, by.previewUrl, by.pageUrl].some((u) => u.includes("?")), "links carry no tracking parameters");
   ok(all.source.name === "Wikimedia Commons" && all.note.includes("file page"), "the answer names its source and what the license line is");
 
+  // The uploader wrote these fields: escaped markup comes back as text.
+  const kept = LIBRARY.splice(0, LIBRARY.length, file(1, "Pier &lt;img src=x onerror=alert(1)&gt; one.jpg", {}, { Artist: "&lt;script&gt;alert(1)&lt;/script&gt;Dee &lt;img src=x onerror=alert(2)", Attribution: "&lt;a href=\"javascript:alert(3)\"&gt;Dee&lt;/a&gt; &amp;lt;b&amp;gt;" }));
+  const hostile = await run({});
+  const relayed = JSON.stringify(hostile.files.map((f) => [f.title, f.author, f.license, f.creditLine]));
+  ok(hostile.files.length === 1 && /Dee/.test(relayed) && !/[<>]/.test(relayed), `markup an uploader escaped is not markup in the answer (${relayed})`);
+  ok(hostile.untrustedContent === true, "the answer is marked as third-party text");
+  LIBRARY.splice(0, LIBRARY.length, ...kept);
+
   ok((await run({ license: "no-share-alike" })).files.map((f) => f.title).join("|") === "Credit only|Naked mole-rat|Asks for a credit|Free", "no-share-alike keeps credit-only and public domain files");
   ok((await run({ license: "public-domain" })).files.map((f) => f.title).join("|") === "Naked mole-rat|Free", "public-domain keeps only those");
   await run({ type: "video", minWidth: 1920 });

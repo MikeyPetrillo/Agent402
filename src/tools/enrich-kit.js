@@ -26,6 +26,7 @@ import { assertRobotsAllow } from "./robots-gate.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { upstreamKeyFor, runWithUpstreamKey, upstreamKeyRefusedError, upstreamKeySentence } from "../upstream-key.js";
 import { partialFields, clampFields } from "../partial-answer.js";
+import { withoutNestedTags } from "../linear-text.js";
 import { createHash } from "node:crypto";
 import { atCeiling, ceilingCutError, assertBeforeCeiling } from "../run-ceiling.js";
 import { admissionCallerOf } from "../dispatch-caller.js";
@@ -365,7 +366,10 @@ export function fileFieldText(html) {
   const text = out
     .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#0?39;/g, "'").replace(/&amp;/g, "&")
     .replace(/\s+/g, " ").trim();
-  return text ? text.slice(0, FILE_FIELD_MAX) : null;
+  // The uploader wrote this: an escaped tag decodes to a tag, so no angle
+  // bracket is left for a page this text is pasted into.
+  const plain = withoutNestedTags(text).replace(/[<>]/g, "").replace(/\s+/g, " ").trim();
+  return plain ? plain.slice(0, FILE_FIELD_MAX) : null;
 }
 
 // One Commons file page's recorded facts, from imageinfo's extmetadata.

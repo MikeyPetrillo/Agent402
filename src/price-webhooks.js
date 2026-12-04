@@ -462,11 +462,26 @@ export function createPriceWebhooks({
     if (!key) throw bad(`${kind.many[0].toUpperCase()}${kind.many.slice(1)} are not configured on this server (no signing key), so nothing was registered.`, 503);
     // The host is resolved and refused when it is not public (a 400 from the guard).
     await checkUrl(target.url);
-    if (kind.prepare) fields = { ...fields, ...(await kind.prepare(fields)) };
     const who = typeof registrant === "string" && registrant ? registrant : null;
     const owner = who ? ownerDigest(key, who) : null;
     const renewable = kind.renews && who !== null && PROVEN_REGISTRANT_RE.test(who);
     const cap = maxPerRegistrant(env), soft = maxSubscriptions(env), hard = kind.hardMax(env), life = kind.lifeMs(env);
+    const overOwnCap = () => bad(`This registrant already holds ${cap} ${kind.many}, the most one may hold, so this one was not registered. Remove one first (POST ${kind.unsubscribePath}, free)${kind.renews ? ", or register a URL it already holds to renew that one" : ""}.`, 409, { own: true });
+    const storeFull = () => bad(`This server holds ${hard} ${kind.many}, the most it keeps${kind.once ? "" : ", and none of them is failing"}, so this one was not registered and nothing was charged. Room opens as subscriptions expire or are removed; retry later.`, 503, { full: true, retryAfter: FULL_RETRY_AFTER_SECONDS, charged: false, shed: true });
+    if (kind.prepare) {
+      // `prepare` may read a source, and a refused call pays for nothing: what
+      // the update below would refuse is refused first. An unread store is
+      // left to the update.
+      const held = await doc.read({ quiet: true });
+      const t = now();
+      const subs = held?.ok ? Object.values(bodyOf(held.body).subs).filter((x) => x && !(x.exp <= t) && !(x.pending && x.pending <= t)) : [];
+      const first = owner && subs.filter((x) => x.owner === owner).length >= cap ? overOwnCap() : kind.once && subs.length >= hard ? storeFull() : null;
+      if (first) {
+        if (first.own) counts.refusedOwn++; else counts.refusedFull++;
+        throw first;
+      }
+      fields = { ...fields, ...(await kind.prepare(fields)) };
+    }
     let refusal = null, placed = null;
     const tally = { expired: 0, unsettled: 0, removedForRoom: 0 };
     const r = await doc.update((b) => {
@@ -486,7 +501,7 @@ export function createPriceWebhooks({
         return body;
       }
       if (owner && mine.length >= cap) {
-        refusal = bad(`This registrant already holds ${cap} ${kind.many}, the most one may hold, so this one was not registered. Remove one first (POST ${kind.unsubscribePath}, free)${kind.renews ? ", or register a URL it already holds to renew that one" : ""}.`, 409, { own: true });
+        refusal = overOwnCap();
         return swept ? body : SKIP_UPDATE;
       }
       let n = Object.keys(body.subs).length;
@@ -497,7 +512,7 @@ export function createPriceWebhooks({
         // Nothing failing is left to remove, and a working subscription never
         // is: this registration is refused (thrown inside the handler, so its
         // call is never settled) and nothing is stored for it.
-        refusal = bad(`This server holds ${hard} ${kind.many}, the most it keeps${kind.once ? "" : ", and none of them is failing"}, so this one was not registered and nothing was charged. Room opens as subscriptions expire or are removed; retry later.`, 503, { full: true, retryAfter: FULL_RETRY_AFTER_SECONDS, charged: false, shed: true });
+        refusal = storeFull();
         return (swept || tally.removedForRoom) ? body : SKIP_UPDATE;
       }
       const id = `${kind.prefix}_${randomBytes(16).toString("hex")}`;

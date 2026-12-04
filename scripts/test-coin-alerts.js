@@ -92,6 +92,18 @@ try {
     for (const d of RETRY_DELAYS_MS) { r.clock.t += d; await r.ca.run(); }
     eq([r.sent.length, r.body().subs], [3 + RETRY_DELAYS_MS.length + 1, {}], "a POST never accepted is dropped after every attempt, with its alert");
   }
+  { // A refused registration spends no source read.
+    const r = rig({ env: { PRICE_WEBHOOK_SIGNING_KEY: KEY, PRICE_WEBHOOK_MAX_PER_PAYER: "2" } });
+    const one = () => r.ca.register({ coin: "bitcoin", level: 100_000, url: URL1 }, { registrant: "payer:same" });
+    await one(); await one();
+    const before = r.reads.length;
+    const e = await one().then(() => null, (x) => x);
+    eq([e?.statusCode, r.reads.length - before], [409, 0], "a payer at its cap is refused before any price is read");
+    await r.alert();
+    eq(r.reads.length - before, 1, "control: another payer's alert reads the price once");
+    r.clock.t += COIN_ALERT_DAYS * 86_400_000 + 1;
+    eq((await one()).registered, true, "alerts that ended do not count against the payer");
+  }
   { // Crossed, written, and the process ended before any POST.
     const r = rig({ status: () => answer(200) });
     await r.alert(); r.usd.bitcoin = 100_500; r.clock.t += CHECK_EVERY_MS;

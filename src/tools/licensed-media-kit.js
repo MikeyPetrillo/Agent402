@@ -13,6 +13,7 @@
 // every answer; the answer says how many.
 import { COMMONS_API, fileFieldText, getJson } from "./enrich-kit.js";
 import { partialFields, clampFields } from "../partial-answer.js";
+import { markUntrusted } from "./provenance.js";
 
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 
@@ -83,7 +84,7 @@ function fileRow(page, type) {
   const license = fileFieldText(m.LicenseShortName?.value);
   // A file page with no license line is not offered as licensed.
   if (!license || m.NonFree?.value) return null;
-  const title = String(page.title ?? "").replace(/^File:/, "").replace(/\.[A-Za-z0-9]{2,5}$/, "");
+  const title = fileFieldText(String(page.title ?? "").replace(/^File:/, "").replace(/\.[A-Za-z0-9]{2,5}$/, "")) ?? "";
   const author = fileFieldText(m.Artist?.value);
   const asked = fileFieldText(m.Attribution?.value);
   const licenseUrl = typeof m.LicenseUrl?.value === "string" && /^https?:\/\//.test(m.LicenseUrl.value) ? m.LicenseUrl.value.slice(0, 300) : null;
@@ -227,6 +228,6 @@ export const LICENSED_MEDIA_TOOLS = [
         },
       },
     },
-    handler: (i) => licensedMediaSearch(i),
+    handler: async (i) => markUntrusted(await licensedMediaSearch(i)),
   },
 ];
