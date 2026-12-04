@@ -15,8 +15,7 @@
 // HONEST SCOPE (stated in the tool description too): the verdict is for
 // PostgreSQL. It cannot know that `WHERE tenant_id = 7` is the wrong tenant, it
 // does not read what a function does when a query calls it, apart from the named
-// system functions, and a condition that happens to match every row bounds
-// nothing it can see.
+// system functions, or how many rows a range matches.
 //
 // No LLM, no network, no clock-dependent logic except the certificate's
 // issued-at/expiry. Covered by scripts/test-sql-guard.js.
@@ -134,7 +133,8 @@ export const RISK_CATALOGUE = {
   "multi-statement": { severity: "block", why: "more than one statement in a single submission - the classic injection shape, and only the first is ever reviewed by eye" },
   "unbounded-update": { severity: "block", why: "UPDATE with no WHERE clause (or a MERGE update no condition bounds) rewrites every row in the table" },
   "unbounded-delete": { severity: "block", why: "DELETE with no WHERE clause (or a MERGE delete no condition bounds) empties the table" },
-  "tautological-where": { severity: "block", why: "the WHERE clause is always true, or reads no column of a row, so the statement is unbounded in effect" },
+  "tautological-where": { severity: "block", why: "the WHERE clause is always true, so the statement is unbounded in effect" },
+  "bound-not-proven": { severity: "warn", why: "nothing here proves which rows the write is limited to: tie a column of its table to a value (=, IN, a range, IS NULL), and name the table on every column when the statement reads more than one" },
   "drop-object": { severity: "block", why: "DROP destroys a table, schema or database outright" },
   "truncate": { severity: "block", why: "TRUNCATE empties a table and usually cannot be rolled back into an undo log you can read" },
   "copy-from-program": { severity: "block", why: "COPY ... FROM PROGRAM executes a shell command on the database host" },

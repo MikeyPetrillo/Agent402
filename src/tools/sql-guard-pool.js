@@ -3,7 +3,10 @@
 // size cap can hold it for seconds or exhaust its memory.
 //
 // One text per process at a time, at most POOL_MAX processes, waiting calls
-// taken fairly across callers (../pool-admission.js). A text not answered in
+// taken fairly across callers (../pool-admission.js), and at most one text over
+// LARGE_CHARS at once, so long texts never hold every process. A long run of
+// operator characters costs the parser the square of its length and is refused
+// before it. A text not answered in
 // DEADLINE_MS ends with its process, as does one that fails inside the parser;
 // the caller gets a 503, which is never charged, and the next text starts a new
 // process. --liftoff-only is why this is not a worker thread: V8's optimizing
@@ -18,6 +21,8 @@ const CHILD = fileURLToPath(new URL("./sql-guard-child.js", import.meta.url));
 const POOL_MAX = 2;
 const DEADLINE_MS = 2_000;
 const START_MS = 8_000; // a new process's own start, on a busy host
+const LARGE_CHARS = 10_000;
+const OPERATOR_RUNS = /[~!@#^&|`?+\-*/%<>=]+/g; // whole runs: one pass over the text
 const IDLE_MS = 5 * 60_000;
 
 const slots = new Set();
@@ -72,16 +77,20 @@ function run(slot) {
 }
 
 function pump() {
-  while (queue.length) {
+  for (;;) {
+    const large = [...slots].some((s) => s.job?.sql.length > LARGE_CHARS);
+    const at = admission.next(queue, (job) => !large || job.sql.length <= LARGE_CHARS);
+    if (at < 0) return;
     const slot = [...slots].find((s) => !s.job) ?? (slots.size < POOL_MAX ? start() : null);
     if (!slot) return;
-    slot.job = queue.splice(admission.next(queue), 1)[0];
+    slot.job = queue.splice(at, 1)[0];
     if (slot.ready) run(slot);
   }
 }
 
-/** analyzeSql (./sql-judge.js) off this process. Rejects with a 503 when there is no verdict. */
+/** analyzeSql (./sql-judge.js) off this process. Rejects with a 503 when there is no verdict, or a 400 for a text it does not read. */
 export async function analyzeSqlOffProcess(sql, opts) {
+  if (sql.match(OPERATOR_RUNS)?.some((run) => run.length > 2_000)) throw Object.assign(new Error('"sql" holds more than 2,000 operator or comment characters in a row (such as -, *, / or =), which this check does not read; shorten the run'), { statusCode: 400 });
   const who = poolCaller();
   const admitted = admission.admit(queue, who);
   if (admitted.refused) throw unavailable(BUSY);
