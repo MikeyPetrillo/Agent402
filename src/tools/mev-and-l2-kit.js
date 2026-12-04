@@ -21,7 +21,7 @@
 // a per-IP rate limit (Flashbots relay) or our compute-unit quota (Alchemy).
 
 import { redactSecrets, upstreamErrorText } from "./redact.js";
-import { sourceField, sourceFieldMissing } from "./source-field.js";
+import { sourceField } from "./source-field.js";
 import { partialFields } from "../partial-answer.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, isUpstreamFailure, budgetSpent, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 
@@ -330,7 +330,12 @@ async function l2GasComparison({ networks } = {}) {
   // only complete when every requested chain answered (partial-answer fields).
   const answered = sorted.filter((r) => !r.error).length;
   // No chain answered: there is no comparison to sell.
-  if (!answered) throw results.map((r) => r.reason).find((e) => isUpstreamFailure(e)) ?? sourceFieldMissing("Every requested chain's node", "gas price");
+  if (!answered) {
+    const why = results.map((r) => r.reason);
+    const down = why.find((e) => isUpstreamFailure(e));
+    if (down) throw down;
+    throw bad(`No requested chain answered: ${sorted[0].error}`, why[0]?.statusCode >= 500 ? why[0].statusCode : 503);
+  }
   return {
     queriedAt: new Date().toISOString(),
     networks: sorted,
