@@ -5785,16 +5785,15 @@ async function buildRevenuePageLedger() {
 // read of the payment history, passed to each as `events`.
 const REVENUE_DAY_COUNTS = Symbol("revenue-day-counts");
 async function buildRevenueDaily() {
-  const turn = () => new Promise((r) => setImmediate(r));
   const w = revenueWallets();
-  const daily = withLightningDays(await ledgerDailyAsync(w, mppTxHashes(), { withScope: true }), lightningDailyRevenue()); await turn();
-  const events = await externalPaymentEventsForAsync(w); await turn();
-  const buyers = ledgerBuyersDaily(w, { events }); await turn();
-  const buyersWeekly = ledgerBuyersWeekly(w, { events }); await turn();
-  const buyersMonthly = ledgerBuyersMonthly(w, { events }); await turn();
-  const concentration = ledgerBuyerConcentration(w, { events }); await turn();
-  const retention = ledgerBuyerRetention(w, { events }); await turn();
-  const repeat7 = ledgerBuyerRepeat7(w, { events }); await turn();
+  const daily = withLightningDays(await ledgerDailyAsync(w, mppTxHashes(), { withScope: true }), lightningDailyRevenue()); await revenueTurn();
+  const events = await externalPaymentEventsForAsync(w); await revenueTurn();
+  const buyers = ledgerBuyersDaily(w, { events }); await revenueTurn();
+  const buyersWeekly = ledgerBuyersWeekly(w, { events }); await revenueTurn();
+  const buyersMonthly = ledgerBuyersMonthly(w, { events }); await revenueTurn();
+  const concentration = ledgerBuyerConcentration(w, { events }); await revenueTurn();
+  const retention = ledgerBuyerRetention(w, { events }); await revenueTurn();
+  const repeat7 = ledgerBuyerRepeat7(w, { events }); await revenueTurn();
   const dayCounts = buyerDayCounts(events);
   return {
     // Per-day payer counts for a date-ranged concentration. A symbol key, so
