@@ -134,6 +134,14 @@ try {
   steer = () => undefined;
   site.intercept({ path: "/to-private.png" }).reply(302, "", { headers: { location: PRIVATE_URL } });
   await refused({ prompt: "x", image: "https://img.example.test/to-private.png" }, 400, "private address", "a redirect to a private address");
+  // A body between the fetch guard's own default cap and the picture cap is served:
+  // the picture cap, not the guard's default, is the one a URL read meets.
+  {
+    site.intercept({ path: "/between.png" }).reply(200, gzipSync(Buffer.concat([SQUARE, Buffer.alloc(K.IMAGE_EDIT_MAX_REF_BYTES - 512 * 1024)])), { headers: { "content-type": "image/png", "content-encoding": "gzip" } });
+    upstream.length = 0;
+    const out = await run({ prompt: "x", image: "https://img.example.test/between.png" });
+    ok(out?.data?.[0]?.b64_json && upstream.length === 1, "a picture just under the picture cap (over the fetch guard's default) is read and served");
+  }
   site.intercept({ path: "/bomb.png" }).reply(200, gzipSync(Buffer.concat([SQUARE, Buffer.alloc(K.IMAGE_EDIT_MAX_REF_BYTES + 1024)])), { headers: { "content-type": "image/png", "content-encoding": "gzip" } });
   await refused({ prompt: "x", image: "https://img.example.test/bomb.png" }, 413, "over 6 MB", "a gzip body that decodes past the cap (counted after decompression)");
   site.intercept({ path: "/huge.png" }).reply(200, pngDeclaring(60_000, 60_000), { headers: { "content-type": "image/png" } });
