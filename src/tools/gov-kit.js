@@ -1434,7 +1434,7 @@ for (const slug of ["drug-adverse-events", "drug-label", "drug-ndc", "drug-recal
 {
   const geo = GOV_TOOLS.find((t) => t.slug === "geo-lookup");
   const inner = geo.handler;
-  const censusCredit = (a) => (a && typeof a === "object" && /census\.gov/.test(String(a.source || "")) ? withCredit(a, CENSUS_CREDIT) : a);
+  const censusCredit = (a) => (a && typeof a === "object" && /census\.gov/.test(String(a.source || "")) ? withCredit(a, CENSUS_CREDIT) : a && typeof a === "object" && !("credit" in a) ? { ...a, credit: null } : a); // every answer has the field
   geo.handler = async function geoCredited(...args) { return censusCredit(await inner.apply(this, args)); };
   for (const k of Object.keys(inner)) geo.handler[k] = inner[k];
   Object.defineProperty(geo.handler, "toString", { value: () => String(inner) });
