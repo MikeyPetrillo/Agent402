@@ -47,7 +47,7 @@
 // without it - measured) and returned inline as base64, never as a URL that
 // would expose our job ids.
 import { parseMultipartFile } from "../multipart.js";
-import { imageSize, examplePngBase64 } from "./image-size.js";
+import { examplePngBase64 } from "./image-size.js";
 import { bad, fetchOpenRouter, readUpstreamBody, throwUpstreamError, assertUpstreamBody, MARGIN, OPENROUTER_ATTRIBUTION, upstreamUserId, IMAGES_PATH, IMAGES_PRICE, stripBilling } from "./llm-gateway-kit.js";
 import { redactSecrets } from "./redact.js";
 import { SETTLE_FIRST_SENTENCE } from "../settle-first-copy.js";
@@ -59,9 +59,8 @@ import { reportProgress } from "../job-progress.js";
 import { cdnSyncLeftMs } from "../cdn-sync-window.js";
 import { notChargedHere } from "../not-charged.js";
 import { providerContentFiltered, providerBodyContentFiltered, withProviderRefusal } from "./content-filter.js";
-import { safeFetch } from "./fetch-guard.js";
 import { pictureSourceOf, pictureFromBytes, readPicture } from "./picture-input.js";
-import { assertPngHeader, assertJpegHeader, pngChunks } from "./image-headers.js";
+import { pngChunks } from "./image-headers.js";
 import { EVM_RUN_SECONDS, SETTLE_MARGIN_SECONDS, evmCredentialBudgetMs } from "../evm-validity.js";
 import { inflateSync, constants as zlibConstants } from "node:zlib";
 
@@ -949,8 +948,7 @@ export function videoRunEndsAt(req, tier, started = Date.now(), nowMs = Date.now
  *
  *  FAILOVER. The next model is tried only when the one before billed
  *  nothing: its submit was refused before a job existed (a 4xx other than
- *  our key, balance or spend limit, or a refusal raised before the request
- *  left). A submit that ends in a 5xx or a network error may have started a
+ *  our key, balance or spend limit). A submit that ends in a 5xx or a network error may have started a
  *  job that still bills, and a job that failed may have been billed, so
  *  either ends the call. A submit every model's content filter refused is
  *  the 422 with reason content_filtered. */
@@ -973,22 +971,16 @@ async function runVideoJob({ links, bodyFor, parkBody, release }, req, { tier, p
     served = VIDEO_LINKS.find((l) => l.model === parked.model) || links[0];
     body = { model: served.model };
   } else {
-    let filtered = null, lastErr = null;
+    let filtered = null;
     for (let i = 0; i < links.length && !job; i++) {
       const link = links[i];
       const last = i === links.length - 1;
       // Nothing is submitted that could not be polled inside the run.
-      if (pollLeft() < VIDEO_MIN_STEP_MS) throw lastErr || bad(`There is not enough of this payment's time left to make the clip.${notChargedHere()} Send the request again with a fresh payment.`, 504);
+      if (pollLeft() < VIDEO_MIN_STEP_MS) throw bad(`There is not enough of this payment's time left to make the clip.${notChargedHere()} Send the request again with a fresh payment.`, 504);
       const linkBody = bodyFor(link);
-      let res;
-      try {
-        res = await fetchOpenRouter(linkBody, { url: OPENROUTER_VIDEOS_URL, timeoutMs: stepMs(30_000, left()) });
-      } catch (e) {
-        // Refused before the request left (the model's company does not serve
-        // this place, or no endpoint takes it here): nothing billed.
-        if ((e?.providerRegion || e?.googleCloudOnly) && !last) { lastErr = e; continue; }
-        throw e;
-      }
+      // A thrown submit (a network error, our own timeout) may have started a
+      // job, so it ends the call.
+      const res = await fetchOpenRouter(linkBody, { url: OPENROUTER_VIDEOS_URL, timeoutMs: stepMs(30_000, left()) });
       if (!res.ok) {
         // A submit the provider refuses for its content filter (the image
         // routes' rule, src/tools/content-filter.js): a 422 the caller can
@@ -1000,7 +992,6 @@ async function runVideoJob({ links, bodyFor, parkBody, release }, req, { tier, p
         const billedNothing = res.status >= 400 && res.status < 500 && ![401, 402, 403].includes(res.status);
         if (billedNothing && !last) {
           console.warn(`[videos] ${link.model} refused the submit (HTTP ${res.status}) on ${tier}; trying ${links[i + 1].model}`);
-          lastErr = null;
           continue;
         }
         if (filtered != null) throw videoSubmitFilteredError(filtered, tier);
@@ -1013,7 +1004,7 @@ async function runVideoJob({ links, bodyFor, parkBody, release }, req, { tier, p
       body = linkBody;
       served = link;
     }
-    if (!job) throw lastErr || bad("No video model available", 503);
+    if (!job) throw bad("No video model available", 503);
   }
   bodyFor = null;
   release?.();
