@@ -27,7 +27,8 @@
 //   guard    The guard's own transport.
 //   wrapper  Captures globalThis.fetch to wrap it (metering, drain, timing).
 //
-// Two shapes count as a site: a call (`fetch(` or `globalThis.fetch(`) and a
+// Two shapes count as a site: a call (`fetch(` or `globalThis.fetch(`, or a
+// call of a name a file imports fetch as, `import { fetch as x }`) and a
 // default implementation (`fetchImpl = fetch`, `|| globalThis.fetch`). A file's sites are matched to
 // its entries in order of appearance, so a line move never fails this and a new
 // site always does.
@@ -49,6 +50,7 @@ const F = (note, extra = {}) => ({ cls: "fixed", note, ...extra });
 const I = (note, extra = {}) => ({ cls: "input", note, ...extra });
 const S = { cls: "snippet", note: "code sample in a page string" };
 const P = { cls: "prose", note: "the word in running text" };
+const L = (note) => ({ cls: "loopback", note });
 
 // Call sites, per file, in order of appearance.
 const CALLS = {
@@ -106,6 +108,7 @@ const CALLS = {
   "src/tools/stt-kit.js": [F("transcription vendor")],
   "src/tools/tts-kit.js": [F("speech vendor probe, init from the caller", { t: "init" })],
   "src/how-to-pay.js": [S, S],
+  "src/loopback-dispatcher.js": [L("loopbackFetch: the undici package's fetch on the loopback dispatcher, to this process's own listener only (the MCP connector's loopback and the async job runner, which default to it)")],
   "src/lightning-pay-copy.js": [S, S, S, S, S, S],
   "src/integration-pages.js": [P, P],
   "src/tools/page-change-kit.js": [P],
@@ -133,7 +136,6 @@ const CALLS = {
 // Default implementations (`fetchImpl = fetch`) and wrappers, per file: count
 // and class. Each reads a configured or constant host unless noted.
 const DEFAULTS = {
-  "src/async-jobs.js": { n: 1, cls: "loopback" },
   "src/avm-sponsorship.js": { n: 1, cls: "fixed" },
   "src/cashcat-quote.js": { n: 1, cls: "fixed", note: "jsonRpcCaller: the configured eip155:4663 RPC (eth_call to the pinned pools), AbortSignal timeout" },
   "src/decision-one.js": { n: 1, cls: "fixed" },
@@ -146,7 +148,6 @@ const DEFAULTS = {
   "src/guides.js": { n: 1, cls: "snippet", note: "the agent loop sample's pay default (pay = fetch) inside a guide's code block; the page prints it, nothing runs it" },
   "src/indexnow.js": { n: 2, cls: "fixed" },
   "src/late-settlements.js": { n: 1, cls: "fixed", note: "the configured chain RPC (evmRpcFor), through rpc() with its timeout" },
-  "src/mcp-mpp.js": { n: 1, cls: "loopback" },
   "src/model-catalog.js": { n: 1, cls: "fixed", note: "the upstream's public model list (MODEL_CATALOG_URL in tests), every 10 minutes and on a miss at most once a minute, production only, with its own timeout" },
   "src/pending-settle.js": { n: 1, cls: "fixed", note: "the configured chain RPC (evmRpcFor), through rpc() with its timeout" },
   "src/mpp-reconcile.js": { n: 1, cls: "fixed" },
@@ -210,9 +211,14 @@ function callText(src, open) {
   return src.slice(open);
 }
 
+const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function scan(file) {
   const src = readFileSync(file, "utf8");
   const calls = [], defaults = [];
+  // A fetch imported under another name (`import { fetch as undiciFetch }`) is
+  // a raw transport too: its calls count like `fetch(`.
+  const aliases = [...src.matchAll(/\bfetch\s+as\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1]);
+  const aliasRe = aliases.length ? new RegExp(`(?<![A-Za-z0-9_$.])(?:${aliases.map(escapeRe).join("|")})\\s*\\(`, "g") : null;
   let offset = 0, inBlock = false;
   for (const line of src.split("\n")) {
     const t = line.trim();
@@ -222,6 +228,10 @@ function scan(file) {
     if (!skip) {
       const lineNo = src.slice(0, offset).split("\n").length;
       for (const m of line.matchAll(CALL_RE)) {
+        const open = offset + m.index + m[0].length - 1;
+        calls.push({ line: lineNo, text: callText(src, open) });
+      }
+      if (aliasRe) for (const m of line.matchAll(aliasRe)) {
         const open = offset + m.index + m[0].length - 1;
         calls.push({ line: lineNo, text: callText(src, open) });
       }
