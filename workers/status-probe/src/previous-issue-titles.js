@@ -23,6 +23,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "analytics-store": ["Postgres UNREACHABLE (leads/analytics)"],
   "arc-settlements": ["Arc pending settlements need attention"],
   "availability": ["Heartbeat: production DOWN"],
+  "aws-listing": [],
   "buyer-refusals": ["buyerRefusals: a paying buyer was refused by the settle breaker"],
   "buyer-wallet": ["Upstream buyer wallet LOW (x402)"],
   "buyer-wallet-trend": ["Upstream buyer wallet is DRAINING (unexplained fall)"],

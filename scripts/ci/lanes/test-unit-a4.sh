@@ -60,7 +60,7 @@ t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (106 scripts, one process each)
+# @step 2: Offline suites (108 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Image to video: inputs, SSRF and pixel-bomb refusals, filter 422, parked resend (offline)
@@ -206,6 +206,10 @@ t node scripts/test-referral-legs.js
 t node scripts/test-aws-marketplace-gate.js
 # The AWS Marketplace listing's own surfaces: the 73 default tools served, /aws/start links nowhere past the listing and lists each tool at its catalog price, /aws/openapi.json lists exactly the served tools with examples that validate, no /aws description names a tool or path outside the served set, /terms names AWS purchases (keys made in the test).
 t node scripts/test-aws-start-page.js
+# Every address this server publishes (sitemap, llms files, OpenAPI GET paths, /.well-known documents and what they name, the AWS endpoint and its listing, referral copies, /mcp, the seed pages' links) answers as documented when opened as a browser or an agent would, on a paid boot with every gate on (stub keys); a browser opening /mcp lands on the connector page; the reader fails on a stub that breaks four (offline).
+t node scripts/test-published-addresses.js
+# The daily AWS listing check (unpaid): passes on a paid boot with the gate on its listed tools, fails on a stub with a bad quote signature, a missing tool, two offers, another network or issuer, or /aws answering a browser 405; paced against production (offline).
+t node scripts/test-aws-listing-check.js
 # Resale clearance: /ref and /aws sell only tools whose upstream terms are cleared (marked beside the handler) or that reach no upstream and serve no outside facts (offline)
 t node scripts/test-resale-clearance.js
 # Chain RPC terms: no code default names an endpoint whose terms bar commercial use, and each settlement chain keeps its permitted lanes (offline)
