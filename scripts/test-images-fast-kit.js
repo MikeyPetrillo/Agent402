@@ -338,7 +338,7 @@ await throws(() => validateVideosRequest({ prompt: "a boat", resolution: "1080p"
 await throws(() => validateVideosRequest({ prompt: "a boat", generate_audio: "yes please" }), '"audio" must be true', "video: an audio value that is not true or false -> 400");
 await throws(() => validateVideosRequest({ prompt: "a boat", aspect_ratio: "5:4" }), "aspect_ratio", "video: unsupported aspect -> 400");
 await throws(() => validateVideosRequest({ prompt: "a boat", frame_images: [{}] }), "Reference / frame", "video: image-to-video inputs -> 400");
-await throws(() => validateVideosRequest({ prompt: "a boat", model: "openai/sora-2-pro" }), '"model" must be', "video: other models -> 400");
+await throws(() => validateVideosRequest({ prompt: "a boat", model: "openai/sora-2-pro" }), '"model" may only be', "video: other models -> 400");
 await throws(() => validateVideosRequest({ prompt: "x".repeat(2001) }), "Prompt too long", "video: prompt cap");
 
 // ---- video handler (stubbed fetch): submit -> poll -> download ----
