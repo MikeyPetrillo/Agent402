@@ -255,7 +255,7 @@ try {
   const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : p.endsWith(".js") ? [p] : []; });
   const SHARED = new Set(["tools/openai-upstream.js", "upstream-budgets.js", "upstream-hard-caps.js"]);
   const named = walk(root).map((p) => [p.slice(root.length), readFileSync(p, "utf8")])
-    .filter(([, t]) => t.split("\n").some((l) => l.includes("api.openai.com") && !/^\s*(\/\/|\*)/.test(l)));
+    .filter(([, t]) => t.split("\n").some((l) => /(?:^|[^\w.-])api\.openai\.com(?:[^\w.-]|$)/.test(l) && !/^\s*(\/\/|\*)/.test(l)));
   const unexplained = named.filter(([p, t]) => !SHARED.has(p) && !/DIRECT TO OPENAI/.test(t)).map(([p]) => p);
   ok(named.length > 0 && unexplained.length === 0, `every direct call to api.openai.com is the shared path or says why OpenRouter has no equal (${unexplained.join(", ") || "none unexplained"})`);
 }

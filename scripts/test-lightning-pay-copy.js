@@ -40,7 +40,9 @@ const payInvoice = async (bolt11) => {
 const ALL = { MPP_SECRET_KEY: randomBytes(16).toString("hex"), MPP_LIGHTNING: "on", X402_LNBTC: "on", L402: "on", LIGHTNING_NETWORK: "mainnet", LIGHTNING_WALLET_MNEMONIC: `test-fake:${SEED}`, LIGHTNING_MEMORY_STORE: "on", LIGHTNING_TEST_RATE_USD: "90000", LIGHTNING_MIN_PRICE_USD: "0.004", LIGHTNING_INVOICE_EXPIRY_SECONDS: "480" };
 const get = async (base, path) => (await fetch(base + path)).text();
 const lightningSection = (html) => (/<section id="lightning"[\s\S]*?<\/section>/.exec(html) || [""])[0];
-const preBlocks = (html) => [...html.matchAll(/<div class="ml-code-head"><span>([^<]*)<\/span><\/div><pre>([\s\S]*?)<\/pre>/g)].map((m) => ({ label: decodeEntities(m[1]), code: decodeEntities(m[2].replace(/<[^>]+>/g, "")) }));
+// Tags removed until none is left (one pass can leave a tag that two half-tags formed).
+const stripTagsFully = (h) => { let prev; do { prev = h; h = h.replace(/<[^>]*>/g, ""); } while (h !== prev); return h.replace(/[<>]/g, ""); };
+const preBlocks = (html) => [...html.matchAll(/<div class="ml-code-head"><span>([^<]*)<\/span><\/div><pre>([\s\S]*?)<\/pre>/g)].map((m) => ({ label: decodeEntities(m[1]), code: decodeEntities(stripTagsFully(m[2])) }));
 
 // Run a printed client as printed: its import line is satisfied here, its URL
 // pointed at this boot; it returns the response and the values it bound.

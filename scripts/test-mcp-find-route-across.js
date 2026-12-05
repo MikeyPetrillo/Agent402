@@ -16,6 +16,7 @@ process.env.X402_INDEX_CRAWL = "off";
 process.env.X402_SYNC_ON_START = "false";
 
 import express from "express";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,7 +41,7 @@ const servedBy = new Set(["youtube video transcript", "send an sms"]);
 async function mount(externalServes) {
   const app = express();
   app.use(express.json({ limit: "1mb" }));
-  mountMcp(app, CATALOG, { baseUrl: "http://localhost", isComputePayable: () => true, taskStoreDir: join(TMP, `store-${Math.random().toString(36).slice(2)}`), ...(externalServes ? { externalServes } : {}) });
+  mountMcp(app, CATALOG, { baseUrl: "http://localhost", isComputePayable: () => true, taskStoreDir: join(TMP, `store-${randomUUID()}`), ...(externalServes ? { externalServes } : {}) });
   const server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${server.address().port}`;

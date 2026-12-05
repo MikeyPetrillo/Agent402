@@ -32,7 +32,7 @@ if (!(STD.endsWith("=") && /[+/]/.test(STD))) throw new Error("the payment under
 const cases = {
   empty: ["   ", "\t"],
   "raw-json": ['{"x402Version":2', "[1,2,3]", ' {"a":1} '],
-  "url-encoded": [encodeURIComponent(STD).replace(/^/, "") + "%3D", "eyJh%3D%3D"],
+  "url-encoded": [encodeURIComponent(STD) + "%3D", "eyJh%3D%3D"],
   "scheme-prefixed": ["Bearer abc.def", "x402 eyJhbGciOi"],
   "jwt-like": ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln", "aaa.bbb."],
   hex: ["0x" + "ab".repeat(40), "deadbeef"],

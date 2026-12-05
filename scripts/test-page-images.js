@@ -56,8 +56,8 @@ document.getElementById("post").onclick=()=>{fetch("/api/book",{method:"POST"});
 };
 const server = http.createServer((req, res) => {
   hits.push(`${req.method} ${req.url}`);
-  const html = PAGES[req.url];
-  if (html) { res.writeHead(200, { "content-type": "text/html" }); return res.end(`<!doctype html><html><body>${html()}</body></html>`); }
+  const page = Object.hasOwn(PAGES, req.url) ? PAGES[req.url] : null;
+  if (typeof page === "function") { const html = page; res.writeHead(200, { "content-type": "text/html" }); return res.end(`<!doctype html><html><body>${html()}</body></html>`); }
   if (req.url === "/moved") { res.writeHead(302, { location: "/closed/page" }); return res.end(); }
   if (req.url === "/pixel.gif") { res.writeHead(200, { "content-type": "image/gif" }); return res.end(Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64")); }
   const fixture = /^\/fixtures\/(sample-rooms\.html|sample-kitchen\.png|sample-bedroom\.png)$/.exec(req.url);
