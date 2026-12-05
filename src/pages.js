@@ -7,6 +7,7 @@ import { usdToBaseUnits } from "./base-units.js";
 import { frontDoorOneLine } from "./front-door.js";
 import { leadSentence, SUPPORT_LINE } from "./positioning.js";
 import { receiptsServed, RECEIPT_FETCH_PATH, RECEIPT_URL_HEADER, RECEIPT_HEADER } from "./receipt-signing.js";
+import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { RECEIPT_FETCH_DAYS } from "./receipt-store.js";
 import { gatewayProductSentence } from "./gateway-product-copy.js";
 import { PAYMENT_RETRY_VERBS_NOTE } from "./tool-error-fields.js";
@@ -1456,7 +1457,7 @@ export function openapiSpec(baseUrl, catalog) {
       tags: ["receipts"],
       parameters: [{ name: "key", in: "path", required: true, description: "The settlement or token the answer's head named.", schema: { type: "string", pattern: "^[A-Za-z0-9_.:-]{16,200}$" } }],
       responses: {
-        200: { description: "The receipt.", content: { "application/json": { schema: { type: "object", properties: { receipt: { type: "string" }, header: { type: "string" }, keys: { type: "string" }, verify: { type: "string" } }, required: ["receipt"] } } } },
+        200: { description: "The receipt.", content: { "application/json": { schema: { type: "object", properties: { receipt: { type: "string" }, header: { type: "string" }, keys: { type: "string" }, verify: { type: "string" }, ...(postQuantumPublished() ? { postQuantumSignature: { type: "string", description: "The receipt's second signature (ML-DSA-65), a compact JWS with a detached payload, when one was made; POST /api/receipts/verify checks it as postQuantumSignature." } } : {}) }, required: ["receipt"] } } } },
         400: { description: "key is not a settlement or token." },
         404: { description: "No receipt is kept under that key." },
         429: { description: "Too many reads from this address; retry after Retry-After seconds." },

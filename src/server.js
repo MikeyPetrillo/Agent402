@@ -971,7 +971,8 @@ import { EMBED_TOOLS } from "./tools/embed-kit.js";
 import { USAGE_TOOLS } from "./tools/usage-kit.js";
 import { AUDIT_TOOLS, setAuditReportContext } from "./tools/audit-report-kit.js";
 import { keepReceiptOnFinalOk, startReceiptStoreSweep, receiptStoreCounts, keepStreamedReceiptOnFinalOk, streamedReceiptRow, secondSignatureOf, RECEIPT_FETCH_DAYS } from "./receipt-store.js";
-import { postQuantumKeys, postQuantumVerdict } from "./receipt-post-quantum.js";
+import { postQuantumKeys, postQuantumVerdict, postQuantumStatus } from "./receipt-post-quantum.js";
+import { svmStructureWord } from "./svm-structure-check.js";
 import { FEEDBACK_TOOLS } from "./tools/feedback-kit.js";
 import { PRICE_WEBHOOK_TOOLS, setPriceWebhookCatalog } from "./tools/price-webhook-kit.js";
 // Listed only while the market data key is set (src/coin-alert-switch.js).
@@ -5317,6 +5318,16 @@ app.get("/api/gateway-status", async (req, res) => {
     backup: { status: (() => { try { return backupAlarmStatus(); } catch { return "unknown"; } })() },
     // One word, never a value: whether the private upstream-cost table loaded.
     upstreamCosts: { status: upstreamCostsStatus() },
+    // The second signature on kept receipts (src/receipt-post-quantum.js):
+    // off / verify-only / on / attention (a setting refused, the key set
+    // while receipts are not signed, or the last signing failed). The status
+    // Worker pages on attention. One word publicly; key id and counts for the operator.
+    receiptPostQuantum: (() => { try { return postQuantumStatus({ receiptSigning: receiptsServed(), full }); } catch { return { status: "unknown" }; } })(),
+    // The Solana structure check (src/svm-structure-check.js): status is the
+    // mode (off / observe / refuse); alert reads disagreed once a payment it
+    // named verified at the facilitator (the status Worker pages on it), else
+    // ok. Words publicly; the counts for the operator.
+    svmStructure: (() => { try { return svmStructureWord({ full }); } catch { return { status: "unknown" }; } })(),
     // One word, never a value: whether the private credits table
     // (src/credits-guards.js) is complete while CREDITS_SALES or MCP_OAUTH asks
     // for it: ok, or attention only while a switch is set and the table is

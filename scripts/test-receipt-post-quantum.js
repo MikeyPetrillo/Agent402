@@ -9,10 +9,17 @@
 //      (no second signature in any header), the verify route answers the kept
 //      signature, and a forged or unkept receipt is given none.
 //   3. The same server without the key: no field anywhere.
+//      The receipts guide and /openapi.json name it only while it is made.
+//   4. The status word (receiptPostQuantum on /api/gateway-status) in every
+//      state, and the key-generation script (scripts/receipt-pq-keygen.js):
+//      files the server's loader takes, modes 0600, never the private key on
+//      its output, never an overwrite.
 import "./lib/offline-stores.js";
 import "./lib/file-mode.js";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, existsSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -98,6 +105,57 @@ const rec = (over = {}) => R.buildReceiptRecord({ method: "POST", path: "/api/ha
   await ok((await P.postQuantumVerdict({ receipt: j2, receiptValid: true, kept: async () => { throw new Error("down"); } })).reason === "store_unavailable", "a store that does not answer is said so; the receipt's own verdict stands");
 }
 
+// ---- 4a. the status word, offline ----
+{
+  const word = (env, receiptSigning = true, full = false) => { P.resetPostQuantumKeys(env); return P.postQuantumStatus({ receiptSigning, full, env }); };
+  await ok(word({}).status === "off" && Object.keys(word({})).join() === "status", "no key: off, one word publicly");
+  await ok(word(PQ_ENV).status === "on", "a usable key with receipts signed: on");
+  await ok(word(PQ_ENV, false).status === "attention", "the key set while receipts are not signed (nothing to sign over): attention");
+  await ok(word({ ...PQ_ENV, RECEIPT_PQ_SIGNING_KEY: "not base64!" }).status === "attention" && word({ RECEIPT_PQ_SIGNING_KEY: PQ_ENV.RECEIPT_PQ_SIGNING_KEY }).status === "attention", "a refused setting: attention");
+  await ok(word({ RECEIPT_PQ_RETIRED_KEYS: JSON.stringify([{ kid: "pq1-test", pub: pubOf(K1) }]) }).status === "verify-only", "no signing key, earlier keys published (a rollback): verify-only");
+  const opv = word({ ...PQ_ENV, RECEIPT_PQ_SIGNING_KEY: "not base64!" }, true, true);
+  await ok(opv.reason && /one line of base64/.test(opv.reason) && !JSON.stringify(opv).includes(PQ_ENV.RECEIPT_PQ_SIGNING_KEY.slice(30, 60)), "the operator view names the reason, never the value");
+  P.resetPostQuantumKeys(PQ_ENV);
+  const jws = R.signReceipt(rec({ settlement: "0x" + "7".repeat(64) }), signer);
+  const warn = console.warn; console.warn = () => {};
+  const broken = P.signPostQuantum(jws, { kid: "pq1-test", privateKey: "not a key" });
+  console.warn = warn;
+  await ok(broken === null && P.postQuantumStatus({ receiptSigning: true, env: PQ_ENV }).status === "attention", "the last signing failed: attention");
+  await ok(P.signPostQuantum(jws) && P.postQuantumStatus({ receiptSigning: true, env: PQ_ENV }).status === "on", "the next one that signs: on again");
+  const full = P.postQuantumStatus({ receiptSigning: true, full: true, env: PQ_ENV });
+  await ok(full.kid === "pq1-test" && full.signed >= 1 && full.failed >= 1 && !/PRIVATE|BEGIN/.test(JSON.stringify(full)), "the operator view has the key id and the counts, no key");
+}
+
+// ---- 4b. the key-generation script ----
+{
+  const script = fileURLToPath(new URL("./receipt-pq-keygen.js", import.meta.url));
+  const out = join(dir, "keys", "pq-key.pem");
+  const run = (...a) => spawnSync(process.execPath, [script, ...a], { encoding: "utf8" });
+  const none = run();
+  await ok(none.status !== 0 && /usage/.test(none.stderr) && !existsSync(out), "no output path: refused, nothing written");
+  await ok(run(out, "--kid", "bad kid!").status !== 0, "a key id the loader would refuse: refused");
+  const r = run(out, "--kid", "pq9-test");
+  const pem = readFileSync(out, "utf8"), value = readFileSync(`${out}.b64`, "utf8").trim(), pubDoc = JSON.parse(readFileSync(`${out}.pub.json`, "utf8"));
+  const printed = r.stdout + r.stderr;
+  const body = pem.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+  // Node writes an ML-DSA key as its 32-byte seed, so the PEM is short: every
+  // 12-character piece of it and of the value is looked for.
+  const leaks = [body, value].flatMap((t) => Array.from({ length: Math.floor(t.length / 12) }, (_, i) => t.slice(i * 12, i * 12 + 12)));
+  await ok(r.status === 0 && leaks.length >= 15 && leaks.every((piece) => !printed.includes(piece)), `it writes the key and prints no piece of the private key or the value (${printed.split("\n")[0]})`);
+  await ok((statSync(out).mode & 0o777) === 0o600 && (statSync(`${out}.b64`).mode & 0o777) === 0o600, "the private key and the value are readable by their owner only");
+  const loaded = P.loadPostQuantumKeys({ RECEIPT_PQ_SIGNING_KEY: value, RECEIPT_PQ_SIGNING_KEY_ID: "pq9-test" });
+  await ok(loaded.signer && loaded.error === null && loaded.keys[0].pub === pubDoc.pub && pubDoc.kid === "pq9-test" && pubDoc.alg === "ML-DSA-65", "the server's loader takes the value, and the public file holds the same key");
+  const j = R.signReceipt(rec(), signer);
+  await ok(P.verifyPostQuantum(j, P.signPostQuantum(j, loaded.signer), { keys: loaded.keys }).valid, "it signs a receipt that verifies");
+  await ok(P.loadPostQuantumKeys({ RECEIPT_PQ_SIGNING_KEY: PQ_ENV.RECEIPT_PQ_SIGNING_KEY, RECEIPT_PQ_SIGNING_KEY_ID: "pq10", RECEIPT_PQ_RETIRED_KEYS: JSON.stringify([pubDoc]) }).keys.length === 2, "its public file is a RECEIPT_PQ_RETIRED_KEYS entry as written");
+  const again = run(out, "--kid", "pq9-test");
+  await ok(again.status !== 0 && /never overwritten/.test(again.stderr) && readFileSync(out, "utf8") === pem, "a second run to the same path is refused and the key is kept");
+  writeFileSync(join(dir, "keys", "only-pub.pem.pub.json"), "{}");
+  const partial = run(join(dir, "keys", "only-pub.pem"));
+  await ok(partial.status !== 0 && /only-pub\.pem\.pub\.json exists; a key file is never overwritten/.test(partial.stderr) && !existsSync(join(dir, "keys", "only-pub.pem")), "any one of the three files present: refused before a key is written");
+  P.resetPostQuantumKeys(PQ_ENV);
+}
+
 // ---- 2 and 3. the server ----
 const HASH = { method: "POST", path: "/api/hash", body: { text: "second signature" } };
 const headBytes = (res) => [...res.headers].reduce((n, [k, v]) => n + k.length + v.length + 4, 0);
@@ -130,6 +188,14 @@ for (const on of [false, true]) {
         await ok(forged.valid === true && forged.postQuantum === null && withSig.postQuantum.valid === false, "a receipt forged with the Ed25519 key is given no second signature, and another receipt's fails on it");
       }
     }
+    const gs = await (await fetch(`${rig.url}/api/gateway-status`)).json();
+    const gsOp = await (await fetch(`${rig.url}/api/gateway-status`, { headers: { "X-Operator-Token": "paid-wires-operator-token-0123456789abcdef" } })).json();
+    await ok(JSON.stringify(gs.receiptPostQuantum) === JSON.stringify({ status: on ? "on" : "off" }) && gsOp.receiptPostQuantum.kid === (on ? "pq1-test" : null) && (!on || gsOp.receiptPostQuantum.signed >= 3), `${on ? "on" : "off"}: the status word reads ${gs.receiptPostQuantum?.status}, one word publicly, the counts for the operator`);
+    const spec = await (await fetch(`${rig.url}/openapi.json`)).json();
+    const fetchProps = spec.paths?.[`${R.RECEIPT_FETCH_PATH}/{key}`]?.get?.responses?.[200]?.content?.["application/json"]?.schema?.properties || {};
+    await ok("receipt" in fetchProps && ("postQuantumSignature" in fetchProps) === on, `${on ? "on" : "off"}: the streamed receipt's answer in /openapi.json names postQuantumSignature only while the key is set`);
+    const guide = await (await fetch(`${rig.url}/guides/verify-signed-receipts`)).text();
+    await ok(/Check it offline/.test(guide) && /post-quantum/i.test(guide) === on && /ML-DSA-65/.test(guide) === on, `${on ? "on" : "off"}: the receipts guide describes the second signature only while it is made`);
     const doc = await (await fetch(`${rig.url}${R.RECEIPT_KEYS_PATH}`)).json();
     await ok(doc.keys.length === 1 && doc.keys[0].crv === "Ed25519" && !!doc.postQuantum === on, `${on ? "on" : "off"}: the published \`keys\` list holds only the Ed25519 key`);
   } finally { await rig.stop(); rig = null; }

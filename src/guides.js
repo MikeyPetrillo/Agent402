@@ -71,6 +71,7 @@ import { TTS_TIERS, VOICES as TTS_VOICES, FORMATS as TTS_FORMATS, LITE_FORMATS a
 import { STT_TIERS, MAX_AUDIO_BYTES as STT_MAX_AUDIO_BYTES, sttLongEnabled } from "./tools/stt-kit.js";
 import { articleDates } from "./page-dates.js";
 import { receiptsServed, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH, RECEIPT_TYP, RECEIPT_SSE_COMMENT, RECEIPT_URL_HEADER, RECEIPT_FETCH_PATH } from "./receipt-signing.js";
+import { postQuantumKeys } from "./receipt-post-quantum.js";
 // The reliability guide quotes the reputation record's window, thresholds and paths from the module that computes it.
 import { LEVEL_BANDS as REPUTATION_LEVEL_BANDS, WINDOW_DAYS as REPUTATION_WINDOW_DAYS, MIN_SAMPLES as REPUTATION_MIN_SAMPLES, RESPONSIVE_MS as REPUTATION_RESPONSIVE_MS, PRICE_MATCH_TOLERANCE, RECHECK_PATH as REPUTATION_RECHECK_PATH } from "./seller-reputation.js";
 import { gatewayProductSentence } from "./gateway-product-copy.js";
@@ -556,7 +557,20 @@ const sameAnswer = createHash("sha256").update(answerBytes).digest("hex") === re
 Also check that \`record.iat\` falls inside the key's \`validFrom\` and
 \`validUntil\`. An earlier key stays published after a rotation, so an old
 receipt still verifies.
+${receiptsServed() && postQuantumKeys().signer ? `
+## A second, post-quantum signature
 
+This server also signs each receipt it keeps with ML-DSA-65 (FIPS 204), beside
+the Ed25519 signature: a receipt paid from an EVM wallet (x402, or MPP on an
+EVM chain or Tempo), and every receipt a streamed answer's head points to. It
+rides in no header. \`POST ${RECEIPT_VERIFY_PATH}\` returns it as
+\`postQuantum.signature\` with its own check, and
+\`GET ${RECEIPT_FETCH_PATH}/<key>\` as \`postQuantumSignature\`. It is a
+compact JWS with a detached payload, \`<header>..<signature>\`, over
+\`<header>.<the receipt's middle part>\`; its public key is the
+\`postQuantum\` block of [${RECEIPT_KEYS_PATH}](${RECEIPT_KEYS_PATH}). The
+receipt itself and its \`valid\` verdict are the same with or without it.
+` : ""}
 ## When a paid call fails
 
 An x402 payment settles only after a successful answer, so an x402 call that answers an error is not charged and carries no receipt.
