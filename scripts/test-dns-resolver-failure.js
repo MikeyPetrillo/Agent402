@@ -18,7 +18,7 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
 const { setDnsResolveLegs, resolveHedged, resolverFailure, PUBLIC_RESOLVERS } = await import("../src/tools/dns-resolve.js");
-const { NETWORK_TOOLS } = await import("../src/tools/network-kit.js");
+const { NETWORK_TOOLS, setPropagationAsk } = await import("../src/tools/network-kit.js");
 const { toolErrorFields, faultAdvice } = await import("../src/tool-error-fields.js");
 const { dnsSourceVerdict, RUNNER_PUBLIC_RESOLVERS } = await import("./lib/upstream-outage.js");
 
@@ -99,5 +99,46 @@ setDnsResolveLegs({ host: (name, type) => Promise.reject(Object.assign(new Error
 }
 
 setDnsResolveLegs(null);
+// dns-propagation: every resolver failing is no verdict (503, uncharged), never
+// a 200 reading "consistent" over an empty set; one failing is named.
+setPropagationAsk(async () => ({ err: "ESERVFAIL", recs: [] }));
+{
+  const r = await errOf(() => tool("dns-propagation").handler({ host: "dnssec-failed.org", type: "A" }));
+  ok(r.err?.statusCode === 503 && r.err?.retryAfter > 0, `dns-propagation: every resolver SERVFAIL answers 503 with Retry-After (got ${r.err?.statusCode ?? "200 " + JSON.stringify(r.value?.consistent)})`);
+}
+setPropagationAsk(async () => ({ err: "timeout", recs: [] }));
+ok((await errOf(() => tool("dns-propagation").handler({ host: "example.com" }))).err?.statusCode === 503, "dns-propagation: every resolver timing out answers 503");
+setPropagationAsk(async (resolver) => (resolver === "9.9.9.9" ? { err: "ESERVFAIL", recs: [] } : { err: null, recs: ["192.0.2.1"] }));
+{
+  const r = await errOf(() => tool("dns-propagation").handler({ host: "example.com" }));
+  ok(r.value?.consistent === true && r.value?.answered === 3 && r.value?.unmeasured?.join() === "9.9.9.9", `dns-propagation: one resolver failing is named in unmeasured, the verdict is over the three that answered (${JSON.stringify(r.value && { c: r.value.consistent, a: r.value.answered, u: r.value.unmeasured })})`);
+}
+// Control: NXDOMAIN everywhere is an answer (consistent, no unmeasured), not a failure.
+setPropagationAsk(async () => ({ err: "ENOTFOUND", recs: [] }));
+{
+  const r = await errOf(() => tool("dns-propagation").handler({ host: "nope.example" }));
+  ok(r.value?.consistent === true && !("unmeasured" in r.value), "control: dns-propagation NXDOMAIN from every resolver is a 200 answer with nothing unmeasured");
+}
+setPropagationAsk(null);
+
+// email-deliverability: a DKIM selector lookup that failed is not "no DKIM".
+{
+  const answer = (n, t) => n.includes("_domainkey") ? Promise.reject(resolverFailure(t, n, "ESERVFAIL")) : Promise.resolve(t === "MX" ? [{ exchange: "mx.example.com", priority: 10 }] : n.startsWith("_dmarc") ? [["v=DMARC1; p=reject"]] : [["v=spf1 -all"]]);
+  setDnsResolveLegs({ host: answer, public: answer, hedgeMs: 10 });
+  const r = await errOf(() => tool("email-deliverability").handler({ domain: "example.com" }));
+  const dkim = r.value?.checks?.find((c) => c.check === "dkim");
+  ok(dkim?.status === "unknown" && r.value?.summary === "partial" && r.value?.unmeasured?.includes("dkim"), `email-deliverability: DKIM selector lookups failing read unknown and partial, not fail (${JSON.stringify(dkim)})`);
+  // Control: selectors answering NODATA is a measured "no DKIM".
+  const nodata = (n, t) => n.includes("_domainkey") ? Promise.reject(Object.assign(new Error(`query${t} ENODATA ${n}`), { code: "ENODATA" })) : answer(n, t);
+  setDnsResolveLegs({ host: nodata, public: nodata, hedgeMs: 10 });
+  const c = await errOf(() => tool("email-deliverability").handler({ domain: "example.com" }));
+  ok(c.value?.checks?.find((x) => x.check === "dkim")?.status === "fail", "control: DKIM selectors answering NODATA still read fail");
+  const all = (n, t) => Promise.reject(resolverFailure(t, n, "ESERVFAIL"));
+  setDnsResolveLegs({ host: all, public: all, hedgeMs: 10 });
+  const a = await errOf(() => tool("email-deliverability").handler({ domain: "example.com" }));
+  ok(a.err?.statusCode === 503 && a.err?.retryAfter > 0, `email-deliverability: every lookup failing answers 503, never a 200 with score 0 (got ${a.err?.statusCode ?? "200 score " + a.value?.score})`);
+  setDnsResolveLegs(null);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

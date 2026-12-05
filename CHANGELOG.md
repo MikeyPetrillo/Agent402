@@ -107,6 +107,14 @@ Gateway:
   replacement for `google/gemini-3.1-flash-lite`, at the nano price; 3.1 stays
   on every tier until Google retires it.
 
+### 2026-12-05 (DNS lookups no resolver answered)
+Tools:
+- When no resolver answers a lookup, the DNS and mail tools answer 503 with
+  Retry-After after asking public resolvers too, in place of an answer with
+  nothing in it; `dns-propagation` names a resolver that failed in
+  `unmeasured`, and `email-deliverability` reads DKIM as unknown when its
+  selector lookups failed.
+
 ## v2.26.0 - 2026-12-05
 
 ### 2026-12-05 (BNB Chain)

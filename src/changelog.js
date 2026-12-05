@@ -152,6 +152,13 @@ const ENTRIES = [
   },
   {
     date: "2026-12-05",
+    title: "DNS lookups no resolver answered",
+    items: [
+      "Tools: When no resolver answers a lookup, the DNS and mail tools answer 503 with Retry-After after asking public resolvers too, in place of an answer with nothing in it; `dns-propagation` names a resolver that failed in `unmeasured`, and `email-deliverability` reads DKIM as unknown when its selector lookups failed.",
+    ],
+  },
+  {
+    date: "2026-12-05",
     title: "BNB Chain",
     shownWhen: bnbRailEnabled,
     items: [

@@ -16,7 +16,7 @@ import { Resolver } from "node:dns";
 import { validateAgentCard, A2A_WELL_KNOWN_PATHS } from "./a2a-card.js";
 import { assertQueryableName, canonicalDnsName } from "./dns-name-filter.js";
 import { dnsLookup, SUPPORTED as DNS_RECORD_TYPES } from "./dns.js";
-import { resolveHedged, isResolverFailure, dnsUnavailableError } from "./dns-resolve.js";
+import { resolveHedged, isResolverFailure, dnsUnavailableError, queryWord } from "./dns-resolve.js";
 import { markEndsAtCeiling } from "../run-ceiling.js";
 import { markResaleCleared } from "../resale-terms.js";
 
@@ -82,6 +82,25 @@ async function resolveType(host, type, timeoutMs = 4000) {
     return { records: [], error: e.code || e.message, ...(isResolverFailure(e) ? { failure: e } : {}) };
   }
 }
+
+// dns-propagation's one question to one named resolver: { err, recs }, never a
+// throw. A seam so the offline suite can make every resolver fail
+// (scripts/test-dns-resolver-failure.js).
+const askOneResolver = (resolver, host, type) => {
+  const r = new Resolver();
+  r.setServers([resolver]);
+  // node's class-based Resolver still returns callback-based fns by
+  // default — wrap one call manually.
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({ err: "timeout", recs: [] }), 4000);
+    r.resolve(host, type, (err, recs) => {
+      clearTimeout(timer);
+      resolve({ err: err ? (err.code || err.message) : null, recs: recs || [] });
+    });
+  });
+};
+let propagationAsk = askOneResolver;
+export function setPropagationAsk(fn) { propagationAsk = fn || askOneResolver; }
 
 // The error for a lookup a tool needed and could not make: the shared 503 when
 // no resolver answered, else a 502 naming the code.
@@ -408,6 +427,10 @@ export const NETWORK_TOOLS = [
     route: "POST /api/dns-propagation",
     name: "DNS propagation check",
     slug: "dns-propagation",
+    // The zone its published example looks up: a sweep excuses a lookup no
+    // resolver answered only when the runner's own read of the same query
+    // fails too (scripts/lib/upstream-outage.js dnsSourceVerdict).
+    upstreamDns: ["google.com"],
     category: "network",
     price: "$0.001",
     description:
@@ -452,28 +475,28 @@ export const NETWORK_TOOLS = [
       ];
       const results = await Promise.all(
         RESOLVERS.map(async ({ resolver, name }) => {
-          const r = new Resolver();
-          r.setServers([resolver]);
-          // node's class-based Resolver still returns callback-based fns by
-          // default — wrap one call manually.
-          const records = await new Promise((resolve) => {
-            const timer = setTimeout(() => resolve({ err: "timeout", recs: [] }), 4000);
-            r.resolve(host, type, (err, recs) => {
-              clearTimeout(timer);
-              resolve({ err: err ? (err.code || err.message) : null, recs: recs || [] });
-            });
-          });
+          const records = await propagationAsk(resolver, host, type);
           const recs = type === "TXT" ? joinTxtRecords(records.recs) : records.recs;
           return { resolver, name, records: recs, count: recs.length, ...(records.err && records.err !== "ENODATA" && records.err !== "ENOTFOUND" ? { error: records.err } : {}) };
         })
       );
-      // Consistency: every resolver returned the same (order-insensitive) set.
+      // A resolver that failed (SERVFAIL, refused, timed out) measured nothing.
+      // When none answered there is no verdict to sell: the shared 503 with
+      // Retry-After, never a 200 reading "consistent" over an empty set.
+      const failed = results.filter((r) => r.error);
+      if (failed.length === results.length) {
+        const code = failed[0].error === "timeout" ? "ETIMEOUT" : failed[0].error;
+        throw dnsUnavailableError(host, Object.assign(new Error(`${queryWord(type)} ${code} ${host}`), { code }));
+      }
+      // Consistency: every resolver that answered returned the same
+      // (order-insensitive) set; the ones that failed are named in unmeasured.
       const fingerprint = (recs) => JSON.stringify([...recs].map((r) => (typeof r === "object" ? JSON.stringify(r) : String(r))).sort());
       const fingerprints = new Set(results.filter((r) => !r.error).map((r) => fingerprint(r.records)));
       return {
         host,
         type,
         consistent: fingerprints.size <= 1,
+        ...(failed.length ? { answered: results.length - failed.length, unmeasured: failed.map((r) => r.resolver) } : {}),
         resolvers: results,
         queriedAt: new Date().toISOString(),
       };
@@ -773,6 +796,9 @@ export const NETWORK_TOOLS = [
     route: "POST /api/email-deliverability",
     name: "Email deliverability check",
     slug: "email-deliverability",
+    // The zone its published example looks up (scripts/lib/upstream-outage.js
+    // dnsSourceVerdict): every lookup failing is the shared 503.
+    upstreamDns: ["google.com"],
     category: "network",
     price: "$0.002",
     description:
@@ -868,6 +894,12 @@ export const NETWORK_TOOLS = [
         const best = foundDkim.find((d) => d.valid);
         checks.push({ check: "dkim", status: "pass", detail: `Found DKIM at selector ${best.selector} (${best.bits ? `${best.bits}-bit ${best.keyType.toUpperCase()}` : best.keyType})` });
       } else if (foundDkim.length) { score += 10; checks.push({ check: "dkim", status: "warn", detail: `DKIM found but ${foundDkim[0].revoked ? "revoked" : "weak key"}` }); }
+      else if (dkimResults.some((r) => r.error)) {
+        // A selector whose lookup failed may hold the key: with none found, DKIM
+        // was not measured, never "no DKIM" (the leg SPF, DMARC and MX follow).
+        const errs = [...new Set(dkimResults.filter((r) => r.error).map((r) => r.error))];
+        checks.push({ check: "dkim", status: "unknown", detail: `DKIM not measured: ${dkimResults.filter((r) => r.error).length} of ${selectors.length} selector lookups failed (${errs.join(", ")})` });
+      }
       else checks.push({ check: "dkim", status: "fail", detail: `No DKIM at probed selectors (${selectors.length} tried${mxProvider ? `, including ${mxProvider.provider}'s own ${mxProvider.selectors.join("/")}` : ""})` });
       if (mxHosts.length) { score += 25; checks.push({ check: "mx", status: "pass", detail: `${mxHosts.length} MX record${mxHosts.length === 1 ? "" : "s"} configured` }); }
       else if (mxRecs.error) checks.push({ check: "mx", status: "unknown", detail: `MX not measured: DNS lookup failed (${mxRecs.error})` });
@@ -881,6 +913,13 @@ export const NETWORK_TOOLS = [
       // says unknown, the leg carries its lookupError, and the summary refuses to
       // grade a partial reading.
       const unmeasured = checks.filter((c) => c.status === "unknown").map((c) => c.check);
+      // Every lookup the tool made failed: nothing about the domain was
+      // observed, so there is no reading to sell (the shared 503, uncharged).
+      const lookups = [mxRecs, spfTxt, dmarcTxt, ...dkimResults];
+      if (lookups.every((r) => r.error)) {
+        const f = lookups.find((r) => r.failure);
+        throw f ? lookupFailed(domain, f) : bad(`DNS lookup failed for ${domain}: ${mxRecs.error}`, 502);
+      }
       const summary = unmeasured.length ? "partial" : score >= 90 ? "good" : score >= 60 ? "warn" : "fail";
       return {
         domain,

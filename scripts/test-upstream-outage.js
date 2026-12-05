@@ -713,7 +713,7 @@ try {
     ok(declaresUpstreamDns("asn-info") && asnZones.has("origin.asn.cymru.com") && asnZones.has("asn.cymru.com"), `(dns) asn-info declares the DNS zone it reads (${[...asnZones]})`);
     const asnHosts = upstreamHostsForSlug("asn-info");
     ok(![...asnZones].some((z) => asnHosts.has(z)) && !upstreamHostsForSlug("cert-transparency").has("asn.cymru.com"), "(dns) a declared DNS name is never read as an HTTP host, the tool's own or its kit's");
-    ok(upstreamDnsForSlug("cert-transparency").size === 0 && upstreamDnsForSlug("dns-propagation").size === 0, "(dns) a tool that declares no DNS source has none");
+    ok(upstreamDnsForSlug("cert-transparency").size === 0 && upstreamDnsForSlug("a2a-card-fetch").size === 0, "(dns) a tool that declares no DNS source has none");
     // The strict sweep grades asn-info's own answer by the same rule.
     const { sourceRefusalGrade } = await import("./test-non-metered-examples.js");
     const asn = { slug: "asn-info", method: "post", path: "/api/asn-info" };
