@@ -110,6 +110,7 @@ const ENTRIES = [
     title: "Paying in sats",
     shownWhen: lightningAnyEnabled,
     items: [
+      "Payments: On a server with Lightning payments on, one 402's Lightning wires carry one invoice, and one payment buys one answer whichever wire it is sent on.",
       "Site: On a server with Lightning payments on, /how-to-pay shows each Lightning wire that is on (what its 402 carries, a client to copy, and how a failed run is claimed back in sats), and /llms-full.txt carries the same; the wiki has a Lightning page.",
     ],
   },
@@ -122,6 +123,30 @@ const ENTRIES = [
       "Tools: While pages are left, `site-crawl` answers a `cursor` that the next call continues from, at the same price per call.",
       "Packages: agent402-client 0.14.0 takes `maxTotalUsd`, a spending limit for one job, prices a list of calls with `estimate` and returns the running total with `callWithSpend`.",
       "Packages: agent402-mcp 0.21.0 ends each delivered paid answer with what the session has spent, and `payment.info` prices a list of calls without paying.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Questions about photos",
+    items: [
+      "Tools: New: `POST /api/image-describe` asks one question of a photo, or of up to 10 at once, and answers each with a confidence and a short reason; \"can't tell\" is an answer when the picture does not show enough. Model-backed.",
+      "Tools: New: `POST /api/page-images` lists every image a public page shows, sliders and lightbox galleries included, each with its largest URL, alt text and size where known.",
+      "Tools: New skill pack `room-types`: one row per room or unit type on a hotel or rental page, in the page's own words, and one question answered from its photos. Model-backed.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Smaller 402 headers",
+    items: [
+      "Payments: An MPP evm challenge carries only the accept fields its request does not already state, and is not offered for a Circle Gateway batched accept, which an MPP evm credential cannot pay; the builder-code and payment-identifier declarations carry a one-line schema. A 402 with every payment wire on stays inside a Node client's header limit.",
+      "Site: A browser opening `/aws` is sent to its setup page, `/aws/start`; a paid call and a machine client are answered as before.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Gemini 3.5 Flash Lite on nano",
+    items: [
+      "Gateway: The nano chat tier also serves `google/gemini-3.5-flash-lite`, Google's named replacement for `google/gemini-3.1-flash-lite`, at the nano price; 3.1 stays on every tier until Google retires it.",
     ],
   },
   {
