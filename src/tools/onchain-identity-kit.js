@@ -20,7 +20,7 @@
 //
 // Covered by scripts/test-onchain-identity-kit.js (offline + opt-in live).
 
-import { relaysStrangersText } from "./provenance.js";
+import { relaysStrangersText, shownLink } from "./provenance.js";
 import { creditAnswers, EAS_ATTRIBUTION } from "../data-attribution.js";
 import { sourceField } from "./source-field.js";
 import { redactSecrets } from "./redact.js";
@@ -150,7 +150,7 @@ async function ensBulkResolve({ addresses } = {}) {
           address: addr,
           name: r.value.name ?? null,
           displayName: r.value.displayName ?? null,
-          avatar: r.value.avatar ?? null,
+          avatar: shownLink(r.value.avatar),
         });
       } else {
         firstFailure ??= r.reason;

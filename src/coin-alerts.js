@@ -36,7 +36,7 @@ import { leased } from "./state-db.js";
 import { contained } from "./contained-turn.js";
 import { createPriceWebhooks, bodyOf, emptyBody, liveAt, maxSubscriptions } from "./price-webhooks.js";
 import { cgGet, knownIdGate } from "./tools/crypto-markets-kit.js";
-import { cgScoped, cgNoteUnknownId, cgDayCaps } from "./tools/coingecko-rate.js";
+import { cgScoped, cgNoteUnknownId, cgDayCaps, cgReserveUnconfirmed } from "./tools/coingecko-rate.js";
 import { COINGECKO_CREDIT } from "./data-attribution.js";
 import { COIN_ALERT_DAYS, coinAlertsRun } from "./coin-alert-switch.js";
 
@@ -98,6 +98,19 @@ export function parseAlert(input) {
 
 const watchedIn = (body, t) => Object.values(body.subs).filter((s) => liveAt(s, t) && !s.fired);
 
+// Coins this process has read a price for, and those the source had none for:
+// a refused call pays for no read, so a repeat of one is answered from here, and
+// a coin not read yet takes a place in the reads unpaid calls may hold.
+const seen = new Map(); // coin -> { priced, until }
+const SEEN_MAX = 5_000, UNPRICED_MS = 60 * 60_000;
+const remember = (coin, priced, t) => {
+  seen.delete(coin);
+  seen.set(coin, { priced, until: t + (priced ? DAY_MS : UNPRICED_MS) });
+  if (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value);
+};
+export const __resetSeenCoins = () => seen.clear();
+const noPrice = (coin) => bad(`The market source has no current price for "${coin}", so it cannot be watched`, 422);
+
 const kindOf = ({ now, read }) => Object.freeze({
   log: "coin-alerts", one: "coin price alert", many: "coin price alerts", prefix: "ca",
   event: EVENT_CROSSED, unsubscribePath: CANCEL_PATH, renews: false, once: true,
@@ -105,13 +118,18 @@ const kindOf = ({ now, read }) => Object.freeze({
   fields: parseAlert,
   prepare: async ({ coin, level }) => {
     await knownIdGate("coin", coin);
+    const was = seen.get(coin), t = now();
+    const known = was && was.until > t ? was : null;
+    if (known && !known.priced) throw noPrice(coin);
+    if (!known && !(await cgReserveUnconfirmed(t))) throw bad("Too many coins are being looked up for the first time, so this alert was not made. Retry later.", 503, { retryAfter: 600, charged: false });
     const prices = await read([...new Set([CONTROL_COIN, coin])]);
     // An answer without the control coin says nothing about this one: a coin is
     // called unknown (which every crypto tool remembers) only beside it.
     if (!prices || !Object.hasOwn(prices, CONTROL_COIN)) throw bad("The market source gave no prices, so this alert was not made. Retry shortly.", 503, { retryAfter: 60, charged: false });
     if (!Object.hasOwn(prices, coin)) { cgNoteUnknownId("coin", coin); throw bad(`"${coin}" is not a coin id the market source lists`, 422, { unknownId: true }); }
     const usd = usableUsd(prices, coin, now());
-    if (usd === null) throw bad(`The market source has no current price for "${coin}", so it cannot be watched`, 422);
+    remember(coin, usd !== null, now());
+    if (usd === null) throw noPrice(coin);
     return { above: usd >= level };
   },
   shown: (sub) => ({ coin: sub.coin, level: sub.level, currency: "usd" }),
