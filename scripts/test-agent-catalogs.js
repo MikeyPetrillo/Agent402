@@ -115,6 +115,14 @@ try {
     }
     ok(seen > 100 && bare.length === 0 && linked === seen, `every /api/find row says what the tool answers and links its full operation (${seen} rows; without: ${bare.slice(0, 5).join(", ") || "none"})`);
     ok(wide.length === 0 && unknown.length === 0, `its schema and sample stay in their budgets and name only fields /openapi.json names (${[...wide, ...unknown].slice(0, 5).join(", ") || "all"})`);
+    // A tool's optional output fields are a map of name to typed schema
+    // (discovery.output.optional); a list of names was read as fields "0", "1"
+    // on /api/find and as nothing on /openapi.json.
+    const { readdirSync, readFileSync, statSync } = await import("node:fs");
+    const listed = [];
+    const walk = (dir) => { for (const n of readdirSync(dir)) { const f = `${dir}/${n}`; if (statSync(f).isDirectory()) walk(f); else if (f.endsWith(".js") && /\boptional:\s*\[/.test(readFileSync(f, "utf8"))) listed.push(f.slice(f.indexOf("src/"))); } };
+    walk(new URL("../src", import.meta.url).pathname);
+    ok(listed.length === 0, `every declared optional output is a typed map, never a list of names (${listed.join(", ") || "all"})`);
   }
 
   // Markdown catalogs.

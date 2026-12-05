@@ -125,7 +125,7 @@ function addRequiredForRoute(path, example, schema) {
  *  schema's properties. Never required: they are present only on some answers
  *  (a transcript cut at its tier's cap, say), so no example shows them. */
 export function withOptionalOutput(schema, optional) {
-  if (!optional || typeof optional !== "object" || schema?.type !== "object" || !schema.properties) return schema;
+  if (!optional || typeof optional !== "object" || Array.isArray(optional) || schema?.type !== "object" || !schema.properties) return schema;
   const properties = { ...schema.properties };
   for (const [k, v] of Object.entries(optional)) if (!(k in properties) && v && typeof v === "object") properties[k] = v;
   return { ...schema, properties };
@@ -155,7 +155,7 @@ export function boundedResponseSchemaFor(path, example, maxBytes = 1500, optiona
   if (example === null || example === undefined) return null;
   const fits = (s) => JSON.stringify(s).length <= maxBytes;
   let typedOptional = null;
-  if (optional && typeof optional === "object") {
+  if (optional && typeof optional === "object" && !Array.isArray(optional)) {
     typedOptional = {};
     for (const [k, v] of Object.entries(optional)) {
       typedOptional[k] = v && typeof v === "object" && v.type ? { type: v.type } : {};

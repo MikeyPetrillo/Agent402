@@ -353,7 +353,7 @@ export const PAGE_IMAGES_TOOL = {
         imagesPartial: { returned: 1, matched: 1, complete: true, truncated: false },
         gallery: { controls: 1, clicks: 3, stopped: "no new images" }, notReached: [], complete: true, untrustedContent: true,
       },
-      optional: ["text"],
+      optional: { text: { type: "string", description: "The page's visible text, headings marked with #: present when includeText is true" } },
     },
   },
   handler: async (input, ctx) => {
