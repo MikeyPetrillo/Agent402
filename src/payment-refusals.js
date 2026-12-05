@@ -13,7 +13,11 @@
 // requirements); an address read from a payment that did not verify is
 // whatever the caller typed, so it is never stored (null). An EVM payer is
 // kept lowercased; a base58, Stellar or Algorand payer exactly as verified.
-// No request body, signature, IP address or User-Agent is kept.
+// No request body, signature, IP address or User-Agent is kept. An x402
+// header that could not be read (reason malformed-header) adds its coarse
+// shape: `headerShape`, a word from a closed set (raw-json, base64url, hex,
+// jwt-like, url-encoded and so on), and `headerLength`, a length band
+// (src/payment-header-shape.js); never the header or any part of it.
 //
 // WHICH REFUSALS. A request to a paid route (the catalog routes, through a
 // finish hook src/server.js registers before every payment gate, and /ref and
@@ -56,6 +60,7 @@ import { stateDbEnabled, stateDbSchema, stateQuery } from "./state-db.js";
 import { verifiedPayerOf } from "./verified-payment.js";
 import { paymentRefusalMarkOf } from "./refusal-mark.js";
 import { x402PaymentNetwork } from "./payment-attempt.js";
+import { paymentHeaderShape, HEADER_SHAPES, HEADER_LENGTH_BANDS } from "./payment-header-shape.js";
 
 export const PAYMENT_REFUSALS_COLLECTION = "payment-refusals";
 export const PAYMENT_REFUSAL_RETENTION_DAYS = 90;
@@ -104,7 +109,12 @@ const pending = new Map();   // id -> { row, delta, byReason }
 let flushTimer = null;
 let flushing = null;
 
-function rowKeyOf(r) { return JSON.stringify([r.payer, r.reason, r.slug, r.routeClass, r.rail, r.network, r.status]); }
+// A row without a header shape keeps the key it always had, so ids written
+// before the shape fields existed still add up.
+function rowKeyOf(r) {
+  const base = [r.payer, r.reason, r.slug, r.routeClass, r.rail, r.network, r.status];
+  return JSON.stringify(r.headerShape ? [...base, r.headerShape, r.headerLength] : base);
+}
 function idOf(day, r) { return `${day}:${createHash("sha256").update(rowKeyOf(r)).digest("hex").slice(0, 24)}`; }
 
 function addPending(row, n, reason) {
@@ -130,7 +140,7 @@ function addPending(row, n, reason) {
  * verification proved (callers pass verifiedPayerOf), else null. Synchronous;
  * never throws. Returns the row id counted, or null.
  */
-export function recordPaymentRefusal({ slug = null, routeClass = "direct", rail = null, network = null, reason = null, status = 402, amountUsd = null, payer = null } = {}, { now = Date.now() } = {}) {
+export function recordPaymentRefusal({ slug = null, routeClass = "direct", rail = null, network = null, reason = null, status = 402, amountUsd = null, payer = null, headerShape = null, headerLength = null } = {}, { now = Date.now() } = {}) {
   try {
     const day = utcDay(now);
     if (day !== today) { today = day; dayRows.clear(); }
@@ -145,6 +155,11 @@ export function recordPaymentRefusal({ slug = null, routeClass = "direct", rail 
       network: typeof network === "string" && (CAIP2.test(network) || MPP_METHODS.has(network)) ? network : null,
       status: Number.isInteger(st) && st >= 400 && st <= 599 ? st : 402,
     };
+    // Only words from the closed sets; anything else is not kept.
+    if (HEADER_SHAPES.includes(headerShape)) {
+      r.headerShape = headerShape;
+      r.headerLength = HEADER_LENGTH_BANDS.includes(headerLength) ? headerLength : null;
+    }
     counts.recorded++;
     const id = idOf(day, r);
     let row = dayRows.get(id);
@@ -200,6 +215,7 @@ function receiptCodeOf(res) {
     return codeOf(JSON.parse(Buffer.from(h, "base64").toString("utf8"))?.errorReason);
   } catch { return null; }
 }
+const asSentOf = (req) => { try { return req && Object.hasOwn(req, "__paymentHeaderAsSent") && typeof req.__paymentHeaderAsSent === "string" ? req.__paymentHeaderAsSent : ""; } catch { return ""; } };
 const header = (req, n) => { try { return String(req?.headers?.[n] || ""); } catch { return ""; } };
 /** The rail and network a request's credential names (an x402 network only
  *  when it is one this server sells on). */
@@ -214,6 +230,9 @@ export function refusalRailOf(req) {
   }
   const x = header(req, "payment-signature") || header(req, "x-payment");
   if (x) return { rail: "x402", network: x402PaymentNetwork(x) };
+  // An x402 header that did not decode was removed at intake
+  // (src/payment-header.js); the value as sent stays on the request.
+  if (asSentOf(req)) return { rail: "x402", network: null };
   return { rail: null, network: null };
 }
 
@@ -235,7 +254,10 @@ export function refusalOfResponse(req, res, { hadCredential, slug = null, routeC
     // yields to the settle receipt's code, then to the body's.
     const set = codeOf(req && Object.hasOwn(req, "__paymentRejectReason") ? req.__paymentRejectReason : null);
     const reason = mark || (set && set !== "unclassified" ? set : null) || receiptCodeOf(res) || (res && Object.hasOwn(res, BODY_CODE) ? res[BODY_CODE] : null) || set || "unclassified";
-    return { slug, routeClass, rail, network, reason, status, amountUsd, payer: verifiedPayerOf(req) };
+    // The coarse shape of a header that could not be read, never the header.
+    const asSent = rail === "x402" ? asSentOf(req) : "";
+    const shape = asSent ? paymentHeaderShape(asSent) : null;
+    return { slug, routeClass, rail, network, reason, status, amountUsd, payer: verifiedPayerOf(req), ...(shape ? { headerShape: shape.shape, headerLength: shape.lengthBand } : {}) };
   } catch { return null; }
 }
 

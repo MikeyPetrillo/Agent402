@@ -473,9 +473,10 @@ for (const [name, over, detail] of failCases) {
     assert.ok(ALARMS.length > MAX_ISSUE_WRITES, "the scenario must exceed the write cap");
     assert.deepEqual(out.alarms.opened, ["Scheduled check needs review: buyer-wallet"], "the open goes first");
     // One write's room is the closed-issue read a run takes before it opens
-    // (reopen window), one is the second author's open-issue list read.
-    assert.equal(out.alarms.closed.length, MAX_ISSUE_WRITES - 3, "closes fill the rest of the cap");
-    assert.equal(out.alarms.deferred.length, ALARMS.length - MAX_ISSUE_WRITES + 2, "the remainder waits for the next run");
+    // (reopen window), one the fresh open-issue read before a create, one the
+    // second author's open-issue list read.
+    assert.equal(out.alarms.closed.length, MAX_ISSUE_WRITES - 4, "closes fill the rest of the cap");
+    assert.equal(out.alarms.deferred.length, ALARMS.length - MAX_ISSUE_WRITES + 3, "the remainder waits for the next run");
     assert.ok(calls <= 40, `${calls} subrequests`);
   });
   // The README states the figure this scenario measures; a change that moves
@@ -682,6 +683,87 @@ for (const [name, over, detail] of failCases) {
     const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(low, low) });
     assert.deepEqual(r.reopened, [BUYER], "its own closed issue is reopened, not a new number filed");
     assert.equal(created.length, 0);
+  });
+
+  // A workflow opened or reopened the check's issue after this run read its
+  // open list (2026-12-05: a reopen, then a second issue 17 s later). The run
+  // reads the open issues again before it files, and comments on that one.
+  const staleListGh = ({ later = [], freshStatus = 200 } = {}) => {
+    created = []; closed = []; comments = []; calls = []; patched = [];
+    let listReads = 0;
+    globalThis.fetch = async (url, init = {}) => {
+      const u = new URL(String(url)); const m = (init.method || "GET").toUpperCase();
+      calls.push(`${m} ${u.pathname}${u.search}`);
+      if (u.pathname === "/user") return Response.json({ login: "probe-bot" });
+      if (m === "GET" && /\/issues$/.test(u.pathname) && u.searchParams.get("state") === "closed") return Response.json([]);
+      if (m === "GET" && /\/issues$/.test(u.pathname) && u.searchParams.get("state") === "open") {
+        // The run's list reads (per author) see nothing; the fresh read sees what changed since.
+        if (u.searchParams.get("creator")) { listReads++; return Response.json([]); }
+        return freshStatus === 200 ? Response.json(later) : new Response("{}", { status: freshStatus });
+      }
+      if (m === "POST" && /\/issues$/.test(u.pathname)) { created.push(JSON.parse(init.body)); return new Response("{}", { status: 201 }); }
+      if (m === "POST" && /\/comments$/.test(u.pathname)) { comments.push({ number: Number(u.pathname.split("/").slice(-2)[0]), ...JSON.parse(init.body) }); return new Response("{}", { status: 201 }); }
+      if (m === "PATCH") { patched.push(JSON.parse(init.body)); return new Response("{}", { status: 200 }); }
+      return new Response("{}", { status: 200 });
+    };
+    return () => listReads;
+  };
+  await acheck("an issue a workflow reopened after the run read its list gets one comment, not a second issue", async () => {
+    const { neutralIssueComment, NEUTRAL_ISSUE_TEXT } = await import("../workers/status-probe/src/index.js");
+    staleListGh({ later: [{ number: 2117, title: BUYER, state: "open", user: { login: "github-actions[bot]" } }] });
+    const low = withGateway({ upstreamBuyer: { status: "low", trend: "ok" } });
+    const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(low, low) });
+    assert.equal(created.length, 0, `created: ${JSON.stringify(created)}`);
+    assert.deepEqual(comments.map((c) => c.number), [2117], "the comment goes on the issue now open");
+    assert.ok(comments[0].body.startsWith(NEUTRAL_ISSUE_TEXT) && /^A scheduled check reported a result that needs review\. Observed again by the status probe at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z, confirmed by a second reading\.$/.test(comments[0].body), `the comment is the fixed text (${comments[0].body})`);
+    assert.equal(comments[0].body, neutralIssueComment(comments[0].body.match(/at (\S+Z),/)[1]));
+    assert.deepEqual(r.opened, []); assert.deepEqual(r.commented, [BUYER]);
+    const fresh = calls.filter((c) => c.startsWith("GET /repos/") && c.includes("state=open") && !c.includes("creator="));
+    assert.equal(fresh.length, 1, `one fresh read: ${calls}`);
+    assert.match(fresh[0], /sort=updated/); assert.match(fresh[0], /since=/);
+  });
+  await acheck("the fresh read finds the check's issue under a previous title, and the Worker's own account's issue too", async () => {
+    staleListGh({ later: [{ number: 2200, title: OLD_BUYER, state: "open", user: { login: "probe-bot" } }] });
+    const low = withGateway({ upstreamBuyer: { status: "low", trend: "ok" } });
+    await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(low, low) });
+    assert.equal(created.length, 0);
+    assert.deepEqual(comments.map((c) => c.number), [2200]);
+  });
+  await acheck("controls: a stranger's issue, another check's issue, a pull request or an unreadable fresh read still files the new issue", async () => {
+    const low = withGateway({ upstreamBuyer: { status: "low", trend: "ok" } });
+    for (const later of [
+      [{ number: 3001, title: BUYER, state: "open", user: { login: "someone-else" } }],
+      [{ number: 3002, title: "Scheduled check needs review: analytics-store", state: "open", user: { login: "github-actions[bot]" } }],
+      [{ number: 3003, title: BUYER, state: "open", user: { login: "github-actions[bot]" }, pull_request: {} }],
+      [],
+    ]) {
+      staleListGh({ later });
+      const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(low, low) });
+      assert.equal(comments.length, 0, `no comment for ${JSON.stringify(later)}`);
+      assert.deepEqual(created.map((c) => c.title), [BUYER], `filed for ${JSON.stringify(later)}`);
+      assert.deepEqual(r.opened, [BUYER]);
+    }
+    staleListGh({ freshStatus: 502 });
+    const r = await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(low, low) });
+    assert.deepEqual(created.map((c) => c.title), [BUYER], "an unreadable fresh read files the new issue");
+    assert.deepEqual(r.opened, [BUYER]);
+  });
+  await acheck("no fresh read when nothing opens, and none when the check's issue is already in the list", async () => {
+    staleListGh();
+    await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(HEALTHY) });
+    assert.ok(!calls.some((c) => c.includes("sort=updated")), `calls: ${calls}`);
+    mkGh([{ number: 77, title: BUYER }]);
+    const low = withGateway({ upstreamBuyer: { status: "low", trend: "ok" } });
+    await syncAlarms(ENV, { ...nosleep, fetchStatus: feed(low, low) });
+    assert.ok(!calls.some((c) => c.includes("sort=updated")) && comments.length === 0 && created.length === 0, `calls: ${calls}`);
+  });
+  await acheck("the outage alarm reads again before it files, and comments on the issue a workflow opened", async () => {
+    const { syncOutage, DOWN_TITLE } = await import("../workers/status-probe/src/index.js");
+    staleListGh({ later: [{ number: 2300, title: DOWN_TITLE, state: "open", user: { login: "github-actions[bot]" } }] });
+    const o = await syncOutage(ENV, { apiFailed: true, sleep: async () => {}, confirmDelayMs: 0, healthRead: async () => false });
+    assert.equal(o.action, "commented");
+    assert.equal(created.length, 0);
+    assert.deepEqual(comments.map((c) => c.number), [2300]);
   });
 
   await acheck("an issue another account opened under an alarm title is not an alarm: never closed, never suppresses a page", async () => {
@@ -1020,10 +1102,11 @@ for (const [name, over, detail] of failCases) {
     const allOpen = titles.filter((t) => t !== "Scheduled check needs review: buyer-wallet").map((title, i) => ({ number: i + 1, title }));
     const everythingHealthy = { gateway: { ...HEALTHY_GATEWAY, upstreamBuyer: { status: "low", trend: "ok" }, tweetQueue: { status: "ok" }, circlePending: { status: "ok" }, gatewayPending: { status: "ok" }, lateSettlements: { status: "ok" }, chargedFailures: { status: "ok" }, refundsOwed: { status: "ok" }, ledgerDeadLetter: { status: "none" }, redisPersistence: { status: "on" }, backup: { status: "ok" }, outboundDestinations: { status: "new" }, upstreamBuyerSvm: { status: "ok" }, stellarFacilitator: { status: "ok" }, upstreamBudgets: { status: "ok" }, upstreamHardCaps: { status: "ok" }, xDataSpend: { status: "ok" }, routerSpendWindow: { status: "ok" }, gatewayBalance: { status: "ok" }, sharedLimits: { status: "on", alert: "ok" }, replayStore: { status: "ok", alert: "ok" }, jevSpend: { status: "ok" }, externalSpendGlobal: { status: "ok" }, solanaHistory: { status: "publics" }, evmLogs: { status: "publics" }, speechUpstream: { status: "ok" }, firstCallAllowance: { status: "on" }, xSearchAuthors: { status: "ok" }, mppSubscriptions: { status: "off" }, openMeteo: { status: "ok" }, crawlParse: { status: "ok" }, referralSettlement: { status: "ok" }, coverageReads: { status: "ok", alert: "ok" }, stateDb: { status: "on" }, sanctions: { status: "ok" }, sanctionsScreen: { status: "fresh" }, email: { status: "ok" }, upstreamCosts: { status: "ok" }, mppReconcile: { status: "ok", window7d: "ok", chargedFailedStatus: "ok", run: "ok" }, toolFailures: { status: "ok" }, upstreamHealth: { status: "ok" }, facilitatorFunds: { status: "ok" }, toolAnswers: { status: "ok" }, containedTurns: { status: "ok" }, brokenListings: { status: "ok" }, topBuyerFailures: { status: "ok" }, onchainSqlBusy: { status: "ok" }, buyerRefusals: { status: "ok" }, settleFailures: { status: "ok" }, unsettledReports: { status: "ok" }, robinhoodSettler: { status: "ok" }, cashcatQuote: { status: "off" }, lightning: { status: "ok" }, lightningRate: { status: "fresh" }, lightningBalance: { status: "ok" }, subscriptionRenewals: { status: "ok" }, directUpstream: { status: "ok" }, directUpstreamSpend: { status: "ok" }, directUpstreamBalance: { status: "ok" }, creditsRefunds: { status: "ok" }, creditsGuards: { status: "ok" }, cdnOrigin: { status: "ok" }, sanctionsReport: { status: "clear" }, childSafetyReport: { status: "clear" }, unclaimedReport: { status: "ok" }, upstreamCaps: "ok", stockTokenHistory: { status: "ok" } }, status: HEALTHY_STATUS };
     mkGh(allOpen);
-    const r1 = await syncAlarms(ENV, { ...nosleep, maxWrites: 4, probe: { paywallObserved: true }, fetchStatus: feed(everythingHealthy, everythingHealthy) });
+    const r1 = await syncAlarms(ENV, { ...nosleep, maxWrites: 5, probe: { paywallObserved: true }, fetchStatus: feed(everythingHealthy, everythingHealthy) });
     assert.deepEqual(r1.opened, ["Scheduled check needs review: buyer-wallet"]);
     // The closed-issue read the open needs (reopen window) takes one write's
-    // room, and the second author's open-issue list read another.
+    // room, the fresh open-issue read before a create another, and the second
+    // author's open-issue list read a third.
     assert.equal(r1.closed.length, 1);
     assert.equal(created.length + closed.length, 2, "no more than the cap, the closed-issue and list reads counted");
     assert.equal(r1.deferred.length, allOpen.length - 1);
