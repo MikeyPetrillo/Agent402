@@ -2,7 +2,7 @@
 
 > **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Lightning rides on both, and on L402.
 
-Agent402 can take bitcoin over Lightning on three wires. Each one has its own switch and is off by default on a self-hosted server; a server offers a wire only while its switch is on, so a 402 with no Lightning option means that server does not take it for that call.
+On a server that turns them on, Agent402 takes bitcoin over Lightning on three wires. Each one has its own switch and is off by default; a server offers a wire only while its switch is on, so a 402 with no Lightning option means that server does not take it for that call.
 
 | Wire | Switch | Spec |
 |---|---|---|
@@ -10,7 +10,9 @@ Agent402 can take bitcoin over Lightning on three wires. Each one has its own sw
 | x402 `exact` on `lnbtc` | `X402_LNBTC=on` (Lightning mainnet only) | the x402 `exact` scheme for `lnbtc` |
 | L402 | `L402=on` | L402 (the earlier `LSAT` name is read the same way) |
 
-All three need the same wallet service, network, challenge secret and state database; the settings are under `LIGHTNING` in [[Configuration]]. Whether a server offers the MPP method is in [`/.well-known/x402`](https://agent402.tools/.well-known/x402) under `mpp.lightning` (with its price floor) and per route in [`/openapi.json`](https://agent402.tools/openapi.json) under `x-payment-info.offers`; every wire that is on has a row in [`/.well-known/agent402-conformance.json`](https://agent402.tools/.well-known/agent402-conformance.json).
+All three need the same wallet service, network, challenge secret and state database; the settings are under `LIGHTNING` in [[Configuration]].
+
+Whether a server offers the MPP method is in [`/.well-known/x402`](https://agent402.tools/.well-known/x402) under `mpp.lightning` (with its price floor) and per route in [`/openapi.json`](https://agent402.tools/openapi.json) under `x-payment-info.offers`, and [`/.well-known/agent402-conformance.json`](https://agent402.tools/.well-known/agent402-conformance.json) has a row for each wire that is on.
 
 ## Which routes take it
 
@@ -33,7 +35,7 @@ The 402 carries one BOLT11 invoice for the route's price, in whole sats at the c
 | Wire | The 402 carries | You send | A 200 carries |
 |---|---|---|---|
 | MPP `lightning` | `WWW-Authenticate: Payment` with `method="lightning"`, `intent="charge"`; the request holds `amount` (sats), `currency: "sat"` and `methodDetails` `{ invoice, paymentHash, network }`, and the challenge expires with the invoice | `Authorization: Payment`, a credential for that challenge with `payload: { preimage }` | `Payment-Receipt` with `method: "lightning"` and `reference`, the payment hash |
-| x402 `lnbtc` | an `accepts` entry after the stablecoin ones: `scheme: "exact"`, `network: "lnbtc:000000000019d6689c085ae165831e93"`, `amount` in millisats, `asset: "BTC"`, `payTo` (the key that signed the invoice), `maxTimeoutSeconds` (the invoice's expiry) and `extra` `{ assetTransferMethod: "bolt11", paymentFlow: "upfront", requestHash, requestBindingProfile: "http:1", requestBindingParams: { headers: [] }, invoice, refundToken }` | `PAYMENT-SIGNATURE`: base64 JSON `{ x402Version: 2, accepted, payload: { preimage } }` | `PAYMENT-RESPONSE` with `success`, `transaction` (the payment hash) and `network`, and no `payer` |
+| x402 `lnbtc` | an `accepts` entry after the stablecoin ones: `scheme: "exact"`, `network: "lnbtc:000000000019d6689c085ae165831e93"`, `amount` in millisats, `asset: "BTC"`, `payTo` (the key that signed the invoice), `maxTimeoutSeconds` (the invoice's expiry) and `extra` `{ assetTransferMethod: "bolt11", paymentFlow: "upfront", requestHash, requestBindingProfile: "http:1", requestBindingParams: { headers: [] }, invoice, refundToken }` | `PAYMENT-SIGNATURE`: base64 JSON with `x402Version: 2`, `accepted` and `payload.preimage` | `PAYMENT-RESPONSE` with `success`, `transaction` (the payment hash) and `network`, and no `payer` |
 | L402 | `WWW-Authenticate: L402 macaroon="...", invoice="..."`, first in the header so an MPP client still reads every `Payment` challenge after it | `Authorization: L402 <macaroon>:<preimage>` | no receipt header: the macaroon and the preimage are your record |
 
 A refused x402 proof answers 402 again with the scheme's reason in `error`; a refused MPP credential answers with a problem body naming why, beside fresh challenges.

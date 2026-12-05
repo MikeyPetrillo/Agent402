@@ -120,12 +120,15 @@ let srv = null;
 let BASE = process.env.TARGET_URL;
 const SCHEME = process.env.WRAP_COLOR_SCHEME === "dark" ? "dark" : "light";
 const PRINTED_ORIGIN = "http://127.0.0.1:10402";
+// Lightning on with the in-memory test wallet and a fixed rate, so the pages
+// served only while a Lightning switch is on (/docs/Lightning) are measured too.
+const LIGHTNING_ON = { MPP_SECRET_KEY: "wrap-quality-mpp-secret-0123456789abcdef", MPP_LIGHTNING: "on", LIGHTNING_NETWORK: "regtest", LIGHTNING_WALLET_MNEMONIC: "test-fake:wrapquality", LIGHTNING_MEMORY_STORE: "on", LIGHTNING_TEST_RATE_USD: "100000" };
 async function boot() {
   // Port 0, read back: the port is the one the server bound (scripts/lib/boot-server.js).
   // Pages print the origin they are told they are served at (a heading on
   // /privacy names the connector's address), so its length is part of what
   // wraps: a loopback origin as long as production's, never dialed.
-  const booted = await bootServer({ stores: "wrap-quality", env: { BASE_URL: PRINTED_ORIGIN, FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", X402_PAYWALL_PROBES_PER_CYCLE: "0" } });
+  const booted = await bootServer({ stores: "wrap-quality", env: { BASE_URL: PRINTED_ORIGIN, FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", X402_PAYWALL_PROBES_PER_CYCLE: "0", ...LIGHTNING_ON } });
   srv = booted.child;
   BASE = booted.url;
 }

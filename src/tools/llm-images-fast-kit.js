@@ -363,9 +363,10 @@ export function videoQuoteUsd(body) {
 export const ANIMATE_COST_KEY = `${VIDEOS_MODEL}:first-frame`;
 export const ANIMATE_PRICE = 0.25;
 // The fixed-price routes: the default clip (4 s, silent) at one list price,
-// with no length or sound to choose, so every rail that sells a fixed price
-// sells them (a quoted route is left off some). The same models, rows and
-// parking as the routes they mirror.
+// with no length or sound to choose. Like the routes they mirror they are
+// long-running, so their x402 offer is EVM exact only (x402EvmOnly,
+// src/rails.js) and Tempo and Lightning withhold them. The same models, rows
+// and parking as the routes they mirror.
 export const VIDEOS_CLIP_PATH = "/v1/videos/clip";
 export const ANIMATE_CLIP_PATH = "/api/image-animate-clip";
 export const VIDEOS_CLIP_PRICE = VIDEOS_PRICE;
@@ -1242,7 +1243,7 @@ export const IMAGES_FAST_TOOLS = [
     // The default clip, quoted at the list price; the keep-alive buys it.
     fromInput: { prompt: "A paper boat drifting down a rain-soaked gutter, close up, cinematic", aspect_ratio: "16:9" },
     description:
-      `Text-to-video over x402: one 720p MP4 clip (inline base64) of ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} seconds, silent or with sound, from Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover. ${videoOptionsSentence()} aspect_ratio is 16:9 (default) or 9:16; 1:1, 4:3, 3:4, 3:2 and 2:3 come from the second model alone. The default clip at a fixed price, on every rail, is ${VIDEOS_CLIP_PATH}. The call returns when the clip is ready, up to 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
+      `Text-to-video over x402: one 720p MP4 clip (inline base64) of ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} seconds, silent or with sound, from Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover. ${videoOptionsSentence()} aspect_ratio is 16:9 (default) or 9:16; 1:1, 4:3, 3:4, 3:2 and 2:3 come from the second model alone. The default clip at a fixed price is ${VIDEOS_CLIP_PATH}. The call returns when the clip is ready, up to 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
     tags: ["video-generation", "video", "videos", "text-to-video", "generate", "generate-video", "create-video", "clip", "animation", "veo", "grok", "audio", "sound", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -1296,7 +1297,7 @@ export const IMAGES_FAST_TOOLS = [
     price: `$${VIDEOS_CLIP_PRICE.toFixed(3)}`,
     modelBacked: true,
     description:
-      `Text-to-video (model-backed) over x402 at a fixed price: one silent ${VIDEOS_DURATION_SECONDS}-second 720p clip (MP4, inline base64) for $${VIDEOS_CLIP_PRICE.toFixed(2)}, from Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover, sold on every rail. aspect_ratio is 16:9 (default) or 9:16; 1:1, 4:3, 3:4, 3:2 and 2:3 come from the second model alone. For a longer clip or sound, priced per second, use ${VIDEOS_PATH}. The call returns when the clip is ready, up to 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
+      `Text-to-video (model-backed) over x402 at a fixed price: one silent ${VIDEOS_DURATION_SECONDS}-second 720p clip (MP4, inline base64) for $${VIDEOS_CLIP_PRICE.toFixed(2)}, from Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover. aspect_ratio is 16:9 (default) or 9:16; 1:1, 4:3, 3:4, 3:2 and 2:3 come from the second model alone. For a longer clip or sound, priced per second, use ${VIDEOS_PATH}. The call returns when the clip is ready, up to 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
     tags: ["video-generation", "video", "videos", "text-to-video", "generate", "generate-video", "create-video", "clip", "fixed-price", "veo", "grok", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -1320,7 +1321,7 @@ export const IMAGES_FAST_TOOLS = [
     price: `$${ANIMATE_CLIP_PRICE.toFixed(3)}`,
     modelBacked: true,
     description:
-      `Animate a still picture (model-backed) over x402 at a fixed price: send a PNG or JPEG (an https URL, base64 or a data: URL; up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} px a side or more) with a motion prompt, and get one silent ${VIDEOS_DURATION_SECONDS}-second 720p clip (MP4, inline base64) that opens on it, for $${ANIMATE_CLIP_PRICE.toFixed(2)}, sold on every rail. The clip keeps the picture's shape, or the nearest one made (named in aspect_note). For a longer clip or sound, priced per second, use ${ANIMATE_PATH}. Returns when the clip is ready, up to 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
+      `Animate a still picture (model-backed) over x402 at a fixed price: send a PNG or JPEG (an https URL, base64 or a data: URL; up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} px a side or more) with a motion prompt, and get one silent ${VIDEOS_DURATION_SECONDS}-second 720p clip (MP4, inline base64) that opens on it, for ${ANIMATE_CLIP_PRICE.toFixed(2)}. The clip keeps the picture's shape, or the nearest one made (named in aspect_note). For a longer clip or sound, priced per second, use ${ANIMATE_PATH}. Returns when the clip is ready, up to 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
     tags: ["image-to-video", "animate", "animate-image", "photo-to-video", "video-generation", "video", "clip", "fixed-price", "veo", "grok", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",

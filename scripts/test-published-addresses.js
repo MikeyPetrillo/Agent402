@@ -20,6 +20,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { bootPaidServer } from "./lib/paid-boot.js";
 import { checkPublishedAddresses, summaryLine, ALLOWED, makeBudget, kindOf, PROD_MAX_REQUESTS, PROD_RATE_PER_SECOND } from "./published-addresses.js";
+import { CATALOG_FLOOR } from "./sync-count.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -145,7 +146,7 @@ try {
   console.log(summaryLine(res));
   console.log(`  /.well-known documents off in this boot: ${res.offDocuments.join(", ") || "none"}`);
   ok(res.failures.length === 0, `every published address answers as documented (${res.failures.length} failed)`);
-  ok(res.counts.addresses > 400 && res.counts.opened === res.counts.addresses, `every collected address was opened (${res.counts.opened} of ${res.counts.addresses})`);
+  ok(res.counts.addresses > CATALOG_FLOOR && res.counts.opened === res.counts.addresses, `every collected address was opened (${res.counts.opened} of ${res.counts.addresses})`);
   const has = (s) => opened.includes(s);
   ok(has("GET /aws text/html") && has("POST /aws application/json") && has("GET /aws/start text/html") && has("GET /aws/openapi.json application/json") && has("GET /aws/.well-known/jwks.json application/json"), "the AWS endpoint (as a browser and as a client), its setup page, document and JWKS were opened");
   ok(REF_SLUGS.every((s) => has(`POST /ref/${s} application/json`)), "every referral copy was opened");

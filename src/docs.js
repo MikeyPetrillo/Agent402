@@ -16,6 +16,7 @@ import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, wrapCodeBlocks,
 import { sentenceFit } from "./seo-meta.js";
 import { REPO_SLUG } from "./repo-link.js";
 import { getWalletHtml } from "./get-a-wallet.js";
+import { lightningAnyEnabled } from "./lightning-config.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WIKI_DIR = join(__dirname, "..", "wiki");
@@ -55,6 +56,12 @@ const VALID_SLUGS = new Set(Object.keys(WIKI));
 // Wiki pages the site renders natively at a lowercase route. The capitalised
 // URL 301s there, and every internal link points straight at it.
 export const DOCS_SITE_ROUTES = { Adapters: "/docs/adapters" };
+// Wiki pages that offer something a switch sells: served, listed in the
+// sidebar, the sitemap and search, and linked from other pages only while the
+// switch reads on (read per request, as the switch is). Off, the page answers
+// the docs not-found and a link to it renders as its text.
+const SWITCHED_DOCS = { Lightning: () => lightningAnyEnabled() };
+export const docShown = (slug) => !Object.hasOwn(SWITCHED_DOCS, slug) || SWITCHED_DOCS[slug]();
 const docHref = (slug) => (slug === "Home" ? "/docs" : DOCS_SITE_ROUTES[slug] || `/docs/${slug}`);
 
 // Wikilink transform: `[[Display|Slug]]` and `[[Page Name]]`. GitHub-style
@@ -68,17 +75,17 @@ function transformWikilinks(md) {
   return md
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, (_m, display, target) => {
       const slug = target.trim();
-      return `[${display.trim()}](${docHref(slug)})`;
+      return docShown(slug) ? `[${display.trim()}](${docHref(slug)})` : display.trim();
     })
     .replace(/\[\[([^\]]+)\]\]/g, (_m, name) => {
       const slug = slugFromPageName(name);
-      return `[${name.trim()}](${docHref(slug)})`;
+      return docShown(slug) ? `[${name.trim()}](${docHref(slug)})` : name.trim();
     })
     // GitHub-wiki-style RELATIVE markdown links, `[text](Page-Slug)`: on the
     // wiki they resolve to the sibling page; served under /docs they resolved
     // to the site root and 404'd (five of them, found by the 2026-09-09 link
     // crawl). Only a slug that names a real wiki page is rewritten.
-    .replace(/\]\(([A-Za-z0-9][A-Za-z0-9-]*)\)/g, (m, slug) => (VALID_SLUGS.has(slug) ? `](${docHref(slug)})` : m));
+    .replace(/\]\(([A-Za-z0-9][A-Za-z0-9-]*)\)/g, (m, slug) => (VALID_SLUGS.has(slug) && docShown(slug) ? `](${docHref(slug)})` : m));
 }
 
 // Parse the GitHub-flavored _Sidebar.md into a normalized structure we can
@@ -161,19 +168,19 @@ function flatDocEntries() {
   const entries = [{ slug: "Home", display: "Home", href: "/docs" }];
   for (const sec of SIDEBAR_SECTIONS) {
     for (const it of sec.items) {
-      if (it.kind === "doc" && it.slug !== "Home") entries.push({ slug: it.slug, display: it.display, href: docHref(it.slug) });
+      if (it.kind === "doc" && it.slug !== "Home" && docShown(it.slug)) entries.push({ slug: it.slug, display: it.display, href: docHref(it.slug) });
     }
   }
   return entries;
 }
-const FLAT_DOC_ENTRIES = flatDocEntries();
 
 /** Prev/next neighbors for a doc slug in sidebar reading order, or null at
  * either end. "Home" is a valid slug (the /docs landing page). */
 export function docNeighbors(slug) {
-  const i = FLAT_DOC_ENTRIES.findIndex((e) => e.slug === slug);
+  const entries = flatDocEntries();
+  const i = entries.findIndex((e) => e.slug === slug);
   if (i === -1) return { prev: null, next: null };
-  return { prev: FLAT_DOC_ENTRIES[i - 1] || null, next: FLAT_DOC_ENTRIES[i + 1] || null };
+  return { prev: entries[i - 1] || null, next: entries[i + 1] || null };
 }
 
 export function renderSidebar(currentSlug) {
@@ -183,6 +190,7 @@ export function renderSidebar(currentSlug) {
     parts.push('<ul class="ml-docs-side-ul">');
     for (const it of sec.items) {
       if (it.kind === "doc") {
+        if (!docShown(it.slug)) continue;
         const active = it.slug === currentSlug ? " active" : "";
         // Home links to /docs (the index), not /docs/Home.
         const href = docHref(it.slug);
@@ -399,7 +407,7 @@ const KEY_PLACEHOLDER = /AGENT_KEY(?:=|"?\s*:\s*")0x(?:[A-Z_]{3,}|\.\.\.|<[^>]*>
 // page, whose title names the product by its own name with ours first.
 const DOC_TITLES = { "API-Reference": "API Reference Guide", "AWS-Bedrock-AgentCore": "Agent402 with Amazon Bedrock AgentCore" };
 export function docsPage(baseUrl, slug) {
-  const md = Object.hasOwn(WIKI, slug) ? WIKI[slug] : null;
+  const md = Object.hasOwn(WIKI, slug) && docShown(slug) ? WIKI[slug] : null;
   if (!md) return null;
   const title = DOC_TITLES[slug] || slug.replace(/-/g, " ");
   const description = docDescription(md, title, slug);
@@ -460,10 +468,10 @@ export function docsApi(baseUrl, catalog, categories = {}) {
   );
 }
 
-export const docsSlugs = () => Object.keys(WIKI);
+export const docsSlugs = () => Object.keys(WIKI).filter(docShown);
 /** What /search reads of each docs page that is its own canonical
  *  (src/search-page.js): its path, title, description and headings. */
-export const docsSearchEntries = () => Object.keys(WIKI)
+export const docsSearchEntries = () => docsSlugs()
   .filter((slug) => slug !== "Home" && !Object.hasOwn(DOCS_SITE_ROUTES, slug))
   .map((slug) => {
     const title = DOC_TITLES[slug] || slug.replace(/-/g, " ");
