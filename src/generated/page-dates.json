@@ -52,7 +52,7 @@
     "src/seo.js": "2026-12-04",
     "src/server.js": "2026-12-04",
     "src/skill-md.js": "2026-12-04",
-    "src/skill-page-copy.js": "2026-12-02",
+    "src/skill-page-copy.js": "2026-12-04",
     "src/skills.js": "2026-12-04",
     "src/speech-page.js": "2026-12-03",
     "src/stable-error-code.js": "2026-11-20",
@@ -72,7 +72,7 @@
     "src/tools/b20-kit.js": "2026-11-29",
     "src/tools/b2b-enrich-kit.js": "2026-11-21",
     "src/tools/barcode-kit.js": "2026-12-03",
-    "src/tools/browser-measure-kit.js": "2026-12-01",
+    "src/tools/browser-measure-kit.js": "2026-12-04",
     "src/tools/browser-session-kit.js": "2026-11-30",
     "src/tools/browser-session.js": "2026-11-30",
     "src/tools/bundle-kit.js": "2026-12-01",
@@ -148,6 +148,7 @@
     "src/tools/hyperliquid-shared.js": "2026-11-24",
     "src/tools/image-child.js": "2026-11-09",
     "src/tools/image-codecs.js": "2026-12-04",
+    "src/tools/image-describe-kit.js": "2026-12-04",
     "src/tools/image-gen-kit.js": "2026-12-04",
     "src/tools/image-headers.js": "2026-12-04",
     "src/tools/image-heif-worker.js": "2026-11-29",
@@ -203,6 +204,7 @@
     "src/tools/openai-upstream.js": "2026-12-04",
     "src/tools/page-change-kit.js": "2026-11-23",
     "src/tools/page-change-text.js": "2026-10-20",
+    "src/tools/page-images.js": "2026-12-04",
     "src/tools/page-speed-opportunities.js": "2026-10-20",
     "src/tools/parse-kit.js": "2026-12-04",
     "src/tools/pdf-kit.js": "2026-11-29",
@@ -223,9 +225,10 @@
     "src/tools/redact.js": "2026-11-23",
     "src/tools/regex-worker.js": "2026-11-22",
     "src/tools/render-static.js": "2026-11-23",
-    "src/tools/render.js": "2026-12-01",
+    "src/tools/render.js": "2026-12-04",
     "src/tools/research-deep-kit.js": "2026-12-03",
-    "src/tools/robots-gate.js": "2026-11-29",
+    "src/tools/robots-gate.js": "2026-12-04",
+    "src/tools/room-rows.js": "2026-12-04",
     "src/tools/route-execute.js": "2026-12-04",
     "src/tools/safe-regex.js": "2026-10-21",
     "src/tools/sanctions-core.js": "2026-11-12",
@@ -239,7 +242,7 @@
     "src/tools/seller-trust.js": "2026-12-04",
     "src/tools/sentence-ends.js": "2026-11-09",
     "src/tools/sitemap-scan.js": "2026-12-04",
-    "src/tools/skill-runner.js": "2026-12-02",
+    "src/tools/skill-runner.js": "2026-12-04",
     "src/tools/solana-intel-kit.js": "2026-12-04",
     "src/tools/solana-pool-price.js": "2026-12-04",
     "src/tools/source-field.js": "2026-12-04",
@@ -346,7 +349,7 @@
     "wiki/Self-Hosting.md": "2026-12-04",
     "wiki/Seller-Reputation.md": "2026-12-04",
     "wiki/Sessions-and-Channels.md": "2026-12-02",
-    "wiki/Skill-Packs.md": "2026-12-02",
+    "wiki/Skill-Packs.md": "2026-12-04",
     "wiki/Solana.md": "2026-11-23",
     "wiki/Stellar-Facilitator.md": "2026-12-01",
     "wiki/Stellar.md": "2026-11-24",
@@ -826,7 +829,7 @@
     },
     "/skills/page-audit": {
       "published": "2026-07-04",
-      "modified": "2026-10-11"
+      "modified": "2026-12-04"
     },
     "/skills/pdf-pipeline": {
       "published": "2026-07-04",
@@ -839,6 +842,10 @@
     "/skills/regulatory-watch": {
       "published": "2026-06-21",
       "modified": "2026-11-27"
+    },
+    "/skills/room-types": {
+      "published": "2026-12-04",
+      "modified": "2026-12-04"
     },
     "/skills/schema-evolution": {
       "published": "2026-06-21",
@@ -1181,6 +1188,7 @@
     "image-animate": "src/tools/llm-images-fast-kit.js",
     "image-convert": "src/tools/image-kit.js",
     "image-crop": "src/tools/image-kit.js",
+    "image-describe": "src/tools/image-describe-kit.js",
     "image-dominant-color": "src/tools/image-kit.js",
     "image-exif": "src/tools/image-kit.js",
     "image-gen": "src/tools/image-gen-kit.js",
@@ -1288,6 +1296,7 @@
     "openapi-validate-payload": "src/tools/api-kit.js",
     "outliers": "src/tools/stats-kit.js",
     "page-change": "src/tools/page-change-kit.js",
+    "page-images": "src/tools/page-images.js",
     "page-speed": "src/tools/browser-measure-kit.js",
     "password": "src/tools/kit.js",
     "password-strength": "src/tools/kit2.js",
@@ -1573,6 +1582,7 @@
     "pdf-pipeline": "src/skills.js",
     "price-monitor": "src/skills.js",
     "regulatory-watch": "src/skills.js",
+    "room-types": "src/skills.js",
     "schema-evolution": "src/skills.js",
     "schema-guard": "src/skills.js",
     "search-and-cite": "src/skills.js",

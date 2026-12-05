@@ -88,6 +88,7 @@ export const PACK_PRICE_TABLE = {
   "brand-protection": 0.013, // 4 tools, parts $0.014
   "competitor-scan": 0.006, // 4 tools, parts $0.006
   "page-audit": 0.007, // 5 tools, parts $0.007
+  "room-types": 0.018, // 2 tools, parts $0.02
   "article-digest": 0.089, // 3 tools, parts $0.098
   "pdf-pipeline": 0.007, // 3 tools, parts $0.007
   "url-inspector": 0.003, // 3 tools, parts $0.003
@@ -2057,6 +2058,39 @@ const SKILL_PACKS_ALL = [
     ],
     claudePrompt:
       "Audit the page at https://agent402.tools using Agent402's page-audit skill pack. Get (1) extracted content, (2) metadata, (3) HTTP headers, (4) robots policy, (5) sitemap. Summarize SEO completeness and security posture.",
+  },
+
+  {
+    slug: "room-types",
+    title: "Room types",
+    tagline:
+      "One row per room or unit type on a hotel or rental page: sleeps, beds, kitchen, appliances and parking in the page's own words, \"not listed\" where it is silent, and one question answered from its photos (model-backed).",
+    useCase:
+      "A travel, directory or rental agent needs room-level facts that pages word loosely or show only in photos: which suites have a dishwasher, a washer and dryer or free parking. Send a page that lists room types for the whole table, or one type's own page to ask its photos a question. Nothing is guessed: a value is the page's own words or \"not listed\", and every row names its source page.",
+    searchTags: ["hotel", "rooms", "rental", "amenities", "units"],
+    promptArgs: [
+      { name: "url", description: "Page with the room or unit types, or one type's own page", required: true, substitute: `${FIXTURE_BASE}/fixtures/sample-rooms.html` },
+      { name: "question", description: "Optional: one question to ask of the page's photos (up to 6); name the place, as in \"Is there a dishwasher in this kitchen?\"", required: false, substitute: "Is there a refrigerator?" },
+    ],
+    toolSlugs: [
+      "page-images",
+      "image-describe",
+    ],
+    answerExample: {
+      rows: [{
+        name: "Garden Studio", sleeps: "Sleeps 2.", bedrooms: "Garden Studio", beds: "One queen bed.", bathrooms: "not listed", size: "not listed",
+        kitchen: "Full kitchen with a refrigerator, stove and oven.", refrigerator: "Full kitchen with a refrigerator, stove and oven.", stove: "Full kitchen with a refrigerator, stove and oven.", microwave: "not listed",
+        dishwasher: "not listed", washerDryer: "not listed", parking: "Free parking.", sourcePage: "https://agent402.tools/fixtures/sample-rooms.html",
+        photoAnswer: { answer: "yes", confidence: "high", image: "https://agent402.tools/fixtures/sample-kitchen.png" },
+      }],
+    },
+    workflow: [
+      "Call page-images with the page's URL and includeText: true for the page's visible text and every photo, galleries included.",
+      "Read one row per room type from the text: each value in the page's own words, \"not listed\" where it states nothing.",
+      "When a question is given, call image-describe with it on up to 6 of the page's photos; the answer is yes, no, can't tell or a short phrase, per photo.",
+    ],
+    claudePrompt:
+      "List the room types on https://agent402.tools/fixtures/sample-rooms.html with Agent402's room-types skill pack, and ask its photos: Is there a refrigerator? Show a table with each type's sleeps, beds, kitchen and parking, keep \"not listed\" where the page says nothing, and name the source page.",
   },
 
 

@@ -63,7 +63,7 @@ const ANSWERS_ANYWAY = {
 };
 const anyway = new Set(Object.values(ANSWERS_ANYWAY).flat());
 // Not driven: needs a browser, a session, a file worker or a payer.
-const SKIP = /^(skill-|memory-|browser|render|screenshot|page-speed$|html-frames$|pdf|image|video|audio|ocr)/;
+const SKIP = /^(skill-|memory-|browser|render|screenshot|page-speed$|page-images$|html-frames$|pdf|image|video|audio|ocr)/;
 
 const srv = await bootServer({
   stores: "source-field", ipc: true, args: ["--import", "./scripts/lib/stub-source-preload.js"],

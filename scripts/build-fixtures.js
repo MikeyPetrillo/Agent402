@@ -255,7 +255,43 @@ function buildOpenApi() {
   return Buffer.from(`${JSON.stringify(spec, null, 2)}\n`);
 }
 
+// --- two drawn rooms and a page of room types that shows them ----------------
+// What the image and page-images examples read. Filled rectangles on a wall and
+// a floor: [color, x, y, width, height], drawn in order.
+const WALL = [[0xe9e2d0ff, 0, 0, 800, 500], [0x9c7a54ff, 0, 400, 800, 100]];
+const KITCHEN = [
+  ...WALL, [0xcfd4d8ff, 60, 120, 130, 290], [0x8a9095ff, 60, 230, 130, 4], [0x555a5fff, 172, 150, 6, 60], [0x555a5fff, 172, 250, 6, 90], // refrigerator
+  [0xffffffff, 190, 270, 550, 140], [0x6b6f73ff, 190, 258, 550, 14], [0xd8d8d8ff, 325, 275, 2, 135], [0xd8d8d8ff, 605, 275, 2, 135], // counter
+  [0x2f3235ff, 460, 270, 145, 140], [0x101214ff, 476, 310, 113, 80], [0xc9ccd0ff, 476, 292, 113, 6], [0xd0342cff, 478, 250, 45, 8], [0xd0342cff, 542, 250, 45, 8], // stove and oven
+  [0xffffffff, 190, 60, 270, 100], [0xffffffff, 605, 60, 135, 100], [0xd8d8d8ff, 325, 60, 2, 100], // cabinets
+];
+const BEDROOM = [
+  ...WALL, [0x9fd3f0ff, 560, 60, 170, 130], [0xffffffff, 642, 60, 6, 130], // window
+  [0x6f4a2fff, 110, 180, 360, 130], [0xffffffff, 110, 290, 360, 70], [0x3a6ea5ff, 110, 330, 360, 90], [0xf6f6f6ff, 140, 262, 130, 45], [0xf6f6f6ff, 310, 262, 130, 45], // bed
+  [0x6f4a2fff, 490, 320, 70, 90], [0xf2c14eff, 505, 260, 40, 34], [0x444444ff, 522, 294, 6, 26], // table and lamp
+];
+function buildRoom(shapes) {
+  const img = new Jimp({ width: 800, height: 500, color: 0xffffffff });
+  for (const [color, x0, y0, w, h] of shapes) for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) img.setPixelColor(color, x, y);
+  return img.getBuffer("image/png");
+}
+const buildRoomsPage = () => Buffer.from(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex"><title>Sample rooms</title></head>
+<body><h1>Sample rooms</h1>
+<p>Two made-up room types, for the examples of the Agent402 image tools.</p>
+<h2>Garden Studio</h2>
+<div class="gallery"><img src="sample-kitchen.png" alt="Garden Studio kitchen" width="400" height="250"></div>
+<p>Sleeps 2. One queen bed. Full kitchen with a refrigerator, stove and oven. Free parking.</p>
+<h2>Harbor Suite</h2>
+<div class="gallery"><img src="sample-bedroom.png" alt="Harbor Suite bedroom" width="400" height="250"></div>
+<p>Sleeps 4. One bedroom, one king bed and a sleeper sofa. No kitchen.</p>
+</body></html>
+`);
+
 for (const [name, buf] of [
+  ["sample-kitchen.png", await buildRoom(KITCHEN)],
+  ["sample-bedroom.png", await buildRoom(BEDROOM)],
+  ["sample-rooms.html", buildRoomsPage()],
   ["sample-invoice.pdf", buildPdf()],
   ["sample-image.png", buildPng()],
   ["sample-report.pdf", buildReportPdf()],

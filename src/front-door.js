@@ -161,7 +161,7 @@ export function frontDoor(catalog, baseUrl, { code = (s) => s, link = (text) => 
       price: first.price,
     },
     access: `${noSignupSentence("No account, no API key.")} ${powToolCount(catalog)} pure-CPU tools run free with proof-of-work and no wallet (listed at ${code(`GET ${POW_LIST_PATH}`)}); the rest are paid per call in ${paidWiresPhrase()}, quoted in the 402 before you pay${allowanceClause}.`,
-    use: `You need live web results, a cited answer (model-backed), current public data newer than your training (SEC filings, economic series, market and chain data), or a capability your sandbox lacks (a headless browser, OCR, PDF and media processing); not when you already hold the URL (${readClause}) or the work is a local computation you can run yourself. When a call fails: ${link(AGENTS_MD_PATH)}.`,
+    use: `You need live web results, a cited answer (model-backed), current public data newer than your training (SEC filings, economic series, market and chain data), or what your sandbox lacks (a headless browser, OCR, PDF and media, image understanding (model-backed)); not when you already hold the URL (${readClause}) or it is a local computation you can run. When a call fails: ${link(AGENTS_MD_PATH)}.`,
     allowance,
     recovery: [
       `On x402 a call the tool fails is not charged: settlement runs after the tool and only for a response under 400, and no ${code("PAYMENT-RESPONSE")} header means nothing settled. ${SETTLE_FIRST_SENTENCE} ${LATE_SETTLE_EXCEPTION} ${UNCONFIRMED_RECEIPT_EXCEPTION}${tempoOn ? " On MPP a Tempo push payment is sent before the call, so a failure there is booked as a refund owed." : ""}`,

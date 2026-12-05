@@ -1548,6 +1548,12 @@
       "expect": { "equals": { "url": "https://example.com/", "checks[0].id": "answers" }, "populated": ["summary.warnings", "checks[0].found"] }
     },
     {
+      "slug": "page-images",
+      "name": "a minWidth above every picture leaves none",
+      "input": { "url": "https://agent402.tools/fixtures/sample-rooms.html", "minWidth": 900 },
+      "expect": { "equals": { "title": "Sample rooms", "imagesPartial.matched": 0 }, "empty": ["images"] }
+    },
+    {
       "slug": "launch-check",
       "name": "a missing url is a 400",
       "input": {},

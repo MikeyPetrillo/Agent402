@@ -304,7 +304,9 @@ function closeOtherWindows(context, page) {
 // desktop viewport/UA; `beforeGoto({ page, context, cdp })` runs after the
 // guards are installed and before navigation (listeners that must see the
 // whole load attach there). fn(page, { networkIdle }) runs after the load.
-async function withPage(rawUrl, fn, { signal, contextOptions = null, beforeGoto = null } = {}) {
+// `waitUntil` and `navTimeoutMs` let a tool that reads the page itself stop
+// waiting for a network that never goes idle.
+async function withPage(rawUrl, fn, { signal, contextOptions = null, beforeGoto = null, waitUntil = "networkidle", navTimeoutMs = NAV_TIMEOUT_MS } = {}) {
   const url = await guard.assertPublicUrl(rawUrl);
   return inSlot({
     viewport: { width: 1280, height: 800 },
@@ -341,13 +343,13 @@ async function withPage(rawUrl, fn, { signal, contextOptions = null, beforeGoto 
     const nav = watchMainNavigation(page);
     let networkIdle = true;
     try {
-      await page.goto(url.href, { waitUntil: "networkidle", timeout: NAV_TIMEOUT_MS });
+      await page.goto(url.href, { waitUntil, timeout: navTimeoutMs });
     } catch {
       networkIdle = false;
       // networkidle never settles on some sites; fall back to whatever loaded
       if (page.url() === "about:blank") {
         try {
-          await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
+          await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: navTimeoutMs });
         } catch (e) {
           await nav.assertAllowed();
           throw e;
@@ -355,11 +357,13 @@ async function withPage(rawUrl, fn, { signal, contextOptions = null, beforeGoto 
       }
     }
     await nav.assertAllowed();
-    const out = await fn(page, { networkIdle });
+    const out = await fn(page, { networkIdle, cdp });
     await nav.assertAllowed();
     return out;
   }, { signal });
 }
+
+export { withPage as withPublicPage };
 
 // context.route does not see redirect hops, so a public page that redirects
 // the browser to a private or unresolvable host reaches the egress proxy, which

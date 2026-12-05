@@ -6,7 +6,7 @@
 // bound plus a margin; every other call keeps the sweep's own limit.
 import { browserCallBoundMs } from "../../src/tools/render.js";
 
-export const BROWSER_SLUGS = new Set(["render", "screenshot", "page-speed", "html-frames"]);
+export const BROWSER_SLUGS = new Set(["render", "screenshot", "page-speed", "html-frames", "page-images"]);
 const MARGIN_MS = 5_000;
 
 /** The client limit for one call: `baseMs`, or for a browser-pool slug at least the pool's bound plus a margin. */

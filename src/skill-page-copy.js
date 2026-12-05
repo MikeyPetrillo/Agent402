@@ -6,6 +6,15 @@
 // Budgets (scripts/test-pack-page-words.js): a lead or a when-to-use line of
 // at most 40 words, a step of at most 20.
 export const PACK_PAGE_COPY = {
+  "room-types": {
+    lead: "One row per room or unit type on a hotel or rental page, in the page's own words, and one question answered from its photos.",
+    use: "Finding which rooms have a dishwasher, a washer or free parking. What the page does not state reads \"not listed\".",
+    steps: [
+      "Read the page's text and every photo, galleries included, with page-images.",
+      "Write one row per room type, each naming its source page.",
+      "Ask up to 6 of the photos your question with image-describe (model-backed).",
+    ],
+  },
   "fixed-income-desk": {
     lead: "Read the rate environment and price a bond in one workflow: the live Treasury curve, its 2s10s and 3M-10Y spreads, CPI from the U.S. Bureau of Labor Statistics, then bond price and yield.",
     use: "Evaluating a bond or building a rates view: the current curve, the 2s10s spread, inflation context and the price and yield math on one coupon bond, from live Treasury data.",

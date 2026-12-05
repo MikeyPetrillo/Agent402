@@ -1297,6 +1297,37 @@
       }
     },
     {
+      "slug": "image-describe",
+      "name": "two pictures, one with a stove",
+      "input": {
+        "question": "Is there a stove in this kitchen?",
+        "imageUrls": ["https://agent402.tools/fixtures/sample-kitchen.png", "https://agent402.tools/fixtures/sample-bedroom.png"]
+      },
+      "requires": "OPENROUTER_API_KEY",
+      "expect": {
+        "equals": {
+          "answered": 2,
+          "overall.answer": "yes",
+          "results[0].answer": "yes"
+        }
+      }
+    },
+    {
+      "slug": "skill-room-types",
+      "name": "two room types and no question",
+      "input": {
+        "url": "https://agent402.tools/fixtures/sample-rooms.html"
+      },
+      "expect": {
+        "equals": {
+          "rows[0].name": "Garden Studio",
+          "rows[0].parking": "Free parking.",
+          "rows[1].name": "Harbor Suite",
+          "rows[1].parking": "not listed"
+        }
+      }
+    },
+    {
       "slug": "summarize",
       "name": "a supplied text in 60 words",
       "input": {

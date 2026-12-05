@@ -2225,7 +2225,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (270 scripts, one process each)
+      - name: Offline suites (271 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -3320,6 +3320,9 @@ jobs:
       # page-speed against a port-0 fixture (loopback refused by the public guard; timings, Web Vitals, heaviest, render-blocking, console errors, the single-measurement field) and
       - name: Browser pool tools (page-speed fixture + html-frames sandbox)
         run: node scripts/test-page-speed-frames.js
+
+      - name: Page images (galleries, endless and hostile pages, robots.txt, clicks that only read; real Chromium)
+        run: node scripts/test-page-images.js
 
       - name: Browser contexts block service workers, WebSockets, redirect hops and popups to private hosts (real Chromium)
         run: node scripts/test-render-isolation.js

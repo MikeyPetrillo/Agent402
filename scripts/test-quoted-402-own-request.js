@@ -63,6 +63,7 @@ const OWN = {
   "decide": { body: { task: TEXT, depth: "quick" }, basis: { depth: "quick" } },
   "decide-execute": { body: { task: TEXT }, basis: {} },
   "html-frames": { body: { html: "<p>x</p>", times: [0] }, basis: { renders: 1 } },
+  "image-describe": { body: { question: TEXT, imageUrls: ["https://a.example/1.png", "https://a.example/2.png"] }, basis: { images: 2 } },
   "v1-chat-metered": { body: { messages: [{ role: "user", content: TEXT }], max_tokens: 7 }, basis: { maxOutputTokens: 7 } },
   "v1-chat-metered-messages": { body: { messages: [{ role: "user", content: TEXT }], max_tokens: 7 }, basis: { maxOutputTokens: 7 } },
   "v1-chat-metered-responses": { body: { input: TEXT, max_output_tokens: 16 }, basis: { maxOutputTokens: 16 } },

@@ -253,7 +253,7 @@ ok(true, "no gated tool is in the shared response cache (src/cache.js CACHEABLE_
 const GATED_MODULES = [
   "src/tools/extract.js", "src/tools/pdf.js", "src/tools/pdf-kit.js", "src/tools/pdf-summarize-kit.js", "src/tools/summarize-kit.js", "src/tools/render.js", "src/tools/render-static.js",
   "src/tools/page-change-kit.js", "src/tools/media-kit.js", "src/tools/ocr-kit.js", "src/tools/image-kit.js", "src/tools/stt-kit.js",
-  "src/tools/browser-measure-kit.js", "src/tools/crawl-kit.js", "src/tools/enrich-kit.js", "src/tools/robots-gate.js",
+  "src/tools/browser-measure-kit.js", "src/tools/page-images.js", "src/tools/image-describe-kit.js", "src/tools/crawl-kit.js", "src/tools/enrich-kit.js", "src/tools/robots-gate.js",
 ];
 const STORE_IMPORT = /from\s+"[./]*(?:cache|state-db|json-document|lazy-redis|journal|ledger-journal)\.js"|from\s+"redis"|\bwriteFileSync\b|\bwriteFile\(|\bappendFile|\bcreateWriteStream\b/;
 for (const f of GATED_MODULES) {
