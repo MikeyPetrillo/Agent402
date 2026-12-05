@@ -329,7 +329,7 @@ export function validateVideoOptions(input) {
   const raw = input?.seconds ?? input?.duration;
   let seconds = VIDEOS_DURATION_SECONDS;
   if (raw !== undefined && raw !== null && raw !== "") {
-    const n = typeof raw === "number" ? raw : typeof raw === "string" && /^\s*\d{1,3}\s*s?\s*$/i.test(raw) ? parseInt(raw, 10) : NaN;
+    const n = typeof raw === "number" ? raw : typeof raw === "string" && /^\d{1,3}\s*s?$/i.test(raw.trim()) ? parseInt(raw.trim(), 10) : NaN;
     if (!Number.isInteger(n) || n < VIDEOS_MIN_SECONDS || n > VIDEOS_MAX_SECONDS) {
       throw bad(`"seconds" must be a whole number from ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} (default ${VIDEOS_DURATION_SECONDS})`);
     }
