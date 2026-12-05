@@ -90,6 +90,8 @@ import { stockQuoteEnabled } from "./tools/stock-provider.js";
  *  answer carried, over that answer's bytes (a JSON result is those bytes
  *  parsed, so JSON.stringify(result) recomputes the digest). */
 export const MCP_SIGNED_RECEIPT_META = "tools.agent402/receipt";
+// The page a person opening the connector URL in a browser is sent to.
+export const MCP_CONNECTOR_PAGE = "/docs/MCP-Connector";
 const ACCEPTS_JSON_RANGES = new Set(["application/json", "application/*", "*/*"]);
 /** The Accept value a 2025-era POST to /mcp is served under: a client that
  *  accepts JSON (no Accept, a wildcard, or application/json alone) is answered
@@ -2834,12 +2836,16 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     res.set("Cache-Control", "public, max-age=300").set("Access-Control-Allow-Origin", "*").type("application/json").send(JSON.stringify(doc, null, 2));
   });
 
-  // Stateless servers have no notification stream or session to manage.
-  app.get(path, (_req, res) => res.status(405).json({
+  // Stateless servers have no notification stream or session to manage. A
+  // person who opens the connector URL in a browser (an HTML Accept, no MCP
+  // session) is sent to the connector's setup page; a client keeps the 405.
+  app.get(path, (req, res) => (/text\/html/i.test(String(req.get("accept") || "")) && !req.get("mcp-session-id")
+    ? res.redirect(302, MCP_CONNECTOR_PAGE)
+    : res.status(405).set("Allow", "POST").json({
     jsonrpc: "2.0",
     error: { code: -32000, message: `This MCP endpoint is stateless: POST JSON-RPC messages to ${path}.` },
     id: null,
-  }));
+  })));
   app.delete(path, (_req, res) => res.status(405).json({
     jsonrpc: "2.0",
     error: { code: -32000, message: "Stateless endpoint - no session to terminate." },
