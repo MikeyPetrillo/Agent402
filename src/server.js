@@ -1022,7 +1022,7 @@ import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPage
 import { sellPage } from "./sell.js";
 import { recordSellerVerification, sellerVerificationStatus } from "./seller-verification.js";
 import { setPayerDustFloorUsd, externalPaymentEventsForAsync, startRevenueLedger, ledgerRecent, ledgerNewestOwn, ledgerSummary, ledgerSummaryAsync, ledgerBuyerRepeat7, ledgerDailyAsync, ledgerBuyersDaily, ledgerBuyersWeekly, ledgerBuyersMonthly, ledgerBuyerConcentration, ledgerBuyerConcentrationIn, buyerDayCounts, ledgerBuyerRetention, ledgerSyncState } from "./revenue-ledger.js";
-import { parseRevenueRange, hasRangeQuery, inWindow, revenueSeriesFirstDay, rangedRevenueDaily, revenueWindowTotals, revenuePageRange, carryPartial } from "./revenue-range.js";
+import { parseRevenueRange, hasRangeQuery, inWindow, revenueSeriesFirstDay, rangedRevenueDaily, revenueWindowTotals, revenuePageRange, carryPartial, withLightningDays } from "./revenue-range.js";
 import { upstreamCostsLoaded, upstreamCostsSummary, upstreamCostsGaps, upstreamCostsStatus } from "./upstream-costs.js";
 import { creditsGuardsWord } from "./credits-guards.js";
 import { x402EconomySnapshot, economySnapshotCached, chainJoinMerchants, chainJoinMerchantLimit, TOP_MERCHANTS_PUBLISHED, warmEconomySnapshot, economyHistoryFlush } from "./x402-economy.js";
@@ -1064,7 +1064,7 @@ import { usdcDomainVerdict, usdcDomainMismatchDetail, unsignableByStockBuyer } f
 import { acceptsFromLive402 } from "./x402-live-quote.js";
 import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from "./shared-limit.js";
 import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
-import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf } from "./sales-ledger.js";
+import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
 import { reconcileSettlements } from "./settlement-reconcile.js";
@@ -5772,11 +5772,14 @@ async function buildRevenuePageLedger() {
   const totals = await revenueAllTime({ awaitRebuild: true });
   const card = cardSales({ days: 30 }); await revenueTurn();
   const decide = decideSales({ days: 30 }); await revenueTurn();
+  // Lightning by wire, from the sale records (no chain carries it), with
+  // whether each wire is offered now, so a quiet offered rail still shows.
+  const lightning = { ...lightningSales(), offered: { "x402-lnbtc": x402LnbtcEnabled(), l402: l402Enabled(), "mpp-lightning": mppLightningEnabled() } }; await revenueTurn();
   let daily = null;
   try { daily = await memoSurfaceAsync("revenue:daily", 120_000, buildRevenueDaily, { awaitRebuild: true }); } catch { daily = null; }
   const agents = daily?.concentration || ledgerBuyerConcentration(revenueWallets());
   const partial = totals.partial === true || daily?.partial === true;
-  return { allTime: totals.allTime, mpp: totals.mpp, card, decide, agents, ...(partial ? { partial: true } : {}) };
+  return { allTime: totals.allTime, mpp: totals.mpp, card, decide, agents, lightning, ...(partial ? { partial: true } : {}) };
 }
 // The /revenue series, built across event-loop turns: each figure is one
 // synchronous SQLite pass, and together they held the loop 0.6-1.2 s in one
@@ -5786,7 +5789,7 @@ const REVENUE_DAY_COUNTS = Symbol("revenue-day-counts");
 async function buildRevenueDaily() {
   const turn = () => new Promise((r) => setImmediate(r));
   const w = revenueWallets();
-  const daily = await ledgerDailyAsync(w, mppTxHashes(), { withScope: true }); await turn();
+  const daily = withLightningDays(await ledgerDailyAsync(w, mppTxHashes(), { withScope: true }), lightningDailyRevenue()); await turn();
   const events = await externalPaymentEventsForAsync(w); await turn();
   const buyers = ledgerBuyersDaily(w, { events }); await turn();
   const buyersWeekly = ledgerBuyersWeekly(w, { events }); await turn();
