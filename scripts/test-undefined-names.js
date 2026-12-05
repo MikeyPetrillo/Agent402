@@ -4,12 +4,14 @@
 // first sale of a payment type it had no label for (2026-12-05). The TypeScript
 // compiler reads the modules as they are; only "cannot find name" is judged,
 // and not inside a comment.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, existsSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const tsc = join(ROOT, "node_modules/.bin/tsc");
 let failed = 0;
 const ok = (c, m) => { if (c) console.log(`ok - ${m}`); else { failed++; console.error(`FAIL - ${m}`); } };
