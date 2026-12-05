@@ -283,6 +283,7 @@
     "ics-parse",
     "id-validate",
     "image-animate",
+    "image-animate-clip",
     "image-convert",
     "image-crop",
     "image-describe",

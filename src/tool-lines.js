@@ -358,6 +358,8 @@ export const TOOL_LINES = Object.freeze({
   "v1-images-edit": "Edit an image with a prompt (model-backed) on the OpenAI images edit wire.",
   "v1-videos": "Text-to-video: one 4 to 10 second clip per call, silent or with sound.",
   "image-animate": "Animate a still picture with a motion prompt (model-backed).",
+  "v1-videos-clip": "Text-to-video: one silent 4-second clip at a fixed price.",
+  "image-animate-clip": "Animate a still picture: one silent 4-second clip at a fixed price.",
   // wallet, account
   "wallet-balances": "All token balances for any address in one call, on EVM chains and Solana.",
   "testnet-fund": "Fund any address with testnet USDC, ETH or SOL from a faucet.",

@@ -4495,7 +4495,7 @@ const MCP_LARGE_BODY_RESERVE_FACTOR = 4;
 const isMcpBodyPath = (path) => { const p = String(path || "").toLowerCase().replace(/(?<!\/)\/+$/, ""); return p === "/mcp" || p.startsWith("/mcp/"); };
 const LARGE_BODY_ROUTES = [
   ["/v1/audio/transcriptions", 26 * MB], ["/v1/pro/audio/transcriptions", 26 * MB],
-  ["/api/html-frames", 12 * MB], ["/v1/images/edits", 34 * MB], ["/api/image-animate", 9 * MB],
+  ["/api/html-frames", 12 * MB], ["/v1/images/edits", 34 * MB], ["/api/image-animate", 9 * MB], ["/api/image-animate-clip", 9 * MB],
   // onchain-sql takes SQL to 60,000 characters (SQL_MAX_CHARS), which JSON
   // escaping can double on the wire past the global 100 KB parser.
   ["/api/onchain-sql", 256 * 1024],
@@ -4583,6 +4583,7 @@ app.use("/v1/images/edits", unlessBodyUnread(express.raw({ type: "multipart/form
 // Image to video: one picture up to 6 MB as base64 in JSON (about 8 MB on the
 // wire); the handler checks its size and header again.
 app.use("/api/image-animate", unlessBodyUnread(express.json({ limit: "9mb", inflate: false })));
+app.use("/api/image-animate-clip", unlessBodyUnread(express.json({ limit: "9mb", inflate: false })));
 // Inline images on the wallet-only image tools; each handler holds the decoded
 // size, format and pixel header again (src/inline-image.js).
 app.use(INLINE_IMAGE_ROUTES, unlessBodyUnread(express.json({ limit: INLINE_IMAGE_BODY_BYTES, inflate: false })));

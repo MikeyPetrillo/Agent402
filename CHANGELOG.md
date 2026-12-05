@@ -23,6 +23,9 @@ Tools:
   model, and 1:1, 4:3, 3:4, 3:2 or 2:3 on the second; a picture of another
   shape gets the nearest one, named in `aspect_note`.
   `POST /v1/videos/generations` takes the same shapes in `aspect_ratio`.
+- New: `POST /v1/videos/clip` and `POST /api/image-animate-clip` sell the
+  default clip (4 seconds, silent) at a fixed price on every payment rail, with
+  no length or sound to choose.
 - `POST /api/image-animate` reads its picture the way the image edit route
   does: an https URL, base64 or a data: URL, and on the connector an image
   content block or resource.

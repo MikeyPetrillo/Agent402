@@ -240,6 +240,34 @@ for (const [cfg, frag, m] of [
   ok(seen.submits.length === 1 && seen.submits[0].model === GROK && out.data[0].aspect_ratio === "1:1", "a square text clip is sent only to the model that makes squares, even when the other is named");
 }
 
+// The fixed-price routes: the default clip at one list price, sold on every rail.
+{
+  const { WALLET_ONLY_SLUGS } = await import("../src/pow.js");
+  const { settleFirstSlugs } = await import("../src/settle-first-tools.js");
+  const { isLongRunningSlug, EXPENSIVE_COMPOSITE_SLUGS } = await import("../src/composite-spend-guard.js");
+  const { METERED_SLUGS } = await import("../src/metered-slugs.js");
+  const { EVM_RUN_SECONDS } = await import("../src/evm-validity.js");
+  const { FREE_TIER_SLUGS } = await import("../src/free-tier.js");
+  for (const [slug, twin, path] of [["v1-videos-clip", "v1-videos", K.VIDEOS_CLIP_PATH], ["image-animate-clip", "image-animate", K.ANIMATE_CLIP_PATH]]) {
+    const d = bySlug(slug), t = bySlug(twin);
+    ok(d && d.route === `POST ${path}` && typeof d.quote !== "function" && typeof d.tierQuote !== "function" && !d.quoteRange, `${slug}: a fixed route with no quote, so every fixed-price rail sells it`);
+    ok(d.price === t.price && Number(d.price.slice(1)) === videoPriceUsd(), `${slug}: the list price is the default clip's price on ${twin}, so the same margin rows bound it`);
+    ok(!("seconds" in d.discovery.inputSchema.properties) && !("audio" in d.discovery.inputSchema.properties) && d.discovery.input.seconds === undefined, `${slug}: the schema and example offer no length or sound`);
+    ok(t.description.includes(path), `${twin}: its description points at ${path}`);
+    ok(WALLET_ONLY_SLUGS.has(slug) && !FREE_TIER_SLUGS.has(slug) && !settleFirstSlugs([]).has(slug) && K.PARKED_VIDEO_SLUGS.has(slug) && isLongRunningSlug(slug) && EXPENSIVE_COMPOSITE_SLUGS.has(slug) && EVM_RUN_SECONDS[slug] === EVM_RUN_SECONDS[twin] && METERED_SLUGS.has(slug), `${slug}: wallet-only, never settled first, parked, long-running, under the media guard, out of the CI sweeps, with ${twin}'s run time`);
+  }
+  let seen = videoApi();
+  const e = await throws(() => bySlug("v1-videos-clip").handler({ prompt: "x", seconds: 8 }), "/v1/videos/generations", "the fixed route refuses another length and points at the per-second route");
+  ok(e?.statusCode === 400 && seen.submits.length === 0, "…400 before any upstream call");
+  await throws(() => bySlug("image-animate-clip").handler({ prompt: "x", image: "x", audio: true }), "/api/image-animate", "the fixed animate route refuses sound the same way");
+  seen = videoApi();
+  const out = await video({ prompt: "a boat", seconds: 4, audio: false }, undefined);
+  ok(out.model === VEO, "control: the per-request route serves the same body");
+  seen = videoApi();
+  const fixed = await runAsRouteCall(() => bySlug("v1-videos-clip").handler({ prompt: "a boat", seconds: 4, audio: false }));
+  ok(seen.submits.length === 1 && seen.submits[0].model === VEO && seen.submits[0].duration === 4 && seen.submits[0].generate_audio === false && fixed.data[0].duration_seconds === 4, "the fixed route serves the default clip (the default values sent explicitly are accepted)");
+}
+
 globalThis.fetch = realFetch;
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
