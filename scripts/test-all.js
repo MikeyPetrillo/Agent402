@@ -87,7 +87,7 @@ const NETWORK = new Set([
   "/api/funding-screener", "/api/stablecoin-depeg-watch", "/api/exchange-spread", "/api/defi-screener", "/api/chain-board", "/api/dex-volume-board", "/api/dex-pool-health",
   "/api/lending-rates",  // lending-rates-kit.js (contract reads over keyless public nodes)
   "/api/crypto-indicators", "/api/crypto-market-pulse",  // crypto-signals-kit.js
-  "/api/site-map", "/api/site-crawl",  // crawl-kit.js
+  "/api/site-map", "/api/site-crawl", "/api/site-crawl-large",  // crawl-kit.js, crawl-large-kit.js
   "/api/perp-markets", "/api/perp-funding", "/api/perp-funding-screener", "/api/perp-open-interest", "/api/perp-klines", "/api/perp-orderbook", "/api/perp-basis",
   "/api/perp-dexs", "/api/perp-dex-markets", "/api/perp-dex-limits",
   

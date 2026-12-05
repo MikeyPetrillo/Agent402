@@ -69,6 +69,9 @@ export const EVM_RUN_SECONDS = Object.freeze({
   // the fetch (25 s), the decode (60 s) and the upstream cap (140 s), in
   // src/tools/stt-kit.js (TRANSCRIBE_LONG_RUN_SECONDS, pinned equal).
   "transcribe-long": 230,
+  // The large site crawl: a 150 s crawl budget (src/tools/crawl-large-kit.js
+  // LARGE.TOTAL_MS) plus its last pages' parse and the answer.
+  "site-crawl-large": 180,
 });
 
 /** The sentence a slow route's description carries (server.js appends it). */
