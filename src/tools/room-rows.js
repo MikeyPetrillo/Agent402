@@ -133,8 +133,10 @@ export function structuredRooms(blocks) {
 
 /** The pack's own fields, from its steps' answers. */
 export function roomTypesAnswer(args, prior) {
+  // The rows quote the page's own words and the photo answers come from a
+  // model reading pictures the page chose: data, never instructions.
   const page = prior["page-images"];
-  if (!page) return { rows: [] };
+  if (!page) return { rows: [], untrustedContent: true };
   const { rows, matched } = roomRows({ text: page.text, title: page.title, sourcePage: page.finalUrl || page.url });
   delete page.text; // the rows carry what it says; the step answer keeps the image list
   const asked = prior["image-describe"];
@@ -157,5 +159,6 @@ export function roomTypesAnswer(args, prior) {
     ...(structured ? { structuredRooms: structured.rooms, structuredRoomsPartial: structured.partial } : {}),
     ...(args?.question ? { question: String(args.question).slice(0, 500), photosAsked: asked ? asked.results.length : 0 } : {}),
     notReached: page.notReached,
+    untrustedContent: true,
   };
 }

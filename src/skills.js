@@ -2088,6 +2088,7 @@ const SKILL_PACKS_ALL = [
         { name: "Garden Studio", type: "HotelRoom", occupancy: "2", beds: "1 Queen", amenities: ["Full kitchen", "Free parking"] },
         { name: "Harbor Suite", type: "Suite", occupancy: "4", beds: "1 King; 1 Sleeper sofa", rooms: "1" },
       ],
+      untrustedContent: true,
     },
     workflow: [
       "Call page-images with the page's URL and includeText: true for the page's visible text and every photo, galleries included.",
