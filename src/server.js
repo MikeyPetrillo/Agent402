@@ -10253,7 +10253,7 @@ app.get("/api/pricing", (_req, res) => {
       // below) are quoted per request from the body and settle actual usage
       // under the quote, from $0.001. This string said "never token-metered"
       // for three weeks after the metered tier shipped (outside review, 2026-09-18).
-      pricing: "flat per call on the named tiers; the /v1/metered/* routes are quoted per request from the body (quoted: true below, from $0.001); an upto payment settles actual usage plus the per-request fixed part the quote carries",
+      pricing: "flat per call on the named tiers; the /v1/metered/* routes are quoted per request from the body (quoted: true below, from $0.001); an upto payment settles actual usage plus the per-request fixed part the quote carries; /v1/videos/generations is quoted per request from the clip's seconds and audio (quoted: true below)",
       // Third pricing shape, and the reason a flat row's number is not a
       // ceiling: a flat chat route asked for a model another flat tier serves
       // quotes and serves that tier. Rows that can do it carry
