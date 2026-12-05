@@ -36,7 +36,7 @@ import { leased } from "./state-db.js";
 import { contained } from "./contained-turn.js";
 import { createPriceWebhooks, bodyOf, emptyBody, liveAt, maxSubscriptions } from "./price-webhooks.js";
 import { cgGet, knownIdGate } from "./tools/crypto-markets-kit.js";
-import { cgScoped, cgNoteUnknownId, cgDayCaps, cgReserveUnconfirmed } from "./tools/coingecko-rate.js";
+import { cgScoped, cgNoteUnknownId, cgDayCaps } from "./tools/coingecko-rate.js";
 import { COINGECKO_CREDIT } from "./data-attribution.js";
 import { COIN_ALERT_DAYS, coinAlertsRun } from "./coin-alert-switch.js";
 
@@ -99,8 +99,9 @@ export function parseAlert(input) {
 const watchedIn = (body, t) => Object.values(body.subs).filter((s) => liveAt(s, t) && !s.fired);
 
 // Coins this process has read a price for, and those the source had none for:
-// a refused call pays for no read, so a repeat of one is answered from here, and
-// a coin not read yet takes a place in the reads unpaid calls may hold.
+// a refused call pays for no read, so a repeat of one is answered from here.
+// The kit reads under the "screens" ceiling, which leaves the other paid tools
+// their own reads; no buyer of a priced coin is refused for anyone else's calls.
 const seen = new Map(); // coin -> { priced, until }
 const SEEN_MAX = 5_000, UNPRICED_MS = 60 * 60_000;
 const remember = (coin, priced, t) => {
@@ -121,7 +122,6 @@ const kindOf = ({ now, read }) => Object.freeze({
     const was = seen.get(coin), t = now();
     const known = was && was.until > t ? was : null;
     if (known && !known.priced) throw noPrice(coin);
-    if (!known && !(await cgReserveUnconfirmed(t))) throw bad("Too many coins are being looked up for the first time, so this alert was not made. Retry later.", 503, { retryAfter: 600, charged: false });
     const prices = await read([...new Set([CONTROL_COIN, coin])]);
     // An answer without the control coin says nothing about this one: a coin is
     // called unknown (which every crypto tool remembers) only beside it.

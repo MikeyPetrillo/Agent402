@@ -1220,7 +1220,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (buyerUseOf({ consent }) === "personal" && buyer.refundedCents < p.cents) {
       const us = usBuyer(session, buyer);
       if (us === "unread") throw cardUnread();
-      if (us === "no") return refusePersonal(sessionId, paymentIntent, email);
+      // Mailed to the signed-in account the checkout was made from, never to the
+      // address typed at payment; a checkout with no account gets no mail.
+      if (us === "no") return refusePersonal(sessionId, paymentIntent, emailKeyOf(session.metadata?.credits_account));
     }
     // The cap on one key's balance (lowered after this checkout began).
     if (p.cents > creditsBalanceMaxCents()) return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.cap, "balance_cap");

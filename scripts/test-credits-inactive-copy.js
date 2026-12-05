@@ -21,7 +21,7 @@ looseCreditsChecks();
 
 const { CREDITS_INACTIVE_SENTENCE } = await import("../src/credits-sales.js");
 const { DORMANCY_YEARS } = await import("../src/refund-dormancy.js");
-ok(CREDITS_INACTIVE_SENTENCE === "A balance with no activity for several years may have to be paid to a state's unclaimed property program, where the owner can claim it." && DORMANCY_YEARS === 3, "the sentence states the dormancy rule's three years");
+ok(CREDITS_INACTIVE_SENTENCE === "A balance with no activity for several years may have to be paid to a state's unclaimed property program, where the owner can claim it." && DORMANCY_YEARS === 3, "the sentence names no year count and no state, and the code's dormancy rule is three years");
 ok(!/\blaw\b|statute|G\.S\.|presumed|abandon/i.test(CREDITS_INACTIVE_SENTENCE), "the sentence carries no legal framing");
 
 // ---- every "never expire" about credits has the sentence beside it ----------

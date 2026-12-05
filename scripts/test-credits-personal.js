@@ -92,10 +92,17 @@ const O = await cr.claim(paid("cs_old", { use: null, country: "FR" }));
 ok(O.status === "minted" && buyerUseOf({}) === "business" && buyerUseOf({ consent: { use: null } }) === "business", "control: a purchase with no answer, and an old key, count as business");
 mails.length = 0;
 const before = loads.length;
-const C = await cr.claim(paid("cs_ca", { use: "personal", country: "CA" }));
+const C = await cr.claim(paid("cs_ca", { use: "personal", country: "CA", email: "typed@victim.example", meta: { credits_account: "Owner@x.com" } }));
 ok(C.status === "not_completed" && C.reason === "personal_us_only" && C.refunded === true && /US billing address/.test(C.error) && !C.key && loads.length === before, "a personal purchase billed outside the US issues nothing and says why");
 same(refunds.map((r) => [r.payment_intent, r.amount]), [["pi_cs_ca", undefined]], "...and is refunded in full, once");
 ok(mails.length === 1 && /card issued in the US/.test(JSON.stringify(mails[0])) && /refunded in full/.test(JSON.stringify(mails[0])), "...and the reason is emailed");
+ok([].concat(mails[0].to).join() === "owner@x.com", `...to the signed-in account, never the address typed at checkout (${mails[0].to})`);
+{
+  const was = mails.length;
+  await cr.claim(paid("cs_ca_none", { use: "personal", country: "CA", email: "typed@victim.example" }));
+  ok(mails.length === was, "a checkout made from no account sends no mail");
+  refunds.length = 1;
+}
 const C2 = await cr.claim("cs_ca");
 ok(C2.reason === "personal_us_only" && refunds.length === 1 && mails.length === 1, "a second claim answers the same and refunds nothing more");
 const N = await cr.claim(paid("cs_none", { use: "personal", country: "" }));

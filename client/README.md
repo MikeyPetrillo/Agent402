@@ -129,8 +129,8 @@ the routes that buy from an outside seller: the route-execute tiers,
 `seller-payability`, `decide-execute` and the flight routes); the server authorizes
 against the key's balance before the handler runs and debits the list price only
 on a successful (200) response (the `X-Credits-Balance` header carries what is
-left; credits never expire, and a balance with no activity for three years is
-paid to North Carolina's unclaimed property program, where the owner can claim
+left; credits never expire, and a balance with no activity for several years may
+have to be paid to a state's unclaimed property program, where the owner can claim
 it). A refused call throws with the balance; nothing is
 debited.
 
