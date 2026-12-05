@@ -80,7 +80,7 @@ try {
   ok(/sats over Lightning, on routes priced \$0\.004 or more/.test(page), "on: the MPP methods table lists the lightning method");
   ok(/<td[^>]*>[^<]*<span[^>]*>Lightning<\/span><\/td><td[^>]*>Paid before the run/.test(page), "on: the failed-call table has the Lightning row");
   ok(llms.includes("**Lightning (sats, paid before the run).**") && llms.includes("/api/lightning/refund-claim") && llms.includes("lnbtc:000000000019d6689c085ae165831e93") && llms.includes("Authorization: L402"), "on: /llms-full.txt carries the paragraph");
-  ok(/To pay in sats, see <a [^>]*href="\/docs\/Lightning"/.test(docs), "on: the /docs landing points at the Lightning page");
+  ok(/Sats: <a [^>]*href="\/docs\/Lightning"/.test(docs), "on: the /docs landing points at the Lightning page");
 
   // The printed clients, run as printed.
   const blocks = preBlocks(sec);

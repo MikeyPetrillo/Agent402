@@ -131,7 +131,7 @@ node demo.js
 # read -rs takes the key at a hidden prompt, so it is not kept in shell history
 </span>read -rs AGENT_KEY && export AGENT_KEY
 node demo.js`, { label: "terminal", name: "the terminal commands", html: true, wrap: true, style: "margin-bottom:14px" })}</div>
-      ${P(`To pay on Solana, Stellar or Algorand, see ${DOC_LINK("/docs/Paying-with-x402", "Paying with x402")}.${lightningAnyEnabled() ? ` To pay in sats, see ${DOC_LINK("/docs/Lightning", "Lightning")}.` : ""}`, 44)}
+      ${P(`Solana, Stellar or Algorand: ${DOC_LINK("/docs/Paying-with-x402", "Paying with x402")}.${lightningAnyEnabled() ? ` Sats: ${DOC_LINK("/docs/Lightning", "Lightning")}.` : ""}`, 44)}
       </section>
 
       <!-- HOW -->
@@ -195,7 +195,7 @@ console.log(await res.json());`, { name: "the x402 client code", html: true, wra
 import { Agent402 } from "agent402-client";
 const a = new Agent402();           <span style="color:var(--on-panel-faint);">// free tier (proof-of-work)</span>
 const out = await a.call("hash", { text: "hello", algo: "sha256" });`, { name: "the SDK code", html: true, wrap: true, style: "margin-bottom:22px" })}
-      <p style="font-size:var(--fs-md);color:var(--muted);max-width:76ch;margin:-12px 0 44px;">From a plain script: ${DOC_LINK("/docs/scripts", "paid calls in curl, Python and Node")}.</p>
+      <p style="font-size:var(--fs-md);color:var(--muted);max-width:76ch;margin:-12px 0 44px;">Scripts: ${DOC_LINK("/docs/scripts", "curl, Python and Node")}.</p>
       </section>
 
       <!-- FREE -->
