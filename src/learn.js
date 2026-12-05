@@ -52,7 +52,7 @@ WWW-Authenticate: Payment id="Hq2dT0mB...", realm="agent402.tools", method="temp
   intent="charge", request="eyJhbW91bnQiOiIxMDAwIi...", expires="2026-09-24T12:41:07.520Z",
   Payment id="8w5V62E3...", realm="agent402.tools", method="evm",
   intent="charge", request="eyJhbW91bnQiOiIxMDAwIi...", expires="2026-09-24T12:41:07.520Z",
-  opaque="eyJ4NDAyIjoie1wic2NoZW1l..."
+  opaque="eyJ4NDAyIjoie1wibWF4VGltZW91dFNl..."
   (one challenge per currency and chain: each Tempo token this server takes, then USDC on Base and Celo)
 X-Pow-Challenge: https://agent402.tools/api/pow/challenge?slug=hash
 
@@ -244,7 +244,7 @@ export const LEARN = [
         { code: `WWW-Authenticate: Payment id="8w5V62E37kA2OiliORKf6BFEX56u4_eomTkyMpYJDeY",
   realm="agent402.tools", method="evm", intent="charge",
   request="eyJhbW91bnQiOiIxMDAwIi...", expires="2026-09-24T12:41:07.520Z",
-  opaque="eyJ4NDAyIjoie1wic2NoZW1l..."` },
+  opaque="eyJ4NDAyIjoie1wibWF4VGltZW91dFNl..."` },
         `<ul><li>${C("method")}: how the payment settles. ${C("evm")} is an EIP-3009 USDC authorization; ${C("tempo")} is a native transfer on the Tempo chain.</li><li>${C("intent")}: ${C("charge")} is a one-off payment for this request.</li><li>${C("request")}: base64url JSON with the amount, currency, recipient and chain.</li><li>${C("id")}: a signed binding, so the server can check it minted this challenge.</li><li>${C("expires")}: after this time the challenge is no longer accepted.</li></ul>`,
         { code: MPP_REQUEST },
       ]],

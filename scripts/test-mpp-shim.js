@@ -20,7 +20,7 @@ import { Challenge, Credential, PaymentRequest, Receipt, x402 } from "mppx";
 import { Fetch, Mppx as MppClient, evm } from "mppx/client";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { verifyTypedData } from "viem";
-import { translateCredential, translateCredentialDetailed, challengeHeaderFromPaymentRequired } from "../src/mpp-shim.js";
+import { translateCredential, translateCredentialDetailed, challengeHeaderFromPaymentRequired, acceptFromChallenge } from "../src/mpp-shim.js";
 import { waitUntil } from "./lib/wait-until.js";
 
 const PORT = 3077;
@@ -108,8 +108,15 @@ try {
   // the native buy below is the proof that the restore path settles.
   ok(advertised.outputSchema && typeof advertised.outputSchema === "object", "the advertised Base accept declares outputSchema (the restore path is exercised)");
   const { outputSchema: _advertisedSchema, ...advertisedLessSchema } = advertised;
-  ok(JSON.stringify(JSON.parse(meta.x402)) === JSON.stringify(advertisedLessSchema),
-    "challenge meta carries the advertised accepts entry verbatim, without outputSchema");
+  // The meta carries only what the request does not state (the request names
+  // scheme's chain, amount, asset and payTo); the two rebuild the entry.
+  const boundMeta = JSON.parse(meta.x402);
+  ok(!("scheme" in boundMeta) && !("payTo" in boundMeta) && !("amount" in boundMeta) && boundMeta.maxTimeoutSeconds === advertised.maxTimeoutSeconds && JSON.stringify(boundMeta.extra) === JSON.stringify(advertised.extra),
+    "challenge meta carries only the accept fields the request does not state");
+  const rebuiltAccept = acceptFromChallenge(ch, meta.x402);
+  const sortKeys = (o) => JSON.stringify(o, Object.keys(o).sort());
+  ok(rebuiltAccept && sortKeys(rebuiltAccept) === sortKeys(advertisedLessSchema) && JSON.stringify(rebuiltAccept.extra) === JSON.stringify(advertisedLessSchema.extra),
+    "the challenge (request + meta) rebuilds the advertised accepts entry, without outputSchema");
   ok(ch.request.amount === advertised.amount && ch.request.recipient === advertised.payTo
     && ch.request.currency === advertised.asset && ch.request.methodDetails.chainId === 8453,
     "native ChargeRequest mirrors the accepts entry");
@@ -188,7 +195,8 @@ try {
   // 402, honoured as an Idempotency-Key alias under the same binding rules ----
   {
     const pr = x402.Header.decodePaymentRequiredEnvelope(prHeader);
-    ok(pr.extensions?.["payment-identifier"]?.info?.required === false && pr.extensions["payment-identifier"].schema, "402 declares the payment-identifier extension (optional)");
+    ok(pr.extensions?.["payment-identifier"]?.info?.required === false && JSON.stringify(pr.extensions["payment-identifier"].schema) === JSON.stringify({ type: "object" }), "402 declares the payment-identifier extension (optional), with the one-line schema");
+    ok(!!pr.extensions?.bazaar?.info && !!x402.Header.decodePaymentRequired(prHeader).extensions?.["payment-identifier"], "mppx's x402 codecs keep the extensions map (it drops the whole map when one extension has no schema object)");
     const payId = `pay_${"e".repeat(32)}`;
     const idAuth = { ...xAuth, nonce: `0x${"55".repeat(32)}` };
     const idSig = await account.signTypedData({
