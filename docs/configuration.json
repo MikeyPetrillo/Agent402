@@ -906,6 +906,7 @@
     "RERANK_CONSIDER_CONFIDENCE": "Rerank consider confidence.",
     "RERANK_MAX_ROWS": "Rerank maximum rows.",
     "RESEARCH_DEBUG": "Research debug.",
+    "RESEARCH_SUBQUESTION_RERANK": "Runtime switch for per-sub-question source ranking in the research reports that plan many sub-questions (off: every source is ranked against the question).",
     "RESEND_API_KEY": "Resend API key (a credential, set on the host).",
     "REVENUE_DAILY_START": "Revenue daily start.",
     "RETURNING_WALLET_DISCOUNT_BPS": "Returning-wallet discount in basis points (default 1000; at most 5000).",

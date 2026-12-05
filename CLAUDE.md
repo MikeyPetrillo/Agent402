@@ -574,7 +574,9 @@ sells credits for personal use to US buyers; unset, credits are sold for busines
 host and key header for `COINGECKO_API_KEY` (`src/tools/coingecko-endpoint.js`, the only file
 that names them): a paid key needs `pro`, and a keyless call uses the public host whatever the
 tier. `OPEN_METEO_API_KEY` present = the weather tools read Open-Meteo's keyed
-hosts; unset = its public hosts. Per-variable notes and thresholds live in `CLAUDE.local.md`. The backup
+hosts; unset = its public hosts. `RESEARCH_SUBQUESTION_RERANK` (a runtime switch, `src/feature-flags.js`; off by
+default) ranks research-pro's and research-max's sources per sub-question and takes turns across them;
+off, every source is ranked against the question. Per-variable notes and thresholds live in `CLAUDE.local.md`. The backup
 bucket credentials (`BACKUP_S3_*`) live on Railway only, shown by `railway bucket credentials` and pasted by the operator
 into the service variables, never in Actions: the deploy job's variable upsert must not name a
 variable whose source of truth is Railway (`scripts/test-ci-secretless-install.js`).
