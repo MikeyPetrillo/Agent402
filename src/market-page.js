@@ -820,6 +820,12 @@ export function sellerCardHtml(chainKey, seller, sel, activity, stat, payTo, win
 // router's own paid calls measured (src/seller-reputation.js), as the free
 // summary: one word per metric (high, medium, low), "not enough data" under
 // its minimum sample. No score, sample size or count is on it.
+// A re-check that read the listing and no paywall says so, and why.
+const RECHECK_REASON_LABELS = Object.freeze({
+  probe_malformed: "our probe was not a well-formed request for the route",
+  probe_incomplete: "our probe did not complete",
+  paywall_not_probed: "not probed since the request",
+});
 export function sellerReputationLineHtml(seller, host) {
   if (!seller?.origin) return "";
   const rep = reputationSummaryOf(sellerReputation(seller.origin));
@@ -829,7 +835,7 @@ export function sellerReputationLineHtml(seller, host) {
   });
   const overall = rep.verdict !== "not-enough-data" ? `overall ${esc(rep.verdict)}` : "overall: not enough data";
   const issue = rep.measurementIssue ? ` &middot; ${rep.measurementIssue.days.length} day(s) left out: ${esc(rep.measurementIssue.status)}` : "";
-  const rechecked = ` &middot; last re-checked ${rep.lastRecheckedAt ? esc(rep.lastRecheckedAt.slice(0, 10)) : "never"}`;
+  const rechecked = ` &middot; last re-checked ${rep.lastRecheckedAt ? esc(rep.lastRecheckedAt.slice(0, 10)) : "never"}${rep.recheck?.status === "not-measured" ? ` (paywall not measured: ${esc(RECHECK_REASON_LABELS[rep.recheck.reason] || "not probed since the request")})` : ""}`;
   return `<div id="seller-reputation" style="padding:10px 16px;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--on-panel-dim);line-height:1.7;border-top:1px solid var(--panel-rule-2);overflow-wrap:anywhere;">reputation, our own measurements over ${REPUTATION_WINDOW_DAYS} days &middot; ${overall} &middot; ${parts.join(" &middot; ")}${issue}${rechecked} &middot; <a href="/api/reputation?seller=${encodeURIComponent(host)}" rel="nofollow" style="color:var(--accent-lit);text-decoration:none;">method and data &rarr;</a></div>`;
 }
 

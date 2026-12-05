@@ -4094,10 +4094,13 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
       }
       if (!ref) continue;
       // The entry's example per verb (a GET's query, a POST's body), read once each.
+      // An example written as the whole request is read only when it names
+      // this entry's own path on this host (requestEnvelopePart).
       const exampleMemo = new Map();
+      let examplePath = null;
       const exampleFor = (m) => {
         if (!exampleByKey || !raw || typeof raw !== "object") return null;
-        if (!exampleMemo.has(m)) exampleMemo.set(m, manifestEntryExample(raw, m || null));
+        if (!exampleMemo.has(m)) exampleMemo.set(m, manifestEntryExample(raw, m || null, { path: examplePath, origin: origin.origin }));
         return exampleMemo.get(m);
       };
       // "POST /exchange/sell-clams" — a verb glued to a path.
@@ -4112,6 +4115,7 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
       const route = u.pathname + (u.search || "");
       if (!u.pathname || u.pathname === "/" || MANIFEST_NON_TOOL_PATH.test(u.pathname)) continue;
       const pathOnly = u.pathname;
+      examplePath = pathOnly;
       const slug = cleanListingSlug(name) || u.pathname.replace(/^\//, "").replace(/\//g, "-");
       if (pathOnly !== "") {
         const fromThisEntry = { name, description, price, slug, pay };

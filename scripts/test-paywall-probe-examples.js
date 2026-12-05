@@ -318,6 +318,71 @@ const TIMER_EXAMPLE = { clock_hz: 72000000, freq_hz: 1000, duty_pct: 50 };
   }
 }
 
+// 7. An example written as the whole request (`{ method, url }`, the seller's
+// own listing, `services[].example`): its URL's query is the probe's query.
+// Before, the envelope itself was the example, its keys (`method`, `url`) were
+// sent as the query, and the route read probe_malformed on every check.
+{
+  const { manifestEntryExample, requestEnvelopePart, exampleFromJsonSchema } = await import("../src/probe-example.js");
+  const envelopeSeller = (name, exampleOf) => {
+    const o = `https://${name}.example.test`;
+    served.set(`${o}/.well-known/x402`, { name: `Seller ${name}`, services: [
+      { id: "timer", method: "GET", endpoint: `${o}/v1/calc/timer`, price: "$0.01", currency: "USDC", example: exampleOf(o) },
+    ] });
+    return o;
+  };
+  const o = envelopeSeller("envelope", (o) => ({ method: "GET", url: `${o}/v1/calc/timer?clock_hz=72000000&freq_hz=1000&duty_pct=50` }));
+  behavior.set(hostOf(o), VALIDATES);
+  const v = await crawl(o);
+  const sent = seen(o);
+  ok(v?.paywall?.ok === true && v.paywall.status === 402, `a request-shaped example's query reaches the route and it reads 402 (${JSON.stringify(v?.paywall)})`);
+  ok(sent.length === 1 && sent[0].query === "?clock_hz=72000000&freq_hz=1000&duty_pct=50", `one request, the example URL's own query (${JSON.stringify(sent)})`);
+  ok(v.paywall.url === `${o}/v1/calc/timer`, "the stored verdict URL carries no example value");
+
+  // Pure rules of the envelope reading.
+  const O = "https://h.example.test";
+  ok(manifestEntryExample({ example: { method: "POST", url: `${O}/v1/run`, content_type: "application/json", body: { value: 25.4, from: "mm" } } }, "POST", { path: "/v1/run", origin: O }) === JSON.stringify({ value: 25.4, from: "mm" }), "a POST envelope gives its body");
+  ok(manifestEntryExample({ example: { method: "POST", url: `${O}/v1/run`, body: JSON.stringify({ a: 1 }) } }, "POST", { path: "/v1/run", origin: O }) === JSON.stringify({ a: 1 }), "a body written as JSON text is read");
+  ok(manifestEntryExample({ example: { method: "POST", url: `${O}/v1/run` }, exampleRequest: undefined }, "GET", { path: "/v1/run", origin: O }) === null, "an envelope for another verb is never sent as an input");
+  ok(manifestEntryExample({ example: { method: "GET", url: `${O}/v1/run` } }, "GET", { path: "/v1/run", origin: O }) === null, "an envelope with no query gives nothing, not itself");
+  ok(manifestEntryExample({ example: { method: "GET", path: "/v1/run?a=1&b=x" } }, "GET", { path: "/v1/run", origin: O }) === JSON.stringify({ a: "1", b: "x" }), "a host-relative path is read like a URL");
+  // CONTROLS: an object that is not this entry's request stays the input it was.
+  ok(manifestEntryExample({ example: { method: "GET", url: "https://other.example/v1/run?a=1" } }, "POST", { path: "/v1/run", origin: O }) === JSON.stringify({ method: "GET", url: "https://other.example/v1/run?a=1" }), "CONTROL: a URL on another host is an input (a fetch tool's body), as before");
+  ok(manifestEntryExample({ example: { method: "GET", url: `${O}/v1/elsewhere` } }, "POST", { path: "/v1/run", origin: O }) === JSON.stringify({ method: "GET", url: `${O}/v1/elsewhere` }), "CONTROL: a URL naming another path is an input, as before");
+  ok(manifestEntryExample({ example: { url: `${O}/v1/run`, depth: 2 } }, "POST", { path: "/v1/run", origin: O }) === JSON.stringify({ url: `${O}/v1/run`, depth: 2 }), "CONTROL: a key outside the request keys keeps it an input");
+  ok(manifestEntryExample({ example: { method: "GET", url: `${O}/v1/run?a=1` } }, "GET") === JSON.stringify({ method: "GET", url: `${O}/v1/run?a=1` }), "CONTROL: with no path given nothing is read as a request");
+  ok(manifestEntryExample({ exampleRequest: { q: "abc" } }, "POST", { path: "/v1/run", origin: O }) === JSON.stringify({ q: "abc" }), "CONTROL: an ordinary example is unchanged");
+  ok(typeof requestEnvelopePart({ q: 1 }, "GET", "/v1/run", O) === "symbol", "a plain input is not an envelope");
+
+  // Input schema: each required field's declared value, never a made-up one.
+  const schema = { type: "object", required: ["value", "from", "to"], properties: { value: { type: "number", examples: [25.4] }, from: { type: "string", enum: ["mm", "in"] }, to: { type: "string", default: "in" }, note: { type: "string" } } };
+  ok(JSON.stringify(exampleFromJsonSchema(schema, null)) === JSON.stringify({ value: 25.4, from: "mm", to: "in" }), "a schema's required fields take their example, enum and default");
+  ok(exampleFromJsonSchema({ ...schema, properties: { ...schema.properties, value: { type: "number", minimum: 1 } } }, null) === null, "a required field with no declared value gives no example");
+  ok(exampleFromJsonSchema({ type: "object", properties: { a: { default: 1 } } }, null) === null, "a schema with no required field gives none (the bare request already fits it)");
+  ok(exampleFromJsonSchema({ type: "object", required: ["password"], properties: { password: { default: "x" } } }, null) === null, "a credential-named field gives none");
+  ok(manifestEntryExample({ inputSchema: schema }, "POST", { path: "/v1/run", origin: O }) === JSON.stringify({ value: 25.4, from: "mm", to: "in" }), "a manifest entry's input schema gives its example when it publishes none");
+  const opDoc = { paths: { "/v1/run": { post: { requestBody: { content: { "application/json": { schema: { $ref: "#/components/schemas/Run" } } } } } }, "/v1/q": { get: { parameters: [{ in: "query", name: "mode", required: true, schema: { type: "string", enum: ["fast", "slow"] } }, { in: "query", name: "opt", schema: { type: "string", default: "x" } }] } } }, components: { schemas: { Run: schema } } };
+  const { openapiOperationExample } = await import("../src/probe-example.js");
+  ok(openapiOperationExample(opDoc.paths["/v1/run"].post, opDoc) === JSON.stringify({ value: 25.4, from: "mm", to: "in" }), "an OpenAPI body schema ($ref) gives its required fields' declared values");
+  ok(openapiQueryExample(opDoc.paths["/v1/q"].get, opDoc.paths["/v1/q"], opDoc) === JSON.stringify({ mode: "fast" }), "a required query parameter takes its enum's first value; an optional one with only a default is not sent");
+
+  // Through the crawl: a GET whose OpenAPI declares its required parameters'
+  // values (no example) reads 402.
+  const s2 = seller("schemaget", (o) => [{ resource: `${o}/v1/calc/timer`, method: "GET", description: "Timer settings.", price: "$0.01", accepts }]);
+  served.set(`${s2}/openapi.json`, { openapi: "3.1.0", info: { title: "T", version: "1" }, paths: { "/v1/calc/timer": { get: { summary: "Timer", parameters: ["clock_hz", "freq_hz", "duty_pct"].map((n, i) => ({ in: "query", name: n, required: true, schema: { type: "number", default: [72000000, 1000, 50][i] } })), "x-payment-info": { price: "0.01", currency: "USDC", network: "base" } } } } });
+  behavior.set(hostOf(s2), VALIDATES);
+  const w = await crawl(s2);
+  ok(w?.paywall?.ok === true && seen(s2).length === 1 && seen(s2)[0].query === "?clock_hz=72000000&freq_hz=1000&duty_pct=50", `the schema's declared values reach the route and it reads 402 (${JSON.stringify(seen(s2))})`);
+
+  // CONTROL: the same envelope seller whose route takes no parameters answers
+  // 402 with the same one request; and a POST still carries no example.
+  const p = envelopeSeller("envelopepost", (o) => ({ method: "POST", url: `${o}/v1/calc/timer`, body: { clock_hz: 1 } }));
+  served.get(`${p}/.well-known/x402`).services[0].method = "POST";
+  behavior.set(hostOf(p), () => 402);
+  const x = await crawl(p);
+  ok(x?.paywall?.ok === true && seen(p).length === 1 && seen(p)[0].body === "{}", `CONTROL: a POST's paywall probe still sends \`{}\` (${JSON.stringify(seen(p))})`);
+}
+
 server.close();
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
