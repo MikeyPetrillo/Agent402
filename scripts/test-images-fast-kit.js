@@ -610,12 +610,14 @@ for (const [label, opts] of [["a non-transient poll status", { pollHttp: [401] }
   await throws(() => v({ prompt: "green", image: Array(IMAGE_EDIT_MAX_REFS + 1).fill(PNG.toString("base64")) }), `At most ${IMAGE_EDIT_MAX_REFS}`, "too many references -> 400");
   await throws(() => v({ prompt: "green", image: Buffer.from("not an image at all").toString("base64") }), "not a PNG or JPEG", "non-image bytes -> 400");
   await throws(() => v({ prompt: "green", image: Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBPVP8 "), Buffer.alloc(32)]).toString("base64") }), "not a PNG or JPEG", "WebP -> 400 (its size cannot be checked here)");
-  await throws(() => v({ prompt: "green", image: jpegOf(255, 900).toString("base64") }), "at least 256x256", "a side under the provider's 256 px minimum -> 400 before any spend");
+  await throws(() => v({ prompt: "green", image: jpegOf(255, 900).toString("base64") }), "at least 256 pixels", "a side under the provider's 256 px minimum -> 400 before any spend");
   ok(v({ prompt: "green", image: jpegOf(256, 256).toString("base64") }).refs.length === 1, "256x256 exactly is accepted");
-  await throws(() => v({ prompt: "green", image: "https://example.com/a.png" }), "not fetched", "an image URL is refused, never fetched");
+  // An https URL is read by the handler (scripts/test-picture-input.js); validation keeps it as a URL, unread.
+  ok(v({ prompt: "green", image: "https://example.com/a.png" }).refs[0].url === "https://example.com/a.png", "an https URL is kept for the handler to read, not read while validating");
+  await throws(() => v({ prompt: "green", image: "http://example.com/a.png" }), "must be https", "an http URL is refused");
   await throws(() => v({ prompt: "green", image: "data:image/png,rawtext" }), "base64-encoded", "a non-base64 data: URL -> 400");
   await throws(() => v({ prompt: "green", image: "%%%" }), "not valid base64", "garbage -> 400");
-  await throws(() => v({ prompt: "green", image: Buffer.concat([PNG, Buffer.alloc(IMAGE_EDIT_MAX_REF_BYTES)]).toString("base64") }), "each reference image may be up to", "an oversized reference -> 400");
+  await throws(() => v({ prompt: "green", image: Buffer.concat([PNG, Buffer.alloc(IMAGE_EDIT_MAX_REF_BYTES)]).toString("base64") }), "over 6 MB", "an oversized reference -> 413");
   await throws(() => v({ prompt: "green", image: PNG.toString("base64"), mask: PNG.toString("base64") }), '"mask" is not accepted', "mask -> 400");
   await throws(() => v({ image: PNG.toString("base64") }), '"prompt" is required', "edit still needs a prompt");
   await throws(() => validateImageTierRequest({ prompt: "a fox", image: PNG.toString("base64") }, "v1-images-pro"), IMAGES_EDIT_PATH, "text-to-image tiers point reference images at the edit route");
