@@ -44,10 +44,11 @@ const stub = createServer((req, res) => {
   const send = (status, obj) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
   const path = req.url.split("?")[0];
   req.resume();
-  if (path === "/api/pricing") return send(200, { endpoints: SLUGS.map(row), payment: { network: "base" } });
+  if (path === "/api/pricing") return send(200, { endpoints: [...SLUGS.map(row), { ...row("by-request"), quoted: true }], payment: { network: "base" } });
   if (path === "/openapi.json") return send(200, { paths: {} });
   if (path === "/api/skill-packs.json") return send(200, { packs: [] });
   const slug = path.slice(5);
+  if (slug === "by-request") { seen.quoteReads++; res.writeHead(402, { "Content-Type": "application/json", "PAYMENT-REQUIRED": offer(path, 70000) }); return res.end("{}"); }
   if (!SLUGS.includes(slug)) return send(404, {});
   const sig = req.headers["payment-signature"] || req.headers["x-payment"];
   const auth = req.headers.authorization;
@@ -100,6 +101,25 @@ try {
       const sc = await controls(c);
       ok(sc.spentThisSessionUsd === 0.03 && sc.heldThisSessionUsd === 0, `the burst books $0.03 spent and nothing held: ${JSON.stringify(sc)}`);
       console.log("credits: a parallel burst cannot pass the session budget together ✓");
+    } finally { await c.close().catch(() => {}); }
+  }
+
+  // 1b) Each answer carries the running total, and payment.info prices a list
+  //     of calls without running or paying for any.
+  {
+    const c = await connect({ AGENT402_CREDITS_KEY: CREDITS, AGENT402_BUDGET: "0.05" });
+    try {
+      seen.credDebits = 0; seen.quoteReads = 0;
+      const first = await call(c, "cred", "a"), second = await call(c, "cred", "b");
+      const meta = second._meta?.["tools.agent402/spend"];
+      ok(/Spent this session: \$0\.01; \$0\.04 left of AGENT402_BUDGET \$0\.05\./.test(text(first)) && /Spent this session: \$0\.02/.test(text(second)), `each answer says what the session has spent: ${text(second)}`);
+      ok(JSON.stringify(meta) === JSON.stringify({ spentUsd: 0.02, heldUsd: 0, budgetUsd: 0.05, remainingUsd: 0.03 }) && JSON.parse(second.content[0].text).ok === true, `and carries the figures in _meta, the tool's own answer first: ${JSON.stringify(meta)}`);
+      const est = async (calls) => { const r = await c.callTool({ name: "payment.info", arguments: { calls } }); return r.isError ? text(r) : JSON.parse(text(r)).estimate; };
+      const e = await est([{ slug: "cred" }, { slug: "cred", params: { text: "x" } }, { slug: "by-request", params: { n: 3 } }]);
+      ok(e.totalUsd === 0.09 && e.withinBudget === false && e.calls.map((x) => x.basis).join() === "list,list,quote", `a list of calls is priced: ${JSON.stringify(e)}`);
+      ok((await est([{ slug: "cred" }])).withinBudget === true && seen.credDebits === 2 && seen.quoteReads === 1, `nothing was run or paid (${seen.credDebits} debits, ${seen.quoteReads} unpaid read)`);
+      ok(/unknown tool slug "nope"/.test(await est([{ slug: "nope" }])) && /1 to 200/.test(await est([])), "an unknown slug and an empty list are refused by name");
+      console.log("each answer carries the running total, and a list is priced unpaid ✓");
     } finally { await c.close().catch(() => {}); }
   }
 

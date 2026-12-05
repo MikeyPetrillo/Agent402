@@ -119,15 +119,17 @@ export const mppOfferGateSentenceIfOffered = (opts) => (mppMethodsSummary().enab
 const listOr = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}`);
 
 /** One sentence naming the methods in 402 order, e.g.
- *  "tempo/charge (USDC.e or PathUSD on Tempo), then evm/charge (USDC on Base or Celo)". */
-export function mppMethodsProse() {
+ *  "tempo/charge (USDC.e or PathUSD on Tempo), then evm/charge (USDC on Base or Celo)".
+ *  `short` (the /llms.txt form) leaves out how Tempo and evm settle and the
+ *  Lightning refund claim's fields, which /llms-full.txt keeps. */
+export function mppMethodsProse({ short = false } = {}) {
   const s = mppMethodsSummary();
   if (!s.enabled) return "";
   const parts = [];
-  if (s.tempo) parts.push(`\`tempo\` charge (${listOr(s.tempo.currencies.map((c) => c.label))} on Tempo, settled natively via Tempo's own relay; not offered on identity-bound or long-running routes)`);
-  if (s.evm) parts.push(`\`evm\` charge (USDC on ${listOr(s.evm.rails.map((r) => r.chain))}, EIP-3009, settles on-chain identically to x402)`);
+  if (s.tempo) parts.push(`\`tempo\` charge (${listOr(s.tempo.currencies.map((c) => c.label))} on Tempo${short ? "" : ", settled natively via Tempo's own relay"}; not offered on identity-bound or long-running routes)`);
+  if (s.evm) parts.push(`\`evm\` charge (USDC on ${listOr(s.evm.rails.map((r) => r.chain))}, EIP-3009${short ? "" : ", settles on-chain identically to x402"})`);
   if (s.stripe) parts.push(`\`stripe\` charge (card, on routes priced $${s.stripe.minUsd.toFixed(2)} or more)`);
-  if (s.lightning) parts.push(`\`lightning\` charge (sats over Lightning on our own tools priced $${s.lightning.minUsd.toFixed(3)} or more; paid before the tool runs, and a run that then fails is repaid in sats on your claim: POST /api/lightning/refund-claim with the preimage, an invoice for the sats and, as offerProof, the id of the challenge you paid)`);
+  if (s.lightning) parts.push(`\`lightning\` charge (sats over Lightning on our own tools priced $${s.lightning.minUsd.toFixed(3)} or more; paid before the tool runs${short ? "; a failed run is repaid in sats on claim: /how-to-pay#lightning" : ", and a run that then fails is repaid in sats on your claim: POST /api/lightning/refund-claim with the preimage, an invoice for the sats and, as offerProof, the id of the challenge you paid"})`);
   return parts.join(", then ");
 }
 

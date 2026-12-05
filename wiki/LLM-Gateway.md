@@ -79,21 +79,6 @@ Bare OpenAI-style names (`gpt-4o-mini`) are accepted and mapped to the same mode
 
 OpenAI and Anthropic models are not served where the company that makes them does not serve. Leave out `model` and another company's model answers; a call there that names one of theirs is answered `403` with `reason: "provider_region"` before payment.
 
-## Typed judgment (`/v1/judge`, `/v1/decisions`)
-
-Questions your code can branch on instead of prose to parse. Model-backed, wallet-only (no proof-of-work).
-
-| Route | Price | What it does |
-|---|---|---|
-| `POST /v1/judge` | $0.001 | `state` (text or JSON, up to 8,000 characters) and up to 8 `questions`, each `noul` (a yes/no probability), `choice` (one of your named options, with a probability each) or `score` (a position on levels you describe). `model` picks the first backend (`jev-latest`, `jev-preview`, `microsoft-decision-1`, `gemini-decision-1`, `gpt-6-luna`); the others are fallbacks, and the answer names the model that served and `fallbackFrom` when the first was unavailable. A `noul` the model gave no probability for reads `noul: null` with `noProbability: true`. |
-| `POST /v1/decisions` | $0.001 | The same judgment on OpenAI's Decisions wire: point an OpenAI SDK here and `decisions.create` works unchanged. |
-
-`jev-latest` is the Jev version we have tested; every answer names the version that served it (for example `jev-1.14.0`). `jev-preview` reaches the newer release. A request larger than one call covers is refused with nothing charged on x402.
-
-## Retired model ids
-
-A request that names a model the upstream has retired is served by its successor, and the reply says so in `agent402_model_substituted`. Current mappings include `anthropic/claude-sonnet-4` and `anthropic/claude-sonnet-4.5` (with Anthropic's dated id `claude-sonnet-4-5-20250929`) to `anthropic/claude-sonnet-5.5`, `qwen/qwen3.5-9b` to `qwen/qwen3.7-flash`, `qwen/qwen-2.5-7b-instruct` to `mistralai/ministral-8b-2512`, the Gemini 2.5 models to their Gemini 3.x successors, the Laguna 2.1 models to Ministral, and `meta-llama/llama-3.2-1b-instruct` and `meta-llama/llama-3.2-3b-instruct` to `mistralai/ministral-3b-2512`. From its upstream expiration on 2026-12-11, `openai/gpt-5` is served by `openai/gpt-6.1-sol`. From the same day `openai/o3` is served by `openai/gpt-6.1-sol`, `openai/gpt-5-mini` by `openai/gpt-6.1-terra` and `openai/gpt-5-nano` by `openai/gpt-6-luna`, the successors OpenAI names, and `openai/gpt-5-pro` and `openai/o3-pro` by `openai/gpt-6.1-sol-pro`, the pro mode of OpenAI's named successor. `anthropic/claude-opus-4.5` is served as itself until its upstream expiration on 2027-01-22, then by `anthropic/claude-opus-5.5`. GPT-4o, GPT-4o mini, GPT-4.1 and GPT-4.1 mini are scheduled to be retired upstream on 2027-01-14.
-
 ## Metered tier - pay per request, quoted first
 
 `POST /v1/metered/chat/completions` (`v1-chat-metered`) serves every explicit model the flat chat tiers serve (the same allowlists; `GET /v1/models` names it beside each chat model as `meteredEndpoint`, with `meteredMaxInputChars` 200k and `meteredMaxTokens` 8,192; 200k input chars is the floor on every model, and a model whose context window is larger takes three chars per window token, up to 1,000,000, the 1 MB body bound), but the price is not flat: **the 402 quotes this exact request from its own body**. The quote is the request's worst case (input estimated from its tokens with headroom, plus your `max_tokens`, at the model's list price, plus our fee), never below the $0.001 settlement floor, rounded up to a micro-dollar; a request whose quote would exceed $2 is refused with a `400` naming the cap (a `4xx` cancels x402 settlement, so nothing is charged). Because the price is derived from the body actually served, a payment authorized for a small quote cannot ride a bigger request. Set `max_tokens` to what you need: it is what you pay for.
@@ -120,28 +105,20 @@ Set a client timeout of at least 120 s: the answer is generated and the payment 
 
 The field is absent when metered would not be materially cheaper, on the metered tier itself, and on streamed responses (a stream has no envelope to carry it). It is not part of the documented response shape, so nothing should depend on its presence.
 
-## OpenClaw provider plugin (`agent402-model-provider`)
-
-[OpenClaw](https://openclaw.ai) talks to any OpenAI-compatible provider through one block in `openclaw.json`, and the [`agent402-model-provider`](https://www.npmjs.com/package/agent402-model-provider) npm plugin writes that block for this gateway: `AGENT402_CREDITS_KEY=a402_... npx agent402-model-provider setup --write` stores a prepaid credits key ([`/credits`](https://agent402.tools/credits) says whether packs are on sale) and starts a loopback proxy that carries it, so OpenClaw itself never holds a payment credential. `auto` (routed per prompt, flat $0.01 per call) is offered beside every id on `GET /v1/models`; explicit models ride the metered route by default (`--flat` keeps them on their flat tiers), and `setup` picks the cheapest preferred metered model whose input cap holds OpenClaw's own system prompt as the primary. A wallet can pay instead of a credits key (`AGENT402_WALLET_KEY`, an EVM key holding USDC on Base): exact by default, or `upto` after a one-time `agent402-model-provider permit2-approve`, so the wallet settles actual usage plus the per-request fixed part the quote carries; `agent402-model-provider doctor` reports which mode it is in. Full guide: [agent402.tools/guides/openclaw-model-provider](https://agent402.tools/guides/openclaw-model-provider).
-
-## Image generation
-
-`POST /v1/images/generations` speaks the OpenAI images wire - any OpenAI SDK's `images.generate()` works by changing `base_url`. Send `{"prompt": "..."}` (up to 4,000 chars) and get `{created, model, data: [{b64_json, media_type}]}` back - one image per call at a flat $0.08, `n` locked to 1, `response_format` is always inline `b64_json` (nothing is hosted). `zdr: true` works here too. The model is FLUX.2 Pro (MAI-Image-2.6 Flash as the failover), each pinned to one provider with a per-image bound and a live price re-check.
-
-## Text-to-speech
-
-`POST /v1/audio/speech` speaks the OpenAI TTS wire, so any OpenAI SDK's `audio.speech.create()` works by changing `base_url`. Send `{"input": "...", "voice": "alloy"}` (up to 2,000 chars) and raw audio bytes come back, `mp3` by default and `pcm` on request, at a flat $0.06 per call. `zdr: true` works here too.
-
-There is no OpenAI TTS model on the upstream, so the tier serves a **five-model failover chain** instead, walking to the next link on *any* upstream failure including an empty audio body. The 11 OpenAI voice names (`alloy`, `ash`, `ballad`, `coral`, `echo`, `fable`, `onyx`, `nova`, `sage`, `shimmer`, `verse`) are accepted on every link and mapped to that model's closest native voice; each model's **native** voice ids (e.g. `en_paul_cheerful`) are also accepted directly and are listed per model on `GET /v1/models`. Pinning `model` moves that link to the front of the chain rather than disabling the rest.
-
-Two request fields differ from OpenAI's:
-
-- `instructions` is **rejected** with a self-explaining `400`: no serving model supports it. Pick an expressive native voice instead.
-- `speed` is accepted anywhere in `0.25`–`4`; most serving models ignore it.
-
 ## Streaming
 
 Add `stream: true` on any chat tier for standard OpenAI SSE framing (`data: {chunk}` … `data: [DONE]`). Payment settles before the first byte; `max_tokens` is clamped server-side so the stream stops at the tier cap. Streamed responses are not idempotency-replayable and never cached.
+
+## Judgment, media and model lifecycle
+
+These sections are on [[LLM Gateway Models|LLM-Gateway-Models]]:
+
+- [Typed judgment (`/v1/judge`, `/v1/decisions`)](LLM-Gateway-Models#typed-judgment-v1judge-v1decisions)
+- [Image generation](LLM-Gateway-Models#image-generation)
+- [Text-to-speech](LLM-Gateway-Models#text-to-speech)
+- [OpenClaw provider plugin (`agent402-model-provider`)](LLM-Gateway-Models#openclaw-provider-plugin-agent402-model-provider)
+- [Retired model ids](LLM-Gateway-Models#retired-model-ids)
+- [Upstream service tiers](LLM-Gateway-Models#upstream-service-tiers)
 
 ## Options and wire formats
 
@@ -166,10 +143,6 @@ These sections are on [[LLM Gateway Options|LLM-Gateway-Options]]:
 ## Verified daily
 
 The paid canary buys from the gateway every day with real USDC: a nano completion (exercising the failover chain), a model-less auto completion (asserting the router disclosure), a live SSE stream, an embeddings vector, and both cache behaviors (paid once → the same wallet's identical repeat served free). If any of it breaks, an alarm issue opens on the repo.
-
-## Upstream service tiers
-
-Where the upstream offers it (the Gemini 3.x flash families, gpt-5.6-* and gpt-6 luna/sol, and gpt-5-nano while it is served as itself, which ends on 2026-12-11), the gateway asks for the upstream's **flex** service tier first (higher latency, lower availability) and retries the same model on the default tier if flex has no capacity, before moving to the next failover link. Buyers see the same price either way; the response's `service_tier` field says which tier served.
 
 ## LLM gateway (`/v1`) - chat, embeddings, rerank, images, speech & finished reports, pay per call
 
@@ -201,7 +174,8 @@ recorded as owed and reviewed for a refund).
 | `POST /v1/images/fast` | $0.02 | budget text-to-image, same OpenAI images wire, about two seconds a picture |
 | `POST /v1/images/pro` | $0.05 | higher-fidelity text-to-image, one picture a call |
 | `POST /v1/images/edits` | $0.02 | edit an image with a prompt, OpenAI `images.edit` wire: one to four PNG or JPEG references in, one JPEG out |
-| `POST /v1/videos/generations` | $0.25 | text-to-video: one silent 4-second 720p clip, MP4 inline base64, 16:9 or 9:16 |
+| `POST /v1/videos/generations` | $0.25 | text-to-video: one 720p clip, MP4 inline base64, 16:9 (default) or 9:16, or 1:1, 4:3, 3:4, 3:2 or 2:3 from the second model; 4 silent seconds unless the body sets `seconds` (4 to 10) or `audio: true`, each priced per second and quoted in the 402 |
+| `POST /v1/videos/clip` | $0.25 | the default text-to-video clip (4 silent seconds, 720p) at a fixed price, paid over x402 on an EVM chain |
 | `POST /v1/audio/transcriptions` | $0.028 | speech-to-text, OpenAI transcription wire: multipart `file` in, transcript out, recordings up to four minutes |
 | `POST /v1/pro/audio/transcriptions` | $0.10 | the same model for recordings up to ten minutes |
 | `POST /v1/audio/speech` | $0.06 | text-to-speech, OpenAI `audio.speech.create()` wire - up to 2,000 chars in, raw mp3 (default) or pcm bytes out, five-model failover chain |

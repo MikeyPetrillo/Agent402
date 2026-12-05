@@ -42,7 +42,7 @@ A route with an `async` block takes `Prefer: respond-async`: 202 and a `Location
 
 | Package | Per call | Across calls | Source |
 |---|---|---|---|
-| agent402-client | `maxPerCallUsd` (opt-in; `call(..., { maxUsd })` allows one call above it) | `dailyLimitUsd`, `maxPerHostUsd` (opt-in, rolling 24 hours, per instance) | `client/index.js` |
+| agent402-client | `maxPerCallUsd` ($5 default, 0 or off disables; `call(..., { maxUsd })` allows one call above it) | `dailyLimitUsd`, `maxPerHostUsd` (opt-in, rolling 24 hours, per instance); `maxTotalUsd` (opt-in, the whole life of one client, so one job) | `client/index.js` |
 | agent402-mcp | `AGENT402_MAX_PER_CALL` ($5 default, 0 or off disables) | `AGENT402_BUDGET` (whole session, opt-in); `AGENT402_MAX_USD_PER_DAY`, `AGENT402_MAX_USD_PER_MONTH` (UTC day and month, opt-in, kept across restarts) | `mcp/index.js` |
 | agent402-model-provider | `maxPerCallUsd` ($5 default, 0 or off disables) | none | `openclaw/index.js` |
 

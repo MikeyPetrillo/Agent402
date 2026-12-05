@@ -831,6 +831,23 @@ console.log("\n# summarize - worst-case upstream vs its own price, per failover 
 }
 
 // ---------------------------------------------------------------------------
+// Image understanding: one picture's call on every model that may answer it, at
+// the longest question, against its own price (under the chat tier's) and
+// against the room-types pack, which asks several pictures for one price.
+console.log("\n# image-describe - worst-case upstream vs its price, per model");
+{
+  const D = await import("../src/tools/image-describe-kit.js");
+  const { PHOTOS_MAX } = await import("../src/tools/room-rows.js");
+  const { PACK_PRICES } = await import("../src/skills.js");
+  const fee = upstreamCosts().fees.settlementPerCall;
+  const cost = (m) => worstCaseUpstreamCost({ ...D.visionBody(m, "\u0BA4".repeat(D.QUESTION_MAX_CHARS), "https://x.example/a.jpg"), model: m }, TIERS["v1-chat"], 1).totalUsd;
+  ok(D.VISION_MODELS.length >= 2 && D.VISION_MODELS.every((m) => costFor(m)), "image-describe: the table prices every model that may answer");
+  ok(D.VISION_MODELS.reduce((n, m) => n + cost(m), 0) + fee < D.PRICE_PER_IMAGE_USD * MARGIN, "image-describe: every model asked once, plus one settlement, is inside the margin share of the price");
+  ok(PHOTOS_MAX * cost(D.VISION_MODELS[0]) + fee < PACK_PRICES["room-types"] * MARGIN, `room-types: ${PHOTOS_MAX} pictures plus one settlement are inside the margin share of the pack's price`);
+  ok(PHOTOS_MAX * cost(D.VISION_MODELS.at(-1)) + fee < PACK_PRICES["room-types"], "room-types: the same pictures on the second model are under the pack's price");
+}
+
+// ---------------------------------------------------------------------------
 // Second opinion: every model asked once plus the combining call, at the caps
 // the kit sends, inside the margin share of its price with one settlement.
 console.log("\n# second-opinion - worst-case upstream vs its price");

@@ -26,6 +26,18 @@ for (const [slug, text] of Object.entries(BAZAAR_DESCRIPTIONS)) {
   ok(!text.includes("—"), `${slug}: no em dashes`);
   ok(!/untrustedContent|\/api\/|see also/i.test(text), `${slug}: no internal cross-references / schema jargon`);
 }
+// A route whose x402 offer is held to EVM chains (/api/pricing names its
+// `networks`; src/rails.js x402EvmOnly) never claims any or every rail.
+{
+  const ANY_RAIL = /\b(?:any|every|all)\s+(?:payment\s+)?(?:rails?|chains?|networks?)\b/i;
+  ok(ANY_RAIL.test("one fixed price on any payment rail") && !ANY_RAIL.test("one fixed price, not a per-second quote"), "control: the any-rail pattern reads the claim and not the fixed-price wording");
+  const narrowed = (res?.endpoints || []).filter((e) => Array.isArray(e.networks) && e.networks.length);
+  ok(narrowed.some((e) => e.slug === "v1-videos-clip"), `control: the EVM-only routes are read from /api/pricing (${narrowed.length}, v1-videos-clip among them)`);
+  for (const e of narrowed) {
+    const text = BAZAAR_DESCRIPTIONS[e.slug];
+    if (text) ok(!ANY_RAIL.test(text), `${e.slug}: an EVM-only route's listing claims no "any rail" (${(ANY_RAIL.exec(text) || [""])[0] || "none"})`);
+  }
+}
 // weather-risk-brief's listing says what it sells, beside its four-source credit.
 {
   const listed = bazaarCapDescription(BAZAAR_DESCRIPTIONS["weather-risk-brief"] || "");

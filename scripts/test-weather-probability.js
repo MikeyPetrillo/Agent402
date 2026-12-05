@@ -24,6 +24,7 @@
 //   node scripts/test-weather-probability.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { stubGuardResolver } from "./lib/guard-resolver-stub.js";
+import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 // This suite counts the kit's own reads against stubbed answers; the read
 // cache (src/tools/weather-kit.js, tested in test-open-meteo-keyed.js) is off.
 process.env.OPEN_METEO_READ_CACHE = "off";
@@ -503,7 +504,7 @@ for (const slug of ["place-lookup", "weather-probability", "weather-market-brack
   const { readFileSync } = await import("node:fs");
   const bare = /(?<!up to )(?<!all )\b82 (?:ensemble |forecast |ensemble forecast )?members|\(82 members/;
   ok(bare.test("from 82 ensemble members") && bare.test("(82 members, A and B)") && !bare.test("from up to 82 ensemble members") && !bare.test("all 82 members reach"), "control: the scan finds a bare member count and passes a ceiling");
-  const surfaces = { "src/changelog.js": readFileSync(new URL("../src/changelog.js", import.meta.url), "utf8"), "CHANGELOG.md": readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").replace(/\s+/g, " "), "wiki/Tool-Catalog.md": readFileSync(new URL("../wiki/Tool-Catalog.md", import.meta.url), "utf8") };
+  const surfaces = { "src/changelog.js": readFileSync(new URL("../src/changelog.js", import.meta.url), "utf8"), "CHANGELOG.md": readChangelogMd().replace(/\s+/g, " "), "wiki/Tool-Catalog.md": readFileSync(new URL("../wiki/Tool-Catalog.md", import.meta.url), "utf8") };
   for (const slug of ["weather-probability", "weather-market-brackets", "weather-market-board"]) surfaces[`${slug} listing`] = `${tool(slug).description} ${JSON.stringify(tool(slug).discovery.inputSchema)}`;
   const stated = Object.entries(surfaces).filter(([, text]) => bare.test(text)).map(([name]) => name);
   ok(stated.length === 0, `no surface states the member count as a constant (${stated.join(", ") || "none"})`);

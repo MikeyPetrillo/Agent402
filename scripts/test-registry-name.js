@@ -90,6 +90,7 @@ ok(read("README.md").includes(`servers/${encodeURIComponent(NAME)}/versions/late
     [".github/workflows/deploy.yml", { line: /^\s*EARLIER_NAME=\S+$/, max: 2, why: "the job that marks it moved" }],
     ["README.md", { line: /^\[!\[[^\]]*\]\(https:\/\/[^)]*\/badge\/[^)]*\)\]\(https:\/\/[^)]*\)$/, max: 1, why: "an outside badge keyed on it (Independent records)" }],
     ["CHANGELOG.md", { line: /./, max: Infinity, why: "release history" }],
+    ["CHANGELOG-archive.md", { line: /./, max: Infinity, why: "release history" }],
     ["src/changelog.js", { line: /./, max: Infinity, why: "release history" }],
   ]);
   const files = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n").filter((f) => f && !/\.(png|jpe?g|gif|webp|ico|woff2?|ttf|otf|pdf|mp3|mp4|wav|zip|gz|wasm|bin)$/i.test(f) && !/(^|\/)package-lock\.json$/.test(f));

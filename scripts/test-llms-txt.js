@@ -61,7 +61,8 @@ try {
     ok(runs.length === 0, `llms.txt has no run of two or more blank lines${runs.length ? ` (after ${runs.join(", ")})` : ""}`);
     const mpp = txt.indexOf("**MPP: start here.**");
     ok(mpp > 0 && txt.slice(mpp - 3, mpp) !== "\n\n\n" && txt.slice(mpp - 2, mpp) === "\n\n", "the compact MPP block follows exactly one blank line");
-    const after = txt.indexOf("\n", txt.indexOf("\n", mpp) + 1);
+    // One line: the routes and their prices are in /llms-full.txt.
+    const after = txt.indexOf("\n", mpp);
     ok(txt.slice(after, after + 2) === "\n\n" && txt[after + 2] !== "\n", "the compact MPP block is followed by exactly one blank line");
   }
   ok(txt.startsWith("# Agent402"), `body opens with '# Agent402' (got '${txt.slice(0, 30)}…')`);

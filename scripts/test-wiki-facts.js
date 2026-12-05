@@ -72,16 +72,16 @@ const wiki = readdirSync(join(ROOT, "wiki")).filter((f) => f.endsWith(".md")).ma
   // The README's gateway section, which carried the sentence, lives on wiki/LLM-Gateway.md.
   for (const f of ["wiki/Buying-at-Volume.md", "wiki/LLM-Gateway.md"]) check(f, readFileSync(join(ROOT, f), "utf8"));
 }
-// A model id the LLM-Gateway page says is served as itself until its upstream
+// A model id the LLM-Gateway-Models page says is served as itself until its upstream
 // expiration: the day and the successor are the ones RETIRING_MODELS holds.
 {
   const { RETIRING_MODELS } = await import("../src/tools/llm-gateway-kit.js");
-  const gw = (wiki.find(([f]) => f === "LLM-Gateway.md")?.[1] || "").replace(/\s+/g, " ");
+  const gw = (wiki.find(([f]) => f === "LLM-Gateway-Models.md")?.[1] || "").replace(/\s+/g, " ");
   const stated = [...gw.matchAll(/`([a-z0-9./-]{3,80})` is served as itself until its upstream expiration on (\d{4}-\d{2}-\d{2}), then by `([a-z0-9./-]{3,80})`/g)];
-  ok(stated.length >= 1, `LLM-Gateway names a model served as itself until its expiration (${stated.length})`);
+  ok(stated.length >= 1, `LLM-Gateway-Models names a model served as itself until its expiration (${stated.length})`);
   for (const [, id, until, use] of stated) {
     const r = RETIRING_MODELS[id];
-    ok(r?.asItselfUntil === true && r.until === until && r.use === use, `LLM-Gateway's ${id}: until ${until}, then ${use} (RETIRING_MODELS: ${r ? `${r.until}, ${r.use}${r.asItselfUntil ? "" : ", not served as itself"}` : "no entry"})`);
+    ok(r?.asItselfUntil === true && r.until === until && r.use === use, `LLM-Gateway-Models' ${id}: until ${until}, then ${use} (RETIRING_MODELS: ${r ? `${r.until}, ${r.use}${r.asItselfUntil ? "" : ", not served as itself"}` : "no entry"})`);
   }
 }
 // The funding refusal classes as the Paying-with-x402 page documents them:
@@ -201,10 +201,11 @@ ok(!same("0.85", Math.max(0.6, 1.1)) && `$1 to $5` !== card.text, "control: a wr
   const chain = IMAGE_TIERS["v1-images"].chain.map((l) => l.model);
   ok(chain.every((m) => NAMES[m]), `every /v1/images/generations link has a page name here (${chain.join(", ")}); a new link needs its wiki name`);
   const [primary, ...failover] = chain.map((m) => NAMES[m]);
+  const models = wiki.find(([f]) => f === "LLM-Gateway-Models.md")[1];
   const row = gw.split("\n").find((l) => l.startsWith("| `POST /v1/images/generations`")) || "";
   ok(row.includes(`${primary} with ${failover.join(", then ")} as the failover`), `LLM-Gateway's images row names ${primary} with ${failover.join(", ")} as the failover`);
-  ok(gw.includes(`The model is ${primary} (${failover.join(", then ")} as the failover)`), "LLM-Gateway's images section names the same chain");
-  ok(!/GPT-5 Image Mini/i.test(gw), "LLM-Gateway no longer names GPT-5 Image Mini, the retired failover");
+  ok(models.includes(`The model is ${primary} (${failover.join(", then ")} as the failover)`), "LLM-Gateway-Models' images section names the same chain");
+  ok(!/GPT-5 Image Mini/i.test(gw + models), "neither gateway page names GPT-5 Image Mini, the retired failover");
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

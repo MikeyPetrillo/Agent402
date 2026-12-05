@@ -18,11 +18,12 @@ import { MCP_SERVER_DESCRIPTION as HOSTED_DESC, mcpInitializeInstructions as hos
 import { MCP_SERVER_DESCRIPTION as STDIO_DESC, mcpInitializeInstructions as stdioInstructions } from "../mcp/output-schemas.js";
 import { pageText, stripInlineTags } from "./lib/html-text.js";
 import { serverSource } from "./lib/server-source.js";
+import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const read = (p) => readFileSync(join(ROOT, p), "utf8");
+const read = (p) => (p === "CHANGELOG.md" ? readChangelogMd() : readFileSync(join(ROOT, p), "utf8"));
 // Markdown as a reader sees it: links by their text, no emphasis marks, one space.
 const mdText = (s) => String(s).replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1").replace(/\*\*/g, "").replace(/\s+/g, " ");
 

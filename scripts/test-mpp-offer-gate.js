@@ -358,14 +358,14 @@ try {
   // its default prefixes, so a renamed header or a changed default fails here.
   {
     const ROOT = new URL("..", import.meta.url);
-    const DOCS = ["wiki/Paying-with-MPP.md", "wiki/AWS-Bedrock-AgentCore.md", "wiki/Self-Hosting.md", "src/guides.js", "examples/agentcore-x402-buyer/README.md", "examples/agentcore-x402-buyer/tempo-mpp-probe/README.md", ".claude/rules/payments.md", "docs/configuration.json", "docs/configuration.md"];
+    const DOCS = ["wiki/Paying-with-MPP.md", "wiki/AWS-Bedrock-AgentCore.md", "wiki/Self-Hosting-Variables.md", "src/guides.js", "examples/agentcore-x402-buyer/README.md", "examples/agentcore-x402-buyer/tempo-mpp-probe/README.md", ".claude/rules/payments.md", "docs/configuration.json", "docs/configuration.md"];
     for (const f of DOCS) {
       const t = readFileSync(new URL(f, ROOT), "utf8");
       ok(t.includes(`${OFFER_REQUEST_HEADER}: mpp`), `${f} names ${OFFER_REQUEST_HEADER}: mpp`);
       for (const p of DEFAULT_WITHHELD_USER_AGENT_PREFIXES) ok(t.includes(p.replace(/\/$/, "")), `${f} names the default prefix ${p}`);
     }
     // The texts that say how the challenges come back name Accept-Payment too.
-    for (const f of ["wiki/Paying-with-MPP.md", "wiki/Self-Hosting.md", ".claude/rules/payments.md", "docs/configuration.json", "docs/configuration.md"]) {
+    for (const f of ["wiki/Paying-with-MPP.md", "wiki/Self-Hosting-Variables.md", ".claude/rules/payments.md", "docs/configuration.json", "docs/configuration.md"]) {
       ok(readFileSync(new URL(f, ROOT), "utf8").includes("Accept-Payment"), `${f} names Accept-Payment`);
     }
     // The opt-in alone does not make the payments plugin pay over Tempo: with

@@ -28,6 +28,7 @@ import { Challenge, Credential, Receipt } from "mppx";
 import { PROGRESS_HEADER } from "./job-progress.js";
 import { mcpLoopbackHeaders } from "./mcp-loopback.js";
 import { tempoSenderOf } from "./mpp-tempo.js";
+import { loopbackFetch } from "./loopback-dispatcher.js";
 
 export const MCP_PAYMENT_REQUIRED_CODE = -32042;
 // mppx 0.9.1+ ("Fixed MCP payment errors to use the specification-defined
@@ -124,9 +125,25 @@ export function challengeIdFromMeta(meta) {
 /** A tool's own answer headers that ride into the MCP result (both paths). */
 export const MCP_ANSWER_HEADERS = ["X-Dub-Translation"];
 
+/** The dub's translated text from its X-Dub-Translation header (base64 JSON),
+ *  so an app can show what is spoken: { translation, targetLanguage } or null
+ *  for a header that does not read. The text is the tool's own (capped at the
+ *  dub's character cap); read here, bounded again. */
+const DUB_TEXT_MAX_CHARS = 8_000;
+export function dubTranslationOf(headerValue) {
+  if (typeof headerValue !== "string" || !headerValue || headerValue.length > 64_000) return null;
+  try {
+    const j = JSON.parse(Buffer.from(headerValue, "base64").toString("utf8"));
+    if (!j || typeof j.translation !== "string" || !j.translation) return null;
+    return { translation: j.translation.slice(0, DUB_TEXT_MAX_CHARS), targetLanguage: typeof j.targetLanguage === "string" ? j.targetLanguage.slice(0, 35) : null };
+  } catch { return null; }
+}
+
 /** The MCP result for a binary tool answer, on the direct and the paid
  *  loopback path alike: audio bytes are an audio block, anything else an
  *  image block, and a named answer header is kept in structuredContent.
+ *  A dub's translation is also a text block after the audio and the
+ *  `translation` field beside `headers`, so the app can show the words.
  *  `headers` is a plain object or a fetch Headers. */
 export function mcpBinaryResult({ slug, bytes, contentType, headers }) {
   const mimeType = String(contentType || "").split(";")[0];
@@ -139,13 +156,17 @@ export function mcpBinaryResult({ slug, bytes, contentType, headers }) {
   };
   const kept = {};
   for (const name of MCP_ANSWER_HEADERS) { const v = read(name); if (v) kept[name] = String(v); }
+  const dub = kept["X-Dub-Translation"] ? dubTranslationOf(kept["X-Dub-Translation"]) : null;
   return {
-    content: [{ type: kind, data: Buffer.from(bytes).toString("base64"), mimeType }],
-    structuredContent: { slug, result: { contentType: mimeType, encoding: "base64", note: `Binary payload is in the ${kind} content block`, ...(Object.keys(kept).length ? { headers: kept } : {}) } },
+    content: [
+      { type: kind, data: Buffer.from(bytes).toString("base64"), mimeType },
+      ...(dub ? [{ type: "text", text: `Translation${dub.targetLanguage ? ` (${dub.targetLanguage})` : ""}: ${dub.translation}` }] : []),
+    ],
+    structuredContent: { slug, result: { contentType: mimeType, encoding: "base64", note: `Binary payload is in the ${kind} content block`, ...(Object.keys(kept).length ? { headers: kept } : {}), ...(dub ? { translation: dub.translation } : {}) } },
   };
 }
 
-export function createMcpMppLoopback({ port, host = "127.0.0.1", fetchImpl = fetch, timeoutMs = 60_000 } = {}) {
+export function createMcpMppLoopback({ port, host = "127.0.0.1", fetchImpl = loopbackFetch, timeoutMs = 60_000 } = {}) {
   if (!port) throw new Error("createMcpMppLoopback: port is required");
   // `port` may be a function: the listener's bound port, read per call (a
   // boot on PORT=0 learns it only once it listens).

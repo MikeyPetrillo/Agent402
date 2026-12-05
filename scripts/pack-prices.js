@@ -14,7 +14,10 @@
 // /api/pricing, recomputes every pack, and exits 1 on any drift, so a tool
 // repriced later cannot leave a pack priced by a stale sum. `--write` rewrites
 // the table. Counting: each advertised tool once (a step that walks
-// candidates still buys one answer; the extra attempts are our cost).
+// candidates still buys one answer; the extra attempts are our cost), except
+// a tool the pack names in `toolUnits` (slug -> count): a step that asks it
+// for that many answers in one run (room-types asks image-describe about up
+// to six photos) counts its price that many times.
 //
 //   TARGET_URL=http://127.0.0.1:PORT node scripts/pack-prices.js [--write] [--quiet]
 import { pathToFileURL } from "node:url";
@@ -32,9 +35,12 @@ export const milli = (usd) => Math.round(Number(usd) * 1000); // compare prices 
 
 /** The rule, pure. `priceOf(slug)` -> USD number (0 for unknown). */
 export function derivedPackPrice(pack, priceOf, { discount = PACK_DISCOUNT, floor = PACK_FLOOR_USD } = {}) {
-  const slugs = [...new Set(pack.toolSlugs || [])];
-  const parts = slugs.reduce((a, s) => a + priceUsdOf(priceOf(s)), 0);
-  return Math.max(floor, ceilMilli(parts * (1 - discount)));
+  return Math.max(floor, ceilMilli(packPartsUsd(pack, priceOf) * (1 - discount)));
+}
+/** The parts: each advertised tool's price, times its `toolUnits` count where the pack names one. */
+export function packPartsUsd(pack, priceOf) {
+  const units = (s) => { const n = Number(pack.toolUnits?.[s]); return Number.isInteger(n) && n > 0 ? n : 1; };
+  return [...new Set(pack.toolSlugs || [])].reduce((a, s) => a + priceUsdOf(priceOf(s)) * units(s), 0);
 }
 
 const fmt = (n) => n.toFixed(3).replace(/0+$/, "").replace(/\.$/, ""); // whole milli-dollars, never rounded away
@@ -58,7 +64,7 @@ async function main() {
     if (missing.length) { unknown++; console.error(`${p.slug}: advertised tool(s) not in the catalog: ${missing.join(", ")}`); }
     const want = derivedPackPrice(p, priceOf);
     const have = PACK_PRICES[p.slug];
-    const parts = [...new Set(p.toolSlugs || [])].reduce((a, s) => a + priceUsdOf(priceOf(s)), 0);
+    const parts = packPartsUsd(p, priceOf);
     if (have === undefined || Math.abs(have - want) > 1e-9) drift++;
     rows.push({ slug: p.slug, have, want, parts, tools: [...new Set(p.toolSlugs || [])].length });
   }
@@ -69,7 +75,7 @@ async function main() {
     const kept = { ...p, toolSlugs: (p.toolSlugs || []).filter((s) => !STOCK_SLUGS.has(s)) };
     const want = derivedPackPrice(kept, priceOf);
     const have = PACK_PRICES_WITHOUT_STOCK[p.slug];
-    const parts = [...new Set(kept.toolSlugs)].reduce((a, s) => a + priceUsdOf(priceOf(s)), 0);
+    const parts = packPartsUsd(kept, priceOf);
     if (have === undefined || Math.abs(have - want) > 1e-9) drift++;
     offRows.push({ slug: p.slug, have, want, parts, tools: new Set(kept.toolSlugs).size });
   }

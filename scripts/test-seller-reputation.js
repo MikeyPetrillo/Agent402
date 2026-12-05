@@ -273,8 +273,38 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
   const f2 = R.foldEntry(null, { fetchedAt: NOW - 9000, tools: [] }, NOW, { recheckAt: NOW - 5000 });
   ok(f1.rk === NOW - 1000 && !("rk" in f2), "a crawl read at or after the request sets rk; an older one does not");
   const shown = R.reputationOf({ rec: f1, now: NOW, recheck: { requestedAt: NOW - 5000 } });
-  ok(shown.lastRecheckedAt === new Date(NOW - 1000).toISOString() && shown.recheck.status === "measured" && shown.recheck.path === "/api/reputation/recheck", "the record shows lastRecheckedAt and the request as measured");
+  ok(shown.lastRecheckedAt === new Date(NOW - 1000).toISOString() && shown.recheck.status === "not-measured" && shown.recheck.reason === "paywall_not_probed" && shown.recheck.path === "/api/reputation/recheck", "the record shows lastRecheckedAt; a crawl read with no paywall reading is not measured");
   ok(R.reputationOf({ rec: f2, now: NOW, recheck: { requestedAt: NOW - 5000 } }).recheck.status === "scheduled" && R.reputationOf({ rec: f2, now: NOW }).lastRecheckedAt === null, "before a read it is scheduled; with no request lastRecheckedAt is null");
+
+  // A re-check that read the listing and no paywall is not "measured": it reads
+  // not-measured with why. Before, any crawl read after the request read measured.
+  {
+    const REQ = NOW - 5000;
+    const noVerdict = { ok: null, unknown: true, status: 400, at: NOW - 9 * DAY, reason: "probe_malformed" };
+    const held = R.foldEntry(null, { fetchedAt: NOW - 1000, tools: [], paywall: noVerdict }, NOW, { recheckAt: REQ });
+    const r1 = R.reputationOf({ rec: held, now: NOW, recheck: { requestedAt: REQ } }).recheck;
+    ok(r1.status === "not-measured" && r1.reason === "probe_malformed" && /no paywall was read/.test(r1.reasonNote), `a crawl read with a held no-verdict paywall reads not-measured, probe_malformed (${JSON.stringify(r1)})`);
+    const fresh = R.foldEntry(null, { fetchedAt: NOW - 1000, tools: [], paywall: { ...noVerdict, at: NOW - 900 } }, NOW, { recheckAt: REQ });
+    ok(R.reputationOf({ rec: fresh, now: NOW, recheck: { requestedAt: REQ } }).recheck.reason === "probe_malformed", "a no-verdict probe taken after the request reads the same");
+    const inc = R.foldEntry(null, { fetchedAt: NOW - 1000, tools: [], paywall: { ok: null, unknown: true, status: 0, at: NOW - 900 } }, NOW, { recheckAt: REQ });
+    ok(R.reputationOf({ rec: inc, now: NOW, recheck: { requestedAt: REQ } }).recheck.reason === "probe_incomplete", "a probe that read no status reads probe_incomplete");
+    const old = R.foldEntry(null, { fetchedAt: NOW - 1000, tools: [], paywall: { ok: true, status: 402, at: NOW - 9 * DAY } }, NOW, { recheckAt: REQ });
+    const r2 = R.reputationOf({ rec: old, now: NOW, recheck: { requestedAt: REQ } }).recheck;
+    ok(r2.status === "not-measured" && r2.reason === "paywall_not_probed", `a passing verdict from before the request, none since: paywall_not_probed (${JSON.stringify(r2)})`);
+    const good = R.foldEntry(null, { fetchedAt: NOW - 1000, tools: [], paywall: { ok: true, status: 402, at: NOW - 900 } }, NOW, { recheckAt: REQ });
+    const r3 = R.reputationOf({ rec: good, now: NOW, recheck: { requestedAt: REQ } }).recheck;
+    ok(r3.status === "measured" && !("reason" in r3), "CONTROL: a crawl read and a 402 after the request read measured, as before");
+    const bad = R.foldEntry(null, { fetchedAt: NOW - 1000, tools: [], paywall: { ok: false, status: 500, at: NOW - 900 } }, NOW, { recheckAt: REQ });
+    ok(R.reputationOf({ rec: bad, now: NOW, recheck: { requestedAt: REQ } }).recheck.status === "measured", "CONTROL: a failed verdict after the request is a measurement too");
+    // A record folded before rv was kept: lp stands for the verdict unless pn says otherwise.
+    ok(R.recheckStatusOf({ rk: NOW, lp: NOW - 900 }, REQ).status === "measured" && R.recheckStatusOf({ rk: NOW, lp: NOW - 900, pn: "probe_malformed" }, REQ).reason === "probe_malformed", "a record from before this change reads by its newest paywall reading");
+    const later = R.foldEntry(structuredClone(held), { fetchedAt: NOW - 500, tools: [], paywall: { ok: true, status: 402, at: NOW - 400 } }, NOW, { recheckAt: REQ });
+    ok(R.reputationOf({ rec: later, now: NOW, recheck: { requestedAt: REQ } }).recheck.status === "measured" && !("pn" in later), "a later 402 turns it measured and clears the reason");
+    ok(R.reputationOf({ rec: held, now: NOW }).recheck.status === "none" && R.reputationOf({ rec: f2, now: NOW, recheck: { requestedAt: REQ } }).recheck.status === "scheduled", "CONTROL: none and scheduled read as before");
+    const summ = R.reputationSummaryOf(R.reputationOf({ rec: held, now: NOW, recheck: { requestedAt: REQ } }));
+    ok(summ.recheck.status === "not-measured" && summ.recheck.reason === "probe_malformed", "the free summary (?seller=, /api/reputation) carries the status and reason");
+    ok(R.RECHECK_STATUSES.every((st) => R.REPUTATION_LEGEND.includes(st) && R.REPUTATION_SUMMARY_LEGEND.includes(st)) && Object.keys(R.RECHECK_NOT_MEASURED_REASONS).every((k) => R.REPUTATION_LEGEND.includes(k) && R.REPUTATION_SUMMARY_LEGEND.includes(k)), "both legends name every recheck status and reason");
+  }
 
   // The crawl gives a requested origin one of its operator's places, never an extra one.
   const { originsDueThisCycle } = await import("../src/x402-index.js");

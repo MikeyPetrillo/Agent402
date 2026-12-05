@@ -393,6 +393,7 @@ async function loadCatalog() {
       description: e.description,
       category: e.category,
       computePayable: !!e.computePayable,
+      quoted: e.quoted === true || Boolean(e.pricedByModel), // priced from each request
       async: e.async && typeof e.async === "object" ? e.async : null,
       inputSchema,
     });
@@ -552,10 +553,17 @@ function acceptsOf(obj) {
  *  dearest would charge the budget for another chain's floor. */
 async function quotedUsd(url, init, listUsd) {
   if (!CAPS_CONFIGURED) return { usd: listUsd };
+  const q = await unpaidQuote(url, init);
+  if (!q || q.min == null) return { usd: listUsd };
+  // Larger of the two: an understated catalog must not lower the ceiling.
+  return { usd: Math.max(listUsd, q.min) };
+}
+/** The priced options of an unpaid request's 402, or null when none can be read. */
+async function unpaidQuote(url, init) {
   let q = null;
   try {
     const pre = await ownFetch(url, init);
-    if (pre.status !== 402) return { usd: listUsd };
+    if (pre.status !== 402) return null;
     const header = pre.headers.get("payment-required");
     if (header) {
       try { q = quoteOf(acceptsOf(JSON.parse(Buffer.from(header.trim(), "base64").toString("utf8")))); } catch { q = null; }
@@ -564,10 +572,8 @@ async function quotedUsd(url, init, listUsd) {
       let body = null; try { body = await pre.json(); } catch { body = null; }
       q = quoteOf(acceptsOf(body));
     }
-  } catch { return { usd: listUsd }; /* no readable 402: the advertised price */ }
-  if (!q || q.min == null) return { usd: listUsd };
-  // Larger of the two: an understated catalog must not lower the ceiling.
-  return { usd: Math.max(listUsd, q.min) };
+  } catch { return null; /* no readable 402: the advertised price */ }
+  return q;
 }
 
 // A refused call's tool text. A 402 body from an x402 v2 seller may also carry
@@ -634,16 +640,34 @@ function isRedirect(r) {
   return r?.type === "opaqueredirect" || (r?.status >= 300 && r?.status < 400);
 }
 
-async function callEndpoint(tool, args = {}, { onProgress = null } = {}) {
+// What this session has spent so far, on every answer of a call it can pay
+// for: a line the model reads, and the same figures in _meta.
+const SPEND_META_KEY = "tools.agent402/spend";
+function sessionSpend() {
+  const held = heldNow();
+  return {
+    spentUsd: Number(spentUsd.toFixed(6)),
+    heldUsd: Number(held.toFixed(6)),
+    budgetUsd: BUDGET === Infinity ? null : BUDGET,
+    remainingUsd: BUDGET === Infinity ? null : Number(Math.max(0, BUDGET - spentUsd - held).toFixed(6)),
+  };
+}
+function withSpend(out) {
+  if (!HAS_WALLET && !HAS_CREDITS) return out;
+  const s = sessionSpend();
+  const line = `Spent this session: $${s.spentUsd}${s.heldUsd ? `, $${s.heldUsd} held` : ""}${s.budgetUsd === null ? "" : `; $${s.remainingUsd} left of AGENT402_BUDGET $${s.budgetUsd}`}.`;
+  // A refusal's text reaches the agent as the seller wrote it.
+  const content = out.isError ? out.content : [...out.content, { type: "text", text: line }];
+  return { ...out, content, _meta: { ...out._meta, [SPEND_META_KEY]: s } };
+}
+const callEndpoint = async (tool, args, opts) => withSpend(await sendCall(tool, args, opts));
+
+/** Most calls one payment.info estimate prices. */
+const MAX_ESTIMATE_CALLS = 200;
+/** The request `args` make of `tool`: its URL, and the method with a JSON body or none. */
+function requestOf(tool, args) {
   const url = new URL(`${BASE}${tool.path}`);
   const init = { method: tool.method, headers: { Accept: "application/json" } };
-  // A slow route runs as a job (./async-job.js): the paid call asks for one,
-  // and the job link is polled (free) until the answer is ready.
-  // With async off, a route that needs a header either way says how long to
-  // wait (async.preferWait), so the call waits on the connection instead.
-  const asyncHeaders = shouldRequestAsync(tool.async, ASYNC_MODE) ? { Prefer: "respond-async" }
-    : typeof tool.async?.preferWait === "string" && /^wait=\d+$/.test(tool.async.preferWait) ? { Prefer: tool.async.preferWait } : {};
-  const collect = (r) => awaitJob(r, { baseUrl: BASE, fetchImpl: ownFetch, timeoutMs: ASYNC_TIMEOUT_MS, onProgress, slug: tool.slug });
   if (tool.method === "GET") {
     for (const [k, v] of Object.entries(args)) {
       if (v === undefined || v === null) continue;
@@ -653,6 +677,40 @@ async function callEndpoint(tool, args = {}, { onProgress = null } = {}) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(args);
   }
+  return { url, init };
+}
+/** What a list of calls would cost, with nothing paid: the catalog price, 0 for
+ *  a call proof-of-work pays, and the request's own unpaid 402 where the price
+ *  depends on it. */
+async function estimateCalls(calls) {
+  if (!Array.isArray(calls) || !calls.length || calls.length > MAX_ESTIMATE_CALLS) throw new Error(`"calls" takes 1 to ${MAX_ESTIMATE_CALLS} entries of { slug, params }`);
+  const rows = [];
+  for (const c of calls) {
+    const tool = catalog.get(String(c?.slug ?? ""));
+    if (!tool) throw new Error(`unknown tool slug "${String(c?.slug ?? "").slice(0, 80)}" in "calls"`);
+    const listUsd = parseFloat(String(tool.price).replace(/[^0-9.]/g, "")) || 0;
+    if (!HAS_WALLET && tool.computePayable) { rows.push({ slug: tool.slug, usd: 0, basis: "free" }); continue; }
+    if (!tool.quoted) { rows.push({ slug: tool.slug, usd: listUsd, basis: "list" }); continue; }
+    const p = paramsObject(c.params, "payment.info");
+    if (!p.ok) throw new Error(p.text);
+    const { url, init } = requestOf(tool, p.value);
+    const q = await unpaidQuote(url, { ...init, redirect: "manual" });
+    rows.push(q?.min != null ? { slug: tool.slug, usd: q.min, basis: "quote" } : { slug: tool.slug, usd: listUsd, basis: "list" });
+  }
+  const totalUsd = Number(rows.reduce((a, r) => a + r.usd, 0).toFixed(6));
+  const left = sessionSpend().remainingUsd;
+  return { totalUsd, calls: rows, withinBudget: left === null || totalUsd <= left, note: "Nothing was run or paid. A chain with a settlement premium adds it to each call paid there." };
+}
+
+async function sendCall(tool, args = {}, { onProgress = null } = {}) {
+  const { url, init } = requestOf(tool, args);
+  // A slow route runs as a job (./async-job.js): the paid call asks for one,
+  // and the job link is polled (free) until the answer is ready.
+  // With async off, a route that needs a header either way says how long to
+  // wait (async.preferWait), so the call waits on the connection instead.
+  const asyncHeaders = shouldRequestAsync(tool.async, ASYNC_MODE) ? { Prefer: "respond-async" }
+    : typeof tool.async?.preferWait === "string" && /^wait=\d+$/.test(tool.async.preferWait) ? { Prefer: tool.async.preferWait } : {};
+  const collect = (r) => awaitJob(r, { baseUrl: BASE, fetchImpl: ownFetch, timeoutMs: ASYNC_TIMEOUT_MS, onProgress, slug: tool.slug });
 
   // A request that can carry a payment never follows a redirect: followed, it
   // would pay another origin's 402, or forward a signature already made to
@@ -1235,8 +1293,16 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       name: META_MCP_NAMES.get_payment_info,
       title: "Payment and wallet setup",
       annotations: { title: "Payment and wallet setup", ...SAFE },
-      description: "How this MCP server is paying for Agent402 calls (USDC wallet vs proof-of-work), and what that unlocks. Includes Claude Code / Cursor / npm install one-liners.",
-      inputSchema: { type: "object", properties: {} },
+      description: "How this MCP server is paying for Agent402 calls (USDC wallet vs proof-of-work), and what that unlocks. With calls, also what a list of calls would cost: nothing is run or paid. Includes Claude Code / Cursor / npm install one-liners.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          calls: {
+            type: "array", maxItems: MAX_ESTIMATE_CALLS, description: "Optional: calls to price without paying, each { slug, params }",
+            items: { type: "object", properties: { slug: { type: "string" }, params: { type: "object" } }, required: ["slug"] },
+          },
+        },
+      },
       outputSchema: META_OUTPUT_SCHEMAS["payment.info"],
     },
     {
@@ -1372,7 +1438,9 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       }
       const computePayable = [...catalog.values()].filter((t) => t.computePayable).length;
       const sale = creditsSale();
+      const estimate = args.calls === undefined || args.calls === null ? null : await estimateCalls(args.calls);
       return mcpJsonResult({
+        ...(estimate ? { estimate } : {}),
         service: BASE,
         mode: HAS_WALLET ? "usdc" : HAS_CREDITS ? "credits" : "proof-of-work",
         wallet: address,
@@ -1600,7 +1668,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
     // while keeping content text as the native tool JSON.
     if (name === "catalog.call" && !out.isError && out.structuredContent) {
       return {
-        content: out.content,
+        ...out,
         structuredContent: { slug: tool.slug, result: out.structuredContent },
       };
     }

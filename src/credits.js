@@ -1577,6 +1577,21 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const g = rec?.grantDays?.[grantId];
     return g && g.d === utcDay(now()) ? microToUsd(Number(g.s) || 0) : 0;
   }
+  /** What a signed-in connector app may read of its own account (the
+   *  credits.balance tool, src/mcp-http.js): the balance its key holds and
+   *  what this grant spent today (UTC), read from one record by key id. Null
+   *  for no such key; `{ unavailable: true }` for a key that cannot pay
+   *  (frozen, revoked or turned off), with no figure. Nothing else of the
+   *  record leaves here. */
+  async function grantAccount(keyId, grantId) {
+    const hash = await keyHashById(String(keyId || ""));
+    const rec = hash ? await readRec(hash) : null;
+    if (!rec || rec.keyId !== keyId) return null;
+    if (rec.disabled) return { unavailable: true };
+    const day = utcDay(now());
+    const g = rec.grantDays?.[grantId];
+    return { balanceUsd: microToUsd(rec.balanceMicro), spentTodayUsd: g && g.d === day ? microToUsd(Number(g.s) || 0) : 0, day };
+  }
   /** The key id and purchase email a claimed Checkout session loaded, or null (internal; never on a public answer). */
   async function sessionOwner(sessionId) {
     if (typeof sessionId !== "string" || !SESSION_RE.test(sessionId)) return null;
@@ -3160,5 +3175,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const pick = (xs) => { const hit = xs.find((x) => x.rec && x.rec.keyId === keyId); return hit ? microToUsd(hit.rec.balanceMicro) : null; };
     return usePg ? allKeys().then(pick) : pick(allKeys());
   }
-  return { endRun, authorizeGrant, grantSpentToday, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

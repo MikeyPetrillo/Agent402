@@ -1,6 +1,14 @@
 // Moderation kit — x402-paywalled content moderation via OpenAI.
 // Checks text for harmful content categories. Env-gated: missing
 // OPENAI_API_KEY → 503.
+//
+// DIRECT TO OPENAI: no OpenRouter equal. OpenAI models are read through
+// OpenRouter wherever it serves the same model on the same endpoint
+// (src/tools/openai-upstream.js), but OpenRouter has no moderations endpoint
+// and lists no omni-moderation model (its models list and a POST to
+// /api/v1/moderations, read 2026-12-04: no such model, 404). Its safety
+// models are chat models with another answer shape, so this call stays on
+// api.openai.com, under the same day's ceiling (src/upstream-hard-caps.js).
 
 import { redactSecrets } from "./redact.js";
 import { ourKeyRefusedError } from "../upstream-deadline.js";

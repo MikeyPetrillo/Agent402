@@ -74,6 +74,7 @@ export async function makeApp(sessions, { slowMs = 150, onCharged = () => {}, on
   app.use(express.json());
   const realm = "localhost";
   const priceFor = (method, path) => {
+    if (method !== (path === "/api/echo" ? "POST" : "GET")) return null; // one method per tool, as on the server
     const priceUsd = PRICES[path];
     return priceUsd ? { priceUsd, slug: path.slice(5), description: path, sessionEligible: path !== "/api/identity" } : null;
   };

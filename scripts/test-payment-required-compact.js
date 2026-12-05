@@ -35,6 +35,8 @@ import {
 } from "../src/payment-required-compact.js";
 import { HEADER_NOTE_KEY, withoutPaymentRequired } from "../src/payment-required-body.js";
 import { CORS_DEFAULT_ALLOW_HEADERS } from "../src/cors.js";
+import { FREE_TIER_SLUGS } from "../src/free-tier.js";
+import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { serverSource } from "./lib/server-source.js";
 import { waitUntil } from "./lib/wait-until.js";
 
@@ -320,7 +322,16 @@ try {
   ok(Math.max(...sizes) < COMPACT_HEADER_MAX_BYTES && Math.max(...projSizes) < COMPACT_HEADER_MAX_BYTES, "B3 the ceiling holds on every route");
   ok(fullMax >= COMPACT_HEADER_MAX_BYTES, `B4 control: the default header is over the ceiling somewhere (${fullMax}), so the compact one is exercised`);
 
-  // B5 a stock x402 client that asks for the compact header pays from it.
+  // B5 a stock x402 client that asks for the compact header pays from it, on
+  // a pure-CPU POST route whose full header is over the ceiling (the largest),
+  // with the example body its own 402 publishes.
+  const overCeiling = [...def]
+    .filter(([k, d]) => k.startsWith("POST ") && d.status === 402 && typeof d.header === "string" && d.header.length >= COMPACT_HEADER_MAX_BYTES)
+    .map(([k, d]) => ({ path: k.slice(5, k.indexOf("#")), slug: k.slice(k.indexOf("#") + 1), bytes: d.header.length, body: dec(d.header).extensions?.bazaar?.info?.input?.body }))
+    .filter((x) => FREE_TIER_SLUGS.has(x.slug) && !WALLET_ONLY_SLUGS.has(x.slug) && x.body && typeof x.body === "object" && !JSON.stringify(x.body).includes("characters; the full example is in /openapi.json"))
+    .sort((a, b) => b.bytes - a.bytes);
+  ok(overCeiling.length > 0, `B5 a pure-CPU POST route's full header is over the ceiling (${overCeiling[0]?.path} ${overCeiling[0]?.bytes})`);
+  const B5 = overCeiling[0] || { path: "/api/hash", body: { text: "compact" } };
   const [{ privateKeyToAccount, generatePrivateKey }, { x402Client }, { registerExactEvmScheme }, { wrapFetchWithPayment }] =
     await Promise.all([import("viem/accounts"), import("@x402/core/client"), import("@x402/evm/exact/client"), import("@x402/fetch")]);
   for (const [label, extra] of [["flag", { [COMPACT_REQUEST_HEADER]: "1" }], ["aiohttp", { "user-agent": UA_AIOHTTP }]]) {
@@ -331,12 +342,12 @@ try {
       for (const [k, v] of Object.entries(extra)) h.set(k, v);
       return input instanceof Request ? fetch(new Request(input, { headers: h })) : fetch(input, { ...init, headers: h });
     };
-    const ask = await asking(`${B}/api/hash`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "compact" }) });
+    const ask = await asking(`${B}${B5.path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(B5.body) });
     const offered = dec(ask.headers.get("payment-required"));
     await ask.text();
-    ok(offered.compact?.fullOfferIn === "body", `B5 ${label}: POST /api/hash offers the compact header`);
+    ok(offered.compact?.fullOfferIn === "body", `B5 ${label}: POST ${B5.path} offers the compact header`);
     const v = fac.verify, s = fac.settle;
-    const r = await wrapFetchWithPayment(asking, client)(`${B}/api/hash`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "compact" }) });
+    const r = await wrapFetchWithPayment(asking, client)(`${B}${B5.path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(B5.body) });
     const out = await r.json().catch(() => ({}));
     ok(r.status === 200 && Object.keys(out).length > 0, `B6 ${label}: a stock x402 client pays from the compact header (got ${r.status})`);
     ok(fac.verify === v + 1 && fac.settle === s + 1, `B7 ${label}: exactly one verify and one settle (${fac.verify - v}/${fac.settle - s})`);

@@ -15,6 +15,8 @@
 // that answers 400 after the payment is owed under its payment hash; the
 // buyer's refund claim is taken once; the operator send's dry run passes and
 // a send the wallet cannot pay leaves the row owed. The status words appear.
+// The /docs/Lightning page, its sitemap entry, its sidebar link and links to
+// it from other docs pages are there only while a Lightning switch is on.
 import "./lib/offline-stores.js";
 import { waitUntil } from "./lib/wait-until.js";
 import { randomBytes, createHash, generateKeyPairSync } from "node:crypto";
@@ -31,6 +33,14 @@ const lightningChallenge = (www) => {
   return null;
 };
 const OWN_TOOL = "/api/bestsellers";
+// The Lightning doc page as one state reads it: the page, the sitemap, and the
+// sidebar and body of a page that links to it.
+async function lightningDoc(url) {
+  const page = await fetch(`${url}/docs/Lightning`);
+  const sitemap = await (await fetch(`${url}/sitemap.xml`)).text();
+  const mpp = await (await fetch(`${url}/docs/Paying-with-MPP`)).text();
+  return { status: page.status, body: await page.text(), inSitemap: sitemap.includes("/docs/Lightning<"), linked: /href="\/docs\/Lightning"/.test(mpp) };
+}
 const TOKEN = randomBytes(16).toString("hex");
 const common = { MPP_SECRET_KEY: randomBytes(16).toString("hex"), AGENT402_OPERATOR_TOKEN: TOKEN };
 
@@ -44,6 +54,10 @@ const common = { MPP_SECRET_KEY: randomBytes(16).toString("hex"), AGENT402_OPERA
       const t = await (await fetch(`${srv.url}${p}`)).text();
       ok(!/lightning/i.test(t), `off: ${p} does not name Lightning`);
     }
+    const d = await lightningDoc(srv.url);
+    ok(d.status === 404 && !/Lightning \(sats\)<\/h1>/.test(d.body), `off: /docs/Lightning answers the docs not-found (${d.status})`);
+    ok(!d.inSitemap, "off: the sitemap does not list /docs/Lightning");
+    ok(!d.linked, "off: no docs page (sidebar or body) links to /docs/Lightning");
     const c = await fetch(`${srv.url}/api/lightning/refund-claim?paymentHash=${"0".repeat(64)}`);
     ok(c.status === 404 && (await c.json()).errorCode === "not_found", "off: the refund claim route is not there");
     ok(/lightning mpp: off \(missing [^)]*MPP_LIGHTNING=on/.test(srv.log()) && !/test-fake|seed/.test(srv.log().split("\n").filter((l) => /lightning/.test(l)).join("\n")), "off: the boot line names the missing settings, never a value");
@@ -74,6 +88,12 @@ try {
   for (const [path, why] of [["/api/my-usage", "an identity-bound route"], ["/api/route/execute", "a route-execute route"]]) {
     const x = await fetch(`${srv.url}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
     ok(x.status === 402 && !lightningChallenge(x.headers.get("www-authenticate")), `on: ${why} (${path}) carries no lightning challenge`);
+  }
+  {
+    const d = await lightningDoc(srv.url);
+    ok(d.status === 200 && /Lightning \(sats\)<\/h1>/.test(d.body), `on: /docs/Lightning is served (${d.status})`);
+    ok(d.inSitemap, "on: the sitemap lists /docs/Lightning");
+    ok(d.linked, "on: the docs sidebar and pages link to /docs/Lightning");
   }
   const llms = await (await fetch(`${srv.url}/llms.txt`)).text();
   ok(/`lightning` charge/.test(llms) && /paid before the tool runs/.test(llms), "on: llms.txt names the lightning method and says it is paid before the tool runs");

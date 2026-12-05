@@ -33,6 +33,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
 import { serverSource } from "./lib/server-source.js";
+import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 
 const POW_SECRET = "test-paid-quote-trust-secret";
 process.env.POW_SECRET = POW_SECRET;
@@ -283,7 +284,7 @@ function fakeStore() {
   ok(wiki.replace(" (`METERED_QUOTE_CREDITS_PER_CALL`)", "").includes(credit) && wiki.includes("METERED_QUOTE_CREDITS_PER_CALL") && wiki.includes(phrase) && wiki.includes("PAID_QUOTE_TRUST_MINUTES") && wiki.includes("PAID_CLIENT_QUOTE_MULTIPLIER"), "the wiki page quotes the same credit, ceiling and window and names their constants");
   ok(!/not limited for|not counted for/.test(wiki), "and never says a paid address is not limited");
   // The changelog entries (both files, which test-changelog-parity keeps equal) and the home monitor line.
-  const changelogMd = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8");
+  const changelogMd = readChangelogMd();
   const changelogJs = readFileSync(new URL("../src/changelog.js", import.meta.url), "utf8");
   ok(!/not limited for|not counted for/.test(changelogMd) && !/not limited for|not counted for/.test(changelogJs), "the changelog (CHANGELOG.md and src/changelog.js) never says a paid address is not limited");
   ok(!/is booked as owed \(refundOwed: true\)/.test(changelogMd + changelogJs) && /the 503 also carries refundOwed: true/.test(changelogMd) && /the 503 also carries refundOwed: true/.test(changelogJs), "the Tempo entry says refundOwed comes only when the ledger records the debt (both files)");

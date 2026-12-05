@@ -24,6 +24,7 @@ const BASE_NET = "eip155:8453";
 // ---- pure ---------------------------------------------------------------------
 {
   ok(JSON.stringify(quoteBasis({ characters: 17, tier: "hd" })) === JSON.stringify({ characters: 17, tier: "hd" }), "a basis keeps counts and short option words");
+  ok(JSON.stringify(quoteBasis({ seconds: 6, audio: false })) === JSON.stringify({ seconds: 6, audio: false }), "a basis keeps an on/off option, false included");
   ok(JSON.stringify(quoteBasis({ text: "Hello Buyer", n: -1, f: 1.5, model: "x", requestBytes: 9, o: { a: 1 }, "bad key": 3, up: "A<b>" })) === "{}", "caller text, non-counts, reserved names and odd keys are left out");
   ok(Object.keys(quoteBasis({ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 })).length === MAX_BASIS_KEYS && JSON.stringify(quoteBasis(null)) === "{}" && JSON.stringify(quoteBasis([1])) === "{}", "a basis is bounded and a non-object is empty");
   ok(JSON.stringify(quoteInputs({ max_tokens: 5 }, 10, { units: 2 })) === JSON.stringify({ requestBytes: 10, maxOutputTokens: 5, units: 2 }), "the basis rides beside the model, size and cap");
@@ -63,6 +64,7 @@ const OWN = {
   "decide": { body: { task: TEXT, depth: "quick" }, basis: { depth: "quick" } },
   "decide-execute": { body: { task: TEXT }, basis: {} },
   "html-frames": { body: { html: "<p>x</p>", times: [0] }, basis: { renders: 1 } },
+  "image-describe": { body: { question: TEXT, imageUrls: ["https://a.example/1.png", "https://a.example/2.png"] }, basis: { images: 2 } },
   "v1-chat-metered": { body: { messages: [{ role: "user", content: TEXT }], max_tokens: 7 }, basis: { maxOutputTokens: 7 } },
   "v1-chat-metered-messages": { body: { messages: [{ role: "user", content: TEXT }], max_tokens: 7 }, basis: { maxOutputTokens: 7 } },
   "v1-chat-metered-responses": { body: { input: TEXT, max_output_tokens: 16 }, basis: { maxOutputTokens: 16 } },
@@ -70,6 +72,8 @@ const OWN = {
   "weather-risk-brief": { body: { sites: [{ lat: 41.88, lon: -87.63 }, { lat: 29.76, lon: -95.37 }] }, basis: { units: 2 } },
   "filings-brief": { body: { tickers: ["MSFT", "AAPL", "NVDA"] }, basis: { units: 3 } },
   "token-diligence": { body: { coins: ["bitcoin", "chainlink"] }, basis: { units: 2 } },
+  "v1-videos": { body: { prompt: TEXT, seconds: 6, audio: true }, basis: { seconds: 6, audio: true } },
+  "image-animate": { body: { prompt: TEXT, image: "https://a.example/frame.png", duration: "8", generate_audio: false }, basis: { seconds: 8, audio: false } },
 };
 const ask = async (row, body) => {
   const r = await fetch(`${srv.url}${row.path}`, { method: row.method, headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });

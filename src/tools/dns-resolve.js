@@ -1,0 +1,117 @@
+// One DNS read for the tools that look up a name: the host's resolver, hedged
+// by the public resolvers, and one shape for a lookup no resolver answered.
+//
+// A caller-named lookup (dns, dns-lookup, spf-check, dmarc-check, dkim-lookup,
+// the mail checks) asks the host's resolver first. When it fails with a
+// resolver failure, or has not answered within DNS_HEDGE_MS, the same query is
+// asked of PUBLIC_RESOLVERS (each in turn, PUBLIC_SERVER_MS each). The first
+// records, or the first authoritative "no such name" / "no data", is the
+// answer. Only when both sides fail, or the call's deadline passes, does the
+// lookup fail, and then in node's own words (`query<Type> <CODE> <name>`), so
+// a sweep can read the query back and ask the same resolvers itself
+// (scripts/lib/upstream-outage.js dnsSourceVerdict).
+//
+// A tool answers that failure as dnsUnavailableError: a 503 with Retry-After
+// and its attribution in fields, never a 502 of ours and never a 200 with no
+// records. A malformed name stays the caller's 400 (dns-name-filter.js).
+import { Resolver } from "node:dns/promises";
+
+/** The public resolvers a lookup asks beside the host's own (the runner's read
+ *  asks the same list: scripts/test-upstream-outage.js holds them equal). */
+export const PUBLIC_RESOLVERS = Object.freeze(["8.8.8.8", "9.9.9.9", "1.1.1.1"]);
+/** The codes that say a resolver did not answer the question (as opposed to an
+ *  answer of "no such name" or "no data"). */
+export const RESOLVER_FAILURES = Object.freeze(new Set(["ETIMEOUT", "ESERVFAIL", "ECONNREFUSED", "EREFUSED"]));
+export const DNS_HEDGE_MS = 1_000;
+export const PUBLIC_SERVER_MS = 800;
+/** Seconds a caller is told to wait before the same lookup again. */
+export const DNS_RETRY_AFTER_S = 30;
+
+/** node's query word for a record type: TXT -> queryTxt, AAAA -> queryAaaa. */
+export const queryWord = (type) => {
+  const t = String(type || "A").toUpperCase();
+  return `query${t[0]}${t.slice(1).toLowerCase()}`;
+};
+/** A resolver failure in node's words, `query<Type> <CODE> <name>`. */
+export function resolverFailure(type, name, code) {
+  return Object.assign(new Error(`${queryWord(type)} ${code} ${name}`), { code, hostname: name });
+}
+
+function leg(servers, perServerMs) {
+  return (name, type, signal) => {
+    const r = servers ? new Resolver({ timeout: perServerMs, tries: 1 }) : new Resolver();
+    if (servers) r.setServers([...servers]);
+    const cancel = () => { try { r.cancel(); } catch { /* already settled */ } };
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener("abort", cancel, { once: true });
+    return r.resolve(name, type).finally(() => signal?.removeEventListener("abort", cancel));
+  };
+}
+const DEFAULT_LEGS = Object.freeze({ host: leg(null), public: leg(PUBLIC_RESOLVERS, PUBLIC_SERVER_MS), hedgeMs: DNS_HEDGE_MS });
+let legs = DEFAULT_LEGS;
+/** Test hook: swap the host or public lookup ((name, type, signal) => Promise)
+ *  or the hedge; null restores the defaults. */
+export function setDnsResolveLegs(next) { legs = next ? { ...DEFAULT_LEGS, ...next } : DEFAULT_LEGS; }
+
+/** Resolve `type` records for `name` (see the header). Rejects with the first
+ *  authoritative ENOTFOUND / ENODATA or other non-resolver error as it came,
+ *  with a resolver failure in node's words when every side failed, with
+ *  ETIMEOUT at `timeoutMs`, and with ECANCELLED when `signal` aborts. */
+export function resolveHedged(name, type = "A", { timeoutMs = 4_000, signal } = {}) {
+  const t = String(type || "A").toUpperCase();
+  return new Promise((resolve, reject) => {
+    const ctrls = [];
+    let done = false, hedge = null, deadline = null, publicStarted = false, hostFailed = null, publicFailed = null;
+    const finish = (fn, v) => {
+      if (done) return;
+      done = true;
+      clearTimeout(hedge); clearTimeout(deadline);
+      signal?.removeEventListener("abort", onAbort);
+      for (const c of ctrls) c.abort();
+      fn(v);
+    };
+    const onAbort = () => finish(reject, resolverFailure(t, name, "ECANCELLED"));
+    const run = (lookup, onFail) => {
+      const c = new AbortController();
+      ctrls.push(c);
+      Promise.resolve().then(() => lookup(name, t, c.signal)).then((r) => finish(resolve, r), (e) => { if (!done) onFail(e); });
+    };
+    const bothFailed = (e) => finish(reject, resolverFailure(t, name, e.code));
+    const startPublic = () => {
+      clearTimeout(hedge);
+      if (done || publicStarted) return;
+      publicStarted = true;
+      run(legs.public, (e) => {
+        if (!RESOLVER_FAILURES.has(e?.code)) return finish(reject, e);
+        publicFailed = e;
+        if (hostFailed) bothFailed(e);
+      });
+    };
+    if (signal?.aborted) return onAbort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    run(legs.host, (e) => {
+      if (!RESOLVER_FAILURES.has(e?.code)) return finish(reject, e);
+      hostFailed = e;
+      if (publicFailed) return bothFailed(publicFailed);
+      startPublic();
+    });
+    if (Number.isFinite(legs.hedgeMs) && legs.hedgeMs >= 0) hedge = setTimeout(startPublic, legs.hedgeMs);
+    deadline = setTimeout(() => finish(reject, resolverFailure(t, name, "ETIMEOUT")), timeoutMs);
+  });
+}
+
+/** True when `err` is a lookup no resolver answered (resolveHedged's failure). */
+export const isResolverFailure = (err) => RESOLVER_FAILURES.has(err?.code);
+
+/** The answer for a lookup no resolver answered: a 503 with Retry-After, the
+ *  failed query in node's words, and who failed in fields (a SERVFAIL or
+ *  REFUSED is the zone's servers answering that they failed; a timeout or a
+ *  refused connection shows nothing about which side failed). */
+export function dnsUnavailableError(name, err) {
+  const code = err?.code;
+  return Object.assign(new Error(`DNS lookup failed for ${name}: ${err?.message || code}`), {
+    statusCode: 503,
+    retryAfter: DNS_RETRY_AFTER_S,
+    attribution: code === "ESERVFAIL" || code === "EREFUSED" ? "upstream" : "unknown",
+  });
+}

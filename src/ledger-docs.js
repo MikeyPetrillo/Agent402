@@ -28,6 +28,7 @@ import { receiptsServed } from "./receipt-signing.js";
 import { OFFICIAL_PAGE_PATH } from "./official-surfaces.js";
 import { meteredTimeoutSentence } from "./metered-lead.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
+import { lightningAnyEnabled } from "./lightning-config.js";
 
 // A link in the docs page's own style (the get-a-wallet step).
 const DOC_LINK = (href, label) => `<a href="${esc(href)}" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">${esc(label)}</a>`;
@@ -130,7 +131,7 @@ node demo.js
 # read -rs takes the key at a hidden prompt, so it is not kept in shell history
 </span>read -rs AGENT_KEY && export AGENT_KEY
 node demo.js`, { label: "terminal", name: "the terminal commands", html: true, wrap: true, style: "margin-bottom:14px" })}</div>
-      ${P(`To pay on Solana, Stellar or Algorand, see ${DOC_LINK("/docs/Paying-with-x402", "Paying with x402")}.`, 44)}
+      ${P(`Solana, Stellar or Algorand: ${DOC_LINK("/docs/Paying-with-x402", "Paying with x402")}.${lightningAnyEnabled() ? ` Sats: ${DOC_LINK("/docs/Lightning", "Lightning")}.` : ""}`, 44)}
       </section>
 
       <!-- HOW -->
@@ -156,8 +157,8 @@ node demo.js`, { label: "terminal", name: "the terminal commands", html: true, w
 <span style="color:var(--on-panel-faint);"># Claude Code - npm server with a funded EVM key (paid tools settle via x402)
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-</span>npx -y agent402-mcp@0.20.1 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.20.1
+</span>npx -y agent402-mcp@0.21.0 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.0
 
 <span style="color:var(--on-panel-faint);"># Cursor - ~/.cursor/mcp.json
 </span>{
@@ -193,7 +194,8 @@ console.log(await res.json());`, { name: "the x402 client code", html: true, wra
       ${codeBlock(`npm install agent402-client
 import { Agent402 } from "agent402-client";
 const a = new Agent402();           <span style="color:var(--on-panel-faint);">// free tier (proof-of-work)</span>
-const out = await a.call("hash", { text: "hello", algo: "sha256" });`, { name: "the SDK code", html: true, wrap: true, style: "margin-bottom:44px" })}
+const out = await a.call("hash", { text: "hello", algo: "sha256" });`, { name: "the SDK code", html: true, wrap: true, style: "margin-bottom:22px" })}
+      <p style="font-size:var(--fs-md);color:var(--muted);max-width:76ch;margin:-12px 0 44px;">Scripts: ${DOC_LINK("/docs/scripts", "curl, Python and Node")}.</p>
       </section>
 
       <!-- FREE -->

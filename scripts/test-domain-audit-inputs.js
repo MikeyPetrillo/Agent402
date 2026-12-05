@@ -6,7 +6,6 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { PROVIDER_DKIM_SELECTORS, providerForMx, NETWORK_TOOLS } from "../src/tools/network-kit.js";
-import { promises as dnsPromises } from "node:dns";
 import { analyzeSecurity, cspQuality } from "../src/tools/network-kit2.js";
 import { DNS_HOSTS, dnsHostFor, probeWwwPair, reportMailboxesFrom, dmarcFacts } from "../src/tools/domain-audit-kit.js";
 import { serverSource } from "./lib/server-source.js";
@@ -122,21 +121,23 @@ ok(/const wantsJson = \(req\)/.test(srv2) && /app\.get\("\/r\/:sessionId", \(req
 // ---- DMARC facts through the caller path: the email-deliverability tool the
 // audit calls must hand over the record, or every tag reads as absent.
 {
-  const realResolve = dnsPromises.resolve;
+  // The kit's lookups go through the shared hedged resolver; its host leg is the stub.
+  const { setDnsResolveLegs } = await import("../src/tools/dns-resolve.js");
   const rec = "v=DMARC1; p=quarantine; sp=reject; pct=100; rua=mailto:dmarc@x.test; ruf=mailto:dmarc@x.test; fo=1";
-  dnsPromises.resolve = async (host, type) => {
+  const stub = async (host, type) => {
     if (type === "MX") return [{ exchange: "x-test.mail.protection.outlook.com", priority: 0 }];
     if (type === "TXT" && host === "_dmarc.x.test") return [[rec]];
     if (type === "TXT" && host === "x.test") return [["v=spf1 -all"]];
     const e = new Error("queryTxt ENOTFOUND"); e.code = "ENOTFOUND"; throw e;
   };
+  setDnsResolveLegs({ host: stub, public: stub });
   try {
     const email = await NETWORK_TOOLS.find((t) => t.slug === "email-deliverability").handler({ domain: "x.test" });
     ok(email.dmarc.raw === rec, "the email-deliverability tool returns the DMARC record it parsed");
     const f = dmarcFacts(email.dmarc);
     ok(/tags present: p=quarantine sp=reject pct=100 rua=mailto:dmarc@x.test ruf=mailto:dmarc@x.test fo=1/.test(f), "the audit's DMARC facts list the record's own tags on the real tool output");
     ok(!/no ruf tag/.test(f) && !/sp \(not set/.test(f), "a published ruf and sp are never described as absent");
-  } finally { dnsPromises.resolve = realResolve; }
+  } finally { setDnsResolveLegs(null); }
 }
 
 // The pro tier's registration line: computed facts only, no record text.

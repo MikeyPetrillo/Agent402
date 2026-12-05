@@ -42,6 +42,7 @@ import { meteredRoutesInline, meteredFromPrice, meteredQuoteSentence, meteredCur
 import { seededProgrammaticPaths } from "./programmatic-seeds.js";
 import { entityLastmod, entityDegraded } from "./programmatic-pages.js";
 import { docsSlugs, DOCS_SITE_ROUTES } from "./docs.js";
+import { lightningLlmsLine } from "./lightning-pay-copy.js";
 import { HUMAN_PRODUCTS } from "./human-checkout.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
 import { samplePaths, SAMPLES } from "./sample-reports.js";
@@ -402,6 +403,7 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/status`, priority: "0.7" },
     { loc: `${baseUrl}/docs/api/explorer`, priority: "0.8" },
     { loc: `${baseUrl}/docs/adapters`, priority: "0.8" },
+    { loc: `${baseUrl}/docs/scripts`, priority: "0.8" },
     { loc: `${baseUrl}/docs/webhooks`, priority: "0.7" },
     ...BLOG_POSTS.map((p) => ({ loc: `${baseUrl}/blog/${p.slug}`, priority: "0.7" })),
     { loc: `${baseUrl}/proof`, priority: "0.7" },
@@ -490,9 +492,10 @@ const decidePrices = () => _decideConfig().prices;
 const decideRoutingFeePct = () => _decideConfig().resaleMarginPct;
 const decideCreditHours = () => _decideConfig().credit.ttlHours;
 
-/** The Circle Gateway batched option, as one sentence for llms.txt, from the
- *  live offer (src/gateway-nanopayments.js); empty while it is off. */
-function gatewayNanopaymentsLine() {
+/** The Circle Gateway batched option, as one paragraph for /llms-full.txt
+ *  (or, with `short`, the few sentences /llms.txt keeps), from the live offer
+ *  (src/gateway-nanopayments.js); empty while it is off. */
+function gatewayNanopaymentsLine({ short = false } = {}) {
   const gw = gatewayOfferPublic();
   if (!gw) return "";
   const nets = Object.keys(gw.networks);
@@ -501,32 +504,39 @@ function gatewayNanopaymentsLine() {
   // (Gateway's minValiditySeconds plus our buffer), never typed here.
   const windows = [...new Set(Object.values(gw.networks).map((n) => Number(n.maxTimeoutSeconds)).filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b);
   const windowWords = windows.length ? ` and a \`maxTimeoutSeconds\` of ${windows.join(" or ")} seconds` : "";
+  if (short) return `**Batched option, no gas per call (Circle Gateway nanopayments).** On ${chains.join(" and ")} the 402 also carries a second \`exact\` accept whose \`extra.name\` is \`${gw.kind}\`: after a USDC deposit into Circle Gateway (an on-chain transfer the buyer makes and pays gas for), each call is a signature against that balance, with no gas for the call.`;
   return ` **Batched option, no gas per call (Circle Gateway nanopayments).** On ${chains.join(" and ")} the same 402 also carries a second \`exact\` accept whose \`extra.name\` is \`${gw.kind}\` (with \`extra.verifyingContract\`${windowWords}): after a USDC deposit into Circle Gateway (an on-chain transfer the buyer makes and pays gas for), the buyer for each call signs the same EIP-3009 authorization under that domain against that balance and pays no gas for the call; Gateway verifies it and settles it off chain in batches. Same price, same payTo; a client that ignores \`extra.name\` keeps paying the plain accept, which stays first in \`accepts\`; agent402-client 0.8.20+ pays the batched one when constructed with \`{ gateway: { signer } }\`. Identity-bound routes and routes with a lasting effect (such as memory writes, attest and the route-execute tiers) offer the plain accept only. Machine-readable: \`/api/pricing\` (\`payment.acceptKinds\`, \`payment.gatewayNanopayments\`) and \`/.well-known/x402\`.`;
 }
 
-/** The x402 payment-channel option (batch-settlement), as one sentence for
- *  llms.txt, from the live offer (src/batch-settlement.js); empty while off. */
-function paymentChannelsLine() {
+/** The x402 payment-channel option (batch-settlement), as one paragraph for
+ *  /llms-full.txt (or, with `short`, the sentences /llms.txt keeps), from the
+ *  live offer (src/batch-settlement.js); empty while off. */
+function paymentChannelsLine({ short = false } = {}) {
   const ch = batchOfferPublic();
   if (!ch) return "";
   const chains = Object.entries(CHAIN_PAGES).filter(([, c]) => ch.networks.includes(c.caip2)).map(([, c]) => c.chainName);
   const hours = Math.round(ch.idleRefundSeconds / 3600);
   const idle = hours >= 1 ? `${hours} hour${hours === 1 ? "" : "s"}` : `${ch.idleRefundSeconds} seconds`;
+  if (short) return `**Payment channels, one deposit for many calls (x402 \`batch-settlement\`).** On ${chains.join(" and ") || ch.networks.join(", ")} the 402 also carries a \`batch-settlement\` accept: one USDC deposit, then a signed cumulative voucher per call, charged to the channel only on its final 200; an idle channel's unused deposit is refunded after ${idle}.`;
   return ` **Payment channels, one deposit for many calls (x402 \`batch-settlement\`).** On ${chains.join(" and ") || ch.networks.join(", ")} the 402 also carries a \`batch-settlement\` accept, last in \`accepts\`: the first call deposits USDC into the channel escrow, and each later call carries one signed cumulative voucher, with no transaction per call. Vouchers are claimed on chain in batches; an x402 channel call is charged to the channel only on its final 200, and a channel idle for ${idle} gets its unused deposit refunded. Identity-bound routes, routes with a lasting effect and the long-running reports offer the other accepts only. Machine-readable: \`/api/pricing\` (\`payment.acceptKinds\`, \`payment.paymentChannels\`) and \`/api/rails\`.`;
 }
 
-/** MPP session payments (src/mpp-sessions.js), as one sentence for llms.txt,
- *  from the live offer; empty while off or withheld. */
-function mppSessionsLine(baseUrl) {
+/** MPP session payments (src/mpp-sessions.js), as one paragraph for
+ *  /llms-full.txt (or, with `short`, the sentences /llms.txt keeps, with the
+ *  guide's link), from the live offer; empty while off or withheld. */
+function mppSessionsLine(baseUrl, { short = false } = {}) {
   const s = mppSessionOfferPublic();
   if (!s) return "";
+  if (short) return `**MPP sessions, one deposit for many calls (\`tempo\` \`session\`).** On the tools that take them, one deposit in ${s.currencies.join(" or ")} on Tempo opens a channel and each later call sends a signed voucher, counted only when it answers 200. How: /guides/${MPP_SESSIONS_GUIDE_SLUG}; totals: \`GET ${s.statement}\`.`;
   return ` **MPP sessions, one deposit for many calls (\`tempo\` \`session\`).** On the tools that take them, the 402 also carries a \`tempo\` \`session\` challenge, last in \`WWW-Authenticate\`: the first call opens a payment channel on Tempo with a deposit in ${s.currencies.join(" or ")} (the challenge suggests one), and each later call sends a signed voucher instead of a transaction. A call is counted against the channel only when it answers 200; any other answer gives its amount back to the channel. This server collects what was spent on chain in aggregate, and a close returns the rest of the deposit. A stock MPP session client (\`mppx\`) pays it as is. Totals for a channel: \`GET ${baseUrl}${s.statement}\`. Not offered on wallet-identity routes, metered and model-backed routes, or routes that buy from an outside seller; where a session cannot carry a call, the 402 still lists every other way to pay.`;
 }
 
-/** Signed offers (src/offer-signing.js), as one sentence for llms.txt; empty
- *  while no 402 carries one. */
-function signedOffersLine(baseUrl) {
+/** Signed offers (src/offer-signing.js), as one paragraph for /llms-full.txt
+ *  (or, with `short`, the sentences /llms.txt keeps); empty while no 402
+ *  carries one. */
+function signedOffersLine(baseUrl, { short = false } = {}) {
   if (!offersServed()) return "";
+  if (short) return `**Signed offers.** A JSON 402 on a direct route that carries \`PAYMENT-REQUIRED\` also carries \`${OFFER_BODY_FIELD}\`, a JWS (Ed25519) over its quote. Keys: \`${OFFER_JWKS_PATH}\`; free check: \`POST ${OFFER_VERIFY_PATH}\`.`;
   return ` **Signed offers.** A JSON 402 on a direct route that carries \`PAYMENT-REQUIRED\` also carries \`${OFFER_BODY_FIELD}\` in its JSON body: a compact JWS (Ed25519) over the resource, the method, an expiry and one digest per accept (its scheme, network, asset, payTo and amount) with its payment window, so the quote can be checked before paying and shown to someone else afterwards. Keys: \`${baseUrl}${OFFER_JWKS_PATH}\` (a JWK Set) and \`${baseUrl}${OFFER_DID_PATH}\` (did:web). Free check: \`POST ${baseUrl}${OFFER_VERIFY_PATH}\` with \`{ offer, paymentRequired }\`.`;
 }
 
@@ -680,7 +690,7 @@ Base URL: ${baseUrl}
 
 **No wallet? Pay with compute (proof-of-work).** ${powCount} of the ${tools.length} tools accept a sha256 proof-of-work puzzle (a fraction of a second of CPU) instead of USDC - no money and no AI tokens (no model in the serving path of these tools). Get a challenge at \`${baseUrl}/api/pow/challenge?slug=hash\`, find an integer nonce so that \`sha256(challenge + ":" + nonce)\` has at least ${POW_DIFFICULTY} leading zero bits, then resend the request with header \`X-Pow-Solution: <token>:<nonce>\`. **The response has two different fields and you use both: hash the \`challenge\` (32 hex chars), submit the \`token\` (the longer signed string).** Submitting the challenge you just hashed returns a 402 that looks exactly like an unpaid request, so this is the one step worth reading twice. The network / browser / storage tools that need wallet-bound identity or live egress stay wallet-only.
 
-**Pay with USDC (x402).** Wrap fetch with \`@x402/fetch\`, register the exact EVM scheme with your signer, and call normally - the 402 is decoded, paid, and the result returned. Settlement uses ${RAILS_OR}; gas is sponsored by the facilitator on EVM chains, so callers need only hold the stablecoin${floorClause() ? ` (${floorClause()})` : ""}.${premiumClause() ? ` A chain's settlement premium is in the 402 and in \`/api/pricing\` (\`payment.premiumUsdByNetwork\`): ${premiumClause()}.` : ""} Send an \`Idempotency-Key\` header for safe retries: replaying the same key with the same payment/PoW credential returns the original result (answers up to ${IDEM_MAX_BODY_LABEL}) without paying again.${gatewayNanopaymentsLine()}${paymentChannelsLine()}${upstreamKeyLine(catalog)}
+**Pay with USDC (x402).** Wrap fetch with \`@x402/fetch\`, register the exact EVM scheme with your signer, and call normally - the 402 is decoded, paid, and the result returned. Settlement uses ${RAILS_OR}; gas is sponsored by the facilitator on EVM chains, so callers need only hold the stablecoin${floorClause() ? ` (${floorClause()})` : ""}.${premiumClause() ? ` A chain's settlement premium is in the 402 and in \`/api/pricing\` (\`payment.premiumUsdByNetwork\`): ${premiumClause()}.` : ""} Send an \`Idempotency-Key\` header for safe retries: replaying the same key with the same payment/PoW credential returns the original result (answers up to ${IDEM_MAX_BODY_LABEL}) without paying again.${gatewayNanopaymentsLine()}${paymentChannelsLine()}${signedOffersLine(baseUrl)}${upstreamKeyLine(catalog)}
 
 **${creditsSalesEnabled() ? "Pay with a prepaid credits key." : "Already hold a prepaid credits key?"}** ${creditsSalesEnabled() ? `Packs are sold by card at ${baseUrl}/credits.` : "New credits are not on sale; a key already issued keeps working."} Send it as \`Authorization: Bearer a402_...\` on any paid tool except the ones that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which take a wallet payment - the list price is held before the call and debited only on a successful (200) response; \`X-Credits-Balance\` rides on every answer and \`GET ${baseUrl}/api/credits/balance\` reports the key. agent402-mcp (AGENT402_CREDITS_KEY) and agent402-client ({ creditsKey }) support it. Identity-bound tools (${identityBoundList}) still need an EVM x402 wallet - the payment is the identity there, so credits keys and Tempo are refused on them.
 
@@ -688,7 +698,9 @@ ${reportsParagraph(baseUrl, tools)}
 
 **Crypto derivatives, DeFi and Solana intel.** Live perpetuals, no exchange account: \`POST /api/perp-markets\` (${priceOfSlug("perp-markets")}) snapshots every listed perp, \`POST /api/perp-funding\` (${priceOfSlug("perp-funding")}) and \`POST /api/perp-funding-screener\` (${priceOfSlug("perp-funding-screener")}) read funding rates now and across the book, and \`POST /api/perp-basis\` (${priceOfSlug("perp-basis")}), \`POST /api/perp-open-interest\` (${priceOfSlug("perp-open-interest")}), \`POST /api/perp-klines\` (${priceOfSlug("perp-klines")}) and \`POST /api/perp-orderbook\` (${priceOfSlug("perp-orderbook")}) cover premium, OI, candles and depth. Computed market answers: \`GET /api/funding-screener\` (${priceOfSlug("funding-screener")}) compares one coin's funding across every listed venue, \`GET /api/stablecoin-depeg-watch\` (${priceOfSlug("stablecoin-depeg-watch")}) flags USD stablecoins off their peg now, over 24 hours and over 7 days, and \`GET /api/exchange-spread\` (${priceOfSlug("exchange-spread")}) measures one coin's price on each venue against the median. DeFi: \`GET /api/lending-rates\` (${priceOfSlug("lending-rates")}) reads Aave v3 and Compound v3 supply and borrow rates from the contracts, \`GET /api/defi-screener\` (${priceOfSlug("defi-screener")}) screens DeFi tokens by turnover, momentum and drawdown, \`GET /api/dex-volume-board\` (${priceOfSlug("dex-volume-board")}) ranks a network's DEXes by volume share, \`GET /api/dex-pool-health\` (${priceOfSlug("dex-pool-health")}) measures one pool's liquidity, churn and wallet mix, and \`GET /api/chain-board\` (${priceOfSlug("chain-board")}) ranks chains by native asset. Solana: ${hasSlug("sol-token-safety") ? `\`POST /api/sol-token-safety\` (${priceOfSlug("sol-token-safety")}) reads a mint's on-chain risk facts (authorities, liquidity, holder concentration), \`POST /api/sol-token-report\` (${priceOfSlug("sol-token-report")}) is the full report's facts, and \`POST /api/sol-token-holders\` (${priceOfSlug("sol-token-holders")}), ` : ""}\`POST /api/sol-token-pairs\` (${priceOfSlug("sol-token-pairs")}), \`POST /api/sol-trending\` (${priceOfSlug("sol-trending")}) and \`POST /api/sol-price\` (${priceOfSlug("sol-price")}) cover ${hasSlug("sol-token-holders") ? "concentration, " : ""}pairs, trending and prices. Market context: \`POST /api/crypto-indicators\` (${priceOfSlug("crypto-indicators")}), \`POST /api/crypto-market-pulse\` (${priceOfSlug("crypto-market-pulse")}), \`GET /api/coin-profile\` (${priceOfSlug("coin-profile")}), \`GET /api/coin-price-by-contract\` (${priceOfSlug("coin-price-by-contract")}) and \`GET /api/coin-ohlc\` (${priceOfSlug("coin-ohlc")}; candle statistics computed here, no candles). Raw chain reads: \`POST /api/asset-transfers\` (${priceOfSlug("asset-transfers")}), \`POST /api/token-balances\` (${priceOfSlug("token-balances")}), and \`POST /api/tx-receipt\` (${priceOfSlug("tx-receipt")}); \`POST /api/token-price-history\` (${priceOfSlug("token-price-history")}) answers look-back statistics computed from a token's price history, not the series. Whole-site structure on demand: \`POST /api/site-map\` (${priceOfSlug("site-map")}) and \`POST /api/site-crawl\` (${priceOfSlug("site-crawl")}).
 
-**Images and video, flat per call.** Text-to-image and text-to-video on the OpenAI wire, priced per picture or per clip rather than per token: \`POST /v1/images/fast\` (${priceOfSlug("v1-images-fast")}, budget), \`POST /v1/images/pro\` (${priceOfSlug("v1-images-pro")}, higher fidelity), \`POST /v1/images/generations\` (${priceOfSlug("v1-images")}, flagship), \`POST /v1/images/edits\` (${priceOfSlug("v1-images-edit")}, edit up to four reference images with a prompt) and \`POST /v1/videos/generations\` (${priceOfSlug("v1-videos")}, one silent 4-second 720p clip, MP4 inline base64). To animate a picture you already have, \`POST /api/image-animate\` (${priceOfSlug("image-animate")}, model-backed) takes a PNG or JPEG as base64, a data: URL or an https URL plus a motion prompt and returns the same clip opening on that picture. Point any OpenAI SDK at base_url ${baseUrl}/v1 and call the path you want. A failed or timed-out generation answers 400 or above, which is not settled on x402 (an image or video prompt the provider's content filter stops answers 422 with reason content_filtered).${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE} An image route can be one of them; a video route never is.` : ""} A wallet payer whose video request timed out can send the same request again unchanged within the window the 504 names to collect the same clip.
+**Image understanding (vision).** \`POST /api/image-describe\` (${priceOfSlug("image-describe")} an image, model-backed) answers one question about one or several photos, and \`POST /api/page-images\` (${priceOfSlug("page-images")}) lists every photo on a web page, sliders and galleries included, so the two together answer a question from a page's photos. Neither identifies a person.
+
+**Images and video, flat per call.** Text-to-image and text-to-video on the OpenAI wire, priced per picture or per clip rather than per token: \`POST /v1/images/fast\` (${priceOfSlug("v1-images-fast")}, budget), \`POST /v1/images/pro\` (${priceOfSlug("v1-images-pro")}, higher fidelity), \`POST /v1/images/generations\` (${priceOfSlug("v1-images")}, flagship), \`POST /v1/images/edits\` (${priceOfSlug("v1-images-edit")}, edit up to four reference images with a prompt) and \`POST /v1/videos/generations\` (from ${priceOfSlug("v1-videos")}, one 720p clip, MP4 inline base64: 4 silent seconds unless the body sets \`seconds\` from 4 to 10 or \`audio: true\`, priced per second and quoted in the 402). To animate a picture you already have, \`POST /api/image-animate\` (from ${priceOfSlug("image-animate")}, model-backed) takes a PNG or JPEG as base64, a data: URL or an https URL plus a motion prompt and returns the same clip opening on that picture. Point any OpenAI SDK at base_url ${baseUrl}/v1 and call the path you want. A failed or timed-out generation answers 400 or above, which is not settled on x402 (an image or video prompt the provider's content filter stops answers 422 with reason content_filtered).${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE} An image route can be one of them; a video route never is.` : ""} A wallet payer whose video request timed out can send the same request again unchanged within the window the 504 names to collect the same clip.
 
 **A failed x402 call is not charged, and you can check it per response.** ${SETTLE_FIRST_SENTENCE} Settlement runs AFTER the tool handler and only completes for a successful (under-400) response: an error, a capacity 503, or an upstream 502 cancels settlement inside the payment middleware itself, so no money moves and there is nothing to claim. The exception is a Tempo push payment, sent before the call runs: if the call then fails, it is recorded as a refund owed to the paying wallet.
 
@@ -705,7 +717,7 @@ Every x402 authorization is single-use, so a retry needs a fresh signature unles
 
 The settlement rule: on x402 a response of 400 or above is not settled, and each response shows whether anything settled, so you can check it yourself. ${SETTLE_FIRST_SENTENCE}
 
-**MPP clients are first-class (dual-stack), and now a native second method too.** Every paid endpoint also speaks MPP (Machine Payments Protocol, the IETF-track \`Payment\` HTTP auth scheme): the same 402 carries \`WWW-Authenticate: Payment\` challenges, listed in this order: ${mppMethodsProse() || "none on this instance (MPP_SECRET_KEY / TEMPO_API_KEY unset)"}. ${mppMethodsSummary().enabled && mppOfferGateSentence() ? `${mppOfferGateSentence()} ` : ""}${visaCliMppSentence() ? `${visaCliMppSentence()} ` : ""}\`/openapi.json\` publishes the same offers, in the same order, per route (\`x-payment-info.offers\`). A stock mppx client pays the first challenge it has a method for, so a wallet holding Tempo funds pays over Tempo; a client whose Tempo credential was just refused is shown the \`evm\` challenge first for a while. Settled responses return a signed \`Payment-Receipt\` header either way. An \`mppx\` client (\`Fetch.from\` with \`evm.charge\` or \`tempo.charge\`) works out of the box - same URL, same price, whichever method your client speaks.${connectorWires().mpp ? ` The hosted MCP connector at \`${baseUrl}/mcp\` pays the same way: a wallet-only tool answers with a readable tool result carrying the challenges in \`_meta["org.paymentauth/payment-required"]\` (a refused credential is JSON-RPC -32043), and an MCP client wrapped with mppx's \`McpClient.wrap()\` pays and retries on its own (receipt in \`_meta\`).` : ""}${mppStartHereBlock ? `\n\n${mppStartHereBlock}` : ""}
+**MPP clients are first-class (dual-stack), and now a native second method too.** Every paid endpoint also speaks MPP (Machine Payments Protocol, the IETF-track \`Payment\` HTTP auth scheme): the same 402 carries \`WWW-Authenticate: Payment\` challenges, listed in this order: ${mppMethodsProse() || "none on this instance (MPP_SECRET_KEY / TEMPO_API_KEY unset)"}. ${mppMethodsSummary().enabled && mppOfferGateSentence() ? `${mppOfferGateSentence()} ` : ""}${visaCliMppSentence() ? `${visaCliMppSentence()} ` : ""}\`/openapi.json\` publishes the same offers, in the same order, per route (\`x-payment-info.offers\`). A stock mppx client pays the first challenge it has a method for, so a wallet holding Tempo funds pays over Tempo; a client whose Tempo credential was just refused is shown the \`evm\` challenge first for a while. Settled responses return a signed \`Payment-Receipt\` header either way. An \`mppx\` client (\`Fetch.from\` with \`evm.charge\` or \`tempo.charge\`) works out of the box - same URL, same price, whichever method your client speaks.${connectorWires().mpp ? ` The hosted MCP connector at \`${baseUrl}/mcp\` pays the same way: a wallet-only tool answers with a readable tool result carrying the challenges in \`_meta["org.paymentauth/payment-required"]\` (a refused credential is JSON-RPC -32043), and an MCP client wrapped with mppx's \`McpClient.wrap()\` pays and retries on its own (receipt in \`_meta\`).` : ""}${mppSessionsLine(baseUrl)}${mppStartHereBlock ? `\n\n${mppStartHereBlock}` : ""}${lightningLlmsLine(baseUrl)}
 
 **How to read our 402 if you only speak one dialect.** The same response carries BOTH headers${mppMethodsSummary().enabled && mppOfferGateClause() ? ` (except that ${mppOfferGateClause()})` : " unless the request asks for x402 offers only"} - \`WWW-Authenticate: Payment\` is additive, never a replacement for the real x402 \`PAYMENT-REQUIRED\` header (full \`accepts\` array, \`exact\` scheme, EIP-3009). A client that hard-fails on an unrecognized \`WWW-Authenticate\` scheme instead of also checking for \`PAYMENT-REQUIRED\` will bail with something like "no supported rail" on a 402 it could have paid. If your parser only understands one of the two dialects, check for the header it understands FIRST rather than trusting whichever header happens to be read first; do not treat an unrecognized \`WWW-Authenticate\` scheme as "this server has no payment option for me." The JSON body of every paywall 402 also carries the same PaymentRequired object as the \`PAYMENT-REQUIRED\` header (\`x402Version\`, \`accepts\`, \`resource\`, \`extensions\`), beside our own fields; the header is authoritative. ${smallHeaderLimitText()}
 
@@ -721,6 +733,7 @@ ${flatTiersLine()}
 ## Key machine surfaces
 - [/agents.md](${baseUrl}${AGENTS_MD_PATH}): the front door for an agent in markdown - the first call and its price, access with no account or API key, when to use the service and when not to, the recovery contract, then how to connect and pay
 - [/SKILL.md](${baseUrl}/SKILL.md): agent-onboarding skill sheet - setup (MCP server / SDK / plain HTTP), discover, pay (x402, MPP or proof-of-work), read the 402, common issues. Start here if you are setting Agent402 up for the first time
+- [/docs/scripts](${baseUrl}/docs/scripts): paid calls in curl, Python and Node - with a credits key or a wallet, what each error looks like, a budget for one job, and many calls or long ones
 - [/guides](${baseUrl}/guides): every guide by task - paying, verifying, selling, crawlers and the model gateway
 - [/guides/pay-for-an-api-without-signing-up](${baseUrl}/guides/pay-for-an-api-without-signing-up): how an agent pays for an API with no account or key - the 402 quote, the wallet signature, the receipt, and proof-of-work for the pure-CPU tools
 - [/guides/verify-signed-receipts](${baseUrl}/guides/verify-signed-receipts): checking a paid call - what a signed receipt names, where it arrives, and how to verify it offline or with one free call.
@@ -746,7 +759,7 @@ ${flatTiersLine()}
 - [/api/scorecard](${baseUrl}/api/scorecard): buyer scorecard per UTC month from our sales ledger: outside paying wallets, returning and multi-day wallets, settled paid calls and USD by network; our own wallets and test traffic left out, counts of 1 or 2 read "<3" (page: [/scorecard](${baseUrl}/scorecard))
 - [/api/pricing](${baseUrl}/api/pricing): machine-readable catalog (every endpoint, price, category, docs URL)
 - [/api/refunds](${baseUrl}/api/refunds?tx=): free refund status of one transaction's payments, keyed by its own on-chain payment transaction (\`?tx=\`, 0x plus 64 hex on EVM chains, a signature on Solana, a transaction id on Stellar or Algorand): \`found\`, \`status\` (owed, sending, held, remitted, paid, void or none; remitted: unclaimed for three years and paid to the state's unclaimed property program, where the owner claims it), \`priceUsd\`, \`network\`, explorer links, our \`refundTx\` once sent, and \`refunds\` (every refund recorded for that transaction, where more than one payment settled in it). It answers that one transaction only, never a wallet's list, and an unknown transaction answers \`none\` in the same shape (also at /api/refunds/lookup)
-- [/openapi.json](${baseUrl}/openapi.json): full OpenAPI 3.1 spec with input / output schemas for every tool (\`?category=\` or \`?tag=\` for a part; markdown by category: /tools.md)
+- [/openapi.json](${baseUrl}/openapi.json): full OpenAPI 3.1 spec with input / output schemas for every tool (\`?category=\`, \`?tag=\` or \`?tool=\` for a part; markdown by category: /tools.md)
 - [/api/wishes](${baseUrl}/api/wishes): the demand board, aggregated; request a tool we do not have yet with \`POST /api/wish\` (clustered by demand; repeated asks get built)
 - [/terms](${baseUrl}/terms): terms of service + acceptable-use policy - using the service (including programmatically) constitutes acceptance
 - [/health](${baseUrl}/health): health check
@@ -771,7 +784,7 @@ ${mppSessionsConfigured() ? `- [/guides/${MPP_SESSIONS_GUIDE_SLUG}](${baseUrl}/g
   - Codex: \`codex mcp add agent402 --url ${baseUrl}/mcp\`; OpenCode: ${baseUrl}/start#opencode
   - ${connectorPayShort()}
   - Every host, verified config blocks (Claude Code, Cursor, VS Code, Windsurf, Cline, Roo Code, OpenAI Codex CLI, Gemini CLI, Continue, ElizaOS, Bedrock AgentCore, any OpenAI or Anthropic SDK): [/guides/agent-hosts](${baseUrl}/guides/agent-hosts). Shortlinks: agent402.sh/claude, /cursor, /vscode, /windsurf, /cline, /roo, /codex, /gemini. Install script: \`curl -fsSL agent402.sh/install | sh\`
-- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@0.20.1\`; \`init\` sets up Claude Code, Codex, Cursor, OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.20.1\`
+- [agent402-mcp](https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (\`npx -y agent402-mcp@0.21.0\`; \`init\` sets up Claude Code, Codex, Cursor, OpenCode; optional \`AGENT_KEY\` for USDC via x402 or \`AGENT402_CREDITS_KEY\` for a prepaid credits key${creditsKeyQualifier()}). Claude Code: \`claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.0\`
 ${listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug}): ${p.llms}`).join("\n")}
 
 ## Framework adapters (zero-dependency npm)
@@ -859,7 +872,8 @@ export function surfaceClause(text) {
   return s.replace(/[\s.,;:]+$/, "");
 }
 
-/** /llms.txt: the short index an agent reads first (about 16 KB). Its title,
+/** /llms.txt: the short index an agent reads first (at most 15,000 bytes with
+ *  every switch on, scripts/test-front-door.js; the deploy gate is 16,384). Its title,
  *  summary line and sections are taken from the full text, so they never drift;
  *  the skill-pack and per-category tool lists sit in /llms-full.txt. */
 /** Where the MCP tool sellers.list is listed, as a reader can act on it: the
@@ -891,12 +905,13 @@ export function llmsTxt(baseUrl, catalog) {
     .replace("; every price is in /api/pricing and quoted in the 402.", ".");
   // Settlement chains: the fields /api/pricing lists for the chain prices
   // are named in /llms-full.txt; an adapter keeps the clause before its first
-  // colon (each package page says the rest); the host guide link keeps its
+  // colon, without a leading "with" (each package page says the rest); the
+  // host guide link keeps its
   // list and shortlinks in the guide.
   const shortChains = (text) => text.replace(/(\nPrices by chain: [^\n]*?\.) \/api\/pricing lists [^\n]*\./, "$1");
-  const shortAdapters = (text) => text.split("\n").map((l) => l.replace(/^(- \[[^\]]+\]\([^)\s]+\)): ([^:]+): .+$/, "$1: $2")).join("\n");
-  // The npm server's own Claude Code line is in /llms-full.txt (the hosted one-liner above stays).
-  const shortHosts = (text) => text.replace(/flagship-first remote MCP \([^)]*\)\. Install one-liners:/, "remote MCP: flagship tools, then catalog.find and catalog.call. Install:").replace(/Every host, verified config blocks \([^)]*\): /, "Every host, verified config blocks: ").replace(/ Shortlinks: agent402\.sh\/claude(?:, \/\w+)*\./, "").replace(": prompts to copy, each with the tool it runs and its price", ": prompts to copy, each with its tool and price").replace(/(\(https:\/\/www\.npmjs\.com\/package\/agent402-mcp\)[^\n]*\)\.) Claude Code: `[^`\n]*`/, "$1").replace("(https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (", "(https://www.npmjs.com/package/agent402-mcp): npm MCP server (");
+  const shortAdapters = (text) => text.split("\n").map((l) => l.replace(/^(- \[[^\]]+\]\([^)\s]+\)): ([^:]+): .+$/, "$1: $2").replace(/^(- \[[^\]]+\]\([^)\s]+\)): with (?:the )?/, "$1: ")).join("\n");
+  // The npm server's own Claude Code line and its init clause are in /llms-full.txt (the hosted one-liner above stays).
+  const shortHosts = (text) => text.replace(/flagship-first remote MCP \([^)]*\)\. Install one-liners:/, "remote MCP: flagship tools, then catalog.find and catalog.call. Install:").replace(/Every host, verified config blocks \([^)]*\): /, "Every host, verified config blocks: ").replace(/ Shortlinks: agent402\.sh\/claude(?:, \/\w+)*\./, "").replace(": prompts to copy, each with the tool it runs and its price", ": prompts to copy, each with its tool and price").replace(/(\(https:\/\/www\.npmjs\.com\/package\/agent402-mcp\)[^\n]*\)\.) Claude Code: `[^`\n]*`/, "$1").replace("(https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (", "(https://www.npmjs.com/package/agent402-mcp): npm MCP server (").replace(/(agent402-mcp@[\d.]+`); `init` sets up [^;]+; /, "$1; ");
   const platformLinks = new Set(listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug})`));
   const shortPlatforms = (text) => text.split("\n").map((l) => { const head = l.slice(0, l.indexOf("): ") + 1); return platformLinks.has(head) ? head : l; }).join("\n");
   // The optional reading list lives in /llms-full.txt; the short index stays under 15 KB.
@@ -932,12 +947,12 @@ export function llmsTxt(baseUrl, catalog) {
     [`- [/api/decide](`, (line) => {
       const depth = (line.match(/ Depth quick \$[\d.]+ \/ plan \$[\d.]+ \/ full \$[\d.]+\./) || [""])[0];
       const execute = (line.match(/ The fee returns as a [^.]*`POST \/api\/decide\/execute`, which runs the plan [^.]*\./) || [""])[0];
-      return `- [/api/decide](${baseUrl}/api/decide): a paid decision: a call-ready plan for a job over this catalog and outside x402 sellers${depth ? `.${depth.replace(/\.$/, "")}` : ""}${execute ? `.${execute.replace("(it buys from outside sellers with our wallet, so a prepaid", "(a prepaid")}` : ""}`;
+      return `- [/api/decide](${baseUrl}/api/decide): a paid decision: a call-ready plan for a job over this catalog and outside x402 sellers${depth ? `.${depth.replace(/\.$/, "")}` : ""}${execute ? `.${execute.replace("(it buys from outside sellers with our wallet, so a prepaid", "(a prepaid").replace(/; third-party steps at [^)]*\)\.$/, ").")}` : ""}`;
     }],
     // The tier prices stay here (each tier's route and price, from the catalog).
     [`- [/api/route/execute](`, (line) => {
       const tiers = (line.match(/ Proportional tiers: .* naming the tier that fits/) || [""])[0];
-      return `- [/api/route/execute](${baseUrl}/api/route/execute): the SOR that also PAYS: buys the best tool's answer from a proven x402 seller and resells it with a receipt${tiers ? `.${tiers.replace(" - an over-cap task gets a self-correcting 409 naming the tier that fits", "; a 409 names the tier that fits")}` : ""}`;
+      return `- [/api/route/execute](${baseUrl}/api/route/execute): the SOR that also PAYS: buys the answer from a proven x402 seller and resells it with a receipt${tiers ? `.${tiers.replace(" - an over-cap task gets a self-correcting 409 naming the tier that fits", "; a 409 names the tier that fits")}` : ""}`;
     }],
     [`- [/api/scorecard](`, `- [/api/scorecard](${baseUrl}/api/scorecard): monthly buyer scorecard`],
     [`- [/mcp/server-card](`, `- [/mcp/server-card](${baseUrl}/mcp/server-card): MCP server card`],
@@ -964,16 +979,18 @@ export function llmsTxt(baseUrl, catalog) {
       .replace(` ${gatewayProductSentence({ receipts: receiptsServed() })}`, "")
       .replace(" (the input estimated from its tokens with headroom, plus your `max_tokens`, at the model's list price plus a fee)", "")
       .replace(", which takes a few seconds on most calls and longer for long answers", "")
-      .replace(" a client that disconnects after the payment settles is charged without the answer (the charge is recorded as owed and reviewed for a refund)", " a client that disconnects after it settles is charged without the answer (recorded as owed, reviewed for a refund)")
+      .replace(" the answer is generated and the payment settled before the response is sent, and a client that disconnects after the payment settles is charged without the answer (the charge is recorded as owed and reviewed for a refund)", " the payment settles before the answer is sent, and a client that disconnects after that is charged without the answer (recorded as owed, reviewed for a refund)")
       .replace(", no key and no account,", ",")
+      .replace(": an `exact` payer pays the quote, an `upto` payer (where the 402 offers it) pays what the answer used plus the quote's fixed part, a credits key what it used; a card payment adds the processor fee.", "; a card payment adds the processor fee.")
       .replace("Flat tiers stay as the predictable-price option: one price", "Flat tiers: one price")
+      .replace(/\n# unpaid: HTTP 402 quoting this body[^\n]*/, "")
       .trimEnd();
     if (name === "Settlement chains") return shortChains(full.slice(start, end).join("\n").trimEnd());
     if (name === "Framework adapters (zero-dependency npm)") return shortAdapters(full.slice(start, end).join("\n").trimEnd());
     // A platform page keeps its link here; its setup clause is in /llms-full.txt.
     if (name === "Connect via MCP") return shortPlatforms(shortHosts(full.slice(start, end).join("\n").trimEnd()));
     if (name !== "Key machine surfaces") return full.slice(start, end).join("\n").trimEnd();
-    return [full[start], `Each in one clause; in full: ${baseUrl}/llms-full.txt`, ...full.slice(start + 1, end).map(surfaceBrief)].join("\n").trimEnd();
+    return [full[start], "Each in one clause; in full in /llms-full.txt", ...full.slice(start + 1, end).map(surfaceBrief)].join("\n").trimEnd();
   }).filter(Boolean);
   const identity = `## Identity and receiving wallet
 - Receiving wallet: agent402.base.eth on Base, verifiable on Basescan. Every stablecoin call settles to the payTo its 402 names.
@@ -996,18 +1013,22 @@ The full text, every pack and tool by category: ${baseUrl}/llms-full.txt. Glossa
 ${[
     // The Tempo currencies are named in the MPP methods line just below.
     frontDoorMarkdown(catalog, baseUrl).replace(" (Tempo settles in its own stablecoins)", ""),
-    // The methods sentence is the helper's own, word for word
-    // (scripts/test-mpp-discovery-parity.js); the withheld challenge's header
-    // is in /llms-full.txt.
-    mppMethodsProse(),
+    // The methods sentence is the helper's own short form, word for word
+    // (scripts/test-mpp-discovery-parity.js); how Tempo and evm settle, the
+    // Lightning refund claim's fields and the withheld challenge's header
+    // are in /llms-full.txt.
+    mppMethodsProse({ short: true }),
     mppMethodsSummary().enabled ? mppOfferGateSentence().replace(", with no `WWW-Authenticate: Payment` challenge,", ",") : "",
     visaCliMppSentence(),
-    // Each price beside its route says where it comes from.
-    mppFlagshipLlmsBlock(catalog, { compact: true }).replace(" Prices are the catalog's; what each answers is in /llms-full.txt, and the list", " The list").replace(": a good first call for a new MPP client.", ": a first call for a new MPP client."),
-    gatewayNanopaymentsLine(),
-    paymentChannelsLine(),
-    mppSessionsLine(baseUrl),
-    signedOffersLine(baseUrl),
+    // The block's first line; its routes and their catalog prices are in
+    // /llms-full.txt and /openapi.json.
+    mppFlagshipLlmsBlock(catalog, { compact: true }).split("\n")[0].replace(" Prices are the catalog's; what each answers is in /llms-full.txt, and the list is", " Routes and prices: /llms-full.txt; the list is").replace(": a good first call for a new MPP client.", ": a first call for a new MPP client."),
+    // The deposit options and signed offers keep what each is and where to
+    // start; /llms-full.txt keeps each paragraph whole.
+    gatewayNanopaymentsLine({ short: true }),
+    paymentChannelsLine({ short: true }),
+    mppSessionsLine(baseUrl, { short: true }),
+    signedOffersLine(baseUrl, { short: true }),
     upstreamKeyBrief(catalog),
     ...sections,
     identity,

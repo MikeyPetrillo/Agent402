@@ -24,6 +24,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { readChangelogMd } from "./lib/changelog-md.js";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { STOCK_SLUGS, stockDataEnabled } from "../src/tools/stock-provider.js";
@@ -140,7 +141,7 @@ for (const f of samples) {
   const CLAUSE = ", under that operator's own Databento data license,";
   const flat = (t) => t.replace(/\s+/g, " ");
   for (const file of ["CHANGELOG.md", "src/changelog.js"]) {
-    const text = flat(readFileSync(join(ROOT, file), "utf8"));
+    const text = flat(file === "CHANGELOG.md" ? readChangelogMd() : readFileSync(join(ROOT, file), "utf8"));
     const at = text.indexOf("On a server that sets `STOCK_DATA_PROVIDER=databento`");
     ok(at >= 0 && text.slice(at, at + 200).includes(`On a server that sets \`STOCK_DATA_PROVIDER=databento\`${CLAUSE} stock-history returns`), `${file}: the stock-history entry names the operator's own data license`);
   }

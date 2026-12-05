@@ -184,7 +184,7 @@ const ORIGINALS = {
   reply = (body) => ({ status: 200, json: { model: body.model, choices: [{ message: { content: "Hi Ada, Friday at 2pm works. I will send the updated invite to [EMAIL_1]. Thanks!" }, finish_reason: "stop" }] } });
   const r = await run(tool.discovery.input);
   const ex = tool.discovery.output.example;
-  const keys = Object.keys(ex).filter((k) => !(tool.discovery.output.optional || []).includes(k));
+  const keys = Object.keys(ex).filter((k) => !Object.hasOwn(tool.discovery.output.optional || {}, k));
   ok(keys.every((k) => k in r) && r.answer === ex.answer && JSON.stringify(r.redactions) === JSON.stringify(ex.redactions) && JSON.stringify(r.counts) === JSON.stringify(ex.counts) && r.restored === ex.restored, `the published example answers its documented shape (${JSON.stringify(r).slice(0, 160)})`);
   ok(!outbound.some((o) => o.raw.includes("ada@example.com") || o.raw.includes("555-123-4567")), "the published example sends no original to the upstream");
 }

@@ -292,7 +292,8 @@ try {
     assert.ok(settled > 0n, "the sweep settled the channel");
     const after = await (await fetch(`${on.url}/api/mpp/session/${channelId}`)).json();
     assert.equal(BigInt(Math.round(Number(after.settledOnChain) * 1e6)), settled);
-    assert.equal(chain.paidTo(TREASURY), settled, "what settled went to the payTo");
+    // One sweep settles every open channel, the other tests' included.
+    assert.ok(chain.paidTo(TREASURY) >= settled, "what settled went to the payTo");
     assert.equal(chain.sent().filter((t) => t.fn === "settle").every((t) => t.from === operator.address.toLowerCase()), true);
     assert.deepEqual((await on.gatewayStatus()).mppSessions, { status: "ok" });
     assert.equal((await fetch(`${on.url}/api/mpp/session/not-an-id`)).status, 400);

@@ -39,6 +39,7 @@ export const METERED_SLUGS = new Set([
   // Calls the v1-chat gateway handler in-process — same OpenRouter key dependency.
   "pdf-summarize",
   "second-opinion", // second-opinion-kit.js: several models per call, same OpenRouter key
+  "image-describe", // image-describe-kit.js: the same in-process v1-chat call, one per picture
   "summarize", // summarize-kit.js: the same in-process v1-chat call, on a page or a text
   // research-deep composites — fan out to grounded search + rerank + synthesis
   // over OpenRouter (503 without OPENROUTER_API_KEY), same key dependency.
@@ -78,7 +79,7 @@ export const METERED_SLUGS = new Set([
   "hunter-domain-search", "hunter-email-finder", "hunter-email-verify", "hunter-company",
   "apollo-people-search", "apollo-org-enrich", "apollo-person-match",
   // OpenRouter Image + Video APIs (flat per-image / per-second upstream price).
-  "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos", "image-animate",
+  "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip",
   // Alchemy hard-require (compute units) — publicJsonRpc-backed tools stay IN
   "wallet-balance", "token-metadata", "token-price", "wallet-transactions",
   "asset-transfers", "wallet-transfers-multichain", "token-balances", "token-allowance", "tx-receipt",

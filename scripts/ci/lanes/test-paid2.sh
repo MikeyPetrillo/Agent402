@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (41 scripts, one process each)
+# @step 1: Offline suites (42 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -57,6 +57,8 @@ t node scripts/test-receipt-post-quantum.js
 t node scripts/test-mpp-sessions-server.js
 # The 402 header ceilings (scripts/test-challenge-size.js, unchanged) against this tree booted with every rail, MPP sessions and signed offers on: the 402s carry the session challenge and the signed offer, and every paid route's 402 leaves 900 bytes under the 16,384 a Node client reads (boots a paid server - offline)
 t node scripts/test-challenge-size-sessions.js
+# Every paid route's unpaid 402 with every rail and payment switch on (the three Lightning wires, card, sessions, signed offers, Gateway, upto) fits a Node client's 16,384-byte header read, measured on the wire with production's own bytes and a margin counted in; Node's fetch reads the largest one and the connector's loopback reads past the limit (boots a paid server - offline)
+t node scripts/test-402-header-budget.js
 # Signed offers: the key format and its refusals, sign and verify with tamper on every field and every part of an accept, expiry, rotation, the JWK Set and did:web document, the cache and its cost; with a key every 402 body carries signedOffer and no header changes, without one no field and no route (boots paid servers - offline)
 t node scripts/test-offer-signing.js
 # Signed receipts beyond a one-piece answer: a settled stream ends with an agent402-receipt comment line no event parser dispatches (and a trailer with TE: trailers) over every byte streamed, on every wire; a credits call is debited before its answer ends and its receipt names the key id and the debit; a card-bought report's receipt covers the checkout and the report text on its page and email; tamper fails (boots paid servers - offline)

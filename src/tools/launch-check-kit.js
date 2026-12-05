@@ -11,6 +11,10 @@
 // `ready` is false while a check that blocks a launch fails, null when one of
 // those could not be made, and true otherwise. A read that failed is never
 // reported as a finding about the site.
+//
+// The checked page's own title, description, icon link and robots rules come
+// back in `found`: text the site's owner wrote, so every answer carries the
+// third-party marker (relaysStrangersText, src/tools/provenance.js).
 import { KIT } from "./kit.js";
 import { NETWORK_TOOLS } from "./network-kit.js";
 import { NETWORK_TOOLS2 } from "./network-kit2.js";
@@ -20,10 +24,13 @@ import { assertPublicUrl, safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow, isRobotsRefusal } from "./robots-gate.js";
 import { settleWithin } from "../report-synthesis.js";
 import { registrableDomain } from "../operator-key.js";
+import { relaysStrangersText } from "./provenance.js";
 
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const DEFS = [...KIT, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...HTML_TOOLS];
 const runTool = (slug, input) => DEFS.find((t) => t.slug === slug).handler(input);
+// The readers the catalog handler uses; a test swaps in stubs (__test.setRun).
+let handlerRun = runTool;
 
 const LEG_TIMEOUT_MS = 12_000;
 const PAGE_MAX_BYTES = 2 * 1024 * 1024;
@@ -197,6 +204,10 @@ export const LAUNCH_CHECK_TOOLS = [
         },
       },
     },
-    handler: (i) => launchCheck(i),
+    handler: (i) => launchCheck(i, handlerRun),
   },
 ];
+relaysStrangersText(LAUNCH_CHECK_TOOLS);
+
+/** Test seam: the single readers the catalog handler calls (null restores them). */
+export const __test = { setRun(fn) { handlerRun = typeof fn === "function" ? fn : runTool; } };

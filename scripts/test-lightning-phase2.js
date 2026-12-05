@@ -85,7 +85,7 @@ const { encodeBolt11 } = await import("../src/bolt11.js");
 // ---- Booted.
 const SEED = randomBytes(6).toString("hex");
 const preimageFor = (hash) => { for (let n = 1; n < 500; n++) { const p = fakePreimageFor(SEED, n); if (createHash("sha256").update(Buffer.from(p, "hex")).digest("hex") === hash) return p; } return null; };
-const env = { MPP_SECRET_KEY: randomBytes(16).toString("hex"), MPP_LIGHTNING: "on", X402_LNBTC: "on", L402: "on", LIGHTNING_NETWORK: "mainnet", LIGHTNING_WALLET_MNEMONIC: `test-fake:${SEED}`, LIGHTNING_MEMORY_STORE: "on", LIGHTNING_TEST_RATE_USD: String(20_000 + Math.floor(Math.random() * 180_000)) };
+const env = { MPP_SECRET_KEY: randomBytes(16).toString("hex"), MPP_LIGHTNING: "on", X402_LNBTC: "on", L402: "on", LIGHTNING_NETWORK: "mainnet", LIGHTNING_WALLET_MNEMONIC: `test-fake:${SEED}`, LIGHTNING_MEMORY_STORE: "on", LIGHTNING_MINT_MAX_PER_IP_MIN: "200", LIGHTNING_TEST_RATE_USD: String(20_000 + Math.floor(Math.random() * 180_000)) };
 const PATH = "/api/x402-trending";
 const srv = await bootPaidServer({ label: "ln-p2", env });
 const pr = (res) => JSON.parse(Buffer.from(res.headers.get("payment-required"), "base64").toString("utf8"));
@@ -150,6 +150,35 @@ try {
   ok(l1.status === 200 && l2.status === 402, "an L402 proof is served once");
   const forged = await fetch(`${srv.url}${PATH}`, { headers: { Authorization: `L402 ${L.mintL402Macaroon({ paymentHash: decodeBolt11(lw[2]).paymentHash, expiresAt: Date.now() + 60_000, rootKey: randomBytes(32) })}:${pre3}` } });
   ok(forged.status === 402, "a macaroon minted under another key is refused");
+
+  // ---- One invoice per 402, one answer per payment hash, whatever the wire.
+  {
+    const q = await fetch(`${srv.url}${PATH}`);
+    const h = q.headers.get("www-authenticate") || "";
+    const l402 = /^L402 macaroon="([^"]+)", invoice="([^"]+)"/.exec(h);
+    const mppCh = Challenge.deserializeList(h).find((c) => c.method === "lightning");
+    const acc = pr(q).accepts.find((x) => x.network === X.LNBTC_MAINNET);
+    await q.text();
+    ok(l402 && mppCh && acc && l402[2] === acc.extra.invoice && mppCh.request.methodDetails.invoice === acc.extra.invoice, "one 402's three Lightning wires carry one invoice");
+    const hash = decodeBolt11(acc.extra.invoice).paymentHash;
+    ok(mppCh.request.methodDetails.paymentHash === hash && L.verifyL402Macaroon(l402[1], { rootKey: L.l402RootKey(env.MPP_SECRET_KEY) }).paymentHash === hash, "the MPP challenge and the L402 macaroon name that invoice's payment hash");
+    const p = preimageFor(hash);
+    const sends = [
+      { wire: "lnbtc", headers: { "PAYMENT-SIGNATURE": payWith(acc, p) } },
+      { wire: "mpp", headers: { Authorization: Credential.serialize(Credential.from({ challenge: mppCh, payload: { preimage: p } })) } },
+      { wire: "l402", headers: { Authorization: `L402 ${l402[1]}:${p}` } },
+    ];
+    // Every wire at once, twice each: exactly one answer.
+    const results = await Promise.all([...sends, ...sends].map(async (x) => { const r = await fetch(`${srv.url}${PATH}`, { headers: x.headers }); await r.text(); return { wire: x.wire, status: r.status }; }));
+    const served = results.filter((x) => x.status === 200);
+    ok(served.length === 1 && results.every((x) => x.status === 200 || x.status === 402), `one preimage sent on all three wires at once buys one answer (${results.map((x) => `${x.wire}:${x.status}`).join(" ")})`);
+    // Afterwards each wire refuses it, one by one.
+    const after = [];
+    for (const x of sends) { const r = await fetch(`${srv.url}${PATH}`, { headers: x.headers }); await r.text(); after.push(r.status); }
+    ok(after.every((st) => st === 402), `then every wire refuses the spent payment hash (${after.join(",")})`);
+    const status = await (await fetch(`${srv.url}/api/lightning/refund-claim?paymentHash=${hash}`)).json();
+    ok(status.refund !== "owed", `a served payment hash is not owed (${status.refund})`);
+  }
 
   // ---- Refund claims, per wire: only the buyer's own 402 carries the offerProof.
   {

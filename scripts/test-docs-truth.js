@@ -163,6 +163,10 @@ const KNOWN_NON_CATALOG = new Set([
   "/api/mpp-index", "/api/mpp-leaderboard", "/api/mpp-index/register",
   // Free refund-ledger lookup by settlement tx (app.get/post in server.js), quoted by /docs#why.
   "/api/refunds", "/api/refunds/lookup",
+  // The Lightning refund claim (src/lightning-refunds.js): served only while a
+  // Lightning wire is switched on, which a CI boot leaves off; the wiki names
+  // it with that condition.
+  "/api/lightning/refund-claim",
   // Card front door (Stripe): served outside CATALOG, mounted with STRIPE_SECRET_KEY.
   "/api/buy", "/api/subscribe", "/api/credits/checkout", "/api/credits/claim", "/api/credits/balance",
   // Revoke a presented credits key (one answer for every key), mounted with the credits store.

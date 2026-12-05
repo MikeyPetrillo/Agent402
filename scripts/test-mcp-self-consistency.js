@@ -125,11 +125,19 @@ assert(!slugForMcpName.has("web.search") && !slugForMcpName.has("web.answer"), "
 // resolve from a GET 404.
 const routePaths = new Set();
 const mountPrefixes = new Set();
-for (const file of srcFiles().filter((f) => f.endsWith(".js"))) {
-  const text = readFileSync(join(SRC, file), "utf8");
-  for (const m of text.matchAll(/\bapp\.(get|post|put|patch|delete|all|use)\(\s*"([^"]+)"/g)) {
-    if (m[1] === "use") mountPrefixes.add(m[2].replace(/\/$/, ""));
-    else routePaths.add(m[2].replace(/\/$/, ""));
+// A route registered by a named path constant (app.post(OFFER_VERIFY_PATH, ...))
+// counts when the constant is a string literal path in some src module.
+const srcTexts = srcFiles().filter((f) => f.endsWith(".js")).map((file) => readFileSync(join(SRC, file), "utf8"));
+const pathConsts = new Map();
+for (const text of srcTexts) {
+  for (const m of text.matchAll(/\bconst\s+([A-Z][A-Z0-9_]*)\s*=\s*"(\/[^"]*)"/g)) pathConsts.set(m[1], m[2]);
+}
+for (const text of srcTexts) {
+  for (const m of text.matchAll(/\bapp\.(get|post|put|patch|delete|all|use)\(\s*(?:"([^"]+)"|([A-Z][A-Z0-9_]*)\s*,)/g)) {
+    const path = m[2] ?? pathConsts.get(m[3]);
+    if (!path) continue;
+    if (m[1] === "use") mountPrefixes.add(path.replace(/\/$/, ""));
+    else routePaths.add(path.replace(/\/$/, ""));
   }
 }
 
@@ -218,6 +226,7 @@ assert(referencedToolNames(CONTROL).has("another_fake_tool"), "control: the tool
 assert(referencedSlugs(CONTROL).has("no-such-slug-here"), "control: the slug extractor sees a planted slug reference");
 assert(referencedPaths(CONTROL, "https://example.test").has("/api/not-a-real-route"), "control: the path extractor sees a planted path reference");
 assert(!(await routeExists("/api/not-a-real-route")), "control: an unregistered route is reported missing");
+assert(await routeExists("/api/offers/verify"), "control: a route registered by a named path constant (POST-only) is found in the route table");
 assert(await routeExists("/api/wishes"), "control: /api/wishes is found in the route table");
 assert(await routeExists("/api/wish"), "control: the POST-only /api/wish is found in the route table (a GET 404 must not read as absent)");
 assert(!(await routeExists("/api/wishe")), "control: a near-miss path is NOT satisfied by a longer sibling route");

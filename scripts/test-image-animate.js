@@ -101,6 +101,10 @@ globalThis.fetch = async (url, init = {}) => {
   fetchSeen.push({ url: u, guarded: !!init.dispatcher });
   return realFetch(url, init.dispatcher ? { ...init, dispatcher: new Split(init.dispatcher) } : init);
 };
+// robots.txt (src/tools/robots-gate.js) is answered here: img.example.test
+// disallows /private/ for our fetch token, every other path and host is open.
+const { __test: robotsGate } = await import("../src/tools/robots-gate.js");
+robotsGate.setFetchRobots(async (robotsUrl) => (new URL(robotsUrl).hostname === "img.example.test" ? "User-agent: Agent402-Fetch\nDisallow: /private/\n" : ""));
 const site = mock.get("https://img.example.test");
 const cdn = mock.get("https://cdn.example.test");
 // Every name the guard resolves answers the public stand-in, except the ones a case steers.
@@ -133,11 +137,12 @@ try {
   // ---- base64 input, the request the provider gets ----
   {
     const seen = videoApi();
-    const out = await call({ prompt: "  the square rises  ", image: SQUARE.toString("base64") });
+    // A 16:9 clip is asked for, so the first model makes it (a square clip is the second model's: scripts/test-video-options.js).
+    const out = await call({ prompt: "  the square rises  ", image: SQUARE.toString("base64"), aspect_ratio: "16:9" });
     const b = seen.submits[0];
     ok(seen.submits.length === 1 && b.model === VIDEOS_MODEL && b.duration === 4 && b.resolution === "720p" && b.generate_audio === false && b.prompt === "the square rises", "submit: the locked clip on the video model, the prompt trimmed");
     ok(Array.isArray(b.frame_images) && b.frame_images.length === 1 && b.frame_images[0].frame_type === "first_frame" && b.frame_images[0].image_url.url === `data:image/png;base64,${SQUARE.toString("base64")}` && b.input_references === undefined, "the picture rides as the first frame, a data URL of the bytes read");
-    ok(b.aspect_ratio === "16:9" && out.data[0].aspect_ratio === "16:9", "a square picture gets 16:9");
+    ok(b.aspect_ratio === "16:9" && out.data[0].aspect_ratio === "16:9" && out.aspect_note === undefined, "the shape asked for is the shape made, with no note");
     ok(out.model === VIDEOS_MODEL && out.data[0].b64_json === MP4.toString("base64") && out.data[0].media_type === "video/mp4" && out.data[0].duration_seconds === 4 && out.data[0].resolution === "720p", "answer: the text-to-video route's shape, the clip inline");
     ok(!JSON.stringify(out).includes("anim1") && out.usage.cost === undefined, "no job id and no upstream cost in the answer");
   }
@@ -186,6 +191,18 @@ try {
   site.intercept({ path: "/page" }).reply(200, "<html>not a picture</html>", { headers: { "content-type": "text/html" } });
   await noSubmit({ prompt: "x", image: "https://img.example.test/page" }, 400, "not a PNG or JPEG", "a URL that answers HTML");
 
+  // ---- robots.txt: a disallowed path is the caller's 403, never read, nothing submitted ----
+  {
+    const clip = IMAGES_FAST_TOOLS.find((t) => t.slug === "image-animate-clip");
+    for (const [slug, run] of [["image-animate", (i) => call(i)], ["image-animate-clip", (i) => runAsRouteCall(() => clip.handler(i, null))]]) {
+      site.intercept({ path: "/private/photo.png" }).reply(200, SQUARE, { headers: { "content-type": "image/png" } });
+      const seen = videoApi();
+      fetchSeen.length = 0;
+      let e = null; try { await run({ prompt: "x", image: "https://img.example.test/private/photo.png" }); } catch (x) { e = x; }
+      ok(e?.statusCode === 403 && e.robotsDisallowed === true && e.robotsRule === "Disallow: /private/" && seen.submits.length === 0 && !fetchSeen.some((f) => f.url.includes("/private/")), `${slug}: a path robots.txt disallows -> 403, the picture never fetched, nothing submitted (${e?.statusCode} ${String(e?.message).slice(0, 60)})`);
+    }
+  }
+
   // ---- refusals from the bytes, before anything decodes them ----
   await noSubmit({ prompt: "x", image: pngDeclaring(20_000, 20_000).toString("base64") }, 413, "declares 20000x20000", "a PNG header declaring 400 megapixels (pixel bomb)");
   await noSubmit({ prompt: "x", image: pngDeclaring(8_000, 6_000).toString("base64") }, 413, "megapixels", `a PNG past ${ANIMATE_MAX_PIXELS / 1e6} MP inside the side cap`);
@@ -210,9 +227,9 @@ try {
   await noSubmit({ prompt: "x", image: "not base64!!" }, 400, "not valid base64", "a string that is not base64");
   await noSubmit({ image: SQUARE.toString("base64") }, 400, '"prompt" is required', "no prompt");
   await noSubmit({ prompt: "x" }, 400, '"image" is required', "no picture");
-  await noSubmit({ prompt: "x", image: SQUARE.toString("base64"), duration: 8 }, 400, "locked to 4", "another duration");
-  await noSubmit({ prompt: "x", image: SQUARE.toString("base64"), generate_audio: true }, 400, "silent", "audio");
-  await noSubmit({ prompt: "x", image: SQUARE.toString("base64"), aspect_ratio: "1:1" }, 400, "aspect_ratio", "an unsupported aspect");
+  await noSubmit({ prompt: "x", image: SQUARE.toString("base64"), duration: 12 }, 400, "from 4 to 10", "a length past the longest clip");
+  await noSubmit({ prompt: "x", image: SQUARE.toString("base64"), generate_audio: "loud" }, 400, '"audio" must be true', "an audio value that is not true or false");
+  await noSubmit({ prompt: "x", image: SQUARE.toString("base64"), aspect_ratio: "5:4" }, 400, "aspect_ratio", "an unsupported aspect");
   await noSubmit({ prompt: "x", image: SQUARE.toString("base64"), last_frame: "x" }, 400, "first frame", "a last frame");
   {
     delete process.env.OPENROUTER_API_KEY;

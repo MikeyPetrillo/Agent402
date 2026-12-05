@@ -25,6 +25,7 @@ import { bundleLegAnswer, accessRefusalStatus, upstreamHostsForSlug } from "./li
 import { stubGuardResolver } from "./lib/guard-resolver-stub.js";
 import { ATTRIBUTIONS, attributionTailOf, OPEN_METEO_ATTRIBUTION, CAMS_CREDIT, C3S_CREDIT, GEONAMES_ATTRIBUTION, COPERNICUS_DISCLAIMER } from "../src/data-attribution.js";
 import { runAsRouteCall } from "../src/not-charged.js";
+import { readChangelogMd } from "./lib/changelog-md.js";
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -88,7 +89,7 @@ for (const t of BUNDLE_TOOLS) {
 {
   const { readFileSync } = await import("node:fs");
   // A markdown item runs from its "- " to the next item or heading.
-  const mdItems = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").split(/\n(?=- |#|[A-Z][A-Za-z ]{0,40}:\n)/).map((s) => s.replace(/\s+/g, " "));
+  const mdItems = readChangelogMd().split(/\n(?=- |#|[A-Z][A-Za-z ]{0,40}:\n)/).map((s) => s.replace(/\s+/g, " "));
   const { CHANGELOG_ENTRIES } = await import("../src/changelog.js");
   const unitWord = { "weather-risk-brief": "sites", "filings-brief": "US public companies", "token-diligence": "coins" };
   for (const [label, items] of [["CHANGELOG.md", mdItems], ["src/changelog.js", CHANGELOG_ENTRIES.flatMap((e) => e.items || [])]]) {

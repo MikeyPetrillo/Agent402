@@ -362,7 +362,7 @@ const res = await fetch("https://agent402.tools/api/hash", {
 
 Or skip all of this: paste \`https://agent402.tools/mcp\` into Claude as a
 custom connector and the free tier just works, or run
-\`npx -y agent402-mcp@0.20.1\` with an \`AGENT_KEY\` for the full catalog with spend
+\`npx -y agent402-mcp@0.21.0\` with an \`AGENT_KEY\` for the full catalog with spend
 caps enforced before any payment is signed.
 
 ## Check it yourself
@@ -2992,8 +2992,8 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 Paid tools from a wallet, through the stdio server:
 
 \`\`\`bash
-npx -y agent402-mcp@0.20.1 setup   # asks for the key once (hidden), stores it in the OS keychain
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.20.1
+npx -y agent402-mcp@0.21.0 setup   # asks for the key once (hidden), stores it in the OS keychain
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.0
 \`\`\`
 
 Or in \`.mcp.json\` at the project root:
@@ -3003,7 +3003,7 @@ Or in \`.mcp.json\` at the project root:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.20.1"],
+      "args": ["-y", "agent402-mcp@0.21.0"],
       "env": { "AGENT_KEY": "\${AGENT_KEY}" }
     }
   }
@@ -3025,7 +3025,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.20.1"],
+      "args": ["-y", "agent402-mcp@0.21.0"],
       "env": { "AGENT_KEY": "0x..." }
     }
   }
@@ -3243,7 +3243,7 @@ Paid tools from a wallet, the key in a prompted input:
     "agent402": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.20.1"],
+      "args": ["-y", "agent402-mcp@0.21.0"],
       "env": { "AGENT_KEY": "\${input:agent402-key}" }
     }
   }
@@ -3265,7 +3265,7 @@ Paid tools from a wallet, the key read from the environment:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.20.1"],
+      "args": ["-y", "agent402-mcp@0.21.0"],
       "env": { "AGENT_KEY": "\${env:AGENT_KEY}" }
     }
   }
@@ -3291,7 +3291,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.20.1"],
+      "args": ["-y", "agent402-mcp@0.21.0"],
       "env": { "AGENT_KEY": "0x..." },
       "disabled": false,
       "autoApprove": []
@@ -3325,7 +3325,7 @@ Paid tools from a wallet:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.20.1"],
+      "args": ["-y", "agent402-mcp@0.21.0"],
       "env": { "AGENT_KEY": "0x..." },
       "alwaysAllow": [],
       "disabled": false
@@ -3347,7 +3347,7 @@ Paid tools from a wallet, in \`~/.codex/config.toml\`:
 \`\`\`toml
 [mcp_servers.agent402]
 command = "npx"
-args = ["-y", "agent402-mcp@0.20.1"]
+args = ["-y", "agent402-mcp@0.21.0"]
 env = { AGENT_KEY = "0x..." }
 \`\`\`
 
@@ -3388,7 +3388,7 @@ Paid tools from a wallet, in \`~/.gemini/settings.json\`:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.20.1"],
+      "args": ["-y", "agent402-mcp@0.21.0"],
       "env": { "AGENT_KEY": "0x..." }
     }
   }

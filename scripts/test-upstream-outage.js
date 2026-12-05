@@ -614,8 +614,8 @@ try {
       // Wiring: the pack sweep's server writes its own log and the sweep reads each call's window.
       const ymlText = readFileSync(join(ROOT, ".github/workflows/deploy.yml"), "utf8");
       const packStep = ymlText.slice(ymlText.indexOf("- name: Skill packs answer their own published example"), ymlText.indexOf("node scripts/test-pack-examples.js"));
-      ok(/export UPSTREAM_FAILURE_LOG="\$RUNNER_TEMP\/pack-upstream-failures\.jsonl"/.test(packStep) && /PORT=3097 node --import \.\/scripts\/lib\/upstream-failure-log-preload\.js src\/server\.js/.test(packStep),
-        "(pack log) the pack sweep's server loads the failure-log preload and writes its own log");
+      ok(/export UPSTREAM_FAILURE_LOG="\$RUNNER_TEMP\/pack-upstream-failures\.jsonl"/.test(packStep) && /PORT=3097 node --import \.\/scripts\/lib\/own-examples-preload\.js --import \.\/scripts\/lib\/upstream-failure-log-preload\.js src\/server\.js/.test(packStep),
+        "(pack log) the pack sweep's server answers its own examples, loads the failure-log preload and writes its own log");
       const packSrc = readFileSync(join(ROOT, "scripts/test-pack-examples.js"), "utf8");
       ok(/grader\.judge\(json, pack\.toolSlugs, FAILURE_LOG \? \{ pack: pack\.slug, t0, t1: Date\.now\(\), logPath: FAILURE_LOG \}/.test(packSrc), "(pack log) the pack sweep gives the grader each call's window and the log");
       const nmSrc = readFileSync(join(ROOT, "scripts/test-non-metered-examples.js"), "utf8");
@@ -706,11 +706,14 @@ try {
     // runner asks the resolvers its fallback asks, and the zone's names are no HTTP host.
     const { CYMRU_FALLBACK } = await import("../src/tools/network-kit2.js");
     ok(JSON.stringify([...CYMRU_FALLBACK]) === JSON.stringify([...RUNNER_PUBLIC_RESOLVERS]), "(dns) the runner asks the public resolvers asn-info's fallback asks");
+    const { PUBLIC_RESOLVERS } = await import("../src/tools/dns-resolve.js");
+    ok(JSON.stringify([...PUBLIC_RESOLVERS]) === JSON.stringify([...RUNNER_PUBLIC_RESOLVERS]), "(dns) the runner asks the public resolvers the shared lookup asks");
+    for (const slug of ["dns", "dns-lookup", "spf-check", "dmarc-check", "dkim-lookup"]) ok(declaresUpstreamDns(slug), `(dns) ${slug} declares the zone its example looks up`);
     const asnZones = upstreamDnsForSlug("asn-info");
     ok(declaresUpstreamDns("asn-info") && asnZones.has("origin.asn.cymru.com") && asnZones.has("asn.cymru.com"), `(dns) asn-info declares the DNS zone it reads (${[...asnZones]})`);
     const asnHosts = upstreamHostsForSlug("asn-info");
     ok(![...asnZones].some((z) => asnHosts.has(z)) && !upstreamHostsForSlug("cert-transparency").has("asn.cymru.com"), "(dns) a declared DNS name is never read as an HTTP host, the tool's own or its kit's");
-    ok(upstreamDnsForSlug("cert-transparency").size === 0 && upstreamDnsForSlug("dns-lookup").size === 0, "(dns) a tool that declares no DNS source has none");
+    ok(upstreamDnsForSlug("cert-transparency").size === 0 && upstreamDnsForSlug("a2a-card-fetch").size === 0, "(dns) a tool that declares no DNS source has none");
     // The strict sweep grades asn-info's own answer by the same rule.
     const { sourceRefusalGrade } = await import("./test-non-metered-examples.js");
     const asn = { slug: "asn-info", method: "post", path: "/api/asn-info" };

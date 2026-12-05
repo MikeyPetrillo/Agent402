@@ -54,14 +54,15 @@ export function quoteInputs(input, requestBytes, basis = null) {
 }
 
 // What a quoted tool says its quote read from the caller's body (its
-// `quoteBasis(input)`): counts and short option words only, so no text the
+// `quoteBasis(input)`): counts, switches and short option words only, so no text the
 // caller sent is echoed and the block stays inside its byte budget.
 const BASIS_KEY_RE = /^[a-z][A-Za-z]{0,23}$/;
 const BASIS_WORD_RE = /^[a-z0-9][a-z0-9-]{0,23}$/;
 const BASIS_RESERVED = new Set(["model", "requestBytes", "maxOutputTokens"]);
 export const MAX_BASIS_KEYS = 4;
 /** The fields of a tool's quote basis that are safe to state: at most
- *  MAX_BASIS_KEYS, each a positive integer or a short lowercase word. */
+ *  MAX_BASIS_KEYS, each a positive integer, a boolean (an on/off option such
+ *  as a clip's sound) or a short lowercase word. */
 export function quoteBasis(raw) {
   const out = {};
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
@@ -69,7 +70,7 @@ export function quoteBasis(raw) {
     if (Object.keys(out).length >= MAX_BASIS_KEYS) break;
     if (!BASIS_KEY_RE.test(k) || BASIS_RESERVED.has(k)) continue;
     const v = raw[k];
-    if (positiveInt(v) || (typeof v === "string" && BASIS_WORD_RE.test(v))) out[k] = v;
+    if (positiveInt(v) || typeof v === "boolean" || (typeof v === "string" && BASIS_WORD_RE.test(v))) out[k] = v;
   }
   return out;
 }

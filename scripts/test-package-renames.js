@@ -111,7 +111,7 @@ for (const r of PACKAGE_RENAMES) {
 // only on a line that says it was renamed (an install or import line naming it
 // would send a reader to a name that takes no further releases).
 {
-  const KEEP = new Set(["CHANGELOG.md", "src/changelog.js", "scripts/lib/package-renames.js", "scripts/test-package-renames.js", "src/sale-path.js", "workers/status-probe/src/previous-issue-titles.js"]);
+  const KEEP = new Set(["CHANGELOG.md", "CHANGELOG-archive.md", "src/changelog.js", "scripts/lib/package-renames.js", "scripts/test-package-renames.js", "src/sale-path.js", "workers/status-probe/src/previous-issue-titles.js"]);
   const olds = [...new Set(PACKAGE_RENAMES.map((r) => r.old))];
   const re = new RegExp(`(?<![\\w-])(${olds.map(escapeRegex).join("|")}|agent402_langchain)(?![\\w-])`);
   // The generated package list is data, not prose: it names each earlier
