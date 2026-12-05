@@ -41,7 +41,8 @@
 //     temp directory of its own (scripts/lib/own-stores.js), so it never shares
 //     a /tmp store with another local boot; every `localhost:3000`,
 //     `127.0.0.1:3000` and `PORT=3000` in every step is rewritten to that port,
-//     and TARGET_URL names it for every step. `sudo` becomes `sudo -n`.
+//     and TARGET_URL names it for every step but one that boots a server of its
+//     own on CI (ownBootStep). `sudo` becomes `sudo -n`.
 //   - services: a job that lists redis or postgres gets the runner's own, started
 //     once per run in a temp directory on free ports below 32768 (redis-server with
 //     appendonly yes; initdb + pg_ctl with user postgres, trust auth, a socket
@@ -424,6 +425,21 @@ export function mainRefusal({ root = ROOT, env = process.env, run = spawnSync } 
   return refreshMain({ root, run }) ? null : "origin/main could not be fetched, so this checkout's copy may be stale";
 }
 
+/** True for a step that runs one script, names no TARGET_URL, and whose script
+ *  boots a server of its own when TARGET_URL is unset (it reads the variable
+ *  with no fallback and calls bootServer). On CI that step measures its own
+ *  boot, with the switches it sets (the wrap check turns Lightning on), so the
+ *  runner leaves TARGET_URL out of its environment, as CI does. */
+export function ownBootStep(run, { root = ROOT, read = readFileSync } = {}) {
+  const text = String(run || "").trim();
+  if (/TARGET_URL/.test(text)) return false;
+  const m = /^node (scripts\/[\w.-]+\.js)(?:\s+[^;&|\n]*)?$/.exec(text);
+  if (!m) return false;
+  let src;
+  try { src = read(join(root, m[1]), "utf8"); } catch { return false; }
+  return /bootServer\(/.test(src) && /=\s*process\.env\.TARGET_URL;/.test(src);
+}
+
 /** The server step's environment: the job's, then a store directory of its
  *  own (after the base, so no inherited store path is shared), then the step's. */
 export function serverStepEnv(base, stepEnv = {}, stores = ownStoreEnv("run-test-job")) {
@@ -587,6 +603,7 @@ async function runJob(plan, o) {
       const stepEnv = {};
       for (const [k, v] of Object.entries(s.env)) stepEnv[k] = rewrite(v);
       const env = s.action === "server" ? serverStepEnv(base, stepEnv) : { ...base, ...stepEnv };
+      if (s.action !== "server" && !Object.hasOwn(stepEnv, "TARGET_URL") && !Object.hasOwn(plan.env, "TARGET_URL") && ownBootStep(s.run)) delete env.TARGET_URL;
       if (stepInstallsWithPip(s.run)) Object.assign(env, pipStepEnv(env, tmp));
       const script = join(tmp, `step-${s.index}.sh`);
       writeFileSync(script, rewrite(s.run));

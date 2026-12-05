@@ -13,7 +13,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import { expandedDeployWorkflow, rawDeployWorkflow } from "./lib/ci-workflow.js";
-import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv, laneJobs, jobShards, rewriteServices, parseGithubEnv, isServerStep, startServices, selectedRuns, localNodeBin, planJob, SKIP_RULES, CI_HOST } from "./ci/run-test-job.js";
+import { evalIf, fillExpressions, rewritePort, testCalls, runBash, serverStepEnv, ownBootStep, laneJobs, jobShards, rewriteServices, parseGithubEnv, isServerStep, startServices, selectedRuns, localNodeBin, planJob, SKIP_RULES, CI_HOST } from "./ci/run-test-job.js";
 import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -193,6 +193,15 @@ ok(fillExpressions("${{ secrets.A_KEY }}", { env: { A_KEY: "v" } }) === "" && fi
 ok(fillExpressions("${{ github.event.pull_request.head.repo.fork && '1' || '' }}") === "1" && fillExpressions("${{ github.event.pull_request.head.repo.fork && '1' || '' }}", { withSecrets: true }) === "", "a secretless run is the fork-PR run; --with-secrets is the push run");
 ok(fillExpressions("${{ runner.os }}-${{ github.sha }}") === "-", "every other expression reads blank");
 ok(rewritePort("TARGET_URL=http://127.0.0.1:3000 x; curl localhost:3000/a; PORT=3000 node s; PORT=30001", 23456) === "TARGET_URL=http://127.0.0.1:23456 x; curl localhost:23456/a; PORT=23456 node s; PORT=30001", "the CI port is rewritten in every spelling, and only that port");
+// A step whose script boots its own server when TARGET_URL is unset gets no
+// TARGET_URL, as on CI; a script with a fallback, a run naming the URL, or a
+// lane step keeps it.
+ok(ownBootStep("node scripts/test-wrap-quality.js") === true, "the wrap check runs without TARGET_URL (it boots its own server with Lightning on, as on CI)");
+ok(ownBootStep("node scripts/test-sticky-chrome.js") === true, "the sticky chrome check boots its own server too");
+ok(ownBootStep("TARGET_URL=http://127.0.0.1:3000 node scripts/test-rendered-tokens.js") === false, "a run that names TARGET_URL keeps it");
+ok(ownBootStep("node scripts/test-mcp-http.js") === false, "a script that falls back to the CI port keeps TARGET_URL");
+ok(ownBootStep("bash scripts/ci/run-step.sh test-unit-d 3") === false, "a lane step keeps TARGET_URL");
+ok(ownBootStep("node scripts/x.js", { read: () => "let BASE = process.env.TARGET_URL;\nbootServer({})" }) === true && ownBootStep("node scripts/x.js", { read: () => "let BASE = process.env.TARGET_URL;" }) === false, "the rule reads the script: no TARGET_URL fallback and a bootServer call");
 ok(rewritePort("sudo dmesg | x || true\n  sudo -n ls", 1) === "sudo -n dmesg | x || true\n  sudo -n ls", "sudo never prompts");
 
 // A step past its timeout is killed as a process group: the shell and what
