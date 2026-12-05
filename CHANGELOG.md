@@ -66,8 +66,8 @@ Site:
 - `/docs/scripts` has examples to copy in curl, Python and Node for paid calls
   from a plain script, with a credits key or a wallet.
 Surfaces:
-- Each `/api/find` result carries the tool's output schema and a sample answer,
-  and links that tool's part of `/openapi.json` (`?tool=<slug>`).
+- Each `/api/find` result links to that tool's own part of `/openapi.json`
+  (`?tool=<slug>`) and carries the tool's output schema and a sample answer.
 Tools:
 - While pages are left, `site-crawl` answers a `cursor` that the next call
   continues from, at the same price per call.

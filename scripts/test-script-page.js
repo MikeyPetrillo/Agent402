@@ -71,7 +71,12 @@ const run = (cmd, args, env = {}) => new Promise((resolve) => {
 const said = (r) => `${r.status}: ${(r.out + r.err).trim().replace(/\s+/g, " ").slice(-400)}`;
 
 const PY = process.env.SCRIPT_PAGE_PYTHON || "python3";
-const pyReady = spawnSync(PY, ["-c", "import requests, eth_account, x402"], { encoding: "utf8" }).status === 0;
+// The snippets run with HOME set to a scratch folder, which hides a user-site
+// install (pip --user, the CI runner's default): name that site explicitly, and
+// judge readiness under the same environment the snippets run in.
+const PY_USER_BASE = spawnSync(PY, ["-c", "import site; print(site.getuserbase())"], { encoding: "utf8" }).stdout?.trim() || "";
+const PY_ENV = PY_USER_BASE ? { PYTHONUSERBASE: PY_USER_BASE } : {};
+const pyReady = spawnSync(PY, ["-c", "import requests, eth_account, x402"], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: tmpdir(), ...PY_ENV } }).status === 0;
 if (!pyReady && process.env.CI) ok(false, `${PY} has requests and x402[evm]`);
 
 const rig = await bootPaidWires({ label: "script-page", env: { STRIPE_SECRET_KEY: "sk_test_script_page_never_used", STRIPE_WEBHOOK_SECRET: "", CREDITS_DIR: credits } });
@@ -82,7 +87,7 @@ try {
   const source = scriptSnippets(rig.url);
   ok(Object.keys(source).length === Object.keys(printed).length && Object.entries(source).every(([id, s]) => printed[id]?.trim() === s.trim()), `the page prints all ${Object.keys(source).length} snippets (${Object.keys(source).filter((id) => printed[id]?.trim() !== source[id].trim()).join() || "whole"})`);
   const node = (id, env) => { writeFileSync(join(work, `${id}.mjs`), printed[id]); return run(process.execPath, [`${id}.mjs`], env); };
-  const python = (id, env) => { writeFileSync(join(work, `${id}.py`), printed[id]); return run(PY, [`${id}.py`], env); };
+  const python = (id, env) => { writeFileSync(join(work, `${id}.py`), printed[id]); return run(PY, [`${id}.py`], { ...PY_ENV, ...env }); };
   const balance = async (key = KEY) => (await (await fetch(`${rig.url}/api/credits/balance`, { headers: { Authorization: `Bearer ${key}` } })).json()).balanceUsd;
   const price = Number((await (await fetch(`${rig.url}/api/pricing`)).json()).endpoints.find((e) => e.slug === SCRIPT_EXAMPLE_SLUG).price.slice(1));
   const took = async (fn) => { const a = await balance(); const r = await fn(); return { r, calls: Math.round((a - (await balance())) / price) }; };
