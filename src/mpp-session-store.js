@@ -138,7 +138,9 @@ function pgList(collection) {
       const key = checkKey(id);
       const out = await withStateTx(async (c) => {
         await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${collection}:${key}`]);
-        const r = await c.query(`SELECT body FROM ${T()} WHERE collection = $1 AND id = $2`, [collection, key]);
+        // The row stays locked to the commit: a removal sent meanwhile waits, so
+        // a renewal never writes back what was removed.
+        const r = await c.query(`SELECT body FROM ${T()} WHERE collection = $1 AND id = $2 FOR UPDATE`, [collection, key]);
         let change;
         try { change = fn(r.rows[0] ? { ...(r.rows[0].body || {}) } : null); } catch (e) { return { threw: e }; }
         if (change?.op === "set") {
@@ -168,7 +170,7 @@ function pgStore() {
     // and the refusal is thrown after it.
     const out = await withStateTx(async (c) => {
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${SESSION_RECORDS}:${id}`]);
-      const r = await c.query(`SELECT body FROM ${T()} WHERE collection = $1 AND id = $2`, [SESSION_RECORDS, id]);
+      const r = await c.query(`SELECT body FROM ${T()} WHERE collection = $1 AND id = $2 FOR UPDATE`, [SESSION_RECORDS, id]);
       let change, record;
       const previous = read(r.rows[0]);
       try { change = fn(previous); record = recordOf(opts, previous, change); } catch (e) { return { threw: e }; }
