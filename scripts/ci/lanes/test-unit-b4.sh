@@ -51,6 +51,8 @@ t node scripts/test-revenue-range.js
 t node scripts/test-revenue-live-refresh.js
 # MPP-by-rail Last settled: date only, "ours" when the newest settlement is ours (offline)
 t node scripts/test-revenue-mpp-last.js
+# Lightning sales (x402 lnbtc, L402, MPP) counted once on /revenue, /api/sales and the all-time figures (fixture ledgers, jsdom, offline)
+t node scripts/test-revenue-lightning.js
 # Prices quoted in PROSE match real prices (meta + og descriptions, which docs-truth cannot see - offline)
 t node scripts/test-price-prose.js
 # "Live 402 quote (a priceless row learns its price from the challenge; unpriceable never becomes $0; PUT/PATCH/DELETE never probed — offline)"

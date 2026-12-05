@@ -138,6 +138,24 @@ export function carryPartial(from, to) {
 }
 
 /**
+ * The daily series ({ days, scope }) with the Lightning sales' day rows
+ * (chain "lightning", from the sale records: no chain carries them) joined in
+ * order from the series start, and the scope saying so. Without a Lightning
+ * row the series is returned as it was.
+ */
+export function withLightningDays(daily, lightningDays) {
+  const start = daily?.scope?.seriesStart || "";
+  const rows = (Array.isArray(lightningDays) ? lightningDays : []).filter((r) => r && r.day && r.day >= start);
+  if (!daily || !Array.isArray(daily.days) || !rows.length) return daily;
+  const days = [...daily.days, ...rows].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : String(a.chain).localeCompare(String(b.chain))));
+  return {
+    ...daily,
+    days,
+    scope: { ...daily.scope, lightning: "Rows with chain \"lightning\" are Lightning sales (x402 lnbtc, L402 and MPP) from our sale records, each once at the dollar price it was sold for; no chain carries them. extOtherWire* is the L402 share, neither x402 nor MPP." },
+  };
+}
+
+/**
  * Window totals, summed from exactly the series the chart plots for the
  * window (on-chain rows plus the Tempo lane), so the line under the range
  * control and the bars above it never disagree. `concentration` is the
@@ -145,7 +163,9 @@ export function carryPartial(from, to) {
  */
 export function revenueWindowTotals(daily, tempo, w, concentration) {
   const t = { externalUsd: 0, externalPayments: 0, settlements: 0 };
+  let lightning = false;
   for (const r of [...inWindow(daily?.days, w), ...inWindow(tempo?.days, w)]) {
+    if (r.chain === "lightning") lightning = true;
     t.externalUsd += Number(r.extUsd || 0);
     t.externalPayments += Number(r.extTx || 0);
     t.settlements += Number(r.extTx || 0) + Number(r.intTx || 0);
@@ -155,7 +175,7 @@ export function revenueWindowTotals(daily, tempo, w, concentration) {
     externalPayments: t.externalPayments,
     settlements: t.settlements,
     buyers: Number(concentration?.buyers || 0),
-    note: "Summed from the charted series for this window: on-chain settlements to our wallets plus Tempo MPP settlements. externalUsd and externalPayments are money from others; settlements counts ours too. buyers is distinct outside wallets with an exposed payer (see concentration.scope).",
+    note: "Summed from the charted series for this window: on-chain settlements to our wallets plus Tempo MPP settlements." + (lightning ? " Lightning sales are in it too, as chain lightning, from our sale records." : "") + " externalUsd and externalPayments are money from others; settlements counts ours too. buyers is distinct outside wallets with an exposed payer (see concentration.scope).",
   };
 }
 

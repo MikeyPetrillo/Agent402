@@ -2343,7 +2343,7 @@ const MPP_RAIL_META = {
   celo: { label: "Celo", asset: "USDC", how: "evm/charge via the shim → x402 settle", explorer: "https://celoscan.io/address/", tx: "https://celoscan.io/tx/" },
   // The tokens the live tempo challenges name, read when the page renders.
   tempo: { label: "Tempo", get asset() { const l = (tempoDiscoveryInfo()?.currencies || []).map(tempoTokenLabel).filter(Boolean); return l.length ? l.join(" / ") : "USDC.e / PathUSD"; }, how: "native tempo/charge", explorer: "https://explore.tempo.xyz/address/", tx: "https://explore.tempo.xyz/tx/" },
-  lightning: { label: "Lightning", asset: "BTC", how: "a Lightning invoice, paid before the run" },
+  lightning: { label: "Lightning", asset: "BTC", how: "a Lightning invoice, paid before the run", paymentHash: true },
   // Card payments over MPP settle in US dollars, not a stablecoin.
   stripe: { label: "Card (MPP wire)", asset: "USD", how: "a card credential on an MPP call; card checkout purchases are counted separately in the headline" },
 };
@@ -2364,7 +2364,10 @@ export function railThroughput(snap) {
   // Circle Gateway batched settlements (off chain, from the sales ledger; the
   // withdrawal mint is not a ledger row, src/revenue-ledger.js).
   const gatewayBatched = Number(snap.allTime?.gatewayBatched?.count || 0);
-  return { onchain, tempoMpp, gatewayBatched, total: onchain + tempoMpp + gatewayBatched };
+  // Lightning sales on every wire (x402 lnbtc, L402, MPP), from the sales
+  // ledger: no chain carries them, and the MPP count above is Tempo only.
+  const lightning = Number(snap.allTime?.lightning?.count || 0);
+  return { onchain, tempoMpp, gatewayBatched, lightning, total: onchain + tempoMpp + gatewayBatched + lightning };
 }
 
 // MPP by rail - one row per rail that settles over the wire (offered-but-quiet
@@ -2409,6 +2412,7 @@ function mppRailsSection(mpp, { wallets = {} } = {}) {
       ? `<a href="${esc(meta.tx + newestTx)}" rel="noopener" title="newest settlement ${esc(newestTx)}">tx ${esc(newestTx.slice(0, 8))}…${esc(newestTx.slice(-4))}</a>`
       : meta.explorer && addr
         ? `<a href="${esc(meta.explorer + addr)}" rel="noopener" title="${esc(addr)}">${esc(addr.slice(0, 6))}…${esc(addr.slice(-4))}</a>`
+        : meta.paymentHash ? lightningHashCell(Array.isArray(r.txs) ? r.txs.find(isPaymentHash) : null)
         : n === "stripe" ? `<span style="color:var(--muted);">card, no public ledger</span>` : `<span style="color:var(--muted);">-</span>`;
     // The newest settlement's date, marked "ours" as in the x402 table: it is
     // ours when it is newer than the rail's newest outside settlement. A tie,
@@ -2437,6 +2441,52 @@ function mppRailsSection(mpp, { wallets = {} } = {}) {
       <tbody>${rows}</tbody>
     </table></div>
     <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">Settlements count ours too; on Base and Celo an MPP payment settles as USDC through x402, so its dollars are already in the x402 table above, while Tempo and card payments are counted here.</p>`;
+}
+
+// Lightning: no chain to read, so its figures come from the sale records
+// (sales-ledger.js lightningSales), and its proof is our own newest payment's
+// hash, shown as text: Lightning has no public explorer to link.
+const isPaymentHash = (h) => /^[0-9a-f]{64}$/i.test(String(h || ""));
+function lightningHashCell(hash) {
+  return isPaymentHash(hash)
+    ? `<span title="payment hash ${esc(hash)}">hash ${esc(hash.slice(0, 8))}…${esc(hash.slice(-4))}</span>`
+    : `<span style="color:var(--muted);">no explorer</span>`;
+}
+const lightningWire = (ln, wire) => ln?.byWire?.[wire] || null;
+/** Is a Lightning wire's row shown: offered now, or a sale on record. */
+const lightningWireShown = (ln, wire) => Number(lightningWire(ln, wire)?.count || 0) > 0 || ln?.offered?.[wire] === true;
+// The newest settlement's date, "ours" as the MPP table decides it.
+function lightningLastCell(e) {
+  const lastMs = Date.parse(e?.lastAt || "");
+  if (!Number.isFinite(lastMs)) return '<span style="color:var(--muted);">offered, no settlement yet</span>';
+  const ours = !e.lastExternalAt || lastMs > Date.parse(e.lastExternalAt);
+  return `${esc(String(e.lastAt).slice(0, 10))}${ours ? ` <span style="color:var(--muted);">· ours</span>` : ""}`;
+}
+// L402: Lightning paid over Authorization: L402, neither x402 nor MPP. Its own
+// section, the MPP table's columns; the wrapper is always there so the live
+// refresh can fill it.
+export function l402Section(ln) {
+  if (!lightningWireShown(ln, "l402")) return "";
+  const e = lightningWire(ln, "l402") || { count: 0, external: 0, externalUsd: 0 };
+  const count = Number(e.count || 0);
+  const usd = Number(e.externalUsd || 0);
+  return `
+    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:40px 0 6px;">
+      <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0;">L402 wire <span style="color:var(--muted);font-weight:400;">· by rail</span></h2>
+      <span class="ml-meta" style="margin:0;font-size:var(--fs-xs);color:var(--muted);"><span><strong style="color:var(--ink);">${count.toLocaleString()}</strong> settlement${count === 1 ? "" : "s"} over <code>Authorization: L402</code></span></span>
+    </div>
+    <div class="rv-tablewrap"><table class="rv-table">
+      <thead><tr><th>Rail</th><th class="num">Settlements</th><th class="num">External</th><th class="num">External $</th><th>Last settled</th><th>Explorer</th></tr></thead>
+      <tbody><tr>
+      <td><strong>Lightning</strong> <span style="color:var(--muted);">BTC</span></td>
+      <td class="num">${count.toLocaleString()}</td>
+      <td class="num">${Number(e.external || 0).toLocaleString()}</td>
+      <td class="num">${usd === 0 ? "$0" : `$${usd.toFixed(usd >= 1 ? 2 : 3)}`}</td>
+      <td>${lightningLastCell(e)}</td>
+      <td>${lightningHashCell(e.ownHash)}</td>
+    </tr></tbody>
+    </table></div>
+    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">Settlements count ours too; each is paid in sats and counted once, at the dollar price it was sold for, from our sale records.</p>`;
 }
 
 // Decide monitor: outside use of the paid planner and its execute route.
@@ -2671,6 +2721,25 @@ export function revenuePage(baseUrl, snap) {
   const synced = Object.values(at.perChain || {}).map((c) => Number(c?.oldestSyncedAt ?? c?.syncedAt)).filter((n) => n > 0);
   const ledgerAsOf = synced.length ? new Date(Math.min(...synced) * 1000).toISOString() : null;
   const railsSorted = [...snap.rails].sort((a, b) => (Number(perChainOf(b)?.inboundCount) || 0) - (Number(perChainOf(a)?.inboundCount) || 0));
+  // Lightning over x402 (the lnbtc accept): a rail beside the chains, labeled
+  // from the sale records, since there is no chain to read. Ranked among the
+  // chains by the same count.
+  const ln = snap.lightning || null;
+  const lnX402 = lightningWireShown(ln, "x402-lnbtc") ? (lightningWire(ln, "x402-lnbtc") || { count: 0, external: 0, externalUsd: 0 }) : null;
+  const lightningRow = (e) => `<tr data-rail="lightning">
+      <td><strong>Lightning</strong> <span style="color:var(--muted);">BTC</span></td>
+      <td class="num">${Number(e.count || 0).toLocaleString()}</td>
+      <td class="num">${Number(e.external || 0).toLocaleString()}</td>
+      <td class="num">${esc(usdCell(e.externalUsd))}</td>
+      <td>${Number.isFinite(Date.parse(e.lastAt || "")) ? `settled ${lightningLastCell(e)}` : `<span style="color:var(--muted);">none read yet</span>`}</td>
+      <td>${ln?.offered?.["x402-lnbtc"] === true ? `<span style="color:var(--ok);">live</span>` : `<span style="color:var(--muted);">not offered</span>`}</td>
+      <td>${lightningHashCell(e.ownHash)}</td>
+    </tr>`;
+  const x402Rows = railsSorted.map((r) => ({ n: Number(perChainOf(r)?.inboundCount) || 0, html: railRow(r) }));
+  if (lnX402) {
+    const at2 = x402Rows.findIndex((x) => x.n < Number(lnX402.count || 0));
+    x402Rows.splice(at2 < 0 ? x402Rows.length : at2, 0, { n: Number(lnX402.count || 0), html: lightningRow(lnX402) });
+  }
   const partialNotes = snap.rails.filter((r) => r.scanNote).length;
 
   // Hero: two numbers - external payments with their revenue (money from
@@ -2703,9 +2772,11 @@ export function revenuePage(baseUrl, snap) {
     </div>`;
   const syncNote = at.syncing ? " · ledger still backfilling" : "";
   const extLabel = `external payment${extCount === 1 ? "" : "s"} · <strong>$${extUsd.toFixed(2)}</strong> revenue, all-time`;
-  const extSub = `${gwBatched ? "settled on-chain (x402 rails + Tempo MPP), plus Circle Gateway batched off chain" : "settled on-chain (x402 rails + Tempo MPP)"}${syncNote}`;
+  // Lightning sales (every wire) join the combined pair from the sale records.
+  const lnSold = Number(at.lightning?.count || 0) > 0;
+  const extSub = `${gwBatched ? "settled on-chain (x402 rails + Tempo MPP), plus Circle Gateway batched off chain" : "settled on-chain (x402 rails + Tempo MPP)"}${lnSold ? ", plus Lightning paid in sats" : ""}${syncNote}`;
   const card = snap.card?.allTimeCount ? `<strong style="color:var(--ink);">${Number(snap.card.allTimeCount).toLocaleString()}</strong> card checkout purchase${snap.card.allTimeCount === 1 ? "" : "s"} ($${Number(snap.card.allTimeUsd).toFixed(2)}), not on-chain` : "";
-  const throughputLine = throughput ? `<strong style="color:var(--ink);">${throughput.toLocaleString()}</strong> settled transaction${throughput === 1 ? "" : "s"} through our rails (x402 + MPP), our own test purchases included` : "";
+  const throughputLine = throughput ? `<strong style="color:var(--ink);">${throughput.toLocaleString()}</strong> settled transaction${throughput === 1 ? "" : "s"} through our rails (x402 + MPP${Number(at.lightning?.byWire?.l402?.count || 0) > 0 ? " + L402" : ""}), our own test purchases included` : "";
   const secondary = [throughputLine, card].filter(Boolean).join(" · ");
   const hero = throughput || extCount ? `
     <div class="ml-2col" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:22px 0 14px;max-width:720px;">
@@ -2721,7 +2792,7 @@ export function revenuePage(baseUrl, snap) {
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.05;margin:0 0 8px;color:var(--ink);">Transactions.</h1>
     ${hero}
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);letter-spacing:-.01em;margin:22px 0 6px;">How these are counted</h2>
-    <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 6px;">Every payment through our rails on both wires (<strong>x402</strong> and <strong>MPP</strong>), read from the chain, plus card checkout purchases from our card processor's records; revenue counts only money from others, throughput our own canary and volume runs too.</p>
+    <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 6px;">Every payment through our rails on both wires (<strong>x402</strong> and <strong>MPP</strong>), read from the chain, plus card checkout purchases from our card processor's records; revenue counts only money from others, throughput our own canary and volume runs too.${lnSold ? " Lightning payments, which no chain we read carries, are counted once each from our sale records." : ""}</p>
     ${agents ? `<p style="font-size:var(--fs-sm);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 6px;">The wallet count reads on-chain transfers plus Tempo MPP settlements${snap.agents?.scope?.since ? ` from ${esc(snap.agents.scope.since)}` : ""}, one wallet once across rails: it is a floor, not a lifetime total, and it cannot see card or prepaid-credits buyers${gwBatched ? ", Circle Gateway batched buyers" : ""}, or a settlement whose payer is not exposed.</p>` : ""}
     <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0 0 10px;"><a href="/transparency#revenue-figures">How each figure is derived</a>, published so these rails can be checked against the chain.</p>
     <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 28px;">${ledgerAsOf ? `payments read from the chains as of ${esc(ledgerAsOf)}, refreshed ${revenueLedgerCadence()}&nbsp;· rail status as of ${esc(snap.asOf)}, refreshed ${revenueSnapshotCadence()}` : `rails read as of ${esc(snap.asOf)}, refreshed ${revenueSnapshotCadence()}`}&nbsp;· <a href="/api/revenue">/api/revenue</a>&nbsp;· <a href="/api/revenue/mpp">/api/revenue/mpp</a>&nbsp;· <a href="/api/revenue/daily">/api/revenue/daily</a></p>
@@ -2732,18 +2803,21 @@ export function revenuePage(baseUrl, snap) {
     <section data-rv-live="rails">
     <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:36px 0 6px;">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.01em;margin:0;">x402 rails <span style="color:var(--muted);font-weight:400;">· by chain</span></h2>
-      <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);"><strong style="color:var(--ink);">${snap.rails.length}</strong> chains, ranked by transactions</span>
+      <span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);"><strong style="color:var(--ink);">${snap.rails.length}</strong> chains${lnX402 ? " and Lightning" : ""}, ranked by transactions</span>
     </div>
     <div class="rv-tablewrap"><table class="rv-table">
       <thead><tr><th>Rail</th><th class="num">Transactions</th><th class="num">External</th><th class="num">External $</th><th>Latest settle</th><th>Status</th><th>Wallet</th></tr></thead>
-      <tbody>${railsSorted.map(railRow).join("\n")}</tbody>
+      <tbody>${x402Rows.map((x) => x.html).join("\n")}</tbody>
     </table></div>
-    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">Transactions count every settlement, ours included, and External only money from others; Latest settle is the rail's newest payment (marked ours for our own runs), linked to our wallet on the chain's explorer.</p>
+    <p style="font-size:var(--fs-sm);color:var(--muted);margin:8px 0 0;">Transactions count every settlement, ours included, and External only money from others; Latest settle is the rail's newest payment (marked ours for our own runs), linked to our wallet on the chain's explorer.${lnX402 ? " Lightning has no chain to read: its row comes from our sale records, and it shows our own newest payment hash, with no explorer to link." : ""}</p>
     ${gwBatched ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:8px 0 0;">Circle Gateway batched: <strong style="color:var(--ink);">${Number(gwBatched.count).toLocaleString()}</strong> transaction${Number(gwBatched.count) === 1 ? "" : "s"}, ${Number(gwBatched.externalCount).toLocaleString()} external, ${esc(usdCell(gwBatched.externalUsd))} external. Settled off chain at Circle Gateway and withdrawn on chain separately, so they are not in the chain rows above; a withdrawal is not counted again.</p>` : ""}
     ${partialNotes ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:8px 0 0;">${partialNotes} rail${partialNotes === 1 ? "" : "s"} read partially from public RPCs this refresh (the rail stays live; detail in <a href="/api/revenue">/api/revenue</a>).</p>` : ""}
     </section>
     <section data-rv-live="mpp">
     ${mppRailsSection(snap.mpp, { wallets: mppWallets(snap.rails) })}
+    </section>
+    <section data-rv-live="l402">
+    ${l402Section(ln)}
     </section>
     <section data-rv-live="decide">
     ${decideSection(snap.decide)}
