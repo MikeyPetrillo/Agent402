@@ -643,7 +643,7 @@ t node scripts/test-metered-upstreams.js
 # Router gate needs breadth, not just a manufacturable count
 t node scripts/test-sor-breadth.js
 
-# @step 4: Offline suites (10 scripts, one process each)
+# @step 4: Offline suites (11 scripts, one process each)
 # Rate limits are per-process; replicas must not multiply them
 t node scripts/test-limiter-replicas.js
 # Every test script is wired into CI (no orphaned suites)
@@ -662,3 +662,5 @@ t node scripts/test-tollbooth-replay.js
 t node scripts/test-tollbooth-verifier.js
 # WordPress tollbooth plugin (static: skip rule reads what WordPress serves; verifier pass must be HMAC-bound to the request)
 t node scripts/test-wp-tollbooth-plugin.js
+# Every name a module uses is defined somewhere (TypeScript reads the modules)
+t node scripts/test-undefined-names.js

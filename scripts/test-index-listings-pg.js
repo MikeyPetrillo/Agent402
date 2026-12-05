@@ -433,6 +433,14 @@ try {
     ok(sorted.every((k, i) => i === 0 || byKey.get(sorted[i - 1]) < byKey.get(k)), "the order positions follow the collated seller names");
     // Paging over the whole directory returns every row exactly once, in the
     // order one big page gives.
+    // A crawl's write clears the shared counts while pages are being read.
+    {
+      const clearing = setInterval(() => A._resetCountsForTest(), 0);
+      const reads = await Promise.allSettled(Array.from({ length: 60 }, (_, i) => A.directory({ limit: 5, offset: i })));
+      clearInterval(clearing);
+      const failedReads = reads.filter((x) => x.status === "rejected").map((x) => x.reason?.message);
+      ok(failedReads.length === 0, `a write that lands during a page read never fails the page (${failedReads.length} of 60 failed${failedReads.length ? `: ${failedReads[0]}` : ""})`);
+    }
     const whole = await A.directory({ limit: 500 });
     const paged = [];
     for (let off = 0; off < whole.matched; off += 3) paged.push(...(await B.directory({ offset: off, limit: 3 })).results);
