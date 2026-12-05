@@ -1472,13 +1472,15 @@ export const PACK_STEPS = {
     ],
   },
 
-  // Room types: one rendered read of a page with room or unit types, then one
-  // question asked of its photos. `finish` adds the rows (room-rows.js).
+  // Room types: one rendered read of a page with room or unit types, the
+  // room types its own structured data publishes, then one question asked of
+  // its photos. `finish` adds the rows (room-rows.js).
   "room-types": {
     mode: "chain",
     upstreamHosts: ["openrouter.ai"],
     steps: [
       { slug: "page-images", mapInput: (a) => ({ url: a.url, minWidth: 100, includeText: true }) },
+      { slug: "html-meta", mapInput: async (a) => ({ html: await fetchPageHtml(a.url) }) },
       { slug: "image-describe", when: (a) => !!String(a.question ?? "").trim(), skipReason: "no question was asked of the photos",
         mapInput: (a, p) => {
           const imageUrls = photosFor(p["page-images"]?.images).map((i) => i.url);

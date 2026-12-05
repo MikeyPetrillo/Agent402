@@ -275,8 +275,22 @@ function buildRoom(shapes) {
   for (const [color, x0, y0, w, h] of shapes) for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) img.setPixelColor(color, x, y);
   return img.getBuffer("image/png");
 }
+// The same two types as the page's text, in its schema.org data (the
+// room-types pack's html-meta step reads it).
+const ROOMS_LD = {
+  "@context": "https://schema.org", "@type": "Hotel", name: "Sample rooms",
+  containsPlace: [
+    { "@type": "HotelRoom", name: "Garden Studio", occupancy: { "@type": "QuantitativeValue", maxValue: 2 }, bed: { "@type": "BedDetails", numberOfBeds: 1, typeOfBed: "Queen" },
+      amenityFeature: [{ "@type": "LocationFeatureSpecification", name: "Full kitchen", value: true }, { "@type": "LocationFeatureSpecification", name: "Free parking", value: true }] },
+    { "@type": "Suite", name: "Harbor Suite", occupancy: { "@type": "QuantitativeValue", maxValue: 4 },
+      bed: [{ "@type": "BedDetails", numberOfBeds: 1, typeOfBed: "King" }, { "@type": "BedDetails", numberOfBeds: 1, typeOfBed: "Sleeper sofa" }], numberOfRooms: 1,
+      amenityFeature: [{ "@type": "LocationFeatureSpecification", name: "Kitchen", value: false }] },
+  ],
+};
 const buildRoomsPage = () => Buffer.from(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex"><title>Sample rooms</title></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex"><title>Sample rooms</title>
+<script type="application/ld+json">${JSON.stringify(ROOMS_LD)}</script>
+</head>
 <body><h1>Sample rooms</h1>
 <p>Two made-up room types, for the examples of the Agent402 image tools.</p>
 <h2>Garden Studio</h2>

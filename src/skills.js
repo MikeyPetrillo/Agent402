@@ -88,7 +88,7 @@ export const PACK_PRICE_TABLE = {
   "brand-protection": 0.013, // 4 tools, parts $0.014
   "competitor-scan": 0.006, // 4 tools, parts $0.006
   "page-audit": 0.007, // 5 tools, parts $0.007
-  "room-types": 0.018, // 2 tools, parts $0.02
+  "room-types": 0.019, // 3 tools, parts $0.021
   "article-digest": 0.089, // 3 tools, parts $0.098
   "pdf-pipeline": 0.007, // 3 tools, parts $0.007
   "url-inspector": 0.003, // 3 tools, parts $0.003
@@ -2074,6 +2074,7 @@ const SKILL_PACKS_ALL = [
     ],
     toolSlugs: [
       "page-images",
+      "html-meta",
       "image-describe",
     ],
     answerExample: {
@@ -2083,10 +2084,15 @@ const SKILL_PACKS_ALL = [
         dishwasher: "not listed", washerDryer: "not listed", parking: "Free parking.", sourcePage: "https://agent402.tools/fixtures/sample-rooms.html",
         photoAnswer: { answer: "yes", confidence: "high", image: "https://agent402.tools/fixtures/sample-kitchen.png" },
       }],
+      structuredRooms: [
+        { name: "Garden Studio", type: "HotelRoom", occupancy: "2", beds: "1 Queen", amenities: ["Full kitchen", "Free parking"] },
+        { name: "Harbor Suite", type: "Suite", occupancy: "4", beds: "1 King; 1 Sleeper sofa", rooms: "1" },
+      ],
     },
     workflow: [
       "Call page-images with the page's URL and includeText: true for the page's visible text and every photo, galleries included.",
       "Read one row per room type from the text: each value in the page's own words, \"not listed\" where it states nothing.",
+      "Call html-meta on the page's HTML and list the room types its schema.org data publishes (occupancy, beds, size, amenities), as stated.",
       "When a question is given, call image-describe with it on up to 6 of the page's photos; the answer is yes, no, can't tell or a short phrase, per photo.",
     ],
     claudePrompt:

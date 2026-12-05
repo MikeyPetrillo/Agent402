@@ -12,6 +12,7 @@ export const PACK_PAGE_COPY = {
     steps: [
       "Read the page's text and every photo, galleries included, with page-images.",
       "Write one row per room type, each naming its source page.",
+      "List the room types the page's own structured data publishes, with html-meta.",
       "Ask up to 6 of the photos your question with image-describe (model-backed).",
     ],
   },

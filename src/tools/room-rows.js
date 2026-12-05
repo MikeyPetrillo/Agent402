@@ -76,6 +76,61 @@ export function photosFor(images) {
   return [...wide.filter((i) => i.inGallery), ...wide.filter((i) => !i.inGallery)].slice(0, PHOTOS_MAX);
 }
 
+// The page's own structured data (schema.org JSON-LD, read by html-meta): the
+// room and unit types a page publishes for machines, with occupancy, beds,
+// size and amenities as the page states them. Read as given, never inferred.
+export const STRUCTURED_MAX = 40;
+const STRUCTURED_TYPES = new Set(["HotelRoom", "Room", "Suite", "Accommodation", "Apartment", "House", "SingleFamilyResidence", "CampingPitch", "VacationRental"]);
+const WALK_MAX_NODES = 2_000, WALK_MAX_DEPTH = 8;
+const plain = (v) => (typeof v === "string" || typeof v === "number" ? clip(String(v).trim()) || null : null);
+const typesOf = (node) => (Array.isArray(node["@type"]) ? node["@type"] : [node["@type"]]).filter((t) => typeof t === "string");
+function quantity(v) {
+  if (v == null) return null;
+  if (typeof v !== "object") return plain(v);
+  const n = v.value ?? v.maxValue ?? null;
+  if (n == null) return null;
+  return plain(v.unitText || v.unitCode ? `${n} ${v.unitText || v.unitCode}` : n);
+}
+function bedsOf(v) {
+  const list = (Array.isArray(v) ? v : [v]).slice(0, 6).map((b) => (b && typeof b === "object" ? plain([b.numberOfBeds, b.typeOfBed].filter((x) => x != null).join(" ")) : plain(b))).filter(Boolean);
+  return list.length ? list.join("; ") : null;
+}
+function amenitiesOf(v) {
+  const list = (Array.isArray(v) ? v : [v]).slice(0, 30)
+    .filter((a) => a && typeof a === "object" ? a.value !== false && a.value !== "false" : a != null)
+    .map((a) => plain(a && typeof a === "object" ? a.name : a)).filter(Boolean);
+  return list.length ? list : null;
+}
+/** The room and unit types in a page's JSON-LD blocks, each field as the page
+ *  states it (absent fields are left out, never guessed). */
+export function structuredRooms(blocks) {
+  const out = [];
+  let seen = 0, matched = 0;
+  const walk = (node, depth) => {
+    if (!node || typeof node !== "object" || depth > WALK_MAX_DEPTH || ++seen > WALK_MAX_NODES) return;
+    if (Array.isArray(node)) { for (const n of node) walk(n, depth + 1); return; }
+    if (typesOf(node).some((t) => STRUCTURED_TYPES.has(t))) {
+      matched++;
+      if (out.length < STRUCTURED_MAX) {
+        const room = {
+          name: plain(node.name),
+          type: typesOf(node)[0],
+          occupancy: quantity(node.occupancy),
+          beds: bedsOf(node.bed),
+          rooms: quantity(node.numberOfRooms ?? node.numberOfBedrooms),
+          bathrooms: quantity(node.numberOfBathroomsTotal),
+          size: quantity(node.floorSize),
+          amenities: amenitiesOf(node.amenityFeature),
+        };
+        out.push(Object.fromEntries(Object.entries(room).filter(([, v]) => v != null)));
+      }
+    }
+    for (const [k, v] of Object.entries(node)) if (k !== "amenityFeature" && v && typeof v === "object") walk(v, depth + 1);
+  };
+  walk(blocks, 0);
+  return { rooms: out, partial: { returned: out.length, matched, complete: out.length >= matched, truncated: out.length < matched } };
+}
+
 /** The pack's own fields, from its steps' answers. */
 export function roomTypesAnswer(args, prior) {
   const page = prior["page-images"];
@@ -94,9 +149,12 @@ export function roomTypesAnswer(args, prior) {
       row.photoAnswer = best ? { answer: best.answer, confidence: best.confidence, image: best.image } : { answer: "not asked", confidence: null, image: null };
     }
   }
+  const meta = prior["html-meta"];
+  const structured = meta && Array.isArray(meta.jsonLd) ? structuredRooms(meta.jsonLd) : null;
   return {
     rows,
     rowsPartial: { returned: rows.length, matched, complete: rows.length >= matched, truncated: rows.length < matched },
+    ...(structured ? { structuredRooms: structured.rooms, structuredRoomsPartial: structured.partial } : {}),
     ...(args?.question ? { question: String(args.question).slice(0, 500), photosAsked: asked ? asked.results.length : 0 } : {}),
     notReached: page.notReached,
   };

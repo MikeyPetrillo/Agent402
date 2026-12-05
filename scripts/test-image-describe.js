@@ -20,7 +20,7 @@ import { runAsRouteCall } from "../src/not-charged.js";
 import { robotsRefusal } from "../src/tools/robots-gate.js";
 import { safeFetch } from "../src/tools/fetch-guard.js";
 import { IMAGE_DESCRIBE_TOOLS, VISION_MODELS, CANT_TELL, RULES, QUESTION_MAX_CHARS, MAX_IMAGES_PER_CALL, PRICE_PER_IMAGE_USD, SEND_MAX_BYTES, readReply, overallOf, __setStepsForTest } from "../src/tools/image-describe-kit.js";
-import { roomRows, photosFor, photoQuestion, roomTypesAnswer, ROW_FIELDS, NOT_LISTED, PHOTOS_MAX } from "../src/tools/room-rows.js";
+import { roomRows, photosFor, photoQuestion, roomTypesAnswer, structuredRooms, ROW_FIELDS, NOT_LISTED, PHOTOS_MAX, STRUCTURED_MAX } from "../src/tools/room-rows.js";
 import { SETTLE_FIRST_SHARED_TOOLS } from "../src/settle-first-tools.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { picturesAsked } from "../src/find.js";
@@ -141,6 +141,23 @@ const K = "https://h.example/kitchen.png", B = "https://h.example/bed.png";
   ok(photoQuestion("x".repeat(900)).length <= QUESTION_MAX_CHARS && /^Is there a sink\? \(This is about the whole unit/.test(photoQuestion("Is there a sink?")), "a photo is asked about the unit, not only about what it frames, inside the question's length");
   const answer = roomTypesAnswer({ question: Q }, { "page-images": { url: "u", finalUrl: "u", title: "t", text, images: [img("s", { alt: "Sea Suite kitchen" })], notReached: [] }, "image-describe": { results: [{ image: "s", answer: "no", confidence: "high" }], overall: { answer: "no", confidence: "high", image: "s" } } });
   ok(answer.rows[0].photoAnswer.answer === "no" && answer.rows[1].photoAnswer.answer === "not asked", "a photo's answer goes to the type its alt text names, never to another");
+  ok(!("structuredRooms" in answer), "no structured-data step answer, no structuredRooms field");
+}
+// --- room types the page's own schema.org data publishes ----------------------------------
+{
+  const ld = [{ "@context": "https://schema.org", "@type": "Hotel", name: "H", containsPlace: [
+    { "@type": "HotelRoom", name: "Sea Suite", occupancy: { maxValue: 6 }, bed: [{ numberOfBeds: 2, typeOfBed: "Queen" }], floorSize: { value: 40, unitCode: "MTK" }, amenityFeature: [{ name: "Dishwasher", value: true }, { name: "Parking", value: false }] },
+    { "@type": ["Product", "Apartment"], name: "Loft", numberOfRooms: 2 },
+    { "@type": "Offer", name: "Deal" },
+  ] }];
+  const { rooms, partial } = structuredRooms(ld);
+  ok(rooms.length === 2 && rooms[0].occupancy === "6" && rooms[0].beds === "2 Queen" && rooms[0].size === "40 MTK" && JSON.stringify(rooms[0].amenities) === '["Dishwasher"]' && rooms[1].type === "Product" && rooms[1].rooms === "2" && !("occupancy" in rooms[1]) && partial.complete, `the page's own room types, as stated: an absent field is left out, an amenity marked false is not listed (${JSON.stringify(rooms)})`);
+  const many = structuredRooms([{ "@graph": Array.from({ length: STRUCTURED_MAX + 5 }, (_, i) => ({ "@type": "Room", name: `R${i}` })) }]);
+  ok(many.rooms.length === STRUCTURED_MAX && many.partial.truncated && many.partial.matched === STRUCTURED_MAX + 5, "a long list is capped and says so in fields");
+  let deep = {}; for (let i = 0; i < 5_000; i++) deep = { child: deep };
+  ok(structuredRooms(deep).rooms.length === 0 && structuredRooms(null).rooms.length === 0 && structuredRooms("x").rooms.length === 0, "a deep or non-object block reads as no rooms");
+  const withMeta = roomTypesAnswer({}, { "page-images": { url: "u", finalUrl: "u", title: "t", text: "### Sea Suite\nSleeps 6.", images: [], notReached: [] }, "html-meta": { jsonLd: ld } });
+  ok(withMeta.structuredRooms.length === 2 && withMeta.structuredRoomsPartial.returned === 2 && withMeta.rows[0].sleeps === "Sleeps 6.", "the pack's answer carries the structured rooms beside the text rows");
 }
 // --- findable ----------------------------------------------------------------------------
 ok(["what is in this photo", "is there x in this picture", "image understanding", "what's in the image?", "how many dogs are in this photo"].every(picturesAsked) && !["extract text from this image", "what text is in this image", "what colors are in this picture", "search for photos of cats", "generate a picture of a dog", "what is x402", "crop this image", "convert this photo to png", "image search"].some(picturesAsked), "a question about a picture is read as image understanding; every other picture task is not");

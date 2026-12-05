@@ -53,8 +53,8 @@
     "src/seo.js": "2026-12-05",
     "src/server.js": "2026-12-05",
     "src/skill-md.js": "2026-12-04",
-    "src/skill-page-copy.js": "2026-12-04",
-    "src/skills.js": "2026-12-04",
+    "src/skill-page-copy.js": "2026-12-05",
+    "src/skills.js": "2026-12-05",
     "src/speech-page.js": "2026-12-03",
     "src/stable-error-code.js": "2026-11-20",
     "src/start-page.js": "2026-12-04",
@@ -231,7 +231,7 @@
     "src/tools/render.js": "2026-12-04",
     "src/tools/research-deep-kit.js": "2026-12-03",
     "src/tools/robots-gate.js": "2026-12-04",
-    "src/tools/room-rows.js": "2026-12-04",
+    "src/tools/room-rows.js": "2026-12-05",
     "src/tools/route-execute.js": "2026-12-04",
     "src/tools/safe-regex.js": "2026-10-21",
     "src/tools/sanctions-core.js": "2026-11-12",
@@ -852,7 +852,7 @@
     },
     "/skills/room-types": {
       "published": "2026-12-04",
-      "modified": "2026-12-04"
+      "modified": "2026-12-05"
     },
     "/skills/schema-evolution": {
       "published": "2026-06-21",
