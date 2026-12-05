@@ -43,6 +43,13 @@ import { upstreamUserId } from "./llm-gateway-kit.js";
 const ENDPOINT = (process.env.TYPESAFE_API_URL || "https://api.typesafe.ai/v1/systemone").trim();
 const keyOf = () => (process.env.TYPESAFE_API_KEY || "").trim();
 export const LUNA = "gpt-6-luna";
+// DIRECT TO OPENAI only where OpenRouter has no equal. Luna is asked over
+// OpenRouter first ("luna-openrouter", OpenRouter's Decisions endpoint), and
+// this direct endpoint is the fallback after an answer that billed nothing.
+// It is asked first only for a /v1/decisions request with an input_json part
+// or a score question: OpenRouter's Decisions wire takes the state as one
+// string and score levels as plain criteria strings (no input_json, no level
+// labels; read 2026-12-04), so it cannot send the same request.
 const LUNA_ENDPOINT = (process.env.OPENAI_DECISIONS_URL || "https://api.openai.com/v1/decisions").trim();
 const openaiKey = () => (process.env.OPENAI_API_KEY || "").trim();
 // Luna's input rate (USD per 1M tokens) and the largest share of the price a
