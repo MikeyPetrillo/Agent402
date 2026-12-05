@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (43 scripts, one process each)
+# @step 1: Offline suites (44 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -61,6 +61,8 @@ t node scripts/test-challenge-size-sessions.js
 t node scripts/test-402-header-budget.js
 # Naming Gateway batched networks past arc and base, with every rail on: no offer leaves any route, every other accept is unchanged, every 402 stays in budget (boots two paid servers - offline)
 t node scripts/test-gateway-extra-networks-402.js
+# The bring-your-own-key test fixture is never served in production and no served tool takes a key (a production boot and a test boot, paid mode - offline)
+t node scripts/test-upstream-key-fixture-off.js
 # Signed offers: the key format and its refusals, sign and verify with tamper on every field and every part of an accept, expiry, rotation, the JWK Set and did:web document, the cache and its cost; with a key every 402 body carries signedOffer and no header changes, without one no field and no route (boots paid servers - offline)
 t node scripts/test-offer-signing.js
 # Signed receipts beyond a one-piece answer: a settled stream ends with an agent402-receipt comment line no event parser dispatches (and a trailer with TE: trailers) over every byte streamed, on every wire; a credits call is debited before its answer ends and its receipt names the key id and the debit; a card-bought report's receipt covers the checkout and the report text on its page and email; tamper fails (boots paid servers - offline)

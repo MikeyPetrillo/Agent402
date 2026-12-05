@@ -1,15 +1,16 @@
-// mcp-package-kit offline: a stub npm registry and a stub GitHub API on one
-// HTTP server bound to 127.0.0.1:0. The kit keeps reading through safeFetch
-// (which refuses a loopback target by design), so a fetch shim rewrites the
-// two public origins to the stub and forwards the request as-is; the size
+// mcp-package-kit offline: a stub npm registry on an HTTP server bound to
+// 127.0.0.1:0. The kit keeps reading through safeFetch (which refuses a
+// loopback target by design), so a fetch shim rewrites the registry origin
+// to the stub and forwards the request as-is (any other origin, GitHub's API
+// included, throws: the kit reads only the registry); the size
 // cap, the timeout and the body streaming inside safeFetch all run for real.
 //
 // Pinned: input parsing (names, specs, npx command lines) refuses before any
 // egress; dist-tag and exact-version resolution; the facts and signals for a
 // version with provenance, one with install scripts, a deprecated one; a
 // package document over the cap falling back to the version document and
-// saying so; a rate-limited GitHub read skipped and marked partial; a renamed
-// repository; a missing package and a missing version as 404; caching.
+// saying so; the declared repository reported without any read of the
+// hosting site; a missing package and a missing version as 404; caching.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
 import assert from "node:assert/strict";
@@ -78,22 +79,10 @@ const GONE = { ...GOOD, name: "gone-pkg", versions: { "1.2.0": { ...GOOD.version
 const BIG_VERSION_DOC = { name: "big-pkg", version: "7.0.0", scripts: { postinstall: "x" }, maintainers: [{ name: "dave" }], dist: { integrity: "sha512-big" }, repository: "https://github.com/acme/big" };
 const BIG_BODY = JSON.stringify({ name: "big-pkg", "dist-tags": { latest: "7.0.0" }, versions: { "7.0.0": BIG_VERSION_DOC }, readme: "x".repeat(__test.PACKUMENT_MAX_BYTES + 1024) });
 
-const GH = (full, extra = {}) => ({ full_name: full, html_url: `https://github.com/${full}`, archived: false, fork: false, disabled: false, created_at: "2024-01-01T00:00:00Z", pushed_at: "2026-10-01T00:00:00Z", stargazers_count: 12, default_branch: "main", license: { spdx_id: "MIT" }, ...extra });
-
 const REGISTRY = new Map([
   ["/good-pkg", GOOD], ["/@acme%2Fscripted", SCRIPTED], ["/old-pkg", OLD], ["/limited-pkg", LIMITED], ["/renamed-pkg", RENAMED], ["/gone-pkg", GONE], ["/hidden-pkg", HIDDEN],
   ["/big-pkg/latest", BIG_VERSION_DOC], ["/big-pkg/7.0.0", BIG_VERSION_DOC],
 ]);
-const GITHUB = new Map([
-  ["/repos/Acme/Good-Pkg", { status: 200, body: GH("Acme/Good-Pkg") }],
-  ["/repos/acme/limited", { status: 403, headers: { "x-ratelimit-remaining": "0" }, body: { message: "API rate limit exceeded" } }],
-  ["/repos/acme/old-name", { status: 200, body: GH("acme/new-name", { archived: true, fork: true }) }],
-  ["/repos/acme/gone", { status: 404, body: { message: "Not Found" } }],
-  // What a token with access to a private repository would see.
-  ["/repos/acme/hidden", { status: 200, body: GH("acme/hidden", { private: true, description: "internal notes", stargazers_count: 3 }) }],
-  ["/repos/acme/big", { status: 200, body: GH("acme/big") }],
-]);
-
 const hits = [];
 const server = createServer((req, res) => {
   const path = req.url.split("?")[0];
@@ -105,9 +94,8 @@ const server = createServer((req, res) => {
     res.writeHead(200, { "content-type": "application/json" });
     return res.end(JSON.stringify(doc));
   }
-  const gh = GITHUB.get(path) || { status: 404, body: { message: "Not Found" } };
-  res.writeHead(gh.status, { "content-type": "application/json", ...(gh.headers || {}) });
-  res.end(JSON.stringify(gh.body));
+  res.writeHead(500, { "content-type": "application/json" });
+  res.end(JSON.stringify({ error: "the stub serves the registry only" }));
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const STUB = `http://127.0.0.1:${server.address().port}`;
@@ -117,7 +105,7 @@ let fetches = 0;
 globalThis.fetch = (url, init = {}) => {
   fetches++;
   const u = new URL(String(url));
-  const origin = u.origin === "https://registry.npmjs.org" ? "registry" : u.origin === "https://api.github.com" ? "github" : null;
+  const origin = u.origin === "https://registry.npmjs.org" ? "registry" : null;
   if (!origin) throw new Error(`stub: unexpected origin ${u.origin}`);
   // Forward everything but the SSRF dispatcher, which would refuse the loopback stub.
   const { dispatcher, ...rest } = init;
@@ -163,14 +151,14 @@ try {
   ok(good.installScripts.present === false && good.installScripts.runOnInstall.length === 0, "build and test scripts are not install scripts");
   ok(good.dependencies.runtime === 3 && good.dependencies.optional === 1 && good.dependencies.peer === 1 && good.dependencies.bundled.length === 0, "dependency counts");
   ok(good.binaries.join() === "good-pkg,good-pkg-admin" && good.license === "MIT" && good.engines.node === ">=20", "binaries, license, engines");
-  ok(good.repository.github === "Acme/Good-Pkg" && good.repository.read && good.repository.matchesManifest === true && good.repository.directory === "packages/good", "GitHub record read and matched to the manifest");
-  ok(good.complete === true && good.partial === false && good.skippedReads.length === 0 && good.reads.github === "read", "both reads done -> complete");
-  ok(good.signals.includes("provenance attestation present (https://slsa.dev/provenance/v1)") && good.signals.includes("no install script declared") && good.signals.includes("version 1.2.0 published 3 days ago") && good.signals.includes("GitHub repository matches the manifest"), "signals are neutral statements of the facts");
+  ok(good.repository.github === "Acme/Good-Pkg" && good.repository.declared === "git+https://github.com/Acme/Good-Pkg.git" && good.repository.directory === "packages/good" && Object.keys(good.repository).join() === "declared,directory,github", "the declared repository is reported as declared, with no hosting-site fields");
+  ok(good.complete === true && good.partial === false && good.skippedReads.length === 0 && Object.keys(good.reads).join() === "registry" && good.sources.join() === "registry.npmjs.org", "the registry read is the whole answer -> complete");
+  ok(good.signals.includes("provenance attestation present (https://slsa.dev/provenance/v1)") && good.signals.includes("no install script declared") && good.signals.includes("version 1.2.0 published 3 days ago") && !good.signals.some((x) => /GitHub/.test(x)), "signals are neutral statements of the facts, none about the hosting site");
   ok(!/\b(safe|secure|risk|trust|score)\b/i.test(JSON.stringify(good.signals)), "no verdict words in the signals");
-  ok(hits.join() === "registry/good-pkg,github/repos/Acme/Good-Pkg", `one registry read and one GitHub read (${hits.join(", ")})`);
+  ok(hits.join() === "registry/good-pkg", `one registry read and nothing else (${hits.join(", ")})`);
 
   const again = await h({ package: "good-pkg@1.2.0" });
-  ok(again.version === "1.2.0" && hits.length === 2, "the second call answers from the cache (no new reads)");
+  ok(again.version === "1.2.0" && hits.length === 1, "the second call answers from the cache (no new reads)");
   const next = await h({ package: "npx -y good-pkg@next" });
   ok(next.version === "1.3.0-beta.1" && next.versionAgeDays === 0 && next.signals.includes("version 1.3.0-beta.1 published today") && next.distTags.join() === "next", "another dist-tag from the same cached document");
   ok(next.provenance.attested === false && next.signals.includes("no provenance attestation"), "a version without attestations says so");
@@ -183,38 +171,25 @@ try {
   ok(scripted.signals.includes("install script present: postinstall") && scripted.signals.some((s) => s.startsWith("prepare script declared")), "install script signals");
   ok(scripted.dependencies.bundled.join() === "x" && scripted.binaries.join() === "scripted" && scripted.maintainers.count === 1, "bundled list, a string bin named after the package, single maintainer");
   ok(scripted.signals.includes("single maintainer") && scripted.signals.includes("package first published 1 day ago, 1 version"), "maintainer and age signals");
-  ok(scripted.reads.github === "not applicable" && scripted.signals.includes("no repository declared in the manifest") && scripted.complete === true, "no repository: nothing to read, still complete");
+  ok(scripted.repository.github === null && scripted.signals.includes("no repository declared in the manifest") && scripted.complete === true, "no repository: said so, still complete");
 
   // ---- deprecated, repository outside GitHub -------------------------------
   reset();
   const old = await h({ package: "old-pkg" });
   ok(old.deprecated === "use new-pkg instead" && old.signals[0] === "version is deprecated: use new-pkg instead", "deprecation is the first signal");
-  ok(old.repository.github === null && old.reads.github === "not applicable" && old.signals.includes("repository declared outside GitHub; not read"), "a repository elsewhere is named, not read");
-  ok(hits.length === 1, "no GitHub read for a repository elsewhere");
+  ok(old.repository.github === null && typeof old.repository.declared === "string" && hits.length === 1, "a repository elsewhere is named as declared; one registry read");
 
-  // ---- GitHub rate limited: skipped, partial, never fatal -------------------
-  reset();
-  const limited = await h({ package: "limited-pkg" });
-  ok(limited.version === "1.2.0" && limited.provenance.attested === true, "registry facts answer when GitHub refuses");
-  ok(limited.repository.read === false && limited.reads.github === "skipped" && limited.partial === true && limited.complete === false, "GitHub skipped -> partial");
-  ok(limited.skippedReads.length === 1 && /rate limit or refusal \(HTTP 403\)/.test(limited.skippedReads[0].reason), `the skipped read names the reason (${limited.skippedReads[0]?.reason})`);
-  ok(limited.signals.some((s) => s.startsWith("GitHub repository not read:")), "the skip is a signal too");
-
-  // ---- renamed / archived / fork, and a missing repository -----------------
-  reset();
-  const renamed = await h({ package: "renamed-pkg" });
-  ok(renamed.repository.matchesManifest === false && renamed.repository.resolvedName === "acme/new-name" && renamed.signals.includes("GitHub resolves the manifest repository to acme/new-name"), "a renamed repository is reported, not matched");
-  ok(renamed.repository.archived === true && renamed.repository.fork === true && renamed.signals.includes("GitHub repository is archived") && renamed.signals.includes("GitHub repository is a fork"), "archived and fork flags");
-  const gone = await h({ package: "gone-pkg" });
-  ok(gone.partial === true && /not found on GitHub \(HTTP 404\)/.test(gone.skippedReads[0].reason), "a repository GitHub does not have is a skipped read");
-  const hidden = await h({ package: "hidden-pkg" });
-  ok(hidden.repository.read === false && hidden.skippedReads[0]?.reason === gone.skippedReads[0].reason && !JSON.stringify(hidden).includes("internal notes"),
-    `a private repository answers exactly like a missing one (${hidden.skippedReads[0]?.reason})`);
+  // ---- a declared GitHub repository is never read ---------------------------
+  for (const pkg of ["limited-pkg", "renamed-pkg", "gone-pkg", "hidden-pkg"]) {
+    reset();
+    const r = await h({ package: pkg });
+    ok(r.version === "1.2.0" && typeof r.repository.github === "string" && r.complete === true && r.partial === false && hits.join() === `registry/${pkg}`, `${pkg}: the declared repository is named and only the registry is read (${hits.join(", ")})`);
+  }
 
   // ---- oversize package document -> version document -----------------------
   reset();
   const big = await h({ package: "big-pkg" });
-  ok(hits.join() === "registry/big-pkg,registry/big-pkg/latest,github/repos/acme/big", `oversize document, then the version document, then GitHub (${hits.join(", ")})`);
+  ok(hits.join() === "registry/big-pkg,registry/big-pkg/latest", `oversize document, then the version document, and nothing else (${hits.join(", ")})`);
   ok(big.version === "7.0.0" && big.reads.registry === "version document" && big.publishedAt === null && big.versionAgeDays === null && big.versionCount === null, "the version document answers without dates or a count");
   ok(big.partial === true && big.skippedReads[0].read === "package document" && /over the 6MB cap/.test(big.skippedReads[0].reason), "the oversize read is named");
   ok(big.signals.includes("publish date of 7.0.0 not read (package document over the size cap)") && big.installScripts.present === true, "the missing date is a signal; the version's own facts still read");

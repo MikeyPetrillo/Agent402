@@ -71,6 +71,7 @@ const RENDERED = {
   dpa: { off: [["2026-11-25", "f2425114421ddfba"], ["2026-11-30", "4d9081a64430a054", "aside"]], on: [["2026-11-25", "f2425114421ddfba"], ["2026-11-30", "4d9081a64430a054", "aside"]], credits: [["2026-11-30", "4d9081a64430a054", "aside"]], "bot-auth": [["2026-11-30", "4d9081a64430a054", "aside"]], "upstream-key": [["2026-11-30", "4d9081a64430a054", "aside"]], referral: [["2026-11-30", "4d9081a64430a054", "aside"]], "on-referral": [["2026-11-30", "4d9081a64430a054", "aside"]] },
 };
 {
+  process.env.UPSTREAM_KEY_TEST_FIXTURE = "1";
   const { termsPage } = await import("../src/terms.js");
   const { privacyPage } = await import("../src/privacy.js");
   const { dpaPage } = await import("../src/dpa.js");
@@ -78,8 +79,11 @@ const RENDERED = {
   // The /privacy item about a buyer's own key is written from the served
   // catalog (the tools that take one), so the render is handed a catalog that
   // holds one: without it the item is empty and its text is pinned by nothing.
-  const { configureUpstreamKeys, upstreamKeyPrivacyItem } = await import("../src/upstream-key.js");
-  configureUpstreamKeys({ catalog: { a: { slug: "github-repo", price: "$0.005" }, b: { slug: "hash", price: "$0.001" } } });
+  // No served tool takes one, so the render is handed the test fixture's
+  // (src/upstream-key.js, the UPSTREAM_KEY_TEST_FIXTURE seam, set before the
+  // pages import that module).
+  const { configureUpstreamKeys, upstreamKeyPrivacyItem, UPSTREAM_KEY_FIXTURE_SLUG } = await import("../src/upstream-key.js");
+  configureUpstreamKeys({ catalog: { a: { slug: UPSTREAM_KEY_FIXTURE_SLUG, price: "$0.005" }, b: { slug: "hash", price: "$0.001" } } });
   // The renders pinned. Besides every switch off and the four above on
   // together: each of the three that add text by themselves alone (the
   // connector sign-in is sold only with credits, so it has no render of its

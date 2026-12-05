@@ -10,7 +10,9 @@
 // (the tool description, /llms.txt, /llms-full.txt, the OpenAPI parameter,
 // the /privacy item, the /terms item, the changelog entry).
 //
-// WHICH TOOLS. Only the tools in UPSTREAM_KEY_TOOLS, each naming a provider in PROVIDERS.
+// WHICH TOOLS. Only the tools in UPSTREAM_KEY_TOOLS, each naming a provider in
+// PROVIDERS. None is served today (the list is empty outside the test fixture
+// seam, UPSTREAM_KEY_TEST_FIXTURE), so the switch changes nothing a buyer sees.
 // A tool named for the referral routes (REFERRAL_SLUGS, read as written)
 // is left out: a referral copy is sold at the public route's price, so the
 // public route never undercuts it. The referral gate holds the same rule from
@@ -71,6 +73,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { verifiedPayerOf } from "./verified-payment.js";
 import { parseSwitch } from "./feature-flags.js";
 import { limiterKey } from "./rate-limit.js";
+import { testSeamOn } from "./test-seams.js";
 
 /** Is bring-your-own-key on for this server? Off unless UPSTREAM_KEY=on. */
 export const upstreamKeyEnabled = (env = process.env) => parseSwitch(env?.UPSTREAM_KEY) === true;
@@ -88,21 +91,27 @@ const HEADER = UPSTREAM_KEY_HEADER.toLowerCase();
 export const UPSTREAM_KEY_MAX_CHARS = 256;
 export const UPSTREAM_KEY_REFUSED = "upstream_key_refused";
 
-/** The providers a listed tool can name: hosts, key shape, advice. */
-export const PROVIDERS = Object.freeze({
-  github: Object.freeze({
-    name: "GitHub",
-    keyWord: "GitHub token",
-    hosts: Object.freeze(["api.github.com"]),
-    // The narrowest key that works, in the copy's own words.
-    advice: "a fine-grained token with no permissions (a public repository read needs none) and a short expiry",
-    // A personal access token (classic or fine-grained), an OAuth, user,
-    // server or refresh token: the formats GitHub documents.
-    shape: /^(?:gh[pousr]_[A-Za-z0-9]{20,251}|github_pat_[A-Za-z0-9_]{20,245})$/,
+/** The test fixture's provider and tool (src/tools/upstream-key-fixture-kit.js):
+ *  registered only when the UPSTREAM_KEY_TEST_FIXTURE seam is on, which is
+ *  never honored on a production boot (src/test-seams.js), so the suites can
+ *  drive this module's paid path while no served tool takes a key. */
+export const UPSTREAM_KEY_FIXTURE_SLUG = "key-fixture";
+export const UPSTREAM_KEY_FIXTURE_HOST = "byok-fixture.invalid";
+const FIXTURE_ON = testSeamOn("UPSTREAM_KEY_TEST_FIXTURE");
+/** The providers a listed tool can name: hosts, key shape, advice. None is
+ *  served today: the one tool that took a key (github-repo, with a GitHub
+ *  token) now reads an archive that takes none. */
+export const PROVIDERS = Object.freeze(FIXTURE_ON ? {
+  fixture: Object.freeze({
+    name: "Fixture upstream",
+    keyWord: "fixture key",
+    hosts: Object.freeze([UPSTREAM_KEY_FIXTURE_HOST]),
+    advice: "a key scoped to read only, with a short expiry",
+    shape: /^fxk_[A-Za-z0-9]{20,251}$/,
   }),
-});
-/** Tool slug -> provider id. */
-export const UPSTREAM_KEY_TOOLS = Object.freeze({ "github-repo": "github" });
+} : {});
+/** Tool slug -> provider id. Empty outside the fixture seam. */
+export const UPSTREAM_KEY_TOOLS = Object.freeze(FIXTURE_ON ? { [UPSTREAM_KEY_FIXTURE_SLUG]: "fixture" } : {});
 
 const referralSlugs = (env = process.env) => new Set(String(env.REFERRAL_SLUGS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
 

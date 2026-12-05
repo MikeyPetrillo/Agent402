@@ -141,7 +141,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (164 scripts, one process each)
+# @step 3: Offline suites (166 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -345,6 +345,10 @@ t node scripts/test-report-inputs.js
 # The research plan must never collapse silently into a one-search report.
 t node scripts/test-research-planner-guard.js
 t node scripts/test-research-subquestion-rerank.js
+# github-repo on the Software Heritage archive: fields, nulls with reasons, no personal data, the pace (offline, stubbed)
+t node scripts/test-github-repo-swh.js
+# No catalog tool reads GitHub's API (scan, declared hosts, the rebuilt tools run with fetch recorded)
+t node scripts/test-no-github-api-tools.js
 t node scripts/test-linkedin-article-kit.js
 # Stellar marketplace page tests (offline, fixture snapshot)
 t node scripts/test-stellar-page.js

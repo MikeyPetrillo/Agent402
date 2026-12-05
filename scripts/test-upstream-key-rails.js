@@ -19,32 +19,31 @@ import { bootPaidWires, sleep, SOL } from "./lib/paid-wires-rig.js";
 
 let pass = 0, fail = 0, rig = null;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const KEY = "ghp_" + "k".repeat(36);
-const BODY = { owner: "expressjs", repo: "express" };
-const KEYED = { method: "POST", path: "/api/github-repo", body: BODY, headers: { "X-Agent402-Upstream-Key": KEY } };
-const PLAIN = { method: "POST", path: "/api/github-repo", body: BODY };
+const KEY = "fxk_" + "k".repeat(36);
+const BODY = { item: "alpha" };
+const KEYED = { method: "POST", path: "/api/key-fixture", body: BODY, headers: { "X-Agent402-Upstream-Key": KEY } };
+const PLAIN = { method: "POST", path: "/api/key-fixture", body: BODY };
 const until = async (pred, ms = 20_000) => { const t0 = Date.now(); for (;;) { const v = await pred(); if (v || Date.now() - t0 > ms) return v; await sleep(50); } };
 const near = (a, b) => Math.abs(Number(a) - Number(b)) < 1e-9;
 try {
-  rig = await bootPaidWires({ label: "upstream-key-rails", env: { UPSTREAM_KEY: "on", TRUST_PROXY_HOPS: "1", UPSTREAM_STUB_HOSTS: "api.github.com", GITHUB_TOKEN: "ghp_" + "o".repeat(36), HANGUP_FORGIVE: "off", LEADERBOARD_FIRST_REFRESH_DELAY_MS: "600000" } });
+  rig = await bootPaidWires({ label: "upstream-key-rails", env: { UPSTREAM_KEY: "on", TRUST_PROXY_HOPS: "1", UPSTREAM_STUB_HOSTS: "byok-fixture.invalid", UPSTREAM_KEY_TEST_FIXTURE: "1", UPSTREAM_KEY_FIXTURE_OWN_KEY: "fxk_" + "o".repeat(36), HANGUP_FORGIVE: "off", LEADERBOARD_FIRST_REFRESH_DELAY_MS: "600000" } });
   const seenAuth = [];
   let refuseBuyerKey = false;
   rig.st.upHook = async ({ host, path, req, reply }) => {
-    if (host !== "api.github.com") return false;
+    if (host !== "byok-fixture.invalid") return false;
     seenAuth.push(String(req.headers.authorization || ""));
     if (refuseBuyerKey && req.headers.authorization === `Bearer ${KEY}`) { reply(401, { message: "Bad credentials" }); return true; }
-    if (path.endsWith("/languages")) { reply(200, { JavaScript: 900, HTML: 100 }); return true; }
-    reply(200, { full_name: "expressjs/express", description: "web framework", stargazers_count: 10, forks_count: 2, subscribers_count: 1, open_issues_count: 0, license: { spdx_id: "MIT" }, topics: [], language: "JavaScript", private: false, html_url: "https://github.com/expressjs/express" });
+    reply(200, { value: 1 });
     return true;
   };
   const pricing = await fetch(`${rig.url}/api/pricing`).then((r) => r.json());
   const rows = Array.isArray(pricing.endpoints) ? pricing.endpoints : [];
   const usd = (p) => Number(String(p).replace(/^\$/, ""));
-  const LIST = usd(rows.find((t) => t.slug === "github-repo")?.price);
+  const LIST = usd(rows.find((t) => t.slug === "key-fixture")?.price);
   const FEE = Math.min(...rows.filter((t) => typeof t.price === "string" && /^\$\d+(\.\d+)?$/.test(t.price) && !t.quoted && !t.pricedByModel).map((t) => usd(t.price)));
-  ok(FEE > 0 && FEE < LIST, `the own-key price (${FEE}) is under github-repo's list price (${LIST})`);
-  const ghSales = async () => (((await rig.operator("/__operator/sales.json")) || {}).recentExternal || []).filter((r) => r.slug === "github-repo");
-  const owed = async () => (((await rig.operator("/__operator/refunds.json?status=all")) || {}).refunds || []).filter((r) => r.slug === "github-repo");
+  ok(FEE > 0 && FEE < LIST, `the own-key price (${FEE}) is under key-fixture's list price (${LIST})`);
+  const ghSales = async () => (((await rig.operator("/__operator/sales.json")) || {}).recentExternal || []).filter((r) => r.slug === "key-fixture");
+  const owed = async () => (((await rig.operator("/__operator/refunds.json?status=all")) || {}).refunds || []).filter((r) => r.slug === "key-fixture");
   const priceOf = (r) => r.priceUsd;
 
   for (const wire of ["svm", "stellar", "avm"]) {

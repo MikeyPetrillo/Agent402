@@ -19,7 +19,7 @@ let pass = 0, fail = 0, rig = null;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const ROUTE = { method: "POST", path: "/api/hash", body: { text: "hello" } };
 try {
-  rig = await bootPaidWires({ label: "refusal-gates", env: { STRIPE_SECRET_KEY: "sk_test_refusal_gates_stub", STRIPE_PROFILE_ID: "", UPSTREAM_KEY: "on", UPSTREAM_STUB_HOSTS: "api.github.com" } });
+  rig = await bootPaidWires({ label: "refusal-gates", env: { STRIPE_SECRET_KEY: "sk_test_refusal_gates_stub", STRIPE_PROFILE_ID: "", UPSTREAM_KEY: "on", UPSTREAM_KEY_TEST_FIXTURE: "1", UPSTREAM_STUB_HOSTS: "byok-fixture.invalid" } });
   const view = async (qs = "") => (await rig.operator(`/__operator/refusals.json${qs}`)) || {};
   const total = (v) => (v.summary?.byDay || []).reduce((t, d) => t + d.total, 0);
   const settle = () => sleep(200);
@@ -77,17 +77,17 @@ try {
   ok(again.status === 200 && total(v4) === 4 && !JSON.stringify(v4.rows).includes(clean.address.toLowerCase()), `control: a second clean paid call adds nothing (${again.status}, ${total(v4)})`);
 
   // A Tempo credential with a buyer's upstream key (src/upstream-key.js), on
-  // the route that takes one: the real Tempo gate accepts the credential, the
+  // the route that takes one (the test fixture, src/tools/upstream-key-fixture-kit.js): the real Tempo gate accepts the credential, the
   // key gate refuses the request, and nothing is broadcast, read or booked.
-  const GH = { method: "POST", path: "/api/github-repo", body: { owner: "expressjs", repo: "express" } };
+  const GH = { method: "POST", path: "/api/key-fixture", body: { item: "alpha" } };
   const kw = await rig.wallet("tempo");
   const kcred = await rig.credentialFor(kw, GH);
   const sold = async () => (await fetch(`${rig.url}/api/stats`).then((r) => r.json()).catch(() => ({})));
-  const before = JSON.stringify((await sold())?.tools?.["github-repo"] ?? (await sold())?.byTool?.["github-repo"] ?? null);
+  const before = JSON.stringify((await sold())?.tools?.["key-fixture"] ?? (await sold())?.byTool?.["key-fixture"] ?? null);
   const ups = rig.st.events.filter((e) => e.t === "upstream").length;
-  const keyed = await rig.send(GH, { ...kcred, "X-Agent402-Upstream-Key": "ghp_" + "k".repeat(36) });
+  const keyed = await rig.send(GH, { ...kcred, "X-Agent402-Upstream-Key": "fxk_" + "k".repeat(36) });
   await settle();
-  const after = JSON.stringify((await sold())?.tools?.["github-repo"] ?? (await sold())?.byTool?.["github-repo"] ?? null);
+  const after = JSON.stringify((await sold())?.tools?.["key-fixture"] ?? (await sold())?.byTool?.["key-fixture"] ?? null);
   ok(keyed.status === 400 && keyed.json?.reason === "upstream_key_rail_unsupported" && keyed.json?.charged === false, `a Tempo credential with an upstream key is refused 400 by the key gate (${keyed.status}, ${keyed.json?.reason})`);
   ok(rig.outcomesOf(kw).attempts === 0 && rig.st.events.filter((e) => e.t === "upstream").length === ups && before === after && !keyed.headers.get("payment-receipt"), `and nothing was broadcast, read upstream or booked (${JSON.stringify(rig.outcomesOf(kw))})`);
 
@@ -107,7 +107,7 @@ try {
     const had = new Map((b0.rows || []).map((x) => [key(x), x.count]));
     const added = (b1.rows || []).filter((x) => x.count > (had.get(key(x)) || 0));
     ok(r.status === 402 && /problem\+json/.test(r.headers.get("content-type") || "") && total(b1) === total(b0) + 1 && added.length === 1, `a Tempo credential bound to another route falls through to the paywall's 402 as a problem document, one record (${r.status}, ${total(b1) - total(b0)})`);
-    ok(added.length === 1 && added[0].rail === "mpp" && added[0].slug === "github-repo" && /^mpp-[a-z-]+\.[a-z][a-z0-9_-]*$/.test(added[0].reason) && added[0].payer === null, `recorded under the gate's own code with its reason, no payer (${JSON.stringify(added.map((x) => [x.reason, x.slug, x.network]))})`);
+    ok(added.length === 1 && added[0].rail === "mpp" && added[0].slug === "key-fixture" && /^mpp-[a-z-]+\.[a-z][a-z0-9_-]*$/.test(added[0].reason) && added[0].payer === null, `recorded under the gate's own code with its reason, no payer (${JSON.stringify(added.map((x) => [x.reason, x.slug, x.network]))})`);
     ok(rig.outcomesOf(fw).attempts === 0, "and nothing was broadcast for it");
   }
 
@@ -117,15 +117,14 @@ try {
   // credential without the header is then served, and the debt is voided.
   // The same holds for the key's cool-down answer.
   {
-    const KEY = "ghp_" + "p".repeat(36);
+    const KEY = "fxk_" + "p".repeat(36);
     let refuseBuyerKey = false;
     const upstream = () => rig.st.events.filter((e) => e.t === "upstream").length;
     const prevHook = rig.st.upHook;
     rig.st.upHook = async ({ host, path, req, reply }) => {
-      if (host !== "api.github.com") return false;
+      if (host !== "byok-fixture.invalid") return false;
       if (refuseBuyerKey && req.headers.authorization === `Bearer ${KEY}`) { reply(401, { message: "Bad credentials" }); return true; }
-      if (path.endsWith("/languages")) { reply(200, { JavaScript: 900 }); return true; }
-      reply(200, { full_name: "expressjs/express", stargazers_count: 10, private: false, html_url: "https://github.com/expressjs/express" });
+      reply(200, { value: 1 });
       return true;
     };
     const { randomBytes } = await import("node:crypto");
@@ -146,7 +145,7 @@ try {
     // Live control: a push credential with no header is claimed and served.
     const a = push();
     const ra = await rig.send(GH, a.headers);
-    ok(ra.status === 200 && ra.json?.fullName === "expressjs/express" && (await rowOf(a.hash))?.found === false, `control: a push credential without the header is served, and no debt is booked (${ra.status})`);
+    ok(ra.status === 200 && ra.json?.value === 1 && (await rowOf(a.hash))?.found === false, `control: a push credential without the header is served, and no debt is booked (${ra.status})`);
 
     // The header on a push credential.
     const c = push();
@@ -156,7 +155,7 @@ try {
     const owedC = await rowIs(c.hash, "owed");
     ok(!!owedC && Math.abs(Number(owedC.amountUsd) - PAID) < 1e-9, `and the transfer is booked as owed at the amount paid (${JSON.stringify(owedC && [owedC.status, owedC.amountUsd])}, paid ${PAID})`);
     const rc2 = await rig.send(GH, c.headers);
-    ok(rc2.status === 200 && rc2.json?.fullName === "expressjs/express", `the same credential without the header is then served (${rc2.status})`);
+    ok(rc2.status === 200 && rc2.json?.value === 1, `the same credential without the header is then served (${rc2.status})`);
     ok(!!(await rowIs(c.hash, "void")), "and its debt is voided: served once, owed nothing");
 
     // The cool-down answer on a push credential: refused keys first (x402,
