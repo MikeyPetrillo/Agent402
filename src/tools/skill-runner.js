@@ -1476,6 +1476,7 @@ export const PACK_STEPS = {
   // question asked of its photos. `finish` adds the rows (room-rows.js).
   "room-types": {
     mode: "chain",
+    upstreamHosts: ["openrouter.ai"],
     steps: [
       { slug: "page-images", mapInput: (a) => ({ url: a.url, minWidth: 100, includeText: true }) },
       { slug: "image-describe", when: (a) => !!String(a.question ?? "").trim(), skipReason: "no question was asked of the photos",

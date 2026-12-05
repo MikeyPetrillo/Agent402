@@ -217,7 +217,10 @@ export const IMAGE_DESCRIBE_TOOLS = [
   {
     route: "POST /api/image-describe",
     name: "Image understanding (ask about a photo)",
-    slug: IMAGE_DESCRIBE_SLUG,
+    slug: "image-describe",
+    // The model is read through the v1-chat tier's handler in process, so the
+    // host is declared here (scripts/lib/upstream-outage.js).
+    upstreamHosts: ["openrouter.ai"],
     aliases: ["image-understanding", "vision", "photo-question", "describe-image", "image-question"],
     category: "ai",
     price: PRICE,

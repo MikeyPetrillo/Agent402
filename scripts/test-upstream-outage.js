@@ -614,8 +614,8 @@ try {
       // Wiring: the pack sweep's server writes its own log and the sweep reads each call's window.
       const ymlText = readFileSync(join(ROOT, ".github/workflows/deploy.yml"), "utf8");
       const packStep = ymlText.slice(ymlText.indexOf("- name: Skill packs answer their own published example"), ymlText.indexOf("node scripts/test-pack-examples.js"));
-      ok(/export UPSTREAM_FAILURE_LOG="\$RUNNER_TEMP\/pack-upstream-failures\.jsonl"/.test(packStep) && /PORT=3097 node --import \.\/scripts\/lib\/upstream-failure-log-preload\.js src\/server\.js/.test(packStep),
-        "(pack log) the pack sweep's server loads the failure-log preload and writes its own log");
+      ok(/export UPSTREAM_FAILURE_LOG="\$RUNNER_TEMP\/pack-upstream-failures\.jsonl"/.test(packStep) && /PORT=3097 node --import \.\/scripts\/lib\/own-examples-preload\.js --import \.\/scripts\/lib\/upstream-failure-log-preload\.js src\/server\.js/.test(packStep),
+        "(pack log) the pack sweep's server answers its own examples, loads the failure-log preload and writes its own log");
       const packSrc = readFileSync(join(ROOT, "scripts/test-pack-examples.js"), "utf8");
       ok(/grader\.judge\(json, pack\.toolSlugs, FAILURE_LOG \? \{ pack: pack\.slug, t0, t1: Date\.now\(\), logPath: FAILURE_LOG \}/.test(packSrc), "(pack log) the pack sweep gives the grader each call's window and the log");
       const nmSrc = readFileSync(join(ROOT, "scripts/test-non-metered-examples.js"), "utf8");

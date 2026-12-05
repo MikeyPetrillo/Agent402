@@ -3058,8 +3058,14 @@ jobs:
           # server's rows are read): a pack step whose source failed this
           # server during the call is excused by that record
           # (scripts/lib/pack-sweep-grade.js, serverLogStepVerdict).
+          # A pack example that names this server's own origin (the /fixtures/
+          # pages, /changelog.xml) is answered by this server, never production,
+          # which may not serve a fixture this commit adds yet
+          # (own-examples-preload.js). BASE_URL is that published origin, so a
+          # page served here links where production's does (feed-watch reads
+          # the feed's item links) and those reads are answered here too.
           export UPSTREAM_FAILURE_LOG="$RUNNER_TEMP/pack-upstream-failures.jsonl"
-          X402_SYNC_ON_START=false X402_INDEX_CRAWL=off FREE_MODE=true PORT=3097 node --import ./scripts/lib/upstream-failure-log-preload.js src/server.js > /tmp/a402-packs.log 2>&1 &
+          BASE_URL=https://agent402.tools X402_SYNC_ON_START=false X402_INDEX_CRAWL=off FREE_MODE=true PORT=3097 node --import ./scripts/lib/own-examples-preload.js --import ./scripts/lib/upstream-failure-log-preload.js src/server.js > /tmp/a402-packs.log 2>&1 &
           PACK_PID=$!
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:3097/health >/dev/null && break || sleep 1; done
           curl -sf http://127.0.0.1:3097/health >/dev/null || { echo "keyless server failed to boot"; cat /tmp/a402-packs.log; kill $PACK_PID; exit 1; }
