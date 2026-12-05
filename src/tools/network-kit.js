@@ -12,10 +12,11 @@
 // SSRF posture: DNS lookups can't be redirected to internal addresses (we never
 // open a socket, we just resolve). The composite email-deliverability tool
 // fans out 5–8 DNS queries; per-query timeouts cap the worst case at ~5s.
-import { Resolver, promises as dnsPromises } from "node:dns";
+import { Resolver } from "node:dns";
 import { validateAgentCard, A2A_WELL_KNOWN_PATHS } from "./a2a-card.js";
 import { assertQueryableName, canonicalDnsName } from "./dns-name-filter.js";
 import { dnsLookup, SUPPORTED as DNS_RECORD_TYPES } from "./dns.js";
+import { resolveHedged, isResolverFailure, dnsUnavailableError } from "./dns-resolve.js";
 import { markEndsAtCeiling } from "../run-ceiling.js";
 import { markResaleCleared } from "../resale-terms.js";
 
@@ -59,8 +60,12 @@ function pickHost(input, primary = "domain", aliases = ["host", "hostname", "url
   throw bad(`Missing "${primary}". Send {"${primary}":"example.com"} (also accepts ${aliases.join("/")})`);
 }
 
-// Wrap dnsPromises.resolve(host, type) so the per-call timeout is enforced and
-// upstream NXDOMAIN/NODATA become structured returns, not thrown errors.
+// One lookup through the shared hedged resolver (./dns-resolve.js: the host's
+// resolver, then the public ones), held to the per-call timeout; upstream
+// NXDOMAIN/NODATA become structured returns, not thrown errors. A lookup no
+// resolver answered carries the failure in node's words (`failure`), which
+// a tool that cannot answer without the record throws as the shared 503
+// (lookupFailed).
 async function resolveType(host, type, timeoutMs = 4000) {
   // The name the filter judged (its canonical form) is the name asked for. A
   // name with none (an include target in a record someone else published) is
@@ -68,17 +73,20 @@ async function resolveType(host, type, timeoutMs = 4000) {
   if (!canonicalDnsName(host)) return { records: [], error: "EBADNAME" };
   host = assertQueryableName(host);
   try {
-    const records = await Promise.race([
-      dnsPromises.resolve(host, type),
-      new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error("DNS timeout"), { code: "ETIMEDOUT" })), timeoutMs)),
-    ]);
+    const records = await resolveHedged(host, type, { timeoutMs });
     return { records, error: null };
   } catch (e) {
     // ENOTFOUND = NXDOMAIN; ENODATA = host exists but no records of that type.
     // Both are legitimate "no records" answers, not failures.
     if (e.code === "ENOTFOUND" || e.code === "ENODATA") return { records: [], error: null };
-    return { records: [], error: e.code || e.message };
+    return { records: [], error: e.code || e.message, ...(isResolverFailure(e) ? { failure: e } : {}) };
   }
+}
+
+// The error for a lookup a tool needed and could not make: the shared 503 when
+// no resolver answered, else a 502 naming the code.
+function lookupFailed(name, { error, failure }) {
+  return failure ? dnsUnavailableError(name, failure) : bad(`DNS lookup failed for ${name}: ${error}`, 502);
 }
 
 // dns.resolveTxt returns string[][] (each record is an array of chunks ≤255B
@@ -243,6 +251,10 @@ export const NETWORK_TOOLS = [
     // tool pages under one title read as one tool.
     name: "DNS records",
     slug: "dns",
+    // The zone its published example looks up: a sweep excuses a lookup no
+    // resolver answered only when the runner's own read of the same query
+    // fails too (scripts/lib/upstream-outage.js dnsSourceVerdict).
+    upstreamDns: ["example.com"],
     category: "network",
     price: "$0.001",
     description: "Resolve one common DNS record type for a domain: answers name, type and records[] as the resolver returns them. Types: A, AAAA (addresses as strings), MX ({exchange, priority} objects), TXT (each record an array of its strings), NS and CNAME (hostnames). For SPF, DMARC or a full mail-security read use spf-check, dmarc-check or email-deliverability.",
@@ -339,6 +351,10 @@ export const NETWORK_TOOLS = [
     route: "POST /api/dns-lookup",
     name: "DNS lookup",
     slug: "dns-lookup",
+    // The zone its published example looks up: a sweep excuses a lookup no
+    // resolver answered only when the runner's own read of the same query
+    // fails too (scripts/lib/upstream-outage.js dnsSourceVerdict).
+    upstreamDns: ["google.com"],
     category: "network",
     price: "$0.001",
     description:
@@ -370,7 +386,10 @@ export const NETWORK_TOOLS = [
       if (!["A", "AAAA", "MX", "TXT", "CNAME", "NS", "SOA", "CAA", "SRV", "PTR"].includes(type)) {
         throw bad(`Unsupported type "${type}". Valid: A, AAAA, MX, TXT, CNAME, NS, SOA, CAA, SRV, PTR`);
       }
-      const { records, error } = await resolveType(host, type);
+      const res = await resolveType(host, type);
+      // No resolver answered: the shared 503, never a 200 with no records.
+      if (res.failure) throw lookupFailed(host, res);
+      const { records, error } = res;
       // TXT records come back as string[][] — flatten the inner chunks.
       const out = type === "TXT" ? joinTxtRecords(records) : records;
       return {
@@ -466,6 +485,10 @@ export const NETWORK_TOOLS = [
     route: "POST /api/spf-check",
     name: "SPF check",
     slug: "spf-check",
+    // The zone its published example looks up: a sweep excuses a lookup no
+    // resolver answered only when the runner's own read of the same query
+    // fails too (scripts/lib/upstream-outage.js dnsSourceVerdict).
+    upstreamDns: ["google.com"],
     category: "network",
     price: "$0.001",
     description:
@@ -496,8 +519,9 @@ export const NETWORK_TOOLS = [
     },
     handler: async (input) => {
       const domain = pickHost(input, "domain");
-      const { records, error } = await resolveType(domain, "TXT");
-      if (error) throw bad(`DNS lookup failed for ${domain}: ${error}`, 502);
+      const res = await resolveType(domain, "TXT");
+      if (res.error) throw lookupFailed(domain, res);
+      const { records } = res;
       const txt = joinTxtRecords(records);
       const spf = txt.find((r) => /^v=spf1\b/i.test(r));
       if (!spf) {
@@ -544,6 +568,10 @@ export const NETWORK_TOOLS = [
     route: "POST /api/dmarc-check",
     name: "DMARC check",
     slug: "dmarc-check",
+    // The zone its published example looks up: a sweep excuses a lookup no
+    // resolver answered only when the runner's own read of the same query
+    // fails too (scripts/lib/upstream-outage.js dnsSourceVerdict).
+    upstreamDns: ["google.com"],
     category: "network",
     price: "$0.001",
     description:
@@ -573,8 +601,9 @@ export const NETWORK_TOOLS = [
     },
     handler: async (input) => {
       const domain = pickHost(input, "domain");
-      const { records, error } = await resolveType(`_dmarc.${domain}`, "TXT");
-      if (error) throw bad(`DNS lookup failed for _dmarc.${domain}: ${error}`, 502);
+      const res = await resolveType(`_dmarc.${domain}`, "TXT");
+      if (res.error) throw lookupFailed(`_dmarc.${domain}`, res);
+      const { records } = res;
       const txt = joinTxtRecords(records);
       const dmarc = txt.find((r) => /^v=DMARC1\b/i.test(r));
       if (!dmarc) {
@@ -630,6 +659,10 @@ export const NETWORK_TOOLS = [
     route: "POST /api/dkim-lookup",
     name: "DKIM key lookup",
     slug: "dkim-lookup",
+    // The zone its published example looks up: a sweep excuses a lookup no
+    // resolver answered only when the runner's own read of the same query
+    // fails too (scripts/lib/upstream-outage.js dnsSourceVerdict).
+    upstreamDns: ["google.com"],
     category: "network",
     price: "$0.002",
     description:
@@ -674,8 +707,9 @@ export const NETWORK_TOOLS = [
       if (labels.some((l) => l.length > DNS_LABEL_MAX)) throw bad(`Invalid "selector": a label is longer than ${DNS_LABEL_MAX} characters, the most one label of a DNS name holds`);
       const fullName = `${selector}._domainkey.${domain}`;
       if (fullName.length > DNS_NAME_MAX) throw bad(`Invalid "selector": <selector>._domainkey.${domain} would be ${fullName.length} characters, and a DNS name holds at most ${DNS_NAME_MAX}`);
-      const { records, error } = await resolveType(fullName, "TXT");
-      if (error) throw bad(`DNS lookup failed for ${fullName}: ${error}`, 502);
+      const res = await resolveType(fullName, "TXT");
+      if (res.error) throw lookupFailed(fullName, res);
+      const { records } = res;
       const txt = joinTxtRecords(records);
       // DKIM records often don't start with v=DKIM1 (it's optional in spec, common in practice).
       // Identify by presence of "p=" or "k=" instead.

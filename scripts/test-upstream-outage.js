@@ -706,11 +706,14 @@ try {
     // runner asks the resolvers its fallback asks, and the zone's names are no HTTP host.
     const { CYMRU_FALLBACK } = await import("../src/tools/network-kit2.js");
     ok(JSON.stringify([...CYMRU_FALLBACK]) === JSON.stringify([...RUNNER_PUBLIC_RESOLVERS]), "(dns) the runner asks the public resolvers asn-info's fallback asks");
+    const { PUBLIC_RESOLVERS } = await import("../src/tools/dns-resolve.js");
+    ok(JSON.stringify([...PUBLIC_RESOLVERS]) === JSON.stringify([...RUNNER_PUBLIC_RESOLVERS]), "(dns) the runner asks the public resolvers the shared lookup asks");
+    for (const slug of ["dns", "dns-lookup", "spf-check", "dmarc-check", "dkim-lookup"]) ok(declaresUpstreamDns(slug), `(dns) ${slug} declares the zone its example looks up`);
     const asnZones = upstreamDnsForSlug("asn-info");
     ok(declaresUpstreamDns("asn-info") && asnZones.has("origin.asn.cymru.com") && asnZones.has("asn.cymru.com"), `(dns) asn-info declares the DNS zone it reads (${[...asnZones]})`);
     const asnHosts = upstreamHostsForSlug("asn-info");
     ok(![...asnZones].some((z) => asnHosts.has(z)) && !upstreamHostsForSlug("cert-transparency").has("asn.cymru.com"), "(dns) a declared DNS name is never read as an HTTP host, the tool's own or its kit's");
-    ok(upstreamDnsForSlug("cert-transparency").size === 0 && upstreamDnsForSlug("dns-lookup").size === 0, "(dns) a tool that declares no DNS source has none");
+    ok(upstreamDnsForSlug("cert-transparency").size === 0 && upstreamDnsForSlug("dns-propagation").size === 0, "(dns) a tool that declares no DNS source has none");
     // The strict sweep grades asn-info's own answer by the same rule.
     const { sourceRefusalGrade } = await import("./test-non-metered-examples.js");
     const asn = { slug: "asn-info", method: "post", path: "/api/asn-info" };

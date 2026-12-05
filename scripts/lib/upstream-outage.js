@@ -543,9 +543,10 @@ export async function declaredSourceVerdict({ slug, error = null, read = directR
 }
 
 // A DNS SOURCE IS READ BY THE SAME QUERY THROUGH THE SAME RESOLVERS.
-// A tool whose upstream is a DNS zone it queries for data (not a lookup of a
-// name the caller chose) declares the zone's names in its own definition as a
-// literal list: `upstreamDns: ["zone.example"]`. Its failed answer is graded
+// A tool whose upstream is a DNS zone it queries for data declares the zone's
+// names in its own definition as a literal list: `upstreamDns: ["zone.example"]`.
+// A tool that looks up a name its caller chooses (src/tools/dns-resolve.js)
+// declares the zone its published example looks up, the one name a sweep asks. Its failed answer is graded
 // by the runner's own read of that zone alone, and excused only when ALL of
 // these hold:
 //
@@ -564,8 +565,9 @@ export async function declaredSourceVerdict({ slug, error = null, read = directR
 const DECLARED_DNS = /\bupstreamDns:\s*\[([^\]]*)\]/;
 const DECLARED_DNS_ALL = new RegExp(DECLARED_DNS.source, "g");
 export const DNS_RESOLVER_FAILURES = Object.freeze(new Set(["ETIMEOUT", "ESERVFAIL", "ECONNREFUSED", "EREFUSED"]));
-// The public resolvers the DNS-sourced tool asks beside the host's own
-// (asn-info's fallback, src/tools/network-kit2.js; a test holds the two equal).
+// The public resolvers the DNS-sourced tools ask beside the host's own
+// (asn-info's fallback, src/tools/network-kit2.js, and the shared lookup,
+// src/tools/dns-resolve.js; a test holds the three equal).
 export const RUNNER_PUBLIC_RESOLVERS = Object.freeze(["8.8.8.8", "9.9.9.9", "1.1.1.1"]);
 export const DNS_READ_MS = 5_000;
 const DNS_QUERY_ERROR = /\bquery(A|Aaaa|Any|Caa|Cname|Mx|Naptr|Ns|Ptr|Soa|Srv|Txt) (E[A-Z]+) ([A-Za-z0-9_.-]{1,253})\b/;
