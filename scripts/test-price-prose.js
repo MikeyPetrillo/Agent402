@@ -284,7 +284,7 @@ for (const [name, html] of [["/reports", humanReportsPage("https://agent402.tool
   // skills/openclaw/agent402/SKILL.md and .cursor-plugin/plugin.json, both
   // public and both stale (2026-09-26). What is left out is named.
   const { execFileSync } = await import("node:child_process");
-  const NOT_SURFACES = [/^scripts\/(?!.*card.*\.js$)/, /^\.github\//, /^CLAUDE\.md$/, /(^|\/)CHANGELOG\.md$/, /(^|\/)package-lock\.json$/, /\.test\.js$|(^|\/)test[^/]*\.js$/];
+  const NOT_SURFACES = [/^scripts\/(?!.*card.*\.js$)/, /^\.github\//, /^CLAUDE\.md$/, /(^|\/)CHANGELOG(?:-archive)?\.md$/, /(^|\/)package-lock\.json$/, /\.test\.js$|(^|\/)test[^/]*\.js$/];
   const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
     .split("\0").filter((f) => f && /\.(?:js|mjs|md|json|toml|txt|ya?ml|html)$/.test(f) && !NOT_SURFACES.some((re) => re.test(f)));
   void walk;
@@ -537,7 +537,7 @@ for (const [name, html] of [["/reports", humanReportsPage("https://agent402.tool
   for (const line of wrongLines) ok(tierProse(line).wrong.length >= 1, `control: a wrong tier figure is reported (${line})`);
 
   // Every tracked markdown surface (release notes aside: they record the prices of their day) and the stdio package.
-  const NOT_TIER_SURFACES = [/(^|\/)CHANGELOG\.md$/, /^CLAUDE\.md$/, /^\.claude\//, /^scripts\//];
+  const NOT_TIER_SURFACES = [/(^|\/)CHANGELOG(?:-archive)?\.md$/, /^CLAUDE\.md$/, /^\.claude\//, /^scripts\//];
   const surfaces = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
     .split("\0").filter((f) => f && (/\.md$/.test(f) || f === "mcp/index.js") && !NOT_TIER_SURFACES.some((re) => re.test(f)));
   let quotes = 0;

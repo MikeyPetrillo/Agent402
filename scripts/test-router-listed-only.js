@@ -38,6 +38,7 @@ import { sellerListedOnly, hostOf, __digestForTests } from "../src/router-listed
 import { dispatchEligibility, DISPATCH_REASONS } from "../src/dispatch-eligibility.js";
 import { buildRouteExecuteTool } from "../src/tools/route-execute.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 
 let pass = 0;
 // Every public sentence about a listed-only seller, collected as the sections run and read in (f).
@@ -263,7 +264,7 @@ const PASSING = { routable: true, networks: ["eip155:8453", "solana:5eykt4UsFv8P
   const mod = readFileSync(new URL("../src/router-listed-only.js", import.meta.url), "utf8");
   ok(!REASON_WORDS.test(mod), `the module itself, comments included, gives no reason (${mod.match(REASON_WORDS)?.[0] || "none"})`);
   for (const file of ["../src/changelog.js", "../CHANGELOG.md"]) {
-    const text = readFileSync(new URL(file, import.meta.url), "utf8");
+    const text = file === "../CHANGELOG.md" ? readChangelogMd() : readFileSync(new URL(file, import.meta.url), "utf8");
     const at = text.indexOf("The router lists some outside sellers without buying from them");
     const entry = at < 0 ? "" : text.slice(at, at + 220).split(/",\n|\n\n|\n- |\n###/)[0];
     ok(at >= 0 && entry.includes("`listed_only`") && !REASON_WORDS.test(entry) && !text.includes(OLD_CODE), `${file.replace(/^\.\.\//, "")} states the listing-only fact and no reason`);

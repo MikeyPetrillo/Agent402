@@ -407,7 +407,7 @@ ok(/\?trial=1/.test(terms) && /\?trial=1/.test(privacy), "/terms and /privacy bo
   // referral exception (a /ref answer carries no receipt).
   {
     const { execFileSync } = await import("node:child_process");
-    const mdFiles = execFileSync("git", ["ls-files", "*.md"], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).split("\n").filter((f) => f && !f.startsWith(".claude/") && f !== "CHANGELOG.md");
+    const mdFiles = execFileSync("git", ["ls-files", "*.md"], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).split("\n").filter((f) => f && !f.startsWith(".claude/") && f !== "CHANGELOG.md" && f !== "CHANGELOG-archive.md");
     const unscoped = [];
     for (const f of mdFiles) {
       const paras = src(f).split(/\n\s*\n/).map((p) => p.replace(/\s+/g, " "));

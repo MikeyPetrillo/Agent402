@@ -15,6 +15,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { robotsForbids, __resetRobotsCacheForTest } from "../src/x402-index.js";
 import { parseRobots, robotsAllows } from "../src/tools/kit.js";
 import { indexSource } from "./lib/server-source.js";
+import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -203,7 +204,7 @@ const fetcher = (body) => async () => { hits++; if (body instanceof Error) throw
   // any group holds whatever another allows.
   const { readFileSync } = await import("node:fs");
   for (const f of ["src/crawler-page.js", "src/changelog.js", "CHANGELOG.md"]) {
-    const text = readFileSync(new URL(`../${f}`, import.meta.url), "utf8").replace(/\s+/g, " ");
+    const text = (f === "CHANGELOG.md" ? readChangelogMd() : readFileSync(new URL(`../${f}`, import.meta.url), "utf8")).replace(/\s+/g, " ");
     ok(!/a (<code>)?Disallow(<\/code>)? in any of them holds/.test(text), `${f}: no claim that a Disallow in any group holds whatever another allows`);
     ok(/longest rule that matches a path decides it/.test(text), `${f}: states the longest-match rule`);
   }

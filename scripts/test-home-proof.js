@@ -12,6 +12,7 @@ import { ledgerHomePage } from "../src/ledger-home.js";
 import { RAILS } from "../src/rails.js";
 import { bootServer } from "./lib/boot-server.js";
 import { timeOurs, bound } from "./lib/ours-clock.js";
+import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -125,7 +126,7 @@ const full = homeProofFigures({
   const { readFileSync } = await import("node:fs");
   const labels = full.map((f) => f.label.split(" · ")[0]);
   for (const file of ["CHANGELOG.md", "src/changelog.js"]) {
-    const text = readFileSync(new URL(`../${file}`, import.meta.url), "utf8").replace(/\s+/g, " ");
+    const text = (file === "CHANGELOG.md" ? readChangelogMd() : readFileSync(new URL(`../${file}`, import.meta.url), "utf8")).replace(/\s+/g, " ");
     const entry = (text.match(/home page hero shows ([^.]*)\./) || [])[1] || "";
     ok(entry && labels.every((l) => entry.includes(l)) && !/outside calls/.test(entry), `${file}: the hero entry names each figure by its label (${labels.join(", ")}): "${entry}"`);
   }

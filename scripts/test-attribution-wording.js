@@ -11,6 +11,7 @@
 //   node scripts/test-attribution-wording.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { readChangelogMd } from "./lib/changelog-md.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -26,14 +27,14 @@ const COMPANY_SPONSORS = /\b(Agent402|Havok Holdings(?: LLC)?|we)\s+(?:also\s+)?
 const nagerItems = CHANGELOG_ENTRIES.flatMap((e) => e.items).filter((i) => /Nager\.Date/.test(i));
 ok(nagerItems.length > 0, `the changelog credits Nager.Date (${nagerItems.length} item(s))`);
 ok(nagerItems.every((i) => !COMPANY_SPONSORS.test(i)), `no /changelog item says the company sponsors Nager.Date${nagerItems.filter((i) => COMPANY_SPONSORS.test(i)).map((i) => `\n    ${i.slice(0, 120)}`).join("")}`);
-const md = read("CHANGELOG.md").replace(/\n\s*/g, " ");
+const md = readChangelogMd().replace(/\n\s*/g, " ");
 const mdHits = md.split(/ - /).filter((s) => /Nager\.Date/.test(s) && COMPANY_SPONSORS.test(s));
 ok(mdHits.length === 0, `no CHANGELOG.md item says the company sponsors Nager.Date${mdHits.map((s) => `\n    ${s.slice(0, 120)}`).join("")}`);
 // README and every other tracked markdown file (wiki/, docs/, the package
 // READMEs) say the same: the sponsorship is held for this service.
 {
   const { execFileSync } = await import("node:child_process");
-  const files = execFileSync("git", ["ls-files", "*.md"], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).split("\n").filter((f) => f && f !== "CHANGELOG.md");
+  const files = execFileSync("git", ["ls-files", "*.md"], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).split("\n").filter((f) => f && f !== "CHANGELOG.md" && f !== "CHANGELOG-archive.md");
   const hits = files.filter((f) => COMPANY_SPONSORS.test(read(f).replace(/\n\s*/g, " ")));
   ok(files.includes("README.md") && hits.length === 0, `no markdown file says the company sponsors a source (${hits.join(", ") || `${files.length} files read`})`);
 }

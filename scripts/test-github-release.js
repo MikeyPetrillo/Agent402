@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { changelogSection, topChangelogVersion, releaseNotes, plan, NOTES_MAX } from "./github-release.js";
+import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../..");
 let pass = 0, fail = 0;
@@ -94,7 +95,8 @@ r = spawnSync(process.execPath, [join(ROOT, "scripts/github-release.js"), "--pla
 ok(r.status === 0 && !readFileSync(log, "utf8").includes("create"), "--plan writes nothing");
 
 // --- the tree ---
-const changelog = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
+// CHANGELOG.md first, then CHANGELOG-archive.md: the top version is CHANGELOG.md's.
+const changelog = readChangelogMd();
 ok(topChangelogVersion(changelog) === version, `CHANGELOG.md's top version is package.json's (${version}), so the release job has notes`);
 ok(changelogSection(changelog, version)?.body.length > 0, "the current version's section has entries");
 const heads = [...changelog.matchAll(/^## v(\d+)\.(\d+)\.(\d+)\b/gm)].map((m) => m.slice(1).map(Number));

@@ -46,9 +46,11 @@ It's also **the open x402 index**: a single integration gives a buyer three prim
 | [[Tool Catalog]] | What the 500+ tools are and how agents discover them |
 | [[Skill-Packs]] | 80+ multi-tool workflows - `prompts/list` → `prompts/get`, ready-to-run plans |
 | [[x402-Index-and-Router]] | The cross-seller index + Smart Order Router (cheapest healthy tool across the ecosystem) |
+| [[Calling the Router]] | The router's request forms and every field of its answer |
 | [[Seller Reputation|Seller-Reputation]] | Outside sellers' reputation from our own crawl and the router's own paid calls |
 | [[x402-Leaderboard]] | Public on-chain ranking of x402 sellers by Base USDC settled volume, served as the top N |
 | [[LLM Gateway (OpenAI /v1)|LLM-Gateway]] | OpenAI-compatible chat, embeddings, rerank, images, video and speech at `/v1` (plus the Anthropic Messages and OpenAI Responses wires) - flat chat tiers from $0.003 per call, a metered tier whose 402 quotes each request from its body, embeddings and rerank from $0.002, model-optional auto-routing, streaming, response caching; any OpenAI SDK adopts it by changing `base_url` |
+| [[LLM Gateway Models|LLM-Gateway-Models]] | Typed judgment, image and speech generation, the OpenClaw plugin and retired model ids |
 | [[LLM Proxy Gateway|LLM-Proxy]] | Three tiers of OpenAI inference via x402 - gpt-6-luna, gpt-6.1-sol, gpt-5.6-terra |
 | [[Image Generation Gateway|Image-Gen]] | Three tiers of GPT Image generation via x402 - text-to-image, no API key needed |
 | [[Text-to-Speech|TTS]] | Convert text to speech - three tiers, 10 voices, up to 6 formats depending on tier, pay per call |
@@ -61,6 +63,7 @@ It's also **the open x402 index**: a single integration gives a buyer three prim
 | [[Security Model]] | SSRF defense, PoW scoping, what's wallet-only and why |
 | [[Operations]] | CI pipeline, heartbeat watchdog, deploys, persistence |
 | [[Self-Hosting]] | Run Agent402 on your own infrastructure |
+| [[Self-Hosting Variables|Self-Hosting-Variables]] | The environment variables a self-hosted instance sets, with what each enables |
 | [[Configuration]] | Every setting the server reads: the generated reference and `.env.example` |
 | [[Troubleshooting]] | Boot refusals, a chain missing from the 402, a 503 from a tool that needs a key |
 | [[Upgrading]] | Moving a self-hosted server to a new version |

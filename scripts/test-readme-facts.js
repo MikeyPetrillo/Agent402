@@ -130,12 +130,12 @@ const orphans = readdirSync(join(ROOT, "wiki")).filter((f) => f.endsWith(".md") 
 ok(orphans.length === 0, `every wiki page is linked from the sidebar or Home${orphans.length ? ` (orphans: ${orphans.join(", ")})` : ""}`);
 
 // --- PAYMENT_NETWORKS example ---
-const sh = read("wiki/Self-Hosting.md");
+const sh = read("wiki/Self-Hosting-Variables.md");
 const row = sh.split("\n").find((l) => l.startsWith("| `PAYMENT_NETWORKS`")) || "";
 const example = (/e\.g\. `([a-z,]+)`/.exec(row) || [])[1] || "";
 const keys = RAILS.map(railKey);
 const missingNets = keys.filter((k) => !example.split(",").includes(k));
-ok(example && missingNets.length === 0, `Self-Hosting's PAYMENT_NETWORKS example names every rail (${keys.length})${missingNets.length ? `; missing ${missingNets.join(", ")}` : ""}`);
+ok(example && missingNets.length === 0, `Self-Hosting Variables' PAYMENT_NETWORKS example names every rail (${keys.length})${missingNets.length ? `; missing ${missingNets.join(", ")}` : ""}`);
 
 // --- configuration reference links ---
 const CONF = /docs\/configuration\.md/;

@@ -70,7 +70,7 @@ const NOT_SURFACES = [
   [/^scripts\/(?!.*card.*\.js$|build-fixtures\.js$)/, "tests and ops scripts quote the forbidden sentences as fixtures; card generators and the sample document builder ARE surfaces and stay in"],
   [/^\.github\/(?!ISSUE_TEMPLATE\/|workflows\/heartbeat\.yml$)/, "CI configuration, not copy; the issue forms and the heartbeat's issue bodies are read by people and stay in"],
   [/^CLAUDE\.md$/, "the rulebook quotes the forbidden sentences to forbid them"],
-  [/(^|\/)CHANGELOG\.md$/, "dated history records what shipped when, including the old wording"],
+  [/(^|\/)CHANGELOG(?:-archive)?\.md$/, "dated history records what shipped when, including the old wording"],
   [/(^|\/)package-lock\.json$|(^|\/)node_modules\//, "generated"],
   [/^facilitator\/test|\.test\.js$|(^|\/)test[^/]*\.js$/, "test fixtures"],
 ];
