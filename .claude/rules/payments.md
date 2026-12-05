@@ -1251,7 +1251,14 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   default) on every line but the default PAYMENT-REQUIRED (`scripts/test-challenge-size.js`), and on
   every line of the compact 402 (`scripts/test-402-real-clients.js`, which also has five real clients
   read the full-rail 402). The default PAYMENT-REQUIRED is never shortened: the Bazaar harvests its
-  accepts and extensions whole.
+  accepts and extensions whole. `scripts/test-402-header-budget.js` boots every rail and switch (the
+  three Lightning wires, card, sessions, offers, Gateway, upto) and holds every route's 402 header
+  block, read on the wire, to 16,384 less production's own bytes (1,100) less 512; Node's fetch reads
+  the largest. The MPP evm challenge's meta holds only the accept fields its request does not state
+  (`challengeMetaValue`, rebuilt by `acceptFromChallenge`), no MPP evm challenge is minted for a
+  Gateway batched accept, builder-code and payment-identifier carry `{ type: "object" }` as their
+  schema (mppx's codec drops the whole extensions map when one has none), and the loopback to our
+  own routes reads with a 256 KiB header limit (`src/loopback-dispatcher.js`).
 - **402 body mirror:** `src/payment-required-body.js` copies the decoded PAYMENT-REQUIRED object
   into the JSON body of every paywall 402 (header authoritative, header keys win, our fields
   kept); a refusal that explains itself (a `hint`, or a problem's `detail`) gets the offer and
