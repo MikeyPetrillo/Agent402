@@ -13,7 +13,12 @@
 // from the bytes (never from a declared type), one IHDR or one frame header
 // (src/tools/image-headers.js), and each side and the pixel count the header
 // declares inside the caller's caps, so a small file that declares a huge
-// canvas is refused before it reaches a decoder or a provider.
+// canvas is refused before it reaches a decoder or a provider. Before a URL
+// is read, its site's robots.txt is read (src/tools/robots-gate.js, the rule
+// /terms states): a path it disallows for our fetch token answers 403
+// robots_disallowed and the picture is never fetched. Every caller reads its
+// picture before its settle point and before any upstream call, so that
+// refusal is never charged.
 //
 // MCP: a tool's arguments are JSON, so a client can name a picture only by
 // value. Read here: an image content block ({ type: "image", data,
@@ -23,6 +28,7 @@
 // attachment scheme) is refused with what to send instead.
 import { createHash } from "node:crypto";
 import { safeFetch } from "./fetch-guard.js";
+import { assertRobotsAllow } from "./robots-gate.js";
 import { imageSize } from "./image-size.js";
 import { assertPngHeader, assertJpegHeader } from "./image-headers.js";
 
@@ -113,6 +119,7 @@ export async function readPicture(source, opts = {}) {
     return pictureFromBytes(Buffer.from(b64, b64.includes("-") || b64.includes("_") ? "base64url" : "base64"), opts);
   }
   if (typeof source?.url !== "string") throw bad(`${label} names no picture`);
+  await assertRobotsAllow(source.url);
   let buffer;
   try {
     ({ buffer } = await safeFetch(source.url, { binary: true, ...(Number(maxBytes) > 0 ? { maxBytes } : {}), timeoutMs, headers: { Accept: ACCEPT } }));

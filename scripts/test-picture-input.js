@@ -70,6 +70,14 @@ globalThis.fetch = async (url, init = {}) => {
   fetchSeen.push({ url: u, guarded: !!init.dispatcher });
   return realFetch(url, init.dispatcher ? { ...init, dispatcher: new Split(init.dispatcher) } : init);
 };
+// robots.txt (src/tools/robots-gate.js) is answered here: img.example.test
+// disallows /private/ for our fetch token, every other path and host is open.
+const { __test: robotsGate } = await import("../src/tools/robots-gate.js");
+const robotsSeen = [];
+robotsGate.setFetchRobots(async (robotsUrl) => {
+  robotsSeen.push(robotsUrl);
+  return new URL(robotsUrl).hostname === "img.example.test" ? "User-agent: Agent402-Fetch\nDisallow: /private/\n" : "";
+});
 const site = mock.get("https://img.example.test");
 const cdn = mock.get("https://cdn.example.test");
 let steer = () => undefined;
@@ -154,6 +162,18 @@ try {
   upstream.length = 0;
   { let e = null; try { await run({ prompt: "x", image: "https://img.example.test/gone.png" }); } catch (x) { e = x; } ok(e && e.statusCode >= 400 && e.statusCode < 500 && upstream.length === 0, `a URL that answers 404 is the caller's 4xx, nothing bought (${e?.statusCode})`); }
   await refused({ prompt: "x", image: `https://user:pw@img.example.test/a.png` }, 400, "user name or password", "a URL carrying credentials");
+
+  // ---- robots.txt: a disallowed path is refused before it is read ----
+  {
+    site.intercept({ path: "/private/photo.png" }).reply(200, LARGE, { headers: { "content-type": "image/png" } });
+    upstream.length = 0; fetchSeen.length = 0;
+    let e = null; try { await run({ prompt: "x", image: "https://img.example.test/private/photo.png" }); } catch (x) { e = x; }
+    ok(e?.statusCode === 403 && e.robotsDisallowed === true && e.robotsRule === "Disallow: /private/", `a path robots.txt disallows is the caller's 403 robots_disallowed (${e?.statusCode} ${String(e?.message).slice(0, 80)})`);
+    ok(upstream.length === 0 && !fetchSeen.some((f) => f.url.includes("/private/")), "the disallowed picture is never fetched and nothing is bought");
+    ok(robotsSeen.includes("https://img.example.test/robots.txt"), "the picture's own site's robots.txt was read");
+    let a = null; try { a = await P.pictureInput("https://img.example.test/private/photo.png", { label: '"image"', maxBytes: 6 * 1048576, minSide: 256, maxSide: 8192, maxPixels: 40_000_000 }); } catch (x) { a = x; }
+    ok(a?.statusCode === 403, "the shared picture input itself refuses it (every tool that reads a picture URL)");
+  }
 
   // ---- no key: nothing is fetched ----
   {

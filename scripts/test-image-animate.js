@@ -101,6 +101,10 @@ globalThis.fetch = async (url, init = {}) => {
   fetchSeen.push({ url: u, guarded: !!init.dispatcher });
   return realFetch(url, init.dispatcher ? { ...init, dispatcher: new Split(init.dispatcher) } : init);
 };
+// robots.txt (src/tools/robots-gate.js) is answered here: img.example.test
+// disallows /private/ for our fetch token, every other path and host is open.
+const { __test: robotsGate } = await import("../src/tools/robots-gate.js");
+robotsGate.setFetchRobots(async (robotsUrl) => (new URL(robotsUrl).hostname === "img.example.test" ? "User-agent: Agent402-Fetch\nDisallow: /private/\n" : ""));
 const site = mock.get("https://img.example.test");
 const cdn = mock.get("https://cdn.example.test");
 // Every name the guard resolves answers the public stand-in, except the ones a case steers.
@@ -186,6 +190,18 @@ try {
   await noSubmit({ prompt: "x", image: "https://img.example.test/bomb.png" }, 413, "over 6 MB", "a gzip body that decodes past the cap");
   site.intercept({ path: "/page" }).reply(200, "<html>not a picture</html>", { headers: { "content-type": "text/html" } });
   await noSubmit({ prompt: "x", image: "https://img.example.test/page" }, 400, "not a PNG or JPEG", "a URL that answers HTML");
+
+  // ---- robots.txt: a disallowed path is the caller's 403, never read, nothing submitted ----
+  {
+    const clip = IMAGES_FAST_TOOLS.find((t) => t.slug === "image-animate-clip");
+    for (const [slug, run] of [["image-animate", (i) => call(i)], ["image-animate-clip", (i) => runAsRouteCall(() => clip.handler(i, null))]]) {
+      site.intercept({ path: "/private/photo.png" }).reply(200, SQUARE, { headers: { "content-type": "image/png" } });
+      const seen = videoApi();
+      fetchSeen.length = 0;
+      let e = null; try { await run({ prompt: "x", image: "https://img.example.test/private/photo.png" }); } catch (x) { e = x; }
+      ok(e?.statusCode === 403 && e.robotsDisallowed === true && e.robotsRule === "Disallow: /private/" && seen.submits.length === 0 && !fetchSeen.some((f) => f.url.includes("/private/")), `${slug}: a path robots.txt disallows -> 403, the picture never fetched, nothing submitted (${e?.statusCode} ${String(e?.message).slice(0, 60)})`);
+    }
+  }
 
   // ---- refusals from the bytes, before anything decodes them ----
   await noSubmit({ prompt: "x", image: pngDeclaring(20_000, 20_000).toString("base64") }, 413, "declares 20000x20000", "a PNG header declaring 400 megapixels (pixel bomb)");

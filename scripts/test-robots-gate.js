@@ -174,6 +174,8 @@ ok(BROWSER_FETCH_MOBILE_UA.includes("Mobile Safari") && BROWSER_FETCH_MOBILE_UA.
 // 2. The caller path: every gated route, booted with a stubbed robots.txt
 // ---------------------------------------------------------------------------
 const BLOCKED = "https://robots-blocked.example/page";
+// The model-backed tools whose picture URL is read by src/tools/picture-input.js.
+const PICTURE_GATED = ["v1-images-edit", "image-animate", "image-animate-clip"];
 const OPEN = "https://robots-open.example/page";
 const srv = await bootServer({
   stores: "robots-gate",
@@ -215,8 +217,10 @@ try {
 
   // transcribe-long is listed only while its switch is on (src/tools/stt-kit.js
   // sttLongEnabled); it runs the same handler as transcribe.
-  const served = ROBOTS_GATED_SLUGS.filter((s) => opBySlug.has(s));
-  const missing = ROBOTS_GATED_SLUGS.filter((s) => !opBySlug.has(s));
+  // The picture tools need the gateway key and a cost row to reach their read,
+  // so they are driven in process below (2b), not on this keyless boot.
+  const served = ROBOTS_GATED_SLUGS.filter((s) => opBySlug.has(s) && !PICTURE_GATED.includes(s));
+  const missing = ROBOTS_GATED_SLUGS.filter((s) => !opBySlug.has(s) && !PICTURE_GATED.includes(s));
   ok(missing.every((s) => s === "transcribe-long"), `every gated tool is served on this boot (${missing.join(", ") || "none missing"})`);
   for (const slug of served) {
     const before = srv.log().length;
@@ -242,6 +246,46 @@ try {
 }
 
 // ---------------------------------------------------------------------------
+// 2b. The picture tools, in process: with a key and a cost row, a disallowed
+//     picture URL answers 403 robots_disallowed before the picture or the
+//     model upstream is fetched (so nothing reaches a settle point).
+// ---------------------------------------------------------------------------
+{
+  const { upstreamCosts, setUpstreamCostsForTest } = await import("../src/upstream-costs.js");
+  const { IMAGES_FAST_TOOLS, ANIMATE_COST_KEY } = await import("../src/tools/llm-images-fast-kit.js");
+  const { runAsRouteCall } = await import("../src/not-charged.js");
+  if (!upstreamCosts().media?.[ANIMATE_COST_KEY]) {
+    const { standInCosts, catalogStandInRows } = await import("./lib/stand-in-costs.js");
+    setUpstreamCostsForTest(standInCosts(await catalogStandInRows()));
+  }
+  const keyBefore = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "test-key";
+  const realFetch = globalThis.fetch;
+  const fetched = [];
+  globalThis.fetch = async (url) => { fetched.push(String(url)); throw new TypeError("fetch failed"); };
+  __test.clear();
+  __test.setFetchRobots(async (robotsUrl) => (new URL(robotsUrl).hostname === "robots-blocked.example" ? "User-agent: Agent402-Fetch\nDisallow: /\n" : ""));
+  try {
+    for (const slug of PICTURE_GATED) {
+      const tool = IMAGES_FAST_TOOLS.find((t) => t.slug === slug);
+      ok(tool && ROBOTS_GATED_SLUGS.includes(slug), `${slug}: listed as gated and defined`);
+      if (!tool) continue;
+      const input = { ...tool.discovery.input, image: "https://robots-blocked.example/photo.png" };
+      fetched.length = 0;
+      let e = null;
+      try { await runAsRouteCall(() => tool.handler(input, null)); } catch (x) { e = x; }
+      const fields = e ? toolErrorFields(e) : {};
+      ok(e?.statusCode === 403 && fields.reason === "robots_disallowed" && fields.rule === "Disallow: /", `${slug}: a disallowed picture URL answers 403 robots_disallowed (${e?.statusCode} ${fields.reason || String(e?.message).slice(0, 80)})`);
+      ok(fetched.length === 0, `${slug}: neither the picture nor the model upstream is fetched (${fetched.join(", ") || "none"})`);
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    if (keyBefore === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = keyBefore;
+    __test.clear();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 3. Retention, by reading the code
 // ---------------------------------------------------------------------------
 ok(Array.isArray(ROBOTS_GATED_SLUGS) && ROBOTS_GATED_SLUGS.length > 0, `the gated list is published (${ROBOTS_GATED_SLUGS.length} tools)`);
@@ -253,7 +297,7 @@ ok(true, "no gated tool is in the shared response cache (src/cache.js CACHEABLE_
 const GATED_MODULES = [
   "src/tools/extract.js", "src/tools/pdf.js", "src/tools/pdf-kit.js", "src/tools/pdf-summarize-kit.js", "src/tools/summarize-kit.js", "src/tools/render.js", "src/tools/render-static.js",
   "src/tools/page-change-kit.js", "src/tools/media-kit.js", "src/tools/ocr-kit.js", "src/tools/image-kit.js", "src/tools/stt-kit.js",
-  "src/tools/browser-measure-kit.js", "src/tools/page-images.js", "src/tools/image-describe-kit.js", "src/tools/crawl-kit.js", "src/tools/enrich-kit.js", "src/tools/robots-gate.js",
+  "src/tools/browser-measure-kit.js", "src/tools/page-images.js", "src/tools/image-describe-kit.js", "src/tools/crawl-kit.js", "src/tools/enrich-kit.js", "src/tools/robots-gate.js", "src/tools/picture-input.js",
 ];
 const STORE_IMPORT = /from\s+"[./]*(?:cache|state-db|json-document|lazy-redis|journal|ledger-journal)\.js"|from\s+"redis"|\bwriteFileSync\b|\bwriteFile\(|\bappendFile|\bcreateWriteStream\b/;
 for (const f of GATED_MODULES) {
