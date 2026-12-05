@@ -1282,6 +1282,10 @@ assertWorkerConfig();
 // is known to everything below (src/early-listener.js).
 const EARLY_LISTENER = wantsEarlyListener(process.env) ? await bindEarlyListener() : null;
 const BASE_URL = process.env.BASE_URL || `http://127.0.0.1:${EARLY_LISTENER ? EARLY_LISTENER.address().port : PORT}`;
+// This server's own host and origin, lowercased ("" when BASE_URL is not a URL): the
+// canonical-host redirect and the router's never-buy-from-ourselves filters read them.
+const CANONICAL_HOST = (() => { try { return new URL(BASE_URL).host.toLowerCase(); } catch { return ""; } })();
+const CANONICAL_ORIGIN = (() => { try { return new URL(BASE_URL).origin.toLowerCase(); } catch { return ""; } })();
 // render's read (src/tools/render-static.js): the served HTML when it carries
 // the page's content, else headless Chromium, on the secretless browser worker
 // when one is configured (F02/F04) and in-process otherwise. The URL's
@@ -2137,7 +2141,6 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
   };
   // F4: never route to ourselves (paying our own endpoint over x402 = fee loss
   // / accidental self-recursion) — exclude our own host from candidates.
-  const ourHost = (() => { try { return new URL(BASE_URL).host.toLowerCase(); } catch { return ""; } })();
   let candidates;
   // Proven-payTo evidence is an x402/Base construct (advertised payTo vs the
   // address that actually received USDC on Base). It is EMPTY for the Tempo
@@ -2154,7 +2157,6 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
     // enforced at pay time by tempo-buyer.js, since the recipient is only
     // known from the live 402.
     const { tempoCatalog, rankTempoResources } = await import("./tempo-sellers.js");
-    const ourOrigin = (() => { try { return new URL(BASE_URL).origin.toLowerCase(); } catch { return ""; } })();
     // Up-front gate from the MPP leaderboard when it is fresh: only recipients
     // the chain shows being paid at or above the floor (and offering
     // tempo/charge) are candidates, ranked lexically then by settled. A stale
@@ -2163,7 +2165,7 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
     const provenByRecipient = !lb.stale && lb.rows.length
       ? new Map(lb.rows.map((row) => [row.recipient, { transfers: row.transfers, routable: !!row.routable }]))
       : null;
-    candidates = rankTempoResources(tempoCatalog(), task, { capUsd: cap, excludeOrigin: ourOrigin, provenByRecipient })
+    candidates = rankTempoResources(tempoCatalog(), task, { capUsd: cap, excludeOrigin: CANONICAL_ORIGIN, provenByRecipient })
       .slice(0, 5)
       // Dynamic-priced sellers carry no price: the live-probe loop below
       // reads it from the real tempo/charge challenge (src/sor-candidates.js).
@@ -2187,10 +2189,9 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
     // reason catalog_warming) and route-execute refuses uncharged with a
     // retry, instead of spending the whole budget and answering 504.
     const { algorandCatalogWithin, algorandRouterCandidates } = await import("./algorand-sellers.js");
-    const ourOrigin = (() => { try { return new URL(BASE_URL).origin.toLowerCase(); } catch { return ""; } })();
     const catalog = await algorandCatalogWithin(catalogWaitMs);
     if (catalog.warming) gateDrops.byReason.catalog_warming = 1;
-    const algo = algorandRouterCandidates(catalog.resources, task, { capUsd: cap, minVerifs: SOR_MIN_SETTLED_TX, excludeOrigin: ourOrigin, network: PAY_NETWORKS.algorand, limit: 5 });
+    const algo = algorandRouterCandidates(catalog.resources, task, { capUsd: cap, minVerifs: SOR_MIN_SETTLED_TX, excludeOrigin: CANONICAL_ORIGIN, network: PAY_NETWORKS.algorand, limit: 5 });
     candidates = algo.candidates;
     for (const [why, n] of Object.entries(algo.dropped)) {
       gateDrops.total += n;
@@ -2215,7 +2216,7 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
       .filter((r) => r.seller && r.url && r.priceUsd > 0 && r.priceUsd <= cap && Array.isArray(r.networks)
         && r.networks.some((n) => SOLANA_NETWORK_LABELS.has(String(n || "").toLowerCase())))
       .filter((r) => !r.urlTemplate)
-      .filter((r) => urlHostOf(r.url) && urlHostOf(r.url) !== ourHost)
+      .filter((r) => urlHostOf(r.url) && urlHostOf(r.url) !== CANONICAL_HOST)
       .filter((r) => !onlyUrl || sameUrl(r.url))
       .slice(0, 5)
       .map((r) => ({ ...r, networks: r.networks, wire: "x402" }));
@@ -2240,7 +2241,7 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
       // risk for nothing. /api/route still SHOWS these rows, flagged
       // `urlTemplate`, because an agent that knows the parameter can use them.
       .filter((r) => !r.urlTemplate)
-      .filter((r) => urlHostOf(r.url) && urlHostOf(r.url) !== ourHost)
+      .filter((r) => urlHostOf(r.url) && urlHostOf(r.url) !== CANONICAL_HOST)
       .filter((r) => !onlyUrl || sameUrl(r.url))
       .map((r) => ({ ...r, settled: ev.settled.get(norm(r.seller)) || 0, payers: ev.payers.get(norm(r.seller)), binding: ev.binding.get(norm(r.seller)) || null }))
       // Count AND breadth. One implementation, shared with the test, so the
@@ -2670,7 +2671,6 @@ async function diagnoseExternalSeller(task, { cap }) {
   // The resolver's own evidence object, so the diagnosis cannot disagree with
   // the decision it explains.
   const { settled: settledByOrigin, payers: payersByOrigin } = dispatchEvidence();
-  const ourHost = (() => { try { return new URL(BASE_URL).host.toLowerCase(); } catch { return ""; } })();
   const { probePublicUrl } = await import("./tools/fetch-guard.js");
   const rows = [];
   for (const r of (results || []).slice(0, 12)) {
@@ -2678,7 +2678,7 @@ async function diagnoseExternalSeller(task, { cap }) {
     const payers = payersByOrigin.get(norm(r.seller));
     const withinCap = r.priceUsd > 0 && r.priceUsd <= cap;
     const hasBase = Array.isArray(r.networks) && r.networks.includes("eip155:8453");
-    const isSelf = !urlHostOf(r.url) || urlHostOf(r.url) === ourHost;
+    const isSelf = !urlHostOf(r.url) || urlHostOf(r.url) === CANONICAL_HOST;
     // undefined payers = no breadth evidence, which passes; a KNOWN count below
     // the floor is a refusal. The diagnostic must distinguish the two or an
     // operator cannot tell "we have no data" from "this seller looks manufactured".
@@ -3652,7 +3652,6 @@ function CATALOG_BY_SLUG_FOR_REFUSALS() {
   if (!catalogBySlugForRefusals) { catalogBySlugForRefusals = new Map(); for (const d of Object.values(CATALOG)) if (d?.slug && !catalogBySlugForRefusals.has(d.slug)) catalogBySlugForRefusals.set(d.slug, d); }
   return catalogBySlugForRefusals;
 }
-const CANONICAL_HOST = (() => { try { return new URL(BASE_URL).host.toLowerCase(); } catch { return ""; } })();
 app.use((req, res, next) => {
   const host = String(req.hostname || "").toLowerCase();
   if (CANONICAL_HOST && host === `www.${CANONICAL_HOST}` && !req.headers["payment-signature"] && !req.headers["x-payment"] && !req.__paymentHeaderAsSent && !req.headers.authorization) {
