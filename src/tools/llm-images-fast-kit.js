@@ -267,16 +267,16 @@ export function videoLinkWorstUsd(link, { seconds = VIDEOS_DURATION_SECONDS, aud
   }
   return Math.round((rate * seconds + image) * 1e6) / 1e6;
 }
-/** The links that may serve this clip, in order: each makes the length, has
- *  its rows, and costs at most the margin share of the clip's price. A named
- *  `model` goes first. */
+/** The links that may serve this clip, in order: each makes the length and
+ *  the shape and has its rows. A named `model` goes first. Each row is held
+ *  inside the margin share of every clip it prices by the rate checks
+ *  (scripts/test-video-options.js) and to the live listing by the live guard
+ *  (scripts/test-gateway-model-ids.js), as the image links are. */
 export function videoLinksFor({ seconds = VIDEOS_DURATION_SECONDS, audio = false, firstFrame = false, model = null, aspect = null } = {}) {
-  const price = videoPriceUsd(seconds, audio);
   const order = model ? [...VIDEO_LINKS.filter((l) => l.model === model), ...VIDEO_LINKS.filter((l) => l.model !== model)] : [...VIDEO_LINKS];
   return order.filter((l) => {
     if (aspect && !l.aspects.includes(aspect)) return false;
-    const worst = videoLinkWorstUsd(l, { seconds, audio, firstFrame });
-    return worst != null && withinMargin(price, worst);
+    return videoLinkWorstUsd(l, { seconds, audio, firstFrame }) != null;
   });
 }
 /** The shape of a clip made from a picture of width x height: the one the

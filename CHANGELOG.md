@@ -19,6 +19,13 @@ Tools:
 - Both video routes have a second model, Grok Imagine Video 1.5 Lite, tried
   only when the first refused the request before making anything, and the one
   that makes 5, 7, 9 and 10 seconds.
+- `POST /api/image-animate` keeps the picture's shape: 16:9 or 9:16 on either
+  model, and 1:1, 4:3, 3:4, 3:2 or 2:3 on the second; a picture of another
+  shape gets the nearest one, named in `aspect_note`.
+  `POST /v1/videos/generations` takes the same shapes in `aspect_ratio`.
+- `POST /api/image-animate` reads its picture the way the image edit route
+  does: an https URL, base64 or a data: URL, and on the connector an image
+  content block or resource.
 
 ### 2026-12-05 (Pictures by URL)
 Tools:

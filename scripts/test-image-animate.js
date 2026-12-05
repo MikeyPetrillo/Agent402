@@ -133,11 +133,12 @@ try {
   // ---- base64 input, the request the provider gets ----
   {
     const seen = videoApi();
-    const out = await call({ prompt: "  the square rises  ", image: SQUARE.toString("base64") });
+    // A 16:9 clip is asked for, so the first model makes it (a square clip is the second model's: scripts/test-video-options.js).
+    const out = await call({ prompt: "  the square rises  ", image: SQUARE.toString("base64"), aspect_ratio: "16:9" });
     const b = seen.submits[0];
     ok(seen.submits.length === 1 && b.model === VIDEOS_MODEL && b.duration === 4 && b.resolution === "720p" && b.generate_audio === false && b.prompt === "the square rises", "submit: the locked clip on the video model, the prompt trimmed");
     ok(Array.isArray(b.frame_images) && b.frame_images.length === 1 && b.frame_images[0].frame_type === "first_frame" && b.frame_images[0].image_url.url === `data:image/png;base64,${SQUARE.toString("base64")}` && b.input_references === undefined, "the picture rides as the first frame, a data URL of the bytes read");
-    ok(b.aspect_ratio === "16:9" && out.data[0].aspect_ratio === "16:9", "a square picture gets 16:9");
+    ok(b.aspect_ratio === "16:9" && out.data[0].aspect_ratio === "16:9" && out.aspect_note === undefined, "the shape asked for is the shape made, with no note");
     ok(out.model === VIDEOS_MODEL && out.data[0].b64_json === MP4.toString("base64") && out.data[0].media_type === "video/mp4" && out.data[0].duration_seconds === 4 && out.data[0].resolution === "720p", "answer: the text-to-video route's shape, the clip inline");
     ok(!JSON.stringify(out).includes("anim1") && out.usage.cost === undefined, "no job id and no upstream cost in the answer");
   }

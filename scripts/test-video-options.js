@@ -4,9 +4,9 @@
 //     first model, 4 s, silent, quoted at the list price;
 //   - `seconds` and `audio` are read and refused as documented, and the quote
 //     is per second at the silent or the sound rate, read from the body;
-//   - a model serves only the lengths it makes, only with its rows in the
-//     private table, and only inside the margin share of the clip's price;
-//     no model left is a 503 before any upstream call;
+//   - a model serves only the lengths and shapes it makes and only with its
+//     rows in the private table; no model left is a 503 before any upstream
+//     call;
 //   - the second model is tried only when the first billed nothing (a submit
 //     4xx other than key, balance or limit), never after a 5xx, a network
 //     error or a failed job;
@@ -111,8 +111,6 @@ videoTable({ drop: [videoRateKey(GROK, false), videoRateKey(GROK, true), videoIm
 ok(JSON.stringify(models({})) === JSON.stringify([VEO]) && models({ seconds: 6 }).length === 0 && models({ audio: true }).length === 0, "without the option rows: the default clip on the first model as before, and no other option");
 videoTable({ drop: [videoImageKey(GROK)] });
 ok(JSON.stringify(models({ firstFrame: true })) === JSON.stringify([VEO]) && JSON.stringify(models({})) === JSON.stringify([VEO, GROK]), "without its picture row the second model makes no clip from a picture");
-videoTable({ over: { [videoRateKey(GROK, true)]: { perSecondUsd: VIDEOS_AUDIO_PER_SECOND_USD * MARGIN * 1.01 } } });
-ok(JSON.stringify(models({ seconds: 6, audio: true })) === JSON.stringify([VEO]) && models({ seconds: 5, audio: true }).length === 0, "a model whose cost is over the margin share of the clip's price is not used");
 ok(videoLinkWorstUsd(VIDEO_LINKS[0], { seconds: 5 }) === null, "a length the model does not make has no bound");
 videoTable();
 

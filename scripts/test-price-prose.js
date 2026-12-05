@@ -446,7 +446,8 @@ for (const [name, html] of [["/reports", humanReportsPage("https://agent402.tool
     "POST /v1/videos/generations": { slug: "v1-videos", price: "$0.207", category: "llm" },
   };
   const llms = llmsFullTxt("https://agent402.tools", odd);
-  for (const [route, def] of Object.entries(odd)) ok(llms.includes(`\`${route}\` (${def.price},`), `llms-full.txt states the catalog price beside ${route} (${def.price})`);
+  // The video route is quoted per request from its list price (its length and sound), so it reads "from".
+  for (const [route, def] of Object.entries(odd)) { const from = def.slug === "v1-videos" ? "from " : ""; ok(llms.includes(`\`${route}\` (${from}${def.price},`), `llms-full.txt states the catalog price beside ${route} (${from}${def.price})`); }
   ok(!/\$0\.08, flagship|\$0\.20, one silent/.test(llms), "the typed media prices cannot come back");
   ok(/^\$\d/.test(TYPICAL_PRICE_RANGE.text) && TYPICAL_PRICE_RANGE.text === `$${TYPICAL_PRICE_RANGE.minUsd} to $${TYPICAL_PRICE_RANGE.maxUsd}`, `the band's text is its bounds (${TYPICAL_PRICE_RANGE.text})`);
   ok(typicalPriceShare(["$0.001", "$0.004", "$0.02", "$0.50", "quoted", 0.3]) === 0.6, "control: the share counts priced tools inside the band and skips a quoted price");
