@@ -590,3 +590,8 @@ refuses, caps or reroutes a call.
 `FUNDING_WATCH_ADDRESSES` (Railway; unset = off; `src/funding-watch.js`) adds wallets the server does not
 spend from (the scheduled paid checks' wallets) to that runway, read by public address only: a comma list
 of `label:chain:address:lineUsd` (chain `base` or `tempo`). No key for a watched wallet is ever set on the server.
+`ANSWER_PRICE_FLOOR_USD` (unset = the list price; `src/tools/search.js`) is the web answer route's price floor,
+read at boot: a floor above the list price raises the catalog price to it (then regenerate the pack prices,
+`scripts/pack-prices.js`, for packs that call it). It is set from the per-call usage record
+(`src/answer-usage.js`: requests, searches, tokens and the call's total, never buyer content), read with a
+suggested floor as `upstreamCalls.brave.answerFloor` on `/__operator/stats`.

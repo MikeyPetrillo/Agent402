@@ -537,7 +537,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (49 scripts, one process each)
+# @step 2: Offline suites (50 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -584,6 +584,8 @@ t node scripts/test-ci-key-exposure.js
 t node scripts/test-upstream-budgets.js
 # Per-caller call counts by UTC day for the on-chain data provider: labels, a deploy adds to the stored day, seven days of history
 t node scripts/test-upstream-call-days.js
+# Web answer usage record (figures only, kept across a restart) and its boot-time price floor (offline)
+t node scripts/test-answer-usage.js
 t node scripts/test-upstream-hard-caps.js
 # /api/gateway-status is public: verdicts only, never limits or balances
 t node scripts/test-gateway-status-privacy.js
