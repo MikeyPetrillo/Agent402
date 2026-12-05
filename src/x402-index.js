@@ -5675,6 +5675,12 @@ const QUOTE_DRIFT_FACTOR = Number(process.env.QUOTE_DRIFT_FACTOR) || 2;
  *  quote counts as stale once, so pre-existing rows get one refresh. Budgeted
  *  and backed-off like every other probe. */
 const QUOTE_MAX_AGE_MS = LIVE_QUOTE_MAX_AGE_MS; // src/crawl-cadence.js (QUOTE_MAX_AGE_MS)
+/** Is a per-request row's quote due for a read: stale or missing, or asked
+ *  for now (a re-registration)? False for every other row. */
+export function perRequestQuoteDue(t, askedNow = false, now = Date.now()) {
+  if (!isPricedPerRequest(t)) return false;
+  return askedNow || !isPricedAboveZero(t.price) || quoteIsStale(t, now);
+}
 export function quoteIsStale(t, now = Date.now()) {
   if (t?.quoteSource !== "live-402") return false;
   if (!isPricedAboveZero(t?.price)) return false;
@@ -6169,7 +6175,12 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
   // own read. Ranked level with the snapshot rows, a cap's worth of those
   // ahead in array order took every crawl's probes and that read never came.
   // Rows with an age still go last, as before.
-  const readRank = (t) => (t.quoteObservedAt ? 2 : stampIsOwn(t) ? 1 : 0);
+  // A route the seller prices per request (PRICING_PER_REQUEST) has no price
+  // but its latest quote, which always carries a stamp: ranked with the stamp
+  // rows it waited behind every unread row on its seller and was cut by the
+  // cap or the registration's deadline, so its quote aged for good. A due one
+  // (its quote stale or missing, or a re-registration) goes with the unread rows.
+  const readRank = (t) => (perRequestQuoteDue(t, ignoreBudget) ? 0 : t.quoteObservedAt ? 2 : stampIsOwn(t) ? 1 : 0);
   const repriceCap = Number(process.env.REPRICE_MAX_PER_CALL || "120");
   let cap = ignoreBudget ? repriceCap : Math.min(quoteProbeCapFor(tools), liveQuoteBudget);
   // A caller-supplied ceiling (the re-registration's per-origin hourly
@@ -6458,6 +6469,15 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
       // sibling's own.
       sibling.networksVerifiedAt = Date.now();
       sibling.networksVerifiedMethod = answered;
+      // A route priced per request: the read is the route's latest quote, so
+      // it is stamped as one on the sibling, and on the stated row of the same
+      // route (whose price is that route's quote too). Without the stamp the
+      // per-request rows kept the time of a quote read weeks before.
+      for (const row of [sibling, tool]) {
+        if (!isPricedPerRequest(row)) continue;
+        if (row === tool) adoptLivePrice(tool, learned.price, originUrl);
+        if (priceToMicroUsd(row.price) === priceToMicroUsd(learned.price)) { row.quoteSource = "live-402"; row.quoteObservedAt = Date.now(); }
+      }
       if (statedRefused) {
         dropped.add(tool);
         console.log(`[x402-index] live-402: ${originUrl}${tool.route} refuses ${own} and answers ${answered}; the seller declares both, dropping the ${own} row (sibling kept; ${own} answered ${answersByMethod[own].join(",")})`);
