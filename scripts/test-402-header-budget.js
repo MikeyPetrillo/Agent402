@@ -105,7 +105,10 @@ const rig = await bootPaidWires({ label: "402-header-budget", env: {
   X_BEARER_TOKEN: "placeholder", NEYNAR_API_KEY: "placeholder", TYPESAFE_API_KEY: "placeholder", BRAVE_API_KEY: "placeholder", RUGCHECK_TOOLS: "on", OPENROUTER_TTS_ENABLED: "true",
   TEMPO_CURRENCY: "usdc,pathusd",
   STRIPE_SECRET_KEY: "sk_test_header_budget_placeholder", STRIPE_PROFILE_ID: "profile_header_budget",
-  TEMPO_SESSION_OPERATOR_KEY: generatePrivateKey(), MPP_SESSION_STORE: "memory",
+  // MPP sessions offered as production runs them after this release: an
+  // operator key and no MPP_SESSION_SLUGS allowlist (pinned empty, so a shell
+  // that sets one cannot narrow the routes measured).
+  TEMPO_SESSION_OPERATOR_KEY: generatePrivateKey(), MPP_SESSION_STORE: "memory", MPP_SESSION_SLUGS: "",
   OFFER_SIGNING_KEY: pem(generateKeyPairSync("ed25519").privateKey), OFFER_SIGNING_KEY_ID: "o1-header-budget",
   // The three Lightning wires on a test wallet held in memory; the sweep below
   // asks for one invoice per GET route, so the per-address mint pace is raised.
@@ -167,22 +170,23 @@ try {
       const e = queue.shift();
       const r = await rawRead(e.path, e.method).catch(() => null);
       if (!r || r.status !== 402 || !r.headers["payment-required"]) continue;
-      rows.push({ slug: e.slug, path: e.path, method: e.method, bytes: r.bytes });
+      const row = { slug: e.slug, path: e.path, method: e.method, bytes: r.bytes, session: false, lightning: 0 };
+      rows.push(row);
       let pr = null;
       try { pr = JSON.parse(Buffer.from(r.headers["payment-required"], "base64").toString("utf8")); } catch { /* counted as missing below */ }
       for (const a of pr?.accepts || []) {
         networks.add(a.network);
-        if (String(a.network).startsWith("lnbtc:")) seen.lnbtc++;
+        if (String(a.network).startsWith("lnbtc:")) { seen.lnbtc++; row.lightning++; }
         if (a.extra?.name === "GatewayWalletBatched") seen.gateway++;
         if (a.scheme === "upto") seen.upto++;
       }
       const www = r.headers["www-authenticate"] || "";
-      if (/^L402 |, L402 /.test(www)) seen.l402++;
+      if (/^L402 |, L402 /.test(www)) { seen.l402++; row.lightning++; }
       let list = [];
       try { list = Challenge.deserializeList(www.replace(/^L402 [^,]*, [^,]*(, |$)/, "")); } catch { list = []; }
       for (const c of list) {
-        if (c.method === "lightning") seen.mppLightning++;
-        if (c.method === "tempo" && c.intent === "session") seen.session++;
+        if (c.method === "lightning") { seen.mppLightning++; row.lightning++; }
+        if (c.method === "tempo" && c.intent === "session") { seen.session++; row.session = true; }
         else if (c.method === "tempo") seen.tempo++;
         if (c.method === "evm") seen.evm++;
         if (c.method === "stripe") seen.card++;
@@ -199,6 +203,11 @@ try {
   ok(seen.gateway > 0 && seen.upto > 0, `the Gateway batched and upto accepts are on (${seen.gateway}, ${seen.upto})`);
   rows.sort((a, b) => b.bytes - a.bytes);
   const largest = rows[0];
+  // With no allowlist, sessions are offered on every eligible route, not a
+  // named few, and the largest 402 is measured with a session challenge and
+  // all three Lightning wires on it.
+  ok(rows.filter((r) => r.session).length > 100, `MPP sessions are offered with no allowlist (${rows.filter((r) => r.session).length} of ${rows.length} routes)`);
+  ok(largest.session && largest.lightning >= 3, `the largest 402 (${largest.slug}) carries a session challenge and every Lightning wire (session ${largest.session}, Lightning ${largest.lightning})`);
   const body = await (await fetch(`${rig.url}${largest.path}`, { method: largest.method, headers: { "content-type": "application/json" }, ...(largest.method === "POST" ? { body: "{}" } : {}) })).json().catch(() => ({}));
   ok(Boolean(body[OFFER_BODY_FIELD]), "the 402 body carries the signed offer");
 
