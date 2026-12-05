@@ -112,8 +112,12 @@ try {
   ok(JSON.stringify(wk.mpp?.order) === JSON.stringify(["tempo", "evm"]), `/.well-known/x402 mpp.order is the 402's order (got ${JSON.stringify(wk.mpp?.order)})`);
   ok(wk.mpp?.tempo?.currencies?.map((c) => c.label).join(",") === "USDC.e,PathUSD" && wk.mpp?.evm?.rails?.map((r) => r.chain).join(",") === "Base,Celo", "/.well-known/x402 names the same currencies and chains");
   const llms = await (await fetch(`${B}/llms.txt`)).text();
-  const prose = mppMethodsProse();
-  ok(prose && llms.includes(prose), "/llms.txt carries the same method sentence the helper derives");
+  const llmsFull = await (await fetch(`${B}/llms-full.txt`)).text();
+  const prose = mppMethodsProse(), short = mppMethodsProse({ short: true });
+  ok(short && llms.includes(short), "/llms.txt carries the same method sentence the helper derives (its short form)");
+  ok(prose && llmsFull.includes(prose), "/llms-full.txt carries the same method sentence the helper derives");
+  const order = (t) => [...t.matchAll(/`(\w+)` charge/g)].map((m) => m[1]).join(",");
+  ok(order(short) === order(prose) && order(prose).length > 0, `the short form names the same methods in the same order (${order(short)})`);
 } finally {
   proc.kill("SIGKILL");
 }
