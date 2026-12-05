@@ -105,7 +105,8 @@ async function readPicture({ field, value }) {
   let buffer, format;
   if (/^https?:\/\//i.test(v)) {
     await steps.robots(v);
-    ({ buffer } = await steps.fetch(v, { binary: true, maxBytes: IMAGE_MAX_BYTES, timeoutMs: FETCH_MS, headers: { Accept: "image/jpeg,image/png,image/webp,image/gif;q=0.8" } }));
+    // Each redirect hop's own robots.txt decides before the hop is sent.
+    ({ buffer } = await steps.fetch(v, { binary: true, maxBytes: IMAGE_MAX_BYTES, timeoutMs: FETCH_MS, headers: { Accept: "image/jpeg,image/png,image/webp,image/gif;q=0.8" }, beforeRedirect: (next) => steps.robots(next) }));
     format = sniffImageFormat(buffer);
     if (!FORMATS.includes(format)) throw bad("The URL did not answer a PNG, JPEG, WebP or GIF image", 415);
     const d = inlineImageDimensions(buffer, format);
@@ -230,7 +231,7 @@ export const IMAGE_DESCRIBE_TOOLS = [
     fromInput: { question: "Is there a refrigerator in this kitchen?", imageUrl: `${SITE}/sample-kitchen.png` },
     modelBacked: true,
     description:
-      `Image understanding: ask one question about a photo or picture, or about up to ${MAX_IMAGES_PER_CALL} at once, and get an answer for each: what is in this photo, is there a dishwasher in this picture, what color is the door. Each result carries answer, confidence (high, medium or low, the model's own word) and a short reason; "${CANT_TELL}" is an answer when the picture does not show enough. For a yes or no question, overall combines the pictures. Send imageUrl, imageUrls or image (base64); PNG, JPEG, WebP or GIF up to ${IMAGE_MAX_BYTES / 1048576} MB. It never identifies a person. ${PRICE} per image, quoted in the 402. An image that failed is named in its result; upto and credits payments cover only the images answered. ${SETTLE_FIRST_SENTENCE} Model-backed: answers can be wrong. To read printed text use image-ocr; to list a page's photos use page-images.`,
+      `Image understanding: ask one question about a photo or picture, or about up to ${MAX_IMAGES_PER_CALL} at once, and get an answer for each: what is in this photo, is there a dishwasher in this picture, what color is the door. Each result carries answer, confidence (high, medium or low, the model's own word) and a short reason; "${CANT_TELL}" is an answer when the picture does not show enough. For a yes or no question, overall combines the pictures. Send imageUrl, imageUrls or image (base64); PNG, JPEG, WebP or GIF up to ${IMAGE_MAX_BYTES / 1048576} MB. It is told never to identify a person, and an answer it flags as naming one is withheld. ${PRICE} per image, quoted in the 402. An image that failed is named in its result; upto and credits payments cover only the images answered. ${SETTLE_FIRST_SENTENCE} Model-backed: answers can be wrong. To read printed text use image-ocr; to list a page's photos use page-images.`,
     tags: ["vision", "image-understanding", "photo", "picture", "describe", "visual-question-answering", "image-analysis", "ai"],
     discovery: {
       bodyType: "json",

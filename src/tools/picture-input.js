@@ -122,7 +122,8 @@ export async function readPicture(source, opts = {}) {
   await assertRobotsAllow(source.url);
   let buffer;
   try {
-    ({ buffer } = await safeFetch(source.url, { binary: true, ...(Number(maxBytes) > 0 ? { maxBytes } : {}), timeoutMs, headers: { Accept: ACCEPT } }));
+    // A redirect hop is sent only when its own robots.txt allows it.
+    ({ buffer } = await safeFetch(source.url, { binary: true, ...(Number(maxBytes) > 0 ? { maxBytes } : {}), timeoutMs, headers: { Accept: ACCEPT }, beforeRedirect: (next) => assertRobotsAllow(next) }));
   } catch (e) {
     if (e?.statusCode === 413) throw bad(`The picture at ${label} is over ${mb(maxBytes)}; send a smaller one`, 413);
     throw e;

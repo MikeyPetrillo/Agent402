@@ -156,6 +156,15 @@ try {
   await refused({ prompt: "x", image: "https://img.example.test/huge.png" }, 413, "declares 60000x60000", "a URL whose PNG header declares a huge canvas (pixel bomb)");
   await refused({ prompt: "x", image: pngDeclaring(9_000, 9_000).toString("base64") }, 413, "megapixels", "an inline PNG past the pixel cap");
   await refused({ prompt: "x", image: pngDeclaring(300, 300, { twoHeaders: true }).toString("base64") }, 400, "IHDR", "a PNG with a second IHDR");
+  // An animated PNG (an acTL chunk before the image data), inline and by URL.
+  {
+    const actl = Buffer.alloc(8); actl.writeUInt32BE(2, 0); actl.writeUInt32BE(0, 4);
+    const APNG = Buffer.concat([SIG, ihdr(300, 300), chunk("acTL", actl), chunk("IDAT", deflateSync(Buffer.alloc(64))), chunk("IEND", Buffer.alloc(0))]);
+    ok(P.pictureSourceOf(APNG.toString("base64"), { label: '"image"', maxBytes: 6 * 1048576 }).b64 !== undefined, "control: the animated PNG is read as inline bytes");
+    await refused({ prompt: "x", image: APNG.toString("base64") }, 400, "an animated PNG is not accepted", "an animated PNG sent inline");
+    site.intercept({ path: "/animated.png" }).reply(200, APNG, { headers: { "content-type": "image/png" } });
+    await refused({ prompt: "x", image: "https://img.example.test/animated.png" }, 400, "an animated PNG is not accepted", "an animated PNG by URL");
+  }
   site.intercept({ path: "/page" }).reply(200, "<html>not a picture</html>", { headers: { "content-type": "text/html" } });
   await refused({ prompt: "x", image: "https://img.example.test/page" }, 400, "not a PNG or JPEG", "a URL that answers HTML");
   site.intercept({ path: "/gone.png" }).reply(404, "no");
@@ -173,6 +182,13 @@ try {
     ok(robotsSeen.includes("https://img.example.test/robots.txt"), "the picture's own site's robots.txt was read");
     let a = null; try { a = await P.pictureInput("https://img.example.test/private/photo.png", { label: '"image"', maxBytes: 6 * 1048576, minSide: 256, maxSide: 8192, maxPixels: 40_000_000 }); } catch (x) { a = x; }
     ok(a?.statusCode === 403, "the shared picture input itself refuses it (every tool that reads a picture URL)");
+    // A redirect into a disallowed path: the hop is refused before it is sent.
+    site.intercept({ path: "/moved-private.png" }).reply(302, "", { headers: { location: "https://img.example.test/private/hop.png" } });
+    site.intercept({ path: "/private/hop.png" }).reply(200, LARGE, { headers: { "content-type": "image/png" } });
+    upstream.length = 0; fetchSeen.length = 0;
+    let h = null; try { await run({ prompt: "x", image: "https://img.example.test/moved-private.png" }); } catch (x) { h = x; }
+    ok(h?.statusCode === 403 && h.robotsDisallowed === true && upstream.length === 0, `a redirect to a path robots.txt disallows is the caller's 403, nothing bought (${h?.statusCode} ${String(h?.message).slice(0, 60)})`);
+    ok(!fetchSeen.some((f) => f.url.includes("/private/hop.png")) && mock.pendingInterceptors().some((i) => i.path === "/private/hop.png"), "the disallowed hop is never sent");
   }
 
   // ---- no key: nothing is fetched ----
