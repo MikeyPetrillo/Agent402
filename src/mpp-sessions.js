@@ -1599,7 +1599,8 @@ export function startMppSessionSweep({ withLease, log = console.warn, onUnrecove
     const p = typeof withLease === "function" ? withLease("mpp-session-sweep", { ttlMs: Math.max(120_000, every) }, run) : run();
     Promise.resolve(p).catch(() => {});
   };
-  const first = setTimeout(tick, 5_000);
+  // After the boot's own work: a sweep in the middle of it reads as a stall.
+  const first = setTimeout(tick, 60_000);
   const timer = setInterval(tick, every);
   first.unref?.();
   timer.unref?.();
