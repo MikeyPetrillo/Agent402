@@ -12,6 +12,7 @@
     ["google/gemini-4-carbon", { "prompt": 1, "completion": 2 }],
     ["google/gemini-4-hydrogen", { "prompt": 1, "completion": 2 }],
     ["google/gemini-4-neon", { "prompt": 1, "completion": 2 }],
+    ["google/gemini-3.5-flash-lite", { "prompt": 1, "completion": 2 }],
     ["qwen/qwen4-max", { "prompt": 1, "completion": 2 }],
     ["anthropic/", { "prompt": 1, "completion": 2, "tiers": [{ "aboveTokens": 100000, "prompt": 2, "completion": 4 }] }],
     ["google/", { "prompt": 1, "completion": 2 }],

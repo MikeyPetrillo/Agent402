@@ -254,7 +254,7 @@ export const TIERS = {
       // gemini-2.0-flash-lite was removed here 2026-08-04: the model is gone
       // from OpenRouter entirely (verified against the live models list).
       // gemini-2.5-flash-lite left 2026-09-29 (upstream expiration 2026-10-20): served by its successor via RETIRING_MODELS.
-      "google/gemini-3.1-flash-lite", // inside this tier's max_price
+      "google/gemini-3.1-flash-lite", "google/gemini-3.5-flash-lite", // inside this tier's max_price
       // inception/mercury-2.5 left 2026-11-08 (upstream expiration): served by gemini-3.1-flash-lite via RETIRING_MODELS.
       // llama-3.2-1b-instruct and llama-3.2-3b-instruct left 2026-11-20 (upstream expiration): served by ministral-3b-2512 via RETIRING_MODELS.
       // ministral-3b/8b were renamed upstream to the -2512 ids (the bare ids
@@ -1113,11 +1113,24 @@ function prefixesAdmit(tier, id) {
  *  model: named on base it is served at base's price, as /v1/models lists it),
  *  while tierFor still reads the model's first home, so other routes keep
  *  quoting it at nano. */
+/** Exact ids a tier lists that it admits only while the private cost table
+ *  carries the id's own row (never a broader prefix): without it the tier
+ *  neither serves nor advertises the id. gemini-3.5-flash-lite is Google's
+ *  named replacement for gemini-3.1-flash-lite (deprecations page, read
+ *  2026-12-05: shutdown no earlier than 2027-05-07); the nano tier keeps
+ *  3.1 until that date and admits its successor beside it. */
+export const ROW_GATED_IDS = Object.freeze({ "v1-chat-nano": Object.freeze(["google/gemini-3.5-flash-lite"]) });
+function rowGatedOut(tierSlug, id) {
+  if (!(ROW_GATED_IDS[tierSlug] || []).includes(id)) return false;
+  return !upstreamCosts().models.some(([prefix]) => prefix === id);
+}
+
 export function tierAllows(tierSlug, model, requested) {
   const tier = TIERS[tierSlug];
   if (!tier) return false;
   const id = canonicalModel(model).toLowerCase();
   if (retiringModel(id)) return false;
+  if (rowGatedOut(tierSlug, id)) return false;
   if ([tier.defaultModel, tier.defaultModelCompat].some((d) => d && d.toLowerCase() === id)) return true;
   // Belt for refuseCostVariants: a "-contributor" listing is never admitted
   // by a family prefix (meta/muse-spark admits meta/muse-spark-1.3-...).
@@ -1137,7 +1150,7 @@ export function tierAllows(tierSlug, model, requested) {
  *  it. A family prefix ("deepseek/") and a scheduled id before its date are
  *  returned as listed. */
 export function advertisedPrefixes(tierSlug) {
-  const list = TIERS[tierSlug]?.prefixes || [];
+  const list = (TIERS[tierSlug]?.prefixes || []).filter((p) => !rowGatedOut(tierSlug, p.toLowerCase()));
   const retired = (p) => (p.endsWith("/") ? null : retiringModel(p));
   const shown = (p) => (p.endsWith("/") ? p : PREFIX_CANONICAL[p.toLowerCase()] || p);
   const kept = new Set(list.filter((p) => !retired(p)).map(shown));

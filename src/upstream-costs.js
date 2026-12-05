@@ -107,7 +107,10 @@ export const REQUIRED_MODEL_ROWS = ["openai/gpt-6.1-terra", "moonshotai/kimi-k3.
   // The report products' synthesis model (src/report-synth-model.js): the kits
   // write with it only while this exact row is present, and with the prior
   // model otherwise.
-  "anthropic/claude-opus-5.5"];
+  "anthropic/claude-opus-5.5",
+  // gemini-3.1-flash-lite's scheduled successor (RETIRING_MODELS in
+  // llm-gateway-kit.js), priced by its own row, never the google/ prefix.
+  "google/gemini-3.5-flash-lite"];
 
 function parse(text) {
   const raw = String(text || "").trim();
