@@ -4,9 +4,9 @@
 // (src/tools/price-webhook-kit.js).
 //
 // The price covers an alert's whole life (COIN_ALERT_DAYS), so a longer life or
-// a closer check (CHECK_EVERY_MS) means setting the price again.
+// a closer check (CHECK_EVERY_MS in src/coin-alerts.js) means setting the price again.
 import { makePriceWebhookHandler } from "./price-webhook-kit.js";
-import { coinAlerts, CANCEL_PATH, EVENT_CROSSED, CHECK_EVERY_MS } from "../coin-alerts.js";
+import { coinAlerts, CANCEL_PATH, EVENT_CROSSED, checkEveryMs } from "../coin-alerts.js";
 import { SIGNATURE_HEADER, SIGNATURE_SCHEME, RETRY_DELAYS_MS, MAX_URL_CHARS, maxPerRegistrant } from "../price-webhooks.js";
 import { COIN_ALERT_SLUG, COIN_ALERT_DAYS, coinAlertsEnabled, coinAlertNotOffered } from "../coin-alert-switch.js";
 import { attribute, creditAnswers, COINGECKO_CREDIT } from "../data-attribution.js";
@@ -27,7 +27,7 @@ export const COIN_ALERT_TOOLS = [
     price: "$0.05",
     upstreamHosts: CG_API_HOSTS,
     description:
-      `Get one signed POST at your https URL when a coin's price crosses a level you set. Give "coin" (a coin id such as bitcoin), "level" (US dollars) and "url". The message says the level was crossed and which way, up or down; it never carries the price. It fires once, whichever way the price crosses from where it was when you made the alert. The price is checked about every ${Math.round(CHECK_EVERY_MS / 60_000)} minutes, less often when this server is near its daily reads, so a move that crosses and comes back between checks is missed. An alert lasts ${COIN_ALERT_DAYS} days ("expiresAt") and ends then if the level was never crossed. The answer carries a secret; each POST is signed with it in ${SIGNATURE_HEADER}. A POST your receiver does not accept is tried up to ${RETRY_DELAYS_MS.length + 1} times, with the same delivery id. One wallet holds up to ${maxPerRegistrant()}. Cancel free with POST ${CANCEL_PATH} and the id and secret. Not investment advice, and not for automatic trading. Deterministic code, no model.`,
+      `Get one signed POST at your https URL when a coin's price crosses a level you set. Give "coin" (a coin id such as bitcoin), "level" (US dollars) and "url". The message says the level was crossed and which way, up or down; it never carries the price. It fires once, whichever way the price crosses from where it was when you made the alert. The price is checked about every ${Math.round(checkEveryMs() / 60_000)} minutes, less often when many coins are watched or this server is near its daily reads, so a move that crosses and comes back between checks is missed. An alert lasts ${COIN_ALERT_DAYS} days ("expiresAt") and ends then if the level was never crossed. The answer carries a secret; each POST is signed with it in ${SIGNATURE_HEADER}. A POST your receiver does not accept is tried up to ${RETRY_DELAYS_MS.length + 1} times, with the same delivery id. One wallet holds up to ${maxPerRegistrant()}. Cancel free with POST ${CANCEL_PATH} and the id and secret. Not investment advice, and not for automatic trading. Deterministic code, no model.`,
     tags: ["crypto", "price", "alert", "webhook", "notification"],
     aliases: ["coin-price-alert", "crypto-price-alert"],
     discovery: {
