@@ -76,6 +76,10 @@ export const PERSON_TOOL_COPY = {
   "second-opinion": "Use when the person asks for a second opinion, or to ask another AI or the other AIs. Asks several companies' AI models one question and returns one combined answer that says where they disagreed. Not for ordinary questions you can answer yourself. Send the whole question with its context: the models see nothing else.",
 };
 
+/** A signed-in app's own account (src/mcp-oauth.js): listed and answered only
+ *  under a connector grant, free, read-only. */
+export const ACCOUNT_MCP_NAMES = { credits_balance: "credits.balance" };
+
 /** Meta tools listed alongside flagships — dotted canonical names. */
 export const META_MCP_NAMES = {
   search_tools: "catalog.search",
@@ -123,6 +127,7 @@ const LISTED_DOTTED = new Set([
   ...Object.values(FLAGSHIP_MCP_NAMES),
   ...Object.values(FORMER_FLAGSHIP_MCP_NAMES),
   ...Object.values(PERSON_MCP_NAMES),
+  ...Object.values(ACCOUNT_MCP_NAMES),
   ...Object.values(META_MCP_NAMES),
   ...Object.values(MCP_CALL_ALIASES),
   "decide.feedback",
@@ -716,7 +721,7 @@ export function mcpTermsLine(baseUrl) {
 // `mppOffered`: the MPP switch, which sets the wires the lead sentence names.
 /** The instructions an app signed in to credits is given: what this connector
  *  adds to a chat model, and that the balance pays. */
-export function signedInInstructions(baseUrl, { has = () => true } = {}) {
+export function signedInInstructions(baseUrl, { has = () => true, balanceTool = false } = {}) {
   return [
     `Agent402, signed in to this account's credits: most paid tools are paid from the balance, under a daily cap, and each answer says what it charged.`,
     [
@@ -726,7 +731,7 @@ export function signedInInstructions(baseUrl, { has = () => true } = {}) {
       has("transcribe") && "turn a recording into text with audio.transcribe",
     ].filter(Boolean).reduce((t, x, i) => t + (i ? "; " : "Use it to ") + x, "") + ".",
     "For anything else, catalog.find returns the best tool with its price and inputs, and catalog.call runs it.",
-    `Balance, caps and connected apps: ${baseUrl}/credits/account`,
+    balanceTool ? `credits.balance reads the balance and today's spend against the daily cap. To add credits, change a cap or disconnect an app: ${baseUrl}/credits/account` : `Balance, caps and connected apps: ${baseUrl}/credits/account`,
     mcpTermsLine(baseUrl),
   ].join("\n");
 }

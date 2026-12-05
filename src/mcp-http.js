@@ -168,6 +168,7 @@ import {
   FORMER_FLAGSHIP_MCP_NAMES,
   PERSON_MCP_NAMES,
   PERSON_TOOL_COPY,
+  ACCOUNT_MCP_NAMES,
   signedInInstructions,
   META_MCP_NAMES,
   MCP_CALL_ALIASES,
@@ -545,7 +546,7 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
   };
 }
 
-export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false }) {
+export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, creditsAccountOf = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false }) {
   // The wires this mount takes in the call. `payWires` is the boot's own
   // account (src/connector-pay.js connectorWires, the source the pages read):
   // a wire it denies has no loopback here, so the capability advertisement,
@@ -862,7 +863,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
 
   // The names the CallTool handler answers before it resolves a target.
   const answeredBeforeTarget = (name, args) => (scoped && HIDDEN_WHEN_SCOPED.has(name))
-    || ["catalog.search", "catalog.find", "demand.request", "server.describe", "payment.info"].includes(name)
+    || ["catalog.search", "catalog.find", "demand.request", "server.describe", "payment.info", ACCOUNT_MCP_NAMES.credits_balance].includes(name)
     || (name === "decide.feedback" && Boolean(decideFeedback))
     || (name === "sellers.list" && sellersListed);
 
@@ -1072,6 +1073,27 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     const { moderation: _m, ...properties } = schema.properties || {};
     return { ...schema, properties };
   };
+  // credits.balance: an app signed in to credits reads its own balance and
+  // today's spend against its daily cap, free, here (accountTool below).
+  const balanceListed = () => Boolean(creditsLoopback && typeof creditsAccountOf === "function");
+  const accountTools = () => (balanceListed() ? [{
+    name: ACCOUNT_MCP_NAMES.credits_balance,
+    title: "Credits balance",
+    annotations: { title: "Credits balance", ...SAFE },
+    description: "[free] This signed-in account's credits: the balance, what this app spent today (UTC) and its daily cap. Read-only; charges nothing. Use it when the person asks what is left, before a costly call, or after a refusal for the cap.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    outputSchema: {
+      type: "object",
+      properties: {
+        balanceUsd: { type: "number", description: "What the account holds now, in USD" },
+        spentTodayUsd: { type: "number", description: "What this app spent from it today (UTC), in USD" },
+        dailyCapUsd: { type: "number", description: "The most this app may spend in one UTC day, in USD" },
+        day: { type: "string", description: "The UTC day the spend counts (YYYY-MM-DD)" },
+      },
+      required: ["balanceUsd", "spentTodayUsd", "dailyCapUsd", "day"],
+      additionalProperties: false,
+    },
+  }] : []);
   /** What an app signed in to credits is listed besides (PERSON_MCP_NAMES). */
   const personTools = () => (profile?.flagshipSlugs ? [] : Object.entries(PERSON_MCP_NAMES)).filter(([slug]) => tools.has(slug)).map(([slug, name]) => {
     const { def } = tools.get(slug);
@@ -1093,7 +1115,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
    *  fingerprint in _meta (src/mcp-fingerprints.js). tools/list and
    *  <path>/fingerprints.json both read this, so the two always agree. */
   const listingFor = (plain, signedIn = false) => {
-    const base = signedIn ? [...listedTools(true), ...personTools()] : listedTools();
+    const base = signedIn ? [...listedTools(true), ...personTools(), ...accountTools()] : listedTools();
     const named = plain ? plainToolText(base.map((t) => ({ ...t, name: plainToolName(t.name) }))) : base;
     return withFingerprints(named, listedPriceOf);
   };
@@ -1149,7 +1171,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // paid call here cannot be settled at all.
           ...(mppLoopback ? { experimental: { payment: { methods: mcpPaymentMethods() } } } : {}),
         },
-        instructions: plainText(grant && !profile?.instructions ? signedInInstructions(baseUrl, { has: (slug) => tools.has(slug) }) : profile?.instructions ? `${profile.instructions}\n${mcpTermsLine(baseUrl)}` : mcpInitializeInstructions(baseUrl, { decide: !!catalog["POST /api/decide"], stock: flagshipSet.has("stock-quote"), mpp: payMpp, x402: payX402, mppOffered: payWires ? Boolean(payWires.mpp) : mppMethodsSummary().enabled, receipts: receiptsServed() })),
+        instructions: plainText(grant && !profile?.instructions ? signedInInstructions(baseUrl, { has: (slug) => tools.has(slug), balanceTool: balanceListed() }) : profile?.instructions ? `${profile.instructions}\n${mcpTermsLine(baseUrl)}` : mcpInitializeInstructions(baseUrl, { decide: !!catalog["POST /api/decide"], stock: flagshipSet.has("stock-quote"), mpp: payMpp, x402: payX402, mppOffered: payWires ? Boolean(payWires.mpp) : mppMethodsSummary().enabled, receipts: receiptsServed() })),
       },
     );
     // A plain-names listing (?tool_names=underscore) names every tool in its
@@ -1215,6 +1237,23 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     }
 
     server.setRequestHandler("tools/list", async () => ({ tools: listingFor(plainNames, Boolean(grant)) }));
+
+    /** credits.balance: the signed-in grant's own account, read by its key id
+     *  and grant id only (never an argument, so no other account is
+     *  reachable). Refused with no sign-in; no figure for a key that cannot
+     *  pay. Free, writes nothing. */
+    async function accountBalanceResult(g) {
+      const manage = `${baseUrl}/credits/account`;
+      if (!g || !balanceListed()) return { content: [{ type: "text", text: `credits.balance needs this app signed in to Agent402 credits${creditsConnectorOn() ? `: connect ${baseUrl}${CREDITS_CONNECTOR_PATH} and sign in` : ""}.` }], isError: true };
+      let acct;
+      try { acct = await creditsAccountOf(g); } catch { acct = undefined; }
+      if (acct === undefined) return { content: [{ type: "text", text: "The balance could not be read right now; retry shortly." }], isError: true };
+      if (!acct || acct.unavailable) return { content: [{ type: "text", text: `The account behind this sign-in cannot pay right now. See ${manage}.` }], isError: true };
+      const out = { balanceUsd: acct.balanceUsd, spentTodayUsd: acct.spentTodayUsd, dailyCapUsd: Number(g.capUsd) || 0, day: acct.day };
+      // Cents, or the four places a metered debit can leave (never rounded to $0.00).
+      const usd = (n) => `$${Number(n).toFixed(4).replace(/0{1,2}$/, "")}`;
+      return { content: [{ type: "text", text: `Balance ${usd(out.balanceUsd)}. This app spent ${usd(out.spentTodayUsd)} of its ${usd(out.dailyCapUsd)} daily cap today (UTC ${out.day}). Add credits or change the cap: ${manage}` }], structuredContent: out };
+    }
 
     /** Paid tool over native MPP: loopback to the real paid route.
      *
@@ -1865,6 +1904,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         return { content: [{ type: "text", text: `${rawName} is not available on ${path} - this endpoint serves one product (${[...flagshipSet].map(mcpNameOf).join(", ")}). The full catalog connector is ${baseUrl}/mcp.` }], isError: true };
       }
       try {
+        if (name === ACCOUNT_MCP_NAMES.credits_balance) return await accountBalanceResult(grant);
         if (name === "catalog.search") {
           // Funnel stage 1 (discovery) — same event the HTTP discovery
           // surfaces emit in server.js; env-gated no-op without PostHog.

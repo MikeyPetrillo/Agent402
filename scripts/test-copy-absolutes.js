@@ -70,7 +70,7 @@ const NOT_SURFACES = [
   [/^scripts\/(?!.*card.*\.js$|build-fixtures\.js$)/, "tests and ops scripts quote the forbidden sentences as fixtures; card generators and the sample document builder ARE surfaces and stay in"],
   [/^\.github\/(?!ISSUE_TEMPLATE\/|workflows\/heartbeat\.yml$)/, "CI configuration, not copy; the issue forms and the heartbeat's issue bodies are read by people and stay in"],
   [/^CLAUDE\.md$/, "the rulebook quotes the forbidden sentences to forbid them"],
-  [/(^|\/)CHANGELOG\.md$/, "dated history records what shipped when, including the old wording"],
+  [/(^|\/)CHANGELOG(?:-archive)?\.md$/, "dated history records what shipped when, including the old wording"],
   [/(^|\/)package-lock\.json$|(^|\/)node_modules\//, "generated"],
   [/^facilitator\/test|\.test\.js$|(^|\/)test[^/]*\.js$/, "test fixtures"],
 ];
@@ -1100,7 +1100,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/tools/dub-kit.js": "1dd69d7461ab",
     "src/tools/image-gen-kit.js": "9d54f4f59a97",
     "src/tools/llm-gateway-kit.js": "71fef294fd20",
-    "src/tools/llm-images-fast-kit.js": "c2200acafd8f",
+    "src/tools/llm-images-fast-kit.js": "ea9b1a62e15d",
     "src/tools/price-webhook-kit.js": "55e2ba78b2cf",
     "src/tools/redact-chat-kit.js": "ba08a3d3c1a1",
     "src/tools/search.js": "aa3228d46d93",

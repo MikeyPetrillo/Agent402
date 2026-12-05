@@ -16,6 +16,7 @@ import { readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverSource } from "./lib/server-source.js";
+import { readChangelogMd } from "./lib/changelog-md.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
@@ -166,7 +167,7 @@ const flat = (s) => { let out = "", inTag = false; for (const ch of s) { if (inT
 // invalid challenge (402). One sentence saying "409" for every rail is wrong.
 {
   const { CHANGELOG_ENTRIES } = await import("../src/changelog.js");
-  const md = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  const md = readChangelogMd().replace(/\s+/g, " ");
   const item = CHANGELOG_ENTRIES.flatMap((e) => e.items || []).find((x) => x.includes("Two requests carrying one payment are claimed once")) || "";
   for (const [where, text] of [["/changelog", item], ["CHANGELOG.md", md]]) {
     ok(text.includes("answered 409 (X-Payment-Replay: inflight) on x402") && text.includes("refused as an invalid challenge (402) on a card or Tempo payment")
@@ -175,20 +176,20 @@ const flat = (s) => { let out = "", inTag = false; for (const ch of s) { if (inT
   }
 }
 
-// --- wiki/Self-Hosting.md: every payTo variable, and BASE_URL -------------------
+// --- wiki/Self-Hosting-Variables.md: every payTo variable, and BASE_URL ---------
 {
-  const wiki = read("wiki/Self-Hosting.md");
+  const wiki = read("wiki/Self-Hosting-Variables.md");
   const names = new Set([...read("src/payments.js").matchAll(/process\.env\.([A-Z0-9]+_WALLET_ADDRESS)\b/g)].map((m) => m[1]));
   ok(["SOLANA_WALLET_ADDRESS", "STELLAR_WALLET_ADDRESS", "ALGORAND_WALLET_ADDRESS"].every((n) => names.has(n)), `the payment setup reads ${[...names].sort().join(", ")}`);
   for (const n of names) {
     const row = wiki.split("\n").find((l) => l.startsWith(`| \`${n}\` |`)) || "";
-    ok(row.length > 0 && /boot warning/.test(row) && /out of the 402s/.test(row), `Self-Hosting documents ${n} and what an unset one does`);
+    ok(row.length > 0 && /boot warning/.test(row) && /out of the 402s/.test(row), `Self-Hosting Variables documents ${n} and what an unset one does`);
     ok(new RegExp(`${n} is unset - "\\s*\\+\\s*"the \\w+ payment option will be OMITTED from every 402`).test(read("src/payments.js")), `the server warns and omits the option when ${n} is unset`);
   }
   // The default port is PORT, or the port a PORT=0 boot bound first (EARLY_LISTENER).
   const m = serverSource().match(/const BASE_URL = process\.env\.BASE_URL \|\| `(http:\/\/[0-9.]+):\$\{(?:EARLY_LISTENER \? EARLY_LISTENER\.address\(\)\.port : )?PORT\}`;/);
   const baseRow = wiki.split("\n").find((l) => l.startsWith("| `BASE_URL` |")) || "";
-  ok(!!m && baseRow.includes(`\`${m[1]}:<PORT>\``), `Self-Hosting documents BASE_URL and its default (${m ? m[1] : "not found"})`);
+  ok(!!m && baseRow.includes(`\`${m[1]}:<PORT>\``), `Self-Hosting Variables documents BASE_URL and its default (${m ? m[1] : "not found"})`);
   ok(!/payTo \/ facilitator settings \(see below\)/.test(wiki), "the PAYMENT_NETWORKS row no longer points at a section that does not exist");
 }
 

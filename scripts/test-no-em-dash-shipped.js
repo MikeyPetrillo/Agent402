@@ -20,6 +20,7 @@ import { ROOT, packageDirs, shippedFiles } from "./lib/shipped-files.js";
 import { issueBodyTexts } from "./lib/issue-bodies.js";
 import * as changelogModule from "../src/changelog.js";
 import { renderedChangelogText } from "./lib/changelog-text.js";
+import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 const { CHANGELOG_ENTRIES, changelogRss } = changelogModule;
 
 const EM_DASH = "—";
@@ -66,7 +67,7 @@ ok(hits.length === 0, `no shipped file carries an em dash${hits.length ? `:\n   
   const ctl = lineHits("ctl", `a\nb ${EM_DASH} c\nd \\u2014 e\nf &mdash; g`);
   ok(ctl.length === 3, "control: a literal, an escaped and an entity dash are each caught");
 
-  const md = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
+  const md = readChangelogMd();
   const mdGroups = (md.match(/^### \d{4}-\d{2}-\d{2}/gm) || []).length;
   ok(mdGroups >= 20, `CHANGELOG.md: read ${mdGroups} dated groups`);
   const js = readFileSync(join(ROOT, "src", "changelog.js"), "utf8");

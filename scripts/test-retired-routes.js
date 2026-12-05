@@ -59,7 +59,7 @@ ok(Object.values(RETIRED_TOOLS).every((e) => /^\d{4}-\d{2}-\d{2}$/.test(e.retire
   const { join } = await import("node:path");
   const root = (await import("node:url")).fileURLToPath(new URL("..", import.meta.url));
   const OFFER = /\bcode sandbox\b|\bcode[- ]execution sandbox\b|\brun (?:your )?(?:python|javascript|code) (?:in|on) a sandbox\b|\bsandboxed (?:python|code)\b/i;
-  const SKIP = new Set(["src/changelog.js", "src/retired-tools.js", "CHANGELOG.md"]);
+  const SKIP = new Set(["src/changelog.js", "src/retired-tools.js", "CHANGELOG.md", "CHANGELOG-archive.md"]);
   const files = [];
   const walk = (dir) => { for (const f of readdirSync(join(root, dir))) { const rel = `${dir}/${f}`; if (/node_modules|\/generated\//.test(rel)) continue; const st = statSync(join(root, rel)); if (st.isDirectory()) walk(rel); else if (/\.(js|md|json|txt)$/.test(f)) files.push(rel); } };
   for (const d of ["src", "wiki", "docs"]) walk(d);
@@ -202,7 +202,7 @@ ok(advertisedRetired("/api/business-days /api/skill/company-dossier /api/unit-co
 {
   const tracked = execFileSync("git", ["ls-files"], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).split("\n").filter(Boolean);
   const advertised = tracked.filter((f) => /^(wiki|docs|adapters|examples|client|mcp|openclaw|tollbooth|\.claude-plugin|\.codex-plugin|\.cursor-plugin)\/|^(README\.md|glama\.json|server\.json|llms-install\.md)$/.test(f))
-    .filter((f) => !/(^|\/)CHANGELOG\.md$|(^|\/)test[^/]*\.(m?js|py)$|\.(png|jpe?g|gif|ico|webp|woff2?|lock)$|package-lock\.json$/.test(f));
+    .filter((f) => !/(^|\/)CHANGELOG(?:-archive)?\.md$|(^|\/)test[^/]*\.(m?js|py)$|\.(png|jpe?g|gif|ico|webp|woff2?|lock)$|package-lock\.json$/.test(f));
   const found = [];
   for (const f of advertised) {
     let text; try { text = readTextSync(new URL(`../${f}`, import.meta.url), "utf8"); } catch { continue; }
@@ -269,7 +269,7 @@ const wholeWord = (slug) => new RegExp(`(?<![a-z0-9/-])${escRe(slug)}(?![a-z0-9-
   const missed = AS_TOOL.filter(([line, slug]) => namedRetired(line).join() !== slug).map(([line]) => line);
   ok(missed.length === 0, `control: a retired slug used as a tool name is found in each form (missed: ${missed.join(" / ") || "none"})`);
   const tracked = execFileSync("git", ["ls-files"], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).split("\n")
-    .filter((f) => /^(README\.md|llms-install\.md)$|^(wiki|docs)\/.*\.(md|txt)$|^(mcp|client|tollbooth|openclaw|adapters|examples|facilitator)\/(.*\/)?README\.md$/.test(f) && !/(^|\/)CHANGELOG\.md$/.test(f));
+    .filter((f) => /^(README\.md|llms-install\.md)$|^(wiki|docs)\/.*\.(md|txt)$|^(mcp|client|tollbooth|openclaw|adapters|examples|facilitator)\/(.*\/)?README\.md$/.test(f) && !/(^|\/)CHANGELOG(?:-archive)?\.md$/.test(f));
   const found = [];
   for (const f of tracked) for (const slug of namedRetired(readTextSync(new URL(`../${f}`, import.meta.url), "utf8"))) found.push(`${f}: ${slug}`);
   const must = ["README.md", "mcp/README.md", "client/README.md", "tollbooth/README.md", "wiki/Tool-Catalog.md", "docs/ecosystem-listings.md", "llms-install.md"];

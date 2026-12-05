@@ -29,7 +29,7 @@
 // synthetic calls a day would read as outside free-tier demand on /revenue.
 //
 // Deploy: see README.md. Requires the STATUS_PROBE_TOKEN secret.
-import { planTitleAdoption } from "./previous-issue-titles.js";
+import { planTitleAdoption, currentTitleFor } from "./previous-issue-titles.js";
 import { REOPEN_WINDOW_MS, reopenCandidate } from "./reopen-window.js";
 
 const REQUIRED_NETWORK = "eip155:8453"; // Base is always expected in the offer
@@ -367,14 +367,19 @@ async function record(prod, token, components, url) {
 //      deploy had a 60-90s no-container window, and a reading inside it filed
 //      #1057 on a healthy service. A real fault fails both reads.
 //
-// This Worker never COMMENTS on an open issue. It runs 288 times a day; the
-// heartbeat's "still low" comment would be 288 comments a day. Open and closed
-// is the whole state that matters, and heartbeat.yml still comments when it runs.
+// This Worker never COMMENTS on an issue its open list already holds. It runs
+// 288 times a day; the heartbeat's "still low" comment would be 288 comments a
+// day. Open and closed is the whole state that matters, and heartbeat.yml
+// still comments when it runs. The one comment it makes is in place of a new
+// issue: when a workflow opened or reopened the check's issue after this run
+// read its list (freshOpenIssues), the run comments there once instead of
+// filing a second number; the next run finds the issue in its list.
 // What a public issue says: that a scheduled check needs review, and when the
 // probe saw it. Which check, reading or upstream is in the title's check name
 // and this Worker's own log, never in the issue body.
 export const NEUTRAL_ISSUE_TEXT = "A scheduled check reported a result that needs review.";
 export const neutralIssueBody = (now) => `${NEUTRAL_ISSUE_TEXT} Observed by the status probe at ${now}, confirmed by a second reading. This issue closes when the check next passes, or by hand after review.`;
+export const neutralIssueComment = (now) => `${NEUTRAL_ISSUE_TEXT} Observed again by the status probe at ${now}, confirmed by a second reading.`;
 const ISSUES_REPO = "MikeyPetrillo/Agent402";
 const CONFIRM_DELAY_MS = 30000;
 // Issue opens and closes per run (one subrequest each); the rest wait a run.
@@ -1599,6 +1604,7 @@ export async function openIssues(token, env = {}) {
   const self = (await issuesLogin(token, env)).toLowerCase();
   const { rows, reads } = await openIssueRows(token, self === WORKFLOW_BOT_LOGIN ? [self] : [self, WORKFLOW_BOT_LOGIN]);
   const byTitle = new Map();
+  byTitle.readAt = Date.now(); // the fresh re-read before a create reads what changed after it
   byTitle.bodies = new Map(); // title -> issue body, for the closeAfterTwoOk mark
   byTitle.listReads = reads;
   const ours = [];
@@ -1658,11 +1664,45 @@ export async function recentlyClosed(token, env = {}, now = Date.now()) {
     return list;
   } catch { return null; }
 }
+// The open list is read once a run, and a workflow may open or reopen the
+// same check's issue after it (measured 2026-12-05: a workflow reopened an
+// issue and this Worker filed a second one 17 s later). So before it files a
+// new issue, the run reads the open issues again: one read a run, made only
+// when a create is about to happen, of the issues updated since a little
+// before the list was read (an issue opened or reopened since then is among
+// them). An issue there under the check's title, or a previous title of the
+// check (./previous-issue-titles.js), filed by this Worker's account or the
+// Actions bot, gets one comment instead of a new issue. An unreadable read
+// files the new issue, as before: a second number is better than no alarm.
+export const FRESH_READ_MARGIN_MS = 10 * 60_000;
+export function freshOpenIssues(token, env = {}, since = Date.now()) {
+  let rows;
+  return async () => {
+    if (rows !== undefined) return rows;
+    rows = null;
+    try {
+      const self = (await issuesLogin(token, env)).toLowerCase();
+      const at = new Date((Number.isFinite(since) ? since : Date.now()) - FRESH_READ_MARGIN_MS).toISOString();
+      const r = await gh(`/repos/${ISSUES_REPO}/issues?state=open&sort=updated&direction=desc&per_page=100&since=${encodeURIComponent(at)}`, token);
+      if (!r.ok) return rows;
+      const list = await r.json();
+      if (!Array.isArray(list)) return rows;
+      rows = list.filter((x) => x && !x.pull_request && typeof x.title === "string" && Number.isInteger(x.number))
+        .filter((x) => { const a = String(x.user?.login || "").toLowerCase(); return a === self || a === WORKFLOW_BOT_LOGIN; })
+        .map((x) => ({ number: x.number, title: x.title }));
+    } catch { rows = null; }
+    return rows;
+  };
+}
+const freshMatch = (rows, title) => (Array.isArray(rows) ? rows.find((x) => x.title === title || currentTitleFor(x.title) === title)?.number ?? null : null);
+
 // The issue a bad check would reopen, or null (a reopen can cost two writes).
 const reopenTarget = (title, closedList) => (closedList ? reopenCandidate(closedList, { title, trusted: closedList.trusted || [] }) : null);
-// Returns { ok, reopened?, writes }: writes is the subrequests it made (a
-// failed reopen is two, the PATCH and the POST that replaces it).
-async function openOrReopen(token, title, now, closedList) {
+// Returns { ok, reopened?, commented?, writes }: writes is the subrequests it
+// made (a failed reopen is two, the PATCH and the POST or comment that
+// replaces it). `fresh` is the run's freshOpenIssues reader; the read it makes
+// is taken from the write budget by the caller.
+async function openOrReopen(token, title, now, closedList, fresh = null) {
   const n = reopenTarget(title, closedList);
   if (n) {
     // A reopen that fails (refused or thrown) files a new issue instead: a
@@ -1672,8 +1712,14 @@ async function openOrReopen(token, title, now, closedList) {
       if (r.ok) return { ok: true, reopened: n, writes: 1 };
     } catch { /* filed new below */ }
   }
+  const writes = n ? 2 : 1;
+  const already = fresh ? freshMatch(await fresh(), title) : null;
+  if (already) {
+    const c = await gh(`/repos/${ISSUES_REPO}/issues/${already}/comments`, token, { method: "POST", body: JSON.stringify({ body: neutralIssueComment(now) }) });
+    return { ok: c.ok, commented: already, writes };
+  }
   const r = await gh(`/repos/${ISSUES_REPO}/issues`, token, { method: "POST", body: JSON.stringify({ title, body: neutralIssueBody(now) }) });
-  return { ok: r.ok, writes: n ? 2 : 1 };
+  return { ok: r.ok, writes };
 }
 
 /**
@@ -1770,12 +1816,19 @@ export async function syncAlarms(env, { fetchStatus, sleep = (ms) => new Promise
   // whether this sync or the outage sync before it (same open list) made it.
   const closedList = !toOpen.length ? null : open.closedList !== undefined ? open.closedList : await recentlyClosed(token, env);
   if (toOpen.length) maxWrites = Math.max(1, maxWrites - 1);
+  // The fresh re-read before a create (freshOpenIssues): one read, shared by
+  // every create this run (and the outage sync's, same open list), taken from
+  // the write budget whenever something may open.
+  const fresh = !toOpen.length ? null : typeof open.fresh === "function" ? open.fresh : freshOpenIssues(token, env, open.readAt);
+  if (fresh) { try { open.fresh = fresh; } catch { /* a frozen list reads again */ } }
+  if (toOpen.length) maxWrites = Math.max(1, maxWrites - 1);
   const writes = [...toOpen, ...toClose, ...toReset];
   // Spent as the writes are made: a reopen starts only with room for the
   // create that replaces it if it fails, and a failed one is charged both.
   // From the first write that does not fit, the rest wait (opens stay first).
   const deferred = [];
   const reopened = [];
+  const commented = [];
   let spent = 0;
   for (const a of writes) {
     const v = verdicts[a.title];
@@ -1785,12 +1838,13 @@ export async function syncAlarms(env, { fetchStatus, sleep = (ms) => new Promise
     if (deferred.length || spent + need > maxWrites) { deferred.push(a.title); continue; }
     if (!isOpen) spent++;
     if (isOpen) {
-      const r = await openOrReopen(token, a.title, now, closedList);
+      const r = await openOrReopen(token, a.title, now, closedList, fresh);
       spent += r.writes;
-      if (r.ok) opened.push(a.title);
+      if (r.ok && r.commented) commented.push(a.title);
+      else if (r.ok) opened.push(a.title);
       if (r.ok && r.reopened) reopened.push(a.title);
       // The reading's detail goes to this Worker's own log, never the public issue.
-      try { console.log(JSON.stringify({ alarm: a.title, opened: r.ok, ...(r.reopened ? { reopened: r.reopened } : {}), detail: a.body(body) })); } catch { /* a detail that cannot be built changes nothing */ }
+      try { console.log(JSON.stringify({ alarm: a.title, opened: r.ok && !r.commented, ...(r.reopened ? { reopened: r.reopened } : {}), ...(r.commented ? { commented: r.commented } : {}), detail: a.body(body) })); } catch { /* a detail that cannot be built changes nothing */ }
     } else if (v === "bad" && existing) {
       // The count of ok reads starts again: the mark line comes off.
       await gh(`/repos/${ISSUES_REPO}/issues/${existing}`, token, { method: "PATCH", body: JSON.stringify({ body: withoutClearingMark(bodyOf(a.title)) }) });
@@ -1809,7 +1863,7 @@ export async function syncAlarms(env, { fetchStatus, sleep = (ms) => new Promise
       if (r.ok) closed.push(a.title);
     }
   }
-  return { opened, closed, bad, deferred, clearing, reopened };
+  return { opened, closed, bad, deferred, clearing, reopened, commented };
 }
 
 // Production DOWN. The api check (GET /health) already failed twice 20 s apart
@@ -1836,9 +1890,11 @@ export async function syncOutage(env, { apiFailed, detail = "", sleep = (ms) => 
   if (down && !existing) {
     const closedList = open.closedList !== undefined ? open.closedList : await recentlyClosed(token, env);
     try { open.closedList = closedList; } catch { /* a frozen list is read again */ }
-    const r = await openOrReopen(token, DOWN_TITLE, now, closedList);
-    try { console.log(JSON.stringify({ alarm: DOWN_TITLE, opened: r.ok, ...(r.reopened ? { reopened: r.reopened } : {}), detail: String(detail || "no detail").slice(0, 200) })); } catch { /* logging changes nothing */ }
-    return { action: r.ok ? (r.reopened ? "reopened" : "opened") : "open-failed" };
+    const fresh = typeof open.fresh === "function" ? open.fresh : freshOpenIssues(token, env, open.readAt);
+    try { open.fresh = fresh; } catch { /* a frozen list reads again */ }
+    const r = await openOrReopen(token, DOWN_TITLE, now, closedList, fresh);
+    try { console.log(JSON.stringify({ alarm: DOWN_TITLE, opened: r.ok && !r.commented, ...(r.reopened ? { reopened: r.reopened } : {}), ...(r.commented ? { commented: r.commented } : {}), detail: String(detail || "no detail").slice(0, 200) })); } catch { /* logging changes nothing */ }
+    return { action: r.ok ? (r.commented ? "commented" : r.reopened ? "reopened" : "opened") : "open-failed" };
   }
   if (!apiFailed && existing) {
     const r = await gh(`/repos/${ISSUES_REPO}/issues/${existing}`, token, { method: "PATCH", body: JSON.stringify({ state: "closed" }) });
@@ -1897,7 +1953,7 @@ export async function run(env, timing = {}) {
     .catch((e) => ({ opened: [], closed: [], bad: [], error: String(e?.message || e).slice(0, 100) }));
   const alarmLine = alarms.error
     ? `alarms skipped (${alarms.error})`
-    : `alarms bad=[${alarms.bad.join(" ")}] opened=[${alarms.opened.join(" ")}] closed=[${alarms.closed.join(" ")}]${alarms.deferred?.length ? ` deferred=[${alarms.deferred.join(" ")}]` : ""}`;
+    : `alarms bad=[${alarms.bad.join(" ")}] opened=[${alarms.opened.join(" ")}]${alarms.commented?.length ? ` commented=[${alarms.commented.join(" ")}]` : ""} closed=[${alarms.closed.join(" ")}]${alarms.deferred?.length ? ` deferred=[${alarms.deferred.join(" ")}]` : ""}`;
   // A skipped paid-call is logged every time: the component simply ages on
   // /status, so this line is where the reason is readable.
   const paidLine = paidCall?.observed ? "paid-call observed" : `paid-call NOT observed (${paidCall?.reason || "check off"})`;

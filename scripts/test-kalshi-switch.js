@@ -169,7 +169,7 @@ try {
     ok(PREDICTION_MARKET_TOOLS.every((t) => rows.get(t.slug)?.price === t.price), "switch on: listed at the kit's prices");
     const openapi = await (await fetch(`${base}/openapi.json`)).json();
     ok([...KALSHI_SLUGS].every((s) => openapi.paths?.[`/api/${s}`]), "switch on: /openapi.json carries the routes");
-    ok(/kalshi-markets/.test(await (await fetch(`${base}/llms.txt`)).text()), "switch on: llms.txt names kalshi-markets (the MPP start-here list)");
+    ok(/kalshi-markets/.test(await (await fetch(`${base}/llms-full.txt`)).text()), "switch on: llms-full.txt names kalshi-markets (the MPP start-here list)");
     const found = await (await fetch(`${base}/api/find?q=kalshi+markets`)).json().catch(() => ({}));
     ok((found.results || []).some((r) => KALSHI_SLUGS.has(r.slug)), "switch on (control for the search reads): /api/find returns a Kalshi tool");
     const page = await fetch(`${base}/tools/kalshi-markets`);

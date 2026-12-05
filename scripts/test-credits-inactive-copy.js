@@ -13,6 +13,7 @@ import { looseCreditsChecks } from "./lib/credits-loose-checks.js"; // wide purc
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
@@ -84,7 +85,7 @@ ok(JSON.stringify(PUBLIC_REFUND_STATUSES) === JSON.stringify(fromLookup) && PUBL
 ok(PUBLIC_REFUND_STATUSES.every((w) => faq.includes(`<code>${w}</code>`)) && /<code>remitted<\/code> means the refund went unclaimed for three years and was paid to North Carolina(&#39;|&#x27;|')s unclaimed property program, where the owner can claim it/.test(faq), "the FAQ's refund answer lists every status and says what remitted means");
 
 // ---- the 2026-12-01 changelog entry and the dormancy comments ----------------------
-const md = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
+const md = readChangelogMd();
 const mdEntry = md.slice(md.indexOf("### 2026-12-01 (Unclaimed refunds)"), md.indexOf("## v2.20.0"));
 const jsSrc = readFileSync(join(ROOT, "src/changelog.js"), "utf8");
 const jsEntry = jsSrc.slice(jsSrc.indexOf('title: "Unclaimed refunds"'), jsSrc.indexOf('title: "Credits by code"'));

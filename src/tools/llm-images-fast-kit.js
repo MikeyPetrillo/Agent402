@@ -60,6 +60,7 @@ import { cdnSyncLeftMs } from "../cdn-sync-window.js";
 import { notChargedHere } from "../not-charged.js";
 import { providerContentFiltered, providerBodyContentFiltered, withProviderRefusal } from "./content-filter.js";
 import { safeFetch } from "./fetch-guard.js";
+import { pictureSourceOf, pictureFromBytes, readPicture } from "./picture-input.js";
 import { assertPngHeader, assertJpegHeader, pngChunks } from "./image-headers.js";
 import { EVM_RUN_SECONDS, SETTLE_MARGIN_SECONDS, evmCredentialBudgetMs } from "../evm-validity.js";
 import { inflateSync, constants as zlibConstants } from "node:zlib";
@@ -82,6 +83,13 @@ export const IMAGE_MAX_PROMPT_CHARS = 4_000;
 export const IMAGE_EDIT_MAX_REFS = 4;
 export const IMAGE_EDIT_MAX_REF_BYTES = 6 * 1024 * 1024;
 export const IMAGE_EDIT_MIN_SIDE = 256;
+// The canvas a reference may declare (read from its header, never decoded
+// here): past it the picture is refused before it reaches the provider, so a
+// small file that names a huge canvas is never sent on.
+export const IMAGE_EDIT_MAX_SIDE = 12_000;
+export const IMAGE_EDIT_MAX_PIXELS = 64_000_000;
+/** How a reference is judged, inline or read from its URL (src/tools/picture-input.js). */
+export const editPictureOptions = (label) => ({ label, maxBytes: IMAGE_EDIT_MAX_REF_BYTES, minSide: IMAGE_EDIT_MIN_SIDE, maxSide: IMAGE_EDIT_MAX_SIDE, maxPixels: IMAGE_EDIT_MAX_PIXELS });
 
 // FLUX 3 Image Klein, flat per image at the pinned 1K resolution. Square on the
 // text-to-image tiers (their documented 1024x1024); unset on the edit tier,
@@ -428,35 +436,35 @@ export function validateImageTierRequest(input, tierSlug) {
 /** One reference image as a data URL, from bytes; the type and size are read
  *  from the bytes, never from what the caller declared. */
 export function referenceDataUrl(buf, label = "image") {
-  if (!Buffer.isBuffer(buf) || !buf.length) throw bad(`${label} is empty`);
-  if (buf.length > IMAGE_EDIT_MAX_REF_BYTES) throw bad(`${label} is ${(buf.length / 1048576).toFixed(1)} MB; each reference image may be up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB`);
-  const format = buf[0] === 0x89 ? "png" : buf[0] === 0xff ? "jpeg" : null;
-  const size = format ? imageSize(buf, format) : null;
-  if (!size) throw bad(`${label} is not a PNG or JPEG image (an animated PNG is not accepted)`);
-  if (size.width < IMAGE_EDIT_MIN_SIDE || size.height < IMAGE_EDIT_MIN_SIDE) throw bad(`${label} is ${size.width}x${size.height}; each reference image must be at least ${IMAGE_EDIT_MIN_SIDE}x${IMAGE_EDIT_MIN_SIDE} pixels`);
-  return `data:image/${format};base64,${buf.toString("base64")}`;
+  return pictureFromBytes(buf, editPictureOptions(label)).dataUrl;
 }
+/** One reference: inline bytes are judged here and become a data URL; an
+ *  https URL (or an MCP block naming one) stays `{ url }`, read by the
+ *  handler through the fetch guard before any upstream call. */
 function decodeReference(v, label) {
-  let s = v;
-  if (s && typeof s === "object") s = s.image_url?.url ?? s.image_url ?? s.url ?? s.b64_json;
-  if (typeof s !== "string" || !s.trim()) throw bad(`${label} must be a base64 image or a data: URL`);
-  s = s.trim();
-  if (/^https?:/i.test(s)) throw bad(`${label}: image URLs are not fetched - send the image inline as base64 or a data: URL`);
-  const m = /^data:([^;,]*)(;base64)?,/i.exec(s);
-  if (m && !m[2]) throw bad(`${label}: the data: URL must be base64-encoded`);
-  const b64 = (m ? s.slice(m[0].length) : s).replace(/\s+/g, "");
-  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(b64)) throw bad(`${label} is not valid base64`);
+  const source = pictureSourceOf(v, { label, maxBytes: IMAGE_EDIT_MAX_REF_BYTES });
+  if (source.url) return source;
+  const b64 = source.b64;
   return referenceDataUrl(Buffer.from(b64, b64.includes("-") || b64.includes("_") ? "base64url" : "base64"), label);
 }
 /** The edit route's references from a JSON body: `image` (one, or an array,
- *  as OpenAI's wire allows) or `images`. */
+ *  as OpenAI's wire allows) or `images`. Each is a data URL, or `{ url }`
+ *  for a picture the handler reads from its https URL. */
 function editReferences(input) {
   if (input._editRefs) return input._editRefs;
   const raw = input.images !== undefined ? input.images : input.image;
   const list = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
-  if (!list.length) throw bad('"image" is required - one to four reference images, each base64 or a data: URL (or a multipart "image" file)');
+  if (!list.length) throw bad('"image" is required - one to four reference images, each an https URL, base64 or a data: URL (or a multipart "image" file)');
   if (list.length > IMAGE_EDIT_MAX_REFS) throw bad(`At most ${IMAGE_EDIT_MAX_REFS} reference images per edit (got ${list.length})`);
   return list.map((v, i) => decodeReference(v, list.length > 1 ? `image ${i + 1}` : "image"));
+}
+/** The references as data URLs: a `{ url }` one is read here, all at once,
+ *  each under the same caps as an inline one. */
+async function resolveEditReferences(refs) {
+  if (!refs.some((r) => typeof r !== "string")) return refs;
+  // An unconfigured server fetches nothing (the upstream call's own check answers the same 503 later).
+  if (!OPENROUTER_KEY()) throw bad("LLM gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  return Promise.all(refs.map((r, i) => (typeof r === "string" ? r : readPicture(r, editPictureOptions(refs.length > 1 ? `image ${i + 1}` : "image")).then((p) => p.dataUrl))));
 }
 /** OpenAI's images.edit() sends multipart/form-data: an `image` file part plus
  *  `prompt` (and fields it ignores here). One file part, by the parser's
@@ -530,7 +538,10 @@ function userOf(req) { try { return req ? upstreamUserId(req) : undefined; } cat
 export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimpDecodable = false } = {}) {
   const user = userOf(req);
   const tier = IMAGE_TIERS[tierSlug];
-  const { prompt, refs } = validateImageTierRequest(input, tierSlug);
+  const { prompt, refs: asked } = validateImageTierRequest(input, tierSlug);
+  // Pictures named by URL are read before the first link, so a URL that does
+  // not serve a picture is the caller's 4xx before anything is bought.
+  const refs = asked ? await resolveEditReferences(asked) : asked;
   let lastErr = null;
   let filtered = null;
   let started = 0;
@@ -1193,7 +1204,7 @@ export const IMAGES_FAST_TOOLS = [
     category: "llm",
     price: "$0.020",
     description:
-      `Edit an image with a prompt (model-backed) over x402 - OpenAI images.edit wire (reference images and a prompt in, inline base64 out) at $0.02 per picture. Send one to ${IMAGE_EDIT_MAX_REFS} PNG or JPEG reference images (${IMAGE_EDIT_MIN_SIDE} px a side or more, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each) as base64 or data: URLs in JSON, or one as a multipart "image" file; the output is one JPEG of about one megapixel that follows the first reference's aspect ratio. Served by FLUX 3 Image Klein in about 10 seconds. No mask: describe the change in the prompt. n locked to 1; a failed generation is not charged on x402. ${SETTLE_FIRST_SENTENCE} Point any OpenAI SDK's images.edit() at base_url https://agent402.tools/v1.`,
+      `Edit an image with a prompt (model-backed) over x402 - OpenAI images.edit wire (reference images and a prompt in, inline base64 out) at $0.02 per picture. Send one to ${IMAGE_EDIT_MAX_REFS} PNG or JPEG reference images (${IMAGE_EDIT_MIN_SIDE} px a side or more, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each) as https URLs, base64 or data: URLs in JSON, or one as a multipart "image" file. Send each picture at its original size, or its https URL: a shrunken copy comes back soft. The output is one JPEG of about one megapixel that follows the first reference's aspect ratio. Served by FLUX 3 Image Klein in about 10 seconds. No mask: describe the change in the prompt. n locked to 1; a failed generation is not charged on x402. ${SETTLE_FIRST_SENTENCE} Point any OpenAI SDK's images.edit() at base_url https://agent402.tools/v1.`,
     tags: ["image-edit", "edit-image", "images", "image-to-image", "inpainting", "retouch", "photo-edit", "flux", "klein", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -1203,7 +1214,7 @@ export const IMAGES_FAST_TOOLS = [
           prompt: { type: "string", maxLength: 4000, description: `What to change (up to ${IMAGE_MAX_PROMPT_CHARS.toLocaleString()} chars)` },
           image: {
             oneOf: [{ type: "string" }, { type: "array", items: { type: "string" }, minItems: 1, maxItems: IMAGE_EDIT_MAX_REFS }],
-            description: `One to ${IMAGE_EDIT_MAX_REFS} reference images, each base64 or a data: URL (PNG or JPEG, at least ${IMAGE_EDIT_MIN_SIDE}x${IMAGE_EDIT_MIN_SIDE}, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each). Image URLs are not fetched.`,
+            description: `One to ${IMAGE_EDIT_MAX_REFS} reference images, each an https URL, base64 or a data: URL (PNG or JPEG, at least ${IMAGE_EDIT_MIN_SIDE}x${IMAGE_EDIT_MIN_SIDE}, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each). Send the original, not a shrunken copy: the edit keeps only the detail it is given.`,
           },
         },
         required: ["prompt", "image"],

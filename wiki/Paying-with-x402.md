@@ -166,6 +166,14 @@ An MPP `evm`-method buyer and an x402 buyer settle the identical EIP-3009
 authorization; an MPP `tempo`-method buyer settles via Tempo's own relay
 instead - different mechanism, same price.
 
+## Paying in sats (`lnbtc`)
+
+Where `X402_LNBTC=on`, a GET with no body on a route Lightning pays also gets an
+`exact` accept on `lnbtc:000000000019d6689c085ae165831e93`: a BOLT11 invoice bound
+to that request, paid before the tool runs, with the preimage as the payment. A
+run that then fails is recorded as owed and repaid in sats on your claim. The
+accept, a client and the refund claim are on [[Lightning (sats)|Lightning]].
+
 ## The same 402 sells report products
 
 The outcome-priced report routes (`POST /v1/research`, `/v1/dossier`, `/v1/ticker-pack`, `/v1/fund`, `/v1/filing-report`, `/v1/domain-audit`, `/v1/recall-report`, `/v1/insider-report`, `/v1/token-brief` (on a server that sets `RUGCHECK_TOOLS=on`), `/v1/token-risk`, `/v1/linkedin-article`; $0.60 to $2.00, and $0.05 for the `/v1/ipo-report` digest) answer the same 402, so a client that pays a $0.001 tool pays a $0.85 dossier the same way. Every report route above except the `/v1/ipo-report` digest runs for minutes and settles after the report is written, so those routes offer only the EVM exact accepts. People without a wallet buy the same reports by card at [`/reports`](https://agent402.tools/reports) for $2 to $5, where the price includes payment processing. A prepaid credits key pays Agent402's own routes by sending `Authorization: Bearer a402_…` instead of a payment header; the credits gate holds the list price and debits only on a final `200`. Details on [[Reports and Monitors|Reports-and-Monitors]].

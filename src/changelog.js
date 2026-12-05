@@ -89,6 +89,29 @@ const ENTRIES = [
   },
   {
     date: "2026-12-05",
+    title: "Pictures by URL",
+    items: [
+      "Tools: `v1-images-edit` reads each reference picture from an https URL as well as inline, under the same size and pixel limits, and its description asks for the picture at its original size.",
+      "MCP: A picture sent to `v1-images-edit` on the connector can also be an image content block, an embedded resource or a link to an https URL.",
+      "MCP: A `dub` answer on the connector shows the translated text beside the audio, as a text block and a `translation` field.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Credits balance in the app",
+    shownWhen: creditsConnectorOn,
+    items: ["MCP: On a server that sells credits with connector sign-in on, an app signed in to credits reads its balance and what it spent today against its daily cap with `credits.balance`, free."],
+  },
+  {
+    date: "2026-12-05",
+    title: "Paying in sats",
+    shownWhen: lightningAnyEnabled,
+    items: [
+      "Site: On a server with Lightning payments on, /how-to-pay shows each Lightning wire that is on (what its 402 carries, a client to copy, and how a failed run is claimed back in sats), and /llms-full.txt carries the same; the wiki has a Lightning page.",
+    ],
+  },
+  {
+    date: "2026-12-05",
     title: "Scripts and jobs",
     items: [
       "Site: `/docs/scripts` has examples to copy in curl, Python and Node for paid calls from a plain script, with a credits key or a wallet.",

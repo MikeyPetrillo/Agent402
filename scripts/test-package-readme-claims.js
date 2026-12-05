@@ -18,11 +18,12 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publishedPackageDirs } from "./lib/published-packages.js";
+import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const read = (f) => readFileSync(join(ROOT, f), "utf8");
+const read = (f) => (f === "CHANGELOG.md" ? readChangelogMd() : readFileSync(join(ROOT, f), "utf8"));
 
 const NO_DEFAULT_CAP = /\bno (?:spending )?(?:cap|ceiling|limit)s? (?:is |are )?(?:set )?by default\b|\bnone by default\b|Spending caps \(opt-in\)|\bno cap is set\b/i;
 const AWS_BEDROCK = /\bAWS Bedrock\b/;

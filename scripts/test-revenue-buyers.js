@@ -397,7 +397,12 @@ check("the external payment headline adds Tempo only, never Base/Celo MPP", () =
 
 check("throughput adds Tempo once and Base/Celo MPP zero extra times", () => {
   const t = railThroughput({ allTime: { allTimeInboundCount: 10 }, mpp: { rails: { tempo: { count: 3 }, base: { count: 5 }, celo: { count: 2 } } } });
-  assert.deepEqual(t, { onchain: 10, tempoMpp: 3, gatewayBatched: 0, total: 13 });
+  assert.deepEqual(t, { onchain: 10, tempoMpp: 3, gatewayBatched: 0, lightning: 0, total: 13 });
+});
+
+check("throughput adds every Lightning sale once, and the MPP Lightning rail no extra time", () => {
+  const t = railThroughput({ allTime: { allTimeInboundCount: 10, lightning: { count: 4 } }, mpp: { rails: { tempo: { count: 3 }, lightning: { count: 2 } } } });
+  assert.deepEqual(t, { onchain: 10, tempoMpp: 3, gatewayBatched: 0, lightning: 4, total: 17 });
 });
 
 // A sub-cent lookalike transfer (address poisoning) paid for no call: under

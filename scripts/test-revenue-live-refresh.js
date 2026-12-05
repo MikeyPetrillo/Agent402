@@ -80,7 +80,7 @@ async function boot(query = { range: "7d" }) {
   });
   await check("the server-rendered figures are marked for refresh", () => {
     const names = [...w.document.querySelectorAll("[data-rv-live]")].map((e) => e.getAttribute("data-rv-live"));
-    assert.deepEqual(names, ["head", "rails", "mpp", "decide"]);
+    assert.deepEqual(names, ["head", "rails", "mpp", "l402", "decide"]);
     assert.equal(w.document.querySelector("[data-rv-live] #rvz"), null, "the chart and its range control are never swapped");
   });
   await check("the big live figure is external payments; throughput is the line under it", () => {

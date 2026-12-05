@@ -53,16 +53,20 @@ t node scripts/test-canary-session-leg.js
 t node scripts/test-lightning-surfaces.js
 # Lightning phase 2: the x402 lnbtc scheme's own vectors and error strings, our L402 macaroons, and both on a booted mainnet server beside the MPP method (one invoice, L402 first, MPP clients still parse every challenge, each proof served once) (offline, test wallet)
 t node scripts/test-lightning-phase2.js
+# What a buyer reads about Lightning: absent from /how-to-pay, /llms-full.txt and the /docs landing with every wire off; with each wire on, its row, client and offerProof follow its switch, and the printed clients and refund claim run as printed against a booted server (offline, test wallet)
+t node scripts/test-lightning-pay-copy.js
 # Lightning wallet service (services/lightning-wallet): unsigned, forged, tampered, stale and replayed requests refused 401 before the wallet, answers signed to their request (a changed or replayed answer is not read), bounded JSON bodies, no CORS, send ceilings, the entry never prints the seed or secret; driven by the main server's own client (offline, port 0)
 t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (105 scripts, one process each)
+# @step 2: Offline suites (106 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Image to video: inputs, SSRF and pixel-bomb refusals, filter 422, parked resend (offline)
 t node scripts/test-image-animate.js
+# Picture input (https URL through the guard, MCP blocks, pixel-bomb and decompression caps) and the image edit route that reads it (offline)
+t node scripts/test-picture-input.js
 # Index openapi-fallback crawl tests (payment-signal gate, Bazaar merge, ranking — offline)
 t node scripts/test-openapi-fallback.js
 # Bounded response schemas from examples (clean-room behavior test, offline)

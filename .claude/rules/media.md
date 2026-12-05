@@ -11,6 +11,7 @@ paths:
   - "src/tools/frame-diff.js"
   - "src/tools/child-env.js"
   - "src/tools/image-*.js"
+  - "src/tools/picture-input.js"
   - "src/tools/page-images.js"
   - "src/tools/room-rows.js"
   - "src/inline-image.js"
@@ -138,6 +139,12 @@ Loaded when a media, document or worker-pool tool file is read.
   budget (4,096 TIFF entries and strip rows, a 256 KB GIF, no per-chunk state for a PNG) and leaves a larger file
   to the worker, which runs the whole check before it decodes. `scripts/test-image.js` ends
   with a seeded fuzz of every format (300 mutated files each, about a second).
+- **Picture input:** a tool that takes one picture from a caller reads it through `src/tools/picture-input.js`
+  (`pictureInput`, or `pictureSourceOf` then `readPicture`): base64, a data: URL, an https URL read by `safeFetch` under
+  the byte cap (counted after decompression), or an MCP image block, embedded resource or https resource link; PNG or
+  JPEG from the bytes, one header, sides and pixels inside the caller's caps, never decoded. `v1-images-edit` reads its
+  references this way (a URL is read in the handler, after the key check and before the first link, so a bad URL is the
+  caller's 4xx); a tool's own extra check rides in `check` (`scripts/test-picture-input.js`).
 - **Image codecs:** the image tools use the Jimp class in `src/tools/image-codecs.js` (`loadJimp`), never
   `import "jimp"`: it keeps our GIF reader and the jpeg-js codec, since jimp's own JPEG codec (2.2 on)
   halves color resolution below quality 90. `scripts/test-jimp-zod.js` pins the output bytes.
