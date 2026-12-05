@@ -73,6 +73,29 @@ await tool.handler({ limit: 9999 }, reqWithPayment).then(
   // The receipts tool lists settled calls; it issues no invoice and runs no payables.
   const t = USAGE_TOOLS.find((x) => x.slug === "receipts");
   ok(![...t.aliases, ...t.tags].some((w) => /^invoices?$|^accounts-payable$/.test(w)), "the receipts tool is not searched for by invoice or accounts payable");
+
+  // Controls: /api/find over a broad catalog answers every query that names
+  // neither word exactly as it did with the old aliases; only those queries move.
+  const { findTools } = await import("../src/find.js");
+  const KITS = ["kit.js", "kit2.js", "data-kit.js", "network-kit2.js", "gov-kit.js", "chain-kit.js", "crypto-kit.js", "api-kit.js"];
+  const tools = [...USAGE_TOOLS];
+  for (const f of KITS) {
+    const mod = await import(`../src/tools/${f}`);
+    for (const v of Object.values(mod)) if (Array.isArray(v) && v.every((x) => x && typeof x === "object" && x.slug && x.route)) tools.push(...v);
+  }
+  const catalogWith = (aliases) => Object.fromEntries(tools.map((x) => [x.route, x.slug === "receipts" ? { ...x, aliases } : x]));
+  const before = catalogWith(["invoice", "invoices", "journal", "ledger-export", "accounts-payable"]);
+  const after = catalogWith(t.aliases);
+  const sig = (cat, q) => JSON.stringify((findTools(cat, q, { k: 5 }).results || []).map((r) => [r.slug, r.score]));
+  const words = new Set(["receipts", "accounting", "reconciliation", "audit", "erp", "journal", "ledger export", "my settled calls", "usage report", "refund status", "pay for a call"]);
+  for (const x of tools) { words.add(x.slug.replace(/-/g, " ")); for (const w of x.tags || []) words.add(String(w)); }
+  const named = (q) => /\binvoices?\b|accounts[- ]payable/i.test(q);
+  let same = 0, moved = [];
+  for (const q of words) { if (named(q)) continue; if (sig(before, q) === sig(after, q)) same++; else moved.push(q); }
+  ok(words.size > 300 && moved.length === 0, `find answers ${same} queries as before (moved: ${moved.slice(0, 5).join(", ") || "none"})`);
+  const has = (cat, q) => (findTools(cat, q, { k: 5 }).results || []).some((r) => r.slug === "receipts");
+  ok(has(before, "invoice") && !has(after, "invoice"), "live control: the old aliases did match \"invoice\"; the new ones do not");
+  ok(has(after, "receipts") && has(after, "accounting reconciliation"), "receipts is still found by its own words");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
