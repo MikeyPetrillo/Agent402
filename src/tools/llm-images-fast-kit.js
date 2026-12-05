@@ -1247,7 +1247,9 @@ export const IMAGES_FAST_TOOLS = [
     tags: ["video-generation", "video", "videos", "text-to-video", "generate", "generate-video", "create-video", "clip", "animation", "veo", "grok", "audio", "sound", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
-      input: { prompt: "A paper boat drifting down a rain-soaked gutter, close up, cinematic", aspect_ratio: "16:9" },
+      // Short: the 402 listing carries it beside the input bounds and the
+      // listing text inside the per-route budget (fromInput is the full one).
+      input: { prompt: "A paper boat in the rain" },
       inputSchema: {
         properties: {
           prompt: { type: "string", maxLength: VIDEOS_MAX_PROMPT_CHARS, description: `Text description of the clip (up to ${VIDEOS_MAX_PROMPT_CHARS.toLocaleString()} chars). With audio, describe the sound too: dialogue, effects, music` },
@@ -1262,7 +1264,7 @@ export const IMAGES_FAST_TOOLS = [
   },
   {
     route: `POST ${ANIMATE_PATH}`,
-    name: "Image to video (4 to 10 second clip)",
+    name: "Image to video (4 to 10 seconds)",
     slug: "image-animate", aliases: ["image-to-video", "animate-image"],
     category: "llm",
     price: `$${ANIMATE_PRICE.toFixed(3)}`,
@@ -1271,7 +1273,7 @@ export const IMAGES_FAST_TOOLS = [
     fromInput: { prompt: "The red square slowly rises and spins as the camera pushes in", image: EDIT_EXAMPLE_IMAGE },
     modelBacked: true,
     description:
-      `Animate a still picture (model-backed) over x402: send a PNG or JPEG (an https URL, base64 or a data: URL; up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} px a side or more) with a motion prompt, and get one 720p MP4 clip (inline base64) that opens on it, ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} seconds, silent or with sound, from Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover. ${videoOptionsSentence()} The clip keeps the picture's shape, or the nearest one made (named in aspect_note). Fixed-price default clip: ${ANIMATE_CLIP_PATH}. Returns within 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
+      `Animate a still picture (model-backed) over x402: send a PNG or JPEG (an https URL, base64 or a data: URL; up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} px a side or more) with a motion prompt, and get one 720p MP4 video (inline base64) that opens on it, ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} seconds long, silent or with sound, from Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover. ${videoOptionsSentence()} The clip keeps the picture's shape, or the nearest one made (named in aspect_note). The default clip at one set price is ${ANIMATE_CLIP_PATH}. Returns within 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
     tags: ["image-to-video", "animate", "animate-image", "photo-to-video", "video-generation", "video", "clip", "animation", "veo", "grok", "audio", "sound", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -1321,7 +1323,7 @@ export const IMAGES_FAST_TOOLS = [
     price: `$${ANIMATE_CLIP_PRICE.toFixed(3)}`,
     modelBacked: true,
     description:
-      `Animate a still picture (model-backed) over x402 at a fixed price: send a PNG or JPEG (an https URL, base64 or a data: URL; up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} px a side or more) with a motion prompt, and get one silent ${VIDEOS_DURATION_SECONDS}-second 720p clip (MP4, inline base64) that opens on it, for ${ANIMATE_CLIP_PRICE.toFixed(2)}. The clip keeps the picture's shape, or the nearest one made (named in aspect_note). For a longer clip or sound, priced per second, use ${ANIMATE_PATH}. Returns when the clip is ready, up to 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
+      `Animate a still picture (model-backed) over x402 at a fixed price: send a PNG or JPEG (an https URL, base64 or a data: URL; up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} px a side or more) with a motion prompt, and get one silent ${VIDEOS_DURATION_SECONDS}-second 720p clip (MP4, inline base64) that opens on it, for $${ANIMATE_CLIP_PRICE.toFixed(2)}. The clip keeps the picture's shape, or the nearest one made (named in aspect_note). For a longer clip or sound, priced per second, use ${ANIMATE_PATH}. Returns when the clip is ready, up to 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
     tags: ["image-to-video", "animate", "animate-image", "photo-to-video", "video-generation", "video", "clip", "fixed-price", "veo", "grok", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
