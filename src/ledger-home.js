@@ -21,6 +21,7 @@ import { CHAIN_ORDER, chainChipTitle } from "./chain-logos.js";
 import { routerPayChains } from "./tools/route-execute.js";
 import { railKey, chainDisplayName, countWord } from "./rails.js";
 import { tempoEnabled } from "./mpp-tempo.js";
+import { lightningListing, LIGHTNING_DOCS_PATH } from "./lightning-pay-copy.js";
 import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
@@ -289,6 +290,10 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   const tempoMarkHtml = tempoEnabled()
     ? `<a href="/what-is-mpp" title="Tempo native MPP settlement">Tempo</a>`
     : "";
+  // Lightning (src/lightning-pay-copy.js) beside the chains while any of its
+  // wires is on; null, and nothing here names it, while every wire is off.
+  const lightning = lightningListing();
+  const lightningMarkHtml = lightning ? `<a href="${LIGHTNING_DOCS_PATH}" title="${esc(lightning.chipTitle)}">Lightning</a>` : "";
 
   const claimsHtml = whyHomeClaims().map((c) =>
     `<div class="hm-card hm-claim" id="why-${esc(c.id)}"><h3>${esc(c.t)}</h3><p>${esc(c.s)}</p>${c.note ? `<p class="hm-claim-note">${esc(c.note)}</p>` : ""}<a href="${esc(c.link[0])}">${esc(c.link[1])} &rarr;</a></div>`
@@ -361,7 +366,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
     <div class="hm-obsidian hm-door hm-door-agents on-panel">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--on-panel-dim);">For agents</div>
       <h2 class="hm-h2" style="font-size:var(--fs-2xl);color:var(--on-panel);">Find a tool, pay the 402, get JSON.</h2>
-      <p><strong>One free call</strong> finds the tool for any task. Pay per request in <strong>${esc(RAILS_SHORT)}</strong>, or over <strong>MPP</strong>${tempoMarkHtml ? ", natively on Tempo" : ""}. <strong>No API key.</strong></p>
+      <p><strong>One free call</strong> finds the tool for any task. Pay per request in <strong>${esc(RAILS_SHORT)}</strong>, or over <strong>MPP</strong>${tempoMarkHtml ? ", natively on Tempo" : ""}.${lightning ? ` ${lightning.home(panelLink)}` : ""} <strong>No API key.</strong></p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># find the tool for a task: its input schema and its price (free)
 </span>curl "${esc(baseUrl)}/api/find?q=whois+lookup"
 <span style="color:var(--on-panel-faint);"># or connect any MCP client to
@@ -410,7 +415,7 @@ ${paidCallHtml ? `<section id="paid-call" style="max-width:1180px;margin:0 auto;
 ` : ""}<section id="why" style="max-width:1180px;margin:0 auto;padding:64px 30px 0;scroll-margin-top:90px;">
   <h2 class="hm-h2" style="margin:0 0 22px;">Why pay here.</h2>
   <div class="hm-claims">${claimsHtml}</div>
-  <div class="hm-marks"><span class="hm-marks-k">settles on</span>${railMarksHtml}${tempoMarkHtml}</div>
+  <div class="hm-marks"><span class="hm-marks-k">settles on</span>${railMarksHtml}${tempoMarkHtml}${lightningMarkHtml}</div>
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin-top:18px;"><a href="/docs#why" style="display:inline-flex;align-items:flex-end;min-height:24px;color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:1px;white-space:nowrap;">all ${countWord(WHY_POINTS.length)} claims, with proof →</a></div>
 </section>
 

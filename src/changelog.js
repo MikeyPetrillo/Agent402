@@ -81,6 +81,15 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 const ENTRIES = [
   {
     date: "2026-12-05",
+    title: "Lightning listed with the other payment options",
+    shownWhen: lightningAnyEnabled,
+    items: [
+      "Site: On a server with Lightning payments on, the homepage and /pricing list Lightning beside the chains: the wires that are on, the price floor, the routes it is not offered on and that it is paid before the run, with a link to the wiki's Lightning page.",
+      "Surfaces: On a server with Lightning payments on, `GET /api/rails` adds a `lightning` object (`wires`, `minPriceUsd`, `notOffered`, `note`, `docs`); `rails` and its counts are unchanged.",
+    ],
+  },
+  {
+    date: "2026-12-05",
     title: "Longer video clips with sound",
     items: [
       "Tools: `POST /v1/videos/generations` and `POST /api/image-animate` take `seconds` (4 to 10) and `audio` (true for a clip with sound). The price is per second of clip, at a silent rate or a sound rate, and the 402 quotes it from the body before anything is paid; a request that names neither is the same 4-second silent clip at the same price.",

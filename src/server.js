@@ -769,6 +769,7 @@ import { offerKeys, offerJwks, offerDidDocument, offerForBody, checkOfferSubmiss
 import { createMppSessionChallengeAppender, createMppSessionGate, setMppSessionRouteEligibility, mppSessionCallOf, mppSessionCallKept, mppSessionHungUp, releaseMppSessionCall, mppSessionStatus, mppSessionOfferPublic, mppSessionStatement, mppSessionsRefusal, startMppSessionSweep, CHANNEL_ID_RE as MPP_SESSION_CHANNEL_ID_RE, MPP_SESSION_WIRE } from "./mpp-sessions.js";
 import { createStripeChallengeAppender, createStripeGate, stripeTxFromReceiptHeader, unconfirmedCaptureDebt } from "./mpp-stripe.js";
 import { createLightningRail } from "./lightning-rail.js";
+import { lightningListing } from "./lightning-pay-copy.js";
 import { createMppLightningSurface, createMppLightningGate } from "./mpp-lightning.js";
 import { createLnbtcSurface, createLnbtcGate, lnbtcOfferMiddleware } from "./x402-lnbtc.js";
 import { createL402Surface, createL402Gate } from "./l402.js";
@@ -7027,6 +7028,7 @@ function gatewayBatchedRailField() {
 }
 app.get("/api/rails", (_req, res) => {
   const rails = railStatus();
+  const lightning = lightningListing(BASE_URL);
   const offered = rails.filter((r) => r.offered);
   res.set("Cache-Control", "no-store");
   res.json({
@@ -7059,6 +7061,11 @@ app.get("/api/rails", (_req, res) => {
     // MPP sessions (src/mpp-sessions.js) while offered: the method, the
     // currencies and the statement address. Absent while off or withheld.
     ...(mppSessionOfferPublic() ? { mppSessions: mppSessionOfferPublic() } : {}),
+    // Lightning (src/lightning-pay-copy.js) while any of its wires is on: the
+    // wires (mpp, lnbtc, l402), the floor, the route kinds it is never offered
+    // on, the paid-before-the-run note and the wiki page. Not a chain, so it
+    // stays out of `rails` and the counts. Absent while every wire is off.
+    ...(lightning ? { lightning: lightning.api } : {}),
   });
 });
 // A session channel's totals as this server holds them (src/mpp-sessions.js):

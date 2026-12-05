@@ -7,6 +7,19 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.27.1 - 2026-12-05
+
+### 2026-12-05 (Lightning listed with the other payment options)
+Site:
+- On a server with Lightning payments on, the homepage and /pricing list
+  Lightning beside the chains: the wires that are on, the price floor, the
+  routes it is not offered on and that it is paid before the run, with a link
+  to the wiki's Lightning page.
+Surfaces:
+- On a server with Lightning payments on, `GET /api/rails` adds a `lightning`
+  object (`wires`, `minPriceUsd`, `notOffered`, `note`, `docs`); `rails` and
+  its counts are unchanged.
+
 ## v2.27.0 - 2026-12-05
 
 ### 2026-12-05 (Longer video clips with sound)
