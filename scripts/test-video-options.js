@@ -106,7 +106,13 @@ const models = (o) => videoLinksFor(o).map((l) => l.model);
 ok(JSON.stringify(models({})) === JSON.stringify([VEO, GROK]), "the default clip: the first model, then the second");
 ok(JSON.stringify(models({ seconds: 5 })) === JSON.stringify([GROK]) && JSON.stringify(models({ seconds: 10, audio: true })) === JSON.stringify([GROK]), "a length the first model does not make: the second alone");
 ok(JSON.stringify(models({ seconds: 8, audio: true })) === JSON.stringify([VEO, GROK]), "a length both make: both, in order");
-ok(JSON.stringify(models({ model: GROK })) === JSON.stringify([GROK, VEO]), "a named model is tried first");
+ok(JSON.stringify(models({ model: VEO })) === JSON.stringify([VEO, GROK]), "naming the first model keeps the order");
+// The second model is a backup only: a request naming it is the caller's 400 (never charged), on every video route.
+for (const slug of ["v1-videos", "image-animate"]) {
+  const input = { ...bySlug(slug).discovery.input, model: GROK };
+  const e = await throws(() => bySlug(slug).handler(input), "cannot be named", `${slug}: a request naming the backup model is refused`);
+  ok(e?.statusCode === 400, `${slug}: the refusal is the caller's 400 (${e?.statusCode})`);
+}
 videoTable({ drop: [videoRateKey(GROK, false), videoRateKey(GROK, true), videoImageKey(GROK), videoRateKey(VEO, false), videoRateKey(VEO, true)] });
 ok(JSON.stringify(models({})) === JSON.stringify([VEO]) && models({ seconds: 6 }).length === 0 && models({ audio: true }).length === 0, "without the option rows: the default clip on the first model as before, and no other option");
 videoTable({ drop: [videoImageKey(GROK)] });

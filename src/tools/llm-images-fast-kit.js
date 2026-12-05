@@ -700,12 +700,15 @@ export function validateVideosRequest(input) {
   return { prompt, aspect_ratio: aspect, seconds, audio, model };
 }
 
-/** A named `model`: one of the video models, which is then tried first; null
- *  when none is named. */
+/** A named `model`: only the first video model may be named (it is tried
+ *  first anyway); null when none is named. The second model is a backup the
+ *  route chooses itself (a failover, and the only maker of the lengths and
+ *  shapes the first does not make), so a request naming it is the caller's
+ *  400, refused before anything is read, sent or charged. */
 function videoModelOf(input) {
   if (input.model === undefined || input.model === null || input.model === "") return null;
   const m = String(input.model).trim();
-  if (!VIDEO_LINKS.some((l) => l.model === m)) throw bad(`"model" must be ${VIDEO_LINKS.map((l) => l.model).join(" or ")} (omit it: ${VIDEOS_MODEL} is tried first)`);
+  if (m !== VIDEOS_MODEL) throw bad(`"model" may only be ${VIDEOS_MODEL}, or omitted; the second model is a backup the route chooses itself and cannot be named`);
   return m;
 }
 
@@ -1243,7 +1246,7 @@ export const IMAGES_FAST_TOOLS = [
     // The default clip, quoted at the list price; the keep-alive buys it.
     fromInput: { prompt: "A paper boat drifting down a rain-soaked gutter, close up, cinematic", aspect_ratio: "16:9" },
     description:
-      `Text-to-video over x402: one 720p MP4 clip (inline base64) of ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} seconds, silent or with sound, from Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover. ${videoOptionsSentence()} aspect_ratio is 16:9 (default) or 9:16; 1:1, 4:3, 3:4, 3:2 and 2:3 come from the second model alone. The default clip at a fixed price is ${VIDEOS_CLIP_PATH}. The call returns when the clip is ready, up to 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
+      `Text-to-video over x402: one 720p MP4 clip (inline base64) of ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} seconds, silent or with sound, from Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover (a backup the route chooses, which \"model\" cannot name). ${videoOptionsSentence()} aspect_ratio is 16:9 (default) or 9:16; 1:1, 4:3, 3:4, 3:2 and 2:3 come from the second model alone. The default clip at a fixed price is ${VIDEOS_CLIP_PATH}. The call returns when the clip is ready, up to 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
     tags: ["video-generation", "video", "videos", "text-to-video", "generate", "generate-video", "create-video", "clip", "animation", "veo", "grok", "audio", "sound", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -1273,7 +1276,7 @@ export const IMAGES_FAST_TOOLS = [
     fromInput: { prompt: "The red square slowly rises and spins as the camera pushes in", image: EDIT_EXAMPLE_IMAGE },
     modelBacked: true,
     description:
-      `Animate a still picture (model-backed) over x402: send a PNG or JPEG (an https URL, base64 or a data: URL; up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} px a side or more) with a motion prompt, and get one 720p MP4 video (inline base64) that opens on it, ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} seconds long, silent or with sound, from Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover. ${videoOptionsSentence()} The clip keeps the picture's shape, or the nearest one made (named in aspect_note). The default clip at one set price is ${ANIMATE_CLIP_PATH}. Returns within 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
+      `Animate a still picture (model-backed) over x402: send a PNG or JPEG (an https URL, base64 or a data: URL; up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} px a side or more) with a motion prompt, and get one 720p MP4 video (inline base64) that opens on it, ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} seconds long, silent or with sound, from Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover (a backup the route chooses, which \"model\" cannot name). ${videoOptionsSentence()} The clip keeps the picture's shape, or the nearest one made (named in aspect_note). The default clip at one set price is ${ANIMATE_CLIP_PATH}. Returns within 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
     tags: ["image-to-video", "animate", "animate-image", "photo-to-video", "video-generation", "video", "clip", "animation", "veo", "grok", "audio", "sound", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",

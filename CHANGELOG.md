@@ -16,9 +16,10 @@ Tools:
   of clip, at a silent rate or a sound rate, and the 402 quotes it from the
   body before anything is paid; a request that names neither is the same
   4-second silent clip at the same price.
-- Both video routes have a second model, Grok Imagine Video 1.5 Lite, tried
-  only when the first refused the request before making anything, and the one
-  that makes 5, 7, 9 and 10 seconds.
+- Both video routes have a second model, a backup the route chooses itself:
+  it runs when the first refused the request before making anything, and it
+  alone makes 5, 7, 9 and 10 seconds and the 1:1, 4:3, 3:4, 3:2 and 2:3
+  shapes. A request cannot name it in `model`.
 - `POST /api/image-animate` keeps the picture's shape: 16:9 or 9:16 on either
   model, and 1:1, 4:3, 3:4, 3:2 or 2:3 on the second; a picture of another
   shape gets the nearest one, named in `aspect_note`.
