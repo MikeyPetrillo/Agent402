@@ -790,7 +790,7 @@ for (const [requested, succ] of Object.entries(AVAILABILITY_SUCCESSORS).flatMap(
       const gaps = all.filter((g) => !g.info);
       const gapCodes = Object.entries(gaps.reduce((a, g) => ({ ...a, [g.code]: (a[g.code] || 0) + 1 }), {})).map(([c, n]) => `${c} x${n}`).join(", ");
       ok(gaps.length === 0, `direct upstream: every mapped id can take a direct attempt and every family failover is mapped${gapCodes ? ` (${gapCodes})` : ""}`);
-      if (all.length > gaps.length) console.log(`note - direct upstream: ${all.length - gaps.length} family failover(s) unchecked, no listing to read`);
+      if (all.length > gaps.length) console.log(`note - direct upstream: ${all.length - gaps.length} family failover(s) or listed id(s) unchecked, no listing to read`);
     }
     if (cfg && listing) {
       const reasons = {};

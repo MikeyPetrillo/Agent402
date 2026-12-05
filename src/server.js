@@ -1254,7 +1254,7 @@ for (const w of directUpstreamBootWarnings()) console.warn(w);
 {
   const all = directMapGaps();
   const gaps = all.filter((g) => !g.info);
-  if (all.length > gaps.length) console.log(`note: DIRECT_UPSTREAM_MODELS has ${all.length - gaps.length} family failover(s) unmapped, unchecked against the direct upstream's listing at boot`);
+  if (all.length > gaps.length) console.log(`note: DIRECT_UPSTREAM_MODELS has ${all.length - gaps.length} family failover(s) or listed id(s) unmapped, unchecked against the direct upstream's listing at boot`);
   if (gaps.length) {
     const codes = Object.entries(gaps.reduce((a, g) => ({ ...a, [g.code]: (a[g.code] || 0) + 1 }), {})).map(([c, n]) => `${c} x${n}`).join(", ");
     console.warn(`WARNING: DIRECT_UPSTREAM_MODELS has ${gaps.length} gap(s) no direct attempt reaches (${codes}); see directMapGaps in src/tools/llm-gateway-kit.js`);

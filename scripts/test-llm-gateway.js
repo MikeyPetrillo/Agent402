@@ -2516,5 +2516,24 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   ok(bySlug["v1-chat-pro"].discovery.input.model === "openai/gpt-6.1-terra" && flatTierQuoteUsd("v1-chat-pro", "openai/gpt-6.1-terra") === priceOf("v1-chat-pro"), "pro: the example names gpt-6.1-terra at the pro price");
 }
 
+// gemini-3.1-flash-lite's named replacement on nano: admitted and advertised
+// only while the table carries its own row; 3.1 stays beside it, and the
+// tiers that list 3.5 without a gate keep it either way.
+{
+  const { setUpstreamCostsForTest } = await import("../src/upstream-costs.js");
+  const { advertisedPrefixes, ROW_GATED_IDS } = await import("../src/tools/llm-gateway-kit.js");
+  const NEW = "google/gemini-3.5-flash-lite", OLD = "google/gemini-3.1-flash-lite";
+  const onNano = () => tierAllows("v1-chat-nano", NEW) && advertisedPrefixes("v1-chat-nano").includes(NEW) && modelsList().data.some((m) => m.id === NEW && m.x402?.tier === "v1-chat-nano");
+  ok(ROW_GATED_IDS["v1-chat-nano"].includes(NEW) && !!ROW(NEW), "nano gates gemini-3.5-flash-lite on its own row, which the table carries");
+  ok(onNano() && tierAllows("v1-chat-nano", OLD), "with the row: nano admits and advertises 3.5, and still admits 3.1");
+  const full = upstreamCosts();
+  setUpstreamCostsForTest({ ...full, models: full.models.filter(([p]) => p !== NEW) });
+  try {
+    ok(!tierAllows("v1-chat-nano", NEW) && !advertisedPrefixes("v1-chat-nano").includes(NEW), "without its own row (only google/ answers it): nano neither admits nor advertises 3.5");
+    ok(tierAllows("v1-chat-nano", OLD) && tierAllows("v1-chat", NEW), "control: 3.1 on nano and 3.5 on base are unchanged without the row");
+  } finally { setUpstreamCostsForTest(full); }
+  ok(onNano(), "the row back: nano admits 3.5 again");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

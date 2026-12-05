@@ -937,6 +937,23 @@ globalThis.fetch = realFetch;
   ok(offline.some((g) => g.code === "successor_unchecked" && g.info === true && g.id === succ), "with no listing the suite's own map reads its deepseek failover as unchecked info");
   ok(offline.filter((g) => !g.info).map((g) => g.code).join(",") === "no_tier", "with no listing only retired and no_tier are failures");
   ok(K.directMapGaps(null).length === 0 && K.directMapGaps(new Map()).length === 0, "no map: no gaps");
+  // deepseek-chat, listed by name on nano, mapped like its siblings or named:
+  // a map that keeps the siblings and drops it leaves its own calls on
+  // OpenRouter, so with a listing that offers it that is a gap.
+  {
+    const CHAT = "deepseek/deepseek-chat";
+    ok(K.TIERS["v1-chat-nano"].prefixes.includes(CHAT) && K.tierAllows("v1-chat-nano", CHAT), "control: nano lists deepseek-chat by name");
+    const siblings = `deepseek/deepseek-v4.1-flash=deepseek-v4.1-flash,${succ}=${bare(succ)}`;
+    const offered = ["deepseek-v4.1-flash", bare(succ), bare(CHAT)];
+    ok(gaps(siblings, offered) === `listed_unmapped:${CHAT}`, `siblings mapped, deepseek-chat offered and left out: a gap (${gaps(siblings, offered)})`);
+    ok(gaps(`${siblings},${CHAT}=${bare(CHAT)}`, offered) === "", "mapped like its siblings: no gap");
+    const cfg = D.directUpstreamConfig({ ...ON, DIRECT_UPSTREAM_MODELS: `${siblings},${CHAT}=${bare(CHAT)}` });
+    ok(D.directModelFor(CHAT, cfg) === bare(CHAT), "the mapped id resolves to its upstream id, so its own calls take a direct attempt");
+    ok(gaps(siblings, ["deepseek-v4.1-flash", bare(succ)]) === "", "control: an upstream that does not offer deepseek-chat reads no gap");
+    ok(gaps("qwen/qwen3.8-27b=qwen3.8-27b", ["qwen3.8-27b", bare(CHAT)]) === "", "control: a map with no deepseek id asks nothing of deepseek-chat");
+    const noList = K.directMapGaps(D.directUpstreamConfig({ ...ON, DIRECT_UPSTREAM_MODELS: siblings }).models);
+    ok(noList.some((g) => g.code === "listed_unchecked" && g.id === CHAT && g.info === true) && !noList.some((g) => !g.info), "with no listing it is info only, never a failure");
+  }
   const server = serverSource();
   ok(/const all = directMapGaps\(\);\s*const gaps = all\.filter\(\(g\) => !g\.info\);[\s\S]{0,600}console\.warn\(`WARNING: DIRECT_UPSTREAM_MODELS has \$\{gaps\.length\} gap/.test(server), "the server names map gaps at boot, by code and count");
 }

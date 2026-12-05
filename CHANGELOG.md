@@ -48,6 +48,9 @@ MCP:
   `credits.balance`, free.
 
 ### 2026-12-05 (Paying in sats)
+Payments:
+- On a server with Lightning payments on, one 402's Lightning wires carry one
+  invoice, and one payment buys one answer whichever wire it is sent on.
 Site:
 - On a server with Lightning payments on, /how-to-pay shows each Lightning wire
   that is on (what its 402 carries, a client to copy, and how a failed run is
@@ -70,6 +73,35 @@ Packages:
   `callWithSpend`.
 - agent402-mcp 0.21.0 ends each delivered paid answer with what the session has
   spent, and `payment.info` prices a list of calls without paying.
+
+### 2026-12-05 (Questions about photos)
+Tools:
+- New: `POST /api/image-describe` asks one question of a photo, or of up to 10
+  at once, and answers each with a confidence and a short reason; "can't tell"
+  is an answer when the picture does not show enough. Model-backed.
+- New: `POST /api/page-images` lists every image a public page shows, sliders
+  and lightbox galleries included, each with its largest URL, alt text and size
+  where known.
+- New skill pack `room-types`: one row per room or unit type on a hotel or
+  rental page, in the page's own words, and one question answered from its
+  photos. Model-backed.
+
+### 2026-12-05 (Smaller 402 headers)
+Payments:
+- An MPP evm challenge carries only the accept fields its request does not
+  already state, and is not offered for a Circle Gateway batched accept, which
+  an MPP evm credential cannot pay; the builder-code and payment-identifier
+  declarations carry a one-line schema. A 402 with every payment wire on stays
+  inside a Node client's header limit.
+Site:
+- A browser opening `/aws` is sent to its setup page, `/aws/start`; a paid call
+  and a machine client are answered as before.
+
+### 2026-12-05 (Gemini 3.5 Flash Lite on nano)
+Gateway:
+- The nano chat tier also serves `google/gemini-3.5-flash-lite`, Google's named
+  replacement for `google/gemini-3.1-flash-lite`, at the nano price; 3.1 stays
+  on every tier until Google retires it.
 
 ## v2.26.0 - 2026-12-05
 
