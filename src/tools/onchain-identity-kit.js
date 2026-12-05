@@ -20,6 +20,7 @@
 //
 // Covered by scripts/test-onchain-identity-kit.js (offline + opt-in live).
 
+import { relaysStrangersText } from "./provenance.js";
 import { creditAnswers, EAS_ATTRIBUTION } from "../data-attribution.js";
 import { sourceField } from "./source-field.js";
 import { redactSecrets } from "./redact.js";
@@ -347,6 +348,9 @@ export const __test = {
 // The attestations are read from the EAS indexer (easscan.org), credited by
 // name and link on every answer (src/data-attribution.js).
 for (const t of ONCHAIN_IDENTITY_TOOLS) if (t.slug === "eas-attestations") creditAnswers(t, EAS_ATTRIBUTION);
+
+// Names, records and attestations are their writers' own words.
+relaysStrangersText(ONCHAIN_IDENTITY_TOOLS);
 
 // Every handler runs under one budget (src/upstream-deadline.js).
 underBudgetAll(ONCHAIN_IDENTITY_TOOLS, PAYMENT_WINDOW_BUDGET_MS);

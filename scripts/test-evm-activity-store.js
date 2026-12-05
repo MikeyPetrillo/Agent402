@@ -74,7 +74,9 @@ for (const chain of ["base", "polygon", "arbitrum"]) {
   at(chain, move + 3);
   const r2 = await run(chain, back2);
   const f2 = await run(chain, null);
-  ok(view(r2.a) === view(f2.a) && view(f2.a) !== view(fresh.a), `${chain}: a reorganized tail reads the same as a cold scan`);
+  // The control reads the transfers: late in a day the chart has every buyer
+  // already, so a replaced transfer can leave it unchanged.
+  ok(view(r2.a) === view(f2.a) && JSON.stringify(f2.st.entries) !== JSON.stringify(fresh.st.entries), `${chain}: a reorganized tail reads the same as a cold scan`);
   globalThis.__evmStub = { frozen: true };
 }
 

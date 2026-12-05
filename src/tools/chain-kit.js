@@ -1193,7 +1193,7 @@ export const CHAIN_TOOLS = [
 ];
 
 // A token's or NFT's name, symbol and description are its maker's own words.
-relaysStrangersText(CHAIN_TOOLS, ["wallet-balance", "token-metadata", "token-price", "nft-holdings", "nft-metadata"]);
+relaysStrangersText(CHAIN_TOOLS, { except: ["gas-snapshot", "block-number", "chain-info", "block-info"] });
 
 // Every handler runs under one budget (src/upstream-deadline.js).
 underBudgetAll(CHAIN_TOOLS, PAYMENT_WINDOW_BUDGET_MS);
