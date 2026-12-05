@@ -1158,7 +1158,10 @@ export class Agent402 {
     const now = Date.now();
     this._spend.log = this._spend.log.filter((e) => {
       if (countsAt(e, now)) return true;
-      if (e.state === "settled") this._spend.past += e.usd;
+      // A hold to an outside seller whose charge was never confirmed may still
+      // have been charged: it keeps counting toward maxTotalUsd for life. Only
+      // a hold on this client's own host (unredeemed past its expiry) is dropped.
+      if (e.state === "settled" || (e.state === "held" && !e.ownHost)) this._spend.past += e.usd;
       return false;
     });
     const s = { ...limits, log: this._spend.log };

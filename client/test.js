@@ -237,6 +237,20 @@ const advisoryWarnings = [];
     const rs = await Promise.allSettled(Array.from({ length: 10 }, () => many.call("cheap")));
     ok(manyPaid() === 3 && rs.filter((x) => x.status === "rejected" && x.reason.limit === "maxTotalUsd").length === 7, `ten calls at once pay for three (${manyPaid()})`);
     ok(mk({}).c.runSpend().remainingUsd === null, "with no maxTotalUsd the remaining figure is null");
+    // A hold to an outside seller that ages out of the 24 h window may have
+    // been charged: it keeps counting toward the lifetime total. An expired
+    // hold on the client's own host (never redeemed) does not.
+    {
+      const old = Date.now() - 2 * 24 * 3600 * 1000;
+      const { c: aged } = mk({ maxTotalUsd: 0.05 });
+      aged._spend.log.push({ ts: old, host: "seller.example", usd: 0.04, state: "held", ownHost: false, until: null });
+      let e1 = null; try { aged._spendCheck("seller.example", 0.02, "x"); } catch (x) { e1 = x; }
+      ok(e1?.limit === "maxTotalUsd", "an outside hold past the window still counts toward maxTotalUsd");
+      const { c: own } = mk({ maxTotalUsd: 0.05 });
+      own._spend.log.push({ ts: old, host: "own", usd: 0.04, state: "held", ownHost: true, until: old + 1000 });
+      let e2 = null; try { own._spendCheck("own", 0.02, "x"); } catch (x) { e2 = x; }
+      ok(e2 === null, "control: an expired hold on the client's own host is not counted");
+    }
   }
 
   // estimate prices a list without paying: the catalog price, 0 for a free

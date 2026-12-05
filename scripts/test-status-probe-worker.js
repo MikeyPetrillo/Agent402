@@ -614,7 +614,7 @@ for (const [name, over, detail] of failCases) {
   await acheck("a retitle GitHub refuses still leaves the issue the check's for this run, and at most ADOPT_WRITES_PER_RUN writes are made", async () => {
     const { openIssues, ADOPT_WRITES_PER_RUN } = await import("../workers/status-probe/src/index.js");
     const { PREVIOUS_TITLES, TITLE_PREFIX } = await import("../workers/status-probe/src/previous-issue-titles.js");
-    const many = Object.entries(PREVIOUS_TITLES).slice(0, ADOPT_WRITES_PER_RUN + 3).map(([check, olds], i) => ({ number: 300 + i, title: olds[0], check }));
+    const many = Object.entries(PREVIOUS_TITLES).filter(([, olds]) => olds.length > 0).slice(0, ADOPT_WRITES_PER_RUN + 3).map(([check, olds], i) => ({ number: 300 + i, title: olds[0], check }));
     mkGh(many);
     const inner = globalThis.fetch;
     globalThis.fetch = async (url, init = {}) => ((init.method || "GET").toUpperCase() === "PATCH" ? (calls.push(`PATCH ${url}`), new Response("{}", { status: 422 })) : inner(url, init));
