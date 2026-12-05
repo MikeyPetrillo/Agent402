@@ -24,6 +24,8 @@
 // the facilitator's own hint (src/verify-hint.js) is the better answer whenever
 // the payment actually reached it.
 
+import { paymentHeaderShapeOf } from "./payment-header-shape.js";
+
 /** The retry verbs a 402 body carries while the payment's settlement is not
  *  decided: same-payment (a payment not checked, a Gateway batched payment
  *  still settling: send the same payment again), watch-transaction and
@@ -65,7 +67,7 @@ const sameInteger = (a, b) => { const x = asBig(a), y = asBig(b); return x != nu
  * cannot be allowed to drift from the classifier that answers them.
  */
 export const REJECTION_REASONS = Object.freeze([
-  { reason: "malformed-header", means: "The PAYMENT-SIGNATURE header is not decodable base64 JSON. Usually a hand-built header, or a base64 variant the decoder did not expect." },
+  { reason: "malformed-header", means: "The PAYMENT-SIGNATURE header could not be read as a payment. Send base64 of the payment's JSON (standard or URL-safe alphabet, padded or not); JSON sent as is, or percent-escaped, is read only when it is a complete payment. The refusal names the shape the header read as (raw-json, url-encoded, hex, jwt-like and so on), never its contents." },
   { reason: "version-mismatch", means: "The payload declares one x402Version and the route serves another. An x402 v1 client against a v2 resource is the common case." },
   { reason: "malformed-payload", means: "It decoded, but names no scheme or network. Copy both verbatim from one accepts entry." },
   { reason: "unsupported-scheme", means: "The scheme is not one this route offers. The refusal names the schemes that are." },
@@ -451,6 +453,14 @@ export function advertisedAccepts(paymentRequiredHeader) {
   return { accepts, x402Version: env?.x402Version ?? null };
 }
 
+/** What to send, for a payment header that could not be read: the shape it
+ *  read as (a word from a closed set, never the value) and the one encoding
+ *  every reader takes. */
+export function malformedHeaderDetail(paymentHeader) {
+  const shape = paymentHeaderShapeOf(paymentHeader);
+  return `The payment header could not be read (it reads as ${shape}). Send the payment object as base64 of its JSON (the standard or URL-safe alphabet, padded or not) in PAYMENT-SIGNATURE for x402 v2, or X-PAYMENT for v1; JSON sent as is, or percent-escaped, is read only when it is a complete payment (x402Version, payload, scheme and network). Build it from this 402's PAYMENT-REQUIRED header with an x402 client.`;
+}
+
 /**
  * @returns {{reason:string, detail:string, retry:string}|null}
  */
@@ -459,8 +469,8 @@ export function classifyPaymentRejection({ paymentHeader, paymentRequiredHeader,
     if (!paymentHeader) return null;
     const payload = decodeB64Json(paymentHeader);
     if (!payload) {
-      return { reason: "malformed-header", retry: "rebuild-payment",
-        detail: "The payment header is not decodable base64 JSON. Build it from this 402's PAYMENT-REQUIRED header with an x402 client." };
+      return { reason: "malformed-header", retry: "rebuild-payment", headerShape: paymentHeaderShapeOf(paymentHeader),
+        detail: malformedHeaderDetail(paymentHeader) };
     }
     const { accepts, x402Version } = advertisedAccepts(paymentRequiredHeader);
     if (!accepts.length) return null; // nothing to compare against - stay quiet

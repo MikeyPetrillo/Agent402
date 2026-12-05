@@ -1289,7 +1289,12 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   header that decodes and is refused, or an `Authorization` credential, keeps its own
   explanation. An x402 header that does not decode is removed at intake
   (`src/payment-header.js`), so its 402 is a first-contact answer and carries the block beside
-  `reason: malformed-header`. Every other field and the header are unchanged
+  `reason: malformed-header`, whose hint names the shape it read as and what to send. Intake reads
+  two safe variants of the standard encoding (raw JSON, or a percent-escaped copy of base64 or raw
+  JSON) only when they hold a well-formed payment (`isWellFormedPayment`: x402Version 1 or 2, a
+  `payload` object, scheme and network as text) and rewrites them to the canonical base64, so every
+  later reader sees the standard bytes; a standard header is untouched
+  (`scripts/test-payment-header-shape.js`). Every other field and the header are unchanged
   (`scripts/test-payment-guide.js`). Rollback lever:
   `PAYMENT_GUIDE_402=off`.
 - **Funding next step:** `src/next-step.js`: a refusal the verify hint answers with `fund-wallet`,
