@@ -262,6 +262,10 @@ export const cleanRunKey = (v) => (typeof v === "string" && RUN_KEY_RE.test(v) ?
 const INTERNAL_TX_ALLOWLIST = [
   "0xa3c18eeacc2f0dff61a7144f93d8d33c60148adc31a07832c390769da2bd85a0",
   "0x913e5fa8322cc54a499d73214af76449781831d732ab0344139edce37f35dcba",
+  // The first call paid in each Lightning format, by our test wallet (a Lightning payment names no payer).
+  "561fe173ad9014ba96b4192561617df277015dcd6772b4e5ef93ed951bc6be47",
+  "de87dd82801ce94ae78c204202d34752503c3d7f9f0f5ba65a647d81bb2d933b",
+  "1947d770a561d3c611486edb8ceca0d2e3bbd9e8e4cbffd5f8a68f72d49623aa",
 ];
 const sweepLog = (swept, oneOff) => { if (swept + oneOff > 0) console.log(`[sales-ledger] reclassified ${swept + oneOff} row(s) internal (burner-set membership${oneOff ? ` + ${oneOff} pre-fix AgentCore test buy(s)` : ""})`); };
 if (!USE_PG) {

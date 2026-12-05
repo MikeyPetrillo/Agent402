@@ -80,7 +80,8 @@ export const OUR_EVM_WALLETS = new Set(
   // tempo settles carried no payer; both halves fixed the same day).
   // 0x80665a36… is the operator's Circle Gateway TEST buyer: it pays our own
   // gateway-batched route from a Gateway deposit, so its buys are internal.
-  (process.env.OUR_WALLETS || "0xfeda7403aabe9a492ed70e810b396d8548a4a022,0x902dcf34e53695bdea2ffb354b1a2e58bd598256,0x77065d81e18ad403bcd6e9a0616b288e16744121,0x24e6a249111ae0cc8ea09f487a114f7e7ef15e12,0xabf4fabd7c416fb67202e5f9002389fc75e2a9d0,0xaf13aa07e7360cc56b3dabf649ffef087c0cd5a6,0x130ce484c8046988ae8e2804289eaf4c7c67f30d,0x80665a362793b4b67b2ec58f5dd8f0006e5560c7")
+  // 0x606fe24f… is the paid canary's MPP session wallet.
+  (process.env.OUR_WALLETS || "0xfeda7403aabe9a492ed70e810b396d8548a4a022,0x902dcf34e53695bdea2ffb354b1a2e58bd598256,0x77065d81e18ad403bcd6e9a0616b288e16744121,0x24e6a249111ae0cc8ea09f487a114f7e7ef15e12,0xabf4fabd7c416fb67202e5f9002389fc75e2a9d0,0xaf13aa07e7360cc56b3dabf649ffef087c0cd5a6,0x130ce484c8046988ae8e2804289eaf4c7c67f30d,0x80665a362793b4b67b2ec58f5dd8f0006e5560c7,0x606fe24fd9c26d0859b565ed5922eeb8afc513bb")
     .toLowerCase().split(",").map((s) => s.trim()).filter(Boolean)
 );
 // Default = the canary's Solana burner (public address; the key lives only
