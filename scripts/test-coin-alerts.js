@@ -108,7 +108,16 @@ try {
     const many = r.reads.length;
     const at = await Promise.allSettled(Array.from({ length: 12 }, () => r.ca.register({ coin: "bitcoin", level: 100_000, url: URL1 }, { registrant: "payer:burst" })));
     eq([at.filter((x) => x.status === "fulfilled").length, r.reads.length - many], [2, 2], "twelve sent at once read a price only for the two there is room for");
-    const before2 = r.reads.length;
+    let before2 = r.reads.length;
+    { // Nobody is refused for how many new coins others looked up.
+      const coins = Array.from({ length: 12 }, (_, i) => `coin-${i}`);
+      for (const c of coins) r.usd[c] = 5;
+      const kept = await Promise.allSettled(coins.map((c, i) => r.ca.register({ coin: c, level: 6, url: URL1 }, { registrant: `payer:many-${i}` })));
+      eq(kept.filter((x) => x.status === "fulfilled").length, 12, "twelve buyers of twelve new coins at once are all kept");
+      r.usd["coin-late"] = 5;
+      eq((await r.ca.register({ coin: "coin-late", level: 6, url: URL1 }, { registrant: "payer:late" })).registered, true, "and so is the next buyer");
+      before2 = r.reads.length;
+    }
     await r.alert();
     eq(r.reads.length - before2, 1, "control: another payer's alert reads the price once");
     r.clock.t += COIN_ALERT_DAYS * 86_400_000 + 1;

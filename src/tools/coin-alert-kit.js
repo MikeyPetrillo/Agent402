@@ -68,7 +68,7 @@ export const COIN_ALERT_TOOLS = [
 ];
 for (const t of COIN_ALERT_TOOLS) creditAnswers(attribute(t, "coingecko"), COINGECKO_CREDIT);
 markResaleComputed(COIN_ALERT_TOOLS, [COIN_ALERT_SLUG]);
-underBudgetAll(cgScopeAll(COIN_ALERT_TOOLS), PAYMENT_WINDOW_BUDGET_MS);
+underBudgetAll(cgScopeAll(COIN_ALERT_TOOLS, { ceiling: "screens" }), PAYMENT_WINDOW_BUDGET_MS);
 
 /** The kit as this server lists it. */
 export const coinAlertToolsEnabled = (env = process.env) => (coinAlertsEnabled(env) ? COIN_ALERT_TOOLS : []);
