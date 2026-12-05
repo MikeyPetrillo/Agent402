@@ -1103,7 +1103,11 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     if (!["open", "voucher", "topUp", "close"].includes(action)) return refuse402(req, res, `The credential names no session action. ${NOT_CHARGED}`, { kind: "invalid-payload" });
     const item = priceFor(req.method, req.path, req);
     const cfg = mppSessionConfig();
-    if (!mppSessionOfferedFor(item, cfg)) return refuse402(req, res, `This route does not take session payments. ${NOT_CHARGED} Pay it with one of the offers in this answer.`, { kind: "method-unsupported", drop: true, next });
+    // A close or a top-up is about the channel, not the route: the stock client
+    // sends both as a POST to the URL it last paid, which for a GET tool is no
+    // route of its own, and a channel must close whatever is offered now.
+    const managing = action === "close" || action === "topUp";
+    if (!managing && !mppSessionOfferedFor(item, cfg)) return refuse402(req, res, `This route does not take session payments. ${NOT_CHARGED} Pay it with one of the offers in this answer.`, { kind: "method-unsupported", drop: true, next });
     const captured = capturedRequestOf(req, baseUrl);
     const content = (action === "open" || action === "voucher") && isContentRequest(captured);
     const challengeAmount = BigInt(credential.challenge.request.amount);
