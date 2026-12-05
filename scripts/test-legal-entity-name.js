@@ -44,7 +44,7 @@ ok(LEGAL_ENTITY_SENTENCE === `${LEGAL_ENTITY_NAME} (formerly ${FORMER_LEGAL_NAME
 {
   const TEXT = /\.(js|mjs|cjs|ts|json|md|txt|html|css|yml|yaml|toml|sh)$|(^|\/)(LICENSE|NOTICE)[^/]*$/;
   const SELF = "scripts/test-legal-entity-name.js";
-  const HISTORY = new Set(["CHANGELOG.md", "src/changelog.js"]);
+  const HISTORY = new Set(["CHANGELOG.md", "CHANGELOG-archive.md", "src/changelog.js"]);
   const files = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n").filter((f) => f && TEXT.test(f) && f !== SELF && !HISTORY.has(f));
   ok(files.length > 100, `read ${files.length} tracked text files`);
   const bad = [], old = [];

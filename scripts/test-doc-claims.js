@@ -22,11 +22,13 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { readChangelogMd } from "./lib/changelog-md.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const read = (rel) => { try { return readFileSync(join(root, rel), "utf8"); } catch { return null; } };
+// "CHANGELOG.md" reads the whole markdown history: CHANGELOG.md and CHANGELOG-archive.md.
+const read = (rel) => { try { return rel === "CHANGELOG.md" ? readChangelogMd(root) : readFileSync(join(root, rel), "utf8"); } catch { return null; } };
 const engines = (rel) => { try { return JSON.parse(read(rel) || "{}").engines?.node || null; } catch { return null; } };
 const major = (spec) => { const m = String(spec || "").match(/(\d+)/); return m ? Number(m[1]) : null; };
 // The Node floor every published package declares (engines.node), in one place.
@@ -174,11 +176,11 @@ for (const [doc, re, pkg, why] of CLAIMS) {
   ok(Number.isInteger(u) && Number.isInteger(p) && p > u && Number.isInteger(min) && min > 0,
     `control: the coverage figures read from the code (${u} unread, ${p} with a paid record, ${min} minutes)`);
   const vol = (String(read("wiki/Buying-at-Volume.md") || "").split("\n").find((l) => l.startsWith("| Paid calls in flight, per wallet")) || "");
-  const sh = (String(read("wiki/Self-Hosting.md") || "").split("\n").find((l) => l.startsWith("| `INFLIGHT_COVER`")) || "");
+  const sh = (String(read("wiki/Self-Hosting-Variables.md") || "").split("\n").find((l) => l.startsWith("| `INFLIGHT_COVER`")) || "");
   ok(vol.includes(`within the past ${min} minutes`) && vol.includes(`has not read in the past ${min} minutes`) && vol.includes(`runs up to ${u} calls at once (${p} for a wallet with a payment on record)`) && vol.includes(`a wallet runs up to ${u} calls at once there`),
     `wiki/Buying-at-Volume.md coverage row states ${u} and ${p} calls at once, ${min} minutes`);
   ok(sh.includes(`within the past ${min} minutes`) && sh.includes(`\`_UNREAD_MAX\` calls at once (default ${u})`) && sh.includes(`\`_UNREAD_PAID_MAX\` (default ${p})`),
-    `wiki/Self-Hosting.md INFLIGHT_COVER row states defaults ${u} and ${p}, ${min} minutes`);
+    `wiki/Self-Hosting-Variables.md INFLIGHT_COVER row states defaults ${u} and ${p}, ${min} minutes`);
   // Every figure in the two wiki rows is one of the above, so a figure typed
   // beside them that the code does not hold is caught too.
   const stray = (row) => [...row.matchAll(/up to (\d+) calls at once|past (\d+) minutes|\(default (\d+)\)/g)].map((m) => Number(m[1] ?? m[2] ?? m[3])).filter((n) => ![u, p, min].includes(n));
@@ -230,7 +232,7 @@ for (const [doc, re, pkg, why] of CLAIMS) {
   const guide = read("src/guides.js") || "";
   const QUAL = `up to about ${secs} seconds when a settlement lands during the`;
   ok(/const COVER_SETTLED_READ_SECONDS = \(Number\(inflightCover\.ADMIT_SETTLED_READ_MAX_MS\)/.test(guide) && guide.includes("(either takes up to about ${COVER_SETTLED_READ_SECONDS} seconds when a settlement lands during the read)"), "src/guides.js qualifies the one-second wait with the derived figure");
-  for (const f of ["wiki/Buying-at-Volume.md", "wiki/Self-Hosting.md", "CHANGELOG.md", "src/changelog.js"]) {
+  for (const f of ["wiki/Buying-at-Volume.md", "wiki/Self-Hosting-Variables.md", "CHANGELOG.md", "src/changelog.js"]) {
     const t = (read(f) || "").replace(/\s+/g, " ");
     const seconds = (t.match(/about a second/g) || []).length;
     ok(seconds > 0 && t.includes(QUAL), `${f}: "about a second" carries the ${secs} s qualifier`);

@@ -13,6 +13,7 @@
 //   node scripts/test-changelog-switched.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { readChangelogMd } from "./lib/changelog-md.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -87,7 +88,7 @@ for (const s of SWITCHED) {
   const onPage = changelogPage("https://example.test"), onRss = changelogRss("https://example.test");
   ok(onPage.includes("CASHCAT") && onRss.includes("CASHCAT"), "accept on: /changelog and /changelog.xml name CASHCAT");
   cashcat.setCashcatAccept();
-  const mdText = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8");
+  const mdText = readChangelogMd();
   const at = mdText.indexOf("accept in CASHCAT");
   const para = at >= 0 ? mdText.slice(mdText.lastIndexOf("\n- ", at), mdText.indexOf("\n- ", at + 1)) : "";
   ok(para.replace(/\s+/g, " ").includes("ROBINHOOD_CASHCAT_ACCEPT=on"), "the CHANGELOG.md CASHCAT item names ROBINHOOD_CASHCAT_ACCEPT=on");
@@ -101,7 +102,7 @@ for (const s of SWITCHED) {
 }
 
 // The markdown carries the same item, scoped to the switch.
-const md = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8");
+const md = readChangelogMd(); // CHANGELOG.md, then CHANGELOG-archive.md
 for (const s of SWITCHED) {
   const at = md.indexOf(s.route);
   ok(at >= 0, `CHANGELOG.md has the ${s.route} item`);

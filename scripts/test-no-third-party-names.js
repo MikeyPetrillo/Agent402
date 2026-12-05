@@ -86,7 +86,7 @@ ok(hits.length === 0, `no tracked file names a third-party seller or counterpart
 // it says "a facilitator". Variable names (ALL_CAPS identifiers) and the
 // anchors built from them are code contracts and are set aside before the read.
 const PUBLIC_NAMES = new Set(data.publicNames || []);
-const PUBLIC_PROSE = (f) => /^(wiki|docs)\/.+\.md$/.test(f) || /^(README|SECURITY|CONTRIBUTING|AGENTS|CHANGELOG|llms-install)\.md$/.test(f) || f === "src/blog.js" || f === "src/guides.js";
+const PUBLIC_PROSE = (f) => /^(wiki|docs)\/.+\.md$/.test(f) || /^(README|SECURITY|CONTRIBUTING|AGENTS|CHANGELOG|CHANGELOG-archive|llms-install)\.md$/.test(f) || f === "src/blog.js" || f === "src/guides.js";
 export function publicProseHits(file, text, names = PUBLIC_NAMES) {
   const out = [];
   text.split("\n").forEach((line, i) => {

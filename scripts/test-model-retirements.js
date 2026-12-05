@@ -186,7 +186,7 @@ const NOTICE_2026_12_11 = {
   const { execFileSync } = await import("node:child_process");
   const { readFileSync } = await import("node:fs");
   const root = new URL("..", import.meta.url);
-  const files = execFileSync("git", ["ls-files", "wiki/*.md", "docs/*.md", "*.md"], { cwd: root, encoding: "utf8" }).split("\n").filter((f) => f && f !== "CHANGELOG.md");
+  const files = execFileSync("git", ["ls-files", "wiki/*.md", "docs/*.md", "*.md"], { cwd: root, encoding: "utf8" }).split("\n").filter((f) => f && f !== "CHANGELOG.md" && f !== "CHANGELOG-archive.md");
   let seen = 0;
   for (const f of [...new Set(files)]) {
     const text = readFileSync(new URL(f, root), "utf8").replace(/\s+/g, " ");

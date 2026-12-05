@@ -2435,7 +2435,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   ok(texts.filter(([w]) => /premium/.test(w)).length >= 3 && texts.some(([w]) => /Home/.test(w)), `the check reads the premium description, both premium rows and the wiki home row (${texts.length} texts)`);
   for (const [where, text] of texts) ok(named(text).length === 0, `${where} names no retired id (${named(text).join(", ") || "none"})`);
   ok(named("frontier (gpt-5 and gpt-6 astra, o3)").length === 2 && named("GPT-4o/4.1, o3/o3-mini").length === 2, "control: the old premium and proxy wording is caught");
-  const flex = rd("wiki/LLM-Gateway.md").split("\n").find((l) => l.startsWith("Where the upstream offers it")) || "";
+  const flex = rd("wiki/LLM-Gateway-Models.md").split("\n").find((l) => l.startsWith("Where the upstream offers it")) || "";
   for (const [id, e] of Object.entries(RETIRING_MODELS).filter(([, e]) => e.asItself?.flex)) {
     ok(flex.includes(short(id)) && flex.includes(e.until), `the wiki's flex sentence names ${short(id)} with the date its flex row ends (${e.until})`);
   }

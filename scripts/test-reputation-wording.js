@@ -9,6 +9,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { stripTags } from "./lib/html-text.js";
 import { serverSource } from "./lib/server-source.js";
+import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 
 const R = await import("../src/seller-reputation.js");
 const { sellerReputationLineHtml } = await import("../src/market-page.js");
@@ -76,7 +77,7 @@ check("wiki/x402-Index-and-Router.md reputation row", reputationLines(read("wiki
   check("the re-check route's answers", srv.slice(from, to));
 }
 {
-  const cl = read("CHANGELOG.md");
+  const cl = readChangelogMd();
   const from = cl.indexOf("(seller reputation)");
   ok(from > 0, "found the seller reputation changelog entry");
   check("CHANGELOG.md seller reputation entry", cl.slice(from, cl.indexOf("\n### ", from)));

@@ -29,6 +29,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 
 const STELLAR = "stellar:pubnet";
 // A first 402 within this much of the baseline passes; a first 402 that
@@ -241,7 +242,7 @@ stopAll();
 {
   const { readFileSync } = await import("node:fs");
   const { CHANGELOG_ENTRIES } = await import("../src/changelog.js");
-  const md = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  const md = readChangelogMd().replace(/\s+/g, " ");
   const page = CHANGELOG_ENTRIES.flatMap((e) => e.items || []).join("\n");
   for (const [label, text] of [["CHANGELOG.md", md], ["src/changelog.js", page]]) {
     ok(/even when a fallback settlement service is slow to answer \(the first service listed for a network is still waited for\)/.test(text) && !/even when a payment network's settlement service is slow to answer/.test(text), `${label}: the first-paid-request item scopes the claim to a fallback settlement service`);

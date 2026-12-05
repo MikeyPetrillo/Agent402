@@ -68,7 +68,7 @@ ok(dollars.length === 0, `no purpose line carries a dollar figure or an em dash$
   ok(figures.length === withheld.length, `every withheld default has a figure read from the code (${figures.length} of ${withheld.length})`);
   const walkMd = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walkMd(join(d, e.name)) : /\.(md|json|txt)$/.test(e.name) ? [join(d, e.name)] : []));
   const ROOT_DIR = fileURLToPath(new URL("..", import.meta.url));
-  const surfaces = [...walkMd(join(ROOT_DIR, "wiki")), ...walkMd(join(ROOT_DIR, "docs")), join(ROOT_DIR, "CHANGELOG.md"), join(ROOT_DIR, "src", "changelog.js")];
+  const surfaces = [...walkMd(join(ROOT_DIR, "wiki")), ...walkMd(join(ROOT_DIR, "docs")), join(ROOT_DIR, "CHANGELOG.md"), join(ROOT_DIR, "CHANGELOG-archive.md"), join(ROOT_DIR, "src", "changelog.js")];
   // The figure as a number token within 240 characters after a mention of the name.
   const figureNear = (body, n, v) => {
     const num = new RegExp(String.raw`(?<![\d.])${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\d])`);
