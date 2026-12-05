@@ -741,6 +741,7 @@
     "PAYAI_API_KEY_ID": "Key id for an optional multi-chain fallback facilitator (optional; it also settles without a key).",
     "PAYAI_API_KEY_SECRET": "Key secret for the same fallback facilitator (a credential, set on the host).",
     "PAYAI_FACILITATOR_URL": "URL of the same fallback facilitator.",
+    "PAID_ANSWER_CONTRACT": "The paid answer contract (src/paid-answer-contract.js): on (exactly) states each listed tool's required answer fields in its 402 and the connector, and answers 502 instead of an answer that misses one; off by default.",
     "PAYMENT_GUIDE_402": "First-contact 402 payment guide block; on unless set to off.",
     "PAYMENT_NETWORKS": "Comma list of networks offered in each 402; the primary NETWORK is always first.",
     "PAYMENT_REQUIRED_BODY": "Payment required body.",

@@ -145,6 +145,11 @@ LLC: credit the entity, never a personal name.
   for it; `.claude/rules/index-router.md`), `src/tools/sec-rate.js` (one pace for every request
   this process starts to the SEC's hosts), `src/tools/lookback-stats.js` (the statistics the
   price-history tools answer in place of a source's series).
+- `src/paid-answer-contract.js` (a named list of tools whose answer fields are stated in the 402 and the
+  connector and checked on a route call: one that misses them answers 502 before settlement; off unless
+  `PAID_ANSWER_CONTRACT=on`), `src/spend-statement.js` (`/api/spend-statement`: a buyer's own paid calls,
+  signed with the receipt key, for a credits key, a wallet session or a one-time wallet proof; reads only),
+  and catalog fingerprints in `src/mcp-fingerprints.js` (`/api/tool-fingerprints`, beside the connector's).
 - `src/status.js`, `src/status-store.js`: `/status`, measured from outside production.
 - `src/solana-history-rpc.js` (Solana transaction reads: public lane first, keyed lane behind it),
   `src/solana-activity-store.js` (the activity scans' state across restarts),
@@ -303,6 +308,7 @@ LLC: credit the entity, never a personal name.
 ## Key machine-readable surfaces (free)
 `/health`, `/api/pricing`, `/openapi.json`, `/llms.txt`, `/.well-known/x402`,
 `/api/reliability`, `/api/find?q=<task>`, `/.well-known/search`, `/api/route`, `/api/index`, `/api/reputation?seller=<host>`, `/api/stats`,
+`/api/tool-fingerprints`, `/api/spend-statement` (the caller's own account only),
 `/api/status`, `/api/gateway-status` (bucketed status words only, never numbers), `/robots.txt`,
 `/sitemap.xml`, `/.well-known/glama.json`, `/x402-test` (payment-refusal diagnostics).
 Operator-only surfaces live under `/__operator/*` (token-authed); the operator view of a public
@@ -570,7 +576,8 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 (`src/heic-switch.js`) decodes HEIC photos for the image tools when the optional decoder package is installed; unset, no HEVC decoder runs, a HEIC photo
 answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `CREDITS_PERSONAL_US=on` (`src/credits-sales.js`)
 sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `UPSTREAM_KEY=on`
-(`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `COINGECKO_API_TIER` (`demo`, the default, or `pro`) picks the CoinGecko
+(`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `PAID_ANSWER_CONTRACT=on`
+(`src/paid-answer-contract.js`) states and enforces the listed tools' answer contracts; unset, no 402, connector answer or handler changes. `COINGECKO_API_TIER` (`demo`, the default, or `pro`) picks the CoinGecko
 host and key header for `COINGECKO_API_KEY` (`src/tools/coingecko-endpoint.js`, the only file
 that names them): a paid key needs `pro`, and a keyless call uses the public host whatever the
 tier. `OPEN_METEO_API_KEY` present = the weather tools read Open-Meteo's keyed

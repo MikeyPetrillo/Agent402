@@ -138,6 +138,7 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
   const offerGate = await import("../src/mpp-offer-gate.js");
   // Read only with RETURNING_WALLET_PRICE=on (off on the boots below).
   const returningWallet = await import("../src/returning-wallet.js");
+  const spendStatement = await import("../src/spend-statement.js");
   const upstreamKey = await import("../src/upstream-key.js");
   // Read on a 2025-era POST /mcp; the boots below always send an Accept that names SSE.
   const mcpHttp = await import("../src/mcp-http.js");
@@ -183,6 +184,9 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
     "wallet-sign-in sessionHeaderShape (x-wallet-session)": (v) => walletSignIn.sessionHeaderShape(v),
     "returning-wallet walletHintOf (x-agent402-wallet)": (v) => returningWallet.walletHintOf({ headers: { "x-agent402-wallet": v } }),
     "returning-wallet walletProofShape (x-agent402-wallet-proof)": (v) => returningWallet.walletProofShape(v),
+    // Read only on GET /api/spend-statement (src/spend-statement.js): the proof's shape, then the whole check of a request.
+    "spend-statement statementProofShape (x-agent402-wallet-proof)": (v) => spendStatement.statementProofShape(v),
+    "spend-statement provenWallet (x-agent402-wallet, x-agent402-wallet-proof)": (v) => spendStatement.createSpendStatement({ host: "agent402.tools" }).provenWallet({ headers: { "x-agent402-wallet": v, "x-agent402-wallet-proof": v } }),
     // Read on every request at intake, and its shape on a route that takes a buyer's key (src/upstream-key.js).
     "upstream-key takeUpstreamKey (x-agent402-upstream-key)": (v) => { const was = process.env.UPSTREAM_KEY; process.env.UPSTREAM_KEY = "on"; try { return upstreamKey.takeUpstreamKey({ headers: { "x-agent402-upstream-key": v }, rawHeaders: ["X-Agent402-Upstream-Key", v] }); } finally { if (was === undefined) delete process.env.UPSTREAM_KEY; else process.env.UPSTREAM_KEY = was; } },
     "upstream-key upstreamKeyShapeOk (x-agent402-upstream-key)": (v) => upstreamKey.upstreamKeyShapeOk(upstreamKey.PROVIDERS.github, v),

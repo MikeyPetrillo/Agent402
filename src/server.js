@@ -1173,6 +1173,9 @@ import { readTextCapped } from "./capped-body.js";
 import { svmBuyerConfigured, svmBuyerStatus, SOLANA_NETWORK_LABELS } from "./solana-buyer.js";
 import { payTempo, tempoBuyerConfigured, tempoBuyerStatus, tempoRpc } from "./tempo-buyer.js";
 import { withCallerInputErrors, readableAsText } from "./caller-input-errors.js";
+import { withPaidAnswerContract, paidAnswerContractField } from "./paid-answer-contract.js";
+import { catalogFingerprintsDocument, CATALOG_FINGERPRINTS_PATH } from "./mcp-fingerprints.js";
+import { createSpendStatement, SPEND_STATEMENT_PATH } from "./spend-statement.js";
 import { withCapRefusalCount, upstreamCapsWord, upstreamCapRefusals } from "./upstream-cap-refusals.js";
 import { issueChallenge, verifySolution, isComputePayable, powInfo, POW_DIFFICULTY, verifyHeartbeatToken, PROBE_POW_SLUG, powReplayFlush } from "./pow.js";
 import { createLimiter as createRateLimiter, LIMITS_LABEL as POW_LIMITS_LABEL, limiterKey, limitedWithRetryAfter, retryAfterSecondsOf, retryAfterFromError, toolErrorRetryAfter } from "./rate-limit.js";
@@ -2922,6 +2925,11 @@ for (const def of Object.values(CATALOG)) {
   // A refusal by one of our own upstream caps is counted under the slug
   // (src/upstream-cap-refusals.js: the operator view and upstreamCaps word).
   if (typeof def.handler === "function") def.handler = withCapRefusalCount(def.slug, def.handler);
+  // A listed tool's answer contract (src/paid-answer-contract.js, off unless
+  // PAID_ANSWER_CONTRACT=on): a route call whose answer misses a promised
+  // field answers 502 before settlement. After settlesFirst is marked, so a
+  // route paid before it runs is never listed.
+  if (typeof def.handler === "function") def.handler = withPaidAnswerContract(def, def.handler);
   if (isIdentityBoundRoute(def)) def.identityBound = true;
   // Long-running composites settle AFTER a 2-4 min handler: EVM exact only
   // (see acceptsForItem) and no Tempo challenge (see mpp-tempo).
@@ -5599,6 +5607,19 @@ registerAgentDocuments(app, { BASE_URL, CATALOG, FREE_MODE });
   else if (pq.signer) console.log(`[receipts] second signature on, key ${pq.signer.kid}`);
 }
 app.get(RECEIPT_KEYS_PATH, (_req, res) => res.set("Cache-Control", "public, max-age=300").json(receiptKeyDocument(BASE_URL)));
+// Every catalog route's definition fingerprint (src/mcp-fingerprints.js): the
+// method, path, price rule, input and output schemas and description, hashed,
+// so an agent that pinned a route can tell when it changed. Free; the rows are
+// computed once (the catalog is fixed once the server listens) and the
+// document is signed with the receipt key while one is loaded.
+const catalogFingerprintRows = {};
+const catalogFingerprintSigned = new Map();
+app.get(CATALOG_FINGERPRINTS_PATH, (req, res) => {
+  const slug = typeof req.query.slug === "string" ? req.query.slug.slice(0, 128) : null;
+  if (slug && !Object.values(CATALOG).some((d) => d.slug === slug)) return res.status(404).json({ error: `No tool with slug ${JSON.stringify(slug)}.`, reason: "unknown-slug", list: `${BASE_URL}${CATALOG_FINGERPRINTS_PATH}` });
+  res.set("Cache-Control", "public, max-age=300");
+  return res.json(catalogFingerprintsDocument({ catalog: CATALOG, baseUrl: BASE_URL, slug, signed: catalogFingerprintSigned, rowsCache: catalogFingerprintRows }));
+});
 // Signed offers: the public keys as a JWK Set and as a did:web document, and
 // a free check. The routes exist only with a usable key, so a server without
 // one answers these paths as it always did.
@@ -5657,6 +5678,32 @@ app.get(`${RECEIPT_FETCH_PATH}/:key`, async (req, res) => {
   if (!kept) return res.status(404).json({ error: `No receipt is kept under that key. A streamed paid answer's receipt is kept for ${RECEIPT_FETCH_DAYS} days once the answer finished; a failed, free or trial call has none.` });
   return res.json({ receipt: kept.jws, header: RECEIPT_HEADER, keys: `${BASE_URL}${RECEIPT_KEYS_PATH}`, verify: `${BASE_URL}${RECEIPT_VERIFY_PATH}`, ...(kept.secondSignature ? { postQuantumSignature: kept.secondSignature } : {}) });
 });
+// A buyer's own signed spend statement (src/spend-statement.js): free, read
+// only, for the account the request proves (a credits key, a wallet session or
+// a one-time wallet proof), never a parameter. Rate limited per address.
+{
+  const statements = createSpendStatement({
+    credits: () => (_credits && creditsHoldersServed() ? _credits : null),
+    host: (() => { try { return new URL(BASE_URL).hostname; } catch { return null; } })(),
+    iss: BASE_URL,
+    routeOf: (() => { let bySlug = null; return (slug) => { if (!bySlug) { bySlug = new Map(); for (const d of Object.values(CATALOG)) if (d?.slug && !bySlug.has(d.slug)) bySlug.set(d.slug, d.route); } return bySlug.get(slug) || null; }; })(),
+  });
+  const statementLimiter = createRateLimiter("spend-statement", { perMin: 20, perHour: 300 });
+  app.get(SPEND_STATEMENT_PATH, async (req, res) => {
+    res.set("Cache-Control", "private, no-store").set("Vary", "Authorization, X-Wallet-Session, X-Agent402-Wallet, X-Agent402-Wallet-Proof").set("X-Robots-Tag", "noindex, nofollow");
+    if (statementLimiter.check(clientIp(req)).limited) {
+      res.set("Retry-After", "60");
+      return res.status(429).json({ error: "Too many statement requests from this address; retry in a minute.", retryAfterSeconds: 60 });
+    }
+    const out = await statements.answer(req, req.query || {});
+    if (out.badKey && _credits) {
+      const busy = await _credits.badKeyHeld(req.ip); _credits.noteBadKey(req.ip);
+      if (busy) { res.set("Retry-After", String(_credits.badKeyRetryAfter(req.ip))); return res.status(429).json({ error: "Too many requests with a credits key from this client. Try again later.", reason: "rate_limited" }); }
+    }
+    if (out.binary) { for (const [k, v] of Object.entries(out.headers || {})) res.set(k, v); return res.status(200).type(out.contentType).send(out.binary); }
+    return res.status(out.status).json(out.body);
+  });
+}
 // The MCP Registry's HTTP proof of this domain's namespace
 // (src/mcp-registry-auth.js): the public proof record as text, on while
 // MCP_REGISTRY_AUTH_PROOF holds one; otherwise the ordinary 404. Read once at
@@ -11755,6 +11802,18 @@ if (FREE_MODE) {
           if (res.statusCode === 402 && body && typeof body === "object" && !Array.isArray(body) && !body.howToCall) {
             const call = howToCall402Field(def, { sameRequest: quotedOwnRequest(def, req) });
             if (call.howToCall) body = { ...body, ...call };
+          }
+          return origJson(body);
+        };
+      }
+      // What a successful answer holds, before the buyer pays
+      // (src/paid-answer-contract.js): body only and additive, on a listed
+      // route while PAID_ANSWER_CONTRACT=on; every other 402 is unchanged.
+      if (firstContact && paidAnswerContractField(def).answerContract) {
+        const origJson = res.json.bind(res);
+        res.json = (body) => {
+          if (res.statusCode === 402 && body && typeof body === "object" && !Array.isArray(body) && !body.answerContract) {
+            body = { ...body, ...paidAnswerContractField(def, { baseUrl: BASE_URL }) };
           }
           return origJson(body);
         };
