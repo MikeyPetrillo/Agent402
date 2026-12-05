@@ -79,8 +79,14 @@ const nowS = () => Math.floor(Date.now() / 1000);
 // A signature over the same text is the same signature, and a proof is good
 // for one unpaid use: each proof this suite makes names a time of its own,
 // a second or more before now, inside the skew.
+// A proof made with no time of its own counts back from one second fixed when
+// the suite starts, so two of them never name the same time: counting back
+// from "now" did when the clock ticked between two proofs (n at second s and
+// n+1 at second s+1 name the same time, so the second proof repeated the
+// first and was refused as spent). The suite runs far inside the skew.
 let proofSeq = 0;
-const freshTime = (base = nowS()) => base - (proofSeq++ % 200);
+const SUITE_START_S = nowS();
+const freshTime = (base = SUITE_START_S) => base - (proofSeq++ % 200);
 /** The proof header `account` signs for `wallet` (its own address unless named) on `route` at `time`, for `host`. */
 const proofOf = async (account, { wallet = account.address, route = DEF.route, host = HOST, time = freshTime() } = {}) =>
   R.walletProofHeader(time, await account.signMessage({ message: R.walletProofMessage({ host, route, wallet, time }) }));
