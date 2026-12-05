@@ -10096,6 +10096,8 @@ const mcpMountOpts = {
   // A connector grant's paid call (src/mcp-oauth.js): replayed to the route
   // with a one-call grant handle, paid by the credits gate.
   creditsLoopback: !FREE_MODE && _mcpOAuth ? createMcpMppLoopback({ port: () => loopbackPort }) : null,
+  // credits.balance (signed-in apps only): the grant's own key, by its id.
+  creditsAccountOf: !FREE_MODE && _mcpOAuth && _credits ? (grant) => _credits.grantAccount(grant.keyId, grant.id) : null,
   // What the connector's own text says it takes in the call: the account the
   // pages read (src/connector-pay.js), so the two cannot disagree on a boot.
   payWires: connectorWires(),

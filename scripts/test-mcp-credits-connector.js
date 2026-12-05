@@ -122,7 +122,7 @@ let clock = 0;
 const jobStore = createTaskStore({ dir: join(TMP, "jobs"), label: "jobs", log: () => {}, now: () => Date.now() + clock, limits: { runMs: 1500, maxResultBytes: 10_000 }, onChargedFailure: (d) => { if (d.receipt?.success) owed.push(d.priceUsd); } });
 const creditsJobs = createCreditsJobs({ store: () => jobStore, loopback: creditsLoopback, baseUrl: BASE, defOf: (slug) => CATALOG[`POST /api/${slug}`], refusalWaitMs: 150, log: () => {} });
 creditsJobs.mount(app);
-mountMcp(app, CATALOG, { creditsJobs, baseUrl: BASE, isComputePayable: (d) => d.slug === "base64", creditsLoopback, x402Loopback: null, mppLoopback: createMcpMppLoopback({ port }), taskStore: createTaskStore({ dir: join(TMP, "tasks"), log: () => {} }) });
+mountMcp(app, CATALOG, { creditsJobs, baseUrl: BASE, isComputePayable: (d) => d.slug === "base64", creditsLoopback, creditsAccountOf: (g) => credits.grantAccount(g.keyId, g.id), x402Loopback: null, mppLoopback: createMcpMppLoopback({ port }), taskStore: createTaskStore({ dir: join(TMP, "tasks"), log: () => {} }) });
 app.use(credits.gate((m, p) => {
   const d = CATALOG[`${m} ${p}`];
   return d ? { priceUsd: Number(d.price.slice(1)), slug: d.slug } : null;
@@ -192,7 +192,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   const signedIn = await rpcList({ authorization: "Bearer t" });
   const made = signedIn.find((t) => t.name === "image.create");
   ok(made && /\$0\.03 from your credits/.test(made.description) && !list.result.tools.some((t) => t.name === "image.create"), "image.create is listed to a signed-in app, with its price, and not to a caller with no sign-in");
-  ok(signedIn.length === list.result.tools.length + 2, `nothing else is added: a tool this server does not have is not listed (${signedIn.length})`);
+  ok(signedIn.length === list.result.tools.length + 3, `nothing else is added: a tool this server does not have is not listed (${signedIn.length})`);
   ok(!/wallet/i.test(signedIn.filter((t) => t.name !== "catalog.call").map((t) => t.name === "pdf.markdown" || t.name === "payment.info" || t.name === "catalog.search" ? t.description : "").join(" ")) && /wallet/i.test(list.result.tools.find((t) => t.name === "pdf.markdown").description), "a signed-in app is told its credits pay, and no tool sends it to a wallet");
   for (const n of ["payment.info", "server.describe"]) ok(/^signed in to credits/.test((await call("x", {}, { name: n })).structuredContent.connector), `${n} says this app is signed in to credits`);
   ok((await call("image-gen", { prompt: "a cat" }, { name: "image.create" })).structuredContent.image === PNG.toString("base64"), "image.create answers with the picture itself");
@@ -209,6 +209,31 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   ok(JSON.stringify(doc.tools.map((t) => [t.name, t.fingerprint])) === JSON.stringify(signedIn.map((t) => [t.name, t._meta["tools.agent402/fingerprint"]])), "the published fingerprints cover the signed-in listing too");
   for (const n of ["image.create", "image_create"]) ok(/^Charged \$0\.03 from/.test(last(await call("image-gen", { prompt: "a cat" }, { name: n }))), `${n} runs the image tool, paid from credits`);
   ok(fits("pdf.markdown", named) && fits("catalog.call", j) && fits("catalog.call", im), "each fits the outputSchema its tool lists");
+}
+
+// ---- credits.balance: the signed-in account's own balance, free -------------------------
+{
+  const listOf = async (headers) => (await (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tools/list", params: {} }) })).json()).result.tools;
+  const mine = (await listOf({ authorization: "Bearer t" })).find((t) => t.name === "credits.balance");
+  ok(mine && mine.annotations.readOnlyHint === true && mine.annotations.openWorldHint === false && Object.keys(mine.inputSchema.properties).length === 0, "credits.balance is listed to a signed-in app, read-only, taking no argument");
+  ok(!(await listOf({})).some((t) => t.name === "credits.balance"), "and not to a caller with no sign-in");
+  const before = bal(), callsBefore = runs;
+  const read = await call("x", { keyId: "someone-else" }, { name: "credits.balance" });
+  const sc = read.structuredContent || {};
+  ok(!read.isError && near(sc.balanceUsd, before) && sc.dailyCapUsd === 20 && typeof sc.spentTodayUsd === "number" && sc.spentTodayUsd > 0 && /^\d{4}-\d{2}-\d{2}$/.test(sc.day), `it answers the balance, today's spend and the cap (${JSON.stringify(sc)})`);
+  ok(Object.keys(sc).sort().join() === "balanceUsd,dailyCapUsd,day,spentTodayUsd" && !/a@x\.com|keyId|a402_/.test(JSON.stringify(read)), "nothing else: no email, key or key id");
+  ok(near(bal(), before) && runs === callsBefore && !/Charged \$/.test(JSON.stringify(read)), "free: nothing charged and no route run");
+  const { default: Ajv } = await import("ajv");
+  ok(new Ajv({ strict: false }).validate(mine.outputSchema, sc), "its answer fits the outputSchema it lists");
+  const other = await call("x", {}, { name: "credits_balance", headers: { authorization: "Bearer t2" } });
+  ok(other.structuredContent?.dailyCapUsd === 4 && other.structuredContent.spentTodayUsd === 0, "each grant reads its own day and cap (the snake name answers too)");
+  const anon = await call("x", {}, { name: "credits.balance", headers: { authorization: "" } });
+  ok(anon.isError && /signed in/.test(texts(anon)[0]) && !/\$\d/.test(JSON.stringify(anon)), "with no sign-in it is refused, naming no figure");
+  await credits.setDisabled(K.keyId, true);
+  const off = await call("x", {}, { name: "credits.balance" });
+  await credits.setDisabled(K.keyId, false);
+  ok(off.isError && /cannot pay/.test(texts(off)[0]) && !off.structuredContent && !/\$\d/.test(JSON.stringify(off)), "a key that cannot pay reads no figure");
+  ok(!(await call("x", {}, { name: "credits.balance" })).isError, "control: turned back on, it reads again");
 }
 
 // ---- nobody else states a charge ---------------------------------------------------
