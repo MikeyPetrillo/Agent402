@@ -72,7 +72,7 @@ const NETWORK = new Set([
   "/api/token-top-traders",  // token-traders-kit.js (keyed lane only; 503 without ALCHEMY_API_KEY)
    // farcaster-social-kit.js
   "/api/coin-price-by-contract", "/api/coin-profile", "/api/coin-history", "/api/coin-ohlc", "/api/coin-market-chart-range", "/api/coin-categories", "/api/global-defi", "/api/exchanges", "/api/exchange-tickers", "/api/exchange-rates", "/api/coin-search",
-  "/api/rwa-markets", "/api/rwa-asset", "/api/rwa-issuer",  // crypto-markets-kit.js
+  "/api/rwa-markets", "/api/rwa-asset", "/api/rwa-perps", "/api/rwa-issuer",  // crypto-markets-kit.js
   "/api/attest",  // attest-kit.js (needs the spending wallet + Base gas; keyless CI answers 503)
   // sanctions-kit.js: both routes read a cached copy of the OFAC SDN export,
   // which the boot warmer downloads. In CI that download may not have landed

@@ -46,6 +46,7 @@ function bad(message, statusCode = 400) {
 import { cgBase, cgKeyHeaders } from "./coingecko-endpoint.js";
 import { sourceField, sourceList } from "./source-field.js";
 import { notChargedHere } from "../not-charged.js";
+import { partialFields } from "../partial-answer.js";
 const SOURCE = "coingecko";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget } from "../upstream-deadline.js";
 // DEADLINES (src/upstream-deadline.js): each read under its own cap and the
@@ -1400,11 +1401,19 @@ export const CRYPTO_MARKETS_TOOLS = [
 // commodities; ignores paging and returns the whole list), /rwas/markets
 // (vs_currency, ids, asset_type, order, per_page, page - the market block is
 // `tokenized_market_data`, i.e. the ONCHAIN wrapper's price and cap, not the
-// underlying's), /rwas/{id} (metadata only - image, web slug, last updated; no
-// market block on this plan whatever the query says, so rwa-asset joins it with
-// its /rwas/markets row), /rwas/issuers/list (33 issuers) and
+// underlying's), /rwas/{id} (metadata only on the Demo plan - image, web slug,
+// last updated; no market block whatever the query says), /rwas/issuers/list
+// (33 issuers) and
 // /rwas/issuers/{id} (aggregate cap/volume + the tokens with their contract
 // per platform). /rwas/{id}/tickers is paid-plan only and is not offered.
+// Re-read on the Basic plan 2026-12-05: /rwas/{id} with tokenized_market_data,
+// perps_market_data and tokens set answers the market block (always in USD:
+// vs_currency is ignored), the perpetuals' summed 24h volume and open interest,
+// and every token with its issuer and its own perpetuals' figures, in one read.
+// rwa-asset reads that one document and reads /rwas/markets only when the
+// block is missing (another plan, the keyless host) or the caller asks for a
+// currency other than USD. /derivatives?rwa_ids=<id>&contract_type=perpetual
+// lists the perpetual venues of one asset (rwa-perps).
 const RWA_TYPES = new Set(["stock", "etf", "commodity"]);
 const RWA_ORDERS = new Set(["market_cap_desc", "market_cap_asc", "volume_desc", "volume_asc"]);
 function takeRwaType(raw) {
@@ -1500,6 +1509,104 @@ export function rwaComputed(m, spot) {
     netIssuance24hPct: issuance, tracking, flags, lastUpdated: m.lastUpdated,
   };
 }
+// rwa-asset's perps and tokens blocks. The perpetuals' summed 24h volume and
+// open interest (USD) are compared with the tokenized market's USD block and
+// never answered; a token's own perpetual volume is answered only as its share
+// of the tokens' summed perpetual volume.
+const RWA_ASSET_METHOD = "perps (null when the source lists no perpetual for the asset): perpToTokenizedVolume is the perpetuals' 24h volume over the tokenized tokens' 24h volume; openInterestToMarketCap is their open interest over the tokenized market cap; perpTurnover is their 24h volume over their open interest (all in USD). tokens: every token of the asset (at most 50 listed, with returned, matched, complete and truncated), its issuer, its contract per platform and perpVolumeSharePct, its share of the tokens' summed perpetual volume (null when it has none); issuers counts distinct issuers and withPerpsCount the tokens with perpetual volume.";
+const RWA_ASSET_WITHDRAWN = "The perpetuals' volume and open interest, per asset and per token, are withdrawn; the ratios and shares are computed from them here.";
+const RWA_TOKENS_MAX = 50;
+/** rwa-asset's perps block from the source's perps figures and the USD
+ *  market block (pure; exported for tests). */
+export function rwaPerpsOf(perps, usdBlock) {
+  const vol = num(perps?.volume_24h), oi = num(perps?.open_interest_24h);
+  if (vol == null && oi == null) return null;
+  return {
+    perpToTokenizedVolume: ratioOf(vol, num(usdBlock?.total_volume)),
+    openInterestToMarketCap: ratioOf(oi, num(usdBlock?.market_cap)),
+    perpTurnover: ratioOf(vol, oi),
+  };
+}
+/** rwa-asset's tokens block (pure; exported for tests). */
+export function rwaTokensOf(raw) {
+  if (!Array.isArray(raw)) return null;
+  const rows = raw.filter((t) => t && typeof t === "object" && typeof t.id === "string");
+  const vols = rows.map((t) => { const v = num(t?.perps_market_data?.volume_24h); return v != null && v > 0 ? v : null; });
+  const total = sum(vols.map((v) => v ?? 0));
+  const list = rows.map((t, k) => ({
+    id: t.id, symbol: typeof t.symbol === "string" ? t.symbol.toUpperCase() : null, name: t.name ?? null,
+    issuer: t.issuer_details && typeof t.issuer_details === "object" ? { id: t.issuer_details.id ?? null, name: t.issuer_details.name ?? null } : null,
+    platforms: Object.fromEntries(Object.entries(t.platforms && typeof t.platforms === "object" ? t.platforms : {}).filter(([p, a]) => p && typeof a === "string" && a)),
+    perpVolumeSharePct: sharePct(vols[k], total),
+  }));
+  // The tokens with the most perpetual volume first, then the source's order.
+  const order = list.map((x, k) => k).sort((a, b) => (vols[b] ?? -1) - (vols[a] ?? -1) || a - b);
+  const kept = order.slice(0, RWA_TOKENS_MAX).map((k) => list[k]);
+  return {
+    count: list.length,
+    issuers: new Set(list.map((x) => x.issuer?.id).filter((x) => typeof x === "string" && x)).size,
+    withPerpsCount: vols.filter((v) => v != null).length,
+    ...partialFields(list.length, kept.length),
+    list: kept,
+  };
+}
+
+// rwa-perps: the perpetual futures that track one tokenized asset, venue by
+// venue, from the derivatives list filtered to that asset (one page of up to
+// RWA_PERPS_PAGE rows; a full page says more may exist). Every figure is
+// computed here: no price, index, open interest, volume, basis or funding rate
+// of the source is answered.
+const RWA_PERPS_PAGE = 250;
+const RWA_PERPS_METHOD = `Computed over the live perpetual contracts the source lists for the asset (one page of up to ${RWA_PERPS_PAGE}). Per venue: oiRank is its place by open interest (null without open interest); oiSharePct and volumeSharePct are its shares of the venues' summed open interest and 24h volume; turnover is its 24h volume over its open interest; basisBps is its last price less its index price, over the index, in basis points; fundingSign says whether its current funding rate is positive, negative or zero; tracks says whether the contract follows the underlying asset or one of its tokens (token names that token); move24h is its 24h price move as a band. ${METHOD_MOVE} summary: venues read, the Herfindahl index of open-interest shares (${METHOD_HHI.replace(/^hhi: /, "")}), the largest venue's share, the open-interest-weighted basis and the widest less the narrowest basis among venues with open interest, the share of open interest at positive funding, the share following the underlying rather than a token, perpTurnover (summed volume over summed open interest) and the share of venues up on the day. byToken: the open-interest share of the contracts that follow each token. pageFull is true when the page read was full, so more venues may exist.`;
+const RWA_PERPS_WITHDRAWN = "price, index, open_interest, volume_24h, basis, spread, funding_rate and price_percentage_change_24h are withdrawn (the source's own figures); shares, ratios, bands and the computed basis are answered.";
+/** One live perpetual row of the asset, or null (pure). */
+function rwaPerpRow(t, id) {
+  if (!t || typeof t !== "object" || t.contract_type !== "perpetual" || t.expired_at != null) return null;
+  if (String(t.rwa_id ?? "").toLowerCase() !== id || typeof t.market !== "string" || !t.market) return null;
+  const price = num(t.price), index = num(t.index), oi = num(t.open_interest), vol = num(t.volume_24h), f = num(t.funding_rate);
+  return {
+    market: t.market, exchangeId: typeof t.exchange_id === "string" ? t.exchange_id : null, symbol: typeof t.symbol === "string" ? t.symbol : null,
+    token: typeof t.coin_id === "string" && t.coin_id ? t.coin_id : null,
+    oi: oi != null && oi > 0 ? oi : null, vol: vol != null && vol > 0 ? vol : null,
+    basisBps: price != null && index != null && index > 0 ? round(((price - index) / index) * 10_000, 2) : null,
+    funding: f, move: num(t.price_percentage_change_24h),
+  };
+}
+/** The rwa-perps answer computed from the source's rows (pure; exported for tests). */
+export function rwaPerpsBoard(rows, id, limit) {
+  const kept = (Array.isArray(rows) ? rows : []).map((t) => rwaPerpRow(t, id)).filter(Boolean);
+  kept.sort((a, b) => (b.oi ?? -1) - (a.oi ?? -1) || (b.vol ?? -1) - (a.vol ?? -1));
+  const ois = kept.map((r) => r.oi), oiTotal = sum(ois.map((v) => v ?? 0)), volTotal = sum(kept.map((r) => r.vol ?? 0)), places = placesOf(ois);
+  const withOi = kept.filter((r) => r.oi != null);
+  const basisOi = withOi.filter((r) => r.basisBps != null);
+  const basisOiTotal = sum(basisOi.map((r) => r.oi));
+  const basisVals = basisOi.map((r) => r.basisBps);
+  const oiShareWhere = (pred) => (oiTotal > 0 ? sharePct(sum(withOi.filter(pred).map((r) => r.oi)), oiTotal) : null);
+  const tokenOi = new Map();
+  for (const r of withOi) if (r.token) tokenOi.set(r.token, (tokenOi.get(r.token) || 0) + r.oi);
+  const venues = kept.slice(0, limit).map((r, k) => ({
+    oiRank: places[k], market: r.market, exchangeId: r.exchangeId, symbol: r.symbol,
+    tracks: r.token ? "token" : "underlying", token: r.token,
+    oiSharePct: sharePct(r.oi, oiTotal), volumeSharePct: sharePct(r.vol, volTotal), turnover: ratioOf(r.vol, r.oi),
+    basisBps: r.basisBps, fundingSign: r.funding == null ? null : (r.funding > 0 ? "positive" : (r.funding < 0 ? "negative" : "zero")),
+    move24h: moveBand(r.move),
+  }));
+  return {
+    summary: {
+      venues: kept.length, hhi: hhiOf(ois), topVenueOiSharePct: withOi.length ? sharePct(withOi[0].oi, oiTotal) : null,
+      oiWeightedBasisBps: basisOiTotal > 0 ? round(sum(basisOi.map((r) => r.basisBps * r.oi)) / basisOiTotal, 2) : null,
+      basisRangeBps: basisVals.length ? round(Math.max(...basisVals) - Math.min(...basisVals), 2) : null,
+      positiveFundingOiSharePct: oiShareWhere((r) => r.funding != null && r.funding > 0),
+      underlyingOiSharePct: oiShareWhere((r) => !r.token),
+      perpTurnover: ratioOf(volTotal, oiTotal),
+      advancingSharePct: upShare(kept.map((r) => r.move)),
+    },
+    byToken: [...tokenOi].sort((a, b) => b[1] - a[1]).map(([token, v]) => ({ token, oiSharePct: sharePct(v, oiTotal) })),
+    ...partialFields(kept.length, venues.length),
+    venues,
+  };
+}
+
 // rwa-list and rwa-issuers were RETIRED 2026-12-01: each served one of the
 // source's id lists with nothing computed here (src/retired-tools.js points
 // them at rwa-markets, whose `q` finds an asset by name or symbol, and
@@ -1578,7 +1685,7 @@ const RWA_TOOLS = [
     category: "crypto",
     price: "$0.006",
     description:
-      "One tokenized real-world asset by id (gold, nvidia, tesla, spy ...). Its identity and type come with a market block computed here from its onchain market row: turnover (24h volume over market cap), the 24h move as a band and net issuance (tokens minted or redeemed over the day). Gold and silver also carry tracking against the troy-ounce spot rate. Computed answers, not a price feed: no price is returned. Cached upstream reads.",
+      "One tokenized real-world asset by id (gold, nvidia, tesla ...), computed from its onchain market: turnover, the 24h move as a band, net issuance and, for gold and silver, tracking against the troy-ounce spot rate. perps compares its perpetual futures with that market; tokens lists each token's issuer, contracts and perpetual volume share. Computed answers, not a price feed: no price, volume or open interest is returned. Cached 60s.",
     tags: ["crypto", "rwa", "tokenized", "stock", "commodity", "premium", "profile"],
     discovery: {
       input: { id: "gold", currency: "usd" },
@@ -1600,13 +1707,21 @@ const RWA_TOOLS = [
     handler: async (i) => {
       const id = takeId(i.id, "id");
       const currency = takeCurrency(i.currency);
-      const meta = await cgGet(`/rwas/${encodeURIComponent(id)}`, {}, TTL.list);
-      const mk = await cgGet("/rwas/markets", { vs_currency: currency, ids: id, per_page: 1, page: 1 }, TTL.price);
+      // One read carries the identity, the market block (USD), the perpetuals
+      // and the tokens; the markets read runs only when that block is missing
+      // or another currency is asked for.
+      const meta = await cgGet(`/rwas/${encodeURIComponent(id)}`, { tokenized_market_data: "true", perps_market_data: "true", tokens: "true" }, TTL.price);
       const d = meta.data || {};
       sourceField(d, "id", "text", "The market data source");
-      // Only the row for this id: a markets answer without it means no market
-      // data for this asset, never another asset's row.
-      const row = Array.isArray(mk.data) ? mk.data.find((r) => r?.id === id) || null : null;
+      const usdBlock = d.tokenized_market_data && typeof d.tokenized_market_data === "object" && !Array.isArray(d.tokenized_market_data) ? d.tokenized_market_data : null;
+      let mk = null, row = null;
+      if (usdBlock && currency === "usd" && (d.id ?? id) === id) row = d;
+      else {
+        mk = await cgGet("/rwas/markets", { vs_currency: currency, ids: id, per_page: 1, page: 1 }, TTL.price);
+        // Only the row for this id: a markets answer without it means no market
+        // data for this asset, never another asset's row.
+        row = Array.isArray(mk.data) ? mk.data.find((r) => r?.id === id) || null : null;
+      }
       const shaped = row ? shapeRwaMarket(row, currency) : null;
       // The market block sits under the asset's identity and carries the
       // columns that say how it trades and tracks; the board (rwa-markets)
@@ -1614,10 +1729,54 @@ const RWA_TOOLS = [
       const marketOf = ({ turnoverPct, move24h, netIssuance24hPct, tracking }) => ({ turnoverPct, move24h, netIssuance24hPct, tracking });
       const market = shaped ? marketOf(rwaComputed(shaped, await rwaSpotFor([shaped], currency))) : null;
       return {
-        source: SOURCE, fetchedAt: mk.fetchedAt, cached: meta.cached && mk.cached,
+        source: SOURCE, fetchedAt: (mk || meta).fetchedAt, cached: meta.cached && (mk ? mk.cached : true),
         id: d.id ?? id, symbol: typeof d.symbol === "string" ? d.symbol.toUpperCase() : null, name: d.name ?? null, type: d.asset_type ?? null,
         market,
-        method: RWA_METHOD, withdrawn: RWA_WITHDRAWN,
+        perps: rwaPerpsOf(d.perps_market_data, usdBlock),
+        tokens: rwaTokensOf(d.tokens),
+        method: `${RWA_METHOD} ${RWA_ASSET_METHOD}`, withdrawn: `${RWA_WITHDRAWN} ${RWA_ASSET_WITHDRAWN}`,
+      };
+    },
+  },
+  {
+    route: "GET /api/rwa-perps",
+    name: "Tokenized asset perpetuals",
+    slug: "rwa-perps",
+    category: "crypto",
+    price: "$0.006",
+    description:
+      "The perpetual futures that track one tokenized real-world asset (gold, nvidia, tesla ...), venue by venue: share of open interest and volume, turnover, basis against the index in basis points, funding sign, whether it follows the underlying or a token, and the 24h move band, with a summary of concentration, weighted basis and funding. Computed answers, not a price feed: no price, open interest or funding rate is returned. Cached 60s.",
+    tags: ["crypto", "rwa", "tokenized", "perpetuals", "derivatives", "open-interest", "basis", "gold", "stocks"],
+    discovery: {
+      input: { id: "gold", limit: 10 },
+      inputSchema: {
+        properties: {
+          id: { type: "string", maxLength: 100, description: "Asset id (gold, nvidia, tesla, ...); rwa-markets with q finds one." },
+          limit: { type: "integer", description: "Venues listed (1-100, default 25); the summary covers every venue read." },
+        },
+        required: ["id"],
+      },
+      output: {
+        example: {
+          source: "coingecko", fetchedAt: "2026-12-05T21:50:00.000Z", cached: false, id: "gold", limit: 10, pageFull: false,
+          summary: { venues: 158, hhi: 576, topVenueOiSharePct: 16.41, oiWeightedBasisBps: -7.87, positiveFundingOiSharePct: 37.89, underlyingOiSharePct: 62.81 },
+          byToken: [{ token: "tether-gold", oiSharePct: 25.11 }],
+          returned: 1, matched: 158, complete: false, truncated: true,
+          venues: [{ oiRank: 1, market: "Binance (Futures)", exchangeId: "binance_futures", symbol: "XAUUSDT", tracks: "underlying", token: null, oiSharePct: 16.41, volumeSharePct: 18.49, turnover: 1.6619, basisBps: -7.9, fundingSign: "zero", move24h: "flat" }],
+        },
+      },
+    },
+    handler: async (i) => {
+      const id = takeId(i.id, "id");
+      const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 25 });
+      const { data, fetchedAt, cached } = await cgGet("/derivatives", { rwa_ids: id, contract_type: "perpetual", order: "open_interest_desc", per_page: RWA_PERPS_PAGE, page: 1 }, TTL.price);
+      const rows = sourceList(data, "The market data source");
+      const board = rwaPerpsBoard(rows, id, limit);
+      if (!board.summary.venues) throw bad(`No live perpetual contract tracks the tokenized asset "${id}" - rwa-markets with q finds an asset id`, 422);
+      return {
+        source: SOURCE, fetchedAt, cached, id, limit, pageFull: rows.length >= RWA_PERPS_PAGE,
+        ...board,
+        method: RWA_PERPS_METHOD, withdrawn: RWA_PERPS_WITHDRAWN,
       };
     },
   },
@@ -1703,7 +1862,7 @@ export const COMPUTED_HISTORY_SLUGS = Object.freeze(["coin-history", "coin-ohlc"
 // ratios, bands, deviations and flags computed here, and none of the source's
 // own figures (scripts/test-crypto-markets-kit.js drives every handler with
 // marked values).
-export const COMPUTED_MARKET_SLUGS = Object.freeze(["coin-profile", "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search", "rwa-markets", "rwa-asset", "rwa-issuer"]);
+export const COMPUTED_MARKET_SLUGS = Object.freeze(["coin-profile", "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search", "rwa-markets", "rwa-asset", "rwa-perps", "rwa-issuer"]);
 markResaleComputed(CRYPTO_MARKETS_TOOLS, [...COMPUTED_HISTORY_SLUGS, ...COMPUTED_MARKET_SLUGS]);
 markResaleCleared(CRYPTO_MARKETS_TOOLS, [...COMPUTED_HISTORY_SLUGS, ...COMPUTED_MARKET_SLUGS], MARKET_DATA_CLEARANCE);
 

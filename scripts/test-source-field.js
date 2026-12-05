@@ -37,7 +37,7 @@ const HELD = [
   "wallet-balance", "token-metadata", "token-price", "wallet-transactions", "nft-holdings", "nft-metadata", "gas-snapshot",
   "asset-transfers", "token-balances", "token-allowance", "l2-gas-comparison", "nft-collection", "captcha-verify",
   "whois", "github-repo", "lei-lookup", "wikidata-entity", "selector-lookup", "ens-bulk-resolve", "eas-attestations",
-  "crypto-trending", "crypto-history", "coin-search", "rwa-markets", "rwa-asset", "rwa-issuer", "perp-dex-limits",
+  "crypto-trending", "crypto-history", "coin-search", "rwa-markets", "rwa-asset", "rwa-perps", "rwa-issuer", "perp-dex-limits",
   "sol-token-pairs", "sol-trending", "barcode-lookup", "flood-outlook",
 ];
 // What each source sends when nothing matched, read from the live source, and

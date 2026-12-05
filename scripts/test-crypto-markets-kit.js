@@ -76,9 +76,9 @@ const EXPECTED = {
   "coin-price-by-contract": "$0.005", "coin-profile": "$0.008", "coin-history": "$0.005", "coin-ohlc": "$0.003",
   "coin-market-chart-range": "$0.008", "coin-categories": "$0.005", "global-defi": "$0.005", "exchanges": "$0.003",
   "exchange-tickers": "$0.008", "exchange-rates": "$0.005", "coin-search": "$0.005",
-  "rwa-markets": "$0.006", "rwa-asset": "$0.006", "rwa-issuer": "$0.006",
+  "rwa-markets": "$0.006", "rwa-asset": "$0.006", "rwa-perps": "$0.006", "rwa-issuer": "$0.006",
 };
-ok(CRYPTO_MARKETS_TOOLS.length === 14, `14 tools exported (rwa-list and rwa-issuers retired 2026-12-01; got ${CRYPTO_MARKETS_TOOLS.length})`);
+ok(CRYPTO_MARKETS_TOOLS.length === 15, `15 tools exported (rwa-list and rwa-issuers retired 2026-12-01, rwa-perps added 2026-12-05; got ${CRYPTO_MARKETS_TOOLS.length})`);
 // The marks: one tool keeps a price and stays barred from resale; every other
 // is computed here and cleared over market data, with an example that carries
 // no source figure, a description that says so, and the source credit.
@@ -275,6 +275,61 @@ ok(__test.TTL.price === 60_000 && __test.TTL.list === 300_000 && __test.TTL.coin
   ok(a.id === "gold" && a.type === "commodity" && !("image" in a) && !("webSlug" in a) && a.market?.turnoverPct === 10.6809 && a.market.move24h === "flat" && a.market.netIssuance24hPct === -0.13 && Object.keys(a.market).join() === "turnoverPct,move24h,netIssuance24hPct,tracking" && rawKeysOf(a).length === 0, "rwa-asset: identity joined with a market block computed from its row; no image, no source figure");
   ok(calls.filter((c) => c.url.pathname === "/api/v3/rwas/gold").length === 1, "rwa-asset: its metadata is read once");
   await throws(h("rwa-asset")({}), 400, "rwa-asset: id required");
+  // The paid plan's one-document read (live shape 2026-12-05): the USD market
+  // block, the perpetuals' totals and the tokens ride /rwas/{id}, so no
+  // markets read is made; the perps and tokens blocks answer ratios and shares,
+  // never the perpetuals' volume or open interest.
+  const nvda = { id: "nvidia", symbol: "nvda", name: "Nvidia", asset_type: "stock", image: { large: "https://img/nv.png" },
+    tokens: [
+      { id: "nvda-a", symbol: "nvdax", name: "NVDA A", platforms: { solana: "So1aaa", junk: null }, issuer_details: { id: "iss-a", name: "Issuer A" }, perps_market_data: { volume_24h: 300, open_interest_24h: 77 } },
+      { id: "nvda-b", symbol: "nvdab", name: "NVDA B", platforms: { ethereum: "0xbbb" }, issuer_details: { id: "iss-b", name: "Issuer B" }, perps_market_data: { volume_24h: 100, open_interest_24h: null } },
+      { id: "nvda-c", symbol: "nvdac", name: "NVDA C", platforms: { base: "0xccc" }, issuer_details: { id: "iss-a", name: "Issuer A" }, perps_market_data: { volume_24h: null, open_interest_24h: null } },
+    ],
+    tokenized_market_data: { current_price: 133.86, market_cap: 361836347, total_volume: 156283121, high_24h: 137.52, low_24h: 130.84, price_change_24h: -1.74, price_change_percentage_24h: -1.28357, market_cap_change_24h: -16654220, market_cap_change_percentage_24h: -4.40017, last_updated: "2026-12-05T21:49:10Z" },
+    perps_market_data: { volume_24h: 3615694736.78, open_interest_24h: 891185886.55 }, last_updated: "2026-12-05T21:49:10Z" };
+  routes["/api/v3/rwas/nvidia"] = jsonRes(200, nvda);
+  const before = calls.length;
+  const nv = await h("rwa-asset")({ id: "nvidia" });
+  const nvCalls = calls.slice(before);
+  const nvMeta = nvCalls.find((c) => c.url.pathname === "/api/v3/rwas/nvidia");
+  ok(nvCalls.length === 1 && nvMeta && ["tokenized_market_data", "perps_market_data", "tokens"].every((k) => nvMeta.url.searchParams.get(k) === "true"), `rwa-asset (paid plan): one read asks for the market block, the perpetuals and the tokens, and no markets read is made (${nvCalls.map((c) => c.url.pathname).join(", ")})`);
+  ok(nv.market?.turnoverPct === 43.1917 && nv.market.move24h === "down" && nv.market.tracking === null, `rwa-asset (paid plan): the market block is computed from the document's own USD block (${JSON.stringify(nv.market)})`);
+  ok(nv.perps?.perpToTokenizedVolume === 23.1355 && nv.perps.openInterestToMarketCap === 2.463 && nv.perps.perpTurnover === 4.0572, `rwa-asset: the perps block is ratios of the perpetuals to the tokenized market (${JSON.stringify(nv.perps)})`);
+  ok(nv.tokens?.count === 3 && nv.tokens.issuers === 2 && nv.tokens.withPerpsCount === 2 && nv.tokens.complete === true && nv.tokens.list.map((x) => x.id).join() === "nvda-a,nvda-b,nvda-c" && nv.tokens.list[0].perpVolumeSharePct === 75 && nv.tokens.list[1].perpVolumeSharePct === 25 && nv.tokens.list[2].perpVolumeSharePct === null && nv.tokens.list[0].symbol === "NVDAX" && nv.tokens.list[0].issuer.name === "Issuer A" && !("junk" in nv.tokens.list[0].platforms), `rwa-asset: the tokens block lists each token with its issuer, contracts and share of perpetual volume (${JSON.stringify(nv.tokens.list.map((x) => x.perpVolumeSharePct))})`);
+  ok(rawKeysOf(nv).length === 0 && !/3615694736|891185886|361836347|156283121|133\.86|img\/nv|"300"|open_interest|volume_24h/.test(JSON.stringify(nv)) && /perpToTokenizedVolume/.test(nv.method) && /perpetuals' volume and open interest/.test(nv.withdrawn), "rwa-asset: no figure of the source (price, cap, volume, perpetual volume or open interest) is answered; method and withdrawn name the new blocks");
+  // Another currency: the document's block is USD, so the markets read gives
+  // the block in the asked currency (here it has no nvidia row: market null).
+  const nvEur = await h("rwa-asset")({ id: "nvidia", currency: "eur" });
+  ok(calls.filter((c) => c.url.pathname === "/api/v3/rwas/markets").at(-1)?.url.searchParams.get("vs_currency") === "eur" && nvEur.market === null && nvEur.perps?.perpTurnover === 4.0572, "rwa-asset: a currency other than USD reads the markets row in that currency, never the USD block; the perps ratios stay USD over USD");
+  // The Demo-plan document (gold above) carries no block: perps and tokens are null.
+  ok(a.perps === null && a.tokens === null, "rwa-asset: a document without perpetuals or tokens answers both blocks null");
+
+  // rwa-perps: the derivatives list filtered to one asset, computed per venue.
+  const perp = (o) => ({ market: "V", symbol: "S", index_id: "XAU", coin_id: null, rwa_id: "gold", exchange_id: "v", price: "100", price_percentage_change_24h: 0.2, contract_type: "perpetual", index: 100, basis: 0, spread: 0.01, funding_rate: 0, open_interest: 0, volume_24h: 0, last_traded_at: 1, expired_at: null, ...o });
+  routes["/api/v3/derivatives"] = jsonRes(200, [
+    perp({ market: "Venue One", exchange_id: "one", symbol: "XAUUSDT", price: "101", index: 100, funding_rate: 0.01, open_interest: 600, volume_24h: 1200, price_percentage_change_24h: 2 }),
+    perp({ market: "Venue Two", exchange_id: "two", symbol: "XAUTUSDT", coin_id: "tether-gold", index_id: "XAUT", price: "99", index: 100, funding_rate: -0.02, open_interest: 300, volume_24h: 300, price_percentage_change_24h: -6 }),
+    perp({ market: "Venue Three", exchange_id: "three", symbol: "PAXGUSDT", coin_id: "pax-gold", price: "100", index: 100, funding_rate: 0, open_interest: 100, volume_24h: 500 }),
+    perp({ market: "Venue Four", exchange_id: "four", open_interest: null, volume_24h: 1000, funding_rate: null, index: 0 }),
+    perp({ market: "Other Asset", rwa_id: "silver", open_interest: 9e9, volume_24h: 9e9 }),
+    perp({ market: "Dated", contract_type: "futures", open_interest: 9e9 }),
+    perp({ market: "Expired", expired_at: 1700000000, open_interest: 9e9 }),
+  ]);
+  const p = await h("rwa-perps")({ id: "gold", limit: 3 });
+  const dq = calls.filter((c) => c.url.pathname === "/api/v3/derivatives").at(-1).url.searchParams;
+  ok(dq.get("rwa_ids") === "gold" && dq.get("contract_type") === "perpetual" && dq.get("per_page") === "250" && dq.get("page") === "1", "rwa-perps: the asset, the perpetual filter and the page ride as query parameters");
+  ok(p.summary.venues === 4 && p.matched === 4 && p.returned === 3 && p.truncated === true && p.venues.map((v) => v.market).join() === "Venue One,Venue Two,Venue Three", `rwa-perps: only the asset's live perpetuals are kept, ranked by open interest, the list capped by limit and said so (${p.venues.map((v) => v.market).join()})`);
+  const [v1, v2, v3] = p.venues;
+  ok(v1.oiRank === 1 && v1.oiSharePct === 60 && v1.volumeSharePct === 40 && v1.turnover === 2 && v1.basisBps === 100 && v1.fundingSign === "positive" && v1.tracks === "underlying" && v1.token === null && v1.move24h === "up", `rwa-perps: a venue's shares, turnover, computed basis, funding sign and move band (${JSON.stringify(v1)})`);
+  ok(v2.basisBps === -100 && v2.fundingSign === "negative" && v2.tracks === "token" && v2.token === "tether-gold" && v2.move24h === "sharp-down" && v3.fundingSign === "zero", "rwa-perps: a negative basis, negative and zero funding, a token-tracking contract");
+  ok(p.summary.hhi === 4600 && p.summary.topVenueOiSharePct === 60 && p.summary.oiWeightedBasisBps === 30 && p.summary.basisRangeBps === 200 && p.summary.positiveFundingOiSharePct === 60 && p.summary.underlyingOiSharePct === 60 && p.summary.perpTurnover === 3 && p.summary.advancingSharePct === 75, `rwa-perps: the summary over every venue read (${JSON.stringify(p.summary)})`);
+  ok(p.byToken.map((x) => `${x.token}:${x.oiSharePct}`).join() === "tether-gold:30,pax-gold:10" && p.pageFull === false, "rwa-perps: open interest by tracked token; a short page is not full");
+  ok(rawKeysOf(p).length === 0 && !/"open_interest"|"funding_rate"|"index"|"price"|"basis"|9000000000|\b600\b|\b1200\b/.test(JSON.stringify(p.venues)) && /basisBps/.test(p.method) && /funding_rate/.test(p.withdrawn), "rwa-perps: none of the source's figures is answered; method and withdrawn say so");
+  routes["/api/v3/derivatives"] = jsonRes(200, [perp({ rwa_id: "silver" })]);
+  clearCryptoMarketsCache();
+  await throws(h("rwa-perps")({ id: "gold" }), 422, "rwa-perps: an asset with no live perpetual", /No live perpetual/);
+  await throws(h("rwa-perps")({}), 400, "rwa-perps: id required");
+  await throws(h("rwa-perps")({ id: "gold", limit: 0 }), 400, "rwa-perps: limit bound");
   const one = await h("rwa-issuer")({ id: "coinbase-ecosystem" });
   ok(one.name === "Coinbase" && one.count === 1 && one.tokens[0].symbol === "NVDAC" && one.tokens[0].platforms.base === "0xb20000000000000000000078ee7ce2fe4908108c" && !("junk" in one.tokens[0].platforms), "rwa-issuer: tokens with contracts, empty platforms dropped");
   ok(rawKeysOf(one).length === 0 && !/9982908|100918|20001148/.test(JSON.stringify(one)) && one.turnoverPct === 200.3539 && one.turnoverBand === "heavy" && one.capChange24hPct === 1.02 && one.capMove24h === "up", `rwa-issuer: turnover and the cap change are computed; the totals are not answered (${one.turnoverPct}, ${one.capChange24hPct})`);

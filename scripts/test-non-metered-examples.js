@@ -99,7 +99,7 @@ const COINGECKO_SLUGS = new Set([
   "coin-price-by-contract", "coin-profile", "coin-history", "coin-ohlc", "coin-market-chart-range",
   "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search",
   "price-coingecko",
-  "rwa-markets", "rwa-asset", "rwa-issuer",
+  "rwa-markets", "rwa-asset", "rwa-perps", "rwa-issuer",
   // crypto-screens-kit.js: the computed answers whose endpoints answer keyless
   // (its two pool tools need a key and are in METERED_SLUGS).
   "funding-screener", "stablecoin-depeg-watch", "exchange-spread", "defi-screener", "chain-board",
@@ -841,8 +841,8 @@ function runControls() {
       "control: only CoinGecko-backed slugs are ever sampled");
     ok(!COINGECKO_SLUGS.has("lending-rates") && !COINGECKO_SLUGS.has("perp-funding"),
       "control: tools on other upstreams (contract reads, a perp venue) are NOT in the CoinGecko family - they stay swept");
-    ok(COINGECKO_SLUGS.has("crypto-price") && COINGECKO_SLUGS.has("coin-search") && !COINGECKO_SLUGS.has("coins-list") && !COINGECKO_SLUGS.has("rwa-list") && COINGECKO_SLUGS.size === 27,
-      `control: the family is the full 27 keyless CoinGecko-backed slugs (got ${COINGECKO_SLUGS.size})`);
+    ok(COINGECKO_SLUGS.has("crypto-price") && COINGECKO_SLUGS.has("coin-search") && !COINGECKO_SLUGS.has("coins-list") && !COINGECKO_SLUGS.has("rwa-list") && COINGECKO_SLUGS.size === 28,
+      `control: the family is the full 28 keyless CoinGecko-backed slugs (got ${COINGECKO_SLUGS.size})`);
     ok(coingeckoSample("x", 99).size === COINGECKO_SLUGS.size,
       "control: raising the sample past the family size sweeps all of them, so the cap is a budget and not a lock");
   }

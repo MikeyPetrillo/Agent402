@@ -46,7 +46,7 @@ const CLEARED = [
   // Look-back statistics computed from the market source's series (cleared; on no third party's list).
   "crypto-history", "coin-history", "coin-ohlc", "coin-market-chart-range",
   // Boards, a profile and a resolver rebuilt as computed answers over the same source (cleared; on no third party's list).
-  "crypto-market", "crypto-trending", "crypto-global", "coin-profile", "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search", "rwa-markets", "rwa-asset", "rwa-issuer",
+  "crypto-market", "crypto-trending", "crypto-global", "coin-profile", "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search", "rwa-markets", "rwa-asset", "rwa-perps", "rwa-issuer",
   "fx-rate", "treasury-yield-curve", "treasury-yield-history", "yield-curve-spread", "treasury-debt", "treasury-avg-rates",
   "edgar-13f-dataset-head", "edgar-13f-datasets", "edgar-13f-holdings", "edgar-company-concept", "edgar-company-facts", "edgar-company-lookup", "edgar-filings", "edgar-recent-ipos", "edgar-search", "edgar-xbrl-frame", "edgar-insider-trades", "filings-brief",
   "drug-adverse-events", "drug-label", "drug-ndc", "drug-recalls", "device-510k", "device-adverse-events", "device-recalls", "food-recalls",
@@ -182,7 +182,7 @@ ok(present.every((s) => R.resaleClearanceRefusal(defs.get(s)) === NOT_CLEARED), 
   ok(!computedCg.some((d) => d.slug === "crypto-price") && keysAt(defs.get("crypto-price")?.discovery?.output?.example).some(([k]) => deny.has(k)), "CONTROL: the barred raw pass-through carries listed fields and is outside the computed set");
   // The rebuilt market tools: each is computed and cleared, and its example
   // carries no source figure and no series field at any depth.
-  const REBUILT = ["crypto-market", "crypto-trending", "crypto-global", "coin-profile", "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search", "rwa-markets", "rwa-asset", "rwa-issuer"];
+  const REBUILT = ["crypto-market", "crypto-trending", "crypto-global", "coin-profile", "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search", "rwa-markets", "rwa-asset", "rwa-perps", "rwa-issuer"];
   for (const slug of REBUILT) {
     const d = defs.get(slug);
     const hits = keysAt(d?.discovery?.output?.example).filter(([k]) => denySeries.has(k)).map(([, p]) => p);

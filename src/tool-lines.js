@@ -417,6 +417,8 @@ export const TOOL_LINES = Object.freeze({
   "coin-categories": "Coin categories ranked by market cap, with 24h change and top coins.",
   "global-defi": "Global DeFi snapshot: market cap, volume, dominance and the top DeFi coin.",
   "rwa-markets": "Live market rows for tokenized real-world assets, ranked by market cap or volume.",
+  "rwa-asset": "One tokenized real-world asset: turnover, issuance, tracking, perpetuals and its tokens.",
+  "rwa-perps": "Perpetual futures on one tokenized asset, venue by venue, with basis and funding sign.",
   "asset-transfers": "Recent token transfers for a wallet on EVM chains, newest first.",
   "token-balances": "ERC-20 balances of one wallet for a named list of token contracts.",
   "token-allowance": "How much of an ERC-20 token a spender may move for an owner.",

@@ -211,7 +211,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   // node otherwise) - egress, so never free-tier.
   "chain-nonce", "chain-storage", "chain-pending", "chain-total-supply", "chain-erc1155-balance",
   "coin-price-by-contract", "coin-profile", "coin-history", "coin-ohlc", "coin-market-chart-range", "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search",
-  "rwa-markets", "rwa-asset", "rwa-issuer",  // crypto-markets-kit.js (egress)
+  "rwa-markets", "rwa-asset", "rwa-perps", "rwa-issuer",  // crypto-markets-kit.js (egress)
   "attest",  // attest-kit.js (writes an EAS attestation on Base from the spending wallet: gas, never free)
   // sanctions-kit.js. Not upstream COST - the lists are free - but a free tier
   // here is a free bulk-screening service against a copy of a government list
