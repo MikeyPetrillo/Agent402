@@ -115,6 +115,14 @@ Tools:
   `unmeasured`, and `email-deliverability` reads DKIM as unknown when its
   selector lookups failed.
 
+### 2026-12-05 (Routes priced per request)
+Seller index:
+- A route a seller's manifest lists with an empty `accepts`, each request
+  quoted in its own 402, reads `pricing: "per-request"` on
+  `/api/index?seller=`, the route and directory rows and its route-execute
+  tier, with `price` the latest live quote and `priceObservedAt` its time;
+  fixed-price routes read as before.
+
 ## v2.26.0 - 2026-12-05
 
 ### 2026-12-05 (BNB Chain)

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (55 scripts, one process each)
+# @step 1: Offline suites (56 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
@@ -71,6 +71,8 @@ t node scripts/test-route-conversion.js
 t node scripts/test-quote-retired-on-free.js
 # An unpaid quote probe never runs a seller's free route: free-marked routes get no request, a POST gets one body, a refused route is held for days (loopback sellers on port 0, offline)
 t node scripts/test-quote-probe-free-routes.js
+# Per-request pricing: a seller's empty-accepts route is listed with its latest live quote and its time; fixed routes unchanged (offline)
+t node scripts/test-per-request-pricing.js
 # A route the seller answers 410 Gone leaves the index and stays out across the Bazaar merge (offline)
 t node scripts/test-gone-routes.js
 # Request/response contracts read through local OpenAPI $refs (FastAPI shape); external, dangling and cyclic refs stay partial (offline)

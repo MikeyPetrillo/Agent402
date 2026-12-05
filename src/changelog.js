@@ -159,6 +159,13 @@ const ENTRIES = [
   },
   {
     date: "2026-12-05",
+    title: "Routes priced per request",
+    items: [
+      "Seller index: A route a seller's manifest lists with an empty `accepts`, each request quoted in its own 402, reads `pricing: \"per-request\"` on `/api/index?seller=`, the route and directory rows and its route-execute tier, with `price` the latest live quote and `priceObservedAt` its time; fixed-price routes read as before.",
+    ],
+  },
+  {
+    date: "2026-12-05",
     title: "BNB Chain",
     shownWhen: bnbRailEnabled,
     items: [

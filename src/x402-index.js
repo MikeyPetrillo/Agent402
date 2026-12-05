@@ -2621,8 +2621,24 @@ function priceKnownProjection(t) {
   // `freeObserved`: the route answered an unpaid GET with a 200 - no paywall on
   // it when we last looked, which is a fact about the route, not ignorance.
   // Additive and only present when true.
-  return { priceKnown: priceToMicroUsd(t?.price) != null, ...(isObservedFree(t) ? { freeObserved: true } : {}) };
+  return { priceKnown: priceToMicroUsd(t?.price) != null, ...(isObservedFree(t) ? { freeObserved: true } : {}), ...perRequestProjection(t) };
 }
+/** A per-request row (PRICING_PER_REQUEST) says so, with the time of the live
+ *  quote its `price` is; every other row gets nothing, so its answer keeps
+ *  its shape. */
+function perRequestProjection(t) {
+  if (!isPricedPerRequest(t)) return {};
+  const at = t.quoteSource === "live-402" ? Number(t.quoteObservedAt) : NaN;
+  return { pricing: PRICING_PER_REQUEST, ...(Number.isFinite(at) && at > 0 ? { priceObservedAt: new Date(at).toISOString() } : {}) };
+}
+/** The route-execute tier for a row's price (routeExecuteHint), marked per
+ *  request when the row is: the underlying figure is the latest quote. */
+function executeViaOf(t) {
+  const hint = routeExecuteHint(parsePrice(t?.price));
+  if (!hint) return null;
+  return isPricedPerRequest(t) ? { ...hint, pricing: PRICING_PER_REQUEST } : hint;
+}
+export const PER_REQUEST_LEGEND = "pricing per-request = the seller quotes each request; price is the latest live quote, at priceObservedAt.";
 function isObservedFree(t, now = Date.now()) {
   const at = Number(t?.freeObservedAt || t?.quoteRetiredAt);
   return t?.quoteSource === "live-200" && Number.isFinite(at) && at > 0 && now - at < QUOTE_MAX_AGE_MS;
@@ -3525,7 +3541,7 @@ function mergeManifestToolRows(a, b) {
   const prefer = manifestToolRichness(a) >= manifestToolRichness(b) ? a : b;
   const other = prefer === a ? b : a;
   const named = (n, route) => n && n !== route && !String(n).startsWith("/");
-  return {
+  const merged = {
     ...prefer,
     ...(requestContractStrength(other.requestContract) > requestContractStrength(prefer.requestContract) ? { requestContract: other.requestContract } : {}),
     name: named(prefer.name, prefer.route) ? prefer.name : (named(other.name, other.route) ? other.name : prefer.name),
@@ -3538,6 +3554,11 @@ function mergeManifestToolRows(a, b) {
     ...paymentTermsLackedBy(prefer, other),
     ...(a[MANIFEST_HOST_RELATIVE] || b[MANIFEST_HOST_RELATIVE] ? { [MANIFEST_HOST_RELATIVE]: true } : {}),
   };
+  // Per request only while no entry on the key names a price.
+  if (isPricedPerRequest(prefer) || isPricedPerRequest(other)) {
+    if (merged.price) delete merged.pricing; else merged.pricing = PRICING_PER_REQUEST;
+  }
+  return merged;
 }
 
 // Each payment term of a manifest row, with what counts as having it.
@@ -3935,6 +3956,7 @@ function normaliseManifestToolsUnscoped(manifest, originUrl, exampleOf = null) {
     const w = wideByKey.get(`${t.method} ${t.route}`);
     if (!w) continue;
     t.price = w.price;
+    if (isPricedPerRequest(t)) delete t.pricing;
     if (w.originDeclaredPrice != null && !isPricedAboveZero(t.originDeclaredPrice)) t.originDeclaredPrice = w.originDeclaredPrice;
   }
   return rows;
@@ -3956,6 +3978,26 @@ function manifestRowPrice(writtenPrice, pay) {
   if (pay === null || pay.price === null || pay.price === undefined) return null;
   return `$${pay.price}`;
 }
+/** Priced per request: the seller quotes each request in its own 402 and
+ *  says so in its manifest. The rule (PRICING_PER_REQUEST): a catalogue entry
+ *  whose own `accepts` is an explicitly empty array and which names no price
+ *  anywhere else in the entry (a price field, an amount, or a `payment`
+ *  block's price or accepts). The caller also requires the row to read no
+ *  price from the manifest's service-wide terms. Such a row's `price` is the
+ *  latest live quote, never a fixed figure; dispatch and payment are as
+ *  before (the router pays what each request's own 402 names). */
+export const PRICING_PER_REQUEST = "per-request";
+const namesPrice = (o) => priceToMicroUsd(parseManifestPrice(o)) != null || priceToMicroUsd(parseManifestPrice(widePriceView(o))) != null
+  || o.amount != null || o.maxAmountRequired != null;
+export function entryDeclaresPerRequest(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  if (!Array.isArray(raw.accepts) || raw.accepts.length !== 0) return false;
+  if (namesPrice(raw)) return false;
+  const p = raw.payment;
+  if (p && typeof p === "object" && !Array.isArray(p) && (namesPrice(p) || (Array.isArray(p.accepts) && p.accepts.length > 0))) return false;
+  return true;
+}
+const isPricedPerRequest = (t) => t?.pricing === PRICING_PER_REQUEST;
 // A name that says something: not empty, not the path, not path-like.
 const tellingName = (n, path) => Boolean(n) && n !== path && !String(n).startsWith("/");
 const carriesChains = (pay) => Boolean(pay) && Array.isArray(pay.networks) && pay.networks.length > 0;
@@ -4147,6 +4189,7 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
           category: "other",
           tags: [],
           price: manifestRowPrice(price, pay),
+          ...(manifestRowPrice(price, pay) == null && entryDeclaresPerRequest(raw) ? { pricing: PRICING_PER_REQUEST } : {}),
           ...(() => { const packed = inputSchema ? packRequestContract(requestContractFromInputSchema(inputSchema, method || "GET")) : null; return packed ? { requestContract: packed } : {}; })(),
           ...(pay === null ? {} : paymentRowFields(pay)),
         };
@@ -4162,7 +4205,7 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
   for (const t of byKey.values()) {
     const meta = metaByPath.get(String(t.route || "").split("?")[0]);
     if (!meta) continue;
-    if (!t.price && meta.price) t.price = meta.price;
+    if (!t.price && meta.price && !isPricedPerRequest(t)) t.price = meta.price;
     // fall through to the stamp below
     if ((!t.name || t.name === t.route || String(t.name).startsWith("/")) && meta.name) t.name = meta.name;
     if (!t.description && meta.description) t.description = String(meta.description).slice(0, 400);
@@ -4431,6 +4474,9 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
     // A manifest's names also fill an OpenAPI "requires nothing": an operation
     // documented with no parameters says less than a schema listing fields.
     if (requestContractStrength(m.requestContract) > requestContractStrength(hit.requestContract)) hit.requestContract = m.requestContract;
+    // The seller's manifest says this route is quoted per request; a row whose
+    // price another of the seller's documents declares keeps that price's word.
+    if (isPricedPerRequest(m) && !isPricedAboveZero(hit.originDeclaredPrice)) hit.pricing = PRICING_PER_REQUEST;
   };
   for (const [path, entries] of groups) {
     const indices = indicesByPath.get(path) || [];
@@ -11597,7 +11643,7 @@ export function sellerDetail(originOrHost) {
         // The route-execute tier that covers this row's price, as the route
         // rows carry it: the seller view turns it into the same callable-now
         // or when-eligible affordance, so the two surfaces never disagree.
-        ...(routeExecuteHint(parsePrice(t.price)) ? { executeVia: routeExecuteHint(parsePrice(t.price)) } : {}),
+        ...(executeViaOf(t) ? { executeVia: executeViaOf(t) } : {}),
       ...priceConflictProjection(t),
         ...urlTemplateProjection(t),
         ...(t.paid !== undefined ? { paid: t.paid } : {}),
@@ -11629,6 +11675,7 @@ export function sellerDetail(originOrHost) {
       })),
     };
     if (detail.tools.some((t) => t.sellerDocsUrl)) detail.sellerDocsUrlLegend = SELLER_DOCS_URL_LEGEND;
+    if (detail.tools.some((t) => t.pricing === PRICING_PER_REQUEST)) detail.pricingLegend = PER_REQUEST_LEGEND;
     return detail;
   }
   return null;
@@ -13792,7 +13839,7 @@ function* routeQuerySteps({ query, top, include, networkFilter, strictNetwork = 
       // pick the tier that covers the tool's underlying price). null = above the
       // top tier; call it directly. This is what makes "find then execute" one
       // obvious step instead of a guess.
-      ...(routeExecuteHint(parsePrice(t.price)) ? { executeVia: routeExecuteHint(parsePrice(t.price)) } : {}),
+      ...(executeViaOf(t) ? { executeVia: executeViaOf(t) } : {}),
       ...(external ? { untrustedContent: true, source: t.seller } : {}),
     };
   });
