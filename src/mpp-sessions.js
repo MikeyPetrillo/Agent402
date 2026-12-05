@@ -481,7 +481,11 @@ export function createMppSessionChallengeAppender({ realm, secretKey, priceFor }
           if (mppSessionOfferedFor(item)) {
             const header = mintSessionChallenge({ priceUsd: item.priceUsd, description: item.description, realm, secretKey });
             const existing = res.getHeader("WWW-Authenticate");
-            const used = headerBytes(existing) + headerBytes(res.getHeader("PAYMENT-REQUIRED"));
+            // The L402 challenge is written after this hook (src/l402.js puts
+            // it first, from the hook that runs last), so its bytes are
+            // counted here before they are on the response.
+            const l402Later = typeof req.__lightningOffer?.__l402Header === "string" ? req.__lightningOffer.__l402Header.length + 2 : 0;
+            const used = headerBytes(existing) + headerBytes(res.getHeader("PAYMENT-REQUIRED")) + l402Later;
             if (header && used + header.length + 2 <= SESSION_402_HEADER_BUDGET_BYTES) {
               res.setHeader("WWW-Authenticate", existing ? `${existing}, ${header}` : header);
             }

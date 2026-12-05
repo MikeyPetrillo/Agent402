@@ -35,6 +35,7 @@ import { bootServer } from "./lib/boot-server.js";
 import { CORS_EXPOSE_HEADERS } from "../src/cors.js";
 import { splitChallenges, evmChainOf, mergeEvmChallenges } from "./lib/mpp-challenge-merge.js";
 import { Challenge, PaymentRequest } from "mppx";
+import { acceptFromChallenge } from "../src/mpp-shim.js";
 
 // The ceiling test-challenge-size enforces: 900 bytes under a Node client's 16,384.
 const MAX_TOTAL_HEADER_BYTES = 15_484;
@@ -177,9 +178,11 @@ try {
     if (base) {
       const [ch] = Challenge.fromHeadersList(new Headers({ "WWW-Authenticate": base }));
       const meta = Challenge.meta?.(ch) ?? (ch?.opaque ? PaymentRequest.deserialize(ch.opaque) : undefined);
-      const bound = meta?.x402 ? JSON.parse(meta.x402) : null;
+      const bound = meta?.x402 ? acceptFromChallenge(ch, meta.x402) : null;
       const { outputSchema: _s, ...rest } = first || {};
-      check(bound && JSON.stringify(bound) === JSON.stringify(rest), "the evm challenge binds the advertised accept without outputSchema, every other field byte-exact");
+      const sorted = (o) => JSON.stringify(o, Object.keys(o).sort());
+      check(bound && sorted(bound) === sorted(rest) && JSON.stringify(bound.extra) === JSON.stringify(rest.extra), "the evm challenge binds the advertised accept without outputSchema, every other field byte-exact");
+      check(meta?.x402 && !/"payTo"|"asset"|"amount"/.test(meta.x402), "the evm challenge's meta leaves out the fields its request states");
     }
   }
 

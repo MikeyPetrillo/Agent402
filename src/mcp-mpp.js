@@ -28,6 +28,7 @@ import { Challenge, Credential, Receipt } from "mppx";
 import { PROGRESS_HEADER } from "./job-progress.js";
 import { mcpLoopbackHeaders } from "./mcp-loopback.js";
 import { tempoSenderOf } from "./mpp-tempo.js";
+import { loopbackFetch } from "./loopback-dispatcher.js";
 
 export const MCP_PAYMENT_REQUIRED_CODE = -32042;
 // mppx 0.9.1+ ("Fixed MCP payment errors to use the specification-defined
@@ -165,7 +166,7 @@ export function mcpBinaryResult({ slug, bytes, contentType, headers }) {
   };
 }
 
-export function createMcpMppLoopback({ port, host = "127.0.0.1", fetchImpl = fetch, timeoutMs = 60_000 } = {}) {
+export function createMcpMppLoopback({ port, host = "127.0.0.1", fetchImpl = loopbackFetch, timeoutMs = 60_000 } = {}) {
   if (!port) throw new Error("createMcpMppLoopback: port is required");
   // `port` may be a function: the listener's bound port, read per call (a
   // boot on PORT=0 learns it only once it listens).
