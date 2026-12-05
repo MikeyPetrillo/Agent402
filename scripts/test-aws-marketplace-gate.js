@@ -326,6 +326,13 @@ async function quote(path = "/aws/echo") {
   ok(h.status === 405 && h.headers.get("allow") === "POST" && handlerRuns.echo === runs, "an unpaid HEAD: 405, the tool not run");
   const g = await fetch(`${BASE}/aws/echo`);
   ok(g.status === 405, "a GET of a POST tool: 405");
+  const page = await fetch(`${BASE}/aws`, { redirect: "manual", headers: { accept: "text/html,application/xhtml+xml" } });
+  ok(page.status === 302 && page.headers.get("location") === "/aws/start" && handlerRuns.echo === runs, "a browser opening /aws itself is sent to the setup page, the tool not run");
+  const machine = await fetch(`${BASE}/aws`, { redirect: "manual", headers: { accept: "application/json" } });
+  const mj = await machine.json().catch(() => ({}));
+  ok(machine.status === 405 && mj.start === "/aws/start", "a machine GET of /aws keeps the 405, which names the setup page");
+  const tool = await fetch(`${BASE}/aws/echo`, { redirect: "manual", headers: { accept: "text/html" } });
+  ok(tool.status === 405, "control: a browser GET of a tool path is not redirected");
   const bad = await post("/aws/echo", { nope: 1 });
   const bj = await bad.json();
   ok(bad.status === 400 && !bad.headers.get("payment-required") && !("howToCall" in bj), "an unpaid request with an input that cannot run: 400 before any quote");
