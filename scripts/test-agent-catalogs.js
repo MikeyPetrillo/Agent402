@@ -15,6 +15,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
 import { CATEGORY_MD_BUDGET_BYTES } from "../src/category-markdown.js";
+import { fileURLToPath } from "node:url";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -121,7 +122,7 @@ try {
     const { readdirSync, readFileSync, statSync } = await import("node:fs");
     const listed = [];
     const walk = (dir) => { for (const n of readdirSync(dir)) { const f = `${dir}/${n}`; if (statSync(f).isDirectory()) walk(f); else if (f.endsWith(".js") && /\boptional:\s*\[/.test(readFileSync(f, "utf8"))) listed.push(f.slice(f.indexOf("src/"))); } };
-    walk(new URL("../src", import.meta.url).pathname);
+    walk(fileURLToPath(new URL("../src", import.meta.url)));
     ok(listed.length === 0, `every declared optional output is a typed map, never a list of names (${listed.join(", ") || "all"})`);
   }
 

@@ -6,6 +6,7 @@
 //
 //   node scripts/test-openai-upstream.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { fileURLToPath } from "node:url";
 process.env.OPENAI_API_KEY = "sk-test-not-real";
 process.env.OPENROUTER_API_KEY = "or-test-not-real";
 process.env.TYPESAFE_API_KEY = "";
@@ -250,7 +251,7 @@ try {
 {
   const { readdirSync, readFileSync, statSync } = await import("node:fs");
   const { join } = await import("node:path");
-  const root = new URL("../src/", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("../src/", import.meta.url));
   const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : p.endsWith(".js") ? [p] : []; });
   const SHARED = new Set(["tools/openai-upstream.js", "upstream-budgets.js", "upstream-hard-caps.js"]);
   const named = walk(root).map((p) => [p.slice(root.length), readFileSync(p, "utf8")])
