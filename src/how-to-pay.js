@@ -299,11 +299,11 @@ claude mcp add --transport http -s user agent402 ${baseUrl}/mcp
 # npm server with a funded EVM key: every paid tool over x402
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.20.1 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.20.1
+npx -y agent402-mcp@0.21.0 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.0
 
 # a credits key${creditsKeyQualifier()} works there too
-claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.20.1`)}
+claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.21.0`)}
   ${p(`Every host's verified config block is in the ${link("/guides/agent-hosts", "agent-hosts guide")}; ${link("/quickstart", "/quickstart")} has the same first call for curl, JavaScript and the model gateway.`)}
 `)}
 

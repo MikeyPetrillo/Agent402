@@ -19,6 +19,7 @@ import { taskKeyNouns } from "./find-key-noun.js";
 const ADVICE_NOTICE_RE = /\b(?:information, )?not (?:investment|financial|trading|legal|tax|medical)(?:, (?:investment|financial|trading|legal|tax|medical))*(?:,? or (?:investment|financial|trading|legal|tax|medical))? advice\.?/gi;
 export function withoutAdviceNotices(text) { return String(text ?? "").replace(ADVICE_NOTICE_RE, " "); }
 import { rankSkillPacks } from "./skills.js";
+import { findOutputFields } from "./find-output.js";
 import { UNIT_CATEGORIES } from "./tools/convert-gen.js";
 import { UNIT_ALIASES } from "./tools/kit2.js";
 
@@ -678,6 +679,8 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
       example,
       required,
       inputSchema: t.discovery?.inputSchema,
+      // What the answer looks like, sized for a listing; `openapi` has it whole.
+      ...findOutputFields(t, baseUrl),
       category: t.category,
       description: t.description,
       score,

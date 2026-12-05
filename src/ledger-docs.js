@@ -156,8 +156,8 @@ node demo.js`, { label: "terminal", name: "the terminal commands", html: true, w
 <span style="color:var(--on-panel-faint);"># Claude Code - npm server with a funded EVM key (paid tools settle via x402)
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-</span>npx -y agent402-mcp@0.20.1 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.20.1
+</span>npx -y agent402-mcp@0.21.0 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.0
 
 <span style="color:var(--on-panel-faint);"># Cursor - ~/.cursor/mcp.json
 </span>{
@@ -193,7 +193,8 @@ console.log(await res.json());`, { name: "the x402 client code", html: true, wra
       ${codeBlock(`npm install agent402-client
 import { Agent402 } from "agent402-client";
 const a = new Agent402();           <span style="color:var(--on-panel-faint);">// free tier (proof-of-work)</span>
-const out = await a.call("hash", { text: "hello", algo: "sha256" });`, { name: "the SDK code", html: true, wrap: true, style: "margin-bottom:44px" })}
+const out = await a.call("hash", { text: "hello", algo: "sha256" });`, { name: "the SDK code", html: true, wrap: true, style: "margin-bottom:22px" })}
+      <p style="font-size:var(--fs-md);color:var(--muted);max-width:76ch;margin:-12px 0 44px;">From a plain script: ${DOC_LINK("/docs/scripts", "paid calls in curl, Python and Node")}.</p>
       </section>
 
       <!-- FREE -->

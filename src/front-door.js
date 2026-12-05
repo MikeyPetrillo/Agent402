@@ -261,10 +261,11 @@ ${recoveryMarkdown(catalog, baseUrl)}
 - **x402:** ${RAILS_OR}. Gas is sponsored on the EVM chains, so a wallet needs only the stablecoin.${mpp ? `\n- **MPP:** ${mpp}, on the same 402.${mppOfferGateSentence() ? ` ${mppOfferGateSentence()}` : ""}` : ""}
 - **Proof-of-work:** ${powCount} pure-CPU tools take a sha256 puzzle instead of payment. Get one at \`GET ${baseUrl}/api/pow/challenge?slug=hash\` and send the solution as \`X-Pow-Solution\`.
 - **Prices:** most tools ${TYPICAL_PRICE_RANGE.text} per call; every price is in \`${baseUrl}/api/pricing\` and quoted in the 402 before you pay.
+- **From a script:** [/docs/scripts](${baseUrl}/docs/scripts) has runnable curl, Python and Node examples, and what each error looks like.
 
 ## Find more
 
-- \`GET ${baseUrl}/api/find?q=<task>\`: the best-matching tools for a task, with route, price, input schema and a ready example.
+- \`GET ${baseUrl}/api/find?q=<task>\`: the best-matching tools for a task, with route, price, input and output schema and a ready example.
 - [/llms.txt](${baseUrl}/llms.txt) and [/llms-full.txt](${baseUrl}/llms-full.txt): the full index, every route with its price.
 - [/openapi.json](${baseUrl}/openapi.json): every input and output schema.
 - [/.well-known/x402](${baseUrl}/.well-known/x402): the x402 discovery document.

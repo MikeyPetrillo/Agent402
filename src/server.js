@@ -9692,30 +9692,40 @@ onRailRestored(() => { MANIFEST = buildManifest(); OPENAPI_CACHE = null; navChai
 // ?category=<key> (a catalog category, the operation tag) or ?tag=<word> (the
 // category or any of a tool's own tags). Only values the catalog uses are
 // accepted, so the cache below holds at most one entry per real value; any
-// other value answers 404 with the categories to pick from.
+// other value answers 404 with the categories to pick from. ?tool=<slug> is
+// one tool's operation alone (the full output schema and sample answer that
+// /api/find links); it is built per read, so it takes no place in the cache.
 const OPENAPI_SUBSETS = new Map();
 const OPENAPI_SUBSETS_MAX = 400;
 function openapiSubset(kind, value) {
   const key = `${kind}:${value}`;
   if (OPENAPI_SUBSETS.has(key)) return OPENAPI_SUBSETS.get(key);
-  const keep = Object.entries(CATALOG).filter(([, d]) => d && (kind === "category"
+  const keep = Object.entries(CATALOG).filter(([, d]) => d && (kind === "tool" ? d.slug === value : kind === "category"
     ? d.category === value
     : d.category === value || (Array.isArray(d.tags) && d.tags.some((t) => String(t).toLowerCase() === value))));
   if (!keep.length) return null;
   const spec = openapiSpec(BASE_URL, Object.fromEntries(keep));
   spec.info = { ...spec.info, "x-subset": { [kind]: value, operations: keep.length, full: `${BASE_URL}/openapi.json` } };
+  if (kind === "tool") {
+    const own = new Set(keep.map(([route]) => route.split(" ")[1]));
+    spec.paths = Object.fromEntries(Object.entries(spec.paths).filter(([p]) => own.has(p)));
+    delete spec["x-skill-packs"];
+    delete spec["x-mpp-flagship"];
+    spec.tags = spec.tags.filter((t) => keep.some(([, d]) => d.category === t.name));
+  }
   const json = JSON.stringify(spec);
   const out = { json, etag: `"${createHash("sha256").update(json).digest("hex").slice(0, 32)}"` };
-  if (OPENAPI_SUBSETS.size < OPENAPI_SUBSETS_MAX) OPENAPI_SUBSETS.set(key, out);
+  if (kind !== "tool" && OPENAPI_SUBSETS.size < OPENAPI_SUBSETS_MAX) OPENAPI_SUBSETS.set(key, out);
   return out;
 }
 onRailRestored(() => OPENAPI_SUBSETS.clear());
 app.get("/openapi.json", (req, res) => {
   const category = typeof req.query.category === "string" ? req.query.category.trim().slice(0, 60) : "";
   const tag = typeof req.query.tag === "string" ? req.query.tag.trim().toLowerCase().slice(0, 60) : "";
-  if (category || tag) {
-    const kind = category ? "category" : "tag";
-    const value = category || tag;
+  const tool = typeof req.query.tool === "string" ? req.query.tool.trim().toLowerCase().slice(0, 80) : "";
+  if (tool || category || tag) {
+    const kind = tool ? "tool" : category ? "category" : "tag";
+    const value = tool || category || tag;
     const valid = /^[a-z0-9][a-z0-9 _.-]*$/i.test(value);
     const sub = valid ? openapiSubset(kind, value) : null;
     if (!sub) {

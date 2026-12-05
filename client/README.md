@@ -364,7 +364,7 @@ whole API: `Agent402Options`, `CallOptions`, the error classes and the helpers.
 
 | Method | What |
 |---|---|
-| `new Agent402({ baseUrl?, fetch?, x402Client?, creditsKey?, gateway?, cache?, fetchImpl?, maxPerCallUsd?, dailyLimitUsd?, maxPerHostUsd?, payNetworks?, maxResponseBytes?, outputValidator?, respondAsync?, asyncTimeoutMs?, onProgress?, userAgent?, timeoutMs?, walletSigner? })` | `fetch` is your x402- or MPP-wrapped fetch for paid tools (optional); `walletSigner` is the signer of the EVM wallet that `fetch` pays from (a viem account: `address` and `signMessage`), whose address is sent as the `X-Agent402-Wallet` header on paid calls with a fresh `X-Agent402-Wallet-Proof` signed for that host and route, so a server that prices a returning wallet lower can quote it on that call (a Gateway signer that can sign a message is used when omitted; never sent on a free read); `x402Client` is the `@x402/core` client that `fetch` wraps, so the caps are enforced on the payment that is signed (see below); `payNetworks` (for example `["base"]`, the names `withNetworkPreference` takes) tells the caps which chains a pre-wrapped `fetch` without an `x402Client` pays on, so a call is counted at the dearest option on those chains (when none of a 402's options is on them, the dearest of all counts); `creditsKey` is a prepaid credits key (`a402_...`) used for paid tools when no `fetch` is given; `gateway` (`{ signer, networks?, verifyingContracts? }`) pays the Circle Gateway batched accept where a 402 offers one, from the signer's Gateway deposit (see above); `cache` (default `true`) memoizes deterministic results; `maxPerCallUsd` defaults to $5 (`0`, `"off"` or `null` turns it off) and the other two USD caps are optional, none set by default (see below); `maxResponseBytes` (default 32MB, `null` to disable) refuses an oversized response body before it is parsed; `outputValidator` binds a caller-supplied delivery check; `respondAsync` (default `"auto"`), `asyncTimeoutMs` (default 15 minutes) and `onProgress` control slow routes run as jobs (see above); `userAgent` (`"name/version"`) is a calling package's own product token, sent before `agent402-client/<version>` in the User-Agent; `timeoutMs` (default 120000, `null` to wait without one) abandons a request that has not answered with `RequestTimeoutError` |
+| `new Agent402({ baseUrl?, fetch?, x402Client?, creditsKey?, gateway?, cache?, fetchImpl?, maxPerCallUsd?, dailyLimitUsd?, maxPerHostUsd?, maxTotalUsd?, payNetworks?, maxResponseBytes?, outputValidator?, respondAsync?, asyncTimeoutMs?, onProgress?, userAgent?, timeoutMs?, walletSigner? })` | `fetch` is your x402- or MPP-wrapped fetch for paid tools (optional); `walletSigner` is the signer of the EVM wallet that `fetch` pays from (a viem account: `address` and `signMessage`), whose address is sent as the `X-Agent402-Wallet` header on paid calls with a fresh `X-Agent402-Wallet-Proof` signed for that host and route, so a server that prices a returning wallet lower can quote it on that call (a Gateway signer that can sign a message is used when omitted; never sent on a free read); `x402Client` is the `@x402/core` client that `fetch` wraps, so the caps are enforced on the payment that is signed (see below); `payNetworks` (for example `["base"]`, the names `withNetworkPreference` takes) tells the caps which chains a pre-wrapped `fetch` without an `x402Client` pays on, so a call is counted at the dearest option on those chains (when none of a 402's options is on them, the dearest of all counts); `creditsKey` is a prepaid credits key (`a402_...`) used for paid tools when no `fetch` is given; `gateway` (`{ signer, networks?, verifyingContracts? }`) pays the Circle Gateway batched accept where a 402 offers one, from the signer's Gateway deposit (see above); `cache` (default `true`) memoizes deterministic results; `maxPerCallUsd` defaults to $5 (`0`, `"off"` or `null` turns it off) and the other three USD caps are optional, none set by default (see below); `maxResponseBytes` (default 32MB, `null` to disable) refuses an oversized response body before it is parsed; `outputValidator` binds a caller-supplied delivery check; `respondAsync` (default `"auto"`), `asyncTimeoutMs` (default 15 minutes) and `onProgress` control slow routes run as jobs (see above); `userAgent` (`"name/version"`) is a calling package's own product token, sent before `agent402-client/<version>` in the User-Agent; `timeoutMs` (default 120000, `null` to wait without one) abandons a request that has not answered with `RequestTimeoutError` |
 | `await a.find(task, { k = 5 })` | Resolve a task description to the best-matching tools on this host (route, price, schema, example) |
 | `await a.route(task, { k?, include?, network? })` | Cross-seller router: ranks eligible, routable seller rows from the host's current index; free and read-only; rows come back as the server wrote them and may carry server-reported `executeVia` |
 | `await a.findWorkflows(task, { k = 2 })` | Resolve a task to matching multi-tool workflow templates (skill packs) |
@@ -374,6 +374,9 @@ whole API: `Agent402Options`, `CallOptions`, the error classes and the helpers.
 | `await a.collectJob(jobUrl, { timeoutMs?, onProgress? })` | Collect a job link (from `AsyncJobPendingError.jobUrl`) until it has the answer |
 | `Agent402.solvePow(pow)` / `await Agent402.solvePowAsync(pow)` | Solve a proof-of-work challenge object → an `X-Pow-Solution` value, on the calling thread or on a worker thread; a difficulty above 28 bits is refused |
 | `a.guardX402Client(client)` | Enforce this client's caps on every payment the given `@x402/core` client signs (the same as passing `x402Client`); returns the client |
+| `await a.callWithSpend(slug, params, options?)` | `call()` with the client's running total beside the answer: `{ result, spend }` |
+| `await a.estimate([{ slug, params }])` | Price a list of calls without paying: `{ totalUsd, calls, withinTotal }` |
+| `a.runSpend()` | This client's running total: `{ totalUsd, heldUsd, remainingUsd, maxTotalUsd }` |
 | `a.spendingSummary()` | Rolling-24h paid spend so far: `{ dailyUsd, calls, byHost, heldUsd, heldCalls, heldByHost, freeCalls, limits }`; `dailyUsd`, `calls` and `byHost` are settled calls, the `held*` fields are payments sent without a delivered answer, or served by the built-in host's first-call allowance |
 | `a.clearCache()` | Drop the in-memory result cache |
 
@@ -504,8 +507,28 @@ the same payment again, and `fresh-authorization` means sign a new one; with `re
 the earlier transfer of that payment landed and is booked as owed to the paying wallet, repaid after on-chain
 proof (`transactions` names it, `refundStatusUrl` shows where the repayment stands). A paid HTTP-success response that later fails byte,
 JSON, or output validation remains settled spend. Free proof-of-work calls are
-never counted. Omit `dailyLimitUsd` or `maxPerHostUsd` (or leave it `null`) for no
+never counted. Omit `dailyLimitUsd`, `maxPerHostUsd` or `maxTotalUsd` (or leave it `null`) for no
 limit; set `maxPerCallUsd` to `0` or `"off"` to pay any single price.
+
+**A budget for one job** (since 0.14.0). `maxTotalUsd` holds everything one
+client pays, however long it lives, so a client made for a job holds that job's
+budget. `callWithSpend` returns the running total with each answer, and
+`estimate` prices a list of calls without paying for any:
+
+```js
+const job = new Agent402({ creditsKey, maxTotalUsd: 2 });
+const calls = urls.map((url) => ({ slug: "extract", params: { url } }));
+
+const plan = await job.estimate(calls);       // { totalUsd, calls, withinTotal }
+for (const { slug, params } of plan.withinTotal ? calls : []) {
+  const { result, spend } = await job.callWithSpend(slug, params);
+  console.log(spend.totalUsd, "spent,", spend.remainingUsd, "left");
+}
+```
+
+A tool with one price is estimated from the catalog, a proof-of-work tool is 0,
+and a tool priced from its request is asked for its `402`, unpaid. The total is
+this process's own count: it starts at zero with each new client.
 
 **Held payments.** `heldUsd` is money this client sent a signed payment for
 without getting a delivered answer. It is held, not spent: a seller that kept

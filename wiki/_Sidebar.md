@@ -53,6 +53,7 @@
 - [SDK REPL](https://agent402.tools/sdk-playground) - live code editor
 - [API Explorer](https://agent402.tools/docs/api/explorer) - browse OpenAPI
 - [Adapter Docs](https://agent402.tools/docs/adapters) - per-framework guides
+- [Scripts](https://agent402.tools/docs/scripts) - paid calls in curl, Python, Node
 - [Workflows](https://agent402.tools/workflows) - chaining patterns
 - [Blog](https://agent402.tools/blog) · [Changelog](https://agent402.tools/changelog)
 

@@ -220,6 +220,41 @@ const advisoryWarnings = [];
     ok(e && e.limit === "maxPerHostUsd", "maxPerHostUsd bounds per-seller spend");
   }
 
+  // the total cap holds a whole job, past the rolling window, and each answer
+  // can carry the running total
+  {
+    const { c, paid } = mk({ maxTotalUsd: 0.03 });
+    const a = await c.callWithSpend("cheap");
+    ok(a.result?.ok === true && a.spend.totalUsd === 0.01 && a.spend.remainingUsd === 0.02 && a.spend.maxTotalUsd === 0.03, `callWithSpend returns the answer and the running total (${JSON.stringify(a.spend)})`);
+    for (const e of c._spend.log) e.ts -= 2 * 24 * 3600 * 1000; // two days ago
+    ok(c.spendingSummary().dailyUsd === 0 && c.runSpend().totalUsd === 0.01, "a settled call leaves the 24h figure and stays in the total");
+    await c.call("cheap"); await c.call("cheap");
+    let e = null; try { await c.call("cheap"); } catch (err) { e = err; }
+    ok(e?.name === "SpendingLimitError" && e.limit === "maxTotalUsd" && e.cap === 0.03 && paid() === 3 && c.runSpend().remainingUsd === 0, `maxTotalUsd refuses the call that would pass it, two days on (${e?.message})`);
+    e = null; try { await c.call("cheap", {}, { maxUsd: 1 }); } catch (err) { e = err; }
+    ok(e?.limit === "maxTotalUsd" && paid() === 3, "maxUsd on a call does not lift the total");
+    const { c: many, paid: manyPaid } = mk({ maxTotalUsd: 0.03 });
+    const rs = await Promise.allSettled(Array.from({ length: 10 }, () => many.call("cheap")));
+    ok(manyPaid() === 3 && rs.filter((x) => x.status === "rejected" && x.reason.limit === "maxTotalUsd").length === 7, `ten calls at once pay for three (${manyPaid()})`);
+    ok(mk({}).c.runSpend().remainingUsd === null, "with no maxTotalUsd the remaining figure is null");
+  }
+
+  // estimate prices a list without paying: the catalog price, 0 for a free
+  // tool, and the request's own 402 where the price depends on it
+  {
+    const asked = [];
+    const quote = Buffer.from(JSON.stringify({ x402Version: 2, accepts: [{ scheme: "exact", network: "eip155:8453", amount: "70000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x" + "1".repeat(40) }] })).toString("base64");
+    const { c, paid } = mk({ maxTotalUsd: 1.05, fetchImpl: async (url, init) => { asked.push({ url, body: init.body, auth: init.headers?.Authorization }); return { ok: false, status: 402, headers: new Headers({ "payment-required": quote }), json: async () => ({}) }; } });
+    c._catalog.set("free", { method: "POST", path: "/api/free", computePayable: true, price: "$0.001" });
+    c._catalog.set("brief", { method: "POST", path: "/api/brief", computePayable: false, price: "$0.02", quoted: true });
+    const est = await c.estimate([{ slug: "cheap" }, { slug: "cheap", params: { a: 1 } }, { slug: "free" }, { slug: "brief", params: { tickers: ["A", "B"] } }]);
+    ok(est.totalUsd === 0.09 && est.withinTotal === true && est.calls.map((x) => x.basis).join() === "list,list,free,quote", `estimate adds up the list (${JSON.stringify(est)})`);
+    ok(paid() === 0 && asked.length === 1 && asked[0].body === '{"tickers":["A","B"]}' && !asked[0].auth && c.runSpend().totalUsd === 0, "only the quoted call is asked for its 402, unpaid, and nothing is booked");
+    ok((await c.estimate([{ slug: "pricey" }, { slug: "cheap" }, { slug: "brief" }])).withinTotal === false, "a list over what is left of maxTotalUsd says so");
+    let e = null; try { await c.estimate([{ slug: "nope" }]); } catch (err) { e = err; }
+    ok(/unknown tool "nope"/.test(e?.message || ""), "an unknown slug is named");
+  }
+
   // no caps configured → behavior unchanged (pays regardless of price)
   {
     const { c, paid } = mk({});

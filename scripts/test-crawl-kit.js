@@ -276,6 +276,63 @@ ok(crawl.robotsTxt === "honoured" && typeof crawl.fetchedAt === "string" && type
   ROUTES.set("/robots.txt", saved);
 }
 
+// cursor: a crawl that stops with pages left answers one, and the next call
+// goes on from it under the same rules, with nothing kept in this process.
+{
+  const { decodeCrawlCursor, encodeCrawlCursor, ReadPages, CURSOR_MAX_CHARS, CURSOR_MAX_PAGES } = await import("../src/tools/crawl-cursor.js");
+  const saved = new Map(["/", "/robots.txt"].map((k) => [k, ROUTES.get(k)]));
+  const N = 45;
+  ROUTES.set("/robots.txt", { type: "text/plain", body: "User-agent: *\nDisallow: /private/\n" });
+  ROUTES.set("/", { type: "text/html", body: html("Rooms", Array.from({ length: N }, (_, i) => `<a href="/room/${i}">Room ${i}</a>`).join(" ")) });
+  for (let i = 0; i < N; i++) ROUTES.set(`/room/${i}`, { type: "text/html", body: html(`Room ${i}`, `<p>Room ${i}.</p><a href="/">Home</a><a href="/room/${(i + 1) % N}">Next</a>`) });
+  const read = [];
+  let calls = 0, r = null, cursor = null;
+  do {
+    r = await h("site-crawl")(cursor ? { url: SITE, cursor } : { url: SITE, limit: 20, format: "text" });
+    read.push(...r.pages.map((p) => p.url));
+    cursor = r.cursor; calls++;
+    if (cursor) ok(cursor.length <= CURSOR_MAX_CHARS && r.truncated === true && r.cursorPages === r.queued, `site-crawl: call ${calls} answers a cursor of ${cursor.length} characters holding all ${r.queued} queued pages`);
+  } while (cursor && calls < 10);
+  ok(calls === 3 && read.length === N + 1 && new Set(read).size === N + 1, `site-crawl: three calls read all ${N + 1} pages, none twice (${read.length} in ${calls})`);
+  ok(r.format === "text" && r.truncated === false && !("cursor" in r), "site-crawl: a resumed call keeps the first call's settings, and the last one answers no cursor");
+
+  const first = await h("site-crawl")({ url: SITE, limit: 5 });
+  fetched = [];
+  const own = await h("site-crawl")({ url: SITE, cursor: first.cursor, limit: 2, excludePatterns: ["/room/4"] });
+  ok(own.pages.length === 2 && !fetchedPaths().some((p) => /^\/room\/4/.test(p)) && fetchedPaths()[0] === "/robots.txt" && !fetchedPaths().includes("/"), `site-crawl: settings the resumed call sends win, and the start page is not read again (${fetchedPaths()})`);
+  // The rules are applied again, whatever the cursor says.
+  ROUTES.set("/robots.txt", { type: "text/plain", body: "User-agent: *\nDisallow: /room/\n" });
+  fetched = [];
+  await throws(h("site-crawl")({ url: SITE, cursor: first.cursor }), 422, "site-crawl: pages robots.txt disallows since the first call are not read");
+  ok(fetchedPaths().join() === "/robots.txt", `site-crawl: only robots.txt was read (${fetchedPaths()})`);
+  ROUTES.set("/robots.txt", { type: "text/plain", body: "User-agent: *\nDisallow: /private/\n" });
+  const forged = encodeCrawlCursor({ startUrl: `${SITE}/`, options: { limit: 99, maxDepth: 1 }, read: new ReadPages(), queue: [{ url: "https://other.test/x", depth: 1 }, { url: "http://127.0.0.1/x", depth: 1 }, { url: `${SITE}/private/secret`, depth: 1 }, { url: `${SITE}/room/1`, depth: 9 }, { url: `${SITE}/room/2`, depth: 1 }] }).cursor;
+  fetched = [];
+  await throws(h("site-crawl")({ url: SITE, cursor: forged }), 400, "site-crawl: a setting out of range in a cursor is refused as in a first call");
+  const f = await h("site-crawl")({ url: SITE, cursor: forged, limit: 1 });
+  ok(f.pages.length === 1 && f.pages[0].url === `${SITE}/room/2` && f.skipped.offsite === 1 && f.skipped.unsafe === 1 && f.skipped.robots === 1 && f.skipped.depth >= 1 && fetched.every((u) => u.startsWith(`${SITE}/`)), `site-crawl: a page put into a cursor by hand meets the host, address, robots and depth rules (${JSON.stringify(f.skipped)})`);
+  fetched = [];
+  for (const [label, input] of [["another start URL", { url: `${SITE}/about`, cursor: first.cursor }], ["changed text", { url: SITE, cursor: first.cursor.slice(0, -6) }], ["not a cursor", { url: SITE, cursor: "zzzzzzzzzzzz" }], ["a number", { url: SITE, cursor: 7 }], ["too long", { url: SITE, cursor: "A".repeat(CURSOR_MAX_CHARS + 1) }]]) await throws(h("site-crawl")(input), 400, `site-crawl: a cursor with ${label}`);
+  ok(fetched.length === 0, "site-crawl: a refused cursor reads nothing");
+  // A resumed call whose first pages are files goes on past its limit until one page is read.
+  const files = encodeCrawlCursor({ startUrl: `${SITE}/`, options: {}, read: new ReadPages(), queue: [...Array.from({ length: 6 }, (_, i) => ({ url: `${SITE}/menu/${i}`, depth: 1 })), { url: `${SITE}/room/2`, depth: 1 }] }).cursor;
+  for (let i = 0; i < 6; i++) ROUTES.set(`/menu/${i}`, { type: "application/pdf", body: "%PDF-1.4" });
+  const past = await h("site-crawl")({ url: SITE, cursor: files, limit: 2 });
+  ok(past.pages.length === 1 && past.skipped.binary === 6, `site-crawl: six files ahead of a page do not end a resumed call (${JSON.stringify(past.skipped)})`);
+  for (let i = 0; i < 6; i++) ROUTES.delete(`/menu/${i}`);
+  // Bounds: long queues are cut to fit, a large crawl ends, and a small text cannot inflate.
+  const { randomBytes } = await import("node:crypto");
+  const long = encodeCrawlCursor({ startUrl: `${SITE}/`, options: {}, read: new ReadPages(), queue: Array.from({ length: 300 }, () => ({ url: `${SITE}/${randomBytes(60).toString("hex")}`, depth: 1 })) });
+  ok(long.cursor.length <= CURSOR_MAX_CHARS && long.queued > 20 && long.queued < 300 && decodeCrawlCursor(long.cursor, `${SITE}/`).queue.length === long.queued, `site-crawl: a queue too long for a cursor is cut and the count says so (${long.queued} of 300)`);
+  const full = new ReadPages(); for (let i = 0; i < CURSOR_MAX_PAGES; i++) full.add(String(i));
+  ok(encodeCrawlCursor({ startUrl: `${SITE}/`, options: {}, read: full, queue: [{ url: `${SITE}/a`, depth: 1 }] }) === null, `site-crawl: after ${CURSOR_MAX_PAGES} pages no cursor is issued`);
+  const { deflateRawSync } = await import("node:zlib");
+  const bomb = Buffer.concat([Buffer.from([1, 0, 0]), deflateRawSync(Buffer.alloc(3_000_000, 32))]).toString("base64url");
+  ok(bomb.length < CURSOR_MAX_CHARS && decodeCrawlCursor(bomb, `${SITE}/`) === null, "site-crawl: a small text that inflates past the bound is refused");
+  for (let i = 0; i < N; i++) ROUTES.delete(`/room/${i}`);
+  for (const [k, v] of saved) ROUTES.set(k, v);
+}
+
 // sitemapFirst: off by default, pages from the sitemap before links, the same limits and rules
 {
   const strip = (r) => JSON.stringify({ ...r, elapsedMs: 0, fetchedAt: "" });
