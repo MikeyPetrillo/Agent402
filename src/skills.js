@@ -2064,7 +2064,7 @@ const SKILL_PACKS_ALL = [
     slug: "room-types",
     title: "Room types",
     tagline:
-      "One row per room or unit type on a hotel, resort or rental page: sleeps, beds, kitchen, appliances and parking in the page's own words, \"not listed\" for anything it does not state, and one question answered from its photos.",
+      "One row per room or unit type on a hotel or rental page: sleeps, beds, kitchen, appliances and parking in the page's own words, \"not listed\" where it is silent, and one question answered from its photos (model-backed).",
     useCase:
       "A travel, directory or rental agent needs room-level facts that pages word loosely or show only in photos: which suites have a dishwasher, a washer and dryer or free parking. Send a page that lists room types for the whole table, or one type's own page to ask its photos a question. Nothing is guessed: a value is the page's own words or \"not listed\", and every row names its source page.",
     searchTags: ["hotel", "rooms", "rental", "amenities", "units"],
