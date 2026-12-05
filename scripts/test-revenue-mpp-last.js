@@ -52,4 +52,10 @@ check("a rail with no internal/external split is never labelled ours", () => ass
 check("no Last settled cell carries a clock time", () => assert.ok(!/T\d\d:\d\d/.test(section.querySelector("tbody").textContent)));
 
 console.log(`\ntest-revenue-mpp-last: ${pass} passed, ${fail} failed`);
+// A sale of any payment type renders: one with a label, and one with none yet.
+check("a Lightning sale, and a sale of a type with no label, leave the page up", () => {
+  const page = revenuePage("https://example.test", { asOf: "2026-12-05T12:00:00.000Z", rails: [], allTime: { allTimeInboundCount: 0, allTimeExternalCount: 0, allTimeExternalUsd: 0 }, standing: {}, mpp: { count: 2, rails: { lightning: rail({}), "some-new-rail": rail({}) } } });
+  assert.ok(page.includes("Lightning") && page.includes("some-new-rail"));
+});
+
 process.exit(fail ? 1 : 0);
