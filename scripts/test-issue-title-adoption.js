@@ -200,7 +200,8 @@ fs.writeFileSync(${JSON.stringify(STATE)}, JSON.stringify(issues));
 }
 
 // ---- 5. the Worker reads the same list -------------------------------------------
-ok(/^import \{ planTitleAdoption \} from "\.\/previous-issue-titles\.js";$/m.test(workerText) && /planTitleAdoption\(ours\.map/.test(workerText), "the status Worker plans its adoption from the same list when it lists the open issues");
+ok(/^import \{[^}]*\bplanTitleAdoption\b[^}]*\} from "\.\/previous-issue-titles\.js";$/m.test(workerText) && /planTitleAdoption\(ours\.map/.test(workerText), "the status Worker plans its adoption from the same list when it lists the open issues");
+ok(/^import \{[^}]*\bcurrentTitleFor\b[^}]*\} from "\.\/previous-issue-titles\.js";$/m.test(workerText) && /currentTitleFor\(x\.title\) === title/.test(workerText), "the Worker's fresh read before a create maps previous titles through the same list");
 
 console.log(`\n${pass} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
