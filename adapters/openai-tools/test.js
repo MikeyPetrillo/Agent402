@@ -13,7 +13,9 @@ if (!existsSync(join(HERE, "node_modules", "agent402-client"))) {
   execSync("npm install ../../client --no-save --silent --ignore-scripts", { cwd: HERE, stdio: "inherit" });
 }
 
-const { agent402Tools, agent402Execute } = await import("./index.js");
+const { agent402Toolkit, agent402Tools, agent402Execute } = await import("./index.js");
+// The documented name, and the earlier one kept exported beside it.
+if (typeof agent402Toolkit !== "function" || agent402Tools !== agent402Toolkit) { console.error("FAIL: agent402Toolkit is exported and agent402Tools is the same function"); process.exit(1); }
 
 const PORT = 3082;
 const BASE = process.env.AGENT402_BASE_URL || `http://localhost:${PORT}`;
@@ -37,7 +39,7 @@ if (!process.env.AGENT402_BASE_URL) {
 
 async function main() {
   // 1. Catalog → OpenAI tool definitions
-  const { tools, execute } = await agent402Tools({ baseUrl: BASE, slugs: ["hash"] });
+  const { tools, execute } = await agent402Toolkit({ baseUrl: BASE, slugs: ["hash"] });
   if (!Array.isArray(tools)) throw new Error("tools should be an array");
   if (!tools.length) throw new Error("expected at least one tool (hash)");
 
@@ -67,7 +69,7 @@ async function main() {
 // own default holds (a $5 per-call ceiling from agent402-client 0.10.0, none
 // before it), and the ones a caller sets reach the client.
 {
-  const { agent402Tools: tools402 } = await import("./index.js");
+  const { agent402Toolkit: tools402 } = await import("./index.js");
   const base = BASE;
   // The server this test reads may still be starting (when the test boots its own).
   for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/health`)).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 500)); }
@@ -83,7 +85,7 @@ async function main() {
 // as before, and named once on stderr with its count; a list built with
 // `slugs` says nothing.
 {
-  const { agent402Tools: all402, WHOLE_CATALOG_WARN_AT } = await import("./index.js");
+  const { agent402Toolkit: all402, WHOLE_CATALOG_WARN_AT } = await import("./index.js");
   for (let i = 0; i < 120; i++) { try { if ((await fetch(`${BASE}/health`)).ok) break; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 500)); }
   const warn = console.warn; const said = []; console.warn = (...a) => said.push(a.join(" "));
   let whole, picked;
