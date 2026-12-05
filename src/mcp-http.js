@@ -213,6 +213,7 @@ import { decodesAsMppCredential, decodesAsX402Payment } from "./payment-attempt.
 import { IDEM_MAX_BODY_BYTES } from "./idempotency-limits.js";
 import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, openGrantHandle, noteDelivered, onceCallerDone } from "./mcp-loopback.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
+import { responseOn } from "./response-events.js";
 // The global parser's limit: a free tool's input through the connector
 // stays under it unless the tool declares largeInput.
 const MCP_FREE_BODY_MAX_KB = 100;
@@ -2673,7 +2674,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     };
     if (modern && ((tasks && isTaskMethod(req.body?.method)) || (skillSet && isSkillMethod(req.body?.method))) && claimsModern()) {
       const lac = new AbortController();
-      res.on("close", () => lac.abort());
+      responseOn(res, "close", () => lac.abort());
       const refusal = await modernLadderRefusal(req, lac.signal);
       if (refusal) return writeWebResponse(res, refusal, lac.signal);
     }
@@ -2743,7 +2744,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // (F14) — not just close the transport while the handler keeps running.
       // An answer that began to arrive was delivered, as on an HTTP route: a
       // caller who reads it and hangs up is owed nothing.
-      res.on("close", () => { if (res.headersSent) noteDelivered(ac.signal); ac.abort(); try { transport?.close(); } catch { /* already closing */ } });
+      responseOn(res, "close", () => { if (res.headersSent) noteDelivered(ac.signal); ac.abort(); try { transport?.close(); } catch { /* already closing */ } });
       if (modern) {
         // 2026-07-28: the SDK's handler validates the envelope and the
         // standard headers, answers server/discover, and builds this

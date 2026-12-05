@@ -32,6 +32,7 @@ import { performance } from "node:perf_hooks";
 import { railOf } from "./payment-rail.js";
 import { clientGoneBeforeFirstByte } from "./hangup-settlement.js";
 import { noteSlowPaidCall, chatAttemptBoundOf } from "./slow-paid-calls.js";
+import { responseOnce } from "./response-events.js";
 
 const KEY = "__a402Phases";
 const windowSize = () => { const n = Number(process.env.PAID_TIMING_WINDOW); return Number.isInteger(n) && n > 0 ? Math.min(n, 5000) : 200; };
@@ -96,7 +97,7 @@ export function markPaidHandlerStart(req, res, slug, { describe = null } = {}) {
     if (s.closedAt != null) record();
     return innerEnd.apply(this, args);
   };
-  res.once("close", () => {
+  responseOnce(res, "close", () => {
     s.closedAt = now();
     if (s.handlerEnd != null) return record();
     // Still running: record when the handler ends, or after a bound with the

@@ -36,6 +36,7 @@ import { walletErrorClass } from "./lightning-wallet.js";
 import { isHeldRow } from "./lightning-invoices.js";
 import { withoutChargeSentences } from "./not-charged.js";
 import { OFFER_PROOF, ANY_OFFER_PROOF } from "./lightning-refunds.js";
+import { responseOnce } from "./response-events.js";
 
 /** What a buyer sends to claim its refund, for the wire it paid on. */
 const claimText = (url, surface) => `POST ${url} with JSON { preimage, offerProof, invoice }: offerProof is ${OFFER_PROOF[surface] || ANY_OFFER_PROOF}, and invoice is a BOLT11 invoice for the sats, payable for at least 24 hours.`;
@@ -353,8 +354,8 @@ export function createLightningRail({ priceFor, store, walletOf, rate, network, 
         void store.setOutcome(row.paymentHash, "owed:disconnected").catch(() => {});
       }
     };
-    res.once("finish", end);
-    res.once("close", end);
+    responseOnce(res, "finish", end);
+    responseOnce(res, "close", end);
   }
 
   /**

@@ -55,6 +55,7 @@ import { hangupForgiven } from "./hangup-forgiveness.js";
 import { refusingHook, HOOK_NAMES, SETTLE_MARK_FAILED } from "./x402-hook-guard.js";
 import { allowanceServed } from "./allowance-state.js";
 import { settledFirstOf } from "./settle-first.js";
+import { responseOnce } from "./response-events.js";
 
 export const CLIENT_GONE_TEXT = "The connection closed before the response was ready, so the payment was not settled and nothing was charged.";
 
@@ -184,7 +185,7 @@ export function createHangupSettlementHook({ onUndelivered }) {
       fired = true;
       try { onUndelivered(req, res, kind); } catch { /* recording an outcome never breaks serving */ }
     };
-    res.once("close", () => {
+    responseOnce(res, "close", () => {
       if (res.writableFinished) return; // normal completion
       if (res.headersSent) return; // partly delivered (streaming): not this case
       closedEarly = true;
@@ -236,8 +237,8 @@ function outcomeState(req, res) {
   if (Object.hasOwn(res, OUTCOME)) return res[OUTCOME];
   const state = { done: false, req, settle: [], always: [] };
   Object.defineProperty(res, OUTCOME, { value: state, enumerable: false });
-  res.once("finish", () => runOutcome(res, "finish"));
-  res.once("close", () => { if (res.headersSent) runOutcome(res, "close"); });
+  responseOnce(res, "finish", () => runOutcome(res, "finish"));
+  responseOnce(res, "close", () => { if (res.headersSent) runOutcome(res, "close"); });
   return state;
 }
 

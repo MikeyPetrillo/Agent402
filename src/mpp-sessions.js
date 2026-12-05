@@ -98,6 +98,7 @@ import { signingHalted } from "./signing-halt.js";
 import { mppChallengesSuppressed } from "./mpp-fallback.js";
 import { clientGoneBeforeFirstByte } from "./hangup-settlement.js";
 import { NOT_CHARGED } from "./not-charged.js";
+import { responseOnce } from "./response-events.js";
 
 export const MPP_SESSION_WIRE = "mpp-session";
 /** The guide page for buyers (src/guides.js), served while sessions are configured. */
@@ -1408,7 +1409,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     // until the answer ends undecided, or a route that never ends reaches
     // the cap. Stopped at the close, the sweep would give back a hold whose
     // call the recorder then books as owed: refunded twice.
-    res.once("close", () => {
+    responseOnce(res, "close", () => {
       if (call.state !== "held") return;
       if (res.headersSent && !res.writableFinished) { decideOnEnd(); return; }
       if (leaseTimer && !leaseCap) { leaseCap = setTimeout(() => call.stopLease(), HANGUP_LEASE_CAP_MS); leaseCap.unref?.(); }
@@ -1422,7 +1423,7 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
       if (gone && call.state === "held") call.stopLease();
       return out;
     };
-    res.once("finish", () => decideOnEnd());
+    responseOnce(res, "finish", () => decideOnEnd());
     function decideOnEnd() {
       if (call.state !== "held") return;
       // A buyer gone before the first byte is the hang-up recorder's to

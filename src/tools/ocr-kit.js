@@ -26,6 +26,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { responseOff, responseOnce } from "../response-events.js";
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -663,8 +664,8 @@ function watchClient(req, left) {
   const res = req && typeof req === "object" ? req.res : null;
   if (!res || typeof res.once !== "function" || typeof res.removeListener !== "function") return () => {};
   const onClose = () => { if (clientLeft(req)) left(); };
-  res.once("close", onClose);
-  return () => res.removeListener("close", onClose);
+  responseOnce(res, "close", onClose);
+  return () => responseOff(res, "close", onClose);
 }
 
 /** Test hook for the engines' turns. */

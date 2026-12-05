@@ -30,6 +30,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { saleLocationOf } from "./buyer-location.js";
 import { PROVIDER_REGION_LISTS, PLACE_CODES } from "./provider-region-lists.js";
 import { NOT_CHARGED, notChargedHere } from "./not-charged.js";
+import { responseOnce } from "./response-events.js";
 
 export const providerRegionsEnabled = (env = process.env) => String(env.PROVIDER_REGIONS ?? "").trim().toLowerCase() !== "off";
 
@@ -161,7 +162,7 @@ export function providerRegionsMiddleware({ isReplay, env = process.env }) {
     if (!blocked.length) return next();
     const s = { place, blocked, refused: null, rerouted: null };
     const country = place.slice(0, 2);
-    res.once("finish", () => {
+    responseOnce(res, "finish", () => {
       if (s.refused && res.statusCode >= 400) count("refused", country, s.refused);
       else if (s.rerouted && res.statusCode === 200) count("rerouted", country, s.rerouted);
     });

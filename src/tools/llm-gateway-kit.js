@@ -80,6 +80,7 @@ import { hardCapHold } from "../upstream-hard-caps.js";
 import { noteRunUpstreamUsd } from "../settle-first-meter.js";
 import { envPositive } from "../env-num.js";
 import { routeHint, inReferralRun } from "../referral-run.js";
+import { responseOff, responseOn, responseOnce } from "../response-events.js";
 
 const OPENROUTER_KEY = () => (process.env.OPENROUTER_API_KEY || "").trim();
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -1106,11 +1107,11 @@ export function timedOutBudget() {
 export function streamClientWatch(res) {
   let closed = false;
   const mark = () => { closed = true; };
-  res?.once?.("close", mark);
+  responseOnce(res, "close", mark);
   return {
     gone: () => closed || res?.destroyed === true || res?.writableEnded === true,
     assertPresent() { if (this.gone()) throw clientGoneError(); },
-    done: () => res?.off?.("close", mark),
+    done: () => responseOff(res, "close", mark),
   };
 }
 
@@ -3789,7 +3790,7 @@ export async function streamOpenRouterTo(body, res, { onUsage, url, timeoutMs = 
   // A chain walk calls this once per attempt on the same response: the
   // listener is this attempt's and is taken off when the attempt ends.
   const abortOnClose = () => ctrl.abort();
-  res.on?.("close", abortOnClose);
+  responseOn(res, "close", abortOnClose);
   try {
     let upstream;
     try { upstream = await fetchUpstream(body, { signal: ctrl.signal, url }); } catch (e) {
@@ -3907,7 +3908,7 @@ export async function streamOpenRouterTo(body, res, { onUsage, url, timeoutMs = 
   } finally {
     clearTimeout(timer);
     clearTimeout(holdTimer);
-    res.off?.("close", abortOnClose);
+    responseOff(res, "close", abortOnClose);
     if (!committed && answer && meterReq) {
       if (hadMetered) meterReq.__meteredUsageUsd = meteredBefore;
       else delete meterReq.__meteredUsageUsd;

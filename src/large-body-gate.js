@@ -71,6 +71,7 @@
 // over that limit is left to it and reserves nothing.
 import { NOT_CHARGED } from "./not-charged.js";
 import { limiterKey } from "./rate-limit.js";
+import { responseOn, responseOnce } from "./response-events.js";
 export const UNPAID_BODY_MAX_BYTES = 100 * 1024;
 // The unpaid limiter server.js builds over these bodies (per client address; no
 // raise once the address has paid). Read by server.js and the buying-at-volume guide.
@@ -194,7 +195,7 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     if (!res.headersSent) {
       res.set("Retry-After", "1");
       res.set("Connection", "close");
-      res.once("finish", close);
+      responseOnce(res, "finish", close);
       const said = why === "timeout"
         ? `The request body is arriving too slowly to finish within this host's ${Math.round(requestTimeoutMs / 1000)} s request limit, and another caller needs its place, so this host stopped reading it; send it again at a faster rate.`
         : `The request body arrived slower than ${Math.round(minReadBytesPerSec / 1024)} KB a second, so this host stopped reading it; send it again at a steady rate.`;
@@ -218,7 +219,7 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
     if (!res.headersSent) {
       res.set("Retry-After", "5");
       res.set("Connection", "close");
-      res.once("finish", close);
+      responseOnce(res, "finish", close);
       res.status(503).json({ error: "busy", retryable: true, hint: pushException(req, `This address is sending more large request bodies at once than its share while other callers are waiting; send this one again when another has finished. ${NOT_CHARGED}`) });
     } else close();
     return true;
@@ -304,8 +305,8 @@ export function createLargeBodyGate({ routes, isPaid, bodyQuoted = () => false, 
       if (left > 0) byClient.set(who, left); else byClient.delete(who);
       if (watch) noteCarry(watch, now());
     };
-    res.on("finish", release);
-    res.on("close", release);
+    responseOn(res, "finish", release);
+    responseOn(res, "close", release);
     {
       // Every body is watched; a header-paid one is cut only when needed.
       const at = now();

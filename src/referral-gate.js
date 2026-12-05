@@ -103,6 +103,7 @@ import { SWEEP_CHAIN_BUDGET_MS, SWEEP_UNCONFIRMED_BUDGET_SHARE } from "./referra
 import { cdnSyncLeftMs } from "./cdn-sync-window.js";
 import { resaleClearanceRefusal, refAnswerOf } from "./resale-terms.js";
 import { saleLocationOf } from "./buyer-location.js";
+import { responseOnce } from "./response-events.js";
 
 export const REFERRAL_NETWORK = "eip155:8453";
 export const REFERRAL_CHAIN_ID = 8453;
@@ -243,7 +244,7 @@ export function sendCounted(res, body, { chunkBytes = REFERRAL_SEND_CHUNK_BYTES,
   const max = setTimeout(() => cut("max"), maxMs);
   max.unref?.();
   const arm = () => { clearTimeout(idle); idle = setTimeout(() => cut("idle"), idleMs); idle.unref?.(); };
-  try { res.once?.("close", stop); } catch { /* a response with no events is bounded by its timers */ }
+  try { responseOnce(res, "close", stop); } catch { /* a response with no events is bounded by its timers */ }
   const next = () => {
     try {
       if (done || res.destroyed) { stop(); return; }
@@ -2296,7 +2297,7 @@ export function createReferralGate({
     entry.sending = true;
     const body = Buffer.from(text, "utf8");
     let sent = { total: body.length, dispatched: 0, taken: 0, ended: null };
-    res.once("close", () => {
+    responseOnce(res, "close", () => {
       entry.sending = false;
       if (sent.ended) { counters.sendsEndedIdle++; line("error", `an answer's send was ended at its ${sent.ended === "idle" ? "no-progress" : "longest-send"} bound (${entry.slug} payer=${shortPayer(entry.payer)}, ${sent.taken} of ${sent.total} bytes confirmed)`); }
       const { how, atMost } = sentOutcome(sent);
@@ -2892,7 +2893,7 @@ export function createReferralGate({
     let ratePlace = false;
     let rateCharged = false;
     let ranEntry = null;
-    res.once("close", () => { if (!res.writableFinished) gone = true; });
+    responseOnce(res, "close", () => { if (!res.writableFinished) gone = true; });
     const clientGone = () => gone || res.destroyed === true || req.socket?.destroyed === true;
 
     try {

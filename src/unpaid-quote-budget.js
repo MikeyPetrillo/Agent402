@@ -54,6 +54,7 @@ import { cacheGet, cacheSet, cacheEnabled } from "./cache.js";
 import { decodesAsMppCredential, decodesAsX402Payment } from "./payment-attempt.js";
 import { createHmac, randomBytes } from "node:crypto";
 import { isMcpLoopback } from "./mcp-loopback.js";
+import { responseOnce } from "./response-events.js";
 
 export const DEFAULT_UNPAID_QUOTE_BUDGET_PER_HOUR = 3000;
 // The metered gateway's own unpaid-quote limiter (server.js, /v1/metered): an
@@ -418,7 +419,7 @@ export function createUnpaidQuoteBudget({ budget, isPriced, hintFor = null, isSy
       ua = uaOf(req);
       // Armed on every request to a priced route, paid or not: the receipt goes
       // out on the PAID retry, which carries a credential and is never counted.
-      if (!settled.has(key)) res.once?.("finish", () => { if (hasSettlementReceipt(res)) noteSettled(key); });
+      if (!settled.has(key)) responseOnce(res, "finish", () => { if (hasSettlementReceipt(res)) noteSettled(key); });
       if (hasCredentialHeader(req.headers)) return next();
       if (isMcpLoopback(req)) return next();
       try { if (isSynthetic(req)) return next(); } catch { /* an unreadable token is not ours */ }

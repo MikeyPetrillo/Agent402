@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (42 scripts, one process each)
+# @step 1: Offline suites (43 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -21,6 +21,8 @@ t node scripts/test-gateway-nanopayments.js
 t node scripts/test-gateway-withdraw.js
 # Per-phase timing of paid calls: verify, handler and settle measured against injected stub delays, filed under the right rail (x402 vs mpp-evm), a hang-up marked gone, summary
 t node scripts/test-paid-phase-timing.js
+# A paid call holds one shared finish and close listener per response, no module listens on one directly, and no MaxListenersExceededWarning is logged (paid boot, stub facilitator - offline)
+t node scripts/test-response-listeners.js
 # Stock-data switch on real boots: off hides the tools and packs from every surface and their routes answer 503 with no payment challenge (paid boot, stub facilitator); on (stubbed upstream) restores them and their published examples answer - offline
 t node scripts/test-stock-switch.js
 # Kalshi switch: off hides the Kalshi tools from every surface, the kit reads no upstream and the routes answer 503 with no payment challenge (paid boot, stub facilitator); on lists them again and a call reaches the handler - offline

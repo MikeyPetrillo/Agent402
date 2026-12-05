@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { generateKeyPairSync } from "node:crypto";
+import { responseOnce, responseListenerCount } from "../src/response-events.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-audit-"));
 process.env.SALES_LEDGER_DB = join(dir, "sales.db");
@@ -275,26 +276,28 @@ const full = await call(A, WIN);
   eq(kept, ["one"], "kept once per response");
 
   // A receipt the store never keeps (a Solana payer, a card rail) adds no
-  // listener at all; one it keeps adds its own without tripping Node's
-  // listener-leak warning on a response that already carries the default ten.
+  // registration at all; one it keeps registers on the response's shared
+  // finish listener (src/response-events.js), so a response that already holds
+  // ten registrations still carries one listener and Node's bound is neither
+  // raised nor passed.
   const warnings = [];
   const onWarn = (w) => { if (w?.name === "MaxListenersExceededWarning") warnings.push(String(w.message).slice(0, 120)); };
   process.on("warning", onWarn);
   try {
-    const busy = () => { const r = mk(); for (let i = 0; i < r.getMaxListeners(); i++) r.on("finish", () => {}); return r; };
-    const sol = busy(); const before = sol.listenerCount("finish");
+    const busy = () => { const r = mk(); for (let i = 0; i < r.getMaxListeners(); i++) responseOnce(r, "finish", () => {}); return r; };
+    const sol = busy(); const before = responseListenerCount(sol, "finish");
     const skippedBefore = store.receiptStoreCounts().skipped;
     store.keepReceiptOnFinalOk(J, rec("sol", { payer: SOL }), null, sol, keep);
     const card = busy();
     store.keepReceiptOnFinalOk(J, rec("card", { rail: "mpp-stripe", payer: null }), null, card, keep);
     ok(store.receiptStoreCounts().skipped === skippedBefore + 2, `a receipt the store never keeps is counted for the operator (skipped ${skippedBefore} -> ${store.receiptStoreCounts().skipped})`);
-    ok(sol.listenerCount("finish") === before && card.listenerCount("finish") === before, `a receipt the store never keeps adds no finish listener (${sol.listenerCount("finish")}, ${card.listenerCount("finish")} of ${before})`);
+    ok(responseListenerCount(sol, "finish") === before && responseListenerCount(card, "finish") === before, `a receipt the store never keeps adds no finish registration (${responseListenerCount(sol, "finish")}, ${responseListenerCount(card, "finish")} of ${before})`);
     const evm = busy();
     const skippedMid = store.receiptStoreCounts().skipped;
     store.keepReceiptOnFinalOk(J, rec("evm"), null, evm, keep);
     ok(store.receiptStoreCounts().skipped === skippedMid, "a receipt the store keeps is not counted as skipped");
     await new Promise((r) => setImmediate(r));
-    ok(evm.listenerCount("finish") === before + 1 && warnings.length === 0, `a kept receipt's listener on a response with ten already raises no listener-leak warning (${warnings.join(" | ") || "none"})`);
+    ok(responseListenerCount(evm, "finish") === before + 1 && evm.listenerCount("finish") === 1 && evm.getMaxListeners() === 10 && warnings.length === 0, `a kept receipt on a response with ten registrations already adds one registration, keeps one listener and the default bound, and raises no listener-leak warning (${evm.listenerCount("finish")} listener(s), bound ${evm.getMaxListeners()}; ${warnings.join(" | ") || "none"})`);
     evm.emit("finish"); sol.emit("finish"); card.emit("finish");
     eq(kept, ["one", "evm"], "the kept one is still kept on its final 200; the never-kept ones are not");
     const unlimited = mk(); unlimited.setMaxListeners(0);

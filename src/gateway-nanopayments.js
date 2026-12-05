@@ -73,6 +73,7 @@ import { tmpdir } from "node:os";
 import { cdnSyncLeftMs } from "./cdn-sync-window.js";
 import { x402McpEntryOf, MCP_X402_SALE_PATH } from "./mcp-x402-routes.js";
 import { GATEWAY_KIND_NAME, GATEWAY_PENDING_BOOKED, GATEWAY_WIRE, SETTLEMENT_FAILED_REASON, SETTLEMENT_PENDING_REASON, isGatewayBatchedPayment } from "./gateway-wire.js";
+import { responseOnce } from "./response-events.js";
 
 export { GATEWAY_KIND_NAME, GATEWAY_WIRE, SETTLEMENT_PENDING_REASON, isGatewayBatchedPayment, isGatewayBatchedHeader, isGatewayBatchedRequest, settlementKindOf } from "./gateway-wire.js";
 
@@ -783,8 +784,8 @@ export function installGatewayRouting(server, client, networks, { pendingBook = 
     const res = req?.res;
     if (res && typeof res.once === "function") {
       byReq.set(req, resume);
-      res.once("finish", () => { void finish(res.statusCode === 200); });
-      res.once("close", () => { if (!res.writableFinished) void finish(false); });
+      responseOnce(res, "finish", () => { void finish(res.statusCode === 200); });
+      responseOnce(res, "close", () => { if (!res.writableFinished) void finish(false); });
     } else {
       byKey.set(key, resume);
     }

@@ -12,6 +12,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, randomBytes } from "node:crypto";
 import { registerMemoryStore } from "./memory-stores.js";
+import { responseOn } from "./response-events.js";
 
 const als = new AsyncLocalStorage();
 const RING = 512;
@@ -181,8 +182,8 @@ export function requestTimingMiddleware(keyOf, isPaid = () => false) {
         for (const fn of store.finalHooks.splice(0)) { try { fn(status, store); } catch { /* bookkeeping only */ } }
       }
     };
-    res.on("finish", end);
-    res.on("close", end);
+    responseOn(res, "finish", end);
+    responseOn(res, "close", end);
     als.run(store, next);
   };
 }
