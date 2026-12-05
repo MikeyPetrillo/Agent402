@@ -5263,7 +5263,13 @@ jobs:
           # HTTP status it got. Only a 2xx answer counts: an error page that
           # happens to contain the needle is still a miss.
           has() { local body code i; for i in 1 2 3; do body=$(curl -s --max-time 20 -w '\n%{http_code}' "$1"); code=${body##*$'\n'}; body=${body%$'\n'*}; case "$code" in 2??) grep -qF -- "$2" <<<"$body" && return 0 ;; esac; LAST_CODE=$code; [ "$i" -lt 3 ] && sleep "${HAS_RETRY_SLEEP:-10}"; done; return 1; }
-          ck() { if eval "$2"; then echo "  $1 ✓"; else echo "  $1 MISSING (last HTTP ${LAST_CODE:-?})"; FAILS=$((FAILS+1)); fi; }
+          # within URL MIN MAX: the answer's size in bytes lies strictly between
+          # MIN and MAX. A failed read (no answer or a non-2xx) is read once
+          # more; a final miss says why in CAUSE, a pass gives the size in NOTE.
+          within() { local f code i size; f=$(mktemp); for i in 1 2; do code=$(curl -s --max-time 20 -o "$f" -w '%{http_code}' "$1" || true); case "$code" in 2??) size=$(wc -c <"$f" | tr -d ' '); rm -f "$f"; NOTE="$size bytes"; [ "$size" -gt "$2" ] && [ "$size" -lt "$3" ] && return 0; CAUSE="$size bytes, outside $2 to $3"; return 1 ;; esac; LAST_CODE=${code:-000}; [ "$i" -lt 2 ] && sleep "${HAS_RETRY_SLEEP:-10}"; done; rm -f "$f"; CAUSE="read failed twice, last HTTP $LAST_CODE"; return 1; }
+          # A miss always prints its cause: the check's own CAUSE, else the last
+          # HTTP status has() saw (000 is no answer at all).
+          ck() { LAST_CODE=; CAUSE=; NOTE=; if eval "$2"; then echo "  $1 ✓${NOTE:+ ($NOTE)}"; else case "${CAUSE:-$LAST_CODE}" in 2??) CAUSE="HTTP $LAST_CODE without the expected text" ;; 000) CAUSE="no answer (connect failed or timed out)" ;; "") CAUSE="no cause recorded" ;; *) CAUSE=${CAUSE:-HTTP $LAST_CODE} ;; esac; echo "  $1 MISSING ($CAUSE)"; FAILS=$((FAILS+1)); fi; }
           ck "FAQPage JSON-LD"            'has "$PROD/" "\"FAQPage\""'
           # The homepage renders its questions as <details> rows, each with an
           # ml-faq-mark toggle (the "$ GET /faq" kicker left with the home trim).
@@ -5273,8 +5279,7 @@ jobs:
           ck "MCP connector on landing"  'has "$PROD/" agent402-mcp'
           ck "MCP connector in llms.txt" 'has "$PROD/llms.txt" agent402-mcp'
           # The short index's bound (scripts/test-front-door.js measures the tree under test).
-          LLMS_BYTES=$(curl -sf --max-time 20 "$PROD/llms.txt" | wc -c | tr -d ' ')
-          ck "llms.txt under 16,384 bytes ($LLMS_BYTES)" '[ "${LLMS_BYTES:-0}" -gt 1000 ] && [ "${LLMS_BYTES:-0}" -lt 16384 ]'
+          ck "llms.txt under 16,384 bytes" 'within "$PROD/llms.txt" 1000 16384'
           ck "unit-convert tool page"    'has "$PROD/tools/unit-convert" "Unit convert"'
           ck "guides with TechArticle JSON-LD" 'has "$PROD/guides/x402-in-5-minutes" TechArticle'
           [ "$FAILS" -eq 0 ] || { echo "$FAILS production surface(s) regressed"; exit 1; }
