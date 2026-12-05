@@ -210,8 +210,8 @@ try {
   await noSubmit({ prompt: "x", image: "not base64!!" }, 400, "not valid base64", "a string that is not base64");
   await noSubmit({ image: SQUARE.toString("base64") }, 400, '"prompt" is required', "no prompt");
   await noSubmit({ prompt: "x" }, 400, '"image" is required', "no picture");
-  await noSubmit({ prompt: "x", image: SQUARE.toString("base64"), duration: 8 }, 400, "locked to 4", "another duration");
-  await noSubmit({ prompt: "x", image: SQUARE.toString("base64"), generate_audio: true }, 400, "silent", "audio");
+  await noSubmit({ prompt: "x", image: SQUARE.toString("base64"), duration: 12 }, 400, "from 4 to 10", "a length past the longest clip");
+  await noSubmit({ prompt: "x", image: SQUARE.toString("base64"), generate_audio: "loud" }, 400, '"audio" must be true', "an audio value that is not true or false");
   await noSubmit({ prompt: "x", image: SQUARE.toString("base64"), aspect_ratio: "1:1" }, 400, "aspect_ratio", "an unsupported aspect");
   await noSubmit({ prompt: "x", image: SQUARE.toString("base64"), last_frame: "x" }, 400, "first frame", "a last frame");
   {

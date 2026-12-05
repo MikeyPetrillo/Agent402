@@ -6,6 +6,17 @@ carries its own version on npm.
 
 ## v2.27.0 - 2026-12-05
 
+### 2026-12-05 (Longer video clips with sound)
+Tools:
+- `POST /v1/videos/generations` and `POST /api/image-animate` take `seconds`
+  (4 to 10) and `audio` (true for a clip with sound). The price is per second
+  of clip, at a silent rate or a sound rate, and the 402 quotes it from the
+  body before anything is paid; a request that names neither is the same
+  4-second silent clip at the same price.
+- Both video routes have a second model, Grok Imagine Video 1.5 Lite, tried
+  only when the first refused the request before making anything, and the one
+  that makes 5, 7, 9 and 10 seconds.
+
 ### 2026-12-05 (Scripts and jobs)
 Site:
 - `/docs/scripts` has examples to copy in curl, Python and Node for paid calls

@@ -332,13 +332,13 @@ process.env.OPENROUTER_API_KEY = "test-key";
 ok(validateVideosRequest({ prompt: "a boat" }).aspect_ratio === "16:9", "video: aspect defaults to 16:9");
 ok(validateVideosRequest({ prompt: "a boat", aspect_ratio: "9:16" }).aspect_ratio === "9:16" && validateVideosRequest({ prompt: "a boat", size: "720x1280" }).aspect_ratio === "9:16", "video: 9:16 by aspect_ratio or OpenAI-style size");
 ok(validateVideosRequest({ prompt: "a boat", duration: 4, resolution: "720p", model: VIDEOS_MODEL, generate_audio: false, n: 1 }).prompt === "a boat", "video: the locked values are accepted when sent explicitly");
-await throws(() => validateVideosRequest({ prompt: "a boat", duration: 8 }), "locked to 4", "video: other durations -> 400 (price is per 4 s clip)");
-await throws(() => validateVideosRequest({ prompt: "a boat", seconds: 8 }), "locked to 4", "video: OpenAI-style seconds -> 400 too");
+await throws(() => validateVideosRequest({ prompt: "a boat", duration: 11 }), "from 4 to 10", "video: a length past the longest clip -> 400");
+await throws(() => validateVideosRequest({ prompt: "a boat", seconds: 3 }), "from 4 to 10", "video: OpenAI-style seconds under the shortest clip -> 400 too");
 await throws(() => validateVideosRequest({ prompt: "a boat", resolution: "1080p" }), "locked to 720p", "video: other resolutions -> 400");
-await throws(() => validateVideosRequest({ prompt: "a boat", generate_audio: true }), "audio", "video: audio -> 400 (doubles the upstream bill)");
+await throws(() => validateVideosRequest({ prompt: "a boat", generate_audio: "yes please" }), '"audio" must be true', "video: an audio value that is not true or false -> 400");
 await throws(() => validateVideosRequest({ prompt: "a boat", aspect_ratio: "4:3" }), "aspect_ratio", "video: unsupported aspect -> 400");
 await throws(() => validateVideosRequest({ prompt: "a boat", frame_images: [{}] }), "Reference / frame", "video: image-to-video inputs -> 400");
-await throws(() => validateVideosRequest({ prompt: "a boat", model: "openai/sora-2-pro" }), "fixed to", "video: other models -> 400");
+await throws(() => validateVideosRequest({ prompt: "a boat", model: "openai/sora-2-pro" }), '"model" must be', "video: other models -> 400");
 await throws(() => validateVideosRequest({ prompt: "x".repeat(2001) }), "Prompt too long", "video: prompt cap");
 
 // ---- video handler (stubbed fetch): submit -> poll -> download ----

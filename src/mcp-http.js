@@ -1075,7 +1075,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   /** What an app signed in to credits is listed besides (PERSON_MCP_NAMES). */
   const personTools = () => (profile?.flagshipSlugs ? [] : Object.entries(PERSON_MCP_NAMES)).filter(([slug]) => tools.has(slug)).map(([slug, name]) => {
     const { def } = tools.get(slug);
-    return { name, title: def.name, annotations: { title: def.name, ...NET }, description: `${PERSON_TOOL_COPY[slug]} AI-generated. $${Number(String(def.price).replace("$", "")).toFixed(2)} from your credits.`, inputSchema: withoutModeration(schemaOf(def)) };
+    return { name, title: def.name, annotations: { title: def.name, ...NET }, description: `${PERSON_TOOL_COPY[slug]} AI-generated. $${Number(String(def.price).replace("$", "")).toFixed(2)}${typeof def.quote === "function" ? " and up" : ""} from your credits.`, inputSchema: withoutModeration(schemaOf(def)) };
   });
   // List prices of the listed priced tools, by listed name (dotted and plain).
   const listedPrice = new Map();

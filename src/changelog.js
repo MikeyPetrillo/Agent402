@@ -81,6 +81,14 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 const ENTRIES = [
   {
     date: "2026-12-05",
+    title: "Longer video clips with sound",
+    items: [
+      "Tools: `POST /v1/videos/generations` and `POST /api/image-animate` take `seconds` (4 to 10) and `audio` (true for a clip with sound). The price is per second of clip, at a silent rate or a sound rate, and the 402 quotes it from the body before anything is paid; a request that names neither is the same 4-second silent clip at the same price.",
+      "Tools: Both video routes have a second model, Grok Imagine Video 1.5 Lite, tried only when the first refused the request before making anything, and the one that makes 5, 7, 9 and 10 seconds.",
+    ],
+  },
+  {
+    date: "2026-12-05",
     title: "Scripts and jobs",
     items: [
       "Site: `/docs/scripts` has examples to copy in curl, Python and Node for paid calls from a plain script, with a credits key or a wallet.",

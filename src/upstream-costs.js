@@ -15,7 +15,7 @@
 //     embeddings: { model: usdPer1MInputTokens },
 //     openai: { model: { prompt, cached, completion } },     USD per 1M tokens; the image model's completion rate is per image token
 //     sttPerMinute: { model: usdPerMinute },
-//     media: { model: { worstCaseUsd, listedMaxUsd } },
+//     media: { model: { worstCaseUsd, listedMaxUsd } },       a video option row is { perSecondUsd } and a picture input row { perImageUsd }
 //     meter: { markup },
 //     vendor: { x: { postRead, userRead },
 //               decisions: { luna, decisionOne, decisionOneSuccessor, gemini, jev, maxShare }, luna, decisionOne, decisionOneSuccessor, gemini, jev: USD per 1M input tokens; maxShare: largest share of the price a call may cost
@@ -185,8 +185,12 @@ function normalize(j) {
     meter: map(j.meter, pos),
     vendor: map(j.vendor, (v) => map(v, pos)),
     media: map(j.media, (r) => {
-      const w = pos(r?.worstCaseUsd);
-      return w == null ? null : Object.freeze({ worstCaseUsd: w, listedMaxUsd: pos(r?.listedMaxUsd) });
+      const w = pos(r?.worstCaseUsd), s = pos(r?.perSecondUsd), i = pos(r?.perImageUsd);
+      if (w != null) return Object.freeze({ worstCaseUsd: w, listedMaxUsd: pos(r?.listedMaxUsd) });
+      // A video model's per-second rate for one option (silent or with sound),
+      // or its charge per input picture (llm-images-fast-kit.js videoLinkWorstUsd).
+      if (s != null) return Object.freeze({ perSecondUsd: s });
+      return i == null ? null : Object.freeze({ perImageUsd: i });
     }),
   });
 }

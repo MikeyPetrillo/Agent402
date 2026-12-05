@@ -72,7 +72,7 @@ export const FORMER_FLAGSHIP_MCP_NAMES = {
 export const PERSON_MCP_NAMES = { "image-gen": "image.create", "v1-videos": "video.create", "second-opinion": "second.opinion" };
 export const PERSON_TOOL_COPY = {
   "image-gen": "Make a photo, drawing or other picture from a description. Returns the PNG as base64: save it as a file and show it.",
-  "v1-videos": "Make a silent 4-second video clip from a description. The answer is a link where the clip appears, usually in about a minute.",
+  "v1-videos": "Make a short video clip from a description: 4 seconds and silent unless you set seconds (4 to 10) or audio (true for sound, speech or music the description asks for). Longer clips and sound cost more, per second. The answer is a link where the clip appears, usually in about a minute.",
   "second-opinion": "Use when the person asks for a second opinion, or to ask another AI or the other AIs. Asks several companies' AI models one question and returns one combined answer that says where they disagreed. Not for ordinary questions you can answer yourself. Send the whole question with its context: the models see nothing else.",
 };
 
