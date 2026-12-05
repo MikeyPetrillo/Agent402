@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { MPP_FLAGSHIP, MPP_FLAGSHIP_SLUGS, MPP_FLAGSHIP_SNIPPET_SLUG } from "../src/mpp-flagship.js";
+import { serverSource } from "./lib/server-source.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, "..");
@@ -45,7 +46,7 @@ for (const [file, fn] of [
   const s = src(file);
   ok(s.includes('from "./mpp-flagship.js"') && s.includes(`${fn}(`), `${file} derives from mpp-flagship.js (${fn})`);
 }
-ok(/whatIsMppPage\(BASE_URL, CATALOG\)/.test(src("src/server.js")), "server.js hands /what-is-mpp the catalog");
+ok(/whatIsMppPage\(BASE_URL, CATALOG\)/.test(serverSource()), "server.js hands /what-is-mpp the catalog");
 ok(/tempoOfferedFor\(def\)/.test(src("src/mpp-flagship.js")), "rows are filtered by the same tempo predicate the 402 uses");
 
 // ---------------------------------------------------------------- boot

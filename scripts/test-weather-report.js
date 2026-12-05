@@ -58,6 +58,7 @@ function world(u) {
   }
   if (u.host === "flood-api.open-meteo.com") {
     if (floodMode === "none") return json([{ latitude: 0, longitude: 0, daily: { time: ["2026-12-02"], river_discharge_median: [null] } }]);
+    if (floodMode === "offgrid") return json(u.searchParams.get("latitude").split(",").map(() => ({ latitude: null, longitude: null, timezone: "GMT" })));
     if (floodMode === "down") return json({ error: true, reason: "down" }, 503);
     if (u.searchParams.get("start_date")) {
       const t = [], v = [];
@@ -116,6 +117,9 @@ const reset = () => { _resetFloodCache(); _resetNormalsCache(); _resetClimateCac
   reset(); reply = world; floodMode = "none";
   const b = await tool.handler({ lat: 0, lon: -30 });
   ok(b.flood.available === false && /No river discharge/.test(b.flood.reason) && /River flood outlook:\*\* not available here/.test(b.report), "no river in reach: the section says so and the report is still served");
+  reset(); reply = world; floodMode = "offgrid";
+  const polar = await tool.handler({ lat: -82, lon: 20 });
+  ok(polar.flood.available === false && /No river discharge/.test(polar.flood.reason) && polar.pastYear.months.length === 12, "a point off the river grid: the report is served with the flood leg left out");
   reset(); reply = world; floodMode = "down";
   const e = await errOf(() => tool.handler({ lat: 50.94, lon: 6.96 }));
   ok(e && e.statusCode >= 500, "a flood host failure ends the run with an error (not charged)");

@@ -7,6 +7,7 @@ import { siteOrgLd } from "./site-org.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { ledgerShell, ledgerFooterCompact, esc, fmtNum, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { toolList, CATEGORIES } from "./pages.js";
+import { weatherTools, WEATHER_PATH } from "./weather-page.js";
 import { isComputePayable, powCostPhrase } from "./pow.js";
 import { RAILS_OR } from "./rails.js";
 import { isPhoneReady, phoneReadyDefinition } from "./phone-ready.js";
@@ -161,7 +162,10 @@ table{border-collapse:collapse;width:100%}
       : `<a href="${href}" style="padding:13px 16px;color:var(--muted);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap;">${esc(label)}</a>`
   ).join("") + `<a href="/marketplace/tools" style="padding:13px 16px;color:var(--faint);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap;">All indexed tools ↗</a>`;
 
-  const catRowsHtml = catData.map((c) =>
+  // Weather has a page of its own: the first row, not a category (the stats and the category list leave it out).
+  const weather = weatherTools(catalog);
+  const weatherRow = weather.length ? [{ key: "weather", label: "Weather", blurb: "Rank sites by weather risk in one call; forecasts, history, air quality, alerts, solar and wind output, flood and climate risk.", count: weather.length, href: WEATHER_PATH, payLabel: weather.some(isComputePayable) ? "cpu + usdc" : "usdc", payColor: "var(--muted)" }] : [];
+  const catRowsHtml = [...weatherRow, ...catData].map((c) =>
     `<tr class="cat-row" data-cat="${esc(c.key)}" style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:700;padding:14px 18px;color:var(--ink);font-size:var(--fs-base);"><a href="${esc(c.href)}" style="color:var(--ink);text-decoration:none;">${esc(c.label)}</a></th><td class="cat-blurb" style="padding:14px 18px;color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${esc(c.blurb)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);font-variant-numeric:tabular-nums;">${fmtNum(c.count)}</td><td style="padding:14px 18px;text-align:right;font-family:var(--font-mono);font-size:var(--fs-xs);white-space:nowrap;"><span style="color:${c.payColor};">${esc(c.payLabel)}</span></td></tr>`
   ).join("");
 

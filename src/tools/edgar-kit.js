@@ -18,6 +18,7 @@
 //   • safeFetch hardcodes our own User-Agent (right behavior for HTML scrapers),
 //     so we use assertPublicUrl + native fetch for the EDGAR-specific UA.
 import { assertPublicUrl } from "./fetch-guard.js";
+import { sourceField } from "./source-field.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, currentBudget, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { readBytesCapped, declaredLength, discardBody, decodeUtf8 } from "../capped-body.js";
 import { parse13fInformationTable } from "./edgar-xml.js";
@@ -502,7 +503,7 @@ export const EDGAR_TOOLS = [
       // The URL form for compound units is "USD-per-shares"; the JSON wants
       // "USD/shares". data.sec.gov accepts the slash form directly.
       const j = await edgarGetJson(`https://data.sec.gov/api/xbrl/frames/${taxonomy}/${tag}/${encodeURIComponent(unit)}/${period}.json`);
-      const data = Array.isArray(j?.data) ? j.data : [];
+      const data = sourceField(j, "data", "list", "The SEC frames API");
       const sliced = data.slice(0, limit);
       return {
         taxonomy: j?.taxonomy ?? taxonomy,

@@ -15,6 +15,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { JSDOM } from "jsdom";
 import { serverSource } from "./lib/server-source.js";
+import { srcFiles } from "./lib/src-files.js";
 const { GUIDE_SITE, GUIDE_SITE_NAME, GUIDE_EXPLAINERS } = await import("../src/ask402-links.js");
 const { learnIndex, learnPage } = await import("../src/learn.js");
 const { howToPayPage } = await import("../src/how-to-pay.js");
@@ -153,7 +154,7 @@ for (const [path, html] of Object.entries({ ...PAGES, "/what-is-x402": whatIsX40
   const controls = ['<a href="/what-is-x402" style="color:var(--ink);">What is x402?</a>', '<a href="/what-is-x402" class="mlnav-row"><span style="font-weight:700;">what is x402</span>', '["/what-is-mpp", "What is MPP? (the full explainer)"]', 'mmLink("/what-is-x402", "what is x402 / MPP", false)', "[What is MPP](https://agent402.tools/what-is-mpp)"];
   ok(controls.every((c) => scan(c).length === 1), "control: each stale anchor form is reported");
   ok(scan('<a href="/what-is-x402">x402 and MPP on Agent402</a> ["/what-is-mpp", "MPP on Agent402"] <a href="/what-is-x402#compare">the comparison table</a> { q: "What is x402?", a: "..." }').length === 0, "control: an anchor for what the page is, and the FAQ's own question, pass");
-  const files = [...readdirSync(new URL("src/", root)).filter((f) => f.endsWith(".js")).map((f) => `src/${f}`), "README.md", "services/live/public/index.html", ...readdirSync(new URL("wiki/", root)).filter((f) => f.endsWith(".md")).map((f) => `wiki/${f}`)];
+  const files = [...srcFiles().filter((f) => f.endsWith(".js")).map((f) => `src/${f}`), "README.md", "services/live/public/index.html", ...readdirSync(new URL("wiki/", root)).filter((f) => f.endsWith(".md")).map((f) => `wiki/${f}`)];
   const stale = files.flatMap((f) => scan(readFileSync(new URL(f, root), "utf8")).map((hit) => `${f}: ${hit}`));
   ok(files.length > 100 && stale.length === 0, `no link to /what-is-x402 or /what-is-mpp asks the general question as its anchor${stale.length ? ` - ${stale.join(" | ")}` : ""}`);
   // The live view is a site of its own: its links to the two pages carry the menu's names.

@@ -100,6 +100,26 @@ await test(`the store (${SUITE_STORE}): parallel updates from two instances lose
   assert.equal(takers.filter((t) => t === "mine").length, 1, "one taker marks a row");
   assert.equal(await a.holds.update(row, (cur) => (cur ? { op: "delete", result: "deleted" } : { op: "noop", result: "none" })), "deleted");
   assert.equal(await b.holds.update(row, (cur) => ({ op: "noop", result: cur })), null, "a removed row reads null");
+  // A hold removed while its lease is being renewed stays removed. The renewal's
+  // write is held open in the database, so the removal is sent in the middle of it.
+  if (SUITE_STORE === "pg") {
+    const { stateQuery, stateDbSchema } = await import("../src/state-db.js");
+    const T = `${stateDbSchema()}.records`, fn = `${stateDbSchema()}.suite_slow_write`;
+    await stateQuery(`CREATE FUNCTION ${fn}() RETURNS trigger AS $$ BEGIN IF NEW.body ? 'slow' THEN PERFORM pg_sleep(0.4); END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+    await stateQuery(`CREATE TRIGGER suite_slow_write BEFORE INSERT ON ${T} FOR EACH ROW EXECUTE FUNCTION ${fn}()`);
+    try {
+      const id = `suite-race-${process.pid}-${Date.now()}`;
+      await a.holds.add(id, { n: 0 });
+      const renewal = a.holds.update(id, (cur) => ({ op: "set", value: { ...cur, slow: 1 } }));
+      await new Promise((r) => setTimeout(r, 150));
+      await b.holds.remove(id);
+      await renewal;
+      assert.equal(await b.holds.get(id), null, "a renewal in flight never brings back a removed hold");
+    } finally {
+      await stateQuery(`DROP TRIGGER suite_slow_write ON ${T}`);
+      await stateQuery(`DROP FUNCTION ${fn}()`);
+    }
+  }
 });
 
 await test("the switch: no operator key, nothing mounts and nothing is offered", async () => {

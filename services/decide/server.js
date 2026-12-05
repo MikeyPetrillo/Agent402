@@ -23,6 +23,7 @@ import { migrate } from "./migrations.js";
 import { syncIndex, loadIndex } from "./sync.js";
 import { embedTexts, embedBudgetStatus, EMBED_MODEL } from "./embed.js";
 import { companyOfModel } from "../../src/provider-regions.js";
+import { runGoogleCloudOnly } from "../../src/google-cloud-only.js";
 import { decideConfig } from "../../src/decide/config.js";
 import { makeLlm, judgeText, plannerVersion } from "./llm.js";
 import { planShape } from "../../src/decide/plan-shape.js";
@@ -80,7 +81,9 @@ export async function decide(body, { now = Date.now(), fresh = false } = {}) {
     cached = true;
   } else {
     const llm = state.llm || (state.llm = makeLlm({ models }));
-    result = await state.gate.run(() => Date.now() >= callerDeadline - 500 ? Promise.reject(late()) : buildDecision(input, {
+    // Entered inside the gate: a queued plan starts in another call's scope.
+    const held = body?.googleCloudOnly === true ? runGoogleCloudOnly : (fn) => fn();
+    result = await state.gate.run(() => Date.now() >= callerDeadline - 500 ? Promise.reject(late()) : held(() => buildDecision(input, {
       index: state.index,
       embed: (t, o) => (usable(EMBED_MODEL) ? embedTexts(t, o) : Promise.reject(new Error("the embedding model is not served where the caller is"))),
       meter,
@@ -91,7 +94,7 @@ export async function decide(body, { now = Date.now(), fresh = false } = {}) {
       reliability: (id) => state.reliability.get(id),
       cfg: usable(cfg.modelFallback) ? cfg : { ...cfg, modelFallback: "" }, now,
       deadline: Math.min(now + cfg.budgetMs[input.depth], callerDeadline - 500),
-    }));
+    })));
     if (!result.partial) state.cache.set(key, result, now);
   }
   const { _rankingLog, _shapeMeta, ...pub } = result;
@@ -234,7 +237,7 @@ export const routes = {
     const b = await readJson(req);
     const saved = await state.decisions.get(String(b.decisionId || ""));
     if (!saved?.result?.task) throw Object.assign(new Error("unknown decision"), { statusCode: 404 });
-    return decide({ task: saved.result.task, constraints: saved.constraints || {}, depth: saved.result.depth, payer: b.payer, rail: b.rail, priceUsd: b.priceUsd, synthetic: b.synthetic === true, avoidModelsOf: b.avoidModelsOf, deadlineAt: b.deadlineAt }, { fresh: true });
+    return decide({ task: saved.result.task, constraints: saved.constraints || {}, depth: saved.result.depth, payer: b.payer, rail: b.rail, priceUsd: b.priceUsd, synthetic: b.synthetic === true, avoidModelsOf: b.avoidModelsOf, googleCloudOnly: b.googleCloudOnly, deadlineAt: b.deadlineAt }, { fresh: true });
   },
   "POST /internal/decision": async (req) => {
     const b = await readJson(req);

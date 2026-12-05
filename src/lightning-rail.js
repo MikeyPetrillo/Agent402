@@ -35,20 +35,24 @@ import { lightningMinPriceUsd, lightningInvoiceExpirySeconds, lightningMintBudge
 import { walletErrorClass } from "./lightning-wallet.js";
 import { isHeldRow } from "./lightning-invoices.js";
 import { withoutChargeSentences } from "./not-charged.js";
+import { OFFER_PROOF, ANY_OFFER_PROOF } from "./lightning-refunds.js";
+
+/** What a buyer sends to claim its refund, for the wire it paid on. */
+const claimText = (url, surface) => `POST ${url} with JSON { preimage, offerProof, invoice }: offerProof is ${OFFER_PROOF[surface] || ANY_OFFER_PROOF}, and invoice is a BOLT11 invoice for the sats, payable for at least 24 hours.`;
 
 /** A failure answer on a Lightning-paid run, as JSON text: the payment was
  *  final before the run, so any "nothing was charged" sentence a handler or
  *  a later refusal wrote is dropped, and the body says what happened to the
  *  payment. A body that is not a JSON object is left as it is. Exported for
  *  the suite. */
-export function lightningFailureBody(text, { paymentHash, refundClaimUrl }) {
+export function lightningFailureBody(text, { paymentHash, refundClaimUrl, surface }) {
   let body;
   try { body = JSON.parse(String(text)); } catch { return text; }
   if (!body || typeof body !== "object" || Array.isArray(body)) return text;
   const out = { ...body };
   for (const k of ["error", "message", "detail", "hint", "note", "reason"]) if (typeof out[k] === "string") out[k] = withoutChargeSentences(out[k]) || out[k].replace(/(?<![^.])[^.]*charged[^.]*\.?/gi, "").trim() || "The request could not be completed.";
   if (out.charged === false) delete out.charged;
-  return JSON.stringify({ ...out, charged: true, refundOwed: true, payment: `This call was paid over Lightning before it ran. The payment is ${OWED_TEXT}: POST ${refundClaimUrl} with the preimage and an invoice for the sats.`, paymentHash, refundClaim: refundClaimUrl });
+  return JSON.stringify({ ...out, charged: true, refundOwed: true, payment: `This call was paid over Lightning before it ran. The payment is ${OWED_TEXT}: ${claimText(refundClaimUrl, surface)}`, paymentHash, refundClaim: refundClaimUrl });
 }
 
 /** Grace after an invoice's expiry in which its proof is still taken (clock skew). */
@@ -275,7 +279,7 @@ export function createLightningRail({ priceFor, store, walletOf, rate, network, 
       counts.expiredOwed++;
       bookOwed(req, c.row, { httpStatus: 402, note: "paid invoice presented after it expired" });
       void store.setOutcome(hash, "owed:expired").catch(() => {});
-      return bad("payment-expired", `This invoice expired before its proof arrived. Your payment is ${OWED_TEXT}.`, { details: { reason: "expired-invoice", charged: true, owed: true, refundClaim: refundClaimUrl, paymentHash: hash } });
+      return bad("payment-expired", `This invoice expired before its proof arrived. Your payment is ${OWED_TEXT}: ${claimText(refundClaimUrl, surface)}`, { details: { reason: "expired-invoice", charged: true, owed: true, refundClaim: refundClaimUrl, paymentHash: hash } });
     }
     counts.claimed++;
     settle(req, res, c.row, surface);
@@ -316,7 +320,7 @@ export function createLightningRail({ priceFor, store, walletOf, rate, network, 
     const origSend = res.send;
     res.send = function lightningFailureSend(chunk) {
       try {
-        if (res.statusCode >= 400 && typeof chunk === "string" && /json/i.test(String(res.getHeader("Content-Type") || "application/json"))) chunk = lightningFailureBody(chunk, { paymentHash: row.paymentHash, refundClaimUrl });
+        if (res.statusCode >= 400 && typeof chunk === "string" && /json/i.test(String(res.getHeader("Content-Type") || "application/json"))) chunk = lightningFailureBody(chunk, { paymentHash: row.paymentHash, refundClaimUrl, surface });
       } catch { /* the answer goes out as written */ }
       return origSend.call(this, chunk);
     };

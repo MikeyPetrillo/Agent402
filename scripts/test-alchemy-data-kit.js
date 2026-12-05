@@ -276,6 +276,19 @@ clearMetadataCache(); calls = [];
   responder = rpcResponder({ alchemy_getTokenAllowance: () => "0x0", alchemy_getTokenMetadata: () => ({ decimals: 6 }) });
   const r3 = await h("token-allowance")({ contract: USDC, owner: V, spender: V });
   ok(r3.allowance === "0" && r3.raw === "0" && r3.network === "ethereum", "token-allowance: hex zero + default network ethereum");
+  for (const none of [null, "0x", ""]) {
+    clearMetadataCache();
+    responder = rpcResponder({ alchemy_getTokenAllowance: () => none, alchemy_getTokenMetadata: () => ({ decimals: null, symbol: null, name: null, logo: null }) });
+    const e = await h("token-allowance")({ contract: V, owner: V, spender: V, network: "base" }).catch((x) => x);
+    ok(e.statusCode === 422 && /is not an ERC-20 token contract on base/.test(e.message) && e.message.includes(V.toLowerCase()), `token-allowance: ${JSON.stringify(none)} from an address with no decimals names it as not a token (${e.statusCode})`);
+    clearMetadataCache();
+    responder = rpcResponder({ alchemy_getTokenAllowance: () => none, alchemy_getTokenMetadata: () => ({ decimals: 6, symbol: "USDC" }) });
+    await expectStatus(() => h("token-allowance")({ contract: USDC, owner: V, spender: V }), 502, `token-allowance: ${JSON.stringify(none)} for a real token is the source's failure`);
+  }
+  clearMetadataCache();
+  responder = rpcResponder({ alchemy_getTokenAllowance: () => "0", alchemy_getTokenMetadata: () => ({ decimals: 6, symbol: "USDC" }) });
+  const zero = await h("token-allowance")({ contract: USDC, owner: V, spender: V });
+  ok(zero.allowance === "0" && zero.raw === "0" && zero.symbol === "USDC", "token-allowance: a real token with a zero allowance answers 0");
 }
 
 // tx-receipt: ONE batched request, receipt+tx mapped, transfers decoded

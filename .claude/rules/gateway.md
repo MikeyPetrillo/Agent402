@@ -131,9 +131,14 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   Anthropic can answer is a 403 before any job, quote or payment (`modelsFor` on the definition,
   `src/provider-region-tools.js`), and `preValidateInput` gives the same refusal on every other gate. `assertModelHere`
   stands ahead of the settle point of each upstream call. A new call to either company's model goes behind it, and a
-  new model-backed tool is wired there or listed in the suite. Card reports and monitors are refused at the sale, and a
+  new model-backed tool is wired there or listed in the suite. Card reports and monitors are refused at the sale (`assertReportSoldHere`, `src/report-sale-region.js`, on the product the door resolved), and a
   sold one is always written (`outsideProviderRegions`). `PROVIDER_REGIONS=off` turns it off; counts by country on
   `/__operator/provider-regions.json`. Suite: `scripts/test-provider-regions.js`.
+- **Second opinion** (`src/tools/second-opinion-kit.js`): one question to the models in `PANEL`, one combined answer.
+  Each model is an exact id with no fallback (its name is in the answer), and no call starts unless the run's spend plus
+  that call's worst case is inside the margin share of the price. It may settle first. What a 5xx run
+  was billed feeds the settle-first budget meter and the `failed-runs` row of `upstreamBudgets`
+  (`BUDGET_FAILED_RUN_CENTS`), an alarm; it is never counted against the buyer. Suites: `scripts/test-second-opinion.js`, `scripts/test-pricing-margin.js`, `scripts/test-provider-regions.js`.
 - **Report products:** kits under `src/tools/*-report-kit.js`, `src/report-tiers.js`,
   house style in `src/house-style.js`, samples in `src/sample-reports.js`. The synthesis model is one
   decision for every kit (`reportSynthModel()`, `src/report-synth-model.js`): the newer model while the

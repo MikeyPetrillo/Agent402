@@ -31,7 +31,7 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { REVENUE_LEDGER_SYNC_MS } from "./refresh-cadence.js";
 import {
-  EVM, SOLANA_RPCS, rpcCall, pad, TRANSFER_TOPIC, USDC_SOL_MINT,
+  EVM, SOLANA_RPCS, logUsd, rpcCall, pad, TRANSFER_TOPIC, USDC_SOL_MINT,
   MAX_CALL_USD, OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS, USDC_ISSUER,
   getJsonAcross, ALGORAND_INDEXER_BASES, isRateLimitError,
 } from "./revenue-live.js";
@@ -639,7 +639,7 @@ export async function syncEvmChain(chain, wallet, { maxChunks = 20 } = {}) {
       } catch { /* keep null - falls back to the height estimate */ }
     }
     for (const l of Array.isArray(logs) ? logs : []) {
-      const usd = Number(BigInt(l.data && l.data !== "0x" ? l.data : "0x0")) / 1e6;
+      const usd = logUsd(l, c);
       const payer = l.topics?.[1] ? ("0x" + l.topics[1].slice(-40)).toLowerCase() : null;
       // A mint (Transfer from the zero address) settled no call: a Circle
       // Gateway withdrawal mints batched revenue the sales ledger already

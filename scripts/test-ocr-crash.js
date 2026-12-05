@@ -44,6 +44,7 @@ import { PUSH_EXCEPTION } from "../src/tempo-push-debts.js";
 import { deflateSync, crc32 } from "node:zlib";
 import { OCR_TOOLS, OCR_MAX_PIXELS, OCR_MAX_SIDE, OCR_LARGE_PIXELS, OCR_LARGE_QUEUE_MAX, OCR_LARGE_QUEUE_HARD_MAX, OCR_QUEUE_HARD_MAX, OCR_QUEUE_HARD_MAX_BYTES, OCR_LARGE_WAIT_MS, OCR_LARGE_RETIRE_WAIT_MS, OCR_TURN_MS, OCR_RUN_MAX_MS, OCR_QUEUE_MAX, OCR_QUEUE_MAX_BYTES, OCR_UNPAID_WEIGHT, OCR_FRESH_WINDOW_MS, OCR_WORKER_MAX, __ocrLargeTest, ocrDownscaleSide, imageFormatOf, checkImageHeader, tessdataInstalled, __ocrTest } from "../src/tools/ocr-kit.js";
 import { serverSource } from "./lib/server-source.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -373,8 +374,12 @@ async function call(input) {
       L.reset();
       __ocrTest.inject("tur", engine(250));
       const P = "198.51.100.61";
-      const party = Array.from({ length: 1 + OCR_LARGE_QUEUE_HARD_MAX }, (_, i) => send(slow, paidReq(wallet(0xe00 + i), P)));
-      await sleep(80);
+      // Each has its place before the next is sent, so the last sent is the newest waiting.
+      const party = [];
+      for (let i = 0; i <= OCR_LARGE_QUEUE_HARD_MAX; i++) {
+        party.push(send(slow, paidReq(wallet(0xe00 + i), P)));
+        await waitUntil(() => L.state().busy && L.state().waiting >= i);
+      }
       const full = L.state().waiting;
       const honest = send(quick, paidReq(wallet(0xf00), "198.51.100.201"));
       await sleep(30);

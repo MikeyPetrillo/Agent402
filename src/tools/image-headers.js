@@ -9,8 +9,8 @@
 // format says which field its decoder really sizes from.
 //
 // Pure byte reads plus zlib: no network, no filesystem, no jimp import.
-import { createRequire } from "node:module";
 import zlib from "node:zlib";
+import { gifFirstFrame } from "./gif-first-frame.js";
 
 function bad(message) {
   return Object.assign(new Error(message), { statusCode: 400 });
@@ -207,19 +207,54 @@ export function pngPicture(buf, { profile = false } = {}) {
  *  read without holding it and off this thread (the zlib pool): for a decoder
  *  that inflates all of the data it is given. Damaged data answers true: that
  *  decoder stops at the same byte and says so. */
-export function pngDataWithinPicture(buf) {
+export async function pngDataWithinPicture(buf) {
   const size = pngDataSize(buf);
-  if (size === null) return Promise.resolve(true);
+  if (size === null) return true;
+  const length = await pngDataLength(buf, size + PNG_DATA_SLACK);
+  return length === null || length <= size + PNG_DATA_SLACK;
+}
+
+// What a PNG's image data inflates to, counted and not held: the count stops
+// past `max`, and damaged or unfinished data answers null.
+function pngDataLength(buf, max) {
   const { idat } = pngChunks(buf, { payloads: true });
   return new Promise((resolve) => {
     const inflate = zlib.createInflate({ chunkSize: 256 * 1024 });
     let total = 0;
-    const done = (within) => { resolve(within); inflate.destroy(); };
-    inflate.on("data", (d) => { total += d.length; if (total > size + PNG_DATA_SLACK) done(false); });
-    inflate.on("end", () => done(true));
-    inflate.on("error", () => done(true));
+    const done = (length) => { resolve(length); inflate.destroy(); };
+    inflate.on("data", (d) => { total += d.length; if (total > max) done(total); });
+    inflate.on("end", () => done(total));
+    inflate.on("error", () => done(null));
     inflate.end(Buffer.concat(idat));
   });
+}
+
+/** Whether the bytes are one whole PNG or JPEG and nothing else: every part of
+ *  the container inside the file, a picture in it, and the file ending where
+ *  the picture does. A PNG's chunks match their checksums and its data inflates
+ *  to the size its header declares; a JPEG's pixels are not decoded. */
+export async function isWholeImage(buf, format) {
+  try {
+    if (format === "jpeg") {
+      assertJpegHeader(buf);
+      const { frames, scans, end } = jpegWalk(buf, Infinity);
+      return frames.length === 1 && frames[0].width > 0 && frames[0].height > 0 && scans > 0 && end === buf.length;
+    }
+    if (format !== "png" || buf.length < 45) return false;
+    assertPngHeader(buf);
+    const size = pngDataSize(buf);
+    let i = 8, type = "";
+    while (type !== "IEND") {
+      if (i + 12 > buf.length) return false;
+      const next = i + 12 + buf.readUInt32BE(i);
+      if (next > buf.length || zlib.crc32(buf.subarray(i + 4, next - 4)) !== buf.readUInt32BE(next - 4)) return false;
+      type = buf.toString("latin1", i + 4, i + 8);
+      i = next;
+    }
+    if (size === null || i !== buf.length) return false;
+    const length = await pngDataLength(buf, size + PNG_DATA_SLACK);
+    return length !== null && length >= size && length <= size + PNG_DATA_SLACK;
+  } catch { return false; }
 }
 
 /** A GIF cut after its first image, for a decoder that decodes every image in
@@ -254,7 +289,7 @@ export function jpegFrameHeaders(buf, max = Infinity) { return jpegWalk(buf, max
 // `keep` false counts without holding a frame header.
 function jpegWalk(buf, max, maxScans = Infinity, keep = true) {
   const frames = [];
-  let scans = 0;
+  let scans = 0, end = null; // end: just past the end-of-image marker
   let i = 2;
   while (i + 3 < buf.length && frames.length < max) {
     if (buf[i] !== 0xff) { i++; continue; }
@@ -281,7 +316,8 @@ function jpegWalk(buf, max, maxScans = Infinity, keep = true) {
       }
     }
   }
-  return { frames, scans };
+  if (buf[i] === 0xff && buf[i + 1] === 0xd9) end = i + 2;
+  return { frames, scans, end };
 }
 
 // Scans a JPEG may hold. A decoder goes over the whole picture once for each,
@@ -300,107 +336,17 @@ export function assertJpegHeader(buf) {
 
 // ---------------------------------------------------------------- GIF ------
 
-// The parser the decoder itself uses: the omggif copy that jimp's GIF codec
-// loads, resolved through jimp's own packages so this file declares no
-// dependency of its own. Loaded on the first GIF, not at boot.
-let GifReader = null;
-function loadGifReader() {
-  if (!GifReader) {
-    const here = createRequire(import.meta.url);
-    const jimpGif = createRequire(here.resolve("jimp")).resolve("@jimp/js-gif");
-    GifReader = createRequire(jimpGif)("omggif").GifReader;
-  }
-  return GifReader;
-}
-
-/** Frame 0 of a GIF as the decoder reads it: { screen: { width, height },
- *  frame: { x, y, width, height, dataOffset, dataLength } }. The constructor
- *  only walks the block list. Throws a 400 for a GIF the reader rejects or
- *  that has no frame. */
-export function gifFirstFrame(buf) {
-  let reader;
-  try { reader = new (loadGifReader())(buf); }
-  catch (e) { throw bad(`gif could not be read: ${String(e?.message || e).slice(0, 120)}`); }
-  if (reader.numFrames() < 1) throw bad("gif has no image frame");
-  const f = reader.frameInfo(0);
-  return {
-    screen: { width: reader.width, height: reader.height },
-    frame: { x: f.x, y: f.y, width: f.width, height: f.height, dataOffset: f.data_offset, dataLength: f.data_length },
-  };
-}
-
-/** Whether every code in a frame's LZW data is one its code table defines at
- *  that point. The decoder follows a code's chain of prefixes through the
- *  table until it reaches a literal; a code the table does not define yet
- *  (above the next free slot, or the next free slot right after a clear code)
- *  is stored as a prefix all the same, which can leave a table entry that
- *  names itself, and the walk over it never ends. This runs the decoder's own
- *  code reader (same bit packing, code widths, clear and end codes, and the
- *  same stop once the frame is full) and keeps only each code's chain length,
- *  so it is one pass over the data with no pixel written. */
-export function gifCodesDefined(buf, dataOffset, pixels) {
-  let p = dataOffset;
-  const minCodeSize = buf[p++];
-  const clear = 1 << minCodeSize, end = clear + 1;
-  let next = end + 1, size = minCodeSize + 1, mask = (1 << size) - 1;
-  let shift = 0, cur = 0, out = 0, prev = null;
-  let sub = buf[p++];
-  const chain = new Uint16Array(4096); // prefix hops from a table code down to a literal
-  for (;;) {
-    while (shift < 16) {
-      if (sub === 0) break;
-      cur |= buf[p++] << shift;
-      shift += 8;
-      if (sub === 1) sub = buf[p++]; else --sub;
-    }
-    if (shift < size) return true;
-    const code = cur & mask;
-    cur >>= size;
-    shift -= size;
-    if (code === clear) { next = end + 1; size = minCodeSize + 1; mask = (1 << size) - 1; prev = null; continue; }
-    if (code === end) return true;
-    if (code > next || (code === next && prev === null)) return false;
-    const from = code < next ? code : prev;
-    const hops = from > clear ? chain[from] : 0;
-    const after = out + hops + (from !== code ? 1 : 0);
-    if (after > pixels) return true; // the decoder stops at a full frame
-    out = after + 1;
-    if (prev !== null && next < 4096) {
-      chain[next++] = (prev > clear ? chain[prev] : 0) + 1;
-      if (next >= mask + 1 && size < 12) { ++size; mask = (mask << 1) | 1; }
-    }
-    prev = code;
-  }
-}
-
-// Frame data the main-thread check reads itself; a longer frame is left to
-// the worker's check (one pass over 64 KB is well under a millisecond).
-export const GIF_MAIN_THREAD_BYTES = 65536;
-// The block walk itself keeps an entry per frame, and a file can hold a frame
-// every dozen bytes: past this size the main thread leaves the whole GIF check
-// to the worker.
+// The walk to the first image is a step per sub-block, and a file can hold one
+// every two bytes: past this size the main thread leaves the check to the
+// worker.
 export const GIF_MAIN_THREAD_FILE = 262144;
 
-/** The decoder sizes its index buffer from frame 0's own rectangle, so a frame
- *  that reaches past the screen in either direction is refused, and so is
- *  frame data the decoder's table walk would not come back from. With
- *  `mainThread`, a file past GIF_MAIN_THREAD_FILE or frame data past
- *  GIF_MAIN_THREAD_BYTES is not read here: the worker runs this whole check
- *  before it decodes. */
+/** The decoder sizes its buffers from frame 0 and the screen, and reads both
+ *  with this same call (gif-first-frame.js), which refuses a frame that reaches
+ *  past its screen. With `mainThread`, a file past GIF_MAIN_THREAD_FILE is left
+ *  to the worker. */
 export function assertGifHeader(buf, { mainThread = false } = {}) {
-  if (mainThread && buf.length > GIF_MAIN_THREAD_FILE) return;
-  const { screen, frame } = gifFirstFrame(buf);
-  // The decoder's table keeps a literal in 8 bits. A minimum code size past 8
-  // (the format's own limit) makes literals wider than that, they spill into
-  // the prefix half of an entry, and the prefix walk can circle.
-  if (buf[frame.dataOffset] > 8) throw bad(`gif minimum code size ${buf[frame.dataOffset]} is outside the format's 2 to 8`);
-  if (frame.x + frame.width > screen.width || frame.y + frame.height > screen.height) {
-    throw bad(`gif frame (${frame.width}x${frame.height} at ${frame.x},${frame.y}) extends past its ${screen.width}x${screen.height} canvas`);
-  }
-  if (mainThread && frame.dataLength > GIF_MAIN_THREAD_BYTES) return;
-  if (!gifCodesDefined(buf, frame.dataOffset, frame.width * frame.height)) {
-    throw bad("gif image data uses a code its table does not define");
-  }
+  if (!mainThread || buf.length <= GIF_MAIN_THREAD_FILE) gifFirstFrame(buf);
 }
 
 // ---------------------------------------------------------------- TIFF -----

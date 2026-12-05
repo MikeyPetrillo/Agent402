@@ -7,12 +7,15 @@ paths:
   - "src/*settle*.js"
   - "src/hangup-*.js"
   - "src/receipt-signing.js"
+  - "src/receipt-post-quantum.js"
   - "src/replay-*.js"
   - "src/network-floors.js"
   - "src/paid-price.js"
   - "src/credits.js"
   - "src/credits-sales.js"
   - "src/rails.js"
+  - "src/rail-decimals.js"
+  - "src/bnb-rail.js"
   - "src/idempotency-store.js"
   - "src/composite-spend-guard.js"
   - "src/circle-*.js"
@@ -34,6 +37,7 @@ paths:
   - "src/tempo-confirm.js"
   - "src/tempo-currencies.js"
   - "src/svm-funding-refusal.js"
+  - "src/svm-structure-check.js"
   - "src/avm-*.js"
   - "src/first-call-allowance.js"
   - "src/returning-wallet.js"
@@ -110,6 +114,13 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   the cap is not offered, a checkout for it is refused, and a paid session above it is refunded in full
   with no key issued. `POST /api/credits/refund` (the key as Bearer) refunds a key's unspent balance
   and disables it; it is served only while `CREDITS_SALES` is on.
+- **Personal-use credits (US only):** `CREDITS_PERSONAL_US=on` (default off; read only while credits are on sale,
+  `creditsPersonalUsOn`, `src/credits-sales.js`) adds "Personal use (US only)" to the checkout's use question for a buyer the CDN
+  places in the US; every other buyer's checkout is unchanged. A personal purchase or top-up without a US billing address and a card issued in the US
+  is refunded in full and issues nothing (`refused-personal`). The answer stays on the key (`consent.use`, `buyerUseOf`; none is
+  business) and a top-up keeps it. Whatever the switch, the gate runs a personal key's call inside `src/google-cloud-only.js`:
+  Gemini requests name Google Cloud as their only provider, and one it does not serve is refused (the credits hold goes back), so a new upstream
+  call that can name a Gemini model goes through `fetchOpenRouter` or reads that module (the decide service is told in the call: `googleCloudOnly`) (`scripts/test-credits-personal.js`).
 - **Credits purchases:** a purchase is made signed in to `/credits/account` (`POST /credits/account/buy`,
   bound to that email; `POST /api/credits/checkout` answers 401 with the sign-in pointer). The balance page
   signs in with a six-digit code emailed with a link (`src/email-code.js`, shared with the connector: an HMAC
@@ -591,21 +602,31 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `POST /api/receipts/verify`; `verifyReceipt()` in the client package. The conformance `signedReceipt`
   cell reads `receiptsServed()` (key loaded AND signer mounted) and the rail being in `SIGNED_RAILS`;
   /trust and llms-full.txt offer receipts only under the same switch (`scripts/test-receipt-signing.js`).
+  *Second signature (off unless `RECEIPT_PQ_SIGNING_KEY`):* `src/receipt-post-quantum.js`, ML-DSA-65 by Node's
+  own crypto, over the receipt's payload as a detached JWS. 3,309 bytes (about 4,500 characters), so it is never put
+  in a header: it is made when a receipt is kept (`src/receipt-store.js`, column `second_signature` in the
+  receipt's own row), answered as `postQuantum` by `POST /api/receipts/verify` and as `postQuantumSignature`
+  by `GET /api/receipt/<token>`; a receipt the store does not keep has none (`postQuantum: null`). Never sign
+  a receipt a caller submits: its Ed25519 signature may be the forged one. `valid` and the document's `keys`
+  never read it (`scripts/test-receipt-post-quantum.js`).
 - **Signed offers (off unless `OFFER_SIGNING_KEY`):** `src/offer-signing.js`. The key is a sibling of
   the receipt key in the same format (PKCS8 Ed25519 PEM, base64, one line) with `OFFER_SIGNING_KEY_ID`,
   `OFFER_SIGNING_KEY_VALID_FROM` and `OFFER_RETIRED_KEYS` for rotation; an unusable setting is logged
   `[offers] signing refused: ...` (never the value) and signing stays off. With a key (never in
-  FREE_MODE) a 402 that carries PAYMENT-REQUIRED and has room also carries `Agent402-Offer`: a compact JWS
+  FREE_MODE) a 402 that carries PAYMENT-REQUIRED also carries `signedOffer` in its JSON body: a compact JWS
   (`alg` EdDSA, `typ` `agent402-offer+jws`, `kid`) over `{v,id,iss,iat,exp,method,resource,accepts}`,
   `iss` the server's did:web, `iat` and `exp` unix seconds (`OFFER_TTL_SECONDS`, default 300),
   `accepts` one digest per accept: 16 bytes of sha256 over `scheme\nnetwork\nasset\npayTo\namount`
   as the accept states them (never case-folded). One digest per accept, so the compact header's
-  shorter list still verifies. Additive only: PAYMENT-REQUIRED, WWW-Authenticate and the body are
-  unchanged, and the header is left out where the 402's headers would pass
-  `OFFER_402_HEADER_BUDGET_BYTES` with it. Cost: one signature per (method, PAYMENT-REQUIRED value),
+  shorter list still verifies. Body only, never a header: Node's client refuses
+  more than 16,384 bytes of response headers and the largest 402 leaves about
+  1,000 (`scripts/test-challenge-size-sessions.js` holds every 402 to 15,484 with the edge's own
+  headers counted). Every header and every other body field is unchanged; PAYMENT_REQUIRED_BODY=off
+  turns offers off with the mirror, and `/ref` and `/aws` answers (mounted before it) carry none. Cost: one signature per
+  (method, PAYMENT-REQUIRED value),
   reused until half its life is gone (a Map read per 402; the cache holds at most 4,000 offers).
-  The signer's writeHead hook is mounted right after the compact header's, so it runs after every
-  challenge appender and before the compact swap. Keys at `/.well-known/agent402-offer-jwks.json`
+  The mirror (`src/payment-required-body.js`) asks for the offer at res.send, from the full header
+  value, before the compact swap. Keys at `/.well-known/agent402-offer-jwks.json`
   (a JWK Set, retired keys included) and `/.well-known/did.json` (did:web, one verification method
   per key); free check `POST /api/offers/verify` (60/min, 1200/hour per address); the three routes
   exist only with a usable key. `verifyOffer` is pure (node:crypto only) for a verifier package to
@@ -829,6 +850,14 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   configurable-account vouchers, reusable challenges, the HEAD bootstrap, a server-started idle
   close (a channel has no expiry; the payer closes it, through this server or on chain). Suites:
   `scripts/test-mpp-sessions.js` (also on Postgres and Redis) and `scripts/test-mpp-sessions-server.js`.
+- **Solana structure check (off unless `SVM_STRUCTURE_CHECK`):** `src/svm-structure-check.js`, a beforeVerify
+  hook after the funding hold. `observe` counts payments whose own bytes prove they cannot settle here (no
+  transfer, none to our token account, under the price, a transfer its owner did not sign) and changes nothing;
+  `refuse` also answers them 402 `invalid_svm_payment_structure`. Whatever the bytes do not decide passes to the
+  facilitator (unparsed, a program it does not know, as a smart wallet's, a lookup table, an overpayment). Counts:
+  `svmStructure` on `/__operator/perf.json`; `disagreed` (named here, verified there) must read 0 over real traffic
+  before `refuse` is set. A rule added to it needs a shape in `scripts/test-svm-structure-check.js` that the
+  reference facilitator judges the same way.
 - **Solana funding refusals:** `src/svm-funding-refusal.js` words a Solana verify refused for no USDC
   account or too little USDC (`retry: fund-wallet`, Retry-After `SVM_FUNDING_RETRY_AFTER_S`, default 300)
   and, after `SVM_FUNDING_HOLD_AFTER` (3) such refusals per wallet and source account in
@@ -1058,6 +1087,18 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   window is shorter than its lock wait plus receipt wait. A read failure (an unreadable receipt
   included) is a 402 with the authorization booked in the late-settlement book, which never
   closes a used authorization as not landed (`scripts/test-rh-outage.js`).
+- **BNB Chain (`eip155:56`, off unless `BNB_RAIL=on`; `src/bnb-rail.js`):** a gated rail whose dollar
+  tokens have **18 decimals**. `BNB_PAYMENT_TOKENS` names the one token offered, `u` or
+  `usd1`, with no default (read the issuer's terms first: those of `u` exclude U.S. persons). On, it
+  joins any multi-chain offer, PayAI alone settles it (`exclusiveNetworkOwners`, no settle fallback) and
+  it is offered only when PayAI's own `/supported` lists exact there. Exact only: never upto, channels or
+  a Gateway batched accept. A route whose listing leaves no room for the accept (`bnbAcceptJsonBytes`)
+  does not carry it, and a buyer package released before it knew the tokens gets 402s without it
+  (`src/bnb-buyer-versions.js`). `/api/hash` carries the rail and the
+  canary and the heartbeat read it there. Base units become dollars by network through
+  `src/rail-decimals.js` (or a read-config's `decimals`), never a typed 6. The scheduled checks follow the
+  repo variable `BNB_RAIL`. Graduating it is the Ink step: move the `GATED_RAILS` entry into `RAILS`
+  (`scripts/test-bnb-rail.js`).
 - **CASHCAT parity and hardening (Robinhood Chain, off unless `ROBINHOOD_CASHCAT_ACCEPT=on`):** a
   CASHCAT payment gets what a USDG one gets there: the payer screen before our relayer reads or
   sends, the in-flight cover judged on the lower of the payer's CASHCAT balance and its Permit2
@@ -1390,6 +1431,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
 - `SANCTIONS_EVENTS_FILE`: the events store's JSON-lines file without a state database (default `agent402-sanctions-events.jsonl` under /data, else the temp directory); a new event is appended, a filed or pruned one rewrites the file. `SANCTIONS_EVENTS_RETENTION_YEARS` (default and minimum 10): an unfiled reportable event is never pruned.
 - **What a sanctions event names:** a row carries an address only for a payment verified on its request (x402: the facilitator's verify answered isValid, the marker `src/verified-payment.js` keeps, and then only its verified payer; Tempo: the sender the relay or chain settled on after validation; a subscription: the payer its verified key authorization names; a settle-time compliance refusal; the router's own payouts and the refund run). Every refusal before verification (the strict /ref screen, a route with no price, Tempo before validation, the regional 451, a listed address that is not the verified payer) is refused exactly as before and counted in the hour's address-free `unproven-refusal` row. No local signature recovery is a basis for a row. Rows dedupe per (kind, address, route class, geo code) a day with an `attempts` count; changes are journaled before written (`src/sanctions-events.js`). A row another process filed takes no more attempts: the write reports it did not land on a live row, and the attempts or counts past the filed row open a new unfiled row (`follows` the filed id); a replayed copy does the same into a row whose id derives from the copy's. File mode is single-process.
 - **Lightning proofs at the region block (held):** a Lightning proof (MPP `lightning`, x402 `lnbtc`, L402) is paid before the request, so the 451 cannot say nothing was charged. Its invoice is HELD (`src/lightning-hold.js`, `holdProof` in `src/lightning-rail.js`, `hold` in `src/lightning-invoices.js`): spent for nothing, outcome `held:region` or `held:location-unreadable`, never booked owed (the read-back skips it), its refund claim answers 409 `refund: "held"`, the status read says held, the operator send refuses it, and `scripts/refund-run.js` leaves it out of the plan (`LIGHTNING_HELD_HOLD`). Never repaid without a person's decision: `GET /__operator/lightning/held.json` lists them and a person decides each. The 451 waits at most `LIGHTNING_HOLD_WAIT_MS` for the hold; a proof of no invoice of ours holds nothing and says the invoice was not spent. The 451 and the record share one hold: a held invoice from a blocked region is a reportable `geo-payment` in the hour's aggregate row (reason `held-invoice`, rail `lightning`, a `dueBy`; no address), a proof whose invoice was not held stays an `unproven-refusal`. L402's `Authorization` counts as a payment there (an unreadable location refuses it).
+- **Lightning refund claims (`offerProof`):** every forwarding node learns a payment's preimage, so `POST /api/lightning/refund-claim` also takes `offerProof`, a value only the buyer's own 402 carried: the MPP challenge id, the lnbtc accept's `extra.refundToken`, or the L402 macaroon (its expiry is not read for a claim). All three are made with `MPP_SECRET_KEY` (`offerProofMatches`, `src/lightning-refunds.js`) and nothing new is stored, so changing that secret ends the lnbtc and L402 values of earlier payments: repay what is owed first. Never put one in an invoice, its memo, a log or an answer (the failure answer says where the buyer finds it, never the value).
 
 ## Lightning wallet service (`services/lightning-wallet`)
 - The wallet's seed and SDK (`@buildonspark/spark-sdk`, pinned exactly in that package's own manifest and lockfile) live in a separate Railway service built from its own directory and Dockerfile; the main image never carries either (`.dockerignore`, `scripts/test-lightning-wallet-isolation.js`). The main server reaches it over private networking through `src/lightning-wallet-remote.js` with `LIGHTNING_WALLET_URL` and `LIGHTNING_WALLET_SECRET` (on both services); a real `LIGHTNING_WALLET_MNEMONIC` on the main server is never read (a boot line names it), only `test-fake:<seed>` for suites.
@@ -1403,7 +1445,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   service). Clamped knobs: `LIGHTNING_MIN_PRICE_USD` (0.005, 0.001..1000: a route priced under it gets no
   Lightning offer), `LIGHTNING_INVOICE_EXPIRY_SECONDS` (600, 120..900), `LIGHTNING_MINT_MAX_PER_IP_MIN` (20) and
   `LIGHTNING_MINT_MAX_PER_MIN` (600) invoices minted, `LIGHTNING_SWEEP_HIGH_USD` (25: at or over it the
-  `lightning` balance word reads `sweep_due`), `LIGHTNING_REFUND_MAX_FEE_SATS` (10, 0..1000: routing fees a
+  `lightning` balance word reads `sweep_due`), `LIGHTNING_REFUND_MAX_FEE_SATS` (30, 0..1000: routing fees a
   refund send may pay, `src/lightning-refunds.js`). Suites only: `LIGHTNING_MEMORY_STORE=on` stands in for the
   state database with the test wallet outside production, and `LIGHTNING_TEST_RATE_USD` fixes the BTC rate
   (read only outside production with the test wallet or a regtest or signet wallet; unset by default).

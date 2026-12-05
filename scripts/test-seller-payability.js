@@ -108,6 +108,9 @@ function toolWith({ listingsOf, bare, pay, spendOk = true, bareDelayMs = 0, bare
     ["listed as a caller", "https://s.example/v1/x", listed("dial", "Outbound phone call")],
     ["listed as hotel prices", "https://s.example/v1/x", listed("hotels-search", "Hotels Search")],
     ["listed as a person's email finder", "https://s.example/v1/x", listed("email-finder", "Email finder")],
+    ["listed as fares, its name adding an exempting word", "https://s.example/v1/x", listed("flight_prices", "Average flight fare prices")],
+    ["unlisted, its 402 adding an exempting word", "https://s.example/flight-prices", { bare: described("Average fares people paid, by route") }],
+    ["unlisted, its 402 selling fares with an exempting word", "https://s.example/v1/x", { bare: described("Average flight prices, npm ready") }],
     ["unlisted, named by its path", "https://s.example/v1/sms", {}],
     ["unlisted, named by its own 402", "https://s.example/v1/x", { bare: described("Place an outbound AI phone call with a task prompt; poll the transcript.") }],
     ["unlisted, its 402 sells parcel status", "https://s.example/v1/x", { bare: described("Track a package. Any carrier.") }],
@@ -120,7 +123,6 @@ function toolWith({ listingsOf, bare, pay, spendOk = true, bareDelayMs = 0, bare
   for (const [why, url, opts] of [
     ["unknown to the index", "https://s.example/v1/x", { listingsOf: () => [] }],
     ["listed for an ordinary job", "https://s.example/v1/x", listed("summarize", "Summarize a page")],
-    ["listed as published average fares", "https://s.example/v1/x", listed("flight_prices", "Flight price benchmark")],
     ["listed as a tracking number's carrier", "https://s.example/v1/x", listed("detect-carrier", "Detect the carrier from a tracking number")],
     ["unlisted, its 402 reads text messages", "https://s.example/v1/x", { bare: described("Score the sentiment of a text message.") }],
     ["unlisted, its 402 transcribes calls", "https://s.example/v1/x", { bare: described("Transcribe a phone call recording.") }],
@@ -129,8 +131,6 @@ function toolWith({ listingsOf, bare, pay, spendOk = true, bareDelayMs = 0, bare
     const { r, e, spent } = await check(url, opts);
     ok(JSON.stringify(r) === base && spent.payOpts.length === 1, `CONTROL ${why}: paid and answered exactly as before (${e?.message ?? "same answer"})`);
   }
-  const fares = await check("https://s.example/flight-prices", { bare: described("Average fares people paid, by route") });
-  ok(fares.r?.payable === true, "CONTROL an unlisted path its 402 says is past averages is paid");
   const open = await check("https://s.example/v1/sms", { bare: plain(200) });
   ok(open.r?.payment.attempted === false && /not paywalled/.test(open.r.flags[0]), "CONTROL an endpoint that asks for no payment is reported as before");
 }

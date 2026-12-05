@@ -15,6 +15,7 @@ import { ledgerShell, ledgerFooterCompact, decideLive, esc, safeHref, breadcrumb
 import { x402RailsFor, RAILS } from "./rails.js";
 import { noSignupSentence } from "./credits-sales.js";
 import { onGatedRailOffered } from "./gated-rails.js";
+import { BNB_CAIP2, bnbToken } from "./bnb-rail.js";
 import { CATEGORIES } from "./pages.js";
 import { CHAIN_ORDER, chainChipTitle } from "./chain-logos.js";
 import { discoveryNote } from "./discovery-note.js";
@@ -355,7 +356,29 @@ export const CHAIN_PAGES = {
 // that iterates it at request time (nav, sitemap, the /<chain> page) picks it
 // up. A gated rail that moves into RAILS (src/rails.js) has its page from boot,
 // so graduating needs no edit here. Arc and Ink graduated into CHAIN_PAGES.
-export const GATED_CHAIN_PAGES = {};
+// `decimals`: the token's, where it is not the 6 the page's 402 sample assumes.
+export const GATED_CHAIN_PAGES = {
+  bnb: {
+    chainName: "BNB Chain",
+    markNotice: "Agent402 is independent and is not affiliated with or endorsed by BNB Chain or the issuer of any token named here.",
+    ticker: "BNB",
+    tickerLabel: "BNB CHAIN · MAINNET",
+    caip2: BNB_CAIP2,
+    asset: bnbToken().symbol,
+    decimals: bnbToken().decimals,
+    someRoutes: true,
+    settledBy: "an x402 facilitator",
+    explorerUrl: "bscscan.com",
+    explorerWalletUrl: (wallet) => `https://bscscan.com/address/${wallet}#tokentxns`,
+    networkParam: "bnb",
+    acceptNetwork: BNB_CAIP2,
+    // BNB Smart Chain mainnet is "eip155:56"; its testnet is a different chain
+    // id ("eip155:97"), so an exact match can't be fooled.
+    isNetwork: (n) => n === BNB_CAIP2,
+    honestyNetworkPhrase: "the BNB Chain network",
+    sellExtraHtml: `The asset is ${bnbToken().symbol}, which has ${bnbToken().decimals} decimals. Use <a href="https://www.npmjs.com/package/@x402/evm" rel="noopener"><code>@x402/evm</code></a> for the server-side scheme (EIP-712 domain <code>"${bnbToken().name}"</code>, version <code>"${bnbToken().version}"</code>), or <a href="/tollbooth"><code>agent402-tollbooth</code></a> to paywall an existing site.`,
+  },
+};
 // The joined page takes its place in RAILS order (the nav, the sitemap and
 // llms.txt iterate CHAIN_PAGES), the order a graduated rail is listed in.
 const joinGatedChainPage = (caip2) => {
@@ -540,12 +563,14 @@ ${rowControls ? `  <script src="/js/market-filter-bar.js"></script>` : ""}`;
 export function dispatchLegendHtml(routerChains = null) {
   return `<p class="mfb-legend"><strong style="color:var(--ink);">healthy</strong> = the last crawl of the origin succeeded, nothing more. <strong style="color:var(--ink);">dispatch</strong> = this host's router will buy from this seller right now, on the chain the badge names; it buys on ${esc(routerChainsProse(routerChains))}, paying from the chain the buyer paid on. A seller can be listed, healthy and still not dispatch-eligible (for example: the last crawl failed, it accepts no chain the router pays on, or it has too little settlement history yet). A row's mark names the reason, and <code>/api/index</code> carries it as <code>routerDispatchReason</code>.</p>`;
 }
-export function figuresNotesHtml({ chainName = null, routerChains = null, host = null, challenge = false } = {}) {
+/** The 402 sample's amount: $0.001 in a token with `decimals` places. */
+const sampleAmount = (decimals = 6) => `1${"0".repeat(decimals - 3)}`;
+export function figuresNotesHtml({ chainName = null, routerChains = null, host = null, challenge = false, decimals = 6 } = {}) {
   const items = [
     `<p>${chainName ? `An open index of the whole ${esc(chainName)} x402 economy: this host` : "This host"} plus every independent seller the crawl finds, the x402 Bazaar discovery listing included, so other venues' listings appear here too. Each origin is re-probed ${crawlIntervalLabel()}, and rows are ordered by settled calls, then crawl health.</p>`,
     dispatchLegendHtml(routerChains),
     host ? `<p>${esc(hostCardNotes(host))}</p>` : "",
-    challenge ? `<p>In the 402 challenge sample, <code>amount</code> is in the token's smallest unit (6 decimals: 1000 = $0.001) and <code>asset</code> is the token's on-chain id.</p>` : "",
+    challenge ? `<p>In the 402 challenge sample, <code>amount</code> is in the token's smallest unit (${decimals} decimals: ${sampleAmount(decimals)} = $0.001) and <code>asset</code> is the token's on-chain id.</p>` : "",
   ].filter(Boolean);
   return `
   <details id="about-figures" class="ml-notes">
@@ -650,6 +675,8 @@ function payableSentence(p, C) {
     ];
     return `${n.toLocaleString("en-US")} of <a href="/tools">our ${t.toLocaleString("en-US")} tools</a> take ${esc(C.asset)} on ${esc(C.chainName)}${why.length ? ` (${why.join("; ")})` : ""}`;
   }
+  // Only some routes carry this chain's accept (it must fit beside the listing).
+  if (C.someRoutes) return `Every one of <a href="/tools">our tools</a> whose 402 lists ${esc(C.chainName)} takes ${esc(C.asset)} there`;
   return `<a href="/tools">Our tools</a> take ${esc(C.asset)} on ${esc(C.chainName)}`;
 }
 
@@ -1143,7 +1170,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
       ${codeBlock(`{
   <span style="color:var(--on-panel-faint);">"scheme"</span>: "exact",
   <span style="color:var(--on-panel-faint);">"network"</span>: <span style="color:var(--accent-lit);">"${esc(C.acceptNetwork)}"</span>,
-  <span style="color:var(--on-panel-faint);">"amount"</span>: "1000",
+  <span style="color:var(--on-panel-faint);">"amount"</span>: "${sampleAmount(C.decimals)}",
   <span style="color:var(--on-panel-faint);">"asset"</span>: "&lt;${esc(C.asset)} token ${C.caip2.startsWith("algorand:") ? "ASA id" : C.caip2.startsWith("solana:") ? "mint" : "contract address"}&gt;",
   <span style="color:var(--on-panel-faint);">"payTo"</span>: "&lt;your wallet&gt;"
 }`, { name: "the accept", html: true, wrap: true, size: "xs", style: "margin:0;border:0" })}
@@ -1158,7 +1185,7 @@ function* marketPageChainSteps(chainKey, baseUrl, opts = {}) {
        row, sortable, searchable and keyboard-navigable. The per-seller facts
        the card roster used to add (collapsed sibling endpoints, the MPP wire,
        the dispatch verdict and its reason) ride the row as marks. -->
-  <section id="sellers" aria-label="Sellers accepting ${esc(C.chainName)}">${terminalHtml}${terminalCaption}${terminalCapNote}${honesty}${figuresNotesHtml({ chainName: C.chainName, routerChains, host, challenge: true })}</section>
+  <section id="sellers" aria-label="Sellers accepting ${esc(C.chainName)}">${terminalHtml}${terminalCaption}${terminalCapNote}${honesty}${figuresNotesHtml({ chainName: C.chainName, routerChains, host, challenge: true, decimals: C.decimals })}</section>
 
   <section>
     <div id="market-panel" data-chain="${esc(chainKey)}">${marketPanelHtml(chainKey, { snapshot, activity, selectedSeller, leaderboardSnap })}</div>

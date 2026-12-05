@@ -29,7 +29,9 @@
 //
 // Covered by scripts/test-nft-market-kit.js (offline + opt-in live).
 
+import { relaysStrangersText, shownLink } from "./provenance.js";
 import { redactSecrets } from "./redact.js";
+import { sourceField } from "./source-field.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 
 // DEADLINES (src/upstream-deadline.js): one read per handler, under its own
@@ -110,6 +112,7 @@ async function nftCollection({ contract, network } = {}) {
   const c = takeAddress(contract, "contract");
   const net = pickNetwork(network);
   const json = await alchemyGet(net.name, "getContractMetadata", { contractAddress: c }, "Alchemy NFT");
+  sourceField(json, "address", "text", "The NFT source");
   const meta = json.openSeaMetadata || {};
   return {
     contract: c,
@@ -121,14 +124,14 @@ async function nftCollection({ contract, network } = {}) {
     deployedBlockNumber: json.deployedBlockNumber ?? null,
     deployerAddress: json.contractDeployer ?? null,
     openSeaSlug: meta.collectionSlug ?? null,
-    openSeaImage: meta.imageUrl ?? null,
+    openSeaImage: shownLink(meta.imageUrl),
     floorPrice: meta.floorPrice ?? null, // ETH
     floorPriceSource: meta.floorPrice != null ? "opensea" : null,
     safelistStatus: meta.safelistRequestStatus ?? null,
     description: meta.description ?? null,
-    externalUrl: meta.externalUrl ?? null,
+    externalUrl: shownLink(meta.externalUrl),
     twitterUsername: meta.twitterUsername ?? null,
-    discordUrl: meta.discordUrl ?? null,
+    discordUrl: shownLink(meta.discordUrl),
     source: "alchemy-nft-v3",
   };
 }
@@ -259,6 +262,9 @@ export const __test = {
   pickNetwork,
   NETWORKS,
 };
+
+// A collection's name and description are its maker's own words.
+relaysStrangersText(NFT_MARKET_TOOLS);
 
 // Every handler runs under one budget (src/upstream-deadline.js).
 underBudgetAll(NFT_MARKET_TOOLS, PAYMENT_WINDOW_BUDGET_MS);

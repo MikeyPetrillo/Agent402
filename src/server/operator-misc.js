@@ -12,7 +12,6 @@
 // scripts/lib/server-source.js.
 import express from "express";
 import { directUpstreamBalanceStatus, directUpstreamSpendStatus } from "../direct-upstream-spend.js";
-import { deliveryGuaranteeReport } from "../delivery-guarantee.js";
 import { discoveryRefusalsReport } from "../discovery-refusals.js";
 import { directPriceBookReport } from "../gateway-direct-pricebook.js";
 import { directUpstreamReport } from "../gateway-direct-upstream.js";
@@ -31,6 +30,7 @@ import { tempoGasSponsorshipReport } from "../tempo-charge-sponsor.js";
 import { toolFailureMonitor } from "../tool-failure-monitor.js";
 import { imageModerationStats } from "../tools/image-gen-kit.js";
 import { redactSecrets } from "../tools/redact.js";
+import { MAX_IMAGE_BYTES } from "../tweet-images.js";
 import { sttUnmeasuredSinceBoot } from "../tools/stt-kit.js";
 import { xSearchStatsReport } from "../x-search-stats.js";
 import { chainRefusalHolds } from "../x402-buyer.js";
@@ -150,12 +150,6 @@ app.post("/__operator/people-delivery/unbar", express.json({ limit: "8kb" }), as
   if (r.error && !r.lift) return res.status(400).set("Cache-Control", "no-store").json({ error: r.error });
   return res.status(r.ok ? 200 : 503).set("Cache-Control", "private, no-store").json(r);
 });
-// The delivery guarantee (src/delivery-guarantee.js): paid answers that were
-// not usable, absorbed in the last 24 hours and per day, and the sellers held.
-app.get("/__operator/delivery-guarantee.json", async (req, res) => {
-  if (!operatorAuthed(req)) return operatorNotFound(req, res);
-  res.set("Cache-Control", "private, no-store").json(await deliveryGuaranteeReport());
-});
 // Calls refused and calls moved to another company's model because OpenAI or
 // Anthropic does not serve the buyer's country, by country, since boot (counts
 // only), with each list's page and the day it was read (src/provider-regions.js).
@@ -175,9 +169,21 @@ app.get("/__operator/direct-upstream.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "private, no-store").json({ ...directUpstreamReport(), priceBook: directPriceBookReport(), spend: directUpstreamSpendStatus({ full: true }), balance: directUpstreamBalanceStatus({ full: true }) });
 });
-app.get("/__operator/tweet-queue.json", (req, res) => {
+app.get("/__operator/tweet-queue.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  await _tweetQueue.refreshImages();
   res.set("Cache-Control", "no-store").json(_tweetQueue.status());
+});
+// Store the image a queue item names (src/tweet-images.js): the body is the
+// PNG or JPEG itself. The body is read only after the token check.
+const tweetImageBody = express.raw({ type: () => true, limit: MAX_IMAGE_BYTES, inflate: false });
+app.post("/__operator/tweet-images/:id", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  const unread = await new Promise((resolve) => tweetImageBody(req, res, resolve));
+  if (unread) return res.status(unread.status === 413 ? 413 : 400).json({ ok: false, error: unread.status === 413 ? `an image is at most ${MAX_IMAGE_BYTES} bytes` : "the body could not be read" });
+  const { status, ...answer } = await _tweetQueue.storeImage(req.params.id, req.body);
+  return res.status(status).json(answer);
 });
 // @inline-end
 }

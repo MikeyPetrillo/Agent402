@@ -21,6 +21,7 @@
 // a per-IP rate limit (Flashbots relay) or our compute-unit quota (Alchemy).
 
 import { redactSecrets, upstreamErrorText } from "./redact.js";
+import { sourceField } from "./source-field.js";
 import { partialFields } from "../partial-answer.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, isUpstreamFailure, budgetSpent, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 
@@ -135,7 +136,7 @@ async function alchemyRpc(network, method, params) {
   // 200-status l2-gas-comparison body as networks[].error (not just a thrown
   // error), so an echoed Alchemy key would ship in a SUCCESS response.
   if (json.error) throw bad(`Alchemy ${method} error: ${redactSecrets(String(json.error.message || JSON.stringify(json.error))).slice(0, 300)}`, 502);
-  return json.result;
+  return sourceField(json, "result", "any", `The chain node (${method})`);
 }
 
 // Flashbots relay reports proposer payment in wei (as a decimal string).
@@ -328,6 +329,13 @@ async function l2GasComparison({ networks } = {}) {
   // A chain whose node did not answer is a row with `error`, so the list is
   // only complete when every requested chain answered (partial-answer fields).
   const answered = sorted.filter((r) => !r.error).length;
+  // No chain answered: there is no comparison to sell.
+  if (!answered) {
+    const why = results.map((r) => r.reason);
+    const down = why.find((e) => isUpstreamFailure(e));
+    if (down) throw down;
+    throw bad(`No requested chain answered: ${sorted[0].error}`, why[0]?.statusCode >= 500 ? why[0].statusCode : 503);
+  }
   return {
     queriedAt: new Date().toISOString(),
     networks: sorted,

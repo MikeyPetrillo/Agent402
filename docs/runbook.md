@@ -55,7 +55,8 @@ live in `.claude/rules/`.
    cannot parse is refused at boot with the reason, never the value.
 4. Revoke the old credential at its issuer.
 5. A signing key with published public keys (signed receipts) rotates by adding a new key id;
-   the old public key stays published (`RECEIPT_RETIRED_KEYS`) so earlier receipts still verify.
+   the old public key stays published (`RECEIPT_RETIRED_KEYS`; `RECEIPT_PQ_RETIRED_KEYS` for the
+   post-quantum one) so earlier receipts still verify.
 6. The upstream cost table rotates the same way: edit the private copy, then update both the host
    variable and the Actions secret; the boot log fingerprint shows whether production matches.
 

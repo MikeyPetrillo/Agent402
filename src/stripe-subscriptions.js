@@ -27,6 +27,7 @@ import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { appendPeriodReceipt } from "./receipt-signing.js";
 import { shared } from "./shared-limits.js";
+import { assertReportSoldHere } from "./report-sale-region.js";
 import { createWithConsent, autoRenewField, START_NOW_FIELD, monitorRenewalStatement, consentRecordOf } from "./checkout-consent.js";
 import { checkoutTaxFields, lineTaxFields, productTaxFields } from "./checkout-tax.js";
 
@@ -399,6 +400,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     const from = cleanSaleSource(source);
     const p = Object.hasOwn(MONITOR_PRODUCTS, String(productKey)) ? MONITOR_PRODUCTS[productKey] : null;
     if (!p) { const e = new Error("Unknown monitor product"); e.statusCode = 400; throw e; }
+    assertReportSoldHere(p.slug);
     let target = String(targetValue ?? "").trim();
     if (!target) { const e = new Error(`Please provide ${p.inputLabel}.`); e.statusCode = 400; throw e; }
     if (target.length > 200) { const e = new Error("Input is too long."); e.statusCode = 400; throw e; }
@@ -594,7 +596,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
           // One-shot PAYMENT sessions (credit packs, reports) reach the optional
           // hook so a buyer whose success redirect never loaded still gets
           // fulfilled (credits: key minted + emailed) - claim is idempotent.
-          if (s.mode === "payment" && typeof onPaymentSession === "function") { try { await onPaymentSession(s); } catch { /* never fail the webhook on a hook */ } }
+          if (s.mode === "payment" && typeof onPaymentSession === "function") { try { await onPaymentSession(s); } catch (e) { if (e?.retryEvent) stored = false; /* decided on a later delivery; any other failure never fails the webhook */ } }
           if (s.mode === "subscription" && s.subscription) {
             const id = idOf(s.subscription);
             const promo = store.get(id)?.firstPeriodCents != null ? {} : await promoPricesOf(s, id);

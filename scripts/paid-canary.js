@@ -24,6 +24,8 @@ import { legRefusalVerdict } from "./canary-refusal-classify.js";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, KNOWN_EVM_NETWORKS, tempoCappedChargeOptions } from "./lib/buyer-guard.js";
 import { isSponsorshipRowEvidence, sponsorshipRowMonth, sponsorshipRowUpdatedAt } from "../src/avm-sponsorship.js";
+import { BNB_CAIP2, bnbToken } from "../src/bnb-rail.js";
+import { PUBLICNODE_RPCS } from "../src/rpc-terms.js";
 import { subcentAcceptVerdict } from "./avm-canary-classify.js";
 import { runCashcatLeg, cashcatFundingLow, CASHCAT_LEG_PATH } from "./canary-cashcat-leg.js";
 import { runLightningLeg, canaryLightningWallet, canaryRateUsd, LIGHTNING_LEG_PATH } from "./canary-lightning-leg.js";
@@ -763,7 +765,7 @@ export function rpcForLog(rpc) {
     return `${u.protocol}//${u.host}${path}${u.search ? "?<query>" : ""}`;
   } catch { return "<rpc>"; }
 }
-async function erc20BalanceUsd(address, { token, rpcs, label = "" }) {
+export async function erc20BalanceUsd(address, { token, rpcs, label = "", decimals = 6 }) {
   const data = "0x70a08231" + address.toLowerCase().replace("0x", "").padStart(64, "0");
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: token, data }, "latest"] });
   for (const rpc of rpcs) {
@@ -777,7 +779,7 @@ async function erc20BalanceUsd(address, { token, rpcs, label = "" }) {
       });
       const j = await r.json();
       if (typeof j?.result === "string" && /^0x[0-9a-fA-F]*$/.test(j.result)) {
-        return parseInt(j.result, 16) / 1e6;
+        return parseInt(j.result, 16) / 10 ** decimals;
       }
       console.warn(`WARN  balance read${label ? ` (${label})` : ""}: ${shown} returned no result (HTTP ${r.status}) — trying next RPC`);
     } catch (e) {
@@ -817,6 +819,9 @@ export const CHAIN_FUNDING = [
   // Ink: read only while CANARY_INK=true (the workflow sets it from the Ink
   // facilitator Actions secret), so the leg and its balance check run together.
   ...(process.env.CANARY_INK === "true" ? [{ key: "ink", label: "Ink", token: "0x2D270e6886d130D724215A266106e6832161EAEd", rpcs: ["https://rpc-qnd.inkonchain.com", "https://rpc-gel.inkonchain.com"] }] : []),
+  // BNB Chain: read only while CANARY_BNB=true (the workflow sets it from the
+  // BNB_RAIL repo variable). Its dollar tokens have 18 decimals.
+  ...(process.env.CANARY_BNB === "true" ? [{ key: "bnb", label: `BNB Chain (${bnbToken().symbol})`, token: bnbToken().asset, decimals: bnbToken().decimals, rpcs: [PUBLICNODE_RPCS.bsc] }] : []),
   // Tempo: the 2-hourly tempo-volume.yml buys from this burner every day, so
   // its low-water is higher than the one-buy legs use. Funded in USDC.e since
   // 2026-08-19 (pays USDC.e-first challenges natively, no swap); PathUSD is the
@@ -1637,6 +1642,7 @@ async function main() {
     { key: "optimism", caip2: "eip155:10", sym: "USDC", chainLabel: "Optimism", tx: (h) => `https://optimistic.etherscan.io/tx/${h}` },
     { key: "arc", caip2: "eip155:5042", sym: "USDC", chainLabel: "Arc", tx: (h) => `https://explorer.arc.io/tx/${h}` },
     ...(process.env.CANARY_INK === "true" ? [{ key: "ink", caip2: "eip155:57073", sym: "USDC", chainLabel: "Ink", tx: (h) => `https://explorer.inkonchain.com/tx/${h}` }] : []),
+    ...(process.env.CANARY_BNB === "true" ? [{ key: "bnb", caip2: BNB_CAIP2, sym: bnbToken().symbol, chainLabel: "BNB Chain", tx: (h) => `https://bscscan.com/tx/${h}` }] : []),
   ]) {
     try {
       const { x402HTTPClient } = await import("@x402/core/client");

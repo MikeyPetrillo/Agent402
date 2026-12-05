@@ -54,11 +54,13 @@ const ROUTES = [
   { slug: "answer", route: { method: "GET", path: "/api/answer?q=what%20is%20x402" }, host: "api.search.brave.com", noServe: true },
   { slug: "image-gen", route: { method: "POST", path: "/api/image-gen", body: { prompt: "a red square" } }, host: "llm", badBody: { prompt: "" } },
   { slug: "tts-lite", route: { method: "POST", path: "/api/tts-lite", body: { text: "hello there" } }, host: "llm", badBody: { text: "" } },
+  { slug: "second-opinion", route: { method: "POST", path: "/api/second-opinion", body: { question: "Should I sign a two-year lease?" } }, host: "llm", badBody: { question: "" } },
   { slug: "judge", route: { method: "POST", path: "/v1/judge", body: { state: "The export button crashes in Safari.", questions: { repro: { type: "noul", instructions: "Does the report give steps to reproduce?" } } } }, host: "api.typesafe.ai", badBody: { questions: { repro: { type: "noul", instructions: "x" } } } },
 ];
 
 // The stub upstreams' behavior: `failing` (a set of hosts) answers 500.
 const failing = new Set();
+let soFails = false; // the models answer and are billed, and their replies cannot be combined
 function installUpstreams() {
   rig.st.upHook = async ({ host, path, j, res, reply }) => {
     if (failing.has(host)) { reply(500, { error: "stub upstream failure" }); return true; }
@@ -69,8 +71,9 @@ function installUpstreams() {
     }
     return false;
   };
+  rig.st.llmContent = (j) => (/^You combine/.test(j.messages?.[0]?.content) ? (soFails ? "no mark" : "No.\nDISAGREEMENT: They agree.") : "stub answer");
   rig.st.llmHook = async ({ path, res, reply }) => {
-    if (failing.has("llm") && /\/(images|images\/generations|audio\/speech|audio\/transcriptions)$/.test(path)) { reply(500, { error: { message: "stub upstream failure" } }); return true; }
+    if (failing.has("llm") && /\/(chat\/completions|images|images\/generations|audio\/speech|audio\/transcriptions)$/.test(path)) { reply(500, { error: { message: "stub upstream failure" } }); return true; }
     if (/\/v1\/images(\/generations)?$/.test(path)) { reply(200, { created: 1, data: [{ b64_json: PNG_1PX }], usage: { input_tokens: 5, output_tokens: 100 } }); return true; }
     if (path.endsWith("/audio/speech")) { res.writeHead(200, { "Content-Type": "audio/mpeg" }); res.end(Buffer.from("ID3\u0003\u0000\u0000\u0000\u0000\u0000\u0000" + "x".repeat(400))); return true; }
     if (path.endsWith("/audio/transcriptions")) { reply(200, { text: "hello there", usage: { type: "duration", seconds: 1 } }); return true; }
@@ -254,7 +257,7 @@ try {
 // fail on a catalog route is served first twice, then settles first (the same
 // per-wallet count as /v1), and those unsettled runs feed the budget meter.
 // =============================================================================
-rig = await bootPaidWires({ label: "settle-first-routes-c", env: () => ({ ...ENV, GATEWAY_SETTLE_FIRST_BUDGET_USD: "1000" }) });
+rig = await bootPaidWires({ label: "settle-first-routes-c", env: () => ({ ...ENV, GATEWAY_SETTLE_FIRST_BUDGET_USD: "1000", X402_UPTO_NETWORKS: "eip155:8453" }) });
 installUpstreams();
 try {
   const SEARCH = ROUTES[0].route;
@@ -274,6 +277,32 @@ try {
     `search, budget mode: a wallet with history whose settlements fail is served twice, then settles first and runs nothing, never refused (${seen.join(" ")})`);
   await sleep(200);
   const after = (await meterOf())?.unsettledUsd24h ?? 0;
+  // second-opinion failing after its models were billed: the failure is ours, so
+  // it is metered and never counted against the buyer, on any rail or route.
+  {
+    const SO = ROUTES.find((x) => x.slug === "second-opinion").route;
+    const CHAT = { method: "POST", path: "/v1/chat/completions", body: { messages: [{ role: "user", content: "hi" }] } };
+    const x = await rig.wallet("evm"), t = await rig.wallet("tempo");
+    for (const b of [x, t]) rig.fund(b, 10n ** 12n);
+    const was = (await meterOf())?.unsettledUsd24h ?? 0;
+    const cred = await rig.credentialFor(x, SO);
+    soFails = true;
+    const failed = [];
+    for (let i = 0; i < 5; i++) { failed.push((await rig.send(SO, cred)).status, (await rig.pay(t, SO)).status); await sleep(100); }
+    soFails = false;
+    await ok(failed.every((s) => s === 502) && rig.outcomesOf(x).attempts === 0, `second-opinion: five failed runs on each of two rails are each answered 502 and nothing is settled (${failed})`);
+    await ok(((await meterOf())?.unsettledUsd24h ?? 0) > was, "second-opinion: those runs feed the budget meter");
+    const back = await rig.pay(t, SO);
+    const upto = await rig.send(CHAT, await rig.credentialFor(x, CHAT, { scheme: "upto" }));
+    await ok(back.status === 200 && upto.status === 200, `second-opinion: after them the Tempo buyer is served, and the wallet's upto chat call is too (${back.status} ${upto.status})`);
+    const y = await rig.wallet("evm");
+    rig.fund(y, 10n ** 12n);
+    soFails = true;
+    for (let i = 0; i < 4; i++) await rig.pay(y, SO);
+    soFails = false;
+    const from = mark(), next = await rig.pay(y, SO), o = rig.outcomesOf(y);
+    await ok(next.status === 200 && orderOf(y, from) === "upstream-first" && o.attempts === 1 && o.settled === 1, `second-opinion: a wallet's next exact call is served first and charged once, as any buyer's is (${next.status} ${orderOf(y, from)} ${JSON.stringify(o)})`);
+  }
   await ok(after - before > 0.015, `search, budget mode: those two unsettled runs feed the same budget meter as the /v1 routes (${before} -> ${after})`);
 } finally {
   await rig.stop();

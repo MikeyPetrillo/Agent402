@@ -13,6 +13,7 @@
 // Explicitly NOT here: a captcha SOLVER (getting past a third party's
 // challenge). That's the abuse-enabling half of the cluster and stays declined.
 import { createHash, randomInt, randomBytes } from "node:crypto";
+import { sourceField } from "./source-field.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 
 function bad(message, statusCode = 400) {
@@ -49,7 +50,7 @@ function makeChallenge(type, difficulty) {
 // Provider allowlist: a FIXED map of provider -> siteverify URL. The caller
 // picks a provider name (never a URL), so there is no SSRF surface at all —
 // the connection target is server-controlled. All three take a form-encoded
-// POST of {secret, response, remoteip?} and answer 200 {success, ...}.
+// POST of {secret, response, remoteip?} and answer {success, ...}.
 const PROVIDERS = {
   turnstile: "https://challenges.cloudflare.com/turnstile/v0/siteverify",
   recaptcha: "https://www.google.com/recaptcha/api/siteverify",
@@ -141,13 +142,16 @@ export const CAPTCHA_TOOLS = [
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: form.toString(),
       }, ctx);
-      if (!res.ok) throw bad(`Captcha provider returned HTTP ${res.status}`, 502);
+      // Turnstile answers a bad secret with HTTP 400 and its usual verdict body.
+      const refused = () => bad(`Captcha provider returned HTTP ${res.status}`, 502);
+      if (!res.ok && res.status !== 400) throw refused();
       let j;
-      try { j = await bodyUnderDeadline(res.json(), ctx); } catch (err) { if (err?.statusCode) throw err; throw bad("Captcha provider returned non-JSON", 502); }
+      try { j = await bodyUnderDeadline(res.json(), ctx); } catch (err) { if (err?.statusCode) throw err; throw res.ok ? bad("Captcha provider returned non-JSON", 502) : refused(); }
+      if (!res.ok && j?.success !== false) throw refused();
       // Normalize the three providers' fields into one shape.
       return {
         provider,
-        success: !!j.success,
+        success: sourceField(j, "success", "flag", "The captcha provider"),
         hostname: j.hostname ?? null,
         challengeTs: j.challenge_ts ?? null,
         action: j.action ?? null,

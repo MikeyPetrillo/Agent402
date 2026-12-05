@@ -47,7 +47,7 @@ export { MAX_POW_DIFFICULTY, MAX_POW_TRIES_FACTOR, solvePowAsync } from "./pow-s
 // `User-Agent: agent402-client/<version>` - a standard header, no extra
 // network calls - so a seller can attribute traffic (and settled payments)
 // to this SDK. Product token only; nothing about the caller rides along.
-const VERSION = "0.13.1";
+const VERSION = "0.13.2";
 const USER_AGENT = `agent402-client/${VERSION}`;
 // A package built on this SDK (an adapter) names itself first: its own
 // product token, then this one. Anything that is not one well-formed token
@@ -1702,6 +1702,7 @@ export const NETWORK_CAIP2 = {
   robinhood: "eip155:4663",
   arc: "eip155:5042",
   ink: "eip155:57073",
+  bnb: "eip155:56",
   monad: "eip155:143",
   celo: "eip155:42220",
   avalanche: "eip155:43114",

@@ -100,6 +100,16 @@ function shaped(n) {
     "mcp-protocol-version": { dates: fit("2026-07-28,", n), dashes: "2026" + fit("-", n - 4), spaces: " ".repeat(n - 10) + "2026-07-28", digits: "2026-07-" + fit("2", n - 8) },
   };
 }
+// The request target's shapes, in the characters a target may hold.
+function targets(n) {
+  return {
+    a: fit("a", n), slashes: fit("/", n - 1) + "x", slashesOnly: fit("/", n), dots: fit(".", n - 1) + "x", dashes: fit("a-", n, "!"), digits: fit("1", n - 1) + "x", zeros: fit("0", n - 1) + "x",
+    aSlash: fit("a/", n), spaces: "a" + fit("%20", n - 2, "a"), newlines: fit("%0A", n, "a"), lt: fit("%3C", n), brackets: fit("[", n), at: "a@" + fit(".", n - 4) + "%0A", percents: fit("%25", n), to: fit("-to-", n), commas: fit("a,", n), colons: fit("a:", n),
+    equals: fit("=", n - 1) + "x", amps: fit("&a=b", n), questions: fit("?", n - 1) + "x", words: fit("a%20", n), host: "https://" + fit("a.", n - 8), hostSlashes: "https://a.example/" + fit("/", n - 20) + "x",
+  };
+}
+const TARGET_PATHS = ["/", "/api/", "/api/hash", "/tools/", "/v1/", "/ref/", "/mcp/", "/guides/", "/aws/", "/marketplace/", "/.well-known/", "/__operator/", "/api/skill/", "/convert/", "/answers/"];
+const TARGET_QUERIES = ["/?", "/api/find?q=", "/api/route?q=", "/api/index?seller=", "/api/index?q=", "/api/reputation?seller=", "/.well-known/search?q=", "/api/pricing?q=", "/marketplace?q=", "/market?q=", "/tools?q=", "/search?q=", "/api/hash?text=", "/api/stats?x=", "/x402-test?q="];
 const HEADERS = ["user-agent", "accept", "accept-language", "referer", "origin", "x-forwarded-for", "authorization", "x-payment", "payment-signature", "x-operator-token", "cookie", "if-none-match", "range", "idempotency-key"];
 // Further headers a gate, the connector or the edge code reads; each gets the
 // general shapes.
@@ -295,15 +305,27 @@ try {
     const values = { ...generic, ...Object.fromEntries(Object.entries(own[h] || {}).map(([k, v]) => [`${h}.${k}`, v])) };
     for (const [shape, value] of Object.entries(values)) for (const s of SURFACES) jobs.push({ s, h, shape, value });
   }
-  ok(jobs.length >= (ONLY ? 1 : 3500), `${jobs.length} calls: ${ONLY ? ONLY.size : HEADERS.length + MORE_HEADERS.length} headers, each shape, on ${SURFACES.length} surfaces`);
+  // The request target, read by every gate before a route is found: the same
+  // runs as a path under each kind of root and as a query value.
+  if (!ONLY || ONLY.has("target")) {
+    // A path past 4,096 characters is answered 414 before any gate; the longest
+    // one that is read is timed too.
+    const long = { ...targets(FILL), ...Object.fromEntries(Object.entries(targets(3_900)).map(([k, v]) => [`short.${k}`, v])) };
+    for (const [shape, value] of Object.entries(long)) {
+      for (const root of TARGET_PATHS) for (const method of ["GET", "POST"]) jobs.push({ s: { name: `${method} ${root}`, method, path: root + value, ...(method === "POST" ? { body: {} } : {}) }, h: "target", shape });
+      for (const root of TARGET_QUERIES) jobs.push({ s: { name: `GET ${root}`, method: "GET", path: root + value }, h: "target", shape });
+    }
+  }
+  ok(jobs.length >= (ONLY ? 1 : 3500), `${jobs.length} calls: ${ONLY ? ONLY.size : HEADERS.length + MORE_HEADERS.length + 1} headers (the request target among them), each shape, on ${SURFACES.length} surfaces`);
 
   const slow = [], faults = [], unseen = [];
   const statuses = new Map();
   let longest = { ms: 0, label: "none" };
   const t0 = Date.now();
   for (const j of jobs) {
-    let r = await timed(j.s, { [j.h]: j.value });
-    for (let again = 0; again < REPROBES && r.worst > LOOP.ms; again++) { const n = await timed(j.s, { [j.h]: j.value }); if (n.worst < r.worst) r = n; }
+    const extra = j.value === undefined ? {} : { [j.h]: j.value };
+    let r = await timed(j.s, extra);
+    for (let again = 0; again < REPROBES && r.worst > LOOP.ms; again++) { const n = await timed(j.s, extra); if (n.worst < r.worst) r = n; }
     const label = `${j.h} ${j.shape} on ${j.s.name}`;
     statuses.set(r.status, (statuses.get(r.status) || 0) + 1);
     if (r.worst > longest.ms) longest = { ms: r.worst, label };

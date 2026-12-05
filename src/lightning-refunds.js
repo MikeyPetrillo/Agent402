@@ -3,10 +3,14 @@
 // A Lightning payment names no payer, so an owed row on this rail (network
 // "lightning", keyed on the payment hash) cannot be repaid until its buyer
 // says where. The buyer proves the payment with its preimage (only its
-// sha256 is matched; the preimage is never stored or echoed) and gives a
-// BOLT11 invoice for the sats it paid:
-//   POST /api/lightning/refund-claim { preimage, invoice }
+// sha256 is matched; the preimage is never stored or echoed), proves the 402
+// was its own with `offerProof`, and gives a BOLT11 invoice for the sats it paid:
+//   POST /api/lightning/refund-claim { preimage, offerProof, invoice }
 //   GET  /api/lightning/refund-claim?paymentHash=<hex>   (status, no secrets)
+// Every node that forwards a payment learns its preimage, so the preimage alone
+// claims nothing. `offerProof` is what the 402 gave its buyer over https, on
+// whichever wire it paid (OFFER_PROOF): each is made with MPP_SECRET_KEY and is
+// in neither the invoice nor the Lightning payment. No answer of ours repeats it.
 // The refund run (scripts/refund-run.js, family "lightning", human-run) sends
 // each claimed row through the operator route below, inside the run's caps:
 //   POST /__operator/lightning/refund-send { id, dryRun, claimed }
@@ -23,27 +27,54 @@
 // 409 `refund: "held"`, the status read says held (the refund run reads it and
 // leaves the row out), and the send route refuses it. The operator lists them:
 //   GET /__operator/lightning/held.json?limit=<n>
+import { createHmac, timingSafeEqual } from "node:crypto";
 import express from "express";
 import { decodeBolt11, paymentHashOfPreimage } from "./bolt11.js";
 import { isHeldRow } from "./lightning-invoices.js";
+import { l402RootKey, verifyL402Macaroon } from "./l402.js";
+
+/** What a buyer sends as `offerProof`, by the wire it paid on. */
+export const OFFER_PROOF = Object.freeze({
+  mpp: "the id of the Payment challenge you paid",
+  lnbtc: "extra.refundToken of the accepts entry you paid",
+  l402: "the macaroon you paid with",
+});
+export const ANY_OFFER_PROOF = `${OFFER_PROOF.mpp} (MPP), ${OFFER_PROOF.lnbtc} (x402) or ${OFFER_PROOF.l402} (L402)`;
+
+/** The refund token an lnbtc offer carries: keyed on the payment hash, never stored. */
+export function lightningRefundToken(paymentHash, secret = process.env.MPP_SECRET_KEY || "") {
+  return createHmac("sha256", l402RootKey(secret)).update(`lightning-refund:${paymentHash}`).digest("base64url");
+}
+
+/** True when `proof` is a value this server gave only the buyer of this invoice. */
+export function offerProofMatches(proof, row, secret = process.env.MPP_SECRET_KEY || "") {
+  if (!secret || typeof proof !== "string" || !proof || proof.length > 6000) return false;
+  const digest = (v) => createHmac("sha256", secret).update(v).digest();
+  const same = (want) => typeof want === "string" && want !== "" && timingSafeEqual(digest(proof), digest(want));
+  if (same(row.challengeId) || same(lightningRefundToken(row.paymentHash, secret))) return true;
+  // The macaroon's own expiry ends its use as a payment, not the claim (now: 0).
+  const m = verifyL402Macaroon(proof, { rootKey: l402RootKey(secret), now: 0 });
+  return m.ok && m.paymentHash === row.paymentHash;
+}
 
 /** The answer for a held payment (a proof the region block refused): never repaid without a person's decision. */
 const HELD_BODY = (hash) => ({ error: "this payment is held and is not repaid without a person's decision", paymentHash: hash, refund: "held" });
 
-/** Most a refund send may pay in routing fees, in sats (LIGHTNING_REFUND_MAX_FEE_SATS, default 10, 0..1000). */
+/** Most a refund send may pay in routing fees, in sats (LIGHTNING_REFUND_MAX_FEE_SATS, default 30, 0..1000). */
 export function refundMaxFeeSats(env = process.env) {
   const n = Number(env.LIGHTNING_REFUND_MAX_FEE_SATS);
-  return Number.isFinite(n) && String(env.LIGHTNING_REFUND_MAX_FEE_SATS ?? "").trim() !== "" ? Math.min(1000, Math.max(0, Math.round(n))) : 10;
+  return Number.isFinite(n) && String(env.LIGHTNING_REFUND_MAX_FEE_SATS ?? "").trim() !== "" ? Math.min(1000, Math.max(0, Math.round(n))) : 30;
 }
 
 /** Judge a refund claim. Pure apart from the reads it is given. */
-export async function judgeRefundClaim({ preimage, invoice }, { store, refundByEvidence, network, now = Date.now() }) {
+export async function judgeRefundClaim({ preimage, offerProof, invoice }, { store, refundByEvidence, network, now = Date.now(), secret = process.env.MPP_SECRET_KEY || "" }) {
   const hash = paymentHashOfPreimage(typeof preimage === "string" ? preimage : "");
   if (!hash) return { status: 400, body: { error: "preimage must be the 64 lowercase hexadecimal characters your wallet returned when it paid" } };
   const row = await store.get(hash);
   if (isHeldRow(row)) return { status: 409, body: HELD_BODY(hash) };
   const debt = refundByEvidence(hash);
   if (!row || !debt) return { status: 404, body: { error: "no refund is owed for this payment", paymentHash: hash } };
+  if (!offerProofMatches(offerProof, row, secret)) return { status: 403, body: { error: `offerProof must be ${ANY_OFFER_PROOF}; the preimage alone does not claim a refund`, paymentHash: hash } };
   if (debt.status !== "owed") return { status: 409, body: { error: `this refund is ${debt.status}`, paymentHash: hash, refund: debt.status } };
   const d = decodeBolt11(typeof invoice === "string" ? invoice.trim() : "");
   if (!d) return { status: 400, body: { error: "invoice must be a signed BOLT11 Lightning invoice" } };

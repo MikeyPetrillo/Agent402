@@ -22,6 +22,7 @@ import { expandedDeployWorkflow } from "./lib/ci-workflow.js";
 import { CONFORMANCE_PATH } from "../src/conformance-path.js";
 import { REFUND_TERMS_PATH } from "../src/refund-terms-path.js";
 import { TOOL_RELIABILITY_PATH, TOOL_RELIABILITY_MIN_SAMPLE } from "../src/tool-reliability.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -188,7 +189,7 @@ ok(/const staleMs = backupStaleHours\(\) \* 3600_000;/.test(src("src/backup.js")
 
 // ---- incidents and status ---------------------------------------------------------
 ok(/crons = \["\*\/5 \* \* \* \*"\]/.test(src("workers/status-probe/wrangler.toml")) && trust.includes("an outside probe that runs every five minutes"), "the outside probe's five-minute schedule is the Worker's cron");
-ok(/refundsOwed: await/.test(src("src/server.js")) && /if \(w === "owed" \|\| w === "aging" \|\| w === "stuck"\) return "bad";/.test(src("workers/status-probe/src/index.js")), "refundsOwed is a gateway-status word the status Worker pages on");
+ok(/refundsOwed: await/.test(serverSource()) && /if \(w === "owed" \|\| w === "aging" \|\| w === "stuck"\) return "bad";/.test(src("workers/status-probe/src/index.js")), "refundsOwed is a gateway-status word the status Worker pages on");
 ok(/export function receiptProvesCharge/.test(src("src/refund-ledger.js")) && /repaid only after the charge is proven on chain/.test(trust), "refunds wait for on-chain proof (src/refund-ledger.js)");
 ok(/workflow_dispatch:/.test(src(".github/workflows/refund.yml")), "the refund run is dispatched by hand");
 
@@ -211,7 +212,7 @@ ok(/node scripts\/advisory-triage-check\.js/.test(src(".github/workflows/heartbe
 
 // ---- every internal link on /trust is a served route --------------------------------
 {
-  const server = src("src/server.js");
+  const server = serverSource();
   // The page's own content: from its h1 to the shared footer (the nav and footer have their own tests).
   const content = trustHtml.slice(trustHtml.indexOf("Trust at Agent402."), trustHtml.indexOf("<footer"));
   const hrefs = [...content.matchAll(/href="(\/[^"#?]*)/g)].map((m) => m[1]).filter((h) => !h.startsWith("//"));
@@ -222,7 +223,7 @@ ok(/node scripts\/advisory-triage-check\.js/.test(src(".github/workflows/heartbe
 }
 
 // ---- reachability ----------------------------------------------------------------------
-ok(/app\.get\("\/trust", /.test(src("src/server.js")), "server.js serves /trust");
+ok(/app\.get\("\/trust", /.test(serverSource()), "server.js serves /trust");
 ok(ledgerFooterCompact().includes('href="/trust"'), "the footer links /trust");
 // The page's own body, before the shared footer (which links /trust on every page).
 const ownBody = (html) => html.slice(0, html.indexOf("<footer"));
@@ -305,7 +306,7 @@ ok(llmsFullTxt(BASE, {}).includes(`(${BASE}/trust)`), "llms-full.txt lists /trus
   ok(BREACH_NOTICE_SENTENCE === "If a breach affects your personal data, we notify you and the authorities the law requires, without undue delay." && text.includes(BREACH_NOTICE_SENTENCE) && privacyText.includes(BREACH_NOTICE_SENTENCE) && /id="breach"/.test(privacyPage(BASE)), "/trust and /privacy state the breach notice in the same words");
   ok(/gives us no contact address/.test(text) && /gives us no\s+contact address/.test(privacyText) && /href="\/dpa"/.test(trustPage(BASE)), "both pages say a wallet-only buyer gave no contact address, and /trust links the addendum's notice");
   // The sentence ships with what the operator works from: the contact counts by product.
-  const server = src("src/server.js");
+  const server = serverSource();
   ok(/app\.get\("\/__operator\/buyer-contacts\.json", async \(req, res\) => \{\n  if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(server) && /buyerContactCounts/.test(src("src/buyer-contacts.js")), "the operator can read which buyer contact points are held, by product");
 }
 console.log(`\n${pass} passed, ${fail} failed`);

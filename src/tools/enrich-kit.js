@@ -20,11 +20,13 @@
 // checks opt-in via ENRICH_LIVE_TEST=1).
 
 import { ssrfDispatcher, safeFetch } from "./fetch-guard.js";
+import { sourceField } from "./source-field.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { upstreamKeyFor, runWithUpstreamKey, upstreamKeyRefusedError, upstreamKeySentence } from "../upstream-key.js";
 import { partialFields, clampFields } from "../partial-answer.js";
+import { withoutNestedTags } from "../linear-text.js";
 import { createHash } from "node:crypto";
 import { atCeiling, ceilingCutError, assertBeforeCeiling } from "../run-ceiling.js";
 import { admissionCallerOf } from "../dispatch-caller.js";
@@ -44,9 +46,11 @@ function bad(message, statusCode = 400) {
 // an SSRF surface, but every fetch still rides the guarded dispatcher.
 // 404 passes through as { status: 404 } so handlers can return structured
 // misses instead of errors.
-async function getJson(url, upstream, headers = {}, step = "lookup", opts = {}) {
+export async function getJson(url, upstream, headers = {}, step = "lookup", opts = {}) {
   const host = new URL(url).host;
-  return WIKIMEDIA_HOSTS.has(host) ? oneReadPerHost(host, upstream, () => readJson(url, upstream, headers, step, opts)) : readJson(url, upstream, headers, step, opts);
+  // `opts.pace(read)`: a caller's own pacing, run while its read holds the line.
+  const turn = () => (opts.pace ? opts.pace(() => readJson(url, upstream, headers, step, opts)) : readJson(url, upstream, headers, step, opts));
+  return WIKIMEDIA_HOSTS.has(host) ? oneReadPerHost(host, upstream, turn) : readJson(url, upstream, headers, step, opts);
 }
 
 // ONE READ PER WIKIMEDIA HOST, across the server (the Wikimedia robot
@@ -310,7 +314,7 @@ async function wdAttachLabels(factSets) {
 // Reads are one at a time per Wikimedia host across the server, whoever
 // calls (oneReadPerHost, above).
 // ============================================================================
-const COMMONS_API = "https://commons.wikimedia.org/w/api.php";
+export const COMMONS_API = "https://commons.wikimedia.org/w/api.php";
 export const NAME_RECORDS_PROPS = Object.freeze({
   P170: "creator",
   P50: "author",
@@ -349,7 +353,12 @@ export function usptoRecordUrl(serial) {
 // A Commons field is HTML (an author is often a link). Its text, tags
 // dropped in one linear pass, the common entities decoded, whitespace
 // collapsed and cut to FILE_FIELD_MAX characters.
-function fileFieldText(html) {
+/** A file page's license link as a plain web address (no character a page reads as markup), or null. */
+export function licenseLink(v) {
+  if (typeof v !== "string" || v.length > 300) return null;
+  try { const u = new URL(v); return /^https?:$/.test(u.protocol) && !/[<>"'\s]/.test(u.href) ? u.href : null; } catch { return null; }
+}
+export function fileFieldText(html) {
   if (typeof html !== "string" || !html) return null;
   let out = "";
   let inTag = false;
@@ -362,7 +371,10 @@ function fileFieldText(html) {
   const text = out
     .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#0?39;/g, "'").replace(/&amp;/g, "&")
     .replace(/\s+/g, " ").trim();
-  return text ? text.slice(0, FILE_FIELD_MAX) : null;
+  // The uploader wrote this: an escaped tag decodes to a tag, so no angle
+  // bracket is left for a page this text is pasted into.
+  const plain = withoutNestedTags(text).replace(/[<>]/g, "").replace(/\s+/g, " ").trim();
+  return plain ? plain.slice(0, FILE_FIELD_MAX) : null;
 }
 
 // One Commons file page's recorded facts, from imageinfo's extmetadata.
@@ -371,7 +383,7 @@ function commonsFileFacts(page, readAt) {
   if (!info) return null;
   const m = info.extmetadata || {};
   const restrictions = String(m.Restrictions?.value ?? "").split("|").map((s) => s.trim()).filter(Boolean).slice(0, 10);
-  const licenseUrl = typeof m.LicenseUrl?.value === "string" && /^https?:\/\//.test(m.LicenseUrl.value) ? m.LicenseUrl.value.slice(0, 300) : null;
+  const licenseUrl = licenseLink(m.LicenseUrl?.value);
   return {
     file: page.title,
     url: info.descriptionurl || `https://commons.wikimedia.org/wiki/${encodeURIComponent(String(page.title).replace(/ /g, "_"))}`,
@@ -571,6 +583,7 @@ async function githubRepoRead(owner, repo, buyerToken) {
   if (status === 404 || !data || typeof data !== "object" || data.private === true) {
     throw bad(`Repository ${owner}/${repo} not found (or private)`, 404);
   }
+  sourceField(data, "full_name", "text", "GitHub");
   // Language byte mix — best-effort second call; the core record stands alone.
   let languages = null;
   try {
@@ -724,6 +737,7 @@ export const ENRICH_TOOLS = [
       if (lei) {
         if (!LEI_RE.test(lei)) throw bad(`"lei" must be a 20-character alphanumeric LEI, e.g. HWUPKR0MPOU8FGXBT394`);
         const { status, data } = await getJson(`${GLEIF}/lei-records/${lei}`, "GLEIF");
+        if (status !== 404) sourceField(data, "data", "any", "GLEIF");
         if (status === 404 || !data?.data) {
           return { found: false, lei, record: null, note: "No record for this LEI in the GLEIF registry.", source: "api.gleif.org" };
         }
@@ -736,7 +750,7 @@ export const ENRICH_TOOLS = [
       if (!name) throw bad(`Provide "lei" (20-char identifier) or "name" (company name to search)`);
       if (name.length > 200) throw bad(`"name" is capped at 200 characters`);
       const { data } = await getJson(`${GLEIF}/lei-records?filter%5Bfulltext%5D=${encodeURIComponent(name)}&page%5Bsize%5D=10`, "GLEIF");
-      const matches = (Array.isArray(data?.data) ? data.data : []).map((rec) => {
+      const matches = sourceField(data, "data", "list", "GLEIF").map((rec) => {
         const a = rec.attributes || {};
         return {
           lei: a.lei ?? null,
@@ -805,7 +819,8 @@ export const ENRICH_TOOLS = [
           `${WD_API}?action=wbgetentities&ids=${id}&props=labels%7Cdescriptions%7Caliases%7Cclaims&languages=en&format=json&origin=*`,
           "Wikidata"
         );
-        const ent = data?.entities?.[id];
+        // An id past its range is answered as an error naming no entity, which is an answer.
+        const ent = data?.error?.code === "no-such-entity" ? null : sourceField(data, "entities", "object", "Wikidata")[id];
         if (!ent || ent.missing !== undefined) {
           return { found: false, id, note: "No Wikidata entity with this id.", source: "wikidata.org" };
         }
@@ -832,7 +847,7 @@ export const ENRICH_TOOLS = [
         `${WD_API}?action=wbsearchentities&search=${encodeURIComponent(name)}&language=en&uselang=en&type=item&limit=10&format=json&origin=*`,
         "Wikidata"
       );
-      const matches = (Array.isArray(data?.search) ? data.search : []).map((m) => ({
+      const matches = sourceField(data, "search", "list", "Wikidata").map((m) => ({
         id: m.id,
         label: m.label ?? null,
         description: m.description ?? null,

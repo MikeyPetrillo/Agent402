@@ -17,6 +17,7 @@
 // Every tool takes lat/lon or a place name (src/tools/weather-kit.js), except
 // elevation-profile, which takes the points themselves.
 import { markEndsAtCeiling } from "../run-ceiling.js";
+import { sourceFieldMissing } from "./source-field.js";
 import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, CAMS_CREDIT, C3S_CREDIT, CEMS_CREDIT, MARINE_CREDIT, DEM_CREDIT, openMeteoLicensed } from "../data-attribution.js";
 import { partialFields } from "../partial-answer.js";
 import { bad, openMeteoJson, resolveLocation, locationFields, tempUnitOf, LOCATION_PROPERTIES } from "./weather-kit.js";
@@ -456,14 +457,22 @@ export const WEATHER_HAZARD_TOOLS = [
         lons.push(round(Math.min(180, Math.max(-180, loc.lon + dx)), 4));
       }
       const params = new URLSearchParams({ latitude: lats.join(","), longitude: lons.join(","), daily: "river_discharge,river_discharge_median,river_discharge_p25,river_discharge_p75,river_discharge_min,river_discharge_max", forecast_days: days });
-      const data = await openMeteoJson("flood", "/v1/flood", params);
-      const cells = (Array.isArray(data) ? data : [data]).filter((c) => c && Array.isArray(c.daily?.time));
+      const noRiver = () => bad("No river discharge at this point: GloFAS has no river cell within reach (open sea, a desert or the poles).", 422);
+      // A point off the river grid: one point is a 400 that says so, and in a
+      // list of points it is an entry whose latitude is null.
+      const data = await openMeteoJson("flood", "/v1/flood", params).catch((err) => {
+        throw err?.upstreamStatus === 400 && /No data is available for this location/i.test(err.upstreamBody ?? "") ? noRiver() : err;
+      });
+      const entries = Array.isArray(data) ? data : [data];
+      const cells = entries.filter((c) => c && Array.isArray(c.daily?.time));
+      if (!cells.length && entries.length && entries.every((c) => c?.latitude === null && c.daily === undefined)) throw noRiver();
+      if (!cells.length) throw sourceFieldMissing("The flood source", "daily values");
       const meanOf = (c) => { const v = (c.daily.river_discharge_median ?? []).map(num).filter((x) => x !== null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
       // The center cell is the fallback when the neighbors read the same; the largest median wins.
       const center = cells[Math.floor(cells.length / 2)] ?? cells[0];
       let best = null, bestMean = null;
       for (const c of [center, ...cells]) { const m = meanOf(c); if (m !== null && (bestMean === null || m > bestMean)) { best = c; bestMean = m; } }
-      if (!best) throw bad("No river discharge at this point: GloFAS has no river cell within reach (open sea, a desert or the poles).", 422);
+      if (!best) throw noRiver();
       const cell = { lat: round(num(best.latitude), 3), lon: round(num(best.longitude), 3) };
       const history = await returnLevelsFor(cell.lat, cell.lon);
       const fit = history.fit;

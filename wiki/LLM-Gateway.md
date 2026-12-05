@@ -94,21 +94,6 @@ Questions your code can branch on instead of prose to parse. Model-backed, walle
 
 A request that names a model the upstream has retired is served by its successor, and the reply says so in `agent402_model_substituted`. Current mappings include `anthropic/claude-sonnet-4` and `anthropic/claude-sonnet-4.5` (with Anthropic's dated id `claude-sonnet-4-5-20250929`) to `anthropic/claude-sonnet-5.5`, `qwen/qwen3.5-9b` to `qwen/qwen3.7-flash`, `qwen/qwen-2.5-7b-instruct` to `mistralai/ministral-8b-2512`, the Gemini 2.5 models to their Gemini 3.x successors, the Laguna 2.1 models to Ministral, and `meta-llama/llama-3.2-1b-instruct` and `meta-llama/llama-3.2-3b-instruct` to `mistralai/ministral-3b-2512`. From its upstream expiration on 2026-12-11, `openai/gpt-5` is served by `openai/gpt-6.1-sol`. From the same day `openai/o3` is served by `openai/gpt-6.1-sol`, `openai/gpt-5-mini` by `openai/gpt-6.1-terra` and `openai/gpt-5-nano` by `openai/gpt-6-luna`, the successors OpenAI names, and `openai/gpt-5-pro` and `openai/o3-pro` by `openai/gpt-6.1-sol-pro`, the pro mode of OpenAI's named successor. `anthropic/claude-opus-4.5` is served as itself until its upstream expiration on 2027-01-22, then by `anthropic/claude-opus-5.5`. GPT-4o, GPT-4o mini, GPT-4.1 and GPT-4.1 mini are scheduled to be retired upstream on 2027-01-14.
 
-## Reasoning that fits the output cap
-
-Reasoning tokens count against `max_tokens` (`max_output_tokens` on the Responses wire), so a reasoning model asked for more depth than a small cap can hold can spend the whole cap thinking and say nothing. On the chat completions, Messages and Responses wires the gateway does two things about that:
-
-1. **Fit before the call.** When your output cap is under the tier's default output budget (what a call that names no cap gets) and you ask a reasoning model for an effort above `low`, the request goes upstream at `low`, the effort the gateway itself picks for a small budget on the premium tier. A reasoning or thinking budget (`reasoning.max_tokens`, `thinking.budget_tokens`) above three quarters of the cap is lowered to leave a quarter of the cap for the answer, and not under the provider's minimum budget. A model whose reasoning does not count against the cap is sent your setting as is. Your cap is not raised, and the price or metered quote of the call is what it was. Streamed requests are fitted the same way.
-2. **One retry.** If a non-streamed answer still comes back empty because the cap ran out, the gateway runs the same model once more at its lowest supported effort (`none` where the model lists it on the chat completions and Responses wires; on the Messages wire the lowest `effort` the model lists, or thinking switched off for a thinking budget where the model runs without thinking), provided the call's price covers another run and the payment window leaves time for it. There is one such retry per call. After it the failover chain walks on as before, and a chain that ends empty is a `502` that is not settled on x402.
-
-The answer says what changed:
-
-```json
-"agent402_reasoning_adjusted": { "field": "reasoning.effort", "requested": "high", "used": "low", "reason": "max_tokens" }
-```
-
-`field` is the request field that was changed (`reasoning.effort` or `reasoning.max_tokens` on chat completions and Responses, `effort` or `thinking.budget_tokens` on Messages), `requested` is your value (`"default"` when you set none and the retry lowered the model's own default), `used` is what was sent (an effort name, a token budget, or `"disabled"` for thinking switched off), and `reason` is the cap field's name (`max_tokens`, `max_output_tokens`) for a fit before the call or `empty_answer_retry` for the retry. A streamed answer carries the same object as JSON in the `X-Agent402-Reasoning-Adjusted` response header. The field is absent when nothing was changed.
-
 ## Metered tier - pay per request, quoted first
 
 `POST /v1/metered/chat/completions` (`v1-chat-metered`) serves every explicit model the flat chat tiers serve (the same allowlists; `GET /v1/models` names it beside each chat model as `meteredEndpoint`, with `meteredMaxInputChars` 200k and `meteredMaxTokens` 8,192; 200k input chars is the floor on every model, and a model whose context window is larger takes three chars per window token, up to 1,000,000, the 1 MB body bound), but the price is not flat: **the 402 quotes this exact request from its own body**. The quote is the request's worst case (input estimated from its tokens with headroom, plus your `max_tokens`, at the model's list price, plus our fee), never below the $0.001 settlement floor, rounded up to a micro-dollar; a request whose quote would exceed $2 is refused with a `400` naming the cap (a `4xx` cancels x402 settlement, so nothing is charged). Because the price is derived from the body actually served, a payment authorized for a small quote cannot ride a bigger request. Set `max_tokens` to what you need: it is what you pay for.
@@ -154,36 +139,23 @@ Two request fields differ from OpenAI's:
 - `instructions` is **rejected** with a self-explaining `400`: no serving model supports it. Pick an expressive native voice instead.
 - `speed` is accepted anywhere in `0.25`–`4`; most serving models ignore it.
 
-## The auto tier - routing without picking a model
-
-Send messages with **no `model` field** (or `model: "auto"`) and the gateway routes the prompt to the top-ranked model for its task type. Routing is fully deterministic - lexical classification (code / reasoning / long-context / general) against a fixed, eval-derived ranking table; no LLM in the routing path, identical requests always route identically.
-
-An optional `quality` field picks the ranking band at the **same flat price** (a per-request price cannot exist under x402's fixed per-route quote):
-
-- `"fast"` - cheapest/snappiest serving, right for loop turns
-- `"balanced"` - the default
-- `"best"` - the strongest models the price still covers
-
-The response discloses the decision alongside the standard `model` field:
-
-```json
-"agent402_router": { "category": "code", "quality": "balanced", "served": "deepseek/deepseek-v4.1-flash" }
-```
-
-Each ranking doubles as a failover chain: if a provider returns 502/503/504, the gateway walks down the list instead of charging you for an upstream error - every chain ends in the model the daily paid canary proves alive.
-
 ## Streaming
 
 Add `stream: true` on any chat tier for standard OpenAI SSE framing (`data: {chunk}` … `data: [DONE]`). Payment settles before the first byte; `max_tokens` is clamped server-side so the stream stops at the tier cap. Streamed responses are not idempotency-replayable and never cached.
 
-## Response caching
+## Options and wire formats
 
-Two policies over one cache (10-minute TTL, served **before** the paywall - a hit costs nothing):
+These sections are on [[LLM Gateway Options|LLM-Gateway-Options]]:
 
-- **Chat tiers - opt-in.** LLM output is sampled, and a resend usually wants a fresh sample, so nothing is cached unless the request carries `cache: true`. A byte-identical opted-in repeat that carries your payment returns the stored response with `X-Cache: hit`, and the payment is not charged (a Tempo transfer sent before the call is final when sent, so it counts); without a payment the request gets the usual 402.
-- **Embeddings - default-on.** Embeddings are deterministic per model, so an identical repeat from the payer that paid for it is free automatically: it carries your payment as usual and the payment is not charged (a Tempo transfer sent before the call is final when sent, so it counts). Opt out with `cache: false`.
-
-Keys are computed over the *normalized* body (model aliases and field order collapse; every sampling-relevant field is included), so equivalent requests share one entry, and each entry belongs to the payer that paid for it. An entry is stored, and a repeat served from it, only where that payer is proved before the paywall: an x402 v2 `exact` payment to this server whose EIP-3009 authorization is signed by the paying wallet's own key, inside its validity window, with a fresh authorization each time (one already used reads nothing); a Tempo payment from the same verified sender; or the same credits key. A request from another payer, or paid any other way (x402 v1, Permit2 or `upto`, a smart-contract wallet's signature, a non-EVM network, a card), is a fresh call and is charged as usual, repeats included.
+- [Reasoning that fits the output cap](LLM-Gateway-Options#reasoning-that-fits-the-output-cap)
+- [The auto tier - routing without picking a model](LLM-Gateway-Options#the-auto-tier---routing-without-picking-a-model)
+- [Response caching](LLM-Gateway-Options#response-caching)
+- [Image inputs](LLM-Gateway-Options#image-inputs)
+- [Prompt caching](LLM-Gateway-Options#prompt-caching)
+- [Rerank](LLM-Gateway-Options#rerank)
+- [Anthropic Messages wire format](LLM-Gateway-Options#anthropic-messages-wire-format)
+- [OpenAI Responses wire format](LLM-Gateway-Options#openai-responses-wire-format)
+- [Grounded answers (web search)](LLM-Gateway-Options#grounded-answers-web-search)
 
 ## Related paid surfaces
 
@@ -195,35 +167,9 @@ Keys are computed over the *normalized* body (model aliases and field order coll
 
 The paid canary buys from the gateway every day with real USDC: a nano completion (exercising the failover chain), a model-less auto completion (asserting the router disclosure), a live SSE stream, an embeddings vector, and both cache behaviors (paid once → the same wallet's identical repeat served free). If any of it breaks, an alarm issue opens on the repo.
 
-## Image inputs
-
-A chat or Responses request may carry images (`image_url` parts, or `input_image` on the Responses wire). On the GPT-5.6 and GPT-6 model families an image part that names no `detail` is sent at `high`; name `auto` to have the image read at its own size, or `low` for the smallest read. The quote counts each image from the level sent and, when the picture is inline, from its real width and height.
-
 ## Upstream service tiers
 
 Where the upstream offers it (the Gemini 3.x flash families, gpt-5.6-* and gpt-6 luna/sol, and gpt-5-nano while it is served as itself, which ends on 2026-12-11), the gateway asks for the upstream's **flex** service tier first (higher latency, lower availability) and retries the same model on the default tier if flex has no capacity, before moving to the next failover link. Buyers see the same price either way; the response's `service_tier` field says which tier served.
-
-## Prompt caching
-
-Every chat call asks the upstream to cache the prompt prefix (a top-level `cache_control: {type:"ephemeral"}`, 5-minute TTL) and pins your turns to one provider (`session_id`), so a multi-turn agent conversation is served from the provider cache on repeated prefixes. Same flat price to you either way. Send `cache_control: false` to opt out. The budget tiers (nano, auto) additionally pick the cheapest provider under their price cap; pro and premium keep the upstream's default provider balancing.
-
-## Rerank
-
-`POST /v1/rerank` ($0.002) speaks the Cohere rerank wire: `{query, documents[], top_n}` in, `results[{index, relevance_score, document}]` out, served by `cohere/rerank-v3.5`. Up to 50 documents (1,600 chars each, 40k total) and a 500-char query per call. Deterministic, so a byte-identical repeat within 10 minutes is served free from cache to the payer that paid for it, under the rules in [Response caching](#response-caching) (`cache:false` opts out). Pair it with `/v1/embeddings`: embed, recall your top candidates, rerank them.
-
-## Anthropic Messages wire format
-
-The same five tiers also speak the Anthropic Messages wire: `POST /v1/nano/messages`, `/v1/auto/messages`, `/v1/messages`, `/v1/pro/messages`, `/v1/premium/messages` (same prices, models, caps and failover as each tier's chat route). Point the Anthropic SDK, Claude Code or the Agent SDK at `https://agent402.tools/v1` (or `/v1/pro`, `/v1/premium`) with an x402-paying fetch and call `messages.create` as usual: `system`, content blocks (text, image, tool_use, tool_result), client tools, `thinking`, `stop_sequences`, streaming (`message_start` … `message_stop`). Any model on the tier is served through this wire (Claude natively, others translated upstream). `max_tokens` is required by the wire and clamped to the tier cap; a reply that spends its whole cap thinking and says nothing is not served (the same model gets one retry at its lowest depth, then the failover chain walks on, and an exhausted chain is a 502, not settled on x402; see **Reasoning that fits the output cap**). On Claude 4.7+ (Opus 5, Sonnet 5, Fable 5.1) the depth control is top-level `effort` (low, medium, high, xhigh, max), validated against the model's own list from `/v1/models` and refused with that list; older Claude takes `thinking.budget_tokens` instead. `speed` other than `standard` is refused: the priority endpoint bills twice the model's list price and sits outside every tier's price.
-
-## OpenAI Responses wire format
-
-The same five tiers also speak the OpenAI Responses wire: `POST /v1/nano/responses`, `/v1/auto/responses`, `/v1/responses`, `/v1/pro/responses`, `/v1/premium/responses`. Point `responses.create()` (or the OpenAI Agents SDK) at `https://agent402.tools/v1` (or a tier prefix) through an x402-paying fetch. `input` as a string or item list, `instructions`, function tools, `text.format`, `reasoning`, streaming (`response.created` … `response.completed`) all work; server-side tools (web search, file search, computer use, MCP) are not served, and there is no stored conversation state (`store` is always false, `previous_response_id` is refused) - send the full input each call.
-
-## Grounded answers (web search)
-
-`POST /v1/grounded/chat/completions` ($0.03) is the auto router plus a live web search on every call (up to 5 results): the model answers from the results and the reply carries `url_citation` annotations. Omit `model` (or send `auto`) and the gateway picks the model by task type; the response adds `agent402_router`. `:online` model variants are refused on the other tiers (pro and premium accept the bounded `agent402:web_search` server tool instead), and here search is part of the flat price. Never cached.
-
-Other hosts (Claude Code, Cursor, Continue, ElizaOS, AgentCore, any OpenAI SDK): https://agent402.tools/guides/agent-hosts
 
 ## LLM gateway (`/v1`) - chat, embeddings, rerank, images, speech & finished reports, pay per call
 

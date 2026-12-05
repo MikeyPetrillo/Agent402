@@ -117,6 +117,8 @@ const NETWORK = new Set([
   "/api/pdf-summarize",
   // summarize: the same in-process v1-chat call, on an extracted page or a text.
   "/api/summarize",
+  // second-opinion: several model calls (503 without OPENROUTER_API_KEY).
+  "/api/second-opinion",
   // document-brief skill pack: same reasoning, one hop up (it calls
   // pdf-summarize in-process as one of its three fanout steps).
   "/api/skill/document-brief",

@@ -49,6 +49,7 @@ export const EVM_LOGS_PUBLICS = Object.freeze({
   celo: [{ url: "https://forno.celo.org", maxRange: 5_000 }],
   avalanche: [{ url: "https://avalanche-c-chain-rpc.publicnode.com", maxRange: 9_000 }],
   optimism: [{ url: "https://optimism-rpc.publicnode.com", maxRange: 9_000 }],
+  bnb: [{ url: "https://bsc-rpc.publicnode.com", maxRange: 8_900 }],
   robinhood: [{ url: "https://robinhood-rpc.publicnode.com", maxRange: 9_000 }],
   // Refuses 10,000-block ranges; serves 4,900. A rate-limit answer cools it.
   arc: [{ url: "https://rpc.mainnet.arc.io", maxRange: 4_900 }],

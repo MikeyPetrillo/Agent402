@@ -36,9 +36,11 @@ jobs:
     # required-check rule can read (a skipped job reports none). The owner's
     # and bots' pull requests are exempt inside the job: the checks are skipped
     # step by step and the job passes.
+    # A bot's comment agrees to nothing, and a review bot edits its comment every
+    # half minute, so one starts no job.
     if: >-
       github.event_name == 'pull_request' ||
-      (github.event_name == 'issue_comment' && github.event.issue.pull_request)
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.type != 'Bot')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:

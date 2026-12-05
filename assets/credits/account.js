@@ -170,7 +170,7 @@
     card.appendChild(h("div", { class: "acct-head" }, [h("h2", { class: "acct-name", text: balanceName(b) }), h("span", { class: "acct-state " + st[1], text: st[0] })]));
     card.appendChild(h("div", { class: "acct-amt", text: usdFine(b.balanceUsd) }));
     card.appendChild(h("div", { class: "acct-meta" }, [
-      h("span", { text: "Key id " + b.keyId }), h("span", { text: "Loaded " + usd(b.loadedUsd) }), h("span", { text: "Spent " + usdFine(b.spentUsd) }),
+      h("span", { text: "Key id " + b.keyId }), b.use === "personal" ? h("span", { text: "Personal use" }) : null, h("span", { text: "Loaded " + usd(b.loadedUsd) }), h("span", { text: "Spent " + usdFine(b.spentUsd) }),
       b.heldUsd > 0 ? h("span", { text: "Held " + usdFine(b.heldUsd) }) : null, h("span", { text: (b.calls || 0) + " calls" }),
     ]));
     var actions = h("div", { class: "acct-row" });
@@ -252,13 +252,14 @@
       if (btn) btn.disabled = false; msg(card, j.error || "Could not start checkout.", true);
     }).catch(function () { if (btn) btn.disabled = false; msg(card, "Could not start checkout.", true); });
   }
-  function buyBlock(packs, cont) {
+  function buyBlock(packs, cont, useNote) {
     var want = cont || chosenPack;
     var card = h("div", { class: "acct-card" });
     var sel = h("select", { id: "buy-pack", disabled: packs.length ? null : true }, packs.length ? packs.map(function (p) { return h("option", { value: p.id, selected: p.id === want ? true : null, text: usd(p.usd) }); }) : [h("option", { text: "Not on sale" })]);
     card.appendChild(h("div", { class: "acct-section", style: "margin-top:0" }, [
       h("h2", { text: "Buy credits" }),
       h("p", { text: "A purchase issues a new key holding the pack, shown once after you pay and emailed to you. Your bank may ask you to confirm the payment." }),
+      useNote ? h("p", { text: useNote }) : null,
       h("div", { class: "acct-row" }, [
         h("label", { for: "buy-pack" }, ["Pack", sel]),
         h("button", { class: "btn btn-primary", type: "button", disabled: packs.length ? null : true, onclick: function (e) {
@@ -333,7 +334,7 @@
     var apps = h("div");
     root.appendChild(apps);
     connectedApps(apps);
-    var buy = buyBlock(s.packs || [], s.continuePack || "");
+    var buy = buyBlock(s.packs || [], s.continuePack || "", s.useNote);
     root.insertBefore(buy, s.continuePack ? apps : null);
     var list = h("div", { class: "acct-bal" });
     root.appendChild(list);

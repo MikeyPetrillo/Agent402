@@ -129,8 +129,8 @@ the routes that buy from an outside seller: the route-execute tiers,
 `seller-payability`, `decide-execute` and the flight routes); the server authorizes
 against the key's balance before the handler runs and debits the list price only
 on a successful (200) response (the `X-Credits-Balance` header carries what is
-left; credits never expire, and a balance with no activity for three years is
-paid to North Carolina's unclaimed property program, where the owner can claim
+left; credits never expire, and a balance with no activity for several years may
+have to be paid to a state's unclaimed property program, where the owner can claim
 it). A refused call throws with the balance; nothing is
 debited.
 
@@ -678,8 +678,8 @@ check offline). A retired key still verifies receipts dated inside its
 
 ## Checking a signed offer (`verifyOffer`)
 
-When the server signs offers, a 402 that carries `PAYMENT-REQUIRED` also
-carries an `Agent402-Offer` header: a compact JWS (EdDSA, Ed25519, typ
+When the server signs offers, a JSON 402 on a direct route that carries `PAYMENT-REQUIRED` also
+carries `signedOffer` in its JSON body: a compact JWS (EdDSA, Ed25519, typ
 `agent402-offer+jws`) over the resource, the method, the issue and expiry
 times, one digest per accept (scheme, network, asset, payTo, amount) and
 each accept's payment window (`maxTimeoutSeconds`). It
@@ -690,7 +690,7 @@ price, to that payTo, for that resource:
 ```js
 import { verifyOffer } from "agent402-client";
 
-const offer = res402.headers.get("agent402-offer");
+const { signedOffer: offer } = await res402.json();
 const paymentRequired = JSON.parse(atob(res402.headers.get("payment-required")));
 const v = await verifyOffer(offer, { method: "POST", paymentRequired, accept: paymentRequired.accepts[0] });
 // v.valid, v.reason ("expired", "accept_not_in_offer", "bad_signature", ...), v.record.exp

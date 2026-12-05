@@ -28,6 +28,8 @@ export const NOMINAL_BLOCK_MS = Object.freeze({
   monad: 300, celo: 1000, avalanche: 1140, sei: 450, optimism: 2000, arc: 500,
   // Ink: 1 s blocks (10,000 blocks over 10,000 s, measured 2026-11-06).
   ink: 1000,
+  // BNB Chain: 4,000 blocks over 1,800 s (measured 2026-12-04).
+  bnb: 450,
 });
 
 export const DENIM_BLOCK_MS = 200;

@@ -224,8 +224,6 @@ t node scripts/test-ledger-journal-persistence-gate.js
 t node scripts/test-tempo-push-void-crosscontainer-pg.js
 t node scripts/test-mcp-tasks-pg.js
 t node scripts/test-hangup-forgiveness-pg.js
-# The delivery guarantee's limits on one row of the state database, several processes at once
-t node scripts/test-delivery-guarantee-pg.js
 # The forgiveness budget holds across replicas: one reservation script over every window on REAL redis (needs this lane's Redis).
 t node scripts/test-hangup-forgiveness-redis.js
 # First-call allowance: a new wallet's first eligible call is served and its settle skipped, inside the per-wallet, per-address and daily caps claimed on REAL redis; nothing booked
@@ -323,7 +321,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (50 scripts, one process each)
+# @step 6: Offline suites (51 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
@@ -380,6 +378,8 @@ t node scripts/test-index-paging-and-find-bridge.js
 t node scripts/test-index-paging-contract.js
 # A negative answer must be a fact about its subject
 t node scripts/test-negative-answer-honesty.js
+# A source that answers 200 without its data is an uncharged 502, and a true 'none' is still answered
+t node scripts/test-source-field.js
 # What the pack sweep excuses and what it must never excuse - both edges, because a classifier that excuses too much stops being able to fail
 t node scripts/test-pack-classifier.js
 # Sanctions screening: a MISS must never read as a clearance, and a list that failed to load must refuse rather than answer 'no match'

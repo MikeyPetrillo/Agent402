@@ -16,12 +16,12 @@ import { loadJimp } from "./lazy-deps.js";
 import { childEnv } from "./child-env.js";
 import { IMAGE_ANSWER_MAX_BYTES, assertAnswerBytes } from "./answer-cap.js";
 import {
-  assertGifHeader, gifFirstFrame, assertPngHeader,
+  assertGifHeader, assertPngHeader,
   pngPicture, assertJpegHeader, jpegFrameHeaders, assertTiffHeader, tiffSettledView, assertTiffStreams,
 } from "./image-headers.js";
 
 // Re-exported for the other decoders of buyer images (barcode-kit, frame-diff).
-export { gifFirstFrame, assertPngHeader, pngPicture };
+export { assertPngHeader, pngPicture };
 
 export function bad(message) {
   return Object.assign(new Error(message), { statusCode: 400 });
@@ -168,7 +168,7 @@ export async function readImage(buf, { maxPixels = MAX_SRC_PIXELS, deadlineMs } 
     // is the form that hands per-format options to the decoder. The JPEG decoder
     // then enforces the pixel cap itself on whichever frame header it acts on.
     try { img = await Jimp.fromBuffer(source, { "image/jpeg": { maxResolutionInMP: maxPixels / 1e6 } }); }
-    catch (e) { throw bad(`could not decode image: ${e.message}`); }
+    catch (e) { throw e.statusCode === 400 ? e : bad(`could not decode image: ${e.message}`); }
   }
   if (img.width * img.height > maxPixels) throw bad(`source image too large (${img.width}x${img.height})`);
   return img;

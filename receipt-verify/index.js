@@ -16,6 +16,9 @@
 //
 // It checks a signed offer (verifyOffer, the `check-offer` command) the same
 // way: against the offer key document, pinned in a file of its own.
+//
+// A whole spend report (the audit-report tool's JSON answer) is checked in one
+// call (verifyReport, the `check-report` command) against the receipt keys.
 import { createHash, createPublicKey, verify as edVerify } from "node:crypto";
 import { readFileSync, writeFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -144,8 +147,8 @@ export function verifyReceipt(receipt, { keys, body, bodySha256, request } = {})
 }
 
 // ---------------------------------------------------------------- offers
-// A signed offer is the 402's own quote, signed: the `Agent402-Offer` header
-// on a 402 that carries PAYMENT-REQUIRED. A compact JWS (alg EdDSA, typ
+// A signed offer is the 402's own quote, signed: `signedOffer` in the JSON
+// body of a 402 that carries PAYMENT-REQUIRED. A compact JWS (alg EdDSA, typ
 // agent402-offer+jws, kid) over { v, id, iss, iat, exp, method, resource,
 // accepts }, where `accepts` holds one digest per accept the 402 carries
 // (acceptDigest). The offer keys are their own key set, published at
@@ -153,6 +156,7 @@ export function verifyReceipt(receipt, { keys, body, bodySha256, request } = {})
 // DEFAULT_OFFER_KEYS_URL) in a file of its own, under the same rules as the
 // receipt keys (a refresh keeps every pinned key id and refuses changed
 // bytes), and check offers against it offline.
+// Kept for code that imports it; a 402 carries its offer in the body (`signedOffer`).
 export const OFFER_HEADER = "Agent402-Offer";
 export const OFFER_KEYS_PATH = "/.well-known/agent402-offer-jwks.json";
 export const DEFAULT_OFFER_KEYS_URL = `https://agent402.tools${OFFER_KEYS_PATH}`;
@@ -234,7 +238,7 @@ const offerResourceOf = (pr) => (typeof pr?.resource === "string" ? pr.resource 
 
 /**
  * Check a signed offer against pinned offer keys, offline.
- * @param {string} offer  the Agent402-Offer header value
+ * @param {string} offer  a 402 body's signedOffer value
  * @param {object} opts
  * @param {object|Array} opts.keys  a pin (pinKeys of the offer key document), the document, or its keys array
  * @param {string} [opts.method]    checked against the record's method
@@ -298,15 +302,173 @@ export function verifyOffer(offer, { keys, method, resource, accept, paymentRequ
   return out(true, null, { kid: head.kid, record, checks });
 }
 
+// ---------------------------------------------------------------- reports
+// A spend report is the answer of POST /api/audit-report (format json): one
+// wallet's paid calls, a receipt beside each, and a summary receipt over the
+// whole report. One answer is one page of it.
+export const REPORT_DOCUMENT = "agent402-audit-report";
+const REPORT_RAIL = "audit-summary";
+const REPORT_TIME_SLACK_MS = 3600_000; // a call is booked when its answer ends
+
+/** One sentence per finding of verifyReport. */
+export const REPORT_REASONS = Object.freeze({
+  not_a_report: "The file does not hold the JSON answer of an audit report.",
+  not_signed: "The report carries no summary receipt, so nothing shows who wrote it.",
+  summary_invalid: "The summary receipt does not verify.",
+  report_changed: "The report is not the one its summary receipt signed.",
+  summary_for_another: "The summary receipt was signed for another wallet, or is not a report's.",
+  another_report: "The page belongs to another wallet's report or another period.",
+  page_repeated: "The page was already given; it is counted once.",
+  receipt_invalid: "The call's receipt does not verify.",
+  row_differs: "The call is not the one its receipt describes.",
+  call_repeated: "The call's receipt or settlement already stands for an earlier call; it is counted once.",
+  totals_differ: "The report's totals are not the sum of its calls.",
+  no_receipt: "The call has no receipt in the report.",
+  wallet_not_named: "The call's receipt names no paying wallet.",
+  amount_not_named: "The call's receipt names no amount.",
+  calls_not_given: "The totals cover calls on pages that were not given.",
+  refunds: "Repayments are the server's own record; each repayment transaction can be read on its network.",
+});
+
+const usd6 = (n) => Number(n.toFixed(6));
+const sameAddress = (a, b) => (/^0x/i.test(String(a)) ? String(a).toLowerCase() === String(b).toLowerCase() : a === b);
+
+/**
+ * Check a whole spend report against pinned keys, offline.
+ * @param {object|object[]} report  an audit report's JSON answer, or every page of it
+ * @param {{keys: object|Array}} opts  as verifyReceipt takes them
+ * `valid`: the report is the one that was signed and no receipt in it says
+ * otherwise (`problems` is empty). `proven`: also, a receipt stands behind
+ * everything it claims (`unproven` is empty).
+ */
+export function verifyReport(report, { keys } = {}) {
+  const problems = [], unproven = [];
+  const days = new Map(), routes = new Map(), tools = new Map();
+  const pagesSeen = new Set(), receiptsSeen = new Set(), settlementsSeen = new Set();
+  const given = { calls: 0, usd: 0 }, proven = { calls: 0, usd: 0 };
+  let first = null;
+  const add = (map, key, usd, ok) => {
+    const t = map.get(key) || { calls: 0, usd: 0, provenCalls: 0, provenUsd: 0 };
+    t.calls++; t.usd += usd;
+    if (ok) { t.provenCalls++; t.provenUsd += usd; }
+    map.set(key, t);
+  };
+
+  (Array.isArray(report) ? report : [report]).forEach((answer, i) => {
+    const page = i + 1;
+    const problem = (reason, extra = {}) => problems.push({ reason, detail: REPORT_REASONS[reason], page, ...extra });
+    const r = answer?.report;
+    if (!isPlainObject(r) || r.document !== REPORT_DOCUMENT || !Array.isArray(r.rows) || !r.rows.every(isPlainObject) || !isPlainObject(r.totals)) return problem("not_a_report");
+    if (!answer.summaryReceipt) problem("not_signed");
+    else {
+      const v = verifyReceipt(answer.summaryReceipt, { keys, body: JSON.stringify(r) });
+      if (v.reason === "response_mismatch") problem("report_changed");
+      else if (!v.valid) problem("summary_invalid", { receiptReason: v.reason });
+      else if (v.record.rail !== REPORT_RAIL || !sameAddress(v.record.payer, r.wallet)) problem("summary_for_another");
+    }
+    first ||= r;
+    if (!sameAddress(r.wallet, first.wallet) || r.window?.from !== first.window?.from || r.window?.to !== first.window?.to) return problem("another_report");
+    const start = r.page?.after ?? null;
+    if (pagesSeen.has(start)) return problem("page_repeated");
+    pagesSeen.add(start);
+    if (r.totals.calls !== first.totals.calls || r.totals.paidUsd !== first.totals.paidUsd) problem("totals_differ");
+
+    r.rows.forEach((row, n) => {
+      const where = { page, row: n + 1, settlement: row.settlement ?? null };
+      const usd = Number(row.priceUsd) || 0;
+      let ok = false, rec = null;
+      const open = (reason) => unproven.push({ reason, detail: REPORT_REASONS[reason], ...where, calls: 1, usd });
+      if (!row.receipt) open("no_receipt");
+      else {
+        const v = verifyReceipt(row.receipt, { keys });
+        if (!v.valid) problem("receipt_invalid", { ...where, receiptReason: v.reason });
+        else {
+          rec = v.record;
+          const at = Math.abs(Date.parse(row.at) - Date.parse(rec.iat));
+          const fields = [
+            ["settlement", row.settlement === rec.settlement],
+            ["wallet", rec.payer == null || sameAddress(rec.payer, r.wallet)],
+            ["priceUsd", rec.priceUsd == null || Math.abs(usd - Number(rec.priceUsd)) < 1e-6],
+            ["route", row.route === `${rec.method} ${rec.path}`],
+            ...["slug", "rail", "requestSha256", "responseSha256"].map((f) => [f, row[f] === rec[f]]),
+            ["receiptId", row.receiptId === rec.id],
+            ["at", rec.replay === true || at <= REPORT_TIME_SLACK_MS],
+          ].filter(([, same]) => !same).map(([f]) => f);
+          if (fields.length) problem("row_differs", { ...where, fields });
+          else if (rec.payer == null) open("wallet_not_named");
+          else if (rec.priceUsd == null) open("amount_not_named");
+          else ok = true;
+        }
+      }
+      if ((rec && receiptsSeen.has(rec.id)) || (row.settlement && settlementsSeen.has(row.settlement))) return problem("call_repeated", where);
+      if (rec) receiptsSeen.add(rec.id);
+      if (row.settlement) settlementsSeen.add(row.settlement);
+      given.calls++; given.usd += usd;
+      if (ok) { proven.calls++; proven.usd += usd; }
+      add(days, String(row.at).slice(0, 10), usd, ok);
+      add(routes, row.route || row.slug || "unknown", usd, ok);
+      add(tools, row.slug, usd, ok);
+    });
+  });
+
+  if (first) {
+    // Each row is rounded to six places, the totals once.
+    const near = (a, b) => Math.abs(Number(a) - b) <= 1e-6 * (given.calls + 1);
+    const { calls, paidUsd } = first.totals;
+    const sums = (list, key, map) => Array.isArray(list) && list.length === map.size && list.every((t) => { const m = map.get(t?.[key]); return !!m && m.calls === t.calls && near(t.usd, m.usd); });
+    const differ = given.calls > calls
+      || (given.calls === calls && (!near(paidUsd, given.usd) || !sums(first.byDay, "day", days) || !sums(first.byTool, "slug", tools)));
+    if (differ) problems.push({ reason: "totals_differ", detail: REPORT_REASONS.totals_differ });
+    else if (given.calls < calls) unproven.push({ reason: "calls_not_given", detail: REPORT_REASONS.calls_not_given, calls: calls - given.calls, usd: usd6(paidUsd - given.usd) });
+    if (first.refunds?.count > 0) unproven.push({ reason: "refunds", detail: REPORT_REASONS.refunds, calls: first.refunds.count, usd: usd6((Number(first.refunds.owedUsd) || 0) + (Number(first.refunds.repaidUsd) || 0)) });
+  }
+  const table = (map, key) => [...map].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, t]) => ({ [key]: k, ...t, usd: usd6(t.usd), provenUsd: usd6(t.provenUsd) }));
+  const total = (t) => ({ calls: t.calls, usd: usd6(t.usd) });
+  return {
+    valid: !!first && !problems.length,
+    proven: !!first && !problems.length && !unproven.length,
+    wallet: first?.wallet ?? null,
+    window: first ? { from: first.window?.from ?? null, to: first.window?.to ?? null } : null,
+    claimed: { calls: first?.totals.calls ?? 0, usd: first?.totals.paidUsd ?? 0 },
+    given: total(given),
+    receipts: total(proven),
+    byDay: table(days, "day"),
+    byRoute: table(routes, "route"),
+    problems,
+    unproven,
+  };
+}
+
+function reportText(v) {
+  const safe = (s) => String(s).replace(/[^\x20-\x7e]/g, "?").slice(0, 120);
+  const line = (t) => `${t.calls} call${t.calls === 1 ? "" : "s"}, $${t.usd}`;
+  const table = (title, key, list) => ["", title, ...list.map((t) => `  ${safe(t[key])}: ${line(t)} (${t.provenCalls} with a receipt, $${t.provenUsd})`)];
+  const where = (f) => [f.page && `page ${f.page}`, f.row && `row ${f.row}`, f.settlement && safe(f.settlement), f.receiptReason, f.fields?.join(", ")].filter(Boolean).join(", ");
+  const groups = new Map();
+  for (const u of v.unproven) { const g = groups.get(u.reason) || { detail: u.detail, calls: 0, usd: 0 }; g.calls += u.calls; g.usd = usd6(g.usd + u.usd); groups.set(u.reason, g); }
+  return [
+    v.proven ? "PROVEN: the report is as signed, and a receipt stands behind every call." : v.valid ? "AS SIGNED, NOT ALL PROVEN: the report is as signed; what no receipt proves is listed below." : "NOT VALID: the problems are listed below.",
+    `Wallet ${safe(v.wallet)}, ${safe(v.window?.from)} to ${safe(v.window?.to)}`,
+    `Claimed: ${line(v.claimed)}. Proven by receipts: ${line(v.receipts)}.`,
+    ...table("By day (UTC)", "day", v.byDay),
+    ...table("By route", "route", v.byRoute),
+    ...(v.problems.length ? ["", "Problems", ...v.problems.map((p) => `  ${p.reason}${where(p) ? ` (${where(p)})` : ""}: ${p.detail}`)] : []),
+    ...(groups.size ? ["", "Not proven by a receipt", ...[...groups].map(([k, g]) => `  ${k} (${line(g)}): ${g.detail}`)] : []),
+  ].join("\n");
+}
+
 // ---------------------------------------------------------------- CLI
 const USAGE = `Usage:
   agent402-receipt-verify pin [--keys-url <url>] [--out <file>]
       Fetch the published key document once and pin it (default file: agent402-receipt-keys.json).
   agent402-receipt-verify check <receipt> [--keys <file>] [--body <file>] [--body-sha256 <hex>]
       Check a receipt offline against the pinned keys. Exit 0 valid, 1 invalid, 2 usage.
+  agent402-receipt-verify check-report <file> [<file> ...] [--keys <file>] [--json]
+      Check a spend report (the saved JSON answer of POST /api/audit-report, every page of it) offline against the pinned keys.
+      Exit 0 every call proven, 1 not valid, 2 usage, 3 as signed but not all proven.
   agent402-receipt-verify pin --keys-url ${DEFAULT_OFFER_KEYS_URL} --out agent402-offer-keys.json
   agent402-receipt-verify check-offer <offer> [--keys <file>] [--method <METHOD>] [--resource <url>]
-      Check a signed offer (Agent402-Offer) offline against pinned offer keys (default file: agent402-offer-keys.json).
+      Check a signed offer (a 402 body's signedOffer) offline against pinned offer keys (default file: agent402-offer-keys.json).
   agent402-receipt-verify --help | --version`;
 
 function argOf(argv, name) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }
@@ -331,6 +493,14 @@ export async function cli(argv = process.argv.slice(2), { stdout = process.stdou
     const v = verifyReceipt(receipt, { keys: pin, ...(bodyFile ? { body: readFileSync(bodyFile) } : {}), ...(argOf(rest, "--body-sha256") ? { bodySha256: argOf(rest, "--body-sha256") } : {}) });
     stdout.write(`${JSON.stringify({ valid: v.valid, reason: v.reason, detail: v.detail, kid: v.kid ?? null, record: v.record ?? null }, null, 2)}\n`);
     return v.valid ? 0 : 1;
+  }
+  if (cmd === "check-report") {
+    const files = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--keys");
+    if (!files.length) { stderr.write(`${USAGE}\n`); return 2; }
+    const pin = loadPin(argOf(rest, "--keys") || "agent402-receipt-keys.json");
+    const v = verifyReport(files.map((f) => JSON.parse(readFileSync(f, "utf8"))), { keys: pin });
+    stdout.write(`${rest.includes("--json") ? JSON.stringify(v, null, 2) : reportText(v)}\n`);
+    return v.proven ? 0 : v.valid ? 3 : 1;
   }
   if (cmd === "check-offer") {
     const offer = rest.find((a, i) => !a.startsWith("--") && !(i > 0 && rest[i - 1].startsWith("--")));

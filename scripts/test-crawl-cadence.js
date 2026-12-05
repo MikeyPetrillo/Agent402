@@ -11,6 +11,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync, readdirSync } from "node:fs";
 import { crawlIntervalLabel } from "../src/crawl-cadence.js";
 import { mppCrawlIntervalLabel } from "../src/mpp-index.js";
+import { srcFiles } from "./lib/src-files.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; } else { fail++; console.error("FAIL:", m); } };
@@ -31,7 +32,7 @@ ok(/^every \d+ (minutes|hours)$|^every hour$/.test(mppCrawlIntervalLabel()),
 // written against a renderer that turned out to be dead code nothing mounts.
 // A guard whose coverage is a list someone has to remember to extend fails
 // exactly when a new page is added, which is the moment it is needed.
-const PAGE_FILES = readdirSync(new URL("../src", import.meta.url))
+const PAGE_FILES = srcFiles()
   .filter((f) => f.endsWith(".js"))
   .map((f) => `src/${f}`);
 // Deliberately keyed on crawl/index language only: the heartbeat and the

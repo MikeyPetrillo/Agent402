@@ -2,6 +2,7 @@
 //   node scripts/test-a2a-card.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { validateAgentCard, SAMPLE_AGENT_CARD, A2A_WELL_KNOWN_PATHS, buildOurAgentCard, buildAgentRegistration, ERC8004_IDENTITY_REGISTRY } from "../src/tools/a2a-card.js";
+import { srcFiles } from "./lib/src-files.js";
 
 let passed = 0, failed = 0;
 const ok = (cond, msg) => {
@@ -115,7 +116,7 @@ ok(A2A_WELL_KNOWN_PATHS[0] === "/.well-known/agent-card.json" && A2A_WELL_KNOWN_
   }
   const { readFileSync, readdirSync } = await import("node:fs");
   const srcDir = new URL("../src/", import.meta.url);
-  const typed = readdirSync(srcDir).filter((f) => f.endsWith(".js") && readFileSync(new URL(f, srcDir), "utf8").includes(ERC8004_AGENT_ID));
+  const typed = srcFiles().filter((f) => f.endsWith(".js") && readFileSync(new URL(f, srcDir), "utf8").includes(ERC8004_AGENT_ID));
   ok(typed.length === 0, `the agent id is typed only in a2a-card.js (also in: ${typed.join(", ") || "none"})`);
 }
 

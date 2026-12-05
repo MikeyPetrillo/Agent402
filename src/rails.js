@@ -13,6 +13,7 @@
 
 import { gatedRailOffered } from "./gated-rails.js";
 import { ALGORAND_MAINNET_CAIP2 } from "./avm-network.js";
+import { BNB_CAIP2, bnbToken } from "./bnb-rail.js";
 
 export const RAILS = [
   { name: "Base", asset: "USDC", caip2: "eip155:8453", chainId: 8453, primary: true },
@@ -36,7 +37,10 @@ export const RAILS = [
 // while it is in the live offer, through liveRails(). Arc and Ink started
 // here and graduated into RAILS once each settled in production; a new rail
 // can start here before static copy names it.
-export const GATED_RAILS = [];
+// BNB Chain (src/bnb-rail.js) waits here until a payment has settled on it.
+export const GATED_RAILS = [
+  { name: "BNB Chain", asset: bnbToken().symbol, caip2: BNB_CAIP2, chainId: 56 },
+];
 
 // Test seam for the graduation suite (scripts/test-ink-graduation.js): with
 // NODE_ENV=test and RAILS_TEST_GRADUATE=<key,...>, each named gated rail is

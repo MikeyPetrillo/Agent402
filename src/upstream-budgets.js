@@ -54,6 +54,10 @@ export const UPSTREAM_BUDGETS = [
     why: "the b2b enrichment tools; billed per lookup" },
   { match: "hist.databento.com", name: "databento", env: "BUDGET_DATABENTO_CALLS", dflt: 3000,
     why: "the equities tools plus the stock-quote warmer, which also holds its own daily ceiling" },
+  // Not a host: US cents the models billed for runs that then failed
+  // (noteFailedRunSpend). An alarm only, refuses nobody.
+  { match: null, name: "failed-runs", env: "BUDGET_FAILED_RUN_CENTS", dflt: 100, counts: "US cents, not calls",
+    why: "model spend on runs that then failed" },
 ];
 
 // A budget whose vendor is ALSO an indexed seller cannot be read off host
@@ -74,6 +78,15 @@ const budgetOf = (b) => {
 };
 
 const utcDay = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
+const failedRuns = { day: "", usd: 0 };
+/** Model spend on a run that failed: counted toward the day's alarm only. */
+export function noteFailedRunSpend(usd, now = Date.now()) {
+  if (!(Number.isFinite(usd) && usd > 0)) return;
+  if (failedRuns.day !== utcDay(now)) { failedRuns.day = utcDay(now); failedRuns.usd = 0; }
+  failedRuns.usd += usd;
+}
+// Whole cents: the shared day counter adds whole units.
+registerUpstreamCounter("failed-runs", () => (failedRuns.day === utcDay() ? Math.floor(failedRuns.usd * 100 + 1e-9) : 0));
 // This process's own count for one budget: the tool kit's registered counter,
 // else the egress meter's calls to hosts under the budget's suffix.
 function processCalls(b, hosts) {
@@ -170,7 +183,7 @@ export function upstreamBudgetStatus(report = null, now = Date.now()) {
     if (status === "elevated") worst = "elevated";
     // callsToday is the day's count (shared: across deploys and replicas);
     // processCallsToday is this process's own, since its restart.
-    out.upstreams[b.name] = { callsToday: calls, processCallsToday: processCount, shared, budget: budget || null, status, why: b.why, ...(own ? { counts: "tool calls only" } : {}) };
+    out.upstreams[b.name] = { callsToday: calls, processCallsToday: processCount, shared, budget: budget || null, status, why: b.why, ...(own ? { counts: b.counts || "tool calls only" } : {}) };
   }
   out.status = worst;
   out.sinceRestart = !anyShared;

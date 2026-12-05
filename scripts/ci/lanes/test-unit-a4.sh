@@ -58,7 +58,7 @@ t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (104 scripts, one process each)
+# @step 2: Offline suites (105 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Image to video: inputs, SSRF and pixel-bomb refusals, filter 422, parked resend (offline)
@@ -163,9 +163,11 @@ t node scripts/test-rh-fallback-confirm.js
 t node scripts/test-rh-boot-primary.js
 # Ink (eip155:57073) rail, graduated into RAILS: unconfigured without INK_FACILITATOR_URL (paywall intact); enabled, the 402 offers native USDC with the "USDC" v2 domain at the
 t node scripts/test-ink-rail.js
+# BNB Chain (eip155:56, 18-decimal tokens, BNB_RAIL): every base-unit conversion right at 18 decimals; off, named nowhere; on, PayAI alone settles one exact accept (offline + paid boots vs stubs)
+t node scripts/test-bnb-rail.js
 # Ink graduated: in RAILS right after Arc, /ink serves with the payTo's explorer link, and every surface (nav, strip, chain list, llms.txt, openapi, manifest, pricing, sitemap)
 t node scripts/test-ink-graduation.js
-# Every 402 fits with Ink graduated: worst routes project 300+ bytes under 16,200 total header bytes; a 402 exposes exactly the listed headers it carries; the MPP evm challenge
+# Every 402 fits with Ink graduated: worst routes project at or under 15,484 total header bytes; a 402 exposes exactly the listed headers it carries; the MPP evm challenge
 t node scripts/test-challenge-fit.js
 # Real HTTP clients (aiohttp, httpx, requests, undici, Go) read the full-rail 402 at their defaults; compact 402 lines <= 8,190; 16,200 head read (paid boot vs stubs)
 t node scripts/test-402-real-clients.js

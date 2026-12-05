@@ -183,6 +183,29 @@ for (const [id, want] of [["openai/gpt-6-luna", "openai"], ["gpt-transcribe", "o
   ok(out && out.us.results.length === 1 && !out.us.note && /stored unchanged/.test(out.hk.note || "") && !/re-remember/.test(out.hk.note), `recall in HK says what it left out and asks for nothing (${out ? out.hk.note : run.stderr.slice(-300)})`);
 }
 
+// ---- an answer kept when its settlement was cut short ------------------------------
+{
+  const express = (await import("express")).default;
+  const { createIdempotency } = await import("../src/idempotency.js");
+  const { createLocalIdempotencyStore } = await import("../src/idempotency-store.js");
+  const store = createLocalIdempotencyStore(), app = express();
+  let hidden = false, decided = 0;
+  app.use(express.json());
+  // The paywall's part: a 200 whose settlement was cut is answered 402.
+  app.use((req, res, next) => { const json = res.json.bind(res); res.json = (b) => { if (req.cut) { res.status(402); req.__a402UnconfirmedAnswer = { body: { error: "unconfirmed" }, receipt: null }; return json({ error: "unconfirmed" }); } return json(b); }; next(); });
+  app.use(createIdempotency({ isCatalogRoute: () => true, store, implicitReplay: () => true, withhold: (_req, b) => (hidden && b?.model ? { status: 403, body: { error: "provider_region" } } : null), onCappedResend: async () => { decided++; return { serve: true }; } }));
+  app.post("/api/x", (req, res) => { req.cut = true; req[Symbol.for("agent402.settleCapped")] = { network: "eip155:8453" }; res.json({ model: "openai/x", text: "kept" }); });
+  const srv = app.listen(0, "127.0.0.1");
+  await new Promise((r) => srv.once("listening", r));
+  const pay = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453" }, payload: { signature: "0x" + "11".repeat(65), authorization: { from: "0x" + "a1".repeat(20), to: "0x" + "b2".repeat(20), value: "1000", validAfter: "0", validBefore: "9999999999", nonce: "0x" + "c3".repeat(32) } } })).toString("base64");
+  const send = async () => { const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/x`, { method: "POST", headers: { "content-type": "application/json", "payment-signature": pay }, body: "{}" }); return [r.status, (await r.json()).text ?? null]; };
+  const first = await send(); await sleep(100);
+  hidden = true; const there = await send(), before = decided;
+  hidden = false; const here = await send();
+  same([first, there, before, here], [[402, null], [403, null], 0, [200, "kept"]], "a kept answer is withheld before its payment is read or its debt touched, and served once it may be");
+  srv.close(); store.stop();
+}
+
 // ---- our own replays carry the place, proven by this process's secret -----------
 {
   const { createAsyncJobs, LOOPBACK_HEADER } = await import("../src/async-jobs.js");
@@ -247,7 +270,7 @@ try {
   // Every model-backed tool either names the models it needs, or reaches
   // another company's model by itself (checked below or in its own kit).
   const wired = new Set(wireProviderRegions(listed.map((slug) => ({ slug }))));
-  const MOVES = new Set(["answer", "dub", "redact-chat", "summarize", "pdf-summarize", "loop-gate", "decide", "decide-execute", "v1-rerank", "v1-audio-speech", "v1-images", "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos", "image-animate", "tts", "tts-hd", "tts-lite", "v1-audio-transcriptions", "v1-audio-transcriptions-pro"]);
+  const MOVES = new Set(["answer", "dub", "redact-chat", "summarize", "second-opinion", "pdf-summarize", "loop-gate", "decide", "decide-execute", "v1-rerank", "v1-audio-speech", "v1-images", "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos", "image-animate", "tts", "tts-hd", "tts-lite", "v1-audio-transcriptions", "v1-audio-transcriptions-pro"]);
   const loose = listed.filter((s) => !wired.has(s) && !MOVES.has(s) && !/^skill-|-pack$/.test(s));
   ok(listed.length > 30 && loose.length === 0, `every listed model-backed tool is classified (${listed.length}; unclassified: ${loose.join(", ") || "none"})`);
 
@@ -275,6 +298,19 @@ try {
   {
     const hk = await buy({ method: "POST", path: "/api/summarize", body: { text: "x402 lets an agent pay for a request. ".repeat(20) } }, from("HK"));
     ok(summaryModel() === SUMMARY_MODEL && companyOfModel(SUMMARY_MODEL) === "openai" && hk.status === 200 && hk.model && companyOfModel(hk.model) === null, `summarize moves to another company's model in HK (${hk.status} ${hk.model})`);
+  }
+  // second-opinion asks several companies' models and leaves out the ones not served.
+  {
+    const so = { method: "POST", path: "/api/second-opinion", body: { question: "Should I sign a two-year lease?" } };
+    const combine = (j) => /^You combine/.test(j.messages?.[0]?.content);
+    rig.st.llmContent = (j) => (combine(j) ? "No.\nDISAGREEMENT: They agreed." : "stub reply");
+    const us = await buy(so, from("US")), hk = await buy(so, from("HK"));
+    ok(us.status === 200 && us.paid === 1 && us.json?.aiGenerated === true && new Set(us.all.map(companyOfModel)).size === 3, `second-opinion: a US call asks every company's model and settles (${us.status} ${us.all.join(", ")})`);
+    ok(hk.status === 200 && hk.paid === 1 && hk.all.length === 3 && hk.all.every((m) => companyOfModel(m) === null), `second-opinion: an HK call is answered by the rest and settles (${hk.status} ${hk.all.join(", ")})`);
+    rig.st.llmContent = (j) => (j.model === "openai/gpt-6-luna" ? "stub reply" : "");
+    const one = await buy(so, from("US"));
+    ok(one.status === 502 && one.paid === 0, `second-opinion: one reply only is an error and is not charged (${one.status}, ${one.paid} settled)`);
+    rig.st.llmContent = null;
   }
 
   // Only such a model can answer: refused before any payment, in the wire's words.
@@ -343,14 +379,7 @@ try {
     ok(!/in your location/.test(other), `the connector: another tool from ${country} answers as before`);
     await c.close();
   }
-  // Card and subscription doors: never sold there.
-  for (const [path, body] of [["/api/buy", { product: "dossier", input: "AAPL" }], ["/api/subscribe", { product: "fund-monitor", target: "x" }], ["/api/mpp/monitors/subscribe", { product: "fund-monitor", target: "x" }]]) {
-    const hk = await ask({ method: "POST", path, body }, from("HK")), us = await ask({ method: "POST", path, body }, from("US"));
-    ok(hk.status === 403 && /does not serve its models/.test(hk.text) && us.status !== 403, `${path}: a report is not sold in HK (${hk.status}; US ${us.status})`);
-  }
   {
-    const ipo = await ask({ method: "POST", path: "/api/subscribe", body: { product: "ipo-monitor", target: "all" } }, from("HK"));
-    ok(ipo.status !== 403, `a watch no such model writes is sold as before (${ipo.status})`);
     const view = await rig.operator("/__operator/provider-regions.json");
     const row = (l, country, company) => (l || []).find((x) => x.country === country && x.company === company)?.calls || 0;
     ok(row(view.refused, "HK", "openai") > 5 && row(view.refused, "MM", "anthropic") === 1 && row(view.rerouted, "HK", "openai") > 3 && !JSON.stringify(view.refused.concat(view.rerouted)).includes("US"), `refusals and reroutes are counted by country on the operator view (${JSON.stringify({ refused: view.refused, rerouted: view.rerouted })})`);
@@ -359,11 +388,13 @@ try {
   await rig.stop();
 
   // Settle first always on: what a refusal could otherwise settle, or run unpaid.
+  let sessionsMade = 0;
   const stripe = createServer((req, res) => {
     req.resume();
+    if (req.method === "POST" && req.url.endsWith("/checkout/sessions")) sessionsMade++;
     const id = /\/v1\/checkout\/sessions\/(cs_\w+)/.exec(req.url)?.[1];
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify(id ? { id, object: "checkout.session", mode: "payment", payment_status: "paid", payment_intent: "pi_1", amount_total: 200, currency: "usd", customer_details: { email: "a@example.com" }, metadata: { product: "research", input: "Which agent payment protocols are in use?" } } : { id: "re_1", object: "refund", status: "succeeded" }));
+    res.end(JSON.stringify(id ? { id, object: "checkout.session", mode: "payment", payment_status: "paid", payment_intent: "pi_1", amount_total: 200, currency: "usd", customer_details: { email: "a@example.com" }, metadata: { product: "research", input: "Which agent payment protocols are in use?" } } : { id: "cs_test_new", object: "checkout.session", url: "https://checkout.stripe.com/c/cs_test_new", status: "succeeded" }));
   });
   await new Promise((r) => stripe.listen(0, "127.0.0.1", r));
   await boot("provider-regions-first", { GATEWAY_SETTLE_FIRST: "always", CDN_SYNC_MAX_SECONDS: "600", STRIPE_SECRET_KEY: "sk_test_never_used", STRIPE_STUB_URL: `http://127.0.0.1:${stripe.address().port}` });
@@ -420,6 +451,21 @@ try {
     const a = await rig.send({ ...route, headers: from("HK") }, cred); await sleep(250);
     const b = await rig.send({ ...route, headers: from("HK") }, cred);
     ok(a.status === 200 && b.status === 200 && rig.outcomesOf(w).settled === 1, `token-count's paid answer is replayed in HK (${a.status}, ${b.status})`);
+  }
+  // Neither card door sells a report there, however the product is spelled.
+  for (const [path, product, field, value] of [["/api/buy", "dossier", "input", "AAPL"], ["/api/subscribe", "research-monitor", "target", "agent payments"]]) {
+    for (const spelled of [product, [product], [[product]]]) {
+      const made = sessionsMade;
+      const hk = await ask({ method: "POST", path, body: { product: spelled, [field]: value } }, from("HK"));
+      ok(hk.status === 403 && /does not serve its models/.test(hk.text) && sessionsMade === made, `${path}: ${JSON.stringify(spelled)} is not sold in HK (${hk.status} ${hk.text.slice(0, 120)})`);
+    }
+    const made = sessionsMade;
+    const us = await ask({ method: "POST", path, body: { product, [field]: value } }, from("US"));
+    ok(us.status === 200 && /checkout\.stripe\.com/.test(us.json?.url || "") && sessionsMade > made, `${path}: it is sold in the US as before (${us.status} ${us.text.slice(0, 120)})`);
+  }
+  {
+    const ipo = await ask({ method: "POST", path: "/api/subscribe", body: { product: "ipo-monitor", target: "all" } }, from("HK"));
+    ok(ipo.status === 200, `a watch no such model writes is sold there as before (${ipo.status} ${ipo.text.slice(0, 120)})`);
   }
   // A card report already sold is written whoever's poll starts it.
   {

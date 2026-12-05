@@ -29,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
 import { operatorRoutesOf } from "../src/operator-routes.js";
 import { serverSource } from "./lib/server-source.js";
+import { srcFiles as srcModules } from "./lib/src-files.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let passed = 0, failed = 0;
@@ -316,7 +317,7 @@ try {
   // are every handler that calls operatorView(req, res), read from the source.
   {
     const src = serverSource().split("\n");
-    const srcFiles = readdirSync(join(ROOT, "src")).filter((f) => f.endsWith(".js")).map((f) => readFileSync(join(ROOT, "src", f), "utf8"));
+    const srcFiles = srcModules().filter((f) => f.endsWith(".js")).map((f) => readFileSync(join(ROOT, "src", f), "utf8"));
     const routeConstant = (name) => {
       for (const text of srcFiles) { const m = new RegExp(`export const ${name} = "([^"]+)"`).exec(text); if (m) return m[1]; }
       return null;

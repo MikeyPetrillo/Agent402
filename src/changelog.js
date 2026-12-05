@@ -6,15 +6,19 @@ import { OFFER_SWEEP_FIRST_MS, OFFER_SWEEP_INTERVAL_MS } from "./mpp-subscriptio
 import { READBACK_FIRST_MS, READBACK_INTERVAL_MS, READBACK_PENDING_INTERVAL_MS } from "./card-refund-readback.js";
 import { DEFAULT_WITHHELD_USER_AGENT_PREFIXES, mppOfferGateEnabled } from "./mpp-offer-gate.js";
 import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
-import { creditsSalesEnabled, creditsConnectorOn } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn } from "./credits-sales.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
 import { offerSigningEnabled } from "./offer-signing.js";
+import { svmStructureMode } from "./svm-structure-check.js";
+import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
+import { coinAlertsEnabled } from "./coin-alert-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { heicDecodeEnabled } from "./heic-switch.js";
+import { bnbRailEnabled } from "./bnb-rail.js";
 import { mcpSkillsEnabled } from "./mcp-skills-switch.js";
 import { webBotAuthEnabled } from "./web-bot-auth.js";
 import { mppSubscriptionsEnabled } from "./mpp-subscriptions.js";
@@ -37,6 +41,9 @@ export const noLongerOffered = () => false;
 
 // A timer figure as an entry prints it, read from the module that runs it.
 const mins = (ms) => { const n = Math.round(ms / 60_000); return n === 1 ? "a minute" : `${n} minutes`; };
+
+// The Solana payment check entry: shown while this server refuses on it.
+const svmStructureRefuses = () => svmStructureMode() === "refuse";
 
 // The OUSD entry: shown while this server's Tempo challenges include OUSD
 // (src/mpp-offers.js reads the same list for its Visa CLI sentence).
@@ -73,6 +80,123 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
+    date: "2026-12-05",
+    title: "BNB Chain",
+    shownWhen: bnbRailEnabled,
+    items: [
+      "Payments: On a server that sets `BNB_RAIL=on` and names its token in `BNB_PAYMENT_TOKENS`, x402 payments are also accepted on BNB Chain.",
+      "Packages: agent402-mcp 0.20.1, agent402-model-provider 0.8.1 and the adapter packages read the token such a server offers.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Credits for personal use",
+    shownWhen: creditsPersonalUsOn,
+    items: ["Payments: On a server that sets `CREDITS_PERSONAL_US=on` while it sells credits, buyers in the US with a card issued there can buy credits for personal use."],
+  },
+  {
+    date: "2026-12-05",
+    title: "Weather page",
+    items: [
+      "Site: `/weather` shows what an agent can do with the weather tools, starting with ranking up to 50 sites by weather risk in one call.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Answers with their data",
+    items: [
+      "Tools: When a data source answers without its data, 40 tools, among them `weather-alerts`, `vehicle-recalls`, `wallet-balance` and `whois`, return an uncharged 502 instead of an empty or zero result.",
+      "Tools: `l2-gas-comparison` is not charged when no requested chain answers.",
+      "Tools: `weather-window` names the weather limit that ruled out the most daylight hours, not the night.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Long request paths",
+    items: ["Server: A request path longer than 4,096 characters is answered 414; the query string is not counted."],
+  },
+  {
+    date: "2026-12-05",
+    title: "Site crawl",
+    items: [
+      "Tools: `site-crawl` takes `sitemapFirst`: it then reads the pages the site's sitemap names before the ones the start page links to, within the same limits and at the same price.",
+      "Tools: The `site-crawl` description states the size limit the tool holds: 4 MB in all.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "A setting removed",
+    items: ["Server: The `DELIVERY_GUARANTEE` setting, off by default, is gone."],
+  },
+  {
+    date: "2026-12-05",
+    title: "Signed offers moved to the body",
+    shownWhen: offerSigningEnabled,
+    items: ["Payments: On a server that sets `OFFER_SIGNING_KEY`, the signed offer moved from the `Agent402-Offer` header, which is no longer sent, to `signedOffer` in the 402's JSON body."],
+  },
+  {
+    date: "2026-12-05",
+    title: "Verifier packages",
+    items: [
+      "Packages: agent402-client 0.13.2 and agent402-receipt-verify 0.1.3 read a signed offer from the 402's body in their examples.",
+      "Packages: agent402-receipt-verify 0.1.3 checks a whole spend report offline (`check-report`, `verifyReport`): every receipt, repeated calls, totals by day and by route, and what no receipt proves.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "A second signature on receipts",
+    shownWhen: postQuantumPublished,
+    items: [
+      "Payments: On a server that sets `RECEIPT_PQ_SIGNING_KEY`, the receipts it keeps carry a second, post-quantum signature (ML-DSA-65), which `POST /api/receipts/verify` answers beside its verdict. The receipt itself is unchanged.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Solana payment check",
+    shownWhen: svmStructureRefuses,
+    items: [
+      "Payments: On a server that sets `SVM_STRUCTURE_CHECK=refuse`, a Solana transaction that cannot pay the call is refused before it is sent for verification, and the answer says what is wrong with it.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Second opinion",
+    items: ["Tools: `second-opinion` asks several companies' AI models one question and returns one AI-generated answer that says where they disagreed."],
+  },
+  {
+    date: "2026-12-05",
+    title: "Second opinion from a chat app",
+    shownWhen: creditsConnectorOn,
+    items: ["MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, an app signed in at /mcp/credits sees `second.opinion` by name."],
+  },
+  {
+    date: "2026-12-05",
+    title: "Reusable media and a launch check",
+    items: [
+      "Tools: New: `licensed-media-search` finds photos and videos on Wikimedia Commons and returns each with its license, author and a credit line to paste.",
+      "Tools: New: `launch-check` reads a website before it goes live and answers ready true or false (null when a blocking check could not be made), with each check, what was found and how to fix it.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Coin price alerts",
+    shownWhen: coinAlertsEnabled,
+    items: ["Tools: On a server with its market data key (`COINGECKO_API_KEY`) set, `coin-alert` sends a signed POST to your URL when a coin's price crosses a level you set."],
+  },
+  {
+    date: "2026-12-05",
+    title: "Lightning refund claims",
+    shownWhen: lightningAnyEnabled,
+    items: [
+      "Payments: On a server with Lightning payments on, a refund claim also needs `offerProof`, a value from the buyer's own 402: the MPP challenge id, the x402 `extra.refundToken` or the L402 macaroon. The preimage alone claims nothing.",
+    ],
+  },
+  {
+    date: "2026-12-04",
+    title: "SQL guard",
+    items: ["Tools: `sql-guard` reads a statement with PostgreSQL's own parser, judges what would run, and blocks text that does not parse."],
+  },
+  {
     date: "2026-12-04",
     title: "Where an AI company does not serve",
     items: [
@@ -83,7 +207,7 @@ const ENTRIES = [
   {
     date: "2026-12-04",
     title: "Unusable outside answers",
-    shownWhen: deliveryGuaranteeOn,
+    shownWhen: () => false, // the setting is gone (2.26.0)
     items: [
       "Router: On a server with `DELIVERY_GUARANTEE=on`, a buyer is not charged when an outside seller was paid and its answer was empty, an error, a payment challenge, or held none of the promised fields. It applies within limits, and only to a seller whose earlier sales here earned enough to cover it. A Tempo transfer already sent is recorded as owed.",
     ],
@@ -3223,4 +3347,3 @@ ${ledgerFooterCompact()}`;
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd, extraCss: CHANGELOG_CSS, body });
 }
 import { ERC8004_AGENT_ID } from "./tools/a2a-card.js";
-import { deliveryGuaranteeOn } from "./delivery-guarantee.js";

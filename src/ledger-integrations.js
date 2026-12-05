@@ -72,13 +72,13 @@ export function ledgerIntegrationsPage(baseUrl) {
     ${codeBlock(`<span style="color:var(--on-panel-faint);"># pick your stack
 </span>npm install agent402-function-calling @x402/fetch @x402/core @x402/evm viem
 
-import { agent402Tools } from "agent402-function-calling";
+import { agent402Toolkit } from "agent402-function-calling";
 <span style="color:var(--on-panel-faint);">// web search, then a cited answer, paid per call from a wallet (payFetch: an @x402/fetch fetch)
-</span>const { tools, execute } = await agent402Tools({ slugs: ["search","answer"], freeOnly: false, fetch: payFetch });
+</span>const { tools, execute } = await agent402Toolkit({ slugs: ["search","answer"], freeOnly: false, fetch: payFetch });
 <span style="color:var(--on-panel-faint);">// pass tools to openai.chat.completions.create({ tools })
 // call execute(name, args) on each tool_call; the wallet pays underneath.</span>`, { html: true, wrap: true, style: "margin:0" })}
     <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:14px 0 10px;"><strong style="color:var(--ink);">No wallet yet?</strong> ${NO_WALLET_NOTE}</p>
-    ${codeBlock(`const { tools, execute } = await agent402Tools({ slugs: ["hash","markdown-to-html","text-stats"] });
+    ${codeBlock(`const { tools, execute } = await agent402Toolkit({ slugs: ["hash","markdown-to-html","text-stats"] });
 <span style="color:var(--on-panel-faint);">// no fetch: proof-of-work pays these underneath</span>`, { html: true, wrap: true, style: "margin:0" })}
     <p style="font-size:var(--fs-sm);line-height:1.6;color:var(--faint);margin:12px 0 0;max-width:76ch;">${esc(SHAPE_NOTE)}</p>
   </section>

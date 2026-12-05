@@ -124,6 +124,7 @@ import { recordSanctionsEvent } from "./sanctions-events.js";
 import { TEMPO_PATH_USD_ADDRESS, resolveTempoCurrency } from "./tempo-currencies.js";
 import { noteFundingReading } from "./funding-runway.js";
 import { windDownOn } from "./wind-down.js";
+import { assertReportSoldHere } from "./report-sale-region.js";
 
 // Tempo mainnet. Same constant mpp-tempo.js pins; a subscription authorization
 // commits to the chain id, so a mismatch is a rejected signature, not a
@@ -1650,6 +1651,7 @@ export function createMppSubscriptions({
     const p = canary && isCanaryProduct(product) ? CANARY_PRODUCT
       : Object.hasOwn(MONITOR_PRODUCTS, String(product)) ? MONITOR_PRODUCTS[product] : null;
     if (!p) { const e = new Error("Unknown monitor product"); e.statusCode = 400; throw e; }
+    assertReportSoldHere(p.slug);
     let t = String(target ?? "").trim();
     if (!t) { const e = new Error(`Please provide ${p.inputLabel}.`); e.statusCode = 400; throw e; }
     if (t.length > 200) { const e = new Error("Input is too long."); e.statusCode = 400; throw e; }
@@ -1876,6 +1878,10 @@ export function createMppSubscriptions({
         return { ...publicView(r.w.value), manageToken: manageToken(r.w.value.subId), replay: true };
       }
     }
+
+    // An offer minted elsewhere names its product itself, whatever the request
+    // says. (A first payment already settled was answered above.)
+    assertReportSoldHere(b.productDef.slug);
 
     // The payer screen, before anything is sent. A refused wallet gets the
     // per-call Tempo rail's answer; the offer's key is dropped at once, so the

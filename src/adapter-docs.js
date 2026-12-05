@@ -1,6 +1,6 @@
 import { repoUrl } from "./repo-link.js";
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
-import { INTEGRATIONS, ADAPTER_CONFIG } from "./integration-pages.js";
+import { INTEGRATIONS, adapterConfig } from "./integration-pages.js";
 
 // /docs/adapters is the docs section's index of the framework adapters. Each
 // adapter has one page, /integrations/<slug> (src/integration-pages.js):
@@ -29,7 +29,7 @@ export const ADAPTERS = BASE.map((a) => {
     walletExample: i.walletExample || null,
     noWalletExample: i.noWalletExample || null,
     worksWith: i.worksWith || [],
-    config: ADAPTER_CONFIG[i.shape] || [],
+    config: adapterConfig(i),
     href: `/integrations/${i.slug}`,
     github: repoUrl(`tree/main/${i.dir}`),
   };

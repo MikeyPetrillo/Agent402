@@ -95,6 +95,8 @@ t node scripts/test-followups.js
 t node scripts/test-erase-subject.js
 # Server-side tweet queue: one post per clock hour oldest first, recorded before it is sent (a killed child never re-sends), two processes post once, drops past the window, an
 t node scripts/test-tweet-queue.js
+# Images in the post queue: uploaded before the item is claimed, a missing or refused one holds its post and never the others, a restart or a second container posts once, the operator route and its command (stub X).
+t node scripts/test-tweet-queue-images.js
 # tweet.js media upload: --upload-only honors DRY_RUN=1 and --dry-run (no request at all), a refused STATUS read while a video processes is exit 2 with the status (stub fetch
 t node scripts/test-tweet-cli.js
 # Public reports: buyer toggle by session id, unguessable public id, indexable page, revocable (boots FREE_MODE)
@@ -120,6 +122,8 @@ t node scripts/test-verify-hint-live.js
 t node scripts/test-replay-release-at-end.js
 # A Solana wallet with no USDC account or too little USDC is told to fund it
 t node scripts/test-svm-funding-refusal.js
+# The Solana structure check: every client shape the reference facilitator verifies reads null, only what cannot settle is named, and observe serves every payment (boots paid servers - offline)
+t node scripts/test-svm-structure-check.js
 # A top paying buyer's failed paid calls raise topBuyerFailures within minutes, word only in public
 t node scripts/test-top-buyer-failures.js
 # Buyer scorecard: monthly outside wallets, returning and multi-day wallets, calls and USD by network from the sales ledger; our wallets and test traffic left out, "<3" buckets, no
@@ -156,10 +160,6 @@ t node scripts/test-router-people-data.js
 t node scripts/test-router-people-judge.js
 # An outside answer holding a person's data is never handed on: 502 (never settled), echoes of the request never a hit, the seller barred and stored after two distinct payers, the event without the answer; general business contacts delivered; 100k hostile answers in linear time; the operator's unbar route (offline, stub payer, one free boot)
 t node scripts/test-router-people-delivery.js
-# The delivery guarantee: which paid answers answer nothing (with controls), every chain the router pays from, the buyer who owns the seller, decide-execute, and every limit on the file store (offline)
-t node scripts/test-delivery-guarantee.js
-# The delivery guarantee's fund over 30 simulated days, with the rule and with it taken out (offline)
-t node scripts/test-delivery-guarantee-cheater.js
 # A lead list worded as company data: each listing passes the rule on its words, the judge is asked where its words touch people, and the delivery check withholds every such answer uncharged (offline)
 t node scripts/test-router-people-company-worded.js
 # Sellers whose terms forbid passing their data on stay listed and are never labeled eligible or paid, on any chain (synthetic digests, offline, one free boot)

@@ -240,7 +240,11 @@ export const WEATHER_PLAN_TOOLS = [
       const { windows, blockers } = findWindows(hourly, limits, minHours, from);
       const ranked = windows.map((w) => describeWindow(hourly, w)).sort((a, b) => b.hours - a.hours || (a.start < b.start ? -1 : 1));
       const blocked = Object.values(blockers).reduce((a, b) => a + b, 0);
-      const top = Object.entries(blockers).sort((a, b) => b[1] - a[1])[0];
+      // Night rules out half of every day, so it is the reason only when
+      // daylight alone is too short for the plan.
+      const daylight = () => findWindows(hourly, { ...limits, maxPrecipProbability: 100, maxPrecipitation: null, maxWind: null, maxGusts: null, tempMin: null, tempMax: null }, minHours, from).windows.length > 0;
+      const rank = Object.entries(blockers).sort((a, b) => b[1] - a[1]);
+      const top = (limits.daylightOnly && blockers.daylightOnly && !ranked.length && daylight() ? rank.find(([name]) => name !== "daylightOnly") : null) || rank[0];
       return {
         ...locationFields(loc), timezone, days, minHours, limits,
         units: { temperature: tempUnit === "fahrenheit" ? "°F" : "°C", wind: tempUnit === "fahrenheit" ? "mph" : "km/h", precipitation: "mm" },
@@ -248,7 +252,7 @@ export const WEATHER_PLAN_TOOLS = [
         windows: ranked.slice(0, MAX_WINDOWS),
         ...(ranked.length > MAX_WINDOWS ? { truncated: true, returned: MAX_WINDOWS } : {}),
         hoursSearched: hourly.time.length - from, hoursMeetingLimits: hourly.time.length - from - blocked,
-        ...(ranked.length ? {} : { noWindow: { reason: top ? `No stretch of ${minHours} consecutive hours meets every limit; ${top[0]} ruled out the most hours.` : "The forecast holds no hours.", hoursRuledOutBy: blockers } }),
+        ...(ranked.length ? {} : { noWindow: { reason: top ? `No stretch of ${minHours} consecutive hours meets every limit; ${top[0]} ruled out the most ${limits.daylightOnly && top[0] !== "daylightOnly" ? "daylight " : ""}hours.` : "The forecast holds no hours.", hoursRuledOutBy: blockers } }),
         source: PLAN_SOURCE,
       };
     },

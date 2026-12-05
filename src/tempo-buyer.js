@@ -647,8 +647,6 @@ export async function payTempo(url, {
       receipt: { transaction: reference, network: TEMPO_CAIP2, wire: "mpp" },
       // The recipient the signed credential pays, for the caller's own records.
       paidTo: recipient,
-      // Recent payments into that wallet, as the proof above read them.
-      sellerInbound: Number(inbound),
     };
   } catch (err) {
     const e = err && typeof err === "object" ? err : bad(String(err), 502);

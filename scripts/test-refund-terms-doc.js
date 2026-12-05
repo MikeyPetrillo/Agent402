@@ -16,6 +16,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
 import { readFileSync } from "node:fs";
 import { familyOf, OUTBOUND_PROOF_FAMILIES as RUN_PROVES } from "./refund-run.js";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -44,11 +45,11 @@ const sale = D.refundTermsFullDocument("https://a.example");
 delete process.env.CREDITS_SALES;
 ok(sale.rules.credits.onSale === true && sale.rules.credits.refundOnRequest?.url === "https://a.example/api/credits/refund" && sale.rules.credits.refundOnRequest.method === "POST" && !("note" in sale.rules.credits), "CREDITS_SALES on: the refund route is offered");
 {
-  const server = src("src/server.js");
+  const server = serverSource();
   const at = server.indexOf('app.post("/api/credits/refund"');
   ok(at > 0 && /if \(!creditsHoldersServed\(\)\) return next\(\);/.test(server.slice(at, at + 200)) && /refundOnRequest: served/.test(src("src/refund-terms-doc.js")), "and the route answers while a key sold is served (on sale, or winding down), the switch the document reads");
 }
-ok(doc.rules.credits.debitedOnlyOnFinal200 === true && /debited only on a 200/.test(src("src/server.js")), "credits: debited only on a final 200, as the pricing surface says");
+ok(doc.rules.credits.debitedOnlyOnFinal200 === true && /debited only on a 200/.test(serverSource()), "credits: debited only on a final 200, as the pricing surface says");
 
 // ---- families, held to the refund run's own constants ----
 {
@@ -104,7 +105,7 @@ ok(JSON.stringify(doc.clauses) === JSON.stringify(refundClauses({ gatewayBatched
   D.resetRefundTermsCache();
   const a = D.refundTermsFullDocumentCached("https://a.example", { now: t0 });
   ok(D.refundTermsFullDocumentCached("https://a.example", { now: t0 + D.REFUND_TERMS_CACHE_MS - 1 }) === a && D.refundTermsFullDocumentCached("https://a.example", { now: t0 + D.REFUND_TERMS_CACHE_MS }) !== a, "cached for one window, rebuilt after it");
-  const server = src("src/server.js");
+  const server = serverSource();
   const listen = server.slice(server.indexOf("const httpServer = app.listen("), server.indexOf("const httpServer = app.listen(") + 600);
   ok(/resetRefundTermsCache\(\)/.test(listen) && /app\.get\(REFUND_TERMS_PATH, /.test(server), "served under its path constant and dropped when the server listens");
   ok(/refundTerms: `\$\{BASE_URL\}\$\{REFUND_TERMS_PATH\}`/.test(server), "/api/pricing links it");
@@ -118,10 +119,10 @@ ok(conformanceDocument("https://a.example").refundTerms.perRail === `https://a.e
   const { REPEAT_HANGUP_REASONS } = await import("../scripts/refund-run.js");
   const note = doc.rules.hangupForgiveness.note;
   ok(REPEAT_HANGUP_REASONS.includes("payer budget") && REPEAT_HANGUP_REASONS.includes("global budget"), "control: the refund planner holds a disconnect past a forgiveness budget for review");
-  ok(/network: "credits",[\s\S]{0,200}tx: `credits-hangup:/.test(src("src/server.js")) && /repaid by hand\n\s+\/\/ \(re-credit the key\)/.test(src("src/server.js")), "control: a credits hang-up past the budget is booked to be re-credited to its key");
+  ok(/network: "credits",[\s\S]{0,200}tx: `credits-hangup:/.test(serverSource()) && /repaid by hand\n\s+\/\/ \(re-credit the key\)/.test(serverSource()), "control: a credits hang-up past the budget is booked to be re-credited to its key");
   // A card capture past the budget is booked on "stripe", which the refund
   // run holds as a network it has no sender for: it is repaid by hand.
-  ok(/network: req\.tempoSettled \? "tempo" : "stripe"/.test(src("src/server.js")) && !/stripe/.test(String(src("scripts/refund-run.js").match(/function familyOf[\s\S]{0,600}?\n\}/)?.[0] || "stripe")), "control: a card capture past the budget is booked on the stripe network, which the refund run has no sender for");
+  ok(/network: req\.tempoSettled \? "tempo" : "stripe"/.test(serverSource()) && !/stripe/.test(String(src("scripts/refund-run.js").match(/function familyOf[\s\S]{0,600}?\n\}/)?.[0] || "stripe")), "control: a card capture past the budget is booked on the stripe network, which the refund run has no sender for");
   ok(/past the budget the charge stands and the undelivered answer is recorded as owed and reviewed before it is repaid: after on-chain proof, or, for a card capture or a credits debit, by hand \(a refund to the card, or re-crediting the key\)\./.test(note), `the hang-up note says a disconnect past the budget is reviewed, and how a card capture or a credits debit is repaid ("${note.slice(0, 160)}...")`);
 }
 ok(src("src/well-known-store.js").includes('"agent402-refund-terms.json"'), "the well-known store refuses an entry that would shadow it");

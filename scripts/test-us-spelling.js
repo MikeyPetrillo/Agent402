@@ -14,6 +14,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { walk } from "./lib/shipped-files.js";
+import { srcFiles } from "./lib/src-files.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -79,7 +80,7 @@ const manifests = [
 // connector's instructions: comment lines are skipped, every other line is read.
 const pageModules = [...new Set([
   ...["terms.js", "privacy.js", "company.js", "guides.js", "pages.js", "seo.js", "mcp-http.js", "ledger-home.js", "what-is-mpp.js", "what-is-x402.js"].map((f) => join(ROOT, "src", f)),
-  ...readdirSync(join(ROOT, "src")).filter((f) => f.endsWith("-page.js")).map((f) => join(ROOT, "src", f)),
+  ...srcFiles().filter((f) => f.endsWith("-page.js")).map((f) => join(ROOT, "src", f)),
 ])];
 // Tool kits: only the description a buyer reads in the catalog, the 402 and
 // the MCP listing.

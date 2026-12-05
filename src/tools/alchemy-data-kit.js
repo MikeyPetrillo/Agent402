@@ -54,7 +54,9 @@
 // Covered by scripts/test-alchemy-data-kit.js (offline, stubbed fetch; live
 // examples opt-in via ALCHEMY_LIVE_TEST=1).
 
+import { relaysStrangersText } from "./provenance.js";
 import { redactSecrets } from "./redact.js";
+import { isKind, sourceField, sourceFieldMissing } from "./source-field.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { takeHardCap, releaseHardCap, releaseHardCapRefused, hardCapError, neverReachedUpstream } from "../upstream-hard-caps.js";
 import { currentDispatchCaller } from "../dispatch-caller.js";
@@ -301,7 +303,7 @@ async function rpc(network, method, params) {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   }, { step: method });
   if (data?.error) throw rpcError(data, network, method);
-  return data?.result;
+  return sourceField(data, "result", "any", `The chain node (${method})`);
 }
 
 /** One HTTP request carrying several JSON-RPC calls; results in call order. */
@@ -318,7 +320,7 @@ async function rpcBatch(network, calls) {
     const d = byId.get(idx + 1);
     if (!d) throw bad("Chain data upstream returned an incomplete batch response", 502);
     if (d.error) throw rpcError(d, network, c.method);
-    return d.result;
+    return sourceField(d, "result", "any", `The chain node (${c.method})`);
   });
 }
 
@@ -564,7 +566,7 @@ export const ALCHEMY_DATA_TOOLS = [
       if (pageKey) params.pageKey = pageKey;
 
       const result = await rpc(network, "alchemy_getAssetTransfers", [params]);
-      const rows = Array.isArray(result?.transfers) ? result.transfers : [];
+      const rows = sourceField(result, "transfers", "list", "The transfer history source");
       const transfers = rows.map((t) => {
         const rawHex = t?.rawContract?.value;
         const decimals = hexToNumber(t?.rawContract?.decimal);
@@ -643,7 +645,7 @@ export const ALCHEMY_DATA_TOOLS = [
       const contracts = takeAddressList(i.contracts, "contracts", BALANCES_MAX_CONTRACTS);
       if (!contracts.length) throw bad(`"contracts" must list 1-${BALANCES_MAX_CONTRACTS} ERC-20 contract addresses`);
       const result = await rpc(network, "alchemy_getTokenBalances", [address, contracts]);
-      const rows = Array.isArray(result?.tokenBalances) ? result.tokenBalances : [];
+      const rows = sourceField(result, "tokenBalances", "list", "The token balance source");
       const byContract = new Map(rows.map((r) => [String(r?.contractAddress ?? "").toLowerCase(), r]));
       const metas = await metadataFor(network, contracts);
       const tokens = contracts.map((c) => {
@@ -703,10 +705,17 @@ export const ALCHEMY_DATA_TOOLS = [
       const spender = takeAddress(i.spender, "spender");
       const network = pickNetwork(i.network);
       const result = await rpc(network, "alchemy_getTokenAllowance", [{ contract, owner, spender }]);
+      // No value read back: not a token when the address has no decimals
+      // either; a token whose allowance is missing is the source's failure.
+      if (!isKind(result, "value") || ["", "0x"].includes(String(result).trim().toLowerCase())) {
+        const m = await tokenMetadata(network, contract);
+        if (m.unavailable || m.decimals !== null) throw sourceFieldMissing("The allowance source", "allowance");
+        throw bad(`"contract" ${contract} is not an ERC-20 token contract on ${network.name}: it answers no allowance and no decimals. Check the address and the network.`, 422);
+      }
       let rawBig;
       try {
-        const s = typeof result === "string" ? result.trim() : String(result ?? "0");
-        rawBig = /^0x/i.test(s) ? BigInt(s) : BigInt(s || "0");
+        const s = String(result).trim();
+        rawBig = BigInt(s);
       } catch { throw bad("Chain data upstream returned a malformed allowance", 502); }
       const meta = await tokenMetadata(network, contract);
       const raw = rawBig.toString(10);
@@ -1115,6 +1124,9 @@ export const __test = {
 // series it reads (src/resale-terms.js "computed"). It carries no clearance
 // for resale through a third party.
 markResaleComputed(ALCHEMY_DATA_TOOLS, ["token-price-history"]);
+
+// A token's name and symbol are its maker's own words.
+relaysStrangersText(ALCHEMY_DATA_TOOLS);
 
 // Every handler runs under one budget (src/upstream-deadline.js).
 underBudgetAll(ALCHEMY_DATA_TOOLS, PAYMENT_WINDOW_BUDGET_MS);

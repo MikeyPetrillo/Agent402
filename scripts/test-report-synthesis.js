@@ -65,7 +65,9 @@ for (const [slug, t] of Object.entries(REPORT_TIERS)) {
 const SRC = new URL("../src/", import.meta.url);
 const tiersSrc = readFileSync(new URL("report-tiers.js", SRC), "utf8");
 const registryKits = [...tiersSrc.matchAll(/import \{ ([^}]+) \} from "\.\/tools\/([a-z0-9-]+)\.js"/g)].map((m) => m[2]);
-const helperKits = readdirSync(new URL("tools/", SRC)).filter((f) => f.endsWith(".js") && /report-synthesis\.js|synthMaxTokens/.test(readFileSync(new URL(`tools/${f}`, SRC), "utf8"))).map((f) => f.replace(/\.js$/, ""));
+// Not reports: launch-check runs no model, second-opinion writes a short answer.
+const NOT_REPORTS = new Set(["launch-check-kit.js", "second-opinion-kit.js"]);
+const helperKits = readdirSync(new URL("tools/", SRC)).filter((f) => f.endsWith(".js") && !NOT_REPORTS.has(f) && /report-synthesis\.js|synthMaxTokens/.test(readFileSync(new URL(`tools/${f}`, SRC), "utf8"))).map((f) => f.replace(/\.js$/, ""));
 ok(registryKits.length >= 11 && helperKits.every((k) => registryKits.includes(k)), `every kit with a synthesis cap is in the report-tier registry (${helperKits.filter((k) => !registryKits.includes(k)).join(", ") || "all"})`);
 const NON_SYNTH = new Set(["GROUND", "M.ground", "M.plan"]);
 for (const kit of registryKits) {

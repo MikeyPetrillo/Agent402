@@ -246,7 +246,7 @@ export async function openMeteoJson(api, path, params, env = process.env) {
   if (kept !== null) return JSON.parse(kept);
   let html;
   try {
-    ({ html } = await retryTransient(() => safeFetch(req.url, { maxBytes: 2 * 1024 * 1024, ownUpstream: true, errorBodyMaxBytes: req.keyed ? 2048 : 0 })));
+    ({ html } = await retryTransient(() => safeFetch(req.url, { maxBytes: 2 * 1024 * 1024, ownUpstream: true, errorBodyMaxBytes: 2048 })));
   } catch (err) {
     throw openMeteoFailure(err, req);
   }

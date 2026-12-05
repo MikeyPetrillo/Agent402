@@ -11,7 +11,8 @@
 //   Local devs and special verification runs can still set BRAVE_LIVE_TEST=1
 //   alongside BRAVE_API_KEY to exercise the real integration.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { SEARCH_TOOLS, cleanSnippet } from "../src/tools/search.js";
+import { SEARCH_TOOLS, answerUsageReport, cleanSnippet } from "../src/tools/search.js";
+import { waitUntil } from "./lib/wait-until.js";
 
 const h = (slug) => SEARCH_TOOLS.find((t) => t.slug === slug).handler;
 let assertFail = 0, liveOk = 0, liveErr = 0;
@@ -111,6 +112,23 @@ for (const [slug, args, label] of [
     globalThis.fetch = sse('data: {"choices":[{"delta":{"content":"x402 is a payment protocol."}}]}\ndata: [DONE]\n');
     const a = await h("answer")({ q: "what is x402" });
     ok(a.answer === "x402 is a payment protocol.", "answer: a complete stream still answers");
+
+    // The upstream's own usage tag: metered privately, never in the answer (made-up figures).
+    const usage = (total) => `<usage>${JSON.stringify({ "X-Request-Tokens-In": 10, "X-Request-Total-Cost": total })}</usage>`;
+    const say = (text) => sse(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\ndata: [DONE]\n`);
+    const settled = async (n) => { await waitUntil(() => answerUsageReport().calls >= n); return answerUsageReport(); };
+    ok(answerUsageReport().calls === 0 && answerUsageReport().averageUsd === null, "answer usage: an answer with no usage tag records nothing");
+    globalThis.fetch = say(`first.${usage(1)}${usage(2)}`);
+    const u1 = await h("answer")({ q: "what is x402" });
+    ok(u1.answer === "first." && !/usage|cost/i.test(JSON.stringify(u1)), "answer usage: the tag never reaches the caller");
+    await settled(1);
+    globalThis.fetch = say(`second.${usage(4)}`);
+    await h("answer")({ q: "what is x402" });
+    const rep = await settled(2);
+    ok(rep.calls === 2 && rep.averageUsd === 3 && rep.daily.length >= 1, `answer usage: each call's last total is kept and averaged (${JSON.stringify(rep)})`);
+    for (const bad of ["<usage>{not json</usage>", "<usage>", usage("x")]) { globalThis.fetch = say(`ok.${bad}`); await h("answer")({ q: "what is x402" }); }
+    await new Promise((r) => setTimeout(r, 50));
+    ok(answerUsageReport().calls === 2, "answer usage: a tag that does not parse, or names no figure, records nothing and the call is answered");
   } finally {
     globalThis.fetch = realFetch;
     if (realKey === undefined) delete process.env.BRAVE_API_KEY; else process.env.BRAVE_API_KEY = realKey;

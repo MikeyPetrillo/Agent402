@@ -15,6 +15,7 @@ import { upstreamFetch, bodyUnderDeadline, attributed, ATTRIBUTION, KIND } from 
 import { notChargedHere } from "./not-charged.js";
 import { vendorRate } from "./upstream-costs.js";
 import { assertModelHere } from "./provider-regions.js";
+import { refuseOffGoogleCloud } from "./google-cloud-only.js";
 
 export const DECISION_ONE_MODEL = "microsoft/microsoft-decision-1";
 // Its successor on the same wire. The Decision-1 leg is sent to it only while
@@ -119,6 +120,7 @@ const fail = (msg, statusCode, mayBeBilled = false) => {
  *  body is never relayed: it can echo the caller's own state back. */
 export async function askDecisionOne(body, { fetchImpl = fetch, timeoutMs = TIMEOUT_MS, apiKey = keyOf(), model = decisionOneModel() } = {}) {
   assertModelHere(model);
+  refuseOffGoogleCloud(model); // Google Cloud does not serve the Gemini decisions model
   const label = labelOf(model);
   if (!openRouterDecisionsEnabled(model, apiKey)) throw fail(`${label} is not configured on this server.`, 503);
   const payload = decisionsPayload(body, model);

@@ -4,7 +4,7 @@
 // inside its window, an unknown key id is refused, the answer and request
 // digests are checked, and a refresh that changes a pinned key is refused.
 import { generateKeyPairSync, sign } from "node:crypto";
-import { pinKeys, refreshPin, verifyReceipt, requestDigest, responseDigest, cli, fetchAndPin, verifyOffer, acceptDigest, DEFAULT_OFFER_KEYS_URL, OFFER_REASONS } from "./index.js";
+import { pinKeys, refreshPin, verifyReceipt, requestDigest, responseDigest, cli, fetchAndPin, verifyOffer, acceptDigest, DEFAULT_OFFER_KEYS_URL, OFFER_REASONS, verifyReport, REPORT_REASONS } from "./index.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -114,6 +114,53 @@ ok(code === 0 && /check <receipt>/.test(lines.join("")), "--help prints the usag
   Date.now = realNow;
   rmSync(dir, { recursive: true, force: true });
   ok(ocode === 0 && JSON.parse(olines.join("")).valid === true, "check-offer verifies an offer against a pinned offer key file");
+}
+// A whole spend report: each call against its receipt, the sums, the pages.
+{
+  const W = "0xaaaa00000000000000000000000000000000000a";
+  const D1 = "2026-11-20T10:00:00.000Z", D2 = "2026-11-21T10:00:00.000Z";
+  const call = (n, at, usd, over = {}) => {
+    const rec = { ...record(at), id: `r${n}`, payer: W, settlement: `0x${n}`, priceUsd: String(usd), ...over };
+    return { at, slug: rec.slug, route: `${rec.method} ${rec.path}`, priceUsd: usd, quotedUsd: null, rail: rec.rail, network: "base", settlement: rec.settlement, requestSha256: rec.requestSha256, responseSha256: rec.responseSha256, receiptId: rec.id, receipt: mint(CUR, "cur", rec) };
+  };
+  const bare = (row) => ({ ...row, route: null, receipt: null, receiptId: null });
+  const grouped = (rows, key, of) => [...new Set(rows.map(of))].sort().map((k) => { const g = rows.filter((x) => of(x) === k); return { [key]: k, calls: g.length, usd: Number(g.reduce((t, x) => t + x.priceUsd, 0).toFixed(6)) }; });
+  const answerOf = (rows, { all = rows, after = null, wallet = W, refunds = { count: 0 }, ...over } = {}) => {
+    const report = { document: "agent402-audit-report", version: 1, wallet, window: { from: "2026-11-01", to: "2026-11-30" }, page: { after }, totals: { calls: all.length, paidUsd: Number(all.reduce((t, x) => t + x.priceUsd, 0).toFixed(6)) }, byTool: grouped(all, "slug", (x) => x.slug), byDay: grouped(all, "day", (x) => x.at.slice(0, 10)), refunds, rows, ...over };
+    return { report, summaryReceipt: mint(CUR, "cur", { ...record(D2), id: "sum", slug: "audit-report", payer: W, rail: "audit-summary", settlement: null, priceUsd: null, responseSha256: responseDigest(JSON.stringify(report)) }) };
+  };
+  const check = (a) => verifyReport(a, { keys: pin });
+  const why = (v) => [...v.problems, ...v.unproven].map((p) => p.reason + (p.fields ? `:${p.fields}` : "")).join();
+  const rows = [call(1, D1, 0.001), call(2, D1, 0.0123), call(3, D2, 0.005, { slug: "uuid", path: "/api/uuid" })];
+  const full = answerOf(rows);
+  const v1 = check(full);
+  ok(v1.valid && v1.proven && v1.receipts.calls === 3 && v1.receipts.usd === 0.0183, `a report whose every call has its receipt is proven (${why(v1)})`);
+  ok(v1.byDay.map((d) => `${d.day} ${d.calls} ${d.provenUsd}`).join() === "2026-11-20 2 0.0133,2026-11-21 1 0.005" && v1.byRoute.map((d) => `${d.route} ${d.calls}`).join() === "POST /api/hash 2,POST /api/uuid 1", "totals by day and by route");
+  const open = check(answerOf([...rows, bare(call(4, D2, 0.02))], { refunds: { count: 1, owedUsd: 0, repaidUsd: 0.001 } }));
+  ok(open.valid && !open.proven && why(open) === "no_receipt,refunds" && open.receipts.usd === 0.0183 && open.given.usd === 0.0383, "a call with no receipt and the repayments are listed as unproven, the report stays valid");
+  const edited = JSON.parse(JSON.stringify(full)); edited.report.rows[0].priceUsd = 0.0001;
+  ok(!check(edited).valid && why(check(edited)).startsWith("report_changed,row_differs:priceUsd"), `a changed amount is refused twice: by the summary and by the call's receipt (${why(check(edited))})`);
+  const dropped = JSON.parse(JSON.stringify(full)); dropped.report.rows.pop();
+  ok(why(check(dropped)) === "report_changed,calls_not_given", "so is a dropped call");
+  ok(why(check(answerOf([rows[0], call(5, D1, 0.001, { payer: "0xbbbb00000000000000000000000000000000000b" })]))) === "row_differs:wallet", "another wallet's call is refused even in a signed report");
+  ok(why(check(answerOf([{ ...rows[0], receipt: rows[0].receipt.slice(0, -8) + "AAAAAAAA" }]))) === "receipt_invalid", "a receipt that does not verify is refused");
+  ok(why(check(answerOf([rows[0], rows[0]]))) === "call_repeated,calls_not_given" && check(answerOf([rows[0], rows[0]])).receipts.calls === 1, "a call listed twice counts once");
+  ok(why(check(answerOf(rows, { byDay: [{ day: "2026-11-20", calls: 3, usd: 0.0183 }] }))) === "totals_differ" && why(check(answerOf(rows, { all: rows.slice(1) }))) === "totals_differ", "totals that are not the sum of the calls are refused");
+  ok(why(check(answerOf([call(6, D1, 0.001, { payer: null, rail: "mpp-tempo" })]))) === "wallet_not_named" && why(check(answerOf([{ ...rows[0], at: "2026-11-25T10:00:00.000Z" }]))) === "row_differs:at", "a receipt naming no wallet proves no wallet's call, and one from another day is not the call's");
+  const p1 = answerOf(rows.slice(0, 2), { all: rows }), p2 = answerOf(rows.slice(2), { all: rows, after: "c1" });
+  ok(check([p1, p2]).proven && why(check(p1)) === "calls_not_given" && check(p1).unproven[0].usd === 0.005, "every page together is proven; one page alone names what the others hold");
+  ok(why(check([p1, p1, p2])) === "page_repeated" && why(check([p1, answerOf(rows.slice(2), { all: rows, after: "c1", window: { from: "2026-10-01" } })])) === "another_report,calls_not_given", "a page given twice or from another report is refused");
+  ok(why(check({ ...full, summaryReceipt: null })) === "not_signed" && why(check({ ...full, summaryReceipt: rows[0].receipt })) === "report_changed" && why(verifyReport(full, { keys: [{ kid: "zzz", x: OTHER.x }] })).startsWith("summary_invalid,receipt_invalid"), "an unsigned report, another receipt in the summary's place and unpinned keys are refused");
+  ok([null, 5, "x", {}, { report: {} }, { report: { document: "agent402-audit-report", totals: {}, rows: [null] } }].every((x) => why(check(x)) === "not_a_report") && !check([]).valid, "anything else is not a report");
+  const { writeFileSync: wf, mkdtempSync, rmSync } = await import("node:fs");
+  const dir = mkdtempSync((await import("node:os")).tmpdir() + "/rv-report-");
+  const run = async (...args) => { const o = []; const c = await cli(["check-report", ...args, "--keys", `${dir}/k.json`], { stdout: { write: (t) => o.push(t) }, stderr: { write: () => {} }, fetchImpl: () => { throw new Error("network"); } }); return [c, o.join("")]; };
+  wf(`${dir}/k.json`, JSON.stringify(pin));
+  for (const [n, a] of Object.entries({ p1, p2, edited })) wf(`${dir}/${n}.json`, JSON.stringify(a, null, 2));
+  const [c0, t0] = await run(`${dir}/p1.json`, `${dir}/p2.json`), [c3] = await run(`${dir}/p1.json`), [c1, t1] = await run("--json", `${dir}/edited.json`), [c2] = await run();
+  rmSync(dir, { recursive: true, force: true });
+  ok(`${c0}${c1}${c2}${c3}` === "0123" && /^PROVEN/.test(t0) && /2026-11-20: 2 calls, \$0\.0133/.test(t0) && JSON.parse(t1).valid === false, `check-report reads the saved pages offline and exits 0, 1, 2 or 3 (${c0}${c1}${c2}${c3})`);
+  ok(Object.keys(REPORT_REASONS).every((k) => REPORT_REASONS[k].endsWith(".")), "every report finding is worded");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

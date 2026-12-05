@@ -134,6 +134,16 @@ const hoursFrom = (day, n) => Array.from({ length: n }, (_, k) => `${isoDay(Date
   ok(un.returnLevels === null && un.outlook === "unrated" && /5 full years/.test(un.unrated) && un.peak.returnPeriodYears === null, "fewer than ten full years leaves the levels unrated and says so");
   reply = () => json([{ latitude: 0, longitude: 0, daily: { time: days, river_discharge_median: days.map(() => null) } }]);
   ok((await errOf(() => t.handler({ lat: 0, lon: -30 })))?.statusCode === 422, "no river cell in reach is a 422");
+  // The live replies for lat -82, lon 20: a list of points, then one point.
+  const offGrid = { latitude: null, longitude: null, generationtime_ms: 0.0189, utc_offset_seconds: 0, timezone: "GMT", timezone_abbreviation: "GMT" };
+  reply = (u) => json(u.searchParams.get("latitude").split(",").map((_, k) => (k ? { ...offGrid, location_id: k } : offGrid)));
+  const pole = await errOf(() => t.handler({ lat: -82, lon: 20 }));
+  ok(pole?.statusCode === 422 && /No river discharge.*or the poles/.test(pole.message), `points off the river grid are the same 422 (${pole?.statusCode})`);
+  reply = () => json({ error: true, reason: "No data is available for this location" }, 400);
+  const one = await errOf(() => t.handler({ lat: -82, lon: 21, snap: false }));
+  ok(one?.statusCode === 422 && /No river discharge/.test(one.message), `one point off the grid (the source's 400) is the same 422 (${one?.message})`);
+  reply = () => json([offGrid, { ...offGrid, latitude: -81.95, longitude: 20 }]);
+  ok((await errOf(() => t.handler({ lat: -82, lon: 22 })))?.statusCode === 502, "an entry that has a latitude and no data is still a 502");
   K._resetFloodCache();
   reply = (u) => (u.searchParams.get("start_date") ? json({ error: true, reason: "boom" }, 500) : json([cellAnswer(50.9, 6.9, 100)]));
   const e5 = await errOf(() => t.handler({ lat: 50.94, lon: 6.96, days: 5, snap: false }));

@@ -1336,6 +1336,14 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     const x = await run(mk([ROW]), task);
     ok(!x.e && paid.join() === ROW.url, `CONTROL "${task}": ${slug} is bought as before (${paid.join() || x.e?.message})`);
   }
+  // A pinned endpoint's task can carry the seller's own tool name: it asks for nothing.
+  {
+    const ROW = { ...PLAIN, seller: "https://data.example", slug: "flight_prices", name: "Average flight fares", url: "https://data.example/api/fares" };
+    paid = [];
+    let e = null;
+    try { await mk([ROW]).handler({ task: "get the latest (Average flight fares)", include: "external", target: ROW.url, params: {} }, { headers: {} }); } catch (err) { e = err; }
+    ok(e?.statusCode === 409 && paid.length === 0, `an exempting word in a pinned step's tool name lifts nothing (${e?.statusCode})`);
+  }
   // A listing named only by an identifier (camelCase, snake or kebab case) is the same listing.
   for (const [slug, name] of [["sendSms", "Messenger"], ["send_sms", "Messenger"], ["make-voice-call", "Dial"], ["notify", "sendPhysicalMail"], ["notify", "makeVoiceCall"]]) {
     const ID = { ...PLAIN, seller: "https://id.example", slug, name, url: `https://id.example/api/${slug}` };
@@ -1357,7 +1365,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     const { readFileSync } = await import("node:fs");
     const src = serverSource();
     const fn = src.slice(src.indexOf("async function resolveExternalSeller("), src.indexOf("async function diagnoseExternalSeller("));
-    const at = fn.indexOf("handOffFamilyOf(r)");
+    const at = fn.indexOf("if (handOffFamilyOf(r, request))");
     ok(at > 0 && at < fn.indexOf("judgeSellerOrder(task, candidates)") && at < fn.indexOf("probePublicUrl") && /gateDrops\.byReason\.hand_off_only/.test(fn), "the resolver drops hand-off listings before the judge and before any probe");
   }
 }

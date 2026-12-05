@@ -31,6 +31,7 @@
 - [[Seller Reputation|Seller-Reputation]]
 - [[x402 Leaderboard|x402-Leaderboard]]
 - [[LLM Gateway (OpenAI /v1)|LLM-Gateway]]
+- [[LLM Gateway Options|LLM-Gateway-Options]]
 - [[LLM Proxy Gateway|LLM-Proxy]]
 - [[Image Generation Gateway|Image-Gen]]
 - [[Text-to-Speech|TTS]]
@@ -62,6 +63,7 @@
 - [[Stellar Facilitator|Stellar-Facilitator]]
 - [[Glossary]]
 - [[Self-Hosting]]
+- [[Free Mode and Paid Mode|Paid-Mode]]
 - [[Configuration]] - every setting
 - [[Tempo (operator setup)|Tempo]]
 - [[Card Payments (operator setup)|Card-Payments]]
@@ -69,6 +71,8 @@
 - [[Upgrading]]
 - [[Contributing]]
 - [[API guide|API-Reference]]
+- [[Async Jobs|Async-Jobs]]
+- [[Inline Images|Inline-Images]]
 
 **[[FAQ]]**
 

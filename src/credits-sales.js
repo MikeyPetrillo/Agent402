@@ -1,13 +1,10 @@
 import { creditsGuards, creditsGuardsReady } from "./credits-guards.js";
-import { DORMANCY_YEARS } from "./refund-dormancy.js";
 import { windDownOn } from "./wind-down.js";
 
-// The sentence every surface that says credits never expire carries beside
-// it (scripts/test-credits-inactive-copy.js): a balance with no activity for
-// the dormancy rule's years is paid to the state's unclaimed property program
-// (src/credits.js remitDormant, src/refund-dormancy.js creditListedForReport).
-const YEARS_WORD = { 3: "three", 5: "five" };
-export const CREDITS_INACTIVE_SENTENCE = `A balance with no activity for ${YEARS_WORD[DORMANCY_YEARS] || DORMANCY_YEARS} years is paid to North Carolina's unclaimed property program, where the owner can claim it.`;
+// The sentence every surface that says credits never expire carries beside it
+// (scripts/test-credits-inactive-copy.js). The years and the state depend on
+// where the owner is, so it names neither.
+export const CREDITS_INACTIVE_SENTENCE = "A balance with no activity for several years may have to be paid to a state's unclaimed property program, where the owner can claim it.";
 
 // Whether prepaid card credits are on sale, in a leaf module so page renderers
 // can state it without importing server.js. Off unless CREDITS_SALES is set;
@@ -34,9 +31,24 @@ export const creditsSalesEnabled = () => creditsSalesSwitch() && creditsGuardsRe
  *  balance and asking for it back. Never a surface that sells. */
 export const creditsHoldersServed = () => creditsSalesSwitch() && creditsGuardsReady();
 
+// PERSONAL USE (US ONLY). Off unless CREDITS_PERSONAL_US=on, and then only
+// while credits are on sale. Off, every page, checkout and answer is the one a
+// build without it makes. A key keeps the use it was bought for either way
+// (src/credits.js buyerUseOf).
+export const creditsPersonalUsOn = () => creditsSalesEnabled() && String(process.env.CREDITS_PERSONAL_US || "").trim() === "on";
+/** Whether a checkout offers personal use: the switch, and a buyer the CDN places in the US (src/buyer-location.js). */
+export const personalUseOffered = (country) => creditsPersonalUsOn() && country === "US";
+/** What credits are sold for, as every page and checkout says it. */
+export const BUSINESS_USE = "for business and builder use";
+export const creditsUsePhrase = (personal = creditsPersonalUsOn()) => (personal ? `${BUSINESS_USE}, or for personal use in the US` : BUSINESS_USE);
+export const PERSONAL_USE_NOTE = "Personal use: you must be 18 or older and in the US, with a card issued there. A purchase billed outside the US, or paid with a card issued elsewhere, is refunded in full and issues no credits. AI answers can be wrong. Check important ones.";
+export const PERSONAL_US_ONLY = "Personal-use credits are sold only with a US billing address and a card issued in the US.";
+/** The /terms sentences, shown only while personal use is sold. */
+export const personalUseTerms = () => (creditsPersonalUsOn() ? ` <span id="credits-personal">Credits for personal use are sold to buyers in the United States, with a card issued there, who are 18 or older. A personal-use purchase billed to an address outside the United States, or paid with a card issued elsewhere, is refunded in full and issues no credits. For 30 days after a personal-use purchase you can ask for a full refund of the unused balance to the card that paid, and after that on the same <a href="#refunds">refund terms</a>. AI answers can be wrong. Check important ones.</span>` : "");
+
 // The terms version a credits checkout records (the date printed on /terms;
 // scripts/test-nc-sales-tax.js checks they match).
-export const TERMS_VERSION = "2026-12-04";
+export const TERMS_VERSION = "2026-12-05";
 
 // Hard ceilings in code: credits stay a small, closed-loop balance spent only
 // on our own services whatever the settings say. A setting may lower either

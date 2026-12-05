@@ -28,6 +28,7 @@ import { settleBeforeUpstream, settleBeforeUpstreamHolding, isSettleFirstRefusal
 import { hardCapHold } from "../upstream-hard-caps.js";
 import { notChargedHere } from "../not-charged.js";
 import { allowedModels, assertModelHere } from "../provider-regions.js";
+import { googleCloudOnly, refuseOffGoogleCloud } from "../google-cloud-only.js";
 import { upstreamUserId } from "./llm-gateway-kit.js";
 
 // FOUR MODELS, one answer shape. On /v1/judge TypeSafe's Jev answers first,
@@ -308,11 +309,12 @@ function checkJev(answers, body) {
  *  OpenAI's own API). Named Luna (and /v1/decisions): both Luna routes first. Named Jev: both Jev routes first. */
 const DEFAULT_ORDER = ["jev", "jev-openrouter", "decision-one", "gemini", "luna-openrouter", "luna"];
 function backends(body, lunaBytes) {
+  refuseOffGoogleCloud(body.model); // the buyer named a model this balance cannot reach
   const usable = {
     jev: jevEnabled(),
     "jev-openrouter": body.model !== "jev-preview" && jevOpenRouterOffered() && jevOpenRouterFits(openRouterBytes("jev-openrouter", body)),
     "decision-one": decisionOneOffered() && decisionOneFits(openRouterBytes("decision-one", body)),
-    gemini: geminiDecisionOffered() && geminiDecisionFits(openRouterBytes("gemini", body)),
+    gemini: !googleCloudOnly(GEMINI_DECISION_MODEL) && geminiDecisionOffered() && geminiDecisionFits(openRouterBytes("gemini", body)),
     "luna-openrouter": lunaOpenRouterOffered() && lunaFits(openRouterBytes("luna-openrouter", body)),
     luna: lunaEnabled() && lunaFits(lunaBytes),
   };

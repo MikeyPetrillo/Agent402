@@ -802,7 +802,8 @@ for (const readMs of [600, 450]) {
 
 // ---- the EVM chain table comes from the rails table ----
 {
-  const { EVM } = await import("../src/revenue-live.js");
+  // A gated rail's read-config waits in GATED_EVM and joins EVM when it is offered.
+  const live = await import("../src/revenue-live.js"), EVM = { ...live.GATED_EVM, ...live.EVM };
   const evmRails = [...RAILS, ...GATED_RAILS].filter((r) => Number.isInteger(r.chainId));
   ok(evmRails.length >= 8 && evmRails.every((r) => typeof CHAIN_BY_CAIP2[r.caip2] === "string"), `every EVM rail in the rails table has a chain key (${evmRails.length})`);
   const missing = evmRails.filter((r) => !EVM[CHAIN_BY_CAIP2[r.caip2]]?.token).map((r) => r.name);

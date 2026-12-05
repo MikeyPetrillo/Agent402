@@ -169,7 +169,7 @@ ok(dispatchEligibility({ local: true }).reason === "local_catalog" && dispatchEl
   const buyer = readFileSync(new URL("../src/x402-buyer.js", import.meta.url), "utf8");
   const pay = buyer.slice(buyer.indexOf("export async function payX402("));
   ok(pay.indexOf("usdcDomainVerdict(payable)") > -1 && pay.indexOf("usdcDomainVerdict(payable)") < pay.indexOf("reserveSpend(quotedAtomic)"), "payX402 checks the accept it is about to SIGN, before any budget is held or anything signed");
-  ok(/withDispatchFields\(r, \{ local: r\.seller === "self", rowLevel: true \}\)/.test(server), "/api/route rows are labelled with row-level price + template checks");
+  ok(/withDispatchFields\(r, \{ local: r\.seller === "self", rowLevel: true, request: q \}\)/.test(server), "/api/route rows are labelled with row-level price + template checks");
   // Security review 2026-09-02: the Solana SPL leaderboard attributes a payTo's
   // credits to every origin whose OWN manifest advertises that payTo (no
   // ownership check), and provenPayToMatches can only bind a BASE address - so

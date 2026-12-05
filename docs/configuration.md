@@ -13,11 +13,11 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1246 variables in 124 groups.
+1248 variables in 123 groups.
 
 ## Contents
 
-[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BAZAAR](#bazaar) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DELIVERY](#delivery) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EDGAR](#edgar) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LIGHTNING](#lightning) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MONITOR](#monitor) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [OFFER](#offer) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENAI](#openai) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [PAYAI](#payai) · [PAYMENT](#payment) · [PDF](#pdf) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
+[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BAZAAR](#bazaar) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EDGAR](#edgar) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LIGHTNING](#lightning) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MONITOR](#monitor) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [OFFER](#offer) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENAI](#openai) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [PAYAI](#payai) · [PAYMENT](#payment) · [PDF](#pdf) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
 
 ## AGENT402
 
@@ -206,6 +206,7 @@ holds it.
 | `BUDGET_BRAVE_CALLS` | Budget brave calls. |  | `src/upstream-budgets.js` |
 | `BUDGET_COINGECKO_CALLS` | Budget coingecko calls. |  | `src/upstream-budgets.js` |
 | `BUDGET_DATABENTO_CALLS` | Budget databento calls. |  | `src/upstream-budgets.js` |
+| `BUDGET_FAILED_RUN_CENTS` | US cents of model spend on failed runs in a UTC day past which `upstreamBudgets` reads elevated (an alarm only; 0 or off turns it off). |  | `src/upstream-budgets.js` |
 | `BUDGET_HUNTER_CALLS` | Budget hunter calls. |  | `src/upstream-budgets.js` |
 | `BUDGET_OPENAI_CALLS` | Budget openai calls. |  | `src/upstream-budgets.js` |
 
@@ -253,7 +254,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `COINGECKO_API_KEY` | Key for the crypto market data provider (a credential, set on the host). |  | `src/tools/coingecko-endpoint.js`, `src/tools/coingecko-rate.js` |
+| `COINGECKO_API_KEY` | Key for the crypto market data provider (a credential, set on the host). |  | `src/changelog.js`, `src/coin-alert-switch.js`, `src/tools/coingecko-endpoint.js` and 1 more |
 | `COINGECKO_API_TIER` | Plan tier of the crypto market data key (selects its host). |  | `src/tools/coingecko-endpoint.js` |
 | `COINGECKO_DAILY_MAX` | Coingecko daily maximum. | `300` | `src/tools/coingecko-rate.js` |
 | `COINGECKO_MAX_PER_MIN` | Coingecko maximum per minute. | `80` | `src/tools/coingecko-rate.js` |
@@ -301,6 +302,7 @@ holds it.
 | `CREDITS_HOLD_REFRESH_MAX_MS` | Credits hold refresh maximum, in milliseconds. |  | `src/credits.js` |
 | `CREDITS_INDEXES` | Prepaid credits table indexes built in the background; off leaves them to an operator. | `on` | `src/credits.js` |
 | `CREDITS_INDEX_DELAY_MS` | Delay before the prepaid credits index build starts after the store's first load, in milliseconds. | `60000` | `src/credits.js` |
+| `CREDITS_PERSONAL_US` | on opens personal-use credits keys to people in the US with a card issued there, while CREDITS_SALES is on; unset keeps keys to business and builder use. |  | `src/credits-sales.js` |
 | `CREDITS_SALES` | 1, true, on or yes turns prepaid credit sales on; unset keeps them off. |  | `src/credits-sales.js` |
 
 ## DATABENTO
@@ -345,20 +347,6 @@ holds it.
 | `DECISION_ONE_MAX_BODY_BYTES` | Decision one maximum body bytes. |  | `src/decision-one.js` |
 | `DECISION_ONE_SUCCESSOR` | Set to on to send the Decision-1 judgment leg to its successor model. Takes effect only while the cost table has the successor's own rate; otherwise, and by default, the current model serves. |  | `src/decision-one.js` |
 | `DECISION_ONE_URL` | Decision one URL. | `https://openrouter.ai/api/alpha/decisions` | `src/decision-one.js` |
-
-## DELIVERY
-
-| Variable | Purpose | Default | Read in |
-| --- | --- | --- | --- |
-| `DELIVERY_GUARANTEE` | on lets the router bear the price of an outside answer it paid for that was not usable, inside the limits below and out of what that seller's own sales earned. Any other value is off. |  | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_ANSWER_MAX_USD` | The highest seller price one unusable answer may cost this server, in USD; a dearer one is delivered and charged. | not listed | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_BUYER_DAY_USD` | The most the delivery guarantee bears for one buyer in any 24 hours, in USD. | not listed | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_DAY_USD` | The most the delivery guarantee bears for everyone together in any 24 hours, in USD. | not listed | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_FILE` | The delivery guarantee's record when there is no state database; with neither, nothing is borne. | `/data/delivery-guarantee.json` | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_HOLD_HOURS` | How long the router asks a seller last after its paid answers kept failing, in hours. | `24` | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_SELLER_DAY_USD` | The most the delivery guarantee bears for one seller's host in any 24 hours, in USD. | not listed | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_SELLER_FAILURES` | Unusable paid answers inside a week, from two buyers or more and outnumbering the usable ones, after which a seller is held (twice as many from one buyer). | `3` | `src/delivery-guarantee.js` |
-| `DELIVERY_GUARANTEE_WALLET_DAY_USD` | The most the delivery guarantee bears for one seller payout wallet in any 24 hours, in USD. | not listed | `src/delivery-guarantee.js` |
 
 ## DIRECT
 
@@ -560,7 +548,7 @@ holds it.
 | `HANGUP_FORGIVE_FILE` | Hangup forgive file path. |  | `src/hangup-forgiveness.js` |
 | `HANGUP_FORGIVE_GLOBAL_USD` | Hangup forgive global, in USD. |  | `src/hangup-forgiveness.js` |
 | `HANGUP_FORGIVE_KEY_USD` | Hangup forgive key (a credential, set on the host), in USD. |  | `src/hangup-forgiveness.js` |
-| `HANGUP_FORGIVE_SALT` | Hangup forgive salt. |  | `src/delivery-guarantee.js`, `src/discovery-refusals.js`, `src/hangup-forgiveness.js` and 2 more |
+| `HANGUP_FORGIVE_SALT` | Hangup forgive salt. |  | `src/discovery-refusals.js`, `src/hangup-forgiveness.js`, `src/request-timing.js` and 1 more |
 | `HANGUP_FORGIVE_WINDOW_MS` | Hangup forgive window, in milliseconds. | `86400000` | `src/hangup-forgiveness.js` |
 | `HANGUP_INFLIGHT_WINDOW_MS` | Hangup inflight window, in milliseconds. | `900000` | `src/hangup-forgiveness.js` |
 
@@ -810,7 +798,7 @@ holds it.
 | `MPP_RECONCILE_FILE` | MPP reconcile file path. | `/data/mpp-reconcile.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FIRST_DELAY_MS` | MPP reconcile first delay, in milliseconds. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_NON_PAYMENT_USD` | MPP reconcile non payment, in USD. |  | `src/mpp-reconcile.js` |
-| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/changelog.js`, `src/connector-pay.js`, `src/delivery-guarantee.js` and 16 more |
+| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/changelog.js`, `src/connector-pay.js`, `src/discovery-refusals.js` and 16 more |
 | `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` | Most spend one MPP session channel may hold accepted and not yet settled, in USD (default 2); a call past it settles first, and when that cannot land its 402 leaves the session offer out. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` | Most unsettled spend across every MPP session channel, in USD (default 50); at it no 402 offers a session. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_HOLD_STALE_SECONDS` | Age at which the sweep gives back an MPP session hold whose call recorded no outcome (a process that stopped mid-call), in seconds (default 600). |  | `src/mpp-sessions.js` |
@@ -863,7 +851,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `OFFER_RETIRED_KEYS` | Earlier offer public keys kept published after a rotation: JSON [{kid, x, validFrom, validUntil}], x the raw public key in base64url. |  | `src/offer-signing.js` |
-| `OFFER_SIGNING_KEY` | Turns signed offers on: a PKCS8 Ed25519 private key in PEM, the whole PEM base64-encoded as one line (the receipt key's format, a separate key). A 402 that carries PAYMENT-REQUIRED and has room in its headers then carries an Agent402-Offer header. Unset turns it off. Never printed. |  | `src/changelog.js`, `src/offer-signing.js` |
+| `OFFER_SIGNING_KEY` | Turns signed offers on: a PKCS8 Ed25519 private key in PEM, the whole PEM base64-encoded as one line (the receipt key's format, a separate key). A 402 that carries PAYMENT-REQUIRED then also carries the signed offer in its JSON body (`signedOffer`). Unset turns it off. Never printed. |  | `src/changelog.js`, `src/offer-signing.js` |
 | `OFFER_SIGNING_KEY_ID` | Key id the offer signature names (1-32 of A-Z a-z 0-9 . _ -); required with OFFER_SIGNING_KEY. |  | `src/offer-signing.js` |
 | `OFFER_SIGNING_KEY_VALID_FROM` | ISO time from which the current offer key is valid (rotation); unset means always. |  | `src/offer-signing.js` |
 | `OFFER_TTL_SECONDS` | Seconds a signed offer is valid for (60 to 3600; default 300); one is reused for half that, so a served offer always has at least half left. |  | `src/offer-signing.js` |
@@ -991,7 +979,7 @@ holds it.
 | `POW_DB_PATH` | Proof-of-work database path. |  | `src/pow.js` |
 | `POW_DIFFICULTY` | Proof-of-work difficulty in leading zero bits (8 to 28). |  | `src/pow.js` |
 | `POW_PG_REFRESH_MS` | Proof-of-work Postgres refresh, in milliseconds. |  | `src/pow.js` |
-| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). | `traffic` | `src/changelog.js`, `src/delivery-guarantee.js`, `src/discovery-refusals.js` and 13 more |
+| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). | `traffic` | `src/changelog.js`, `src/discovery-refusals.js`, `src/first-call-allowance.js` and 12 more |
 | `POW_TTL_SECONDS` | Proof-of-work lifetime, in seconds. |  | `src/pow.js` |
 
 ## PRICE
@@ -1000,7 +988,7 @@ holds it.
 | --- | --- | --- | --- |
 | `PRICE_MATCH_MAX_USD` | Price match maximum, in USD. | `25` | `src/leaderboard.js` |
 | `PRICE_WEBHOOKS_FILE` | File for price webhook registrations, the kept list prices and queued deliveries. | `/data/price-webhooks.json` | `src/price-webhooks.js` |
-| `PRICE_WEBHOOK_DELIVERIES` | Runtime switch for outbound price webhook deliveries (on; off: registrations and removals keep working and queued deliveries wait). |  | `src/price-webhooks.js` |
+| `PRICE_WEBHOOK_DELIVERIES` | Runtime switch for outbound price webhook and coin price alert deliveries (on; off: registrations and removals keep working and queued deliveries wait). |  | `src/price-webhooks.js` |
 | `PRICE_WEBHOOK_DELIVERY_INTERVAL_MS` | How often due price webhook deliveries are sent, in milliseconds. | `60000` | `src/price-webhooks.js` |
 | `PRICE_WEBHOOK_LIFETIME_DAYS` | How long a price webhook registration lasts, in days; registering the same URL again from the same payer renews it. | `90` | `src/changelog.js`, `src/price-webhooks.js` |
 | `PRICE_WEBHOOK_MAX` | Number of price webhook registrations from which a new one first removes those whose deliveries fail (default 6000); twice this number is the most the server keeps (about 32 MB in memory at the largest registration allowed). There a new one removes only failing subscriptions, never a working one, and when none is failing it is refused with 503 and Retry-After before its payment is settled. | `6000` | `src/price-webhooks.js` |
@@ -1051,6 +1039,10 @@ holds it.
 | `RECEIPT_FETCH_DAYS` | Days a streamed paid answer's signed receipt stays fetchable at /api/receipt/<token> (the token its head names). | `30` | `src/receipt-store.js` |
 | `RECEIPT_FETCH_MAX_ROWS` | Row bound of the streamed-receipt store; past it the oldest go first. | `500000` | `src/receipt-store.js` |
 | `RECEIPT_FETCH_MEMORY` | How many recent streamed receipts are also held in memory (served before a queued database write lands). | `2000` | `src/receipt-store.js` |
+| `RECEIPT_PQ_RETIRED_KEYS` | Optional JSON array of earlier ML-DSA-65 public keys still published: [{"kid","pub","validFrom","validUntil"}], pub the raw 1952-byte public key in base64url. |  | `src/receipt-post-quantum.js` |
+| `RECEIPT_PQ_SIGNING_KEY` | ML-DSA-65 private key (base64 of a PKCS8 PEM) that adds a second, post-quantum signature to the receipts this server keeps; unset leaves it off. POST /api/receipts/verify answers it; response headers do not carry it. |  | `src/changelog.js`, `src/receipt-post-quantum.js` |
+| `RECEIPT_PQ_SIGNING_KEY_ID` | Key id published with the post-quantum receipt key; required with RECEIPT_PQ_SIGNING_KEY. |  | `src/receipt-post-quantum.js` |
+| `RECEIPT_PQ_SIGNING_KEY_VALID_FROM` | Optional ISO date the post-quantum receipt key signs from (published as validFrom). |  | `src/receipt-post-quantum.js` |
 | `RECEIPT_RETIRED_KEYS` | Optional JSON array of earlier public keys still published: [{"kid","x","validFrom","validUntil"}], x the raw 32-byte public key in base64url. |  | `src/receipt-signing.js` |
 | `RECEIPT_SIGNING_KEY` | Ed25519 private key (base64 of a PKCS8 PEM) that signs paid-answer receipts; unset leaves receipts off. |  | `src/changelog.js`, `src/receipt-signing.js` |
 | `RECEIPT_SIGNING_KEY_ID` | Key id published with the receipt key; required with RECEIPT_SIGNING_KEY. |  | `src/receipt-signing.js` |
@@ -1524,6 +1516,7 @@ holds it.
 | `SVM_FUNDING_RETRY_AFTER_S` | Solana funding retry after, in seconds. | `300` | `src/svm-funding-refusal.js` |
 | `SVM_FUNDING_THROTTLE` | Solana funding throttle. |  | `src/svm-funding-refusal.js` |
 | `SVM_FUNDING_WINDOW_MS` | Solana funding window, in milliseconds. | `600000` | `src/svm-funding-refusal.js` |
+| `SVM_STRUCTURE_CHECK` | Reads a Solana payment's transaction before verify: `observe` counts the ones that cannot pay this route (operator view only), `refuse` also answers them 402. Unset or `off` reads nothing. |  | `src/svm-structure-check.js` |
 
 ## TEMPO
 
@@ -1550,7 +1543,7 @@ holds it.
 | `TEMPO_RELAY_VALIDATE_ATTEMPTS` | Tempo relay validate attempts. |  | `src/mpp-tempo.js` |
 | `TEMPO_RELAY_VALIDATE_TIMEOUT_MS` | Tempo relay validate timeout, in milliseconds. |  | `src/mpp-tempo.js` |
 | `TEMPO_RPC_URL` | Tempo RPC endpoint URL. | `https://rpc.tempo.xyz` | `src/inflight-cover.js`, `src/mpp-sessions.js`, `src/mpp-subscriptions.js` and 5 more |
-| `TEMPO_SESSION_OPERATOR_KEY` | Turns MPP session payments on: the key (0x-prefixed, 32 bytes, hex) of the operator every session channel names. It signs settlement and close transactions and pays their fees; settled money goes from the escrow to the Tempo receiving address, not to this key. It must not be the receiving address's key. Unset turns sessions off. Never printed. |  | `src/changelog.js`, `src/mpp-sessions.js` |
+| `TEMPO_SESSION_OPERATOR_KEY` | Turns MPP session payments on: the key (0x-prefixed, 32 bytes, hex) of the operator every session channel names. It signs settlement and close transactions and pays their fees; settled money goes from the escrow to the Tempo receiving address, not to this key. It must not be the receiving address's key. Unset turns sessions off. Never printed. |  | `src/changelog.js`, `src/mpp-sessions.js`, `src/privacy.js` |
 | `TEMPO_SUBSCRIPTION_FEE_PAYER_KEY` | Tempo subscription fee payer key (a credential, set on the host). |  | `src/mpp-subscriptions.js`, `src/tempo-charge-sponsor.js` |
 | `TEMPO_SUBSCRIPTION_FEE_PAYER_LOW_USD` | Tempo subscription fee payer low, in USD. | `0.25` | `src/mpp-subscriptions.js` |
 | `TEMPO_SUBSCRIPTION_RPC_TIMEOUT_MS` | Tempo subscription RPC endpoint timeout, in milliseconds. |  | `src/mpp-subscriptions.js` |
@@ -1749,6 +1742,8 @@ holds it.
 | `BING_WEBMASTER_API_KEY` | Bing webmaster API key (a credential, set on the host). |  | `src/search-data.js` |
 | `BLS_API_KEY` | U.S. Bureau of Labor Statistics Public Data API v2 registration key (a credential, set on the host). us-macro-series reads BLS series keyless (v1, 25 queries a day) without it, 500 a day with it; reads are cached by decade. |  | `src/tools/us-macro-series.js` |
 | `BLS_DAILY_MAX` | Lowers the BLS API queries this server makes a UTC day (never raises it past the keyless or keyed limit); the CI sweep server sets it to the per-run cap. |  | `src/tools/us-macro-series.js` |
+| `BNB_PAYMENT_TOKENS` | The dollar token offered on BNB Chain: u or usd1 (no default); read the issuer's terms first. |  | `src/bnb-rail.js`, `src/changelog.js` |
+| `BNB_RAIL` | on offers x402 exact payments on BNB Chain (eip155:56), once the facilitator that settles it lists the chain; any other value is off. |  | `src/bnb-rail.js`, `src/payments.js` |
 | `BRAVE_ANSWERS_API_KEY` | Brave answers API key (a credential, set on the host). |  | `src/tools/search.js` |
 | `BRAVE_API_KEY` | Key for the web search tools (a credential, set on the host). |  | `src/selfcheck.js`, `src/tools/llm-context-kit.js`, `src/tools/search.js` |
 | `BUYER_REFUSAL_WINDOW_MS` | Buyer refusal window, in milliseconds. |  | `src/tool-failure-monitor.js` |
@@ -1763,6 +1758,8 @@ holds it.
 | `CI` | Set by CI runners; while set, the index crawlers stay off unless their switch is on. |  | `src/crawl-switch.js` |
 | `COHORT_CALLS_PER_HOUR` | Cohort calls per hour. |  | `src/sales-ledger.js` |
 | `COHORT_TOOLS_PER_DAY` | Cohort tools per day. |  | `src/sales-ledger.js` |
+| `COIN_ALERTS` | off stops new coin price alerts (unlisted, free 503); alerts already kept are still checked. They are offered only while COINGECKO_API_KEY is set. |  | `src/coin-alert-switch.js` |
+| `COIN_ALERTS_FILE` | File for coin price alerts and their queued deliveries. | `/data/coin-alerts.json` | `src/coin-alerts.js` |
 | `COMPANY_POSTAL_ADDRESS` | Company postal address. |  | `src/email.js` |
 | `CONTRACTOR_REPORT` | on offers the federal contractor report (listed, sold by card and served); unset or any other value leaves it unlisted and unsold, and its route answers a free 503. |  | `src/contractor-report-switch.js` |
 | `CRYPTO_USER_AGENT` | Crypto user agent. |  | `src/tools/crypto-kit.js`, `src/tools/crypto-markets-kit.js` |
@@ -1795,7 +1792,7 @@ holds it.
 | `IDEM_INFLIGHT_MAX_MS` | Idem inflight maximum, in milliseconds. |  | `src/idempotency-store.js` |
 | `IDEM_TTL_MS` | Idem lifetime, in milliseconds. |  | `src/idempotency-store.js` |
 | `IMAGE_LINK_TIMEOUT_MS` | Image link timeout, in milliseconds. | `45000` | `src/tools/llm-images-fast-kit.js` |
-| `INDEXNOW_KEY` | Indexnow key (a credential, set on the host). |  | `src/server.js` |
+| `INDEXNOW_KEY` | Indexnow key (a credential, set on the host). |  | `src/server/text-surfaces.js` |
 | `JEV_DAILY_MAX_TOKENS` | Jev daily maximum tokens. |  | `src/tool-judge.js` |
 | `JEV_MODEL` | Jev model. | `jev-1.14.0` | `src/discovery-rerank.js`, `src/tool-judge.js`, `src/tools/judge-kit.js` and 1 more |
 | `JOB_NOTIFY` | Job-done notices (on, exactly; off by default): an async job or MCP task may name an optional https URL for one signed POST, and a job paid with a prepaid credits key may ask for one plain message to the email on that balance (no other address), when it ends (src/job-notify.js); either is held in memory until sent or the job expires. |  | `src/job-notify.js` |

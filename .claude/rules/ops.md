@@ -597,7 +597,10 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   `services/live/test.js`, `test-guard.js`.
 - **Robots:** `src/seo.js`; the private disallow list is repeated in every named-crawler group.
 - **X posting:** `announce.yml` / `scripts/tweet.js` (workflow dispatch only) and
-  `src/tweet-queue.js`; both sign through `src/x-oauth.js`. Tweet copy is never committed.
+  `src/tweet-queue.js`; both sign through `src/x-oauth.js` and upload images through
+  `src/x-media.js`. A queue item may name an image: `scripts/tweet-image.js` sends it to
+  `POST /__operator/tweet-images/:id` (`src/tweet-images.js`, the state store). Tweet copy and
+  images are never committed.
 - **Stripe card canary:** no workflow. A Link refresh token is single use and a CI job cannot
   write the rotated one back, so the supervised card buy runs from the operator's machine on the
   Link CLI's local session: `scripts/link-canary-local.sh` (flags `--probe-only`, `--route`,

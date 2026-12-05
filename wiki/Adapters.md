@@ -45,6 +45,8 @@ agent402Tools(opts?: {
 }>
 ```
 
+`agent402-function-calling` names this function `agent402Toolkit`; the other packages name it `agent402Tools`.
+
 With the default `freeOnly: true`, a wallet-only slug in `slugs` (such as `extract` or `render`) is filtered out, so list compute-payable tools there, or pass `freeOnly: false` with a paying `fetch`. A standalone `agent402Execute({ baseUrl, fetch })` is also exported if you built your tool list a different way and just want the payment-aware executor.
 
 **Meta tools** (`agent402-stream-tools`, `agent402-structured-tools`, `agent402-dev-kit-tools`, `agent402-runner-tools`) register four tools instead of one per slug: `agent402_find` (resolve a task to a catalog tool), `agent402_route` (the cross-seller router), `agent402_call` (call any tool by slug, paying underneath) and `agent402_about` (the service manifest). The model picks the slug at run time:
@@ -82,11 +84,11 @@ const payFetch = wrapFetchWithPayment(fetch, client);
 
 ```js
 import OpenAI from "openai";
-import { agent402Tools } from "agent402-function-calling";
+import { agent402Toolkit } from "agent402-function-calling";
 
 const openai = new OpenAI();
 // web search, then a cited answer: both paid per call through payFetch (above)
-const { tools, execute } = await agent402Tools({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
+const { tools, execute } = await agent402Toolkit({ slugs: ["search", "answer"], freeOnly: false, fetch: payFetch });
 
 const messages = [{ role: "user", content: "Search the web for x402 payment protocol adoption, then answer with citations: what is the x402 payment protocol?" }];
 for (let turn = 0; turn < 4; turn++) {
@@ -104,7 +106,7 @@ for (let turn = 0; turn < 4; turn++) {
 **No wallet yet?** The pure-CPU tools (hash, uuid, base64, markdown, JSON and more) run free with proof-of-work and no wallet:
 
 ```js
-const { tools, execute } = await agent402Tools({ slugs: ["hash", "uuid", "json-to-csv"] });   // freeOnly: true is the default
+const { tools, execute } = await agent402Toolkit({ slugs: ["hash", "uuid", "json-to-csv"] });   // freeOnly: true is the default
 ```
 
 Same `tools` array works for `assistants.create({ tools })` and `responses.create({ tools })`.
@@ -249,12 +251,12 @@ See also: [[Security Model]] · [[Getting Started]] · [[Paying with x402]] · [
 If you're already on one of the stacks in the table at the top of this page - OpenAI, Anthropic, the Vercel AI SDK, LangChain (JS or Python), LlamaIndex, Strands, Google ADK, or the OpenAI Agents SDK - skip the wiring: there's a drop-in package that turns the Agent402 catalog into native tool objects for your framework, with payment handled underneath (proof-of-work for free tools, x402+USDC when you pass an `@x402/fetch`).
 
 ```js
-// e.g. OpenAI - every adapter has the same surface.
+// e.g. OpenAI, whose function is agent402Toolkit (agent402Tools in the other packages).
 import OpenAI from "openai";
-import { agent402Tools } from "agent402-function-calling";
+import { agent402Toolkit } from "agent402-function-calling";
 
 const openai = new OpenAI();
-const { tools, execute } = await agent402Tools({ slugs: ["extract", "hash", "render"] });
+const { tools, execute } = await agent402Toolkit({ slugs: ["extract", "hash", "render"] });
 const res = await openai.chat.completions.create({ model: "gpt-6-luna", tools, messages: [...] });
 // when the model returns a tool call: await execute(call.function.name, JSON.parse(call.function.arguments));
 ```

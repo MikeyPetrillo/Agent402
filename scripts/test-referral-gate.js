@@ -1811,7 +1811,8 @@ try {
     // rebuild from the transaction input produces) with another call.
     ok(typeof gateMod.referralCallDigestOf === "function", "the gate exports the call digest a kept answer is bound to");
     const store = createReferralAnswerStore({ now: () => Date.now() + skew.ms });
-    const appC = await mount({}, { answers: store });
+    let hideKept = false;
+    const appC = await mount({}, { answers: store, answerWithheld: () => (hideKept ? { error: "provider_region" } : null) });
     const at = (path) => `${appC.url}${path}`;
     try {
       // (A) settled and delivered: another body, another query, another method -> 409, never the answer.
@@ -1833,6 +1834,12 @@ try {
       await quietLedger();
       ok(buyerAgain.status === 200 && buyerAgain.json?.echo === "VICTIM PRIVATE INPUT A" && buyerAgain.json.transaction === first.json.transaction && runs.echo === ran + 1 && settles() === settlesA && sales.filter((s) => s.tx === first.json.transaction).length === 1,
         `(A) the buyer's own re-send of the same call, from another address, is still served the kept answer with no second run or sale (${buyerAgain.status})`);
+      // A kept answer this request may not be handed (src/provider-regions.js): nothing is settled or closed for it.
+      hideKept = true;
+      const hidden = await send(at("/ref/echo"), { body: { text: "VICTIM PRIVATE INPUT A" }, headers: { "payment-signature": p.header, "x-test-ip": freshIp() } });
+      hideKept = false;
+      const shown = await send(at("/ref/echo"), { body: { text: "VICTIM PRIVATE INPUT A" }, headers: { "payment-signature": p.header, "x-test-ip": freshIp() } });
+      ok(hidden.status === 403 && !hidden.text.includes("VICTIM") && shown.status === 200 && shown.json?.echo === "VICTIM PRIVATE INPUT A" && settles() === settlesA, `(A) a kept answer withheld from a request is refused with nothing of it, and served once it may be (${hidden.status}, ${shown.status})`);
       ok(appC.gate.stats().resendOtherCall === refused.length, `(A) each refused re-send of another call is counted (${appC.gate.stats().resendOtherCall})`);
 
       // (B) settle in doubt: a re-send of another call is refused and leaves the entry the buyer's.
@@ -2906,7 +2913,7 @@ try {
     // (a retention count reads every row past its period, and says so).
     const src = readFileSync(fileURLToPath(new URL("../src/sales-ledger.js", import.meta.url)), "utf8");
     const statements = [...src.matchAll(/(?:db\.prepare\(|const [A-Z_]+ = )\s*(`[^`]*`|"[^"]*")/g)].map((m) => m[1]).filter((q) => /\bFROM sales\b/i.test(q) && /^SELECT\b/i.test(q.replace(/^[`"]\s*/, "")));
-    const unmarked = statements.filter((q) => !/PAYING_RAILS_SQL|COUNTED_RAILS_SQL|PUBLIC_RAIL_SQL|BUYER_RAILS_SQL|buyer-view|private-rail|retention-view|\bwire (?:IN|=)|rail IN \('card'|rail = 'card'|WINDOW_PAGE|SCORECARD_ROWS|MIN\(id\)|MAX\(id\)/.test(q));
+    const unmarked = statements.filter((q) => !/PAYING_RAILS_SQL|COUNTED_RAILS_SQL|PUBLIC_RAIL_SQL|BUYER_RAILS_SQL|buyer-view|private-rail|retention-view|\bwire (?:IN|=)|rail IN \('card(?:-prepaid', 'credits)?'|rail = 'card'|WINDOW_PAGE|SCORECARD_ROWS|MIN\(id\)|MAX\(id\)/.test(q));
     ok(statements.length >= 40 && unmarked.length === 0, `every SELECT on the sales table reads paying rails, the counted rails, a wire of its own, the public rails, or is a marked buyer or private-rail view (${statements.length} statements${unmarked.length ? `; unmarked: ${unmarked.map((q) => q.replace(/\s+/g, " ").slice(0, 90)).join(" | ")}` : ""})`);
     const pages = [...src.matchAll(/\$\{(WINDOW_PAGE|SCORECARD_ROWS)\}([^`]*)`/g)].filter((m) => m[1] === "WINDOW_PAGE" && !/PAYING_RAILS_SQL|COUNTED_RAILS_SQL|PUBLIC_RAIL_SQL/.test(m[2]));
     ok(pages.length === 0 && /SCORECARD_ROWS = `[^`]*COUNTED_RAILS_SQL/.test(src), "and every paged window read names its rails too");

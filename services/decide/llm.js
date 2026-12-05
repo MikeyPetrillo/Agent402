@@ -10,6 +10,7 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { heldToGoogleCloud } from "../../src/google-cloud-only.js";
 import { OPENROUTER_ATTRIBUTION } from "../../src/openrouter-attribution.js";
 import { adjacentFieldReader, judgeReadableName, judgeReadableText } from "../../src/listing-screen.js";
 
@@ -56,8 +57,8 @@ export function makeLlm({ apiKey = llmApiKey(), models = [], fetchImpl = fetch, 
         const res = await fetchImpl(URL_, {
           method: "POST",
           headers: { ...OPENROUTER_ATTRIBUTION, Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model, max_tokens: maxTokens, temperature: 0, user, response_format: { type: "json_object" },
-            messages: [{ role: "system", content: system }, { role: "user", content: userMsg }] }),
+          body: JSON.stringify(heldToGoogleCloud({ model, max_tokens: maxTokens, temperature: 0, user, response_format: { type: "json_object" },
+            messages: [{ role: "system", content: system }, { role: "user", content: userMsg }] })),
           signal: AbortSignal.timeout(remaining),
         });
         calls++;
