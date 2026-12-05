@@ -673,7 +673,12 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
      "the catalog derives modelBacked from the kits rather than a hand-kept slug list");
 
   const MODEL_UPSTREAM = /openrouter\.ai|api\.openai\.com|callOpenRouter|OPENROUTER_API_KEY|anthropic\.com\/v1\/messages/;
-  const kitFiles = files.filter((f) => f.startsWith("src/tools/") && MODEL_UPSTREAM.test(read(f) || ""));
+  // The skill runner names a model host only in a pack's declared upstreamHosts;
+  // whether a pack is model-backed is derived per pack from its steps
+  // (modelBackedPackSlugs, folded into MODEL_BACKED_SLUGS), checked below.
+  const PER_PACK = new Set(["src/tools/skill-runner.js"]);
+  const kitFiles = files.filter((f) => f.startsWith("src/tools/") && !PER_PACK.has(f) && MODEL_UPSTREAM.test(read(f) || ""));
+  ok(/modelBackedPackSlugs\(/.test(server), "skill packs' model-backed marks are derived from their steps (modelBackedPackSlugs in server.js)");
   ok(kitFiles.length >= 15, `found ${kitFiles.length} kits that reach a model upstream (a collapsed list must not pass)`);
 
   // `const NAME = [ ...A, ...B ];` in server.js, so one alias hop resolves -
