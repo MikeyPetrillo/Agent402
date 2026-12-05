@@ -42,7 +42,7 @@ A refused x402 proof answers 402 again with the scheme's reason in `error`; a re
 
 ## Clients
 
-`payInvoice(bolt11)` stands for your Lightning wallet: it pays the invoice and returns the payment's preimage, 64 lowercase hex characters. Each example pays one GET route priced at the floor.
+`payInvoice(bolt11)` stands for your Lightning wallet: it pays the invoice and returns the payment's preimage, 64 lowercase hex characters. Each example pays one GET route priced at the floor. A 402 that carries no Lightning option means the server has Lightning off, and each example stops with that message.
 
 ```js
 // MPP lightning, with mppx
@@ -52,6 +52,7 @@ const url = "https://agent402.tools/api/x402-trending";
 const quote = await fetch(url); // 402
 const challenge = Challenge.deserializeList(quote.headers.get("www-authenticate"))
   .find((c) => c.method === "lightning");
+if (!challenge) throw new Error("No Lightning option on this 402: the server has Lightning off");
 const preimage = await payInvoice(challenge.request.methodDetails.invoice);
 const res = await fetch(url, {
   headers: { Authorization: Credential.serialize(Credential.from({ challenge, payload: { preimage } })) },
@@ -66,6 +67,7 @@ const url = "https://agent402.tools/api/x402-trending";
 const quote = await fetch(url); // 402
 const required = JSON.parse(Buffer.from(quote.headers.get("payment-required"), "base64").toString());
 const accepted = required.accepts.find((a) => a.network.startsWith("lnbtc:"));
+if (!accepted) throw new Error("No Lightning option on this 402: the server has Lightning off");
 const preimage = await payInvoice(accepted.extra.invoice);
 const payment = Buffer.from(JSON.stringify({ x402Version: 2, accepted, payload: { preimage } })).toString("base64");
 const res = await fetch(url, { headers: { "PAYMENT-SIGNATURE": payment } });
@@ -77,7 +79,9 @@ console.log(res.status, res.headers.get("payment-response"));
 // L402
 const url = "https://agent402.tools/api/x402-trending";
 const quote = await fetch(url); // 402
-const [, macaroon, invoice] = /L402 macaroon="([^"]+)", invoice="([^"]+)"/.exec(quote.headers.get("www-authenticate"));
+const l402 = /L402 macaroon="([^"]+)", invoice="([^"]+)"/.exec(quote.headers.get("www-authenticate") || "");
+if (!l402) throw new Error("No Lightning option on this 402: the server has Lightning off");
+const [, macaroon, invoice] = l402;
 const preimage = await payInvoice(invoice);
 const res = await fetch(url, { headers: { Authorization: `L402 ${macaroon}:${preimage}` } });
 console.log(res.status);
