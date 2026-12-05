@@ -1595,7 +1595,7 @@ const timeTools = [
     category: "time",
     price: "$0.001",
     description: "Difference between two dates/times in ms, seconds, minutes, hours, days, and a human summary.",
-    tags: ["date", "diff", "time", "compare"],
+    tags: ["date", "diff", "time", "compare", "duration"],
     discovery: {
       bodyType: "json",
       input: { from: "2026-01-01", to: "2026-06-11T10:00:00Z" },
