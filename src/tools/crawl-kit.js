@@ -274,7 +274,7 @@ async function readBody(response, maxBytes, partial) {
  * With `partial`, a body past maxBytes is cut there and served, and a gzipped
  * one is read from its first 64 KB.
  */
-async function budgetedFetch(startUrl, budget, { hostPolicy, hopAllowed = null, maxBytes, partial = false, accept = "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5", textualOnly = true }) {
+async function budgetedFetch(startUrl, budget, { hostPolicy, hopAllowed = null, onRequest = null, maxBytes, partial = false, accept = "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5", textualOnly = true }) {
   if (!budget.canFetch()) return { ok: false, kind: "budget" };
   budget.takeFetch();
   let url = startUrl;
@@ -312,6 +312,9 @@ async function budgetedFetch(startUrl, budget, { hostPolicy, hopAllowed = null, 
     let res;
     try {
       noteHostRequest(parsed.href, "site-crawl");
+      // Called as each request goes out (the large crawl counts a page as
+      // charged once any request for it was sent).
+      if (onRequest) onRequest(parsed.href);
       res = await fetch(parsed.href, {
         method: "GET",
         redirect: "manual",

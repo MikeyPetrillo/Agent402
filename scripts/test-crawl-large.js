@@ -10,6 +10,10 @@
 // charge named for the pages read.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, not from the machine's resolver (see the file)
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+process.env.REFUND_DB_DIR = mkdtempSync(join(tmpdir(), "crawl-large-refunds-")); // the refund ledger the owed tests book into
 import { CRAWL_LARGE_TOOLS, PER_PAGE_USD, pagesQuoted, __test } from "../src/tools/crawl-large-kit.js";
 import { CRAWL_USER_AGENT } from "../src/tools/crawl-kit.js";
 import { EVM_RUN_SECONDS } from "../src/evm-validity.js";
@@ -129,8 +133,8 @@ const fetchedOff = () => fetched.filter((h) => new URL(h).origin !== SITE);
   ok(r.pages.every((p) => p.links.length <= L.LINKS_OUT && p.contentChars <= L.DEFAULT_CHARS), "links and characters per page are capped");
   ok(r.pages.some((p) => p.contentTruncated), "a long page says its content was cut");
   ok(r.untrustedContent === true && r.robotsTxt === "honoured" && r.origin === SITE, "untrusted marker, robots honored, origin named");
-  ok(r.pricing.perPageUsd === PER_PAGE_USD && r.pricing.quotedUsd === 40 * PER_PAGE_USD && r.pricing.pagesRead === r.pagesRead && Math.abs(r.pricing.pagesReadUsd - r.pagesRead * PER_PAGE_USD) < 1e-9, `pricing block (${JSON.stringify(r.pricing)})`);
-  ok(r.pagesRead === 40 ? r.__actualChargeUsd === undefined : Math.abs(r.__actualChargeUsd - r.pagesRead * PER_PAGE_USD) < 1e-9, `the answer names the pages read as its charge when under the quote (${r.__actualChargeUsd})`);
+  ok(r.pricing.perPageUsd === PER_PAGE_USD && r.pricing.quotedUsd === 40 * PER_PAGE_USD && r.pricing.pagesRead === r.pagesRead && r.pricing.pagesRequested === 40 && r.pricing.payment === "none" && r.pricing.owedUsd === 0, `pricing block: every page slot was requested (${JSON.stringify(r.pricing)})`);
+  ok(r.__actualChargeUsd === undefined, `all 40 pages requested: no lower charge is named (${r.__actualChargeUsd})`);
   ok(Object.keys(r).every((k) => k !== "__actualChargeUsd"), "the charge never appears in the buyer's JSON");
 }
 {
@@ -139,7 +143,7 @@ const fetchedOff = () => fetched.filter((h) => new URL(h).origin !== SITE);
   routes.set("/", { type: "text/html", body: html("Home", '<p>Home.</p><a href="/q/1">one</a>') });
   routes.set("/robots.txt", { type: "text/plain", body: "User-agent: *\nAllow: /\n" });
   const r = await crawl({ url: SITE, maxPages: 100, sitemapFirst: false });
-  ok(r.pagesRead === 2 && Math.abs(r.__actualChargeUsd - 2 * PER_PAGE_USD) < 1e-9 && r.truncated === false, `2 pages read of 100 quoted: charge ${r.__actualChargeUsd}`);
+  ok(r.pagesRead === 2 && r.pricing.pagesRequested === 2 && Math.abs(r.__actualChargeUsd - 2 * PER_PAGE_USD) < 1e-9 && r.truncated === false, `2 pages requested of 100 quoted: charge ${r.__actualChargeUsd}`);
   ok(!paths().includes("/sitemap-index.xml"), "sitemapFirst:false reads no sitemap");
   reset();
 }
@@ -223,6 +227,139 @@ const fetchedOff = () => fetched.filter((h) => new URL(h).origin !== SITE);
   const bytes = Buffer.byteLength(JSON.stringify(r));
   ok(r.crawled <= 500 && bytes < 7 * 1024 * 1024, `a ${r.crawled}-page answer at the character cap is ${(bytes / 1048576).toFixed(2)} MB`);
   reset();
+}
+
+// ---------------------------------------------------------------- what an exact payment is owed back
+// Rules: a page is charged once a request for it went out; only pages never
+// requested are owed; one owed row per settlement transaction; only a settled
+// final 200 books; the row names the settlement's own payer. Booked through
+// the real refund ledger (a temp directory) where the rule is the ledger's.
+{
+  const { recordRefundOwed, listRefunds, __resetRefunds } = await import("../src/refund-ledger.js");
+  __resetRefunds();
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
+  const SIGNER = "0x00000000000000000000000000000000000000aa";
+  const RECEIPT_PAYER = "0x00000000000000000000000000000000000000bb";
+  const NAMED = "0x00000000000000000000000000000000000000cc";
+  const payHeader = (scheme) => b64({ x402Version: 2, accepted: { scheme, network: "eip155:8453" }, payload: { authorization: { from: SIGNER } } });
+  const mkReq = ({ scheme = "exact", quote = null, credits = false } = {}) => {
+    const headers = { "x-agent402-wallet": NAMED, ...(scheme ? { "payment-signature": payHeader(scheme) } : {}) };
+    return { headers, header: (n) => headers[String(n).toLowerCase()], ...(quote ? { __meteredQuoteUsd: quote } : {}), ...(credits ? { creditsSettled: true } : {}) };
+  };
+  let txN = 0;
+  const mkRes = ({ status = 200, success = true, tx = `0x${(++txN).toString(16).padStart(64, "0")}`, payer = RECEIPT_PAYER } = {}) => ({ statusCode: status, getHeader: (n) => (String(n).toLowerCase() === "payment-response" ? b64({ success, transaction: tx, network: "eip155:8453", ...(payer ? { payer } : {}) }) : undefined), tx });
+  const settle = (req, ok, res) => { for (const fn of req.__onSettled || []) fn(ok, res); };
+  const flush = () => new Promise((r) => setTimeout(r, 30));
+  const rows = () => listRefunds({ status: "owed" }).filter((x) => x.slug === "site-crawl-large");
+  const small = () => { // 4 pages: the start page and three it links
+    reset();
+    routes.set("/robots.txt", { type: "text/plain", body: "User-agent: *\nAllow: /\n" });
+    routes.set("/", { type: "text/html", body: html("Home", '<a href="/q/1">1</a> <a href="/q/2">2</a> <a href="/q/3">3</a>') });
+  };
+
+  // (1) Pages never requested are owed; pages requested are charged.
+  small();
+  let req = mkReq({ quote: 100 * PER_PAGE_USD });
+  let r = await tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, req);
+  const owed = Math.round((100 - 4) * PER_PAGE_USD * 1e6) / 1e6;
+  ok(r.pricing.payment === "exact" && r.pricing.pagesRequested === 4 && r.pricing.chargedUsd === 100 * PER_PAGE_USD && r.pricing.owedUsd === owed && r.pricing.refund === "owed" && /\/api\/refunds\?tx=\{transaction\}$/.test(r.pricing.refundStatusUrl), `exact: the answer names pages requested, the charge, the amount owed and the refund status URL (${JSON.stringify(r.pricing)})`);
+  ok(r.__actualChargeUsd !== undefined && req.__onSettled?.length === 1, "exact: one post-settlement hook is armed");
+  const res1 = mkRes();
+  settle(req, true, res1);
+  await flush();
+  ok(rows().length === 1 && Math.abs(rows()[0].priceUsd - owed) < 1e-9 && String(rows()[0].tx || rows()[0].evidence).toLowerCase().includes(res1.tx.slice(2)) && rows()[0].note.startsWith("site-crawl-large-unread: 4 of 100"), `exact, 4 of 100 requested: exactly the difference is owed, keyed on the settlement transaction (${JSON.stringify(rows()[0])})`);
+  // (4) The settlement's own payer, never the address the request names.
+  ok(rows()[0]?.payer?.toLowerCase() === RECEIPT_PAYER && rows()[0]?.payer?.toLowerCase() !== NAMED, `owed to the settlement's payer, not the X-Agent402-Wallet address (${rows()[0]?.payer})`);
+  // (2) The same settlement again books nothing: a resend, a replay, a second final.
+  settle(req, true, res1);
+  await flush();
+  const again = mkReq({ quote: 100 * PER_PAGE_USD });
+  await tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, again);
+  settle(again, true, res1);
+  await flush();
+  ok(rows().length === 1, `a resend or replay of the same settlement books nothing more (${rows().length} row)`);
+  // (2) Two finals of one payment at once book once.
+  {
+    const a = mkReq({ quote: 100 * PER_PAGE_USD }), b = mkReq({ quote: 100 * PER_PAGE_USD });
+    await Promise.all([tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, a), Promise.resolve()]);
+    await tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, b);
+    const shared = mkRes();
+    await Promise.all([Promise.resolve().then(() => settle(a, true, shared)), Promise.resolve().then(() => settle(b, true, shared))]);
+    await flush();
+    ok(rows().length === 2, `two parallel finals of one settlement book one row (${rows().length} rows in all)`);
+    // Control: a different settlement is a different debt.
+    const c = mkReq({ quote: 100 * PER_PAGE_USD });
+    await tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, c);
+    settle(c, true, mkRes());
+    await flush();
+    ok(rows().length === 3, "control: another settlement books its own row");
+  }
+  // (4) Control: with no payer in the receipt, the signed authorization's signer.
+  {
+    const q = mkReq({ quote: 100 * PER_PAGE_USD });
+    await tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, q);
+    const res = mkRes({ payer: null });
+    settle(q, true, res);
+    await flush();
+    const row = listRefunds({ status: "owed" }).find((x) => x.slug === "site-crawl-large" && x.payer && x.payer.toLowerCase() === SIGNER);
+    ok(!!row, "with no payer in the receipt the row goes to the signer of the authorization");
+  }
+  const before = rows().length;
+  // (3) Nothing paid, nothing owed: an unsettled payment, a final that is not a 200, an unproven receipt.
+  for (const [label, okFlag, res] of [["an unsettled payment", false, mkRes()], ["a final that is not a 200", true, mkRes({ status: 502 })], ["a receipt that does not prove a charge", true, mkRes({ success: false })], ["a receipt with no transaction", true, mkRes({ tx: "" })]]) {
+    const q = mkReq({ quote: 100 * PER_PAGE_USD });
+    await tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, q);
+    settle(q, okFlag, res);
+    await flush();
+    ok(rows().length === before, `${label} books nothing`);
+  }
+  // (3) A call refused before the crawl arms nothing.
+  {
+    routes.set("/robots.txt", { status: 500, type: "text/plain", body: "x" });
+    const q = mkReq({ quote: 100 * PER_PAGE_USD });
+    await refused(tool.handler({ url: SITE, maxPages: 100 }, q), 503, "exact: robots.txt unreadable");
+    ok(!q.__onSettled, "a call refused before any page arms no booking");
+    small();
+  }
+  // A full crawl books nothing.
+  {
+    const q = mkReq({ quote: 10 * PER_PAGE_USD });
+    reset();
+    routes.set("/robots.txt", { type: "text/plain", body: "User-agent: *\nAllow: /\n" });
+    const full = await tool.handler({ url: SITE, maxPages: 10, maxDepth: 5, sitemapFirst: false }, q);
+    ok(full.pricing.pagesRequested === 10 && full.pricing.owedUsd === 0 && !full.pricing.refundStatusUrl && !q.__onSettled, `every page slot requested: nothing owed, no hook (${JSON.stringify(full.pricing)})`);
+    small();
+  }
+  // upto and credits are settled for the pages requested and book nothing.
+  for (const [label, q] of [["upto", mkReq({ scheme: "upto", quote: 100 * PER_PAGE_USD })], ["credits", mkReq({ scheme: null, credits: true, quote: 100 * PER_PAGE_USD })]]) {
+    const out = await tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, q);
+    ok(out.pricing.payment === label && out.pricing.owedUsd === 0 && Math.abs(out.pricing.chargedUsd - 4 * PER_PAGE_USD) < 1e-9 && Math.abs(out.__actualChargeUsd - 4 * PER_PAGE_USD) < 1e-9 && !q.__onSettled, `${label}: charged for the 4 pages requested, nothing owed, no booking (${JSON.stringify(out.pricing)})`);
+  }
+  // (1) A buyer's site that errors, stalls or redirects off the origin is
+  // charged for every page requested: none of it becomes a refund.
+  {
+    reset();
+    routes.set("/robots.txt", { type: "text/plain", body: "User-agent: *\nAllow: /\n" });
+    routes.set("/", { type: "text/html", body: html("Home", '<a href="/e1">e</a> <a href="/e2">e</a> <a href="/stall">s</a> <a href="/off">o</a> <a href="/bin">b</a>') });
+    routes.set("/e1", { status: 500, type: "text/html", body: "x" });
+    routes.set("/e2", { status: 404, type: "text/html", body: "x" });
+    routes.set("/stall", { hang: true });
+    routes.set("/off", { status: 302, location: "https://elsewhere.example/x" });
+    routes.set("/bin", { type: "application/octet-stream", body: "b" });
+    L.FETCH_MS = 200;
+    const q = mkReq({ quote: 10 * PER_PAGE_USD });
+    const g = await tool.handler({ url: SITE, maxPages: 10, sitemapFirst: false }, q);
+    ok(g.pagesRead === 1 && g.pricing.pagesRequested === 6 && g.pricing.owedUsd === Math.round(4 * PER_PAGE_USD * 1e6) / 1e6, `errors, a stall, an off-origin redirect and a binary are charged; only the 4 slots never requested are owed (${JSON.stringify(g.pricing)})`);
+    // Control: a page refused before any request (robots.txt) is not charged.
+    routes.set("/robots.txt", { type: "text/plain", body: "User-agent: *\nDisallow: /e1\nDisallow: /e2\n" });
+    const q2 = mkReq({ quote: 10 * PER_PAGE_USD });
+    const g2 = await tool.handler({ url: SITE, maxPages: 10, sitemapFirst: false }, q2);
+    ok(g2.pricing.pagesRequested === 4 && g2.pricing.owedUsd === Math.round(6 * PER_PAGE_USD * 1e6) / 1e6, `control: pages robots.txt refused before any request are owed (${g2.pricing.pagesRequested} requested)`);
+    resetLimits();
+    reset();
+  }
+  // Never more than was paid, never negative.
+  ok(rows().every((x) => x.priceUsd > 0 && x.priceUsd <= 100 * PER_PAGE_USD), "every owed row is positive and under the quote");
 }
 
 globalThis.fetch = realFetch;

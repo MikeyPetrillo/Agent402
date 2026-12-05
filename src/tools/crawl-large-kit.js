@@ -16,8 +16,13 @@
 //
 // PRICE. Per page: the 402 quotes maxPages times the page price, read from the
 // body before payment. A payment that lets the server name the amount (x402
-// upto, prepaid credits) is settled for the pages actually read
-// (setActualCharge); an exact payment settles the quote it signed. A run that
+// upto, prepaid credits) is settled for the pages requested (a page counts
+// once any request for it went out, whatever it answered: a site that errors,
+// stalls or redirects cannot turn work done into a refund) through
+// setActualCharge; an x402 exact payment settles the quote it signed, and
+// the quote less the pages requested is booked owed in the refund ledger once that
+// payment settles (the decide-execute rule: one row per settlement transaction,
+// note class LARGE_CRAWL_UNREAD, repaid by the human-run refund job). A run that
 // reads no page answers 4xx/5xx and nobody is charged.
 //
 // ROBOTS. robots.txt for Agent402Bot is read before any page, and every hop is
@@ -46,7 +51,8 @@ import { parseRobots, robotsAllowsForToken } from "./kit.js";
 import { UNRESOLVED_OR_PRIVATE } from "./fetch-guard.js";
 import { markUntrusted } from "./provenance.js";
 import { notChargedHere } from "../not-charged.js";
-import { setActualCharge } from "../actual-charge.js";
+import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
+import { paymentHeaderOf, payerFromPaymentResponse, payerFromRequest } from "../payer.js";
 import { reportProgress } from "../job-progress.js";
 
 /** The price of one page read, in USD. */
@@ -72,6 +78,27 @@ export const LARGE = {
   SITEMAP: { fetches: 12, ms: 20_000, bytes: 1024 * 1024 },
 };
 const GLOBAL_MAX = 1;
+
+/** The note class of a refund row for pages an exact payment paid for and the
+ *  crawl did not read; owed and repaid like every other owed row. */
+export const LARGE_CRAWL_UNREAD = "site-crawl-large-unread";
+export function unreadNote(origin, requested, maxPages) { return `${LARGE_CRAWL_UNREAD}: ${requested} of ${maxPages} pages requested at ${String(origin || "?").slice(0, 120)}`; }
+// Where a buyer reads an owed refund's state: the transaction from its
+// PAYMENT-RESPONSE receipt goes in {transaction}.
+const REFUND_STATUS_PATH = "/api/refunds?tx={transaction}";
+const refundStatusUrl = () => `${String(process.env.BASE_URL || "").replace(/\/+$/, "")}${REFUND_STATUS_PATH}`;
+let bookOwed = async (row) => (await import("../refund-ledger.js")).recordRefundOwed(row);
+// A post-settlement hook on the request (server.js runs each one once with
+// whether the payment settled, as decide-execute's are).
+const onSettled = (req, fn) => { if (req && typeof req === "object") (req.__onSettled ||= []).push(fn); };
+
+/** How this request pays: "upto", "credits", "exact" (an x402 payment whose
+ *  amount the 402 fixed), or null (no payment: proof of work, free mode). */
+export function paymentKindOf(req) {
+  if (chargesActualSpend(req)) return "upto";
+  if (req?.creditsSettled === true) return "credits";
+  return paymentHeaderOf(req) ? "exact" : null;
+}
 let inFlight = 0;
 
 const usd = (n) => Math.round(n * PER_PAGE_USD * 1e6) / 1e6;
@@ -151,6 +178,10 @@ async function run(input, req) {
   const queue = [];
   let attempts = 0;
   let read = 0;
+  // Pages a request went out for, whatever came back (an error page, a
+  // stall, a redirect we then refused): the work the price pays for. Only a
+  // page never requested is unpaid work.
+  let requested = 0;
   let timedOut = false;
   let startFailure = null;
   let sitemap = null;
@@ -182,7 +213,8 @@ async function run(input, req) {
   };
 
   const processOne = async ({ url, depth }) => {
-    const r = await budgetedFetch(url, budget, { hostPolicy, hopAllowed, maxBytes: LARGE.PAGE_BYTES, partial: true });
+    let sent = false;
+    const r = await budgetedFetch(url, budget, { hostPolicy, hopAllowed, onRequest: () => { if (!sent) { sent = true; requested++; } }, maxBytes: LARGE.PAGE_BYTES, partial: true });
     const isStart = url === startUrl;
     if (!r.ok && r.kind === "budget") { timedOut = true; return; }
     if (!r.ok) {
@@ -254,6 +286,48 @@ async function run(input, req) {
   if (!read) throw bad(timedOut ? `Budget exhausted before any page was read.${notChargedHere()}` : `No page could be read.${notChargedHere()}`, timedOut ? 504 : 422);
   reportProgress({ stage: "finishing", done: maxPages, total: maxPages }, req);
 
+  // What was paid is the quote the gate settled against (stashed on the
+  // request), never a recomputation; a call with none quotes maxPages.
+  const kind = paymentKindOf(req);
+  const quotedUsd = Number.isFinite(req?.__meteredQuoteUsd) && req.__meteredQuoteUsd > 0 ? req.__meteredQuoteUsd : usd(maxPages);
+  // Charged: every page requested (never more than maxPages, which bounds
+  // the requests). Owed back on an exact payment: only the pages never requested.
+  const charged = Math.min(maxPages, requested);
+  const chargedPagesUsd = Math.min(quotedUsd, usd(charged));
+  const owedUsd = kind === "exact" ? Math.max(0, Math.round((quotedUsd - chargedPagesUsd) * 1e6) / 1e6) : 0;
+  const pricing = {
+    perPageUsd: PER_PAGE_USD,
+    maxPages,
+    quotedUsd,
+    pagesRead: read,
+    pagesRequested: charged,
+    pagesRequestedUsd: chargedPagesUsd,
+    payment: kind || "none",
+    chargedUsd: kind === "exact" ? quotedUsd : kind ? chargedPagesUsd : 0,
+    owedUsd: owedUsd >= 0.001 ? owedUsd : 0,
+    ...(owedUsd >= 0.001 ? { refund: "owed", refundStatusUrl: refundStatusUrl() } : {}),
+    rule: PRICING_RULE,
+  };
+  // An exact payment settled the whole quote: the pages not read are owed
+  // back to the paying wallet once that payment settles, one row per
+  // settlement transaction (a resend of the same payment books nothing more).
+  if (pricing.owedUsd > 0) {
+    onSettled(req, (settledOk, res) => {
+      // Only a settled final 200 whose receipt proves the charge books a row,
+      // keyed on its settlement transaction (the ledger keeps one row per
+      // transaction, so a resend, a replay or a second final books nothing).
+      if (!settledOk || res?.statusCode !== 200) return;
+      const header = String(res?.getHeader?.("payment-response") || "");
+      let receipt = null;
+      try { receipt = JSON.parse(Buffer.from(header, "base64").toString("utf-8")); } catch { receipt = null; }
+      const tx = typeof receipt?.transaction === "string" && receipt.transaction.trim() ? receipt.transaction.trim() : null;
+      if (receipt?.success !== true || !tx) { console.error(`[site-crawl-large] unread pages ($${pricing.owedUsd}) not booked: the receipt does not prove a settled charge`); return; }
+      // The settlement's own payer (the receipt, else the signed authorization), never an address the request names.
+      const payer = payerFromPaymentResponse(header) || payerFromRequest(req) || null;
+      Promise.resolve(bookOwed({ slug: "site-crawl-large", network: receipt?.network ?? null, payer, priceUsd: pricing.owedUsd, tx, httpStatus: 200, note: unreadNote(origin, charged, maxPages) }))
+        .catch((e) => console.error(`[site-crawl-large] unread pages ($${pricing.owedUsd}) NOT booked as owed (${String(e?.message || e).slice(0, 120)}); book it by hand`));
+    });
+  }
   const answer = markUntrusted({
     url: startUrl,
     origin,
@@ -269,20 +343,16 @@ async function run(input, req) {
     fetches: budget.fetches,
     bytes: LARGE.TOTAL_BYTES - Math.max(0, budget.bytesLeft),
     elapsedMs: Date.now() - startedAt,
-    pricing: {
-      perPageUsd: PER_PAGE_USD,
-      maxPages,
-      quotedUsd: usd(maxPages),
-      pagesRead: read,
-      pagesReadUsd: usd(read),
-      rule: "The 402 quotes maxPages times the page price. An x402 upto or prepaid-credits payment is settled for the pages read (pagesReadUsd); an x402 exact payment settles the quote it signed.",
-    },
+    pricing,
     source: `live fetch of one origin${sitemap ? ", the site's sitemap first," : ""} over internal links (breadth-first), robots.txt honored for Agent402Bot on every fetch`,
     fetchedAt,
   });
   // A run that read fewer pages than it quoted names the lower amount.
-  return read < maxPages ? setActualCharge(answer, usd(read), req, { credits: true }) : answer;
+  // An upto or credits payment names the pages requested as its charge.
+  return charged < maxPages ? setActualCharge(answer, chargedPagesUsd, req, { credits: true }) : answer;
 }
+
+const PRICING_RULE = "The 402 quotes maxPages times the page price. A page counts once a request for it went out, whatever it answered (pagesRequested). An x402 upto or prepaid-credits payment is settled for the pages requested (pagesRequestedUsd). An x402 exact payment settles the quote it signed, and the pages never requested (owedUsd) are booked owed to the paying wallet in the refund ledger once it settles; read its state at refundStatusUrl with the transaction from the PAYMENT-RESPONSE receipt.";
 
 export const CRAWL_LARGE_TOOLS = [
   {
@@ -299,7 +369,7 @@ export const CRAWL_LARGE_TOOLS = [
     // Upto accepts come first, so a buyer that can sign one pays for the pages read.
     chargesActualSpend: true,
     description:
-      `Crawl up to ${LARGE.MAX_PAGES} pages of one website and return each as clean markdown (or plain text) with title, HTTP status, depth and internal links. Reads the site's sitemap first, then follows internal links breadth-first; stays on the start URL's origin; honors robots.txt for Agent402Bot on every fetch, redirects included, and stops before any page when robots.txt cannot be read. Priced per page: ${usdText(1)} a page, quoted in the 402 for the maxPages you send (${LARGE.MIN_PAGES} to ${LARGE.MAX_PAGES}, default ${LARGE.DEFAULT_PAGES}); an x402 upto or prepaid-credits payment is settled for the pages actually read, an x402 exact payment for the quote. Hard budgets: depth ${LARGE.MAX_DEPTH}, ${LARGE.CONCURRENCY} concurrent fetches, ${LARGE.FETCH_MS / 1000} s per page, ${LARGE.TOTAL_MS / 1000} s and ${LARGE.TOTAL_BYTES / 1024 / 1024} MB in all, ${LARGE.MAX_CHARS} characters a page. For up to 20 pages in one quick call use site-crawl. Page content is marked as untrusted external data.`,
+      `Crawl up to ${LARGE.MAX_PAGES} pages of one website, each returned as clean markdown or text with title, status and links. Sitemap first, then internal links breadth-first, on the start URL's origin only; robots.txt for Agent402Bot is honored on every fetch and redirect, and an unreadable robots.txt stops the crawl. Priced per page: ${usdText(1)} a page, quoted in the 402 for the maxPages you send (${LARGE.MIN_PAGES} to ${LARGE.MAX_PAGES}, default ${LARGE.DEFAULT_PAGES}); a page counts once it is requested, whatever it answers; an x402 upto or prepaid-credits payment is settled for the pages requested; an x402 exact payment settles the quote, and the pages it paid for and the crawl never requested are booked as a refund owed to the paying wallet (owedUsd and refundStatusUrl in the answer). Hard budgets: depth ${LARGE.MAX_DEPTH}, ${LARGE.CONCURRENCY} concurrent fetches, ${LARGE.FETCH_MS / 1000} s per page, ${LARGE.TOTAL_MS / 1000} s and ${LARGE.TOTAL_BYTES / 1024 / 1024} MB in all, ${LARGE.MAX_CHARS} characters a page. Page content is marked as untrusted.`,
     tags: ["web", "crawl", "scrape", "markdown", "pages", "site", "spider", "robots", "sitemap", "bulk"],
     discovery: {
       bodyType: "json",
@@ -337,7 +407,7 @@ export const CRAWL_LARGE_TOOLS = [
           fetches: 15,
           bytes: 912384,
           elapsedMs: 4210,
-          pricing: { perPageUsd: PER_PAGE_USD, maxPages: LARGE.MIN_PAGES, quotedUsd: usd(LARGE.MIN_PAGES), pagesRead: 10, pagesReadUsd: usd(10), rule: "The 402 quotes maxPages times the page price. An x402 upto or prepaid-credits payment is settled for the pages read (pagesReadUsd); an x402 exact payment settles the quote it signed." },
+          pricing: { perPageUsd: PER_PAGE_USD, maxPages: LARGE.MIN_PAGES, quotedUsd: usd(LARGE.MIN_PAGES), pagesRead: 10, pagesRequested: 10, pagesRequestedUsd: usd(10), payment: "exact", chargedUsd: usd(LARGE.MIN_PAGES), owedUsd: 0, rule: PRICING_RULE },
           source: "live fetch of one origin, the site's sitemap first, over internal links (breadth-first), robots.txt honored for Agent402Bot on every fetch",
           fetchedAt: "2026-12-05T00:00:00.000Z",
           untrustedContent: true,
@@ -349,4 +419,4 @@ export const CRAWL_LARGE_TOOLS = [
 ];
 
 // Test seam: the limits (mutable) and the in-flight count.
-export const __test = { LARGE, inFlight: () => inFlight };
+export const __test = { LARGE, inFlight: () => inFlight, setBookOwed: (fn) => { const prev = bookOwed; bookOwed = fn; return prev; } };
