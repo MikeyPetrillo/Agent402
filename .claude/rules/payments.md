@@ -632,6 +632,21 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   exist only with a usable key. `verifyOffer` is pure (node:crypto only) for a verifier package to
   import. Not signed: the MPP challenges (each is HMAC-bound and per request). The llms.txt line reads
   `offersServed()`. Suite: `scripts/test-offer-signing.js`.
+  *Never a header again:* with every rail and the three Lightning wires on, the largest 402 sits about
+  110 bytes under the budget below, and an offer header (even one digest) is several hundred;
+  `scripts/test-402-header-budget.js` boots with offers and their second signature on and fails any
+  402 that names an offer header or carries any part of either signature in its header block.
+  *Second signature (off unless `OFFER_PQ_SIGNING_KEY`, read only while the Ed25519 offer key signs):*
+  the receipts' ML-DSA-65 signer (`src/receipt-post-quantum.js`, `signPostQuantum` with typ
+  `agent402-offer-pq+jws`) over the offer's own payload part as a detached JWS, made and cached with
+  the offer, carried as `signedOfferPostQuantum` in the 402 body only (about 4,500 characters; a miss
+  costs about half a millisecond more). Keys: `OFFER_PQ_SIGNING_KEY_ID`, `OFFER_PQ_SIGNING_KEY_VALID_FROM`,
+  `OFFER_PQ_RETIRED_KEYS`, the receipt PQ key's format under the `OFFER_PQ_` names, a kid never shared
+  with an Ed25519 offer kid; published in the JWK Set's `postQuantum` member (the receipt key
+  document's shape; `keys` stays Ed25519 only) and as `AKP` verification methods of the did:web
+  document. The free check takes `postQuantumSignature` and answers `postQuantum` (null when none is
+  sent; no field while no key is published); `valid` never reads it. `verifyOfferPostQuantum` is pure
+  given the published keys. A relayed refusal (`withoutPaymentRequired`) drops both fields.
 - **Refund terms document:** `/.well-known/agent402-refund-terms.json` (`src/refund-terms-doc.js`,
   path in `src/refund-terms-path.js`): per rail the conformance rows' `settleAfterAnswer`,
   `hangupForgiveness` and `refundOnChargedFailure` cells with `chargedOnErrorAnswer` derived from the

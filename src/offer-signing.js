@@ -36,10 +36,30 @@
 // (well under a millisecond). An offer a buyer receives is always valid for
 // at least half of OFFER_TTL_SECONDS.
 //
+// SIZE. The offer is body only because the header block has no room for it:
+// with every rail and the three Lightning wires on, the largest 402's headers
+// sit a little over a hundred bytes under the budget
+// scripts/test-402-header-budget.js holds (Node's 16,384 less production's own
+// bytes less a margin), and the smallest offer (one digest) is several hundred.
+// That suite fails if any 402 header carries an offer.
+//
+// A SECOND SIGNATURE (off unless OFFER_PQ_SIGNING_KEY): ML-DSA-65 beside the
+// Ed25519 one, made by the receipts' own signer (src/receipt-post-quantum.js)
+// under typ agent402-offer-pq+jws, as a detached JWS over the offer's own
+// payload part: `<header>..<signature>`, signing input `<header>.<payload>`.
+// It is about 4,500 characters, so it rides in the 402's body only, as
+// `signedOfferPostQuantum`, made and cached with the offer it signs. Its keys
+// are the OFFER_PQ_ settings (the receipt PQ key's format and rotation, a
+// separate key), published in the JWK Set's `postQuantum` member and as
+// verification methods of the did:web document. The Ed25519 verdict (`valid`)
+// never reads it; a check reports it beside, as `postQuantum`, so a verifier
+// that wants both signatures requires both.
+//
 // verifyOffer is pure (node:crypto only, no server state): a verifier package
-// imports it as is.
+// imports it as is; so is verifyOfferPostQuantum given its keys.
 import { createHash, createPublicKey, randomBytes, sign as edSign, verify as edVerify } from "node:crypto";
 import { loadReceiptKeys } from "./receipt-signing.js";
+import { loadPostQuantumKeys, signPostQuantum, verifyPostQuantum, postQuantumKeyDocument, RECEIPT_PQ_ALG } from "./receipt-post-quantum.js";
 
 /** The 402 body field a signed offer rides in. */
 export const OFFER_BODY_FIELD = "signedOffer";
@@ -50,6 +70,10 @@ export const OFFER_DID_PATH = "/.well-known/did.json";
 export const OFFER_VERIFY_PATH = "/api/offers/verify";
 export const OFFER_MAX_BYTES = 4096;
 export const OFFER_TTL_DEFAULT_SECONDS = 300;
+/** The 402 body field the offer's second (ML-DSA-65) signature rides in. */
+export const OFFER_PQ_BODY_FIELD = "signedOfferPostQuantum";
+export const OFFER_PQ_TYP = "agent402-offer-pq+jws";
+export const OFFER_PQ_ALG = RECEIPT_PQ_ALG;
 const OFFER_CACHE_MAX = 4000;
 const ACCEPTS_MAX = 64;
 const FIELD_MAX = 512;
@@ -77,10 +101,33 @@ export function loadOfferKeys(env = process.env) {
   });
   return { ...loaded, error: loaded.error ? loaded.error.replaceAll("RECEIPT_", "OFFER_") : null };
 }
+/**
+ * Parse the offer's second-signature settings: { signer, keys, error }, the
+ * post-quantum receipt key's shape and rules (src/receipt-post-quantum.js)
+ * under the OFFER_PQ_ names. A kid that is also an offer Ed25519 kid is
+ * refused (one did:web document names both).
+ */
+export function loadOfferPostQuantumKeys(env = process.env) {
+  const loaded = loadPostQuantumKeys({
+    RECEIPT_PQ_SIGNING_KEY: env.OFFER_PQ_SIGNING_KEY,
+    RECEIPT_PQ_SIGNING_KEY_ID: env.OFFER_PQ_SIGNING_KEY_ID,
+    RECEIPT_PQ_SIGNING_KEY_VALID_FROM: env.OFFER_PQ_SIGNING_KEY_VALID_FROM,
+    RECEIPT_PQ_RETIRED_KEYS: env.OFFER_PQ_RETIRED_KEYS,
+  });
+  const out = { ...loaded, error: loaded.error ? loaded.error.replaceAll("RECEIPT_PQ_", "OFFER_PQ_") : null };
+  const edKids = new Set(loadOfferKeys(env).keys.map((k) => k.kid));
+  if (out.keys.some((k) => edKids.has(k.kid))) return { signer: null, keys: [], error: "OFFER_PQ_SIGNING_KEY_ID or an OFFER_PQ_RETIRED_KEYS kid is also an offer Ed25519 kid" };
+  return out;
+}
 let LOADED = null;
+let PQ_LOADED = null;
 export function offerKeys() { if (!LOADED) LOADED = loadOfferKeys(); return LOADED; }
+/** The second signature's settings, read once. */
+export function offerPostQuantumKeys() { if (!PQ_LOADED) PQ_LOADED = loadOfferPostQuantumKeys(); return PQ_LOADED; }
 /** Test hook: re-read the settings from `env`, and forget every signed offer. */
-export function resetOfferKeys(env) { LOADED = env ? loadOfferKeys(env) : null; cache.clear(); return offerKeys(); }
+export function resetOfferKeys(env) { LOADED = env ? loadOfferKeys(env) : null; PQ_LOADED = env ? loadOfferPostQuantumKeys(env) : null; cache.clear(); return offerKeys(); }
+/** True while offers this server signs also carry the second signature. */
+export function offerPostQuantumOn() { return !!offerKeys().signer && !!offerPostQuantumKeys().signer; }
 /** True while a usable offer key is loaded in this process. */
 export function offerSigningEnabled() { return !!offerKeys().signer; }
 let mounted = false;
@@ -97,15 +144,31 @@ export function didWebOf(baseUrl) {
 }
 const jwkOf = (k) => ({ kty: "OKP", crv: "Ed25519", alg: "EdDSA", use: "sig", kid: k.kid, x: k.x });
 
-/** The published keys as a JWK Set (RFC 7517), current key first, each with
- *  its status and validity window beside the standard members. */
-export function offerJwks() {
-  return { keys: offerKeys().keys.map((k) => ({ ...jwkOf(k), status: k.status, validFrom: k.validFrom, validUntil: k.validUntil })) };
+const OFFER_PQ_FORMAT = `A second signature (${OFFER_PQ_ALG}) on signed offers: a compact JWS with a detached payload, <header>..<signature>, typ ${OFFER_PQ_TYP}, over <header>.<the offer's payload part>. It rides in the 402 body as ${OFFER_PQ_BODY_FIELD}, never in a header; the free check reports it as postQuantum.`;
+/** The second signature's published keys, as the receipt key document names
+ *  its own (src/receipt-post-quantum.js postQuantumKeyDocument), or null. */
+export function offerPostQuantumDocument() {
+  return postQuantumKeyDocument({ loaded: offerPostQuantumKeys(), format: OFFER_PQ_FORMAT });
 }
-/** The did:web document: one verification method per published key. */
+/** The published keys as a JWK Set (RFC 7517), current key first, each with
+ *  its status and validity window beside the standard members. With a second
+ *  signature's key published, its keys ride in the `postQuantum` member, the
+ *  receipt key document's shape, so `keys` stays Ed25519 only. */
+export function offerJwks() {
+  const postQuantum = offerPostQuantumDocument();
+  return {
+    keys: offerKeys().keys.map((k) => ({ ...jwkOf(k), status: k.status, validFrom: k.validFrom, validUntil: k.validUntil })),
+    ...(postQuantum ? { postQuantum } : {}),
+  };
+}
+/** The did:web document: one verification method per published key, the
+ *  second signature's keys (kty AKP, alg ML-DSA-65) after the Ed25519 ones. */
 export function offerDidDocument(baseUrl) {
   const did = didWebOf(baseUrl);
-  const methods = offerKeys().keys.map((k) => ({ id: `${did}#${k.kid}`, type: "JsonWebKey2020", controller: did, publicKeyJwk: { kty: "OKP", crv: "Ed25519", x: k.x } }));
+  const methods = [
+    ...offerKeys().keys.map((k) => ({ id: `${did}#${k.kid}`, type: "JsonWebKey2020", controller: did, publicKeyJwk: { kty: "OKP", crv: "Ed25519", x: k.x } })),
+    ...offerPostQuantumKeys().keys.map((k) => ({ id: `${did}#${k.kid}`, type: "JsonWebKey2020", controller: did, publicKeyJwk: { kty: "AKP", alg: OFFER_PQ_ALG, pub: k.pub } })),
+  ];
   return {
     "@context": ["https://www.w3.org/ns/did/v1", "https://w3id.org/security/suites/jws-2020/v1"],
     id: did,
@@ -291,12 +354,47 @@ export const OFFER_REASON_TEXT = Object.freeze({
   timeout_too_long: "An accept asks for a payment window (maxTimeoutSeconds) longer than the check admits: past a day (a week and an hour for a Circle Gateway batched accept), or past the window the offer signed for that accept.",
 });
 
+// A published key ({ kid, pub, validFrom?, validUntil? }, as the JWK Set's
+// postQuantum member lists it) made checkable; loaded keys pass as they are.
+const PQ_KEY_CACHE = new Map();
+function pqCheckable(k) {
+  if (!k || typeof k !== "object" || typeof k.kid !== "string") return null;
+  if (k.publicKey) return k;
+  if (typeof k.pub !== "string") return null;
+  let publicKey = PQ_KEY_CACHE.get(k.pub);
+  if (!publicKey) {
+    try { publicKey = createPublicKey({ key: { kty: "AKP", alg: OFFER_PQ_ALG, pub: k.pub }, format: "jwk" }); } catch { return null; }
+    if (PQ_KEY_CACHE.size < 64) PQ_KEY_CACHE.set(k.pub, publicKey);
+  }
+  return { ...k, publicKey };
+}
+/**
+ * Check an offer's second signature (the 402 body's signedOfferPostQuantum)
+ * against the offer it came with and `keys` (loaded keys, or the JWK Set's
+ * `postQuantum.keys`). Pure. Answers { valid, reason, alg, kid }: the
+ * signature over this offer's payload part under a published key that was
+ * valid when the offer says it was issued. Expiry and the quote's binding are
+ * the Ed25519 check's (verifyOffer); this one says only that the same record
+ * carries a valid ML-DSA-65 signature too.
+ */
+export function verifyOfferPostQuantum(offer, signature, { keys = offerPostQuantumKeys().keys } = {}) {
+  const list = (Array.isArray(keys) ? keys : []).map(pqCheckable).filter(Boolean);
+  if (typeof offer !== "string" || offer.length > OFFER_MAX_BYTES) return { valid: false, reason: "not_a_detached_jws", alg: OFFER_PQ_ALG, kid: null };
+  return verifyPostQuantum(offer, signature, {
+    keys: list, typ: OFFER_PQ_TYP,
+    issuedAtMs: (r) => (Number.isInteger(r?.iat) ? r.iat * 1000 : NaN),
+  });
+}
+
 /**
  * Read a submission to the free check: { offer, method?, resource?, accept?,
- * paymentRequired? } (paymentRequired as the object, or the PAYMENT-REQUIRED
- * header's base64 value). Answers the verdict with the reason in words.
+ * paymentRequired?, postQuantumSignature? } (paymentRequired as the object, or
+ * the PAYMENT-REQUIRED header's base64 value). Answers the verdict with the
+ * reason in words. While a second-signature key is published the answer also
+ * carries `postQuantum`: the submitted signature's check, or null when none was
+ * sent (offers are not kept, so there is none to look up). `valid` never reads it.
  */
-export function checkOfferSubmission(b, { keys = offerKeys().keys, now = Date.now() } = {}) {
+export function checkOfferSubmission(b, { keys = offerKeys().keys, pqKeys = offerPostQuantumKeys().keys, now = Date.now() } = {}) {
   // Every value supplied reaches the check as it came: one that cannot be read
   // (a header value that does not decode, or is over 64 KiB; an array; a
   // number) is refused there as binding_unreadable, never dropped as if absent.
@@ -309,17 +407,20 @@ export function checkOfferSubmission(b, { keys = offerKeys().keys, now = Date.no
     keys, now,
     ...given("method", b?.method), ...given("resource", b?.resource), ...given("accept", b?.accept), ...given("paymentRequired", paymentRequired),
   });
-  return { valid: v.valid, reason: v.reason, ...(v.reason ? { detail: OFFER_REASON_TEXT[v.reason] || null } : {}), kid: v.kid ?? null, record: v.record ?? null, checks: v.checks ?? null };
+  const verdict = { valid: v.valid, reason: v.reason, ...(v.reason ? { detail: OFFER_REASON_TEXT[v.reason] || null } : {}), kid: v.kid ?? null, record: v.record ?? null, checks: v.checks ?? null };
+  if (!Array.isArray(pqKeys) || !pqKeys.length) return verdict;
+  const sig = b?.postQuantumSignature;
+  return { ...verdict, postQuantum: sig == null ? null : verifyOfferPostQuantum(b?.offer, sig, { keys: pqKeys }) };
 }
 
-// Signed offers by (method, PAYMENT-REQUIRED value): { jws, renewAt }. The
+// Signed offers by (method, PAYMENT-REQUIRED value): { jws, pq, renewAt }. The
 // key is the SHA-256 of the pair (32 bytes), never the header value itself,
 // so a full cache of large 402 headers keeps only its signatures.
 const cache = new Map();
 const cacheKey = (method, headerValue) => createHash("sha256").update(`${method}\n${headerValue}`).digest("base64");
 /** Tests only: the cache's keys. */
 export function __offerCacheKeysForTests() { return [...cache.keys()]; }
-const counts = { hits: 0, signed: 0, skipped: 0, failed: 0 };
+const counts = { hits: 0, signed: 0, skipped: 0, failed: 0, postQuantum: 0 };
 /** Counts for the operator view and the perf check; never a key. */
 export function offerSigningCounts() { return { ...counts, cached: cache.size }; }
 
@@ -328,11 +429,19 @@ export function offerSigningCounts() { return { ...counts, cached: cache.size };
  * or signed now. Null when signing is off, the value does not decode, or it
  * names no accept. Never throws.
  */
-export function signedOfferFor(method, headerValue, { iss = null, now = Date.now(), signer = offerKeys().signer } = {}) {
+export function signedOfferFor(method, headerValue, opts = {}) {
+  return signedOfferPartsFor(method, headerValue, opts)?.jws ?? null;
+}
+/**
+ * The same, with the second signature: { jws, pq } (pq null while the second
+ * signature is off or could not be made), or null. Both are made together and
+ * cached together, so a hit costs the same Map read.
+ */
+export function signedOfferPartsFor(method, headerValue, { iss = null, now = Date.now(), signer = offerKeys().signer, pqSigner = offerPostQuantumKeys().signer } = {}) {
   if (!signer || typeof headerValue !== "string" || !headerValue) return null;
   const key = cacheKey(method, headerValue);
   const hit = cache.get(key);
-  if (hit && now < hit.renewAt) { counts.hits++; return hit.jws; }
+  if (hit && now < hit.renewAt) { counts.hits++; return { jws: hit.jws, pq: hit.pq }; }
   try {
     const paymentRequired = JSON.parse(Buffer.from(headerValue, "base64").toString("utf8"));
     const ttlSeconds = offerTtlSeconds();
@@ -340,20 +449,27 @@ export function signedOfferFor(method, headerValue, { iss = null, now = Date.now
     if (!record) { counts.skipped++; return null; }
     const jws = signOffer(record, signer);
     if (jws.length > OFFER_MAX_BYTES) { counts.skipped++; return null; }
+    const pq = pqSigner ? signPostQuantum(jws, pqSigner, { typ: OFFER_PQ_TYP, tag: "offers" }) : null;
     if (hit) cache.delete(key);
     else if (cache.size >= OFFER_CACHE_MAX) cache.delete(cache.keys().next().value);
-    cache.set(key, { jws, renewAt: now + (ttlSeconds * 1000) / 2 });
+    cache.set(key, { jws, pq, renewAt: now + (ttlSeconds * 1000) / 2 });
     counts.signed++;
-    return jws;
+    if (pq) counts.postQuantum++;
+    return { jws, pq };
   } catch { counts.failed++; return null; }
 }
 
 /**
  * The function the 402 body mirror reads the offer from
  * (paymentRequiredBodyMiddleware's `signedOffer`): the request and the full
- * PAYMENT-REQUIRED value in, the signed offer out, or null.
+ * PAYMENT-REQUIRED value in, the body fields out ({ signedOffer } and, with
+ * the second signature on, signedOfferPostQuantum), or null.
  */
 export function offerForBody({ iss = null } = {}) {
   mounted = true;
-  return (req, headerValue) => signedOfferFor(req.method, headerValue, { iss });
+  return (req, headerValue) => {
+    const got = signedOfferPartsFor(req.method, headerValue, { iss });
+    if (!got) return null;
+    return { [OFFER_BODY_FIELD]: got.jws, ...(got.pq ? { [OFFER_PQ_BODY_FIELD]: got.pq } : {}) };
+  };
 }
