@@ -11,6 +11,8 @@ paths:
   - "src/tools/frame-diff.js"
   - "src/tools/child-env.js"
   - "src/tools/image-*.js"
+  - "src/tools/page-images.js"
+  - "src/tools/room-rows.js"
   - "src/inline-image.js"
   - "src/tools/markdown-*.js"
   - "src/tools/edgar-offthread.js"
@@ -243,3 +245,11 @@ Loaded when a media, document or worker-pool tool file is read.
   boot are `imageGenModeration.sinceBoot` on `/__operator/tool-failures.json` (counts only). The
   `/v1/images/*` routes ride the OpenRouter image links and do not send this parameter.
   Suite: `scripts/test-image-gen-kit.js`.
+- **Image questions and page images:** `image-describe` (`src/tools/image-describe-kit.js`) makes one v1-chat call a
+  picture, priced per picture; every picture is read and checked (robots.txt, the fetch guard, bytes, declared pixels)
+  before the first model call, only `VISION_MODELS` are tried (the tier's failover can end on a model that reads no
+  images), and a reply flagged `identifiesPerson` is withheld. A failed picture is a named row, left out of an `upto` or
+  credits charge (`setActualCharge` with `credits: true`). `page-images` (`src/tools/page-images.js`) reads the page from
+  an isolated world, and while it clicks the page may neither navigate nor send anything but GET and HEAD; each bound it
+  meets is named in `notReached`. The `room-types` pack adds rows in the page's own words (`src/tools/room-rows.js`,
+  "not listed" otherwise). Suites: `scripts/test-image-describe.js`, `scripts/test-page-images.js`.
