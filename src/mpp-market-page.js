@@ -217,14 +217,14 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
         const names = challengeRails.map((r) => esc(r.name));
         const namesJoined = names.length > 1 ? `${names.slice(0, -1).join(", ")} & ${names.at(-1)}` : names[0];
         const assetsJoined = [...new Set(challengeRails.map((r) => r.asset))].join(" / ");
-        return `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:10px 0 0;max-width:76ch;">Agent402 itself accepts MPP payment on ${namesJoined} (${esc(assetsJoined)}) - <a href="/what-is-mpp" style="color:inherit;">how MPP works here</a>.</p>`;
+        return `<p style="font-size:var(--fs-sm);color:var(--faint);margin:10px 0 0;max-width:76ch;">Agent402 itself accepts MPP payment on ${namesJoined} (${esc(assetsJoined)}) - <a href="/what-is-mpp" style="color:inherit;white-space:nowrap;">how MPP works here</a>.</p>`;
       })()
     : "";
   // Tempo is a SEPARATE MPP payment method, not an x402-settled chain (it
   // rides Tempo's own TIP-1034 relay, never @x402/express) — deliberately
   // never folded into chainsNote above, which describes x402-derived rails.
   const tempoNote = tempoEnabled()
-    ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:6px 0 0;max-width:76ch;">...and natively via Tempo (its own MPP payment method, not an x402-settled chain).</p>`
+    ? `<p style="font-size:var(--fs-sm);color:var(--faint);margin:6px 0 0;max-width:76ch;">...and natively via Tempo (its own MPP payment method, not an x402-settled chain).</p>`
     : "";
   const categories = [...new Set(sellers.flatMap((s) => s.categories || []))];
 

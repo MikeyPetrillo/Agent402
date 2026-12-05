@@ -19,7 +19,7 @@ ok(clientTimeoutMs("hash", 20_000) === 20_000 && clientTimeoutMs(null, 25_000) =
 ok(slugOfApiPath("/api/page-speed") === "page-speed" && slugOfApiPath("/api/skill/x") === null && slugOfApiPath("/v1/chat") === null, "a task's /api/<slug> path names its slug");
 
 // Each listed slug is a route of this server.
-const src = ["src/server.js", "src/tools/browser-measure-kit.js"].map((f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8")).join("\n");
+const src = ["src/server.js", "src/tools/browser-measure-kit.js", "src/tools/page-images.js"].map((f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8")).join("\n");
 for (const slug of BROWSER_SLUGS) ok(src.includes(`/api/${slug}"`), `${slug} is a route of this server`);
 
 // Both sweeps read the limit from here.

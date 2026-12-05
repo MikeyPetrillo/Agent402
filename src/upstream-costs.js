@@ -15,7 +15,7 @@
 //     embeddings: { model: usdPer1MInputTokens },
 //     openai: { model: { prompt, cached, completion } },     USD per 1M tokens; the image model's completion rate is per image token
 //     sttPerMinute: { model: usdPerMinute },
-//     media: { model: { worstCaseUsd, listedMaxUsd } },
+//     media: { model: { worstCaseUsd, listedMaxUsd } },       a video option row is { perSecondUsd } and a picture input row { perImageUsd }
 //     meter: { markup },
 //     vendor: { x: { postRead, userRead },
 //               decisions: { luna, decisionOne, decisionOneSuccessor, gemini, jev, maxShare }, luna, decisionOne, decisionOneSuccessor, gemini, jev: USD per 1M input tokens; maxShare: largest share of the price a call may cost
@@ -107,7 +107,10 @@ export const REQUIRED_MODEL_ROWS = ["openai/gpt-6.1-terra", "moonshotai/kimi-k3.
   // The report products' synthesis model (src/report-synth-model.js): the kits
   // write with it only while this exact row is present, and with the prior
   // model otherwise.
-  "anthropic/claude-opus-5.5"];
+  "anthropic/claude-opus-5.5",
+  // gemini-3.1-flash-lite's scheduled successor (RETIRING_MODELS in
+  // llm-gateway-kit.js), priced by its own row, never the google/ prefix.
+  "google/gemini-3.5-flash-lite"];
 
 function parse(text) {
   const raw = String(text || "").trim();
@@ -185,8 +188,12 @@ function normalize(j) {
     meter: map(j.meter, pos),
     vendor: map(j.vendor, (v) => map(v, pos)),
     media: map(j.media, (r) => {
-      const w = pos(r?.worstCaseUsd);
-      return w == null ? null : Object.freeze({ worstCaseUsd: w, listedMaxUsd: pos(r?.listedMaxUsd) });
+      const w = pos(r?.worstCaseUsd), s = pos(r?.perSecondUsd), i = pos(r?.perImageUsd);
+      if (w != null) return Object.freeze({ worstCaseUsd: w, listedMaxUsd: pos(r?.listedMaxUsd) });
+      // A video model's per-second rate for one option (silent or with sound),
+      // or its charge per input picture (llm-images-fast-kit.js videoLinkWorstUsd).
+      if (s != null) return Object.freeze({ perSecondUsd: s });
+      return i == null ? null : Object.freeze({ perImageUsd: i });
     }),
   });
 }

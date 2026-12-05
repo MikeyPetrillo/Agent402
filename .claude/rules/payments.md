@@ -1251,7 +1251,14 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   default) on every line but the default PAYMENT-REQUIRED (`scripts/test-challenge-size.js`), and on
   every line of the compact 402 (`scripts/test-402-real-clients.js`, which also has five real clients
   read the full-rail 402). The default PAYMENT-REQUIRED is never shortened: the Bazaar harvests its
-  accepts and extensions whole.
+  accepts and extensions whole. `scripts/test-402-header-budget.js` boots every rail and switch (the
+  three Lightning wires, card, sessions, offers, Gateway, upto) and holds every route's 402 header
+  block, read on the wire, to 16,384 less production's own bytes (1,100) less 512; Node's fetch reads
+  the largest. The MPP evm challenge's meta holds only the accept fields its request does not state
+  (`challengeMetaValue`, rebuilt by `acceptFromChallenge`), no MPP evm challenge is minted for a
+  Gateway batched accept, builder-code and payment-identifier carry `{ type: "object" }` as their
+  schema (mppx's codec drops the whole extensions map when one has none), and the loopback to our
+  own routes reads with a 256 KiB header limit (`src/loopback-dispatcher.js`).
 - **402 body mirror:** `src/payment-required-body.js` copies the decoded PAYMENT-REQUIRED object
   into the JSON body of every paywall 402 (header authoritative, header keys win, our fields
   kept); a refusal that explains itself (a `hint`, or a problem's `detail`) gets the offer and
@@ -1289,7 +1296,12 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   header that decodes and is refused, or an `Authorization` credential, keeps its own
   explanation. An x402 header that does not decode is removed at intake
   (`src/payment-header.js`), so its 402 is a first-contact answer and carries the block beside
-  `reason: malformed-header`. Every other field and the header are unchanged
+  `reason: malformed-header`, whose hint names the shape it read as and what to send. Intake reads
+  two safe variants of the standard encoding (raw JSON, or a percent-escaped copy of base64 or raw
+  JSON) only when they hold a well-formed payment (`isWellFormedPayment`: x402Version 1 or 2, a
+  `payload` object, scheme and network as text) and rewrites them to the canonical base64, so every
+  later reader sees the standard bytes; a standard header is untouched
+  (`scripts/test-payment-header-shape.js`). Every other field and the header are unchanged
   (`scripts/test-payment-guide.js`). Rollback lever:
   `PAYMENT_GUIDE_402=off`.
 - **Funding next step:** `src/next-step.js`: a refusal the verify hint answers with `fund-wallet`,

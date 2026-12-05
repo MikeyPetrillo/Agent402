@@ -284,7 +284,7 @@ for (const [name, html] of [["/reports", humanReportsPage("https://agent402.tool
   // skills/openclaw/agent402/SKILL.md and .cursor-plugin/plugin.json, both
   // public and both stale (2026-09-26). What is left out is named.
   const { execFileSync } = await import("node:child_process");
-  const NOT_SURFACES = [/^scripts\/(?!.*card.*\.js$)/, /^\.github\//, /^CLAUDE\.md$/, /(^|\/)CHANGELOG\.md$/, /(^|\/)package-lock\.json$/, /\.test\.js$|(^|\/)test[^/]*\.js$/];
+  const NOT_SURFACES = [/^scripts\/(?!.*card.*\.js$)/, /^\.github\//, /^CLAUDE\.md$/, /(^|\/)CHANGELOG(?:-archive)?\.md$/, /(^|\/)package-lock\.json$/, /\.test\.js$|(^|\/)test[^/]*\.js$/];
   const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
     .split("\0").filter((f) => f && /\.(?:js|mjs|md|json|toml|txt|ya?ml|html)$/.test(f) && !NOT_SURFACES.some((re) => re.test(f)));
   void walk;
@@ -446,7 +446,8 @@ for (const [name, html] of [["/reports", humanReportsPage("https://agent402.tool
     "POST /v1/videos/generations": { slug: "v1-videos", price: "$0.207", category: "llm" },
   };
   const llms = llmsFullTxt("https://agent402.tools", odd);
-  for (const [route, def] of Object.entries(odd)) ok(llms.includes(`\`${route}\` (${def.price},`), `llms-full.txt states the catalog price beside ${route} (${def.price})`);
+  // The video route is quoted per request from its list price (its length and sound), so it reads "from".
+  for (const [route, def] of Object.entries(odd)) { const from = def.slug === "v1-videos" ? "from " : ""; ok(llms.includes(`\`${route}\` (${from}${def.price},`), `llms-full.txt states the catalog price beside ${route} (${from}${def.price})`); }
   ok(!/\$0\.08, flagship|\$0\.20, one silent/.test(llms), "the typed media prices cannot come back");
   ok(/^\$\d/.test(TYPICAL_PRICE_RANGE.text) && TYPICAL_PRICE_RANGE.text === `$${TYPICAL_PRICE_RANGE.minUsd} to $${TYPICAL_PRICE_RANGE.maxUsd}`, `the band's text is its bounds (${TYPICAL_PRICE_RANGE.text})`);
   ok(typicalPriceShare(["$0.001", "$0.004", "$0.02", "$0.50", "quoted", 0.3]) === 0.6, "control: the share counts priced tools inside the band and skips a quoted price");
@@ -537,7 +538,7 @@ for (const [name, html] of [["/reports", humanReportsPage("https://agent402.tool
   for (const line of wrongLines) ok(tierProse(line).wrong.length >= 1, `control: a wrong tier figure is reported (${line})`);
 
   // Every tracked markdown surface (release notes aside: they record the prices of their day) and the stdio package.
-  const NOT_TIER_SURFACES = [/(^|\/)CHANGELOG\.md$/, /^CLAUDE\.md$/, /^\.claude\//, /^scripts\//];
+  const NOT_TIER_SURFACES = [/(^|\/)CHANGELOG(?:-archive)?\.md$/, /^CLAUDE\.md$/, /^\.claude\//, /^scripts\//];
   const surfaces = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
     .split("\0").filter((f) => f && (/\.md$/.test(f) || f === "mcp/index.js") && !NOT_TIER_SURFACES.some((re) => re.test(f)));
   let quotes = 0;

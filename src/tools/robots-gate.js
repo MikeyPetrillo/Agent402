@@ -1,8 +1,9 @@
 // The robots.txt gate for the catalog tools that return a caller-named page's
 // content (extract, meta, render, screenshot, the PDF, image, media and audio
 // readers that take a URL, feed-parse, fetch-json, favicon-grab, page-change,
-// page-speed, html-frames' baseline read, site-map and the skill packs that
-// read a page). Before the content fetch, the URL's origin's /robots.txt is
+// page-speed, html-frames' baseline read, site-map, the skill packs that
+// read a page, and the picture a model-backed media tool reads from a URL
+// through src/tools/picture-input.js). Before the content fetch, the URL's origin's /robots.txt is
 // read once (kept an hour per origin) and the URL's path is checked for the
 // product token those tools send (Agent402-Fetch, src/user-agents.js) with
 // kit.js's parseRobots/robotsAllows (RFC 9309: the longest matching rule
@@ -56,8 +57,9 @@ export const ROBOTS_GATED_SLUGS = Object.freeze([
   "extract", "meta", "render", "screenshot", "pdf", "pdf-to-markdown", "pdf-summarize", "summarize",
   "pdf-info", "pdf-merge", "pdf-extract-pages", "pdf-rotate", "images-to-pdf",
   "media-info", "audio-convert", "audio-normalize", "transcribe", "transcribe-pro", "transcribe-long",
-  "image-ocr", "image-exif", "image-dominant-color", "image-crop",
+  "image-ocr", "image-describe", "page-images", "image-exif", "image-dominant-color", "image-crop",
   "feed-parse", "fetch-json", "favicon-grab", "page-change", "page-speed", "html-frames", "site-map", "browser-session",
+  "v1-images-edit", "image-animate", "image-animate-clip",
 ]);
 
 let robotsLib = null;

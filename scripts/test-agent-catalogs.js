@@ -15,6 +15,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
 import { CATEGORY_MD_BUDGET_BYTES } from "../src/category-markdown.js";
+import { fileURLToPath } from "node:url";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -76,6 +77,54 @@ try {
   ok(bad.status === 404 && Array.isArray(badBody?.categories) && badBody.categories.length === cats.length, `an unknown category is a 404 listing the ${cats.length} categories`);
   ok((await fetch(`${BASE}/openapi.json?tag=%3Cscript%3E`)).status === 404, "a value outside the slug alphabet is a 404");
   ok((await fetch(`${BASE}/openapi.json`)).headers.get("etag") !== (await fetch(`${BASE}/openapi.json?category=${cats[0]}`)).headers.get("etag"), "a subset has its own ETag");
+
+  // Every catalog operation says what it answers: a typed schema and one sample
+  // answer, or the bytes' content types.
+  {
+    const untyped = [], sampleless = [];
+    for (const r of rows) {
+      const content = full.paths[r.path]?.[r.method.toLowerCase()]?.responses?.["200"]?.content || {};
+      const json = content["application/json"];
+      const bytes = Object.entries(content).some(([t, c]) => t !== "application/json" && c.schema?.format === "binary");
+      if (!bytes && !Object.keys(json?.schema?.properties || {}).length) untyped.push(r.slug);
+      if (!bytes && !Object.keys(json?.example || {}).length) sampleless.push(r.slug);
+    }
+    ok(rows.length > 400 && untyped.length === 0, `/openapi.json declares an output schema for every one of ${rows.length} tools${untyped.length ? ` (not ${untyped.slice(0, 8).join(", ")})` : ""}`);
+    ok(sampleless.length === 0, `and a sample answer${sampleless.length ? ` (not ${sampleless.slice(0, 8).join(", ")})` : ""}`);
+  }
+
+  // One tool's operation alone, and the /api/find row that links it.
+  {
+    const r = await fetch(`${BASE}/openapi.json?tool=site-crawl`);
+    const text = await r.text(), doc = JSON.parse(text);
+    ok(r.status === 200 && Object.keys(doc.paths).join() === "/api/site-crawl" && doc.info?.["x-subset"]?.tool === "site-crawl" && text.length < 40_000, `?tool=site-crawl answers that one operation (${text.length} bytes)`);
+    ok(JSON.stringify(doc.paths["/api/site-crawl"]) === JSON.stringify(full.paths["/api/site-crawl"]), "the same operation the whole document carries");
+    ok((await fetch(`${BASE}/openapi.json?tool=no-such-tool`)).status === 404, "an unknown tool is a 404");
+    const { FIND_SCHEMA_MAX_BYTES, FIND_SAMPLE_MAX_BYTES } = await import("../src/find-output.js");
+    const bare = [], wide = [], unknown = [];
+    let seen = 0, linked = 0;
+    for (const q of ["hash text", "weather", "sec filings", "generate image", "token price", "pdf", "crawl a website", "validate an email"]) {
+      for (const x of (await (await fetch(`${BASE}/api/find?k=25&q=${encodeURIComponent(q)}`)).json()).results || []) {
+        seen++;
+        if (!x.outputSchema && !x.outputTypes) bare.push(x.slug);
+        if (JSON.stringify(x.outputSchema || "").length > FIND_SCHEMA_MAX_BYTES || JSON.stringify(x.outputExample || "").length > FIND_SAMPLE_MAX_BYTES) wide.push(x.slug);
+        const [m, p] = x.route.split(" ");
+        const props = full.paths[p]?.[m.toLowerCase()]?.responses?.["200"]?.content?.["application/json"]?.schema?.properties || {};
+        if (Object.keys(x.outputSchema?.properties || {}).some((k) => !(k in props))) unknown.push(x.slug);
+        if (x.openapi === `${SITE}/openapi.json?tool=${x.slug}`) linked++;
+      }
+    }
+    ok(seen > 100 && bare.length === 0 && linked === seen, `every /api/find row says what the tool answers and links its full operation (${seen} rows; without: ${bare.slice(0, 5).join(", ") || "none"})`);
+    ok(wide.length === 0 && unknown.length === 0, `its schema and sample stay in their budgets and name only fields /openapi.json names (${[...wide, ...unknown].slice(0, 5).join(", ") || "all"})`);
+    // A tool's optional output fields are a map of name to typed schema
+    // (discovery.output.optional); a list of names was read as fields "0", "1"
+    // on /api/find and as nothing on /openapi.json.
+    const { readdirSync, readFileSync, statSync } = await import("node:fs");
+    const listed = [];
+    const walk = (dir) => { for (const n of readdirSync(dir)) { const f = `${dir}/${n}`; if (statSync(f).isDirectory()) walk(f); else if (f.endsWith(".js") && /\boptional:\s*\[/.test(readFileSync(f, "utf8"))) listed.push(f.slice(f.indexOf("src/"))); } };
+    walk(fileURLToPath(new URL("../src", import.meta.url)));
+    ok(listed.length === 0, `every declared optional output is a typed map, never a list of names (${listed.join(", ") || "all"})`);
+  }
 
   // Markdown catalogs.
   const idx = await fetch(`${BASE}/tools.md`);

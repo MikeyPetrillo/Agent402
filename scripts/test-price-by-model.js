@@ -17,6 +17,7 @@ import { createServer } from "node:http";
 import { Challenge } from "mppx";
 import { bootServer } from "./lib/boot-server.js";
 import { PRICED_BY_MODEL_NOTE } from "../src/tools/llm-gateway-kit.js";
+import { VIDEOS_PATH, VIDEOS_CLIP_PATH } from "../src/tools/llm-images-fast-kit.js";
 import { serverSource } from "./lib/server-source.js";
 
 let B = "";
@@ -111,7 +112,15 @@ try {
   const tiers = pricing?.llmGateway?.tiers || [];
   const baseRow = tiers.find((t) => t.path === "/v1/chat/completions");
   ok(baseRow?.price === "$0.02" && baseRow?.quoted === undefined, `/api/pricing keeps the base route at $0.02 and does not mark it quoted (${JSON.stringify(baseRow)})`);
-  ok(tiers.filter((t) => t.quoted).every((t) => t.path.startsWith("/v1/metered/")), "only the metered routes are marked quoted on /api/pricing");
+  // A row is marked quoted exactly when its tool prices the body (def.quote):
+  // the /v1/metered/* routes (token usage) and the per-second video route (the
+  // clip's length and sound). Every other /v1 row, the fixed-price clip
+  // route included, is flat.
+  const quotedPaths = tiers.filter((t) => t.quoted).map((t) => t.path);
+  ok(quotedPaths.length > 0 && quotedPaths.every((p) => p.startsWith("/v1/metered/") || p === VIDEOS_PATH), `only the metered routes and the per-second video route are marked quoted on /api/pricing (${quotedPaths.join(", ")})`);
+  const clipRow = tiers.find((t) => t.path === VIDEOS_CLIP_PATH);
+  ok(!clipRow || clipRow.quoted === undefined, "the fixed-price clip route is not marked quoted");
+  ok(!quotedPaths.includes(VIDEOS_PATH) || /\/v1\/videos\/generations/.test(pricing?.llmGateway?.pricing || ""), "the llmGateway pricing sentence names every quoted shape it marks");
   ok(flatJson.includes("/v1/chat/completions"), "/api/pricing still lists the base route");
   const openapi = await (await fetch(`${B}/openapi.json`)).json();
   const op = openapi?.paths?.["/v1/chat/completions"]?.post;

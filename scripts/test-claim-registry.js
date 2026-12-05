@@ -189,6 +189,7 @@ const BASELINE = {
   "wiki/Architecture.md": 6,
   "wiki/Audit-Report.md": 1,
   "wiki/Buying-at-Volume.md": 3,
+  "wiki/Calling-the-Router.md": 1,
   "wiki/Card-Payments.md": 2,
   "wiki/Circle-Gateway.md": 3,
   "wiki/Content-Pipeline.md": 1,
@@ -203,14 +204,14 @@ const BASELINE = {
   "wiki/Reports-and-Monitors.md": 2,
   "wiki/Robinhood-Chain.md": 2,
   "wiki/Security-Model.md": 1,
-  "wiki/Self-Hosting.md": 5,
+  "wiki/Self-Hosting-Variables.md": 5,
   "wiki/Seller-Reputation.md": 1,
   "wiki/Sessions-and-Channels.md": 4,
   "wiki/Tempo.md": 1,
   "wiki/Tollbooth-for-Agencies.md": 3,
   "wiki/Why-Pay-Here.md": 1,
   "wiki/agent402-client.md": 1,
-  "wiki/x402-Index-and-Router.md": 3,
+  "wiki/x402-Index-and-Router.md": 2,
 };
 const over = Object.entries(found).filter(([f, l]) => l.length > (BASELINE[f] || 0));
 ok(over.length === 0, `no surface adds an unscoped absolute about money or limits, or calls a paid route free (${over.map(([f, l]) => `${f}: ${l.length} found, baseline ${BASELINE[f] || 0}: ${l.join(" / ")}`).join(" | ") || "none"}${over.length ? "; scope it (which rail, which route, which case), or register it in CLAIMS with a check of its fact" : ""})`);

@@ -78,6 +78,11 @@ ok(credentialHeaderFromMeta({ [MCP_CREDENTIAL_META]: "Payment abc" }) === "Payme
     ok(out.content[0].type === "audio" && out.content[0].mimeType === "audio/mpeg" && Buffer.from(out.content[0].data, "base64").equals(bytes), `${label}: audio bytes are an audio block`);
     ok(out.structuredContent.result.headers?.["X-Dub-Translation"] === "eyJ0In0=" && !("content-type" in out.structuredContent.result.headers), `${label}: the dub translation header is kept, nothing else`);
   }
+  // The dub's translation, read from its header, is shown beside the audio.
+  const dubHeader = Buffer.from(JSON.stringify({ translation: "Hola", targetLanguage: "es" })).toString("base64");
+  const dub = mcpBinaryResult({ slug: "dub", bytes, contentType: "audio/mpeg", headers: { "X-Dub-Translation": dubHeader } });
+  ok(dub.structuredContent.result.translation === "Hola" && dub.content[1]?.text === "Translation (es): Hola" && dub.structuredContent.result.headers["X-Dub-Translation"] === dubHeader, "dub: the translated text is a text block and a translation field, the header kept as it was");
+  ok(!("translation" in viaDirect.structuredContent.result) && viaDirect.content.length === 1, "a header that is not the dub's JSON adds no text");
   const img = mcpBinaryResult({ slug: "x", bytes, contentType: "image/png; q=1", headers: new Headers() });
   ok(img.content[0].type === "image" && img.content[0].mimeType === "image/png" && !("headers" in img.structuredContent.result), "an image stays an image block with no headers field");
 }

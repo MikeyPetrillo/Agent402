@@ -13,7 +13,8 @@
 // /llms.txt, /agents.md, the MCP server.describe answer, the unpaid 402
 // (header and body), /openapi.json info and /.well-known/x402.
 // Part 3 boots it once more with production's switches (receipt key, every
-// rail a stub can stand in for) and holds /llms.txt under its 16,384 bytes.
+// rail a stub can stand in for, and every other switch that adds a line) and
+// holds /llms.txt at most 15,000 bytes, as the two boots before it.
 // Offline: no upstream is called; only free surfaces and unpaid 402s are read.
 //
 //   node scripts/test-front-door.js
@@ -255,6 +256,11 @@ const fac = createServer((req, res) => {
 await new Promise((r) => fac.listen(0, "127.0.0.1", r));
 const FAC_PORT = fac.address().port;
 const BASE_URL = "http://agent402.test";
+// /llms.txt's own bound: the deploy workflow fails production's file at
+// 16,384 bytes, and every boot here (switches off, MPP on, and every switch
+// production can turn on) stays at most this, about 1.4 KB under it, so the
+// next added line does not reach the cap unseen.
+const LLMS_BOUND = 15_000;
 let proc = null;
 const stopProc = () => { try { proc?.kill("SIGKILL"); } catch {} proc = null; };
 process.on("exit", () => { stopProc(); try { fac.close(); } catch {} });
@@ -362,11 +368,7 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   ok(L.lines["Use when"].includes(`[${AGENTS_MD_PATH}](${BASE_URL}${AGENTS_MD_PATH}${RECOVERY_ANCHOR})`), `${tag} /llms.txt: the use line links ${AGENTS_MD_PATH}${RECOVERY_ANCHOR}`);
   ok(!RECOVERY_WORDS.test(llms.slice(0, L.at + L.block.length)) && !llms.includes(`## ${RECOVERY_HEADING}`), `${tag} /llms.txt: no recovery line at the top (they live on ${AGENTS_MD_PATH})`);
   ok(!EM_DASH.test(L.block), `${tag} /llms.txt: no em or en dash in the block`);
-  ok(Buffer.byteLength(llms) < 16_384, `${tag} /llms.txt stays a short index (${Buffer.byteLength(llms)} bytes)`);
-  // Headroom: with MPP on (the longest render, the MPP blocks included) the
-  // index keeps 1.5 KB under the ceiling, so the next added line does not
-  // push it over; the compact MPP start-here block is what holds it there.
-  if (mpp) ok(Buffer.byteLength(llms) <= 16_384 - 1_536, `${tag} /llms.txt keeps 1.5 KB of headroom under 16,384 with MPP on (${Buffer.byteLength(llms)} bytes)`);
+  ok(Buffer.byteLength(llms) <= LLMS_BOUND, `${tag} /llms.txt stays a short index, at most ${LLMS_BOUND} bytes (${Buffer.byteLength(llms)} bytes)`);
 
   // /agents.md: the same three lines first, then the recovery heading, then Connect and Pay.
   const agentsRes = await fetch(`${B}${AGENTS_MD_PATH}`);
@@ -491,14 +493,18 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
 // the two boots above leave off: a receipt signing key, MPP with Tempo (both
 // currencies) and card, every EVM chain, the first-call allowance, a chain
 // premium, the public settlement index, the registry id and the key-gated
-// routes. This boot turns each of them on (nothing leaves the machine), so
-// the bound covers what production serves. The two offers a local stub
-// cannot stand in for (the Circle Gateway batched option and payment
-// channels) are each added by the bytes their own block renders.
+// routes, plus signed offers, MPP sessions, the three Lightning wires,
+// credits on sale with the connector sign-in, the provider-region rule and
+// bring your own key. This boot turns each of them on (nothing leaves the
+// machine), so the bound covers what production can serve. What a local
+// stub cannot stand in for (the Circle Gateway batched option, payment
+// channels, the public index clause on a chain this boot does not serve and
+// the second Robinhood asset) is added by the bytes each renders.
 {
-  const { generateKeyPairSync } = await import("node:crypto");
+  const { generateKeyPairSync, randomBytes } = await import("node:crypto");
   const pem = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" });
   const F = `http://127.0.0.1:${FAC_PORT}`;
+  const PUBLIC_INDEX_CHAINS = "solana,ink,robinhood";
   const B = await boot({
     NODE_ENV: "test", RECEIPT_SIGNING_KEY: Buffer.from(pem).toString("base64"), RECEIPT_SIGNING_KEY_ID: "front-door",
     PAYMENT_NETWORKS: "base,polygon,arbitrum,monad,celo,avalanche,sei,optimism,ink,robinhood",
@@ -508,9 +514,18 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
     DECIDE_SERVICE_URL: "http://127.0.0.1:1", DECIDE_INTERNAL_TOKEN: "front-door-placeholder-token-0123456789",
     MPP_SECRET_KEY: "front-door-test-mpp-secret", TEMPO_API_KEY: "front-door-placeholder", TEMPO_RECIPIENT_ADDRESS: "0x000000000000000000000000000000000000dEaD", TEMPO_CURRENCY: "usdc,pathusd", TEMPO_RELAY: "",
     STRIPE_SECRET_KEY: "sk_test_front_door_placeholder", STRIPE_PROFILE_ID: "profile_front_door",
-    FIRST_CALL_ALLOWANCE: "on", FRONT_DOOR_402: "on", NETWORK_PRICE_PREMIUMS: "eip155:10=0.001", FACILITATOR_PUBLIC_INDEX_CHAINS: "ink,robinhood", ERC8004_AGENT_ID: "1",
+    FIRST_CALL_ALLOWANCE: "on", FRONT_DOOR_402: "on", NETWORK_PRICE_PREMIUMS: "eip155:10=0.001", FACILITATOR_PUBLIC_INDEX_CHAINS: PUBLIC_INDEX_CHAINS, ERC8004_AGENT_ID: "1",
     X_BEARER_TOKEN: "front-door-placeholder", NEYNAR_API_KEY: "front-door-placeholder", EXA_API_KEY: "front-door-placeholder", TYPESAFE_API_KEY: "front-door-placeholder", RUGCHECK_TOOLS: "on", OPENROUTER_TTS_ENABLED: "true",
     REVENUE_WARMUP: "off", REVENUE_LEDGER: "off",
+    // Every other switch production can turn on that adds a line to /llms.txt:
+    // signed offers, MPP sessions, the three Lightning wires (a test wallet,
+    // held in memory), credits on sale with the connector sign-in, the
+    // provider-region rule, the public index on Solana and bring your own key.
+    OFFER_SIGNING_KEY: Buffer.from(generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" })).toString("base64"), OFFER_SIGNING_KEY_ID: "front-door-offer",
+    TEMPO_SESSION_OPERATOR_KEY: `0x${randomBytes(32).toString("hex")}`, MPP_SESSION_STORE: "memory",
+    MPP_LIGHTNING: "on", X402_LNBTC: "on", L402: "on", LIGHTNING_NETWORK: "mainnet", LIGHTNING_WALLET_MNEMONIC: `test-fake:${randomBytes(6).toString("hex")}`, LIGHTNING_MEMORY_STORE: "on", LIGHTNING_TEST_RATE_USD: "90000",
+    CREDITS_SALES: "on", MCP_OAUTH: "on", CREDITS_GUARDS_FILE: join(ROOT, "docs/example-credits-guards.json"), CREDITS_GUARDS_JSON: "",
+    PROVIDER_REGIONS: "on", SANCTIONS_GEO_BLOCK: "on", UPSTREAM_KEY: "on", AGENT402_SHOW_ROUTER: "1",
   }, ["--import", "./scripts/lib/loopback-only-preload.js"]);
   const llms = await (await fetch(`${B}/llms.txt`)).text();
   const { leadSentence } = await import("../src/positioning.js");
@@ -518,6 +533,11 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   ok(/or Tempo \(USDC\.e or PathUSD, native\)/.test(llms) && /`stripe` charge/.test(llms) && /\*\*MPP: start here\.\*\*/.test(llms), "prod: /llms.txt carries Tempo with both currencies, the card method and the MPP start-here block");
   ok(FIRST_CALL_FREE_COPY.test(llms) && /Prices by chain: /.test(llms) && /publishes each settlement on its public index/.test(llms) && /Ink/.test(llms), "prod: /llms.txt carries the allowance clause, the chain premium and the public index lines");
   ok(/- \[\/api\/decide\]\(/.test(llms), "prod: the key-gated decide route is in the catalog and on /llms.txt");
+  // Live controls: each switch this boot turns on renders its line, so the
+  // bound below is read with every one of them in the text.
+  ok(/\*\*MPP sessions, one deposit for many calls/.test(llms) && /\/guides\/mpp-sessions/.test(llms) && /\*\*Signed offers\.\*\*/.test(llms), "prod: /llms.txt carries the MPP sessions and signed offers lines");
+  ok(/`lightning` charge/.test(llms) && /- Regions: /.test(llms) && /\*\*Bring your own key:\*\*/.test(llms) && /listed on the hosted connector/.test(llms), "prod: /llms.txt carries the Lightning method, the regions line, bring your own key and the hosted sellers.list");
+  ok(/`AGENT402_CREDITS_KEY` for a prepaid credits key\)/.test(llms), "prod: with credits on sale, the npm server line offers a credits key (not only one already issued)");
   stopProc();
   // The two offers a stub cannot stand in for: each block's own bytes.
   const { llmsTxt } = await import("../src/seo.js");
@@ -536,12 +556,17 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   // Production's origin is longer than this boot's: each URL in the text grows by the difference.
   const PROD_ORIGIN = "https://agent402.tools";
   const hostGrowth = (llms.split(BASE_URL).length - 1) * (PROD_ORIGIN.length - BASE_URL.length);
-  const total = Buffer.byteLength(llms) + hostGrowth + gateway + channels;
-  // This measures the tree under test with production's switches; production's
-  // own served file is read by the deploy workflow's surface check. The bound
-  // keeps a margin, so one more line does not reach the cap unseen.
-  const MARGIN = 256;
-  ok(total <= 16_384 - MARGIN, `prod: /llms.txt with every rail on stays ${MARGIN} bytes under 16,384 (${Buffer.byteLength(llms)} served here, ${total} on production's origin with the batched option and channels)`);
+  // The public index clause on each listed chain whose line this boot leaves
+  // without it (a chain it does not serve), and CASHCAT beside USDG.
+  const indexClause = `; the facilitator that settles it publishes each settlement on its public index (${PROD_ORIGIN}/privacy#public-settlement-index)`;
+  const chainLine = (key) => llms.split("\n").find((l) => l.includes(`](${BASE_URL}/${key}): `)) || "";
+  const unindexed = PUBLIC_INDEX_CHAINS.split(",").filter((k) => chainLine(k) && !chainLine(k).includes("public index"));
+  const stubGaps = unindexed.length * indexClause.length + (chainLine("robinhood").includes("CASHCAT") ? 0 : " or CASHCAT".length);
+  const total = Buffer.byteLength(llms) + hostGrowth + gateway + channels + stubGaps;
+  // This measures the tree under test with every switch production can turn
+  // on; production's own served file is read by the deploy workflow's
+  // surface check, at 16,384.
+  ok(total <= LLMS_BOUND, `prod: /llms.txt with every switch on stays at most ${LLMS_BOUND} bytes (${Buffer.byteLength(llms)} served here, ${total} on production's origin with the batched option, channels and ${unindexed.join(", ") || "no"} public index clause added)`);
 }
 
 console.log(`\n${pass} passed, ${failed} failed`);

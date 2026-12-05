@@ -34,10 +34,12 @@ const QUIET = "a quiet period that may end early on an unwanted event; a deadlin
 const LIVE = "polls a live chain or vendor at seconds-long intervals in a script no test lane runs; the count bounds reads of that service";
 const ALLOW = [
   ["scripts/agent-e2e.js", "i < FUND_WAIT_MINUTES * 4", "waits for a human to fund a wallet; the count is the operator's stated minutes at one read per 15 s"],
+  ["scripts/aws-listing-check.js", "attempt < 2", RETRY + "; one more read after a 429's Retry-After"],
   ["scripts/avm-canary-classify.js", "i < polls && v === \"pending\"", "a bounded number of chain reads is the classifier's contract (a still-pooled transaction after `polls` reads reads pending); its pause is injected"],
   ["scripts/bazaar-rank-monitor.js", "i < FETCH_TRIES", RETRY],
   ["scripts/check-builder-attribution.js", "attempt < 2", RETRY],
   ["scripts/marker-base.js", "attempt < 3", RETRY],
+  ["scripts/published-addresses.js", "hop < 6", "follows a published address's same-host redirects (at most six hops) and reads a 429 once more after its Retry-After; each turn is a new request to a remote host"],
   ["scripts/refresh-bazaar.js", "attempt < 3; attempt++) {", RETRY],
   ["scripts/refund-run.js", "i < attempts", "reads a refund's on-chain proof a bounded number of times; the attempt count and delay are the caller's contract"],
   ["scripts/registry-listing-pass.js", "attempt <= 2", RETRY],

@@ -36,7 +36,9 @@ const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } el
 // Distinct, non-text byte patterns so a truncation or re-encoding shows.
 const AUDIO = Buffer.from([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0xff, 0xfb, 0x90, 0x64, 0x00, 0x80, 0x7f, 0x01]);
 const IMAGE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0xfe, 0x02]);
-const DUB = "es->en; voice=narrator";
+// The dub's header as the tool writes it: base64 JSON with the translation.
+const SPOKEN = "Hola, ¿cómo estás?";
+const DUB = Buffer.from(JSON.stringify({ translation: SPOKEN, detectedSourceLanguage: "en", targetLanguage: "es" }), "utf8").toString("base64");
 const RECEIPT = Receipt.serialize({ method: "evm", status: "success", reference: "0x" + "ab".repeat(32), timestamp: new Date().toISOString() });
 
 const def = (slug, route, handler) => ({
@@ -93,6 +95,9 @@ function checkAudio(res, label) {
   ok(typeof block?.data === "string" && Buffer.from(block.data, "base64").equals(AUDIO), `${label}: the audio bytes arrive intact`);
   ok(res?.structuredContent?.result?.headers?.["X-Dub-Translation"] === DUB, `${label}: X-Dub-Translation is kept in structuredContent.result.headers`);
   ok(res?.structuredContent?.result?.contentType === "audio/mpeg", `${label}: structuredContent names the audio type`);
+  // The words spoken, for the app to show: a text block after the audio and a new field.
+  ok(res?.structuredContent?.result?.translation === SPOKEN, `${label}: the translated text is the translation field`);
+  ok(res?.content?.[1]?.type === "text" && res.content[1].text === `Translation (es): ${SPOKEN}`, `${label}: and a text block after the audio (got ${JSON.stringify(res?.content?.[1])})`);
 }
 function checkImage(res, label) {
   const block = res?.content?.[0];

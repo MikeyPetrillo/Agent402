@@ -362,7 +362,7 @@ try {
     const { readFileSync, readdirSync, existsSync } = await import("node:fs");
     const { fileURLToPath } = await import("node:url");
     const root = fileURLToPath(new URL("..", import.meta.url));
-    const files = ["README.md", "CHANGELOG.md", "mcp/README.md", "tollbooth/README.md", "client/README.md",
+    const files = ["README.md", "CHANGELOG.md", "CHANGELOG-archive.md", "mcp/README.md", "tollbooth/README.md", "client/README.md",
       ...["wiki", "docs"].flatMap((d) => existsSync(root + d) ? readdirSync(root + d).filter((f) => f.endsWith(".md")).map((f) => `${d}/${f}`) : [])];
     const typed = [];
     for (const f of files) {

@@ -11,6 +11,9 @@ paths:
   - "src/tools/frame-diff.js"
   - "src/tools/child-env.js"
   - "src/tools/image-*.js"
+  - "src/tools/picture-input.js"
+  - "src/tools/page-images.js"
+  - "src/tools/room-rows.js"
   - "src/inline-image.js"
   - "src/tools/markdown-*.js"
   - "src/tools/edgar-offthread.js"
@@ -136,6 +139,18 @@ Loaded when a media, document or worker-pool tool file is read.
   budget (4,096 TIFF entries and strip rows, a 256 KB GIF, no per-chunk state for a PNG) and leaves a larger file
   to the worker, which runs the whole check before it decodes. `scripts/test-image.js` ends
   with a seeded fuzz of every format (300 mutated files each, about a second).
+- **Picture input:** a tool that takes one picture from a caller reads it through `src/tools/picture-input.js`
+  (`pictureInput`, or `pictureSourceOf` then `readPicture`): base64, a data: URL, an https URL read by `safeFetch` under
+  the byte cap (counted after decompression), or an MCP image block, embedded resource or https resource link; PNG or
+  JPEG from the bytes, one header, sides and pixels inside the caller's caps, never decoded. `v1-images-edit` reads its
+  references this way (a URL is read in the handler, after the key check and before the first link, so a bad URL is the
+  caller's 4xx), and so does `image-animate` (its pixel-data check, `assertAnimatePixelsReadable`, rides in `check`); a
+  tool's own extra check rides in `check` (`scripts/test-picture-input.js`).
+- **Video links** (`src/tools/llm-images-fast-kit.js` `VIDEO_LINKS`): each model makes only its listed lengths and shapes
+  (`durations`, `aspects`), priced from its own per-second rows (`videoRateKey`, `videoImageKey`; the default 4 s silent
+  clip on the first model keeps its own rows). The next model is tried only after a submit 4xx other than 401, 402 or 403
+  (never billed); a 5xx, a network error or a failed job ends the call. An animated picture keeps its shape where a model
+  makes it, else the nearest, named in `aspect_note`. Suite: `scripts/test-video-options.js`.
 - **Image codecs:** the image tools use the Jimp class in `src/tools/image-codecs.js` (`loadJimp`), never
   `import "jimp"`: it keeps our GIF reader and the jpeg-js codec, since jimp's own JPEG codec (2.2 on)
   halves color resolution below quality 90. `scripts/test-jimp-zod.js` pins the output bytes.
@@ -243,3 +258,11 @@ Loaded when a media, document or worker-pool tool file is read.
   boot are `imageGenModeration.sinceBoot` on `/__operator/tool-failures.json` (counts only). The
   `/v1/images/*` routes ride the OpenRouter image links and do not send this parameter.
   Suite: `scripts/test-image-gen-kit.js`.
+- **Image questions and page images:** `image-describe` (`src/tools/image-describe-kit.js`) makes one v1-chat call a
+  picture, priced per picture; every picture is read and checked (robots.txt, the fetch guard, bytes, declared pixels)
+  before the first model call, only `VISION_MODELS` are tried (the tier's failover can end on a model that reads no
+  images), and a reply flagged `identifiesPerson` is withheld. A failed picture is a named row, left out of an `upto` or
+  credits charge (`setActualCharge` with `credits: true`). `page-images` (`src/tools/page-images.js`) reads the page from
+  an isolated world, and while it clicks the page may neither navigate nor send anything but GET and HEAD; each bound it
+  meets is named in `notReached`. The `room-types` pack adds rows in the page's own words (`src/tools/room-rows.js`,
+  "not listed" otherwise). Suites: `scripts/test-image-describe.js`, `scripts/test-page-images.js`.

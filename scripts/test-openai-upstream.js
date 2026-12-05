@@ -6,6 +6,7 @@
 //
 //   node scripts/test-openai-upstream.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { fileURLToPath } from "node:url";
 process.env.OPENAI_API_KEY = "sk-test-not-real";
 process.env.OPENROUTER_API_KEY = "or-test-not-real";
 process.env.TYPESAFE_API_KEY = "";
@@ -242,6 +243,22 @@ try {
   const c = await run({ [OR]: reply(200, chatOR) }, chat());
   ok(calls.length === 0 && c.err?.hardCap === true && c.err.statusCode === 503 && takeHardCap("openai") === false, "past the daily ceiling no call is made on either route");
 } finally { globalThis.fetch = realFetch; }
+
+// ---- direct calls to api.openai.com outside the shared path ----
+// Model access goes over OpenRouter wherever it serves the same thing
+// (postOpenAi). A file that still calls the direct host is the shared path,
+// a call counter, or names why OpenRouter has no equal ("DIRECT TO OPENAI").
+{
+  const { readdirSync, readFileSync, statSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const root = fileURLToPath(new URL("../src/", import.meta.url));
+  const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : p.endsWith(".js") ? [p] : []; });
+  const SHARED = new Set(["tools/openai-upstream.js", "upstream-budgets.js", "upstream-hard-caps.js"]);
+  const named = walk(root).map((p) => [p.slice(root.length), readFileSync(p, "utf8")])
+    .filter(([, t]) => t.split("\n").some((l) => /(?:^|[^\w.-])api\.openai\.com(?:[^\w.-]|$)/.test(l) && !/^\s*(\/\/|\*)/.test(l)));
+  const unexplained = named.filter(([p, t]) => !SHARED.has(p) && !/DIRECT TO OPENAI/.test(t)).map(([p]) => p);
+  ok(named.length > 0 && unexplained.length === 0, `every direct call to api.openai.com is the shared path or says why OpenRouter has no equal (${unexplained.join(", ") || "none unexplained"})`);
+}
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

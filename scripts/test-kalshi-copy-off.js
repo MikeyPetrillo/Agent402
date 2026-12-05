@@ -75,7 +75,7 @@ const md = tracked.filter((f) => f.endsWith(".md") && (
 ));
 const samples = tracked.filter((f) => /^assets\/samples\/[^/]+\.json$/.test(f));
 ok(md.includes("README.md") && md.includes("wiki/Self-Hosting.md") && md.includes("mcp/README.md") && samples.length > 0, `the scan reads the markdown trees and the sample fixtures (${md.length} markdown files, ${samples.length} fixtures)`);
-ok(readFileSync(join(ROOT, "wiki/Self-Hosting.md"), "utf8").split("\n").some((l) => SWITCH.test(l) && /kalshi-markets/.test(l)), "control: the self-hosting table documents the switch on a line the scan skips");
+ok(readFileSync(join(ROOT, "wiki/Self-Hosting-Variables.md"), "utf8").split("\n").some((l) => SWITCH.test(l) && /kalshi-markets/.test(l)), "control: the self-hosting table documents the switch on a line the scan skips");
 
 const findings = [];
 for (const f of md) for (const x of scan(readFileSync(join(ROOT, f), "utf8"))) findings.push(`${f}:${x.line} ${x.what}: ${x.text}`);

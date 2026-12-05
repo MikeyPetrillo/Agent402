@@ -15,6 +15,7 @@
 - [[Ink (USDC)|Ink]]
 - [[Circle Gateway (batched USDC)|Circle-Gateway]]
 - [[Sessions and Channels|Sessions-and-Channels]]
+- [[Lightning (sats)|Lightning]]
 - [[Credits keys|Credits]]
 - [[Paying with Compute]]
 - [[Buying at Volume|Buying-at-Volume]]
@@ -28,10 +29,12 @@
 - [[Tool Catalog]]
 - [[Skill Packs|Skill-Packs]]
 - [[x402 Index and Router|x402-Index-and-Router]]
+- [[Calling the Router]]
 - [[Seller Reputation|Seller-Reputation]]
 - [[x402 Leaderboard|x402-Leaderboard]]
 - [[LLM Gateway (OpenAI /v1)|LLM-Gateway]]
 - [[LLM Gateway Options|LLM-Gateway-Options]]
+- [[LLM Gateway Models|LLM-Gateway-Models]]
 - [[LLM Proxy Gateway|LLM-Proxy]]
 - [[Image Generation Gateway|Image-Gen]]
 - [[Text-to-Speech|TTS]]
@@ -53,6 +56,7 @@
 - [SDK REPL](https://agent402.tools/sdk-playground) - live code editor
 - [API Explorer](https://agent402.tools/docs/api/explorer) - browse OpenAPI
 - [Adapter Docs](https://agent402.tools/docs/adapters) - per-framework guides
+- [Scripts](https://agent402.tools/docs/scripts) - paid calls in curl, Python, Node
 - [Workflows](https://agent402.tools/workflows) - chaining patterns
 - [Blog](https://agent402.tools/blog) · [Changelog](https://agent402.tools/changelog)
 
@@ -63,6 +67,7 @@
 - [[Stellar Facilitator|Stellar-Facilitator]]
 - [[Glossary]]
 - [[Self-Hosting]]
+- [[Self-Hosting Variables|Self-Hosting-Variables]]
 - [[Free Mode and Paid Mode|Paid-Mode]]
 - [[Configuration]] - every setting
 - [[Tempo (operator setup)|Tempo]]

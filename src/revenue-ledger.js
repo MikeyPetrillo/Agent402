@@ -38,7 +38,7 @@ import {
 import { usdcDeltaForOwner, payerFromMeta, isExternalPayment } from "../scripts/revenue-scan-solana.js";
 import { solanaHistoryRead } from "./solana-history-rpc.js";
 import { evmLogsRead } from "./evm-logs-rpc.js";
-import { externalTempoPaymentsSteps, gatewayBatchedPayments, privateRailBuyersByTx } from "./sales-ledger.js";
+import { externalTempoPaymentsSteps, gatewayBatchedPayments, lightningSales, privateRailBuyersByTx } from "./sales-ledger.js";
 import { createBlockClock, rpcHeaderReader, dateFromAnchors } from "./block-clock.js";
 import { NOMINAL_BLOCK_MS, blockMs, blocksForSeconds, refreshBlockMs, blockTimeChanges } from "./chain-block-time.js";
 import { registerMemoryStore, registerSqliteStore } from "./memory-stores.js";
@@ -1234,6 +1234,11 @@ function* ledgerSummarySteps(wallets) {
   // only once such a sale exists.
   yield;
   const gw = gatewayBatchedPayments();
+  // Lightning sales (x402 lnbtc, L402 and MPP) are paid in sats over no chain
+  // the scan reads, so they come from the sales ledger too, each once by its
+  // wire. Present only once such a sale exists.
+  yield;
+  const ln = lightningSales();
   return {
     allTimeExternalUsd: Number(allTimeExternalUsd.toFixed(6)),
     allTimeExternalCount,
@@ -1246,9 +1251,19 @@ function* ledgerSummarySteps(wallets) {
         settledOffChain: true,
         source: "sales ledger, Circle Gateway batched x402 settlements (wire gateway-batched): settled off chain at Circle Gateway and credited to our Gateway balance, withdrawn on chain separately; a withdrawal is not counted again",
       },
-      // Every external figure: the on-chain transfers, Tempo and Gateway batched.
-      allTimeExternalAllCount: allTimeExternalCount + tempoCount + gw.externalCount,
-      allTimeExternalAllUsd: Number((allTimeExternalUsd + tempoUsd + gw.externalUsd).toFixed(6)),
+    } : {}),
+    ...(ln.count ? {
+      lightning: {
+        count: ln.count, externalCount: ln.externalCount, externalUsd: ln.externalUsd,
+        byWire: Object.fromEntries(Object.entries(ln.byWire).map(([w, e]) => [w, { count: e.count, externalCount: e.external, externalUsd: e.externalUsd }])),
+        settledOffChain: true,
+        source: "sales ledger, Lightning sales (wires x402-lnbtc, l402 and mpp-lightning): paid in sats over no chain the scan reads, each counted once at the USD quote it was sold for",
+      },
+    } : {}),
+    ...(gw.count || ln.count ? {
+      // Every external figure: the on-chain transfers, Tempo, Gateway batched and Lightning.
+      allTimeExternalAllCount: allTimeExternalCount + tempoCount + gw.externalCount + ln.externalCount,
+      allTimeExternalAllUsd: Number((allTimeExternalUsd + tempoUsd + gw.externalUsd + ln.externalUsd).toFixed(6)),
     } : {}),
     // ALL settled inbound transfers, our own canary/volume/test wallets
     // included — the /revenue throughput band's number. Never presented as

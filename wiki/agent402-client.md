@@ -25,7 +25,7 @@ const out = await a.call("hash", { text: "hello world", algo: "sha256" });
 
 ## What it guards
 
-- Spending caps (`maxPerCallUsd`, `dailyLimitUsd`, `maxPerHostUsd`), a payee allowlist, and a chain preference.
+- Spending caps (`maxPerCallUsd`, `dailyLimitUsd`, `maxPerHostUsd`, `maxTotalUsd` for one job), a payee allowlist, and a chain preference.
 - A stable `Idempotency-Key` per operation, so a retried lost response replays the paid answer on the credits and proof-of-work paths.
 - Paid calls never follow redirects, and `verifyReceipt` checks a signed receipt.
 

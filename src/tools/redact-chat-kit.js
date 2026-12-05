@@ -184,7 +184,10 @@ export const REDACT_CHAT_TOOLS = [
           finishReason: "stop",
           restored: 1,
         },
-        optional: ["restored", "redactedInput"],
+        optional: {
+          restored: { type: "integer", description: "How many placeholders were put back in the answer: present when restoreInAnswer is true" },
+          redactedInput: { type: "object", description: "The instruction and text as the model saw them, placeholders in place of the originals: present when includeRedactedInput is true" },
+        },
       },
     },
     handler: redactChat,

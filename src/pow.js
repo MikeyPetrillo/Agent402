@@ -203,7 +203,7 @@ export function powReplayStatus() { return { mode: PG ? "shared" : "local", wind
 export const WALLET_ONLY_SLUGS = new Set([
   "token-brief", "filing-report",  // token-brief-kit.js: keyless Solana egress + Opus synthesis, metered
   "linkedin-article",              // linkedin-article-kit.js: research + Opus + image generation, metered
-  "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos", "image-animate",  // llm-images-fast-kit.js (OpenRouter spend)
+  "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip",  // llm-images-fast-kit.js (OpenRouter spend)
   "asset-transfers", "token-balances", "token-allowance", "tx-receipt", "block-receipts", "token-price-history", "wallet-transfers-multichain",  // alchemy-data-kit.js (egress)
   "token-top-traders",  // token-traders-kit.js (egress: the keyed lane)
   "wallet-positions", "wallet-pnl",  // wallet-portfolio-kit.js: chain reads (egress)
@@ -234,7 +234,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "hunter-domain-search", "hunter-email-finder", "hunter-email-verify", "hunter-company", "apollo-people-search", "apollo-org-enrich", "apollo-person-match",
   "extract", "meta", "dns", "render", "screenshot", "pdf", "multi-search",
   // Browser pool (a held Chromium slot per call): browser-measure-kit.js.
-  "page-speed", "html-frames",
+  "page-speed", "html-frames", "page-images",
   "browser-session",  // browser-session-kit.js: a held Chromium page per session (egress)
   "memory-write", "memory-read", "memory-incr", "memory-cas", "memory-grant", "memory-revoke",
   "memory-grants", "memory-log", "memory-remember", "memory-recall", "memory-forget",
@@ -443,7 +443,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "skill-yield-dashboard", "skill-inflation-check", "skill-fx-monitor",
   "skill-defi-dashboard", "skill-nft-portfolio", "skill-wallet-audit",
   "skill-gas-optimizer", "skill-ssl-audit", "skill-email-security",
-  "skill-brand-protection", "skill-competitor-scan", "skill-page-audit",
+  "skill-brand-protection", "skill-competitor-scan", "skill-page-audit", "skill-room-types",
   // Light-tier packs that call wallet-only tools in-process:
   "skill-trip-planner",       // calls place-lookup and weather-daily (wallet-only)
   "skill-user-onboarding",   // calls email-validate (wallet-only)
@@ -537,6 +537,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   "summarize",
   // A second opinion: several models asked per call over the model gateway.
   "second-opinion",
+  // Image understanding: one model call per picture over the same chat tier.
+  "image-describe",
   // TTS kit: every call burns upstream speech credit (ElevenLabs, Kokoro and the backup speech models).
   "tts", "tts-hd", "tts-lite",
   // Dub: runs a chat gateway tier and a tts tier in-process (both above).

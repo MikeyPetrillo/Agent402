@@ -46,6 +46,7 @@ import { dataRoot } from "./data-root.js";
 import Database from "better-sqlite3";
 import { openPrivateDatabase } from "./private-file.js";
 import { GATEWAY_WIRE, settlementKindOf } from "./gateway-wire.js";
+import { LIGHTNING_WIRES } from "./mpp-settled-method.js";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -262,6 +263,10 @@ export const cleanRunKey = (v) => (typeof v === "string" && RUN_KEY_RE.test(v) ?
 const INTERNAL_TX_ALLOWLIST = [
   "0xa3c18eeacc2f0dff61a7144f93d8d33c60148adc31a07832c390769da2bd85a0",
   "0x913e5fa8322cc54a499d73214af76449781831d732ab0344139edce37f35dcba",
+  // The first call paid in each Lightning format, by our test wallet (a Lightning payment names no payer).
+  "561fe173ad9014ba96b4192561617df277015dcd6772b4e5ef93ed951bc6be47",
+  "de87dd82801ce94ae78c204202d34752503c3d7f9f0f5ba65a647d81bb2d933b",
+  "1947d770a561d3c611486edb8ceca0d2e3bbd9e8e4cbffd5f8a68f72d49623aa",
 ];
 const sweepLog = (swept, oneOff) => { if (swept + oneOff > 0) console.log(`[sales-ledger] reclassified ${swept + oneOff} row(s) internal (burner-set membership${oneOff ? ` + ${oneOff} pre-fix AgentCore test buy(s)` : ""})`); };
 if (!USE_PG) {
@@ -2751,6 +2756,81 @@ export function gatewayBatchedPayments() {
   } catch { /* an unreadable ledger reads as no batched sales */ }
   out.usd = +out.usd.toFixed(6); out.externalUsd = +out.externalUsd.toFixed(6);
   return out;
+}
+
+// Lightning sales (src/lightning-rail.js): paid in sats before the run and
+// booked at the USD quote on the usdc rail, network "lightning", no payer, the
+// invoice's payment hash as the tx. One wire per surface (LIGHTNING_WIRES:
+// x402 lnbtc, L402, MPP). No chain carries them, so the revenue ledger's chain
+// scan never sees one: the revenue figures read them here. Aggregates per
+// wire, ours and others' apart, plus our own newest payment hash per wire (an
+// outside buyer's hash is never read, as the MPP view lists only ours).
+const LIGHTNING_SALE_WIRES = Object.freeze(Object.values(LIGHTNING_WIRES));
+const LIGHTNING_WIRES_SQL = `(${LIGHTNING_SALE_WIRES.map((w) => `'${w}'`).join(", ")})`;
+const qLightningByWire = db.prepare(`
+  SELECT wire, internal, COUNT(*) AS n, SUM(price_usd) AS usd, MAX(ts) AS last_ts FROM sales
+  WHERE wire IN ${LIGHTNING_WIRES_SQL} AND rail IN ${PAYING_RAILS_SQL} AND ${ONCE_SQL} GROUP BY wire, internal`);
+const qLightningOwnNewest = db.prepare(`
+  SELECT wire, tx FROM (
+    SELECT wire, tx, ROW_NUMBER() OVER (PARTITION BY wire ORDER BY ts DESC, id DESC) AS rn
+    FROM sales WHERE wire IN ${LIGHTNING_WIRES_SQL} AND rail IN ${PAYING_RAILS_SQL} AND ${ONCE_SQL} AND internal = 1 AND tx IS NOT NULL
+  ) WHERE rn = 1`);
+const qLightningDaily = db.prepare(`
+  SELECT date(ts / 1000, 'unixepoch') AS day, wire, internal, COUNT(*) AS n, SUM(price_usd) AS usd FROM sales
+  WHERE wire IN ${LIGHTNING_WIRES_SQL} AND rail IN ${PAYING_RAILS_SQL} AND ${ONCE_SQL} GROUP BY day, wire, internal ORDER BY day`);
+
+/** Every Lightning sale by wire: { count, usd, externalCount, externalUsd,
+ *  byWire: { [wire]: { count, external, internal, externalUsd, lastAt,
+ *  lastExternalAt, ownHash } } }. count and usd include our own. */
+// Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
+export function lightningSales() {
+  const byWire = Object.fromEntries(LIGHTNING_SALE_WIRES.map((w) => [w, { count: 0, external: 0, internal: 0, externalUsd: 0, lastAt: null, lastExternalAt: null, ownHash: null }]));
+  const out = { count: 0, usd: 0, externalCount: 0, externalUsd: 0, byWire };
+  try {
+    for (const r of qLightningByWire.all()) {
+      const e = byWire[r.wire];
+      if (!e) continue;
+      const n = Number(r.n) || 0, usd = Number(r.usd) || 0;
+      const last = Number(r.last_ts) ? new Date(Number(r.last_ts)).toISOString() : null;
+      e.count += n; out.count += n; out.usd += usd;
+      if (r.internal) e.internal += n;
+      else {
+        e.external += n; e.externalUsd = +(e.externalUsd + usd).toFixed(6);
+        out.externalCount += n; out.externalUsd += usd;
+        if (last && (!e.lastExternalAt || last > e.lastExternalAt)) e.lastExternalAt = last;
+      }
+      if (last && (!e.lastAt || last > e.lastAt)) e.lastAt = last;
+    }
+    for (const r of qLightningOwnNewest.all()) if (byWire[r.wire]) byWire[r.wire].ownHash = String(r.tx);
+  } catch { /* an unreadable ledger reads as no Lightning sales */ }
+  out.usd = +out.usd.toFixed(6); out.externalUsd = +out.externalUsd.toFixed(6);
+  return out;
+}
+
+/** Lightning sales per UTC day as /api/revenue/daily rows (chain "lightning"):
+ *  the MPP wire's share in the ext/intMpp fields, the L402 wire's in
+ *  ext/intOtherWire (neither x402 nor MPP), no self-funding share. */
+// Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
+export function lightningDailyRevenue() {
+  const days = new Map();
+  try {
+    for (const r of qLightningDaily.all()) {
+      const d = days.get(r.day) || {
+        day: r.day, chain: "lightning", extUsd: 0, extTx: 0, intUsd: 0, intTx: 0,
+        extMppUsd: 0, extMppTx: 0, intMppUsd: 0, intMppTx: 0,
+        extSorUsd: 0, extSorTx: 0, intSorUsd: 0, intSorTx: 0,
+        extOtherWireUsd: 0, extOtherWireTx: 0, intOtherWireUsd: 0, intOtherWireTx: 0,
+      };
+      const side = r.internal ? "int" : "ext";
+      const n = Number(r.n) || 0, usd = Number(r.usd) || 0;
+      d[`${side}Usd`] += usd; d[`${side}Tx`] += n;
+      if (r.wire === LIGHTNING_WIRES.mpp) { d[`${side}MppUsd`] += usd; d[`${side}MppTx`] += n; }
+      if (r.wire === LIGHTNING_WIRES.l402) { d[`${side}OtherWireUsd`] += usd; d[`${side}OtherWireTx`] += n; }
+      days.set(r.day, d);
+    }
+  } catch { return []; }
+  const fix = (v) => +v.toFixed(6);
+  return [...days.values()].map((d) => ({ ...d, extUsd: fix(d.extUsd), intUsd: fix(d.intUsd), extMppUsd: fix(d.extMppUsd), intMppUsd: fix(d.intMppUsd), extOtherWireUsd: fix(d.extOtherWireUsd), intOtherWireUsd: fix(d.intOtherWireUsd) }));
 }
 
 // ---------------------------------------------------------------------------

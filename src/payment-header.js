@@ -101,6 +101,48 @@ function parsePaymentHeader(value) {
   }
 }
 
+// A payment sent in a safe variant of the standard encoding: the JSON itself
+// (not base64), or a percent-escaped copy of either spelling. Read only when
+// what it holds is a well-formed payment, so a variant never turns junk into
+// a header; the intake rewrite then sends it on as the canonical base64, and
+// every later reader (the paywall, the replay guard, the payer) reads those
+// bytes. The value is never longer than VARIANT_MAX characters.
+const VARIANT_MAX = 16_384;
+/** Whether a parsed header is a well-formed x402 payment: an x402Version of
+ *  1 or 2, a `payload` object, and a scheme and network as text where the
+ *  paywall reads them (a v2 `accepted` block, else the top level). Pure. */
+export function isWellFormedPayment(p) {
+  if (!p || typeof p !== "object" || Array.isArray(p)) return false;
+  const v = p.x402Version;
+  if (v !== 1 && v !== 2) return false;
+  if (!p.payload || typeof p.payload !== "object" || Array.isArray(p.payload)) return false;
+  const acc = p.accepted;
+  const offer = v === 2 && acc && typeof acc === "object" && !Array.isArray(acc) ? acc : p;
+  return typeof offer.scheme === "string" && offer.scheme !== "" && typeof offer.network === "string" && offer.network !== "";
+}
+function parseRawJson(s) {
+  if (s[0] !== "{") return null;
+  try {
+    const parsed = JSON.parse(s);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
+}
+/** A well-formed payment read from a safe variant of `value` (raw JSON, or a
+ *  percent-escaped copy of base64 or raw JSON), with the variant's name, or
+ *  null. Pure. */
+export function parsePaymentHeaderVariant(value) {
+  if (typeof value !== "string" || !value || value.length > VARIANT_MAX) return null;
+  const s = value.replace(/^(?:\uFEFF|\u00EF\u00BB\u00BF)/, "").trim();
+  if (!s) return null;
+  const raw = parseRawJson(s);
+  if (raw) return isWellFormedPayment(raw) ? { payload: raw, variant: "raw-json" } : null;
+  if (!/%[0-9A-Fa-f]{2}/.test(s)) return null;
+  let unescaped;
+  try { unescaped = decodeURIComponent(s).trim(); } catch { return null; }
+  const inner = parseRawJson(unescaped) || parsePaymentHeader(unescaped);
+  return inner && isWellFormedPayment(inner) ? { payload: inner, variant: "url-encoded" } : null;
+}
+
 /** The canonical header value for a decoded payload: base64 of its JSON. */
 export function encodePaymentHeader(payload) {
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64");
@@ -145,8 +187,9 @@ function noteRemovedBlocks(parsed, now = Date.now(), log = console.log) {
 export function __removedBlockCounts() { return Object.fromEntries(removed); }
 export function __noteRemovedBlocksForTest(parsed, now, log) { return noteRemovedBlocks(parsed, now, log); }
 
-/** Read every payment header on `req` once. Each one that decodes is rewritten
- *  to its canonical value; when any present one does not decode, both are
+/** Read every payment header on `req` once. Each one that decodes, in the
+ *  standard encoding or a safe variant of it (parsePaymentHeaderVariant), is
+ *  rewritten to its canonical value; when any present one does not decode, both are
  *  removed (the value as sent is kept on `req.__paymentHeaderAsSent` for the
  *  402's diagnostic hint). Returns "none" | "canonical" | "dropped". */
 export function canonicalizePaymentHeaders(req) {
@@ -158,7 +201,7 @@ export function canonicalizePaymentHeaders(req) {
     const raw = headers[name];
     if (raw == null || raw === "") continue;
     seen = true;
-    const parsed = typeof raw === "string" ? parsePaymentHeader(raw) : null;
+    const parsed = typeof raw === "string" ? (parsePaymentHeader(raw) || parsePaymentHeaderVariant(raw)?.payload || null) : null;
     if (parsed) noteRemovedBlocks(parsed);
     const payload = parsed ? dropUnsignedAuthorization(parsed) : null;
     if (!payload) {

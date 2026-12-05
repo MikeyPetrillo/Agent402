@@ -667,7 +667,16 @@ export async function createAwsMarketplaceGate({
     const def = defs.get(slug);
     const method = String(def.route).split(" ")[0];
     // An unpaid HEAD never reaches the paid route, and no other method does either.
-    if (req.method !== method) { res.set("Allow", method); return res.status(405).json({ error: `Use ${method}.`, tool: slug }); }
+    if (req.method !== method) {
+      // A person opening the endpoint itself in a browser is sent to the buyer
+      // setup page; a machine caller keeps the 405, which names that page.
+      const start = `${AWS_PREFIX}/start`;
+      if (req.path === AWS_PREFIX && (req.method === "GET" || req.method === "HEAD") && !carriesPayment(req) && /text\/html/i.test(String(req.get("accept") || ""))) {
+        return res.redirect(302, start);
+      }
+      res.set("Allow", method);
+      return res.status(405).json({ error: `Use ${method}.`, tool: slug, ...(req.path === AWS_PREFIX ? { start } : {}) });
+    }
     if (!carriesPayment(req)) {
       const wait = limits.quote(clientKey(req));
       if (wait > 0) { counters.limitedUnpaid++; return tooMany(res, slug, wait, false); }

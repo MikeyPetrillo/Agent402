@@ -49,6 +49,7 @@ import { stripScripts } from "./lib/html-text.js";
 import { failedCallFootnote, TEMPO_PUSH_EXCEPTION } from "../src/settlement-footnote.js";
 import { REFUND_TERMS_PATH } from "../src/refund-terms-path.js";
 import { ATTRIBUTION_TAILS, ATTRIBUTIONS, attributionTailOf, OPEN_METEO_ATTRIBUTION, C3S_CREDIT } from "../src/data-attribution.js";
+import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 
 let pass = 0, failed = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -241,7 +242,7 @@ ok(WHOLESALE_FAMILIES.every((f) => ["public-domain", "cc-by-4.0", "own-computati
 // follows the x402 and MPP wire formats and carries none.
 {
   const { readFileSync } = await import("node:fs");
-  const md = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  const md = readChangelogMd().replace(/\s+/g, " ");
   const { CHANGELOG_ENTRIES } = await import("../src/changelog.js");
   const page = CHANGELOG_ENTRIES.flatMap((e) => e.items || []).join("\n");
   for (const [label, text] of [["CHANGELOG.md", md], ["src/changelog.js", page]]) {
@@ -256,7 +257,7 @@ ok(WHOLESALE_FAMILIES.every((f) => ["public-domain", "cc-by-4.0", "own-computati
   // the 2026-11-18 announcement keeps its words, and the scoped claim (with
   // the 402 row kept, carried: false) is its own later entry. No entry from
   // 2026-11-20 on makes the unscoped claim.
-  const mdGroups = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").split(/\n(?=### \d{4}-\d{2}-\d{2})/).map((g) => ({ date: (/^### (\d{4}-\d{2}-\d{2})/.exec(g) || [])[1] || "", text: g.replace(/\s+/g, " ") }));
+  const mdGroups = readChangelogMd().split(/\n(?=### \d{4}-\d{2}-\d{2})/).map((g) => ({ date: (/^### (\d{4}-\d{2}-\d{2})/.exec(g) || [])[1] || "", text: g.replace(/\s+/g, " ") }));
   for (const [label, groups] of [["CHANGELOG.md", mdGroups], ["src/changelog.js", CHANGELOG_ENTRIES.map((e) => ({ date: e.date, text: (e.items || []).join("\n") }))]]) {
     const late = groups.filter((g) => g.date >= "2026-11-20");
     ok(late.every((g) => !/every tool error answer carries/i.test(g.text)) && late.some((g) => /`payment_required`/.test(g.text) && /`carried: false`/.test(g.text) && /other than a 402/.test(g.text)), `${label}: the 2026-11-20 entry scopes errorCode and names the kept 402 row; no later entry makes the unscoped claim`);

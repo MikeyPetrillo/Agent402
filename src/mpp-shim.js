@@ -39,6 +39,7 @@ import { railDecimals } from "./rail-decimals.js";
 import { diagnoseEvmAuthorizationDomain, domainMismatchDetail } from "./mpp-evm-domain.js";
 import { evmDomainFallbackEnabled, noteWrongDomainSigner, mppChallengesSuppressed } from "./mpp-fallback.js";
 import { capturePostHogVerifyFailed } from "./posthog.js";
+import { GATEWAY_KIND_NAME } from "./gateway-wire.js";
 
 /** Replay of the paywall's own header names (see @x402/core http). */
 const PAYMENT_REQUIRED_HEADER = "PAYMENT-REQUIRED";
@@ -48,13 +49,53 @@ const PAYMENT_RESPONSE_HEADER = "PAYMENT-RESPONSE";
 /** Challenge meta key carrying the verbatim advertised x402 accepts entry. */
 const META_ACCEPTS_KEY = "x402";
 
-/** The accepts entry as the challenge meta binds it: the raw advertised object
+/** The accepts entry as the challenge binds it: the raw advertised object
  *  without `outputSchema` (see challengeHeaderFromPaymentRequired). Exported
  *  for the shim test. */
 export function acceptForChallengeMeta(rawAccepts) {
   if (!rawAccepts || typeof rawAccepts !== "object" || !("outputSchema" in rawAccepts)) return rawAccepts;
   const { outputSchema: _carriedByPaymentRequired, ...rest } = rawAccepts;
   return rest;
+}
+
+// The accept fields the challenge's own `request` already states (scheme is
+// always "exact" here). The meta carries every OTHER field of the accept,
+// verbatim; the inbound half rebuilds the accept from the two, both under the
+// challenge's HMAC. Carrying the whole accept again in `opaque` (escaped, then
+// base64url'd) cost about 300 bytes per challenge of the 402's header budget.
+const REQUEST_STATED_FIELDS = new Set(["scheme", "network", "amount", "asset", "payTo"]);
+
+/** The meta value a challenge carries for an accept: JSON of the accept's
+ *  fields the request does not state (outputSchema left out as above).
+ *  Exported for the shim test. */
+export function challengeMetaValue(rawAccepts) {
+  const rest = {};
+  for (const [k, v] of Object.entries(acceptForChallengeMeta(rawAccepts) || {})) if (!REQUEST_STATED_FIELDS.has(k)) rest[k] = v;
+  return JSON.stringify(rest);
+}
+
+const sortedKeys = (v) => {
+  if (Array.isArray(v)) return v.map(sortedKeys);
+  if (!v || typeof v !== "object") return v;
+  const out = {};
+  for (const k of Object.keys(v).sort()) out[k] = sortedKeys(v[k]);
+  return out;
+};
+
+/** The advertised accept a challenge binds, rebuilt from its request and its
+ *  meta value; null when they do not make one. A meta value that is a whole
+ *  accept (it names its scheme) is a challenge minted before the compact
+ *  binding and is read as it is. Exported for the shim test. */
+export function acceptFromChallenge(challenge, metaValue) {
+  let bound;
+  try { bound = JSON.parse(metaValue); } catch { return null; }
+  if (!bound || typeof bound !== "object" || Array.isArray(bound)) return null;
+  if (typeof bound.scheme === "string") return bound;
+  const r = challenge?.request || {};
+  const chainId = r.methodDetails?.chainId;
+  if (!Number.isInteger(chainId) || typeof r.amount !== "string" || typeof r.currency !== "string" || typeof r.recipient !== "string") return null;
+  for (const k of Object.keys(bound)) if (REQUEST_STATED_FIELDS.has(k)) return null;
+  return { scheme: "exact", network: `eip155:${chainId}`, amount: r.amount, asset: r.currency, payTo: r.recipient, ...bound };
 }
 
 // Which EVM chains get an MPP challenge on each 402. A stock mppx client can
@@ -277,6 +318,28 @@ export function challengeHeaderFromPaymentRequired(paymentRequiredHeader, { secr
     const chainId = Number(accepts.network.slice("eip155:".length));
     if (!Number.isInteger(chainId)) continue;
     if (!challengeEnabledForChain(chainId)) continue;
+    // A Circle Gateway batched accept signs under the GatewayWalletBatched
+    // domain, which an MPP evm credential (signed under the token's own
+    // domain) can never satisfy: its challenge could not be paid, so none is
+    // minted. The plain exact accept on the same chain keeps its challenge.
+    if (rawAccepts.extra && typeof rawAccepts.extra === "object" && rawAccepts.extra.name === GATEWAY_KIND_NAME) continue;
+    const request = {
+      amount: accepts.amount,
+      currency: accepts.asset,
+      recipient: accepts.payTo,
+      methodDetails: {
+        chainId,
+        credentialTypes: ["authorization"],
+        decimals: railDecimals(accepts.network),
+      },
+    };
+    // The compact binding only where it rebuilds the advertised accept
+    // exactly; otherwise the whole accept, as before.
+    const compact = challengeMetaValue(rawAccepts);
+    const rebuilt = acceptFromChallenge({ request }, compact);
+    const metaValue = rebuilt && JSON.stringify(sortedKeys(rebuilt)) === JSON.stringify(sortedKeys(acceptForChallengeMeta(rawAccepts)))
+      ? compact
+      : JSON.stringify(acceptForChallengeMeta(rawAccepts));
     challenges.push(
       Challenge.from({
         realm,
@@ -285,16 +348,7 @@ export function challengeHeaderFromPaymentRequired(paymentRequiredHeader, { secr
         // Native MPP clients sign validBefore = expires; keep it inside the
         // advertised x402 window so facilitator timeout semantics match.
         expires: new Date(Date.now() + accepts.maxTimeoutSeconds * 1000),
-        request: {
-          amount: accepts.amount,
-          currency: accepts.asset,
-          recipient: accepts.payTo,
-          methodDetails: {
-            chainId,
-            credentialTypes: ["authorization"],
-            decimals: railDecimals(accepts.network),
-          },
-        },
+        request,
         // The verbatim accepts entry (RAW, not schema-parsed — parsing strips
         // unknown fields and the paywall's requirement matching deep-equals the
         // full advertised object), HMAC-bound via the challenge id (meta folds
@@ -306,7 +360,10 @@ export function challengeHeaderFromPaymentRequired(paymentRequiredHeader, { secr
         // restores the advertised schema onto an echoed accept that carries
         // none (restoreOutputSchemaOnAccepted), the path every strict-codec
         // x402 client already takes. Every other field stays byte-exact.
-        meta: { [META_ACCEPTS_KEY]: JSON.stringify(acceptForChallengeMeta(rawAccepts)) },
+        // The fields `request` already states (scheme, network, amount,
+        // asset, payTo) are not repeated: the meta holds the rest
+        // (challengeMetaValue) and the inbound half rebuilds the accept.
+        meta: { [META_ACCEPTS_KEY]: metaValue },
         secretKey,
       })
     );
@@ -357,12 +414,8 @@ export function translateCredentialDetailed(authorizationHeader, { secretKey }) 
   }
   const acceptedJson = meta?.[META_ACCEPTS_KEY];
   if (!acceptedJson) return reject("invalid-challenge", `Challenge "${challenge.id}" is invalid: missing the x402 accepts binding.`);
-  let accepted;
-  try {
-    accepted = JSON.parse(acceptedJson);
-  } catch {
-    return reject("invalid-challenge", `Challenge "${challenge.id}" is invalid: accepts binding is not JSON.`);
-  }
+  const accepted = acceptFromChallenge(challenge, acceptedJson);
+  if (!accepted) return reject("invalid-challenge", `Challenge "${challenge.id}" is invalid: accepts binding does not decode.`);
   const payload = evm.AuthorizationPayloadSchema.safeParse(credential.payload);
   if (!payload.success) return reject("invalid-payload", "Credential payload does not match the evm/charge schema (from, to, value, validAfter, validBefore, nonce, signature).");
   const { from, to, value, validAfter, validBefore, nonce, signature } = payload.data;

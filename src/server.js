@@ -789,6 +789,7 @@ import { LLM_CONTEXT_TOOLS } from "./tools/llm-context-kit.js";
 import { PDF_TOOLS } from "./tools/pdf-kit.js";
 import { PDF_SUMMARIZE_TOOLS } from "./tools/pdf-summarize-kit.js";
 import { SUMMARIZE_TOOLS } from "./tools/summarize-kit.js";
+import { IMAGE_DESCRIBE_TOOLS } from "./tools/image-describe-kit.js";
 import { SECOND_OPINION_TOOLS } from "./tools/second-opinion-kit.js";
 import { ACTION_GATE_TOOLS } from "./tools/action-gate-kit.js";
 import { DEMAND_TOOLS } from "./tools/demand-kit.js";
@@ -800,7 +801,7 @@ const MEDIA_TOOLS = MEDIA_TOOLS_RAW.map((t) => ({
   ...t,
   handler: async (input, ctx) => (workerEnabled() ? runOnWorker(t.slug, input) : t.handler(input, ctx)),
 }));
-// page-speed and html-frames run on the browser pool, so they follow render's
+// page-speed, html-frames and page-images run on the browser pool, so they follow render's
 // placement: on the secretless worker when it is configured, in-process otherwise.
 import { BROWSER_MEASURE_TOOLS as BROWSER_MEASURE_TOOLS_RAW } from "./tools/browser-measure-kit.js";
 // browser-session places itself (worker or in-process) inside its handler: it
@@ -1021,7 +1022,7 @@ import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPage
 import { sellPage } from "./sell.js";
 import { recordSellerVerification, sellerVerificationStatus } from "./seller-verification.js";
 import { setPayerDustFloorUsd, externalPaymentEventsForAsync, startRevenueLedger, ledgerRecent, ledgerNewestOwn, ledgerSummary, ledgerSummaryAsync, ledgerBuyerRepeat7, ledgerDailyAsync, ledgerBuyersDaily, ledgerBuyersWeekly, ledgerBuyersMonthly, ledgerBuyerConcentration, ledgerBuyerConcentrationIn, buyerDayCounts, ledgerBuyerRetention, ledgerSyncState } from "./revenue-ledger.js";
-import { parseRevenueRange, hasRangeQuery, inWindow, revenueSeriesFirstDay, rangedRevenueDaily, revenueWindowTotals, revenuePageRange, carryPartial } from "./revenue-range.js";
+import { parseRevenueRange, hasRangeQuery, inWindow, revenueSeriesFirstDay, rangedRevenueDaily, revenueWindowTotals, revenuePageRange, carryPartial, withLightningDays } from "./revenue-range.js";
 import { upstreamCostsLoaded, upstreamCostsSummary, upstreamCostsGaps, upstreamCostsStatus } from "./upstream-costs.js";
 import { creditsGuardsWord } from "./credits-guards.js";
 import { x402EconomySnapshot, economySnapshotCached, chainJoinMerchants, chainJoinMerchantLimit, TOP_MERCHANTS_PUBLISHED, warmEconomySnapshot, economyHistoryFlush } from "./x402-economy.js";
@@ -1063,7 +1064,7 @@ import { usdcDomainVerdict, usdcDomainMismatchDetail, unsignableByStockBuyer } f
 import { acceptsFromLive402 } from "./x402-live-quote.js";
 import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from "./shared-limit.js";
 import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
-import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf } from "./sales-ledger.js";
+import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
 import { reconcileSettlements } from "./settlement-reconcile.js";
@@ -1091,7 +1092,7 @@ const JUDGE_TOOLS_ENABLED = judgeEnabled() ? JUDGE_TOOLS : [];
 // status probe's mark) or a payer that is one of our wallets. Stats only.
 const decideOwnTraffic = (req) => isSyntheticRequest(req) || isOwnWallet(payerFromRequest(req)) || isOwnWallet(req?.mppTempoSender);
 const DECIDE_TOOLS_ENABLED = decideEnabled() && decideLedger() ? buildDecideTools({ getCatalog: () => CATALOG, ledger: decideLedger(), isOwnTraffic: decideOwnTraffic }) : [];
-const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...BUNDLE_TOOLS];
+const ALL_KIT = [...KIT, ...KIT2, ...SEARCH_TOOLS, ...PDF_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...DEMAND_TOOLS, ...MEDIA_TOOLS, ...BROWSER_MEASURE_TOOLS, ...BROWSER_SESSION_TOOLS, ...GOV_TOOLS, ...OCR_TOOLS, ...AGENT_TOOLS, ...BARCODE_TOOLS, ...DATA_TOOLS, ...HOLIDAY_TOOLS, ...VALIDATE_MORE_TOOLS, ...IMAGE_TOOLS, ...X402_TOOLS, ...B20_TOOLS, ...UTIL_TOOLS, ...API_TOOLS, ...MACRO_TOOLS, ...EDGAR_TOOLS, ...FINANCE_TOOLS, ...CRYPTO_TOOLS, ...NETWORK_TOOLS, ...NETWORK_TOOLS2, ...DOMAIN_AVAILABILITY_TOOLS, ...HTML_TOOLS, ...COMPRESSION_TOOLS, ...STATS_TOOLS, ...FORECAST_TOOLS, ...FINANCE_MATH_TOOLS, ...CHAIN_TOOLS, ...CONTRACT_TOOLS, ...ENRICH_TOOLS, ...LICENSED_MEDIA_TOOLS, ...LAUNCH_CHECK_TOOLS, ...WEB_TOOLS, ...PRICE_FEED_TOOLS, ...DEX_TOOLS, ...STOCK_TOKEN_TOOLS, ...PREDICTION_MARKET_TOOLS, ...MEV_AND_L2_TOOLS, ...ONCHAIN_IDENTITY_TOOLS, ...NFT_MARKET_TOOLS, ...WEATHER_TOOLS, ...WEATHER_PROBABILITY_TOOLS, ...WEATHER_PLAN_TOOLS, ...WEATHER_ENERGY_TOOLS, ...WEATHER_HAZARD_TOOLS, ...WEATHER_REPORT_TOOLS, ...WEATHER_CALC_TOOLS, ...DATE_TIME_TOOLS, ...PARSE_TOOLS, ...TEXT_ANALYSIS_TOOLS, ...VALIDATION_TOOLS, ...CRYPTO_HASH_TOOLS, ...CALENDAR_TOOLS, ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS, ...IPO_TOOLS, ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_SAFETY_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...EMBED_TOOLS, ...MODERATE_TOOLS, ...CDP_TOOLS, ...USAGE_TOOLS, ...AUDIT_TOOLS, ...CAPTCHA_TOOLS, ...SQL_GUARD_TOOLS, ...ACTION_GATE_TOOLS, ...DERIVATIVES_TOOLS, ...SOLANA_INTEL_TOOLS, ...X_DATA_TOOLS_ENABLED, ...B2B_ENRICH_TOOLS_ENABLED, ...CRAWL_TOOLS, ...CRYPTO_SIGNALS_TOOLS, ...CRYPTO_SCREENS_TOOLS, ...LENDING_TOOLS, ...CVE_TOOLS, ...MCP_PACKAGE_TOOLS, ...CRYPTO_MARKETS_TOOLS, ...ALCHEMY_DATA_TOOLS, ...TOKEN_TRADERS_TOOLS, ...WALLET_PORTFOLIO_TOOLS, ...IMAGES_FAST_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS, ...LLM_CONTEXT_TOOLS, ...LINKEDIN_TOOLS, ...ATTEST_TOOLS, ...SANCTIONS_TOOLS, ...FEEDBACK_TOOLS, ...PRICE_WEBHOOK_TOOLS, ...COIN_ALERT_TOOLS, ...CHAIN_RPC_TOOLS, ...JUDGE_TOOLS_ENABLED, ...LOOP_GATE_TOOLS, ...DECIDE_TOOLS_ENABLED, ...PAGE_CHANGE_TOOLS, ...EMAIL_GUARD_TOOLS, ...DUB_TOOLS, ...REDACT_CHAT_TOOLS, ...OFFICE_TOOLS, ...BUNDLE_TOOLS];
 // House style on every report tier's output (agents, card buyers, monitors
 // all reach the same handler object): no em or en dashes in what a person
 // reads. Wrapped in place so _premiumHandlers below sees the wrapped one.
@@ -1109,7 +1110,7 @@ const MODEL_BACKED_KITS = [
   ...JUDGE_TOOLS,   // model-backed whether or not the key is set, so the claim is never wrong
   ...LOOP_GATE_TOOLS,                       // the loop gate sells the same judgment (its code-only stops are still a model-backed route)
   ...LLM_TOOLS, ...GATEWAY_TOOLS_ENABLED, ...IMAGE_GEN_TOOLS, ...IMAGES_FAST_TOOLS, ...TTS_TOOLS, ...DUB_TOOLS, ...REDACT_CHAT_TOOLS, ...STT_TOOLS,
-  ...EMBED_TOOLS, ...MODERATE_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS,
+  ...EMBED_TOOLS, ...MODERATE_TOOLS, ...PDF_SUMMARIZE_TOOLS, ...SUMMARIZE_TOOLS, ...SECOND_OPINION_TOOLS, ...IMAGE_DESCRIBE_TOOLS,
   ...RESEARCH_DEEP_TOOLS, ...DOSSIER_TOOLS, ...FUND_TOOLS, ...DOMAIN_AUDIT_TOOLS, ...RECALL_TOOLS, ...CONTRACTOR_TOOLS,
   ...INSIDER_TOOLS, ...TOKEN_RISK_TOOLS, ...TOKEN_BRIEF_TOOLS, ...TICKER_PACK_TOOLS, ...FILING_WATCH_TOOLS,
   ...LINKEDIN_TOOLS,
@@ -1253,7 +1254,7 @@ for (const w of directUpstreamBootWarnings()) console.warn(w);
 {
   const all = directMapGaps();
   const gaps = all.filter((g) => !g.info);
-  if (all.length > gaps.length) console.log(`note: DIRECT_UPSTREAM_MODELS has ${all.length - gaps.length} family failover(s) unmapped, unchecked against the direct upstream's listing at boot`);
+  if (all.length > gaps.length) console.log(`note: DIRECT_UPSTREAM_MODELS has ${all.length - gaps.length} family failover(s) or listed id(s) unmapped, unchecked against the direct upstream's listing at boot`);
   if (gaps.length) {
     const codes = Object.entries(gaps.reduce((a, g) => ({ ...a, [g.code]: (a[g.code] || 0) + 1 }), {})).map(([c, n]) => `${c} x${n}`).join(", ");
     console.warn(`WARNING: DIRECT_UPSTREAM_MODELS has ${gaps.length} gap(s) no direct attempt reaches (${codes}); see directMapGaps in src/tools/llm-gateway-kit.js`);
@@ -4487,14 +4488,14 @@ if (UNPAID_BUDGET) app.use(UNPAID_BUDGET.middleware);
 // budget for every parse. The parsers run with inflate off and skip a body
 // the gate left unread.
 const MB = 1024 * 1024;
-const INLINE_IMAGE_ROUTES = ["/api/image-ocr", "/api/image-exif", "/api/image-dominant-color", "/api/image-crop", "/api/images-to-pdf"];
+const INLINE_IMAGE_ROUTES = ["/api/image-ocr", "/api/image-exif", "/api/image-dominant-color", "/api/image-crop", "/api/images-to-pdf", "/api/image-describe"];
 const INLINE_IMAGE_BODY_BYTES = 13 * MB;
 const MCP_LARGE_BODY_BYTES = 13 * MB;
 const MCP_LARGE_BODY_RESERVE_FACTOR = 4;
 const isMcpBodyPath = (path) => { const p = String(path || "").toLowerCase().replace(/(?<!\/)\/+$/, ""); return p === "/mcp" || p.startsWith("/mcp/"); };
 const LARGE_BODY_ROUTES = [
   ["/v1/audio/transcriptions", 26 * MB], ["/v1/pro/audio/transcriptions", 26 * MB],
-  ["/api/html-frames", 12 * MB], ["/v1/images/edits", 34 * MB], ["/api/image-animate", 9 * MB],
+  ["/api/html-frames", 12 * MB], ["/v1/images/edits", 34 * MB], ["/api/image-animate", 9 * MB], ["/api/image-animate-clip", 9 * MB],
   // onchain-sql takes SQL to 60,000 characters (SQL_MAX_CHARS), which JSON
   // escaping can double on the wire past the global 100 KB parser.
   ["/api/onchain-sql", 256 * 1024],
@@ -4582,6 +4583,7 @@ app.use("/v1/images/edits", unlessBodyUnread(express.raw({ type: "multipart/form
 // Image to video: one picture up to 6 MB as base64 in JSON (about 8 MB on the
 // wire); the handler checks its size and header again.
 app.use("/api/image-animate", unlessBodyUnread(express.json({ limit: "9mb", inflate: false })));
+app.use("/api/image-animate-clip", unlessBodyUnread(express.json({ limit: "9mb", inflate: false })));
 // Inline images on the wallet-only image tools; each handler holds the decoded
 // size, format and pixel header again (src/inline-image.js).
 app.use(INLINE_IMAGE_ROUTES, unlessBodyUnread(express.json({ limit: INLINE_IMAGE_BODY_BYTES, inflate: false })));
@@ -5771,11 +5773,14 @@ async function buildRevenuePageLedger() {
   const totals = await revenueAllTime({ awaitRebuild: true });
   const card = cardSales({ days: 30 }); await revenueTurn();
   const decide = decideSales({ days: 30 }); await revenueTurn();
+  // Lightning by wire, from the sale records (no chain carries it), with
+  // whether each wire is offered now, so a quiet offered rail still shows.
+  const lightning = { ...lightningSales(), offered: { "x402-lnbtc": x402LnbtcEnabled(), l402: l402Enabled(), "mpp-lightning": mppLightningEnabled() } }; await revenueTurn();
   let daily = null;
   try { daily = await memoSurfaceAsync("revenue:daily", 120_000, buildRevenueDaily, { awaitRebuild: true }); } catch { daily = null; }
   const agents = daily?.concentration || ledgerBuyerConcentration(revenueWallets());
   const partial = totals.partial === true || daily?.partial === true;
-  return { allTime: totals.allTime, mpp: totals.mpp, card, decide, agents, ...(partial ? { partial: true } : {}) };
+  return { allTime: totals.allTime, mpp: totals.mpp, card, decide, agents, lightning, ...(partial ? { partial: true } : {}) };
 }
 // The /revenue series, built across event-loop turns: each figure is one
 // synchronous SQLite pass, and together they held the loop 0.6-1.2 s in one
@@ -5785,7 +5790,7 @@ const REVENUE_DAY_COUNTS = Symbol("revenue-day-counts");
 async function buildRevenueDaily() {
   const turn = () => new Promise((r) => setImmediate(r));
   const w = revenueWallets();
-  const daily = await ledgerDailyAsync(w, mppTxHashes(), { withScope: true }); await turn();
+  const daily = withLightningDays(await ledgerDailyAsync(w, mppTxHashes(), { withScope: true }), lightningDailyRevenue()); await turn();
   const events = await externalPaymentEventsForAsync(w); await turn();
   const buyers = ledgerBuyersDaily(w, { events }); await turn();
   const buyersWeekly = ledgerBuyersWeekly(w, { events }); await turn();
@@ -9463,6 +9468,9 @@ const FIXTURE_FILES = {
   "sample-text.png": "image/png",
   "sample-photo.jpg": "image/jpeg",
   "sample-openapi.json": "application/json",
+  "sample-kitchen.png": "image/png",
+  "sample-bedroom.png": "image/png",
+  "sample-rooms.html": "text/html",
 };
 app.get("/fixtures/:file", (req, res) => {
   const file = String(req.params.file || "");
@@ -9688,30 +9696,40 @@ onRailRestored(() => { MANIFEST = buildManifest(); OPENAPI_CACHE = null; navChai
 // ?category=<key> (a catalog category, the operation tag) or ?tag=<word> (the
 // category or any of a tool's own tags). Only values the catalog uses are
 // accepted, so the cache below holds at most one entry per real value; any
-// other value answers 404 with the categories to pick from.
+// other value answers 404 with the categories to pick from. ?tool=<slug> is
+// one tool's operation alone (the full output schema and sample answer that
+// /api/find links); it is built per read, so it takes no place in the cache.
 const OPENAPI_SUBSETS = new Map();
 const OPENAPI_SUBSETS_MAX = 400;
 function openapiSubset(kind, value) {
   const key = `${kind}:${value}`;
   if (OPENAPI_SUBSETS.has(key)) return OPENAPI_SUBSETS.get(key);
-  const keep = Object.entries(CATALOG).filter(([, d]) => d && (kind === "category"
+  const keep = Object.entries(CATALOG).filter(([, d]) => d && (kind === "tool" ? d.slug === value : kind === "category"
     ? d.category === value
     : d.category === value || (Array.isArray(d.tags) && d.tags.some((t) => String(t).toLowerCase() === value))));
   if (!keep.length) return null;
   const spec = openapiSpec(BASE_URL, Object.fromEntries(keep));
   spec.info = { ...spec.info, "x-subset": { [kind]: value, operations: keep.length, full: `${BASE_URL}/openapi.json` } };
+  if (kind === "tool") {
+    const own = new Set(keep.map(([route]) => route.split(" ")[1]));
+    spec.paths = Object.fromEntries(Object.entries(spec.paths).filter(([p]) => own.has(p)));
+    delete spec["x-skill-packs"];
+    delete spec["x-mpp-flagship"];
+    spec.tags = spec.tags.filter((t) => keep.some(([, d]) => d.category === t.name));
+  }
   const json = JSON.stringify(spec);
   const out = { json, etag: `"${createHash("sha256").update(json).digest("hex").slice(0, 32)}"` };
-  if (OPENAPI_SUBSETS.size < OPENAPI_SUBSETS_MAX) OPENAPI_SUBSETS.set(key, out);
+  if (kind !== "tool" && OPENAPI_SUBSETS.size < OPENAPI_SUBSETS_MAX) OPENAPI_SUBSETS.set(key, out);
   return out;
 }
 onRailRestored(() => OPENAPI_SUBSETS.clear());
 app.get("/openapi.json", (req, res) => {
   const category = typeof req.query.category === "string" ? req.query.category.trim().slice(0, 60) : "";
   const tag = typeof req.query.tag === "string" ? req.query.tag.trim().toLowerCase().slice(0, 60) : "";
-  if (category || tag) {
-    const kind = category ? "category" : "tag";
-    const value = category || tag;
+  const tool = typeof req.query.tool === "string" ? req.query.tool.trim().toLowerCase().slice(0, 80) : "";
+  if (tool || category || tag) {
+    const kind = tool ? "tool" : category ? "category" : "tag";
+    const value = tool || category || tag;
     const valid = /^[a-z0-9][a-z0-9 _.-]*$/i.test(value);
     const sub = valid ? openapiSubset(kind, value) : null;
     if (!sub) {
@@ -10079,6 +10097,8 @@ const mcpMountOpts = {
   // A connector grant's paid call (src/mcp-oauth.js): replayed to the route
   // with a one-call grant handle, paid by the credits gate.
   creditsLoopback: !FREE_MODE && _mcpOAuth ? createMcpMppLoopback({ port: () => loopbackPort }) : null,
+  // credits.balance (signed-in apps only): the grant's own key, by its id.
+  creditsAccountOf: !FREE_MODE && _mcpOAuth && _credits ? (grant) => _credits.grantAccount(grant.keyId, grant.id) : null,
   // What the connector's own text says it takes in the call: the account the
   // pages read (src/connector-pay.js), so the two cannot disagree on a boot.
   payWires: connectorWires(),
@@ -10233,7 +10253,7 @@ app.get("/api/pricing", (_req, res) => {
       // below) are quoted per request from the body and settle actual usage
       // under the quote, from $0.001. This string said "never token-metered"
       // for three weeks after the metered tier shipped (outside review, 2026-09-18).
-      pricing: "flat per call on the named tiers; the /v1/metered/* routes are quoted per request from the body (quoted: true below, from $0.001); an upto payment settles actual usage plus the per-request fixed part the quote carries",
+      pricing: "flat per call on the named tiers; the /v1/metered/* routes are quoted per request from the body (quoted: true below, from $0.001); an upto payment settles actual usage plus the per-request fixed part the quote carries; /v1/videos/generations is quoted per request from the clip's seconds and audio (quoted: true below)",
       // Third pricing shape, and the reason a flat row's number is not a
       // ceiling: a flat chat route asked for a model another flat tier serves
       // quotes and serves that tier. Rows that can do it carry

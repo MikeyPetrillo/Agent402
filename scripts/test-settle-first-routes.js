@@ -55,6 +55,7 @@ const ROUTES = [
   { slug: "image-gen", route: { method: "POST", path: "/api/image-gen", body: { prompt: "a red square" } }, host: "llm", badBody: { prompt: "" } },
   { slug: "tts-lite", route: { method: "POST", path: "/api/tts-lite", body: { text: "hello there" } }, host: "llm", badBody: { text: "" } },
   { slug: "second-opinion", route: { method: "POST", path: "/api/second-opinion", body: { question: "Should I sign a two-year lease?" } }, host: "llm", badBody: { question: "" } },
+  { slug: "image-describe", route: { method: "POST", path: "/api/image-describe", body: { question: "What is in this photo?", image: PNG_1PX } }, host: "llm", badBody: { question: "What is in this photo?" } },
   { slug: "judge", route: { method: "POST", path: "/v1/judge", body: { state: "The export button crashes in Safari.", questions: { repro: { type: "noul", instructions: "Does the report give steps to reproduce?" } } } }, host: "api.typesafe.ai", badBody: { questions: { repro: { type: "noul", instructions: "x" } } } },
 ];
 
@@ -71,7 +72,7 @@ function installUpstreams() {
     }
     return false;
   };
-  rig.st.llmContent = (j) => (/^You combine/.test(j.messages?.[0]?.content) ? (soFails ? "no mark" : "No.\nDISAGREEMENT: They agree.") : "stub answer");
+  rig.st.llmContent = (j) => (/^You combine/.test(j.messages?.[0]?.content) ? (soFails ? "no mark" : "No.\nDISAGREEMENT: They agree.") : /^You answer one question about one picture/.test(j.messages?.[0]?.content) ? '{"answer":"a square","confidence":"high","reason":"One square."}' : "stub answer");
   rig.st.llmHook = async ({ path, res, reply }) => {
     if (failing.has("llm") && /\/(chat\/completions|images|images\/generations|audio\/speech|audio\/transcriptions)$/.test(path)) { reply(500, { error: { message: "stub upstream failure" } }); return true; }
     if (/\/v1\/images(\/generations)?$/.test(path)) { reply(200, { created: 1, data: [{ b64_json: PNG_1PX }], usage: { input_tokens: 5, output_tokens: 100 } }); return true; }

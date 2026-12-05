@@ -258,7 +258,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
       ${walletCards}
       </div>
       <p class="ml-measure" ${P}>${esc(BASE_NO_GAS_PLAIN)}</p>
-      <p class="ml-measure" ${P}>More on paying from a wallet: <a href="/how-to-pay" ${A}>how to pay</a>.</p>
+      <p class="ml-measure" ${P}>More on paying from a wallet: <a href="/how-to-pay" ${A}>how to pay</a>. From a script: <a href="/docs/scripts" ${A}>examples in curl, Python and Node</a>.</p>
     </section>`;
 
   // The newcomer's path: everyday words until the step where a person pays,

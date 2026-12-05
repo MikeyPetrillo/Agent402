@@ -481,7 +481,11 @@ export function createMppSessionChallengeAppender({ realm, secretKey, priceFor }
           if (mppSessionOfferedFor(item)) {
             const header = mintSessionChallenge({ priceUsd: item.priceUsd, description: item.description, realm, secretKey });
             const existing = res.getHeader("WWW-Authenticate");
-            const used = headerBytes(existing) + headerBytes(res.getHeader("PAYMENT-REQUIRED"));
+            // The L402 challenge is written after this hook (src/l402.js puts
+            // it first, from the hook that runs last), so its bytes are
+            // counted here before they are on the response.
+            const l402Later = typeof req.__lightningOffer?.__l402Header === "string" ? req.__lightningOffer.__l402Header.length + 2 : 0;
+            const used = headerBytes(existing) + headerBytes(res.getHeader("PAYMENT-REQUIRED")) + l402Later;
             if (header && used + header.length + 2 <= SESSION_402_HEADER_BUDGET_BYTES) {
               res.setHeader("WWW-Authenticate", existing ? `${existing}, ${header}` : header);
             }
@@ -1103,7 +1107,11 @@ export function createMppSessionGate({ secretKey, realm, baseUrl, priceFor, preV
     if (!["open", "voucher", "topUp", "close"].includes(action)) return refuse402(req, res, `The credential names no session action. ${NOT_CHARGED}`, { kind: "invalid-payload" });
     const item = priceFor(req.method, req.path, req);
     const cfg = mppSessionConfig();
-    if (!mppSessionOfferedFor(item, cfg)) return refuse402(req, res, `This route does not take session payments. ${NOT_CHARGED} Pay it with one of the offers in this answer.`, { kind: "method-unsupported", drop: true, next });
+    // A close or a top-up is about the channel, not the route: the stock client
+    // sends both as a POST to the URL it last paid, which for a GET tool is no
+    // route of its own, and a channel must close whatever is offered now.
+    const managing = action === "close" || action === "topUp";
+    if (!managing && !mppSessionOfferedFor(item, cfg)) return refuse402(req, res, `This route does not take session payments. ${NOT_CHARGED} Pay it with one of the offers in this answer.`, { kind: "method-unsupported", drop: true, next });
     const captured = capturedRequestOf(req, baseUrl);
     const content = (action === "open" || action === "voucher") && isContentRequest(captured);
     const challengeAmount = BigInt(credential.challenge.request.amount);
@@ -1595,7 +1603,8 @@ export function startMppSessionSweep({ withLease, log = console.warn, onUnrecove
     const p = typeof withLease === "function" ? withLease("mpp-session-sweep", { ttlMs: Math.max(120_000, every) }, run) : run();
     Promise.resolve(p).catch(() => {});
   };
-  const first = setTimeout(tick, 5_000);
+  // After the boot's own work: a sweep in the middle of it reads as a stall.
+  const first = setTimeout(tick, Math.min(60_000, every));
   const timer = setInterval(tick, every);
   first.unref?.();
   timer.unref?.();

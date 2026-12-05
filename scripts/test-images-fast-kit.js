@@ -52,7 +52,7 @@ const throws = async (fn, frag, m) => { let e = null; try { await runAsRouteCall
 const lastGatewayEvent = () => _testEventsForTest().filter((e) => e.event === "gateway_usage").pop();
 
 // ---- registration / pricing ----
-ok(IMAGES_FAST_TOOLS.length === 5, "five tools exported");
+ok(IMAGES_FAST_TOOLS.length === 7, "seven tools exported");
 ok(bySlug("v1-images-edit")?.route === `POST ${IMAGES_EDIT_PATH}` && bySlug("v1-images-edit").price === "$0.020" && IMAGES_EDIT_PATH === "/v1/images/edits", "edit route at POST /v1/images/edits (OpenAI's path), $0.020");
 ok(bySlug("v1-images-fast")?.route === `POST ${IMAGES_FAST_PATH}` && bySlug("v1-images-fast").price === "$0.020", "fast tier at POST /v1/images/fast, $0.020");
 ok(bySlug("v1-images-pro")?.route === `POST ${IMAGES_PRO_PATH}` && bySlug("v1-images-pro").price === "$0.050", "pro tier at POST /v1/images/pro, $0.050");
@@ -332,13 +332,13 @@ process.env.OPENROUTER_API_KEY = "test-key";
 ok(validateVideosRequest({ prompt: "a boat" }).aspect_ratio === "16:9", "video: aspect defaults to 16:9");
 ok(validateVideosRequest({ prompt: "a boat", aspect_ratio: "9:16" }).aspect_ratio === "9:16" && validateVideosRequest({ prompt: "a boat", size: "720x1280" }).aspect_ratio === "9:16", "video: 9:16 by aspect_ratio or OpenAI-style size");
 ok(validateVideosRequest({ prompt: "a boat", duration: 4, resolution: "720p", model: VIDEOS_MODEL, generate_audio: false, n: 1 }).prompt === "a boat", "video: the locked values are accepted when sent explicitly");
-await throws(() => validateVideosRequest({ prompt: "a boat", duration: 8 }), "locked to 4", "video: other durations -> 400 (price is per 4 s clip)");
-await throws(() => validateVideosRequest({ prompt: "a boat", seconds: 8 }), "locked to 4", "video: OpenAI-style seconds -> 400 too");
+await throws(() => validateVideosRequest({ prompt: "a boat", duration: 11 }), "from 4 to 10", "video: a length past the longest clip -> 400");
+await throws(() => validateVideosRequest({ prompt: "a boat", seconds: 3 }), "from 4 to 10", "video: OpenAI-style seconds under the shortest clip -> 400 too");
 await throws(() => validateVideosRequest({ prompt: "a boat", resolution: "1080p" }), "locked to 720p", "video: other resolutions -> 400");
-await throws(() => validateVideosRequest({ prompt: "a boat", generate_audio: true }), "audio", "video: audio -> 400 (doubles the upstream bill)");
-await throws(() => validateVideosRequest({ prompt: "a boat", aspect_ratio: "4:3" }), "aspect_ratio", "video: unsupported aspect -> 400");
+await throws(() => validateVideosRequest({ prompt: "a boat", generate_audio: "yes please" }), '"audio" must be true', "video: an audio value that is not true or false -> 400");
+await throws(() => validateVideosRequest({ prompt: "a boat", aspect_ratio: "5:4" }), "aspect_ratio", "video: unsupported aspect -> 400");
 await throws(() => validateVideosRequest({ prompt: "a boat", frame_images: [{}] }), "Reference / frame", "video: image-to-video inputs -> 400");
-await throws(() => validateVideosRequest({ prompt: "a boat", model: "openai/sora-2-pro" }), "fixed to", "video: other models -> 400");
+await throws(() => validateVideosRequest({ prompt: "a boat", model: "openai/sora-2-pro" }), '"model" may only be', "video: other models -> 400");
 await throws(() => validateVideosRequest({ prompt: "x".repeat(2001) }), "Prompt too long", "video: prompt cap");
 
 // ---- video handler (stubbed fetch): submit -> poll -> download ----
@@ -610,12 +610,14 @@ for (const [label, opts] of [["a non-transient poll status", { pollHttp: [401] }
   await throws(() => v({ prompt: "green", image: Array(IMAGE_EDIT_MAX_REFS + 1).fill(PNG.toString("base64")) }), `At most ${IMAGE_EDIT_MAX_REFS}`, "too many references -> 400");
   await throws(() => v({ prompt: "green", image: Buffer.from("not an image at all").toString("base64") }), "not a PNG or JPEG", "non-image bytes -> 400");
   await throws(() => v({ prompt: "green", image: Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBPVP8 "), Buffer.alloc(32)]).toString("base64") }), "not a PNG or JPEG", "WebP -> 400 (its size cannot be checked here)");
-  await throws(() => v({ prompt: "green", image: jpegOf(255, 900).toString("base64") }), "at least 256x256", "a side under the provider's 256 px minimum -> 400 before any spend");
+  await throws(() => v({ prompt: "green", image: jpegOf(255, 900).toString("base64") }), "at least 256 pixels", "a side under the provider's 256 px minimum -> 400 before any spend");
   ok(v({ prompt: "green", image: jpegOf(256, 256).toString("base64") }).refs.length === 1, "256x256 exactly is accepted");
-  await throws(() => v({ prompt: "green", image: "https://example.com/a.png" }), "not fetched", "an image URL is refused, never fetched");
+  // An https URL is read by the handler (scripts/test-picture-input.js); validation keeps it as a URL, unread.
+  ok(v({ prompt: "green", image: "https://example.com/a.png" }).refs[0].url === "https://example.com/a.png", "an https URL is kept for the handler to read, not read while validating");
+  await throws(() => v({ prompt: "green", image: "http://example.com/a.png" }), "must be https", "an http URL is refused");
   await throws(() => v({ prompt: "green", image: "data:image/png,rawtext" }), "base64-encoded", "a non-base64 data: URL -> 400");
   await throws(() => v({ prompt: "green", image: "%%%" }), "not valid base64", "garbage -> 400");
-  await throws(() => v({ prompt: "green", image: Buffer.concat([PNG, Buffer.alloc(IMAGE_EDIT_MAX_REF_BYTES)]).toString("base64") }), "each reference image may be up to", "an oversized reference -> 400");
+  await throws(() => v({ prompt: "green", image: Buffer.concat([PNG, Buffer.alloc(IMAGE_EDIT_MAX_REF_BYTES)]).toString("base64") }), "over 6 MB", "an oversized reference -> 413");
   await throws(() => v({ prompt: "green", image: PNG.toString("base64"), mask: PNG.toString("base64") }), '"mask" is not accepted', "mask -> 400");
   await throws(() => v({ image: PNG.toString("base64") }), '"prompt" is required', "edit still needs a prompt");
   await throws(() => validateImageTierRequest({ prompt: "a fox", image: PNG.toString("base64") }, "v1-images-pro"), IMAGES_EDIT_PATH, "text-to-image tiers point reference images at the edit route");
@@ -663,8 +665,8 @@ for (const [label, opts] of [["a non-transient poll status", { pollHttp: [401] }
   const fixed = process.env.VIDEOS_POLL_MS;
   ok(videosPollWaitMs(0) === videosPollWaitMs(60_000) && videosPollWaitMs(0) < 2000, "VIDEOS_POLL_MS set keeps one fixed poll interval");
   delete process.env.VIDEOS_POLL_MS;
-  ok(videosPollWaitMs(0) === 5000 && videosPollWaitMs(19_999) === 5000, "the first 20 s poll every 5 s (the clip is not due yet)");
-  ok(videosPollWaitMs(20_000) === 2000 && videosPollWaitMs(150_000) === 2000, "after 20 s the poll is every 2 s");
+  ok(videosPollWaitMs(0) === 5000 && videosPollWaitMs(9_999) === 5000, "the first 10 s poll every 5 s (the clip is not due yet)");
+  ok(videosPollWaitMs(10_000) === 2000 && videosPollWaitMs(150_000) === 2000, "after 10 s the poll is every 2 s (the second model's clip is due at about 20 s)");
   process.env.VIDEOS_POLL_MS = fixed;
 }
 

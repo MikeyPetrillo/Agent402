@@ -44,6 +44,10 @@ const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
 const TOP1 = [
   ["extract article from URL",     "extract"],
   // A page or a text goes to summarize; a PDF still goes to pdf-summarize.
+  ["what is in this photo",        "image-describe"],
+  ["is there a cat in this picture", "image-describe"],
+  ["image understanding",          "image-describe"],
+  ["get all images from a web page", "page-images"],
   ["summarize a news article about renewable energy", "summarize"],
   ["summarize a web page url",      "summarize"],
   ["summarize text",                "summarize"],

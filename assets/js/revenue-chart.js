@@ -44,8 +44,10 @@
       var usd=state.metric==="usd";
       var e=usd?r.extUsd:r.extTx, i=usd?r.intUsd:r.intTx;
       var em=(usd?r.extMppUsd:r.extMppTx)||0, im=(usd?r.intMppUsd:r.intMppTx)||0;
+      // A wire that is neither (L402 on the Lightning rows) drops out of both.
+      var eo=(usd?r.extOtherWireUsd:r.extOtherWireTx)||0, io=(usd?r.intOtherWireUsd:r.intOtherWireTx)||0;
       if(state.wire==="mpp"){e=em;i=im}
-      else if(state.wire==="x402"){e=Math.max(0,e-em);i=Math.max(0,i-im)}
+      else if(state.wire==="x402"){e=Math.max(0,e-em-eo);i=Math.max(0,i-im-io)}
       // Settled-to lane: SOR is the subset received by the spending wallet;
       // Direct is the remainder, never a separate count - All === SOR + Direct
       // exactly. Only meaningful at wire="all" (the seg handlers enforce that).

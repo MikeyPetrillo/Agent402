@@ -100,7 +100,7 @@ export const METHODS = Object.freeze({
   priceMatchesListing: "routes whose 402 we read live in the window and whose own documents list a price: the share where the price the 402 asks matches the listed price",
   delivery: `${DELIVERY_LABEL}: 1 when the seller answered 200 after taking the payment, 0 when the router recorded a delivery failure (a 5xx after payment, or a 4xx the seller or the chain shows was charged); a caller's own input error, and calls made for our own probes, canaries and wallets, are left out`,
 });
-export const REPUTATION_LEGEND = `Measured by this server from its own crawl and paid calls, over a rolling ${WINDOW_DAYS}-day window. A metric is scored (0 to 1) only when its sample reaches minSampleSize; below that it reads not-enough-data. No metric counts payments or buyers: router purchases, our own wallets and test traffic are never buyer evidence, and settlement counts are not part of this record. Each metric's method field states how it is measured. A day on which our own crawl cycle failed broadly on our side is left out of the crawl and paywall metrics and named under measurementIssue. A seller can ask for a fresh measurement with POST /api/reputation/recheck?seller=<host>.`;
+export const REPUTATION_LEGEND = `Measured by this server from its own crawl and paid calls, over a rolling ${WINDOW_DAYS}-day window. A metric is scored (0 to 1) only when its sample reaches minSampleSize; below that it reads not-enough-data. No metric counts payments or buyers: router purchases, our own wallets and test traffic are never buyer evidence, and settlement counts are not part of this record. Each metric's method field states how it is measured. A day on which our own crawl cycle failed broadly on our side is left out of the crawl and paywall metrics and named under measurementIssue. A seller can ask for a fresh measurement with POST /api/reputation/recheck?seller=<host>; recheck.status reads none with no request, then scheduled until the crawl reads the seller, measured once a crawl read and a paywall verdict are both taken after the request, or not-measured when the crawl read the listing and no paywall verdict was taken since, with reason (probe_malformed, probe_incomplete or paywall_not_probed).`;
 // What the record says about a day left out of the scores.
 export const OUR_SIDE_ISSUE = "measurement issue on our side";
 export const RECHECK_PATH = "/api/reputation/recheck";
@@ -161,6 +161,37 @@ export function paywallOutcome(pw) {
   const ms = Number(pw.ms);
   return { ok: pw.ok === true, ms: Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : null };
 }
+/** The reason code of a paywall reading that gave no verdict: the probe's
+ *  own `reason` when it is one of the no-verdict codes, else probe_malformed
+ *  for a reading that read a status and probe_incomplete for one that did
+ *  not (src/x402-index.js paywallWithReason reads the same). */
+export function paywallNoVerdictReason(pw) {
+  if (!pw || typeof pw !== "object" || paywallOutcome(pw)) return null;
+  if (pw.reason === "probe_malformed" || pw.reason === "probe_incomplete") return pw.reason;
+  return Number(pw.status) > 0 && (pw.unknown === true || pw.ok === null || pw.ok === undefined) ? "probe_malformed" : "probe_incomplete";
+}
+// recheck.status values: none (no request), scheduled (no crawl read since
+// the request), measured (a crawl read AND a paywall verdict since it), and
+// not-measured (the crawl read the listing but no paywall verdict was taken
+// since the request), with `reason` and its sentence.
+export const RECHECK_STATUSES = Object.freeze(["none", "scheduled", "measured", "not-measured"]);
+export const RECHECK_NOT_MEASURED_REASONS = Object.freeze({
+  probe_malformed: "the crawl read the listing; our unpaid paywall probe was not a well-formed request for the route, so no paywall was read",
+  probe_incomplete: "the crawl read the listing; our unpaid paywall probe did not complete, so no paywall was read",
+  paywall_not_probed: "the crawl read the listing; the paywall has not been probed since the request",
+});
+/** The status of a re-check request against a record (see RECHECK_STATUSES). */
+export function recheckStatusOf(rec, requestedAt) {
+  const req = Number(requestedAt) || 0;
+  if (!req) return { status: "none" };
+  if (!((Number(rec?.rk) || 0) >= req)) return { status: "scheduled" };
+  // A record folded before rv was kept: its newest reading is a verdict
+  // unless pn says otherwise.
+  const verdictAt = Number(rec?.rv) || (rec?.pn ? 0 : Number(rec?.lp) || 0);
+  if (verdictAt >= req) return { status: "measured" };
+  const reason = Object.hasOwn(RECHECK_NOT_MEASURED_REASONS, rec?.pn) ? rec.pn : "paywall_not_probed";
+  return { status: "not-measured", reason, reasonNote: RECHECK_NOT_MEASURED_REASONS[reason] };
+}
 /** Does a live price match the listed one? Both in micro-USD. */
 export function priceMatches(live, listed) {
   if (!(live > 0) || !(listed > 0)) return false;
@@ -215,10 +246,19 @@ export function foldEntry(rec, entry, now = Date.now(), { recheckAt = 0 } = {}) 
   }
   const pw = entry?.paywall;
   const at = Number(pw?.at);
+  // pn: why the newest paywall reading the index holds read no verdict (a
+  // RECHECK_NOT_MEASURED_REASONS code), absent when it read one. Taken from
+  // the entry on every fold, so a reading folded before it was kept counts.
+  if (at > 0) {
+    const reason = paywallOutcome(pw) ? null : paywallNoVerdictReason(pw);
+    if (reason) r.pn = reason; else delete r.pn;
+  }
   if (at > (Number(r.lp) || 0)) {
     r.lp = at;
     const o = paywallOutcome(pw);
     if (o) {
+      // rv: the newest paywall reading that gave a verdict (a 402 or a failure).
+      r.rv = at;
       r.p = addBucket(r.p, dayOf(at), o.ok);
       if (o.ms !== null) {
         const l = Array.isArray(r.l) ? r.l : [];
@@ -345,10 +385,12 @@ export function reputationOf({ rec = null, delivery = null, since = null, update
       : null,
     // The newest crawl read after an accepted re-check request.
     lastRecheckedAt: iso(rechecked),
+    // measured only when a paywall verdict was taken after the request too;
+    // a crawl that read the listing and no paywall reads not-measured, with why.
     recheck: {
       path: RECHECK_PATH,
       requestedAt: iso(requestedAt),
-      status: !requestedAt ? "none" : rechecked >= requestedAt ? "measured" : "scheduled",
+      ...recheckStatusOf(rec, requestedAt),
     },
     age: {
       firstObservedAt: iso(rec?.f),
@@ -376,7 +418,7 @@ export function levelOf(score) {
   if (score === null || score === undefined || !Number.isFinite(s)) return null;
   return s >= LEVEL_BANDS.high ? "high" : s >= LEVEL_BANDS.medium ? "medium" : "low";
 }
-export const REPUTATION_SUMMARY_LEGEND = `Measured by this server from its own crawl and from purchases its router made for buyers, over a rolling ${WINDOW_DAYS}-day window. Each metric reads a word: high (a score of ${LEVEL_BANDS.high} or more), medium (${LEVEL_BANDS.medium} or more), low (under ${LEVEL_BANDS.medium}), or not-enough-data below its minimum sample; verdict is the same word for the weighted overall score. This summary carries no scores, sample sizes, payments or buyers. The paid seller-reputation tool returns the scores, sample sizes, latency buckets, per-route outcomes and day-by-day history behind each word. A seller can ask for a fresh measurement with POST /api/reputation/recheck?seller=<host>.`;
+export const REPUTATION_SUMMARY_LEGEND = `Measured by this server from its own crawl and from purchases its router made for buyers, over a rolling ${WINDOW_DAYS}-day window. Each metric reads a word: high (a score of ${LEVEL_BANDS.high} or more), medium (${LEVEL_BANDS.medium} or more), low (under ${LEVEL_BANDS.medium}), or not-enough-data below its minimum sample; verdict is the same word for the weighted overall score. This summary carries no scores, sample sizes, payments or buyers. The paid seller-reputation tool returns the scores, sample sizes, latency buckets, per-route outcomes and day-by-day history behind each word. A seller can ask for a fresh measurement with POST /api/reputation/recheck?seller=<host>; recheck.status reads none with no request, then scheduled until the crawl reads the seller, measured once a crawl read and a paywall verdict are both taken after the request, or not-measured when the crawl read the listing and no paywall verdict was taken since, with reason (probe_malformed, probe_incomplete or paywall_not_probed).`;
 /** The free summary of a served record (reputationOf's output). */
 export function reputationSummaryOf(rep) {
   const r = rep && typeof rep === "object" ? rep : reputationOf();

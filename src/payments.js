@@ -1083,6 +1083,16 @@ export const UPTO_ACCEPT_JSON_BYTES = 340;
 // the real one). Never charged to a listing: a route whose listing leaves no
 // room for it is not offered the channel accept (batchWithheld).
 export const BATCH_ACCEPT_JSON_BYTES = 360;
+/** An x402 extension declaration as a 402 carries it when only its `info`
+ *  is read by anyone (builder-code, payment-identifier): the SDK helper's
+ *  `info` with the smallest schema a strict client codec admits. A client
+ *  codec that types `extensions` (mppx's x402 schema) requires a `schema`
+ *  object on every extension and drops the whole map without one, the
+ *  Bazaar listing with it, so the key stays. */
+export const MINIMAL_EXTENSION_SCHEMA = Object.freeze({ type: "object" });
+export function extensionInfoOnly(declaration) {
+  return declaration && typeof declaration === "object" ? { info: declaration.info, schema: { ...MINIMAL_EXTENSION_SCHEMA } } : declaration;
+}
 /** The bytes a route's upto offer adds past what the per-route budget was
  *  set against: the fixed offer (every exact accept, and production's one
  *  upto network) is measured with test-challenge-size's total, so only an
@@ -1604,8 +1614,14 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   "sol-price": "USD prices for up to 50 Solana token mints in one call, each computed here from a liquidity pool account read on chain, with the pool, quote token, decimals and slot, plus depth and 24h momentum bands. Use it to price a wallet or a watchlist; a mint that cannot be priced is listed with the reason.",
   "sol-trending": "What Solana tokens are being pushed right now, computed over a public DEX pair index's top boosted tokens (paid promotion, a signal of marketing spend, not quality) and its newest token profiles, Solana only: each boost's rank, share of spend and band, link completeness, takeovers and overlap. Use it to find mints to check, then read their markets with sol-token-pairs.",
   "sol-token-safety": "Risk facts for one Solana token mint, read from the mint account on chain and a public token report: mint and freeze authority state, the share of the liquidity pool locked and the largest token accounts' share of supply. Each named fact found is listed with its value, what could not be checked is listed with why, and a notice says these are facts and not investment advice. Use it to read an unfamiliar token's facts or screen a list of mints. No verdict, rating or score.",
+  // The catalog text's word cut would end before the output it makes.
+  "v1-images-edit": "Edit an image with a prompt (model-backed) over x402 at a flat price per picture, on the OpenAI images.edit wire: one to 4 PNG or JPEG reference images (256 px a side or more, up to 6 MB each) as https URLs, base64 or data: URLs, or one multipart \"image\" file, each at full size, and a prompt in; one JPEG of about one megapixel in the first reference's aspect ratio out, from FLUX 3 Image Klein in about 10 seconds. Use it when an agent must change a picture it has, rather than drawing a new one.",
   "v1-images-fast": "Generate an image from a text prompt at a flat price per picture, no token math and no subscription: the OpenAI images request shape in, base64 PNG, JPEG or WebP out, with an automatic fallback model so a provider outage does not become your error. Use it when an agent needs a picture cheaply and predictably.",
-  "v1-videos": "Generate a short video clip from a text prompt at a flat price per clip: a four-second 720p clip returned inline as base64 MP4, with the duration and resolution locked so the price never moves. Use it when an agent needs motion rather than a still, and needs to know the cost before it calls.",
+  // Its input bounds (the prompt's length, the aspect ratios, the seconds)
+  // and this text fill the per-route 402 budget together, so the text stays
+  // near 300 characters (scripts/test-bazaar-listing-parity.js).
+  "v1-videos": "Generate a short video clip from a text prompt, priced per second: a 720p clip of 4 to 10 seconds, silent or with sound, returned inline as base64 MP4, with the price for the length and sound asked quoted in the 402 before you pay. Use it when an agent needs motion, not a still, at a known cost.",
+  "v1-videos-clip": "Generate a short video clip from a text prompt at a flat price per clip: a four-second silent 720p clip returned inline as base64 MP4, with the length and sound fixed so the price never moves. Use it when an agent needs motion rather than a still, and needs one fixed price, not a per-second quote.",
   "site-crawl": "Crawl a website from a starting URL and return each page as clean markdown: breadth-first over internal links, bounded by page count and depth, honoring robots.txt, with per-page title, status, depth and outbound links. Use it when an agent needs a whole section of a site rather than a single known page.",
   "asset-transfers": "Token and native transfer history for any EVM address across major chains: direction, counterparty, asset, exact decimal value, block and transaction hash, filterable by category and block range with a cursor for paging. Use it to reconstruct what an address actually did, rather than only what it holds now.",
 });
@@ -3313,12 +3329,19 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       if (fitted.slim) Object.assign(ext, declareFor(fitted.slim));
       if (ext.bazaar) LISTED_BAZAAR.set(route, ext.bazaar);
       const listingDescription = fitted.description;
-      if (builderCode) Object.assign(ext, { [BUILDER_CODE]: declareBuilderCodeExtension(builderCode) });
+      // The builder-code and payment-identifier declarations ride as the SDK
+      // helper's `info` with a one-line schema (extensionInfoOnly): nothing
+      // validates against the schema of either (the facilitator reads
+      // builder-code `info.a`, a client reads payment-identifier
+      // `info.required`, and the server checks an echo against `info` only),
+      // while the SDK's two schemas cost about 800 bytes of every 402's
+      // header block and again of the buyer's payment header, which echoes them.
+      if (builderCode) Object.assign(ext, { [BUILDER_CODE]: extensionInfoOnly(declareBuilderCodeExtension(builderCode)) });
       // x402 payment-identifier (optional): a buyer MAY attach a payment id to
       // its payload; we honour it as an Idempotency-Key alias (server.js
       // idemHashKey). Declared so CDP-native clients (x402Client extensions,
-      // awal, purl) know the seller understands it. ~120 bytes per 402.
-      ext[PAYMENT_IDENTIFIER] = declarePaymentIdentifierExtension(false);
+      // awal, purl) know the seller understands it.
+      ext[PAYMENT_IDENTIFIER] = extensionInfoOnly(declarePaymentIdentifierExtension(false));
       // The first accept declares the extension's typed output schema (one
       // copy - the buyer echoes its chosen accept back in the payment).
       const firstAcceptSchema = acceptOutputSchemaEnabled() ? outputSchemaFromExtensions(ext) : null;

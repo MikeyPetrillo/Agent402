@@ -81,6 +81,91 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 const ENTRIES = [
   {
     date: "2026-12-05",
+    title: "Longer video clips with sound",
+    items: [
+      "Tools: `POST /v1/videos/generations` and `POST /api/image-animate` take `seconds` (4 to 10) and `audio` (true for a clip with sound). The price is per second of clip, at a silent rate or a sound rate, and the 402 quotes it from the body before anything is paid; a request that names neither is the same 4-second silent clip at the same price.",
+      "Tools: Both video routes have a second model, a backup the route chooses itself: it runs when the first refused the request before making anything, and it alone makes 5, 7, 9 and 10 seconds and the 1:1, 4:3, 3:4, 3:2 and 2:3 shapes. A request cannot name it in `model`.",
+      "Tools: `POST /api/image-animate` keeps the picture's shape: 16:9 or 9:16 on either model, and 1:1, 4:3, 3:4, 3:2 or 2:3 on the second; a picture of another shape gets the nearest one, named in `aspect_note`. `POST /v1/videos/generations` takes the same shapes in `aspect_ratio`.",
+      "Tools: New: `POST /v1/videos/clip` and `POST /api/image-animate-clip` sell the default clip (4 seconds, silent) at a fixed price, paid over x402 on an EVM chain, with no length or sound to choose.",
+      "Tools: `POST /api/image-animate` reads its picture the way the image edit route does: an https URL, base64 or a data: URL, and on the connector an image content block or resource.",
+      "MCP: A browser that opens `/mcp` is sent to `/docs/MCP-Connector`, the connector's setup page; an MCP client keeps its answer there.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Pictures by URL",
+    items: [
+      "Tools: `v1-images-edit` reads each reference picture from an https URL as well as inline, under the same size and pixel limits, and its description asks for the picture at its original size.",
+      "MCP: A picture sent to `v1-images-edit` on the connector can also be an image content block, an embedded resource or a link to an https URL.",
+      "MCP: A `dub` answer on the connector shows the translated text beside the audio, as a text block and a `translation` field.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Credits balance in the app",
+    shownWhen: creditsConnectorOn,
+    items: ["MCP: On a server that sells credits with connector sign-in on, an app signed in to credits reads its balance and what it spent today against its daily cap with `credits.balance`, free."],
+  },
+  {
+    date: "2026-12-05",
+    title: "Paying in sats",
+    shownWhen: lightningAnyEnabled,
+    items: [
+      "Payments: On a server with Lightning payments on, one 402's Lightning wires carry one invoice, and one payment buys one answer whichever wire it is sent on.",
+      "Site: On a server with Lightning payments on, /how-to-pay shows each Lightning wire that is on (what its 402 carries, a client to copy, and how a failed run is claimed back in sats), and /llms-full.txt carries the same; the wiki has a Lightning page.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Scripts and jobs",
+    items: [
+      "Site: `/docs/scripts` has examples to copy in curl, Python and Node for paid calls from a plain script, with a credits key or a wallet.",
+      "Surfaces: Each `/api/find` result links to that tool's own part of `/openapi.json` (`?tool=<slug>`) and carries the tool's output schema and a sample answer.",
+      "Tools: While pages are left, `site-crawl` answers a `cursor` that the next call continues from, at the same price per call.",
+      "Packages: agent402-client 0.14.0 takes `maxTotalUsd`, a spending limit for one job, prices a list of calls with `estimate` and returns the running total with `callWithSpend`.",
+      "Packages: agent402-mcp 0.21.0 ends each delivered paid answer with what the session has spent, and `payment.info` prices a list of calls without paying.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Questions about photos",
+    items: [
+      "Tools: New: `POST /api/image-describe` asks one question of a photo, or of up to 10 at once, and answers each with a confidence and a short reason; \"can't tell\" is an answer when the picture does not show enough. Model-backed.",
+      "Tools: New: `POST /api/page-images` lists every image a public page shows, sliders and lightbox galleries included, each with its largest URL, alt text and size where known.",
+      "Tools: New skill pack `room-types`: one row per room or unit type on a hotel or rental page, in the page's own words, and one question answered from its photos. Model-backed.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Smaller 402 headers",
+    items: [
+      "Payments: An MPP evm challenge carries only the accept fields its request does not already state, and is not offered for a Circle Gateway batched accept, which an MPP evm credential cannot pay; the builder-code and payment-identifier declarations carry a one-line schema. A 402 with every payment wire on stays inside a Node client's header limit.",
+      "Site: A browser opening `/aws` is sent to its setup page, `/aws/start`; a paid call and a machine client are answered as before.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Gemini 3.5 Flash Lite on nano",
+    items: [
+      "Gateway: The nano chat tier also serves `google/gemini-3.5-flash-lite`, Google's named replacement for `google/gemini-3.1-flash-lite`, at the nano price; 3.1 stays on every tier until Google retires it.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "DNS lookups no resolver answered",
+    items: [
+      "Tools: When no resolver answers a lookup, the DNS and mail tools answer 503 with Retry-After after asking public resolvers too, in place of an answer with nothing in it; `dns-propagation` names a resolver that failed in `unmeasured`, and `email-deliverability` reads DKIM as unknown when its selector lookups failed.",
+    ],
+  },
+  {
+    date: "2026-12-05",
+    title: "Routes priced per request",
+    items: [
+      "Seller index: A route a seller's manifest lists with an empty `accepts`, each request quoted in its own 402, reads `pricing: \"per-request\"` on `/api/index?seller=`, the route and directory rows and its route-execute tier, with `price` the latest live quote and `priceObservedAt` its time; fixed-price routes read as before.",
+    ],
+  },
+  {
+    date: "2026-12-05",
     title: "BNB Chain",
     shownWhen: bnbRailEnabled,
     items: [

@@ -8,6 +8,8 @@
 // spent and never more than the ceiling they signed. An `exact` payment fixed
 // its amount at the 402, so nothing is overridden there; the handler books
 // the difference as a refund owed instead (see decide-kit's execute handler).
+// With `credits: true` (image-describe) a prepaid-credits call is debited the
+// named amount too: the credits gate reads X-Charged-Usd when the answer ends.
 //
 // The amount rides the paying request itself when the handler holds it as a
 // route call (a step of another answer is handed no request, or runs inside
@@ -20,12 +22,16 @@ import { paymentSchemeOf } from "./payer.js";
 import { isRouteCall } from "./not-charged.js";
 
 const REQ_KEY = "__actualChargeUsd";
+const ON_CREDITS = "__actualChargeOnCredits";
 
-export function setActualCharge(result, usd, req = null) {
+export function setActualCharge(result, usd, req = null, { credits = false } = {}) {
   if (!result || typeof result !== "object" || !(Number(usd) >= 0)) return result;
   Object.defineProperty(result, "__actualChargeUsd", { value: Number(usd), enumerable: false, configurable: true, writable: true });
   if (isRouteCall(req)) {
-    try { Object.defineProperty(req, REQ_KEY, { value: Number(usd), enumerable: false, configurable: true, writable: true }); } catch { /* a frozen request keeps the answer's copy */ }
+    try {
+      Object.defineProperty(req, REQ_KEY, { value: Number(usd), enumerable: false, configurable: true, writable: true });
+      if (credits) Object.defineProperty(req, ON_CREDITS, { value: true, enumerable: false, configurable: true });
+    } catch { /* a frozen request keeps the answer's copy */ }
   }
   return result;
 }
@@ -49,7 +55,7 @@ export function chargesActualSpend(req) {
 
 /**
  * Apply a handler's actual charge to an `upto` settlement. Returns the amount
- * set, or null (not upto, no amount, headers already sent, nothing to lower).
+ * set, or null (not upto or a credits call that asked for it, no amount, headers already sent, nothing to lower).
  * The amount is never above the quote the buyer authorized and never under
  * the settlement floor ($0.001).
  */
@@ -58,13 +64,14 @@ export function applyActualCharge({ result, req, res, setOverrides, log = consol
   if (typeof named === "undefined") return null;
   const usd = Number(named);
   try {
-    if (!chargesActualSpend(req) || res?.headersSent || typeof setOverrides !== "function") return null;
-    const quoted = Number(req?.__meteredQuoteUsd);
+    const credits = req?.creditsSettled === true && req[ON_CREDITS] === true;
+    if ((!credits && !chargesActualSpend(req)) || res?.headersSent || typeof setOverrides !== "function") return null;
+    const quoted = Number(credits ? req.creditsPriceUsd : req?.__meteredQuoteUsd);
     const ceiling = Number.isFinite(quoted) && quoted > 0 ? quoted : Infinity;
     const amount = Math.max(0.001, Math.min(usd, ceiling));
     if (!(amount < ceiling)) return null;
     const rounded = Math.ceil(amount * 1e6 - 1e-9) / 1e6;
-    setOverrides(res, { amount: `$${rounded.toFixed(6)}` });
+    if (!credits) setOverrides(res, { amount: `$${rounded.toFixed(6)}` });
     res.setHeader("X-Charged-Usd", rounded.toFixed(6));
     return rounded;
   } catch (e) {

@@ -9,6 +9,7 @@
 // scripts read them inlined back into server.js through
 // scripts/lib/server-source.js.
 import { adapterDocsIndex, adapterRedirectTarget } from "../adapter-docs.js";
+import { scriptPage, SCRIPT_PAGE_PATH } from "../script-page.js";
 import { apiExplorerPage } from "../api-explorer.js";
 import { badgeSvg } from "../badges.js";
 import { BLOG_FEED_PATH, blogIndex, blogPost, blogRss } from "../blog.js";
@@ -123,6 +124,7 @@ app.get("/uptime", (_req, res) => res.redirect(301, "/status"));
 app.get("/badges", (_req, res) => res.redirect(301, "/docs#badges"));
 app.get("/badges/:style.svg", (req, res) => { const svg = badgeSvg(req.params.style); if (!svg) return res.status(404).json({ error: "unknown badge style" }); res.setHeader("Cache-Control", "public, max-age=3600").type("image/svg+xml").send(svg); });
 app.get("/docs/adapters", (_req, res) => htmlCache(res, 300, 900).send(adapterDocsIndex(BASE_URL)));
+app.get(SCRIPT_PAGE_PATH, (_req, res) => htmlCache(res, 300, 900).send(scriptPage(BASE_URL, CATALOG)));
 app.get("/docs/webhooks", (_req, res) => htmlCache(res, 300, 900).send(webhooksPage(BASE_URL)));
 // One page per framework adapter: /integrations/<slug>. The old docs path moves there.
 app.get("/docs/adapters/:slug", (req, res) => { const to = adapterRedirectTarget(req.params.slug); if (!to) return notFoundPage(res, { what: "Adapter", href: "/docs/adapters", label: "All adapters" }); res.redirect(301, to); });

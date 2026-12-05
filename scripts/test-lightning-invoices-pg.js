@@ -56,9 +56,15 @@ if (CHILD) {
       ok(n > 0 || (await rec(h)) === true, "a minted invoice is recorded");
       if (n > 0) await rec(h);
       for (const k of kids) k.stdin.write(`${h}\n`);
+      // Every third round this container claims only after the other two have
+      // answered, so one of them must win it: proof that they read the same
+      // rows, not a matter of which process the scheduler runs first (this
+      // one writes to their stdin and then claims, so in the racing rounds it
+      // is usually ahead). The other rounds race all three at once.
+      const wait = async () => { const t0 = Date.now(); while (answers.some((m) => !m.has(h)) && Date.now() - t0 < 10_000) await new Promise((r) => setTimeout(r, 10)); };
+      if (n % 3 === 2) await wait();
       const mine = await store.claim(h, { surface: "mpp" });
-      const t0 = Date.now();
-      while (answers.some((m) => !m.has(h)) && Date.now() - t0 < 10_000) await new Promise((r) => setTimeout(r, 10));
+      await wait();
       const wins = [mine.ok, ...answers.map((m) => m.get(h) === "won")].filter(Boolean).length;
       if (wins === 1) exactlyOne++;
     }

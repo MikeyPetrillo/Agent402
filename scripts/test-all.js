@@ -12,6 +12,7 @@ import { shedWaitMs, SHED_MAX_ASKS, SHED_MAX_WAIT_MS } from "./lib/shed-answer.j
 import { clientTimeoutMs, slugOfApiPath } from "./lib/browser-call-budget.js";
 import { missingDocumentedKeys, emptyPromisedArrays } from "./sweep-shape.js";
 import { requestExampleOf, multipartBodyFrom, MULTIPART_TYPE } from "../src/openapi-request.js";
+import { IMAGES_FAST_TOOLS } from "../src/tools/llm-images-fast-kit.js";
 
 const TARGET = process.env.TARGET_URL || "http://127.0.0.1:3000";
 
@@ -57,8 +58,16 @@ const BRAVE_ROUTES = new Set([
 ]);
 const skipBrave = process.env.BRAVE_LIVE_TEST !== "1";
 
+// The image and video routes (llm-images-fast-kit.js), read from the kit so a
+// new route there (the fixed-price clip routes) is lenient on the day it ships.
+// Keyless, each answers 503 (no model upstream), and each is in
+// EXPENSIVE_COMPOSITE_SLUGS (src/composite-spend-guard.js): a 5xx after the run
+// is a spend-then-fail for the buyer, keyed in FREE_MODE on the client IP, so
+// after three of them this sweep's own IP is answered 429 on the rest of the
+// family until the block lifts. Both are the honest answer of a keyless boot.
+const IMAGE_MEDIA_PATHS = IMAGES_FAST_TOOLS.map((t) => t.route.split(" ").pop());
 const NETWORK = new Set([
-  "/v1/images/fast", "/v1/images/pro", "/v1/images/edits", "/v1/videos/generations", "/api/image-animate",  // llm-images-fast-kit.js
+  ...IMAGE_MEDIA_PATHS,
   "/api/asset-transfers", "/api/token-balances", "/api/token-allowance", "/api/tx-receipt", "/api/block-receipts", "/api/token-price-history", "/api/wallet-transfers-multichain",  // alchemy-data-kit.js
   "/api/token-top-traders",  // token-traders-kit.js (keyed lane only; 503 without ALCHEMY_API_KEY)
    // farcaster-social-kit.js
@@ -117,6 +126,8 @@ const NETWORK = new Set([
   "/api/pdf-summarize",
   // summarize: the same in-process v1-chat call, on an extracted page or a text.
   "/api/summarize",
+  // image-describe: one model call a picture; the room-types pack runs it.
+  "/api/image-describe", "/api/skill/room-types",
   // second-opinion: several model calls (503 without OPENROUTER_API_KEY).
   "/api/second-opinion",
   // document-brief skill pack: same reasoning, one hop up (it calls

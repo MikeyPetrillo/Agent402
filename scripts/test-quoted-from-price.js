@@ -78,6 +78,7 @@ const BODIES = {
   "decide": [{ task: "resolve an ENS name", depth: "quick" }, { task: "resolve an ENS name" }, { task: "resolve an ENS name", depth: "full" }],
   "decide-execute": ["example"],
   "html-frames": ["example"],
+  "image-describe": ["example", { question: "x", imageUrls: ["https://a.example/1.png", "https://a.example/2.png"] }],
   "tts": [{ text: "" }, { text: "a" }, "example"],
   "tts-hd": [{ text: "" }, { text: "a" }, "example"],
   "dub": ["example", { tier: "hd" }],
@@ -89,6 +90,9 @@ const BODIES = {
   "weather-risk-brief": [{ sites: [{ lat: 41.88, lon: -87.63 }] }, "example"],
   "filings-brief": [{ tickers: ["MSFT"] }, "example"],
   "token-diligence": [{ coins: ["bitcoin"] }, "example"],
+  // The video routes (src/tools/llm-images-fast-kit.js): the default clip is the floor.
+  "v1-videos": ["example", { prompt: "x", seconds: 5 }, { prompt: "x", seconds: 10, audio: true }],
+  "image-animate": ["example", { prompt: "x", image: "x", seconds: 6, audio: true }],
 };
 
 try {
@@ -150,6 +154,17 @@ try {
     const example = op?.requestBody?.content?.["application/json"]?.example;
     const q = example ? await quote402(row.path, example) : { usd: null };
     ok(row?.fromInput && q.usd > Number(row.price.slice(1)), `${slug}: the example quotes over list (${q.usd} vs ${row?.price}), so the keep-alive pays with its fromInput`);
+  }
+
+  // The video routes: each length and sound is quoted per second in the 402, before anything is paid.
+  {
+    const { videoPriceUsd, VIDEOS_PRICE } = await import("../src/tools/llm-images-fast-kit.js");
+    for (const [path, extra] of [["/v1/videos/generations", {}], ["/api/image-animate", { image: "x" }]]) {
+      for (const [body, usd] of [[{}, VIDEOS_PRICE], [{ seconds: 8 }, videoPriceUsd(8, false)], [{ seconds: 10, audio: true }, videoPriceUsd(10, true)], [{ duration: 6, generate_audio: true }, videoPriceUsd(6, true)]]) {
+        const q = await quote402(path, { prompt: "a boat", ...extra, ...body });
+        ok(q.status === 402 && Math.abs(q.usd - usd) < 1e-9, `${path}: ${JSON.stringify(body)} is quoted ${usd} in the 402 (${q.status} ${q.usd})`);
+      }
+    }
   }
 
   // decide: the floor comes from the depth prices its quote function reads.

@@ -70,7 +70,7 @@ const NOT_SURFACES = [
   [/^scripts\/(?!.*card.*\.js$|build-fixtures\.js$)/, "tests and ops scripts quote the forbidden sentences as fixtures; card generators and the sample document builder ARE surfaces and stay in"],
   [/^\.github\/(?!ISSUE_TEMPLATE\/|workflows\/heartbeat\.yml$)/, "CI configuration, not copy; the issue forms and the heartbeat's issue bodies are read by people and stay in"],
   [/^CLAUDE\.md$/, "the rulebook quotes the forbidden sentences to forbid them"],
-  [/(^|\/)CHANGELOG\.md$/, "dated history records what shipped when, including the old wording"],
+  [/(^|\/)CHANGELOG(?:-archive)?\.md$/, "dated history records what shipped when, including the old wording"],
   [/(^|\/)package-lock\.json$|(^|\/)node_modules\//, "generated"],
   [/^facilitator\/test|\.test\.js$|(^|\/)test[^/]*\.js$/, "test fixtures"],
 ];
@@ -673,7 +673,12 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
      "the catalog derives modelBacked from the kits rather than a hand-kept slug list");
 
   const MODEL_UPSTREAM = /openrouter\.ai|api\.openai\.com|callOpenRouter|OPENROUTER_API_KEY|anthropic\.com\/v1\/messages/;
-  const kitFiles = files.filter((f) => f.startsWith("src/tools/") && MODEL_UPSTREAM.test(read(f) || ""));
+  // The skill runner names a model host only in a pack's declared upstreamHosts;
+  // whether a pack is model-backed is derived per pack from its steps
+  // (modelBackedPackSlugs, folded into MODEL_BACKED_SLUGS), checked below.
+  const PER_PACK = new Set(["src/tools/skill-runner.js"]);
+  const kitFiles = files.filter((f) => f.startsWith("src/tools/") && !PER_PACK.has(f) && MODEL_UPSTREAM.test(read(f) || ""));
+  ok(/modelBackedPackSlugs\(/.test(server), "skill packs' model-backed marks are derived from their steps (modelBackedPackSlugs in server.js)");
   ok(kitFiles.length >= 15, `found ${kitFiles.length} kits that reach a model upstream (a collapsed list must not pass)`);
 
   // `const NAME = [ ...A, ...B ];` in server.js, so one alias hop resolves -
@@ -1041,7 +1046,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/tools/cdp-kit.js", [1, "SQL_WALK_CHARGE, the walk's billing rule in its description, with the Tempo exception"]],
     ["src/tools/dub-kit.js", [1, POLICY]],
     ["src/tools/image-gen-kit.js", [2, POLICY]],
-    ["src/tools/llm-images-fast-kit.js", [3, POLICY]],
+    ["src/tools/llm-images-fast-kit.js", [5, POLICY]],
     ["src/tools/price-webhook-kit.js", [2, POLICY_AND_SUMMARY]],
     ["src/tools/redact-chat-kit.js", [2, POLICY_AND_SUMMARY]],
     ["src/tools/search.js", [1, POLICY]],
@@ -1100,7 +1105,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/tools/dub-kit.js": "1dd69d7461ab",
     "src/tools/image-gen-kit.js": "9d54f4f59a97",
     "src/tools/llm-gateway-kit.js": "71fef294fd20",
-    "src/tools/llm-images-fast-kit.js": "c2200acafd8f",
+    "src/tools/llm-images-fast-kit.js": "2fc37c69e0b5",
     "src/tools/price-webhook-kit.js": "55e2ba78b2cf",
     "src/tools/redact-chat-kit.js": "ba08a3d3c1a1",
     "src/tools/search.js": "aa3228d46d93",

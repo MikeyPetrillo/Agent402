@@ -71,6 +71,7 @@ const DOC_SNIPPETS = {
   "src/guides.js": "guide pages: code blocks a reader copies",
   "src/pages.js": "tool pages: code blocks",
   "src/quickstart.js": "quickstart page: code blocks",
+  "src/script-page.js": "script examples page: code blocks a reader copies and runs with their own wallet",
   "src/skill-md.js": "SKILL.md text: code blocks",
   "src/ledger-docs.js": "/docs page: code blocks",
   "src/integration-pages.js": "integration pages: code blocks",

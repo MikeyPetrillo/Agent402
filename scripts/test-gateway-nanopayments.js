@@ -1607,22 +1607,27 @@ await check("switch on: the 402 carries the batched accept on Arc and Base only,
     const manifest = await (await fetch(`${base}/.well-known/x402`)).json();
     assert.deepEqual(Object.keys(manifest.payment.x402.gatewayNanopayments.networks).sort(), ["eip155:5042", "eip155:8453"]);
     assert.deepEqual(manifest.payment.x402.acceptKinds.polygon, ["exact"]);
+    // /llms.txt keeps the short form (what the accept is, the deposit, no gas
+    // per call); /llms-full.txt keeps the paragraph whole.
     const llms = await (await fetch(`${base}/llms.txt`)).text();
-    assert.match(llms, /Batched option, no gas per call \(Circle Gateway nanopayments\)\.\*\* On (Base and Arc|Arc and Base)/);
-    assert.match(llms, /GatewayWalletBatched/);
-    assert.match(llms, /`maxTimeoutSeconds` of 604900 seconds/, "the validity window is read from the offer (Gateway's minValiditySeconds plus the buffer)");
-    assert.doesNotMatch(llms, /seven-day/, "never typed");
-    // The copy names the buyer's Gateway deposit beside "no gas" (never
-    // "once": the buyer tops the balance up as it runs low),
-    // and every surface that describes the implicit replay names the
+    const llmsFull = await (await fetch(`${base}/llms-full.txt`)).text();
+    for (const text of [llms, llmsFull]) {
+      assert.match(text, /Batched option, no gas per call \(Circle Gateway nanopayments\)\.\*\* On (Base and Arc|Arc and Base)/);
+      assert.match(text, /GatewayWalletBatched/);
+      assert.doesNotMatch(text, /seven-day/, "never typed");
+      // The copy names the buyer's Gateway deposit beside "no gas" (never
+      // "once": the buyer tops the balance up as it runs low).
+      assert.match(text, /after a USDC deposit into Circle Gateway \(an on-chain transfer the buyer makes and pays gas for\)/);
+    }
+    assert.match(llmsFull, /`maxTimeoutSeconds` of 604900 seconds/, "the validity window is read from the offer (Gateway's minValiditySeconds plus the buffer)");
+    // Every surface that describes the implicit replay names the
     // identity-bound exclusion.
-    assert.match(llms, /after a USDC deposit into Circle Gateway \(an on-chain transfer the buyer makes and pays gas for\)/);
-    assert.match(llms, /Identity-bound routes and routes with a lasting effect \(such as memory writes, attest and the route-execute tiers\) offer the plain accept only/);
+    assert.match(llmsFull, /Identity-bound routes and routes with a lasting effect \(such as memory writes, attest and the route-execute tiers\) offer the plain accept only/);
     assert.match(llms, /\(identity-bound routes, routes with a lasting effect and streamed calls excepted\)/);
     const depositSentence = "After a USDC deposit into Gateway (an on-chain transfer the buyer makes and pays gas for), each payment is a signature against that balance, with no gas per payment.";
     assert.ok(pricing.payment.gatewayNanopayments.buyerGas.includes(depositSentence), "the deposit sentence on /api/pricing");
     assert.ok(manifest.payment.x402.gatewayNanopayments.buyerGas.includes(depositSentence), "the deposit sentence on /.well-known/x402");
-    for (const [where, text] of [["/api/pricing", JSON.stringify(pricing)], ["/.well-known/x402", JSON.stringify(manifest)], ["llms.txt", llms]]) {
+    for (const [where, text] of [["/api/pricing", JSON.stringify(pricing)], ["/.well-known/x402", JSON.stringify(manifest)], ["llms.txt", llms], ["llms-full.txt", llmsFull]]) {
       assert.doesNotMatch(text, /one-time (USDC )?deposit|deposits USDC into Gateway once|Gas-free/i, `${where}: no "deposit once" and no unscoped gas-free claim`);
     }
     // The legal pages and /how-to-pay carry the batched text only while the

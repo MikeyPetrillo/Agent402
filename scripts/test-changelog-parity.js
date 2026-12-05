@@ -10,19 +10,25 @@
 //     equals the page's item once wrapping, backquotes and the case of the
 //     item's first letter are set aside;
 //   - from 2026-11-09 to 2026-11-30 an item is one sentence, but for a counted
-//     few (pinned records, retirements, legal items), under a word ceiling.
+//     few (pinned records, retirements, legal items), under a word ceiling;
+//   - the markdown history is CHANGELOG.md (recent releases) and
+//     CHANGELOG-archive.md (older ones, read after it): each release is in one
+//     file only, whole, every archived release is older than every release
+//     CHANGELOG.md keeps, and each file links the other.
 // Groups dated before PARITY_FROM predate this check and are not compared.
 //
 //   node scripts/test-changelog-parity.js [CHANGELOG.md] [src/changelog.js]
+// (a path given reads that one file; by default both markdown files are read)
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
+import { CHANGELOG_MD_FILES, readChangelogMd } from "./lib/changelog-md.js";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../..");
 const PARITY_FROM = "2026-11-05";
 const TEXT_PARITY_FROM = "2026-11-09";
-const mdPath = resolve(process.argv[2] || `${ROOT}/CHANGELOG.md`);
+const mdText = process.argv[2] ? readFileSync(resolve(process.argv[2]), "utf8") : readChangelogMd(ROOT);
 const jsPath = resolve(process.argv[3] || `${ROOT}/src/changelog.js`);
 
 let pass = 0, fail = 0;
@@ -46,7 +52,7 @@ function mdGroups(text) {
   return out;
 }
 
-const md = mdGroups(readFileSync(mdPath, "utf8"));
+const md = mdGroups(mdText);
 const { CHANGELOG_ENTRIES: js } = await import(pathToFileURL(jsPath).href);
 ok(Array.isArray(js) && js.length > 0 && md.length > 0, `both files parse (${md.length} markdown groups, ${js?.length} page entries)`);
 
@@ -133,7 +139,7 @@ for (const date of [...new Set([...mdBy.keys(), ...jsBy.keys()])].sort().reverse
 // no dated group under "## Unreleased" is dated on or before the newest
 // release heading's date (the release would leave its own changes unlisted).
 {
-  const text = readFileSync(mdPath, "utf8");
+  const text = mdText;
   const lines = text.split("\n");
   const rel = lines.map((l) => /^## v(\d+\.\d+\.\d+) - (\d{4}-\d{2}-\d{2})\b/.exec(l)).find(Boolean);
   const relAt = rel ? lines.findIndex((l) => l.startsWith(`## v${rel[1]} `)) : -1;
@@ -163,8 +169,27 @@ for (const date of [...new Set([...mdBy.keys(), ...jsBy.keys()])].sort().reverse
   ok(later("## v9.1.0 - 2099-01-02\n### 2099-01-03 (a)\n## v9.0.0 - 2099-01-01\n### 2099-01-01 (b)\n").length === 1
      && later("## Unreleased\n### 2099-01-09 (a)\n## v9.0.0 - 2099-01-01\n### 2099-01-01 (b)\n").length === 0,
      "control: a group dated after its release is found, an unreleased one is not");
-  const found = later(readFileSync(mdPath, "utf8"));
+  const found = later(mdText);
   ok(found.length === 0, `no dated group is later than the release it sits under${found.length ? `: ${found.join("; ")}` : ""}`);
+}
+
+// The two markdown files split the history at a release boundary.
+if (!process.argv[2]) {
+  const [recentFile, archiveFile] = CHANGELOG_MD_FILES;
+  const recentText = readFileSync(`${ROOT}/${recentFile}`, "utf8"), archiveText = readFileSync(`${ROOT}/${archiveFile}`, "utf8");
+  const releases = (text) => [...text.matchAll(/^## v(\d+\.\d+\.\d+) - (\d{4}-\d{2}-\d{2})\b/gm)].map((m) => ({ v: m[1], date: m[2] }));
+  const recent = releases(recentText), archived = releases(archiveText);
+  ok(recent.length > 0 && archived.length > 0, `${recentFile} keeps ${recent.length} releases and ${archiveFile} holds ${archived.length}`);
+  const both = recent.filter((r) => archived.some((a) => a.v === r.v));
+  ok(both.length === 0, `no release is in both files${both.length ? `: ${both.map((r) => r.v).join(", ")}` : ""}`);
+  const oldestKept = recent[recent.length - 1], newestArchived = archived[0];
+  ok(!!oldestKept && !!newestArchived && newestArchived.date <= oldestKept.date, `every archived release (newest v${newestArchived?.v}, ${newestArchived?.date}) is no newer than the oldest one ${recentFile} keeps (v${oldestKept?.v}, ${oldestKept?.date})`);
+  // Nothing sits in the archive outside a release: its text before the first
+  // release heading is its own heading and lead only.
+  const lead = archiveText.slice(0, archiveText.indexOf("\n## v"));
+  ok(!/^(### |- )/m.test(lead), `${archiveFile} holds no dated group or item outside a release`);
+  ok(recentText.includes(`](${archiveFile})`) && archiveText.includes(`](${recentFile})`), `${recentFile} links ${archiveFile} and the archive links back`);
+  ok(recentText.includes(`v${newestArchived?.v} and earlier`) && archiveText.includes(`v${newestArchived?.v} and earlier`), `both leads name the newest archived release (v${newestArchived?.v})`);
 }
 
 console.log(`\ntest-changelog-parity: ${pass} passed, ${fail} failed`);

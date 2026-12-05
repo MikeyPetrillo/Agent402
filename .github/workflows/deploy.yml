@@ -1609,14 +1609,14 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (32 scripts, one process each)
+      - name: Offline suites (33 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 1
 
       - name: x402 Bazaar discovery shape (POST→bodyType, GET→queryParams, example types match schema)
         if: matrix.shard == 1
         run: node scripts/check-bazaar.mjs
 
-      - name: Offline suites (105 scripts, one process each)
+      - name: Offline suites (109 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 2
 
       - name: Crawl backoff (stop re-probing an origin that keeps saying no)
@@ -2117,7 +2117,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (54 scripts, one process each)
+      - name: Offline suites (56 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 1
 
       - name: "Redis integration (the REAL client against a REAL server — cap-of-1, refund, cache round trip; the gap that made a redis major bump undecidable)"
@@ -2225,7 +2225,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (270 scripts, one process each)
+      - name: Offline suites (272 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -2635,8 +2635,10 @@ jobs:
           # test skips the langchain-native path gracefully without langchain-core,
           # so this locks the spec + free proof-of-work call behavior.
           # The x402 SDK is driven for real by both Python adapter tests (offline).
-          python3 -m pip install --quiet requests "x402==2.30.0"
+          python3 -m pip install --quiet requests "x402[evm]==2.30.0"
           AGENT402_BASE_URL=http://127.0.0.1:3091 python3 adapters/langchain-py/test.py
+          # /docs/scripts: every snippet the page prints, run against a paid local server
+          node scripts/test-script-page.js
           # Python GAME adapter (agent402-worker-functions): the SDK at the extra's exact
           # pin, wheels only (no build step runs); under CI the test fails without it.
           python3 -m pip install --quiet --only-binary=:all: "game-sdk==0.1.5"
@@ -2853,7 +2855,7 @@ jobs:
           node mcp/test.js
 
 
-      - name: Offline suites (41 scripts, one process each)
+      - name: Offline suites (42 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid2 1
 
 
@@ -3056,8 +3058,14 @@ jobs:
           # server's rows are read): a pack step whose source failed this
           # server during the call is excused by that record
           # (scripts/lib/pack-sweep-grade.js, serverLogStepVerdict).
+          # A pack example that names this server's own origin (the /fixtures/
+          # pages, /changelog.xml) is answered by this server, never production,
+          # which may not serve a fixture this commit adds yet
+          # (own-examples-preload.js). BASE_URL is that published origin, so a
+          # page served here links where production's does (feed-watch reads
+          # the feed's item links) and those reads are answered here too.
           export UPSTREAM_FAILURE_LOG="$RUNNER_TEMP/pack-upstream-failures.jsonl"
-          X402_SYNC_ON_START=false X402_INDEX_CRAWL=off FREE_MODE=true PORT=3097 node --import ./scripts/lib/upstream-failure-log-preload.js src/server.js > /tmp/a402-packs.log 2>&1 &
+          BASE_URL=https://agent402.tools X402_SYNC_ON_START=false X402_INDEX_CRAWL=off FREE_MODE=true PORT=3097 node --import ./scripts/lib/own-examples-preload.js --import ./scripts/lib/upstream-failure-log-preload.js src/server.js > /tmp/a402-packs.log 2>&1 &
           PACK_PID=$!
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:3097/health >/dev/null && break || sleep 1; done
           curl -sf http://127.0.0.1:3097/health >/dev/null || { echo "keyless server failed to boot"; cat /tmp/a402-packs.log; kill $PACK_PID; exit 1; }
@@ -3321,6 +3329,9 @@ jobs:
       - name: Browser pool tools (page-speed fixture + html-frames sandbox)
         run: node scripts/test-page-speed-frames.js
 
+      - name: Page images (galleries, endless and hostile pages, robots.txt, clicks that only read; real Chromium)
+        run: node scripts/test-page-images.js
+
       - name: Browser contexts block service workers, WebSockets, redirect hops and popups to private hosts (real Chromium)
         run: node scripts/test-render-isolation.js
 
@@ -3492,7 +3503,7 @@ jobs:
           COINGECKO_API_KEY: ""
         run: npm ci
 
-      - name: Offline suites (108 scripts, one process each)
+      - name: Offline suites (109 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-pricing 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -5258,7 +5269,13 @@ jobs:
           # HTTP status it got. Only a 2xx answer counts: an error page that
           # happens to contain the needle is still a miss.
           has() { local body code i; for i in 1 2 3; do body=$(curl -s --max-time 20 -w '\n%{http_code}' "$1"); code=${body##*$'\n'}; body=${body%$'\n'*}; case "$code" in 2??) grep -qF -- "$2" <<<"$body" && return 0 ;; esac; LAST_CODE=$code; [ "$i" -lt 3 ] && sleep "${HAS_RETRY_SLEEP:-10}"; done; return 1; }
-          ck() { if eval "$2"; then echo "  $1 ✓"; else echo "  $1 MISSING (last HTTP ${LAST_CODE:-?})"; FAILS=$((FAILS+1)); fi; }
+          # within URL MIN MAX: the answer's size in bytes lies strictly between
+          # MIN and MAX. A failed read (no answer or a non-2xx) is read once
+          # more; a final miss says why in CAUSE, a pass gives the size in NOTE.
+          within() { local f code i size; f=$(mktemp); for i in 1 2; do code=$(curl -s --max-time 20 -o "$f" -w '%{http_code}' "$1" || true); case "$code" in 2??) size=$(wc -c <"$f" | tr -d ' '); rm -f "$f"; NOTE="$size bytes"; [ "$size" -gt "$2" ] && [ "$size" -lt "$3" ] && return 0; CAUSE="$size bytes, outside $2 to $3"; return 1 ;; esac; LAST_CODE=${code:-000}; [ "$i" -lt 2 ] && sleep "${HAS_RETRY_SLEEP:-10}"; done; rm -f "$f"; CAUSE="read failed twice, last HTTP $LAST_CODE"; return 1; }
+          # A miss always prints its cause: the check's own CAUSE, else the last
+          # HTTP status has() saw (000 is no answer at all).
+          ck() { LAST_CODE=; CAUSE=; NOTE=; if eval "$2"; then echo "  $1 ✓${NOTE:+ ($NOTE)}"; else case "${CAUSE:-$LAST_CODE}" in 2??) CAUSE="HTTP $LAST_CODE without the expected text" ;; 000) CAUSE="no answer (connect failed or timed out)" ;; "") CAUSE="no cause recorded" ;; *) CAUSE=${CAUSE:-HTTP $LAST_CODE} ;; esac; echo "  $1 MISSING ($CAUSE)"; FAILS=$((FAILS+1)); fi; }
           ck "FAQPage JSON-LD"            'has "$PROD/" "\"FAQPage\""'
           # The homepage renders its questions as <details> rows, each with an
           # ml-faq-mark toggle (the "$ GET /faq" kicker left with the home trim).
@@ -5268,8 +5285,7 @@ jobs:
           ck "MCP connector on landing"  'has "$PROD/" agent402-mcp'
           ck "MCP connector in llms.txt" 'has "$PROD/llms.txt" agent402-mcp'
           # The short index's bound (scripts/test-front-door.js measures the tree under test).
-          LLMS_BYTES=$(curl -sf --max-time 20 "$PROD/llms.txt" | wc -c | tr -d ' ')
-          ck "llms.txt under 16,384 bytes ($LLMS_BYTES)" '[ "${LLMS_BYTES:-0}" -gt 1000 ] && [ "${LLMS_BYTES:-0}" -lt 16384 ]'
+          ck "llms.txt under 16,384 bytes" 'within "$PROD/llms.txt" 1000 16384'
           ck "unit-convert tool page"    'has "$PROD/tools/unit-convert" "Unit convert"'
           ck "guides with TechArticle JSON-LD" 'has "$PROD/guides/x402-in-5-minutes" TechArticle'
           [ "$FAILS" -eq 0 ] || { echo "$FAILS production surface(s) regressed"; exit 1; }

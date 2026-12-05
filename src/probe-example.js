@@ -81,15 +81,116 @@ export function boundedProbeExample(value) {
 
 /** The example request a manifest catalogue entry publishes: its payment
  *  block's `exampleRequest`, else the entry's own `exampleRequest` or
- *  `example`. Bounded; null when none passes. */
-export function manifestEntryExample(raw, method = null) {
+ *  `example`, else the discovery extension's input, else values the entry's
+ *  input schema declares for its required fields (exampleFromJsonSchema).
+ *  An example written as the whole request (`{ method, url, body }`, naming
+ *  this entry's own path; requestEnvelopePart) gives its body or query, never
+ *  itself. `path` and `origin` are the entry's route path and the seller's
+ *  origin: without them no example is read as a request. Bounded; null when
+ *  none passes. */
+export function manifestEntryExample(raw, method = null, { path = null, origin = null } = {}) {
   if (!isRecord(raw)) return null;
   const pay = isRecord(raw.payment) ? raw.payment : null;
+  const schema = isRecord(raw.input_schema) ? raw.input_schema : isRecord(raw.inputSchema) ? raw.inputSchema : null;
   for (const v of [pay ? pay.exampleRequest : undefined, raw.exampleRequest, raw.example, ...declaredInputExamples(raw, method)]) {
-    const text = boundedProbeExample(v);
+    const part = requestEnvelopePart(v, method, path, origin);
+    if (part === ENVELOPE_EMPTY) continue;
+    const text = boundedProbeExample(part === NOT_ENVELOPE ? v : part);
     if (text) return text;
   }
-  return null;
+  return schema ? boundedProbeExample(exampleFromJsonSchema(schema, null)) : null;
+}
+
+// An example a seller wrote as the whole request rather than its input:
+// `{ "method": "GET", "url": "https://host/route?a=1" }` or
+// `{ "method": "POST", "url": "...", "content_type": "application/json", "body": {...} }`.
+// Read literally it is sent as the body (or its keys as the query), which the
+// route refuses, so the paywall is never read. It is read as a request only
+// when every key is a request key and its URL (or path) names the entry's own
+// path on the seller's own host; any other object is an input as before.
+const ENVELOPE_KEYS = new Set(["method", "url", "path", "endpoint", "content_type", "contentType", "headers", "body", "query", "queryParams", "params"]);
+const NOT_ENVELOPE = Symbol("not-envelope");
+const ENVELOPE_EMPTY = Symbol("envelope-empty");
+/** The input part of a request-shaped example for `method` (a GET's query
+ *  as a flat object, a POST's body), NOT_ENVELOPE when `v` is not one, or
+ *  ENVELOPE_EMPTY when it is one with nothing for this verb (or for another
+ *  verb), so it is never sent as an input. Headers are never read. */
+export function requestEnvelopePart(v, method, path, origin) {
+  if (!isRecord(v) || typeof path !== "string" || !path || typeof origin !== "string" || !origin) return NOT_ENVELOPE;
+  const keys = Object.keys(v);
+  if (!keys.length || !keys.every((k) => ENVELOPE_KEYS.has(k))) return NOT_ENVELOPE;
+  const locator = [v.url, v.endpoint, v.path].find((x) => typeof x === "string" && x);
+  if (!locator) return NOT_ENVELOPE;
+  let base, u;
+  try { base = new URL(origin); u = new URL(locator, base); } catch { return NOT_ENVELOPE; }
+  if (u.host.toLowerCase() !== base.host.toLowerCase() || probeExamplePath(u.pathname) !== probeExamplePath(path)) return NOT_ENVELOPE;
+  if (Object.hasOwn(v, "method") && typeof v.method !== "string") return ENVELOPE_EMPTY;
+  const asked = method ? String(method).toUpperCase() : null;
+  const own = typeof v.method === "string" ? v.method.toUpperCase() : null;
+  if (asked && own && asked !== own) return ENVELOPE_EMPTY;
+  const verb = asked || own;
+  const query = () => {
+    for (const k of ["query", "queryParams", "params"]) if (isRecord(v[k])) return v[k];
+    const out = {};
+    for (const [k, val] of u.searchParams) {
+      if (Object.hasOwn(out, k) || RESERVED.has(k)) return null;
+      out[k] = val;
+    }
+    return Object.keys(out).length ? out : null;
+  };
+  const body = () => {
+    if (isRecord(v.body)) return v.body;
+    if (typeof v.body === "string" && v.body.length <= MAX_EXAMPLE_BYTES) {
+      try { const b = JSON.parse(v.body); return isRecord(b) ? b : null; } catch { return null; }
+    }
+    return null;
+  };
+  const got = verb === "GET" || verb === "HEAD" ? query() : verb ? body() : (body() ?? query());
+  return got ?? ENVELOPE_EMPTY;
+}
+
+const MAX_SCHEMA_FIELDS = 64;
+const MAX_SCHEMA_DEPTH = 3;
+/** One field's value as the seller's schema declares it: its `example`, the
+ *  first of its `examples`, its `default`, its `const` or the first of its
+ *  `enum`; for an object field, its own required fields the same way.
+ *  undefined when the schema declares none: no value is ever made up. */
+function declaredFieldValue(node, doc, depth) {
+  const p = deref(node, doc);
+  if (!p) return undefined;
+  if (Object.hasOwn(p, "example")) return p.example;
+  if (Array.isArray(p.examples) && p.examples.length) return p.examples[0];
+  if (Object.hasOwn(p, "default")) return p.default;
+  if (Object.hasOwn(p, "const")) return p.const;
+  if (Array.isArray(p.enum) && p.enum.length) return p.enum[0];
+  if (depth < MAX_SCHEMA_DEPTH && isRecord(p.properties)) {
+    const inner = exampleFromJsonSchema(p, doc, depth + 1);
+    if (inner) return inner;
+  }
+  return undefined;
+}
+/** An input built from a JSON Schema the seller published (an OpenAPI request
+ *  body schema, a manifest entry's input schema): the schema's own `example`
+ *  when it is an object, else each REQUIRED field's declared value
+ *  (declaredFieldValue). Null when the schema names no required field, or any
+ *  required field has no declared value, or a field name is reserved or names
+ *  a credential: the probe then sends what it sent before. Unbounded here;
+ *  every caller bounds the result (boundedProbeExample). */
+export function exampleFromJsonSchema(schema, doc, depth = 1) {
+  const s = deref(schema, doc);
+  if (!s) return null;
+  if (isRecord(s.example)) return s.example;
+  const required = Array.isArray(s.required) ? s.required : [];
+  const props = isRecord(s.properties) ? s.properties : null;
+  if (!required.length || !props || required.length > MAX_SCHEMA_FIELDS) return null;
+  const out = {};
+  for (const name of required) {
+    if (typeof name !== "string" || RESERVED.has(name) || isCredentialKey(name) || !Object.hasOwn(props, name)) return null;
+    const val = declaredFieldValue(props[name], doc, depth);
+    if (val === undefined) return null;
+    out[name] = val;
+  }
+  return out;
 }
 
 /** The example input an entry declares in the discovery extension's shape:
@@ -173,6 +274,9 @@ export function openapiQueryExample(op, pathItem, doc) {
       const ex = first != null ? deref(p.examples[first], doc) : null;
       if (ex && Object.hasOwn(ex, "value")) val = ex.value;
     }
+    // A required parameter with no example: the value its schema declares
+    // (a default, a const, the first of its enum or examples), never one made up.
+    if (val === undefined && p.required === true && schema) val = declaredFieldValue(schema, doc, MAX_SCHEMA_DEPTH);
     if (val === undefined) continue;
     if (!queryNameOk(name) || queryValueText(val) == null) return null;
     out[name] = val;
@@ -201,7 +305,8 @@ function deref(node, doc) {
 
 /** The example request an OpenAPI operation publishes for a JSON body:
  *  `requestBody.content["application/json"].example`, else the first of its
- *  `examples[*].value`. Bounded; null when none passes. */
+ *  `examples[*].value`, else the values its schema declares for its required
+ *  fields (exampleFromJsonSchema). Bounded; null when none passes. */
 export function openapiOperationExample(op, doc) {
   if (!isRecord(op)) return null;
   const rb = deref(op.requestBody, doc);
@@ -215,9 +320,13 @@ export function openapiOperationExample(op, doc) {
   if (isRecord(media.examples)) {
     const first = Object.keys(media.examples)[0];
     const ex = first != null ? deref(media.examples[first], doc) : null;
-    if (ex && Object.hasOwn(ex, "value")) return boundedProbeExample(ex.value);
+    if (ex && Object.hasOwn(ex, "value")) {
+      const text = boundedProbeExample(ex.value);
+      if (text) return text;
+    }
   }
-  return null;
+  // No example: the values the body schema declares for its required fields.
+  return media.schema ? boundedProbeExample(exampleFromJsonSchema(media.schema, doc)) : null;
 }
 
 /** The path a probe example is matched on: the route without its query and

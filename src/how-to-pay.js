@@ -12,7 +12,9 @@
 // in. The settlement rule is stated per rail, because it differs: x402, the
 // MPP evm method, a Tempo charge, a card and credits all settle only after a
 // final 200; a Tempo push transfer is on chain before the call, so an answer
-// that never arrives is booked as owed.
+// that never arrives is booked as owed. Lightning (src/lightning-pay-copy.js)
+// gets its own section while any of its wires is switched on: it is paid
+// before the run, and a failed run is owed and claimed back in sats.
 import { FAILED_CALL_SENTENCE, SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { usdToBaseUnits } from "./base-units.js";
 import { siteOrgLd } from "./site-org.js";
@@ -33,6 +35,7 @@ import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { smallHeaderLimitText } from "./payment-required-compact.js";
 import { listAnd, mono, eyebrow, h2, h3, p, link, code, pre, section, th, thead, td, row, table as sharedTable } from "./page-html.js";
 import { getWalletHtml } from "./get-a-wallet.js";
+import { lightningFacts, lightningWireRows, lightningSnippets, lightningClaimSnippet } from "./lightning-pay-copy.js";
 
 const NUM_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"];
 const words = (n) => NUM_WORDS[n] || String(n);
@@ -43,6 +46,7 @@ const TOC = [
   ["#rule", "One rule on every rail"],
   ["#x402", "x402: a stablecoin from a wallet"],
   ["#mpp", "MPP: Tempo, EVM and card"],
+  ["#lightning", "Lightning: sats, paid first"],
   ["#free", "Free with proof-of-work"],
   ["#mcp", "From an MCP host"],
   ["#failed", "When a call fails"],
@@ -103,6 +107,12 @@ const res = await mppx.fetch("${baseUrl}/api/uuid");
 console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
 
   const creditsOn = creditsSalesEnabled();
+  // Lightning: null while every one of its wires is off, so nothing here offers it.
+  const ln = lightningFacts();
+  const md = (t) => String(t).split("`").map((seg, i) => (i % 2 ? code(seg) : esc(seg))).join("");
+  // Section numbers follow the sections this instance shows.
+  let sectionNo = 0;
+  const num = () => String(++sectionNo).padStart(2, "0");
   const idemMinutes = Math.round(IDEM_TTL_MS / 60000);
 
   // ---- structured data -------------------------------------------------------
@@ -124,7 +134,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
 @media (max-width:900px){.hp-2col{grid-template-columns:minmax(0,1fr)!important}}
 `;
 
-  const tocHtml = TOC.map(([href, label]) =>
+  const tocHtml = TOC.filter(([href]) => href !== "#lightning" || ln).map(([href, label]) =>
     `<a href="${href}" style="padding:11px 18px;border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
   ).join("");
 
@@ -141,6 +151,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   if (mpp.tempo) mppMethodRows.push(row([tdMono("tempo"), td(`${esc(listOr(mpp.tempo.currencies.map((c) => c.label)))} on Tempo`), td("A key holding the stablecoin on Tempo. The challenge is settled natively through Tempo; withheld on identity-bound and long-running routes.")]));
   if (mpp.evm) mppMethodRows.push(row([tdMono("evm"), td(`USDC on ${esc(listOr(mpp.evm.rails.map((r) => r.chain)))}`), td("The same EVM key as x402: the credential is the same signed EIP-3009 authorization, settled by the same facilitator at the same price.")]));
   if (mpp.stripe) mppMethodRows.push(row([tdMono("stripe"), td(`card, on routes priced $${mpp.stripe.minUsd.toFixed(2)} or more`), td("A shared payment token issued by a card wallet your agent holds. The charge is captured only after a final 200.")]));
+  if (mpp.lightning && ln) mppMethodRows.push(row([tdMono("lightning"), td(`sats over Lightning, on routes priced ${esc(ln.floor)} or more`), td(`A Lightning wallet that pays a BOLT11 invoice and returns its preimage. Paid before the tool runs: ${link("#lightning", "Lightning")}, below.`)]));
   const mppTable = mppMethodRows.length
     ? table(["method", "pays with", "what you need"], mppMethodRows.join(""))
     : p(`This instance has no MPP method switched on, so its 402s carry the x402 offer only. The hosted service lists the methods it takes in ${link("/.well-known/x402", "/.well-known/x402")} under ${code("mpp")}.`);
@@ -151,6 +162,21 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   const cardHtml = mpp.stripe
     ? p(`<strong style="color:var(--ink);font-weight:700;">Card over MPP.</strong> On routes priced $${STRIPE_MIN_USD.toFixed(2)} or more the same 402 carries a ${code("stripe")} challenge. Your agent presents a shared payment token from its card wallet in ${code("Authorization: Payment")}; the card is captured only after the handler has answered with a 200, and a 4xx or 5xx on the card path leaves nothing captured. A person can also buy a finished report by card at ${link("/reports", "/reports")} with no agent at all.`)
     : p(`<strong style="color:var(--ink);font-weight:700;">Card.</strong> The hosted service offers a card method over MPP on routes priced $${STRIPE_MIN_USD.toFixed(2)} or more; this instance does not have it switched on. A person can buy a finished report by card at ${link("/reports", "/reports")} where that storefront is open.`);
+
+  // ---- Lightning -------------------------------------------------------------------
+  // A function, so its section number is taken where it renders.
+  const lnSection = () => (ln ? section("lightning", `
+  ${eyebrow(`${num()} / LIGHTNING`)}
+  ${h2("Lightning: sats, paid before the run.")}
+  ${p(md(`This server also takes sats over ${listAnd(ln.wires.map((w) => w.name))}. ${ln.where} ${ln.offer}`))}
+  ${p(md(`${ln.final} ${ln.payer} ${ln.missing}`))}
+  ${table(["wire", "the 402 carries", "you send", "a 200 carries"], lightningWireRows().map((r) => row([tdMono(esc(r.wire)), td(md(r.offer)), td(md(r.send)), td(md(r.receipt))])).join(""))}
+  ${h3("Pay it")}
+  ${lightningSnippets(baseUrl).map((s) => pre(s.label, s.code)).join("\n  ")}
+  ${h3("When the run fails")}
+  ${p(md(`${ln.owed} ${ln.claim}`))}
+  ${pre("claim a refund, then read its status", lightningClaimSnippet(baseUrl))}
+`, true) : "");
 
   // ---- credits ---------------------------------------------------------------------
   const creditsLede = creditsOn
@@ -164,7 +190,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
     <div class="hp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
       <div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.94;margin:0 0 24px;color:var(--ink);text-wrap:balance;">How to pay for <span style="color:var(--accent);">one call</span></h1>
-        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every paid route answers an unpaid request with a 402 that names the price and every way to pay it.</strong> Pay with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}, with a card where the price allows it, with a prepaid key, or with a solved puzzle on the pure-CPU tools. Same URL, same answer, same receipt.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every paid route answers an unpaid request with a 402 that names the price and every way to pay it.</strong> Pay with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}${ln ? `, in sats over ${link("#lightning", "Lightning")}` : ""}, with a card where the price allows it, with a prepaid key, or with a solved puzzle on the pure-CPU tools. Same URL, same answer, same receipt.</p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">New to x402 or MPP? ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)} explains both.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);">
@@ -176,14 +202,14 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
 </header>
 
 ${section("rule", `
-  ${eyebrow("01 / THE RULE")}
+  ${eyebrow(`${num()} / THE RULE`)}
   ${h2("One handshake, and one rule about money.")}
   ${p(`The handshake is two requests: the first carries no payment and gets a 402 with the terms; the second is the identical request plus one payment header, and gets the answer with a receipt header.`)}
-  ${p(`The rule is the order of operations: <strong style="color:var(--ink);font-weight:700;">the handler runs first, and the payment settles only after a response below 400 is ready</strong> (a Tempo push transfer is the exception, below). On x402, on MPP's evm method, on a Tempo charge, on a card and on credits, a 4xx or 5xx cancels settlement and nothing is charged; a 200 is charged only if its settlement then succeeds, and otherwise the answer is withheld behind a 402. ${FAILED_CALL_SENTENCE}`)}
+  ${p(`The rule is the order of operations: <strong style="color:var(--ink);font-weight:700;">the handler runs first, and the payment settles only after a response below 400 is ready</strong> (${ln ? "a Tempo push transfer and a Lightning payment are the exceptions" : "a Tempo push transfer is the exception"}, below). On x402, on MPP's evm method, on a Tempo charge, on a card and on credits, a 4xx or 5xx cancels settlement and nothing is charged; a 200 is charged only if its settlement then succeeds, and otherwise the answer is withheld behind a 402. ${FAILED_CALL_SENTENCE}`)}
 `)}
 
 ${section("x402", `
-  ${eyebrow("02 / X402")}
+  ${eyebrow(`${num()} / X402`)}
   ${h2("x402: a stablecoin from your own wallet.")}
   ${p(`x402 is served on every paid route. This server settles it on ${railCount} chain${rails.length === 1 ? "" : "s"}: ${esc(railPhrase)}.`)}
   ${h3("What you need")}
@@ -230,7 +256,7 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6IjB4…
 `, true)}
 
 ${section("mpp", `
-  ${eyebrow("03 / MPP")}
+  ${eyebrow(`${num()} / MPP`)}
   ${h2("MPP: the same handshake in HTTP auth headers.")}
   ${p(`MPP, the ${link("/learn/mpp", "Machine Payments Protocol")}, carries the quote in ${code("WWW-Authenticate: Payment")} and the payment in ${code("Authorization: Payment")}, and the settled answer returns a ${code("Payment-Receipt")}. The same 402 carries both the x402 offer and the MPP challenges, so your client picks the dialect.${mpp.enabled && mppOfferGateSentence({ code }) ? ` ${mppOfferGateSentence({ code })}` : ""}`)}
   ${mppTable}
@@ -246,9 +272,10 @@ Payment-Receipt: eyJtZXRob2QiOiJ0ZW1wbyIsInJlZmVyZW5jZSI6IjB4…
   ${p(`<strong style="color:var(--ink);font-weight:700;">Charge and push.</strong> A Tempo <em>charge</em> credential is broadcast by this server only after the handler answers below 400, so a 4xx or 5xx on a Tempo charge is not charged. ${SETTLE_FIRST_SENTENCE} A Tempo <em>push</em> credential is a transfer your client already sent; the server finalizes it before the handler runs, and if the answer then fails or never reaches you, the amount is booked as owed to your wallet in the refund ledger.`)}
   ${cardHtml}
 `, true)}
+${lnSection()}
 
 ${section("credits", `
-  ${eyebrow("04 / PREPAID CREDITS")}
+  ${eyebrow(`${num()} / PREPAID CREDITS`)}
   ${h2("Prepaid credits: a key instead of a wallet.")}
   ${creditsLede}
   ${h3("How a key pays")}
@@ -264,7 +291,7 @@ curl -H "Authorization: Bearer a402_YOUR_KEY" ${baseUrl}/api/credits/balance`)}
 `)}
 
 ${section("free", `
-  ${eyebrow("05 / FREE TIER")}
+  ${eyebrow(`${num()} / FREE TIER`)}
   ${h2("No wallet: pay the pure-CPU tools with proof-of-work.")}
   ${p(`${freeCount ? `${freeCount} tools` : "The pure-CPU tools"} (hashing, encoding, JSON, dates, text, finance math and more) also accept a solved sha256 puzzle instead of money: ${esc(powCostPhrase())} at the current difficulty of ${POW_DIFFICULTY} bits. Each one is marked ${code("computePayable: true")} on ${link("/api/pricing", "/api/pricing")}, and the 402 of an eligible route names its challenge URL in ${code("X-Pow-Challenge")}.`)}
   ${pre("curl: challenge, solve, send", `curl -s "${baseUrl}/api/pow/challenge?slug=hash"
@@ -290,7 +317,7 @@ const res = await fetch("${baseUrl}/api/hash", {
 `)}
 
 ${section("mcp", `
-  ${eyebrow("06 / MCP")}
+  ${eyebrow(`${num()} / MCP`)}
   ${h2("From an MCP host, the payment rides underneath.")}
   ${p(`The hosted connector at ${code(`${baseUrl}/mcp`)} serves the free tier with no install and no wallet${connectorWires().names.length ? `, and makes the wallet-only tools payable in the call over ${connectorWires().phrase}, from an MCP client that speaks it` : ""}. The npm server pays over x402 from a key you give it, with spend caps checked before any payment is signed.`)}
   ${pre("install lines", `# hosted, no wallet: the proof-of-work tools
@@ -299,16 +326,16 @@ claude mcp add --transport http -s user agent402 ${baseUrl}/mcp
 # npm server with a funded EVM key: every paid tool over x402
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.20.1 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.20.1
+npx -y agent402-mcp@0.21.0 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.0
 
 # a credits key${creditsKeyQualifier()} works there too
-claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.20.1`)}
+claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.21.0`)}
   ${p(`Every host's verified config block is in the ${link("/guides/agent-hosts", "agent-hosts guide")}; ${link("/quickstart", "/quickstart")} has the same first call for curl, JavaScript and the model gateway.`)}
 `)}
 
 ${section("failed", `
-  ${eyebrow("07 / WHEN A CALL FAILS")}
+  ${eyebrow(`${num()} / WHEN A CALL FAILS`)}
   ${h2("What happens to the money, rail by rail.")}
   ${table(["rail", "a 4xx or 5xx", "a 200 whose settlement fails", "an answer that never reached you"], [
     row([tdMono("x402"), td("Not charged: the error cancels settlement before any facilitator call."), td("The result is withheld and you get a 402; nothing settled. A transfer that lands after a timed-out settle, a disconnect during settle, or a settle the facilitator answered as pending whose receipt was not read in time, is booked as a refund owed and repaid after on-chain proof."), td("Not charged while the hang-up budget holds (below); past it, the charge is booked as owed.")]),
@@ -318,6 +345,7 @@ ${section("failed", `
     row([tdMono("Tempo push"), td("The transfer was already on chain: the amount is booked as owed to you."), td("Booked as owed."), td("Booked as owed.")]),
     row([tdMono("card"), td("Nothing captured."), td("Nothing captured."), td("Same budget rule as x402.")]),
     row([tdMono("credits"), td("The hold is released; the balance is unchanged."), td("Not debited."), td("The hold is released while the budget holds; past it, the debit is booked as owed.")]),
+    ...(ln ? [row([tdMono("Lightning"), td("Paid before the run: recorded as owed and repaid in sats on your claim."), td("Not applicable: the payment is final before the run."), td("Recorded as owed when you left before the first byte.")])] : []),
     row([tdMono("proof-of-work"), td("The solution is spent; fetch a new challenge."), td("Not applicable: nothing settles."), td("Fetch a new challenge.")]),
   ].join(""))}
   ${FAILED_CALL_SENTENCE ? p(FAILED_CALL_SENTENCE) : ""}
@@ -327,7 +355,7 @@ ${section("failed", `
 `, true)}
 
 ${section("check", `
-  ${eyebrow("08 / WHERE TO CHECK")}
+  ${eyebrow(`${num()} / WHERE TO CHECK`)}
   ${h2("Where to check.")}
   <ul class="ml-ticks" style="max-width:820px;font-size:var(--fs-base);">
     <li>${link("/api/pricing", "/api/pricing")}: each route's price, networks and ${code("computePayable")}.</li>

@@ -159,7 +159,11 @@ export function listingLosses(then, now, withdrawn = WITHDRAWN_SOURCE_FIELDS) {
     if (!pb || typeof pb !== "object") { lost.push(`input field ${name} dropped`); continue; }
     if (typeof pa?.description === "string" && pa.description.trim() && !(typeof pb.description === "string" && pb.description.trim())) lost.push(`input field ${name} lost its description`);
     for (const k of INPUT_CONSTRAINTS) {
-      if (pa?.[k] !== undefined && JSON.stringify(pb[k]) !== JSON.stringify(pa[k])) lost.push(`input field ${name} lost ${k} ${JSON.stringify(pa[k])}`);
+      if (pa?.[k] === undefined) continue;
+      // An enum that still lists every value it listed (and adds some) lost
+      // none: a route that takes more values says so. A value gone is a loss.
+      if (k === "enum" && Array.isArray(pa.enum) && Array.isArray(pb.enum) && pa.enum.every((v) => pb.enum.some((w) => JSON.stringify(w) === JSON.stringify(v)))) continue;
+      if (JSON.stringify(pb[k]) !== JSON.stringify(pa[k])) lost.push(`input field ${name} lost ${k} ${JSON.stringify(pa[k])}`);
     }
   }
   return lost;
@@ -189,6 +193,7 @@ export function listingLosses(then, now, withdrawn = WITHDRAWN_SOURCE_FIELDS) {
   ok(/url lost its description/.test(listingLosses(withInput(full), withInput({ ...full, url: { type: "string", maxLength: 2048 } })).join()), "control: a field that lost its description is a loss");
   ok(/url lost maxLength/.test(listingLosses(withInput(full), withInput({ ...full, url: { type: "string", description: "x" } })).join()), "control: a field that lost its maxLength is a loss");
   ok(/mode lost enum/.test(listingLosses(withInput(full, "queryParams"), withInput({ ...full, mode: { type: "string" } }, "queryParams")).join()), "control: a query parameter that lost its enum is a loss");
+  ok(listingLosses(withInput(full), withInput({ ...full, mode: { type: "string", enum: ["a", "b", "c"] } })).length === 0 && /mode lost enum/.test(listingLosses(withInput(full), withInput({ ...full, mode: { type: "string", enum: ["a", "c"] } })).join()), "control: an enum that gained a value lost nothing; one that dropped a value is a loss");
   ok(/mode dropped/.test(listingLosses(withInput(full), withInput({ url: full.url })).join()), "control: a dropped input field is a loss");
 }
 

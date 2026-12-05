@@ -13,7 +13,10 @@
 //   - a 402 without a credential, a 400 and a 200 write nothing; a 429 is
 //     recorded only when a gate marked it;
 //   - /__operator/refusals.json answers 404 without the token, and filters
-//     by payer, slug, reason and since, with a per-day count by reason.
+//     by payer, slug, reason and since, with a per-day count by reason;
+//   - an x402 header that does not decode is recorded with its coarse shape
+//     and length band, never the header; a well-formed payment sent as raw
+//     JSON is served.
 //
 //   node scripts/test-payment-refusals.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -82,6 +85,32 @@ const x402Header = (from) => b64({ x402Version: 2, accepted: { scheme: "exact", 
   ok(none({ "payment-signature": x402Header(EVM_A) }, 429) === null, "an unmarked 429 is not a refusal");
   const marked = none({ "payment-signature": x402Header(EVM_A) }, 429, "settle-breaker-wallet");
   ok(marked?.reason === "settle-breaker-wallet" && marked.status === 429 && marked.payer === null, `a 429 the breaker marked is one, with its code (${JSON.stringify(marked)})`);
+  // An x402 header that did not decode (removed at intake, the value as sent
+  // kept on the request): its coarse shape, never the header.
+  {
+    const asSent = "0x" + "5e".repeat(60) + "c0ffee";
+    const q = fakeReq({});
+    Object.defineProperty(q, "__paymentHeaderAsSent", { value: asSent, enumerable: false, configurable: true });
+    q.__paymentRejectReason = "malformed-header";
+    const mr = PR.refusalOfResponse(q, fakeRes(402), { hadCredential, slug: "crypto-price" });
+    ok(mr?.rail === "x402" && mr.reason === "malformed-header" && mr.headerShape === "hex" && mr.headerLength === "64-511" && mr.network === null && mr.payer === null,
+      `an unreadable header's refusal names the x402 rail, its shape and length band (${JSON.stringify(mr)})`);
+    PR.__resetPaymentRefusalsForTests();
+    const T1 = Date.UTC(2026, 10, 19, 9, 0, 0);
+    for (let i = 0; i < 3; i++) PR.recordPaymentRefusal(mr, { now: T1 + i });
+    PR.recordPaymentRefusal({ ...mr, headerShape: "raw-json", headerLength: "lt64" }, { now: T1 });
+    PR.recordPaymentRefusal({ ...mr, headerShape: "not-a-shape <script>", headerLength: "huge" }, { now: T1 });
+    PR.recordPaymentRefusal({ ...mr, headerShape: "jwt-like", headerLength: asSent }, { now: T1 });
+    await PR.flushPaymentRefusals();
+    const day = fileRows().filter((x) => x.day === "2026-11-19");
+    const hex = day.find((x) => x.headerShape === "hex");
+    ok(hex?.count === 3 && hex.headerLength === "64-511" && day.some((x) => x.headerShape === "raw-json" && x.count === 1), `each shape is its own row, repeats add to its count (${JSON.stringify(day.map((x) => [x.headerShape, x.headerLength, x.count]))})`);
+    ok(day.some((x) => !("headerShape" in x)) && !JSON.stringify(day).includes("script") && day.find((x) => x.headerShape === "jwt-like")?.headerLength === null, "a word outside the closed sets is not kept");
+    ok(!JSON.stringify(fileRows()).includes("5e5e") && !JSON.stringify(fileRows()).includes("c0ffee"), "no part of the header is stored");
+    const plain = PR.refusalOfResponse(fakeReq({ "payment-signature": x402Header(EVM_A) }), fakeRes(402), { hadCredential, slug: "hash" });
+    ok(plain && !("headerShape" in plain) && !("headerLength" in plain), "control: a refusal of a header that decoded carries no shape");
+    PR.__resetPaymentRefusalsForTests();
+  }
   const credits = none({ authorization: "Bearer a402_" + "x".repeat(20) }, 402);
   ok(credits?.rail === "credits" && credits.payer === null, `a credits key's refusal names the credits rail and no payer (${credits?.rail})`);
 
@@ -209,6 +238,25 @@ try {
   const today = new Date().toISOString().slice(0, 10);
   const sum = all.j?.summary?.byDay?.find((d) => d.day === today);
   ok(sum && sum.total === 4 && Object.values(sum.byReason).reduce((a, n) => a + n, 0) === 4, `the summary counts today's four refusals by reason (${JSON.stringify(sum)})`);
+
+  // An x402 header that does not decode: refused with the shape on the record
+  // and a detail that says what to send; the same payment sent as raw JSON is
+  // read as the payment and served.
+  {
+    const hexHeader = Buffer.from("not a payment, just bytes").toString("hex");
+    const r = await fetch(`${B}/api/hash`, { method: "POST", headers: { "content-type": "application/json", "payment-signature": hexHeader }, body: BODY });
+    const j = await r.json().catch(() => null);
+    ok(r.status === 402 && j?.reason === "malformed-header" && /reads as hex/.test(j?.hint || "") && /base64 of its JSON/.test(j?.hint || ""), `an unreadable header is answered 402 naming its shape and what to send (${r.status}, ${j?.reason}, ${j?.hint})`);
+    const n = "0x" + "77".repeat(32);
+    const rawJson = JSON.stringify({ x402Version: 2, resource: accepted.resource, accepted, payload: { signature: "0x" + "11".repeat(65), authorization: { from: CLEAN, to: accepted.payTo, value: accepted.amount, validAfter: "0", validBefore: "9999999999", nonce: n } } });
+    const served = await fetch(`${B}/api/hash`, { method: "POST", headers: { "content-type": "application/json", "payment-signature": rawJson }, body: BODY });
+    await served.text();
+    ok(served.status === 200 && served.headers.get("payment-response"), `a well-formed payment sent as raw JSON is read, served and settled (${served.status})`);
+    const m = await read("?reason=malformed-header");
+    const row = m.j?.rows?.[0];
+    ok(m.j?.matched === 1 && row?.headerShape === "hex" && row.headerLength === "lt64" && row.rail === "x402" && row.slug === "hash" && !JSON.stringify(m.j).includes(hexHeader.slice(0, 12)),
+      `the refusal record keeps the shape and length band, never the header (${JSON.stringify(row)})`);
+  }
 
   // A refusal recorded just before a graceful shutdown (inside the write-behind
   // interval, with no read to flush it) is on disk after the server exits:

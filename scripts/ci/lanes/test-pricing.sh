@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (108 scripts, one process each)
+# @step 1: Offline suites (109 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -43,6 +43,8 @@ t node scripts/test-trust-proxy.js
 t node scripts/test-free-mode-isolation.js
 # A refused payment says WHY on the 402 (the vendor answers a bare {} and drops the reason; one client looped ~9/min for 12h) - boots a paid server, offline
 t node scripts/test-payment-reject.js
+# An x402 header that did not decode: its coarse shape (closed words, never the value); raw JSON or a percent-escaped copy read only when it holds a well-formed payment; a standard header untouched
+t node scripts/test-payment-header-shape.js
 # A v1-era client names the price maxAmountRequired; x402 v2 deep-equals the echoed accepts block, so that one rename made a correct payment unmatchable - boots a paid server, offline
 t node scripts/test-x402-v1-accepts.js
 # The 402 JSON body carries the same PaymentRequired object as the PAYMENT-REQUIRED header
