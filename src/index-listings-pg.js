@@ -431,18 +431,20 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
     const now = Date.now();
     stats.queries++;
     const self = String(args.excludeOrigin || "").replace(/\/+$/, "").toLowerCase();
-    if (!totalsMemo || totalsMemo.self !== self || now - totalsMemo.at > COUNTS_TTL_MS) {
+    // Held for this read: a write that lands meanwhile clears the shared copy.
+    let totals = totalsMemo;
+    if (!totals || totals.self !== self || now - totals.at > COUNTS_TTL_MS) {
       // Per-origin counts kept by each write: a sum over a few thousand rows
       // instead of a count over every listing.
       const t = await stateQuery(`SELECT COALESCE(sum(n_rows), 0)::int AS total, COALESCE(sum(n_ours), 0)::int AS ours, COALESCE(sum(n_described), 0)::int AS described
         FROM ${s}.index_listing_origins ${self ? "WHERE lower(origin) <> $1" : ""}`, self ? [self] : []);
-      totalsMemo = { at: now, self, total: t.rows[0].total, ours: t.rows[0].ours, described: t.rows[0].described };
+      totals = totalsMemo = { at: now, self, total: t.rows[0].total, ours: t.rows[0].ours, described: t.rows[0].described };
     }
     const ck = JSON.stringify([sql, params]);
     let c = counts.get(ck);
     // Unfiltered (only this server excluded): the totals already are the counts.
     const unfiltered = params.length === (self ? 1 : 0) && !/\bours\b/.test(sql);
-    if (unfiltered) c = { at: now, matched: totalsMemo.total, described: totalsMemo.described };
+    if (unfiltered) c = { at: now, matched: totals.total, described: totals.described };
     else if (!c || now - c.at > COUNTS_TTL_MS) {
       const r = await stateQuery(`SELECT count(*)::int AS matched, count(*) FILTER (WHERE described)::int AS described FROM ${s}.index_listings ${sql}`, params);
       c = { at: now, matched: r.rows[0].matched, described: r.rows[0].described };
@@ -456,9 +458,9 @@ export function createListingsStore({ rowsForOrigin, keyForOrigin = null, projec
     // key order the in-memory directory serves.
     const results = page.rows.map((x) => { const b = JSON.parse(x.body); return x.ours ? b.row : projectRow(x.origin, b.t, b.sellerName); });
     return {
-      total: totalsMemo.total,
-      ours: totalsMemo.ours,
-      thirdParty: totalsMemo.total - totalsMemo.ours,
+      total: totals.total,
+      ours: totals.ours,
+      thirdParty: totals.total - totals.ours,
       matched: c.matched,
       offset: off,
       limit: lim,

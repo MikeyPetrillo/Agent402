@@ -2327,7 +2327,7 @@ const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").
 
 // Friendly network label for display: rows recorded before a chain was in the
 // name map store the raw CAIP-2 id (e.g. eip155:42220) — show "celo" instead.
-const netName = (n) => NET_ALIAS[n] || n;
+const netName = (n) => ({ "eip155:42220": "celo", "eip155:143": "monad" })[n] || n;
 // ---------------------------------------------------------------------------
 // Two wires, one page. x402 (PAYMENT-SIGNATURE) and MPP (Authorization:
 // Payment) are the two protocols this server settles; until 2026-08-18 the
@@ -2342,6 +2342,7 @@ const MPP_RAIL_META = {
   celo: { label: "Celo", asset: "USDC", how: "evm/charge via the shim → x402 settle", explorer: "https://celoscan.io/address/", tx: "https://celoscan.io/tx/" },
   // The tokens the live tempo challenges name, read when the page renders.
   tempo: { label: "Tempo", get asset() { const l = (tempoDiscoveryInfo()?.currencies || []).map(tempoTokenLabel).filter(Boolean); return l.length ? l.join(" / ") : "USDC.e / PathUSD"; }, how: "native tempo/charge", explorer: "https://explore.tempo.xyz/address/", tx: "https://explore.tempo.xyz/tx/" },
+  lightning: { label: "Lightning", asset: "BTC", how: "a Lightning invoice, paid before the run" },
   // Card payments over MPP settle in US dollars, not a stablecoin.
   stripe: { label: "Card (MPP wire)", asset: "USD", how: "a card credential on an MPP call; card checkout purchases are counted separately in the headline" },
 };

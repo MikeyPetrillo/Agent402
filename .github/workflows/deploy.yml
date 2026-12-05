@@ -2260,7 +2260,7 @@ jobs:
         if: matrix.shard == 2
         run: STATS_ALLOW_EPHEMERAL=true node scripts/test-charged-failure-honesty.js
 
-      - name: Offline suites (10 scripts, one process each)
+      - name: Offline suites (11 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 4
 
       - name: Multi-agent coordination demo (two wallets, one namespace)
