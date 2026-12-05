@@ -140,6 +140,7 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
   const returningWallet = await import("../src/returning-wallet.js");
   const spendStatement = await import("../src/spend-statement.js");
   const upstreamKey = await import("../src/upstream-key.js");
+  const linkIdentity = await import("../src/link-identity.js");
   // Read on a 2025-era POST /mcp; the boots below always send an Accept that names SSE.
   const mcpHttp = await import("../src/mcp-http.js");
   // Read only with MCP_OAUTH=on and credits on sale (off on the boots below).
@@ -189,6 +190,8 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
     "spend-statement provenWallet (x-agent402-wallet, x-agent402-wallet-proof)": (v) => spendStatement.createSpendStatement({ host: "agent402.tools" }).provenWallet({ headers: { "x-agent402-wallet": v, "x-agent402-wallet-proof": v } }),
     // Read on every request at intake, and its shape on a route that takes a buyer's key (src/upstream-key.js).
     "upstream-key takeUpstreamKey (x-agent402-upstream-key)": (v) => { const was = process.env.UPSTREAM_KEY; process.env.UPSTREAM_KEY = "on"; try { return upstreamKey.takeUpstreamKey({ headers: { "x-agent402-upstream-key": v }, rawHeaders: ["X-Agent402-Upstream-Key", v] }); } finally { if (was === undefined) delete process.env.UPSTREAM_KEY; else process.env.UPSTREAM_KEY = was; } },
+    // Read at intake while LINK_IDENTITY_PERK is on (src/link-identity.js): the scheme test on Authorization.
+    "link-identity takeLinkAttestation (authorization)": (v) => { const was = process.env.LINK_IDENTITY_PERK; process.env.LINK_IDENTITY_PERK = "on"; try { return linkIdentity.takeLinkAttestation({ headers: { authorization: `PrivateToken ${v}` }, headersDistinct: { authorization: [`PrivateToken ${v}`] }, rawHeaders: ["Authorization", `PrivateToken ${v}`] }); } finally { if (was === undefined) delete process.env.LINK_IDENTITY_PERK; else process.env.LINK_IDENTITY_PERK = was; } },
     "upstream-key upstreamKeyShapeOk (x-agent402-upstream-key)": (v) => upstreamKey.upstreamKeyShapeOk(upstreamKey.PROVIDERS.github, v),
     // Read only on a request that carries a buyer's key: the scheme it arrived over.
     "upstream-key arrivedInClear (x-forwarded-proto, forwarded, cf-visitor, x-forwarded-for)": (v) => upstreamKey.arrivedInClear({ headers: { "x-forwarded-proto": v, forwarded: v, "cf-visitor": v, "x-forwarded-for": v }, socket: { remoteAddress: "127.0.0.1" }, ip: "127.0.0.1" }, { hops: 1 }),

@@ -91,6 +91,10 @@ LLC: credit the entity, never a personal name.
   `X-Agent402-Wallet` and proves in `X-Agent402-Wallet-Proof`, off unless `RETURNING_WALLET_PRICE=on`;
   an unproven hint is never read; the price is decided again from the payment's signer;
   `.claude/rules/payments.md`).
+- `src/link-identity.js` (Link agent identity as a perk, off unless `LINK_IDENTITY_PERK=on`: a verified
+  Link agent attestation token in `Authorization: PrivateToken` claims the first-call allowance under its
+  own per-address count, `LINK_IDENTITY_IP_PER_DAY`; taken off the request before any payment gate, used
+  once by its SHA-256 digest; a caller without one is served as before).
 - `src/upstream-key.js` (bring your own key, off unless `UPSTREAM_KEY=on`: a listed tool takes the
   buyer's own provider key in `X-Agent402-Upstream-Key` and is priced at the own-key price, decided per
   request and again at settlement, x402 only; the header is stripped at intake in either state and
@@ -580,7 +584,8 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 (`src/contractor-report-switch.js`) offers the federal contractor report; unset, it is unlisted, unsold and answers 503. `HEIC_DECODE=on`
 (`src/heic-switch.js`) decodes HEIC photos for the image tools when the optional decoder package is installed; unset, no HEVC decoder runs, a HEIC photo
 answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `CREDITS_PERSONAL_US=on` (`src/credits-sales.js`)
-sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `UPSTREAM_KEY=on`
+sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `LINK_IDENTITY_PERK=on`
+(`src/link-identity.js`) lets a verified Link agent attestation token claim the first-call allowance under its own per-address count; unset, the header is not read or moved and no surface mentions it. `UPSTREAM_KEY=on`
 (`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `PAID_ANSWER_CONTRACT=on`
 (`src/paid-answer-contract.js`) states and enforces the listed tools' answer contracts; unset, no 402, connector answer or handler changes. `COINGECKO_API_TIER` (`demo`, the default, or `pro`) picks the CoinGecko
 host and key header for `COINGECKO_API_KEY` (`src/tools/coingecko-endpoint.js`, the only file

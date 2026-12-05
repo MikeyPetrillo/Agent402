@@ -37,6 +37,7 @@ import { IDEM_TTL_MS } from "./idempotency-store.js";
 import { WINDOW_MS as LATE_SETTLE_WINDOW_MS, MAX_AGE_MS as LATE_SETTLE_MAX_AGE_MS } from "./late-settlements.js";
 import { settledHoldText, settledValidityHoldText, CONSUMED_VALIDITY_MARGIN_MS } from "./replay-guard.js";
 import { firstCallAllowanceEnabled } from "./first-call-allowance.js";
+import { linkIdentityPerkEnabled } from "./link-identity.js";
 import { returningWalletEnabled, returningWalletDataHandling, WALLET_HINT_HEADER } from "./returning-wallet.js";
 import { lifetimeMs as priceWebhookLifetimeMs } from "./price-webhooks.js";
 import { publicIndexManifest } from "./facilitator-public-index.js";
@@ -240,6 +241,7 @@ export function serviceManifest({ baseUrl, network, networks, wallet, walletName
         readsOnly: [
           "authorization.from (signed EVM payer address, public on-chain): the identity of wallet-scoped routes and the payer recorded for a sale",
           "the payment-identifier extension, when sent: an idempotency key bound to the credential, route and body",
+          ...(firstCallAllowanceEnabled() && linkIdentityPerkEnabled() ? ["a Link agent attestation token in Authorization (PrivateToken scheme), when sent: checked against Link's public keys for the first-call allowance's separate per-address count, and kept only as its SHA-256 digest for up to 400 days so it is used once"] : []),
           ...(returningWalletEnabled() ? [`the ${WALLET_HINT_HEADER} request header, when sent (an EVM address): ${returningWalletDataHandling().read}; ${returningWalletDataHandling().kept}`] : []),
           `the payment's nonce and network: as an idempotency key for a re-sent payment, held with the cached answer for up to ${Math.round(IDEM_TTL_MS / 60000)} minutes`,
           `a digest of the payment's network, signed payer and nonce: as a replay mark, kept about ${settledHoldText()} after a settled call, or until the authorization's own validBefore plus ${Math.round(CONSUMED_VALIDITY_MARGIN_MS / 60000)} minutes when that is later; for a grant that was not settled (a forgiven hang-up${firstCallAllowanceEnabled() ? ", a served first-call allowance" : ""}), whose authorization is still live on chain, until the authorization's own validBefore plus ${Math.round(CONSUMED_VALIDITY_MARGIN_MS / 60000)} minutes, which can be long when the client signs a long validity window`,

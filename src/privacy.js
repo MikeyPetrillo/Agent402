@@ -27,6 +27,7 @@ import { settledHoldText, settledValidityHoldText, CONSUMED_VALIDITY_MARGIN_MS }
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { SHARE_TTL_DAYS, TOMBSTONE_DAYS, answerShareEnabled, sharePagesMayBeLive } from "./answer-share.js";
 import { firstCallAllowanceEnabled } from "./first-call-allowance.js";
+import { linkIdentityPerkEnabled } from "./link-identity.js";
 import { returningWalletEnabled, returningWalletDataHandling, WALLET_HINT_HEADER } from "./returning-wallet.js";
 import { upstreamKeyPrivacyItem, withUpstreamKeyDate } from "./upstream-key.js";
 import { lifetimeMs as priceWebhookLifetimeMs } from "./price-webhooks.js";
@@ -108,6 +109,9 @@ export function privacyPage(baseUrl) {
   const sharesOn = sharePagesMayBeLive();
   const sharesOffered = answerShareEnabled();
   const allowanceOn = firstCallAllowanceEnabled();
+  // The Link attestation clause rides the allowance's line, only while both
+  // switches are on (src/link-identity.js).
+  const linkPerkOn = allowanceOn && linkIdentityPerkEnabled();
   // The returning-wallet price (src/returning-wallet.js) ships behind a
   // switch: the wallet header's clause appears only while it is on, in the
   // words the service manifest's data handling prints.
@@ -294,7 +298,10 @@ so every claim below is verifiable in code.</p>
     <li>the first-call allowance (a wallet's first paid call on an eligible tool served without
     charge, so each wallet gets one free first call) keeps the address of each wallet granted one,
     without expiry, so the same wallet is never granted twice, and a daily count of grants per client
-    address, kept under a keyed hash of the address (never the address itself) and deleted after two days;</li>` : ""}${sharesOn ? `
+    address, kept under a keyed hash of the address (never the address itself) and deleted after two days${linkPerkOn ? `.
+    A Link agent attestation token sent with such a call (<code>Authorization: PrivateToken</code>) is checked
+    against Link's public keys and used once: we keep only its SHA-256 digest, for up to 400 days, so it is
+    never counted twice; the token does not say who sent it, and the token itself is not stored or logged` : ""};</li>` : ""}${sharesOn ? `
     <li>a call to <code>/api/answer</code> (web.answer) made with <code>share=true</code>${sharesOffered ? `, and only
     such a call, publishes its question, its answer and the cited sources (URL and snippet) as a page at an
     unguessable address under <code>/answers/</code>, with a preview image. Sharing is off unless the

@@ -67,6 +67,7 @@
     "@solana-program/compute-budget": "0.19.0",
     "@solana-program/token": "0.17.0",
     "@solana/kit": "8.6.0",
+    "@stripe/agent-identity": "0.3.1",
     "@x402/avm": "^2.32.0",
     "@x402/core": "^2.32.0",
     "@x402/evm": "^2.32.0",
@@ -128,6 +129,9 @@
     "@hono/node-server": "2.1.6",
     "pptxgenjs": {
       "image-size": "2.0.4"
+    },
+    "@stripe/agent-identity": {
+      "jose": "6.2.18"
     },
     "ip-address": "10.7.4",
     "@solana-program/token": "0.17.0",

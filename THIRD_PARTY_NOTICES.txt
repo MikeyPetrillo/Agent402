@@ -9,7 +9,7 @@ package manifest). Copyright and licensing of Agent402 itself: see NOTICE.
 Server image (Dockerfile, Dockerfile.worker)
 ============================================
 Installed by npm ci --omit=dev from package-lock.json.
-Packages: 517. Licenses: MIT 390, Apache-2.0 80, ISC 21, BSD-2-Clause 7, BSD-3-Clause 6, (MIT AND Zlib) 2, 0BSD 2, BlueOak-1.0.0 2, (MIT OR GPL-3.0-or-later) 1, (Unlicense OR Apache-2.0) 1, BSD-3-Clause AND Apache-2.0 AND IJG 1, LGPL-3.0 1, MIT (from its license file; the manifest names none) 1, PSF-2.0 1, Unlicense 1.
+Packages: 518. Licenses: MIT 391, Apache-2.0 80, ISC 21, BSD-2-Clause 7, BSD-3-Clause 6, (MIT AND Zlib) 2, 0BSD 2, BlueOak-1.0.0 2, (MIT OR GPL-3.0-or-later) 1, (Unlicense OR Apache-2.0) 1, BSD-3-Clause AND Apache-2.0 AND IJG 1, LGPL-3.0 1, MIT (from its license file; the manifest names none) 1, PSF-2.0 1, Unlicense 1.
 
   @adraffy/ens-normalize@1.11.1  MIT
   @algorandfoundation/algokit-utils@10.0.0-alpha.46  MIT
@@ -183,6 +183,7 @@ Packages: 517. Licenses: MIT 390, Apache-2.0 80, ISC 21, BSD-2-Clause 7, BSD-3-C
   @solana/transactions@8.6.0  MIT
   @stellar/js-xdr@5.0.0  Apache-2.0
   @stellar/stellar-sdk@17.4.0  Apache-2.0
+  @stripe/agent-identity@0.3.1  MIT
   @tokenizer/inflate@0.6.1  MIT
   @tokenizer/token@0.3.0  MIT
   @types/json-schema@7.0.15  MIT
@@ -349,7 +350,7 @@ Packages: 517. Licenses: MIT 390, Apache-2.0 80, ISC 21, BSD-2-Clause 7, BSD-3-C
   isows@1.0.7  MIT
   jimp@2.2.1  MIT
   jose@5.10.0  MIT
-  jose@6.2.3  MIT  (optional)
+  jose@6.2.18  MIT
   jpeg-js@0.4.4  BSD-3-Clause
   js-sha256@0.9.0  MIT
   js-sha3@0.16.0  MIT

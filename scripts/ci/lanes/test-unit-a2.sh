@@ -234,6 +234,8 @@ t node scripts/test-hangup-forgiveness-redis.js
 t node scripts/test-first-call-allowance.js
 # The allowance's settle skip is keyed by the payment (network, payer, nonce), never by finding the request: a moved adapter path still skips a granted 200 (REAL redis, in-process).
 t node scripts/test-first-call-allowance-hook.js
+# Link agent identity as an allowance perk: intake takes only a PrivateToken Authorization while the switch is on; real-crypto tokens verified; a verified unspent token claims its own per-address count on REAL redis, everything else falls back (in-process).
+t node scripts/test-link-identity.js
 # First-call allowance log lines: a salted payer hash and the list price on a grant, refusal counts per day (offline)
 t node scripts/test-first-call-allowance-log.js
 # The grant's record on Postgres keeps the claim time, so a paid call booked while a slow free call ran reads as a return (REAL redis + postgres, in-process).

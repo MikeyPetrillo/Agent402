@@ -32,7 +32,12 @@
 //   - a global daily USD cap (FIRST_CALL_ALLOWANCE_DAILY_USD, default 2; 0
 //     grants nothing), counted at the route's list price;
 //   - a per-client-address daily count (FIRST_CALL_ALLOWANCE_IP_PER_DAY,
-//     default 2), keyed on a digest of req.ip;
+//     default 2), keyed on a digest of req.ip. With LINK_IDENTITY_PERK=on, a
+//     claim carrying a verified, unspent Link agent attestation token counts
+//     against a separate per-address count instead (src/link-identity.js:
+//     LINK_IDENTITY_IP_PER_DAY, default 10) and spends the token's digest in
+//     the same script; any other outcome of that claim falls back to the
+//     ordinary one, so a caller without a token is answered as before;
 // and released (wallet key deleted, both counters returned) when the call
 // does not end in a served 200. A store that does not answer grants nothing.
 // The caps are claimed BEFORE the balance read, so a spent cap or a granted
@@ -77,6 +82,7 @@ import { handlerInputOf } from "./handler-input.js";
 import { wantsShare, answerShareEnabled } from "./answer-share.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { usdFigure } from "./price-usd.js";
+import { linkIdentityPerkEnabled, carriesLinkAttestation, linkAttestationOf, linkIdentityIpPerDay, noteLinkAttestation, AAT_SPENT_TTL_SECONDS } from "./link-identity.js";
 
 export const ALLOWANCE_HEADER = "X-Agent402-Allowance";
 export const ALLOWANCE_HEADER_VALUE = "first-call";
@@ -155,6 +161,7 @@ const keysFor = (payer, ip, now) => {
     usd: keyOf("fca-usd", day),
     count: keyOf("fca-n", day),
     ip: keyOf("fca-ip", `${day}:${hangupKeyDigest(`ip:${ip}`).slice(3)}`),
+    ipAttested: keyOf("fca-ipa", `${day}:${hangupKeyDigest(`ip:${ip}`).slice(3)}`),
   };
 };
 
@@ -175,6 +182,28 @@ redis.call('INCR', KEYS[3])
 redis.call('EXPIRE', KEYS[3], ARGV[5])
 redis.call('INCR', KEYS[4])
 redis.call('EXPIRE', KEYS[4], ARGV[5])
+return {1, ''}`;
+// The same claim for a request carrying a verified Link attestation token
+// (src/link-identity.js). KEYS: wallet, usd, count, attested ip, spent token.
+// ARGV: as CLAIM, then the spent mark's TTL. A token already spent is refused
+// first ({2, ...}): the caller then claims under the ordinary count. The mark
+// is written only with a claim, and is not given back by RELEASE.
+const CLAIM_ATTESTED = `
+if redis.call('EXISTS', KEYS[5]) == 1 then return {2, 'attestation spent'} end
+if redis.call('EXISTS', KEYS[1]) == 1 then return {0, 'wallet already granted'} end
+local micro = tonumber(ARGV[2])
+local usd = tonumber(redis.call('GET', KEYS[2]) or '0')
+if usd + micro > tonumber(ARGV[3]) then return {0, 'daily cap'} end
+local ip = tonumber(redis.call('GET', KEYS[4]) or '0')
+if ip + 1 > tonumber(ARGV[4]) then return {0, 'address cap'} end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[6])
+redis.call('INCRBY', KEYS[2], micro)
+redis.call('EXPIRE', KEYS[2], ARGV[5])
+redis.call('INCR', KEYS[3])
+redis.call('EXPIRE', KEYS[3], ARGV[5])
+redis.call('INCR', KEYS[4])
+redis.call('EXPIRE', KEYS[4], ARGV[5])
+redis.call('SET', KEYS[5], '1', 'EX', ARGV[7])
 return {1, ''}`;
 // Release a claim that was not served: the wallet key only while it still
 // holds this claim's token, and each counter back, never below zero.
@@ -269,7 +298,7 @@ export function allowancePayerHash(payer) {
 }
 /** The log line of one served grant: route, network, payer hash, list price. */
 export function allowanceGrantLogLine(a) {
-  return `[allowance] first-call grant served on ${a?.slug} (${a?.network}) payer=${allowancePayerHash(a?.payer)} list=${usdFigure((Number(a?.micro) || 0) / MICRO)}; settlement skipped, nothing charged`;
+  return `[allowance] first-call grant served on ${a?.slug} (${a?.network}) payer=${allowancePayerHash(a?.payer)} list=${usdFigure((Number(a?.micro) || 0) / MICRO)}${a?.attested ? " link-attested" : ""}; settlement skipped, nothing charged`;
 }
 function noteDenied(reason, now, slug = null, payerClass = "unknown") {
   const day = dayOf(now);
@@ -366,9 +395,9 @@ function store(req, a) {
  * Ask for a grant for a paid request whose handler is next. Always resolves
  * to the state it stored on the request ({ granted, reason }); never throws.
  * `ip` is req.ip; `synthetic` marks our own probes. Test seams: `hasPaidSale`,
- * `readBalance`.
+ * `readBalance`, `linkVerify` (the Link token verifier, src/link-identity.js).
  */
-export async function claimFirstCallAllowance(req, res, def, { ip = null, synthetic = false, hasPaidSale = () => false, readBalance = readTokenBalance, now = Date.now() } = {}) {
+export async function claimFirstCallAllowance(req, res, def, { ip = null, synthetic = false, hasPaidSale = () => false, readBalance = readTokenBalance, now = Date.now(), ...seams } = {}) {
   const cfg = firstCallAllowanceConfig();
   const a = { granted: false, state: "denied", reason: null, payer: null, micro: 0, keys: null, token: null, slug: def?.slug || null, done: false };
   // `who` classifies the payer for the new-wallet counts: a function, called
@@ -421,9 +450,21 @@ export async function claimFirstCallAllowance(req, res, def, { ip = null, synthe
   // The cheap caps first (one Redis script): a spent cap, a used address or a
   // granted wallet is refused with no RPC read.
   const micro = listMicroOf(def);
-  const keys = keysFor(payer, ip, now);
+  const allKeys = keysFor(payer, ip, now);
   const token = `claim:${createHash("sha256").update(`${payer}:${now}:${Math.random()}`).digest("hex").slice(0, 16)}`;
-  const r = await evalBounded(CLAIM, [keys.wallet, keys.usd, keys.count, keys.ip], [token, micro, cfg.dailyMicro, cfg.ipPerDay, DAY_TTL_SECONDS, CLAIM_TTL_SECONDS]);
+  // A verified Link attestation token claims under its own per-address count
+  // (src/link-identity.js); every other outcome claims as before.
+  let r = null, keys = { wallet: allKeys.wallet, usd: allKeys.usd, count: allKeys.count, ip: allKeys.ip }, attested = false;
+  if (linkIdentityPerkEnabled() && carriesLinkAttestation(req)) {
+    const v = await linkAttestationOf(req, seams.linkVerify ? { verify: seams.linkVerify } : undefined);
+    if (v.state === "verified") {
+      const spent = keyOf("fca-aat", v.digest);
+      const ra = await evalBounded(CLAIM_ATTESTED, [allKeys.wallet, allKeys.usd, allKeys.count, allKeys.ipAttested, spent], [token, micro, cfg.dailyMicro, linkIdentityIpPerDay(), DAY_TTL_SECONDS, CLAIM_TTL_SECONDS, AAT_SPENT_TTL_SECONDS]);
+      if (ra.ok && Number(ra.value?.[0]) === 1) { r = ra; keys = { ...keys, ip: allKeys.ipAttested }; attested = true; }
+      else if (ra.ok && Number(ra.value?.[0]) === 2) noteLinkAttestation("spent");
+    }
+  }
+  if (!r) r = await evalBounded(CLAIM, [keys.wallet, keys.usd, keys.count, keys.ip], [token, micro, cfg.dailyMicro, cfg.ipPerDay, DAY_TTL_SECONDS, CLAIM_TTL_SECONDS]);
   if (!r.ok) { lastStoreError = r.error; return deny("store unavailable", fresh); }
   lastStoreError = null;
   if (Number(r.value?.[0]) !== 1) {
@@ -441,7 +482,8 @@ export async function claimFirstCallAllowance(req, res, def, { ip = null, synthe
     if (!back.ok) lastStoreError = back.error;
     return deny("balance", fresh);
   }
-  Object.assign(a, { granted: true, state: "claimed", payer, micro, keys, token, network, res, paymentKey, claimedAt: now });
+  Object.assign(a, { granted: true, state: "claimed", payer, micro, keys, token, network, res, paymentKey, claimedAt: now, attested });
+  if (attested) noteLinkAttestation("granted");
   store(req, a);
   pruneClaims(now);
   claimsByPayment.set(paymentKey, a);

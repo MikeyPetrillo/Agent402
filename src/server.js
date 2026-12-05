@@ -1190,6 +1190,7 @@ import { rerankMisses, rerankEnabled } from "./discovery-rerank.js";
 import { JUDGE_TOOLS, judgeEnabled } from "./tools/judge-kit.js";
 import { judgeTimingReport } from "./judge-timing.js";
 import { returningWalletEnabled, returningWalletOfferMiddleware, returningWalletStatus, configureReturningWallet } from "./returning-wallet.js";
+import { linkAttestationIntake } from "./link-identity.js";
 import { upstreamKeyIntake, upstreamKeyTransport, upstreamKeyBound, upstreamKeyGate, upstreamKeyOtherRailRefusal, upstreamKeyListed, upstreamKeyStatus, upstreamKeyApplies, upstreamKeyPriceUsd, configureUpstreamKeys } from "./upstream-key.js";
 import { LOOP_GATE_TOOLS } from "./tools/loop-gate-kit.js";
 
@@ -3260,6 +3261,10 @@ app.use(stripMcpMarker);
 // strip above reads its own header by name only, and the compact-header
 // hook mounted before it reads nothing until a 402's head is written.
 app.use(upstreamKeyIntake());
+// A Link agent attestation token (Authorization: PrivateToken) leaves the
+// request next while LINK_IDENTITY_PERK is on, before any payment gate reads
+// Authorization as its credential (src/link-identity.js). Off, nothing moves.
+app.use(linkAttestationIntake());
 // The connector's internal x402 twins (src/mcp-x402-routes.js): a marked
 // loopback request to /__mcp-x402/<slug> is rewritten to the tool's own path
 // here, before every gate, so it runs the HTTP route's chain; any other

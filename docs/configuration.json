@@ -622,6 +622,8 @@
     "LEDGER_RETENTION_SALES_YEARS": "Years a sales ledger row is kept (7 at least).",
     "LIVE_QUOTE_PROBES_PER_CRAWL": "Unpriced seller routes read for their 402 price, per seller per crawl.",
     "LIVE_QUOTE_PROBES_PER_CYCLE": "Unpriced seller routes read for their 402 price, across all sellers per crawl cycle.",
+    "LINK_IDENTITY_IP_PER_DAY": "First-call allowance grants per client address per UTC day for claims that carry a verified Link agent attestation token.",
+    "LINK_IDENTITY_PERK": "Set to on to let a verified Link agent attestation token (Authorization: PrivateToken) claim the first-call allowance under its own per-address daily count, each token used once (off by default; while off the header is not read or moved and no surface mentions it).",
     "LLM_ATTEMPT_MAX_MS": "Model attempt maximum, in milliseconds.",
     "LLM_MAX_TIMED_OUT_ATTEMPTS": "Model maximum timed out attempts.",
     "LOAD_SHED": "off disables load shedding of free routes under event-loop pressure.",
