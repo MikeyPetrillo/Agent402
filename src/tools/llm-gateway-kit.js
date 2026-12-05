@@ -965,7 +965,14 @@ export function failoverChain(model, tierSlug, { fallback = true } = {}) {
  *    successor_unmapped  an availability pair (requested id, successors) in a
  *                        vendor family the map serves, with none of its ids
  *                        mapped, whose successor the direct upstream offers:
- *                        map the successor, not the requested alias.
+ *                        map the successor, not the requested alias;
+ *    listed_unmapped     an exact id a tier lists by name, in a vendor
+ *                        family the map serves, that the direct upstream
+ *                        offers and the map leaves out: its own calls never
+ *                        go direct (deepseek/deepseek-chat, dropped from the
+ *                        map once while its siblings stayed). Map it like
+ *                        its siblings. With no listing: `listed_unchecked`,
+ *                        info only.
  *  `models` is the parsed map (Map or iterable of [openrouter id, upstream id]).
  *  `offered` is the direct upstream's model listing (iterable of its ids); a
  *  successor counts as offered when the listing names its id or the id's model
@@ -991,6 +998,17 @@ export function directMapGaps(models = directUpstreamConfig()?.models, { offered
     if (!listed) { out.push({ code: "successor_unchecked", id: succs[0], info: true }); continue; }
     const succ = succs.find(isOffered);
     if (succ) out.push({ code: "successor_unmapped", id: succ });
+  }
+  const families = new Set(ids.map((id) => id.slice(0, id.indexOf("/") + 1)));
+  const named = new Set();
+  for (const t of Object.values(TIERS)) for (const p of t.prefixes || []) {
+    const id = String(p).toLowerCase();
+    if (!id.endsWith("/") && families.has(id.slice(0, id.indexOf("/") + 1))) named.add(id);
+  }
+  for (const id of named) {
+    if (mapped.has(id) || retiringModel(id)) continue;
+    if (!listed) out.push({ code: "listed_unchecked", id, info: true });
+    else if (isOffered(id)) out.push({ code: "listed_unmapped", id });
   }
   return out;
 }
