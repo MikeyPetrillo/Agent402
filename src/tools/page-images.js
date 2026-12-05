@@ -43,7 +43,16 @@ function pageReader(L) {
   const found = new Map();
   const state = { full: false, skipped: 0, frames: 0 };
   const IMG = /\.(?:jpe?g|png|webp|avif|gif)(?:[?#]|$)/i;
-  const IN_TEXT = /https?:(?:\\?\/){2}[^\s"'<>()\\]{1,300}(?:\\?\/[^\s"'<>()\\]{0,300}){0,20}?\.(?:jpe?g|png|webp|avif|gif)/gi;
+  // Image addresses written in a text (JSON escapes its slashes), one pass over it.
+  const imagesIn = (text, max = 200) => {
+    const out = [];
+    for (const m of text.replaceAll("\\/", "/").matchAll(/https?:\/\/[^\s"'<>()\\]{1,1000}/gi)) {
+      const end = IMG_END.exec(m[0]);
+      if (end && out.push(m[0].slice(0, end.index + end[0].length)) >= max) break;
+    }
+    return out;
+  };
+  const IMG_END = /\.(?:jpe?g|png|webp|avif|gif)(?![a-z0-9])/i;
   const GALLERY = "[class*=gallery i],[class*=slider i],[class*=slick i],[class*=swiper i],[class*=carousel i],[class*=lightbox i],[class*=fancybox i],[class*=splide i],[class*=flickity i],[id*=gallery i],[id*=carousel i]";
   const abs = (u) => {
     try {
@@ -64,7 +73,7 @@ function pageReader(L) {
     if (!/^data:image\/svg/i.test(src)) return [];
     let text = "";
     try { const i = src.indexOf(","); const body = src.slice(i + 1, i + 8_000); text = /;base64/i.test(src.slice(0, i)) ? atob(body) : decodeURIComponent(body); } catch { return []; }
-    const out = text.match(IN_TEXT) || [];
+    const out = imagesIn(text, 4);
     for (const t of text.match(/aHR0c[A-Za-z0-9+/=]{10,2000}/g) || []) { try { const u = atob(t); if (IMG.test(u)) out.push(u); } catch { /* not base64 */ } }
     return out.slice(0, 4).map(abs).filter(Boolean);
   };
@@ -122,10 +131,10 @@ function pageReader(L) {
         // A gallery's own list, kept in an attribute as JSON.
         if (el.tagName !== "IMG") for (const { name, value } of [...el.attributes].slice(0, 60)) {
           if (!/^data-/i.test(name) || value.length < 12 || value.length > 200_000) continue;
-          for (const u of (value.match(IN_TEXT) || []).slice(0, 200)) add(abs(u.replace(/\\\//g, "/")), { inGallery: !!el.closest(GALLERY), from: "data" });
+          for (const u of imagesIn(value)) add(abs(u), { inGallery: !!el.closest(GALLERY), from: "data" });
         }
       }
-      for (const s of [...root.querySelectorAll('script[type*="json"]')].slice(0, 40)) for (const u of (s.textContent.slice(0, 1_000_000).match(IN_TEXT) || []).slice(0, 200)) add(abs(u.replace(/\\\//g, "/")), { from: "json" });
+      for (const s of [...root.querySelectorAll('script[type*="json"]')].slice(0, 40)) for (const u of imagesIn(s.textContent.slice(0, 1_000_000))) add(abs(u), { from: "json" });
     }
     state.frames = document.querySelectorAll("iframe[src]").length;
     return found.size;
@@ -138,7 +147,7 @@ function pageReader(L) {
   };
   const label = (el) => `${el.getAttribute("class") || ""} ${el.getAttribute("aria-label") || ""} ${el.getAttribute("title") || ""} ${el.id || ""}`.slice(0, 400);
   const short = (el) => (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 60);
-  const OPEN = /(?:\b(?:view|see|show|open|all|more)\b.{0,20}\b(?:photos?|images?|pictures?|gallery)\b|\b\d+\s*\+?\s*(?:photos|images|pictures)\b)/i;
+  const OPEN = /(?:\b(?:view|see|show|open|all|more)\b.{0,20}\b(?:photos?|images?|pictures?|gallery)\b|\b\d{1,4} ?\+? ?(?:photos|images|pictures)\b)/i;
   const NEXT = /(?:^|[\s_-])next(?:$|[\s_-])|slick-next|swiper-button-next|arrow[-_ ]?right|chevron-right|splide__arrow--next/i;
   const PAGING = /pagination|page-numbers|month|calendar|date|step|review|testimonial/i;
   const controls = (kind) => [...document.querySelectorAll("button,[role=button],a,[class*=next i],[class*=arrow i]")].slice(0, 4_000)
