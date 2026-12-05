@@ -172,5 +172,16 @@ const K = "https://h.example/kitchen.png", B = "https://h.example/bed.png";
 // --- findable ----------------------------------------------------------------------------
 ok(["what is in this photo", "is there x in this picture", "image understanding", "what's in the image?", "how many dogs are in this photo"].every(picturesAsked) && !["extract text from this image", "what text is in this image", "what colors are in this picture", "search for photos of cats", "generate a picture of a dog", "what is x402", "crop this image", "convert this photo to png", "image search"].some(picturesAsked), "a question about a picture is read as image understanding; every other picture task is not");
 
+// --- room-types is priced on the photos it may ask (scripts/pack-prices.js toolUnits) -----
+{
+  const { derivedPackPrice, packPartsUsd } = await import("./pack-prices.js");
+  const { ALL_SKILL_PACKS, PACK_PRICE_TABLE } = await import("../src/skills.js");
+  const pack = ALL_SKILL_PACKS.find((p) => p.slug === "room-types");
+  const prices = { "page-images": "$0.01", "html-meta": "$0.001", "image-describe": "$0.01" };
+  ok(pack.toolUnits?.["image-describe"] === PHOTOS_MAX, `room-types counts image-describe ${PHOTOS_MAX} times, the photos it may ask (${JSON.stringify(pack.toolUnits)})`);
+  ok(Math.abs(packPartsUsd(pack, (s) => prices[s]) - (0.011 + PHOTOS_MAX * 0.01)) < 1e-9 && Math.abs(packPartsUsd({ toolSlugs: pack.toolSlugs }, (s) => prices[s]) - 0.021) < 1e-9, "the parts count a tool named in toolUnits that many times, and once otherwise");
+  ok(derivedPackPrice(pack, (s) => prices[s]) > derivedPackPrice({ toolSlugs: pack.toolSlugs }, (s) => prices[s]) && PACK_PRICE_TABLE["room-types"] > PHOTOS_MAX * Number(tool.price.replace("$", "")) * 0.5, `the listed pack price covers the photos it asks (${PACK_PRICE_TABLE["room-types"]})`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
