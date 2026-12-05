@@ -106,6 +106,7 @@ const CALLS = {
   "src/tools/stt-kit.js": [F("transcription vendor")],
   "src/tools/tts-kit.js": [F("speech vendor probe, init from the caller", { t: "init" })],
   "src/how-to-pay.js": [S, S],
+  "src/lightning-pay-copy.js": [S, S, S, S, S, S],
   "src/integration-pages.js": [P, P],
   "src/tools/page-change-kit.js": [P],
   "src/tools/web-kit.js": [I("unshorten hop: asserted per hop, pinned, redirect manual")],

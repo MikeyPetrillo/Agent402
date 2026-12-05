@@ -81,6 +81,14 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 const ENTRIES = [
   {
     date: "2026-12-05",
+    title: "Paying in sats",
+    shownWhen: lightningAnyEnabled,
+    items: [
+      "Site: On a server with Lightning payments on, /how-to-pay shows each Lightning wire that is on (what its 402 carries, a client to copy, and how a failed run is claimed back in sats), and /llms-full.txt carries the same; the wiki has a Lightning page.",
+    ],
+  },
+  {
+    date: "2026-12-05",
     title: "Scripts and jobs",
     items: [
       "Site: `/docs/scripts` has examples to copy in curl, Python and Node for paid calls from a plain script, with a credits key or a wallet.",

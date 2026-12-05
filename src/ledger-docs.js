@@ -28,6 +28,7 @@ import { receiptsServed } from "./receipt-signing.js";
 import { OFFICIAL_PAGE_PATH } from "./official-surfaces.js";
 import { meteredTimeoutSentence } from "./metered-lead.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
+import { lightningAnyEnabled } from "./lightning-config.js";
 
 // A link in the docs page's own style (the get-a-wallet step).
 const DOC_LINK = (href, label) => `<a href="${esc(href)}" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">${esc(label)}</a>`;
@@ -130,7 +131,7 @@ node demo.js
 # read -rs takes the key at a hidden prompt, so it is not kept in shell history
 </span>read -rs AGENT_KEY && export AGENT_KEY
 node demo.js`, { label: "terminal", name: "the terminal commands", html: true, wrap: true, style: "margin-bottom:14px" })}</div>
-      ${P(`To pay on Solana, Stellar or Algorand, see ${DOC_LINK("/docs/Paying-with-x402", "Paying with x402")}.`, 44)}
+      ${P(`To pay on Solana, Stellar or Algorand, see ${DOC_LINK("/docs/Paying-with-x402", "Paying with x402")}.${lightningAnyEnabled() ? ` To pay in sats, see ${DOC_LINK("/docs/Lightning", "Lightning")}.` : ""}`, 44)}
       </section>
 
       <!-- HOW -->

@@ -9,6 +9,13 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.27.0 - 2026-12-05
 
+### 2026-12-05 (Paying in sats)
+Site:
+- On a server with Lightning payments on, /how-to-pay shows each Lightning wire
+  that is on (what its 402 carries, a client to copy, and how a failed run is
+  claimed back in sats), and /llms-full.txt carries the same; the wiki has a
+  Lightning page.
+
 ### 2026-12-05 (Scripts and jobs)
 Site:
 - `/docs/scripts` has examples to copy in curl, Python and Node for paid calls
