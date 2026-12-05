@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJsonDocument } from "../src/json-document.js";
-import { createCoinAlerts, CHECK_EVERY_MS, checkEveryMs, SLOW_EVERY_MS, DARK_MS, MAX_COINS, MAX_IDS_CHARS, READS_PER_CHECK, readGroups, CANCEL_PATH, EVENT_CROSSED } from "../src/coin-alerts.js";
+import { createCoinAlerts, CHECK_EVERY_MS, checkEveryMs, __resetSeenCoins, SLOW_EVERY_MS, DARK_MS, MAX_COINS, MAX_IDS_CHARS, READS_PER_CHECK, readGroups, CANCEL_PATH, EVENT_CROSSED } from "../src/coin-alerts.js";
 import { verifySignature, SIGNATURE_HEADER, DELIVERY_HEADER, RETRY_DELAYS_MS } from "../src/price-webhooks.js";
 import { coinAlertsEnabled, coinAlertsRun, COIN_ALERT_DAYS, COIN_ALERT_SLUG } from "../src/coin-alert-switch.js";
 import { COIN_ALERT_TOOLS } from "../src/tools/coin-alert-kit.js";
@@ -165,8 +165,13 @@ try {
     ok(!cgUnknownToday("coin", "bitcoin"), "and no crypto tool remembers the coin as unknown");
     r.source = async () => ({ bitcoin: { usd: 1, last_updated_at: r.clock.t / 1000 } });
     await refuses(() => r.alert({ coin: "no-such-coin" }), 422, /not a coin id/, "an unknown coin is refused");
+    __resetSeenCoins();
     r.source = async () => ({ bitcoin: { usd: null } });
     await refuses(() => r.alert(), 422, /no current price/, "and one with no price");
+    const asked = r.reads.length;
+    await refuses(() => r.alert(), 422, /no current price/, "asked again");
+    eq(r.reads.length, asked, "a coin the source had no price for is not read again for each refused alert");
+    __resetSeenCoins();
   }
   { // The day's read budget: the poller stops at the reserve, then reads hourly.
     const r = rig(); let took = 0;
