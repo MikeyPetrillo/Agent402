@@ -349,9 +349,13 @@ export const PAGE_IMAGES_TOOL = {
     output: {
       example: {
         url: "https://agent402.tools/fixtures/sample-rooms.html", finalUrl: "https://agent402.tools/fixtures/sample-rooms.html", title: "Sample rooms",
-        images: [{ url: "https://agent402.tools/fixtures/sample-photo.jpg", alt: "Garden Studio", width: 640, height: 427, position: { x: 8, y: 120, width: 320, height: 214 }, inGallery: true, foundIn: "img" }],
-        imagesPartial: { returned: 1, matched: 1, complete: true, truncated: false },
-        gallery: { controls: 1, clicks: 3, stopped: "no new images" }, notReached: [], complete: true, untrustedContent: true,
+        // What the example input returns (scripts/test-page-images.js reads the fixture page and compares).
+        images: [
+          { url: "https://agent402.tools/fixtures/sample-kitchen.png", alt: "Garden Studio kitchen", width: 800, height: 500, position: { x: 8, y: 166, width: 400, height: 250 }, inGallery: true, foundIn: "img" },
+          { url: "https://agent402.tools/fixtures/sample-bedroom.png", alt: "Harbor Suite bedroom", width: 800, height: 500, position: { x: 8, y: 522, width: 400, height: 250 }, inGallery: true, foundIn: "img" },
+        ],
+        imagesPartial: { returned: 2, matched: 2, complete: true, truncated: false },
+        gallery: { controls: 0, clicks: 0, stopped: "none found" }, notReached: [], complete: true, untrustedContent: true,
       },
       optional: { text: { type: "string", description: "The page's visible text, headings marked with #: present when includeText is true" } },
     },

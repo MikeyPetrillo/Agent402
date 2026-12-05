@@ -19,7 +19,7 @@ import { readFileSync } from "node:fs";
 import { PNG as pngjs } from "pngjs";
 import { __test } from "../src/tools/render.js";
 import { __test as robotsGate } from "../src/tools/robots-gate.js";
-import { readPageImages, pageImagesInput, shapeImages, PAGE_IMAGES_LIMITS } from "../src/tools/page-images.js";
+import { readPageImages, pageImagesInput, shapeImages, PAGE_IMAGES_LIMITS, PAGE_IMAGES_TOOL } from "../src/tools/page-images.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 
 let pass = 0, fail = 0;
@@ -60,6 +60,8 @@ const server = http.createServer((req, res) => {
   if (html) { res.writeHead(200, { "content-type": "text/html" }); return res.end(`<!doctype html><html><body>${html()}</body></html>`); }
   if (req.url === "/moved") { res.writeHead(302, { location: "/closed/page" }); return res.end(); }
   if (req.url === "/pixel.gif") { res.writeHead(200, { "content-type": "image/gif" }); return res.end(Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64")); }
+  const fixture = /^\/fixtures\/(sample-rooms\.html|sample-kitchen\.png|sample-bedroom\.png)$/.exec(req.url);
+  if (fixture) { res.writeHead(200, { "content-type": fixture[1].endsWith(".html") ? "text/html" : "image/png" }); return res.end(readFileSync(new URL(`../assets/fixtures/${fixture[1]}`, import.meta.url))); }
   if (/\.png$/.test(req.url)) { res.writeHead(200, { "content-type": "image/png" }); return res.end(/heavy/.test(req.url) ? HEAVY : /icon/.test(req.url) ? ICON : PNG); }
   res.writeHead(req.url === "/frame" ? 200 : 404, { "content-type": "text/html" }); res.end("x");
 });
@@ -83,6 +85,16 @@ try {
     if (process.env.CI) ok(false, `Chromium unavailable in CI: ${e.message.slice(0, 120)}`); else console.log(`skip - Playwright Chromium unavailable locally (${e.message.slice(0, 100)})`);
   }
   if (r) {
+    // The published example: its own input, run against the fixture page it names, answers what the listing shows
+    // (the host swapped; a position's y is the browser's layout and is compared for presence only).
+    {
+      const { input, output } = PAGE_IMAGES_TOOL.discovery;
+      const SITE = "https://agent402.tools";
+      const ran = await readPageImages({ ...input, url: input.url.replace(SITE, BASE) });
+      const norm = (o) => JSON.parse(JSON.stringify(o).split(BASE).join(SITE), (k, v) => (k === "position" && v ? { x: v.x, width: v.width, height: v.height, y: typeof v.y === "number" } : v));
+      const want = norm(output.example), got = norm(ran);
+      ok(JSON.stringify(got) === JSON.stringify(want), `the published example output is what its example input returns (${JSON.stringify(got).slice(0, 300)})`);
+    }
     const at = (end) => r.images.find((i) => i.url.endsWith(end));
     ok(at("/a-1600.png")?.alt === "Living room" && at("/a-1600.png").width === 1600 && at("/a-1600.png").position?.width > 0 && !at("/a-300.png"), `the largest srcset copy is listed with its alt text, width and position (${JSON.stringify(at("/a-1600.png"))})`);
     ok(at("/lazy-real.png")?.alt === "Lazy kitchen", "a lazy loader's hidden address is read from its placeholder");
