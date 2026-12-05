@@ -541,8 +541,8 @@ ok(expiring.length === 0, `no ranked/fallback model expires within 14 days${expi
 //     horizon, and a later date is printed as a warning.
 {
   const { TTS_TIERS, TTS_BACKUP_MODELS } = await import("../src/tools/tts-kit.js");
-  const { VIDEOS_MODEL } = await import("../src/tools/llm-images-fast-kit.js");
-  const visualIds = new Set([...Object.values(IMAGE_TIERS).flatMap((t) => [...t.chain, ...(t.rowGated || [])].map((l) => l.model)), VIDEOS_MODEL]);
+  const { VIDEO_LINKS } = await import("../src/tools/llm-images-fast-kit.js");
+  const visualIds = new Set([...Object.values(IMAGE_TIERS).flatMap((t) => [...t.chain, ...(t.rowGated || [])].map((l) => l.model)), ...VIDEO_LINKS.map((l) => l.model)]);
   const speechChainIds = new Set([
     ...SPEECH_MODELS.map((m) => m.id),
     ...Object.values(TTS_TIERS).flatMap((t) => t.chain || [t.model]),
@@ -559,6 +559,23 @@ ok(expiring.length === 0, `no ranked/fallback model expires within 14 days${expi
   for (const [id, d] of speechDated) if (Date.parse(d) >= soon) warn(`speech chain id ${id} expires upstream ${d} - choose its successor before then`);
   const due = speechDated.filter(([, d]) => Date.parse(d) < soon);
   ok(due.length === 0, `no speech chain id expires within 14 days${due.length ? ` (${due.map(([id, d]) => `${id} ${d}`).join(", ")})` : ""}`);
+}
+// 5-video. Each video model's listed 720p per-second SKUs (silent, with
+//     sound) and its per-picture SKU are at or under the private rows the
+//     clip's bound is built from: a reprice above a row fails here, and the
+//     route goes on serving at the row until the row is raised.
+{
+  const { VIDEO_LINKS, videoRateKey, videoImageKey } = await import("../src/tools/llm-images-fast-kit.js");
+  for (const link of VIDEO_LINKS) {
+    const m = videoModels.find((x) => x.id === link.model);
+    if (!m) { ok(false, `video model ${link.model} is listed upstream`); continue; }
+    const skus = m.pricing_skus || {};
+    const usd = (k) => (k && Number.isFinite(Number(skus[k])) ? Number(skus[k]) / (link.listed.cents ? 100 : 1) : null);
+    for (const [option, key, row] of [["silent", link.listed.silent, upstreamCosts().media?.[videoRateKey(link.model, false)]?.perSecondUsd], ["sound", link.listed.audio, upstreamCosts().media?.[videoRateKey(link.model, true)]?.perSecondUsd], ...(link.imageInputBilled ? [["picture", link.listed.image, upstreamCosts().media?.[videoImageKey(link.model)]?.perImageUsd]] : [])]) {
+      const live = usd(key);
+      ok(live != null && Number.isFinite(row) && live <= row + 1e-9, `${link.model} ${option}: the listed SKU is at or under its row${live == null ? " (SKU not listed)" : Number.isFinite(row) ? "" : " (no row)"}`);
+    }
+  }
 }
 // 5a. RETIRING_MODELS maps ids the upstream is removing to a successor. An
 //     entry must describe an id the upstream really is removing (it carries

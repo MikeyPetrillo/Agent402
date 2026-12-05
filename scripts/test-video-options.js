@@ -216,10 +216,30 @@ for (const [cfg, frag, m] of [
 {
   const { examplePngBase64 } = await import("../src/tools/image-size.js");
   const seen = videoApi({ [VEO]: { submit: 404 } });
-  const out = await runAsRouteCall(() => bySlug("image-animate").handler({ prompt: "it spins", image: examplePngBase64(), seconds: 6, audio: true }));
+  const out = await runAsRouteCall(() => bySlug("image-animate").handler({ prompt: "it spins", image: examplePngBase64(), seconds: 6, audio: true, aspect_ratio: "16:9" }));
   const g = seen.submits[1];
   ok(seen.submits.length === 2 && g?.model === GROK && g.frame_images?.[0]?.frame_type === "first_frame" && String(g.frame_images[0].image_url.url).startsWith("data:image/png;base64,") && g.duration === 6 && g.generate_audio === true, "image to video: the first model refused, the second gets the picture as its first frame");
   ok(out.model === GROK && out.data[0].audio === true, "…and serves the clip");
+}
+
+// The clip's shape follows the picture: kept where a model makes it, else the nearest, said in aspect_note.
+{
+  const { animateAspectFor } = K;
+  const shape = (w, h) => { const f = animateAspectFor(w, h, { firstFrame: true }); return `${f.aspect_ratio} ${f.links.map((l) => l.model).join("+")}${f.note ? " noted" : ""}`; };
+  ok(shape(1920, 1080) === `16:9 ${VEO}+${GROK}` && shape(1080, 1920) === `9:16 ${VEO}+${GROK}`, "a 16:9 or 9:16 picture keeps its shape on both models, the first first");
+  ok(shape(1024, 1024) === `1:1 ${GROK}` && shape(3024, 4032) === `3:4 ${GROK}` && shape(4032, 3024) === `4:3 ${GROK}` && shape(1500, 1000) === `3:2 ${GROK}`, "a square or photo-shaped picture keeps its shape on the model that makes it");
+  ok(shape(2000, 1000) === `16:9 ${VEO}+${GROK} noted` && shape(1000, 1250).endsWith(`${GROK} noted`), "a shape no model makes takes the nearest, and the answer says so");
+  videoTable({ drop: [videoImageKey(GROK)] });
+  const sq = animateAspectFor(1024, 1024, { firstFrame: true });
+  ok(sq.aspect_ratio === "16:9" && sq.links.every((l) => l.model === VEO) && /nearest/.test(sq.note || "") && /cannot be made/.test(sq.note || ""), "with the square model unavailable, a square picture gets the nearest shape that can be made, and the note says why");
+  videoTable();
+  let seen = videoApi();
+  const { examplePngBase64 } = await import("../src/tools/image-size.js");
+  let out = await runAsRouteCall(() => bySlug("image-animate").handler({ prompt: "it spins", image: examplePngBase64() }));
+  ok(seen.submits.length === 1 && seen.submits[0].model === GROK && seen.submits[0].aspect_ratio === "1:1" && out.data[0].aspect_ratio === "1:1" && out.aspect_note === undefined, "a square picture is animated as a square clip, with no note");
+  seen = videoApi();
+  out = await video({ prompt: "x", aspect_ratio: "1:1", model: VEO });
+  ok(seen.submits.length === 1 && seen.submits[0].model === GROK && out.data[0].aspect_ratio === "1:1", "a square text clip is sent only to the model that makes squares, even when the other is named");
 }
 
 globalThis.fetch = realFetch;

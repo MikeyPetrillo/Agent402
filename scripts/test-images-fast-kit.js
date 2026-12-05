@@ -336,7 +336,7 @@ await throws(() => validateVideosRequest({ prompt: "a boat", duration: 11 }), "f
 await throws(() => validateVideosRequest({ prompt: "a boat", seconds: 3 }), "from 4 to 10", "video: OpenAI-style seconds under the shortest clip -> 400 too");
 await throws(() => validateVideosRequest({ prompt: "a boat", resolution: "1080p" }), "locked to 720p", "video: other resolutions -> 400");
 await throws(() => validateVideosRequest({ prompt: "a boat", generate_audio: "yes please" }), '"audio" must be true', "video: an audio value that is not true or false -> 400");
-await throws(() => validateVideosRequest({ prompt: "a boat", aspect_ratio: "4:3" }), "aspect_ratio", "video: unsupported aspect -> 400");
+await throws(() => validateVideosRequest({ prompt: "a boat", aspect_ratio: "5:4" }), "aspect_ratio", "video: unsupported aspect -> 400");
 await throws(() => validateVideosRequest({ prompt: "a boat", frame_images: [{}] }), "Reference / frame", "video: image-to-video inputs -> 400");
 await throws(() => validateVideosRequest({ prompt: "a boat", model: "openai/sora-2-pro" }), '"model" must be', "video: other models -> 400");
 await throws(() => validateVideosRequest({ prompt: "x".repeat(2001) }), "Prompt too long", "video: prompt cap");
@@ -665,8 +665,8 @@ for (const [label, opts] of [["a non-transient poll status", { pollHttp: [401] }
   const fixed = process.env.VIDEOS_POLL_MS;
   ok(videosPollWaitMs(0) === videosPollWaitMs(60_000) && videosPollWaitMs(0) < 2000, "VIDEOS_POLL_MS set keeps one fixed poll interval");
   delete process.env.VIDEOS_POLL_MS;
-  ok(videosPollWaitMs(0) === 5000 && videosPollWaitMs(19_999) === 5000, "the first 20 s poll every 5 s (the clip is not due yet)");
-  ok(videosPollWaitMs(20_000) === 2000 && videosPollWaitMs(150_000) === 2000, "after 20 s the poll is every 2 s");
+  ok(videosPollWaitMs(0) === 5000 && videosPollWaitMs(9_999) === 5000, "the first 10 s poll every 5 s (the clip is not due yet)");
+  ok(videosPollWaitMs(10_000) === 2000 && videosPollWaitMs(150_000) === 2000, "after 10 s the poll is every 2 s (the second model's clip is due at about 20 s)");
   process.env.VIDEOS_POLL_MS = fixed;
 }
 

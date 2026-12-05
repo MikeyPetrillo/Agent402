@@ -144,7 +144,13 @@ Loaded when a media, document or worker-pool tool file is read.
   the byte cap (counted after decompression), or an MCP image block, embedded resource or https resource link; PNG or
   JPEG from the bytes, one header, sides and pixels inside the caller's caps, never decoded. `v1-images-edit` reads its
   references this way (a URL is read in the handler, after the key check and before the first link, so a bad URL is the
-  caller's 4xx); a tool's own extra check rides in `check` (`scripts/test-picture-input.js`).
+  caller's 4xx), and so does `image-animate` (its pixel-data check, `assertAnimatePixelsReadable`, rides in `check`); a
+  tool's own extra check rides in `check` (`scripts/test-picture-input.js`).
+- **Video links** (`src/tools/llm-images-fast-kit.js` `VIDEO_LINKS`): each model makes only its listed lengths and shapes
+  (`durations`, `aspects`), priced from its own per-second rows (`videoRateKey`, `videoImageKey`; the default 4 s silent
+  clip on the first model keeps its own rows). The next model is tried only after a submit 4xx other than 401, 402 or 403
+  (never billed); a 5xx, a network error or a failed job ends the call. An animated picture keeps its shape where a model
+  makes it, else the nearest, named in `aspect_note`. Suite: `scripts/test-video-options.js`.
 - **Image codecs:** the image tools use the Jimp class in `src/tools/image-codecs.js` (`loadJimp`), never
   `import "jimp"`: it keeps our GIF reader and the jpeg-js codec, since jimp's own JPEG codec (2.2 on)
   halves color resolution below quality 90. `scripts/test-jimp-zod.js` pins the output bytes.

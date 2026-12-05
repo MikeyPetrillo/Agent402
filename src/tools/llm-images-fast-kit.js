@@ -203,7 +203,10 @@ export const VIDEOS_PRICE = 0.25;
 /** The default clip: what a request that names no length or sound gets. */
 export const VIDEOS_DURATION_SECONDS = 4;
 export const VIDEOS_RESOLUTION = "720p";
-export const VIDEOS_ASPECT_RATIOS = ["16:9", "9:16"];
+// The shapes a clip can take. Each model makes only the ones its listing
+// names (VIDEO_LINKS `aspects`): a square clip is made by the second model alone.
+export const VIDEOS_ASPECT_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3"];
+const ASPECT_VALUE = { "16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1, "4:3": 4 / 3, "3:4": 3 / 4, "3:2": 3 / 2, "2:3": 2 / 3 };
 export const VIDEOS_MAX_PROMPT_CHARS = 2_000;
 // Listed SKU `duration_seconds_without_audio_720p` x 4 s, from the private table.
 export function videosWorstCaseUsd() {
@@ -232,11 +235,15 @@ export function videoPriceUsd(seconds = VIDEOS_DURATION_SECONDS, audio = false) 
 // model list), so a length only one of them makes has no failover. The
 // second model is another company's, so one provider's outage or retirement
 // leaves the route serving. `imageInputBilled`: the listing bills a first
-// frame picture on its own line, priced from its own row.
+// frame picture on its own line, priced from its own row. `listed`: the
+// Video API's pricing SKUs the rows are held to by the live guard
+// (scripts/test-gateway-model-ids.js), in dollars or, where `cents`, cents.
 export const VIDEOS_FAILOVER_MODEL = "x-ai/grok-imagine-video-1.5-lite";
 export const VIDEO_LINKS = Object.freeze([
-  Object.freeze({ model: VIDEOS_MODEL, durations: Object.freeze([4, 6, 8]), imageInputBilled: false }),
-  Object.freeze({ model: VIDEOS_FAILOVER_MODEL, durations: Object.freeze(Array.from({ length: 15 }, (_, i) => i + 1)), imageInputBilled: true }),
+  Object.freeze({ model: VIDEOS_MODEL, durations: Object.freeze([4, 6, 8]), aspects: Object.freeze(["16:9", "9:16"]), imageInputBilled: false,
+    listed: Object.freeze({ silent: "duration_seconds_without_audio_720p", audio: "duration_seconds_with_audio_720p", cents: false }) }),
+  Object.freeze({ model: VIDEOS_FAILOVER_MODEL, durations: Object.freeze(Array.from({ length: 15 }, (_, i) => i + 1)), aspects: Object.freeze(["16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3"]), imageInputBilled: true,
+    listed: Object.freeze({ silent: "cents_per_video_output_second_720p", audio: "cents_per_video_output_second_720p", image: "cents_per_image_input", cents: true }) }),
 ]);
 /** The private-table row of one model's per-second rate for one option. */
 export const videoRateKey = (model, audio) => `${model}:${audio ? "audio" : "silent"}-second`;
@@ -263,14 +270,33 @@ export function videoLinkWorstUsd(link, { seconds = VIDEOS_DURATION_SECONDS, aud
 /** The links that may serve this clip, in order: each makes the length, has
  *  its rows, and costs at most the margin share of the clip's price. A named
  *  `model` goes first. */
-export function videoLinksFor({ seconds = VIDEOS_DURATION_SECONDS, audio = false, firstFrame = false, model = null } = {}) {
+export function videoLinksFor({ seconds = VIDEOS_DURATION_SECONDS, audio = false, firstFrame = false, model = null, aspect = null } = {}) {
   const price = videoPriceUsd(seconds, audio);
   const order = model ? [...VIDEO_LINKS.filter((l) => l.model === model), ...VIDEO_LINKS.filter((l) => l.model !== model)] : [...VIDEO_LINKS];
   return order.filter((l) => {
+    if (aspect && !l.aspects.includes(aspect)) return false;
     const worst = videoLinkWorstUsd(l, { seconds, audio, firstFrame });
     return worst != null && withinMargin(price, worst);
   });
 }
+/** The shape of a clip made from a picture of width x height: the one the
+ *  picture has when a model makes it, else the nearest a model makes for this
+ *  clip (`links` for it non-empty). `note` says what changed and why, or is
+ *  null. A shape within 3% of the picture's counts as the picture's own. */
+export function animateAspectFor(width, height, opts = {}) {
+  const r = Math.log(width / height);
+  const ranked = VIDEOS_ASPECT_RATIOS.map((a) => ({ a, d: Math.abs(r - Math.log(ASPECT_VALUE[a])) })).sort((x, y) => x.d - y.d);
+  const own = ranked[0].d <= Math.log(1.03) ? ranked[0].a : null;
+  for (const { a } of ranked) {
+    const links = videoLinksFor({ ...opts, aspect: a });
+    if (!links.length) continue;
+    if (a === own) return { aspect_ratio: a, links, note: null };
+    const why = own ? `a ${own} clip cannot be made for this request right now` : `the picture is ${width}x${height} and the models make ${VIDEOS_ASPECT_RATIOS.join(", ")}`;
+    return { aspect_ratio: a, links, note: `The clip is ${a}, the nearest shape to the picture that can be made: ${why}, so the picture is fitted inside the frame and bars may show. Send aspect_ratio to choose the shape.` };
+  }
+  return { aspect_ratio: null, links: [], note: null };
+}
+
 /** Every (route, length, sound, model) a clip can be asked for, with its
  *  price and bound, for the margin test. `worst` is null where a row is missing. */
 export function videoOptionMarginTable() {
@@ -346,18 +372,22 @@ export const ANIMATE_MIN_SIDE = IMAGE_EDIT_MIN_SIDE;
 export const ANIMATE_MAX_SIDE = 8_192;
 export const ANIMATE_MAX_PIXELS = 40_000_000;
 const ANIMATE_FETCH_TIMEOUT_MS = 15_000;
+/** How the picture to animate is judged, inline or read from its URL
+ *  (src/tools/picture-input.js), with this route's own pixel-data check. */
+const ANIMATE_PICTURE = Object.freeze({ label: '"image"', maxBytes: ANIMATE_MAX_IMAGE_BYTES, minSide: ANIMATE_MIN_SIDE, maxSide: ANIMATE_MAX_SIDE, maxPixels: ANIMATE_MAX_PIXELS, timeoutMs: ANIMATE_FETCH_TIMEOUT_MS, check: (buf, format, width) => assertAnimatePixelsReadable(buf, format, width) });
 export function animateWorstCaseUsd() {
   const v = upstreamCosts().media?.[ANIMATE_COST_KEY]?.worstCaseUsd;
   return Number.isFinite(v) ? v : null;
 }
 const VIDEOS_POLL_MS = () => Math.max(100, parseInt(process.env.VIDEOS_POLL_MS || "5000", 10) || 5000);
-// The wait before each status poll. A clip takes about 40 s, so nothing is
-// lost by polling every 5 s for the first VIDEOS_POLL_FAST_AFTER_MS; after
-// that the clip is due, and a 2 s poll answers on average about 1.5 s sooner
-// than a 5 s one (half the interval). A 429 or 5xx poll is already tolerated
+// The wait before each status poll. A clip takes 20 to 50 s (the second
+// model about 20 s, measured 2026-12-04), so nothing is lost by polling every
+// 5 s for the first VIDEOS_POLL_FAST_AFTER_MS; after that the clip may be
+// done, and a 2 s poll answers on average about 1.5 s sooner than a 5 s one
+// (half the interval). A 429 or 5xx poll is already tolerated
 // (VIDEOS_MAX_POLL_FAILURES). VIDEOS_POLL_MS set explicitly keeps one fixed interval.
 const VIDEOS_POLL_FAST_MS = 2_000;
-const VIDEOS_POLL_FAST_AFTER_MS = 20_000;
+const VIDEOS_POLL_FAST_AFTER_MS = 10_000;
 export function videosPollWaitMs(elapsedMs) {
   if (process.env.VIDEOS_POLL_MS) return VIDEOS_POLL_MS();
   return elapsedMs < VIDEOS_POLL_FAST_AFTER_MS ? VIDEOS_POLL_MS() : VIDEOS_POLL_FAST_MS;
@@ -632,8 +662,8 @@ export function validateVideosRequest(input) {
   if (input.resolution !== undefined && String(input.resolution) !== VIDEOS_RESOLUTION) {
     throw bad(`"resolution" is locked to ${VIDEOS_RESOLUTION} on this endpoint`);
   }
-  if (input.size !== undefined && !["1280x720", "720x1280"].includes(String(input.size))) {
-    throw bad('"size" must be 1280x720 or 720x1280 (720p, landscape or portrait)');
+  if (input.size !== undefined && !["1280x720", "720x1280", "720x720"].includes(String(input.size))) {
+    throw bad('"size" must be 1280x720, 720x1280 or 720x720 (720p: landscape, portrait or square)');
   }
   if (input.n !== undefined && parseInt(input.n, 10) !== 1) throw bad('"n" is locked to 1 - the flat price is per clip');
   if (input.frame_images !== undefined || input.input_references !== undefined || input.input_reference !== undefined) {
@@ -645,6 +675,7 @@ export function validateVideosRequest(input) {
   let aspect = input.aspect_ratio !== undefined ? String(input.aspect_ratio) : null;
   if (input.size === "720x1280") aspect = "9:16";
   if (input.size === "1280x720") aspect = "16:9";
+  if (input.size === "720x720") aspect = "1:1";
   if (aspect === null) aspect = VIDEOS_ASPECT_RATIOS[0];
   if (!VIDEOS_ASPECT_RATIOS.includes(aspect)) throw bad(`"aspect_ratio" must be one of ${VIDEOS_ASPECT_RATIOS.join(", ")}`);
   return { prompt, aspect_ratio: aspect, seconds, audio, model };
@@ -677,23 +708,11 @@ export function validateAnimateRequest(input) {
   if (input.response_format !== undefined && input.response_format !== "b64_json") throw bad('"response_format" must be "b64_json" - the clip is returned inline, not hosted');
   const aspect = input.aspect_ratio !== undefined ? String(input.aspect_ratio) : null;
   if (aspect !== null && !VIDEOS_ASPECT_RATIOS.includes(aspect)) throw bad(`"aspect_ratio" must be one of ${VIDEOS_ASPECT_RATIOS.join(", ")}`);
-  let image = input.image;
-  if (image && typeof image === "object" && !Array.isArray(image)) image = image.image_url?.url ?? image.image_url ?? image.url ?? image.b64_json;
-  if (image === undefined && typeof input.image_url === "string") image = input.image_url;
-  if (typeof image !== "string" || !image.trim()) throw bad('"image" is required - the picture to animate, as base64, a data: URL or an https URL (PNG or JPEG)');
-  image = image.trim();
-  let source;
-  if (/^https:\/\//i.test(image)) source = { url: image };
-  else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(image)) throw bad('"image" URL must be https');
-  else {
-    const m = /^data:([^;,]*)(;base64)?,/i.exec(image);
-    if (m && !m[2]) throw bad('"image": the data: URL must be base64-encoded');
-    const b64 = (m ? image.slice(m[0].length) : image).replace(/\s+/g, "");
-    // Four base64 characters per three bytes: a string past the byte cap is refused before it is decoded.
-    if (b64.length > Math.ceil(ANIMATE_MAX_IMAGE_BYTES / 3) * 4 + 4) throw bad(`"image" is over ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB; send a smaller picture`, 413);
-    if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(b64)) throw bad('"image" is not valid base64 (send base64, a data: URL or an https URL)');
-    source = { b64 };
-  }
+  // The picture: base64, a data: URL, an https URL or an MCP image block,
+  // read by the shared picture input (src/tools/picture-input.js).
+  const image = input.image !== undefined ? input.image : input.image_url;
+  if (image === undefined || image === null || image === "") throw bad('"image" is required - the picture to animate, as base64, a data: URL or an https URL (PNG or JPEG)');
+  const source = pictureSourceOf(image, { label: '"image"', maxBytes: ANIMATE_MAX_IMAGE_BYTES });
   return { prompt, aspect_ratio: aspect, source, seconds, audio, model };
 }
 
@@ -703,20 +722,7 @@ export function validateAnimateRequest(input) {
  *  `digest` is the sha256 of the bytes, which the parked-job key reads in
  *  place of the data URL. */
 export function animateImageFromBytes(buf) {
-  if (!Buffer.isBuffer(buf) || buf.length < 24) throw bad('"image" is empty or too small to be a picture');
-  if (buf.length > ANIMATE_MAX_IMAGE_BYTES) throw bad(`"image" is ${(buf.length / 1048576).toFixed(1)} MB; the picture may be up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB`, 413);
-  const format = buf[0] === 0x89 ? "png" : buf[0] === 0xff ? "jpeg" : null;
-  if (format === "png") assertPngHeader(buf);
-  if (format === "jpeg") assertJpegHeader(buf);
-  const size = format ? imageSize(buf, format) : null;
-  if (!size) throw bad('"image" is not a PNG or JPEG picture (an animated PNG is not accepted)');
-  const { width, height } = size;
-  if (width > ANIMATE_MAX_SIDE || height > ANIMATE_MAX_SIDE || width * height > ANIMATE_MAX_PIXELS) {
-    throw bad(`"image" declares ${width}x${height}; each side may be up to ${ANIMATE_MAX_SIDE} pixels and the picture up to ${ANIMATE_MAX_PIXELS / 1_000_000} megapixels`, 413);
-  }
-  if (width < ANIMATE_MIN_SIDE || height < ANIMATE_MIN_SIDE) throw bad(`"image" is ${width}x${height}; each side must be at least ${ANIMATE_MIN_SIDE} pixels`);
-  assertAnimatePixelsReadable(buf, format, width);
-  return { dataUrl: `data:image/${format};base64,${buf.toString("base64")}`, width, height, digest: createHash("sha256").update(buf).digest("hex") };
+  return pictureFromBytes(buf, ANIMATE_PICTURE);
 }
 
 // How much of a PNG's compressed image data is inflated to check its first
@@ -773,18 +779,7 @@ export function assertAnimatePixelsReadable(buf, format, width) {
  *  its https URL through the SSRF guard (every address checked, each redirect
  *  hop checked at connect) under the byte cap. */
 export async function animateImage(source) {
-  if (source.b64 !== undefined) {
-    const b64 = source.b64;
-    return animateImageFromBytes(Buffer.from(b64, b64.includes("-") || b64.includes("_") ? "base64url" : "base64"));
-  }
-  let buffer;
-  try {
-    ({ buffer } = await safeFetch(source.url, { binary: true, maxBytes: ANIMATE_MAX_IMAGE_BYTES, timeoutMs: ANIMATE_FETCH_TIMEOUT_MS, headers: { Accept: "image/png,image/jpeg;q=0.9,*/*;q=0.1" } }));
-  } catch (e) {
-    if (e?.statusCode === 413) throw bad(`The picture at "image" is over ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB; send a smaller one`, 413);
-    throw e;
-  }
-  return animateImageFromBytes(buffer);
+  return readPicture(source, ANIMATE_PICTURE);
 }
 
 async function animateHandler(input, req) {
@@ -795,9 +790,9 @@ async function animateHandler(input, req) {
   if (animateWorstCaseUsd() == null) throw bad(`${ANIMATE_PATH} is temporarily unavailable.`, 503);
   const user = userOf(req);
   const { prompt, aspect_ratio: asked, source, seconds, audio, model } = validateAnimateRequest(input);
-  // Which models can make this clip is known before anything is read or sent.
-  const links = videoLinksFor({ seconds, audio, firstFrame: true, model });
-  if (!links.length) throw videoOptionUnavailable(ANIMATE_PATH, seconds, audio);
+  // Which models can make this clip is known before anything is read or sent
+  // (the shape, when unset, follows the picture and is decided once it is read).
+  if (!videoLinksFor({ seconds, audio, firstFrame: true, model, aspect: asked }).length) throw videoOptionUnavailable(ANIMATE_PATH, seconds, audio, asked);
   // The key check before any read of the buyer's URL: an unconfigured server
   // fetches nothing (the submit's own check answers the same 503 later).
   if (!OPENROUTER_KEY()) throw bad("LLM gateway not configured (OPENROUTER_API_KEY unset)", 503);
@@ -807,8 +802,11 @@ async function animateHandler(input, req) {
   const { width, height, digest } = picture;
   const held = { url: picture.dataUrl };
   picture = null;
-  // Unset, the clip follows the picture: portrait for a taller one.
-  const aspect_ratio = asked ?? (height > width ? "9:16" : "16:9");
+  // Unset, the clip keeps the picture's shape where a model makes it, else
+  // takes the nearest one and says so (animateAspectFor).
+  const fit = asked ? { aspect_ratio: asked, links: videoLinksFor({ seconds, audio, firstFrame: true, model, aspect: asked }), note: null } : animateAspectFor(width, height, { seconds, audio, firstFrame: true, model });
+  const { aspect_ratio, links } = fit;
+  if (!links.length) throw videoOptionUnavailable(ANIMATE_PATH, seconds, audio, aspect_ratio);
   const frame = (url) => [{ type: "image_url", image_url: { url }, frame_type: "first_frame" }];
   const head = (link) => ({ model: link.model, prompt, duration: seconds, resolution: VIDEOS_RESOLUTION, aspect_ratio, generate_audio: audio });
   // The parked-job key reads the picture by its bytes' hash: the same picture
@@ -820,13 +818,14 @@ async function animateHandler(input, req) {
     bodyFor: (link) => ({ ...head(link), frame_images: frame(held.url), ...(user ? { user } : {}) }),
     release: () => { held.url = null; },
     parkBody: { ...head(links[0]), frame_images: frame(`sha256:${digest}`), ...(user ? { user } : {}) },
-  }, req, { tier: "image-animate", priceUsd: videoPriceUsd(seconds, audio), firstFrame: true, seconds, audio, aspect_ratio, dropAfterSubmit: ["frame_images"], started });
+  }, req, { tier: "image-animate", priceUsd: videoPriceUsd(seconds, audio), firstFrame: true, seconds, audio, aspect_ratio, aspectNote: fit.note, dropAfterSubmit: ["frame_images"], started });
 }
 
 /** No model can make this clip now (a row missing from the private table, or
  *  a model's cost above the clip's bound): a 503 before any upstream call. */
-function videoOptionUnavailable(path, seconds, audio) {
-  const asked = seconds === VIDEOS_DURATION_SECONDS && !audio ? "" : ` for a ${seconds}-second clip${audio ? " with sound" : " without sound"}`;
+function videoOptionUnavailable(path, seconds, audio, aspect = null) {
+  const shape = aspect && !VIDEO_LINKS[0].aspects.includes(aspect) ? ` ${aspect}` : "";
+  const asked = seconds === VIDEOS_DURATION_SECONDS && !audio && !shape ? "" : ` for a${shape} ${seconds}-second clip${audio ? " with sound" : " without sound"}`;
   return bad(`${path} is temporarily unavailable${asked}.${notChargedHere()}${asked ? ` A ${VIDEOS_DURATION_SECONDS}-second silent clip (the default) may still be available.` : ""}`, 503);
 }
 
@@ -912,8 +911,8 @@ async function videosHandler(input, req) {
   if (videosWorstCaseUsd() == null) throw bad("/v1/videos is temporarily unavailable.", 503);
   const user = userOf(req);
   const { prompt, aspect_ratio, seconds, audio, model } = validateVideosRequest(input);
-  const links = videoLinksFor({ seconds, audio, model });
-  if (!links.length) throw videoOptionUnavailable("/v1/videos", seconds, audio);
+  const links = videoLinksFor({ seconds, audio, model, aspect: aspect_ratio });
+  if (!links.length) throw videoOptionUnavailable("/v1/videos", seconds, audio, aspect_ratio);
   const bodyFor = (link) => ({ model: link.model, prompt, duration: seconds, resolution: VIDEOS_RESOLUTION, aspect_ratio, generate_audio: audio, ...(user ? { user } : {}) });
   return runVideoJob({ links, bodyFor, parkBody: bodyFor(links[0]) }, req, { tier: "v1-videos", priceUsd: videoPriceUsd(seconds, audio), seconds, audio, aspect_ratio, started });
 }
@@ -955,7 +954,7 @@ export function videoRunEndsAt(req, tier, started = Date.now(), nowMs = Date.now
  *  job that still bills, and a job that failed may have been billed, so
  *  either ends the call. A submit every model's content filter refused is
  *  the 422 with reason content_filtered. */
-async function runVideoJob({ links, bodyFor, parkBody, release }, req, { tier, priceUsd, seconds = VIDEOS_DURATION_SECONDS, audio = false, firstFrame = false, aspect_ratio, dropAfterSubmit = [], started = Date.now() }) {
+async function runVideoJob({ links, bodyFor, parkBody, release }, req, { tier, priceUsd, seconds = VIDEOS_DURATION_SECONDS, audio = false, firstFrame = false, aspect_ratio, aspectNote = null, dropAfterSubmit = [], started = Date.now() }) {
   const endsAt = videoRunEndsAt(req, tier, started);
   const left = () => endsAt - Date.now();
   // The polls end at the wait cap or where the download's reserve begins.
@@ -1124,6 +1123,7 @@ async function runVideoJob({ links, bodyFor, parkBody, release }, req, { tier, p
     model: body.model,
     data: [{ b64_json: bytes.toString("base64"), media_type: mediaType, duration_seconds: seconds, resolution: VIDEOS_RESOLUTION, aspect_ratio, audio }],
     usage: { generation_seconds: Math.round((Date.now() - started) / 1000) },
+    ...(aspectNote ? { aspect_note: aspectNote } : {}),
   };
 }
 
@@ -1143,12 +1143,11 @@ const imageOutputExample = (model) => ({ created: 1750000000, model, data: [{ b6
 // The two video routes' length and sound inputs, price and quote, one copy.
 const usdLabel = (usd) => `$${usd.toFixed(4).replace(/0{1,2}$/, "")}`;
 function videoOptionsSentence() {
-  const veo = VIDEO_LINKS[0].durations.filter((d) => VIDEOS_SECONDS.includes(d));
-  return `Set seconds to a whole number from ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} (default ${VIDEOS_DURATION_SECONDS}) and audio to true for sound (default false). The price is per second of clip: ${usdLabel(VIDEOS_SILENT_PER_SECOND_USD)} silent, ${usdLabel(VIDEOS_AUDIO_PER_SECOND_USD)} with sound, so the default ${VIDEOS_DURATION_SECONDS}-second silent clip is ${usdLabel(videoPriceUsd())} and a ${VIDEOS_MAX_SECONDS}-second clip with sound is ${usdLabel(videoPriceUsd(VIDEOS_MAX_SECONDS, true))}, quoted in the 402 before you pay. Veo makes ${veo.slice(0, -1).join(", ")} and ${veo[veo.length - 1]} seconds; Grok makes every length, so another length has no failover.`;
+  return `Set seconds (${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS}, default ${VIDEOS_DURATION_SECONDS}) and audio (default false); the price is per second, ${usdLabel(VIDEOS_SILENT_PER_SECOND_USD)} silent or ${usdLabel(VIDEOS_AUDIO_PER_SECOND_USD)} with sound, quoted in the 402 before you pay.`;
 }
 function videoOptionProperties() {
   return {
-    seconds: { type: "integer", minimum: VIDEOS_MIN_SECONDS, maximum: VIDEOS_MAX_SECONDS, description: `Length of the clip in seconds, ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} (default ${VIDEOS_DURATION_SECONDS}); priced per second. "duration" is read the same way` },
+    seconds: { type: "integer", minimum: VIDEOS_MIN_SECONDS, maximum: VIDEOS_MAX_SECONDS, description: `Length of the clip in seconds, ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} (default ${VIDEOS_DURATION_SECONDS}); priced per second. Veo makes ${VIDEO_LINKS[0].durations.join(", ")}; another length comes from the second model alone, with no failover. "duration" is read the same way` },
     audio: { type: "boolean", description: `true for a clip with sound (speech, effects, music from the prompt), priced at the sound rate; false or unset for a silent clip. "generate_audio" is read the same way` },
   };
 }
@@ -1233,7 +1232,7 @@ export const IMAGES_FAST_TOOLS = [
     // The default clip, quoted at the list price; the keep-alive buys it.
     fromInput: { prompt: "A paper boat drifting down a rain-soaked gutter, close up, cinematic", aspect_ratio: "16:9" },
     description:
-      `Text-to-video over x402 - one 720p clip (MP4, inline base64) of ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} seconds, silent or with sound, served by Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover. ${videoOptionsSentence()} Choose aspect_ratio 16:9 (default) or 9:16; resolution is fixed. The call returns when the clip is ready (about 40 seconds measured for the default clip, up to 4 minutes). A failed or timed-out generation is not charged on x402 (a clip the provider's content filter may have stopped answers 422 with reason content_filtered), and a wallet payer whose request timed out can send it again unchanged to collect the same clip.`,
+      `Text-to-video over x402: one 720p MP4 clip (inline base64) of ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} seconds, silent or with sound, from Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover. ${videoOptionsSentence()} aspect_ratio is 16:9 (default) or 9:16; 1:1, 4:3, 3:4, 3:2 and 2:3 come from the second model alone. The call returns when the clip is ready, up to 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
     tags: ["video-generation", "video", "videos", "text-to-video", "generate", "generate-video", "create-video", "clip", "animation", "veo", "grok", "audio", "sound", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -1241,7 +1240,7 @@ export const IMAGES_FAST_TOOLS = [
       inputSchema: {
         properties: {
           prompt: { type: "string", maxLength: VIDEOS_MAX_PROMPT_CHARS, description: `Text description of the clip (up to ${VIDEOS_MAX_PROMPT_CHARS.toLocaleString()} chars). With audio, describe the sound too: dialogue, effects, music` },
-          aspect_ratio: { type: "string", enum: VIDEOS_ASPECT_RATIOS, description: "16:9 (default, 1280x720) or 9:16 (720x1280)" },
+          aspect_ratio: { type: "string", enum: VIDEOS_ASPECT_RATIOS, description: "16:9 (default, 1280x720) or 9:16 (720x1280); 1:1, 4:3, 3:4, 3:2 and 2:3 are made by the second model alone" },
           ...videoOptionProperties(),
         },
         required: ["prompt"],
@@ -1261,7 +1260,7 @@ export const IMAGES_FAST_TOOLS = [
     fromInput: { prompt: "The red square slowly rises and spins as the camera pushes in", image: EDIT_EXAMPLE_IMAGE },
     modelBacked: true,
     description:
-      `Animate a still picture (model-backed) over x402 - send a PNG or JPEG as base64, a data: URL or an https URL (up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} px a side or more) with a motion prompt, and get back one 720p clip (MP4, inline base64) of ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} seconds that opens on your picture, silent or with sound, served by Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover. ${videoOptionsSentence()} aspect_ratio 16:9 or 9:16 follows the picture unless you set it; resolution is fixed. The call returns when the clip is ready (up to 4 minutes). A failed or timed-out generation is not charged on x402 (a request the provider's content filter stops answers 422 with reason content_filtered), and a wallet payer whose request timed out can send it again unchanged to collect the same clip.`,
+      `Animate a still picture (model-backed) over x402: send a PNG or JPEG (an https URL, base64 or a data: URL; up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} px a side or more) with a motion prompt, and get one 720p MP4 clip (inline base64) that opens on it, ${VIDEOS_MIN_SECONDS} to ${VIDEOS_MAX_SECONDS} seconds, silent or with sound, from Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover. ${videoOptionsSentence()} The clip keeps the picture's shape, or the nearest one made (named in aspect_note). Returns when the clip is ready, up to 4 minutes. A failed or timed-out generation is not charged on x402 (a filtered one answers 422 with reason content_filtered), and a wallet payer whose request timed out can resend it unchanged to collect the same clip.`,
     tags: ["image-to-video", "animate", "animate-image", "photo-to-video", "video-generation", "video", "clip", "animation", "veo", "grok", "audio", "sound", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -1269,8 +1268,8 @@ export const IMAGES_FAST_TOOLS = [
       inputSchema: {
         properties: {
           prompt: { type: "string", maxLength: VIDEOS_MAX_PROMPT_CHARS, description: `The motion to add: what moves, how, and how the camera moves (up to ${VIDEOS_MAX_PROMPT_CHARS.toLocaleString()} chars). With audio, describe the sound too` },
-          image: { type: "string", description: `The picture that opens the clip: base64, a data: URL or an https URL. PNG or JPEG, up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} to ${ANIMATE_MAX_SIDE.toLocaleString()} px a side` },
-          aspect_ratio: { type: "string", enum: VIDEOS_ASPECT_RATIOS, description: "16:9 (1280x720) or 9:16 (720x1280); unset, a taller picture gets 9:16 and any other 16:9" },
+          image: { type: "string", description: `The picture that opens the clip: an https URL (fastest from a chat app, and the original size), base64 or a data: URL. PNG or JPEG, up to ${ANIMATE_MAX_IMAGE_BYTES / 1048576} MB, ${ANIMATE_MIN_SIDE} to ${ANIMATE_MAX_SIDE.toLocaleString()} px a side` },
+          aspect_ratio: { type: "string", enum: VIDEOS_ASPECT_RATIOS, description: "16:9 (1280x720) or 9:16 (720x1280); 1:1, 4:3, 3:4, 3:2 and 2:3 are made by the second model alone. Unset, the clip keeps the picture's shape, or takes the nearest one that can be made and says so in aspect_note" },
           ...videoOptionProperties(),
         },
         required: ["prompt", "image"],
