@@ -871,7 +871,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `refuse` also answers them 402 `invalid_svm_payment_structure`. Whatever the bytes do not decide passes to the
   facilitator (unparsed, a program it does not know, as a smart wallet's, a lookup table, an overpayment). Counts:
   `svmStructure` on `/__operator/perf.json`; `disagreed` (named here, verified there) must read 0 over real traffic
-  before `refuse` is set. A rule added to it needs a shape in `scripts/test-svm-structure-check.js` that the
+  before `refuse` is set. The public `alert` word reads `disagreed` while a disagreement sits inside the last
+  `SVM_DISAGREE_WINDOW_MS` (24 hours), then ok again; the operator counts keep the process totals. A rule added to it needs a shape in `scripts/test-svm-structure-check.js` that the
   reference facilitator judges the same way.
 - **Solana funding refusals:** `src/svm-funding-refusal.js` words a Solana verify refused for no USDC
   account or too little USDC (`retry: fund-wallet`, Retry-After `SVM_FUNDING_RETRY_AFTER_S`, default 300)

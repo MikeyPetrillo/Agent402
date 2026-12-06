@@ -16,7 +16,7 @@
 //      a payment the check named verified (the pagers read it).
 import "./lib/offline-stores.js";
 import { createServer } from "node:http";
-import { svmStructureProblem, svmStructureMode, svmStructureHint, registerSvmStructureCheck, svmStructureStatus, svmStructureWord, SVM_STRUCTURE_REASON } from "../src/svm-structure-check.js";
+import { svmStructureProblem, svmStructureMode, svmStructureHint, registerSvmStructureCheck, svmStructureStatus, svmStructureWord, SVM_STRUCTURE_REASON, SVM_DISAGREE_WINDOW_MS } from "../src/svm-structure-check.js";
 import { REJECTION_REASONS } from "../src/payment-reject.js";
 import { bootPaidWires, SOL } from "./lib/paid-wires-rig.js";
 import { ExactSvmScheme as Client } from "@x402/svm/exact/client";
@@ -173,6 +173,24 @@ for (const [want, name, ixs, opt] of bad) {
   await watch.after[0]({ paymentPayload, requirements: accept, result: { isValid: true } });
   ok(svmStructureStatus().disagreed === was + 1 && /keep SVM_STRUCTURE_CHECK at observe/.test(lines[0]) && !lines[0].includes(buyer.address), "observe: a payment it named that verifies is counted and logged, with no wallet");
   ok(svmStructureWord().alert === "disagreed" && svmStructureWord({ full: true }).disagreed === was + 1, "and the alert word reads disagreed, the count for the operator");
+}
+{ // The alert is a rolling window: it clears after a quiet SVM_DISAGREE_WINDOW_MS with no restart.
+  let t = Date.now() + 30 * SVM_DISAGREE_WINDOW_MS; // past anything counted above
+  const clock = () => t;
+  ok(svmStructureWord({ now: t }).alert === "ok", "window: with no disagreement inside it the alert reads ok");
+  const server = { before: [], after: [], onBeforeVerify: (f) => server.before.push(f), onAfterVerify: (f) => server.after.push(f) };
+  registerSvmStructureCheck(server, { mode: "observe", log: { warn() {} }, now: clock });
+  const pp = { payload: { transaction: await wire([limit, price, memo]) } };
+  await server.before[0]({ paymentPayload: pp, requirements: accept });
+  const total = svmStructureStatus().disagreed;
+  await server.after[0]({ paymentPayload: pp, requirements: accept, result: { isValid: true } });
+  ok(svmStructureWord({ now: t }).alert === "disagreed" && svmStructureWord({ full: true, now: t }).disagreedInWindow === 1, "window: a disagreement fires the alert");
+  t += SVM_DISAGREE_WINDOW_MS - 1000;
+  ok(svmStructureWord({ now: t }).alert === "disagreed", "window: it stays while the disagreement is inside the window");
+  t += 2000;
+  const after = svmStructureWord({ full: true, now: t });
+  ok(after.alert === "ok" && after.disagreedInWindow === 0, "window: a quiet window returns it to ok without a restart");
+  ok(after.disagreed === total + 1 && after.windowHours === 24, "window: the operator keeps the process total and the window's length");
 }
 
 // ---- 3. a paid server ----
