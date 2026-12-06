@@ -6,7 +6,8 @@ import { OFFER_SWEEP_FIRST_MS, OFFER_SWEEP_INTERVAL_MS } from "./mpp-subscriptio
 import { READBACK_FIRST_MS, READBACK_INTERVAL_MS, READBACK_PENDING_INTERVAL_MS } from "./card-refund-readback.js";
 import { DEFAULT_WITHHELD_USER_AGENT_PREFIXES, mppOfferGateEnabled } from "./mpp-offer-gate.js";
 import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
-import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn, creditsPromoCodesOn } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn, creditsPromoCodesOn, creditsPersonalAllOn } from "./credits-sales.js";
+import { awsListingNamed } from "./aws-presence.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
@@ -79,6 +80,41 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the feed show it only while that function reads true (CHANGELOG.md scopes
 // the same item to a server that sets the switch).
 const ENTRIES = [
+  {
+    date: "2026-12-06",
+    title: "AWS Marketplace on the site",
+    shownWhen: awsListingNamed,
+    items: [
+      "Site: A server that sets `AWS_MARKETPLACE_LISTING_URL` (with its /aws gate on) indexes the /aws/start setup guide, opens it with a link to the AWS Marketplace listing, and links it from /how-to-pay, /pricing, /integrations, the homepage, the Docs menu, /llms.txt, /openapi.json and payment.info.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Personal use beyond the US",
+    shownWhen: creditsPersonalAllOn,
+    items: [
+      "Payments: On a server that sets `CREDITS_PERSONAL_ALL=on` beside `CREDITS_PERSONAL_US=on`, buyers anywhere outside sanctioned regions can buy credits for personal use, with any sales tax, VAT or GST included in the price at checkout.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Personal use paid without a card",
+    shownWhen: creditsPersonalUsOn,
+    items: [
+      "Payments: On a server that sets `CREDITS_PERSONAL_US=on`, a personal-use buyer in the US is identified by a US billing address and a US location at checkout, so a stablecoin or fully discounted purchase is never refused for having no card.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Less data, kept for less time",
+    items: [
+      "Site: Card checkouts ask only for your billing country and, where tax needs it, your postal code, never a street address; report failure counts are deleted after 24 hours, and a canceled monitor's email is deleted.",
+      "Site: Purchase records follow the retention /privacy states: credits key records are reduced three years after last use and deleted at seven, card report records are deleted at seven years, and stored email and card values are keyed hashes.",
+      "Site: The transactions page counts AWS Marketplace sales in its headline payment count and revenue total, and names their share once there is one.",
+      "Payments: A Solana payment refused for the layout of its transaction gets a 402 with the `svm-transaction-layout` reason, naming the instruction to change and the layout the exact scheme takes.",
+      "Operations: A Solana board batch waits for every transaction read in it, so a read that keeps failing is skipped at its limit even when another read fails the same scan.",
+    ],
+  },
   {
     date: "2026-12-06",
     title: "The sign-in connector in a browser",

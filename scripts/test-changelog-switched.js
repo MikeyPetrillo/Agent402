@@ -324,5 +324,16 @@ const mdItemAt = (needle) => {
 // Control: an entry with no switch is always shown.
 ok(CHANGELOG_ENTRIES.some((e) => !e.shownWhen) && changelogPage("https://example.test").includes(CHANGELOG_ENTRIES.find((e) => !e.shownWhen).title.replace(/&/g, "&amp;").replace(/'/g, "&#39;").slice(0, 20)), "control: an entry without a switch renders");
 
+{
+  const { awsListingNamed } = await import("../src/aws-presence.js");
+  // The listing's entry points are switched by AWS_MARKETPLACE_LISTING_URL: an
+  // entry that names the listing switch is shown only while it is set. Older
+  // entries that name the long-standing /aws/start page are not about the listing.
+  const entries = CHANGELOG_ENTRIES.filter((e) => e.items.some((i) => i.includes("AWS_MARKETPLACE_LISTING_URL")));
+  ok(entries.length > 0 && entries.every((e) => e.shownWhen === awsListingNamed), `every entry that names the listing switch is shown only while the listing is named (${entries.length})`);
+  const off = changelogPage("https://example.test") + changelogRss("https://example.test");
+  ok(!off.includes("AWS_MARKETPLACE_LISTING_URL") && !off.includes("link to the AWS Marketplace listing"), "listing not named (gate off in this process): /changelog and /changelog.xml do not offer the listing");
+  ok(readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").includes("`AWS_MARKETPLACE_LISTING_URL`"), "the CHANGELOG.md item names AWS_MARKETPLACE_LISTING_URL");
+}
 console.log(`\ntest-changelog-switched: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -9,6 +9,46 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.27.1 - 2026-12-06
 
+### 2026-12-06 (AWS Marketplace on the site)
+Site:
+- A server that sets `AWS_MARKETPLACE_LISTING_URL` (with its /aws gate on)
+  indexes the /aws/start setup guide, opens it with a link to the AWS
+  Marketplace listing, and links it from /how-to-pay, /pricing, /integrations,
+  the homepage, the Docs menu, /llms.txt, /openapi.json and payment.info.
+
+### 2026-12-06 (Personal use beyond the US)
+Payments:
+- On a server that sets `CREDITS_PERSONAL_ALL=on` beside
+  `CREDITS_PERSONAL_US=on`, buyers anywhere outside sanctioned regions can buy
+  credits for personal use, with any sales tax, VAT or GST included in the
+  price at checkout.
+
+### 2026-12-06 (Personal use paid without a card)
+Payments:
+- On a server that sets `CREDITS_PERSONAL_US=on`, a personal-use buyer in the
+  US is identified by a US billing address and a US location at checkout, so a
+  stablecoin or fully discounted purchase is never refused for having no card.
+
+### 2026-12-06 (Less data, kept for less time)
+Site:
+- Card checkouts ask only for your billing country and, where tax needs it,
+  your postal code, never a street address; report failure counts are deleted
+  after 24 hours, and a canceled monitor's email is deleted.
+- Purchase records follow the retention /privacy states: credits key records
+  are reduced three years after last use and deleted at seven, card report
+  records are deleted at seven years, and stored email and card values are
+  keyed hashes.
+- The transactions page counts AWS Marketplace sales in its headline payment
+  count and revenue total, and names their share once there is one.
+Payments:
+- A Solana payment refused for the layout of its transaction gets a 402 with
+  the `svm-transaction-layout` reason, naming the instruction to change and
+  the layout the exact scheme takes.
+Operations:
+- A Solana board batch waits for every transaction read in it, so a read that
+  keeps failing is skipped at its limit even when another read fails the same
+  scan.
+
 ### 2026-12-06 (The sign-in connector in a browser)
 MCP:
 - On a server that sets `MCP_OAUTH=on`, a browser that opens `/mcp/credits` is
