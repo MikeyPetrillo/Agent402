@@ -752,6 +752,7 @@
     "PENDING_SETTLE_MAX_INFLIGHT": "Pending settle maximum inflight.",
     "PENDING_SETTLE_POLL_MS": "Pending settle poll, in milliseconds.",
     "PENDING_SETTLE_RECEIPT_WAIT_MS": "Pending settle receipt wait, in milliseconds.",
+    "PERSIST_ONLY_CHANGED": "off rebuilds every seller origin on each index persist; unset, a persist with the state database and no cache file rebuilds only the origins written since their row.",
     "PORT": "TCP port the server listens on (0 asks the kernel for a free one; the bound port is printed in the listening line).",
     "POSTHOG_AI_EVENTS": "PostHog model-call analytics events ($ai_generation); off unless set to on (with POSTHOG_API_KEY). The privacy page describes them only while on.",
     "POSTHOG_AI_HOURLY_MAX": "Most PostHog model-call events sent per hour.",

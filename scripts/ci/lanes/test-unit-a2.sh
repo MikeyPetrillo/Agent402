@@ -157,6 +157,8 @@ t node scripts/test-x402-index-pg.js
 t node scripts/test-index-replicas-pg.js
 # Two copies of one revision written in either order converge on one copy in both containers and the row.
 t node scripts/test-index-equal-rev-pg.js
+# The persist rebuilds only the origins written since their row (quotes in place, a re-price, a gone route, a removal, a new tool, a quote landing during a persist); a full persist then changes nothing (REAL postgres)
+t node scripts/test-index-persist-changed-pg.js
 # The index's save and pull yield on time at production scale (5,800 origins, 198k tools).
 t node scripts/test-index-persist-slices-pg.js
 # A row of tens of megabytes is written and warm-started under a statement limit it outlasts (the one-row fallback)
