@@ -10151,8 +10151,15 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
       // build that reads files alone warm-starts from a current one. A file
       // error is logged, never the verdict.
       const stored = await persistIndexCacheToStateDb(entries, lines, hashes);
-      // A rebuilt origin whose row this save did not record stays marked.
-      if (onlyChanged) { marksHeld = false; for (let i = 0; i < entries.length; i++) if (lines[i] !== null && pgOriginHashes.get(entries[i][0]) !== hashes[i]) persistDirty.origins.add(entries[i][0]); }
+      // A save that failed gives back every mark it took (an origin whose row
+      // it was to delete is in no entry, so only the taken set names it); a
+      // save that finished keeps marked each rebuilt origin whose row it did
+      // not record (a parted save that failed).
+      if (onlyChanged) {
+        marksHeld = false;
+        if (!stored) giveBackMarks(taken);
+        for (let i = 0; i < entries.length; i++) if (lines[i] !== null && pgOriginHashes.get(entries[i][0]) !== hashes[i]) persistDirty.origins.add(entries[i][0]);
+      }
       if (existsSync(dirname(ndFile))) await writeFiles().catch((e) => console.warn(`[x402-index] cache write-through failed: ${String(e?.message || e).slice(0, 120)}`));
       return stored;
     }

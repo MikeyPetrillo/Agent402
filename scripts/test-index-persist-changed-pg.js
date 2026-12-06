@@ -19,7 +19,9 @@
 // in-place writes a missed mark would leave behind: at least one of them must
 // be a copy the full persist would write.
 // Each persist after the first rebuilds only the origins those writes touched
-// (counted from its log line).
+// (counted from its log line). A save the database refuses (an upsert of a
+// changed origin, the DELETE of an origin that no longer persists) gives its
+// marks back, and the next save writes what it could not.
 //   STATE_DATABASE_URL=postgres://... node scripts/test-index-persist-changed-pg.js
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import "./lib/guard-dns-offline.js"; // the probe's name checks answer from this process
@@ -131,6 +133,38 @@ try {
   await idx.persistIndexCacheAsync();
   ok(rebuiltBy(logged.at(-1)) === during.length, `the next persist rebuilds the origins whose quotes landed (${rebuiltBy(logged.at(-1))})`);
   await sameAsFullPersist("after quotes that landed during a persist");
+
+  // A save that fails gives its marks back. A trigger refuses, once, either
+  // the upsert of one changed origin or the DELETE of an origin whose entry
+  // no longer persists (its crawl failed with nothing to hold).
+  const S = sdb.stateDbSchema();
+  await sdb.stateQuery(`CREATE TABLE IF NOT EXISTS ${S}.inject (kind text primary key, id text)`);
+  await sdb.stateQuery(`CREATE OR REPLACE FUNCTION ${S}.inj() RETURNS trigger AS $$ BEGIN
+     IF TG_OP = 'DELETE' AND EXISTS (SELECT 1 FROM ${S}.inject WHERE kind = 'del') THEN RAISE EXCEPTION 'injected delete failure'; END IF;
+     IF TG_OP <> 'DELETE' AND EXISTS (SELECT 1 FROM ${S}.inject WHERE kind = 'up' AND id = NEW.id) THEN RAISE EXCEPTION 'injected upsert failure'; END IF;
+     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+  await sdb.stateQuery(`CREATE TRIGGER inj BEFORE INSERT OR UPDATE OR DELETE ON ${S}.records FOR EACH ROW WHEN (pg_trigger_depth() = 0) EXECUTE FUNCTION ${S}.inj()`);
+  const rowOf = async (o) => (await table()).get(o);
+  // The refused upsert: Z's new tool is written by the next save.
+  const Z = origins[30];
+  const zWas = await rowOf(Z);
+  cache.set(Z, { ...cache.get(Z), tools: [...cache.get(Z).tools, row(Z, 7)], fetchedAt: Date.now() });
+  await sdb.stateQuery(`INSERT INTO ${S}.inject VALUES ('up', $1)`, [Z]);
+  const refused = await idx.persistIndexCacheAsync();
+  ok(refused === false && (await rowOf(Z)) === zWas, `control: the save with Z's upsert refused failed and Z's row stands (returned ${refused})`);
+  await sdb.stateQuery(`DELETE FROM ${S}.inject`);
+  await idx.persistIndexCacheAsync();
+  ok(/\/api\/t7/.test(await rowOf(Z)), "after a refused upsert the next save writes the origin's change");
+  // The failed DELETE: X's entry stops persisting (no tools, a failed crawl).
+  const X = origins[31];
+  cache.set(X, { ...cache.get(X), tools: [], error: "HTTP 500", fetchedAt: Date.now() });
+  await sdb.stateQuery(`INSERT INTO ${S}.inject VALUES ('del', null)`);
+  const failed = await idx.persistIndexCacheAsync();
+  ok(failed === false && (await table()).has(X), `control: the save with the DELETE refused failed and X's row stands (returned ${failed})`);
+  await sdb.stateQuery(`DELETE FROM ${S}.inject`);
+  await idx.persistIndexCacheAsync();
+  ok(!(await table()).has(X), "after a failed DELETE the next save deletes the row of the origin that no longer persists");
+  await sameAsFullPersist("after a refused upsert and a failed delete");
 } catch (e) {
   fail++; console.error(`FAIL - ${e?.stack || e}`);
 } finally {
