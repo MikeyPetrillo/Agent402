@@ -141,7 +141,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (163 scripts, one process each)
+# @step 3: Offline suites (164 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -218,6 +218,8 @@ t node scripts/test-crawl-own-limits.js
 t node scripts/test-quote-weekly.js
 # One route gets one unpaid price read per interval whatever makes it due, one retry after no answer, one passing paywall check; a week of crawls on a fake clock (offline)
 t node scripts/test-route-probe-interval.js
+# The crawl cycle with its persist and the hourly registry discovery take turns and never overlap; cadences unchanged, three days on a fake clock (offline)
+t node scripts/test-index-work-turns.js
 # An origin whose documents moved to another seller is counted on its own day; the seller they land on keeps its day and its crawl (offline)
 t node scripts/test-crawl-redirect-budget.js
 # 300 origins behind one landing host are read in turn, oldest read first, one after another; a held crawl casts no tally vote and its turn reads landing (offline)
