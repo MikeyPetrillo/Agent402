@@ -331,7 +331,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (52 scripts, one process each)
+# @step 6: Offline suites (53 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
@@ -428,3 +428,5 @@ t node scripts/test-html-pool.js
 t node scripts/test-pool-fairness.js
 # Live data carries the time it was read: every listed live tool publishes and answers fetchedAt, kept data keeps its original read time with an Age header, a deterministic tool answers none
 t node scripts/test-live-read-time.js
+# A kit that keeps reads under a TTL reports them with noteSourceRead (or is exempt with the reason its cache holds no answer data)
+t node scripts/test-read-time-kit-caches.js
