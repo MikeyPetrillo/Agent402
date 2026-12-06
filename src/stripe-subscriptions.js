@@ -613,6 +613,23 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
           }
           break;
         }
+        // A delayed payment method (a bank debit, a stablecoin) completes the
+        // checkout unpaid (payment_status "unpaid"), so the claim above issued
+        // nothing; this event says the payment landed. The payment session takes
+        // the same claim (it reads the session again and issues once, under the
+        // same checks and booking). A subscription's first payment is booked by
+        // its invoice.paid, so only payment sessions are handed on here.
+        case "checkout.session.async_payment_succeeded": {
+          const s = event.data.object;
+          if (s?.mode === "payment" && typeof onPaymentSession === "function") { try { await onPaymentSession(s); } catch (e) { if (e?.retryEvent) stored = false; /* decided on a later delivery; any other failure never fails the webhook */ } }
+          break;
+        }
+        // The delayed payment failed: nothing was issued and nothing is.
+        case "checkout.session.async_payment_failed": {
+          const s = event.data.object;
+          console.warn(`[stripe] delayed checkout payment failed (${String(s?.mode || "unknown").slice(0, 16)}); nothing issued`);
+          break;
+        }
         case "customer.subscription.created":
         case "customer.subscription.updated": {
           const sub = event.data.object;

@@ -127,6 +127,18 @@ ok(threw?.statusCode === 503 && refunds.length === 3, "a card that cannot be rea
   ok((await deliver("evt_1", "cs_down")) === "ok" && (await cr.claim("cs_down")).status === "claimed", "...and that delivery issues the key");
   fails = new Error("any other failure");
   ok((await deliver("evt_2", "cs_us")) === "ok", "control: any other hook failure is acknowledged, as before");
+  fails = null;
+  // A delayed payment (a stablecoin, a bank debit): the checkout completes
+  // unpaid, and the key is issued when the payment lands, once.
+  const send = (id, type, s) => subs.handleWebhook(JSON.stringify({ id, type, created: 1, data: { object: sessions[s] } }), "sig").then(() => "ok", (e) => e.statusCode);
+  paid("cs_async"); sessions.cs_async.payment_status = "unpaid";
+  const before = loads.length;
+  ok((await send("evt_a1", "checkout.session.completed", "cs_async")) === "ok" && loads.length === before && (await cr.claim("cs_async")).status === "unpaid", "a checkout completed unpaid issues nothing");
+  sessions.cs_async.payment_status = "paid";
+  ok((await send("evt_a2", "checkout.session.async_payment_succeeded", "cs_async")) === "ok" && loads.length === before + 1, "the delayed payment's success issues the key");
+  ok((await send("evt_a2", "checkout.session.async_payment_succeeded", "cs_async")) === "ok" && (await send("evt_a3", "checkout.session.async_payment_succeeded", "cs_async")) === "ok" && (await send("evt_a4", "checkout.session.completed", "cs_async")) === "ok" && loads.length === before + 1 && (await cr.claim("cs_async")).status === "claimed", "...once: a replay or a later delivery issues no second key");
+  paid("cs_async_fail"); sessions.cs_async_fail.payment_status = "unpaid";
+  ok((await send("evt_f1", "checkout.session.completed", "cs_async_fail")) === "ok" && (await send("evt_f2", "checkout.session.async_payment_failed", "cs_async_fail")) === "ok" && loads.length === before + 1 && (await cr.claim("cs_async_fail")).status === "unpaid", "a delayed payment that failed issues nothing");
 }
 
 // ---- top-ups keep the use the key was bought for ----------------------------------
