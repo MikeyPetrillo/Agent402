@@ -309,12 +309,26 @@ const fetchedOff = () => fetched.filter((h) => new URL(h).origin !== SITE);
   }
   const before = rows().length;
   // (3) Nothing paid, nothing owed: an unsettled payment, a final that is not a 200, an unproven receipt.
-  for (const [label, okFlag, res] of [["an unsettled payment", false, mkRes()], ["a final that is not a 200", true, mkRes({ status: 502 })], ["a receipt that does not prove a charge", true, mkRes({ success: false })], ["a receipt with no transaction", true, mkRes({ tx: "" })]]) {
+  for (const [label, okFlag, res] of [["an unsettled payment", false, mkRes()], ["a final that is not a 200", true, mkRes({ status: 502 })], ["a receipt that does not prove a charge", true, mkRes({ success: false })], ["a settled final with no receipt at all", true, { statusCode: 200, getHeader: () => undefined }]]) {
     const q = mkReq({ quote: 100 * PER_PAGE_USD });
     await tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, q);
     settle(q, okFlag, res);
     await flush();
     ok(rows().length === before, `${label} books nothing`);
+  }
+  // (5) A settled receipt that names no transaction: the answer said owed, so
+  // it is booked on the request's own key with a note, never dropped.
+  {
+    const q = mkReq({ quote: 100 * PER_PAGE_USD });
+    q.debtKey = "crawl-no-tx-request-1";
+    const out = await tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, q);
+    settle(q, true, mkRes({ tx: "" }));
+    await flush();
+    const row = rows().find((x) => String(x.evidence || "").includes("crawl-no-tx-request-1"));
+    ok(out.pricing.refund === "owed" && !!row && Math.abs(row.priceUsd - out.pricing.owedUsd) < 1e-9 && /no transaction in the receipt/.test(row.note || "") && row.payer?.toLowerCase() === RECEIPT_PAYER, `a settled receipt with no transaction is still booked owed, on the request's key (${JSON.stringify(row || null)})`);
+    settle(q, true, mkRes({ tx: "" }));
+    await flush();
+    ok(rows().filter((x) => String(x.evidence || "").includes("crawl-no-tx-request-1")).length === 1, "and the same request's hook again books nothing more");
   }
   // (3) A call refused before the crawl arms nothing.
   {

@@ -363,10 +363,14 @@ async function run(input, req) {
       let receipt = null;
       try { receipt = JSON.parse(Buffer.from(header, "base64").toString("utf-8")); } catch { receipt = null; }
       const tx = typeof receipt?.transaction === "string" && receipt.transaction.trim() ? receipt.transaction.trim() : null;
-      if (receipt?.success !== true || !tx) { console.error(`[site-crawl-large] unread pages ($${pricing.owedUsd}) not booked: the receipt does not prove a settled charge`); return; }
+      if (receipt?.success !== true) { console.error(`[site-crawl-large] unread pages ($${pricing.owedUsd}) not booked: the receipt does not prove a settled charge`); return; }
       // The settlement's own payer (the receipt, else the signed authorization), never an address the request names.
       const payer = payerFromPaymentResponse(header) || payerFromRequest(req) || null;
-      Promise.resolve(bookOwed({ slug: "site-crawl-large", network: receipt?.network ?? null, payer, priceUsd: pricing.owedUsd, tx, httpStatus: 200, note: unreadNote(origin, charged, maxPages) }))
+      // A settled receipt that names no transaction is still owed, as the
+      // answer said: booked on the request's own key (the ledger's fallback
+      // evidence), with a note, so it reads owed until it is repaid by hand.
+      const note = tx ? unreadNote(origin, charged, maxPages) : `${unreadNote(origin, charged, maxPages)}; no transaction in the receipt`;
+      Promise.resolve(bookOwed({ slug: "site-crawl-large", network: receipt?.network ?? null, payer, priceUsd: pricing.owedUsd, tx, ...(tx ? {} : { requestId: typeof req?.debtKey === "string" ? req.debtKey : null }), httpStatus: 200, note }))
         .catch((e) => console.error(`[site-crawl-large] unread pages ($${pricing.owedUsd}) NOT booked as owed (${String(e?.message || e).slice(0, 120)}); book it by hand`));
     });
   }
@@ -413,6 +417,9 @@ export const CRAWL_LARGE_TOOLS = [
     fromInput: { url: "https://agent402.tools", maxPages: LARGE.MIN_PAGES },
     // Upto accepts come first, so a buyer that can sign one pays for the pages read.
     chargesActualSpend: true,
+    // No card offer at any page count: a card capture carries no x402 header,
+    // so the answer could neither name its charge nor book the unread pages.
+    cardOffer: false,
     description:
       `Crawl up to ${LARGE.MAX_PAGES} pages of one website, each returned as clean markdown or text with title, status and links. Sitemap first, then internal links breadth-first, on the start URL's origin only; robots.txt for Agent402Bot is honored on every fetch and redirect, and an unreadable robots.txt stops the crawl. Priced per page: ${usdText(1)} a page, quoted in the 402 for the maxPages you send (${LARGE.MIN_PAGES} to ${LARGE.MAX_PAGES}, default ${LARGE.DEFAULT_PAGES}); a page counts once it is requested, whatever it answers; an x402 upto or prepaid-credits payment is settled for the pages requested; an x402 exact payment settles the quote, and the pages it paid for and the crawl never requested are booked as a refund owed to the paying wallet (owedUsd and refundStatusUrl in the answer). Limits: depth ${LARGE.MAX_DEPTH}, ${LARGE.CONCURRENCY} concurrent fetches, ${LARGE.FETCH_MS / 1000} s per page, ${LARGE.TOTAL_MS / 1000} s and ${LARGE.TOTAL_BYTES / 1024 / 1024} MB in all, ${LARGE.MAX_CHARS} characters a page, ${Math.round(answerByteBudget() / 1048576)} MB answer. Page content is marked as untrusted.`,
     tags: ["web", "crawl", "scrape", "markdown", "pages", "site", "spider", "robots", "sitemap", "bulk"],

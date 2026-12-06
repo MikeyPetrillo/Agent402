@@ -18,7 +18,9 @@
 //     range and the formula;
 //   - no card: with the Stripe card rail mounted, tts and tts-hd at the cap
 //     carry no stripe/charge challenge, while a metered chat quote that clears
-//     the card minimum still does.
+//     the card minimum still does;
+//   - site-crawl-large (quoted, its answer names its own charge) carries no
+//     stripe/charge challenge at 500 pages, and a credits key still reaches it.
 // Offline: a stub facilitator and a stub speech upstream (the OpenRouter
 // preload), a seeded credits key in a scratch store; no payment leaves the machine.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -219,6 +221,15 @@ try {
     const r = await post("/v1/metered/chat/completions", big);
     ok(r.status === 402 && stripeChallenge(r), `control: a metered chat quote past the card minimum carries a stripe/charge challenge (${r.status})`);
   }
+
+  // 8. site-crawl-large (a quoted route whose answer names its own charge):
+  // no stripe/charge challenge at any page count, the 500-page ceiling
+  // included, while its x402 quote and a credits key still reach it.
+  const crawl500 = await post("/api/site-crawl-large", { url: "https://example.com", maxPages: 500 });
+  const crawlPr = decode402(crawl500);
+  ok(crawl500.status === 402 && !stripeChallenge(crawl500) && (crawlPr?.accepts || []).some((a) => a.network === BASE_NET), `site-crawl-large at 500 pages: an x402 quote, no stripe/charge challenge (${crawl500.status}, methods ${[...(crawl500.headers.get("www-authenticate") || "").matchAll(/method="([^"]+)"/g)].map((m) => m[1]).join(",") || "none"})`);
+  const crawlCredit = await post("/api/site-crawl-large", { url: "ftp://example.com/", maxPages: 500 }, { authorization: `Bearer ${CREDIT_KEY}` });
+  ok(crawlCredit.status === 400, `site-crawl-large: a credits key passes the gate at 500 pages (a body the handler refuses answers its own 400, not 402: ${crawlCredit.status})`);
 
   console.log(`\nPASS - ${pass} checks (tts quote, booted paid server)`);
   cleanup(); process.exit(0);
