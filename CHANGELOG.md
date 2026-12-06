@@ -9,6 +9,26 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.27.1 - 2026-12-06
 
+### 2026-12-06 (A front door for paying by card)
+Site:
+- The home page opens with what your AI can do with Agent402 and two ways to
+  pay, by card or from a wallet; tool pages, /start and /pricing offer card
+  credits while they are on sale.
+Surfaces:
+- llms.txt, /openapi.json and the connector's server description open the same
+  way, and payment.info names the card path first while credits are on sale.
+
+### 2026-12-06 (Our own test purchases)
+Site:
+- Sales paid from our own credits keys or card checkouts are booked as our own
+  traffic, so revenue figures count only outside buyers; the revenue page
+  reads "card and credits payments".
+Surfaces:
+- `GET /api/spend-statement` takes its wallet proof in
+  `X-Agent402-Statement-Wallet` and `X-Agent402-Statement-Proof`, and
+  /openapi.json describes the answers of the spend statement and the tool
+  fingerprints.
+
 ### 2026-12-06 (Adapter client floor)
 Packages:
 - The seven adapters built on agent402-client require agent402-client 0.13.0
