@@ -9,6 +9,29 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.27.1 - 2026-12-06
 
+### 2026-12-06 (Promotion codes on credits)
+Site:
+- A server that sets `CREDITS_PROMO_CODES=on` (with credits on sale) accepts a
+  promotion code at a credits checkout or top-up: the full credits are loaded,
+  and the sale, tax figures and any refund follow the amount actually paid.
+
+### 2026-12-06 (The time live data was read)
+Site:
+- Prepaid credits copy, the checkout text, the receipt email and /terms say
+  the unspent balance is refunded to the payment method that paid.
+API:
+- Live answers carry `fetchedAt`, the time their data was read from the
+  source; an answer built from data read earlier keeps that original time,
+  says `cached: true` and sends an `Age` header.
+Site:
+- /pricing names MPP only while it is offered, and a free tool's page gives
+  the free /mcp address.
+Tools:
+- The stock token daily bars tool's published example matches what the tool
+  answers, with block numbers inside their dates.
+Packages:
+- Image tools run on jimp 2.3.0.
+
 ### 2026-12-06 (A front door for paying by card)
 Site:
 - The home page opens with what your AI can do with Agent402 and two ways to

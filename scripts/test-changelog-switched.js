@@ -28,7 +28,7 @@ const changelogPage = (base) => renderedChangelogText(changelogModule, base);
 const { sttLongEnabled } = await import("../src/tools/stt-kit.js");
 
 // Each switched route and the switch function that sells it.
-const { creditsSalesEnabled, creditsConnectorOn } = await import("../src/credits-sales.js");
+const { creditsSalesEnabled, creditsConnectorOn, creditsPromoCodesOn } = await import("../src/credits-sales.js");
 const { webBotAuthEnabled } = await import("../src/web-bot-auth.js");
 const { tempoOusdShown } = await import("../src/changelog.js");
 const { upstreamKeyEnabled, upstreamKeyAnyTool, UPSTREAM_KEY_TOOLS } = await import("../src/upstream-key.js");
@@ -50,6 +50,7 @@ const SWITCHED = [
   { route: "six-digit code emailed to you", env: "CREDITS_SALES", on: "on", fn: creditsSalesEnabled, offs: [undefined, "", "off", "no"] },
   // The credits spend view, sold with credits.
   { route: "/credits/spend", env: "CREDITS_SALES", on: "on", fn: creditsSalesEnabled, offs: [undefined, "", "off", "no"] },
+  { route: "CREDITS_PROMO_CODES", env: "CREDITS_PROMO_CODES", on: "on", fn: creditsPromoCodesOn, also: { CREDITS_SALES: "on" } },
 ];
 
 for (const s of SWITCHED) {

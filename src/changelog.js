@@ -6,7 +6,7 @@ import { OFFER_SWEEP_FIRST_MS, OFFER_SWEEP_INTERVAL_MS } from "./mpp-subscriptio
 import { READBACK_FIRST_MS, READBACK_INTERVAL_MS, READBACK_PENDING_INTERVAL_MS } from "./card-refund-readback.js";
 import { DEFAULT_WITHHELD_USER_AGENT_PREFIXES, mppOfferGateEnabled } from "./mpp-offer-gate.js";
 import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
-import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn, creditsPromoCodesOn } from "./credits-sales.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
@@ -79,6 +79,25 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the feed show it only while that function reads true (CHANGELOG.md scopes
 // the same item to a server that sets the switch).
 const ENTRIES = [
+  {
+    date: "2026-12-06",
+    title: "Promotion codes on credits",
+    shownWhen: creditsPromoCodesOn,
+    items: [
+      "Site: A server that sets `CREDITS_PROMO_CODES=on` (with credits on sale) accepts a promotion code at a credits checkout or top-up: the full credits are loaded, and the sale, tax figures and any refund follow the amount actually paid.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "The time live data was read",
+    items: [
+      "Site: Prepaid credits copy, the checkout text, the receipt email and /terms say the unspent balance is refunded to the payment method that paid.",
+      "API: Live answers carry `fetchedAt`, the time their data was read from the source; an answer built from data read earlier keeps that original time, says `cached: true` and sends an `Age` header.",
+      "Site: /pricing names MPP only while it is offered, and a free tool's page gives the free /mcp address.",
+      "Tools: The stock token daily bars tool's published example matches what the tool answers, with block numbers inside their dates.",
+      "Packages: Image tools run on jimp 2.3.0.",
+    ],
+  },
   {
     date: "2026-12-06",
     title: "A front door for paying by card",
