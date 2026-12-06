@@ -26,6 +26,7 @@ import { basename, join } from "node:path";
 import { railOf } from "./payment-rail.js";
 import { importOnce, records, stateDbEnabled, stateDbSchema, stateQuery, trackStoreReady, withStateTx } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
+import { responseOn } from "./response-events.js";
 
 // Counts in a rollup that are a size or a high-water mark, not a sum: two
 // containers' values merge by the larger one. Every other number adds.
@@ -467,7 +468,7 @@ export function trafficMiddleware(store, { payerOf = () => null, log = console.l
   }, DEFAULTS.persistMs);
   timer.unref?.();
   return (req, res, next) => {
-    res.on("finish", () => {
+    responseOn(res, "finish", () => {
       try {
         const hadPayment = !!(req.headers["payment-signature"] || req.headers["x-payment"] || /^(Payment|Bearer a402_)/i.test(String(req.headers.authorization || "")));
         const hadPow = !!req.headers["x-pow-solution"];

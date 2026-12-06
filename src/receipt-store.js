@@ -56,6 +56,7 @@ import { stateDbEnabled, stateDbSchema, stateQuery, withSchemaLock, leased } fro
 import { normalizePayerAddress } from "./payer.js";
 import { enableWal } from "./sqlite-wal.js";
 import { signPostQuantum, RECEIPT_PQ_MAX_CHARS } from "./receipt-post-quantum.js";
+import { responseOnce } from "./response-events.js";
 
 const DAY_MS = 86_400_000;
 const intEnv = (name, dflt, lo, hi) => {
@@ -251,16 +252,14 @@ export function storeIssuedReceipt(jws, record) {
  * "finish" for a response whose connection closed first, so a receipt its
  * buyer never received is not kept. A receipt the store would not keep (a
  * rail no audit report reads, a payer that is not an EVM wallet) adds no
- * listener. A kept one raises the response's listener bound by its own one,
- * so a response that already carries Node's default ten does not log a
- * listener-leak warning per paid answer. Never throws.
+ * listener. A kept one registers through the response's shared finish
+ * listener (src/response-events.js), so it adds no listener of its own and
+ * Node's listener bound is never raised. Never throws.
  */
 export function keepReceiptOnFinalOk(jws, record, _req, res, keep = storeIssuedReceipt) {
   try {
     if (!issuedReceiptRow(jws, record)) { counters.skipped++; return; }
-    const bound = res.getMaxListeners?.();
-    if (Number.isFinite(bound) && bound > 0) res.setMaxListeners(bound + 1);
-    res.once("finish", () => { try { if (res.statusCode === 200) keep(jws, record); } catch { /* bookkeeping only */ } });
+    responseOnce(res, "finish", () => { try { if (res.statusCode === 200) keep(jws, record); } catch { /* bookkeeping only */ } });
   } catch { /* never break the answer */ }
 }
 /** Resolves once every queued write has been tried (at once with the file). */
@@ -362,9 +361,7 @@ export function storeStreamedReceipt(key, jws, record, now = Date.now()) {
  */
 export function keepStreamedReceiptOnFinalOk(key, jws, record, _req, res, keep = storeStreamedReceipt) {
   try {
-    const bound = res.getMaxListeners?.();
-    if (Number.isFinite(bound) && bound > 0) res.setMaxListeners(bound + 1);
-    res.once("finish", () => { try { if (res.statusCode === 200) keep(key, jws, record); } catch { /* bookkeeping only */ } });
+    responseOnce(res, "finish", () => { try { if (res.statusCode === 200) keep(key, jws, record); } catch { /* bookkeeping only */ } });
   } catch { /* never break the answer */ }
 }
 /** The receipt kept under `key`, or null (unknown, aged out, or not a key). */

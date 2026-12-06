@@ -228,6 +228,7 @@ export function noteEvent(rec, ev, at = Date.now()) {
 // low-balance notice is sent once each time a charge takes the balance
 // across it (src/credits-figures.js, which the copy stating it reads).
 import { LOW_BALANCE_MICRO, REVEAL_KEEP_MS } from "./credits-figures.js";
+import { responseOn } from "./response-events.js";
 export { REVEAL_KEEP_MS };
 // How often expired reveals are deleted even when nothing reads them. A
 // sealed key lapses one interval before REVEAL_KEEP_MS, so the sweep has
@@ -2666,7 +2667,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         if (res.statusCode === 200 && !cacheHit) settleHold(Number.isFinite(metered) && metered > 0 ? metered : null);
         else releaseHold();
       };
-      res.on("finish", decideFinal);
+      responseOn(res, "finish", decideFinal);
       // A client that drops the socket before the response finished (`finish`
       // never fires on a destroyed socket). After the first byte (a stream
       // that began) the response was partly delivered, and the hold is decided
@@ -2793,7 +2794,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         if (!goneAfterHeaders) return priorEnd.apply(this, args);
         try { return priorEnd.apply(this, args); } finally { decideFinal(); }
       };
-      res.on("close", () => {
+      responseOn(res, "close", () => {
         if (debitInFlight && !res.headersSent) { goneDuringDebit = true; return; }
         if (done) return;
         if (res.headersSent) {

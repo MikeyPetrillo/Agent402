@@ -60,6 +60,7 @@ import { limiterKey } from "./rate-limit.js";
 import { AWS_LISTING_SLUGS } from "./aws-listing.js";
 import { createAwsUnansweredBook, awsUnansweredWord } from "./aws-unanswered.js";
 import { saleLocationOf } from "./buyer-location.js";
+import { responseOnce } from "./response-events.js";
 
 export const AWS_NETWORK = "aws:base";
 export const AWS_RAIL = "aws";
@@ -599,8 +600,8 @@ export async function createAwsMarketplaceGate({
       }
       return retriesLeft;
     };
-    res.once("finish", () => { void finishRun(res.statusCode === 200, res.statusCode); });
-    res.once("close", () => { if (!res.writableFinished) void finishRun(false, 499); });
+    responseOnce(res, "finish", () => { void finishRun(res.statusCode === 200, res.statusCode); });
+    responseOnce(res, "close", () => { if (!res.writableFinished) void finishRun(false, 499); });
 
     let result;
     try {

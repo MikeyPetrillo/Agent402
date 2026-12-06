@@ -53,6 +53,7 @@ import { runAsJob, activeJobs } from "./active-jobs.js";
 import { contained, containedTurnsSummary, containedTurnsStatus } from "./contained-turn.js";
 import { isReadinessRead, readinessHolds, waitMsFrom, sinceProcessStartMs, directoryWaitMsFrom } from "./health-ready.js";
 import { installRequestTimingFetch, requestTimingMiddleware, routeTimings, requestsDuring, inFlightCount, responseCounts, currentRequestScope, markWarming, noteListening } from "./request-timing.js";
+import { responseOff, responseOn, responseOnce } from "./response-events.js";
 import { toolFailureMonitor, setIdenticalAnswerReader } from "./tool-failure-monitor.js";
 import { salePathOf, saleRunKeyOf } from "./sale-path.js";
 import { requestIdMiddleware } from "./request-id.js";
@@ -3594,7 +3595,7 @@ const FUNNEL_OWN_HOST = (() => { try { return new URL(BASE_URL).hostname; } catc
 const FUNNEL = createFunnel({ bump: (day, arrival, field, n, sub) => TRAFFIC.bumpFunnel(day, arrival, field, n, sub), foundVia: (ip) => FUNNEL_TRAIL.foundVia(ip) });
 app.use((req, res, next) => {
   const doc = req.method === "GET" || req.method === "HEAD" ? discoveryDocOf(req.path) : null;
-  if (doc) res.once("finish", () => { try { if (res.statusCode < 400) FUNNEL_TRAIL.note(clientIp(req), doc); } catch { /* optional */ } });
+  if (doc) responseOnce(res, "finish", () => { try { if (res.statusCode < 400) FUNNEL_TRAIL.note(clientIp(req), doc); } catch { /* optional */ } });
   next();
 });
 // The funnel count and the refusal record both read a finished response.
@@ -3607,7 +3608,7 @@ function onRouteFinish(req, res, turn) {
   if (!turns) {
     turns = [];
     Object.defineProperty(req, ROUTE_FINISH_TURNS, { value: turns, enumerable: false });
-    res.once("finish", () => { for (const t of turns) { try { t(); } catch { /* a record never fails a response */ } } });
+    responseOnce(res, "finish", () => { for (const t of turns) { try { t(); } catch { /* a record never fails a response */ } } });
   }
   turns.push(turn);
 }
@@ -4303,7 +4304,7 @@ app.all(/^\/e\/(.*)$/, express.raw({ type: () => true, limit: "2mb", inflate: fa
     // waiting forever on a 'drain' that will never come.
     if (gzipOut) { out.on("error", () => res.destroy()); out.pipe(res); }
     let gone = false;
-    const closed = new Promise((r) => res.once("close", () => { gone = true; r(); }));
+    const closed = new Promise((r) => responseOnce(res, "close", () => { gone = true; r(); }));
     let sent = 0;
     const reader = up.body.getReader();
     for (;;) {
@@ -4658,7 +4659,7 @@ app.use(["/v1/metered", ...REFERRAL_METERED_PATHS], (req, res, next) => {
       return res.status(429).json({ error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down.", retryAfterSeconds: 60 });
     }
     req.__a402RefusedCredentialWatched = true;
-    res.once("finish", () => { if (res.statusCode === 401 || res.statusCode === 402) meteredUnverifiedLimiter.check(ip); });
+    responseOnce(res, "finish", () => { if (res.statusCode === 401 || res.statusCode === 402) meteredUnverifiedLimiter.check(ip); });
   }
   next();
 });
@@ -4737,7 +4738,7 @@ const DISCOVERY_SURFACES = new Map([
 app.use((req, res, next) => {
   const surface = DISCOVERY_SURFACES.get(req.path);
   if (surface) {
-    res.on("finish", () => {
+    responseOn(res, "finish", () => {
       if (res.statusCode < 400) capturePostHogDiscovery({ surface, synthetic: isSyntheticRequest(req) });
     });
   }
@@ -10521,9 +10522,9 @@ if (REFERRAL_ROUTES) {
       payerScreen: (req, res) => new Promise((resolve) => {
         let done = false;
         const refused = () => { if (!done) { done = true; resolve(false); } };
-        res.once("finish", refused);
-        res.once("close", refused);
-        referralPayerScreen(req, res, () => { if (done) return; done = true; res.off("finish", refused); res.off("close", refused); resolve(true); });
+        responseOnce(res, "finish", refused);
+        responseOnce(res, "close", refused);
+        referralPayerScreen(req, res, () => { if (done) return; done = true; responseOff(res, "finish", refused); responseOff(res, "close", refused); resolve(true); });
       }),
       isolate: settleBreakerOtherLane,
       // The chat tiers end an attempt PAYMENT_WINDOW_TAIL_MS before the window
@@ -10548,7 +10549,7 @@ if (REFERRAL_ROUTES) {
       // (recordReferralSale).
       onRun: (req, res, def) => {
         const startedAt = Date.now();
-        res.once("close", () => {
+        responseOnce(res, "close", () => {
           try {
             const status = res.headersSent ? res.statusCode : 499;
             capturePostHogToolCall({ slug: def.slug, latencyMs: Date.now() - startedAt, cached: false, errored: status >= 400, status, synthetic: isSyntheticRequest(req), probe: false, rail: "referral" });
@@ -10571,7 +10572,7 @@ if (REFERRAL_GATE) {
   // "served" side of the operator's reconciliation (below).
   const referralRoute = (req, res) => {
     noteFunnelOnFinish(req, res, { slug: typeof req.params?.slug === "string" ? req.params.slug : null, routeClass: "ref" });
-    res.once("finish", () => { if (res.statusCode === 200) { try { recordReferralAnswer(req.params?.slug); } catch { /* a tally never fails a call */ } } });
+    responseOnce(res, "finish", () => { if (res.statusCode === 200) { try { recordReferralAnswer(req.params?.slug); } catch { /* a tally never fails a call */ } } });
     return REFERRAL_GATE.handler(req, res);
   };
   app.get("/ref/:slug", referralRoute);
@@ -11640,7 +11641,7 @@ if (FREE_MODE) {
           return origJson(body);
         };
       }
-      res.on("finish", () => {
+      responseOn(res, "finish", () => {
         if (res.statusCode === 402) {
           // Classify the bounce by what the caller tried. A payment header that
           // still ended in 402 means the authorization was rejected (tried,
@@ -11842,7 +11843,7 @@ if (FREE_MODE) {
               res.setHeader("X-Trial-Accepted", "true");
               res.setHeader("X-Trial-Limits", TRIAL_LIMITS_LABEL);
               dropUnverifiedPaymentHeaders(req);
-              res.on("finish", () => {
+              responseOn(res, "finish", () => {
                 if (res.statusCode >= 400) {
                   sharedRefund("trial-tool", perTool, 3600).catch(() => {});
                   sharedRefund("trial-ip", tip, 3600).catch(() => {});
@@ -11865,7 +11866,7 @@ if (FREE_MODE) {
           // It also contradicted the invariant it shipped beside: a >=400
           // cancels settlement, so a PAYING buyer is never charged for a bad
           // request. A trial user was. Same rule now applies to both.
-          res.on("finish", () => {
+          responseOn(res, "finish", () => {
             if (res.statusCode >= 400) {
               trialToolLimiter.refund(perTool);
               trialIpLimiter.refund(tip);
@@ -11965,7 +11966,7 @@ if (FREE_MODE) {
       // ahead of the paywall and answers before it (its loopback carries the
       // payment and is the call this guard sees; scripts/test-replay-consumed-2xx.js).
       const granted = () => res.statusCode >= 200 && res.statusCode < 300;
-      res.on("finish", finishGuard);
+      responseOn(res, "finish", finishGuard);
       // A refusal (anything not granted) is released when it is ended: "finish"
       // waits for the socket write, and a buyer that resent the same payment
       // as soon as the 402's headers arrived was refused as a replay in that
@@ -11984,7 +11985,7 @@ if (FREE_MODE) {
       // payment is not settled (src/hangup-settlement.js). That is deliberate
       // and must stay: an unsettled but unexpired authorization must not buy
       // a second handler run. The buyer signs a fresh one to try again.
-      res.on("close", finishGuard);
+      responseOn(res, "close", finishGuard);
     }
     // A v1-era client still names the price `maxAmountRequired` in the echoed
     // `accepted` block; x402 v2 calls it `amount` and deep-equals the block, so
@@ -12491,7 +12492,7 @@ if (!FREE_MODE) {
     // left mid-run does not hold the request for the whole window.
     let decided = false, late = null;
     onResponseEnd(req, res, () => { decided = true; if (late) { clearTimeout(late); late = null; } if (reserved) settle(); });
-    res.once("close", () => {
+    responseOnce(res, "close", () => {
       closed = true;
       if (!reserved) return;
       if (decided || isBatchSettlementRequest(req) || mppSessionCallOf(req)) { settle(); return; }
@@ -12624,7 +12625,7 @@ function noteToolOutcomeOnClose(req, res, slug, def = null) {
     settled: (r) => r.statusCode === 200,
     onSettledCut: () => { try { recordHangupDebt(req, res, { reason: "connector stopped waiting" }); } catch { /* bookkeeping only */ } },
   });
-  res.once("close", () => {
+  responseOnce(res, "close", () => {
     try {
       const status = res.headersSent ? res.statusCode : 499;
       // Free (proof-of-work, trial) outcomes count on their own lane, which
@@ -12671,7 +12672,7 @@ function withToolCallLog(slugOf, handler) {
     const startedAt = Date.now();
     let latencyMs = null;
     try {
-      res.once("close", () => {
+      responseOnce(res, "close", () => {
         try {
           const slug = typeof slugOf === "function" ? slugOf(req) : slugOf;
           if (!slug) return;
@@ -12954,7 +12955,7 @@ app.post("/api/render", withToolCallLog("render", async (req, res) => {
   // Bespoke route (outside the generic binder): record the same tool_call the
   // binder emits, so latency and errors exist for it (none did until 2026-09-22).
   const _t0 = Date.now();
-  res.once("finish", () => { try { capturePostHogToolCall({ slug: "render", latencyMs: Date.now() - _t0, cached: false, errored: res.statusCode >= 500, status: res.statusCode, synthetic: isSyntheticRequest(req) }); } catch { /* telemetry never breaks a response */ } });
+  responseOnce(res, "finish", () => { try { capturePostHogToolCall({ slug: "render", latencyMs: Date.now() - _t0, cached: false, errored: res.statusCode >= 500, status: res.statusCode, synthetic: isSyntheticRequest(req) }); } catch { /* telemetry never breaks a response */ } });
   const url = contentsUrlOf(req, res, "render");
   if (!url) return;
   // Abort a QUEUED render if the client hangs up, so it can't hold a browser
@@ -12963,7 +12964,7 @@ app.post("/api/render", withToolCallLog("render", async (req, res) => {
   // only on a real early disconnect. (req 'close' is wrong here: express.json
   // already consumed the body, so it fires immediately.)
   const ac = new AbortController();
-  res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+  responseOn(res, "close", () => { if (!res.writableEnded) ac.abort(); });
   try {
     // F02/F04: when a secretless browser worker is configured, a page that
     // needs the browser renders there, so a Chromium compromise never sits
@@ -12978,11 +12979,11 @@ app.get("/api/screenshot", withToolCallLog("screenshot", async (req, res) => {
   // Bespoke route (outside the generic binder): record the same tool_call the
   // binder emits, so latency and errors exist for it (none did until 2026-09-22).
   const _t0 = Date.now();
-  res.once("finish", () => { try { capturePostHogToolCall({ slug: "screenshot", latencyMs: Date.now() - _t0, cached: false, errored: res.statusCode >= 500, status: res.statusCode, synthetic: isSyntheticRequest(req) }); } catch { /* telemetry never breaks a response */ } });
+  responseOnce(res, "finish", () => { try { capturePostHogToolCall({ slug: "screenshot", latencyMs: Date.now() - _t0, cached: false, errored: res.statusCode >= 500, status: res.statusCode, synthetic: isSyntheticRequest(req) }); } catch { /* telemetry never breaks a response */ } });
   const { url, fullPage } = req.query;
   if (!url) return res.status(400).json({ error: 'Missing "url" query parameter', ...errorCodeField(400) });
   const ac = new AbortController();
-  res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+  responseOn(res, "close", () => { if (!res.writableEnded) ac.abort(); });
   try {
     await assertRobotsAllow(url);
     const png = workerEnabled()
@@ -12998,7 +12999,7 @@ app.post("/api/pdf", withToolCallLog("pdf", async (req, res) => {
   // Bespoke route (outside the generic binder): record the same tool_call the
   // binder emits, so latency and errors exist for it (none did until 2026-09-22).
   const _t0 = Date.now();
-  res.once("finish", () => { try { capturePostHogToolCall({ slug: "pdf", latencyMs: Date.now() - _t0, cached: false, errored: res.statusCode >= 500, status: res.statusCode, synthetic: isSyntheticRequest(req) }); } catch { /* telemetry never breaks a response */ } });
+  responseOnce(res, "finish", () => { try { capturePostHogToolCall({ slug: "pdf", latencyMs: Date.now() - _t0, cached: false, errored: res.statusCode >= 500, status: res.statusCode, synthetic: isSyntheticRequest(req) }); } catch { /* telemetry never breaks a response */ } });
   const { url } = req.body ?? {};
   if (!url) return res.status(400).json({ error: 'Missing "url" in JSON body', ...errorCodeField(400) });
   try {
@@ -13321,7 +13322,7 @@ for (const tool of ALL_KIT) {
       if (EXPENSIVE_COMPOSITE_SLUGS.has(tool.slug)) {
         const ctl = new AbortController();
         clientGoneCtl = ctl;
-        res.once("close", () => { if (chargeCancelledForClientGone(req)) ctl.abort(clientGoneError()); });
+        responseOnce(res, "close", () => { if (chargeCancelledForClientGone(req)) ctl.abort(clientGoneError()); });
       }
       const result = EXPENSIVE_COMPOSITE_SLUGS.has(tool.slug)
         ? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(() => tool.handler(input, req))), { signal: clientGoneCtl.signal })
@@ -13349,7 +13350,7 @@ for (const tool of ALL_KIT) {
       }
       if (req.__externalSpend) {
         const handles = Array.isArray(req.__externalSpends) && req.__externalSpends.length ? req.__externalSpends : [req.__externalSpend];
-        res.on("finish", () => {
+        responseOn(res, "finish", () => {
           for (const handle of handles) { try { resolveExternalSpend(handle, res.statusCode === 200); } catch { /* never break a response */ } }
         });
       }
@@ -13402,7 +13403,7 @@ for (const tool of ALL_KIT) {
       // FR4-01). Commit on res.on("finish") when the FINAL status is 200. This
       // covers both the generic route cache AND the LLM-gateway prompt/embeddings
       // cache (handlers stash their write on req.__deferredCache).
-      res.on("finish", () => {
+      responseOn(res, "finish", () => {
         if (res.statusCode !== 200) return;
         if (cacheKey && result && typeof result === "object" && !result.error) {
           cacheSet(cacheKey, result, cacheTtlFor(cachePolicy, result) || 300).catch(() => {});

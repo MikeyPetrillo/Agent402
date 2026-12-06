@@ -17,6 +17,7 @@
 import { withPublicPage } from "./render.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { partialFields } from "../partial-answer.js";
+import { responseOn } from "../response-events.js";
 
 const bad = (message, statusCode = 400, extra = {}) => Object.assign(new Error(message), { statusCode, ...extra });
 
@@ -364,7 +365,7 @@ export const PAGE_IMAGES_TOOL = {
     const res = ctx?.res;
     if (!res || typeof res.on !== "function") return readPageImages(input, { signal: ctx?.signal });
     const ac = new AbortController();
-    res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+    responseOn(res, "close", () => { if (!res.writableEnded) ac.abort(); });
     return readPageImages(input, { signal: ac.signal });
   },
 };

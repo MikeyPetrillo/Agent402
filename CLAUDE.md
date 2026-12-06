@@ -184,6 +184,10 @@ LLC: credit the entity, never a personal name.
   route: a slug whose published example names this host, or that the public route gives for less
   (proof of work, the trial parameter, the first-call allowance), is refused at boot with the
   reason, and a listed slug that is not served reads attention on the status word.
+- A module that acts on a response's end registers with `responseOn`, `responseOnce` and `responseOff`
+  (`src/response-events.js`), never `res.on("finish")` or `res.on("close")`: the response carries one
+  shared listener per event, so a paid call stays under Node's listener bound, which is never raised
+  (`scripts/test-response-listeners.js` scans src/ and counts a paid call's listeners).
 - A tool is `{ route, name, slug, category, price, description, tags, discovery:{inputSchema,
   input/example}, handler }`. `handler(input)` returns JSON or throws an `Error` with
   `.statusCode`.

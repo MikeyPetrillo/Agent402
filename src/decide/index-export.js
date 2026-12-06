@@ -22,6 +22,7 @@ import { dispatchable } from "../tools/route-execute.js";
 import { routeExcludedCategory } from "../route-category.js";
 import { sellerListedOnly } from "../router-listed-only.js";
 import { EXPENSIVE_COMPOSITE_SLUGS } from "../composite-spend-guard.js";
+import { responseOff, responseOnce } from "../response-events.js";
 
 /** Whether POST /api/decide/execute can run this tool as a step: the router's
  *  dispatch rules, and no report product or per-request-priced tier (those
@@ -137,7 +138,7 @@ export function decideIndexExportHandler({ getCatalog, baseUrl, getNetworks, rem
         if (res.destroyed) break;
         if (!res.write(JSON.stringify(row) + "\n")) {
           // A socket that closes while we wait never drains: wait on either.
-          await new Promise((r) => { const done = () => { res.off("drain", done); res.off("close", done); res.off("error", done); r(); }; res.once("drain", done); res.once("close", done); res.once("error", done); });
+          await new Promise((r) => { const done = () => { res.off("drain", done); responseOff(res, "close", done); res.off("error", done); r(); }; res.once("drain", done); responseOnce(res, "close", done); res.once("error", done); });
           if (res.destroyed) break;
         }
         rows++;
