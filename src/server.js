@@ -13870,9 +13870,10 @@ if (READY_TEST_HOOKS) { const ms = Math.min(30_000, Math.max(0, Number(testSeam(
 // A listener bound at the top of this file (a PORT=0 boot with no BASE_URL)
 // is the one the app listens on: it is handed over here, already bound.
 if (EARLY_LISTENER) app.listen = (_port, onListening) => adoptEarlyListener(EARLY_LISTENER, app, onListening);
-// A PORT=0 boot with a BASE_URL listens on the loopback too (src/early-listener.js).
-const listenAt = (onListening) => (!EARLY_LISTENER && isPortZero(PORT) ? app.listen(0, PORT_ZERO_HOST, onListening) : app.listen(PORT, onListening));
-const httpServer = listenAt(() => {
+// A PORT=0 boot with a BASE_URL listens on the loopback too (src/early-listener.js);
+// a fixed PORT keeps express's own listen.
+else if (isPortZero(PORT)) { const listen = app.listen.bind(app); app.listen = (_port, onListening) => listen(0, PORT_ZERO_HOST, onListening); }
+const httpServer = app.listen(PORT, () => {
   listenedAt = Date.now();
   noteListening(listenedAt);
   // Every gate is mounted by now: a conformance document built earlier is dropped.
