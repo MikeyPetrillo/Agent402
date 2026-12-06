@@ -269,5 +269,56 @@ const USDC_SOL = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   _testResetForTest();
 }
 
+// ---- a Solana transaction refused for its layout -------------------------------------------
+// The words recorded on 2026-12-01/02 (a client building its own transaction,
+// four payers in two bursts) and the x402 reference codes: each is named
+// svm-transaction-layout, says which instruction to change and the layout the
+// scheme takes, and reaches the buyer's 402 body and the refusal record as
+// that class instead of the generic "sign a fresh authorization".
+{
+  const { REJECTION_REASONS } = await import("../src/payment-reject.js");
+  const { refusalClassOf } = await import("../src/funnel.js");
+  const { noteVerifyFailure, verifyHintMiddleware, _testResetForTest: resetHints } = await import("../src/verify-hint.js");
+  const CASES = [
+    ["Instruction 2 must be ComputeBudget SetComputeUnitPrice", "compute-budget", /SetComputeUnitLimit, then SetComputeUnitPrice/],
+    ["Facilitator account cannot appear in a 11111111111111111111111111111111 instruction", "fee-payer", /extra\.feePayer[^.]*appeared in an instruction/],
+    ["[CDP (Solana)] preflight_validation_failed: failed to get token payer: no TransferChecked instruction found in transaction", "no-transfer", /No TransferChecked instruction was found/],
+    ["amount 0 != required 1000", "amount", /transfer exactly 1000 base units/],
+    ["Transaction must contain 3 to 6 instructions, found 8", "instruction-count", /takes 3 to 6 instructions and this transaction holds 8/],
+    ["invalid_exact_svm_payload_transaction_instructions_compute_price_instruction", "compute-budget", /SetComputeUnitPrice/],
+    ["invalid_exact_svm_payload_transaction_instructions_compute_limit_instruction_too_high", "compute-budget-too-high", /lower SetComputeUnitLimit/],
+    ["invalid_exact_svm_payload_transaction_fee_payer_transferring_funds", "fee-payer", /extra\.feePayer/],
+    ["invalid_exact_svm_payload_no_transfer_instruction", "no-transfer", /TransferChecked/],
+    ["invalid_exact_svm_payload_mint_mismatch", "mint", /accepts\.asset/],
+    ["invalid_exact_svm_payload_recipient_mismatch", "recipient", /payTo's associated token account/],
+    ["invalid_exact_svm_payload_transaction_could_not_be_decoded", "encoding", /base64 of the signed wire bytes/],
+    ["invalid_exact_svm_payload_transaction_instructions_length", "instruction-count", /only the ComputeBudget pair and the one transfer/],
+  ];
+  for (const [reason, kind, fix] of CASES) {
+    const h = hintFor({ reason, network: SOL, priceUsd: 0.001, amount: "1000" });
+    ok(h.reason === "svm-transaction-layout" && h.retry === "rebuild-payment" && h.layout === kind && fix.test(h.hint) && /Nothing was charged/.test(h.hint) && /appears in no instruction/.test(h.hint) && !/[\u2014\u2013]/.test(h.hint), `"${reason.slice(0, 60)}" names ${kind} and its fix (${h.reason}/${h.layout}: ${String(h.hint).slice(0, 90)})`);
+  }
+  // Controls: the same words off Solana, and Solana refusals of other classes, keep their answers.
+  ok(hintFor({ reason: "amount 0 != required 1000", network: "eip155:8453", priceUsd: 0.001 }).reason !== "svm-transaction-layout", "the same words on an EVM payment are not read as a Solana layout");
+  ok(hintFor({ reason: "transaction_simulation_failed: InstructionError:[2 map[Custom:1]]", network: SOL, priceUsd: 0.01 }).reason === "insufficient-funds", "a funding refusal on Solana keeps its class");
+  ok(hintFor({ reason: "blockhash_not_found", network: SOL, priceUsd: 0.01 }).reason === "blockhash-expired", "a stale blockhash keeps its class");
+  ok(hintFor({ reason: "invalid_exact_svm_payload_transaction_simulation_failed", network: SOL, priceUsd: 0.01 }).reason === undefined, "a simulation failure naming no layout stays the generic answer");
+  ok(hintFor({ reason: "[CDP (Solana)] Facilitator verify failed (503): busy", network: SOL, priceUsd: 0.01 }).reason === "not-checked", "a facilitator's HTTP error is still not-checked");
+  ok(hintFor({ reason: "amount 0 != required 1000", network: SOL, priceUsd: 0.001 }).hint.includes("1000 base units"), "the required amount is read from the refusal when the accepts amount is not passed");
+  ok(REJECTION_REASONS.some((r) => r.reason === "svm-transaction-layout" && /Nothing was charged/.test(r.means) && /rebuild-payment/.test(r.means)), "the class is in the published refusal table");
+  ok(refusalClassOf("svm-transaction-layout") === "verifyRefused", "the funnel reads it as a verify refusal, not unclassified");
+  // The buyer's 402: the hint noted at verify is answered with the class.
+  resetHints();
+  const payload = { x402Version: 2, accepted: { network: SOL, scheme: "exact" }, payload: { transaction: Buffer.from("a layout the facilitator refused").toString("base64") } };
+  await noteVerifyFailure({ paymentPayload: payload, network: SOL, reason: "Instruction 2 must be ComputeBudget SetComputeUnitPrice", priceUsd: 0.001, requirements: { network: SOL, amount: "1000", payTo: "x" } });
+  const req = { headers: { "payment-signature": Buffer.from(JSON.stringify(payload)).toString("base64") } };
+  let sent = null;
+  const res = { statusCode: 402, headersSent: false, setHeader() {}, getHeader() { return null; }, json(b) { sent = b; return this; } };
+  verifyHintMiddleware()(req, res, () => {});
+  res.json({ error: "Payment required" });
+  ok(sent?.reason === "svm-transaction-layout" && sent?.retry === "rebuild-payment" && /SetComputeUnitPrice/.test(sent?.hint) && req.__paymentRejectReason === "svm-transaction-layout", `the 402 body and the refusal record carry the class (${sent?.reason}, ${req.__paymentRejectReason})`);
+  resetHints();
+}
+
 console.log(`\n${failed ? "FAILED" : "OK"}: ${pass} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
