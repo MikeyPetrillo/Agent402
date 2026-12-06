@@ -413,7 +413,7 @@ so every claim below is verifiable in code.</p>
   the sale, so we can count card sales by source (a credits sign-in started from such a link holds the name with the sign-in until it ends, so a purchase made after the emailed link is counted the same way). It is the name of a site we list, never anything about you, and nothing is kept in your browser
   for it: the page's links to the report, monitor and credits storefronts carry the tag in their address. The email is kept in the follow-up and monitor records described here,
   and a failed report is counted against a SHA-256 hash of the address (never the address) for 24 hours so
-  repeated failures for one buyer stop further charges. Prepaid credits ${creditsSalesEnabled() ? "are sold by card at /credits" : "are not currently sold"}; for each key
+  repeated failures for one buyer stop further charges. Prepaid credits ${creditsSalesEnabled() ? "are sold at /credits, by card or another payment method Stripe offers at checkout" : "are not currently sold"}; for each key
   we keep a hash of the key (never the key), its balance and the calls it paid for, and from its purchase the email, the
   billing country, state and postal code, any business tax ID you enter, your answers to the checkout's ${creditsPersonalUsOn() ? "use (business or personal)" : "business-use"} and
   terms questions, and Stripe's fingerprint of the card (a token, never the card number), or, for a payment in stablecoins, a keyed digest of the paying

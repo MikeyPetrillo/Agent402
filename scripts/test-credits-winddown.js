@@ -275,7 +275,7 @@ const offOn = async (fn) => { process.env.SERVICE_WIND_DOWN = "off"; const a = a
 }
 {
   const [a, b] = await offOn(() => termsPage("https://agent402.tools"));
-  ok(/Credits are sold by card in fixed packs/.test(a) && !/Credits are sold by card in fixed packs/.test(b), "/terms no longer says credits are sold");
+  ok(/Credits are sold in fixed packs/.test(a) && !/Credits are sold in fixed packs/.test(b), "/terms no longer says credits are sold");
   ok(/unspent balance on a key|refunded to its card on request|refunded to the card that bought/.test(b) && !/are non-refundable except where required by law/.test(b), "/terms keeps the refund terms of a key already sold");
 }
 {
