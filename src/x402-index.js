@@ -14030,7 +14030,7 @@ export async function* routableRemoteEntriesSliced({ baseUrl = "", sliceMs = DIR
     let pool = remotePoolMemo.get(v);
     while (!pool) {
       pool = decorateRemoteToolsStep(v, performance.now() + sliceMs, origin);
-      if (!pool) await yieldTurn();
+      if (!pool) await yieldToLoop();
     }
     yield [origin, pool];
   }
@@ -14187,7 +14187,7 @@ function startIndexRowsBuild(ourTools, excludeOrigin, key) {
   indexRowsRebuild = (async () => {
     try {
       const flat = await flattenedThirdPartyToolsAsync(excludeOrigin);
-      await yieldTurn();
+      await yieldToLoop();
       const rows = await runSlicedAsync(interleaveSteps([...ourTools, ...flat]));
       rows.oursCount = rows.filter((t) => t.ours).length;
       await runSlicedAsync(directoryHaySteps(rows));
@@ -14239,7 +14239,6 @@ export async function indexRowsReady({ ourTools = [], excludeOrigin = "" } = {})
     if (indexRowsMemo === before) return; // the build failed: the caller builds in line
   }
 }
-const yieldTurn = () => new Promise((r) => setImmediate(r));
 // A step generator run to completion in one turn, or across turns at most
 // DIRECTORY_SLICE_MS each. One generator per computation, so the two runs
 // cannot drift apart.
@@ -14248,7 +14247,7 @@ async function runSlicedAsync(gen, sliceMs = DIRECTORY_SLICE_MS) {
   let until = performance.now() + sliceMs;
   let r = gen.next();
   while (!r.done) {
-    if (performance.now() >= until) { await yieldTurn(); until = performance.now() + sliceMs; }
+    if (performance.now() >= until) { await yieldToLoop(); until = performance.now() + sliceMs; }
     r = gen.next();
   }
   return r.value;
@@ -14505,9 +14504,9 @@ function flattenedThirdPartyToolsAsync(excludeOrigin = "") {
       let until = performance.now() + 8;
       for (const [origin, v] of [...cache.entries()]) {
         flatRowsForEntry(origin, v, self, seen, out, next);
-        if (performance.now() >= until) { await yieldTurn(); until = performance.now() + 8; }
+        if (performance.now() >= until) { await yieldToLoop(); until = performance.now() + 8; }
       }
-      await yieldTurn();
+      await yieldToLoop();
       return finishFlat(out, self, next);
     } finally { flatRebuild = null; }
   })();

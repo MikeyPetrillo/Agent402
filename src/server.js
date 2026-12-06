@@ -769,7 +769,6 @@ import { offerKeys, offerJwks, offerDidDocument, offerForBody, checkOfferSubmiss
 import { createMppSessionChallengeAppender, createMppSessionGate, setMppSessionRouteEligibility, mppSessionCallOf, mppSessionCallKept, mppSessionHungUp, releaseMppSessionCall, mppSessionStatus, mppSessionOfferPublic, mppSessionStatement, mppSessionsRefusal, startMppSessionSweep, CHANNEL_ID_RE as MPP_SESSION_CHANNEL_ID_RE, MPP_SESSION_WIRE } from "./mpp-sessions.js";
 import { createStripeChallengeAppender, createStripeGate, stripeTxFromReceiptHeader, unconfirmedCaptureDebt } from "./mpp-stripe.js";
 import { createLightningRail } from "./lightning-rail.js";
-import { lightningListing } from "./lightning-pay-copy.js";
 import { createMppLightningSurface, createMppLightningGate } from "./mpp-lightning.js";
 import { createLnbtcSurface, createLnbtcGate, lnbtcOfferMiddleware } from "./x402-lnbtc.js";
 import { createL402Surface, createL402Gate } from "./l402.js";
@@ -1283,6 +1282,10 @@ assertWorkerConfig();
 // is known to everything below (src/early-listener.js).
 const EARLY_LISTENER = wantsEarlyListener(process.env) ? await bindEarlyListener() : null;
 const BASE_URL = process.env.BASE_URL || `http://127.0.0.1:${EARLY_LISTENER ? EARLY_LISTENER.address().port : PORT}`;
+// This server's own host and origin, lowercased ("" when BASE_URL is not a URL): the
+// canonical-host redirect and the router's never-buy-from-ourselves filters read them.
+const CANONICAL_HOST = (() => { try { return new URL(BASE_URL).host.toLowerCase(); } catch { return ""; } })();
+const CANONICAL_ORIGIN = (() => { try { return new URL(BASE_URL).origin.toLowerCase(); } catch { return ""; } })();
 // render's read (src/tools/render-static.js): the served HTML when it carries
 // the page's content, else headless Chromium, on the secretless browser worker
 // when one is configured (F02/F04) and in-process otherwise. The URL's
@@ -2138,8 +2141,6 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
   };
   // F4: never route to ourselves (paying our own endpoint over x402 = fee loss
   // / accidental self-recursion) — exclude our own host from candidates.
-  const ourHost = (() => { try { return new URL(BASE_URL).host.toLowerCase(); } catch { return ""; } })();
-  const hostOf = (u) => { try { return new URL(u).host.toLowerCase(); } catch { return ""; } };
   let candidates;
   // Proven-payTo evidence is an x402/Base construct (advertised payTo vs the
   // address that actually received USDC on Base). It is EMPTY for the Tempo
@@ -2156,7 +2157,6 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
     // enforced at pay time by tempo-buyer.js, since the recipient is only
     // known from the live 402.
     const { tempoCatalog, rankTempoResources } = await import("./tempo-sellers.js");
-    const ourOrigin = (() => { try { return new URL(BASE_URL).origin.toLowerCase(); } catch { return ""; } })();
     // Up-front gate from the MPP leaderboard when it is fresh: only recipients
     // the chain shows being paid at or above the floor (and offering
     // tempo/charge) are candidates, ranked lexically then by settled. A stale
@@ -2165,7 +2165,7 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
     const provenByRecipient = !lb.stale && lb.rows.length
       ? new Map(lb.rows.map((row) => [row.recipient, { transfers: row.transfers, routable: !!row.routable }]))
       : null;
-    candidates = rankTempoResources(tempoCatalog(), task, { capUsd: cap, excludeOrigin: ourOrigin, provenByRecipient })
+    candidates = rankTempoResources(tempoCatalog(), task, { capUsd: cap, excludeOrigin: CANONICAL_ORIGIN, provenByRecipient })
       .slice(0, 5)
       // Dynamic-priced sellers carry no price: the live-probe loop below
       // reads it from the real tempo/charge challenge (src/sor-candidates.js).
@@ -2189,10 +2189,9 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
     // reason catalog_warming) and route-execute refuses uncharged with a
     // retry, instead of spending the whole budget and answering 504.
     const { algorandCatalogWithin, algorandRouterCandidates } = await import("./algorand-sellers.js");
-    const ourOrigin = (() => { try { return new URL(BASE_URL).origin.toLowerCase(); } catch { return ""; } })();
     const catalog = await algorandCatalogWithin(catalogWaitMs);
     if (catalog.warming) gateDrops.byReason.catalog_warming = 1;
-    const algo = algorandRouterCandidates(catalog.resources, task, { capUsd: cap, minVerifs: SOR_MIN_SETTLED_TX, excludeOrigin: ourOrigin, network: PAY_NETWORKS.algorand, limit: 5 });
+    const algo = algorandRouterCandidates(catalog.resources, task, { capUsd: cap, minVerifs: SOR_MIN_SETTLED_TX, excludeOrigin: CANONICAL_ORIGIN, network: PAY_NETWORKS.algorand, limit: 5 });
     candidates = algo.candidates;
     for (const [why, n] of Object.entries(algo.dropped)) {
       gateDrops.total += n;
@@ -2217,7 +2216,7 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
       .filter((r) => r.seller && r.url && r.priceUsd > 0 && r.priceUsd <= cap && Array.isArray(r.networks)
         && r.networks.some((n) => SOLANA_NETWORK_LABELS.has(String(n || "").toLowerCase())))
       .filter((r) => !r.urlTemplate)
-      .filter((r) => hostOf(r.url) && hostOf(r.url) !== ourHost)
+      .filter((r) => urlHostOf(r.url) && urlHostOf(r.url) !== CANONICAL_HOST)
       .filter((r) => !onlyUrl || sameUrl(r.url))
       .slice(0, 5)
       .map((r) => ({ ...r, networks: r.networks, wire: "x402" }));
@@ -2242,7 +2241,7 @@ async function resolveExternalSeller(task, { cap, chain = "base", limit = 1, wan
       // risk for nothing. /api/route still SHOWS these rows, flagged
       // `urlTemplate`, because an agent that knows the parameter can use them.
       .filter((r) => !r.urlTemplate)
-      .filter((r) => hostOf(r.url) && hostOf(r.url) !== ourHost)
+      .filter((r) => urlHostOf(r.url) && urlHostOf(r.url) !== CANONICAL_HOST)
       .filter((r) => !onlyUrl || sameUrl(r.url))
       .map((r) => ({ ...r, settled: ev.settled.get(norm(r.seller)) || 0, payers: ev.payers.get(norm(r.seller)), binding: ev.binding.get(norm(r.seller)) || null }))
       // Count AND breadth. One implementation, shared with the test, so the
@@ -2672,8 +2671,6 @@ async function diagnoseExternalSeller(task, { cap }) {
   // The resolver's own evidence object, so the diagnosis cannot disagree with
   // the decision it explains.
   const { settled: settledByOrigin, payers: payersByOrigin } = dispatchEvidence();
-  const ourHost = (() => { try { return new URL(BASE_URL).host.toLowerCase(); } catch { return ""; } })();
-  const hostOf = (u) => { try { return new URL(u).host.toLowerCase(); } catch { return ""; } };
   const { probePublicUrl } = await import("./tools/fetch-guard.js");
   const rows = [];
   for (const r of (results || []).slice(0, 12)) {
@@ -2681,7 +2678,7 @@ async function diagnoseExternalSeller(task, { cap }) {
     const payers = payersByOrigin.get(norm(r.seller));
     const withinCap = r.priceUsd > 0 && r.priceUsd <= cap;
     const hasBase = Array.isArray(r.networks) && r.networks.includes("eip155:8453");
-    const isSelf = !hostOf(r.url) || hostOf(r.url) === ourHost;
+    const isSelf = !urlHostOf(r.url) || urlHostOf(r.url) === CANONICAL_HOST;
     // undefined payers = no breadth evidence, which passes; a KNOWN count below
     // the floor is a refusal. The diagnostic must distinguish the two or an
     // operator cannot tell "we have no data" from "this seller looks manufactured".
@@ -2779,7 +2776,6 @@ let operatorDossier = null;
 // the singleton that owns it, and the thresholds are the router's own
 // constants so the dossier can never disagree with what the router does.
 {
-  const hostOfUrl = (u) => { try { return new URL(u).host.toLowerCase(); } catch { return ""; } };
   const tool = buildSellerDossierTool({
     getSellerDetail: (host) => sellerDetail(host),
     getSellerEntry: (host) => sellerEntry(host),
@@ -2792,7 +2788,7 @@ let operatorDossier = null;
       const snap = getLeaderboardSnapshot();
       const rows = Array.isArray(snap?.leaderboard) ? snap.leaderboard : [];
       const k = norm(origin);
-      const row = rows.find((r) => (r.origins || []).some((o) => norm(o) === k) || norm(r.homepage) === k || hostOfUrl(r.homepage) === host);
+      const row = rows.find((r) => (r.origins || []).some((o) => norm(o) === k) || norm(r.homepage) === k || urlHostOf(r.homepage) === host);
       return row ? { ...row, window: snap.windowLabel || null } : null;
     },
     getBazaarQuality: (origin) => bazaarQualityFor(origin) || null,
@@ -2803,7 +2799,7 @@ let operatorDossier = null;
     },
     getMpp: (origin, host) => {
       const k = norm(origin);
-      const seller = (mppIndexSnapshot().sellers || []).find((x) => norm(x.origin) === k || hostOfUrl(x.origin) === host || hostOfUrl(x.serviceUrl) === host);
+      const seller = (mppIndexSnapshot().sellers || []).find((x) => norm(x.origin) === k || urlHostOf(x.origin) === host || urlHostOf(x.serviceUrl) === host);
       if (!seller) return null;
       const recipients = new Set((seller.offers || []).map((o) => String(o.recipient || "").toLowerCase()).filter(Boolean));
       const rows = (mppLeaderboardSnapshot().rows || []).filter((r) => recipients.has(String(r.recipient || "").toLowerCase()));
@@ -3656,7 +3652,6 @@ function CATALOG_BY_SLUG_FOR_REFUSALS() {
   if (!catalogBySlugForRefusals) { catalogBySlugForRefusals = new Map(); for (const d of Object.values(CATALOG)) if (d?.slug && !catalogBySlugForRefusals.has(d.slug)) catalogBySlugForRefusals.set(d.slug, d); }
   return catalogBySlugForRefusals;
 }
-const CANONICAL_HOST = (() => { try { return new URL(BASE_URL).host.toLowerCase(); } catch { return ""; } })();
 app.use((req, res, next) => {
   const host = String(req.hostname || "").toLowerCase();
   if (CANONICAL_HOST && host === `www.${CANONICAL_HOST}` && !req.headers["payment-signature"] && !req.headers["x-payment"] && !req.__paymentHeaderAsSent && !req.headers.authorization) {
@@ -5789,16 +5784,15 @@ async function buildRevenuePageLedger() {
 // read of the payment history, passed to each as `events`.
 const REVENUE_DAY_COUNTS = Symbol("revenue-day-counts");
 async function buildRevenueDaily() {
-  const turn = () => new Promise((r) => setImmediate(r));
   const w = revenueWallets();
-  const daily = withLightningDays(await ledgerDailyAsync(w, mppTxHashes(), { withScope: true }), lightningDailyRevenue()); await turn();
-  const events = await externalPaymentEventsForAsync(w); await turn();
-  const buyers = ledgerBuyersDaily(w, { events }); await turn();
-  const buyersWeekly = ledgerBuyersWeekly(w, { events }); await turn();
-  const buyersMonthly = ledgerBuyersMonthly(w, { events }); await turn();
-  const concentration = ledgerBuyerConcentration(w, { events }); await turn();
-  const retention = ledgerBuyerRetention(w, { events }); await turn();
-  const repeat7 = ledgerBuyerRepeat7(w, { events }); await turn();
+  const daily = withLightningDays(await ledgerDailyAsync(w, mppTxHashes(), { withScope: true }), lightningDailyRevenue()); await revenueTurn();
+  const events = await externalPaymentEventsForAsync(w); await revenueTurn();
+  const buyers = ledgerBuyersDaily(w, { events }); await revenueTurn();
+  const buyersWeekly = ledgerBuyersWeekly(w, { events }); await revenueTurn();
+  const buyersMonthly = ledgerBuyersMonthly(w, { events }); await revenueTurn();
+  const concentration = ledgerBuyerConcentration(w, { events }); await revenueTurn();
+  const retention = ledgerBuyerRetention(w, { events }); await revenueTurn();
+  const repeat7 = ledgerBuyerRepeat7(w, { events }); await revenueTurn();
   const dayCounts = buyerDayCounts(events);
   return {
     // Per-day payer counts for a date-ranged concentration. A symbol key, so
@@ -7002,172 +6996,8 @@ const serveManifest = (_req, res) => {
 app.get("/.well-known/x402.json", serveManifest);
 app.get("/.well-known/x402-services.json", serveManifest);
 app.get("/.well-known/x402", serveManifest);
-// Structured reliability / trust report — the "safe to depend on" surface, each
-// claim paired with a URL to verify it independently.
-// Which settlement rails are CONFIGURED vs actually OFFERED.
-//
-// A rail nobody can settle is dropped from the offer so the other chains keep
-// earning - correct, and the reason a dead Celo facilitator now costs one rail
-// instead of every paid route. But the DIFFERENCE between what we configured
-// and what we serve lived only in a boot log, and on 2026-08-01 that gap went
-// unnoticed for hours while paid revenue was $0.
-//
-// Public on purpose: the 402 already advertises the offered set, so this adds
-// no secret. It adds the part that was invisible. `degraded` non-zero means one
-// chain is down, not the service.
-function gatewayBatchedRailField() {
-  const st = gatewayBatchedRailStatus();
-  const live = gatewayOfferPublic();
-  if (!st && !live) return {};
-  return {
-    gatewayBatched: {
-      ...(live ? { kind: live.kind, networks: gatewayOfferNetworkNames(), settlement: live.settlement } : { networks: [] }),
-      ...(st ? { status: st.status, dropped: st.dropped } : {}),
-    },
-  };
-}
-app.get("/api/rails", (_req, res) => {
-  const rails = railStatus();
-  const lightning = lightningListing(BASE_URL);
-  const offered = rails.filter((r) => r.offered);
-  res.set("Cache-Control", "no-store");
-  res.json({
-    asOf: new Date().toISOString(),
-    // The primary network buyers are pointed at: the configured one while it
-    // is offered, else the first offered one (a dropped primary stays listed
-    // below as a configured rail that is not offered).
-    primary: publicPrimaryNetwork(NETWORK),
-    configured: rails.length,
-    offered: offered.length,
-    degraded: rails.length - offered.length,
-    note: "A configured rail that is not offered was dropped deliberately so the other rails keep settling.",
-    rails,
-    // A rail still offered, but not on every route: the Algorand accept is
-    // withdrawn from sub-cent routes while the facilitator's sponsored
-    // sub-cent allowance is spent (src/avm-sponsorship.js). Status words and
-    // times only. Empty when nothing is restricted.
-    restrictions: avmSubcentOfferStatus(),
-    // The Circle Gateway batched option while it is switched on: one more
-    // accept beside the plain one where it is live (src/gateway-nanopayments.js),
-    // and status offered / partial / dropped with each network the boot read
-    // left out and its reason word (railStatus's words, plus not-in-offer), so
-    // a dropped option reaches the heartbeat's rail check. Absent while off.
-    ...gatewayBatchedRailField(),
-    // x402 payment channels (batch-settlement) while X402_BATCH_SETTLEMENT_NETWORKS
-    // names a network: status offered / partial / dropped, each dropped
-    // network with our reason word, and the claim loop's word and times.
-    // Absent while off.
-    ...(batchSettlementStatus() ? { batchSettlement: batchSettlementStatus() } : {}),
-    // MPP sessions (src/mpp-sessions.js) while offered: the method, the
-    // currencies and the statement address. Absent while off or withheld.
-    ...(mppSessionOfferPublic() ? { mppSessions: mppSessionOfferPublic() } : {}),
-    // Lightning (src/lightning-pay-copy.js) while any of its wires is on: the
-    // wires (mpp, lnbtc, l402), the floor, the route kinds it is never offered
-    // on, the paid-before-the-run note and the wiki page. Not a chain, so it
-    // stays out of `rails` and the counts. Absent while every wire is off.
-    ...(lightning ? { lightning: lightning.api } : {}),
-  });
-});
-// A session channel's totals as this server holds them (src/mpp-sessions.js):
-// deposit, authorized, spent, settled. Free; 404 for a channel it does not
-// know and while sessions are off.
-app.get("/api/mpp/session/:channelId", async (req, res) => {
-  res.set("Cache-Control", "no-store");
-  const id = String(req.params.channelId || "");
-  if (!MPP_SESSION_CHANNEL_ID_RE.test(id)) return res.status(400).json({ error: "channelId is a 0x-prefixed 32-byte hex id" });
-  try {
-    const statement = await mppSessionStatement(id);
-    if (!statement) return res.status(404).json({ error: "unknown session" });
-    return res.json(statement);
-  } catch { return res.status(503).json({ error: "the session store did not answer; retry" }); }
-});
-// The wholesale surface (src/wholesale.js): a versioned JSON read per tool
-// family with each tool's price, credit and measured reliability. One answer
-// per family is kept for 60 s, so a caller polling it never re-reads the
-// counters more often than that.
-const wholesaleCache = new Map(); // key -> { at, body }
-// Reliability is read from the per-tool reliability table's own cached
-// outcomes (src/tool-reliability.js over analytics-db getToolOutcomes) when
-// this build has them, so the two surfaces show the same figures; without
-// them every row reads "not enough data" with the reason.
-let wholesaleSharedReliability = null;
-async function wholesaleOutcomes() {
-  wholesaleSharedReliability ||= import("./tool-reliability.js").catch(() => null);
-  const shared = await wholesaleSharedReliability;
-  const load = analyticsDbModule.getToolOutcomes;
-  if (typeof load !== "function") return { ok: false, reason: "not-configured" };
-  if (shared && typeof shared.toolReliabilityEnabled === "function" && !shared.toolReliabilityEnabled()) return { ok: false, reason: "off" };
-  try {
-    if (shared && typeof shared.toolOutcomesCached === "function") return await shared.toolOutcomesCached(load);
-    return await load({ windowHours: WHOLESALE_WINDOW_HOURS });
-  } catch { return { ok: false, reason: "query-failed" }; }
-}
-async function wholesaleCtx() {
-  return { catalog: CATALOG, powSlugs: POW_SLUGS, baseUrl: BASE_URL, outcomes: await wholesaleOutcomes(), now: Date.now(), tempoPush: !!tempoDiscoveryInfo() };
-}
-async function wholesaleAnswer(key, build) {
-  const kept = wholesaleCache.get(key);
-  if (kept && Date.now() - kept.at < 60_000) return kept.body;
-  const body = build(await wholesaleCtx());
-  wholesaleCache.set(key, { at: Date.now(), body });
-  return body;
-}
-app.get("/api/wholesale/v1", async (_req, res) => {
-  res.set("Cache-Control", "public, max-age=60").json(await wholesaleAnswer("", (ctx) => wholesaleIndex(ctx)));
-});
-app.get("/api/wholesale/v1/:family", async (req, res) => {
-  const id = String(req.params.family || "");
-  if (!WHOLESALE_FAMILIES.some((f) => f.id === id)) {
-    return res.status(404).json({ error: `No wholesale family "${id.slice(0, 40)}"`, errorCode: "not_found", families: WHOLESALE_FAMILIES.map((f) => f.id), index: `${BASE_URL}/api/wholesale/v1` });
-  }
-  res.set("Cache-Control", "public, max-age=60").json(await wholesaleAnswer(id, (ctx) => wholesaleFamily(id, ctx)));
-});
-app.get("/wholesale", (_req, res) => htmlCache(res, 300, 900).send(wholesalePage(BASE_URL, CATALOG, POW_SLUGS, { tempoPush: !!tempoDiscoveryInfo() })));
-app.get("/api/reliability", async (_req, res) =>
-  res.json(reliabilityReport({
-    baseUrl: BASE_URL, network: NETWORK, wallet: WALLET_ADDRESS,
-    meteredSkip: meteredSkip(CATALOG, SKILL_PACKS),
-    observedStatus: await (async () => { try { return (await cachedStatusSnapshot()).overall; } catch { return null; } })(),
-    stats: getStats({ wallet: WALLET_ADDRESS, walletName: WALLET_ENS, network: NETWORK, toolCount: Object.keys(CATALOG).length, baseUrl: BASE_URL, prices: TOOL_PRICES }),
-  }))
-);
-// Per-tool success rate and latency over a stated window, every catalog route,
-// sample sizes as bands (src/tool-reliability.js). ?slug= narrows to one row.
-app.get(TOOL_RELIABILITY_PATH, async (req, res) => {
-  const off = !toolReliabilityEnabled();
-  const slug = typeof req.query.slug === "string" ? req.query.slug.slice(0, 128) : null;
-  const tools = [...new Map(Object.entries(CATALOG).map(([route, def]) => [def.slug, { slug: def.slug, route }])).values()];
-  if (slug && !tools.some((t) => t.slug === slug)) return res.status(404).json({ error: `No tool with slug ${JSON.stringify(slug)}.`, reason: "unknown-slug", list: `${BASE_URL}${TOOL_RELIABILITY_PATH}` });
-  const result = off ? null : await toolOutcomesCached(getToolOutcomes);
-  // The operator view adds each row's exact counts and is never cached shared.
-  const operator = operatorView(req, res);
-  if (!operator) res.set("Cache-Control", "public, max-age=300");
-  res.json(toolReliabilityDocument({ baseUrl: BASE_URL, tools, result, off, slug, operator }));
-});
-// Synthetic self-check — runs a curated set of high-value tools' own examples
-// live (see src/selfcheck.js) so a paid tool that breaks in prod is caught even
-// with zero organic traffic. Free/unpaywalled, so a public caller is served a
-// cached answer and can never cause a run more often than once per 30 minutes
-// (the cadence tool-alert.yml polls at); the operator may force a fresher one
-// with ?fresh=1, still no more than once per 5 minutes (createSelfCheckRoute).
-app.get("/api/selfcheck", createSelfCheckRoute({
-  run: () => runSelfCheck(CATALOG),
-  // The probe-only STATUS_PROBE_TOKEN may also ask for a fresh run (still at
-  // most once per 5 minutes), so tool-alert.yml sees a failure within its own
-  // 30-minute poll without carrying the operator token.
-  isOperator: (req) => statusProbeAuthed(req),
-}));
-// Stripe Agentic Commerce Protocol (ACP) — lets AI agents on Stripe's payment
-// rails discover and browse our tool catalog. Free, unpaywalled discovery surface.
-app.get("/acp/feed", (_req, res) =>
-  res.set("Cache-Control", "public, max-age=3600").json(acpFeed({ baseUrl: BASE_URL, catalog: CATALOG, powSlugs: POW_SLUGS }))
-);
-app.get("/acp/manifest", (_req, res) =>
-  res.set("Cache-Control", "public, max-age=3600").json(acpManifest({
-    baseUrl: BASE_URL, network: publicPrimaryNetwork(NETWORK), networks: publicNetworks(),
-    wallet: WALLET_ADDRESS, toolCount: Object.keys(CATALOG).length, powDifficulty: POW_DIFFICULTY,
-  }))
-);
+// @inline src/server/rail-reports.js
+registerRailReports(app, { BASE_URL, CATALOG, NETWORK, POW_SLUGS, TOOL_PRICES, WALLET_ADDRESS, WALLET_ENS, cachedStatusSnapshot, htmlCache, operatorView, statusProbeAuthed });
 
 // One-call tool resolver (free): an agent sends a task description and gets the
 // best-matching tools with route, price, input schema, and a ready example — so
@@ -7995,14 +7825,13 @@ app.get("/stellar", async (req, res) => {
   try {
     const snapshot = getIndexSnapshot();
     const sellers = stellarSellers(snapshot);
-    const hostOf = (u) => { try { return new URL(u).host.toLowerCase(); } catch { return ""; } };
     const q = String(req.query.seller || "").toLowerCase().slice(0, 253);
-    const picked = (q && sellers.find((s) => !s.local && hostOf(s.homepage || s.origin) === q)) || sellers.find((s) => s.local) || null;
+    const picked = (q && sellers.find((s) => !s.local && urlHostOf(s.homepage || s.origin) === q)) || sellers.find((s) => s.local) || null;
     const selfWallet = (process.env.STELLAR_WALLET_ADDRESS || "").trim();
     const wallet = picked && !picked.local ? picked.stellarWallet : selfWallet;
     const [rail, activity] = await Promise.all([getStellarRailCached(), getStellarActivityFor(wallet)]);
     const selectedSeller = picked
-      ? { local: !!picked.local, host: picked.local ? null : hostOf(picked.homepage || picked.origin), name: picked.displayName || null }
+      ? { local: !!picked.local, host: picked.local ? null : urlHostOf(picked.homepage || picked.origin), name: picked.displayName || null }
       : null;
     htmlCache(res, 120, 600).send(stellarPage(BASE_URL, { snapshot: await labelledSnapshotAsync(snapshot), rail, activity, selectedSeller, stellarWallet: selfWallet || undefined, host: hostEntryFigures("stellar"), payable: chainPayable("stellar"), ...chainPageExtras("stellar") }));
   } catch (e) {
@@ -8083,9 +7912,8 @@ app.get("/algorand", async (req, res) => {
   try {
     const snapshot = getIndexSnapshot();
     const sellers = algorandSellers(snapshot);
-    const hostOf = (u) => { try { return new URL(u).host.toLowerCase(); } catch { return ""; } };
     const q = String(req.query.seller || "").toLowerCase().slice(0, 253);
-    const picked = (q && sellers.find((s) => !s.local && hostOf(s.homepage || s.origin) === q)) || sellers.find((s) => s.local) || null;
+    const picked = (q && sellers.find((s) => !s.local && urlHostOf(s.homepage || s.origin) === q)) || sellers.find((s) => s.local) || null;
     const selfWallet = (process.env.ALGORAND_WALLET_ADDRESS || "").trim();
     const wallet = picked && !picked.local ? picked.algorandWallet : selfWallet;
     // The indexer can stall; the page never waits on it past ALGORAND_PAGE_WAIT_MS.
@@ -8096,7 +7924,7 @@ app.get("/algorand", async (req, res) => {
       withinMs(getAlgorandActivityFor(wallet), ALGORAND_PAGE_WAIT_MS, () => algorandActivityByWallet.get(wallet)?.value ?? null),
     ]);
     const selectedSeller = picked
-      ? { local: !!picked.local, host: picked.local ? null : hostOf(picked.homepage || picked.origin), name: picked.displayName || null }
+      ? { local: !!picked.local, host: picked.local ? null : urlHostOf(picked.homepage || picked.origin), name: picked.displayName || null }
       : null;
     htmlCache(res, 120, 600).send(algorandPage(BASE_URL, { snapshot: await labelledSnapshotAsync(snapshot), rail, activity, selectedSeller, algorandWallet: selfWallet || undefined, host: hostEntryFigures("algorand"), payable: chainPayable("algorand"), ...chainPageExtras("algorand") }));
   } catch (e) {
@@ -8316,7 +8144,8 @@ const chainWallet = (chainKey) => (chainKey === "solana" ? (process.env.SOLANA_W
 // ?seller= value is a Map read, not a walk that parses every seller's URL.
 // The first seller per host wins, as the walk it replaces did.
 const marketSellerLookups = new WeakMap(); // snapshot -> Map(chainKey -> { byHost, local })
-const marketHostOf = (u) => { try { return new URL(u).host.toLowerCase(); } catch { return ""; } };
+// One host reader for every seller URL in this file: lowercased, "" for a value that is not a URL.
+function urlHostOf(u) { try { return new URL(u).host.toLowerCase(); } catch { return ""; } }
 function marketSellerLookup(chainKey, snapshot) {
   const key = snapshot && typeof snapshot === "object" ? snapshot : null;
   let perChain = key ? marketSellerLookups.get(key) : null;
@@ -8325,7 +8154,7 @@ function marketSellerLookup(chainKey, snapshot) {
   let local = null;
   for (const s of marketSellers(chainKey, snapshot)) {
     if (s.local) { if (!local) local = s; continue; }
-    const h = marketHostOf(s.homepage || s.origin);
+    const h = urlHostOf(s.homepage || s.origin);
     if (h && !byHost.has(h)) byHost.set(h, s);
   }
   const lookup = { byHost, local };
@@ -8338,7 +8167,6 @@ function marketSellerLookup(chainKey, snapshot) {
 function resolveMarketSeller(chainKey, snapshot, sellerQuery) {
   const C = CHAIN_PAGES[chainKey];
   const { byHost, local } = marketSellerLookup(chainKey, snapshot);
-  const hostOf = marketHostOf;
   const q = String(sellerQuery || "").toLowerCase().slice(0, 253);
   const picked = (q && byHost.get(q)) || local || null;
   const sellerWallet = picked && !picked.local
@@ -8346,7 +8174,7 @@ function resolveMarketSeller(chainKey, snapshot, sellerQuery) {
     : null;
   const scanWallet = picked && !picked.local ? sellerWallet : chainWallet(chainKey);
   const selectedSeller = picked
-    ? { local: !!picked.local, host: picked.local ? null : hostOf(picked.homepage || picked.origin), name: picked.displayName || null }
+    ? { local: !!picked.local, host: picked.local ? null : urlHostOf(picked.homepage || picked.origin), name: picked.displayName || null }
     : null;
   return { selectedSeller, scanWallet };
 }
@@ -12585,6 +12413,7 @@ import { registerGuidePages } from "./server/guide-pages.js";
 import { registerTextSurfaces } from "./server/text-surfaces.js";
 import { registerSocialCards } from "./server/social-cards.js";
 import { registerToolPages } from "./server/tool-pages.js";
+import { registerRailReports } from "./server/rail-reports.js";
 if (!FREE_MODE) {
   try {
     const r = loadHangupForgiveness();
