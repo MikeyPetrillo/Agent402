@@ -554,7 +554,21 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   // Live controls: each switch this boot turns on renders its line, so the
   // bound below is read with every one of them in the text.
   ok(/\*\*MPP sessions, one deposit for many calls/.test(llms) && /\/guides\/mpp-sessions/.test(llms) && /\*\*Signed offers\.\*\*/.test(llms), "prod: /llms.txt carries the MPP sessions and signed offers lines");
-  ok(/`lightning` charge/.test(llms) && /- Regions: /.test(llms) && /\*\*Bring your own key:\*\*/.test(llms) && /listed on the hosted connector/.test(llms), "prod: /llms.txt carries the Lightning method, the regions line, bring your own key and the hosted sellers.list");
+  ok(/`lightning` charge/.test(llms) && /- Regions: /.test(llms) && /listed on the hosted connector/.test(llms), "prod: /llms.txt carries the Lightning method, the regions line and the hosted sellers.list");
+  // Bring your own key: the switch is on in this boot, but the line renders
+  // only while a tool takes a key (upstreamKeyAnyTool, src/upstream-key.js).
+  // This tree lists none, so neither index says anything about own keys; the
+  // control is a process with the key fixture, where a tool takes one.
+  {
+    const { upstreamKeyAnyTool } = await import("../src/upstream-key.js");
+    const anyTool = upstreamKeyAnyTool({ ...process.env, UPSTREAM_KEY: "on" });
+    const ownKey = /Bring your own key|own key|X-Agent402-Upstream-Key/i;
+    const full = await (await fetch(`${B}/llms-full.txt`)).text();
+    ok(anyTool ? /\*\*Bring your own key:\*\*/.test(llms) : !ownKey.test(llms) && !ownKey.test(full), `prod: /llms.txt and /llms-full.txt ${anyTool ? "offer" : "say nothing about"} own keys (a tool takes one: ${anyTool})`);
+    const { execFileSync } = await import("node:child_process");
+    const fixture = execFileSync(process.execPath, ["--input-type=module", "-e", "const m = await import('./src/upstream-key.js'); process.stdout.write(String(m.upstreamKeyAnyTool({ UPSTREAM_KEY: 'on' })));"], { cwd: ROOT, env: { ...process.env, NODE_ENV: "test", UPSTREAM_KEY: "on", UPSTREAM_KEY_TEST_FIXTURE: "1" }, encoding: "utf8" });
+    ok(fixture === "true", `control: with the key fixture a tool takes a key, so the line's switch can turn on (${fixture})`);
+  }
   ok(/`AGENT402_CREDITS_KEY` for a prepaid credits key\)/.test(llms), "prod: with credits on sale, the npm server line offers a credits key (not only one already issued)");
   // Credits on sale with the connector sign-in: every agent surface names the
   // card, the connector sign-in first (src/front-door-copy.js).
