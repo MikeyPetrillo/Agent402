@@ -63,7 +63,7 @@ import { createDiscoverySnapshots } from "./discovery-snapshots.js";
 import { createBoundedMemo, SHED } from "./bounded-memo.js";
 import { createInFlightGauge, raceDeadline } from "./inflight-gauge.js";
 import { posthogProxyPathAllowed, posthogProxyTypeAllowed, noteRefusedPosthogPath } from "./posthog-proxy.js";
-import { wantsEarlyListener, bindEarlyListener, adoptEarlyListener } from "./early-listener.js";
+import { wantsEarlyListener, bindEarlyListener, adoptEarlyListener, isPortZero, PORT_ZERO_HOST } from "./early-listener.js";
 import { manageTokenFrom, MANAGE_RESPONSE_HEADERS } from "./manage-token.js";
 import express from "express";
 import compression from "compression";
@@ -13866,7 +13866,9 @@ if (READY_TEST_HOOKS) { const ms = Math.min(30_000, Math.max(0, Number(testSeam(
 // A listener bound at the top of this file (a PORT=0 boot with no BASE_URL)
 // is the one the app listens on: it is handed over here, already bound.
 if (EARLY_LISTENER) app.listen = (_port, onListening) => adoptEarlyListener(EARLY_LISTENER, app, onListening);
-const httpServer = app.listen(PORT, () => {
+// A PORT=0 boot with a BASE_URL listens on the loopback too (src/early-listener.js).
+const listenAt = (onListening) => (!EARLY_LISTENER && isPortZero(PORT) ? app.listen(0, PORT_ZERO_HOST, onListening) : app.listen(PORT, onListening));
+const httpServer = listenAt(() => {
   listenedAt = Date.now();
   noteListening(listenedAt);
   // Every gate is mounted by now: a conformance document built earlier is dropped.

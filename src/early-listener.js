@@ -9,12 +9,27 @@
 //
 // A boot with a BASE_URL or a fixed PORT never comes here: it listens once
 // everything is mounted, as before.
+//
+// Every PORT=0 boot (this one, and one with a BASE_URL) listens on the IPv4
+// loopback, the address its own URL and every boot helper name. A wildcard
+// listener there is dual-stack, and on macOS the kernel can hand it a port
+// another process already holds on 127.0.0.1 alone: requests to
+// 127.0.0.1:<port> then reach that process, never this server. On the
+// loopback address itself the kernel only picks a port free there.
 import { createServer } from "node:http";
 import { ALWAYS_HEADERS, answerClientError } from "./security-headers.js";
 
+/** The address a PORT=0 boot listens on. */
+export const PORT_ZERO_HOST = "127.0.0.1";
+
+/** True for a boot that asks the kernel for its port. */
+export function isPortZero(port) {
+  return String(port ?? "").trim() === "0";
+}
+
 /** True for the boot this module serves: PORT is 0 and BASE_URL is unset. */
 export function wantsEarlyListener(env = process.env) {
-  return !String(env.BASE_URL || "").trim() && String(env.PORT ?? "").trim() === "0";
+  return !String(env.BASE_URL || "").trim() && isPortZero(env.PORT);
 }
 
 function notReady(req, res) {
@@ -30,7 +45,7 @@ export function bindEarlyListener() {
     const server = createServer(notReady);
     server.on("clientError", answerClientError);
     server.once("error", reject);
-    server.listen(0, () => { server.removeListener("error", reject); resolve(server); });
+    server.listen(0, PORT_ZERO_HOST, () => { server.removeListener("error", reject); resolve(server); });
   });
 }
 
