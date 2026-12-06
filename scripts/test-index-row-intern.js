@@ -14,6 +14,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { childJson } from "./lib/child-json.js";
 
 const SELF = fileURLToPath(import.meta.url);
 process.env.X402_INDEX_CRAWL = "off";
@@ -100,7 +101,7 @@ const ok = (c, m) => { n++; assert.ok(c, m); process.stdout.write(`ok - ${m}\n`)
   const run = (setting) => {
     const r = spawnSync(process.execPath, ["--expose-gc", SELF], { env: { ...process.env, ROW_INTERN_CHILD: "1", INDEX_ROW_INTERN: setting, NODE_OPTIONS: "" }, encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
-    return JSON.parse(r.stdout.trim().split("\n").pop());
+    return childJson(r.stdout);
   };
   const off = run("off"), on = run("on");
   ok(off.rows === 10 && on.rows === 10, "control: both children stored the ten sellers");

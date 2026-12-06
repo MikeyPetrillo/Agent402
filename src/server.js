@@ -2934,7 +2934,14 @@ for (const def of Object.values(CATALOG)) {
   // bespoke routes (extract, meta, render, pdf) run through runWithReadTime.
   if (isLiveDataTool(def, { egress: WALLET_ONLY_SLUGS.has(def.slug) })) {
     Object.defineProperty(def, "liveData", { value: true, configurable: true });
-    if (typeof def.handler === "function") def.handler = withReadTime(def.handler);
+    // The wrapper keeps the marks the handler carries (underBudget's
+    // __underBudget and __budgetMs among them), which the referral gate reads
+    // to know the run ends at its deadline.
+    if (typeof def.handler === "function") {
+      const inner = def.handler;
+      def.handler = withReadTime(inner);
+      if (def.handler !== inner) for (const k of Object.keys(inner)) if (!Object.hasOwn(def.handler, k)) def.handler[k] = inner[k];
+    }
     if (def.discovery && typeof def.discovery === "object") {
       const output = def.discovery.output && typeof def.discovery.output === "object" ? def.discovery.output : {};
       def.discovery.output = { ...output, optional: { ...READ_TIME_OUTPUT_FIELDS, ...(output.optional || {}) } };
