@@ -28,7 +28,9 @@
 //
 //   node scripts/bazaar-rank-monitor.js --issue-body open-issue.md --out out/
 //     writes out/status.txt ("measured" or "unmeasured"), out/action.txt
-//     ("none", "open", "update" or "close") and out/body.md (the issue body).
+//     ("none", "open", "update" or "close"), out/body.md (the issue body) and
+//     out/coverage.md (for the job summary: how many queries were measured
+//     and the reason class that left each other one unmeasured).
 //     Prints nothing about the results.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -113,11 +115,33 @@ export function isOurs(resource, routes, host = OUR_HOST) {
 // resources array is unreadable. A reply flagged partialResults proves a
 // presence (a route of ours in it is there) but never an absence, so one
 // with none of ours is unreadable (not absent).
+// An unreadable reply names its class (reason), never anything it held.
 export function readReply(body, routes, host = OUR_HOST) {
-  if (!body || typeof body !== "object" || !Array.isArray(body.resources)) return { ok: false };
+  if (!body || typeof body !== "object" || !Array.isArray(body.resources)) return { ok: false, reason: "reply without resources" };
   const ours = body.resources.some((r) => isOurs(r && r.resource, routes, host));
-  if (body.partialResults === true && !ours) return { ok: false };
+  if (body.partialResults === true && !ours) return { ok: false, reason: "partial reply" };
   return { ok: true, ours };
+}
+
+// Why a fetch failed, as one of a few fixed classes (getJson's own error
+// words): the run's summary names how many queries each class left
+// unmeasured, so a partly measured week is visible and a failing read says
+// why. Nothing of a reply is in a class.
+const FETCH_REASONS = /^(HTTP [1-5]\d\d|timeout|unreachable|deadline)$/;
+export function reasonOf(err) {
+  const m = String(err?.message || "");
+  return FETCH_REASONS.test(m) ? m : "unreadable";
+}
+
+// The run's coverage: how many of its queries were measured and, for the
+// rest, how many each reason class left unmeasured. Written to the job
+// summary only (out/coverage.md); never to the issue.
+export function coverage(rows) {
+  const read = rows.filter((r) => r.ok).length;
+  const by = new Map();
+  for (const r of rows) if (!r.ok) by.set(r.reason || "unreadable", (by.get(r.reason || "unreadable") || 0) + 1);
+  const parts = [...by.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => `${k} (${n})`);
+  return `Queries measured: ${read} of ${rows.length}.${parts.length ? ` Not measured: ${parts.join(", ")}.` : ""}\n`;
 }
 
 // The acknowledge list: a comma list of query texts that do not page.
@@ -237,8 +261,9 @@ export async function measure(queries, routes, { fetchImpl = fetch, sleep = real
         await sleep(pauseMs);
         const mine = readReply(await getJson(searchUrl(q.query, { urlSubstring: OUR_HOST }), opts), routes);
         if (mine.ok) Object.assign(row, { ok: true, present: false, matches: mine.ours });
-      }
-    } catch { /* unreadable */ }
+        else row.reason = mine.reason;
+      } else row.reason = open.reason;
+    } catch (e) { row.reason = reasonOf(e); }
     out.push(row);
     await sleep(pauseMs);
   }
@@ -260,6 +285,7 @@ async function main() {
   const runUrl = process.env.RUN_URL || "";
   mkdirSync(outDir, { recursive: true });
   let result = { status: "unmeasured", lines: [], measured: new Set() };
+  let covered = "Queries measured: none (our own catalog could not be read).\n";
   try {
     // An unreadable ranking leaves the demand queries unmeasured (their
     // lines stay as they are); the flagships are still measured.
@@ -273,6 +299,7 @@ async function main() {
     if (routes.size) {
       const ack = parseAck(process.env.BAZAAR_RANK_ACK);
       const rows = await measure(buildQueries(topTools, pricing.endpoints), routes, { deadline });
+      covered = coverage(rows);
       result = keepUnmeasured(decide(rows, ack), openBody, ack);
     }
   } catch { /* our own catalog could not be read: unmeasured */ }
@@ -280,6 +307,7 @@ async function main() {
   writeFileSync(join(outDir, "status.txt"), result.status + "\n");
   writeFileSync(join(outDir, "action.txt"), action + "\n");
   writeFileSync(join(outDir, "body.md"), issueBody(result.lines, runUrl));
+  writeFileSync(join(outDir, "coverage.md"), covered);
   console.log(`bazaar listing check: ${result.status}, issue action ${action}`);
 }
 

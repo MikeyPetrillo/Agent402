@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import {
   FLAGSHIPS, WORST_CASE_MS, queryFromName, buildQueries, ourRoutes, isOurs, readReply, parseAck,
   decide, issueBody, linesFromBody, issueAction, getJson, measure, queryOfLine, keepUnmeasured,
+  coverage, reasonOf,
 } from "./bazaar-rank-monitor.js";
 
 let pass = 0, fail = 0;
@@ -190,6 +191,29 @@ s = stub([{ status: 400 }]);
 m = await measure(flag, routes, { fetchImpl: s.fetchImpl, sleep: noSleep });
 ok(!m[0].ok && s.calls.length === 1, "a 4xx in a run is one call and unreadable");
 
+// ---- coverage: a partly measured run says how much and why -------------------
+{
+  const two = [{ query: "web search", flagship: true }, { query: "hash", flagship: false }, { query: "base64", flagship: false }];
+  s = stub([
+    { status: 200, body: reply(["https://agent402.tools/api/search"]) },
+    { status: 429 },
+    { status: 200, body: reply(["https://example.com/a"], { partialResults: true }) },
+  ]);
+  m = await measure(two, routes, { fetchImpl: s.fetchImpl, sleep: noSleep });
+  ok(m[1].reason === "HTTP 429" && m[2].reason === "partial reply" && !("reason" in m[0]), `each unmeasured query carries its reason class (${m.map((x) => x.reason).join(",")})`);
+  const cov = coverage(m);
+  ok(cov === "Queries measured: 1 of 3. Not measured: HTTP 429 (1), partial reply (1).\n", `the coverage line counts and names the classes (${cov.trim()})`);
+  ok(coverage([{ ok: true }, { ok: true }]) === "Queries measured: 2 of 2.\n", "a fully measured run names no class");
+  s = stub([te, te]);
+  m = await measure(flag, routes, { fetchImpl: s.fetchImpl, sleep: noSleep });
+  ok(m[0].reason === "timeout", "a timed-out query reads timeout");
+  s = stub([{ status: 200, body: { data: [] } }]);
+  m = await measure(flag, routes, { fetchImpl: s.fetchImpl, sleep: noSleep });
+  ok(m[0].reason === "reply without resources", "a reply without resources names its class");
+  ok(reasonOf(new Error("Unexpected token < in JSON at https://secret.example/?q=x")) === "unreadable", "an error with free text is folded to one fixed class");
+  ok(reasonOf(new Error("HTTP 403")) === "HTTP 403" && reasonOf(new Error("deadline")) === "deadline", "the fetcher's own classes pass through");
+}
+
 // ---- the workflow ----------------------------------------------------------------
 const wf = readFileSync(new URL("../.github/workflows/bazaar-rank.yml", import.meta.url), "utf8");
 const cron = (wf.match(/cron:\s*"([^"]+)"/) || [])[1] || "";
@@ -205,6 +229,8 @@ ok(/node scripts\/bazaar-rank-monitor\.js/.test(wf), "it runs the check script")
 ok(/BAZAAR_RANK_ACK:\s*\$\{\{\s*vars\.BAZAAR_RANK_ACK\s*\}\}/.test(wf), "the ack list is the repository variable");
 ok(/--body-file out\/body\.md/.test(wf) && !/cat out\/(report|body)/.test(wf), "the issue body is the script's fixed body file, never echoed to the log");
 ok(/Not measured this week\./.test(wf), "an unmeasured run says so in its own summary");
+ok(/cat out\/coverage\.md >> "\$GITHUB_STEP_SUMMARY"/.test(wf), "the job summary carries the run's coverage line");
+ok(/writeFileSync\(join\(outDir, "coverage\.md"\), covered\)/.test(readFileSync(new URL("./bazaar-rank-monitor.js", import.meta.url), "utf8")), "the script writes the coverage line it measured");
 const title = (wf.match(/TITLE:\s*(.+)/) || [])[1]?.trim() || "";
 ok(title !== "" && !/\$|\d/.test(title), `one fixed issue title with no counts (${title})`);
 ok(/node scripts\/check-issue\.js --title "\$TITLE" --body-file out\/body\.md/.test(wf) && !/gh issue create/.test(wf) && /gh issue edit/.test(wf) && /gh issue comment/.test(wf) && /gh issue close/.test(wf), "opens one issue, updates it on a changed set, closes it when clean");
