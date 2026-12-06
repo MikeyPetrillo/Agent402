@@ -91,7 +91,7 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { ca
   const chip = (type, name, value, label, n, checked) => `<label class="tl-chip"><input type="${type}" name="${name}" value="${value}"${checked ? " checked" : ""}><span>${esc(label)}</span><span class="tl-n">${fmtNum(n)}</span></label>`;
   const filterHtml = `<section id="filter" style="max-width:1180px;margin:0 auto;padding:52px 30px 0;">
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 18px;color:var(--ink);">Filter the tools.</h2>
-  <form class="tl-filter" method="get" action="/tools#filter">
+  <form class="tl-filter" method="get" action="/tools#filter" data-credits-connector="${cardCredits ? "on" : "off"}">
     <fieldset class="tl-group"><legend class="tl-sr">Price</legend>${chip("radio", "pay", "all", "All", sets.all.length, filter.pay === "all")}${chip("radio", "pay", "free", "Free", sets.free.length, filter.pay === "free")}${chip("radio", "pay", "paid", "Paid", sets.paid.length, filter.pay === "paid")}</fieldset>
     ${chip("checkbox", "phone", "1", "Works on phone", sets.phone.length, filter.phone)}
     <button type="submit" class="btn btn-secondary" data-tl-submit>Show tools</button>
