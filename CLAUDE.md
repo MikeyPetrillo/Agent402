@@ -153,7 +153,7 @@ LLC: credit the entity, never a personal name.
 - `src/paid-answer-contract.js` (a named list of tools whose answer fields are stated in the 402 and the
   connector and checked on a route call: one that misses them answers 502 before settlement; off unless
   `PAID_ANSWER_CONTRACT=on`), `src/spend-statement.js` (`/api/spend-statement`: a buyer's own paid calls,
-  signed with the receipt key, for a credits key, a wallet session or a one-time wallet proof; reads only),
+  signed with the receipt key, for a credits key, a wallet session or a one-time EVM wallet signature; reads only),
   and catalog fingerprints in `src/mcp-fingerprints.js` (`/api/tool-fingerprints`, beside the connector's).
 - `src/status.js`, `src/status-store.js`: `/status`, measured from outside production.
 - `src/solana-history-rpc.js` (Solana transaction reads: public lane first, keyed lane behind it),
@@ -611,7 +611,7 @@ spend from (the scheduled paid checks' wallets) to that runway, read by public a
 of `label:chain:address:lineUsd` (chain `base` or `tempo`). No key for a watched wallet is ever set on the server.
 `ANSWER_PRICE_FLOOR_USD` (unset = the list price; `src/tools/search.js`) is the web answer route's price floor,
 read at boot: a floor above the list price raises the catalog price to it (then regenerate the pack prices,
-`scripts/pack-prices.js`, for packs that call it). It is set from the per-call usage record
-(`src/answer-usage.js`: requests, searches, tokens and the call's total, never buyer content), read with a
-suggested floor as `upstreamCalls.brave.answerFloor` on `/__operator/stats`; the record lives in the state store, or
-in `ANSWER_USAGE_FILE` on a build with no state database.
+`scripts/pack-prices.js`, for packs that call it); unset, at or under the list price, or malformed, the list
+price stands. The route's per-call usage record (`src/answer-usage.js`: counts only, never buyer content) is
+read on `/__operator/stats` (`upstreamCalls.brave.answerFloor`); it lives in the state store, or in
+`ANSWER_USAGE_FILE` on a build with no state database.

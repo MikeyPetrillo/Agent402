@@ -194,7 +194,7 @@
     "ANALYTICS_DB_IDLE_TX_TIMEOUT_MS": "Analytics database idle transaction timeout, in milliseconds.",
     "ANALYTICS_DB_STATEMENT_TIMEOUT_MS": "Analytics database statement timeout, in milliseconds.",
     "ANALYTICS_TEST_CAPTURE": "Analytics test capture.",
-    "ANSWER_PRICE_FLOOR_USD": "The web answer route's price floor in dollars, read at boot: a floor above the list price raises the route's price to it; unset, at or under the list price, or malformed, the list price stands (the operator stats view shows the measured usage and a suggested floor).",
+    "ANSWER_PRICE_FLOOR_USD": "The web answer route's price floor in dollars, read at boot: a floor above the list price raises the route's price to it; unset, at or under the list price, or malformed, the list price stands.",
     "ANSWER_SHARE": "Answer share.",
     "ANSWER_SHARE_DIR": "Answer share directory.",
     "ANSWER_SHARE_PER_HOUR": "Answer share per hour.",

@@ -80,9 +80,9 @@ export const upstreamKeyEnabled = (env = process.env) => parseSwitch(env?.UPSTRE
 /** The date of the /terms and /privacy text shown while the switch is on. */
 export const UPSTREAM_KEY_TERMS_DATE = "2026-11-26";
 const LEGAL_DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
-/** A rendered legal page: while the switch is on, its "last updated" date is the later of its own and UPSTREAM_KEY_TERMS_DATE (never a date after today). */
+/** A rendered legal page: while a tool takes a key (upstreamKeyAnyTool), its "last updated" date is the later of its own and UPSTREAM_KEY_TERMS_DATE (never a date after today). */
 export function withUpstreamKeyDate(html, { env = process.env, today = new Date().toISOString().slice(0, 10) } = {}) {
-  if (!upstreamKeyEnabled(env)) return String(html);
+  if (!upstreamKeyAnyTool(env)) return String(html);
   return String(html).replace(LEGAL_DATE_LINE, (m, own) => `last updated ${UPSTREAM_KEY_TERMS_DATE > own && UPSTREAM_KEY_TERMS_DATE <= today ? UPSTREAM_KEY_TERMS_DATE : own}.`);
 }
 export const UPSTREAM_KEY_HEADER = "X-Agent402-Upstream-Key";
@@ -563,9 +563,9 @@ export function upstreamKeyPrivacyItem(catalog = catalogOf()) {
 `;
 }
 
-/** The /terms acceptable-use item ("" while the switch is off). */
+/** The /terms acceptable-use item ("" while the switch is off or no tool takes a key). */
 export function upstreamKeyTermsItem(env = process.env) {
-  if (!upstreamKeyEnabled(env)) return "";
+  if (!upstreamKeyAnyTool(env)) return "";
   return `  <li><b>Your own keys for other services:</b> If you send your own key for another service with a call, you confirm that the key is yours to use, that the other service's terms allow this use, and that you are responsible for the key and for the calls made with it. A key you send is one of the inputs you send; <a href="/privacy">/privacy</a> says what we do with it.</li>
 `;
 }

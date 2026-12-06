@@ -110,6 +110,15 @@ export function refundClauses({ gatewayBatched = false } = {}) {
       repaidOn: "the-chain-it-paid-on",
     },
     {
+      id: "unused-quote",
+      section: "Refunds on-chain",
+      text: "On /api/site-crawl-large, an x402 exact payment settles the whole quote, and the part of it for pages the crawl never requested is recorded as owed to the paying wallet and repaid on chain under these refund terms.",
+      owed: true,
+      repaidTo: "paying-wallet",
+      repaidOn: "the-chain-it-paid-on",
+      routes: ["/api/site-crawl-large"],
+    },
+    {
       id: "repayment-process",
       section: "Refunds on-chain",
       text: `Repayment is not instant: we review the amounts owed and send them in batches, and we check larger amounts by hand before they are sent. Each batch is started and approved by hand, and it sends the repayment on every chain we accept payment on: ${andList(names(REPAYMENT_FAMILIES.map(([f]) => f)))}.`,

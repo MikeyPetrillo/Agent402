@@ -271,7 +271,14 @@ so every claim below is verifiable in code.</p>
     <li>when a paid call paid from an EVM wallet or over Tempo carries a signed receipt, we keep that
     receipt (the tool, its route, the price, the rail, chain and transaction, the paying wallet, and
     SHA-256 hashes of the request and the response, never their content) so the paying wallet can
-    export it in its <code>/api/audit-report</code>; only a payment from that wallet opens the report.
+    export it in its <code>/api/audit-report</code>. Three things open that wallet's calls: a payment
+    from the wallet to <code>/api/audit-report</code>; or, free at <code>/api/spend-statement</code>,
+    a one-time EVM wallet signature over that request, with the wallet named in the
+    <code>X-Agent402-Wallet</code> header (this route reads that header whatever our other settings
+    say), or a wallet session where wallet sign-in is on. A credits key opens only its own charges
+    there, to whoever presents it. A used signature is remembered as its wallet, our host name and its
+    time, in this server's memory only (at most 20,000 at once, each until its five-minute window
+    closes), so it cannot be used twice; it is never written anywhere.
     Each kept receipt is deleted ${RECEIPT_STORE_DAYS} days after it was issued;</li>
     <li>when a paid answer is streamed, we keep its signed receipt (the same fields) under a random
     token that only that answer's response head names, never under its settlement (a transaction is

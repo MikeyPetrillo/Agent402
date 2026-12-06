@@ -133,8 +133,8 @@ Loaded when an index, discovery, router or buyer file is read.
   compare (`decoratesSame`; a row written in place is decorated again). Counts: `crawlDerivations` in the
   `index` block of `/__operator/heap.json` (`scripts/test-crawl-unchanged-reuse.js`).
 - **Heavy runs take turns (`src/index-work-turns.js`):** the crawl cycle (with its persist) and the
-  hourly registry discovery run through one turn queue, so they never overlap (on 2026-12-05 the cycle
-  windows held 86% of the loop's blocked time and the overlap with discovery was the worst of it), and
+  hourly registry discovery run through one turn queue, so they never overlap (the cycle windows held
+  most of the loop's blocked time and the overlap with discovery was the worst of it), and
   discovery's ticks sit half a crawl interval after the crawl's; every tick still runs once, and a tick
   that lands while its own run waits is that run. A run holds the turn at most its lease length
   (`TURN_MAX_MS`: crawl 60 minutes, discovery 20), so one that never settles cannot stop the other kind
@@ -154,7 +154,7 @@ Loaded when an index, discovery, router or buyer file is read.
   (`internRowTexts`), a slice of rows per event-loop turn (`INTERN_SLICE_MS`), never in the store's own
   turn; a frozen or non-plain object and a field that cannot be read are left alone, and a list the
   cache no longer holds is dropped. Values are unchanged, so every reader, answer and persisted line is
-  the same (`scripts/test-index-row-intern.js`); a production-shaped warm start of 6,000 sellers holds
+  the same (`scripts/test-index-row-intern.js`); a large warm start holds
   about a fifth less index heap. `INDEX_ROW_INTERN=off` stores rows as parsed.
 - **Our User-Agents:** `src/user-agents.js` is the one list of what each component sends to a
   seller, rendered on /crawler: `Agent402-Crawler` (document and registry reads; robots.txt is

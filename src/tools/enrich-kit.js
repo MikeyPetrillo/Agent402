@@ -559,8 +559,8 @@ async function nameRecords(input = {}) {
 // ============================================================================
 // github-repo — a public repository's facts from the Software Heritage
 // archive (src/tools/swh-repo.js: source terms, the pace, the fields it does
-// not hold). GitHub's own API is not read: its terms bar reselling the
-// Service (scripts/test-no-github-api-tools.js keeps it out of every tool).
+// not hold). The hosting site's own API is not read
+// (scripts/test-no-github-api-tools.js).
 // ============================================================================
 // Owner follows GitHub's actual username/org rule: alphanumeric + hyphens,
 // can't start with a hyphen, max 39 chars — critically, NO dots, so "." / ".."
@@ -867,13 +867,13 @@ export const ENRICH_TOOLS = [
   // ===========================================================================
   {
     route: "POST /api/github-repo",
-    name: "Public repository facts (GitHub-hosted, from Software Heritage)",
+    name: "Public repository facts (from Software Heritage)",
     slug: "github-repo",
     category: "data",
     price: "$0.005",
     upstreamHosts: [SWH_HOST],
     description:
-      "Facts about a public GitHub-hosted repository, read from the Software Heritage archive (archive.softwareheritage.org). Gives the default branch, the last commit time on it, and from the repository's own metadata files its description, homepage, SPDX license, keywords, language and version. asOf is when the archive last visited the repository, and archiveUrl links its archive page. Stars, forks, watchers, open issues, the language byte mix, creation time and the archived and fork flags are not held by the archive: each is null and listed in unavailable with the reason. No person's name or email is returned. A repository the archive has not visited returns 404. Reads are paced under the archive's hourly quota; past it a call answers 503 with Retry-After.",
+      "Facts about a public GitHub-hosted repository, read from the Software Heritage archive (archive.softwareheritage.org). Gives the default branch, the last commit time on it, and from the repository's own metadata files its description, homepage, declared license, keywords, language and version. asOf is when the archive last visited the repository, and archiveUrl links its archive page. Stars, forks, watchers, open issues, the language byte mix, creation time and the archived and fork flags are not held by the archive: each is null and listed in unavailable with the reason. No person's name or email is returned. A repository the archive has not visited returns 404. Reads are paced under the archive's hourly quota; past it a call answers 503 with Retry-After.",
     tags: ["data", "github", "repository", "oss", "enrichment", "dev", "license", "software-heritage"],
     discovery: {
       bodyType: "json",

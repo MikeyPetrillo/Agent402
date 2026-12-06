@@ -96,7 +96,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
-| `ANSWER_PRICE_FLOOR_USD` | The web answer route's price floor in dollars, read at boot: a floor above the list price raises the route's price to it; unset, at or under the list price, or malformed, the list price stands (the operator stats view shows the measured usage and a suggested floor). |  | `src/tools/search.js` |
+| `ANSWER_PRICE_FLOOR_USD` | The web answer route's price floor in dollars, read at boot: a floor above the list price raises the route's price to it; unset, at or under the list price, or malformed, the list price stands. |  | `src/tools/search.js` |
 | `ANSWER_SHARE` | Answer share. |  | `src/answer-share.js` |
 | `ANSWER_SHARE_DIR` | Answer share directory. |  | `src/answer-share.js` |
 | `ANSWER_SHARE_PER_HOUR` | Answer share per hour. | `60` | `src/answer-share.js` |
@@ -521,7 +521,7 @@ holds it.
 | `GATEWAY_METERED_MAX_QUOTE_USD` | Gateway metered maximum quote, in USD. | `2` | `src/tools/llm-gateway-kit.js` |
 | `GATEWAY_METER_MIN_SETTLE_USD` | Gateway meter minimum settle, in USD. | `0.001` | `src/gateway-meter.js` |
 | `GATEWAY_NANOPAYMENTS` | Gateway nanopayments. |  | `src/gateway-nanopayments.js` |
-| `GATEWAY_NANOPAYMENT_NETWORKS` | Gateway nanopayment networks. |  | `src/gateway-nanopayments.js` |
+| `GATEWAY_NANOPAYMENT_NETWORKS` | Gateway nanopayment networks. |  | `src/changelog.js`, `src/gateway-nanopayments.js` |
 | `GATEWAY_PENDING_FILE` | Gateway pending file path. | `/data/gateway-pending.json` | `src/gateway-nanopayments.js` |
 | `GATEWAY_PENDING_RESOLVE_MS` | Gateway pending resolve, in milliseconds. |  | `src/gateway-nanopayments.js` |
 | `GATEWAY_PENDING_UNRESOLVED_HOURS` | Gateway pending unresolved, in hours. |  | `src/gateway-nanopayments.js` |

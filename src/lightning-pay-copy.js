@@ -45,7 +45,7 @@ export function lightningFacts() {
     floor: usdText(lightningMinPriceUsd()),
     minutes: minutes(),
     offer: `One 402 carries one BOLT11 invoice for the route's price in whole sats at the current BTC/USD rate, rounded up, payable for ${minutes()} minutes; each Lightning option on that 402 offers the same invoice. Your wallet pays it and learns the preimage, and the retry presents the preimage as the proof.`,
-    where: `Lightning pays this server's own tools priced ${usdText(lightningMinPriceUsd())} or more. It is not offered on identity-bound routes, routes that buy from an outside seller, routes whose effect outlives the answer, or long-running or metered routes.`,
+    where: `Lightning pays this server's own tools priced ${usdText(lightningMinPriceUsd())} or more. It is not offered on identity-bound routes, routes that buy from an outside seller, routes whose effect outlives the answer, routes that spend before their payment settles, long-running or metered routes, or marketplace copies.`,
     missing: "When an invoice cannot be made in time (the wallet or the BTC/USD rate is unavailable, or the per-minute invoice budget is spent), the 402 goes out without the Lightning option and every other way to pay is unchanged.",
     final: "A Lightning payment is final before the tool runs: each invoice pays for one run, and a proof sent again is refused.",
     payer: "Lightning names no payer: the receipt names the payment hash and nothing else.",
@@ -75,7 +75,7 @@ export function lightningListing(baseUrl = "") {
   return {
     api: { offered: true, wires: f.wires.map((w) => w.key), minPriceUsd: lightningMinPriceUsd(), notOffered: [...LIGHTNING_NOT_OFFERED], note: LIGHTNING_CHARGE_NOTE, docs: `${baseUrl}${LIGHTNING_DOCS_PATH}` },
     chipTitle: `Sats over Lightning: ${wiresText}. ${f.where}`,
-    home: (attrs) => `Sats over ${link(attrs)} pay our own tools priced ${esc(f.floor)} or more. ${esc(LIGHTNING_CHARGE_NOTE)}`,
+    home: (attrs) => `Sats over ${link(attrs)} pay most of our own tools priced ${esc(f.floor)} or more. ${esc(LIGHTNING_CHARGE_NOTE)}`,
     pricing: (attrs) => `Sats pay over ${link(attrs)} by ${esc(wiresText)}. ${esc(f.where)} ${esc(LIGHTNING_CHARGE_NOTE)}`,
   };
 }

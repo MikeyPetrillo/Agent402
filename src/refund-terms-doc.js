@@ -97,7 +97,7 @@ export function refundTermsFullDocument(baseUrl = "", { freeMode = false, rails 
         neverForgivenAlso: "any route that spends this server's own wallet or buys from an outside seller: its effect outlives the answer, so it is settled and, when the answer was not delivered, reviewed before any repayment",
       },
       refundLedger: {
-        recordsOwedOn: ["charged-but-failed", "connection-closed-after-settlement", "late-landing", "final-before-call"],
+        recordsOwedOn: ["charged-but-failed", "connection-closed-after-settlement", "late-landing", "final-before-call", "unused-quote"],
         repaidTo: "paying-wallet",
         repaidOn: "the-chain-it-paid-on",
         repaymentFamilies: REPAYMENT_FAMILIES.map(([f]) => f),

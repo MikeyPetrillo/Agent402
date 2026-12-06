@@ -171,7 +171,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <section>
 <div class="tm-eyebrow">$ GET /terms</div>
 <h1 class="tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-05.</p>
+<p class="tm-updated">Agent402 (agent402.tools) - last updated 2026-12-06.</p>
 <!--lg-top-->
 </section>
 
@@ -322,7 +322,7 @@ your payment is a payment to Agent402 for the result, at the price shown before 
 send, hold or exchange funds for you on these routes, and you have no account with the seller through us.
 On <code>/api/decide/execute</code> you pay only for what a run spent: on an x402 <code>upto</code> payment the budget you sign is a ceiling and only the amount spent is settled; on an <code>exact</code> payment any part of the price the run does not spend is owed back to the paying wallet and repaid on chain under these refund terms. No part of a run's budget is kept as a credit. A decision paid with a wallet, when its answer includes a plan, comes with an execution credit worth ${decideCreditShare()}, usable only toward running that decision's plan on <code>/api/decide/execute</code> until the expiry its answer states; it has no cash value, is not transferable and is not paid out if unused.</p>
 <h2 id="refunds">Refunds</h2>
-<p><b>Refunds on-chain.</b> ${clause("ordinary-failure")} ${clause("charged-but-failed")}
+<p><b>Refunds on-chain.</b> ${clause("ordinary-failure")} ${clause("charged-but-failed")} ${clause("unused-quote")}
 ${clause("repayment-process")} ${clause("repayment-proof")}
 ${clause("connection-closed-review")} ${clause("unidentified-payer")}
 ${clause("sanctions-before-repayment")} ${clause("compliance-refusal-final")} ${clause("unclaimed-property")} ${clause("rights-by-law")}${cashcatAcceptOn() ? ` ${esc(CASHCAT_REFUND_TERMS)}` : ""}

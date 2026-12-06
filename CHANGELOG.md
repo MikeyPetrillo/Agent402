@@ -42,7 +42,7 @@ Tools:
 Surfaces:
 - New: `GET /api/spend-statement` answers a buyer's own paid calls over a
   window, signed with the receipt key and checkable offline; a credits key, a
-  one-time wallet signature or (where wallet sign-in is on) a wallet session
+  one-time EVM wallet signature or (where wallet sign-in is on) a wallet session
   names the buyer, and it never answers for anyone else.
 - New: `GET /api/tool-fingerprints` publishes a fingerprint per route (its
   method, path, price rule, schemas and description), signed while a receipt
@@ -51,16 +51,15 @@ Surfaces:
 
 ### 2026-12-06 (Seller index quotes)
 Seller index:
-- A route priced per request is quoted again on each crawl's normal cadence
-  and on re-registration, so its listed price and `priceObservedAt` follow the
-  seller's latest quote.
-- A seller whose record does not yet have enough paywall readings to score
-  gets one paywall check a day until it has the minimum, instead of waiting
-  for its turn in the rotation.
-- The paywall check sends a POST route the example body the seller publishes
-  for it, so a seller that validates input before asking for payment reads as
-  a working paywall; with no published example it sends an empty body as
-  before.
+- Listed prices and paywall checks for newly indexed sellers stay current
+  sooner; /crawler describes every request the crawler sends.
+
+### 2026-12-06 (More networks for the batched option)
+Payments:
+- On a server that sets `GATEWAY_NANOPAYMENTS=on`,
+  `GATEWAY_NANOPAYMENT_NETWORKS` can also name Polygon, Arbitrum, Optimism,
+  Avalanche and Sei for the Circle Gateway batched option; unset, it stays on
+  Arc and Base.
 
 ### 2026-12-06 (Status words)
 Surfaces:

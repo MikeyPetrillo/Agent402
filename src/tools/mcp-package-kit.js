@@ -8,8 +8,7 @@
 //     falls back to the single version document, which carries everything
 //     except publish times and the version count; the answer says so.
 // The repository the manifest names is reported as declared; the hosting
-// site's own record of it is not read (GitHub's terms bar reselling its
-// Service; scripts/test-no-github-api-tools.js keeps its API out of every tool).
+// site's own record of it is not read (scripts/test-no-github-api-tools.js).
 //
 // The answer is observations, each in its own field plus a `signals` list of
 // short neutral statements. There is no score and no verdict: whether a

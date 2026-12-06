@@ -85,6 +85,19 @@ const uk = await import("../src/upstream-key.js");
   ok(uk.withUpstreamKeyDate("x last updated 2026-11-25. y", { today: "2026-11-26" }) === `x last updated ${uk.UPSTREAM_KEY_TERMS_DATE}. y` && uk.withUpstreamKeyDate("x last updated 2026-11-25. y", { today: "2026-11-25" }) === "x last updated 2026-11-25. y" && uk.withUpstreamKeyDate("x last updated 2027-01-01. y", { today: "2027-01-02" }) === "x last updated 2027-01-01. y", "on: a legal page prints the later of its own date and the clause's, never a date after today");
 }
 
+// ---------------- switch on, no tool takes a key: /terms says nothing ----------------
+// Outside the fixture seam no served tool takes a key, so with UPSTREAM_KEY=on
+// the /terms item and its date stay off (upstreamKeyAnyTool), as the changelog does.
+{
+  const { execFileSync } = await import("node:child_process");
+  const { childJson } = await import("./lib/child-json.js");
+  const env = { ...process.env, UPSTREAM_KEY: "on" };
+  delete env.UPSTREAM_KEY_TEST_FIXTURE;
+  const src = `const uk = await import(${JSON.stringify(new URL("../src/upstream-key.js", import.meta.url).href)}); console.log(JSON.stringify({ enabled: uk.upstreamKeyEnabled(), any: uk.upstreamKeyAnyTool(), item: uk.upstreamKeyTermsItem(), date: uk.withUpstreamKeyDate("x last updated 2026-11-25. y", { today: "2026-11-27" }) }));`;
+  const r = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env, encoding: "utf8" }));
+  ok(r.enabled === true && r.any === false && r.item === "" && r.date === "x last updated 2026-11-25. y", `switch on, no tool takes a key: no /terms item and the page keeps its own date (${JSON.stringify(r)})`);
+}
+
 // ---------------- the intake's place in the middleware order ----------------
 {
   const serverSrc = serverSource();

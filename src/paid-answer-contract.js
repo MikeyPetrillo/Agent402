@@ -28,6 +28,7 @@
 import { notChargedOn, isRouteCall } from "./not-charged.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { REFUND_TERMS_PATH } from "./refund-terms-path.js";
+import { lightningAnyEnabled } from "./lightning-config.js";
 
 /** slug -> { required: top-level fields every successful answer holds (not
  *  null), nonEmpty: those of them that are never an empty string, list or
@@ -96,7 +97,12 @@ export function withPaidAnswerContract(def, handler, { enabled = () => paidAnswe
 
 /** The rule every contract states, with the settle-first sentence after it. */
 export function contractRuleText() {
-  return `An answer missing a required field is answered ${CONTRACT_UNMET_STATUS}, and an answer of 400 or above is not charged on x402, MPP evm, a Tempo pull, a card capture or credits; a Tempo push transfer is final before the call and is repaid as the refund terms say.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""}`;
+  // Lightning (any wire, x402 lnbtc among them) is paid before the run, so
+  // "x402" is scoped to a stablecoin and Lightning is named while it is on.
+  const finalBefore = lightningAnyEnabled()
+    ? "a Tempo push transfer and a Lightning payment are final before the call and are repaid as the refund terms say (Lightning in sats)"
+    : "a Tempo push transfer is final before the call and is repaid as the refund terms say";
+  return `An answer missing a required field is answered ${CONTRACT_UNMET_STATUS}, and an answer of 400 or above is not charged on x402 with a stablecoin, MPP evm, a Tempo pull, a card capture or credits; ${finalBefore}.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""}`;
 }
 
 /** `{ answerContract }` for a listed tool while the switch is on, else {}.

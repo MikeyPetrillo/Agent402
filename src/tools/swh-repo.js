@@ -14,7 +14,9 @@
 //     emails) are never read into the answer (3.1);
 //   - one repository per call, four reads at most (2.1);
 //   - every read is paced under the anonymous quota (2.2), below.
-// Every answer names the archive and links its page for the repository.
+// Every answer names the archive as its source (a courtesy note, not a
+// required credit) and links its page for the repository. The hosting site's
+// own API is not read (scripts/test-no-github-api-tools.js).
 //
 // THE PACE. Shared by every call in this process: at most SWH_READS_PER_HOUR
 // reads in any rolling hour (below the anonymous quota, which the API's
@@ -39,7 +41,8 @@ import { sourceFieldMissing } from "./source-field.js";
 export const SWH_HOST = "archive.softwareheritage.org";
 export const SWH_API = `https://${SWH_HOST}/api/1`;
 export const SWH_SOURCE = "Software Heritage";
-export const SWH_ATTRIBUTION = "Software Heritage (archive.softwareheritage.org), API terms of use";
+/** A courtesy source note on every answer (the archive asks for no credit). */
+export const SWH_ATTRIBUTION = "Source: Software Heritage archive (archive.softwareheritage.org)";
 export const SWH_READS_PER_HOUR = 600;
 export const SWH_REMAINING_FLOOR = 20;
 export const SWH_READS_PER_CALL = 4;

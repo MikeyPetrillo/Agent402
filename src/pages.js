@@ -1453,7 +1453,7 @@ export function openapiSpec(baseUrl, catalog) {
       operationId: "getSpendStatement",
       security: [],
       summary: "Your own paid calls over a window, signed with the receipt key",
-      description: "Free. Names the buyer by a credits key (Bearer), a wallet session where wallet sign-in is on, or a one-time wallet signature in X-Agent402-Wallet and X-Agent402-Wallet-Proof, and answers only that buyer's calls. The statement is signed with the receipt key and checkable offline against /.well-known/agent402-receipt-key.json; it answers 503 while no receipt key is loaded. Rate limited per client address.",
+      description: "Free. Names the buyer by a credits key (Bearer), a wallet session where wallet sign-in is on, or a one-time EVM wallet signature in X-Agent402-Wallet and X-Agent402-Wallet-Proof, and answers only that buyer's calls. The statement is signed with the receipt key and checkable offline against /.well-known/agent402-receipt-key.json; it answers 503 while no receipt key is loaded. Rate limited per client address.",
       responses: { 200: { description: "The statement." }, 400: { description: "A malformed window or proof." }, 401: { description: "No buyer named or proven." }, 429: { description: "Rate limited." }, 503: { description: "No receipt key loaded." } },
     },
   };
