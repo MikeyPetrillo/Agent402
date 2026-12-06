@@ -300,7 +300,7 @@ try {
   ok(perfBody && Object.hasOwn(perfBody, "solanaFacilitatorSplit") && (perfBody.solanaFacilitatorSplit === null || Array.isArray(perfBody.solanaFacilitatorSplit.entries)),
     `/__operator/perf.json carries the Solana facilitator split's health (${JSON.stringify(perfBody?.solanaFacilitatorSplit)})`);
   const os = perfBody?.offerSigning;
-  ok(os && ["hits", "signed", "skipped", "failed", "cached"].every((k) => Number.isInteger(os[k])) && Object.keys(os).length === 5,
+  ok(os && ["hits", "signed", "skipped", "failed", "postQuantum", "cached"].every((k) => Number.isInteger(os[k])) && Object.keys(os).length === 6,
     `/__operator/perf.json carries the offer signer's counts, counts only (${JSON.stringify(os)})`);
   const anon = await fetch(`${base}/__operator/perf.json`);
   const anonText = await anon.clone().text();
