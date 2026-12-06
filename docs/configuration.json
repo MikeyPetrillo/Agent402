@@ -1402,7 +1402,7 @@
     "MPP_LIGHTNING": "on offers the MPP lightning charge method once the wallet, network, MPP secret and state database are set; anything else: off.",
     "X402_LNBTC": "on offers the x402 exact scheme on lnbtc (mainnet only) once the wallet, network, MPP secret and state database are set; anything else: off.",
     "AGENT402_DATA_DIR": "Directory a file store falls back to when no variable of its own names a file (else /data, else the temp directory); each test suite sets its own.",
-    "OWN_CREDITS_KEY_IDS": "Comma list of our own prepaid credits key ids (the 12-character id on a purchase receipt and the balance page, never a key). A credits call or pack load on one is booked internal, so no public figure counts it; unset treats every key as outside. Never printed.",
+    "OWN_CREDITS_KEY_IDS": "Comma list of our own prepaid credits key ids (the 12-character id on a purchase receipt and the balance page, not the key itself). A credits call or pack load on one is booked internal, so no public figure counts it; unset treats every key as outside. Never printed.",
     "OWN_CARD_EMAILS_SHA256": "Comma list of sha256 hex digests of our own card checkout emails (trimmed and lower-cased before hashing; the email itself is never configured or stored). A card checkout or subscription invoice whose buyer email matches is booked internal; unset treats every buyer as outside. Never printed."
   }
 }

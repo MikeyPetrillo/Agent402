@@ -29,6 +29,7 @@
 import { parseRobots, robotsAllowsForToken } from "../src/tools/kit.js";
 import { sitemapTexts } from "../src/tools/sitemap-scan.js";
 import { MCP_REGISTRY_ENTRY_URL, MCP_REGISTRY_NAME } from "../src/org-profiles.js";
+import { pathToFileURL } from "node:url";
 
 /** User-agent tokens of AI crawlers, AI agents fetching for a user, and the
  *  search crawlers whose indexes AI answers read. Tokens only. */
@@ -215,7 +216,7 @@ export function renderTable(rows) {
   return [line({ area: "AREA", check: "CHECK", result: "RESULT", detail: "DETAIL" }), w.map((n) => "-".repeat(n)).join("  "), ...rows.map(line)].join("\n");
 }
 
-const isMain = process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   const args = process.argv.slice(2);
   const at = args.indexOf("--base");

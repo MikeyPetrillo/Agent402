@@ -1181,7 +1181,7 @@ import { payTempo, tempoBuyerConfigured, tempoBuyerStatus, tempoRpc } from "./te
 import { withCallerInputErrors, readableAsText } from "./caller-input-errors.js";
 import { withPaidAnswerContract, paidAnswerContractField } from "./paid-answer-contract.js";
 import { catalogFingerprintsDocument, CATALOG_FINGERPRINTS_PATH } from "./mcp-fingerprints.js";
-import { createSpendStatement, SPEND_STATEMENT_PATH } from "./spend-statement.js";
+import { createSpendStatement, SPEND_STATEMENT_PATH, STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement.js";
 import { withCapRefusalCount, upstreamCapsWord, upstreamCapRefusals } from "./upstream-cap-refusals.js";
 import { issueChallenge, verifySolution, isComputePayable, powInfo, POW_DIFFICULTY, verifyHeartbeatToken, PROBE_POW_SLUG, powReplayFlush } from "./pow.js";
 import { createLimiter as createRateLimiter, LIMITS_LABEL as POW_LIMITS_LABEL, limiterKey, limitedWithRetryAfter, retryAfterSecondsOf, retryAfterFromError, toolErrorRetryAfter } from "./rate-limit.js";
@@ -5714,7 +5714,7 @@ app.get(`${RECEIPT_FETCH_PATH}/:key`, async (req, res) => {
   });
   const statementLimiter = createRateLimiter("spend-statement", { perMin: 20, perHour: 300 });
   app.get(SPEND_STATEMENT_PATH, async (req, res) => {
-    res.set("Cache-Control", "private, no-store").set("Vary", "Authorization, X-Wallet-Session, X-Agent402-Wallet, X-Agent402-Wallet-Proof").set("X-Robots-Tag", "noindex, nofollow");
+    res.set("Cache-Control", "private, no-store").set("Vary", `Authorization, X-Wallet-Session, ${STATEMENT_WALLET_HEADER}, ${STATEMENT_PROOF_HEADER}`).set("X-Robots-Tag", "noindex, nofollow");
     if (statementLimiter.check(clientIp(req)).limited) {
       res.set("Retry-After", "60");
       return res.status(429).json({ error: "Too many statement requests from this address; retry in a minute.", retryAfterSeconds: 60 });
