@@ -120,19 +120,52 @@ const payloadPartOf = (receipt) => {
   return parts.length === 3 && parts.every((p) => /^[A-Za-z0-9_-]+$/.test(p)) ? parts[1] : null;
 };
 
+// What signing did in this process: counts and whether the last attempt
+// failed, for the status word below. Never a receipt or a key. Only receipt
+// signatures count (a signed offer's second signature uses its own typ).
+const signCounts = { signed: 0, failed: 0, lastFailed: false };
+
 /** The second signature over a receipt this server issued, or null (off, or
  *  it could not sign). Never throws. `typ` and `tag` let a signed offer
  *  (src/offer-signing.js) use the same signer under its own typ and log tag. */
 export function signPostQuantum(receipt, signer = postQuantumKeys().signer, { typ = RECEIPT_PQ_TYP, tag = "receipts" } = {}) {
+  const counted = typ === RECEIPT_PQ_TYP;
   try {
     const payload = signer ? payloadPartOf(receipt) : null;
     if (!payload) return null;
     const head = b64u(JSON.stringify({ alg: RECEIPT_PQ_ALG, kid: signer.kid, typ }));
-    return `${head}..${b64u(sign(null, Buffer.from(`${head}.${payload}`), signer.privateKey))}`;
+    const out = `${head}..${b64u(sign(null, Buffer.from(`${head}.${payload}`), signer.privateKey))}`;
+    if (counted) { signCounts.signed++; signCounts.lastFailed = false; }
+    return out;
   } catch (e) {
+    if (counted) { signCounts.failed++; signCounts.lastFailed = true; }
     console.warn(`[${tag}] second signature not made: ${String(e?.message || e).slice(0, 120)}`);
     return null;
   }
+}
+
+/**
+ * The `receiptPostQuantum` word on /api/gateway-status:
+ *   off          RECEIPT_PQ_SIGNING_KEY unset, no key published
+ *   verify-only  no signing key, earlier keys still published (a rollback)
+ *   on           signing, and the last attempt signed
+ *   attention    a setting was refused at boot (the second signature is
+ *                off), the key is set while receipts themselves are not
+ *                signed (so it has nothing to sign over), or the last
+ *                attempt to sign failed
+ * `receiptSigning` is whether the Ed25519 receipt is signed
+ * (src/receipt-signing.js reads this module, so the caller passes it in).
+ * The operator also gets the key id and the counts; never a key.
+ */
+export function postQuantumStatus({ receiptSigning, full = false, env = process.env } = {}) {
+  const { signer, keys, error } = postQuantumKeys();
+  const set = typeof env.RECEIPT_PQ_SIGNING_KEY === "string" && env.RECEIPT_PQ_SIGNING_KEY.trim() !== "";
+  const status = error || (signer && (receiptSigning === false || signCounts.lastFailed)) ? "attention"
+    : signer ? "on"
+      : keys.length ? "verify-only"
+        : set ? "attention" : "off";
+  if (!full) return { status };
+  return { status, kid: signer?.kid ?? null, published: keys.map((k) => k.kid), reason: error || null, receiptSigning: receiptSigning !== false, signed: signCounts.signed, failed: signCounts.failed };
 }
 
 // A receipt's iat is an ISO time; an offer's is unix seconds (its own issuedAtMs).

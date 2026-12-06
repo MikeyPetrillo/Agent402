@@ -2357,6 +2357,66 @@ jobs:
               ;;
           esac
 
+      # The second signature on kept receipts (src/receipt-post-quantum.js).
+      # attention: RECEIPT_PQ_SIGNING_KEY is set and kept receipts are not
+      # getting it (a setting refused, receipts not signed, or the last signing
+      # failed). One word only, never a value. Two readings 30 s apart, as above.
+      - name: Receipt second signature check (alarm when its key is set and it is not made)
+        if: always()
+        continue-on-error: true
+        run: |
+          read_pq() { curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.receiptPostQuantum.status // "unknown"' 2>/dev/null || echo unknown; }
+          WORD=$(read_pq)
+          if [ "$WORD" = "attention" ]; then sleep 30; WORD=$(read_pq); fi
+          case "$WORD" in attention|on|off|verify-only|unknown) ;; *) WORD=unknown ;; esac
+          echo "receipt second signature: $WORD"
+          TITLE="Scheduled check needs review: receipt-second-signature"
+          OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
+          case "$WORD" in
+            attention)
+              if [ -z "$OPEN" ]; then
+                node scripts/check-issue.js --title "$TITLE" --trust-owner >/dev/null 2>&1 || echo "issue create failed"
+              else
+                gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null 2>&1 || true
+              fi
+              ;;
+            on|off|verify-only)
+              if [ -n "$OPEN" ]; then
+                gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null 2>&1 || true
+              fi
+              ;;
+          esac
+
+      # The Solana structure check (src/svm-structure-check.js). alert reads
+      # disagreed once a payment it named verified at the facilitator: the
+      # check is wrong about a shape that settles. One word only, never a
+      # value. Two readings 30 s apart, as above.
+      - name: Solana structure check (alarm when it named a payment that verified)
+        if: always()
+        continue-on-error: true
+        run: |
+          read_ss() { curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.svmStructure.alert // "unknown"' 2>/dev/null || echo unknown; }
+          WORD=$(read_ss)
+          if [ "$WORD" = "disagreed" ]; then sleep 30; WORD=$(read_ss); fi
+          case "$WORD" in disagreed|ok|unknown) ;; *) WORD=unknown ;; esac
+          echo "solana structure check: $WORD"
+          TITLE="Scheduled check needs review: solana-structure-check"
+          OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
+          case "$WORD" in
+            disagreed)
+              if [ -z "$OPEN" ]; then
+                node scripts/check-issue.js --title "$TITLE" --trust-owner >/dev/null 2>&1 || echo "issue create failed"
+              else
+                gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null 2>&1 || true
+              fi
+              ;;
+            ok)
+              if [ -n "$OPEN" ]; then
+                gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null 2>&1 || true
+              fi
+              ;;
+          esac
+
       # Private upstream-cost table (src/upstream-costs.js). Without it the
       # metered tier, embeddings, images and X reads refuse and the flat
       # tiers price at their caps. "partial" means it loaded without a key some

@@ -15,7 +15,7 @@
     "src/credits-page.js": "2026-12-04",
     "src/decide-page.js": "2026-12-03",
     "src/glossary.js": "2026-12-03",
-    "src/guides.js": "2026-12-04",
+    "src/guides.js": "2026-12-05",
     "src/help-pages.js": "2026-12-03",
     "src/how-to-pay.js": "2026-12-04",
     "src/human-reports-page.js": "2026-12-03",
@@ -33,7 +33,7 @@
     "src/markets.js": "2026-12-03",
     "src/monitors-page.js": "2026-12-01",
     "src/mpp-market-page.js": "2026-12-05",
-    "src/pages.js": "2026-12-04",
+    "src/pages.js": "2026-12-05",
     "src/playground.js": "2026-12-03",
     "src/press-page.js": "2026-12-03",
     "src/programmatic-pages.js": "2026-12-03",
@@ -477,7 +477,7 @@
     },
     "/guides/verify-signed-receipts": {
       "published": "2026-12-01",
-      "modified": "2026-12-03"
+      "modified": "2026-12-05"
     },
     "/guides/weather-for-agents": {
       "published": "2026-12-02",

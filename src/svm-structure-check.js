@@ -112,6 +112,19 @@ const counts = { read: 0, named: {}, disagreed: 0, refused: 0 };
 /** The mode and its counts for the operator view (never a wallet or a transaction). */
 export function svmStructureStatus() { return { mode: svmStructureMode(), ...counts, named: { ...counts.named } }; }
 
+/**
+ * The `svmStructure` word on /api/gateway-status: status is the mode (off,
+ * observe, refuse); alert reads `disagreed` while this process has counted a
+ * payment the check named that the facilitator then verified (the check is
+ * wrong about a shape that settles: never set `refuse` on that reading), else
+ * ok. The counts are this process's own, so a deploy starts them again. The
+ * operator also gets the counts.
+ */
+export function svmStructureWord({ full = false } = {}) {
+  const word = { status: svmStructureMode(), alert: counts.disagreed > 0 ? "disagreed" : "ok" };
+  return full ? { ...word, ...svmStructureStatus() } : word;
+}
+
 /** The before-verify read on an x402 resource server; registers nothing while off. */
 export function registerSvmStructureCheck(server, { mode = svmStructureMode(), remember = () => {}, log = console } = {}) {
   if (mode !== "observe" && mode !== "refuse") return server;

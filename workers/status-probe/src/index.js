@@ -1321,6 +1321,22 @@ Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backu
       "/api/gateway-status reports creditsGuards.status=attention: CREDITS_SALES or MCP_OAUTH is on and the private credits guards table (CREDITS_GUARDS_JSON or CREDITS_GUARDS_FILE) is missing or lacks a key the loader requires (src/credits-guards.js; docs/example-credits-guards.json shows every key with placeholder values), so credit sales and the connector sign-in stay off. Update the table on Railway. Auto-closes when it reads ok.",
   },
   {
+    // The second signature on kept receipts (src/receipt-post-quantum.js):
+    // attention pages; on, off and verify-only clear; unknown and absent do neither.
+    title: "Scheduled check needs review: receipt-second-signature",
+    verdict: ({ gateway: b }) => wordVerdict(b.receiptPostQuantum?.status, ["attention"], ["on", "off", "verify-only"]),
+    body: () =>
+      "/api/gateway-status reports receiptPostQuantum.status=attention: RECEIPT_PQ_SIGNING_KEY is set and kept receipts are not getting their second, post-quantum signature. Either a RECEIPT_PQ_* setting was refused at boot (the [receipts] boot line and the operator read of /api/gateway-status give the reason, never the value), the key is set while receipts themselves are not signed (RECEIPT_SIGNING_KEY), or the last attempt to sign failed (a [receipts] second signature not made line). Every receipt keeps its own signature and its verdict either way. Fix the setting, or unset RECEIPT_PQ_SIGNING_KEY (keep its public key in RECEIPT_PQ_RETIRED_KEYS so receipts it signed still verify). Auto-closes when the word reads on, off or verify-only.",
+  },
+  {
+    // The Solana structure check (src/svm-structure-check.js): alert=disagreed
+    // pages (a payment it named verified at the facilitator); ok clears.
+    title: "Scheduled check needs review: solana-structure-check",
+    verdict: ({ gateway: b }) => wordVerdict(b.svmStructure?.alert, ["disagreed"], ["ok"]),
+    body: () =>
+      "/api/gateway-status reports svmStructure.alert=disagreed: the Solana structure check (SVM_STRUCTURE_CHECK=observe) named a payment that the facilitator then verified, so it is wrong about a shape that settles. Do not set SVM_STRUCTURE_CHECK=refuse; the operator read of /api/gateway-status and /__operator/perf.json (svmStructure) carry the counts by reason, and the server log has a [svm-structure] line. Nothing was refused in observe mode. The counts belong to the running process, so the word clears on the next deploy or restart; fix the check before reading it again.",
+  },
+  {
     title: "Scheduled check needs review: cost-table",
     verdict: ({ gateway: b }) => wordVerdict(b.upstreamCosts?.status, ["missing", "partial"], ["ok"]),
     body: ({ gateway: b }) =>
