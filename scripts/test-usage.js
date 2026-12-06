@@ -96,6 +96,12 @@ await tool.handler({ limit: 9999 }, reqWithPayment).then(
   const has = (cat, q) => (findTools(cat, q, { k: 5 }).results || []).some((r) => r.slug === "receipts");
   ok(has(before, "invoice") && !has(after, "invoice"), "live control: the old aliases did match \"invoice\"; the new ones do not");
   ok(has(after, "receipts") && has(after, "accounting reconciliation"), "receipts is still found by its own words");
+  // A task sentence: "pay an invoice" ranked receipts first with the old
+  // aliases and no longer does; "verify a receipt" answers exactly as before
+  // (the receipt checker first, the receipts tool still listed).
+  const first = (cat, q) => findTools(cat, q, { k: 5 }).results?.[0]?.slug;
+  ok(first(before, "pay an invoice") === "receipts" && first(after, "pay an invoice") !== "receipts", `"pay an invoice" no longer ranks receipts first (was first; now ${first(after, "pay an invoice")})`);
+  ok(sig(before, "verify a receipt") === sig(after, "verify a receipt") && first(after, "verify a receipt") === "receipt-verify" && has(after, "verify a receipt"), "\"verify a receipt\" is answered as before: receipt-verify first, receipts listed");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

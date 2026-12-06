@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1255 variables in 124 groups.
+1257 variables in 124 groups.
 
 ## Contents
 
@@ -96,10 +96,12 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
+| `ANSWER_PRICE_FLOOR_USD` | The web answer route's price floor in dollars, read at boot: a floor above the list price raises the route's price to it; unset, at or under the list price, or malformed, the list price stands (the operator stats view shows the measured usage and a suggested floor). |  | `src/tools/search.js` |
 | `ANSWER_SHARE` | Answer share. |  | `src/answer-share.js` |
 | `ANSWER_SHARE_DIR` | Answer share directory. |  | `src/answer-share.js` |
 | `ANSWER_SHARE_PER_HOUR` | Answer share per hour. | `60` | `src/answer-share.js` |
 | `ANSWER_SHARE_TTL_DAYS` | Answer share lifetime, in days. | `30` | `src/answer-share.js` |
+| `ANSWER_USAGE_FILE` | File holding the web answer's per-call usage record without a state database (default /data/answer-usage.json, the temp directory without a volume). |  | `src/answer-usage.js` |
 
 ## ARC
 
