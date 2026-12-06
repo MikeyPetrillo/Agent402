@@ -9,6 +9,7 @@ import { isComputePayable, powCostPhrase } from "./pow.js";
 import { isIdentityBoundRoute } from "./payments.js";
 import { RAILS_OR, RAILS_SHORT, RAILS_COUNT } from "./rails.js";
 import { tempoEnabled } from "./mpp-tempo.js";
+import { mppMethodsSummary } from "./mpp-offers.js";
 import { lightningListing } from "./lightning-pay-copy.js";
 // Monitors cost what MONITOR_PRODUCTS says they cost. This page said "$3 a
 // month" for three weeks after the 2026-08-23 repricing made it $5, while
@@ -36,7 +37,7 @@ function priceLabel(tools, pred) {
   return lo === hi ? fmtUsd(lo) : `from ${fmtUsd(lo)}`;
 }
 
-export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnabled() } = {}) {
+export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnabled(), mpp = mppMethodsSummary().enabled } = {}) {
   const tools = toolList(catalog);
   const totalCount = tools.length;
   // The paid plan's floor, read from the catalog like every row below.
@@ -51,12 +52,14 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   const lightning = lightningListing();
 
   // The lead's third sentence (src/positioning.js): card only while credits are
-  // on sale, "by card" linked to /credits.
-  const payHtml = esc(leadForSurface({ cards: credits }).pay).replace("by card", '<a id="pricing-card-path" href="/credits" style="color:var(--ink);">by card</a>');
+  // on sale, "by card" linked to /credits; MPP named only while this instance
+  // sends MPP challenges (the home page reads the same switch).
+  const wires = mpp ? "x402 or MPP" : "x402";
+  const payHtml = esc(leadForSurface({ cards: credits, mpp }).pay).replace("by card", '<a id="pricing-card-path" href="/credits" style="color:var(--ink);">by card</a>');
 
   const canonical = baseUrl + "/pricing";
   const title = `Pricing - x402 pay-per-call, ${fmtNum(totalCount)} tools | Agent402`;
-  const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over x402 or MPP. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, all ${fmtNum(totalCount)} tools from ${floor}.`;
+  const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, all ${fmtNum(totalCount)} tools from ${floor}.`;
 
   // -- feature-list helpers --------------------------------------------------
   const check = (text) =>
@@ -143,14 +146,14 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
       <!-- USDC -->
       <div style="padding:30px;background:var(--panel);position:relative;">
         <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-bottom:12px;">
-          <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-dim);letter-spacing:.08em;white-space:nowrap;">PAID \u00b7 STABLECOIN OVER x402 OR MPP</div>
+          <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-dim);letter-spacing:.08em;white-space:nowrap;">PAID \u00b7 STABLECOIN OVER ${mpp ? "x402 OR MPP" : "x402"}</div>
           <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;color:var(--accent-lit);border:1.5px solid var(--accent-lit);padding:3px 8px;">x402</div>
         </div>
         <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:6px;">
           <span style="font-family:var(--font-body);font-weight:900;font-size:var(--fs-5xl);letter-spacing:-.03em;color:var(--on-panel);">${esc(floor)}</span>
           <span style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--on-panel-dim);white-space:nowrap;">/ call &amp; up</span>
         </div>
-        <p style="font-size:var(--fs-base);line-height:1.5;color:var(--on-panel-muted);margin:0 0 12px;">An x402 or MPP client signs the stablecoin payment from the agent's own wallet and retries, settling in seconds.</p>
+        <p style="font-size:var(--fs-base);line-height:1.5;color:var(--on-panel-muted);margin:0 0 12px;">An ${esc(wires)} client signs the stablecoin payment from the agent's own wallet and retries, settling in seconds.</p>
         <p id="chains" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">x402 takes ${esc(RAILS_OR)}${tempoEnabled() ? "; MPP also settles natively on Tempo" : ""}.</p>${lightning ? `
         <p id="lightning" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">${lightning.pricing('style="color:var(--on-panel);"')}</p>` : ""}
         <div style="display:flex;flex-direction:column;gap:10px;font-size:var(--fs-md);color:var(--on-panel);border-top:1px solid var(--panel-rule-2);padding-top:18px;">

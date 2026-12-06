@@ -340,6 +340,17 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
     const home = await (await fetch(`${B}/`)).text();
     const lede = stripTags((home.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "", "").replace(/&#39;/g, "'");
     ok(lede.startsWith(LEAD_ACTIONS_LINE) && lede.includes(LEAD_FRESH), `${tag} GET /: the hero lede is the approved lead (actions line and live-data sentence) for MPP ${mpp ? "on" : "off"} ("${lede.slice(0, 120)}")`);
+    // /pricing's lead reads the same switch as the home page: with MPP off it
+    // names x402 alone (it once said "x402 and MPP" whatever the switch read).
+    {
+      const { payLine } = await import("../src/positioning.js");
+      const page = await (await fetch(`${B}/pricing`)).text();
+      const leadP = stripTags((page.match(/<p[^>]*>([^<]*<a id="pricing-card-path"[\s\S]*?|Pay per call[\s\S]*?)<\/p>/) || [])[1] || "", "").replace(/&#39;/g, "'");
+      const want = payLine({ cards: false, mpp });
+      ok(leadP.startsWith(want) && (mpp ? /x402 and MPP/.test(leadP) : !/MPP/.test(leadP)), `${tag} GET /pricing: the lead's pay sentence is "${want}" for MPP ${mpp ? "on" : "off"} ("${leadP.slice(0, 120)}")`);
+      const meta = (page.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
+      ok(mpp ? /over x402 or MPP\./.test(meta) : (/over x402\./.test(meta) && !/MPP/.test(meta)), `${tag} GET /pricing: the meta description names MPP only while it is on ("${meta.slice(0, 140)}")`);
+    }
     const init = await fetch(`${B}/mcp`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },

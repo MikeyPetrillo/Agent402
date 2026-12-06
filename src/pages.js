@@ -813,8 +813,10 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   <p style="margin:16px 0 0;"><a class="btn btn-secondary btn-sm ml-cta" href="/playground?slug=${e(tool.slug)}" rel="nofollow" style="display:inline-block;">Try in playground →</a></p>`;
   // The address to paste into an AI app: the credits connector while the
   // connector sign-in is on and credits pay this route (it signs in by email
-  // and pays from card credits), else the hosted connector.
-  const connectUrl = `${baseUrl}${creditsPay && creditsConnectorOn() ? CREDITS_CONNECTOR_PATH : "/mcp"}`;
+  // and pays from card credits), else the hosted connector. A proof-of-work
+  // tool is free on the hosted connector (the note below says so), so its
+  // page never sends the reader to the paid sign-in.
+  const connectUrl = `${baseUrl}${!computePayable && creditsPay && creditsConnectorOn() ? CREDITS_CONNECTOR_PATH : "/mcp"}`;
   // It opens the first section, the MCP client's call to this tool under it.
   const connectHtml = `<h2 class="tp-h2 tp-connect">In your AI app</h2>
   ${codeBlock(connectUrl, { name: "the connector address", style: "max-width:560px" })}
