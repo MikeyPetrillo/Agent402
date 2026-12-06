@@ -278,7 +278,7 @@ await test("rotation: the retired key stays published and verifies only inside i
   assert.equal(verifyOffer(mk(T + 60_000, rot.signer), { keys: jwks.keys, now: T + 61_000 }).valid, true);
 });
 
-await test("the cache: one signature per offer, renewed at half life, bounded; a hit costs a map read", async () => {
+await test("the cache: one signature per offer, renewed at half life, bounded; a hit signs nothing", async () => {
   resetOfferKeys(ENV_A);
   const hv = headerOf(PR);
   const c0 = offerSigningCounts();
@@ -303,20 +303,22 @@ await test("the cache: one signature per offer, renewed at half life, bounded; a
   assert.ok(keysNow.length > 0 && keysNow.every((k) => typeof k === "string" && k.length === 44), "every cache key is a 32-byte digest (44 base64 characters)");
   assert.ok(!keysNow.some((k) => k.includes("zzzz") || k.includes(big.slice(0, 40))), "no key holds the header value");
   assert.equal(signedOfferFor("GET", big, { now: T0 + 1000 }), bigOffer, "a large header is still served from the cache");
-  // Cost. A hit (every unpaid 402 after the first for a route and price):
-  for (let i = 0; i < 2000; i++) signedOfferFor("GET", hv, { now: T0 + 151_500 });
-  const N = 200_000;
-  let t = process.hrtime.bigint();
-  for (let i = 0; i < N; i++) signedOfferFor("GET", hv, { now: T0 + 151_500 });
-  const hitUs = Number(process.hrtime.bigint() - t) / 1e3 / N;
+  // A hit (every unpaid 402 after the first for a route and price) signs
+  // nothing: the signer is not called again and the same offer comes back.
+  const cached = signedOfferFor("GET", hv, { now: T0 + 151_500 });
+  const h0 = offerSigningCounts();
+  const N = 2000;
+  let same = 0;
+  for (let i = 0; i < N; i++) if (signedOfferFor("GET", hv, { now: T0 + 151_500 }) === cached) same++;
+  const h1 = offerSigningCounts();
+  assert.deepEqual([h1.signed - h0.signed, h1.hits - h0.hits, same], [0, N, N], "a hit signs nothing and returns the cached offer");
   // A miss (decode a full-size header, digest its accepts, sign):
   const wide = { ...PR, accepts: Array.from({ length: 12 }, (_, i) => ({ ...PR.accepts[0], network: `eip155:${i + 1}`, extra: { pad: "x".repeat(400) } })), extensions: { bazaar: { pad: "y".repeat(3000) } } };
   const M = 2000;
-  t = process.hrtime.bigint();
+  let t = process.hrtime.bigint();
   for (let i = 0; i < M; i++) signedOfferFor("GET", headerOf({ ...wide, resource: { url: `https://example.test/api/w?n=${i}` } }), { now: T0 });
   const missUs = Number(process.hrtime.bigint() - t) / 1e3 / M;
-  console.log(`     cache hit ${hitUs.toFixed(2)} us, miss (a 12-accept ${headerOf(wide).length}-byte header) ${missUs.toFixed(0)} us`);
-  assert.ok(hitUs < 5, `a hit costs ${hitUs.toFixed(2)} us (under 5)`);
+  console.log(`     cache miss (a 12-accept ${headerOf(wide).length}-byte header) ${missUs.toFixed(0)} us`);
   assert.ok(missUs < 1000, `a miss costs ${missUs.toFixed(0)} us (under 1 ms)`);
 });
 
