@@ -103,6 +103,21 @@ try {
   ok((await rl.releaseStuckSend(id, "checked")) === false, "release touches only a sending row");
   ok(rl.refundTotals().paid.n === 2 && rl.refundTotals().void.n === 1 && rl.refundTotals().owed.n === 1, `totals after the transitions (${JSON.stringify(rl.refundTotals())})`);
   // Note rewrites, keyed on the current note.
+  {
+    // The large crawl's one row a settlement: the unread pages, then the lost
+    // answer for the same transaction, raise that row (never a second row,
+    // never lower); another tool's duplicate stays dropped.
+    const t = "0x" + "e7".repeat(32);
+    const base = { slug: "site-crawl-large", network: "eip155:8453", payer: "0xAbCd0000000000000000000000000000000000c7", tx: t };
+    ok((await rl.recordRefundOwed({ ...base, priceUsd: 0.14, httpStatus: 200, note: "site-crawl-large-unread: 30 of 100 pages requested at https://a.example" })) === true, "crawl: the unread pages are booked");
+    ok((await rl.recordRefundOwed({ ...base, priceUsd: 0.2, httpStatus: 500 })) === true, "crawl: the lost answer raises that row");
+    ok((await rl.recordRefundOwed({ ...base, priceUsd: 0.14, httpStatus: 200, note: "site-crawl-large-unread: again" })) === false, "crawl: a smaller resend changes nothing");
+    const got = await pgRows("evidence = $1", [t]);
+    ok(got.length === 1 && Number(got[0].price_usd) === 0.2 && Number(got[0].http_status) === 500 && String(got[0].note).startsWith("site-crawl-large-unread: undelivered"), `crawl: one database row at the whole charge (${JSON.stringify(got.map((r) => [r.price_usd, r.note]))})`);
+    const o = "0x" + "e8".repeat(32);
+    await rl.recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: base.payer, priceUsd: 0.01, tx: o, httpStatus: 502 });
+    ok((await rl.recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: base.payer, priceUsd: 0.05, tx: o, httpStatus: 500 })) === false && Number((await pgRows("evidence = $1", [o]))[0].price_usd) === 0.01, "control: another tool's duplicate is not raised");
+  }
   ok((await rl.recordRefundOwed({ slug: "x", network: "tempo", payer: "0xAbCd000000000000000000000000000000000003", priceUsd: 0.01, tx: "0xpush1", httpStatus: 400, wire: "mpp-tempo", note: "push unclaimed: input refused" })) === true, "a push debt is booked");
   ok((await rl.promoteOwedToHangup("0xpush1", { from: "push unclaimed: input refused", hangupReason: "no ticket", append: "claimed on retry, then disconnected" })) === true, "promoted to a disconnect debt");
   ok(rl.refundByEvidence("0xpush1")?.httpStatus === 499 && rl.refundByEvidence("0xpush1")?.hangupReason === "no ticket" && rl.refundByEvidence("0xpush1")?.note.endsWith("then disconnected"), "the mirror shows the promoted row");
@@ -366,6 +381,43 @@ try {
     await rl.refundLedgerRefresh();
     ok((await pgRows("evidence = $1", ["0xstorefail2"])).length === 1, "once the store takes writes, the replay lands it");
     ok((await rl.recordRefundOwedVerdict(debt)) === "exists" && (await rl.recordRefundOwedVerdict({ ...debt, tx: "0xstorefail3" })) === "minted", "control: the same debt again is exists, a new one minted");
+
+    // The large crawl's lost-answer debt whose write the store refuses lands
+    // by the live rule on replay (one row, raised, never lowered or doubled),
+    // in either order with the unread pages' debt.
+    const crawlBase = { slug: "site-crawl-large", network: "eip155:8453", payer: "0x" + "a3".repeat(20) };
+    const unreadDebt = (tx) => ({ ...crawlBase, tx, priceUsd: 0.14, httpStatus: 200, note: "site-crawl-large-unread: 30 of 100 pages requested at https://a.example" });
+    const lostDebt = (tx) => ({ ...crawlBase, tx, priceUsd: 0.2, httpStatus: 500 });
+    const refuseLost = async (tx) => {
+      for (const ev of ["INSERT", "UPDATE"]) await sdb.stateQuery(`CREATE TRIGGER refuse_lost_${ev.toLowerCase()} BEFORE ${ev} ON ${T} FOR EACH ROW WHEN (NEW.evidence = '${tx}' AND NEW.http_status = 500) EXECUTE FUNCTION ${S}.refuse_write()`);
+    };
+    const allowLost = async () => { for (const ev of ["insert", "update"]) await sdb.stateQuery(`DROP TRIGGER refuse_lost_${ev} ON ${T}`); };
+    {
+      // Order A: the unread pages land, then the loss is refused and replayed.
+      const tx = "0x" + "f1".repeat(32);
+      ok((await rl.recordRefundOwedVerdict(unreadDebt(tx))) === "minted", "crawl replay A: the unread pages land");
+      await refuseLost(tx);
+      ok((await rl.recordRefundOwedVerdict(lostDebt(tx))) === "failed", "crawl replay A: the lost answer's debt is refused and waits");
+      ok(Number((await pgRows("evidence = $1", [tx]))[0].price_usd) === 0.14, "crawl replay A: the row still reads the unread pages");
+      await allowLost();
+      await rl.refundLedgerRefresh();
+      const rows = await pgRows("evidence = $1", [tx]);
+      ok(rows.length === 1 && Number(rows[0].price_usd) === 0.2 && Number(rows[0].http_status) === 500, `crawl replay A: the replay raises the one row to the whole charge (${JSON.stringify(rows.map((r) => r.price_usd))})`);
+    }
+    {
+      // Order B: the loss is refused first, the unread pages arrive while it waits.
+      const tx = "0x" + "f2".repeat(32);
+      await refuseLost(tx);
+      ok((await rl.recordRefundOwedVerdict(lostDebt(tx))) === "failed", "crawl replay B: the lost answer's debt is refused first");
+      await rl.recordRefundOwedVerdict(unreadDebt(tx));
+      await allowLost();
+      await rl.refundLedgerRefresh();
+      await rl.recordRefundOwedVerdict(unreadDebt(tx));
+      await rl.refundLedgerRefresh();
+      const rows = await pgRows("evidence = $1 OR evidence LIKE $2", [tx, `${tx}#%`]);
+      ok(rows.length === 1 && Number(rows[0].price_usd) === 0.2, `crawl replay B: one row at the whole charge, never lowered or doubled (${JSON.stringify(rows.map((r) => [r.evidence.slice(-12), r.price_usd]))})`);
+    }
+    ok(rl.refundDeadLetterCount() === 0, "crawl replay: nothing is left waiting");
   }
 
   // ---- a38: the key lookup a write runs is planned on the lower(evidence) index ----

@@ -54,6 +54,7 @@ import { notChargedHere } from "../not-charged.js";
 import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
 import { paymentHeaderOf, payerFromPaymentResponse, payerFromRequest } from "../payer.js";
 import { reportProgress } from "../job-progress.js";
+import { taskRetentionPublic } from "../mcp-tasks.js";
 
 import { PER_PAGE_USD, MIN_PAGES, MAX_PAGES, LARGE_CRAWL_UNREAD } from "./crawl-large-price.js";
 export { PER_PAGE_USD, LARGE_CRAWL_UNREAD };
@@ -69,6 +70,10 @@ export const LARGE = {
   MAX_CHARS: 8_000,
   DEFAULT_CHARS: 3_000,
   LINKS_OUT: 20,             // links listed per page in the answer
+  LINK_CHARS: 512,           // a longer link is left out of the answer (still followed)
+  TITLE_CHARS: 300,
+  ANSWER_SHARE: 0.75,        // of the job store's result limit (src/mcp-tasks.js): the answer's byte budget
+  ANSWER_BYTES: null,        // test seam: a fixed budget in place of the share
   LINKS_QUEUE: 300,          // links considered for the queue per page
   CONCURRENCY: 4,            // fetches in flight to the one origin
   TOTAL_MS: 150_000,         // the whole crawl, inside the 180 s run budget
@@ -78,6 +83,23 @@ export const LARGE = {
   SITEMAP: { fetches: 12, ms: 20_000, bytes: 1024 * 1024 },
 };
 const GLOBAL_MAX = 1;
+
+/** The answer's byte budget (UTF-8, as serialized): a share of the most the
+ *  job store keeps for one result, so a crawl that settled is always stored. */
+export function answerByteBudget() {
+  if (Number(LARGE.ANSWER_BYTES) > 0) return Number(LARGE.ANSWER_BYTES);
+  return Math.floor(taskRetentionPublic().maxBytes * LARGE.ANSWER_SHARE);
+}
+// The fields an answer carries besides its pages, held back from the budget.
+const ENVELOPE_BYTES = 16 * 1024;
+const jsonBytes = (v) => Buffer.byteLength(JSON.stringify(v));
+/** The most one page can add to the answer, serialized: each character of
+ *  content, title and links at six bytes (a JSON escape), the URLs at their cap.
+ *  A page is started only while this fits; hidden-content notes are measured
+ *  after the read and dropped first if the page would not fit. */
+export function pageWorstBytes(maxChars) {
+  return 6 * (maxChars + LARGE.TITLE_CHARS + 2 * 2048 + LARGE.LINKS_OUT * (LARGE.LINK_CHARS + 3)) + 512;
+}
 
 export function unreadNote(origin, requested, maxPages) { return `${LARGE_CRAWL_UNREAD}: ${requested} of ${maxPages} pages requested at ${String(origin || "?").slice(0, 120)}`; }
 // Where a buyer reads an owed refund's state: the transaction from its
@@ -170,7 +192,7 @@ async function run(input, req) {
     return true;
   };
   const pages = [];
-  const skipped = { robots: 0, offsite: 0, unsafe: 0, limit: 0, depth: 0, pattern: 0, binary: 0, error: 0 };
+  const skipped = { robots: 0, offsite: 0, unsafe: 0, limit: 0, depth: 0, pattern: 0, binary: 0, error: 0, byteBudget: 0 };
   const seen = new Set([startUrl]);
   const queue = [];
   let attempts = 0;
@@ -179,6 +201,22 @@ async function run(input, req) {
   // stall, a redirect we then refused): the work the price pays for. Only a
   // page never requested is unpaid work.
   let requested = 0;
+  // The answer's running size, in UTF-8 bytes as serialized.
+  const byteBudget = answerByteBudget();
+  const worstPage = pageWorstBytes(maxChars);
+  let answerBytes = ENVELOPE_BYTES;
+  let byteBudgetReached = false;
+  const pushPage = (page) => {
+    let b = jsonBytes(page) + 1;
+    // Only a page measured past the worst case can overflow (its hidden-content
+    // notes): those go first, then its content and links.
+    if (answerBytes + b > byteBudget && page.hiddenContent) { delete page.hiddenContent; page.hiddenContentDropped = true; b = jsonBytes(page) + 1; }
+    if (answerBytes + b > byteBudget) { page.content = ""; page.contentChars = 0; page.links = []; page.contentTruncated = true; b = jsonBytes(page) + 1; }
+    answerBytes += b;
+    pages.push(page);
+  };
+  // Room for every page in flight plus one more at its worst.
+  const roomForAnother = (inFlight) => answerBytes + (inFlight + 1) * worstPage <= byteBudget;
   let timedOut = false;
   let startFailure = null;
   let sitemap = null;
@@ -220,7 +258,7 @@ async function run(input, req) {
       else if (r.kind === "robots") skipped.robots++;
       else if (r.kind === "unsafe") skipped.unsafe++;
       else if (r.kind === "binary") skipped.binary++;
-      else if (r.kind === "http") pages.push({ url: r.finalUrl || url, status: r.status, title: null, depth, content: "", contentChars: 0, links: [] });
+      else if (r.kind === "http") pushPage({ url: r.finalUrl || url, status: r.status, title: null, depth, content: "", contentChars: 0, links: [] });
       else skipped.error++;
       return;
     }
@@ -228,7 +266,7 @@ async function run(input, req) {
     let title = null, content = "", links = [], hiddenContent = null;
     if (HTML_TYPES.test(r.contentType || "") || /<html|<body|<a\b/i.test(r.text.slice(0, 4096))) {
       const pc = await pageContent(r.text, r.finalUrl, format);
-      title = pc.title;
+      title = typeof pc.title === "string" && pc.title.length > LARGE.TITLE_CHARS ? pc.title.slice(0, LARGE.TITLE_CHARS) : pc.title;
       content = pc.content;
       hiddenContent = pc.hiddenContent;
       links = extractLinks(r.text, r.finalUrl, LARGE.LINKS_QUEUE);
@@ -238,11 +276,13 @@ async function run(input, req) {
     const contentTruncated = content.length > maxChars;
     if (contentTruncated) content = content.slice(0, maxChars);
     const internal = links.filter(sameOrigin);
-    const page = { url: r.finalUrl, status: r.status, title, depth, content, contentChars: content.length, links: internal.slice(0, LARGE.LINKS_OUT) };
+    const shown = internal.filter((l) => l.length <= LARGE.LINK_CHARS);
+    const page = { url: r.finalUrl, status: r.status, title, depth, content, contentChars: content.length, links: shown.slice(0, LARGE.LINKS_OUT) };
+    if (shown.length < internal.length) page.linksOmitted = internal.length - shown.length;
     if (contentTruncated) page.contentTruncated = true;
     if (hiddenContent?.total) page.hiddenContent = hiddenContent;
     if (r.redirects) page.redirectedFrom = url;
-    pages.push(page);
+    pushPage(page);
     read++;
     reportProgress({ stage: "crawling", done: Math.min(attempts, maxPages), total: maxPages }, req);
     if (isStart && sitemapFirst) await readSitemaps();
@@ -267,6 +307,10 @@ async function run(input, req) {
   const inflight = new Set();
   for (;;) {
     while (!timedOut && inflight.size < LARGE.CONCURRENCY && queue.length && attempts < maxPages && budget.canFetch()) {
+      // The answer's byte budget: a page is never requested unless its worst
+      // case fits beside the pages in flight, so a page not requested for it
+      // is never charged (and owed back on an exact payment).
+      if (!roomForAnother(inflight.size)) { byteBudgetReached = true; break; }
       const item = queue.shift();
       attempts++;
       const p = processOne(item).catch(() => { skipped.error++; });
@@ -279,7 +323,8 @@ async function run(input, req) {
   if (!budget.canFetch() && queue.length) timedOut = true;
   const leftover = queue.length;
   if (leftover && attempts >= maxPages && !timedOut) skipped.limit += leftover;
-  const truncated = timedOut || (attempts >= maxPages && leftover > 0) || budget.exhausted;
+  if (byteBudgetReached && leftover) skipped.byteBudget += leftover;
+  const truncated = timedOut || (attempts >= maxPages && leftover > 0) || budget.exhausted || (byteBudgetReached && leftover > 0);
   if (!read) throw bad(timedOut ? `Budget exhausted before any page was read.${notChargedHere()}` : `No page could be read.${notChargedHere()}`, timedOut ? 504 : 422);
   reportProgress({ stage: "finishing", done: maxPages, total: maxPages }, req);
 
@@ -335,6 +380,9 @@ async function run(input, req) {
     skipped,
     truncated,
     queued: leftover,
+    // Why it stopped short, in fields (src/partial-answer.js: a capped list says so).
+    stoppedBy: timedOut || budget.exhausted ? "time-or-bytes-read" : byteBudgetReached && leftover ? "answer-size" : attempts >= maxPages && leftover ? "maxPages" : null,
+    answerBytes: { budget: byteBudget, used: answerBytes },
     ...(sitemap ? { sitemap } : {}),
     robotsTxt: groups ? "honoured" : "none (no rules)",
     fetches: budget.fetches,
@@ -366,7 +414,7 @@ export const CRAWL_LARGE_TOOLS = [
     // Upto accepts come first, so a buyer that can sign one pays for the pages read.
     chargesActualSpend: true,
     description:
-      `Crawl up to ${LARGE.MAX_PAGES} pages of one website, each returned as clean markdown or text with title, status and links. Sitemap first, then internal links breadth-first, on the start URL's origin only; robots.txt for Agent402Bot is honored on every fetch and redirect, and an unreadable robots.txt stops the crawl. Priced per page: ${usdText(1)} a page, quoted in the 402 for the maxPages you send (${LARGE.MIN_PAGES} to ${LARGE.MAX_PAGES}, default ${LARGE.DEFAULT_PAGES}); a page counts once it is requested, whatever it answers; an x402 upto or prepaid-credits payment is settled for the pages requested; an x402 exact payment settles the quote, and the pages it paid for and the crawl never requested are booked as a refund owed to the paying wallet (owedUsd and refundStatusUrl in the answer). Hard budgets: depth ${LARGE.MAX_DEPTH}, ${LARGE.CONCURRENCY} concurrent fetches, ${LARGE.FETCH_MS / 1000} s per page, ${LARGE.TOTAL_MS / 1000} s and ${LARGE.TOTAL_BYTES / 1024 / 1024} MB in all, ${LARGE.MAX_CHARS} characters a page. Page content is marked as untrusted.`,
+      `Crawl up to ${LARGE.MAX_PAGES} pages of one website, each returned as clean markdown or text with title, status and links. Sitemap first, then internal links breadth-first, on the start URL's origin only; robots.txt for Agent402Bot is honored on every fetch and redirect, and an unreadable robots.txt stops the crawl. Priced per page: ${usdText(1)} a page, quoted in the 402 for the maxPages you send (${LARGE.MIN_PAGES} to ${LARGE.MAX_PAGES}, default ${LARGE.DEFAULT_PAGES}); a page counts once it is requested, whatever it answers; an x402 upto or prepaid-credits payment is settled for the pages requested; an x402 exact payment settles the quote, and the pages it paid for and the crawl never requested are booked as a refund owed to the paying wallet (owedUsd and refundStatusUrl in the answer). Limits: depth ${LARGE.MAX_DEPTH}, ${LARGE.CONCURRENCY} concurrent fetches, ${LARGE.FETCH_MS / 1000} s per page, ${LARGE.TOTAL_MS / 1000} s and ${LARGE.TOTAL_BYTES / 1024 / 1024} MB in all, ${LARGE.MAX_CHARS} characters a page, ${Math.round(answerByteBudget() / 1048576)} MB answer. Page content is marked as untrusted.`,
     tags: ["web", "crawl", "scrape", "markdown", "pages", "site", "spider", "robots", "sitemap", "bulk"],
     discovery: {
       bodyType: "json",
@@ -396,7 +444,9 @@ export const CRAWL_LARGE_TOOLS = [
           ],
           crawled: 10,
           pagesRead: 10,
-          skipped: { robots: 0, offsite: 4, unsafe: 0, limit: 640, depth: 0, pattern: 0, binary: 0, error: 0 },
+          skipped: { robots: 0, offsite: 4, unsafe: 0, limit: 640, depth: 0, pattern: 0, binary: 0, error: 0, byteBudget: 0 },
+          stoppedBy: "maxPages",
+          answerBytes: { budget: 6291456, used: 41230 },
           truncated: true,
           queued: 640,
           sitemap: { sitemapsRead: 4, pagesQueued: 650 },

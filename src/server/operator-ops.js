@@ -34,7 +34,7 @@ import { hangupForgivenessStatus } from "../hangup-forgiveness.js";
 import { heapSamplingReport } from "../boot-profile.js";
 import { inFlightCount, responseCounts, routeTimings } from "../request-timing.js";
 import { isGatewayWire } from "../gateway-wire.js";
-import { listRefunds, refundTotals, refundsCreatedBetween } from "../refund-ledger.js";
+import { listRefunds, refundTotals, refundsCreatedBetween, crawlRemainderBaseStatus } from "../refund-ledger.js";
 import { listWellKnown, registerWellKnown, removeWellKnown } from "../well-known-store.js";
 import { longStallVerdict, loopLagStatus, recentStalls, resetLoopLag, stallAlarmMsFromEnv, stallsInWindow } from "../loop-lag.js";
 import { memoryStoreFigures } from "../memory-stores.js";
@@ -529,7 +529,9 @@ app.get("/__operator/refunds.json", async (req, res) => {
     // transfer record when the row holds Gateway's transfer id (refund-run
     // holds it until Gateway reports the transfer confirmed), and held by
     // name when it holds none (scripts/refund-run.js GATEWAY_NO_ID_HOLD).
-    refunds: listRefunds({ status, limit: Math.min(500, parseInt(req.query.limit, 10) || 200) }).map((r) => (isGatewayWire(r?.wire)
+    // A large-crawl remainder row names its base row's status (baseStatus):
+    // refund-run pays it only once the base is paid.
+    refunds: listRefunds({ status, limit: Math.min(500, parseInt(req.query.limit, 10) || 200) }).map((r) => { const b = crawlRemainderBaseStatus(r); return b === null ? r : { ...r, baseStatus: b }; }).map((r) => (isGatewayWire(r?.wire)
       ? { ...r, settlement: "offchain", proof: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(r.evidence || "")) ? "circle-gateway-transfer (repaid once Gateway reports it confirmed or completed)" : "held: no Gateway transfer id recorded - resolve by hand from Gateway's transfer history" }
       : r)),
     // How much of the hang-up forgiveness budget is in use: once it is spent,
