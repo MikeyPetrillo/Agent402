@@ -14,7 +14,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 process.env.REFUND_DB_DIR = mkdtempSync(join(tmpdir(), "crawl-large-refunds-")); // the refund ledger the owed tests book into
-import { CRAWL_LARGE_TOOLS, PER_PAGE_USD, pagesQuoted, __test } from "../src/tools/crawl-large-kit.js";
+import { CRAWL_LARGE_TOOLS, PER_PAGE_USD, pagesQuoted, answerByteBudget, __test } from "../src/tools/crawl-large-kit.js";
+import { createTaskStore, TASK_MAX_RESULT_DEFAULT_BYTES } from "../src/mcp-tasks.js";
 import { CRAWL_USER_AGENT } from "../src/tools/crawl-kit.js";
 import { EVM_RUN_SECONDS } from "../src/evm-validity.js";
 import { isLongRunningSlug } from "../src/composite-spend-guard.js";
@@ -86,6 +87,8 @@ const reset = () => {
   routes.set("/private/landing", { type: "text/html", body: html("Private", "<p>never</p>") });
 };
 reset();
+// Four pages: the start page and three it links.
+const small4 = () => { reset(); routes.set("/robots.txt", { type: "text/plain", body: "User-agent: *\nAllow: /\n" }); routes.set("/", { type: "text/html", body: html("Home", '<a href="/q/1">1</a> <a href="/q/2">2</a> <a href="/q/3">3</a>') }); };
 let fetched = [];
 let inflight = 0, peak = 0;
 let delayMs = 0;
@@ -360,6 +363,79 @@ const fetchedOff = () => fetched.filter((h) => new URL(h).origin !== SITE);
   }
   // Never more than was paid, never negative.
   ok(rows().every((x) => x.priceUsd > 0 && x.priceUsd <= 100 * PER_PAGE_USD), "every owed row is positive and under the quote");
+}
+
+// ---------------------------------------------------------------- the answer's byte budget and a lost answer
+{
+  const { recordRefundOwed, refundsByTransaction } = await import("../src/refund-ledger.js");
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
+  const budgetBytes = answerByteBudget();
+  ok(budgetBytes === Math.floor(TASK_MAX_RESULT_DEFAULT_BYTES * L.ANSWER_SHARE) && budgetBytes < TASK_MAX_RESULT_DEFAULT_BYTES, `the answer budget is a share of the job store's limit (${budgetBytes} of ${TASK_MAX_RESULT_DEFAULT_BYTES})`);
+  const bigSite = (linkLen) => {
+    reset();
+    routes.set("/robots.txt", { type: "text/plain", body: "User-agent: *\nAllow: /\n" });
+    const tail = "q".repeat(linkLen);
+    for (let i = 0; i < 520; i++) routes.set(`/p/${i}`, { type: "text/html", body: html(`頁${i}`, `<p>${"漢字テキスト\"\\n".repeat(1500)}</p>` + Array.from({ length: 25 }, (_, k) => `<a href="/p/${i + 1}?k=${k}&${tail}">l</a>`).join("") + `<a href="/p/${i + 1}">n</a>`) });
+    routes.set("/", { type: "text/html", body: html("Home", Array.from({ length: 520 }, (_, i) => `<a href="/p/${i}">${i}</a>`).join(" ")) });
+  };
+  const dir = mkdtempSync(join(tmpdir(), "crawl-large-jobs-"));
+  for (const linkLen of [2000, 450]) {
+    bigSite(linkLen);
+    const r = await crawl({ url: SITE, maxPages: 500, maxDepth: 5, maxCharsPerPage: L.MAX_CHARS, sitemapFirst: false });
+    const bytes = Buffer.byteLength(JSON.stringify(r));
+    ok(bytes <= budgetBytes && r.answerBytes.used <= budgetBytes, `multibyte text, ${linkLen}-char links, 500 pages asked: ${(bytes / 1048576).toFixed(2)} MB answer, inside the ${(budgetBytes / 1048576).toFixed(2)} MB budget (${r.crawled} pages)`);
+    ok(r.stoppedBy === "answer-size" && r.truncated === true && r.skipped.byteBudget > 0 && r.pricing.pagesRequested === r.crawled, `stops at the budget and says so (${r.stoppedBy}, ${r.skipped.byteBudget} not requested)`);
+    ok(r.pages.every((p) => p.status !== 200 || p.contentChars > 0), "no page that was read is emptied to fit: pages past the budget are never requested");
+    ok(r.pages.every((p) => p.links.every((l) => l.length <= L.LINK_CHARS)) && (linkLen > L.LINK_CHARS ? r.pages.some((p) => p.linksOmitted > 0) : r.pages.some((p) => p.links.length > 0)), "links over the cap are left out of the answer and counted");
+    const store = createTaskStore({ dir, label: "t-crawl-large", log: () => {} });
+    const rec = await store.create({ slug: "site-crawl-large", controller: new AbortController(), runKey: "a".repeat(32) });
+    await store.complete(rec.taskId, { httpStatus: 200, body: r }, { receipt: null, priceUsd: 0 });
+    ok((await store.get(rec.taskId))?.status === "completed", "and the job store keeps it (completed, not failed as unretained)");
+  }
+  {
+    // A settled exact payment whose answer the store cannot keep: owed what
+    // was paid less the pages delivered (none), as one row, however often.
+    small4();
+    const quote = 100 * PER_PAGE_USD;
+    const payer = "0x00000000000000000000000000000000000000ab";
+    const hdr = b64({ x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453" }, payload: { authorization: { from: payer } } });
+    const req = { headers: { "payment-signature": hdr }, header: (n) => (String(n).toLowerCase() === "payment-signature" ? hdr : undefined), __meteredQuoteUsd: quote };
+    const out = await tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, req);
+    const tx = `0x${"d1".repeat(32)}`;
+    const receipt = { success: true, transaction: tx, network: "eip155:8453", payer };
+    const res = { statusCode: 200, getHeader: (n) => (String(n).toLowerCase() === "payment-response" ? b64(receipt) : undefined) };
+    for (const fn of req.__onSettled) fn(true, res);
+    await new Promise((r) => setTimeout(r, 30));
+    ok(refundsByTransaction(tx).length === 1 && Math.abs(refundsByTransaction(tx)[0].priceUsd - out.pricing.owedUsd) < 1e-9, `settled: the unread pages are owed ($${out.pricing.owedUsd})`);
+    // The server's booking of a lost answer (src/server.js bookAsyncChargedFailure).
+    const book = async ({ slug, receipt: rc, priceUsd }) => { await recordRefundOwed({ slug, network: rc?.network ?? null, payer: rc?.payer ?? null, priceUsd, tx: rc?.transaction ?? null, httpStatus: 500 }); return true; };
+    const tiny = createTaskStore({ dir, label: "t-crawl-tiny", log: () => {}, limits: { maxResultBytes: 1000 }, onChargedFailure: book });
+    const rec = await tiny.create({ slug: "site-crawl-large", controller: new AbortController(), runKey: "b".repeat(32) });
+    await tiny.complete(rec.taskId, { httpStatus: 200, body: out }, { receipt, priceUsd: quote });
+    await new Promise((r) => setTimeout(r, 30));
+    ok((await tiny.get(rec.taskId))?.status === "failed", "a result the store cannot keep fails the job");
+    let rows = refundsByTransaction(tx);
+    ok(rows.length === 1 && Math.abs(rows[0].priceUsd - quote) < 1e-9 && rows[0].note.startsWith("site-crawl-large-unread: "), `one row for the settlement, owed the whole charge less the pages delivered (none): $${rows[0]?.priceUsd}`);
+    // Resend: the same payment's job again, and the same loss booked twice more.
+    await book({ slug: "site-crawl-large", receipt, priceUsd: quote });
+    for (const fn of req.__onSettled) fn(true, res);
+    await new Promise((r) => setTimeout(r, 30));
+    rows = refundsByTransaction(tx);
+    ok(rows.length === 1 && Math.abs(rows[0].priceUsd - quote) < 1e-9, "a resend books nothing more and never lowers it");
+    // Control: a crawl that is delivered keeps only the unread pages owed.
+    small4();
+    const req2 = { headers: { "payment-signature": hdr }, header: (n) => (String(n).toLowerCase() === "payment-signature" ? hdr : undefined), __meteredQuoteUsd: quote };
+    const out2 = await tool.handler({ url: SITE, maxPages: 100, sitemapFirst: false }, req2);
+    const tx2 = `0x${"d2".repeat(32)}`;
+    const res2 = { statusCode: 200, getHeader: (n) => (String(n).toLowerCase() === "payment-response" ? b64({ ...receipt, transaction: tx2 }) : undefined) };
+    for (const fn of req2.__onSettled) fn(true, res2);
+    const big = createTaskStore({ dir, label: "t-crawl-big", log: () => {}, onChargedFailure: book });
+    const rec2 = await big.create({ slug: "site-crawl-large", controller: new AbortController(), runKey: "c".repeat(32) });
+    await big.complete(rec2.taskId, { httpStatus: 200, body: out2 }, { receipt: { ...receipt, transaction: tx2 }, priceUsd: quote });
+    await new Promise((r) => setTimeout(r, 30));
+    ok(refundsByTransaction(tx2).length === 1 && Math.abs(refundsByTransaction(tx2)[0].priceUsd - out2.pricing.owedUsd) < 1e-9, "control: a delivered crawl owes only the pages never requested");
+  }
+  reset();
 }
 
 globalThis.fetch = realFetch;
