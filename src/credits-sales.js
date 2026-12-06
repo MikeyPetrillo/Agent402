@@ -72,7 +72,7 @@ export const PERSONAL_ALL_NOTE = "Personal use: you must be 18 or older. The sal
 /** The personal-use note every page and checkout shows, by the switches. */
 export const personalUseNote = () => (creditsPersonalAllOn() ? PERSONAL_ALL_NOTE : PERSONAL_USE_NOTE);
 export const PERSONAL_US_ONLY = "Personal-use credits are sold only to buyers in the US: billed in the US, a checkout started from the US and, when a card pays, a card issued in the US.";
-export const PERSONAL_REGION_REFUSED = "Personal-use credits are not sold in a region under comprehensive US sanctions.";
+export const PERSONAL_REGION_REFUSED = "Credits are not sold in a region under comprehensive US sanctions.";
 /** The /terms sentences, shown only while personal use is sold. */
 export const personalUseTerms = () => {
   if (!creditsPersonalUsOn()) return "";
