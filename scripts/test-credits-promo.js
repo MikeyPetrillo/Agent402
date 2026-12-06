@@ -52,8 +52,8 @@ const stripe = {
     retrieve: async (id) => ({ id, status: "succeeded" }),
   },
 };
-const loads = [], debits = [];
-const cr = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: (l) => loads.push(l), onDebit: (d) => debits.push(d) });
+const loads = [], debits = [], sanctionsEvents = [];
+const cr = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: (l) => loads.push(l), onDebit: (d) => debits.push(d), recordSanctions: async (ev) => { sanctionsEvents.push(ev); return { id: sanctionsEvents.length, ...ev }; } });
 const recOf = async (key) => (await cr.balanceRecords()).find((r) => r.keyId === hashKey(key).slice(0, 12));
 
 // ---- the checkout: off is today's session, on adds the code field ----------------------
@@ -227,9 +227,12 @@ ok(cp.status === "minted", "control: a business purchase in stablecoins issues w
 const cpp = await cr.claim(session("cs_cpp", { charge: crypto("0x00000000000000000000000000000000000000ca"), email: "cpp@x.com", use: "personal" }));
 ok(cpp.status === "not_completed" && refunds.at(-1).payment_intent === "pi_cs_cpp", "stablecoins, personal use: no card issued in the US, refunded in full (to the paying wallet, by Stripe)");
 delete process.env.CREDITS_PERSONAL_US;
-// A stablecoin payment from a wallet refused on every other rail (the U.S.
-// sanctions list we screen against, or blocked by this server) issues nothing
-// and is refunded, at a purchase and at a top-up; the address is never kept.
+// A stablecoin payment from a wallet on the U.S. sanctions list we screen
+// against issues nothing and is HELD as blocked property: no refund to that
+// wallet, never listed as a refund owed, and a "blocked-payment" sanctions
+// event for the blocked-property report. One from a wallet blocked by this
+// server only issues nothing and is refunded. At a purchase and at a top-up;
+// the address is never kept on a key.
 {
   const W = await import("../src/wallet-blocklist-extra.js");
   const S = await import("../src/sanctions-screen.js");
@@ -239,17 +242,31 @@ delete process.env.CREDITS_PERSONAL_US;
   const loaded = await S.refreshSanctionsScreen({ fetchImpl: async () => new Response(sdn, { status: 200, headers: { "content-type": "application/xml" } }), log: () => {} });
   ok(loaded.ok === true, "the sanctions list fixture loads");
   const LISTED = "0xBAD0000000000000000000000000000000000001", BLOCKED = "0x00000000000000000000000000000000000000b1";
+  const refundsBeforeListed = refunds.length, eventsBefore = sanctionsEvents.length;
   const listed = await cr.claim(session("cs_sdn", { charge: crypto(LISTED), email: "sdn@x.com" }));
   const keysAfterListed = (await cr.balanceRecords()).length;
-  ok(listed.status === "not_completed" && !listed.key && refunds.at(-1).payment_intent === "pi_cs_sdn" && refunds.at(-1).metadata?.credits_refused === "wallet_screen", `stablecoins: a wallet on the sanctions list buys nothing and is refunded in full (${listed.status})`);
+  ok(listed.status === "not_completed" && !listed.key && listed.refunded === false && refunds.length === refundsBeforeListed && !refunds.some((r) => r.payment_intent === "pi_cs_sdn"), `stablecoins: a wallet on the sanctions list buys nothing and is NOT refunded (held as blocked property) (${listed.status}, refunded ${listed.refunded})`);
+  const ev = sanctionsEvents[eventsBefore];
+  ok(sanctionsEvents.length === eventsBefore + 1 && ev.kind === "blocked-payment" && ev.address === LISTED.toLowerCase() && ev.amountUsd === CENTS / 100 && ev.network === "base" && ev.asset === "usdc", `...a blocked-payment sanctions event records the listed address and the amount (${JSON.stringify(ev)})`);
+  ok(!(await cr.refusalsToRefund()).some((x) => String(x?.sessionId || x) === "cs_sdn") && (await cr.refundsOwedWord(0)) === "ok", "...and the held payment is never listed as a refund owed");
+  const listedAgain = await cr.claim("cs_sdn");
+  ok(listedAgain.status === "not_completed" && listedAgain.refunded === false && refunds.length === refundsBeforeListed && sanctionsEvents.length === eventsBefore + 1, "...a second claim answers the same, refunds nothing and records no second event");
+  // The sanctions hold comes before a refusal that would refund (a fraud warning, the daily limit).
+  {
+    const { SANCTIONS_EVENT_KINDS } = await import("../src/sanctions-events.js");
+    ok(SANCTIONS_EVENT_KINDS["blocked-payment"] === "blocked" && SANCTIONS_EVENT_KINDS["region-checkout"] === "rejected", "the events are filed on the blocked-property and rejected-transaction reports");
+  }
   W.addBlockedWallet(BLOCKED);
   const blocked = await cr.claim(session("cs_blk", { charge: crypto(BLOCKED), email: "blk@x.com" }));
-  ok(blocked.status === "not_completed" && !blocked.key && refunds.at(-1).payment_intent === "pi_cs_blk" && (await cr.balanceRecords()).length === keysAfterListed, `stablecoins: a wallet this server blocked buys nothing and is refunded in full (${blocked.status})`);
+  ok(blocked.status === "not_completed" && !blocked.key && refunds.at(-1).payment_intent === "pi_cs_blk" && refunds.at(-1).metadata?.credits_refused === "wallet_screen" && (await cr.balanceRecords()).length === keysAfterListed && sanctionsEvents.length === eventsBefore + 1, `control: a wallet this server blocked (not listed) buys nothing, is refunded in full and records no sanctions event (${blocked.status})`);
   const clean = await cr.claim(session("cs_cln", { charge: crypto("0x00000000000000000000000000000000000000b2"), email: "cln@x.com" }));
   ok(clean.status === "minted", "control: another wallet with the list loaded and a block in place issues the pack");
   const cleanRec = await recOf(clean.key);
   const top = await cr.claim(session("cs_blkt", { charge: crypto(BLOCKED), email: "cln@x.com", meta: { credits_topup: cleanRec.keyId, credits_account: "cln@x.com" } }));
   ok(top.status === "not_completed" && refunds.at(-1).payment_intent === "pi_cs_blkt" && (await recOf(clean.key)).balanceMicro === cleanRec.balanceMicro, `stablecoins: a top-up paid from a blocked wallet adds nothing and is refunded (${top.status})`);
+  const rBefore = refunds.length;
+  const topListed = await cr.claim(session("cs_sdnt", { charge: crypto(LISTED), email: "cln@x.com", meta: { credits_topup: cleanRec.keyId, credits_account: "cln@x.com" } }));
+  ok(topListed.status === "not_completed" && topListed.refunded === false && refunds.length === rBefore && (await recOf(clean.key)).balanceMicro === cleanRec.balanceMicro && sanctionsEvents.at(-1).kind === "blocked-payment" && /top-up/.test(sanctionsEvents.at(-1).route), `stablecoins: a top-up paid from a listed wallet adds nothing, is held (not refunded) and records the event (${topListed.status})`);
   ok(!JSON.stringify(await cr.balanceRecords()).toLowerCase().includes(BLOCKED.slice(2, 30)) && !JSON.stringify(await cr.balanceRecords()).toLowerCase().includes("bad000000"), "the screened addresses are never stored");
   W.__resetRuntimeBlockedWallets();
   S.__resetSanctionsScreenForTests();

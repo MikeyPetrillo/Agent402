@@ -67,6 +67,7 @@ import { creditListedForReport, forgetUnclaimedReportWord, creditActivityAt } fr
 import { creditCentsOf, paidShareOf, cashValueMicroOf } from "./credits-paid-share.js";
 import { screenAddresses } from "./sanctions-screen.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
+import { recordSanctionsEvent } from "./sanctions-events.js";
 import { paymentProcessing } from "./checkout-processing.js";
 import { billingStateOf } from "./us-zip-state.js";
 
@@ -189,7 +190,9 @@ const STUCK_MS = 5 * 60_000;
 // A refund Stripe accepted but has not finished (status "pending") waits for
 // its webhook; one still pending after this long is owed (creditsRefunds).
 const SENT_STUCK_MS = 7 * 86_400_000;
-const refusalRefunded = (v) => { const o = refusalOutcome(v); return o === "refunded" ? true : o === "failed" ? false : null; };
+// "blocked": a payment from a wallet on the sanctions list, held as blocked
+// property: never refunded and never listed as a refund owed.
+const refusalRefunded = (v) => { const o = refusalOutcome(v); return o === "refunded" ? true : o === "failed" || o === "blocked" ? false : null; };
 // EU member states and the United Kingdom: VAT is due on digital services to
 // a consumer there from the first sale. A buyer billed there is sold credits
 // whatever it gives at checkout: with no VAT number, as a consumer (VAT
@@ -323,12 +326,17 @@ const walletOfCharge = (details) => {
   return /^0x[0-9a-fA-F]{40}$/.test(a) ? a.toLowerCase() : a;
 };
 // Whether the wallet a stablecoin payment came from is one we refuse on every
-// other rail: on the U.S. sanctions list we screen against
-// (src/sanctions-screen.js) or blocked by this server (WALLET_BLOCKLIST and
-// the runtime list, src/wallet-blocklist-extra.js). Read from the raw address
-// at the claim and never stored; a list not yet loaded is no hit.
-export const walletRefused = (wallet) => typeof wallet === "string" && wallet !== ""
-  && (screenAddresses([wallet]).reason === "listed" || blockedWalletAmong([wallet]) != null);
+// other rail, by cause. On the U.S. sanctions list we screen against
+// (src/sanctions-screen.js): the payment is blocked property, held (never
+// refunded to that wallet) and recorded as a sanctions event for the
+// blocked-property report, as the refund run holds a refund owed to a listed
+// payee. Blocked by this server only (WALLET_BLOCKLIST and the runtime list,
+// src/wallet-blocklist-extra.js): refused and refunded. Read from the raw
+// address at the claim; only a listed one reaches the sanctions event, and
+// none is stored on a key. A list not yet loaded is no hit.
+export const walletListed = (wallet) => typeof wallet === "string" && wallet !== "" && screenAddresses([wallet]).reason === "listed";
+export const walletBlockedHere = (wallet) => typeof wallet === "string" && wallet !== "" && blockedWalletAmong([wallet]) != null;
+export const walletRefused = (wallet) => walletListed(wallet) || walletBlockedHere(wallet);
 
 // ONE NORMALIZED EMAIL. The email a balance is found by is normalized once,
 // here (trimmed, NFC, lowercased by JS), and a key's record keeps a keyed
@@ -484,7 +492,7 @@ function servedWithoutRun(req, res) {
     || String(res.getHeader?.("X-Idempotent-Replay") || "").toLowerCase() === "true";
 }
 
-export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onSpendLimit = null, onTaxVerified = null, tagSecret = null, now = () => Date.now(), log = console.log }) {
+export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onSpendLimit = null, onTaxVerified = null, tagSecret = null, recordSanctions = recordSanctionsEvent, now = () => Date.now(), log = console.log }) {
   const dir = storeDir || DEFAULT_DIR();
   try { ensurePrivateDir(dir); } catch { /* writes fail loudly below */ }
   const SESSIONS = join(dir, "_sessions.json"); // sessionId -> key hash (claim-once)
@@ -1038,13 +1046,15 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // the email and the Stripe customer are what its checks match.
   async function buyerOf(session, paymentIntent, { nothingPaid = false } = {}) {
     const email = emailKeyOf(session.customer_details?.email || session.customer_email);
-    let cardFingerprint = null, cardCountry = nothingPaid && !paymentIntent ? "" : null, refundedCents = 0, flagged = false, walletBlocked = false, chargeBilling = null;
+    let cardFingerprint = null, cardCountry = nothingPaid && !paymentIntent ? "" : null, refundedCents = 0, flagged = false, walletBlocked = false, listedWallet = null, chargeBilling = null;
     if (paymentIntent && stripe.paymentIntents?.retrieve) {
       try {
         const pi = await stripe.paymentIntents.retrieve(paymentIntent, { expand: ["latest_charge"] });
         const wallet = walletOfCharge(pi?.latest_charge?.payment_method_details);
         cardFingerprint = pi?.latest_charge?.payment_method_details?.card?.fingerprint || (wallet ? `wallet_${tagOf("wallet", wallet)}` : null);
-        walletBlocked = walletRefused(wallet);
+        // A listed wallet is carried to the claim's sanctions event only.
+        if (walletListed(wallet)) listedWallet = { address: wallet, network: String(pi?.latest_charge?.payment_method_details?.crypto?.network || "") || null, asset: String(pi?.latest_charge?.payment_method_details?.crypto?.token_currency || "") || null };
+        walletBlocked = walletBlockedHere(wallet);
         // Where the card was issued ("" when the payment names none; null = unread).
         const paidWith = pi?.latest_charge?.payment_method_details;
         if (pi?.latest_charge) cardCountry = String(paidWith?.card?.country || paidWith?.link?.country || "").toUpperCase();
@@ -1056,7 +1066,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       } catch { /* the email still matches */ }
     }
     const customer = typeof session.customer === "string" ? session.customer : session.customer?.id || null;
-    return { email, cardFingerprint, cardDigest: cardDigestOf(cardFingerprint), cardCountry, customer, refundedCents, flagged, walletBlocked, chargeBilling };
+    return { email, cardFingerprint, cardDigest: cardDigestOf(cardFingerprint), cardCountry, customer, refundedCents, flagged, walletBlocked, listedWallet, chargeBilling };
   }
   // Credits this buyer was issued in the 24 hours before `at`, in cents.
   // A key minted for `sessionId` itself never counts against that session.
@@ -1189,8 +1199,24 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return buyer.cardCountry === "" || buyer.cardCountry === "US" ? "yes" : "no";
   };
   const cardUnread = () => Object.assign(new Error("the payment's card country could not be read; the claim is made again"), { statusCode: 503, retryEvent: true });
+  // The sanctioned region a personal purchase was billed in or started from.
+  const sanctionedWhere = (session, buyer) => {
+    const billed = billingOf(session, buyer)?.country || "";
+    const where = typeof session?.metadata?.credits_where === "string" ? session.metadata.credits_where : "";
+    return sanctionedCountry(billed) ? billed.toUpperCase() : sanctionedCountry(where) ? where.toUpperCase() : null;
+  };
+  // A region match with no sanctions-list match is a rejected transaction:
+  // the purchase is refused and its payment returned, and a sanctions event of
+  // kind "region-checkout" records it for the rejected-transaction report
+  // (no address is kept: none is proven). A listed wallet is held instead
+  // (blockListedPayment), before this is reached.
   async function refusePersonal(sessionId, paymentIntent, email, opts = {}, region = false) {
     return refuseAndRefund(sessionId, paymentIntent, region ? REFUSAL_KINDS.personalRegion : REFUSAL_KINDS.personal, region ? "personal_region" : "personal_us_only", (refunded) => {
+      if (region && !opts.nothingPaid) {
+        Promise.resolve().then(() => recordSanctions({ kind: "region-checkout", rail: "stripe", country: opts.country || null, route: "credits checkout", via: "credits-claim", detail: `credits session ${sessionId}, payment ${paymentIntent || "none"}: refused and ${refunded ? "returned" : "to be returned"}, nothing issued` }))
+          .then((row) => { if (!row) log(`[credits] session ${sessionId}: the region refusal's sanctions event was NOT recorded; record it by hand`); })
+          .catch(() => log(`[credits] session ${sessionId}: the region refusal's sanctions event was NOT recorded; record it by hand`));
+      }
       if (!email) return;
       const text = `${region ? PERSONAL_REGION_REFUSED : PERSONAL_US_ONLY} No credits were issued for your purchase and your payment ${refunded ? "was refunded in full" : "will be refunded in full"}.`;
       sendEmail({ to: email, subject: "Your Agent402 credits purchase was not completed", text: `${text}\n\nAgent402`, html: `<p>${text}</p>` }).catch(() => {});
@@ -1221,6 +1247,28 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     log(`[credits] session ${sessionId} refused (${why}); ${refunded ? "refunded" : "NOT refunded"}, no key issued`);
     onRefused?.(refunded);
     return refusedAnswer(`${prefix}:${refunded ? "refunded" : "failed"}`);
+  }
+  // A payment from a wallet on the sanctions list: blocked property. Nothing
+  // is issued and NOTHING is refunded (a refund would transfer the property
+  // to the listed person); the session is claimed with the outcome "blocked"
+  // (never listed as a refund owed), and a sanctions event of kind
+  // "blocked-payment" records it for the blocked-property report, with the
+  // address the list names. When the event cannot be written the hold stands
+  // and the log says to record it by hand.
+  async function blockListedPayment(sessionId, paymentIntent, buyer, paidCents, what) {
+    if (!(await refuseSession(sessionId, REFUSAL_KINDS.review, "blocked"))) {
+      const theirs = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
+      return isRefused(theirs[sessionId]) ? refusedAnswer(theirs[sessionId]) : claimedAnswer(theirs[sessionId] ? await readRec(theirs[sessionId]) : null);
+    }
+    const w = buyer.listedWallet || {};
+    let row = null;
+    try {
+      row = await recordSanctions({ kind: "blocked-payment", address: w.address, rail: "stripe-crypto", network: w.network, asset: w.asset, amount: (paidCents / 100).toFixed(2), amountUsd: paidCents / 100, route: `credits ${what}`, via: "credits-claim", detail: `credits ${what} session ${sessionId}, payment ${paymentIntent || "none"}: held as blocked property, not refunded, nothing issued` });
+    } catch { row = null; }
+    log(row
+      ? `[credits] session ${sessionId} refused: the paying wallet is on a sanctions list; held as blocked property (not refunded), no key issued, sanctions event recorded`
+      : `[credits] session ${sessionId} refused: the paying wallet is on a sanctions list; held as blocked property (not refunded), no key issued, but its sanctions event was NOT recorded; record it by hand`);
+    return refusedAnswer(`${REFUSAL_KINDS.review}:blocked`);
   }
   // One buyer's purchases are decided one at a time, so two claims cannot
   // both pass the daily limit on the same total: in this process by a chain
@@ -1468,8 +1516,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const nothingPaid = paidCents === 0;
     const wholeRefunded = paidCents > 0 && buyer.refundedCents >= paidCents;
     const refuse = (prefix, why) => refuseAndRefund(sessionId, paymentIntent, prefix, why, null, { nothingPaid });
+    // A stablecoin payment from a wallet on the sanctions list: blocked
+    // property, held and never refunded (checked before any refusal that refunds).
+    if (!wholeRefunded && !nothingPaid && buyer.listedWallet) return blockListedPayment(sessionId, paymentIntent, buyer, paidCents, "purchase");
     if (!wholeRefunded && await warnedPayment(paymentIntent)) return refuse(REFUSAL_KINDS.review, "fraud_warning");
-    // A stablecoin payment from a wallet we refuse on every rail issues nothing and is refunded.
+    // A stablecoin payment from a wallet this server blocks issues nothing and is refunded.
     if (!wholeRefunded && buyer.walletBlocked) return refuse(REFUSAL_KINDS.review, "wallet_screen");
     // Nothing about VAT refuses a purchase: with no VAT number the credits are
     // a consumer sale (VAT inside the price); with one the authority has not
@@ -1483,7 +1534,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (us === "unread") throw cardUnread();
       // Mailed to the signed-in account the checkout was made from, never to the
       // address typed at payment; a checkout with no account gets no mail.
-      if (us === "no" || us === "region") return refusePersonal(sessionId, paymentIntent, emailKeyOf(session.metadata?.credits_account), { nothingPaid }, us === "region");
+      if (us === "no" || us === "region") return refusePersonal(sessionId, paymentIntent, emailKeyOf(session.metadata?.credits_account), { nothingPaid, country: us === "region" ? sanctionedWhere(session, buyer) : null }, us === "region");
     }
     // The cap on one key's balance (lowered after this checkout began).
     if (p.cents > creditsBalanceMaxCents()) return refuse(REFUSAL_KINDS.cap, "balance_cap");
@@ -1592,8 +1643,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const nothingPaid = paidCents === 0;
     const wholeRefunded = paidCents > 0 && buyer.refundedCents >= paidCents;
     const refuse = (prefix, why) => refuseAndRefund(sessionId, paymentIntent, prefix, why, null, { nothingPaid });
+    // A stablecoin payment from a wallet on the sanctions list: blocked
+    // property, held and never refunded (checked before any refusal that refunds).
+    if (!wholeRefunded && !nothingPaid && buyer.listedWallet) return blockListedPayment(sessionId, paymentIntent, buyer, paidCents, "top-up");
     if (!wholeRefunded && await warnedPayment(paymentIntent)) return refuse(REFUSAL_KINDS.review, "fraud_warning");
-    // A stablecoin payment from a wallet we refuse on every rail issues nothing and is refunded.
+    // A stablecoin payment from a wallet this server blocks issues nothing and is refunded.
     if (!wholeRefunded && buyer.walletBlocked) return refuse(REFUSAL_KINDS.review, "wallet_screen");
     // Nothing about VAT refuses a purchase: with no VAT number the credits are
     // a consumer sale (VAT inside the price); with one the authority has not
@@ -1640,7 +1694,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       return { rec, result: { ok: true, email: rec.email, balanceMicro: rec.balanceMicro } };
     }) : { why: "topup_target" };
     if (out?.why === "card_unread") throw cardUnread();
-    if (out?.why === "personal_us_only" || out?.why === "personal_region") return refusePersonal(sessionId, paymentIntent, account, { nothingPaid }, out.why === "personal_region");
+    if (out?.why === "personal_us_only" || out?.why === "personal_region") return refusePersonal(sessionId, paymentIntent, account, { nothingPaid, country: out.why === "personal_region" ? sanctionedWhere(session, buyer) : null }, out.why === "personal_region");
     if (out?.why) return refuse(out.why === "balance_cap" ? REFUSAL_KINDS.cap : REFUSAL_KINDS.topup, out.why);
     if (usePg) {
       const index = await claimSessionPg(sessionId, hash);

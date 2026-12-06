@@ -73,7 +73,8 @@ const stripe = {
   refunds: { create: async (a) => { refunds.push(a); return { id: "re_1", status: "succeeded" }; } },
 };
 const loads = [];
-const cr = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: (l) => loads.push(l) });
+const sanctionsEvents = [];
+const cr = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: (l) => loads.push(l), recordSanctions: async (ev) => { sanctionsEvents.push(ev); return { id: sanctionsEvents.length }; } });
 const checkout = async (country) => { await cr.createCheckout(PACK, { email: "a@x.com", country }); return creates.pop(); };
 const usesOf = (c) => c.custom_fields.find((f) => f.key === "use").dropdown.options.map((o) => o.label);
 
@@ -364,6 +365,9 @@ personal(true);
   const AW = await cr.claim(at("cs_all_kp", { country: "US", card: "crypto", where: "KP" }));
   ok(AW.reason === "personal_region" && AW.refunded, "...and so is one started from a sanctioned region");
   ok((await cr.claim("cs_all_ir")).reason === "personal_region", "...and a second claim answers the same");
+  await new Promise((r) => setImmediate(r));
+  const regionEvents = sanctionsEvents.filter((e) => e.kind === "region-checkout");
+  ok(regionEvents.length === 2 && regionEvents[0].country === "IR" && regionEvents[1].country === "KP" && regionEvents.every((e) => !e.address && /cs_all_(ir|kp)/.test(e.detail)), `a region refusal is returned and recorded as a rejected transaction, once each, naming the sanctioned region (${JSON.stringify(regionEvents.map((e) => e.country))})`);
   const AB = await cr.claim(paid("cs_all_biz", { country: "DE", card: "DE" }));
   ok(AB.status === "minted", "control: a business purchase billed in Germany issues its key");
   // The location the least collection leaves: a US ZIP with no state.
