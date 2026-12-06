@@ -327,6 +327,7 @@ import { timSortSteps } from "./timsort-steps.js";
 import { registerMemoryStore, approxBytes } from "./memory-stores.js";
 import { contained } from "./contained-turn.js";
 import { noteTurn, timeSpan, runAsJob } from "./active-jobs.js";
+import { createTurns, scheduleIndexWork } from "./index-work-turns.js";
 import { parsesOffLoop, parseOffLoop, inPlaceRefusal, crawlParseRecallMs, KEEP_PREVIOUS } from "./crawl-parse.js";
 import { sellerText, firstSellerText, resourceUrlText, malformedRoute } from "./seller-text.js";
 // A seller's host for a span name (bounded; the origin itself when it does not parse).
@@ -800,6 +801,86 @@ function cleanSellerTool(t) {
   }
   return out || t;
 }
+// REPEATED TEXT, HELD ONCE. A seller's rows repeat the same short texts on
+// every row (its origin, method, source, network ids, payTo addresses, tags,
+// the EIP-712 domain), and JSON.parse makes a fresh copy of each: about a
+// third of a large seller's row heap (measured 2026-12-05: 1432 B a row on
+// production-shaped rows, 1001 B with each repeated text held once; a warm
+// start of 6,000 sellers, 367 MB of index heap against 294 MB). After a store
+// each row's equal texts point at one copy (values are equal, so every
+// reader, answer and persisted line is the same). Texts up to INTERN_MAX_CHARS
+// characters, plain objects and arrays down to INTERN_DEPTH levels; a frozen
+// object is left as it is. The table of texts lives for one list only.
+const INTERN_MAX_CHARS = 256;
+// INDEX_ROW_INTERN=off stores rows as parsed (no text sharing).
+const INTERN_ROW_TEXTS = String(process.env.INDEX_ROW_INTERN || "").trim().toLowerCase() !== "off";
+const INTERN_DEPTH = 3;
+function internRowTexts(x, pool, depth) {
+  if (Array.isArray(x)) {
+    if (Object.isFrozen(x)) return;
+    for (let i = 0; i < x.length; i++) {
+      const v = x[i];
+      if (typeof v === "string") { if (v.length <= INTERN_MAX_CHARS) { const c = pool.get(v); if (c === undefined) pool.set(v, v); else x[i] = c; } }
+      else if (v && typeof v === "object" && depth < INTERN_DEPTH) internRowTexts(v, pool, depth + 1);
+    }
+    return;
+  }
+  if (!x || typeof x !== "object" || Object.isFrozen(x) || Object.getPrototypeOf(x) !== Object.prototype) return;
+  for (const k in x) {
+    if (!Object.hasOwn(x, k)) continue;
+    const v = x[k];
+    if (typeof v === "string") { if (v.length <= INTERN_MAX_CHARS) { const c = pool.get(v); if (c === undefined) pool.set(v, v); else x[k] = c; } }
+    else if (v && typeof v === "object" && depth < INTERN_DEPTH) internRowTexts(v, pool, depth + 1);
+  }
+}
+// The sharing runs after the store, a slice of rows per event-loop turn
+// (INTERN_SLICE_MS): a store of a seller with tens of thousands of rows, or a
+// pull folding many, never pays for it in its own turn. A row whose field
+// cannot be read (a getter that throws) is left as it is. A list the cache no
+// longer holds when its turn comes is dropped.
+const INTERN_SLICE_MS = 4;
+const internQueue = []; // { origin, tools, i, pool }
+let internPumping = false, internIdle = null;
+function internPump() {
+  const until = performance.now() + INTERN_SLICE_MS;
+  while (internQueue.length && performance.now() < until) {
+    const job = internQueue[0];
+    if (cache.get(job.origin)?.tools !== job.tools) { internQueue.shift(); continue; }
+    const end = Math.min(job.tools.length, job.i + 64);
+    for (; job.i < end; job.i++) {
+      const t = job.tools[job.i];
+      if (t && typeof t === "object") { try { internRowTexts(t, job.pool, 1); } catch { /* a field that cannot be read: left as is */ } }
+    }
+    if (job.i >= job.tools.length) internQueue.shift();
+  }
+  if (internQueue.length) { setImmediate(internPumpTurn); return; }
+  internPumping = false;
+  if (internIdle) { const r = internIdle; internIdle = null; r.resolve(); }
+}
+// Each turn runs contained (src/contained-turn.js): rows are seller data.
+const internPumpTurn = contained("index-row-intern", () => {
+  try { internPump(); }
+  catch (e) { internQueue.shift(); if (internQueue.length) setImmediate(internPumpTurn); else { internPumping = false; if (internIdle) { const r = internIdle; internIdle = null; r.resolve(); } } throw e; }
+});
+/** Queue the stored rows of `origin` for the sharing (internRowTexts). */
+function internToolTexts(origin, tools) {
+  if (!Array.isArray(tools) || tools.length < 2) return;
+  internQueue.push({ origin, tools, i: 0, pool: new Map() });
+  if (!internPumping) { internPumping = true; setImmediate(internPumpTurn); }
+}
+/** Test hook: resolves once every queued list has been shared. */
+export function _internSettledForTests() {
+  if (!internPumping) return Promise.resolve();
+  if (!internIdle) { let resolve; const promise = new Promise((r) => { resolve = r; }); internIdle = { promise, resolve }; }
+  return internIdle.promise;
+}
+/** Test hook: the sharing applied to a list at once (no queue). */
+export function _internToolTextsForTests(tools) {
+  const pool = new Map();
+  for (const t of tools) if (t && typeof t === "object") { try { internRowTexts(t, pool, 1); } catch { /* left as is */ } }
+  return tools;
+}
+
 /** The entry with every seller field as its readers take it; the same object when nothing needed it. */
 function cleanSellerEntry(v) {
   if (!v || typeof v !== "object") return v;
@@ -825,6 +906,20 @@ function cleanSellerEntry(v) {
 }
 /** Test hook: the cleaning every stored entry gets. */
 export function _cleanSellerEntryForTests(v) { return cleanSellerEntry(v); }
+// PERSIST DIRTY MARKS. The persist rebuilds and hashes only the origins whose
+// stored entry may differ from the row it last wrote (persistIndexCacheAsync):
+// an origin is marked by every write that can change a persisted field. A
+// store or a delete through the cache marks it here; a write made in place on
+// rows the cache already holds (the quote probes of a re-price, which land on
+// the stored rows and drop gone routes from the stored list) marks it where
+// it writes (enrichLiveQuotes). A removed origin needs no mark: the persist
+// deletes every row whose origin the cache no longer holds. A mark is taken
+// by the persist that starts after it and put back when that persist does not
+// record the row.
+const persistDirty = { origins: new Set(), all: true };
+/** Mark an origin's stored entry as changed since its row was written. */
+export function markIndexDirty(origin) { if (typeof origin === "string") persistDirty.origins.add(origin); }
+
 class IndexCache extends Map {
   set(origin, v) {
     if (isRemovedOrigin(origin)) { this.delete(origin); return this; }
@@ -837,8 +932,10 @@ class IndexCache extends Map {
     // (see keepUnchangedRows): what readers built from it is kept with it.
     v = keepUnchangedRows(prev, v);
     cacheVersion++;
+    markIndexDirty(origin);
     routeIndexNoteSet(origin, prev, v);
     super.set(origin, v);
+    if (INTERN_ROW_TEXTS) internToolTexts(origin, v?.tools);
     if (listings) listingsChanged(origin);
     if (replicaObserver) replicaObserver("cache", "set", origin, v);
     return this;
@@ -6043,6 +6140,17 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
   // recorded one; every key, mark and log line below stays on the stored key.
   const probeOrigin = probeOriginOf(originUrl, redirectedTo);
   if (!Array.isArray(tools) || !tools.length) return tools;
+  // Rows handed in may be the stored ones (a re-price writes them in place,
+  // quotes and the gone-route drop included): the origin is marked once the
+  // last write has landed, so a persist that ran while the probes were out
+  // is followed by one that saves them.
+  if (!copyOnWrite) {
+    try { return await enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudget, maxProbes, onProbed, deadlineAt, redirectedTo, probeExamples, candidatePass, gated, x402Listed, laneTurn, copyOnWrite }); }
+    finally { markIndexDirty(originUrl); }
+  }
+  return enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudget, maxProbes, onProbed, deadlineAt, redirectedTo, probeExamples, candidatePass, gated, x402Listed, laneTurn, copyOnWrite });
+}
+async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudget, maxProbes, onProbed, deadlineAt, redirectedTo, probeExamples, candidatePass, gated, x402Listed, laneTurn, copyOnWrite }) {
   // copyOnWrite: `tools` are rows a stored entry holds (a read that keeps its
   // rows). The list is a new array, and a row a pass or probe would write is
   // replaced by a copy first, so the stored entry is never written.
@@ -9696,11 +9804,21 @@ async function writeJoinedInPieces(path, head, lines, sep, tail) {
 /** persistedEntries, projected across turns: the origins are taken in one
  *  pass (the same set and order the synchronous walk reads), then each is
  *  projected with a yield whenever a slice is spent. */
-async function persistedEntriesSliced() {
+// An origin the persist does not rebuild: its row stands as written.
+const KEPT_ROW = Symbol("kept-row");
+// PERSIST_ONLY_CHANGED=off rebuilds every origin on each persist, as before
+// (read on each persist).
+const persistOnlyChanged = () => String(process.env.PERSIST_ONLY_CHANGED || "").trim().toLowerCase() !== "off";
+function giveBackMarks(taken) {
+  for (const o of taken.origins) persistDirty.origins.add(o);
+  if (taken.all) persistDirty.all = true;
+}
+async function persistedEntriesSliced(rebuild = null) {
   const held = [...cache.entries()];
   const tick = sliceClock();
   const out = [];
   for (const [origin, v] of held) {
+    if (rebuild && !rebuild(origin)) { out.push([origin, KEPT_ROW]); continue; }
     const e = await persistedEntryOfSliced(v, tick);
     if (e) out.push([origin, e]);
     await tick();
@@ -9964,6 +10082,7 @@ export async function persistOriginToStateDb(origin) {
  *  synchronous block (~220 ms for 52 MB locally, seconds on the production
  *  container). Overlapping cycles never write twice. */
 let persistInFlight = false;
+let marksHeld = false;
 export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
   if (persistInFlight) return false;
   persistInFlight = true;
@@ -9971,38 +10090,52 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
     // The other container's removals and newer entries first (no-op without a database).
     await pullIndexChanges();
     if (cache.size === 0) return false;
-    const entries = await persistedEntriesSliced();
+    const ndFile = file === INDEX_CACHE_FILE ? INDEX_CACHE_NDJSON_FILE : file.replace(/\.json$/, "") + ".ndjson";
+    // With the state database and no file to write through, only the origins
+    // marked since their row was written are rebuilt (persistDirty); every
+    // other origin keeps the row it has, under the hash it was written with.
+    // The files need every line, so a persist that writes them rebuilds all.
+    const onlyChanged = stateDbEnabled() && !existsSync(dirname(ndFile)) && persistOnlyChanged();
+    const taken = { origins: persistDirty.origins, all: persistDirty.all };
+    if (onlyChanged) { persistDirty.origins = new Set(); persistDirty.all = false; }
+    const rebuild = (origin) => !onlyChanged || taken.all || taken.origins.has(origin) || !pgOriginHashes.has(origin);
+    // Until the save has said which rows it recorded, the marks taken are
+    // given back on any way out (finally below).
+    marksHeld = onlyChanged ? taken : false;
+    const entries = await persistedEntriesSliced(rebuild);
     if (!entries.length) return false;
     const savedAt = Date.now();
     const t0 = performance.now();
     const lines = new Array(entries.length);
     // A large entry is serialised and hashed in pieces (its hash is kept for
-    // the database step); the rest are one call each.
+    // the database step); the rest are one call each. An origin not rebuilt
+    // carries the hash of the row it has and no line.
     const hashes = new Array(entries.length);
     const tick = sliceClock();
+    let built = 0, bytes = 0;
     for (let i = 0; i < entries.length; i++) {
       const [origin, e] = entries[i];
+      if (e === KEPT_ROW) { hashes[i] = pgOriginHashes.get(origin); lines[i] = null; continue; }
       if (Array.isArray(e?.tools) && e.tools.length >= SLICE_ARRAY_MIN) {
         const pieces = await linePieces(origin, e, tick);
         hashes[i] = await hashPieces(pieces, tick);
         lines[i] = pieces.join("");
       } else lines[i] = JSON.stringify(entries[i]);
+      built++; bytes += lines[i].length + 1;
       await tick();
     }
     const ms = Math.round(performance.now() - t0);
-    const bytes = lines.reduce((n, l) => n + l.length + 1, 0);
     // Always say how big it is, and which origins carry it: the file was 91 MB
     // before the slim projection and 48 MB after, and what remains is tool
     // arrays. Naming the five largest origins each cycle is how the next cut
     // gets sized from data instead of a guess.
-    const top = entries.map(([o], i) => [o, lines[i].length]).sort((a, b) => b[1] - a[1]).slice(0, 5);
-    console.log(`[x402-index] persisted ${(bytes / 1_048_576).toFixed(1)} MB for ${entries.length} origins in ${ms}ms; largest: ` +
+    const top = entries.map(([o], i) => [o, lines[i] ? lines[i].length : 0]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    console.log(`[x402-index] persisted ${(bytes / 1_048_576).toFixed(1)} MB for ${built} of ${entries.length} origins (${onlyChanged ? "changed only" : "all"}) in ${ms}ms; largest: ` +
       top.map(([o, n]) => `${o} ${(n / 1024).toFixed(0)}KB/${(cache.get(o)?.tools || []).length} tools`).join(", "));
     const { rename } = await import("node:fs/promises");
     // NDJSON for the incremental loader: header line, then one [origin, entry]
     // per line. Written to a temp path and renamed so a crash mid-write can
     // never leave a half file for the next boot to read.
-    const ndFile = file === INDEX_CACHE_FILE ? INDEX_CACHE_NDJSON_FILE : file.replace(/\.json$/, "") + ".ndjson";
     const header = JSON.stringify({ savedAt, format: "ndjson-v1", origins: entries.length });
     const writeFiles = async () => {
       await writeJoinedInPieces(`${ndFile}.tmp`, header + "\n", lines, "\n", "\n");
@@ -10018,13 +10151,18 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
       // build that reads files alone warm-starts from a current one. A file
       // error is logged, never the verdict.
       const stored = await persistIndexCacheToStateDb(entries, lines, hashes);
+      // A rebuilt origin whose row this save did not record stays marked.
+      if (onlyChanged) { marksHeld = false; for (let i = 0; i < entries.length; i++) if (lines[i] !== null && pgOriginHashes.get(entries[i][0]) !== hashes[i]) persistDirty.origins.add(entries[i][0]); }
       if (existsSync(dirname(ndFile))) await writeFiles().catch((e) => console.warn(`[x402-index] cache write-through failed: ${String(e?.message || e).slice(0, 120)}`));
       return stored;
     }
     await writeFiles();
     return true;
   } catch { return false; }
-  finally { persistInFlight = false; }
+  finally {
+    if (marksHeld) { giveBackMarks(marksHeld); marksHeld = false; }
+    persistInFlight = false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -10528,7 +10666,9 @@ async function persistIndexCacheToStateDb(entries, lines, hashes = []) {
       const origin = entries[i][0];
       held.add(origin);
       indexOf.set(origin, i);
-      const h = hashes[i] ?? lineHash(lines[i]);
+      // A row the persist kept (KEPT_ROW) is never rewritten here.
+      if (entries[i][1] === KEPT_ROW) { await tick(); continue; }
+      const h = hashes[i] ?? (hashes[i] = lineHash(lines[i]));
       if (pgOriginHashes.get(origin) !== h) changed.set(origin, h);
       await tick();
     }
@@ -10575,12 +10715,17 @@ async function persistIndexCacheToStateDb(entries, lines, hashes = []) {
           { timeoutMs: largeRowTimeoutMs((bytes || bodies[0]).length) },
         );
       } else {
+        // The bodies travel as ONE JSON array text, not a jsonb[]: inside an
+        // array literal the driver escapes every quote of every body, about
+        // ten bytes allocated per byte written (measured 388 MB for 39 MB of
+        // rows, 2026-12-05). The rows stored are the same.
         await stateQuery(
           `INSERT INTO ${recordsTable()} AS r (collection, id, body)
-           SELECT $1, u.id, u.body FROM unnest($2::text[], $3::jsonb[]) AS u(id, body)
+           SELECT $1, u.id, b.body FROM unnest($2::text[]) WITH ORDINALITY AS u(id, n)
+           JOIN jsonb_array_elements($3::jsonb) WITH ORDINALITY AS b(body, n) USING (n)
            ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, updated_at = now()
            WHERE ${NEWER_OR_SAME_SQL("r.body", "EXCLUDED.body")}`,
-          [INDEX_RECORDS, ids, bodies],
+          [INDEX_RECORDS, ids, `[${bodies.join(",")}]`],
         );
       }
       for (const id of ids) { pgOriginHashes.set(id, changed.get(id)); pgRowHashes.set(id, changed.get(id)); }
@@ -10872,6 +11017,9 @@ function _loadPersistedIndexCache(file = INDEX_CACHE_FILE) {
 // The cycle's save runs after the crawl's lease is released, so a stall in it
 // named no job: it is a job of its own on the [loop-lag] line.
 const persistCacheAsJob = () => runAsJob("x402-index-persist", () => persistIndexCacheAsync());
+// One turn queue for the crawl cycle and the registry discovery (startCrawler).
+const indexWorkTurns = createTurns();
+let indexWorkSchedule = null;
 const ROUTE_INDEX_WARM_DELAY_MS = Number(process.env.ROUTE_INDEX_WARM_DELAY_MS || 30_000);
 export function startCrawler(opts = {}) {
   if (crawlerTimer) return;
@@ -10929,32 +11077,38 @@ export function startCrawler(opts = {}) {
   const firstDelayMs = Number.isFinite(opts.firstDelayMs) ? opts.firstDelayMs : Number(process.env.INDEX_FIRST_CRAWL_DELAY_MS ?? 30_000);
   // Every scheduled turn here reads other sellers' listings, so each runs
   // contained (src/contained-turn.js): a throw is counted, never fatal.
+  // The crawl cycle (with its persist) and the registry discovery take turns
+  // (src/index-work-turns.js): the two never run at once, and discovery's
+  // ticks sit half a crawl interval after the crawl's.
+  const turns = indexWorkTurns;
   firstCrawlTimer = setTimeout(contained("index-first-crawl", () => {
     firstCrawlTimer = null;
-    runDiscoveryLeased(selfOrigin).then(() => runCrawlLeased()).then(() => persistCacheAsJob()).catch(() => {});
+    turns.run("first-crawl", () => runDiscoveryLeased(selfOrigin).then(() => runCrawlLeased()).then(() => persistCacheAsJob())).catch(() => {});
   }), Math.max(0, firstDelayMs));
   if (typeof firstCrawlTimer.unref === "function") firstCrawlTimer.unref();
-  crawlerTimer = setInterval(contained("index-crawl-cycle", () => {
+  indexWorkSchedule = scheduleIndexWork({
+    crawlIntervalMs: CRAWL_INTERVAL_MS,
+    discoveryIntervalMs: DISCOVERY_INTERVAL_MS,
+    wrap: contained,
+    turns,
     // Re-check a few recorded successions each cycle. A retirement is a claim
     // about NOW, and the marker that justified it can be taken down; without
     // this the hiding outlives the proof and the seller has no undo.
-    runCrawlLeased()
+    crawl: () => runCrawlLeased()
       .then(() => reverifySuccessions().catch(() => {}))
       // ...and look for a few nobody registered. A seller who migrated before
       // `replaces` recorded anything is invisible to reverify, which only ever
       // re-checks what is already in the map.
       .then(() => discoverSuccessions().catch(() => {}))
-      .then(() => persistCacheAsJob())
-      .catch(() => {});
-  }), CRAWL_INTERVAL_MS);
-  discoveryTimer = setInterval(contained("index-discovery", () => runDiscoveryLeased(selfOrigin)), DISCOVERY_INTERVAL_MS);
+      .then(() => persistCacheAsJob()),
+    discovery: () => runDiscoveryLeased(selfOrigin),
+  });
+  crawlerTimer = indexWorkSchedule;
+  discoveryTimer = indexWorkSchedule;
   if (stateDbEnabled()) {
     pullTimer = setInterval(contained("index-pull", () => { pullIndexChanges().catch(() => {}); }), INDEX_PULL_MS);
     if (typeof pullTimer.unref === "function") pullTimer.unref();
   }
-  // Don't keep the event loop alive on shutdown.
-  if (typeof crawlerTimer.unref === "function") crawlerTimer.unref();
-  if (typeof discoveryTimer.unref === "function") discoveryTimer.unref();
 }
 
 /** Stop the crawler (used by tests to keep the process exitable). */
@@ -10963,12 +11117,9 @@ export function stopCrawler() {
     clearTimeout(firstCrawlTimer);
     firstCrawlTimer = null;
   }
-  if (crawlerTimer) {
-    clearInterval(crawlerTimer);
-    crawlerTimer = null;
-  }
+  if (indexWorkSchedule) { indexWorkSchedule.stop(); indexWorkSchedule = null; }
+  crawlerTimer = null;
   if (discoveryTimer) {
-    clearInterval(discoveryTimer);
     if (pullTimer) { clearInterval(pullTimer); pullTimer = null; }
     discoveryTimer = null;
   }

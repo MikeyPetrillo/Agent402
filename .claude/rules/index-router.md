@@ -2,6 +2,7 @@
 paths:
   - "src/x402-index.js"
   - "src/index-parts.js"
+  - "src/index-work-turns.js"
   - "src/seller-tool-cap.js"
   - "src/seller-docs-url.js"
   - "src/router-*.js"
@@ -131,6 +132,28 @@ Loaded when an index, discovery, router or buyer file is read.
   row the store kept, under the same decoration context, keeps its decorated copy with no copy built to
   compare (`decoratesSame`; a row written in place is decorated again). Counts: `crawlDerivations` in the
   `index` block of `/__operator/heap.json` (`scripts/test-crawl-unchanged-reuse.js`).
+- **Heavy runs take turns (`src/index-work-turns.js`):** the crawl cycle (with its persist) and the
+  hourly registry discovery run through one turn queue, so they never overlap (on 2026-12-05 the cycle
+  windows held 86% of the loop's blocked time and the overlap with discovery was the worst of it), and
+  discovery's ticks sit half a crawl interval after the crawl's; every tick still runs once, and a tick
+  that lands while its own run waits is that run (`scripts/test-index-work-turns.js`, a fake clock).
+- **Persist only what changed:** with the state database and no cache file to write through, a persist
+  rebuilds and hashes only the origins marked since their row was written (`persistDirty`): a store
+  through `IndexCache.set` marks the origin, and so does `enrichLiveQuotes` after its last write (its
+  quotes and gone-route drop land on the stored rows in a re-price); a removed origin needs no mark
+  (the persist deletes rows the cache no longer holds). A mark the save did not record is put back. A
+  new path that writes a stored entry's persisted field in place calls `markIndexDirty(origin)`
+  (`scripts/test-index-persist-changed-pg.js`: the table equals what a full persist leaves).
+  `PERSIST_ONLY_CHANGED=off` rebuilds every origin as before. The upsert sends a batch's bodies as one
+  JSON array text (`jsonb_array_elements`), not a `jsonb[]`, whose literal the driver escapes at about
+  ten bytes allocated per byte written.
+- **Repeated row texts held once:** after a store, `IndexCache.set` queues the stored rows so each one's
+  equal short texts (up to 256 characters, three levels down) point at one copy per list
+  (`internRowTexts`), a slice of rows per event-loop turn (`INTERN_SLICE_MS`), never in the store's own
+  turn; a frozen or non-plain object and a field that cannot be read are left alone, and a list the
+  cache no longer holds is dropped. Values are unchanged, so every reader, answer and persisted line is
+  the same (`scripts/test-index-row-intern.js`); a production-shaped warm start of 6,000 sellers holds
+  about a fifth less index heap. `INDEX_ROW_INTERN=off` stores rows as parsed.
 - **Our User-Agents:** `src/user-agents.js` is the one list of what each component sends to a
   seller, rendered on /crawler: `Agent402-Crawler` (document and registry reads; robots.txt is
   matched on it, and an `Agent402` group still applies), `Agent402-Probe` (paywall, quote and
