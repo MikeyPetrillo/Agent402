@@ -107,6 +107,7 @@ const CALLS = {
   ],
   "src/tools/stt-kit.js": [F("transcription vendor")],
   "src/tools/tts-kit.js": [F("speech vendor probe, init from the caller", { t: "init" })],
+  "src/tools/upstream-key-fixture-kit.js": [F("test-only fixture host on the reserved .invalid TLD, answered only by a suite stub")],
   "src/how-to-pay.js": [S, S],
   "src/loopback-dispatcher.js": [L("loopbackFetch: the undici package's fetch on the loopback dispatcher, to this process's own listener only (the MCP connector's loopback and the async job runner, which default to it)")],
   "src/lightning-pay-copy.js": [S, S, S, S, S, S],
