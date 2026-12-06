@@ -12,7 +12,7 @@
 // first Solana payment), the overrides must match the direct deps, and exactly
 // one kit must be reachable from our code and from @x402/svm. Offline.
 import { fileURLToPath } from "node:url";
-import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, existsSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
@@ -29,10 +29,12 @@ ok(major(rootKit) >= 8, `root @solana/kit is 8.x (got ${rootKit})`);
 ok(pkg.dependencies["@solana/kit"] === rootKit, `package.json pins the installed kit exactly (${pkg.dependencies["@solana/kit"]} vs ${rootKit})`);
 // Package DIRECTORIES are found by walking node_modules (a package with an
 // `exports` map, like @x402/svm, refuses `require.resolve("<pkg>/package.json")`).
+// Each is read back as its real path, the key Node's module cache uses: two
+// spellings of one directory (a symlinked tree) are one copy, two directories are two.
 const pkgDir = (fromDir, name) => {
   for (let d = fromDir; ; d = dirname(d)) {
     const c = join(d, "node_modules", name);
-    if (existsSync(join(c, "package.json"))) return c;
+    if (existsSync(join(c, "package.json"))) return realpathSync(c);
     if (d === dirname(d) || d.length <= ROOT.length) break;
   }
   throw new Error(`${name} not found from ${fromDir}`);

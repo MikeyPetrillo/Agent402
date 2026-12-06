@@ -26,6 +26,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { routeExcludedCategory, segmentWords, withoutDenials, personOutput, leadExempt, __routeCategoryGatesForTests as gates } from "../src/route-category.js";
 import { handOffFamilyOf } from "../src/capability-gaps.js";
 import * as frozen from "./fixtures/route-category-main-981600ca6.js";
+import { leastOurs, OURS_READING } from "./lib/ours-clock.js";
 
 let pass = 0;
 let fail = 0;
@@ -299,29 +300,38 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
   ok(RETURNED.filter((d) => !frozen.routeExcludedCategory(vin(d))).length >= 4, "control: main let several owner outputs through");
 }
 
+// Linear-time bounds read on the ours clock (scripts/lib/ours-clock.js), the
+// least of three runs: one reading carries a cold first run or a loaded host's
+// run-queue wait, while code that went superlinear is slow on every reading.
+// The bound is a fixed 40 ms: the slowest reading here, the mixed run, takes
+// about 25 ms on a laptop (about 28 ms with four copies of this suite beside
+// it), so the measured path made twice as slow fails. It is not scaled by the
+// baseline job, which a loaded host inflates more than it does these readings.
+const LIMIT_MS = 40;
+const LINEAR = { attempts: 3, enough: LIMIT_MS, giveUp: 4 * LIMIT_MS };
+console.log(`# linear-time bound ${LIMIT_MS} ms, read as ${OURS_READING}, least of ${LINEAR.attempts}`);
+
 // The output readings in linear time on long hostile runs: each whole
 // reading, and each of its phrase expressions alone.
 {
   const units = ["no ", "no the ", "never returns the owner ", "owner is never returned, ", "not ".repeat(3) + "person ", "phone numbers ", "validate a ", "from a, ", "emails of ", "work email, phone, ", "a, ", "contact ", "(", "employee ", "registered on x ", "company enrichment lead ", "linked in profile "];
   for (const unit of units) {
     const big = unit.repeat(Math.ceil(100_000 / unit.length));
-    const t0 = process.hrtime.bigint();
-    withoutDenials(big);
-    personOutput({ route: big, slug: big, name: big, description: big });
-    leadExempt({ name: big, description: big });
-    routeExcludedCategory({ route: "/a", name: big, tags: [big], description: big });
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-    ok(ms < 50, `a 100k-character ${JSON.stringify(unit.trim())} run reads in under 50 ms (${ms.toFixed(1)} ms)`);
+    const { ms } = leastOurs(() => {
+      withoutDenials(big);
+      personOutput({ route: big, slug: big, name: big, description: big });
+      leadExempt({ name: big, description: big });
+      routeExcludedCategory({ route: "/a", name: big, tags: [big], description: big });
+    }, LINEAR);
+    ok(ms < LIMIT_MS, `a 100k-character ${JSON.stringify(unit.trim())} run reads in under ${LIMIT_MS} ms (${ms.toFixed(1)} ms)`);
   }
   for (const [k, re] of Object.entries(gates.outputRegexes)) {
     let worst = 0;
     for (const unit of ["phone numbers ", "a ", "owner ", "registered on ", "first name last name ", "company ", "from text ", "x "]) {
       const big = ` ${unit.repeat(Math.ceil(100_000 / unit.length))}`;
-      const t0 = process.hrtime.bigint();
-      re.test(big);
-      worst = Math.max(worst, Number(process.hrtime.bigint() - t0) / 1e6);
+      worst = Math.max(worst, leastOurs(() => re.test(big), LINEAR).ms);
     }
-    ok(worst < 50, `the ${k} expression runs a 100k-character hostile text in under 50 ms (${worst.toFixed(1)} ms)`);
+    ok(worst < LIMIT_MS, `the ${k} expression runs a 100k-character hostile text in under ${LIMIT_MS} ms (${worst.toFixed(1)} ms)`);
   }
 }
 
@@ -331,11 +341,11 @@ ok(routeExcludedCategory(asName("Find a person's current address")) === "persona
   const runs = { punctuation: "?.!".repeat(33_334), openers: "(".repeat(100_000), closers: ")".repeat(100_000), quotes: "\"".repeat(100_000), apostrophes: "a'".repeat(50_000), mixed: "(“, ‘.) ".repeat(14_286) };
   for (const [k, s] of Object.entries(runs)) {
     segmentWords(s.slice(0, 300), words);
-    const t0 = process.hrtime.bigint();
-    segmentWords(s, words);
-    routeExcludedCategory({ route: "/a", name: s, description: s });
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-    ok(ms < 50, `a 100k-character ${k} run reads in under 50 ms (${ms.toFixed(1)} ms)`);
+    const { ms } = leastOurs(() => {
+      segmentWords(s, words);
+      routeExcludedCategory({ route: "/a", name: s, description: s });
+    }, LINEAR);
+    ok(ms < LIMIT_MS, `a 100k-character ${k} run reads in under ${LIMIT_MS} ms (${ms.toFixed(1)} ms)`);
   }
 }
 
