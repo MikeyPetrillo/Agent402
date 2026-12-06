@@ -12,12 +12,13 @@ Older releases, v2.11.0 and earlier, are in
 ### 2026-12-06 (Large site crawls as a job)
 Tools:
 - New: `POST /api/site-crawl-large` crawls up to 500 pages of one website as a
-  job, its sitemap first, with robots.txt read before the first page and
-  checked on every page and redirect. It is priced per page and the 402 quotes
-  the `maxPages` you send; an `upto` or credits payment settles for the pages
-  requested, and with an x402 `exact` payment the pages never requested are
-  booked as a refund owed (the answer names `pagesRequested`, `chargedUsd`,
-  `owedUsd` and `refundStatusUrl`).
+  job, stopping before its answer outgrows what a job can keep, its sitemap
+  first, with robots.txt read before the first page and checked on every page
+  and redirect. It is priced per page and the 402 quotes the `maxPages` you
+  send; an `upto` or credits payment settles for the pages requested, and with
+  an x402 `exact` payment the pages never requested are booked as a refund
+  owed (the answer names `pagesRequested`, `chargedUsd`, `owedUsd` and
+  `refundStatusUrl`).
 
 ### 2026-12-06 (Repository facts from the open archive)
 Tools:
@@ -53,6 +54,13 @@ Seller index:
 - A route priced per request is quoted again on each crawl's normal cadence
   and on re-registration, so its listed price and `priceObservedAt` follow the
   seller's latest quote.
+- A seller whose record does not yet have enough paywall readings to score
+  gets one paywall check a day until it has the minimum, instead of waiting
+  for its turn in the rotation.
+- The paywall check sends a POST route the example body the seller publishes
+  for it, so a seller that validates input before asking for payment reads as
+  a working paywall; with no published example it sends an empty body as
+  before.
 
 ### 2026-12-06 (Status words)
 Surfaces:
