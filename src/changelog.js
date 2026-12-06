@@ -81,6 +81,14 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 const ENTRIES = [
   {
     date: "2026-12-06",
+    title: "The sign-in connector in a browser",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "MCP: On a server that sets `MCP_OAUTH=on`, a browser that opens `/mcp/credits` is sent to the steps that add it; an MCP client still gets the sign-in answer.",
+    ],
+  },
+  {
+    date: "2026-12-06",
     title: "Promotion codes on credits",
     shownWhen: creditsPromoCodesOn,
     items: [
@@ -96,6 +104,9 @@ const ENTRIES = [
       "Site: /pricing names MPP only while it is offered, and a free tool's page gives the free /mcp address.",
       "Tools: The stock token daily bars tool's published example matches what the tool answers, with block numbers inside their dates.",
       "Site: Credit packs and reports paid with a payment method that settles after checkout are delivered once that payment completes.",
+      "Site: A key bought with a promotion code is refunded in proportion to what was paid, and only the paid share of an inactive balance is ever reported as unclaimed property.",
+      "Site: Credits paid in stablecoins are screened against the sanctions list and the wallet blocklist before a key is issued.",
+      "Site: A checkout whose payment is still processing shows 'Payment processing' and is delivered when the payment lands.",
       "Packages: Image tools run on jimp 2.3.0.",
       "Gateway: On the auto and grounded tiers, a deepseek-chat call whose upstream fails is served by deepseek-v4.1-flash, in the same family, before the tier fallback.",
     ],

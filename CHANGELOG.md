@@ -9,6 +9,11 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.27.1 - 2026-12-06
 
+### 2026-12-06 (The sign-in connector in a browser)
+MCP:
+- On a server that sets `MCP_OAUTH=on`, a browser that opens `/mcp/credits` is
+  sent to the steps that add it; an MCP client still gets the sign-in answer.
+
 ### 2026-12-06 (Promotion codes on credits)
 Site:
 - A server that sets `CREDITS_PROMO_CODES=on` (with credits on sale) accepts a
@@ -32,6 +37,14 @@ Tools:
 Site:
 - Credit packs and reports paid with a payment method that settles after
   checkout are delivered once that payment completes.
+Site:
+- A key bought with a promotion code is refunded in proportion to what was
+  paid, and only the paid share of an inactive balance is ever reported as
+  unclaimed property.
+- Credits paid in stablecoins are screened against the sanctions list and the
+  wallet blocklist before a key is issued.
+- A checkout whose payment is still processing shows 'Payment processing' and
+  is delivered when the payment lands.
 Packages:
 - Image tools run on jimp 2.3.0.
 Gateway:
