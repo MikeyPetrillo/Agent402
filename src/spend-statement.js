@@ -28,8 +28,10 @@
 // SPEND_STATEMENT_RAIL, checkable offline with the published keys or at
 // POST /api/receipts/verify.
 //
-// No write: nothing is stored. The proof's spent signatures are kept in this
-// process's memory until their window closes, bounded.
+// No write: nothing is stored. A proof is spent by what it signs (wallet,
+// host, time), never by its signature bytes, since one signature has more than
+// one valid encoding (its v byte, its high-s twin); the spent proofs are kept
+// in this process's memory until their window closes, bounded.
 import { createHash } from "node:crypto";
 import { recoverMessageAddress } from "viem";
 import { makeAuditReportHandler, auditWindowOf, reportDigest } from "./tools/audit-report-kit.js";
@@ -76,14 +78,14 @@ const headerOf = (req, name) => {
  */
 export function createSpendStatement({ credits = null, host = null, iss = "", routeOf = () => null, now = () => Date.now(), signer = () => (receiptsServed() ? receiptKeys().signer : null), auditDeps = {} } = {}) {
   const serverHost = typeof host === "string" && host.trim() ? host.trim().toLowerCase() : null;
-  const seen = new Map(); // signature -> expiry ms, oldest first
-  function spend(signature, expiresAt, t) {
+  const seen = new Map(); // signed content (wallet|host|time) -> expiry ms, oldest first
+  function spend(content, expiresAt, t) {
     // Entries go in time order: drop the closed ones from the front, then the
     // oldest while the map is full (a proof dropped early is still bounded by
     // its own time window, at most PROOF_SKEW_SECONDS either way).
     for (const [k, exp] of seen) { if (exp > t) break; seen.delete(k); }
     while (seen.size >= PROOF_SEEN_MAX) seen.delete(seen.keys().next().value);
-    const key = signature.toLowerCase();
+    const key = content;
     if (seen.has(key)) return false;
     seen.set(key, expiresAt);
     return true;
@@ -103,7 +105,7 @@ export function createSpendStatement({ credits = null, host = null, iss = "", ro
     let signer = null;
     try { signer = await recoverMessageAddress({ message: spendStatementProofMessage({ host: serverHost, wallet, time: shape.time }), signature: shape.signature }); } catch { signer = null; }
     if (typeof signer !== "string" || signer.toLowerCase() !== wallet) return { error: bad("The proof does not recover to the named wallet: sign the statement proof message with that wallet.", 401) };
-    if (!spend(shape.signature, (time + PROOF_SKEW_SECONDS) * 1000, t)) return { error: bad("This proof was already used; sign a new one for each request.", 401) };
+    if (!spend(`${wallet}|${serverHost}|${time}`, (time + PROOF_SKEW_SECONDS) * 1000, t)) return { error: bad("This proof was already used; sign a new one for each request.", 401) };
     return { wallet };
   }
 

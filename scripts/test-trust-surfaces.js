@@ -16,10 +16,10 @@
 //      the report's digest, and a caller with no proof is told how.
 // Boots two paid servers on port 0 against a stub facilitator.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { readFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import { privateKeyToAccount } from "viem/accounts";
 import { bootPaidServer } from "./lib/paid-boot.js";
+import { serverSource } from "./lib/server-source.js";
 import {
   PAID_ANSWER_CONTRACTS, paidAnswerContractOf, unmetFields, withPaidAnswerContract, paidAnswerContractField,
   paidAnswerContractsSummary, CONTRACT_UNMET_STATUS, CONTRACT_UNMET_HINT, contractRuleText,
@@ -102,7 +102,7 @@ const bySlug = (slug) => defs.find((d) => d.slug === slug);
   ok(Buffer.byteLength(JSON.stringify(f)) < 700, `the 402 field stays small (${Buffer.byteLength(JSON.stringify(f))} bytes)`);
 
   // Wired over the assembled catalog after the settle-first mark.
-  const src = readFileSync(new URL("../src/server.js", import.meta.url), "utf8");
+  const src = serverSource();
   const mark = src.indexOf('Object.defineProperty(def, "settlesFirst"');
   const wrap = src.indexOf("def.handler = withPaidAnswerContract(def, def.handler)");
   ok(mark > 0 && wrap > mark && src.slice(mark, wrap).includes("for (const def of Object.values(CATALOG))") === false, "server.js wraps each catalog handler in the same loop, after the settle-first mark");
@@ -180,11 +180,27 @@ async function proofFor(acct, { wallet = acct.address, time = Math.floor(Date.no
   const first = (await svc.answer(reqStub(hdr), {})).status;
   const again = (await svc.answer(reqStub(hdr), {})).status;
   ok(first === 200 && again === 401, `a proof is spent by its first use (${first}, then ${again})`);
+  // Another encoding of the same signature (v as 0/1, or the high-s twin) is the same proof.
+  const used = hdr[STATEMENT_PROOF_HEADER.toLowerCase()];
+  const [usedTime, usedSig] = used.split(".");
+  const vByte = parseInt(usedSig.slice(-2), 16);
+  const vAlt = `${usedSig.slice(0, -2)}${(vByte - 27).toString(16).padStart(2, "0")}`;
+  const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+  const highS = (N - BigInt(`0x${usedSig.slice(66, 130)}`)).toString(16).padStart(64, "0");
+  const sAlt = `${usedSig.slice(0, 66)}${highS}${(vByte === 27 ? 28 : 27).toString(16)}`;
+  const withSig = (sig) => ({ ...hdr, [STATEMENT_PROOF_HEADER.toLowerCase()]: `${usedTime}.${sig}` });
+  const vRes = await svc.answer(reqStub(withSig(vAlt)), {});
+  const sRes = await svc.answer(reqStub(withSig(sAlt)), {});
+  ok(vRes.status === 401 && /already used/.test(vRes.body.error) && sRes.status === 401 && /already used/.test(sRes.body.error), `the same proof with v rewritten or in high-s form is spent too (${vRes.status} ${vRes.body.error?.slice(0, 30)}, ${sRes.status} ${sRes.body.error?.slice(0, 30)})`);
+  const freshSvc = () => createSpendStatement({ credits, host: HOST, iss: "https://x.example", signer: () => keys.signer, auditDeps, routeOf: (s) => `POST /api/${s}` });
+  const vFresh = (await freshSvc().answer(reqStub(withSig(vAlt)), {})).status, sFresh = (await freshSvc().answer(reqStub(withSig(sAlt)), {})).status;
+  ok(vFresh === 200 && sFresh === 200, `control: each encoding does recover to the wallet where the proof is unspent (${vFresh}, ${sFresh})`);
+  ok((await svc.answer(reqStub(await proofFor(account)), {})).status === 200, "control: a fresh proof (a new time) is still accepted");
   const forged = await proofFor(other, { wallet: account.address });
   const r2 = await svc.answer(reqStub(forged), {});
   ok(r2.status === 401 && /does not recover/.test(r2.body.error), "a proof signed by another wallet is refused");
   ok((await svc.answer(reqStub(await proofFor(account, { time: Math.floor(Date.now() / 1000) - 3600 })), {})).status === 401, "a stale proof is refused");
-  ok(asked.length === 2, `no refused proof reads the ledger (${asked.length} reads, for the two accepted proofs)`);
+  ok(asked.length === 5, `no refused proof reads the ledger (${asked.length} reads, for the five accepted proofs)`);
   const none = await svc.answer(reqStub(), {});
   ok(none.status === 401 && none.body.ways?.walletProof?.message.includes(`route: GET ${SPEND_STATEMENT_PATH}`), "no identity: a 401 that says how to prove one");
   const c1 = await svc.answer(reqStub({ authorization: "Bearer a402_ck_mine" }), {});
