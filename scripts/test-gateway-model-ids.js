@@ -25,8 +25,14 @@
 // moves with every upstream repricing, so the workflow pages on exit 3 only
 // when the previous run also ended stale high only; every other failure,
 // including a row UNDER the live price, pages on the first run.
+//
+// Rule 4b grades against the dearest price seen over STALE_HIGH_WINDOW_DAYS,
+// not this read alone, when MODEL_DRIFT_OWNED_HISTORY names the file the
+// workflow carries between runs (scripts/lib/cost-row-drift.js gradeOverWindow):
+// a provider that leaves a model's endpoint list for a few days no longer
+// turns a correct row stale high. Unset, it grades this read alone.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import {
   TIERS, AUTO_RANKINGS, SPEECH_MODELS, RETIRING_MODELS, retirementPending, flexModelIds, reasoningRows, reasoningRowMatches, costFor, tierFor, tierAllows, STEALTH_MODEL_IDS, modelsList, PRIORITY_PRICE_FACTOR,
   IMAGES_MODEL, AVAILABILITY_SUCCESSORS, MARGIN, PREFIX_CANONICAL, advertisedPrefixes, retiringModel, meteredRowFit, directMapGaps,
@@ -54,7 +60,7 @@ import { TICKER_PACK_MODELS } from "../src/tools/ticker-pack-kit.js";
 import { TOKEN_BRIEF_MODELS } from "../src/tools/token-brief-kit.js";
 import { TOKEN_RISK_MODELS } from "../src/tools/token-risk-kit.js";
 import { requireUpstreamCosts } from "./lib/require-upstream-costs.js";
-import { noteOwnedPrice, staleHighRows, describeStaleHigh, STALE_HIGH_TOLERANCE, overridesOf, longContextGaps, describeLongContext } from "./lib/cost-row-drift.js";
+import { noteOwnedPrice, staleHighRows, describeStaleHigh, STALE_HIGH_TOLERANCE, STALE_HIGH_WINDOW_DAYS, gradeOverWindow, describeHeld, overridesOf, longContextGaps, describeLongContext } from "./lib/cost-row-drift.js";
 import { modelCostRows } from "../src/tools/llm-gateway-kit.js";
 import { PRIORITY_ENDPOINT_TAG, parseDirectPricing, listedNotCheaperAnywhere } from "../src/gateway-direct-pricebook.js";
 import { directUpstreamConfig } from "../src/gateway-direct-upstream.js";
@@ -494,10 +500,16 @@ ok(under.length === 0, `MODEL_COST never underestimates a live admitted model's 
 //     off a flat tier whose bound sits under the row. Key, unit and percent
 //     only: never a rate, in CI or locally.
 {
-  const high = staleHighRows(owned);
-  console.log(`rule 4b: ${owned.size} cost row(s) graded against the servable models they own`);
+  const historyFile = process.env.MODEL_DRIFT_OWNED_HISTORY || "";
+  let previousHistory = null;
+  if (historyFile) { try { previousHistory = JSON.parse(readFileSync(historyFile, "utf8")); } catch { previousHistory = null; } }
+  const seen = gradeOverWindow(previousHistory, owned, { now: Date.now() });
+  if (historyFile) { try { writeFileSync(historyFile, `${JSON.stringify(seen.history)}\n`); } catch (e) { console.log(`note - rule 4b could not save its price history (${e.code || "write failed"}); the next run grades its own read alone`); } }
+  for (const h of seen.held) console.log(`note - ${describeHeld(h)}`);
+  const high = staleHighRows(seen.graded);
+  console.log(`rule 4b: ${owned.size} cost row(s) graded against the servable models they own, ${historyFile ? `over the dearest price seen in ${STALE_HIGH_WINDOW_DAYS} days (${seen.earlierReads} earlier read(s))` : "on this read alone (no history file)"}`);
   ok(owned.size > 0, "rule 4b graded at least one cost row (zero would mean the read is blind)");
-  ok(high.length === 0, `no MODEL_COST row sits more than ${Math.round(STALE_HIGH_TOLERANCE * 100)}% above the dearest live endpoint of every servable model it owns${high.length ? `:\n    ${high.map(describeStaleHigh).join("\n    ")}` : ""}`, "stale-high");
+  ok(high.length === 0, `no MODEL_COST row sits more than ${Math.round(STALE_HIGH_TOLERANCE * 100)}% above the dearest endpoint every servable model it owns listed${historyFile ? ` in ${STALE_HIGH_WINDOW_DAYS} days` : ""}${high.length ? `:\n    ${high.map(describeStaleHigh).join("\n    ")}` : ""}`, "stale-high");
 }
 // 4c (graded in the loop above). Row key, unit, direction and the prompt size
 //     only: never a rate, in CI or locally.

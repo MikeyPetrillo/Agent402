@@ -191,7 +191,14 @@ ok(!/\bFAILS\b/.test(wf) && !/guard\.log[^\n]*gh issue/.test(wf), "no line of th
 ok(wf.includes('node scripts/check-issue.js --title "$TITLE"') && !wf.includes("gh issue create") && !/UNDER its dearest|ABOVE the dearest/.test(wf), "the issue is the fixed text and names no direction, model or rate");
 const guard = readFileSync(new URL("./test-gateway-model-ids.js", import.meta.url), "utf8");
 ok(/advertisedIds\(TIERS, modelsList\(\)\.data\.map/.test(guard) && /advertisedExpiring\(\{ models, advertised, retiring: RETIRING_MODELS, now: Date\.now\(\) \}\)/.test(guard) && /ok\(open\.length === 0, `no advertised model expires within 14 days/.test(guard), "the live guard fails on an advertised id dated inside the window through the shared rule");
-ok(/staleHighRows\(owned\)/.test(guard) && /describeStaleHigh/.test(guard), "the live guard grades the stale-high direction through the shared grader");
+ok(/const seen = gradeOverWindow\(previousHistory, owned, /.test(guard) && /staleHighRows\(seen\.graded\)/.test(guard) && /describeStaleHigh/.test(guard) && /describeHeld\(h\)/.test(guard), "the live guard grades the stale-high direction through the shared grader, over the window");
+{
+  // The held note and the rule 4b summary pass the redactor with no digit but the window's day count.
+  const { describeHeld } = await import("./lib/cost-row-drift.js");
+  const line = `note - ${describeHeld({ key: "deepseek/deepseek-v3.2", unit: "prompt" })}\n`;
+  const out = redact(line);
+  ok(out === line && /\(held\)$/.test(out.trim()) && !out.includes("$"), `the held note carries the row key, unit and direction only and passes the redactor unchanged (${out.trim()})`);
+}
 ok(/longContextGaps\(table, overrides, admittedTokensFor\(/.test(guard) && /describeLongContext\(key, f\)/.test(guard) && /overridesOf\(e\?\.pricing\)/.test(guard) && /overridesOf\(m\.pricing\)/.test(guard), "the live guard grades long-context overrides (endpoints and headline) through the shared grader");
 
 console.log(`\ntest-model-drift-redaction: ${pass} passed, ${fail} failed`);
