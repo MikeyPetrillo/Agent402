@@ -26,6 +26,7 @@ import "./lib/guard-dns-offline.js";
 import { treasuryCsv } from "./lib/read-time-stub-preload.js";
 import { bootServer } from "./lib/boot-server.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { urlMatches } from "./lib/url-host.js";
 
 const { stampReadTime, runWithReadTime, withReadTime, noteSourceRead, ageSecondsOf, isLiveDataTool } = await import("../src/read-time.js");
 const { keptAnswerOf, answerEntry } = await import("../src/cache.js");
@@ -153,8 +154,8 @@ const OWN_RECORDS = ["bestsellers", "seller-reputation", "x402-trending", "deman
   globalThis.fetch = async (input) => {
     const url = String(input?.url ?? input);
     reads++;
-    if (url.startsWith("https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets")) return new Response(listing, { status: 200, headers: { "content-type": "text/html" } });
-    if (url.startsWith("https://en.wikipedia.org/w/api.php")) return new Response(JSON.stringify(["agent4", ["Agent 47", "Agent 44"]]), { status: 200, headers: { "content-type": "application/json" } });
+    if (urlMatches(url, "www.sec.gov", "/data-research/sec-markets-data/form-13f-data-sets", { scheme: "https" })) return new Response(listing, { status: 200, headers: { "content-type": "text/html" } });
+    if (urlMatches(url, "en.wikipedia.org", "/w/api.php", { scheme: "https" })) return new Response(JSON.stringify(["agent4", ["Agent 47", "Agent 44"]]), { status: 200, headers: { "content-type": "application/json" } });
     return new Response("{}", { status: 404 });
   };
   const keptKeepsReadTime = async (label, call) => {
