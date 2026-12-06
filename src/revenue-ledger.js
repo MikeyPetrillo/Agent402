@@ -38,7 +38,7 @@ import {
 import { usdcDeltaForOwner, payerFromMeta, isExternalPayment } from "../scripts/revenue-scan-solana.js";
 import { solanaHistoryRead } from "./solana-history-rpc.js";
 import { evmLogsRead } from "./evm-logs-rpc.js";
-import { externalTempoPaymentsSteps, gatewayBatchedPayments, lightningSales, privateRailBuyersByTx } from "./sales-ledger.js";
+import { awsMarketplaceSales, externalTempoPaymentsSteps, gatewayBatchedPayments, lightningSales, privateRailBuyersByTx } from "./sales-ledger.js";
 import { createBlockClock, rpcHeaderReader, dateFromAnchors } from "./block-clock.js";
 import { NOMINAL_BLOCK_MS, blockMs, blocksForSeconds, refreshBlockMs, blockTimeChanges } from "./chain-block-time.js";
 import { registerMemoryStore, registerSqliteStore } from "./memory-stores.js";
@@ -1239,6 +1239,12 @@ function* ledgerSummarySteps(wallets) {
   // wire. Present only once such a sale exists.
   yield;
   const ln = lightningSales();
+  // AWS Marketplace sales are paid on the buyer's AWS bill: no chain carries
+  // them and no transfer reaches a scanned wallet, so they come from the
+  // sales ledger too, each once (an aggregate; no row is published). Present
+  // only once an outside sale exists.
+  yield;
+  const aws = awsMarketplaceSales();
   return {
     allTimeExternalUsd: Number(allTimeExternalUsd.toFixed(6)),
     allTimeExternalCount,
@@ -1260,10 +1266,17 @@ function* ledgerSummarySteps(wallets) {
         source: "sales ledger, Lightning sales (wires x402-lnbtc, l402 and mpp-lightning): paid in sats over no chain the scan reads, each counted once at the USD quote it was sold for",
       },
     } : {}),
-    ...(gw.count || ln.count ? {
-      // Every external figure: the on-chain transfers, Tempo, Gateway batched and Lightning.
-      allTimeExternalAllCount: allTimeExternalCount + tempoCount + gw.externalCount + ln.externalCount,
-      allTimeExternalAllUsd: Number((allTimeExternalUsd + tempoUsd + gw.externalUsd + ln.externalUsd).toFixed(6)),
+    ...(aws.externalCount ? {
+      awsMarketplace: {
+        externalCount: aws.externalCount, externalUsd: aws.externalUsd,
+        settledOffChain: true,
+        source: "sales ledger, AWS Marketplace sales (rail aws): paid on the buyer's AWS bill over no chain the scan reads, each counted once at the price it was sold for; outside sales only",
+      },
+    } : {}),
+    ...(gw.count || ln.count || aws.externalCount ? {
+      // Every external figure: the on-chain transfers, Tempo, Gateway batched, Lightning and AWS Marketplace.
+      allTimeExternalAllCount: allTimeExternalCount + tempoCount + gw.externalCount + ln.externalCount + aws.externalCount,
+      allTimeExternalAllUsd: Number((allTimeExternalUsd + tempoUsd + gw.externalUsd + ln.externalUsd + aws.externalUsd).toFixed(6)),
     } : {}),
     // ALL settled inbound transfers, our own canary/volume/test wallets
     // included — the /revenue throughput band's number. Never presented as
