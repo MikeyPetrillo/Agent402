@@ -154,7 +154,7 @@ export const READ_TIME_OUTPUT_FIELDS = Object.freeze({
 
 /** `optional` without the read-time fields this module added (the same
  *  objects): the 402's listing leaves them to /openapi.json, as it does the
- *  answer-only licence and credit fields, so they never take room from the
+ *  answer-only license and credit fields, so they never take room from the
  *  listing's description or its sample (src/payments.js). */
 export function withoutReadTimeOutput(optional) {
   if (!optional || typeof optional !== "object" || Array.isArray(optional)) return optional;

@@ -3281,7 +3281,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         slim.output = { example: binaryOutputExample(item), schema: binaryOutputSchema(item) };
         return boundDiscoveryBlock(slim, BAZAAR_DISCOVERY_MAX_BYTES);
       }
-      // The licence fields every answer of the Open-Meteo tools carries
+      // The license fields every answer of the Open-Meteo tools carries
       // (src/data-attribution.js) are the same on every answer and stay in
       // /openapi.json's example; the 402 sample is read without them, so they
       // never take room from the listing's description or its sample.
@@ -3290,7 +3290,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       const example = withoutAnswerOnlyFields(withoutLicenseFields(slim.output.example));
       const oversized = example !== undefined && JSON.stringify(example).length > 2048;
       // The read-time fields every live answer carries (src/read-time.js) are
-      // listed in /openapi.json and left out here, like the licence fields.
+      // listed in /openapi.json and left out here, like the license fields.
       const schema = oversized ? null : boundedResponseSchemaFor(path, example, BAZAAR_SCHEMA_MAX_BYTES, withoutReadTimeOutput(slim.output.optional));
       slim.output = {
         type: slim.output.type || "json",
