@@ -33,13 +33,36 @@ recordServedCall("uuid", "pow", null, null, { internal: true });
 const c = snap();
 ok(c.viaProofOfWork === b.viaProofOfWork + 1 && c.viaUSDCInternal === b.viaUSDCInternal, "the internal flag only reclassifies usdc (a PoW call is unaffected)");
 
+// A credits call on our own credits key (the caller passes internal: true,
+// decided from OWN_CREDITS_KEY_IDS) is internal; another key's call is a paid
+// credits call as before (control).
+{
+  const { getDailyCalls } = await import("../src/stats.js");
+  const todayRow = () => getDailyCalls().at(-1) || { usdc: 0, heartbeat: 0 };
+  const d0 = snap(), t0 = todayRow();
+  recordServedCall("uuid", "credits", null, null, { internal: true });
+  const d1 = snap(), t1 = todayRow();
+  const full = () => getStats({ wallet: "0x0", walletName: null, network: "base", toolCount: 1, baseUrl: "http://x", prices: {} });
+  const r1 = full().recentCalls?.[0];
+  ok(d1.total === d0.total + 1 && d1.viaCreditsInternal === (d0.viaCreditsInternal ?? 0) + 1 && d1.viaUSDCInternal === d0.viaUSDCInternal && d1.viaUSDC === d0.viaUSDC, `our own credits call lands in viaCreditsInternal only (${d0.viaCreditsInternal} -> ${d1.viaCreditsInternal})`);
+  ok(r1 && !/credits|usdc/.test(JSON.stringify(r1)), `...and the recent feed files it as our own traffic (${JSON.stringify(r1)})`);
+  recordServedCall("uuid", "credits");
+  const d2 = snap();
+  const r2 = full().recentCalls?.[0];
+  ok(d2.viaCreditsInternal === d1.viaCreditsInternal && d2.total === d1.total + 1 && /credits/.test(JSON.stringify(r2)), "another key's credits call is a paid credits call as before (control)");
+  const t2 = todayRow();
+  ok(t1.usdc === t0.usdc && t1.heartbeat === t0.heartbeat + 1 && t2.usdc === t1.usdc + 1, `the paid daily series skips our own credits call and counts the other key's (${JSON.stringify([t0, t1, t2])})`);
+  const srv = serverSource();
+  ok(/\|\| \(method === "credits" && isOwnCreditsKey\(req\.creditsKeyId\)\) \}/.test(srv), "the odometer books a credits call on our own key internal");
+}
+
 // Our jobs that pay WITHOUT the heartbeat token (the Bazaar keep-alive, seller
 // sweeps) are booked internal by payer too, and the keep-alive now signs the
 // token. Pinned from source: both halves are one line each.
 {
   const { readFileSync: rf } = await import("node:fs");
   const srv = serverSource();
-  ok(/internal: method === "usdc" && \(isSyntheticRequest\(req\) \|\| isOwnWallet\(payerFromRequest\(req\)\)\)/.test(srv), "the odometer books an own-wallet payer as internal even without the token");
+  ok(/internal: \(method === "usdc" && \(isSyntheticRequest\(req\) \|\| isOwnWallet\(payerFromRequest\(req\)\)\)\)/.test(srv), "the odometer books an own-wallet payer as internal even without the token");
   const rb = rf(new URL("./refresh-bazaar.js", import.meta.url), "utf8");
   ok((rb.match(/headers: \{ \.\.\.heartbeatHeaders\(\)/g) || []).length === 1 && (rb.match(/buyMissingRoute\(t, \{[^}\n]*headers: heartbeatHeaders\(\)/g) || []).length === 1
     && (rb.match(/await sweepRequest\(t, examples, \{ headers \}\)/g) || []).length === 2, "both keep-alive fetch sites send the heartbeat token (the missing-route buy passes it to every request it builds)");

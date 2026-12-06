@@ -12247,7 +12247,8 @@ app.use((req, res, next) => {
           // token marks the canary and Tempo volume; the payer check catches
           // our jobs that pay without one (the Bazaar keep-alive, seller
           // sweeps), which /api/stats used to count as outside buyers.
-          { internal: method === "usdc" && (isSyntheticRequest(req) || isOwnWallet(payerFromRequest(req))) }
+          // A credits call on one of our own keys (src/own-sales.js) is ours too.
+          { internal: (method === "usdc" && (isSyntheticRequest(req) || isOwnWallet(payerFromRequest(req)))) || (method === "credits" && isOwnCreditsKey(req.creditsKeyId)) }
         );
         // Funnel stage 3 — the gate accepted payment and the tool answered.
         // Mirrors the stats attribution above. Skipped in FREE_MODE — nothing
