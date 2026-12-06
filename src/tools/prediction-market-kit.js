@@ -16,6 +16,7 @@
 //
 // Covered by scripts/test-prediction-market-kit.js (offline + opt-in live).
 
+import { noteSourceRead } from "../read-time.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget } from "../upstream-deadline.js";
 import { upstreamErrorText } from "./redact.js";
 import { kalshiToolsEnabled, kalshiNotOffered } from "../kalshi-switch.js";
@@ -58,6 +59,7 @@ function serveStale(url, label, meta, err) {
   const asOf = new Date(hit.at).toISOString();
   console.warn(`[prediction] ${label} down (${String(err.message).slice(0, 120)}) - serving cached copy from ${asOf}`);
   if (meta) { meta.stale = true; meta.asOf = asOf; }
+  noteSourceRead(hit.at); // the answer's read time (src/read-time.js)
   return hit.json;
 }
 

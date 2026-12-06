@@ -14,6 +14,7 @@
 //                     country map — src/data/countries.json, pure CPU
 // All keyless. Network tools are wallet-only (country-info is pure CPU and
 // PoW-eligible); covered by scripts/test-data-kit.js.
+import { noteSourceRead } from "../read-time.js";
 import { readFileSync } from "node:fs";
 import { sourceField } from "./source-field.js";
 import { safeFetch } from "./fetch-guard.js";
@@ -86,7 +87,9 @@ export function _resetOpenFoodFactsForTest() { BARCODE_CACHE.clear(); offReads.l
 
 function cacheFresh(cache, key) {
   const e = cache.get(key);
-  return e && Date.now() - e.fetchedAt < CACHE_FRESH_MS ? e : null;
+  if (!(e && Date.now() - e.fetchedAt < CACHE_FRESH_MS)) return null;
+  noteSourceRead(e.fetchedAt); // the answer's read time (src/read-time.js)
+  return e;
 }
 
 function cachePut(cache, key, response) {
@@ -95,7 +98,9 @@ function cachePut(cache, key, response) {
     for (const [k, v] of cache) if (v.fetchedAt < oldestAt) { oldestAt = v.fetchedAt; oldestKey = k; }
     if (oldestKey !== null) cache.delete(oldestKey);
   }
-  cache.set(key, { response, fetchedAt: Date.now() });
+  const fetchedAt = Date.now();
+  noteSourceRead(fetchedAt);
+  cache.set(key, { response, fetchedAt });
 }
 
 // Upstream failed: serve any cached copy (even stale) for this exact key, or

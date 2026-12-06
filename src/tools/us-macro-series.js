@@ -66,6 +66,7 @@
 // WTI and Brent spot prices EIA republishes from a licensed vendor
 // (DCOILWTICO, DCOILBRENTEU); and the Census Bureau's API and EIA's API, which
 // need a key this server does not hold.
+import { noteSourceRead } from "../read-time.js";
 import { safeFetch, retryTransient } from "./fetch-guard.js";
 import { CAP_NAMES } from "../upstream-cap-refusals.js";
 import { notChargedHere } from "../not-charged.js";
@@ -222,11 +223,13 @@ function cached(key) {
   const c = cache.get(key);
   if (!c) return null;
   if (Date.now() - c.at > c.ttl) { cache.delete(key); return null; }
+  noteSourceRead(c.at);
   return c;
 }
 function keep(key, value, ttl) {
   if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
   const entry = { at: Date.now(), ttl, value, retrievedAt: new Date().toISOString() };
+  noteSourceRead(entry.at);
   cache.set(key, entry);
   return entry;
 }
@@ -475,6 +478,7 @@ function fromHeld(year) {
   try { h = heldYields ? heldYields(year) : null; } catch { h = null; }
   if (!h || !Array.isArray(h.rows) || !h.rows.length || !(Date.now() - h.at < 2 * HOUR)) return null;
   const rows = h.rows.map((r) => ({ date: r.recordDate, cols: Object.fromEntries(Object.entries(HELD_TENORS).filter(([kk]) => Number.isFinite(r[kk])).map(([kk, col]) => [col, r[kk]])) }));
+  noteSourceRead(h.at);
   return { at: h.at, ttl: HOUR, value: rows, retrievedAt: new Date(h.at).toISOString() };
 }
 function treasuryYieldsYear(year, real = false) {

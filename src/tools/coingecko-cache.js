@@ -16,6 +16,7 @@
 //
 // Stored per entry: the upstream body text and the time it was fetched, so a
 // cached answer on any replica reports when the upstream actually gave it.
+import { noteSourceRead } from "../read-time.js";
 import { createHash } from "node:crypto";
 import { getSharedRedisClient } from "../shared-limit.js";
 import { sharedLimitsEnabled, keyOf, noteSharedLimitsDegraded } from "../shared-limits.js";
@@ -86,16 +87,18 @@ export function createCgCache(name, { max = 200, maxBody = Infinity, keepParsed 
 
   /** The cached entry for `key` (this process, then the shared store), or null. */
   async function get(key) {
+    // An answer built from a kept entry says when it was read (src/read-time.js).
     const hit = localGet(key);
-    if (hit) { counts.localHits++; return hit; }
+    if (hit) { counts.localHits++; noteSourceRead(hit.fetchedAt); return hit; }
     const shared = await sharedGet(key);
-    if (shared) { counts.sharedHits++; localPut(key, shared); return shared; }
+    if (shared) { counts.sharedHits++; localPut(key, shared); noteSourceRead(shared.fetchedAt); return shared; }
     return null;
   }
 
   /** Keep `text` under `key` for `ttlMs`, here and (in the background) in the shared store. */
   function put(key, text, ttlMs, fetchedAt = new Date().toISOString()) {
     const entry = { text: String(text), fetchedAt, expiresAt: Date.now() + ttlMs };
+    noteSourceRead(fetchedAt);
     localPut(key, entry);
     sharedPut(key, entry);
     return entry;

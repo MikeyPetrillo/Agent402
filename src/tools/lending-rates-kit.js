@@ -25,6 +25,7 @@
 // reserve answered with a listed aToken, and every Compound market's
 // baseToken() returned the asset it is filed under.
 
+import { noteSourceRead } from "../read-time.js";
 import { encodeFunctionData, decodeFunctionResult } from "viem";
 import { pickNetwork, publicJsonRpc } from "./chain-kit.js";
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
@@ -142,7 +143,7 @@ async function readNetwork(network) {
 
 async function networkMarkets(network) {
   const hit = cache.get(network.name);
-  if (hit && Date.now() - hit.at < CACHE_MS) return { ...hit.value, cached: true };
+  if (hit && Date.now() - hit.at < CACHE_MS) { noteSourceRead(hit.at); return { ...hit.value, cached: true }; }
   let p = inflight.get(network.name);
   if (!p) {
     p = readNetwork(network).then((value) => { cache.set(network.name, { at: Date.now(), value }); return value; });

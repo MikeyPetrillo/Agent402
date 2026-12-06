@@ -83,6 +83,8 @@ t node scripts/test-tool-judge.js
 t node scripts/test-settle-onchain-proof.js
 # The CoinGecko minute and day caps are one budget across two servers on one Redis
 t node scripts/test-coingecko-shared.js
+# A response-cache hit carries the original read time (fetchedAt), cached: true and an Age header (REAL redis)
+t node scripts/test-live-read-time-redis.js
 # The hard daily upstream ceilings are one count across two containers on one Redis: A spends the ceiling, B refuses after its sync.
 t node scripts/test-upstream-hard-caps-redis.js
 # The upstream call budgets read the day's count across a deploy: a new process's word comes from the shared day, not its own count.
@@ -329,7 +331,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (51 scripts, one process each)
+# @step 6: Offline suites (52 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
@@ -424,3 +426,5 @@ t node scripts/test-hidden-content.js
 t node scripts/test-html-pool.js
 # Worker pool queues shared fairly by caller (Office, image, HTML, PDF: own excess refused, a newcomer admitted over the bound - offline, stand-in worker)
 t node scripts/test-pool-fairness.js
+# Live data carries the time it was read: every listed live tool publishes and answers fetchedAt, kept data keeps its original read time with an Age header, a deterministic tool answers none
+t node scripts/test-live-read-time.js

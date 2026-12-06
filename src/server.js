@@ -616,7 +616,7 @@ import { recordProbes, statusStoreFlush } from "./status-store.js";
 import { tollboothLandingPage } from "./tollbooth-landing.js";
 import { operatorWishesPage } from "./operator-wishes.js";
 import { initLeadsDb } from "./leads-db.js";
-import { cacheEnabled, cacheGet, cacheSet, cacheKeyFor, cacheTtlFor, CACHEABLE_ROUTES, noteCacheOutcome, cacheCounters } from "./cache.js";
+import { cacheEnabled, cacheGetAnswer, cacheSetAnswer, cacheKeyFor, cacheTtlFor, CACHEABLE_ROUTES, noteCacheOutcome, cacheCounters } from "./cache.js";
 import { fullAnswerMiddleware } from "./full-answer.js";
 import { initAnalyticsDb, recordToolCall, getAnalytics, getToolOutcomes, analyticsEnabled, redactAnalytics, startToolCallRetention } from "./analytics-db.js";
 import { databasesStatus } from "./db-status.js";
@@ -1183,7 +1183,8 @@ import { withPaidAnswerContract, paidAnswerContractField } from "./paid-answer-c
 import { catalogFingerprintsDocument, CATALOG_FINGERPRINTS_PATH } from "./mcp-fingerprints.js";
 import { createSpendStatement, SPEND_STATEMENT_PATH, STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement.js";
 import { withCapRefusalCount, upstreamCapsWord, upstreamCapRefusals } from "./upstream-cap-refusals.js";
-import { issueChallenge, verifySolution, isComputePayable, powInfo, POW_DIFFICULTY, verifyHeartbeatToken, PROBE_POW_SLUG, powReplayFlush } from "./pow.js";
+import { issueChallenge, verifySolution, isComputePayable, powInfo, POW_DIFFICULTY, verifyHeartbeatToken, PROBE_POW_SLUG, powReplayFlush, WALLET_ONLY_SLUGS } from "./pow.js";
+import { withReadTime, runWithReadTime, isLiveDataTool, ageSecondsOf, READ_TIME_OUTPUT_FIELDS, CACHED_FIELD } from "./read-time.js";
 import { createLimiter as createRateLimiter, LIMITS_LABEL as POW_LIMITS_LABEL, limiterKey, limitedWithRetryAfter, retryAfterSecondsOf, retryAfterFromError, toolErrorRetryAfter } from "./rate-limit.js";
 import { createPowChallengeLimit } from "./pow-challenge-limit.js";
 import { classifyWishes, wishClassifyEnabled } from "./wish-classify.js";
@@ -2926,6 +2927,19 @@ for (const def of Object.values(CATALOG)) {
   // other bare error stays a 500. Wrapped here, over the assembled catalog,
   // so the HTTP route, the connector and the skill packs share it.
   if (isComputePayable(def) && typeof def.handler === "function") def.handler = withCallerInputErrors(def.handler);
+  // A live-data tool's answer says when its data was read from the source
+  // (src/read-time.js): `fetchedAt`, the original read time when the kit
+  // answered from data it read earlier, with `cached: true` then. Wrapped
+  // here, so the route, the connector and the skill packs share it; the
+  // bespoke routes (extract, meta, render, pdf) run through runWithReadTime.
+  if (isLiveDataTool(def, { egress: WALLET_ONLY_SLUGS.has(def.slug) })) {
+    Object.defineProperty(def, "liveData", { value: true, configurable: true });
+    if (typeof def.handler === "function") def.handler = withReadTime(def.handler);
+    if (def.discovery && typeof def.discovery === "object") {
+      const output = def.discovery.output && typeof def.discovery.output === "object" ? def.discovery.output : {};
+      def.discovery.output = { ...output, optional: { ...READ_TIME_OUTPUT_FIELDS, ...(output.optional || {}) } };
+    }
+  }
   // A refusal by one of our own upstream caps is counted under the slug
   // (src/upstream-cap-refusals.js: the operator view and upstreamCaps word).
   if (typeof def.handler === "function") def.handler = withCapRefusalCount(def.slug, def.handler);
@@ -7463,12 +7477,13 @@ async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlu
     let cacheKey = null;
     if (policy && cacheEnabled()) {
       cacheKey = cacheKeyFor(path, input, policy.keyFields || [], { clockSlotSeconds: policy.clockSlotSeconds });
-      const hit = await cacheGet(cacheKey);
+      const hit = await cacheGetAnswer(cacheKey, { stamp: false });
       if (hit !== null) {
         cached = true;
         noteCacheOutcome("hit");
         res.setHeader("X-Cache", "hit");
-        return res.json(hit);
+        res.setHeader("Age", String(hit.ageSeconds));
+        return res.json(hit.body);
       }
     }
     if (!synthetic && !isDiscoveryLoopback(req) && discoveryComputeLimiter.check(clientIp(req)).limited) {
@@ -7561,7 +7576,7 @@ async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlu
     // that produced it - serving "no seller offers this" from a cache long after
     // the sellers arrived. Not cached, so the next call re-reads a warmer index.
     if (cacheKey && result && typeof result === "object" && !result.error && !result.indexing && !result.__noCache) {
-      cacheSet(cacheKey, result, policy.ttl || 60).catch(() => {});
+      cacheSetAnswer(cacheKey, result, policy.ttl || 60, computeStarted).catch(() => {});
     }
     res.json(result);
   } catch (err) {
@@ -10302,8 +10317,11 @@ app.get("/api/cacheable", (_req, res) => {
     backend: cacheEnabled() ? "redis" : "none",
     cacheHeader: "X-Cache",
     cacheHeaderValues: ["hit", "miss", "skip"],
+    // A hit says when its data was read (src/read-time.js, src/cache.js).
+    ageHeader: "Age",
+    readTimeField: "fetchedAt",
     routes,
-    note: "Server-side response cache. Buyer SDKs can skip their own cache for these paths - repeated identical calls within the TTL return the same JSON without re-hitting the upstream. Errors are never cached.",
+    note: "Server-side response cache. Buyer SDKs can skip their own cache for these paths - repeated identical calls within the TTL return the same JSON without re-hitting the upstream. A kept answer carries its original read time in fetchedAt, cached: true and an Age header in seconds. Errors are never cached.",
   });
 });
 
@@ -13024,7 +13042,7 @@ app.post("/api/extract", withToolCallLog("extract", async (req, res) => {
   const url = contentsUrlOf(req, res, "extract");
   if (!url) return;
   try {
-    res.json(withIgnoredParams(await extractArticle(url), req));
+    res.json(withIgnoredParams(await runWithReadTime(() => extractArticle(url)), req));
   } catch (err) {
     sendToolError(res, err, "extract");
   }
@@ -13034,7 +13052,7 @@ app.get("/api/meta", withToolCallLog("meta", async (req, res) => {
   const { url } = req.query;
   if (!url) return res.status(400).json({ error: 'Missing "url" query parameter', ...errorCodeField(400) });
   try {
-    res.json(await fetchPageMeta(url));
+    res.json(await runWithReadTime(() => fetchPageMeta(url)));
   } catch (err) {
     sendToolError(res, err, "meta");
   }
@@ -13058,7 +13076,7 @@ app.post("/api/render", withToolCallLog("render", async (req, res) => {
     // F02/F04: when a secretless browser worker is configured, a page that
     // needs the browser renders there, so a Chromium compromise never sits
     // next to this process's secrets (renderPage).
-    res.json(withIgnoredParams(await renderPage(url, { signal: ac.signal }), req));
+    res.json(withIgnoredParams(await runWithReadTime(() => renderPage(url, { signal: ac.signal })), req));
   } catch (err) {
     if (!res.headersSent) sendToolError(res, err, "render");
   }
@@ -13092,7 +13110,7 @@ app.post("/api/pdf", withToolCallLog("pdf", async (req, res) => {
   const { url } = req.body ?? {};
   if (!url) return res.status(400).json({ error: 'Missing "url" in JSON body', ...errorCodeField(400) });
   try {
-    res.json(await pdfToText(url));
+    res.json(await runWithReadTime(() => pdfToText(url)));
   } catch (err) {
     sendToolError(res, err, "pdf");
   }
@@ -13106,7 +13124,7 @@ app.post("/api/pdf", withToolCallLog("pdf", async (req, res) => {
 // four stay wallet-only (dns is a kit tool, src/tools/network-kit.js).
 {
   const needUrl = (i) => { const u = String(i?.url || "").trim(); if (!u) throw Object.assign(new Error('"url" is required'), { statusCode: 400 }); return u; };
-  const set = (route, fn) => { if (CATALOG[route] && typeof CATALOG[route].handler !== "function") CATALOG[route].handler = fn; };
+  const set = (route, fn) => { if (CATALOG[route] && typeof CATALOG[route].handler !== "function") CATALOG[route].handler = CATALOG[route].liveData ? withReadTime(fn) : fn; };
   set("POST /api/extract", async (i) => extractArticle(needUrl(i)));
   set("GET /api/meta", async (i) => fetchPageMeta(needUrl(i)));
   set("POST /api/render", async (i) => renderPage(needUrl(i)));
@@ -13323,13 +13341,16 @@ for (const tool of ALL_KIT) {
       let cacheKey = null;
       if (cachePolicy && cacheEnabled()) {
         cacheKey = cacheKeyFor(path, input, cachePolicy.keyFields || [], { clockSlotSeconds: cachePolicy.clockSlotSeconds });
-        const hit = await cacheGet(cacheKey);
+        // A hit carries the time its data was read (src/cache.js keptAnswerOf):
+        // the original `fetchedAt`, `cached: true` and an Age header.
+        const hit = await cacheGetAnswer(cacheKey);
         if (hit !== null) {
           cached = true;
           noteCacheOutcome("hit");
           res.setHeader("X-Cache", "hit");
+          setAnswerHeader(req, res, "Age", String(hit.ageSeconds));
           markAiAnswer(req, res, tool);
-          return res.json(withIgnoredParams(hit, req));
+          return res.json(withIgnoredParams(hit.body, req));
         }
       }
 
@@ -13470,6 +13491,12 @@ for (const tool of ALL_KIT) {
       // AI-generated mark (src/ai-generated.js); recorded as an answer header,
       // so a refused payment sends none of it.
       markAiAnswer(req, res, tool);
+      // A live answer built from data the kit read earlier says how old it is
+      // (src/read-time.js): Age, beside its original fetchedAt.
+      if (tool.liveData && result && result[CACHED_FIELD] === true) {
+        const age = ageSecondsOf(result);
+        if (age != null) setAnswerHeader(req, res, "Age", String(age));
+      }
       if (result && result.__binary) {
         // A binary answer may carry headers of its own (the dub tool's
         // translation rides beside the audio); the content type is set last.
@@ -13495,7 +13522,7 @@ for (const tool of ALL_KIT) {
       responseOn(res, "finish", () => {
         if (res.statusCode !== 200) return;
         if (cacheKey && result && typeof result === "object" && !result.error) {
-          cacheSet(cacheKey, result, cacheTtlFor(cachePolicy, result) || 300).catch(() => {});
+          cacheSetAnswer(cacheKey, result, cacheTtlFor(cachePolicy, result) || 300, req.__a402HandlerStarted || Date.now()).catch(() => {});
         }
         // Stored under the payer that settled it (src/gateway-cache-scope.js);
         // a call with no proven payer, or one served unsettled, stores nothing.
