@@ -13347,8 +13347,8 @@ for (const tool of ALL_KIT) {
         if (hit !== null) {
           cached = true;
           noteCacheOutcome("hit");
-          res.setHeader("X-Cache", "hit");
           setAnswerHeader(req, res, "Age", String(hit.ageSeconds));
+          res.setHeader("X-Cache", "hit");
           markAiAnswer(req, res, tool);
           return res.json(withIgnoredParams(hit.body, req));
         }
@@ -13487,16 +13487,16 @@ for (const tool of ALL_KIT) {
       // ran (decide-execute) names what it spent, and an upto payment settles
       // that, never the rest of the ceiling (src/actual-charge.js).
       applyActualCharge({ result, req, res, setOverrides: setSettlementOverrides });
-      // A model-backed answer, whatever its form, carries the machine-readable
-      // AI-generated mark (src/ai-generated.js); recorded as an answer header,
-      // so a refused payment sends none of it.
-      markAiAnswer(req, res, tool);
       // A live answer built from data the kit read earlier says how old it is
       // (src/read-time.js): Age, beside its original fetchedAt.
       if (tool.liveData && result && result[CACHED_FIELD] === true) {
         const age = ageSecondsOf(result);
         if (age != null) setAnswerHeader(req, res, "Age", String(age));
       }
+      // A model-backed answer, whatever its form, carries the machine-readable
+      // AI-generated mark (src/ai-generated.js); recorded as an answer header,
+      // so a refused payment sends none of it.
+      markAiAnswer(req, res, tool);
       if (result && result.__binary) {
         // A binary answer may carry headers of its own (the dub tool's
         // translation rides beside the audio); the content type is set last.
