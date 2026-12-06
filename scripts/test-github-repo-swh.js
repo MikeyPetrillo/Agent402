@@ -25,13 +25,13 @@ const API = `https://${SWH_HOST}/api/1`;
 const ORIGIN = "https://github.com/expressjs/express";
 const PERSON = "Jane Example", EMAIL = "jane@example.com";
 
-function stub({ visit = 200, remaining = "650", status429 = false, metaStatus = 200, revStatus = 200 } = {}) {
+function stub({ visit = 200, remaining = "650", status429 = false, retryAfter = null, metaStatus = 200, revStatus = 200 } = {}) {
   const seen = [];
   const json = (status, body, extra = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "x-ratelimit-limit": "700", "x-ratelimit-remaining": remaining, "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 1800), ...extra } });
   const fn = async (url) => {
     const u = String(url);
     seen.push(u);
-    if (status429) return json(429, { error: "rate" });
+    if (status429) return json(429, { error: "rate" }, retryAfter === null ? {} : { "retry-after": retryAfter });
     if (u === `${API}/origin/${ORIGIN}/visit/latest/?require_snapshot=true`) {
       if (visit === 404) return json(404, { exception: "NotFoundExc" });
       if (visit >= 500) return json(visit, { error: "down" });
@@ -102,13 +102,25 @@ _setSwhPaceForTest(createSwhPace());
   let t = 1_000_000;
   const p = createSwhPace({ perHour: 8, now: () => t });
   _setSwhPaceForTest(p);
-  ok(!(await call({ owner: "a", repo: "b" }, { visit: 404 })).err?.retryAfter, "pace: the first call has room");
-  ok(!(await call({ owner: "a", repo: "b" }, { visit: 404 })).err?.retryAfter, "pace: the second call has room (8 reads reserved)");
+  ok(!(await call({ owner: "expressjs", repo: "express" })).err, "pace: the first call has room");
+  ok(!(await call({ owner: "expressjs", repo: "express" })).err && p.used() === 8, `pace: the second call has room (8 reads made, ${p.used()})`);
   const third = await call({ owner: "a", repo: "b" }, { visit: 404 });
   ok(third.err?.statusCode === 503 && Number.isInteger(third.err.retryAfter) && third.err.retryAfter > 0 && third.seen.length === 0, `pace: past the hour's reads a call answers 503 with Retry-After and reads nothing (${third.err?.retryAfter})`);
   t += 3_600_001;
   ok(!(await call({ owner: "a", repo: "b" }, { visit: 404 })).err?.retryAfter, "pace: an hour later the reads are free again");
+  ok(p.used() === 1, `pace: a call that stops at a first-read 404 counts one read, not ${SWH_READS_PER_CALL} (${p.used()})`);
   ok(SWH_READS_PER_HOUR < 700, `pace: the default hourly reads (${SWH_READS_PER_HOUR}) sit under the archive's anonymous quota`);
+}
+{ // reads not made are given back: a 404 call leaves room for a full one
+  const t = 2_000_000;
+  const p = createSwhPace({ perHour: SWH_READS_PER_CALL + 1, now: () => t });
+  _setSwhPaceForTest(p);
+  const miss = await call({ owner: "a", repo: "b" }, { visit: 404 });
+  ok(miss.err?.statusCode === 404 && miss.seen.length === 1 && p.used() === 1, `pace: a first-read 404 counts the one read it made (${p.used()})`);
+  const full = await call({ owner: "expressjs", repo: "express" });
+  ok(!full.err && full.seen.length === SWH_READS_PER_CALL && p.used() === SWH_READS_PER_CALL + 1, `pace: so a full call still has room after it (${full.err?.message || p.used()})`);
+  const over = await call({ owner: "a", repo: "b" }, { visit: 404 });
+  ok(over.err?.statusCode === 503 && over.seen.length === 0, "control: the hour is then full and the next call reads nothing");
 }
 {
   let t = Date.now();
@@ -118,9 +130,12 @@ _setSwhPaceForTest(createSwhPace());
   ok(held.err?.statusCode === 503 && held.seen.length === 0 && held.err.retryAfter > 0, `pace: the archive's low remaining count holds the next call before any read (${held.err?.retryAfter})`);
   _setSwhPaceForTest(createSwhPace({ now: () => t }));
   const limited = await call({ owner: "a", repo: "b" }, { status429: true });
-  ok(limited.err?.statusCode === 503, "pace: the archive's 429 is a retryable 503");
+  ok(limited.err?.statusCode === 503 && Number.isInteger(limited.err.retryAfter) && limited.err.retryAfter > 1700 && limited.err.retryAfter <= 1800, `pace: the archive's 429 is a retryable 503 with Retry-After from the pace's wait (${limited.err?.retryAfter})`);
   const after = await call({ owner: "a", repo: "b" }, { visit: 404 });
   ok(after.err?.statusCode === 503 && after.seen.length === 0, "and holds the next call");
+  _setSwhPaceForTest(createSwhPace({ now: () => t }));
+  const told = await call({ owner: "a", repo: "b" }, { status429: true, retryAfter: "42" });
+  ok(told.err?.statusCode === 503 && told.err.retryAfter === 42, `pace: the archive's own Retry-After is passed on (${told.err?.retryAfter})`);
   _setSwhPaceForTest(createSwhPace({ now: () => t }));
   const fine = await call({ owner: "a", repo: "b" }, { visit: 404, remaining: "600" });
   const next = await call({ owner: "a", repo: "b" }, { visit: 404 });

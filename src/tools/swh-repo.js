@@ -18,12 +18,16 @@
 //
 // THE PACE. Shared by every call in this process: at most SWH_READS_PER_HOUR
 // reads in any rolling hour (below the anonymous quota, which the API's
-// X-RateLimit-Limit header reported as 700 an hour on 2026-12-05), reserved
-// whole before the first read of a call, so a call either has room for all
-// of its reads or makes none. When the archive reports few reads left
+// X-RateLimit-Limit header reported as 700 an hour on 2026-12-05). A call
+// starts only when the hour has room for all of its reads, so it either has
+// room or makes none; the reads it did not make (a repository the archive has
+// not visited stops after one) are given back when it ends, so the hour
+// counts the reads actually made. When the archive reports few reads left
 // (X-RateLimit-Remaining at or under SWH_REMAINING_FLOOR) or answers 429,
 // no call starts until its reset. A call refused by the pace answers 503 with
-// Retry-After before any read (a 5xx: never charged).
+// Retry-After before any read (a 5xx: never charged); the archive's own 429
+// answers 503 with Retry-After too, from the archive's Retry-After header when
+// it sends one, else the pace's wait.
 //
 // FIELDS THE ARCHIVE DOES NOT HOLD (stars, forks, watchers, open issues, the
 // language byte mix, creation time, the archived and fork flags) are null,
@@ -61,7 +65,10 @@ export function createSwhPace({ perHour = SWH_READS_PER_HOUR, now = () => Date.n
   let holdUntil = 0;
   const prune = (t) => { while (reads.length && reads[0] <= t - HOUR_MS) reads.shift(); };
   return {
-    /** Reserve `n` reads now, or throw a 503 with Retry-After seconds. */
+    /**
+     * Reserve `n` reads now, or throw a 503 with Retry-After seconds. Returns
+     * `release(k)`, which gives back `k` of them that were not made.
+     */
     reserve(n) {
       const t = now();
       prune(t);
@@ -71,7 +78,18 @@ export function createSwhPace({ perHour = SWH_READS_PER_HOUR, now = () => Date.n
         throw bad("Reads of the Software Heritage archive are at this server's hourly pace - retry shortly", 503, { retryAfter: Math.max(1, Math.ceil((freeAt - t) / 1000)) });
       }
       for (let i = 0; i < n; i++) reads.push(t);
+      let held = n;
+      return (k) => {
+        for (let give = Math.min(Math.max(0, Math.floor(k) || 0), held); give > 0; give--) {
+          const i = reads.lastIndexOf(t);
+          if (i < 0) break;
+          reads.splice(i, 1);
+          held--;
+        }
+      };
     },
+    /** Seconds until the archive's own hold ends (0 when none). */
+    holdSeconds() { const t = now(); return t < holdUntil ? Math.max(1, Math.ceil((holdUntil - t) / 1000)) : 0; },
     /** Read the archive's own rate headers after each answer. */
     observe(status, headers) {
       const remaining = Number(headers?.get?.("x-ratelimit-remaining"));
@@ -85,12 +103,25 @@ export function createSwhPace({ perHour = SWH_READS_PER_HOUR, now = () => Date.n
 let pace = createSwhPace();
 export function _setSwhPaceForTest(p) { pace = p || createSwhPace(); }
 
-async function swhGet(path, { fetchImpl } = {}) {
+// The archive's Retry-After: delta seconds or an HTTP date; null when absent
+// or unreadable. Held to one hour, like the pace's own hold.
+function retryAfterHeader(headers) {
+  const v = String(headers?.get?.("retry-after") ?? "").trim();
+  if (!v) return null;
+  const secs = /^\d{1,9}$/.test(v) ? Number(v) : (Date.parse(v) - Date.now()) / 1000;
+  return Number.isFinite(secs) ? Math.min(3600, Math.max(1, Math.ceil(secs))) : null;
+}
+
+async function swhGet(path, { fetchImpl, made } = {}) {
   const url = `${SWH_API}${path}`;
   const ctx = { label: SWH_SOURCE, step: "lookup", timeoutMs: TIMEOUT_MS, tag: "[swh]", ...(fetchImpl ? { fetchImpl } : {}) };
+  if (made) made.n++;
   const res = await upstreamFetch(url, { headers: { Accept: "application/json", "User-Agent": "Agent402/1.0 (+https://agent402.tools)" }, dispatcher: ssrfDispatcher, redirect: "error" }, ctx);
   pace.observe(res.status, res.headers);
-  if (res.status === 429) throw bad(`${SWH_SOURCE} rate limit reached - retry shortly`, 503);
+  if (res.status === 429) {
+    try { await res.arrayBuffer(); } catch { /* drained */ }
+    throw bad(`${SWH_SOURCE} rate limit reached - retry shortly`, 503, { retryAfter: retryAfterHeader(res.headers) ?? (pace.holdSeconds() || 60) });
+  }
   if (res.status === 404) { try { await res.arrayBuffer(); } catch { /* drained */ } return null; }
   if (!res.ok) throw bad(`${SWH_SOURCE} error (HTTP ${res.status})`, 502);
   try { return await bodyUnderDeadline(res.json(), ctx); } catch (err) {
@@ -119,20 +150,25 @@ function utc(s) {
 
 /** github-repo's answer for https://github.com/<owner>/<repo>, from the archive. */
 export async function swhRepoFacts(owner, repo, { fetchImpl } = {}) {
-  pace.reserve(SWH_READS_PER_CALL);
+  const release = pace.reserve(SWH_READS_PER_CALL);
+  const made = { n: 0 };
+  try { return await swhFacts(owner, repo, { fetchImpl, made }); }
+  finally { release(SWH_READS_PER_CALL - made.n); }
+}
+async function swhFacts(owner, repo, { fetchImpl, made }) {
   const origin = `https://github.com/${owner}/${repo}`;
-  const visit = await swhGet(`/origin/${origin}/visit/latest/?require_snapshot=true`, { fetchImpl });
+  const visit = await swhGet(`/origin/${origin}/visit/latest/?require_snapshot=true`, { fetchImpl, made });
   if (visit === null) throw bad(`Repository ${owner}/${repo} is not in the Software Heritage archive (it holds public repositories it has visited)`, 404);
   if (typeof visit !== "object" || !/^[0-9a-f]{40}$/.test(String(visit.snapshot || ""))) throw sourceFieldMissing(SWH_SOURCE, '"snapshot"');
   const [snap, meta] = await Promise.all([
-    swhGet(`/snapshot/${visit.snapshot}/?branches_count=1&target_types=alias`, { fetchImpl }),
-    swhGet(`/origin/${origin}/intrinsic-metadata/`, { fetchImpl }),
+    swhGet(`/snapshot/${visit.snapshot}/?branches_count=1&target_types=alias`, { fetchImpl, made }),
+    swhGet(`/origin/${origin}/intrinsic-metadata/`, { fetchImpl, made }),
   ]);
   const head = snap?.branches?.HEAD;
   const branchRef = typeof head?.target === "string" ? head.target : null;
   const defaultBranch = branchRef ? branchRef.replace(/^refs\/heads\//, "").slice(0, 200) : null;
   const revId = /\/revision\/([0-9a-f]{40})\/?$/.exec(String(head?.target_url || ""))?.[1] || null;
-  const rev = revId && HEX40.test(revId) ? await swhGet(`/revision/${revId}/`, { fetchImpl }) : null;
+  const rev = revId && HEX40.test(revId) ? await swhGet(`/revision/${revId}/`, { fetchImpl, made }) : null;
   const m = meta && typeof meta === "object" ? meta : {};
   const homepage = str(m.url, 300);
   const out = {
