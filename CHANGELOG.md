@@ -20,13 +20,13 @@ Site:
 Payments:
 - On a server that sets `CREDITS_PERSONAL_ALL=on` beside
   `CREDITS_PERSONAL_US=on`, buyers anywhere outside sanctioned regions can buy
-  credits for personal use, with any sales tax, VAT or GST included in the
-  price at checkout.
+  credits for personal use, with the sales tax, VAT or GST Stripe calculates
+  where we are registered included in the price at checkout.
 
 ### 2026-12-06 (Personal use paid without a card)
 Payments:
 - On a server that sets `CREDITS_PERSONAL_US=on`, a personal-use buyer in the
-  US is identified by a US billing address and a US location at checkout, so a
+  US is identified by a US billing country and a US location at checkout, so a
   stablecoin or fully discounted purchase is never refused for having no card.
 
 ### 2026-12-06 (Less data, kept for less time)
@@ -36,8 +36,9 @@ Site:
   after 24 hours, and a canceled monitor's email is deleted.
 - Purchase records follow the retention /privacy states: credits key records
   are reduced three years after last use and deleted at seven, card report
-  records are deleted at seven years, and stored email and card values are
-  keyed hashes.
+  records are deleted at seven years, and card values and lookup keys are
+  keyed hashes; the email is kept for receipts, sign-in and unclaimed-property
+  reports.
 - The transactions page counts AWS Marketplace sales in its headline payment
   count and revenue total, and names their share once there is one.
 Payments:

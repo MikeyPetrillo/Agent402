@@ -68,7 +68,7 @@ export const personalUseOffered = (country) => (creditsPersonalAllOn() ? !sancti
 export const BUSINESS_USE = "for business and builder use";
 export const creditsUsePhrase = (personal = creditsPersonalUsOn()) => (!personal ? BUSINESS_USE : creditsPersonalAllOn() ? `${BUSINESS_USE}, or for personal use` : `${BUSINESS_USE}, or for personal use in the US`);
 export const PERSONAL_USE_NOTE = "Personal use: you must be 18 or older and in the US. A purchase billed outside the US, or paid with a card issued elsewhere, is refunded in full and issues no credits. AI answers can be wrong. Check important ones.";
-export const PERSONAL_ALL_NOTE = "Personal use: you must be 18 or older. Any sales tax, VAT or GST that applies where you are is included in the price and shown at checkout. AI answers can be wrong. Check important ones.";
+export const PERSONAL_ALL_NOTE = "Personal use: you must be 18 or older. The sales tax, VAT or GST Stripe calculates where we are registered is included in the price and shown at checkout. AI answers can be wrong. Check important ones.";
 /** The personal-use note every page and checkout shows, by the switches. */
 export const personalUseNote = () => (creditsPersonalAllOn() ? PERSONAL_ALL_NOTE : PERSONAL_USE_NOTE);
 export const PERSONAL_US_ONLY = "Personal-use credits are sold only to buyers in the US: billed in the US, a checkout started from the US and, when a card pays, a card issued in the US.";
@@ -77,7 +77,7 @@ export const PERSONAL_REGION_REFUSED = "Personal-use credits are not sold in a r
 export const personalUseTerms = () => {
   if (!creditsPersonalUsOn()) return "";
   const who = creditsPersonalAllOn()
-    ? `Credits for personal use are sold to buyers who are 18 or older, outside the regions under comprehensive U.S. sanctions (see <a href="#acceptable-use">Acceptable use</a>); any sales tax, VAT or GST that applies is included in the price and shown at checkout.`
+    ? `Credits for personal use are sold to buyers who are 18 or older, outside the regions under comprehensive U.S. sanctions (see <a href="#acceptable-use">Acceptable use</a>); the sales tax, VAT or GST Stripe calculates where we are registered is included in the price and shown at checkout.`
     : "Credits for personal use are sold to buyers in the United States who are 18 or older. A personal-use purchase billed to an address outside the United States, started from outside the United States, or paid with a card issued elsewhere, is refunded in full and issues no credits.";
   return ` <span id="credits-personal">${who} For 30 days after a personal-use purchase you can ask for a full refund of the unused balance to the payment method that paid, and after that on the same <a href="#refunds">refund terms</a>. AI answers can be wrong. Check important ones.</span>`;
 };

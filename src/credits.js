@@ -175,7 +175,7 @@ const saleTaxFields = () => (creditsPersonalAllOn()
   ? { billing_address_collection: "auto", automatic_tax: { enabled: true } }
   : { billing_address_collection: "auto" });
 const lineTaxFields = () => (creditsPersonalAllOn() ? { tax_behavior: "inclusive" } : {});
-const PRICE_TAX_SENTENCE = () => (creditsPersonalAllOn() ? "Prices include any sales tax, VAT or GST that applies, shown at checkout." : "Prices include North Carolina sales tax where it applies.");
+const PRICE_TAX_SENTENCE = () => (creditsPersonalAllOn() ? "Prices include the sales tax, VAT or GST Stripe calculates where we are registered, shown at checkout." : "Prices include North Carolina sales tax where it applies.");
 // The CDN country at checkout start, kept on a checkout that offers personal
 // use (metadata credits_where): the second piece of location evidence beside
 // the billing country, and the only one a payment with no card carries.
@@ -207,8 +207,16 @@ function billingOfAddress(addr) {
 }
 /** Where a checkout session was billed ({ country, state, postal }), or null. */
 function billingOfSession(session) { return billingOfAddress(session?.customer_details?.address); }
-/** Where a sale was billed: the session's location, else the location the payment itself carries (the card form's country and ZIP). */
-const billingOf = (session, buyer) => billingOfSession(session) || buyer?.chargeBilling || null;
+/** Where a sale was billed: the session's location, else the location the payment itself carries (the card form's country and ZIP).
+ *  A session that collected only the country ("auto" with the computed tax
+ *  off) takes the payment's postal code in the same country, so a US card's
+ *  ZIP still places the sale in its state. */
+const billingOf = (session, buyer) => {
+  const s = billingOfSession(session), c = buyer?.chargeBilling || null;
+  if (!s) return c;
+  if (!s.postal && c?.postal && c.country === s.country) return c;
+  return s;
+};
 const DAY_MS = 86_400_000;
 const SESSION_RE = /^cs_[A-Za-z0-9_]+$/;
 const REVEAL_DIGEST_RE = /^[0-9a-f]{64}$/;
@@ -418,7 +426,9 @@ export function grantDayOf(rec, grantId, t) {
 // session, consent or history), and that reduced record is deleted
 // CREDITS_STUB_YEARS after the last activity (the sales ledger's period), and
 // never sooner than CREDITS_REMIT_KEEP_YEARS after a balance on it was
-// reported to North Carolina as unclaimed property. A record with money on it
+// reported to North Carolina as unclaimed property; such a record is not
+// reduced either (it keeps the owner's email and digest) until
+// CREDITS_REMIT_KEEP_YEARS after that report. A record with money on it
 // (a balance, a hold, a refund or a dispute not yet decided) is never touched.
 export const CREDITS_REDUCE_YEARS = 3;
 export const CREDITS_STUB_YEARS = 7;
@@ -3487,7 +3497,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (!last) return null;
     const remitAt = Math.max(0, ...(Array.isArray(rec.remitted) ? rec.remitted.map((r) => msOf(r?.at)) : []));
     if (last <= yearsBack(t, CREDITS_STUB_YEARS) && remitAt <= yearsBack(t, CREDITS_REMIT_KEEP_YEARS)) return "delete";
-    if (!rec.reducedAt && last <= yearsBack(t, CREDITS_REDUCE_YEARS)) return "reduce";
+    // A remitted balance keeps its owner's identity (email and digest) on the
+    // record until CREDITS_REMIT_KEEP_YEARS after the report: the state can
+    // ask about it for that long.
+    if (!rec.reducedAt && last <= yearsBack(t, CREDITS_REDUCE_YEARS) && remitAt <= yearsBack(t, CREDITS_REMIT_KEEP_YEARS)) return "reduce";
     return null;
   }
   // One record decided again under its lock: reduced, deleted, or left.

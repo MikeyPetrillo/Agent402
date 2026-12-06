@@ -31,7 +31,9 @@
 // sales ledger's buyer_region, src/buyer-location.js) is US-NC is treated as
 // sourced to North Carolina and its tax is remitted from our net: the
 // report's walletSalesFromNc line. A wallet sale with no proven region stays
-// unsourced and is counted (walletSalesWithoutRegion), never dropped.
+// unsourced and is counted (walletSalesWithoutRegion), never dropped. So is
+// a card-funded US sale whose payment carries no state or ZIP code
+// (usCardFundedSalesWithoutState).
 //
 // The report is built from the sales ledger, which every server shares, so
 // it holds every replica's sales and survives restarts: per calendar month
@@ -134,7 +136,7 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
     const z = (m.byZip[zip] ||= { grossReceiptsUsd: 0, calls: 0 });
     z.grossReceiptsUsd += gross; z.calls += 1;
   };
-  let unknownAddress = 0, walletWithoutRegion = 0, keyedFromHistory = 0;
+  let unknownAddress = 0, walletWithoutRegion = 0, keyedFromHistory = 0, usWithoutState = 0;
   const walletNc = {};
   // Credits sales that name no key (booked before the ledger kept it, with
   // no proven link to one): listed by month, since no address can source them.
@@ -173,6 +175,10 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
     // A balance whose tax was collected at sale (src/credits.js billingByKeyId):
     // its calls are not taxed again.
     if (source === "credits" && billing.taxAtSale === true) continue;
+    // A US payment with no state and no ZIP code (the checkout collects the
+    // least location; a payment by bank or stablecoin may carry neither)
+    // cannot be sourced: counted, like a wallet sale with no region, never dropped.
+    if (String(billing.country || "").toUpperCase() === "US" && !billingStateOf({ ...billing, country: "US" })) { usWithoutState++; continue; }
     if (!isNcBilling(billing)) continue;
     add(monthOf(r.ts), zip5(billing.postal), Number(r.priceUsd), source);
   }
@@ -183,5 +189,5 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
   }
   for (const w of Object.values(walletNc)) w.grossReceiptsUsd = round(w.grossReceiptsUsd);
   for (const k of Object.values(noKey)) k.grossReceiptsUsd = round(k.grossReceiptsUsd);
-  return { months, cardFundedSalesWithoutAddress: unknownAddress, creditsSalesWithoutKey: noKey, creditsSalesKeyedFromHistory: keyedFromHistory, walletSalesFromNc: walletNc, walletSalesWithoutRegion: walletWithoutRegion };
+  return { months, cardFundedSalesWithoutAddress: unknownAddress, creditsSalesWithoutKey: noKey, creditsSalesKeyedFromHistory: keyedFromHistory, walletSalesFromNc: walletNc, walletSalesWithoutRegion: walletWithoutRegion, usCardFundedSalesWithoutState: usWithoutState };
 }

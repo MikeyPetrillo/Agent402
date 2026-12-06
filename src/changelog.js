@@ -93,7 +93,7 @@ const ENTRIES = [
     title: "Personal use beyond the US",
     shownWhen: creditsPersonalAllOn,
     items: [
-      "Payments: On a server that sets `CREDITS_PERSONAL_ALL=on` beside `CREDITS_PERSONAL_US=on`, buyers anywhere outside sanctioned regions can buy credits for personal use, with any sales tax, VAT or GST included in the price at checkout.",
+      "Payments: On a server that sets `CREDITS_PERSONAL_ALL=on` beside `CREDITS_PERSONAL_US=on`, buyers anywhere outside sanctioned regions can buy credits for personal use, with the sales tax, VAT or GST Stripe calculates where we are registered included in the price at checkout.",
     ],
   },
   {
@@ -101,7 +101,7 @@ const ENTRIES = [
     title: "Personal use paid without a card",
     shownWhen: creditsPersonalUsOn,
     items: [
-      "Payments: On a server that sets `CREDITS_PERSONAL_US=on`, a personal-use buyer in the US is identified by a US billing address and a US location at checkout, so a stablecoin or fully discounted purchase is never refused for having no card.",
+      "Payments: On a server that sets `CREDITS_PERSONAL_US=on`, a personal-use buyer in the US is identified by a US billing country and a US location at checkout, so a stablecoin or fully discounted purchase is never refused for having no card.",
     ],
   },
   {
@@ -109,7 +109,7 @@ const ENTRIES = [
     title: "Less data, kept for less time",
     items: [
       "Site: Card checkouts ask only for your billing country and, where tax needs it, your postal code, never a street address; report failure counts are deleted after 24 hours, and a canceled monitor's email is deleted.",
-      "Site: Purchase records follow the retention /privacy states: credits key records are reduced three years after last use and deleted at seven, card report records are deleted at seven years, and stored email and card values are keyed hashes.",
+      "Site: Purchase records follow the retention /privacy states: credits key records are reduced three years after last use and deleted at seven, card report records are deleted at seven years, and card values and lookup keys are keyed hashes; the email is kept for receipts, sign-in and unclaimed-property reports.",
       "Site: The transactions page counts AWS Marketplace sales in its headline payment count and revenue total, and names their share once there is one.",
       "Payments: A Solana payment refused for the layout of its transaction gets a 402 with the `svm-transaction-layout` reason, naming the instruction to change and the layout the exact scheme takes.",
       "Operations: A Solana board batch waits for every transaction read in it, so a read that keeps failing is skipped at its limit even when another read fails the same scan.",

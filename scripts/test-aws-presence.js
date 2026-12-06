@@ -77,8 +77,16 @@ async function surfaces(srv) {
     agentcore: await get("/integrations/agentcore"), llms: await get("/llms.txt"), llmsFull: await get("/llms-full.txt"),
     openapi: await get("/openapi.json"), sitemap: await get("/sitemap.xml"), sitemapLearn: await get("/sitemap-learn.xml"),
     start: await get("/aws/start"), docs: await get("/docs/AWS-Bedrock-AgentCore"), mcp,
+    revenue: await get("/revenue"), changelog: await get("/changelog"),
   };
 }
+
+// AWS's mark notice in the shared footer: every page while the listing is
+// named (the Docs menu row names AWS Marketplace on every page), none otherwise.
+const FOOTER_PAGES = ["home", "pricing", "integrations", "revenue", "changelog"];
+const { AWS_MARK_NOTICE: FOOTER_NOTICE } = await import("../src/mark-notices.js");
+const footerOf = (t) => { const i = t.lastIndexOf("<footer "); return i < 0 ? "" : t.slice(i); };
+const footerNotice = (s, k) => s[k].status === 200 && footerOf(s[k].text).includes(`class="ml-foot-marks"`) && footerOf(s[k].text).includes(FOOTER_NOTICE);
 
 const GUIDE = 'href="/aws/start"';
 // Each entry point and what shows it is on.
@@ -119,6 +127,8 @@ async function boot(label, env) {
     ok(/<a class="btn btn-primary" id="aws-listing" href="https:\/\/aws\.amazon\.com\/marketplace\/pp\/prodview-77f44jq2e4kki" rel="noopener">View on AWS Marketplace<\/a>/.test(s.start.text), "on: /aws/start opens with the listing link");
     const { AWS_MARK_NOTICE } = await import("../src/mark-notices.js");
     ok(s.start.text.includes(AWS_MARK_NOTICE) && s.howToPay.text.includes(AWS_MARK_NOTICE), "on: /aws/start and the /how-to-pay section carry the AWS mark notice");
+    ok(AWS_MARK_NOTICE.includes("AWS Marketplace"), "the AWS mark notice names AWS Marketplace");
+    for (const k of FOOTER_PAGES) ok(footerNotice(s, k), `on: ${k} carries the AWS mark notice in its footer`);
     const anchors = [...s.start.text.matchAll(/<a\b[^>]*\bhref="([^"]*)"/g)].map((m) => m[1].replace(/&amp;/g, "&"));
     const allowed = (h) => h.startsWith("#") || h.startsWith(`${origin}/aws/`) || /^mailto:(?:help|security)@agent402\.tools$/.test(h) || h.startsWith("https://docs.aws.amazon.com/") || h === LISTING;
     ok(anchors.every(allowed), `on: /aws/start still links only the listing, the /aws addresses, AWS's documentation and the mailboxes (${anchors.filter((h) => !allowed(h)).join(", ") || "none off it"})`);
@@ -133,6 +143,7 @@ async function boot(label, env) {
   try {
     const s = await surfaces(srv);
     for (const [k, f] of Object.entries(MARKS)) ok(!f(s), `unset: ${k} names no AWS listing`);
+    for (const k of FOOTER_PAGES) ok(s[k].status === 200 && footerOf(s[k].text).includes("<footer ") && !footerOf(s[k].text).includes("ml-foot-marks"), `unset: ${k} has a footer with no AWS mark notice`);
     ok(anyListing(s).length === 0, `unset: no surface links the listing (${anyListing(s).join(", ") || "none"})`);
     ok(s.start.status === 200 && /noindex/.test(s.start.headers.get("x-robots-tag") || "") && /<meta name="robots" content="noindex, nofollow">/.test(s.start.text) && !/rel="canonical"/.test(s.start.text) && !/id="aws-listing"/.test(s.start.text), "unset: /aws/start is served unindexed, with no canonical and no listing link");
   } finally { await srv.stop(); }
@@ -144,6 +155,7 @@ async function boot(label, env) {
   try {
     const s = await surfaces(srv);
     for (const [k, f] of Object.entries(MARKS)) ok(!f(s), `gate off: ${k} names no AWS listing`);
+    for (const k of FOOTER_PAGES) ok(s[k].status === 200 && footerOf(s[k].text).includes("<footer ") && !footerOf(s[k].text).includes("ml-foot-marks"), `gate off: ${k} has a footer with no AWS mark notice`);
     ok(anyListing(s).length === 0 && s.start.status === 404, `gate off: nothing links the listing and /aws/start is not served (${s.start.status}; ${anyListing(s).join(", ") || "none"})`);
   } finally { await srv.stop(); }
 }

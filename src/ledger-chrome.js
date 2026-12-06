@@ -10,6 +10,7 @@ import { brandMarkSvg, FAVICON_VERSION } from "./brand-mark.js";
 import { WELL_KNOWN_SEARCH_PATH, SEARCH_ADVERTISED_METHODS } from "./well-known-search-path.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
 import { awsPresence } from "./aws-presence.js";
+import { AWS_MARK_NOTICE } from "./mark-notices.js";
 // The path of the request a page is being rendered for. A page's canonical is
 // its SECTION (/reports for a paid report at /r/<id>), so analytics decisions
 // that depend on the URL being a bearer link read this instead (server.js runs
@@ -1119,6 +1120,9 @@ export function ledgerFooterCompact({ credits = true } = {}) {
   // that matters. `transparency` is the exception and stays: it is NOT in the
   // sitemap, so removing its only link would orphan the page outright.
   //
+  // While the site names the AWS Marketplace listing (the Docs menu row on
+  // every page), the footer carries AWS's mark notice on every page too.
+  //
   // The agent row is untouched on purpose. Those are machine surfaces, and
   // test-mcp-self-consistency reads our published text to check an agent can
   // find what we say exists.
@@ -1135,7 +1139,8 @@ export function ledgerFooterCompact({ credits = true } = {}) {
     <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:10px;">
       <span style="letter-spacing:.1em;text-transform:uppercase;">for agents</span>
       <span class="ml-foot-links"><a href="/llms.txt" style="color:var(--muted);text-decoration:none;">llms.txt</a><a href="/openapi.json" style="color:var(--muted);text-decoration:none;">openapi.json</a><a href="/.well-known/x402" style="color:var(--muted);text-decoration:none;">.well-known/x402</a><a href="/api/pricing" style="color:var(--muted);text-decoration:none;">/api/pricing</a><a href="/api/stats" style="color:var(--muted);text-decoration:none;">/api/stats</a><a href="/api/status" style="color:var(--muted);text-decoration:none;">/api/status</a><a href="/x402-test" style="color:var(--muted);text-decoration:none;">test your client</a><a href="/crawler" style="color:var(--muted);text-decoration:none;">our crawler</a><a href="/SKILL.md" style="color:var(--muted);text-decoration:none;">SKILL.md</a><a href="/docs/webhooks" style="color:var(--muted);text-decoration:none;">webhooks</a></span>
-    </div>
+    </div>${awsPresence() ? `
+    <p class="ml-foot-marks" style="margin:12px 0 0;padding-top:12px;border-top:1px solid var(--hairline);font-family:var(--font-body);line-height:1.5;">${AWS_MARK_NOTICE}</p>` : ""}
   </div>
 </footer>`;
 }

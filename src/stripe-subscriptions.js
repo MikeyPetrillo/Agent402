@@ -647,6 +647,8 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
             if (statusStale(cur, evAt)) return ids;
             return {
               ...ids, status: sub.status, currentPeriodEnd: periodEndOf(sub), cancelAtPeriodEnd: !!sub.cancel_at_period_end,
+              // Canceled by any path: the email goes, as on the deleted event.
+              ...(sub.status === "canceled" ? { email: null } : {}),
               ...(Number.isFinite(evAt) ? { statusEventAt: Math.max(Number(cur?.statusEventAt) || 0, evAt) } : {}),
             };
           });
@@ -817,7 +819,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     if (!subId) return null;
     try {
       const sub = await stripe.subscriptions.retrieve(subId);
-      if (sub?.status) { const at = liveReadAt(); await upsert(subId, (cur) => ({ status: sub.status, currentPeriodEnd: periodEndOf(sub), cancelAtPeriodEnd: !!sub.cancel_at_period_end, statusEventAt: Math.max(Number(cur?.statusEventAt) || 0, at) })); return sub.status; }
+      if (sub?.status) { const at = liveReadAt(); await upsert(subId, (cur) => ({ status: sub.status, currentPeriodEnd: periodEndOf(sub), cancelAtPeriodEnd: !!sub.cancel_at_period_end, statusEventAt: Math.max(Number(cur?.statusEventAt) || 0, at), ...(sub.status === "canceled" ? { email: null } : {}) })); return sub.status; }
     } catch { /* unreadable */ }
     return null;
   }

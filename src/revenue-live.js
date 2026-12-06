@@ -911,6 +911,13 @@ const withoutOperatorFields = (o) => {
   if (!o || typeof o !== "object") return o;
   const out = { ...o };
   for (const k of OPERATOR_ONLY_REVENUE_FIELDS) delete out[k];
+  // The AWS Marketplace share is public in dollars only: its sale count is an
+  // operator figure (/__operator/revenue.json). The headline count includes it.
+  const aws = out.allTime?.awsMarketplace;
+  if (aws && typeof aws === "object") {
+    const { externalCount: _count, ...awsPublic } = aws;
+    out.allTime = { ...out.allTime, awsMarketplace: awsPublic };
+  }
   return out;
 };
 

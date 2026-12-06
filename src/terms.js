@@ -356,7 +356,7 @@ authority confirms it, the sale is treated as a sale to that business. Card pric
 payment processing and are shown before you pay. Prices are the same everywhere and include North Carolina
 sales tax where it applies: for a credits key or a card payment billed in North Carolina (by its billing ZIP code), a
 call that returns generated speech, audio or video, or that edits an image or audio file you send, includes
-that tax.${creditsPersonalAllOn() ? " A credits pack or top-up is sold with any sales tax, VAT or GST that applies where you are billed computed at checkout and included in the price shown there; the calls a balance taxed that way pays for carry no further tax." : ""}</p>
+that tax.${creditsPersonalAllOn() ? " A credits pack or top-up is sold with the sales tax, VAT or GST Stripe calculates where we are registered, computed at checkout and included in the price shown there; the calls a balance taxed that way pays for carry no further tax." : ""}</p>
 <p id="withdrawal"><b>Withdrawal right (EU and UK consumers).</b> If you are a consumer in the European Union or the
 United Kingdom, you normally have 14 days to withdraw from a purchase of digital content or a digital service. A report
 is digital content that we produce and deliver right after you pay, and a monitor delivers each report as it is
@@ -399,8 +399,8 @@ payment while it is valid. ${AWS_UNANSWERED_SENTENCE}</p>
 <h2 id="trademarks">Third-party names and marks</h2>
 <p>Product, company, network and data-source names on this site and in tool answers belong to their owners. They are
 used only to identify those products, networks and sources, and to say what works with what. Their use does not mean
-that any of them sponsors, endorses or is affiliated with Agent402 or Havok Holdings LLC. Amazon Web Services, AWS and
-Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its affiliates. Stellar is a trademark of the Stellar
+that any of them sponsors, endorses or is affiliated with Agent402 or Havok Holdings LLC. Amazon Web Services, AWS,
+AWS Marketplace and Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its affiliates. Stellar is a trademark of the Stellar
 Development Foundation. Arc is a trademark of Circle Internet Group, Inc. and/or its affiliates. EDGAR is a registered
 trademark of the U.S. Securities and Exchange Commission. FRED is a registered trademark of the Federal Reserve Bank of
 St. Louis. All other product and company names are trademarks of their respective owners.</p>

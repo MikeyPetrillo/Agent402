@@ -102,7 +102,7 @@ for (const [label, env] of [["gate off", { MPP_OFFER_WITHHOLD_USER_AGENTS: "off"
   ok(t.includes("with no extra configuration on this server's side"), "configuration is said of this server's side");
   ok(t.includes("direct_buy.py") && t.includes("agent_buy.py") && html.includes("examples/agentcore-x402-buyer"), "the sample and its two entry points");
   ok(t.includes("lists a company's SEC filings, then its filed financials"), "the agent sample's two paid steps are the SEC tools it calls");
-  ok(t.includes("Amazon Web Services, AWS and Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its affiliates."), "the AWS notice sits under the title");
+  ok(t.includes("Amazon Web Services, AWS, AWS Marketplace and Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its affiliates."), "the AWS notice sits under the title");
   // Prices come from the catalog handed in, nothing typed.
   ok(t.includes("$0.01") && t.includes("$0.02") && t.includes("$0.001"), "tool card prices are the catalog's");
   const other = main(agentcorePage(BASE, { "POST /api/hash": { slug: "hash", name: "Hash", price: "$0.777" } }, { tempo: true, env: {} }));

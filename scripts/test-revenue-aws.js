@@ -26,7 +26,7 @@ process.env.REVENUE_LEDGER_DB = join(dir, "ledger.db");
 process.env.SALES_LEDGER_DB = join(dir, "sales.db");
 
 const { recordTransfer, ledgerSummary } = await import("../src/revenue-ledger.js");
-const { revenuePage, railThroughput, publicRevenueBody } = await import("../src/revenue-live.js");
+const { revenuePage, railThroughput, publicRevenueBody, operatorRevenueBody } = await import("../src/revenue-live.js");
 const { recordSale, awsMarketplaceSales, mppSales } = await import("../src/sales-ledger.js");
 
 let failures = 0;
@@ -108,10 +108,22 @@ await check("a sub-dollar AWS share reads in three decimals, never $0.00", () =>
   assert.match(doc.querySelector("#rvExternal").textContent, /plus \$0\.003 through AWS Marketplace/);
 });
 
-await check("/api/revenue carries the aggregate and no payment id", () => {
-  const body = JSON.stringify(publicRevenueBody(pageSnap(after.summary)));
-  assert.match(body, /"awsMarketplace":\{"externalCount":2,"externalUsd":1\.75/);
+await check("/api/revenue carries the AWS dollars, no AWS count and no payment id", () => {
+  const pub = publicRevenueBody(pageSnap(after.summary));
+  const body = JSON.stringify(pub);
+  assert.match(body, /"awsMarketplace":\{"externalUsd":1\.75/);
+  assert.equal(pub.allTime.awsMarketplace.externalCount, undefined, "the AWS sale count is operator only");
+  assert.equal(pub.allTime.allTimeExternalAllCount, after.summary.allTimeExternalAllCount, "the headline count keeps the AWS sales");
   assert.doesNotMatch(body, /awspay-/);
+  const viaLedger = publicRevenueBody({ rails: [] }, { allTime: after.summary });
+  assert.equal(viaLedger.allTime.awsMarketplace.externalCount, undefined, "the ledger half is stripped too");
+  assert.ok(near(viaLedger.allTime.awsMarketplace.externalUsd, AWS_USD));
+  assert.equal(after.summary.awsMarketplace.externalCount, 2, "the summary itself is not mutated");
+});
+
+await check("the operator view keeps the AWS sale count", () => {
+  const op = operatorRevenueBody({ rails: [] }, { allTime: after.summary });
+  assert.equal(op.allTime.awsMarketplace.externalCount, 2);
 });
 
 rmSync(dir, { recursive: true, force: true });

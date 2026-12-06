@@ -130,6 +130,13 @@ ok(N.reason === "personal_us_only" && refunds.length === 2, "a personal purchase
   const nb = (await cr.billingByKeyId([NN.keyId])).values().next().value;
   same(nb, { country: "US", state: "NC", postal: "27601" }, "a sale's billing location comes from the payment when the session has none, its state from the ZIP code, and nothing else is kept");
   same(loads[loads.length - 1].billing, { country: "US", state: "NC", postal: "27601" }, "...and is the location booked with the sale");
+  // A session that collected only the country (no ZIP): the card's ZIP places the sale.
+  chargeAddr["pi_cs_country_nc"] = { country: "US", postal_code: "28202" };
+  const CN = await cr.claim(paid("cs_country_nc", { address: { country: "US" } }));
+  same((await cr.billingByKeyId([CN.keyId])).values().next().value, { country: "US", state: "NC", postal: "28202" }, "a session with only the billing country takes the card's ZIP code, so the sale is sourced to its state");
+  chargeAddr["pi_cs_country_x"] = { country: "CA", postal_code: "V1X 1X1" };
+  const CX = await cr.claim(paid("cs_country_x", { address: { country: "US" } }));
+  same((await cr.billingByKeyId([CX.keyId])).values().next().value, { country: "US", state: null, postal: null }, "control: a card ZIP from another country is not mixed into the session's country");
 }
 
 const F = await cr.claim(paid("cs_fcard", { use: "personal", card: "GB" }));
@@ -384,7 +391,7 @@ personal(true);
   // The pages.
   const [cAll, tAll, pAll] = pages();
   ok(cAll.includes(PERSONAL_ALL_NOTE) && cAll.includes(`${BUSINESS_USE}, or for personal use`) && !cAll.includes("personal use in the US"), "/credits offers personal use everywhere");
-  ok(/sold to buyers who are 18 or older, outside the regions under comprehensive U\.S\. sanctions/.test(tAll) && /sales tax, VAT or GST that applies where you are billed computed at checkout/.test(tAll), "/terms states who may buy and how the tax is charged");
+  ok(/sold to buyers who are 18 or older, outside the regions under comprehensive U\.S\. sanctions/.test(tAll) && /sales tax, VAT or GST Stripe calculates where we are registered, computed at checkout/.test(tAll), "/terms states who may buy and how the tax is charged");
   ok(/postal code when the checkout asked for it and, in the US, the state that ZIP code is in/.test(pAll) && !/street address, /.test(pAll.replace("never a street address", "")) && /evidence of where you are for tax/.test(pAll), "/privacy says what location is kept and why");
   all(false);
   const [, tUs, pUs] = pages();

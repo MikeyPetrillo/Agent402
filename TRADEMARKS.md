@@ -37,8 +37,8 @@ Questions or permission requests: **help@agent402.tools**.
 
 All other product and company names are trademarks of their respective
 owners. Naming them describes compatibility or a data source and does not
-imply affiliation with, or endorsement by, them. Amazon Web Services, AWS and
-Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its
+imply affiliation with, or endorsement by, them. Amazon Web Services, AWS,
+AWS Marketplace and Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its
 affiliates. Stellar is a trademark of the Stellar Development Foundation. Arc
 is a trademark of Circle Internet Group, Inc. and/or its affiliates. EDGAR is
 a registered trademark of the U.S. Securities and Exchange Commission. FRED

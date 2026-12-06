@@ -62,16 +62,25 @@ try {
     put("stub", { keyId: "stubkey00001", createdAt: iso(yearsAgo(T, 9)), lastActivityAt: iso(yearsAgo(T, CREDITS_STUB_YEARS, DAY)), reducedAt: iso(yearsAgo(T, 4)), balanceMicro: 0, heldMicro: 0, loadedMicro: 5_000_000, spentMicro: 5_000_000, calls: 3, billing: { country: "DE" } });
     put("remit", { keyId: "remitkey0001", createdAt: iso(yearsAgo(T, 10)), lastActivityAt: iso(yearsAgo(T, 8)), reducedAt: iso(yearsAgo(T, 5)), balanceMicro: 0, heldMicro: 0, loadedMicro: 5_000_000, spentMicro: 1_000_000, calls: 1, remitted: [{ reference: "NC-1", micro: 4_000_000, at: iso(yearsAgo(T, CREDITS_REMIT_KEEP_YEARS - 1)) }] });
 
+    // A whole record whose balance was remitted: the remit is its last
+    // activity. Under five years after the report it stays whole (the owner's
+    // email and digest tie the remittance to its owner); past five it is reduced.
+    const remitted = (keyId, yearsAgoN) => base(keyId, { lastUsedAt: iso(yearsAgo(T, 8)), history: [], remitted: [{ reference: "NC-2", micro: 2_000_000, at: iso(yearsAgo(T, yearsAgoN, 10 * DAY)) }] });
+    put("remitwhole", remitted("remitwhole01", CREDITS_REDUCE_YEARS));
+    put("remitold", remitted("remitold0001", CREDITS_REMIT_KEEP_YEARS));
+
     const dry = await cr.pruneRetention({ now: T, apply: false });
-    ok(dry.due === 2 && dry.reduced === 0 && dry.removed === 0 && get("spent")?.email && get("stub"), `a count-only pass changes nothing (${JSON.stringify(dry)})`);
+    ok(dry.due === 3 && dry.reduced === 0 && dry.removed === 0 && get("spent")?.email && get("stub"), `a count-only pass changes nothing (${JSON.stringify(dry)})`);
     const r = await cr.pruneRetention({ now: T });
-    ok(r.due === 2 && r.reduced === 1 && r.removed === 1, `the pass reduces the spent key past ${CREDITS_REDUCE_YEARS} years and deletes the reduced record past ${CREDITS_STUB_YEARS} (${JSON.stringify(r)})`);
+    ok(r.due === 3 && r.reduced === 2 && r.removed === 1, `the pass reduces the spent key past ${CREDITS_REDUCE_YEARS} years and deletes the reduced record past ${CREDITS_STUB_YEARS} (${JSON.stringify(r)})`);
     const s = get("spent");
     const kept = JSON.stringify(s);
     ok(s && s.keyId === "spentkey0001" && s.loadedMicro === 10_000_000 && s.spentMicro === 10_000_000 && s.calls === 40 && s.billing?.country === "US" && s.billing?.state === "NC" && s.taxIdStatus === "none" && s.payments?.[0]?.cents === 1000 && s.reducedAt && s.lastActivityAt === iso(old), "the reduced record keeps the amounts, the dates, the billing country and state and the tax status");
     ok(!/buyer\.example|"email|emailDigest|cardDigest|cus_x|27601|12-3456789|"history|"consent|"sessions|pi_x|cs_x|promo_x/.test(kept), `the reduced record holds no email, digest, card, customer, postal code, tax ID, history, consent, session or payment id (${kept})`);
     ok(get("stub") === null, "a reduced record past the ledger's period is deleted");
     ok(get("remit")?.remitted?.length === 1, "a record whose balance was remitted as unclaimed property is kept for five years after the remit");
+    ok(get("remitwhole")?.email === "remitwhole01@buyer.example" && get("remitwhole")?.emailDigest && !get("remitwhole")?.reducedAt, "a remitted record is not reduced (its owner's email and digest stay) while the remittance is under five years old");
+    ok(get("remitold")?.reducedAt && !get("remitold")?.email && get("remitold")?.remitted?.length === 1, "control: a remittance over five years old lets the record be reduced, its remittance kept");
     ok(get("balance")?.email && get("refund")?.email && get("recent")?.email && get("history")?.email && get("dispute")?.email, "a balance, a refund under way, a recent use, recent history and a dispute in review each keep the record whole");
     ok((await cr.balancesForEmail("spentkey0001@buyer.example")).length === 0 && (await cr.balancesForEmail("recentkey001@buyer.example")).length === 1, "the balance page no longer finds a reduced record by its old email");
     ok((await cr.pruneRetention({ now: T })).due === 0, "a second pass the same day finds nothing more");
