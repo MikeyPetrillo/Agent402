@@ -16,7 +16,9 @@ import {
   loadOfferKeys, resetOfferKeys, offerSigningEnabled, offerJwks, offerDidDocument, didWebOf, acceptDigest, buildOfferRecord,
   signOffer, verifyOffer, checkOfferSubmission, signedOfferFor, offerSigningCounts, __offerCacheKeysForTests, offerTtlSeconds, OFFER_REASON_TEXT,
   offerForBody, offersServed,
+  OFFER_PQ_BODY_FIELD, OFFER_PQ_TYP, loadOfferPostQuantumKeys, offerPostQuantumOn, offerPostQuantumKeys, signedOfferPartsFor, verifyOfferPostQuantum,
 } from "../src/offer-signing.js";
+import { loadPostQuantumKeys, signPostQuantum, RECEIPT_PQ_TYP } from "../src/receipt-post-quantum.js";
 import { paymentRequiredBodyMiddleware, withoutPaymentRequired } from "../src/payment-required-body.js";
 import { parsePaymentRequired } from "@x402/core/schemas";
 import { verifyReceipt, signReceipt, loadReceiptKeys } from "../src/receipt-signing.js";
@@ -358,15 +360,151 @@ await test("the body mirror carries the offer on a 402 only, beside PAYMENT-REQU
   assert.deepEqual(run(402, { "PAYMENT-REQUIRED": hv }, () => { throw new Error("x"); }), rest, "a signer that throws leaves the rest of the body");
 });
 
+// ---- the second (ML-DSA-65) signature ----
+const PQ = generateKeyPairSync("ml-dsa-65"), PQ_OLD = generateKeyPairSync("ml-dsa-65");
+const pubOf = (k) => k.publicKey.export({ format: "jwk" }).pub;
+const ENV_PQ = { ...ENV_A, OFFER_PQ_SIGNING_KEY: pemB64(PQ.privateKey), OFFER_PQ_SIGNING_KEY_ID: "opq1-test" };
+const swapPart = (jws, i, fn) => { const p = jws.split("."); p[i] = fn(p[i]); return p.join("."); };
+const recode = (part, fn) => Buffer.from(JSON.stringify(fn(JSON.parse(Buffer.from(part, "base64url").toString("utf8"))))).toString("base64url");
+
+await test("the second signature's switch: unset is off; unusable settings are refused under OFFER_PQ_ names; a kid shared with an Ed25519 offer key is refused", async () => {
+  assert.deepEqual(loadOfferPostQuantumKeys(ENV_A), { signer: null, keys: [], error: null });
+  resetOfferKeys(ENV_A);
+  assert.equal(offerPostQuantumOn(), false);
+  assert.equal(signedOfferPartsFor("GET", headerOf(PR), { now: T0 }).pq, null, "an offer without the switch has no second signature");
+  const cases = {
+    "OFFER_PQ_SIGNING_KEY_ID is missing": { OFFER_PQ_SIGNING_KEY: ENV_PQ.OFFER_PQ_SIGNING_KEY },
+    "OFFER_PQ_SIGNING_KEY is not one line of base64": { ...ENV_PQ, OFFER_PQ_SIGNING_KEY: "not base64 !!" },
+    "not ML-DSA-65": { ...ENV_PQ, OFFER_PQ_SIGNING_KEY: pemB64(A.privateKey) },
+    "OFFER_PQ_RETIRED_KEYS is not JSON": { ...ENV_PQ, OFFER_PQ_RETIRED_KEYS: "{" },
+    "also an offer Ed25519 kid": { ...ENV_PQ, OFFER_PQ_SIGNING_KEY_ID: "o1-test" },
+  };
+  for (const [want, env] of Object.entries(cases)) {
+    const r = loadOfferPostQuantumKeys(env);
+    assert.equal(r.signer, null, want);
+    assert.ok(String(r.error).includes(want), `${want}: ${r.error}`);
+    assert.equal(/RECEIPT_/.test(r.error), false, r.error);
+    assert.equal(String(r.error).includes(ENV_PQ.OFFER_PQ_SIGNING_KEY.slice(20, 50)), false);
+  }
+  // The receipt's post-quantum key is not the offer's: neither setting reads the other.
+  assert.equal(loadOfferPostQuantumKeys({ ...ENV_A, RECEIPT_PQ_SIGNING_KEY: ENV_PQ.OFFER_PQ_SIGNING_KEY, RECEIPT_PQ_SIGNING_KEY_ID: "rpq" }).signer, null);
+  assert.equal(loadPostQuantumKeys(ENV_PQ).signer, null);
+  const good = loadOfferPostQuantumKeys(ENV_PQ);
+  assert.deepEqual(good.keys.map((k) => [k.kid, k.pub, k.status]), [["opq1-test", pubOf(PQ), "current"]]);
+});
+
+await test("hybrid: both signatures verify over one record; a tampered record, a swapped or foreign signature and an out-of-window key are refused", async () => {
+  resetOfferKeys(ENV_PQ);
+  assert.equal(offerPostQuantumOn(), true);
+  const pqKeys = offerPostQuantumKeys().keys;
+  const parts = signedOfferPartsFor("POST", headerOf(PR), { iss: "did:web:example.test", now: T0 });
+  assert.ok(parts.jws && parts.pq, "the offer and its second signature are made together");
+  assert.match(parts.pq, /^[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]+$/, "a detached JWS: <header>..<signature>");
+  assert.deepEqual(JSON.parse(Buffer.from(parts.pq.split(".")[0], "base64url").toString("utf8")), { alg: "ML-DSA-65", kid: "opq1-test", typ: OFFER_PQ_TYP });
+  assert.ok(parts.pq.length > 4000 && parts.pq.length < 4600, `the second signature is ${parts.pq.length} characters`);
+  assert.equal(verifyOffer(parts.jws, { keys, now: T0, paymentRequired: PR, method: "POST" }).valid, true, "the Ed25519 offer is the same as without the switch");
+  assert.deepEqual(verifyOfferPostQuantum(parts.jws, parts.pq, { keys: pqKeys }), { valid: true, reason: null, alg: "ML-DSA-65", kid: "opq1-test" });
+  // Published keys (the JWK Set's postQuantum member: kid and pub only) check the same way.
+  const published = offerJwks().postQuantum.keys;
+  assert.deepEqual(published.map((k) => [k.kid, k.kty, k.alg, k.pub]), [["opq1-test", "AKP", "ML-DSA-65", pubOf(PQ)]]);
+  assert.equal(verifyOfferPostQuantum(parts.jws, parts.pq, { keys: published.map(({ kid, pub }) => ({ kid, pub })) }).valid, true);
+  // Tamper: the record (a raised amount digest, a later exp), each one breaks BOTH signatures.
+  for (const change of [(r) => ({ ...r, exp: r.exp + 3600 }), (r) => ({ ...r, accepts: [acceptDigest({ ...PR.accepts[0], amount: "1" }), ...r.accepts.slice(1)] }), (r) => ({ ...r, resource: "https://example.test/api/other" })]) {
+    const forged = swapPart(parts.jws, 1, (p) => recode(p, change));
+    assert.equal(verifyOffer(forged, { keys, now: T0 }).reason, "bad_signature");
+    assert.equal(verifyOfferPostQuantum(forged, parts.pq, { keys: pqKeys }).reason, "bad_signature");
+  }
+  // The signature itself: a flipped byte, another offer's, a receipt's, a header that is not this typ.
+  const flipped = swapPart(parts.pq, 2, (p) => { const b = Buffer.from(p, "base64url"); b[10] ^= 1; return b.toString("base64url"); });
+  assert.equal(verifyOfferPostQuantum(parts.jws, flipped, { keys: pqKeys }).reason, "bad_signature");
+  const other = signedOfferPartsFor("GET", headerOf(PR), { iss: "did:web:example.test", now: T0 });
+  assert.equal(verifyOfferPostQuantum(parts.jws, other.pq, { keys: pqKeys }).reason, "bad_signature", "one offer's second signature does not cover another");
+  const asReceipt = signPostQuantum(parts.jws, offerPostQuantumKeys().signer);
+  assert.ok(JSON.parse(Buffer.from(asReceipt.split(".")[0], "base64url").toString("utf8")).typ === RECEIPT_PQ_TYP);
+  assert.equal(verifyOfferPostQuantum(parts.jws, asReceipt, { keys: pqKeys }).reason, "unexpected_header", "a receipt-typed signature is not an offer's");
+  assert.equal(verifyOfferPostQuantum(parts.jws, parts.pq, { keys: [{ kid: "opq1-test", pub: pubOf(PQ_OLD) }] }).reason, "bad_signature", "another key under the same kid");
+  assert.equal(verifyOfferPostQuantum(parts.jws, parts.pq, { keys: [] }).reason, "unknown_kid");
+  assert.equal(verifyOfferPostQuantum(parts.jws, parts.pq, { keys: [{ ...pqKeys[0], validFrom: new Date(T0 + 60_000).toISOString() }] }).reason, "key_not_valid_at_issue");
+  assert.equal(verifyOfferPostQuantum(parts.jws, "x".repeat(7000), { keys: pqKeys }).reason, "not_a_detached_jws");
+  assert.equal(verifyOfferPostQuantum(42, parts.pq, { keys: pqKeys }).reason, "not_a_detached_jws");
+  // Rotation: a retired key's signatures verify inside its window only.
+  const retiredEnv = { ...ENV_A, OFFER_PQ_SIGNING_KEY: pemB64(PQ_OLD.privateKey), OFFER_PQ_SIGNING_KEY_ID: "opq0" };
+  resetOfferKeys(retiredEnv);
+  const oldParts = signedOfferPartsFor("POST", headerOf(PR), { now: T0 });
+  resetOfferKeys({ ...ENV_PQ, OFFER_PQ_RETIRED_KEYS: JSON.stringify([{ kid: "opq0", pub: pubOf(PQ_OLD), validUntil: new Date(T0 + 1000).toISOString() }]) });
+  assert.equal(verifyOfferPostQuantum(oldParts.jws, oldParts.pq).valid, true, "the retired key stays published");
+  assert.deepEqual(offerJwks().postQuantum.keys.map((k) => [k.kid, k.status]), [["opq1-test", "current"], ["opq0", "retired"]]);
+  resetOfferKeys({ ...ENV_PQ, OFFER_PQ_RETIRED_KEYS: JSON.stringify([{ kid: "opq0", pub: pubOf(PQ_OLD), validUntil: new Date(T0 - 1000).toISOString() }]) });
+  assert.equal(verifyOfferPostQuantum(oldParts.jws, oldParts.pq).reason, "key_not_valid_at_issue");
+});
+
+await test("the second signature is cached with its offer; the free check reports it beside `valid`, which never reads it", async () => {
+  resetOfferKeys(ENV_PQ);
+  const hv = headerOf(PR);
+  const c0 = offerSigningCounts();
+  const first = signedOfferPartsFor("GET", hv, { now: T0 });
+  const again = signedOfferPartsFor("GET", hv, { now: T0 + 1000 });
+  assert.deepEqual(again, first, "a hit returns the same pair");
+  const c1 = offerSigningCounts();
+  assert.deepEqual([c1.signed - c0.signed, c1.postQuantum - c0.postQuantum, c1.hits - c0.hits], [1, 1, 1]);
+  assert.equal(signedOfferFor("GET", hv, { now: T0 + 2000 }), first.jws, "the Ed25519-only reader is unchanged");
+  const M = 200;
+  let t = process.hrtime.bigint();
+  for (let i = 0; i < M; i++) signedOfferPartsFor("GET", headerOf({ ...PR, resource: { url: `https://example.test/api/pq?n=${i}` } }), { now: T0 });
+  const missUs = Number(process.hrtime.bigint() - t) / 1e3 / M;
+  console.log(`     a miss with the second signature: ${missUs.toFixed(0)} us`);
+  assert.ok(missUs < 5000, `a miss with the second signature costs ${missUs.toFixed(0)} us (under 5 ms)`);
+  // The free check: postQuantum only while a key is published.
+  const sub = (extra, opts) => checkOfferSubmission({ offer: first.jws, paymentRequired: PR, ...extra }, { keys, now: T0, ...opts });
+  assert.equal("postQuantum" in sub({}, { pqKeys: [] }), false, "no post-quantum key published: no field");
+  assert.equal(sub({}).postQuantum, null, "none sent: null");
+  const good = sub({ postQuantumSignature: first.pq });
+  assert.equal(good.valid, true);
+  assert.deepEqual(good.postQuantum, { valid: true, reason: null, alg: "ML-DSA-65", kid: "opq1-test" });
+  const flipped = swapPart(first.pq, 2, (p) => { const b = Buffer.from(p, "base64url"); b[5] ^= 1; return b.toString("base64url"); });
+  const bad = sub({ postQuantumSignature: flipped });
+  assert.deepEqual([bad.valid, bad.postQuantum.valid, bad.postQuantum.reason], [true, false, "bad_signature"], "a broken second signature is reported, and `valid` stays the Ed25519 verdict");
+  const forgedOffer = swapPart(first.jws, 1, (p) => recode(p, (r) => ({ ...r, exp: r.exp + 60 })));
+  const both = checkOfferSubmission({ offer: forgedOffer, postQuantumSignature: first.pq }, { keys, now: T0 });
+  assert.deepEqual([both.valid, both.reason, both.postQuantum.valid], [false, "bad_signature", false], "a tampered offer fails both");
+  assert.equal(sub({ postQuantumSignature: 7 }).postQuantum.reason, "not_a_detached_jws");
+});
+
+await test("the body mirror carries both signatures on a 402, with no header; a relayed refusal drops both; the keys are published", async () => {
+  resetOfferKeys(ENV_PQ);
+  const signedOffer = offerForBody({ iss: "did:web:example.test" });
+  const set = new Map([["PAYMENT-REQUIRED", headerOf(PR)]]);
+  const res = { statusCode: 402, headersSent: false, getHeader: (n) => set.get(n), setHeader: (n, v) => set.set(n, v), send: (c) => c };
+  paymentRequiredBodyMiddleware({ signedOffer })({ method: "GET", headers: {} }, res, () => {});
+  const body = JSON.parse(res.send('{"ours":1}'));
+  assert.deepEqual([...set.keys()], ["PAYMENT-REQUIRED"], "no header is added");
+  assert.equal(verifyOffer(body[OFFER_BODY_FIELD], { keys, paymentRequired: PR, method: "GET" }).valid, true);
+  assert.equal(verifyOfferPostQuantum(body[OFFER_BODY_FIELD], body[OFFER_PQ_BODY_FIELD]).valid, true);
+  const relayed = withoutPaymentRequired(body);
+  assert.equal(OFFER_BODY_FIELD in relayed || OFFER_PQ_BODY_FIELD in relayed, false);
+  // A signer of the earlier shape (a bare JWS) still mirrors.
+  const bare = { ...res, send: (c) => c };
+  paymentRequiredBodyMiddleware({ signedOffer: () => "a.b.c" })({ method: "GET", headers: {} }, bare, () => {});
+  assert.deepEqual(JSON.parse(bare.send('{"ours":1}'))[OFFER_BODY_FIELD], "a.b.c");
+  const did = offerDidDocument("https://example.test");
+  assert.deepEqual(did.verificationMethod.map((m) => [m.id, m.publicKeyJwk.kty]), [["did:web:example.test#o1-test", "OKP"], ["did:web:example.test#opq1-test", "AKP"]]);
+  assert.equal(did.verificationMethod[1].publicKeyJwk.pub, pubOf(PQ));
+  assert.deepEqual(offerJwks().keys.map((k) => k.kty), ["OKP"], "the JWK Set's keys stay Ed25519; the second signature's are in postQuantum");
+  assert.equal(/"(d|priv)"\s*:/.test(JSON.stringify(offerJwks()) + JSON.stringify(did)), false, "no private part is published");
+  resetOfferKeys(ENV_A);
+  assert.equal("postQuantum" in offerJwks(), false, "off: the JWK Set is as it was");
+});
+
 // ---- through the server ----
 const decodePr = (res) => JSON.parse(Buffer.from(res.headers.get("payment-required"), "base64").toString("utf8"));
 const offerOf = async (res) => (await res.clone().json())[OFFER_BODY_FIELD] ?? null;
 const HASH = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "offer" }) };
 // A port-0 boot binds first and names itself by the port it holds.
 let BOOT_DID = null;
-let off = null, on = null;
+let off = null, on = null, pqOn = null;
 try {
   off = await bootPaidWires({ label: "offers-off" });
+  pqOn = await bootPaidWires({ label: "offers-pq", env: ENV_PQ });
   on = await bootPaidWires({ label: "offers-on", env: { ...ENV_A, OFFER_RETIRED_KEYS: JSON.stringify([{ kid: "o0", x: xOf(B), validUntil: "2026-01-01T00:00:00Z" }]) } });
   BOOT_DID = didWebOf(`http://127.0.0.1:${new URL(on.url).port}`);
 
@@ -459,6 +597,37 @@ try {
     assert.equal((await post({ offer: "x".repeat(300_000) })).status, 413);
   });
 
+  await test("with the second signature on: the 402 body carries both, the headers are unchanged, the keys and the free check answer it", async () => {
+    assert.match(pqOn.log(), /\[offers\] second signature on, key opq1-test/);
+    assert.equal(pqOn.log().includes(ENV_PQ.OFFER_PQ_SIGNING_KEY.slice(20, 50)), false);
+    assert.equal(/second signature/.test(on.log().split("\n").filter((l) => l.includes("[offers]")).join("\n")), false, "the Ed25519-only boot says nothing of it");
+    const a = await fetch(`${on.url}/api/hash`, HASH);
+    const b = await fetch(`${pqOn.url}/api/hash`, HASH);
+    assert.equal(b.status, 402);
+    assert.deepEqual([...b.headers.keys()].sort(), [...a.headers.keys()].sort(), "the same header names");
+    const headerBytes = (r) => [...r.headers].reduce((n, [k, v]) => n + k.length + v.length + 4, 0);
+    const norm = (r, url) => headerBytes(r) - [...r.headers].reduce((n, [, v]) => n + (v.split(new URL(url).host).length - 1) * new URL(url).host.length, 0);
+    assert.ok(Math.abs(norm(b, pqOn.url) - norm(a, on.url)) < 64, `the header block is the same size (${headerBytes(b)} with, ${headerBytes(a)} without)`);
+    for (const [, v] of b.headers) assert.equal(v.includes("..") && v.length > 4000, false, "no header carries the second signature");
+    const body = await b.json();
+    const jwks = await (await fetch(`${pqOn.url}${OFFER_JWKS_PATH}`)).json();
+    assert.equal(verifyOffer(body[OFFER_BODY_FIELD], { keys: jwks.keys, paymentRequired: decodePr(b), method: "POST" }).valid, true);
+    assert.deepEqual(jwks.postQuantum.keys.map((k) => [k.kid, k.alg, k.status]), [["opq1-test", "ML-DSA-65", "current"]]);
+    assert.equal(verifyOfferPostQuantum(body[OFFER_BODY_FIELD], body[OFFER_PQ_BODY_FIELD], { keys: jwks.postQuantum.keys }).valid, true);
+    const did = await (await fetch(`${pqOn.url}${OFFER_DID_PATH}`)).json();
+    assert.deepEqual(did.verificationMethod.map((m) => m.publicKeyJwk.kty), ["OKP", "AKP"]);
+    const post = (x) => fetch(`${pqOn.url}${OFFER_VERIFY_PATH}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(x) }).then((r) => r.json());
+    const good = await post({ offer: body[OFFER_BODY_FIELD], postQuantumSignature: body[OFFER_PQ_BODY_FIELD], paymentRequired: b.headers.get("payment-required"), method: "POST" });
+    assert.deepEqual([good.valid, good.postQuantum?.valid, good.postQuantum?.kid], [true, true, "opq1-test"]);
+    const tampered = swapPart(body[OFFER_BODY_FIELD], 1, (p) => recode(p, (r) => ({ ...r, exp: r.exp + 600 })));
+    const bad = await post({ offer: tampered, postQuantumSignature: body[OFFER_PQ_BODY_FIELD] });
+    assert.deepEqual([bad.valid, bad.reason, bad.postQuantum?.valid, bad.postQuantum?.reason], [false, "bad_signature", false, "bad_signature"]);
+    assert.equal("postQuantum" in (await (await fetch(`${on.url}${OFFER_VERIFY_PATH}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ offer: await offerOf(a) }) })).json()), false, "a server with no second key answers no postQuantum field");
+    const llms = await (await fetch(`${pqOn.url}/llms.txt`)).text();
+    assert.ok(llms.includes(OFFER_PQ_BODY_FIELD), "llms.txt names the second signature while it is on");
+    assert.equal((await (await fetch(`${on.url}/llms.txt`)).text()).includes(OFFER_PQ_BODY_FIELD), false, "and not while it is off");
+  });
+
   await test("a paid 200 carries no offer; a settled call is unchanged", async () => {
     const w = await on.wallet("evm");
     on.fund(w, 10n ** 12n);
@@ -469,6 +638,7 @@ try {
 } finally {
   await on?.stop();
   await off?.stop();
+  await pqOn?.stop();
 }
 console.log(`\n${passed} passed, ${failures.length} failed${failures.length ? `: ${failures.join("; ")}` : ""}`);
 process.exit(failures.length ? 1 : 0);

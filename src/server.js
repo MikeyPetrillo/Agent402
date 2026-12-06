@@ -766,7 +766,7 @@ import { createMppShim } from "./mpp-shim.js";
 import { createTempoChallengeAppender, createTempoGate, verifyTempoOriginalKey, tempoTxFromReceiptHeader, isTempoPushCredential, configureTempoLateWatches, ourTempoPushTransfer } from "./mpp-tempo.js";
 import { tempoGasSponsorshipReport } from "./tempo-charge-sponsor.js";
 import { createLateWatchLedger, startLateWatchSweep } from "./tempo-late-watches.js";
-import { offerKeys, offerJwks, offerDidDocument, offerForBody, checkOfferSubmission, didWebOf, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
+import { offerKeys, offerPostQuantumKeys, offerJwks, offerDidDocument, offerForBody, checkOfferSubmission, didWebOf, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
 import { createMppSessionChallengeAppender, createMppSessionGate, setMppSessionRouteEligibility, mppSessionCallOf, mppSessionCallKept, mppSessionHungUp, releaseMppSessionCall, mppSessionStatus, mppSessionOfferPublic, mppSessionStatement, mppSessionsRefusal, startMppSessionSweep, CHANNEL_ID_RE as MPP_SESSION_CHANNEL_ID_RE, MPP_SESSION_WIRE } from "./mpp-sessions.js";
 import { createStripeChallengeAppender, createStripeGate, stripeTxFromReceiptHeader, unconfirmedCaptureDebt } from "./mpp-stripe.js";
 import { createLightningRail } from "./lightning-rail.js";
@@ -3215,6 +3215,12 @@ const OFFER_SIGNING_ON = (() => {
   const ok = offerKeys();
   if (ok.error) console.error(`[offers] signing refused: ${ok.error}`);
   else if (ok.signer && !FREE_MODE) console.log(`[offers] signing on, key ${ok.signer.kid}`);
+  // The second (ML-DSA-65) signature, off unless OFFER_PQ_SIGNING_KEY; it signs
+  // the Ed25519 offer, so it runs only beside it.
+  const pq = offerPostQuantumKeys();
+  if (pq.error) console.error(`[offers] second signature off: ${pq.error}`);
+  else if (pq.signer && ok.signer && !FREE_MODE) console.log(`[offers] second signature on, key ${pq.signer.kid}`);
+  else if (pq.signer && !FREE_MODE) console.error("[offers] second signature off: OFFER_PQ_SIGNING_KEY is set but OFFER_SIGNING_KEY is not usable");
   return Boolean(ok.signer) && !FREE_MODE;
 })();
 // Drop the Express fingerprint header (security audit A402-13): no reason to
@@ -5610,7 +5616,7 @@ if (OFFER_SIGNING_ON) {
       return res.status(429).json({ error: "Too many offer checks from this address; retry in a minute.", retryAfterSeconds: 60 });
     }
     const b = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
-    if (typeof b.offer !== "string" || !b.offer) return res.status(400).json({ error: "Send { offer } (the `signedOffer` field of a 402 body); optionally paymentRequired (the PAYMENT-REQUIRED header value or its decoded object), accept (one accept), method and resource." });
+    if (typeof b.offer !== "string" || !b.offer) return res.status(400).json({ error: "Send { offer } (the `signedOffer` field of a 402 body); optionally paymentRequired (the PAYMENT-REQUIRED header value or its decoded object), accept (one accept), method, resource and postQuantumSignature (the `signedOfferPostQuantum` field, when the 402 carried one)." });
     return res.json(checkOfferSubmission(b));
   });
 }

@@ -28,7 +28,7 @@ import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { batchOfferPublic } from "./batch-settlement.js";
 import { mppSessionOfferPublic, mppSessionsConfigured, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
-import { offersServed, OFFER_BODY_FIELD, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
+import { offersServed, offerPostQuantumOn, OFFER_BODY_FIELD, OFFER_PQ_BODY_FIELD, OFFER_JWKS_PATH, OFFER_DID_PATH, OFFER_VERIFY_PATH } from "./offer-signing.js";
 import { CHAIN_PAGES, thinChainKeys } from "./market-page.js";
 import { robinhoodAssetText } from "./cashcat-accept.js";
 import { EXEC_TIERS } from "./tools/route-execute.js";
@@ -536,8 +536,10 @@ function mppSessionsLine(baseUrl, { short = false } = {}) {
  *  carries one. */
 function signedOffersLine(baseUrl, { short = false } = {}) {
   if (!offersServed()) return "";
-  if (short) return `**Signed offers.** A JSON 402 on a direct route that carries \`PAYMENT-REQUIRED\` also carries \`${OFFER_BODY_FIELD}\`, a JWS (Ed25519) over its quote. Keys: \`${OFFER_JWKS_PATH}\`; free check: \`POST ${OFFER_VERIFY_PATH}\`.`;
-  return ` **Signed offers.** A JSON 402 on a direct route that carries \`PAYMENT-REQUIRED\` also carries \`${OFFER_BODY_FIELD}\` in its JSON body: a compact JWS (Ed25519) over the resource, the method, an expiry and one digest per accept (its scheme, network, asset, payTo and amount) with its payment window, so the quote can be checked before paying and shown to someone else afterwards. Keys: \`${baseUrl}${OFFER_JWKS_PATH}\` (a JWK Set) and \`${baseUrl}${OFFER_DID_PATH}\` (did:web). Free check: \`POST ${baseUrl}${OFFER_VERIFY_PATH}\` with \`{ offer, paymentRequired }\`.`;
+  const pq = offerPostQuantumOn();
+  if (short) return `**Signed offers.** A JSON 402 on a direct route that carries \`PAYMENT-REQUIRED\` also carries \`${OFFER_BODY_FIELD}\`, a JWS (Ed25519) over its quote${pq ? `, and \`${OFFER_PQ_BODY_FIELD}\`, a second (ML-DSA-65) signature over the same record` : ""}. Keys: \`${OFFER_JWKS_PATH}\`; free check: \`POST ${OFFER_VERIFY_PATH}\`.`;
+  const pqText = pq ? ` The body also carries \`${OFFER_PQ_BODY_FIELD}\`: a second signature (ML-DSA-65, a detached JWS over the same record) whose keys are the JWK Set's \`postQuantum\` member; send it as \`postQuantumSignature\` and the check answers it as \`postQuantum\`.` : "";
+  return ` **Signed offers.** A JSON 402 on a direct route that carries \`PAYMENT-REQUIRED\` also carries \`${OFFER_BODY_FIELD}\` in its JSON body: a compact JWS (Ed25519) over the resource, the method, an expiry and one digest per accept (its scheme, network, asset, payTo and amount) with its payment window, so the quote can be checked before paying and shown to someone else afterwards. Keys: \`${baseUrl}${OFFER_JWKS_PATH}\` (a JWK Set) and \`${baseUrl}${OFFER_DID_PATH}\` (did:web). Free check: \`POST ${baseUrl}${OFFER_VERIFY_PATH}\` with \`{ offer, paymentRequired }\`.${pqText}`;
 }
 
 /** The full llms text: every section, the skill packs and every tool category.

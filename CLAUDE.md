@@ -39,7 +39,8 @@ LLC: credit the entity, never a personal name.
   (off unless `SVM_STRUCTURE_CHECK` is `observe` or `refuse`; `.claude/rules/payments.md`).
 - `src/offer-signing.js`: signed offers (a JWS in the `signedOffer` body field of a 402 that carries
   PAYMENT-REQUIRED, one digest per accept; keys as a JWK Set and a did:web document; off unless
-  `OFFER_SIGNING_KEY`; `.claude/rules/payments.md`).
+  `OFFER_SIGNING_KEY`; a second ML-DSA-65 signature in `signedOfferPostQuantum`, body only, off unless
+  `OFFER_PQ_SIGNING_KEY`; `.claude/rules/payments.md`).
 - `src/mpp-sessions.js`, `src/mpp-session-store.js`: MPP session payments (`tempo` `session`: a
   deposit in a channel, a signed voucher per call, settled in aggregate; off unless
   `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final 200;

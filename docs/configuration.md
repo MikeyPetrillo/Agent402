@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1248 variables in 123 groups.
+1252 variables in 123 groups.
 
 ## Contents
 
@@ -850,6 +850,10 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
+| `OFFER_PQ_RETIRED_KEYS` | Optional JSON array of earlier ML-DSA-65 offer public keys still published: [{"kid","pub","validFrom","validUntil"}], pub the raw 1952-byte public key in base64url. |  | `src/offer-signing.js` |
+| `OFFER_PQ_SIGNING_KEY` | Adds a second, post-quantum signature to signed offers: an ML-DSA-65 private key (base64 of a PKCS8 PEM), a separate key from the receipt one; unset leaves it off. Read only while OFFER_SIGNING_KEY signs; the 402 body carries it as signedOfferPostQuantum, response headers never do. |  | `src/offer-signing.js` |
+| `OFFER_PQ_SIGNING_KEY_ID` | Key id published with the post-quantum offer key (1-32 of A-Z a-z 0-9 . _ -); required with OFFER_PQ_SIGNING_KEY and different from every offer Ed25519 kid. |  | `src/offer-signing.js` |
+| `OFFER_PQ_SIGNING_KEY_VALID_FROM` | Optional ISO date the post-quantum offer key signs from (published as validFrom). |  | `src/offer-signing.js` |
 | `OFFER_RETIRED_KEYS` | Earlier offer public keys kept published after a rotation: JSON [{kid, x, validFrom, validUntil}], x the raw public key in base64url. |  | `src/offer-signing.js` |
 | `OFFER_SIGNING_KEY` | Turns signed offers on: a PKCS8 Ed25519 private key in PEM, the whole PEM base64-encoded as one line (the receipt key's format, a separate key). A 402 that carries PAYMENT-REQUIRED then also carries the signed offer in its JSON body (`signedOffer`). Unset turns it off. Never printed. |  | `src/changelog.js`, `src/offer-signing.js` |
 | `OFFER_SIGNING_KEY_ID` | Key id the offer signature names (1-32 of A-Z a-z 0-9 . _ -); required with OFFER_SIGNING_KEY. |  | `src/offer-signing.js` |
