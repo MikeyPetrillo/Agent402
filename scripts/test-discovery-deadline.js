@@ -95,10 +95,11 @@ ok(gate.indexOf("raceDeadline(pending, DISCOVERY_COMPUTE_DEADLINE_MS)") > 0, "th
 ok(gate.indexOf("releaseSlot()") > gate.indexOf("raceDeadline(pending") && gate.indexOf("releaseSlot()") < gate.indexOf("if (pastDeadline)"), "the slot is released before the deadline answer is written");
 {
   // Every cache write (cacheSet or cacheSetAnswer, src/cache.js) comes after
-  // the deadline branch has returned.
-  const writes = [...gate.matchAll(/cacheSet(?:Answer)?\(cacheKey\b/g)].map((m) => m.index);
-  const deadline = gate.indexOf("if (pastDeadline)");
-  ok(writes.length > 0 && deadline > 0 && writes.every((i) => i > deadline), "nothing is cached on the deadline path");
+  // the deadline branch has returned, never inside it.
+  const writes = [...gate.matchAll(/cacheSet(?:Answer)?\(/g)].map((m) => m.index);
+  const branch = gate.indexOf("if (pastDeadline)");
+  const branchEnd = gate.indexOf('return shedResponse(res, 2, { reason: "discovery-deadline" });', branch);
+  ok(writes.length > 0 && branch > 0 && branchEnd > branch && writes.every((i) => i > branchEnd), "nothing is cached on the deadline path");
 }
 
 // --- 5. booted server
