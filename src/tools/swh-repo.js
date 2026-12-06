@@ -34,6 +34,7 @@
 // FIELDS THE ARCHIVE DOES NOT HOLD (stars, forks, watchers, open issues, the
 // language byte mix, creation time, the archived and fork flags) are null,
 // and `unavailable` lists them (`fields`) with the reason.
+import { FETCH_UA } from "../user-agents.js";
 import { upstreamFetch, bodyUnderDeadline } from "../upstream-deadline.js";
 import { ssrfDispatcher } from "./fetch-guard.js";
 import { sourceFieldMissing } from "./source-field.js";
@@ -115,7 +116,7 @@ async function swhGet(path, { fetchImpl, made } = {}) {
   const url = `${SWH_API}${path}`;
   const ctx = { label: SWH_SOURCE, step: "lookup", timeoutMs: TIMEOUT_MS, tag: "[swh]", ...(fetchImpl ? { fetchImpl } : {}) };
   if (made) made.n++;
-  const res = await upstreamFetch(url, { headers: { Accept: "application/json", "User-Agent": "Agent402/1.0 (+https://agent402.tools)" }, dispatcher: ssrfDispatcher, redirect: "error" }, ctx);
+  const res = await upstreamFetch(url, { headers: { Accept: "application/json", "User-Agent": FETCH_UA }, dispatcher: ssrfDispatcher, redirect: "error" }, ctx);
   pace.observe(res.status, res.headers);
   if (res.status === 429) {
     try { await res.arrayBuffer(); } catch { /* drained */ }
