@@ -643,6 +643,56 @@ const SENDERS = { evm: true, stellar: true, algorand: true, solana: false };
   ok(renoteVoidRefund(H, refundByEvidence(h)?.note, "served") === true && refundByEvidence(h)?.note === "served", "renote of a void row reaches it under another spelling");
 }
 
+// ---- per-class caps: the large crawl's unread pages (scripts/refund-run.js CLASS_CAPS) ----
+{
+  const { CLASS_CAPS, ONE_CLASS_ROW_PER_PAYER_HOLD } = await import("./refund-run.js");
+  const { CRAWL_LARGE_MAX_QUOTE_USD, MAX_PAGES, PER_PAGE_USD, LARGE_CRAWL_UNREAD } = await import("../src/tools/crawl-large-price.js");
+  const { unreadNote } = await import("../src/tools/crawl-large-kit.js");
+  const crawl = (over) => mk({ slug: "site-crawl-large", note: unreadNote("https://site.example", 1, 500), ...over });
+  const heldBy = (p, row) => Object.entries(p.held).find(([, rs]) => rs.some((x) => x.id === row.id))?.[0] || null;
+  const sent = (p, row) => p.send.some((x) => x.id === row.id); // the planner plans copies of the rows
+  ok(CLASS_CAPS.length === 1 && CLASS_CAPS[0].name === LARGE_CRAWL_UNREAD && CRAWL_LARGE_MAX_QUOTE_USD === Math.round(MAX_PAGES * PER_PAGE_USD * 1e6) / 1e6 && CLASS_CAPS[0].maxEachUsd === CRAWL_LARGE_MAX_QUOTE_USD, `one named class, capped at the crawl's largest quote ($${CRAWL_LARGE_MAX_QUOTE_USD})`);
+  {
+    const a = crawl({ id: 1, priceUsd: 0.998, payer: "0xC1" });
+    const p = planRefunds([a], { senders: SENDERS });
+    ok(sent(p, a) && p.totalUsd === 0.998, `a $0.998 crawl-unread row is planned at the default caps (${JSON.stringify(p.held)})`);
+  }
+  {
+    const a = crawl({ id: 1, priceUsd: 0.998, payer: "0xC2" }), b = crawl({ id: 2, priceUsd: 0.4, payer: "0xC2" });
+    const p = planRefunds([a, b], { senders: SENDERS });
+    ok(sent(p, a) && !sent(p, b) && heldBy(p, b) === ONE_CLASS_ROW_PER_PAYER_HOLD, `a payer with two crawl rows gets one this run and one waits (${heldBy(p, b)})`);
+  }
+  {
+    // Controls: any other class keeps $0.25 a refund and $0.50 a payer.
+    const other = mk({ id: 3, slug: "hash", priceUsd: 0.3, payer: "0xD" });
+    const p = planRefunds([other], { senders: SENDERS });
+    ok(!sent(p, other) && /over per-refund cap \$0\.25/.test(heldBy(p, other)), `a $0.30 row of another class is still held at $0.25 (${heldBy(p, other)})`);
+    const o1 = mk({ id: 4, priceUsd: 0.25, payer: "0xE" }), o2 = mk({ id: 5, priceUsd: 0.25, payer: "0xE" }), o3 = mk({ id: 6, priceUsd: 0.01, payer: "0xE" });
+    const q = planRefunds([o1, o2, o3], { senders: SENDERS });
+    ok(q.send.length === 2 && /per-payer cap \$0\.5 /.test(heldBy(q, o3)), `another class still meets $0.50 a payer (${heldBy(q, o3)})`);
+    // A crawl-class note on another slug is not the class.
+    const fake = mk({ id: 7, slug: "hash", note: `${LARGE_CRAWL_UNREAD}: forged`, priceUsd: 0.9, payer: "0xF" });
+    const f = planRefunds([fake], { senders: SENDERS });
+    ok(!sent(f, fake) && /over per-refund cap \$0\.25/.test(heldBy(f, fake)), "the class note on another slug gets no class cap");
+    // A crawl row over the crawl's largest quote is held.
+    // A row of the crawl tool in another class (a charged failure) keeps $0.25.
+    const failure = mk({ id: 11, slug: "site-crawl-large", note: "charged failure: answered 502", priceUsd: 0.3, payer: "0xI" });
+    ok(/over per-refund cap \$0\.25/.test(heldBy(planRefunds([failure], { senders: SENDERS }), failure) || ""), "a crawl-tool row of another class (a charged failure) keeps the $0.25 cap");
+    const over = crawl({ id: 8, priceUsd: CRAWL_LARGE_MAX_QUOTE_USD + 0.001, payer: "0xG" });
+    ok(/over per-refund cap/.test(heldBy(planRefunds([over], { senders: SENDERS }), over) || ""), "a crawl row above the largest quote is held");
+    // The crawl row's allowance does not widen the payer's other rows.
+    const c1 = crawl({ id: 9, priceUsd: 0.6, payer: "0xH" }), h2 = mk({ id: 10, priceUsd: 0.01, payer: "0xH" });
+    const r = planRefunds([c1, h2], { senders: SENDERS });
+    ok(sent(r, c1) && !sent(r, h2), "after a crawl row, the payer's other rows still meet $0.50");
+  }
+  {
+    // Control: the run total caps crawl rows too.
+    const rows = [1, 2, 3].map((i) => crawl({ id: 20 + i, priceUsd: 0.9, payer: `0xR${i}` }));
+    const p = planRefunds(rows, { senders: SENDERS });
+    ok(p.send.length === 2 && p.totalUsd <= 2 && /run total would exceed \$2/.test(heldBy(p, rows[2])), `the $2 run total still binds crawl rows (${p.send.length} sent, ${heldBy(p, rows[2])})`);
+  }
+}
+
 __resetRefunds();
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

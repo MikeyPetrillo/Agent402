@@ -55,14 +55,14 @@ import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
 import { paymentHeaderOf, payerFromPaymentResponse, payerFromRequest } from "../payer.js";
 import { reportProgress } from "../job-progress.js";
 
-/** The price of one page read, in USD. */
-export const PER_PAGE_USD = 0.002;
+import { PER_PAGE_USD, MIN_PAGES, MAX_PAGES, LARGE_CRAWL_UNREAD } from "./crawl-large-price.js";
+export { PER_PAGE_USD, LARGE_CRAWL_UNREAD };
 
 // Mutable only through the test seam, so the offline suite can drive the
 // budget paths in milliseconds; the handler reads it at call time.
 export const LARGE = {
-  MIN_PAGES: 10,
-  MAX_PAGES: 500,
+  MIN_PAGES,
+  MAX_PAGES,
   DEFAULT_PAGES: 100,
   MAX_DEPTH: 5,
   DEFAULT_DEPTH: 3,
@@ -79,9 +79,6 @@ export const LARGE = {
 };
 const GLOBAL_MAX = 1;
 
-/** The note class of a refund row for pages an exact payment paid for and the
- *  crawl did not read; owed and repaid like every other owed row. */
-export const LARGE_CRAWL_UNREAD = "site-crawl-large-unread";
 export function unreadNote(origin, requested, maxPages) { return `${LARGE_CRAWL_UNREAD}: ${requested} of ${maxPages} pages requested at ${String(origin || "?").slice(0, 120)}`; }
 // Where a buyer reads an owed refund's state: the transaction from its
 // PAYMENT-RESPONSE receipt goes in {transaction}.
