@@ -49,31 +49,30 @@ ok(receiptsServed() === false, "control: this offline process loads no signing k
 ok(/^[A-Z][^.]*\.$/.test(CATEGORY_LINE) && !/Agentic Finance|AIFI/.test(CATEGORY_LINE), "the category line is one plain sentence, not the category acronym");
 ok(/\bx402 and MPP\b/.test(CATEGORY_LINE) && categoryLine({ mpp: false }) === "Payments and trust for AI agents, over x402." , "the category line names the wires (x402, and MPP only while it is offered)");
 
-// --- home page: h1 is the category line, the lede is the sentence ----------------
+// --- home page: the h1 and lede are the owner's three-sentence lead -------------------
+// (src/positioning.js LEAD_SENTENCES): the h1 is the first sentence's opening,
+// the lede its actions and the fresh-read sentence, and the supporting line the
+// pay sentence, card only while credits are on sale, then the catalog's size.
 {
-  const html = ledgerHomePage("https://agent402.tools", {}, {}, {}, []);
+  const { LEAD_H1, LEAD_ACTIONS_LINE, LEAD_FRESH, LEAD_TITLE, payLine } = await import("../src/positioning.js");
+  const html = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { credits: false });
   const h1 = (html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1] || "";
-  ok(pageText(h1).trim() === CATEGORY_LINE, `home h1 is the category line (got "${pageText(h1).trim()}")`);
-  const noMpp = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { mpp: false });
-  const h1NoMpp = pageText((noMpp.match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1] || "").trim();
-  ok(h1NoMpp === categoryLine({ mpp: false }) && !/MPP/.test(h1NoMpp), `with MPP off the home h1 offers x402 alone ("${h1NoMpp}")`);
-  const lede = (html.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "";
-  ok(pageText(stripInlineTags(lede)).trim() === leadSentence({ receipts: false }), "home hero lede is the lead sentence, word for word (no signing key: no receipt clause)");
-  const signed = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { receipts: true });
-  const signedLede = pageText(stripInlineTags((signed.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).trim();
-  ok(signedLede === LEAD_SENTENCE, `with receipts signed the home lede is the full approved line ("${signedLede}")`);
-  ok(/signed receipts on successful direct calls/.test((signed.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "") && !/signed receipt/.test((html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || ""), "the home meta description names the signed receipt only while receipts are signed");
-  const support = pageText(stripInlineTags((html.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || ""));
-  ok(support.includes(SUPPORT_LINE.replace(/\.$/, "")) && html.indexOf('class="hm-support"') > html.indexOf('class="hm-lede"'), "the catalog's size is a supporting line under the lede");
+  ok(pageText(h1).trim() === LEAD_H1, `home h1 is the lead's opening (got "${pageText(h1).trim()}")`);
+  const lede = pageText(stripInlineTags((html.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).replace(/\s+/g, " ").trim();
+  ok(lede === `${LEAD_ACTIONS_LINE} ${LEAD_FRESH}`, `home hero lede is the rest of the lead, word for word ("${lede}")`);
+  const support = pageText(stripInlineTags((html.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).replace(/\s+/g, " ").trim();
+  ok(support === `${payLine({ cards: false, mpp: true })} ${SUPPORT_LINE}` && html.indexOf('class="hm-support"') > html.indexOf('class="hm-lede"'), `credits off: the pay sentence names the wallet alone, then the catalog's size ("${support}")`);
+  const card = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { credits: true, connector: false });
+  const cardSupport = pageText(stripInlineTags((card.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).replace(/\s+/g, " ").trim();
+  ok(cardSupport === `${payLine({ cards: true, mpp: true })} ${SUPPORT_LINE}`, `credits on sale: the approved pay sentence ("${cardSupport}")`);
+  const noMpp = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { mpp: false, credits: false });
+  const noMppSupport = pageText(stripInlineTags((noMpp.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).trim();
+  ok(!/MPP/.test(noMppSupport) && /href="\/what-is-x402"/.test((noMpp.match(/<p class="hm-support"[^>]*>[\s\S]*?<\/p>/) || [""])[0]), `with MPP off the pay sentence offers x402 alone, linked ("${noMppSupport}")`);
   ok(!/\d+\+? (ready )?tools/.test(pageText(h1)) && !/\d+\+? (ready )?tools/.test((html.match(/<title>([^<]*)<\/title>/) || [])[1] || ""), "neither the h1 nor the title leads with a tool count");
+  ok(((html.match(/<title>([^<]*)<\/title>/) || [])[1] || "") === LEAD_TITLE, "the home title is the lead's");
   ok((html.match(/<h1\b/g) || []).length === 1, "the home page has one h1");
-  // The wires follow the MPP switch the "/" route passes.
-  const off = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { mpp: false });
-  const offLede = pageText(stripInlineTags((off.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).trim();
-  ok(offLede === leadSentence({ mpp: false, receipts: false }) && !/MPP/.test(offLede), `with MPP off the home lede offers x402 alone ("${offLede}")`);
-  ok(/href="\/what-is-x402"/.test((off.match(/<p class="hm-lede"[^>]*>[\s\S]*?<\/p>/) || [""])[0]), "with MPP off the x402 wire name stays linked");
   ok(/ledgerHomePage\([^;]*mpp: mppMethodsSummary\(\)\.enabled \}\)/.test(serverSource()), "the \"/\" route passes the MPP switch to the hero");
-  ok(/export function ledgerHomePage\([^\n]*\{[^\n]*\breceipts = receiptsServed\(\)(?:,[^\n]*)? \} = \{\}\) \{/.test(read("src/ledger-home.js")), "the hero's receipt clause defaults to the served switch (receiptsServed)");
+  ok(/export function ledgerHomePage\([^\n]*\{[^\n]*\bcredits = creditsSalesEnabled\(\), connector = creditsConnectorOn\(\)(?:,[^\n]*)? \} = \{\}\) \{/.test(read("src/ledger-home.js")), "the hero's card wording defaults to the switches that sell it (creditsSalesEnabled, creditsConnectorOn)");
 }
 
 // --- machine surfaces ----------------------------------------------------------------

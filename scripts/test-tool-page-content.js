@@ -230,14 +230,14 @@ ok(titleName("Hash", 2) === "Ha" && titleName("One two", 5) === "One", "titleNam
     ok(!/setSpendControls\?\.\(false\)/.test(page) && page.includes('maxAmountPerPayment: &quot;$0.001&quot;'), "paid snippet caps each payment at the tool price");
     const ranged = toolPage("https://example.test", { ...plain, price: "$0.001", quoteRange: { minUsd: 0.001, maxUsd: 2 } }, []);
     ok(ranged.includes('maxAmountPerPayment: &quot;$2.00&quot;'), "paid snippet caps a quoted route at its highest quote");
-    const note = decode(stripTags((page.match(/From an MCP client[\s\S]*?<p class="tp-sub">([\s\S]*?)<\/p>/) || [])[1] || ""));
+    const note = decode(stripTags((page.match(/In your AI app[\s\S]*?<p class="tp-sub">([\s\S]*?)<\/p>/) || [])[1] || ""));
     ok(creditsSalesEnabled() ? /AGENT402_CREDITS_KEY/.test(note) : /AGENT402_CREDITS_KEY issued earlier/.test(note), "MCP note: the credits clause follows the sales switch");
     const ib = decode(stripTags(toolPage("https://example.test", { ...plain, identityBound: true }, [])));
     ok(!/from an AGENT402_CREDITS_KEY|or from AGENT402_CREDITS_KEY/.test(ib), "MCP note: no credits clause on an identity-bound tool");
     // A tool no credits key pays (identity-bound, or one that buys from an
     // outside seller with our wallet) names no credits key in its MCP note,
     // which would contradict its own fact line.
-    const noteOf = (def) => decode(stripTags((toolPage("https://example.test", def, []).match(/From an MCP client[\s\S]*?<p class="tp-sub">([\s\S]*?)<\/p>/) || [])[1] || ""));
+    const noteOf = (def) => decode(stripTags((toolPage("https://example.test", def, []).match(/In your AI app[\s\S]*?<p class="tp-sub">([\s\S]*?)<\/p>/) || [])[1] || ""));
     ok(/pays from a wallet/.test(noteOf(plain)) && /AGENT402_CREDITS_KEY/.test(noteOf(plain)), "MCP note: an ordinary paid tool names the wallet and the credits key");
     for (const [what, extra] of [["identity-bound", { identityBound: true }], ["flagged as buying from an outside seller", { paysThirdPartySeller: true }], ["that spends our wallet before settlement", { spendsOwnWallet: true }]]) {
       const n = noteOf({ ...plain, ...extra });
@@ -297,7 +297,7 @@ try {
   // The served pages: a route-execute tier says credits and cards do not pay
   // it and names no credits key; an ordinary paid tool names one.
   {
-    const noteIn = (html) => decode(stripTags((html.match(/From an MCP client[\s\S]*?<p class="tp-sub">([\s\S]*?)<\/p>/) || [])[1] || ""));
+    const noteIn = (html) => decode(stripTags((html.match(/In your AI app[\s\S]*?<p class="tp-sub">([\s\S]*?)<\/p>/) || [])[1] || ""));
     const tier = await (await fetch(`${BASE}/tools/route-execute`)).text();
     ok(/prepaid credits and cards do not pay it/.test(decode(stripTags(tier))), "/tools/route-execute: the fact line says credits and cards do not pay it");
     ok(/pays from a wallet\.$/.test(noteIn(tier)) && !/AGENT402_CREDITS_KEY/.test(noteIn(tier)), `/tools/route-execute: the MCP note names no credits key (${noteIn(tier).slice(-70)})`);
@@ -326,7 +326,7 @@ try {
     const html = await (await fetch(`${BASE}/tools/${slug}`)).text();
     const main = mainOf(html);
     const def = list.find((t) => t.slug === slug);
-    for (const h of ["Parameters", "Example request", "Example response", "From an MCP client", "Errors and behavior", "Related tools"]) {
+    for (const h of ["Parameters", "Example request", "Example response", "In your AI app", "Errors and behavior", "Related tools"]) {
       ok(main.includes(`>${h}</h2>`), `/tools/${slug}: has "${h}" section`);
     }
     ok(main.includes(def.price), `/tools/${slug}: summary names the price`);

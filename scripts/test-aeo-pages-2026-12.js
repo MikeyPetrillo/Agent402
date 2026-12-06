@@ -94,7 +94,7 @@ try {
     ok(sitemaps.includes(`<loc>${SITE}${CLAUDE_PAGE}</loc>`), `${CLAUDE_PAGE} is in the sitemap`);
     ok(llmsFull.includes(`${SITE}${CLAUDE_PAGE}`), `${CLAUDE_PAGE} is listed in /llms-full.txt`);
     const prose = proseOf(r.text, "sl-wrap");
-    for (const slug of ["edgar-filings", "company-financials", "token-diligence", "stablecoin-depeg-watch"]) ok(prose.includes(price.get(slug)), `${CLAUDE_PAGE} quotes ${slug} at its catalog price (${price.get(slug)})`);
+    for (const slug of ["edgar-filings", "edgar-company-facts", "token-diligence", "stablecoin-depeg-watch"]) ok(prose.includes(price.get(slug)), `${CLAUDE_PAGE} quotes ${slug} at its catalog price (${price.get(slug)})`);
     const quoted = [...prose.matchAll(/\$\d+(?:\.\d+)?/g)].map((m) => m[0]);
     ok(quoted.every((q) => prices.has(q)), `${CLAUDE_PAGE} quotes only catalog prices (${quoted.join(", ")})`);
     ok(/Agent402 is not affiliated with or endorsed by the SEC\./.test(prose) && /not affiliated with or endorsed by CoinGecko/.test(prose), `${CLAUDE_PAGE} carries both non-affiliation lines`);

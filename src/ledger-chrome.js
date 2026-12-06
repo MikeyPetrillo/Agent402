@@ -914,11 +914,11 @@ function ourToolsPanelNav() {
                 <span class="mlnav-label">OUR 500+ TOOLS</span>
                 <a href="/tools" class="mlnav-row"><span style="font-weight:700;">all tools</span><span class="mlnav-faint">browse by category</span></a>
                 <a href="/skills" class="mlnav-row"><span style="font-weight:700;">skill packs</span><span class="mlnav-faint">one payment, several tools</span></a>
-                <a href="/tools/category/crypto" class="mlnav-row"><span style="font-weight:700;">crypto, DeFi &amp; Solana</span><span class="mlnav-faint">perps · yields · token risk</span></a>
                 <a href="/tools/category/llm" class="mlnav-row"><span style="font-weight:700;">LLM gateway</span><span class="mlnav-faint">chat · messages · metered · images</span></a>
                 <a href="/weather" class="mlnav-row"><span style="font-weight:700;">weather</span><span class="mlnav-faint">forecasts · history · site risk</span></a>
                 <a href="/speech" class="mlnav-row"><span style="font-weight:700;">speech &amp; transcription</span><span class="mlnav-faint">text-to-speech · audio to text</span></a>
                 <a href="/markets" class="mlnav-row"><span style="font-weight:700;">market data</span><span class="mlnav-faint">quotes · funding · on-chain</span></a>
+                <a href="/tools/category/crypto" class="mlnav-row"><span style="font-weight:700;">crypto, DeFi &amp; Solana</span><span class="mlnav-faint">perps · yields · token risk</span></a>
                 <a href="/playground" class="mlnav-row"><span style="font-weight:700;">playground</span><span class="mlnav-faint">try free · PoW</span></a>
                 <a href="/pricing" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;text-decoration:none;background:var(--panel);color:var(--on-panel);"><span style="font-weight:700;">pricing →</span><span style="color:var(--on-panel-dim);">/pricing</span></a>
               </span>
@@ -998,10 +998,10 @@ function mobileMenuHtml(chainInfo, activePath, credits = true) {
     <div class="ml-mm-group">
       ${mmLink("/tools", "all tools · 500+", activePath === "/tools")}
       ${mmLink("/skills", "skill packs", activePath === "/skills")}
-      ${mmLink("/tools/category/crypto", "crypto, DeFi & Solana", activePath === "/tools/category/crypto")}
       ${mmLink("/tools/category/llm", "images, video & LLM gateway", activePath === "/tools/category/llm")}
       ${mmLink("/weather", "weather", activePath === "/weather")}
       ${mmLink("/speech", "speech & transcription", activePath === "/speech")}
+      ${mmLink("/tools/category/crypto", "crypto, DeFi & Solana", activePath === "/tools/category/crypto")}
       ${mmLink("/playground", "playground · free", activePath === "/playground")}
     </div>
     <div class="ml-mm-h">Marketplaces</div>

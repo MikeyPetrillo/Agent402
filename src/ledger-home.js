@@ -23,14 +23,14 @@ import { railKey, chainDisplayName, countWord } from "./rails.js";
 import { tempoEnabled } from "./mpp-tempo.js";
 import { lightningListing, LIGHTNING_DOCS_PATH } from "./lightning-pay-copy.js";
 import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
-import { creditsSalesEnabled } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn } from "./credits-sales.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
 import { MAX_FULL_PER_SUB_30D } from "./monitor-scheduler.js";
 
 import { REPO_URL } from "./repo-link.js";
 import { powCostPhrase } from "./pow.js";
 import { METERED_WIRES, meteredQuoteSentence, flatTiersLine } from "./metered-lead.js";
-import { categoryLine, leadSentence, SUPPORT_LINE, FOR_YOU_SHORT, NEW_HERE_HREF, NEW_HERE_LABEL } from "./positioning.js";
+import { SUPPORT_LINE, NEW_HERE_HREF, NEW_HERE_LABEL, LEAD_H1, LEAD_TITLE, LEAD_ACTIONS_LINE, LEAD_ACTION_LINKS, LEAD_FRESH, leadForSurface, PAY_BY_CARD_DOOR, PAY_FROM_WALLET_DOOR, FOLD_MARKER } from "./positioning.js";
 import { receiptsServed } from "./receipt-signing.js";
 // PRICES IN COPY ARE DERIVED, NEVER TYPED.
 //
@@ -115,10 +115,6 @@ export function cardPayClause({ credits = creditsSalesEnabled(), storefront = hu
   return "";
 }
 
-/** The hero's text link to /credits beside the primary action, shown only
- *  while credits are on sale (a link, never a second button). */
-export const HOME_CARD_PATH = "Prepaid credits by card";
-
 /** The social card's subtitle and rail tag (/card.png, /card.svg): the card
  *  clause is scoped by cardPayClause. */
 export function socialCardText(toolCount, opts) {
@@ -130,20 +126,26 @@ export function socialCardText(toolCount, opts) {
   };
 }
 
-/** The home meta description: the snippet a search result shows. It leads
- *  with payments and trust, as the title does, and the catalog is the
- *  supporting clause. The receipt clause follows receiptsServed() and is scoped
- *  as the lead sentence scopes it; it offers nothing by card, so no card switch
- *  can make it untrue. It names MPP only when `mpp` is on (the page's own
- *  switch); the title keeps both wires on every boot. */
+/** The home meta description: the snippet a search result shows. It says
+ *  what the lead says (src/positioning.js) in fewer words and offers nothing by
+ *  card, so no card switch can make a cached snippet untrue; the wallet wording
+ *  names MPP only when `mpp` is on (the page's own switch). `receipts` is
+ *  accepted for callers that pass it and changes nothing. */
 export function homeDescription(opts) {
-  const receipts = opts && "receipts" in opts ? Boolean(opts.receipts) : receiptsServed();
-  // MPP is named only on a boot that offers it, as the lead sentence does.
   const mpp = opts && "mpp" in opts ? Boolean(opts.mpp) : true;
-  return `Payments and trust: agents find, pay for and verify paid calls over x402${mpp ? " and MPP" : ""}${receipts ? "; signed receipts on successful direct calls" : ", with no API key or account"}. 500+ tools on the same rails.`;
+  return `Let your AI act on the world: open a live page, pull current rates, decode a barcode, make an image or a voice clip. Paid per call over ${mpp ? "x402 and MPP" : "x402"}.`;
 }
 
-export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, skillPacks, { settledOnChain = 0, external = null, proof = [], chainsOffered, mpp = true, receipts = receiptsServed(), credits = creditsSalesEnabled() } = {}) {
+/** The lead's actions, each phrase linked to its tool page when this catalog
+ *  lists the tool (src/positioning.js LEAD_ACTION_LINKS). */
+export function leadActionsHtml(tools) {
+  const listed = new Set((tools || []).map((t) => t.slug));
+  return LEAD_ACTION_LINKS.reduce((html, { phrase, slug }) => (listed.has(slug)
+    ? html.replace(esc(phrase), `<a class="hm-act" data-slug="${esc(slug)}" href="/tools/${esc(slug)}">${esc(phrase)}</a>`)
+    : html), esc(LEAD_ACTIONS_LINE));
+}
+
+export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, skillPacks, { settledOnChain = 0, external = null, proof = [], chainsOffered, mpp = true, receipts = receiptsServed(), credits = creditsSalesEnabled(), connector = creditsConnectorOn() } = {}) {
   const tools = toolList(catalog);
   const count = tools.length;
   const packCount = Array.isArray(skillPacks) ? skillPacks.length : 42;
@@ -171,13 +173,28 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
           <div class="hm-own" style="--hm-own-n:${heroFigures.length};">${heroFigures.map((f) => `<a class="hm-own-fig" id="hm-own-${esc(f.key)}" href="${esc(f.href)}" data-as-of="${esc(f.asOf)}" title="as of ${esc(f.asOf)}"><span class="hm-own-v">${esc(f.value)}</span><span class="hm-own-l">${esc(f.label)}</span></a>`).join("")}</div>
           ${heroFootnote}</div>`
     : "";
-  // The lead sentence (src/positioning.js) with the wires this server offers
-  // (the "/" route passes the MPP switch) and the signed-receipt clause only
-  // while receipts are signed; each wire name and "verify" linked.
+  // The lead (src/positioning.js): the h1, the actions it names (each linked to
+  // its tool page), the fresh-read sentence, then how a call is paid, read from
+  // the switches that sell card and the connector sign-in, with each wire name
+  // linked. The two doors under it are the card path (only while credits are
+  // on sale) and the wallet path.
+  const lead = leadForSurface({ cards: credits, connector: credits && connector, mpp });
   const wireLink = (href, t) => `<a href="${href}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);">${t}</a>`;
-  const leadHtml = esc(leadSentence({ mpp, receipts }))
-    .replace(/verify (every paid call|paid calls)/, (_m, rest) => `${wireLink("/trust#verify", "verify")} ${rest}`)
-    .replace(mpp ? "across x402 and MPP" : "across x402", `across ${wireLink("/what-is-x402", "x402")}${mpp ? ` and ${wireLink("/what-is-mpp", "MPP")}` : ""}`);
+  const payHtml = esc(lead.pay)
+    .replace("by card", wireLink("/credits", "by card"))
+    .replace(mpp ? "over x402 and MPP" : "over x402", `over ${wireLink("/what-is-x402", "x402")}${mpp ? ` and ${wireLink("/what-is-mpp", "MPP")}` : ""}`);
+  const leadHtml = `${leadActionsHtml(tools)} ${esc(LEAD_FRESH)}`;
+  const doorLink = 'class="hm-paydoor-link" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;"';
+  const cardDoorHtml = lead.card ? `<div class="hm-card hm-paydoor" id="hm-pay-card">
+            <h2 class="hm-paydoor-h">${esc(PAY_BY_CARD_DOOR)}</h2>
+            <p>${esc(lead.connector ? lead.connectorLine : "Buy prepaid credits: a credits key pays most paid tools with no wallet.")}</p>
+            <div class="hm-paydoor-act"><a class="btn btn-primary" id="hm-card-path" href="/credits">Buy credits</a>${lead.connector ? `<a ${doorLink} href="/start#apps">Connect your app</a>` : ""}</div>
+          </div>` : "";
+  const walletDoorHtml = `<div class="hm-card hm-paydoor" id="hm-pay-wallet">
+            <h2 class="hm-paydoor-h">${esc(PAY_FROM_WALLET_DOOR)}</h2>
+            <p>Your agent pays each call from its own wallet over ${mpp ? "x402 or MPP" : "x402"}, with no API key. An x402 payment settles after a successful answer.</p>
+            <div class="hm-paydoor-act"><a class="btn ${lead.card ? "btn-secondary" : "btn-primary"}" href="/start">Add to your agent</a></div>
+          </div>`;
   const viaPow = Number(served.viaProofOfWork) || 0;
   const rails = railsByVolume(stats);
   // One noun on every surface: the x402 chains, plus Tempo over MPP when it is
@@ -194,8 +211,9 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 
   const canonical = baseUrl + "/";
   // Title <= 60 and description 120 to 155 (the shell trims, but the homepage
-  // snippet is written to fit so nothing is cut). Counts stay evergreen.
-  const title = `Agent402: payments and trust for AI agents on x402 and MPP`;
+  // snippet is written to fit so nothing is cut). Counts stay evergreen; the
+  // title is the lead's own words (src/positioning.js LEAD_TITLE).
+  const title = LEAD_TITLE;
   // The exact live count (fmtNum(count)) stays out of the snippet on purpose: marketing counts are evergreen.
   const description = homeDescription({ receipts, mpp });
 
@@ -234,10 +252,17 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 .hm-live-stats { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px 10px; padding: 16px 22px 14px; border-top: 1px solid rgba(255,255,255,.07); }
 .hm-live-stats[hidden] { display: none; }
 .hm-own { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 16px 40px; }
-/* The card path is a text link beside the hero's button: it keeps its own width (the phone rule that
-   stretches each hero action does not apply to it) and centers under the full-width button on a phone. */
-.ml-hero-ctas #hm-card-path { flex: 0 1 auto; }
-@media (max-width: 600px) { .ml-hero-ctas #hm-card-path { margin: 0 auto; } }
+/* The two pay doors read as a pair: heading, one short paragraph, the action row pinned to the bottom.
+   One door (credits not on sale) takes the row; on a phone they stack. */
+.hm-paydoors { display: grid; grid-template-columns: repeat(var(--hm-doors-n), minmax(0,1fr)); gap: 14px; }
+.hm-paydoor { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }
+.hm-paydoor-h { font-weight: 700; font-size: var(--fs-xl); line-height: 1.2; letter-spacing: -.01em; margin: 0; color: var(--ink); }
+.hm-paydoor p { margin: 0; font-size: var(--fs-base); line-height: 1.55; color: var(--muted); text-wrap: pretty; }
+.hm-paydoor-act { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding-top: 4px; }
+.hm-paydoor-act .btn { min-height: 48px; justify-content: center; }
+.hm-act { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--accent); }
+.hm-act:hover { color: var(--accent); }
+@media (max-width: 600px) { .hm-paydoors { grid-template-columns: minmax(0,1fr); } .hm-paydoor-act .btn { flex: 1 1 auto; } }
 @media (min-width: 601px) and (max-width: 900px) { .hm-own { grid-template-columns: repeat(var(--hm-own-n), auto); justify-content: space-between; column-gap: 18px; } }
 .hm-own-fig { display: flex; flex-direction: column; gap: 6px; text-decoration: none; min-width: 0; }
 .hm-own-v { font-weight: 500; font-size: var(--fs-2xl); line-height: 1; letter-spacing: -.03em; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -250,10 +275,6 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 .hm-obsidian { border-radius: var(--radius); background: var(--obsidian-bg); color: var(--on-panel); border: 1px solid var(--obsidian-border); box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 18px 40px rgba(0,0,0,.22); }
 .hm-kicker { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--accent); margin-bottom: 12px; }
 .hm-h2 { font-weight:700; font-size: var(--fs-3xl); line-height: 1.05; letter-spacing: -.03em; margin: 0; color: var(--ink); text-wrap: balance; }
-/* The newcomer's first line, above the category: what it does for them, and their path. */
-.hm-foryou { font-size: var(--fs-md); line-height: 1.55; color: var(--ink); text-wrap: pretty; }
-/* The hero's two actions are one size: the same height and, beside each other, the same width. */
-.ml-hero-ctas .btn { min-height: 48px; min-width: 176px; justify-content: center; }
 .hm-lede { font-size: var(--fs-lg); line-height: 1.55; color: var(--muted); font-weight: 300; }
 .hm-claim { padding: 22px 24px; display: flex; flex-direction: column; gap: 8px; }
 .hm-claim h3 { font-weight: 600; font-size: var(--fs-lg); line-height: 1.3; letter-spacing: -.01em; margin: 0; color: var(--ink); text-wrap: balance; }
@@ -325,18 +346,17 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   <div style="max-width:1180px;margin:0 auto;padding:84px 30px 56px;position:relative;">
     <div class="hm-hero">
       <div class="ml-stagger" style="display:flex;flex-direction:column;gap:26px;">
-        <p class="hm-foryou" style="margin:0;">${esc(FOR_YOU_SHORT)}</p>
-        <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${esc(categoryLine({ mpp }))}</h1>
+        <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${esc(LEAD_H1)}</h1>
         <p class="hm-lede" style="margin:0;text-wrap:pretty;">${leadHtml}</p>
-        <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--muted);text-wrap:pretty;">An x402 payment settles after a successful answer. ${esc(SUPPORT_LINE)}</p>
-        <div class="ml-hero-ctas" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
-          <a class="btn btn-primary" href="/start">Add to your agent</a>
-          <a class="btn btn-secondary" id="hm-new-here" href="${NEW_HERE_HREF}">${esc(NEW_HERE_LABEL)}</a>
-          ${credits ? `<a id="hm-card-path" href="/credits" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);">${esc(HOME_CARD_PATH)}</a>` : ""}
+        <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--ink);text-wrap:pretty;">${payHtml} ${esc(SUPPORT_LINE)}</p>
+        <div class="hm-paydoors" style="--hm-doors-n:${lead.card ? 2 : 1};">
+          ${cardDoorHtml}
+          ${walletDoorHtml}
         </div>
         <div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);gap:8px 18px;align-items:center;">
           ${railCountLabel ? `<span style="display:inline-flex;align-items:center;gap:10px;white-space:nowrap;"><span class="ml-dot"></span>${railCountLabel}</span>` : ""}
           <a href="${REPO_URL}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">open source</a>
+          <a id="hm-new-here" href="${NEW_HERE_HREF}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;">${esc(NEW_HERE_LABEL)}</a>
         </div>
         ${proofHtml}
       </div>
@@ -360,6 +380,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
     </div>
   </div>
 </header>
+${FOLD_MARKER}
 
 <section style="max-width:1180px;margin:0 auto;padding:0 30px 20px;">
   <div class="hm-doors">

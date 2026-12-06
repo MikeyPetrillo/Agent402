@@ -353,7 +353,6 @@ export function claudeFilingsPage(baseUrl, catalog) {
   const table = (rows) => `<div style="overflow-x:auto"><table class="sl-table"><thead><tr><th scope="col">Ask Claude</th><th scope="col">Route</th><th scope="col">Price</th><th scope="col">Answers</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
   const secRows = [
     row("edgar-filings", "The latest 10-K filings for a ticker", "recent filings by form type, newest first, each linked to its document on sec.gov"),
-    row("company-financials", "Revenue and net income for a ticker", "the latest annual and quarterly figures from its XBRL filings"),
     row("edgar-company-facts", "A company's reported revenue over the years", "every XBRL concept it reported, or full series for the tags asked"),
     row("edgar-insider-trades", "Insider trades for a ticker", "the Form 4 filings where the company is the issuer"),
   ].filter(Boolean);

@@ -1,6 +1,7 @@
-// What Agent402 is, in one sentence, and the category line the home page sets
-// as its h1. Every first-contact surface reads the sentence from here (the
-// home hero, /llms.txt, the hosted MCP instructions, server description and
+// What Agent402 is, in one sentence (the payment-and-trust line), and the
+// owner's three-sentence lead below it, which the home page, /start, /pricing
+// and the tool pages read. The machine surfaces read the sentence from here
+// (/llms.txt, the hosted MCP instructions, server description and
 // server.describe), and the surfaces that cannot import it (the README, the
 // stdio MCP package, the package READMEs and descriptions) carry it verbatim:
 // scripts/test-positioning.js fails when any of them drifts.
@@ -107,7 +108,7 @@ export const LEAD_ACTION_LINKS = Object.freeze([
 ]);
 
 /** The connector sign-in, named only while creditsConnectorOn(). */
-export const CONNECTOR_SIGN_IN_LINE = "Add the connector to your AI app and sign in with your email: it pays from your card credits.";
+export const CONNECTOR_SIGN_IN_LINE = "Buy credits, then add the connector to your AI app and sign in with the same email.";
 
 /** The two front-door labels a first screen shows (the card one only while credits are on sale). */
 export const PAY_BY_CARD_DOOR = "Pay by card";

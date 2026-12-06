@@ -30,7 +30,7 @@ import { CHAIN_PAGES } from "./market-page.js";
 import { qrSvg } from "./qr-svg.js";
 import { COMPANY_MAILBOXES } from "./company.js";
 import { createHash } from "node:crypto";
-import { FOR_YOU_LINE } from "./positioning.js";
+import { FOR_YOU_LINE, PAY_BY_CARD_DOOR, CONNECTOR_SIGN_IN_LINE, FOLD_MARKER } from "./positioning.js";
 
 // The config files the app steps name (shown as code on the page).
 const CURSOR_CONFIG = "~/.cursor/mcp.json";
@@ -283,12 +283,14 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   const body = `
   <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 16px;text-wrap:balance;">${esc(START_TITLE)}</h1>
-    <p class="ml-measure st-foryou" style="color:var(--ink);font-size:var(--fs-lg);line-height:1.55;margin:0 0 32px;text-wrap:pretty;">${esc(FOR_YOU_LINE)}</p>
+    <p class="ml-measure st-foryou" style="color:var(--ink);font-size:var(--fs-lg);line-height:1.55;margin:0 0 ${credits ? 16 : 32}px;text-wrap:pretty;">${esc(FOR_YOU_LINE)}</p>
 
+    ${credits ? `<p class="ml-measure st-card-path" style="color:var(--ink);font-size:var(--fs-base);line-height:1.6;margin:0 0 32px;text-wrap:pretty;"><strong>${esc(PAY_BY_CARD_DOOR)}.</strong> ${esc(viaCredits ? CONNECTOR_SIGN_IN_LINE : "Prepaid credits pay for most paid tools.")} <a href="/credits" ${A}>Buy credits</a></p>` : ""}
     <div class="st-first">
       <p class="st-act" style="margin:0;"><a class="btn btn-primary" href="${esc(phone.install)}" rel="noopener" data-st-install>Add to Claude</a></p>
       ${phone.after ? `<p ${P}>${esc(phone.after)}</p>` : ""}
     </div>
+    ${FOLD_MARKER}
 
     <section id="${START_NEW_HERE_ID}" style="margin-bottom:56px;">
       <h2 ${H2}>New here?</h2>

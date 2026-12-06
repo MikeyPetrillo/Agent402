@@ -5,7 +5,7 @@ import { SERVER_VERSION } from "./server-version.js";
 import { siteOrgRef } from "./site-org.js";
 import { usdToBaseUnits } from "./base-units.js";
 import { frontDoorOneLine } from "./front-door.js";
-import { leadSentence, SUPPORT_LINE } from "./positioning.js";
+import { leadSentence, SUPPORT_LINE, FOLD_MARKER } from "./positioning.js";
 import { receiptsServed, RECEIPT_FETCH_PATH, RECEIPT_URL_HEADER, RECEIPT_HEADER } from "./receipt-signing.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { RECEIPT_FETCH_DAYS } from "./receipt-store.js";
@@ -43,7 +43,7 @@ import { mppOffersFor, mppRailsPhrase, mppOfferShortProse, mppOfferGateClauseIfO
 import { mppSessionRouteOffers, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
 import { tempoOfferedFor, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { WALLET_ONLY_POLICY_REASON, powCostPhrase } from "./pow.js";
-import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
 import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxableKind } from "./nc-sales-tax.js";
 import { crawlIntervalLabel, discoveryIntervalLabel } from "./crawl-cadence.js";
@@ -796,17 +796,31 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   .tp-tags > * { white-space:nowrap; }
   `;
 
+  // The price line names card credits only while they are on sale and pay
+  // this route (creditsPay); a wallet pays every route.
+  const byCard = creditsPay && creditsSalesEnabled();
+  const cardLink = `<a class="tp-card-path" href="/credits" style="color:var(--on-panel);">card</a>`;
   const badgeHtml = `<div class="tp-badge"><div class="tp-badge-row">${
     computePayable
-      ? `<span><span class="tp-free">FREE</span> <span style="color:var(--on-panel-dim);">with proof-of-work</span></span><span style="color:var(--on-panel-muted);">or ${e(pw.short)} in USDC</span>`
-      : `<span style="color:var(--on-panel);">${e(pw.long)}</span><span style="color:var(--on-panel-dim);">USDC via x402</span>`
+      ? `<span><span class="tp-free">FREE</span> <span style="color:var(--on-panel-dim);">with proof-of-work</span></span><span style="color:var(--on-panel-muted);">or ${e(pw.short)} ${byCard ? `by ${cardLink} or USDC` : "in USDC"}</span>`
+      : `<span style="color:var(--on-panel);">${e(pw.long)}</span><span style="color:var(--on-panel-dim);">${byCard ? `${cardLink} or x402` : "USDC via x402"}</span>`
   }<span><code style="color:${methodColor};background:transparent;font-size:var(--fs-sm);">${e(tool.method)}</code> <code style="color:var(--on-panel-muted);background:transparent;font-size:var(--fs-sm);">${e(tool.path)}</code></span>${
     cacheTtl ? `<span style="color:var(--on-panel-dim);" title="Server caches identical responses for ${e(fmtTtl(cacheTtl))}.">Cached ${e(fmtTtl(cacheTtl))}</span>` : ""
   }</div></div>`;
   const metaHtml = `<div class="tp-meta"><span>Category: <a href="${e(catHref)}" style="color:var(--accent);">${e(catLabel)}</a></span>${tagsLine ? `<span class="tp-tags"><span>Tags:</span> ${tagsLine}</span>` : ""}${aliases.length ? `<span class="tp-tags"><span>Also found as:</span> ${aliases.slice(0, 6).map((a) => `<code>${e(a)}</code>`).join(" ")}</span>` : ""}${isPack ? `<span><a href="/skills/${e(packSlug)}" style="color:var(--accent);">Pack overview</a></span>` : ""}</div>
   <p style="margin:16px 0 0;"><a class="btn btn-secondary btn-sm ml-cta" href="/playground?slug=${e(tool.slug)}" rel="nofollow" style="display:inline-block;">Try in playground →</a></p>`;
+  // The address to paste into an AI app: the credits connector while the
+  // connector sign-in is on and credits pay this route (it signs in by email
+  // and pays from card credits), else the hosted connector.
+  const connectUrl = `${baseUrl}${creditsPay && creditsConnectorOn() ? CREDITS_CONNECTOR_PATH : "/mcp"}`;
+  // It opens the first section, the MCP client's call to this tool under it.
+  const connectHtml = `<h2 class="tp-h2 tp-connect">In your AI app</h2>
+  ${codeBlock(connectUrl, { name: "the connector address", style: "max-width:560px" })}
+  ${codeBlock(`catalog.call ${mcpArgs}`, { name: "the MCP call" })}
+  <p class="tp-sub">${mcpNote}</p>`;
   // The lead is the first sentence, cut to the words the badge and the meta
-  // row leave; a cut sentence is given whole under Details.
+  // row leave; a cut sentence is given whole under Details. The connector
+  // address is the first section, so it counts in the body, not the lead.
   const leadRoom = Math.max(8, TOOL_LEAD_MAX_WORDS - proseWordCount(badgeHtml) - proseWordCount(metaHtml));
   const leadShown = cutWords(leadFull, leadRoom);
   const leadCut = leadShown !== leadFull.trim().split(/\s+/).join(" ");
@@ -823,6 +837,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   ${badgeHtml}
   <p class="tp-lead">${e(leadShown)}</p>
   ${metaHtml}
+  ${connectHtml}
+  ${FOLD_MARKER}
 
   ${aboutHtml}
 
@@ -856,10 +872,6 @@ await fetch("${powSnippetRequest(baseUrl, tool).url}", { method: "${tool.method}
     ? `<p class="tp-sub">A 200 carries ${binaryPhrase}: the file itself.</p>`
     : `${codeBlock(JSON.stringify(example ?? {}, null, 2), { name: "the response" })}${captured ? `\n  <p class="tp-sub tp-captured">${e(captureNote(captured))}</p>` : ""}`}
   ${respRows ? `<div class="tp-tw"><table class="tp-table"><tr><th>Field</th><th>Type</th><th>Always present</th><th>In the example</th></tr>${respRows}</table></div>` : ""}
-
-  <h2 class="tp-h2">From an MCP client</h2>
-  ${codeBlock(`catalog.call ${mcpArgs}`, { name: "the MCP call" })}
-  <p class="tp-sub">${mcpNote}</p>
 
   <h2 class="tp-h2">Errors and behavior</h2>
   <ul class="tp-facts">${facts.map((f) => `<li>${f}</li>`).join("\n")}</ul>

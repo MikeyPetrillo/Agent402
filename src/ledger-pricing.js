@@ -18,6 +18,7 @@ import { reportLadderProse } from "./report-tiers.js";
 import { meteredTimeoutSentence } from "./metered-lead.js";
 import { creditsKeyQualifier, creditsSalesEnabled } from "./credits-sales.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
+import { leadForSurface, FOLD_MARKER } from "./positioning.js";
 const MONITOR_MONTHLY = reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "see /monitors";
 
 const priceNum = (t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, ""));
@@ -35,7 +36,7 @@ function priceLabel(tools, pred) {
   return lo === hi ? fmtUsd(lo) : `from ${fmtUsd(lo)}`;
 }
 
-export function ledgerPricingPage(baseUrl, catalog) {
+export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnabled() } = {}) {
   const tools = toolList(catalog);
   const totalCount = tools.length;
   // The paid plan's floor, read from the catalog like every row below.
@@ -49,9 +50,13 @@ export function ledgerPricingPage(baseUrl, catalog) {
   // wires is on; null, and the page names no Lightning option, while all are off.
   const lightning = lightningListing();
 
+  // The lead's third sentence (src/positioning.js): card only while credits are
+  // on sale, "by card" linked to /credits.
+  const payHtml = esc(leadForSurface({ cards: credits }).pay).replace("by card", '<a id="pricing-card-path" href="/credits" style="color:var(--ink);">by card</a>');
+
   const canonical = baseUrl + "/pricing";
   const title = `Pricing - x402 pay-per-call, ${fmtNum(totalCount)} tools | Agent402`;
-  const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over x402 or MPP. No signup${creditsSalesEnabled() ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, all ${fmtNum(totalCount)} tools from ${floor}.`;
+  const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over x402 or MPP. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, all ${fmtNum(totalCount)} tools from ${floor}.`;
 
   // -- feature-list helpers --------------------------------------------------
   const check = (text) =>
@@ -113,8 +118,9 @@ export function ledgerPricingPage(baseUrl, catalog) {
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 30px;">
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:14px;">$ GET /pricing</div>
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;">Pricing</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;">Pay in compute with a proof-of-work puzzle, or settle micro-amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>. No minimum; card welcome at <a href="/reports" style="color:var(--ink);">/reports</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}. The wallet is the identity.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;">${payHtml} A wallet settles micro-amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>, and the free tools take a proof-of-work puzzle instead. No minimum; ${credits ? "" : "card welcome at "}<a href="/reports" style="color:var(--ink);">${credits ? "finished reports by card" : "/reports"}</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}.</p>
   </section>
+  ${FOLD_MARKER}
 
   <!-- TWO PLANS -->
   <section data-reveal-eager style="max-width:1180px;margin:0 auto;padding:0 30px;">
@@ -175,7 +181,7 @@ export function ledgerPricingPage(baseUrl, catalog) {
       ${gatewayRows.map((r, i) => receiptRow(r[0], r[1], i === gatewayRows.length - 1)).join("\n      ")}
     </div>
     <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:12px;">full wire format: <a href="/docs#gateway" style="color:var(--faint);">/docs</a></div>
-    <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:8px 0 0;">A credits key${creditsKeyQualifier()} also works as the API key.${creditsSalesEnabled() ? ' <a id="pricing-credits" href="/credits" style="color:var(--ink);">Prepaid credits, bought by card</a> pay this gateway and most paid tools with no wallet.' : ""}</p>
+    <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:8px 0 0;">A credits key${creditsKeyQualifier()} also works as the API key.${credits ? ' <a id="pricing-credits" href="/credits" style="color:var(--ink);">Prepaid credits, bought by card</a> pay this gateway and most paid tools with no wallet.' : ""}</p>
   </section>
 
   <!-- The volume path: an x402 exact payment is one authorization signed and

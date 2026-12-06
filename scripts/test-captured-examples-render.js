@@ -68,7 +68,7 @@ const spec = await (await fetch(`${base}/openapi.json`)).json();
   ok(html.includes("captured-render-test"), "tool page: the captured example renders under Example response");
   ok(html.includes("This example is a real paid answer captured on 2026-10-12."), "tool page: it says real paid answer and the date");
   ok(html.includes("The answer is model-generated, so a call with the same input varies."), "tool page: it says model-generated and varies for a model-backed capture");
-  ok(!/—/.test(html.slice(html.indexOf("Example response"), html.indexOf("From an MCP client"))), "tool page: the example block carries no em dash");
+  ok(!/—/.test(html.slice(html.indexOf("Example response"), html.indexOf("Errors and behavior"))), "tool page: the example block carries no em dash");
 }
 {
   const html = await (await fetch(`${base}/tools/${HAND.slug}`)).text();

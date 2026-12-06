@@ -66,7 +66,8 @@ async function read(B) {
 }
 
 // The hero's action row: its one primary button and any link beside it.
-const heroActions = (html) => (html.match(/<div class="ml-hero-ctas"[^>]*>([\s\S]*?)<\/div>/) || [])[1] || "";
+// The home hero's pay doors (src/ledger-home.js): the card door only while credits are on sale.
+const heroActions = (html) => { const s = String(html); const a = s.indexOf('<div class="hm-paydoors"'); return a < 0 ? "" : s.slice(a, s.indexOf("</header>", a)); };
 const CREDITS_URL = `${BASE_URL}/credits`;
 
 let srv = null;
@@ -79,7 +80,7 @@ try {
     srv = await boot(sales, cap);
     const r = await read(srv.url);
     const hero = heroActions(r.home);
-    ok(hero.includes('class="btn btn-primary" href="/start"'), `${tag}: control: the hero's primary action is read (${hero.length} chars)`);
+    ok(hero.includes('href="/start">Add to your agent</a>'), `${tag}: control: the hero's wallet door is read (${hero.length} chars)`);
     if (r.unpaid.status !== 402) console.error(srv.log().split("\n").slice(-20).join("\n"));
     ok(r.unpaid.status === 402 && r.scoped.status === 402 && r.unpaid.body.x402Version === 2, `${tag}: control: both routes answer the mirrored 402 (${r.unpaid.status}, ${r.scoped.status})`);
     ok(/paid tools?|x402/.test(r.paidAccess), `${tag}: control: server.describe answers paidAccess`);
@@ -89,9 +90,9 @@ try {
     const eyebrow = (r.credits.match(/<div class="eyebrow">([^<]*)<\/div>/) || [])[1];
     ok(eyebrow === (sales ? "Prepaid credits · no wallet" : "Prepaid credits · issued keys"), `${tag}: the /credits eyebrow reads ${JSON.stringify(eyebrow)}`);
     if (sales) {
-      const link = (hero.match(/<a id="hm-card-path" href="\/credits"[^>]*>([^<]*)<\/a>/) || [])[1];
-      ok(link === "Prepaid credits by card", `${tag}: the home hero links /credits beside its primary action (${link})`);
-      ok((hero.match(/class="btn/g) || []).length === 2 && /class="btn btn-secondary" id="hm-new-here"/.test(hero) && !/class="btn[^"]*"[^>]*href="\/credits"/.test(hero), `${tag}: the hero's buttons are Add to your agent and New here; the credits path is a text link`);
+      const link = (hero.match(/<a class="btn btn-primary" id="hm-card-path" href="\/credits"[^>]*>([^<]*)<\/a>/) || [])[1];
+      ok(link === "Buy credits", `${tag}: the home hero's card door links /credits as its primary action (${link})`);
+      ok((hero.match(/class="btn/g) || []).length === 2 && /class="btn btn-secondary" href="\/start">Add to your agent</.test(hero) && hero.indexOf('id="hm-pay-card"') < hero.indexOf('id="hm-pay-wallet"'), `${tag}: the hero's buttons are Buy credits in the card door, then Add to your agent in the wallet door`);
       ok(/<a id="pricing-credits" href="\/credits"[^>]*>Prepaid credits, bought by card<\/a>/.test(r.pricing), `${tag}: /pricing links /credits from its credits line`);
       ok(/pay per call over x402, MPP or <a id="docs-credits" href="\/credits"[^>]*>card credits<\/a>\./.test(r.docs), `${tag}: the /docs lead names card credits, linking /credits`);
       const card = r.unpaid.body.cardCredits;
