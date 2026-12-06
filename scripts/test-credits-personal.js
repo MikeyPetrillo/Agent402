@@ -413,6 +413,25 @@ personal(true);
     const ncr = await nct(rows, { billingForKey: () => ({ country: "US", state: "NC", postal: "27601" }), billingForPayment: async () => null });
     ok(Math.abs((ncr.months["2027-02"]?.grossReceiptsUsd || 0) - PACK_USD) < 1e-9, `the North Carolina report counts only the untaxed credits' calls (${ncr.months["2027-02"]?.grossReceiptsUsd})`);
   }
+  // A wholly taxed key written before taxedMicro was kept: an untaxed top-up
+  // starts the taxed share at what was left on it.
+  {
+    const L = await cr.claim(at("cs_all_leg", { country: "DE", card: "DE", address: { country: "DE", postal_code: "10115" }, extra: { automatic_tax: { enabled: true, status: "complete" }, total_details: { amount_tax: 80 } } }));
+    const { readdirSync, readFileSync: rfs, writeFileSync: wfs } = await import("node:fs");
+    const dir = join(TMP, "credits");
+    const file = readdirSync(dir).map((f) => join(dir, f)).find((f) => /\/k_[0-9a-f]+\.json$/.test(f) && JSON.parse(rfs(f, "utf8")).keyId === L.keyId);
+    const legacy = JSON.parse(rfs(file, "utf8"));
+    ok(legacy.taxAtSale === true && legacy.taxedMicro === CENTS * 10_000, "setup: a new taxed key keeps its taxed share");
+    delete legacy.taxedMicro;
+    wfs(file, JSON.stringify(legacy));
+    const cr2 = createCredits({ stripe, baseUrl: B, storeDir: dir, log: () => {}, onDebit: (d) => debits.push(d), recordSanctions: async () => ({ id: 1 }) });
+    const LT = await cr2.claim(paid("cs_all_legtop", { card: "DE", country: "DE", email: "cs_all_leg@x.com", meta: { credits_topup: L.keyId, credits_account: "cs_all_leg@x.com", credits_where: "DE" } }));
+    ok(LT.status === "topped_up", `setup: the legacy key is topped up untaxed (${LT.status})`);
+    const d0 = debits.length;
+    const a1 = cr2.authorize(L.key, 2 * PACK_USD); await cr2.settle(a1.hash, a1.heldMicro, "tts");
+    const ds = debits.slice(d0);
+    ok(usd(ds.filter((d) => d.taxStatus === "collected")) === PACK_USD && usd(ds.filter((d) => d.taxStatus !== "collected")) === PACK_USD, `a legacy taxed key topped up untaxed books its taxed pack collected once and the top-up at use (${JSON.stringify(ds.map((d) => [d.priceUsd, d.taxStatus]))})`);
+  }
   // The reports never count tax collected at sale again.
   const { vatReport } = await import("../src/vat-report.js");
   const { ncTaxReport } = await import("../src/nc-sales-tax.js");
