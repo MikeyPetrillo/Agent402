@@ -44,10 +44,9 @@
 //   wallet-digest.json         subs[*].email (leftover)    -> record deleted
 //   stripe-subscriptions.json  {subId: rec.email}          -> email nulled, record kept (billing history)
 //   mpp-subscriptions.json     {mpp_*: rec.email}          -> email nulled, record kept (billing history)
-//   credits k_<hash>           rec.email (card credit key) -> email nulled, balance kept
-//   human-checkout _failures   sha256(email) prefix key    -> key deleted
+//   credits k_<hash>           rec.email (card credit key) -> email and digests removed, balance kept
+//   human-checkout _failures   email digest keys (both)    -> keys deleted
 //   monitor-runs.json, human-checkout sessions, credits _sessions: store no email
-import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -144,6 +143,9 @@ const deleteWhere = (field) => (b) => {
   return ids.length;
 };
 const nullEmail = (rec, at) => { rec.email = null; rec.erasedAt = at; rec.updatedAt = at; };
+// A credits key record also loses the buyer digests that stand for the
+// address and the card (src/credits.js BUYER DIGESTS); the balance is kept.
+const eraseCreditRec = (rec, at) => { nullEmail(rec, at); for (const k of ["emailKey", "emailDigest", "cardDigest", "cardFingerprint"]) delete rec[k]; };
 const nullEmails = (b) => {
   const at = new Date().toISOString();
   let n = 0;
@@ -172,7 +174,7 @@ await step("credits", async () => {
         const r = await c.query(`SELECT body FROM ${T} WHERE collection = 'credits' AND id = $1 FOR UPDATE`, [id]);
         const rec = r.rows[0]?.body;
         if (!isObj(rec) || !matches(rec.email)) return null;
-        nullEmail(rec, new Date().toISOString());
+        eraseCreditRec(rec, new Date().toISOString());
         await c.query(`UPDATE ${T} SET body = $2::jsonb, updated_at = now() WHERE collection = 'credits' AND id = $1`, [id, JSON.stringify(rec)]);
         return rec;
       });
@@ -186,30 +188,36 @@ await step("credits", async () => {
       const rec = readJson(join(dir, f));
       if (!isObj(rec) || !matches(rec.email)) continue;
       n++;
-      if (!dry) { nullEmail(rec, new Date().toISOString()); writeJson(join(dir, f), rec); }
+      if (!dry) { eraseCreditRec(rec, new Date().toISOString()); writeJson(join(dir, f), rec); }
     }
   }
   say("credits", n, "key record", "had the address removed (balance kept)", "stripped of the address");
 });
 
-// Card-checkout failure counter: keyed by a hash prefix of the address (the
-// same derivation as failKeyOf in src/human-checkout.js).
+// Card-checkout failure counter: keyed by a digest of the address, the keyed
+// one (with STRIPE_SECRET_KEY set, the server's key) and the unkeyed one an
+// older build wrote (reportFailureKeys in src/human-checkout.js).
 await step("human-checkout/_failures", async () => {
-  const key = createHash("sha256").update(email).digest("hex").slice(0, 24);
+  const { reportFailureKeys } = await import("../src/human-checkout.js");
+  const { accountSecretFrom } = await import("../src/credits-account.js");
+  const fk = reportFailureKeys(email, accountSecretFrom(process.env.STRIPE_SECRET_KEY));
+  const keys = [...new Set([fk.key, fk.legacy].filter(Boolean))];
   let n = 0;
-  if (PG) {
-    const T = `${sdb.stateDbSchema()}.records`;
-    const r = dry
-      ? await sdb.stateQuery(`SELECT 1 FROM ${T} WHERE collection = 'human-checkout' AND id = '_failures' AND body ? $1`, [key])
-      : await sdb.stateQuery(`UPDATE ${T} SET body = body - $1::text, updated_at = now() WHERE collection = 'human-checkout' AND id = '_failures' AND body ? $1 RETURNING body`, [key]);
-    n = r.rowCount;
-    const p = join(ROOT, "human-checkout", "_failures.json");
-    if (!dry && n && FILES && existsSync(p)) writeJson(p, r.rows[0].body);
-  } else {
-    const p = join(ROOT, "human-checkout", "_failures.json");
-    const idx = readJson(p);
-    if (!isObj(idx)) return report.push("human-checkout/_failures: absent");
-    if (Object.hasOwn(idx, key)) { n = 1; if (!dry) { delete idx[key]; writeJson(p, idx); } }
+  for (const key of keys) {
+    if (PG) {
+      const T = `${sdb.stateDbSchema()}.records`;
+      const r = dry
+        ? await sdb.stateQuery(`SELECT 1 FROM ${T} WHERE collection = 'human-checkout' AND id = '_failures' AND body ? $1`, [key])
+        : await sdb.stateQuery(`UPDATE ${T} SET body = body - $1::text, updated_at = now() WHERE collection = 'human-checkout' AND id = '_failures' AND body ? $1 RETURNING body`, [key]);
+      n += r.rowCount;
+      const p = join(ROOT, "human-checkout", "_failures.json");
+      if (!dry && r.rowCount && FILES && existsSync(p)) writeJson(p, r.rows[0].body);
+    } else {
+      const p = join(ROOT, "human-checkout", "_failures.json");
+      const idx = readJson(p);
+      if (!isObj(idx)) return report.push("human-checkout/_failures: absent");
+      if (Object.hasOwn(idx, key)) { n++; if (!dry) { delete idx[key]; writeJson(p, idx); } }
+    }
   }
   say("human-checkout/_failures", n, "failure counter", "deleted");
 });

@@ -632,24 +632,29 @@ try {
     const st = await L.status();
     ok(st.keys >= 43 && st.rows.every((r) => !("history" in r)), `pg: the operator status still walks every key (${st.keys})`);
 
-    // ONE NORMALIZED EMAIL FIELD. The email a key is found by is normalized
-    // once, in JS (emailKeyOf), stored on the row (`emailKey`) and compared
-    // as stored: Postgres lower() follows the database's locale and lowers
-    // "İ" differently from JS, so a non-ASCII email was not found.
+    // ONE NORMALIZED EMAIL. The email a key is found by is normalized once,
+    // in JS (emailKeyOf), and the row keeps a keyed digest of it
+    // (`emailDigest`, never the normalized address): Postgres lower() follows
+    // the database's locale and lowers "İ" differently from JS, so a
+    // non-ASCII email was not found by lower().
     ok(emailKeyOf(" İpek@X.COM ") === "i̇pek@x.com" && emailKeyOf("") === null && emailKeyOf(null) === null, `emailKeyOf trims and lowers once, in JS (${JSON.stringify(emailKeyOf(" İpek@X.COM "))})`);
     sessions.cs_tr = { id: "cs_tr", mode: "payment", payment_status: "paid", payment_intent: "pi_tr", customer_details: { email: "İpek@X.com" }, metadata: { credits_pack: "credits-20" } };
     const tr = await L.claim("cs_tr");
     const trRow = await rowRec(hashKey(tr.key));
-    ok(tr.status === "minted" && trRow?.emailKey === "i̇pek@x.com" && trRow.email === "İpek@X.com", `pg: a minted key's row keeps the email as given and its normalized key (${JSON.stringify(trRow?.emailKey)})`);
+    ok(tr.status === "minted" && !("emailKey" in trRow) && /^[0-9a-f]{32}$/.test(String(trRow?.emailDigest)) && !JSON.stringify(trRow).includes("i̇pek@x.com") && trRow.email === "İpek@X.com", `pg: a minted key's row keeps the email as given (for its receipts) and a keyed digest of the normalized email, never the normalized email (${JSON.stringify(trRow?.emailDigest)})`);
     const trFound = await L.balancesForEmail("İPEK@x.com");
     ok(trFound.map((b) => b.keyId).join() === tr.keyId && (await L.historyFor(tr.keyId, "i̇pek@X.com"))?.keyId === tr.keyId, `pg: a non-ASCII email finds its balance whatever the database's locale (${trFound.map((b) => b.keyId).join() || "none"})`);
-    // A row written before the field (an older build) is given it at the next load, computed in JS.
-    await put("lkd".padEnd(64, "d"), rec("aaaaaaaaaaa4", "Ünïcode@Example.com"));
-    ok(!("emailKey" in (await rowRec("lkd".padEnd(64, "d")))), "a row an older build wrote has no normalized email");
+    // A row an older build wrote (the normalized email in `emailKey`, the raw
+    // card fingerprint) is found by that older form until the next load
+    // rewrites it with digests, computed in JS.
+    await put("lkd".padEnd(64, "d"), rec("aaaaaaaaaaa4", "Ünïcode@Example.com", { emailKey: "ünïcode@example.com", cardFingerprint: "fp_older_build" }));
+    ok(!("emailDigest" in (await rowRec("lkd".padEnd(64, "d")))), "a row an older build wrote has no digest");
+    ok((await L.balancesForEmail("ÜNÏCODE@example.com")).map((b) => b.keyId).join() === "aaaaaaaaaaa4", "pg: before it is rewritten, the older row is still found by its normalized email");
     const L2 = createCredits({ stripe, baseUrl: "https://agent402.tools", storeDir: DIR, log: quiet });
     await L2.ready();
-    ok((await rowRec("lkd".padEnd(64, "d")))?.emailKey === "ünïcode@example.com" && (await rowRec("lka".padEnd(64, "a")))?.emailKey === "mixed@example.com", "pg: the next load gives every older row its normalized email");
-    ok((await L2.balancesForEmail("ÜNÏCODE@example.com")).map((b) => b.keyId).join() === "aaaaaaaaaaa4", "pg: and it is found by it");
+    const lkd = await rowRec("lkd".padEnd(64, "d")), lka = await rowRec("lka".padEnd(64, "a"));
+    ok(/^[0-9a-f]{32}$/.test(String(lkd?.emailDigest)) && !("emailKey" in lkd) && /^[0-9a-f]{32}$/.test(String(lkd.cardDigest)) && !("cardFingerprint" in lkd) && !JSON.stringify(lkd).includes("fp_older_build") && /^[0-9a-f]{32}$/.test(String(lka?.emailDigest)) && lkd.balanceMicro === 5_000_000, "pg: the next load rewrites every older row with keyed digests (no normalized email, no raw fingerprint; the balance untouched)");
+    ok((await L2.balancesForEmail("ÜNÏCODE@example.com")).map((b) => b.keyId).join() === "aaaaaaaaaaa4", "pg: and it is found by its digest");
 
     // EXPRESSION INDEXES, built CONCURRENTLY outside any transaction and
     // outside the boot's schema lock, once; an index a failed build left
@@ -663,13 +668,14 @@ try {
     const built = await ensureCreditsIndexes({ log: quiet });
     const after = await idx();
     ok(built.ran === true && CREDITS_INDEXES.every((x) => after[x.name] === true), `the build leaves every credits index valid (${JSON.stringify(after)})`);
-    ok(built.result?.built?.length === 2 && built.result?.rebuilt?.join() === CREDITS_INDEXES[1].name, `the invalid one was dropped and built again (${JSON.stringify(built.result)})`);
+    ok(built.result?.built?.length === CREDITS_INDEXES.length && built.result?.rebuilt?.join() === CREDITS_INDEXES[1].name, `the invalid one was dropped and built again (${JSON.stringify(built.result)})`);
     const again = await ensureCreditsIndexes({ log: quiet });
     ok(again.ran === true && again.result?.built?.length === 0, `a second run builds nothing (${JSON.stringify(again.result)})`);
     const plan = async (sql, params) => (await sdb.withStateTx(async (c) => { await c.query("SET LOCAL enable_seqscan = off"); return (await c.query(`EXPLAIN ${sql}`, params)).rows.map((r) => r["QUERY PLAN"]).join("\n"); }));
     const emailPlan = await plan(CREDITS_LOOKUP_SQL.email(`${schemaName}.records`), ["mixed@example.com"]);
+    const digestPlan = await plan(CREDITS_LOOKUP_SQL.emailDigest(`${schemaName}.records`), ["0".repeat(32)]);
     const keyPlan = await plan(CREDITS_LOOKUP_SQL.keyId(`${schemaName}.records`), ["aaaaaaaaaaa1"]);
-    ok(emailPlan.includes(CREDITS_INDEXES[0].name) && keyPlan.includes(CREDITS_INDEXES[1].name), `the balance page's two lookups can use their indexes (${emailPlan.split("\n")[0]} | ${keyPlan.split("\n")[0]})`);
+    ok(/Index Cond/.test(digestPlan) && digestPlan.includes(CREDITS_INDEXES[2].name) && emailPlan.includes(CREDITS_INDEXES[0].name) && keyPlan.includes(CREDITS_INDEXES[1].name), `the balance page's lookups can use their indexes (${digestPlan.split("\n")[0]} | ${emailPlan.split("\n")[0]} | ${keyPlan.split("\n")[0]})`);
     ok((await L2.balancesForEmail("mixed@example.com")).length === 2 && (await L2.historyFor("aaaaaaaaaaa1", "mixed@example.com"))?.keyId === "aaaaaaaaaaa1", "the lookups answer the same with the indexes in place");
   }
 } finally {

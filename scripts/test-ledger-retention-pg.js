@@ -102,6 +102,38 @@ try {
   ok(!left.includes("old-remitted") && left.includes("new-remitted"), "a remitted row is removed five years after its remit, not before");
   const evRows = (await sdb.stateQuery(`SELECT id FROM ${sdb.stateDbSchema()}.records WHERE collection = $1`, [sanc.SANCTIONS_EVENTS_COLLECTION])).rows.map((r) => r.id);
   ok(evRows.includes(unfiled.id) && !evRows.includes(filed.id), "an unfiled reportable sanctions event is kept past ten years; a filed one is removed");
+
+  // Purchase records on the database: a credits key's record reduced past
+  // three years and deleted past seven under its row lock, one with a balance
+  // untouched; a card report's record deleted past seven years with its public
+  // entry, one whose refund is owed kept. The pass applies them in a dry run.
+  {
+    const { createCredits, hashKey } = await import("../src/credits.js");
+    const { createHumanCheckout, readPublicReport } = await import("../src/human-checkout.js");
+    const RT = `${sdb.stateDbSchema()}.records`;
+    const put = (coll, id, body) => sdb.stateQuery(`INSERT INTO ${RT} (collection, id, body) VALUES ($1, $2, $3::jsonb)`, [coll, id, JSON.stringify(body)]);
+    const get = async (coll, id) => (await sdb.stateQuery(`SELECT body FROM ${RT} WHERE collection = $1 AND id = $2`, [coll, id])).rows[0]?.body ?? null;
+    const cr = createCredits({ stripe: {}, baseUrl: "https://agent402.tools", storeDir: mkdtempSync(join(tmpdir(), "retention-pg-credits-")), log: () => {} });
+    await cr.ready();
+    const at = (ms) => new Date(ms).toISOString();
+    const keyRec = (keyId, last, extra = {}) => ({ keyId, email: `${keyId}@buyer.example`, emailDigest: "d".repeat(32), cardDigest: "c".repeat(32), customer: "cus_pg", balanceMicro: 0, heldMicro: 0, loadedMicro: 5_000_000, spentMicro: 5_000_000, calls: 2, createdAt: at(last), lastUsedAt: at(last), billing: { country: "US", state: "NC", postal: "27601" }, history: [{ t: last, k: "charge", slug: "whois", m: 1 }], ...extra });
+    await put("credits", `k_${hashKey("pg-spent")}`, keyRec("pgspent00001", now - 4 * YEAR));
+    await put("credits", `k_${hashKey("pg-balance")}`, keyRec("pgbalance001", now - 4 * YEAR, { balanceMicro: 1_000_000 }));
+    await put("credits", `k_${hashKey("pg-stub")}`, { keyId: "pgstub000001", lastActivityAt: at(old), reducedAt: at(now - 3 * YEAR), balanceMicro: 0, heldMicro: 0, loadedMicro: 1, spentMicro: 1, calls: 1 });
+    const hc = createHumanCheckout({ stripe: {}, generate: async () => ({ report: "x" }), baseUrl: "https://agent402.tools", storeDir: mkdtempSync(join(tmpdir(), "retention-pg-hc-")), onSale: () => {}, log: () => {}, indexDelayMs: 3_600_000 });
+    await hc.ready();
+    await put("human-checkout", "cs_pgold", { status: "done", report: "# r", at: at(old), public: true, publicId: "rp_pgpgpgpgpgpg" });
+    await put("human-checkout", "cs_pgowed", { status: "error", refundOwed: true, at: at(old) });
+    await put("human-checkout", "cs_pgnew", { status: "done", report: "# r", at: at(recent) });
+    await sdb.stateQuery(`INSERT INTO ${RT} (collection, id, body) VALUES ('human-checkout', '_public', $1::jsonb) ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body`, [JSON.stringify({ rp_pgpgpgpgpgpg: "cs_pgold" })]);
+    const out = await R.runLedgerRetention({ env: {}, log: () => {}, stores: () => ({ credits: cr, reports: hc }) });
+    const ck = out.parts.creditKeys, rp = out.parts.cardReports;
+    ok(ck?.reduced === 1 && ck?.removed === 1 && rp?.removed === 1, `pg: a dry run of the money records still applies the purchase records' retention (${JSON.stringify({ ck, rp })})`);
+    const spent = await get("credits", `k_${hashKey("pg-spent")}`);
+    ok(spent && spent.reducedAt && spent.loadedMicro === 5_000_000 && spent.billing?.state === "NC" && !/buyer\.example|emailDigest|cardDigest|cus_pg|27601|history/.test(JSON.stringify(spent)), `pg: the spent key's record is reduced to its amounts, dates, location and tax status (${JSON.stringify(spent)})`);
+    ok((await get("credits", `k_${hashKey("pg-stub")}`)) === null && (await get("credits", `k_${hashKey("pg-balance")}`))?.email, "pg: a reduced record past seven years is deleted; a key with a balance is untouched");
+    ok((await get("human-checkout", "cs_pgold")) === null && (await get("human-checkout", "cs_pgowed")) && (await get("human-checkout", "cs_pgnew")) && !("rp_pgpgpgpgpgpg" in ((await get("human-checkout", "_public")) || {})) && readPublicReport("rp_pgpgpgpgpgpg") === null, "pg: an old report record and its public entry are deleted; one owed and a recent one are kept");
+  }
   exit = fail ? 1 : 0;
 } catch (e) {
   console.error(`FAIL - threw: ${e?.stack || e}`);

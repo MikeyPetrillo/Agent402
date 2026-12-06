@@ -9,6 +9,12 @@
 //   - payment refusal records: 90 days (src/payment-refusals.js). Not a money
 //     record: this part always deletes, whatever LEDGER_RETENTION says,
 //     because 90 days is the period /privacy states.
+//   - prepaid credits key records (src/credits.js RETENTION): reduced 3 years
+//     after a key's last activity, the reduced record deleted at 7 (never
+//     with money on it), and card report purchase records
+//     (src/human-checkout.js): deleted 7 years after the purchase (never one
+//     whose refund is owed). Like the refusal records, these parts always
+//     apply, whatever LEDGER_RETENTION says: /privacy states the periods.
 //
 // DRY RUN BY DEFAULT. A daily pass under the lease `ledger-retention` counts
 // what is past its period and logs the counts; it deletes only while
@@ -48,13 +54,25 @@ export function ledgerRetentionStatus() { return last ? { ...last } : { ran: fal
  * One pass. `deps` are the three prune functions (tests pass stubs). Never
  * throws: a part that fails is reported with its error and the rest run.
  */
-export async function runLedgerRetention({ now = Date.now(), env = process.env, deps = null, log = console.log } = {}) {
+// The parts that always apply (the periods /privacy states), whatever LEDGER_RETENTION says.
+export const ALWAYS_APPLIED_PARTS = Object.freeze(["refusals", "creditKeys", "cardReports"]);
+/** The purchase-record parts, from the stores the server made (either may be null). */
+export function purchaseRecordDeps(stores) {
+  const of = () => (typeof stores === "function" ? stores() || {} : {});
+  return {
+    creditKeys: async (o) => { const s = of().credits; return s?.pruneRetention ? s.pruneRetention(o) : { due: 0, removed: 0, skipped: "store off" }; },
+    cardReports: async (o) => { const s = of().reports; return s?.pruneRetention ? s.pruneRetention(o) : { due: 0, removed: 0, skipped: "store off" }; },
+  };
+}
+
+export async function runLedgerRetention({ now = Date.now(), env = process.env, deps = null, stores = null, log = console.log } = {}) {
   const s = retentionSettings(env);
   const d = deps || {
     sales: async (cut, o) => (await import("./sales-ledger.js")).pruneSalesBefore(cut, o),
     refunds: async (cut, o) => (await import("./refund-ledger.js")).pruneResolvedRefundsBefore(cut, o),
     sanctions: async (o) => (await import("./sanctions-events.js")).pruneSanctionsEvents(o),
     refusals: async (o) => (await import("./payment-refusals.js")).prunePaymentRefusals(o),
+    ...purchaseRecordDeps(stores),
   };
   const out = { ran: true, at: new Date(now).toISOString(), apply: s.apply, salesYears: s.salesYears, refundYears: s.refundYears, parts: {} };
   const part = async (name, fn) => {
@@ -66,16 +84,16 @@ export async function runLedgerRetention({ now = Date.now(), env = process.env, 
     await part("refunds", () => d.refunds(yearsBefore(now, s.refundYears), { apply: s.apply, remittedBefore: yearsBefore(now, REMITTED_RETENTION_YEARS) }));
     await part("sanctions", () => d.sanctions({ apply: s.apply, now }));
   }
-  if (typeof d.refusals === "function") await part("refusals", () => d.refusals({ apply: true, now }));
-  const line = Object.entries(out.parts).map(([k, v]) => (v.error ? `${k} error (${v.error})` : `${k} ${v.due} past retention${s.apply || k === "refusals" ? `, ${v.removed} removed` : ""}`)).join("; ");
+  for (const k of ALWAYS_APPLIED_PARTS) if (typeof d[k] === "function") await part(k, () => d[k]({ apply: true, now }));
+  const line = Object.entries(out.parts).map(([k, v]) => (v.error ? `${k} error (${v.error})` : `${k} ${v.due} past retention${s.apply || ALWAYS_APPLIED_PARTS.includes(k) ? `${v.reduced ? `, ${v.reduced} reduced` : ""}, ${v.removed} removed` : ""}`)).join("; ");
   log(`[ledger-retention] ${s.off ? "money records off (LEDGER_RETENTION=off)" : s.apply ? "applied" : "dry run (LEDGER_RETENTION=apply deletes)"}: ${line}`);
   last = out;
   return out;
 }
 
 /** The daily pass under its lease; returns a stop function. */
-export function startLedgerRetention({ firstMs = 10 * 60_000, everyMs = DAY_MS, log = console.log } = {}) {
-  const tick = leased("ledger-retention", { ttlMs: 10 * 60_000, log: console.warn }, () => runLedgerRetention({ log }));
+export function startLedgerRetention({ firstMs = 10 * 60_000, everyMs = DAY_MS, stores = null, log = console.log } = {}) {
+  const tick = leased("ledger-retention", { ttlMs: 10 * 60_000, log: console.warn }, () => runLedgerRetention({ stores, log }));
   const run = contained("ledger-retention", () => Promise.resolve().then(tick).catch((e) => log(`[ledger-retention] pass failed: ${String(e?.message || e).slice(0, 160)}`)));
   const first = setTimeout(run, firstMs); first.unref?.();
   const timer = setInterval(run, everyMs); timer.unref?.();

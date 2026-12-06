@@ -3425,8 +3425,10 @@ startSanctionsJournalReplay();
 // Money records past their retention period (src/ledger-retention.js): sales
 // and resolved refunds at 7 years, sanctions events at 10. A daily leased pass,
 // a dry run unless LEDGER_RETENTION=apply. LEDGER_RETENTION=off skips the money
-// records only: refusal records are removed at 90 days whatever it says.
-startLedgerRetention();
+// records only: refusal records are removed at 90 days whatever it says, and
+// so are credits key records and card report records past the periods
+// /privacy states (the stores are read when the pass runs).
+startLedgerRetention({ stores: () => ({ credits: _credits, reports: _humanCheckout }) });
 // A credits key in a URL is refused before anything reads or records the URL
 // (src/credits-key-url.js).
 app.use(refuseCreditsKeyInUrl());
@@ -6291,6 +6293,8 @@ if (humanCheckoutEnabled()) {
   try {
     _humanCheckout = createHumanCheckout({
       stripe: newStripeClient(process.env.STRIPE_SECRET_KEY), generate: _humanGenerate, baseUrl: BASE_URL,
+      // A failed report is counted under a keyed digest of the buyer's email.
+      tagSecret: accountSecretFrom(process.env.STRIPE_SECRET_KEY),
       // Card sales land in the SAME sales ledger as x402 settlements (rail
       // "card", network "stripe", the PaymentIntent as tx) so /revenue and the
       // operator surfaces see the human front door.

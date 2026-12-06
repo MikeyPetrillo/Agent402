@@ -446,6 +446,10 @@ async function inParallel(jobs, pool = 48) { await Promise.all(Array.from({ leng
     const html = await (await h.post(s, { action: "code", code: h.sent.at(-1).code })).text();
     const a = await h.post({ ...s, csrf: (/name="csrf" value="([^"]+)"/.exec(html) || [])[1] }, { action: "approve", keyId: "abcdef123456", capUsd: "1" });
     ok(a.status === 303 && new URL(a.headers.get("location")).searchParams.get("code"), "setup: one app completes a sign-in");
+    // The grant names its owner by a keyed digest, never the address (/privacy).
+    const stored = Object.values(h.stores.grants.body.grants || {});
+    ok(stored.length === 1 && typeof stored[0].emailMac === "string" && stored[0].emailMac.length >= 40 && !("email" in stored[0]) && !JSON.stringify(h.stores.grants.body).includes("user@example.com"), "a new grant keeps a keyed digest of its owner's email, never the email");
+    ok((await h.oa.grantsForEmail("user@example.com")).length === 1 && (await h.oa.grantsForEmail("other@example.com")).length === 0, "and the balance page finds it for that email alone");
     h.clock.t += Math.max(L.unusedClientIdleMs, 3_600_000) + 60_000;
     await h.register("198.18.40.3");
     ok((await h.authorize("198.18.40.1", idle)).status === 400, "an app that never signed anyone in is gone after the idle period");

@@ -55,7 +55,7 @@ import { dataRoot } from "./data-root.js";
 import Stripe from "stripe";
 import { existsSync, unlinkSync, readdirSync, statSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { join, basename } from "node:path";
 import { sendReportReadyEmail } from "./email.js";
 import { stateDbEnabled, stateDbSchema, stateQuery, importOnce, imports, trackStoreReady, leased, stateStatementOutsideTx, withLease } from "./state-db.js";
@@ -309,6 +309,32 @@ function writeJsonAtomic(path, obj) {
   } catch { return false; }
 }
 
+// RETENTION. A card report's purchase record (the session id, the input, the
+// finished report and its signed receipt, or the error and its refund) is
+// deleted CARD_REPORT_RETENTION_YEARS after the purchase (its record's time),
+// the period /privacy states; a record whose refund is still owed is never
+// deleted. The daily pass is src/ledger-retention.js.
+export const CARD_REPORT_RETENTION_YEARS = 7;
+const reportRecordAt = (rec) => { const a = Date.parse(rec?.at); return Math.max(Number.isFinite(a) ? a : 0, Number(rec?.claimedAt) || 0); };
+const yearsBack = (t, years) => { const d = new Date(t); d.setUTCFullYear(d.getUTCFullYear() - years); return d.getTime(); };
+/** True when a report record is past its retention period at `t` (never one whose refund is owed). */
+export function reportRecordExpired(rec, t) {
+  if (!rec || (rec.status !== "done" && rec.status !== "error") || rec.refundOwed === true) return false;
+  const at = reportRecordAt(rec);
+  return at > 0 && at <= yearsBack(t, CARD_REPORT_RETENTION_YEARS);
+}
+
+/** The keys a buyer's failed reports are counted under: `key`, a keyed
+ *  digest of the email (HMAC under tagSecret; the unkeyed form without one),
+ *  and `legacy`, the unkeyed SHA-256 an older build wrote (read until it
+ *  leaves the window). scripts/erase-subject.js removes both. */
+export function reportFailureKeys(email, tagSecret = null) {
+  const e = String(email || "").trim().toLowerCase();
+  if (!e) return { key: null, legacy: null };
+  const legacy = createHash("sha256").update(e).digest("hex").slice(0, 24);
+  return { key: tagSecret ? `k_${createHmac("sha256", tagSecret).update(`report-failures|${e}`).digest("hex").slice(0, 32)}` : legacy, legacy };
+}
+
 // ---- state database: the records of this collection ----------------------
 const USE_PG = stateDbEnabled();
 const COLL = "human-checkout";
@@ -476,12 +502,12 @@ if (USE_PG) {
  * @param {()=>number} [deps.now]
  * @param {(s:string)=>void} [deps.log]
  */
-export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSale, signDelivery = null, onDelivered = null, onFailed = null, now = () => Date.now(), log = console.log, owedResolveTimeoutMs = OWED_RESOLVE_TIMEOUT_MS, owedResolveRetryMs = OWED_RESOLVE_RETRY_MS, owedListWaitMs = OWED_LIST_WAIT_MS, owedRetryWaitMs = OWED_RETRY_WAIT_MS, owedRetryAbandonMs = OWED_RETRY_ABANDON_MS, sessionReadWaitMs = SESSION_READ_WAIT_MS, sessionReadAbandonMs = SESSION_READ_ABANDON_MS, readbackCallTimeoutMs = READBACK_CALL_TIMEOUT_MS, indexDelayMs = 60_000 }) {
+export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSale, signDelivery = null, onDelivered = null, onFailed = null, now = () => Date.now(), log = console.log, owedResolveTimeoutMs = OWED_RESOLVE_TIMEOUT_MS, owedResolveRetryMs = OWED_RESOLVE_RETRY_MS, owedListWaitMs = OWED_LIST_WAIT_MS, owedRetryWaitMs = OWED_RETRY_WAIT_MS, owedRetryAbandonMs = OWED_RETRY_ABANDON_MS, sessionReadWaitMs = SESSION_READ_WAIT_MS, sessionReadAbandonMs = SESSION_READ_ABANDON_MS, readbackCallTimeoutMs = READBACK_CALL_TIMEOUT_MS, indexDelayMs = 60_000, tagSecret = null }) {
   const dir = storeDir || DEFAULT_DIR();
   try { ensurePrivateDir(dir); } catch { /* best-effort; writes will fail loudly below */ }
   const INFLIGHT = join(dir, "_inflight.json");   // sessionId -> claimedAt (ms)
   const ISSUES = join(dir, "_issues.json");       // sessionId -> { kind, at, ... } (owed refunds etc.)
-  const FAILURES = join(dir, "_failures.json");   // sha256(buyer email) prefix -> [failure ms] inside FAIL_WINDOW_MS
+  const FAILURES = join(dir, "_failures.json");   // keyed digest of the buyer's email -> [failure ms] inside FAIL_WINDOW_MS
   const recPath = (id) => join(dir, `${id}.json`); // id already validated by SESSION_RE
 
   const mem = new Map();            // sessionId -> terminal record (bounded cache; file backend only)
@@ -1073,10 +1099,14 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
     readbackTimer = null; readbackFirst = null;
   }
 
-  const failKeyOf = (session) => {
-    const e = String(session?.customer_details?.email || session?.customer_email || "").trim().toLowerCase();
-    return e ? createHash("sha256").update(e).digest("hex").slice(0, 24) : null;
-  };
+  // A buyer's failures are counted under a keyed digest of the email (HMAC
+  // under tagSecret), never the address. Counts an older build kept under
+  // the unkeyed SHA-256 of the address are still read (legacyFailKeyOf) until
+  // they leave the window, so a buyer's earlier failures count across the
+  // change; new ones are written under the keyed digest alone.
+  const buyerEmailOf = (session) => session?.customer_details?.email || session?.customer_email || "";
+  const legacyFailKeyOf = (session) => reportFailureKeys(buyerEmailOf(session), tagSecret).legacy;
+  const failKeyOf = (session) => reportFailureKeys(buyerEmailOf(session), tagSecret).key;
   const inWindow = (list) => (list || []).filter((t) => now() - Number(t) < FAIL_WINDOW_MS);
   const recentFailures = USE_PG
     ? async (k) => (k ? inWindow((await readIndex(FAILURES))[k]) : [])
@@ -1139,8 +1169,9 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
         if (!held) return { status: "generating", claimedElsewhere: true };
         if (USE_PG) { owned.set(sessionId, claim.claimedAt); claimIds.set(sessionId, claim.claimId); }
         if (USE_PG) await patchIndex(INFLIGHT, sessionId, now()); else patchIndex(INFLIGHT, sessionId, now());
-        const failKey = failKeyOf(session);
+        const failKey = failKeyOf(session), legacyKey = legacyFailKeyOf(session);
         const failures = USE_PG ? await recentFailures(failKey) : recentFailures(failKey);
+        if (legacyKey && legacyKey !== failKey) failures.push(...(USE_PG ? await recentFailures(legacyKey) : recentFailures(legacyKey)));
         let generated = false;
         try {
           if (failures.length >= FAIL_MAX) {
@@ -1589,5 +1620,40 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
     if (USE_PG) return (async () => { await readyP(); await pgClear(); pub.idx = {}; pub.recs = new Map(); })();
   }
 
-  return { createSession, fulfill, peek, recoverAbandoned, listIssues, owedRefunds, readBackOwedRefunds, pruneFailures, start, stop, setPublic, _count, _reset, ready: () => readyP(), backend: USE_PG ? "pg" : "file" };
+  // The retention pass (CARD_REPORT_RETENTION_YEARS): { due, removed }.
+  // `apply: false` counts only. A session on the owed list is never removed.
+  async function pruneRetention({ now: t = now(), apply = true } = {}) {
+    if (USE_PG) await readyP();
+    const issues = (USE_PG ? await readIndex(ISSUES) : readIndex(ISSUES)) || {};
+    const rows = USE_PG
+      ? (await stateQuery(`SELECT id, body->>'status' AS status, body->>'at' AS at, body->>'claimedAt' AS "claimedAt", (body->>'refundOwed') = 'true' AS "refundOwed", body->>'publicId' AS "publicId" FROM ${RT()} WHERE collection = $1 AND id LIKE 'cs\\_%' ESCAPE '\\'`, [COLL])).rows
+      : (() => { try { return readdirSync(dir).filter((f) => f.startsWith("cs_") && f.endsWith(".json")).map((f) => ({ id: f.slice(0, -5), ...(readJson(join(dir, f)) || {}) })); } catch { return []; } })();
+    let due = 0, removed = 0;
+    for (const r of rows) {
+      if (!SESSION_RE.test(String(r.id)) || Object.hasOwn(issues, r.id)) continue;
+      if (!reportRecordExpired({ status: r.status, at: r.at, claimedAt: r.claimedAt, refundOwed: r.refundOwed === true }, t)) continue;
+      due++;
+      if (!apply) continue;
+      let publicId = typeof r.publicId === "string" ? r.publicId : null;
+      if (USE_PG) {
+        // Decided again in the statement: the row it read, still done or failed and not owed.
+        const d = await stateQuery(`DELETE FROM ${RT()} WHERE collection = $1 AND id = $2 AND body->>'status' IN ('done', 'error') AND COALESCE(body->>'refundOwed', 'false') <> 'true' AND COALESCE(body->>'at', '') = COALESCE($3::text, '') RETURNING body->>'publicId' AS "publicId"`, [COLL, r.id, r.at ?? null]);
+        if (!d.rowCount) continue;
+        publicId = d.rows[0].publicId || publicId;
+        if (existsSync(recPath(r.id))) { try { unlinkSync(recPath(r.id)); } catch { /* the row is the record */ } }
+      } else {
+        try { unlinkSync(recPath(r.id)); } catch { continue; }
+        mem.delete(r.id);
+      }
+      removed++;
+      if (publicId) {
+        try { const idx = USE_PG ? await patchIndex(PUBLIC_INDEX(dir), publicId, null) : patchIndex(PUBLIC_INDEX(dir), publicId, null); if (USE_PG) pub.idx = idx; } catch (e) { log(`[human-checkout] a removed report's public entry was not cleared: ${String(e?.message || e).slice(0, 120)}`); }
+        pub.recs.delete(r.id);
+      }
+    }
+    if (removed) log(`[human-checkout] retention: removed ${removed} report record(s) past ${CARD_REPORT_RETENTION_YEARS} years`);
+    return { due, removed };
+  }
+
+  return { pruneRetention, createSession, fulfill, peek, recoverAbandoned, listIssues, owedRefunds, readBackOwedRefunds, pruneFailures, start, stop, setPublic, _count, _reset, ready: () => readyP(), backend: USE_PG ? "pg" : "file" };
 }
