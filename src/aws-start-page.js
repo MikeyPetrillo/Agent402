@@ -12,7 +12,9 @@
 // page is self-contained: no site navigation or footer, and no link to any
 // other surface of this server. Its only links are the /aws addresses, AWS's
 // own documentation and the support mailbox (scripts/test-aws-start-page.js
-// reads every href). Not indexed.
+// reads every href). Not indexed until AWS_MARKETPLACE_LISTING_URL names the
+// public listing (src/aws-presence.js): then it is indexed, canonical, in the
+// sitemap, and opens with a link to that listing.
 import { LEDGER_HEAD, LEDGER_CSS, esc, jsSrc, codeBlock } from "./ledger-chrome.js";
 import { awsServedGroups, sentencesOf } from "./aws-listing.js";
 import { AWS_JWKS_PATH, AWS_NETWORK, AWS_PREFIX } from "./aws-marketplace-gate.js";
@@ -70,6 +72,9 @@ const CSS = `
 .aw-table tbody th{font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:400;color:var(--ink);white-space:nowrap}
 .aw-table td{color:var(--muted)}
 .aw-table td.aw-price{font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap}
+.aw-actions{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:22px 0 0}
+.aw-wrap .aw-actions a.btn{border-bottom:0;min-height:48px}
+.aw-wrap .aw-actions a.btn-primary{color:var(--btn-fg)}
 .aw-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 18px;margin:0 0 14px;max-width:900px}
 .aw-kv dt{font-size:var(--fs-md);color:var(--ink);font-weight:600}
 .aw-kv dd{margin:0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);overflow-wrap:anywhere}
@@ -86,7 +91,7 @@ const CSS = `
  * definition, in listed order); `config` the gate's settings; `describe` the
  * AWS-facing description of a definition.
  */
-export function awsStartPage({ baseUrl, defs, config, describe = (d) => d?.description }) {
+export function awsStartPage({ baseUrl, defs, config, describe = (d) => d?.description, listingUrl = null }) {
   const origin = (() => { try { return new URL(String(baseUrl)).origin; } catch { return String(baseUrl || "").replace(/\/+$/, ""); } })();
   const endpoint = `${origin}${AWS_PREFIX}`;
   const jwks = `${origin}${AWS_JWKS_PATH}`;
@@ -126,16 +131,24 @@ ${g.slugs.map((s) => { const d = defs.get(s); return `<tr><th scope="row"><code>
   const body = `<div class="aw-wrap">
 <h1>Agent402 tools on AWS Marketplace</h1>
 <p class="aw-notice">${esc(AWS_MARK_NOTICE)}</p>
-<p class="aw-lede">Your agent calls each tool over HTTPS and pays per call in US dollars on your AWS bill, through Amazon Bedrock AgentCore payments with the AWS Billing connector. ${served.length} tools, from ${esc(usd(lo))} to ${esc(usd(hi))} per call.</p>
+<p class="aw-lede">Your agent calls each tool over HTTPS and pays per call in US dollars on your AWS bill, through Amazon Bedrock AgentCore Payments with the AWS Billing connector. ${served.length} tools, from ${esc(usd(lo))} to ${esc(usd(hi))} per call.</p>
+${listingUrl ? `<div class="aw-actions"><a class="btn btn-primary" id="aws-listing" href="${esc(listingUrl)}" rel="noopener">View on AWS Marketplace</a><a href="#setup">Set up in four steps</a></div>` : ""}
 
 <h2 id="setup">Set up</h2>
 <ol>
-  <li>Subscribe to the Agent402 listing in AWS Marketplace.</li>
-  <li>Give your agent a payment connection in Amazon Bedrock AgentCore payments using the AWS Billing connector (<a href="${AWS_PAYMENTS_DOC}" rel="noopener">AgentCore payments documentation</a>).</li>
-  <li>Your agent sends its request to <code>${esc(endpoint)}/&lt;tool&gt;</code>. The first answer is <code>402 Payment Required</code> with one x402 offer: scheme <code>exact</code> on network <code>${esc(AWS_NETWORK)}</code>, priced in US dollars, with a quote we sign.</li>
-  <li>AgentCore payments pays the offer and your agent sends the same request again with the payment. The answer is the tool's JSON.</li>
+  <li><b>Subscribe.</b> ${listingUrl ? `Open the <a href="${esc(listingUrl)}" rel="noopener">Agent402 listing in AWS Marketplace</a>` : "Open the Agent402 listing in AWS Marketplace"}, choose to buy, and accept the offer. There is no upfront fee: each call is priced on its own, in US dollars.</li>
+  <li><b>Connect payments.</b> In Amazon Bedrock AgentCore Payments, give your agent a payment connection that uses the AWS Billing connector, and set the most its payment session may spend (<a href="${AWS_PAYMENTS_DOC}" rel="noopener">AgentCore Payments documentation</a>).</li>
+  <li><b>Call a tool.</b> Your agent sends its request to <code>${esc(endpoint)}/&lt;tool&gt;</code>. The first answer is <code>402 Payment Required</code> with one x402 offer: scheme <code>exact</code> on network <code>${esc(AWS_NETWORK)}</code>, priced in US dollars, with a quote we sign (its keys are at the JWKS address below).</li>
+  <li><b>Get the answer.</b> AgentCore Payments pays the offer and your agent sends the same request again with the payment. The answer is the tool's JSON.</li>
 </ol>
-${request ? `<p>For example, the first tool in the list:</p>\n${codeBlock(`<code>${esc(request)}</code>`, { html: true, label: "The request", style: "margin:0 0 14px" })}` : ""}
+${request ? `<h3 id="first-call">A first call</h3>\n<p>The first tool in the list, as your agent sends it:</p>\n${codeBlock(`<code>${esc(request)}</code>`, { html: true, label: "The request", style: "margin:0 0 14px" })}\n<p>Sent with no payment, it answers <code>402</code> with the offer; sent again with the payment AgentCore Payments made, it answers <code>200</code> with the tool's JSON.</p>` : ""}
+
+<h2 id="billing">Billing</h2>
+<ul>
+  <li>Each call is charged at the price listed below for its tool, in US dollars, when AgentCore Payments pays the offer. There is no subscription fee and no minimum.</li>
+  <li>The charges appear on your AWS invoice through AWS Marketplace, beside your other AWS charges.</li>
+  <li>One payment buys one answer from one tool, and covers further attempts when a call ends without one (see <a href="#refunds">failed calls and refunds</a>).</li>
+</ul>
 
 <h2 id="endpoints">Endpoints</h2>
 <dl class="aw-kv">
@@ -189,7 +202,7 @@ ${groups.map(table).join("\n")}
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
-<meta name="robots" content="noindex, nofollow">
+${listingUrl ? `<meta name="robots" content="index, follow">\n<link rel="canonical" href="${esc(`${origin}${AWS_START_PATH}`)}">` : `<meta name="robots" content="noindex, nofollow">`}
 ${LEDGER_HEAD}
 <style>${LEDGER_CSS}${CSS}</style>
 </head>

@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1265 variables in 124 groups.
+1266 variables in 124 groups.
 
 ## Contents
 
@@ -134,6 +134,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `AWS_MARKETPLACE_JWKS_EXTRA` | JSON public key (or list) published beside the quote key, for a key rotation. |  | `src/aws-marketplace-gate.js` |
+| `AWS_MARKETPLACE_LISTING_URL` | The public https address of the Agent402 listing in AWS Marketplace (on aws.amazon.com, under /marketplace/). Set, while the /aws gate is on, it indexes /aws/start, links the listing from it and links that guide from /how-to-pay, /pricing, /integrations, the homepage, the Docs menu, /llms.txt, /llms-full.txt, /openapi.json and payment.info; unset or unusable names the listing nowhere. |  | `src/aws-presence.js` |
 | `AWS_MARKETPLACE_OWN_BUYERS` | Comma list of our own AWS Marketplace buyer ids (the verified payment token's sub claim). A sale from one is booked internal, like any other payment of ours, so no public figure counts it; unset treats every buyer as outside. Exact strings, never printed. |  | `src/aws-marketplace-gate.js` |
 | `AWS_MARKETPLACE_PAID_PER_MIN` | Paid requests with a payment not yet accepted for a run, per AWS buyer and per client address, per minute under /aws before a 429 that leaves the payment usable (1 to 100000); an accepted payment is never refused. |  | `src/aws-marketplace-gate.js` |
 | `AWS_MARKETPLACE_PAYMENT_JWKS_URL` | Base URL of the payment service's signing keys (an https AWS host, or loopback for a local test); unset reads AWS's own. |  | `src/aws-marketplace-gate.js` |

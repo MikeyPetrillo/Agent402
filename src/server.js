@@ -1225,6 +1225,7 @@ import { awsMarketplaceConfig, awsMarketplaceConfigProblem, awsRoutes, awsSlugOf
 import { createAwsUnansweredBook } from "./aws-unanswered.js";
 import { awsDescriptionOf } from "./aws-listing.js";
 import { awsStartPage, AWS_START_PATH, AWS_OPENAPI_PATH } from "./aws-start-page.js";
+import { awsPresence, awsListingUrlProblem, noteAwsGateFailed } from "./aws-presence.js";
 import { awsOpenapi } from "./aws-openapi.js";
 import { getSharedRedisClient } from "./shared-limit.js";
 import { boundedRedisClient } from "./bounded-redis.js";
@@ -3115,6 +3116,8 @@ function referralDefOfPath(path) {
 let AWS_CONFIG = null;
 try { AWS_CONFIG = FREE_MODE ? null : awsMarketplaceConfig(process.env, { baseUrl: BASE_URL }); } catch { AWS_CONFIG = null; }
 if (!FREE_MODE && !AWS_CONFIG) { const why = awsMarketplaceConfigProblem(process.env); if (why) console.warn(`WARNING: AWS Marketplace gate is off: ${why}`); }
+// The public listing's address (src/aws-presence.js): an unusable one names no listing anywhere.
+{ const why = awsListingUrlProblem(process.env); if (why) console.warn(`WARNING: the AWS Marketplace listing is not linked: ${why}`); }
 const AWS_ROUTES = AWS_CONFIG ? awsRoutes(AWS_CONFIG, CATALOG, (def) => ({
   identityBound: isIdentityBoundRoute(def),
   lastingEffect: defHasLastingEffect(def),
@@ -10716,7 +10719,7 @@ if (AWS_ROUTES && AWS_ROUTES.defs.size) {
     onToolError: (slug, status, err) => logToolError(slug, status, redactSecrets(String(err?.message || "")), undefined, false),
     unanswered: createAwsUnansweredBook(),
   }).then((g) => { AWS_GATE = g; console.log(`AWS Marketplace gate ready: ${g.slugs().join(", ")}`); return g; })
-    .catch((err) => { console.warn(`WARNING: AWS Marketplace gate is off: it could not be built (${redactSecrets(String(err?.message || err)).slice(0, 120)})`); return null; });
+    .catch((err) => { noteAwsGateFailed(); console.warn(`WARNING: AWS Marketplace gate is off: it could not be built (${redactSecrets(String(err?.message || err)).slice(0, 120)})`); return null; });
   addApiHeaderPrefix("/aws");
   const awsRoute = async (req, res, next) => {
     const gate = AWS_GATE || await awsGateReady;
@@ -10735,8 +10738,10 @@ if (AWS_ROUTES && AWS_ROUTES.defs.size) {
   app.get(AWS_START_PATH, async (req, res, next) => {
     const gate = AWS_GATE || await awsGateReady;
     if (!gate) return next();
-    res.set("Cache-Control", "public, max-age=300").set("X-Robots-Tag", "noindex, nofollow").type("html")
-      .send(awsStartPage({ baseUrl: BASE_URL, defs: AWS_ROUTES.defs, config: AWS_CONFIG, describe: AWS_DESCRIBE }));
+    // Indexed only while the public listing is named (src/aws-presence.js).
+    const listingUrl = awsPresence()?.listingUrl || null;
+    res.set("Cache-Control", "public, max-age=300").set("X-Robots-Tag", listingUrl ? "index, follow" : "noindex, nofollow").type("html")
+      .send(awsStartPage({ baseUrl: BASE_URL, defs: AWS_ROUTES.defs, config: AWS_CONFIG, describe: AWS_DESCRIBE, listingUrl }));
   });
   app.get(AWS_OPENAPI_PATH, async (req, res, next) => {
     const gate = AWS_GATE || await awsGateReady;

@@ -591,7 +591,8 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `CREDITS_PERSONAL_US=on` (`src/credits-sales.js`)
 sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `LINK_IDENTITY_PERK=on`
 (`src/link-identity.js`) lets a verified Link agent attestation token claim the first-call allowance under its own per-address count; unset, the header is not read or moved and no surface mentions it. `CREDITS_PROMO_CODES=on`
-(`src/credits-sales.js`) lets the credits checkouts take a Stripe promotion code (made in the dashboard) while credits are on sale; money figures follow the amount paid. `UPSTREAM_KEY=on`
+(`src/credits-sales.js`) lets the credits checkouts take a Stripe promotion code (made in the dashboard) while credits are on sale; money figures follow the amount paid. `AWS_MARKETPLACE_LISTING_URL`
+(`src/aws-presence.js`; an https address on aws.amazon.com under `/marketplace/`) names the public AWS Marketplace listing: set, while the /aws gate is on, `/aws/start` is indexed and links it, and the pay surfaces link `/aws/start`; unset or unusable, none of them names it. `UPSTREAM_KEY=on`
 (`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `PAID_ANSWER_CONTRACT=on`
 (`src/paid-answer-contract.js`) states and enforces the listed tools' answer contracts; unset, no 402, connector answer or handler changes. `COINGECKO_API_TIER` (`demo`, the default, or `pro`) picks the CoinGecko
 host and key header for `COINGECKO_API_KEY` (`src/tools/coingecko-endpoint.js`, the only file

@@ -8,6 +8,16 @@ Amazon Web Services, AWS and Amazon Bedrock AgentCore are trademarks of Amazon.c
 
 This page is a 5-minute recipe to wire the two together - buy side (let an AgentCore agent call Agent402 tools) and sell side (charge AgentCore agents that crawl *your* site, using `agent402-tollbooth`).
 
+## Pay on your AWS bill: Agent402 in AWS Marketplace
+
+Agent402 tools are also sold in AWS Marketplace. An agent on Amazon Bedrock AgentCore pays per call in US dollars through AgentCore Payments with the AWS Billing connector, and the charges arrive on your AWS invoice: no wallet and no stablecoin.
+
+1. Subscribe to the [Agent402 listing in AWS Marketplace](https://aws.amazon.com/marketplace/pp/prodview-77f44jq2e4kki).
+2. In AgentCore Payments, give your agent a payment connection that uses the AWS Billing connector, and set the most its payment session may spend.
+3. Call a tool at `https://agent402.tools/aws/<tool>`: the first answer is a `402` with one x402 `exact` offer in US dollars, AgentCore Payments pays it, and the same request sent again gets the tool's JSON.
+
+The setup guide at [agent402.tools/aws/start](https://agent402.tools/aws/start) lists every tool sold there with its price, a first call, billing, and how a failed call is handled. The wallet path below stays available for every other tool.
+
 ## The live-proven path: AgentCore Payments plugin
 
 AWS ships an agent-side **Payments plugin** that reads an x402 `402 Payment Required`, authorizes a USDC micropayment from an AgentCore-managed wallet, and retries the request with the payment proof. The agent code holds no keys and no payment logic, and spend is bounded by the Payment Session limit you set. It speaks both **x402 and MPP** - exactly the two wires every Agent402 endpoint serves.

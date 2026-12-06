@@ -9,6 +9,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { brandMarkSvg, FAVICON_VERSION } from "./brand-mark.js";
 import { WELL_KNOWN_SEARCH_PATH, SEARCH_ADVERTISED_METHODS } from "./well-known-search-path.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
+import { awsPresence } from "./aws-presence.js";
 // The path of the request a page is being rendered for. A page's canonical is
 // its SECTION (/reports for a paid report at /r/<id>), so analytics decisions
 // that depend on the URL being a bearer link read this instead (server.js runs
@@ -883,7 +884,7 @@ function docsPanelNav() {
                 <a href="/docs" class="mlnav-row"><span style="font-weight:700;">docs</span><span class="mlnav-faint">API, MCP, SDKs</span></a>
                 <a href="/quickstart" class="mlnav-row"><span style="font-weight:700;">quickstart</span><span class="mlnav-faint">first paid call</span></a>
                 <a href="/how-to-pay" class="mlnav-row"><span style="font-weight:700;">how to pay</span><span class="mlnav-faint">every rail, step by step</span></a>
-                <a href="/guides" class="mlnav-row"><span style="font-weight:700;">guides</span><span class="mlnav-faint">hosts, router, selling</span></a>
+${awsPresence() ? `                <a href="${esc(awsPresence().guidePath)}" class="mlnav-row"><span style="font-weight:700;">AWS Marketplace</span><span class="mlnav-faint">pay on your AWS bill</span></a>\n` : ""}                <a href="/guides" class="mlnav-row"><span style="font-weight:700;">guides</span><span class="mlnav-faint">hosts, router, selling</span></a>
                 <a href="/integrations" class="mlnav-row mlnav-row--sep"><span style="font-weight:700;">integrations</span><span class="mlnav-faint">frameworks</span></a>
                 <a href="/x402-test" class="mlnav-row"><span style="font-weight:700;">test your client</span><span class="mlnav-faint">refusal diagnostics</span></a>
                 <a href="/llms.txt" class="mlnav-row mlnav-row--sep"><span style="font-weight:700;">llms.txt</span><span class="mlnav-faint">for agents</span></a>

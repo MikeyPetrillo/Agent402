@@ -41,7 +41,7 @@ It's also **the open x402 index**: a single integration gives a buyer three prim
 | [[MCP Connector]] | Hosted connector (dotted tools: `catalog.find`, `catalog.call`, `pdf.markdown`, …, payable in the call over x402 or MPP) + the `agent402-mcp` npm server (wallet or prepaid credits) |
 | [[Adapters]] | Drop-in tools for OpenAI / Anthropic / AI SDK / LangChain / LlamaIndex |
 | [[agent402-client]] | The buyer SDK: find a tool, call it, payment handled (proof-of-work, wallet, credits key or a Circle Gateway deposit) |
-| [[Amazon Bedrock AgentCore|AWS-Bedrock-AgentCore]] | Call Agent402 from an AgentCore-hosted agent through AgentCore Payments and the Gateway |
+| [[Amazon Bedrock AgentCore|AWS-Bedrock-AgentCore]] | Call Agent402 from an AgentCore-hosted agent through AgentCore Payments and the Gateway, from a wallet or on your AWS bill through AWS Marketplace |
 | [[Buying at Volume|Buying-at-Volume]] | Buying hundreds or thousands of calls: a price checked before paying, retries that never pay twice, a spend ceiling and the limits to plan around |
 | [[Circle Gateway (batched USDC)|Circle-Gateway]] | Pay from a Circle Gateway deposit: batched settlement, no gas per call |
 | [[Decide]] | Describe a job; get a call-ready plan over this catalog and outside x402 sellers, run it yourself or through Agent402 |
