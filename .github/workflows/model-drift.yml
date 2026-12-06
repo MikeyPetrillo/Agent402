@@ -25,6 +25,14 @@
 # pages (fail closed). Every other failure, a row under the live price
 # included, pages on the first run.
 #
+# Stale high is graded over a window, not one read: each run keeps the
+# dearest list price each cost row's models showed (row keys and public list
+# prices, never our rates) in the Actions cache, and rule 4b grades a row
+# against the dearest seen in 14 days (scripts/lib/cost-row-drift.js
+# gradeOverWindow). A provider that leaves a model's endpoint list for days and
+# returns no longer flips a correct row between under and stale high (#2080).
+# Rule 4, a row under the live price, still grades this read alone.
+#
 # Logs and issues are public. The script names models only under CI, and every
 # line it prints passes through REDACT_RATES before it reaches the log or the
 # issue, so an amount next to "$", a per-unit price or a "row"/"table" value is
@@ -80,6 +88,14 @@ jobs:
             echo "::error::REDACT_RATES left a digit in its own canary line; refusing to run the guard"
             exit 1
           fi
+      # The dearest list prices earlier runs read, per cost row (rule 4b's window).
+      - name: Restore the earlier runs' price history
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .model-drift-owned.json
+          key: model-drift-owned-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: model-drift-owned-
       - name: Live catalog guard (ids, cost rows, speech chain, expirations)
         id: guard
         # Step scope only: no other step sees the cost table.
@@ -88,6 +104,7 @@ jobs:
           # The direct upstream's public listing (no key is sent); unset skips its check.
           DIRECT_UPSTREAM_URL: ${{ secrets.DIRECT_UPSTREAM_URL }}
           DIRECT_UPSTREAM_MODELS: ${{ secrets.DIRECT_UPSTREAM_MODELS }}
+          MODEL_DRIFT_OWNED_HISTORY: .model-drift-owned.json
           CI: "true"
         run: |
           set +e
@@ -95,6 +112,13 @@ jobs:
           code=${PIPESTATUS[0]}
           echo "exit=$code" >> "$GITHUB_OUTPUT"
           exit 0
+      - name: Save this run's price history
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .model-drift-owned.json
+          key: model-drift-owned-${{ github.run_id }}-${{ github.run_attempt }}
       # An open issue this check filed under a previous title gets the current
       # one, so the lookups below find it (scripts/adopt-issue-titles.js).
       - name: Adopt an open issue filed under a previous title

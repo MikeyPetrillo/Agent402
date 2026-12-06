@@ -9,6 +9,10 @@
 //      saved state: stale-only after stale-only pages, after clean warns,
 //      after missing, malformed or old state pages; exit 1 pages; exit 0
 //      closes; it writes this run's word for the next run;
+//   4. (below) rule 4b's window: a row set for a provider that left the list
+//      days ago is held, not stale high; past the window it is stale high; a
+//      missing or malformed history grades the read alone; the workflow
+//      restores the history before the guard and saves it after;
 //   3. the workflow's issue step, run in bash with stub gh and node: warn
 //      neither comments nor closes, page comments on the open issue (or opens
 //      one), close closes, and a step with no decision falls back to the exit.
@@ -20,6 +24,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load as yamlLoad } from "js-yaml";
 import { childJson } from "./lib/child-json.js";
+import { noteOwnedPrice, staleHighRows, gradeOverWindow, describeHeld, STALE_HIGH_WINDOW_DAYS, OWNED_HISTORY_MAX_READS } from "./lib/cost-row-drift.js";
 import { guardExitCode, resultWord, previousWord, pageDecision, STALE_HIGH_ONLY_EXIT, STALE_HIGH_ONLY_MARKER, PREVIOUS_MAX_AGE_MS } from "./lib/model-drift-result.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -140,6 +145,49 @@ const runIssueStep = ({ result, decision, open }) => {
   ok(n.calls.length === 1 && /^gh issue comment 42 /.test(n.calls[0]), "no decision on a failing exit pages");
   const n0 = runIssueStep({ result: "0", decision: "", open: "42" });
   ok(n0.calls.length === 1 && /^gh issue close 42 /.test(n0.calls[0]), "no decision on a clean exit closes");
+}
+
+// 4. Rule 4b's window (scripts/lib/cost-row-drift.js gradeOverWindow).
+{
+  const DAY = 86_400_000;
+  // The #2080 shape: a row set to cover a dear provider; that provider is off
+  // the list today, so this read alone calls the row stale high.
+  // Placeholder numbers; built by a helper so no rate-row literal sits on a line (scripts/test-upstream-costs.js).
+  const fakeRow = (prompt, completion) => ({ prompt, completion });
+  const row = fakeRow(0.5, 0.9);
+  const today = () => { const m = new Map(); noteOwnedPrice(m, "fake/model-a", row, "fake/model-a", { prompt: 0.3, completion: 0.8 }); return m; };
+  ok(staleHighRows(today()).length === 1, "control: this read alone calls the row stale high (prompt)");
+  const earlier = { v: 1, rows: { "fake/model-a": [{ at: NOW - 3 * DAY, p: 0.48, c: 0.95 }] } };
+  const held = gradeOverWindow(earlier, today(), { now: NOW });
+  ok(staleHighRows(held.graded).length === 0 && held.held.length === 1 && held.held[0].key === "fake/model-a" && held.held[0].unit === "prompt" && held.earlierReads === 1, "a row covering a price listed three days ago is held, not stale high");
+  ok(held.history.rows["fake/model-a"].length === 2 && held.history.rows["fake/model-a"].at(-1).at === NOW && held.history.rows["fake/model-a"].at(-1).p === 0.3, "the history keeps the earlier read and adds this one");
+  const old = { v: 1, rows: { "fake/model-a": [{ at: NOW - (STALE_HIGH_WINDOW_DAYS * DAY + 1), p: 0.48, c: 0.95 }] } };
+  const aged = gradeOverWindow(old, today(), { now: NOW });
+  ok(staleHighRows(aged.graded).length === 1 && aged.held.length === 0 && aged.earlierReads === 0 && aged.history.rows["fake/model-a"].length === 1, "past the window the row is stale high again and the old read is dropped");
+  for (const [label, prev] of [["missing", null], ["malformed", "not json"], ["no rows", { v: 1 }], ["rows not a list", { v: 1, rows: { "fake/model-a": "x" } }], ["future read", { v: 1, rows: { "fake/model-a": [{ at: NOW + DAY, p: 9, c: 9 }] } }], ["non-number price", { v: 1, rows: { "fake/model-a": [{ at: NOW - DAY, p: "9", c: null }] } }], ["negative price", { v: 1, rows: { "fake/model-a": [{ at: NOW - DAY, p: -1, c: -1 }] } }]]) {
+    const r = gradeOverWindow(prev, today(), { now: NOW });
+    ok(staleHighRows(r.graded).length === 1 && r.held.length === 0, `a ${label} history grades this read alone`);
+  }
+  const proto = gradeOverWindow(JSON.parse('{"v":1,"rows":{"__proto__":[{"at":0,"p":9,"c":9}]}}'), today(), { now: NOW });
+  ok(staleHighRows(proto.graded).length === 1, "a __proto__ key in the history raises nothing");
+  // The window never lowers a row's bar: today's dearer price still counts, and rule 4 (under) is graded elsewhere on this read alone.
+  const dear = new Map(); noteOwnedPrice(dear, "fake/model-a", row, "fake/model-a", { prompt: 0.6, completion: 1.2 });
+  const d = gradeOverWindow(earlier, dear, { now: NOW });
+  ok(d.graded.get("fake/model-a").maxPrompt === 0.6 && d.graded.get("fake/model-a").maxCompletion === 1.2, "the graded maximum is never under this read's");
+  // A key this read did not grade keeps its reads until they age out; reads are capped.
+  const other = gradeOverWindow({ v: 1, rows: { "fake/gone": [{ at: NOW - DAY, p: 1, c: 1 }] } }, today(), { now: NOW });
+  ok(other.history.rows["fake/gone"]?.length === 1, "a row not graded this read keeps its reads inside the window");
+  const many = { v: 1, rows: { "fake/model-a": Array.from({ length: OWNED_HISTORY_MAX_READS + 10 }, (_, i) => ({ at: NOW - DAY + i, p: 0.3, c: 0.8 })) } };
+  ok(gradeOverWindow(many, today(), { now: NOW }).history.rows["fake/model-a"].length === OWNED_HISTORY_MAX_READS, "a row keeps at most the capped number of reads");
+  ok(!/[0-9]/.test(describeHeld({ key: "fake/model-x", unit: "completion" }).replace(String(STALE_HIGH_WINDOW_DAYS), "")), "the held note carries no figure but the window's day count");
+  // The guard reads and writes the history named by MODEL_DRIFT_OWNED_HISTORY, and grades through the window.
+  ok(/process\.env\.MODEL_DRIFT_OWNED_HISTORY/.test(guard) && /gradeOverWindow\(previousHistory, owned,/.test(guard) && /staleHighRows\(seen\.graded\)/.test(guard) && /writeFileSync\(historyFile,/.test(guard), "the guard grades rule 4b over the saved window");
+  // Workflow: restore before the guard, save after it, under their own key, pinned, and the guard step names the file.
+  const hRestore = idx((s) => String(s.uses || "").startsWith("actions/cache/restore@") && s.with?.path === ".model-drift-owned.json");
+  const hSave = idx((s) => String(s.uses || "").startsWith("actions/cache/save@") && s.with?.path === ".model-drift-owned.json");
+  ok(hRestore >= 0 && hRestore < guardAt && hSave > guardAt && steps[hSave]?.if === "always()" && steps[hRestore]?.["continue-on-error"] === true && steps[hSave]?.["continue-on-error"] === true, "the price history is restored before the guard and saved after it, whatever the guard did");
+  ok(steps[hRestore]?.with?.["restore-keys"] === "model-drift-owned-" && /^model-drift-owned-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/.test(steps[hRestore]?.with?.key || "") && steps[hSave]?.with?.key === steps[hRestore]?.with?.key, "the history is saved under a per-run key and restored by its prefix");
+  ok(steps[guardAt]?.env?.MODEL_DRIFT_OWNED_HISTORY === ".model-drift-owned.json", "the guard step names the history file");
 }
 
 console.log(`\ntest-model-drift-hold: ${pass} passed, ${fail} failed`);
