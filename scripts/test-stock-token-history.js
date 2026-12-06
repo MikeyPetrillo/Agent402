@@ -411,6 +411,57 @@ const kitPools = [{ pool: POOLS[0].pool, fee: 500 }, { pool: POOLS[1].pool, fee:
   ok(threw === null, "a store that cannot be read never fails the price answer");
 }
 
+// ---- the published example is this handler's answer, at real block heights ----
+// The keyless lane serves no historical logs, so the example's prices and
+// volumes are illustrative; this holds the rest to what is real: the whole
+// object is what stockTokenHistory answers for a stored body, every block
+// number lies inside its UTC day at the block rate the two recorded reads
+// give, coverageEndBlock is the recorded head, and the last close is the 500
+// pool's recorded spot price there.
+{
+  const def = STOCK_TOKEN_TOOLS.find((t) => t.slug === "stock-token-history");
+  const ex = def.discovery.output.example;
+  const FIX = JSON.parse(readFileSync(new URL("./fixtures/stock-pool-reads.json", import.meta.url), "utf8"));
+  const LOG = JSON.parse(readFileSync(new URL("./fixtures/stock-swap-log.json", import.meta.url), "utf8")).log;
+  const headBlock = Number.parseInt(FIX.head.number, 16), headTs = Number.parseInt(FIX.head.timestamp, 16);
+  const rate = (Number.parseInt(LOG.blockTimestamp, 16) - headTs) / (Number.parseInt(LOG.blockNumber, 16) - headBlock);
+  ok(rate > 0.05 && rate < 0.5, `the recorded reads give a block rate (${rate.toFixed(4)} s a block)`);
+  const tsOf = (block) => headTs + (block - headBlock) * rate;
+  const dayOf = (block) => dayKeyOf(Math.floor(tsOf(block)));
+  for (const b of ex.bars) ok(dayOf(b.firstBlock) === b.date && dayOf(b.lastBlock) === b.date && b.firstBlock <= b.lastBlock, `example bar ${b.date}: blocks ${b.firstBlock}..${b.lastBlock} fall in that UTC day`);
+  ok(ex.coverageEndBlock === headBlock && Date.parse(ex.coverageEnd) / 1000 === headTs, "coverageEndBlock and coverageEnd are the recorded head");
+  ok(Math.abs(tsOf(ex.coverageStartBlock) - Date.parse(ex.coverageStart) / 1000) < 60, "coverageStartBlock sits at coverageStart");
+  for (let i = 1; i < ex.bars.length; i++) ok(ex.bars[i].firstBlock > ex.bars[i - 1].lastBlock && ex.bars[i].open === ex.bars[i - 1].close, "bars run in block order, each opening at the previous close");
+  for (const b of ex.bars) ok(b.low <= Math.min(b.open, b.close) && b.high >= Math.max(b.open, b.close) && near(b.volumeQuote / b.volumeBase, (b.low + b.high) / 2, 0.01), `example bar ${b.date}: low <= open, close <= high and the average price lies in the range`);
+  const key = (to, data) => `${String(to).toLowerCase()}|${String(data).toLowerCase()}`;
+  const rpc = async (method, params) => { if (method === "eth_getBlockByNumber") return FIX.head; const v = FIX.calls[key(params[0].to, params[0].data)]; if (v === undefined) throw Object.assign(new Error("no recorded answer"), { statusCode: 500 }); return v; };
+  const spot = await stockTokenPrice({ symbol: ex.symbol }, { rpc, bars: async () => null, nowMs: () => headTs * 1000 });
+  const spotOf = (pool) => spot.pools.find((p) => p.pool === pool)?.price;
+  ok(ex.bars[ex.bars.length - 1].close === spotOf(ex.pool), `the last close is the pool's recorded spot price (${spotOf(ex.pool)})`);
+  // The stored body the example answers: the example's own bars for its pool,
+  // and two days of bars for the 3000 pool whose volume and swaps the pools
+  // list states (its last close the recorded spot price too).
+  const nvda = STOCK_TOKENS.find((t) => t.symbol === ex.symbol);
+  const row = (b) => [b.open, b.high, b.low, b.close, b.volumeQuote, b.volumeBase, b.swaps, b.firstBlock, b.lastBlock];
+  const p3000 = nvda.pools.find((p) => p.fee === 3000).pool;
+  const body = {
+    v: 1, pools: readerTest.poolsKeyOf(readerPools(STOCK_TOKEN_READER_POOLS)),
+    floorTs: Date.parse(ex.coverageStart) / 1000, backfillDone: true,
+    lo: { block: ex.coverageStartBlock, ts: Date.parse(ex.coverageStart) / 1000 }, hi: { block: ex.coverageEndBlock, ts: headTs },
+    days: {
+      [ex.pool.toLowerCase()]: Object.fromEntries(ex.bars.map((b) => [b.date, row(b)])),
+      [p3000.toLowerCase()]: {
+        "2026-11-27": [147.6, 148.4, 147.1, 148.0, 2601.5, 17.58, 7, 123974875, 124601402],
+        "2026-11-28": [148.0, 148.3, 147.5, spotOf(p3000), 1500.7, 10.14, 5, 124712233, 125112787],
+      },
+    },
+    hours: {}, budget: null, advancedAt: headTs * 1000,
+  };
+  const a = await stockTokenHistory(def.discovery.input, { bars: async () => body, readerOn: () => true, nowMs: () => headTs * 1000 + 60_000 });
+  ok(same(a, ex), "the published example is exactly the handler's answer for that body");
+  if (!same(a, ex)) for (const k of Object.keys(ex)) if (!same(a[k], ex[k])) console.error(`  ${k}: handler ${JSON.stringify(a[k])} vs example ${JSON.stringify(ex[k])}`);
+}
+
 // ---- the status word --------------------------------------------------------------
 {
   ok(stockSwapReaderStatus().status === "off", "not started: the word reads off");

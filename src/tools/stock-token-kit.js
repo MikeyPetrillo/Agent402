@@ -375,6 +375,12 @@ export const STOCK_TOKEN_TOOLS = [
         },
         required: ["symbol"],
       },
+      // The answer this handler gives for a stored body (scripts/test-stock-token-history.js
+      // rebuilds it and compares the whole object). The keyless lane serves no
+      // historical logs, so the bars' prices and volumes are illustrative; the
+      // last close is the 500 pool's recorded spot price at coverageEndBlock
+      // (scripts/fixtures/stock-pool-reads.json), and every block number sits in
+      // its UTC day at the chain's recorded block rate.
       output: {
         example: {
           symbol: "NVDA",
@@ -392,8 +398,8 @@ export const STOCK_TOKEN_TOOLS = [
           timezone: "UTC",
           days: 7,
           bars: [
-            { date: "2026-11-27", open: 147.41, high: 148.9, low: 146.88, close: 148.12, volumeQuote: 18250.4, volumeBase: 123.31, swaps: 41, firstBlock: 124412310, lastBlock: 125205530, complete: true },
-            { date: "2026-11-28", open: 148.12, high: 148.61, low: 147.7, close: 148.2953993, volumeQuote: 9120.75, volumeBase: 61.5, swaps: 19, firstBlock: 125215044, lastBlock: 125259120, complete: false },
+            { date: "2026-11-27", open: 147.41, high: 148.9, low: 146.88, close: 148.12, volumeQuote: 18250.4, volumeBase: 123.31, swaps: 41, firstBlock: 123893756, lastBlock: 124632623, complete: true },
+            { date: "2026-11-28", open: 148.12, high: 148.61, low: 147.7, close: 148.3342866, volumeQuote: 9120.75, volumeBase: 61.5, swaps: 19, firstBlock: 124643183, lastBlock: 125258543, complete: false },
           ],
           barsBasis: HISTORY_BARS_BASIS,
           pools: [
@@ -402,9 +408,9 @@ export const STOCK_TOKEN_TOOLS = [
             { pool: "0xc277560DF3689A401bA7deDd7626168b234Ceb5e", feeTier: 10000, volumeQuote: 0, swaps: 0 },
           ],
           coverageStart: "2026-11-27T00:00:00.000Z",
-          coverageEnd: "2026-11-28T20:02:16.000Z",
-          coverageStartBlock: 124406872,
-          coverageEndBlock: 125259472,
+          coverageEnd: "2026-11-28T20:02:35.000Z",
+          coverageStartBlock: 123892118,
+          coverageEndBlock: 125258948,
           coveredDays: 2,
           returned: 2,
           matched: 7,
