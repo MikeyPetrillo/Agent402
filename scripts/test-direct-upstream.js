@@ -922,6 +922,20 @@ globalThis.fetch = realFetch;
   ok(gaps("deepseek/deepseek-v4.1-flash=a", ["deepseek-v4.1-flash"]) === "", "a successor the upstream does not offer is no gap");
   ok(gaps(`deepseek/deepseek-v4.1-flash=a,${succ}=b`, [bare(succ)]) === "", "mapping the successor closes it");
   ok(gaps(`${req}=a`, [bare(succ)]) === "", "a mapped requested id keeps the pair covered (its own attempt goes direct first)");
+  // deepseek-chat names a successor per tier: v4-flash where the tier admits it
+  // (base, metered), v4.1-flash on auto and grounded. Each one a tier picks is
+  // judged on its own, so mapping one never covers the other tiers' failover.
+  {
+    const V41 = "deepseek/deepseek-v4.1-flash";
+    ok(req === "deepseek/deepseek-chat" && K.AVAILABILITY_SUCCESSORS[req].join() === `${succ},${V41}`, `deepseek-chat names ${succ}, then ${V41}`);
+    const both = [bare(succ), bare(V41)];
+    ok(gaps(`${succ}=b`, both) === `successor_unmapped:${V41}`, `v4-flash mapped, v4.1-flash offered and left out: the auto and grounded failover is a gap (${gaps(`${succ}=b`, both)})`);
+    ok(gaps(`${V41}=a`, both) === `successor_unmapped:${succ}`, `v4.1-flash mapped, v4-flash offered and left out: the base and metered failover is a gap (${gaps(`${V41}=a`, both)})`);
+    ok(gaps(`${succ}=b,${V41}=a`, both) === "", "both successors mapped: no gap");
+    ok(gaps(`${succ}=b`, [bare(succ)]) === "", "control: v4.1-flash not offered reads no gap");
+    const offline = K.directMapGaps(D.directUpstreamConfig({ ...ON, DIRECT_UPSTREAM_MODELS: `${succ}=b` }).models);
+    ok(offline.some((g) => g.code === "successor_unchecked" && g.id === V41 && g.info === true) && offline.every((g) => g.info === true) && offline.filter((g) => g.id === V41).length === 1, `with no listing the unmapped successor is info only, named once (${offline.map((g) => `${g.code}:${g.id}`).join()})`);
+  }
   // An open-weight id under a vendor prefix says nothing of the vendor's hosted
   // models: mapping it alone must not demand pairs the upstream never serves.
   const oss = "openai/gpt-oss-120b";
