@@ -354,7 +354,7 @@ credits in any 24 hours; a purchase past that is refunded in full and issues no 
 billed in the European Union or the United Kingdom may enter its VAT number at checkout; once the tax
 authority confirms it, the sale is treated as a sale to that business. Card prices include
 payment processing and are shown before you pay. Prices are the same everywhere and include North Carolina
-sales tax where it applies: for a credits key or a card payment billed to a North Carolina address, a
+sales tax where it applies: for a credits key or a card payment billed in North Carolina (by its billing ZIP code), a
 call that returns generated speech, audio or video, or that edits an image or audio file you send, includes
 that tax.${creditsPersonalAllOn() ? " A credits pack or top-up is sold with any sales tax, VAT or GST that applies where you are billed computed at checkout and included in the price shown there; the calls a balance taxed that way pays for carry no further tax." : ""}</p>
 <p id="withdrawal"><b>Withdrawal right (EU and UK consumers).</b> If you are a consumer in the European Union or the

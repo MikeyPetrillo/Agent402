@@ -388,6 +388,19 @@ const pgPatchIndex = async (id, key, value) => (await stateQuery(
    RETURNING body`,
   [COLL, id, JSON.stringify(value === null ? {} : { [key]: value }), value === null ? [key] : []],
 )).rows[0].body;
+// Every failure timestamp older than `cutoff` removed, and every buyer left
+// with none removed with them, in one statement (the counts are kept for
+// FAIL_WINDOW_MS only, as /privacy says).
+const pgPruneFailures = async (cutoff) => (await stateQuery(
+  `UPDATE ${RT()} SET body = COALESCE((
+     SELECT jsonb_object_agg(e.key, f.kept) FROM jsonb_each(${RT()}.body) e
+     CROSS JOIN LATERAL (SELECT jsonb_agg(t) AS kept FROM jsonb_array_elements(CASE WHEN jsonb_typeof(e.value) = 'array' THEN e.value ELSE '[]'::jsonb END) t
+                         WHERE jsonb_typeof(t) = 'number' AND (t)::text::numeric >= $2) f
+     WHERE f.kept IS NOT NULL), '{}'::jsonb), updated_at = now()
+   WHERE collection = $1 AND id = '_failures'
+   RETURNING body`,
+  [COLL, cutoff],
+)).rows[0]?.body || null;
 // A failure timestamp appended to the buyer's list in one statement.
 const pgAppendFailure = async (key, at) => (await stateQuery(
   `INSERT INTO ${RT()} (collection, id, body) VALUES ($1, '_failures', jsonb_build_object($2::text, jsonb_build_array($3::bigint)))
@@ -742,8 +755,8 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
       // Promotion codes are created in the Stripe dashboard (a first-report
       // code, a partner code); the one-shot flow accepted none until 2026-08-28.
       allow_promotion_codes: true,
-      // Billing address, tax ID, a saved Customer, and the computed tax only
-      // while STRIPE_AUTOMATIC_TAX=true (src/checkout-tax.js).
+      // The least billing location, a tax ID field, and a saved Customer and
+      // the computed tax only while STRIPE_AUTOMATIC_TAX=true (src/checkout-tax.js).
       ...checkoutTaxFields({ mode: "payment" }),
       line_items: [{
         quantity: 1,
@@ -760,7 +773,7 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
       metadata: { product: productKey, ...chunkInput(input), ...(from ? { source: from } : {}) },
       success_url: `${baseUrl}/r/{CHECKOUT_SESSION_ID}`,
       cancel_url: `${baseUrl}/reports?canceled=1`,
-      // A one-off charge; the saved Customer holds the billing address and tax ID.
+      // A one-off charge.
       payment_intent_data: { description: `Agent402 ${p.label}` },
     }, baseUrl);
     return { id: session.id, url: session.url };
@@ -1049,6 +1062,7 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
       const full = Date.now() - lastFullAt >= intervalMs;
       if (full) lastFullAt = Date.now();
       readBackLeased({ pendingOnly: !full }).catch((e) => log(`[human-checkout] owed refund read-back failed: ${String(e?.message || e).slice(0, 160)}`));
+      if (full) Promise.resolve().then(pruneFailures).catch((e) => log(`[human-checkout] failure-count prune failed: ${String(e?.message || e).slice(0, 160)}`));
     };
     readbackTimer = setInterval(run, Math.max(1, Math.min(intervalMs, pendingIntervalMs))); readbackTimer.unref?.();
     readbackFirst = setTimeout(run, firstMs); readbackFirst.unref?.();
@@ -1067,9 +1081,20 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
   const recentFailures = USE_PG
     ? async (k) => (k ? inWindow((await readIndex(FAILURES))[k]) : [])
     : (k) => (k && inWindow(readIndex(FAILURES)[k])) || [];
+  // Counts older than the window are removed, not only ignored: on every new
+  // failure and on each owed-refund read-back pass (start), so no buyer's
+  // hash outlives FAIL_WINDOW_MS by more than one pass.
+  const pruneFailures = USE_PG
+    ? async () => { await readyP(); const body = await pgPruneFailures(now() - FAIL_WINDOW_MS); if (body) through(FAILURES, body); return body || {}; }
+    : () => {
+      const idx = readIndex(FAILURES), out = {};
+      for (const [k, list] of Object.entries(idx)) { const kept = inWindow(Array.isArray(list) ? list : []); if (kept.length) out[k] = kept; }
+      if (Object.keys(out).length !== Object.keys(idx).length || Object.entries(out).some(([k, v]) => v.length !== idx[k].length)) writeJsonAtomic(FAILURES, out);
+      return out;
+    };
   const noteFailure = USE_PG
-    ? async (k) => { if (!k) return; await readyP(); through(FAILURES, await pgAppendFailure(k, now())); }
-    : (k) => { if (!k) return; patchIndex(FAILURES, k, [...recentFailures(k), now()]); };
+    ? async (k) => { if (!k) return; await readyP(); through(FAILURES, await pgAppendFailure(k, now())); await pruneFailures(); }
+    : (k) => { if (!k) return; patchIndex(FAILURES, k, [...recentFailures(k), now()]); pruneFailures(); };
 
   // A delivered report's effects: the ready email, the follow-ups and the
   // sale. Run once per report, by the container whose record the buyer is
@@ -1564,5 +1589,5 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
     if (USE_PG) return (async () => { await readyP(); await pgClear(); pub.idx = {}; pub.recs = new Map(); })();
   }
 
-  return { createSession, fulfill, peek, recoverAbandoned, listIssues, owedRefunds, readBackOwedRefunds, start, stop, setPublic, _count, _reset, ready: () => readyP(), backend: USE_PG ? "pg" : "file" };
+  return { createSession, fulfill, peek, recoverAbandoned, listIssues, owedRefunds, readBackOwedRefunds, pruneFailures, start, stop, setPublic, _count, _reset, ready: () => readyP(), backend: USE_PG ? "pg" : "file" };
 }

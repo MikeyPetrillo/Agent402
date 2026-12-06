@@ -15,8 +15,10 @@
 // settled, so those routes are taxed, conservatively. A pack itself is not
 // taxed at sale; the tax falls on the call it is spent on.
 //
-// A card-funded sale has a billing address: a credits key keeps the one its
-// pack was bought with, and a per-call card payment carries its own. Prices
+// A card-funded sale has a billing location (the country and ZIP code; the
+// checkout collects no street address, and a US ZIP code places the sale in
+// its state, src/us-zip-state.js): a credits key keeps the one its pack was
+// bought with, and a per-call card payment carries its own. Prices
 // are tax-included and the same everywhere (G.S. 105-164.7(2) allows this
 // when a statement says the price includes the tax; the terms, the checkout
 // and each taxable tool's page say so).
@@ -38,6 +40,8 @@
 // a tax-included amount is gross x r / (1 + r) at the combined state and
 // county rate r of the buyer's county, applied from the ZIP breakdown when
 // filing.
+
+import { billingStateOf } from "./us-zip-state.js";
 
 // Routes whose answer is a digital audio or audiovisual work, or an edit of
 // the buyer's own image or audio file.
@@ -61,9 +65,9 @@ export const NC_TAXABLE_SLUGS = Object.freeze({
 });
 
 export const ncTaxableKind = (slug) => (Object.hasOwn(NC_TAXABLE_SLUGS, String(slug)) ? NC_TAXABLE_SLUGS[slug] : null);
-/** A billing address in North Carolina. */
+/** A billing location in North Carolina: its state, or, with none given, its US ZIP code's (src/us-zip-state.js). */
 export function isNcBilling(billing) {
-  return !!billing && String(billing.country || "").toUpperCase() === "US" && String(billing.state || "").toUpperCase() === "NC";
+  return !!billing && String(billing.country || "").toUpperCase() === "US" && billingStateOf({ ...billing, country: "US" }) === "NC";
 }
 /** The tax contained in a tax-included amount at the combined rate `rate`. */
 export const taxIncludedPortion = (gross, rate) => (Number(gross) > 0 && rate > 0 ? Number(gross) * rate / (1 + rate) : 0);

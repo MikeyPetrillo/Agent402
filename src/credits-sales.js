@@ -71,7 +71,7 @@ export const PERSONAL_USE_NOTE = "Personal use: you must be 18 or older and in t
 export const PERSONAL_ALL_NOTE = "Personal use: you must be 18 or older. Any sales tax, VAT or GST that applies where you are is included in the price and shown at checkout. AI answers can be wrong. Check important ones.";
 /** The personal-use note every page and checkout shows, by the switches. */
 export const personalUseNote = () => (creditsPersonalAllOn() ? PERSONAL_ALL_NOTE : PERSONAL_USE_NOTE);
-export const PERSONAL_US_ONLY = "Personal-use credits are sold only to buyers in the US: a US billing address, a checkout started from the US and, when a card pays, a card issued in the US.";
+export const PERSONAL_US_ONLY = "Personal-use credits are sold only to buyers in the US: billed in the US, a checkout started from the US and, when a card pays, a card issued in the US.";
 export const PERSONAL_REGION_REFUSED = "Personal-use credits are not sold in a region under comprehensive US sanctions.";
 /** The /terms sentences, shown only while personal use is sold. */
 export const personalUseTerms = () => {

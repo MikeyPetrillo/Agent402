@@ -55,7 +55,7 @@ ok(stripe._lastCreate.subscription_data.metadata.target === "example.com", "targ
 {
   const { REPORT_TAX_CODE } = await import("../src/checkout-tax.js");
   const a = stripe._lastCreate, line = a.line_items[0].price_data;
-  ok(a.billing_address_collection === "required" && a.tax_id_collection?.enabled === true && a.customer_creation === undefined, "the monitor checkout collects the billing address and a tax ID (subscription mode saves a Customer itself)");
+  ok(a.billing_address_collection === "auto" && a.tax_id_collection?.enabled === true && a.customer_creation === undefined, "the monitor checkout collects the least billing location (no street address) and a tax ID (subscription mode saves a Customer itself)");
   ok(line.tax_behavior === "inclusive" && line.product_data.tax_code === REPORT_TAX_CODE, "the monitor line carries a tax code and a tax-included price");
   ok((String(process.env.STRIPE_AUTOMATIC_TAX || "") === "true") === (a.automatic_tax?.enabled === true), "the computed tax follows STRIPE_AUTOMATIC_TAX");
 }
@@ -132,6 +132,7 @@ ok(subs.listActive("domain").some((x) => x.subId === "sub_1"), "listActive('doma
 const evDeleted = JSON.stringify({ type: "customer.subscription.deleted", data: { object: { id: "sub_1", customer: "cus_1" } } });
 await subs.handleWebhook(Buffer.from(evDeleted), "goodsig");
 ok(subs.get("sub_1")?.status === "canceled", "webhook marks a deleted subscription canceled");
+ok(subs.get("sub_1")?.email === null && subs.get("sub_1")?.target === "example.com", "...and deletes its email (kept for the life of the subscription only); the rest of the record stays");
 ok(!subs.listActive("domain").some((x) => x.subId === "sub_1"), "a canceled sub is no longer active");
 
 // SECURITY: the thanks page (recordFromSession) must not re-activate a canceled
@@ -143,6 +144,11 @@ ok(again.status === "canceled" && subs.get("sub_1")?.status === "canceled" && !s
 const evCompleted = JSON.stringify({ type: "checkout.session.completed", data: { object: { id: "cs_paid", mode: "subscription", subscription: "sub_1", customer: "cus_1", metadata: { product: "domain-monitor", target: "example.com" } } } });
 await subs.handleWebhook(Buffer.from(evCompleted), "goodsig");
 ok(subs.get("sub_1")?.status === "canceled", "SECURITY: a replayed checkout.session.completed does not overwrite a terminal status");
+{
+  const evMail = JSON.stringify({ type: "checkout.session.completed", data: { object: { id: "cs_paid", mode: "subscription", subscription: "sub_1", customer: "cus_1", customer_details: { email: "back@x.com" }, metadata: { product: "domain-monitor", target: "example.com" } } } });
+  await subs.handleWebhook(Buffer.from(evMail), "goodsig");
+  ok(subs.get("sub_1")?.email === null, "...nor puts the email of a canceled subscription back");
+}
 // When the live status read FAILS, an existing record keeps its status; a first
 // provisioning still assumes active (the session itself is verified paid).
 stripe.subscriptions.retrieve = async () => { throw new Error("stripe down"); };

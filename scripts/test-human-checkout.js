@@ -94,15 +94,18 @@ ok(stripe._last.allow_promotion_codes === true, "one-shot Checkout accepts promo
 {
   const { REPORT_TAX_CODE } = await import("../src/checkout-tax.js");
   const a = stripe._last, line = a.line_items[0].price_data;
-  ok(a.billing_address_collection === "required" && a.tax_id_collection?.enabled === true && a.customer_creation === "always", "the report checkout collects the billing address and a tax ID and saves a Customer");
+  ok(a.billing_address_collection === "auto" && a.tax_id_collection?.enabled === true, "the report checkout collects the least billing location (no street address) and offers a tax ID");
+  ok((process.env.STRIPE_AUTOMATIC_TAX === "true") === (a.customer_creation === "always") && ["always", "if_required"].includes(a.customer_creation), "...and saves a Customer only while the computed tax is on");
   ok(line.tax_behavior === "inclusive" && line.product_data.tax_code === REPORT_TAX_CODE && /^txcd_\d{8}$/.test(REPORT_TAX_CODE), "the report line carries a tax code and a tax-included price");
   const prevTax = process.env.STRIPE_AUTOMATIC_TAX;
   delete process.env.STRIPE_AUTOMATIC_TAX;
   await hc.createSession("dossier", "AAPL");
   ok(stripe._last.automatic_tax === undefined, "STRIPE_AUTOMATIC_TAX unset: no computed tax (as before)");
+  ok(stripe._last.customer_creation === "if_required", "STRIPE_AUTOMATIC_TAX unset: no Customer is saved (no verification result is read)");
   process.env.STRIPE_AUTOMATIC_TAX = "true";
   await hc.createSession("dossier", "AAPL");
   ok(stripe._last.automatic_tax?.enabled === true, "STRIPE_AUTOMATIC_TAX=true: the tax is computed");
+  ok(stripe._last.customer_creation === "always" && stripe._last.billing_address_collection === "auto", "STRIPE_AUTOMATIC_TAX=true: a Customer is saved (a VAT number's verification is reported only for one) and the location stays the least the tax needs");
   if (prevTax === undefined) delete process.env.STRIPE_AUTOMATIC_TAX; else process.env.STRIPE_AUTOMATIC_TAX = prevTax;
   await hc.createSession("research", "Q".repeat(1200));
 }
@@ -782,5 +785,25 @@ ok(hc.peek("cs_old") == null && !existsSync(join(DIR, "cs_old.json")) && readFil
 }
 
 try { rmSync(ROOT, { recursive: true, force: true }); } catch { /* ignore */ }
+// ---- failure counts are deleted after their window, not only ignored ----------
+// /privacy: a failed report is counted against a hash of the buyer's email for
+// 24 hours. The count of a buyer with no newer failure is removed, every
+// timestamp older than the window is trimmed, and the prune runs on the next
+// failure and on each read-back pass.
+{
+  const FDIR = mkdtempSync(join(tmpdir(), "hc-fail-prune-"));
+  let t = Date.parse("2026-12-06T12:00:00Z");
+  const DAY = 24 * 60 * 60 * 1000;
+  writeFileSync(join(FDIR, "_failures.json"), JSON.stringify({ old: [t - 3 * DAY, t - 2 * DAY], mixed: [t - 2 * DAY, t - 60_000], fresh: [t - 1000], junk: "x" }));
+  const h = createHumanCheckout({ stripe, generate, baseUrl: "https://agent402.tools", storeDir: FDIR, onSale: () => {}, now: () => t, log: () => {} });
+  const out = await h.pruneFailures();
+  const onDisk = JSON.parse(readFileSync(join(FDIR, "_failures.json"), "utf8"));
+  ok(JSON.stringify(onDisk) === JSON.stringify({ mixed: [t - 60_000], fresh: [t - 1000] }) && JSON.stringify(out) === JSON.stringify(onDisk), `a buyer's failure count is deleted once its window ends and stale timestamps are trimmed (${JSON.stringify(onDisk)})`);
+  t += DAY;
+  await h.pruneFailures();
+  ok(JSON.stringify(JSON.parse(readFileSync(join(FDIR, "_failures.json"), "utf8"))) === "{}", "...and a day later nothing is left");
+  rmSync(FDIR, { recursive: true, force: true });
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
