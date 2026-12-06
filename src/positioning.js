@@ -72,8 +72,8 @@ export const FOR_YOU_SHORT = "Tools your AI app uses for you.";
 
 /** The lead's first sentence: what Agent402 lets an AI do. */
 export const LEAD_WHAT = "Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time.";
-/** The lead's second sentence: each answer is read when asked. */
-export const LEAD_FRESH = "Every answer is read from the source when you ask, with the time it was read, not a cached search snippet.";
+/** The lead's second sentence: live data is read when asked (scoped: a pure-CPU tool reads no source). */
+export const LEAD_FRESH = "Live data is read from the source when you ask, with the time it was read, not a cached search snippet.";
 
 /** The third sentence: how a call is paid. Card is named only while credits are
  *  on sale (`cards`); MPP only while it is offered (`mpp`). */
