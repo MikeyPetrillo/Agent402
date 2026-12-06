@@ -95,6 +95,7 @@ const ENTRIES = [
       "API: Live answers carry `fetchedAt`, the time their data was read from the source; an answer built from data read earlier keeps that original time, says `cached: true` and sends an `Age` header.",
       "Site: /pricing names MPP only while it is offered, and a free tool's page gives the free /mcp address.",
       "Tools: The stock token daily bars tool's published example matches what the tool answers, with block numbers inside their dates.",
+      "Site: Credit packs and reports paid with a payment method that settles after checkout are delivered once that payment completes.",
       "Packages: Image tools run on jimp 2.3.0.",
       "Gateway: On the auto and grounded tiers, a deepseek-chat call whose upstream fails is served by deepseek-v4.1-flash, in the same family, before the tier fallback.",
     ],

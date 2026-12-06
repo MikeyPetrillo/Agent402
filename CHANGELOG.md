@@ -29,6 +29,9 @@ Site:
 Tools:
 - The stock token daily bars tool's published example matches what the tool
   answers, with block numbers inside their dates.
+Site:
+- Credit packs and reports paid with a payment method that settles after
+  checkout are delivered once that payment completes.
 Packages:
 - Image tools run on jimp 2.3.0.
 Gateway:
