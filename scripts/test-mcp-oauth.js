@@ -789,6 +789,17 @@ try {
   // ---- /mcp/credits asks for sign-in ----
   const ask = await fetch(`${B}/mcp/credits`, { method: "POST", headers: MCP_H, body: JSON.stringify(UNAUTH_PROBES[1]) });
   ok(ask.status === 401 && /resource_metadata="https:\/\/agent402\.tools\/\.well-known\/oauth-protected-resource\/mcp\/credits"/.test(ask.headers.get("www-authenticate") || ""), "/mcp/credits without a token answers 401 naming the metadata");
+  {
+    // A person who opens the published address in a browser is sent to the
+    // steps that add it; a client's GET, and a browser GET carrying a token,
+    // keep the sign-in answer.
+    const HTML = "text/html,application/xhtml+xml";
+    const browser = await fetch(`${B}/mcp/credits`, { headers: { accept: HTML }, redirect: "manual" });
+    ok(browser.status === 302 && browser.headers.get("location") === "/start#apps", `a browser opening /mcp/credits is sent to /start#apps (${browser.status} ${browser.headers.get("location")})`);
+    const client = await fetch(`${B}/mcp/credits`, { headers: { accept: "application/json, text/event-stream" }, redirect: "manual" });
+    const tokened = await fetch(`${B}/mcp/credits`, { headers: { accept: HTML, authorization: "Bearer a402oat_not-a-token" }, redirect: "manual" });
+    ok(client.status === 401 && /resource_metadata=/.test(client.headers.get("www-authenticate") || "") && tokened.status === 401, `control: a client's GET and a browser GET with a token keep the 401 (${client.status}, ${tokened.status})`);
+  }
 
   // ---- registration ----
   const reg = async (body) => fetch(`${B}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

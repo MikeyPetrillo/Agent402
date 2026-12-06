@@ -61,6 +61,7 @@ import { limiterKey, wideNetworkKey, retryAfterSecondsOf } from "./rate-limit.js
 import { sellablePacks } from "./credits.js";
 import { normEmail, validEmail, sameOriginWrite, readCookie, ACCOUNT_PATH, ACCOUNT_COOKIE } from "./credits-account.js";
 import { consentPage, consentErrorPage, OAUTH_CONSENT_PATH } from "./mcp-oauth-page.js";
+import { START_APPS_PATH } from "./next-step-copy.js";
 
 export const ACCESS_PREFIX = "a402m_";
 export const REFRESH_PREFIX = "a402r_";
@@ -1021,6 +1022,12 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     app.all(AUTH_MCP_PATH, async (req, res, next) => {
       if (!enabled()) return next();
       const rest = req.url.slice(AUTH_MCP_PATH.length);
+      // A person who opens the connector address in a browser (a GET with an
+      // HTML Accept, no token, no MCP session) is sent to the steps that add
+      // it, as /mcp sends one to its setup page; a client keeps the 401.
+      if (req.method === "GET" && /^\/?(\?|$)/.test(rest) && /text\/html/i.test(String(req.get("accept") || "")) && !req.get("authorization") && !req.get("mcp-session-id")) {
+        return noStore(res).redirect(302, START_APPS_PATH);
+      }
       if (req.method !== "OPTIONS") {
         const r = await resolveBearer(req);
         if (!r || r.invalid) return unauthorized(res, AUTH_MCP_PATH, Boolean(r?.invalid), Boolean(r?.slowed));
