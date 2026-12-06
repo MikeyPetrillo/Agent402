@@ -47,7 +47,7 @@ import { publicIndexPrivacyText, publicIndexNoSaleText, withPublicIndexDate, PUB
 import { referralOffered } from "./referral-gate.js";
 import { LEGAL_ENTITY_NAME, FORMER_LEGAL_NAME } from "./legal-entity.js";
 import { walletSignInEnabled } from "./wallet-sign-in.js";
-import { STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement.js";
+import { STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement-names.js";
 import { webBotAuthEnabled } from "./web-bot-auth.js";
 import { awsMarketplaceOffered, RECENT_BUYERS_MAX } from "./aws-marketplace-gate.js";
 import { AWS_UNANSWERED_KEEP_DAYS } from "./aws-unanswered.js";

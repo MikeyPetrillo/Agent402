@@ -8,7 +8,7 @@ import { usdToBaseUnits } from "./base-units.js";
 import { frontDoorOneLine } from "./front-door.js";
 import { leadSentence, SUPPORT_LINE, FOLD_MARKER } from "./positioning.js";
 import { receiptsServed, RECEIPT_FETCH_PATH, RECEIPT_URL_HEADER, RECEIPT_HEADER } from "./receipt-signing.js";
-import { STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement.js";
+import { STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement-names.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { RECEIPT_FETCH_DAYS } from "./receipt-store.js";
 import { gatewayProductSentence } from "./gateway-product-copy.js";

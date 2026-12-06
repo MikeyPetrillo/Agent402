@@ -40,13 +40,9 @@ import { makeAuditReportHandler, auditWindowOf, reportDigest } from "./tools/aud
 import { buildReceiptRecord, signReceipt, requestDigest, receiptKeys, receiptsServed, RECEIPT_KEYS_PATH, RECEIPT_VERIFY_PATH, RECEIPT_MAX_BYTES } from "./receipt-signing.js";
 import { resolveRouteIdentity } from "./wallet-sign-in.js";
 
-export const SPEND_STATEMENT_PATH = "/api/spend-statement";
-export const SPEND_STATEMENT_SLUG = "spend-statement";
-export const SPEND_STATEMENT_DOCUMENT = "agent402-spend-statement";
-/** The rail a statement's summary receipt names: a statement, not a payment. */
-export const SPEND_STATEMENT_RAIL = "spend-statement";
-export const STATEMENT_WALLET_HEADER = "X-Agent402-Statement-Wallet";
-export const STATEMENT_PROOF_HEADER = "X-Agent402-Statement-Proof";
+import { SPEND_STATEMENT_PATH, SPEND_STATEMENT_SLUG, SPEND_STATEMENT_DOCUMENT, SPEND_STATEMENT_RAIL, STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement-names.js";
+
+export { SPEND_STATEMENT_PATH, SPEND_STATEMENT_SLUG, SPEND_STATEMENT_DOCUMENT, SPEND_STATEMENT_RAIL, STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER };
 export const PROOF_SKEW_SECONDS = 300;
 export const PROOF_SEEN_MAX = 20_000;
 /** The most credits history entries a statement reads (src/credits.js HISTORY_MAX). */
