@@ -81,6 +81,13 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 const ENTRIES = [
   {
     date: "2026-12-06",
+    title: "Adapter client floor",
+    items: [
+      "Packages: The seven adapters built on agent402-client require agent402-client 0.13.0 or later, the oldest release not deprecated on npm.",
+    ],
+  },
+  {
+    date: "2026-12-06",
     title: "Large site crawls as a job",
     items: [
       "Tools: New: `POST /api/site-crawl-large` crawls up to 500 pages of one website as a job, stopping before its answer outgrows what a job can keep, its sitemap first, with robots.txt read before the first page and checked on every page and redirect. It is priced per page and the 402 quotes the `maxPages` you send; an `upto` or credits payment settles for the pages requested, and with an x402 `exact` payment the pages never requested are booked as a refund owed (the answer names `pagesRequested`, `chargedUsd`, `owedUsd` and `refundStatusUrl`).",

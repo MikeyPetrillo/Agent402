@@ -9,6 +9,11 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.27.1 - 2026-12-06
 
+### 2026-12-06 (Adapter client floor)
+Packages:
+- The seven adapters built on agent402-client require agent402-client 0.13.0
+  or later, the oldest release not deprecated on npm.
+
 ### 2026-12-06 (Large site crawls as a job)
 Tools:
 - New: `POST /api/site-crawl-large` crawls up to 500 pages of one website as a
