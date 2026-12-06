@@ -676,7 +676,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
             // The claim could not be read: not acknowledged, so Stripe delivers
             // the event again and the claim decides then.
             if (first === null) { stored = false; break; }
-            if (first) { try { onInvoicePaid({ invoiceId: inv.id, subId, product: (subId && store.get(subId)?.product) || null, amountUsd: inv.amount_paid / 100, customer: inv.customer, source: cleanSaleSource((inv.parent?.subscription_details?.metadata || inv.subscription_details?.metadata || {}).source), billing: inv.customer_address || null }); } catch { /* accounting never breaks the webhook */ } }
+            if (first) { try { onInvoicePaid({ invoiceId: inv.id, subId, product: (subId && store.get(subId)?.product) || null, amountUsd: inv.amount_paid / 100, customer: inv.customer, source: cleanSaleSource((inv.parent?.subscription_details?.metadata || inv.subscription_details?.metadata || {}).source), billing: inv.customer_address || null, email: inv.customer_email || null }); } catch { /* accounting never breaks the webhook */ } }
           }
           break;
         }

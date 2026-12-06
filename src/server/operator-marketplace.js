@@ -1,5 +1,5 @@
 // Operator routes for the marketplaces: marking our own AWS Marketplace buys
-// internal, the free routing counts, and the referral gate (status, split
+// (and our own credits and card sales) internal, the free routing counts, and the referral gate (status, split
 // legs, reconciliation and the by-hand settlement writes).
 //
 // Moved from src/server.js unchanged. Importing this module has no effect:
@@ -10,7 +10,7 @@
 // scripts read them inlined back into server.js through
 // scripts/lib/server-source.js.
 import { reconcileDays, referralReconciliation } from "../referral-reconcile.js";
-import { awsMarkRequestOf, markAwsSalesInternal, privateRailSlugWindow } from "../sales-ledger.js";
+import { awsMarkRequestOf, markAwsSalesInternal, markOwnSalesInternal, ownMarkRequestOf, privateRailSlugWindow } from "../sales-ledger.js";
 import { freeRoutingUsage, referralAnswersByDay } from "../stats.js";
 import { redactSecrets } from "../tools/redact.js";
 import express from "express";
@@ -28,6 +28,20 @@ app.post("/__operator/aws/mark-own-sales", express.json(), async (req, res) => {
   try {
     const out = await markAwsSalesInternal(awsMarkRequestOf(req.body));
     if (out.changed > 0) dropSurface("revenue:");
+    res.json({ ok: true, ...out });
+  } catch (e) { res.status(e?.statusCode === 400 ? 400 : 500).json({ error: e?.statusCode === 400 ? redactSecrets(e.message) : "the sales could not be marked" }); }
+});
+// Our own credits and card sales booked as outside sales before their key or
+// email was listed (src/own-sales.js): credits rows by OWN_CREDITS_KEY_IDS,
+// card rows by the {"paymentIds": ["pi_...", "in_..."]} the body names (a card
+// row keeps no email). A preview unless "confirm": true; a marked row leaves
+// every public figure, so the cached revenue, sales and proof answers go too.
+app.post("/__operator/sales/mark-own", express.json({ limit: "16kb" }), async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const out = await markOwnSalesInternal(ownMarkRequestOf(req.body));
+    if (out.changed > 0) for (const p of ["revenue:", "sales:", "proof:"]) dropSurface(p);
     res.json({ ok: true, ...out });
   } catch (e) { res.status(e?.statusCode === 400 ? 400 : 500).json({ error: e?.statusCode === 400 ? redactSecrets(e.message) : "the sales could not be marked" }); }
 });
