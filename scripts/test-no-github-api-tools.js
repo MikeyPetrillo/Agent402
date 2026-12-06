@@ -19,6 +19,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { urlMatches } from "./lib/url-host.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
@@ -67,7 +68,7 @@ ok(ENRICH_TOOLS.find((t) => t.slug === "github-repo")?.upstreamHosts?.[0] === "a
   globalThis.fetch = async (url) => {
     const u = String(url?.url ?? url);
     seen.push(new URL(u).host);
-    if (u.startsWith("https://registry.npmjs.org/")) {
+    if (urlMatches(u, "registry.npmjs.org", "/", { scheme: "https" })) {
       return new Response(JSON.stringify({ name: "pkg", "dist-tags": { latest: "1.0.0" }, versions: { "1.0.0": { name: "pkg", version: "1.0.0", repository: { url: "git+https://github.com/acme/pkg.git" } } }, time: { created: "2026-01-01T00:00:00Z", "1.0.0": "2026-01-01T00:00:00Z" }, maintainers: [] }), { status: 200, headers: { "content-type": "application/json" } });
     }
     return new Response(JSON.stringify({ exception: "NotFoundExc" }), { status: 404, headers: { "content-type": "application/json" } });
