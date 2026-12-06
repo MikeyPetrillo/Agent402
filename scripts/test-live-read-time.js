@@ -44,6 +44,8 @@ const LIVE_DATA = [
 ];
 // Deterministic tools: no source, so no read time.
 const DETERMINISTIC = ["uuid", "unit-convert", "hash"];
+// Paid reads of this server's own records: wallet-only, but no source read.
+const OWN_RECORDS = ["bestsellers", "seller-reputation", "x402-trending", "demand-radar", "seller-dossier"];
 
 // ---- 1. the helper ----------------------------------------------------------------
 {
@@ -222,6 +224,11 @@ try {
     const props = propsOf(slug);
     ok(props && !("fetchedAt" in props), `control: ${slug} (deterministic) publishes no read time`);
   }
+  for (const slug of OWN_RECORDS) {
+    ok(isLiveDataTool({ slug }, { egress: true }) === false, `${slug} reads this server's own records, so it is not live data though it is wallet-only`);
+    const props = propsOf(slug);
+    ok(props && !("fetchedAt" in props), `${slug} (our own records) publishes no read time`);
+  }
 
   const get = async (path, init) => {
     const r = await fetch(`${srv.url}${path}`, init);
@@ -242,6 +249,9 @@ try {
   ok(w2.status === 200 && w2.body?.fetchedAt === w1.body?.fetchedAt && w2.body?.cached === true, `weather-current from kept data keeps the original read time (${w2.body?.fetchedAt})`);
   const expectAge = Math.floor((Date.now() - Date.parse(w1.body?.fetchedAt)) / 1000);
   ok(w2.age !== null && Number(w2.age) >= 0 && Number(w2.age) <= expectAge + 1, `weather-current from kept data carries an Age header (${w2.age})`);
+
+  const best = await get("/api/bestsellers");
+  ok(best.status === 200 && !("fetchedAt" in (best.body || {})) && best.age === null, `bestsellers answers from our own sales ledger with no read time (${best.status} ${best.body?.fetchedAt ?? "none"})`);
 
   const u = await get("/api/uuid");
   ok(u.status === 200 && !("fetchedAt" in (u.body || {})) && u.age === null, "control: a deterministic tool answers no read time and no Age");
