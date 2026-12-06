@@ -2535,5 +2535,61 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   ok(onNano(), "the row back: nano admits 3.5 again");
 }
 
+// deepseek-v4.1-flash holds every rung deepseek-chat held (2026-11-12), and a
+// caller naming deepseek-chat is still served: the id, bare or full, resolves
+// to itself on every tier that admitted it, and a failed deepseek-chat call
+// walks to a newer DeepSeek model where the tier admits one. The price guard holds for both ids on
+// the private table: a flat tier's clamp keeps the worst case inside its margin
+// and still leaves a real answer, v4.1-flash is priced by its own row (never
+// the family row), and the metered quote never sits under the call's cost.
+{
+  const { failoverChain, clampToMargin, worstCaseUpstreamCost, MARGIN } = await import("../src/tools/llm-gateway-kit.js");
+  const { rowRateAt } = await import("../src/upstream-costs.js");
+  const CHAT = "deepseek/deepseek-chat", V41 = "deepseek/deepseek-v4.1-flash";
+  const rungs = Object.entries(AUTO_RANKINGS).flatMap(([q, byCat]) => Object.entries(byCat).map(([c, list]) => [`${q}.${c}`, list]));
+  ok(!rungs.some(([, list]) => list.includes(CHAT)) && !Object.values(TIERS).some((t) => (t.fallbacks || []).includes(CHAT)), "deepseek-chat holds no auto rung and no tier fallback");
+  ok(["fast", "balanced", "best"].every((q) => AUTO_RANKINGS[q].code.includes(V41)) && TIERS["v1-chat-nano"].fallbacks[0] === V41 && TIERS["v1-chat"].fallbacks.includes(V41), "deepseek-v4.1-flash holds the code rung of every auto band and the nano and base fallbacks");
+  const chatTiers = ["v1-chat-nano", "v1-chat", "v1-chat-auto", "v1-chat-grounded", "v1-chat-metered"];
+  for (const slug of chatTiers) {
+    let v = null; try { v = validateRequest({ model: "deepseek-chat", messages: msg1(), max_tokens: 16 }, slug, { clamp: false }); } catch (e) { v = { model: `refused: ${e.message.slice(0, 60)}` }; }
+    ok(v.model === CHAT, `${slug}: a request naming bare deepseek-chat is served as ${CHAT} (got ${v.model})`);
+    const chain = failoverChain(CHAT, slug);
+    // Auto and grounded admit no DeepSeek successor of deepseek-chat (v4-flash
+    // holds no rung there), so their next link is the tier's own fallback.
+    const next = ["v1-chat-auto", "v1-chat-grounded"].includes(slug) ? TIERS[slug].fallbacks[0] : null;
+    ok(chain[0] === CHAT && chain.length > 1 && (next ? chain[1] === next : /^deepseek\/deepseek-v4/.test(chain[1])), `${slug}: a failed deepseek-chat call is served by the next link, never an error (${chain.slice(0, 3).join(" > ")})`);
+  }
+  ok(failoverChain(CHAT, "v1-chat-nano")[1] === V41, "nano: deepseek-chat's next link is deepseek-v4.1-flash");
+  // The private table: v4.1-flash has its own row and is priced by it.
+  const own = ROW(V41), family = ROW("deepseek/");
+  ok(!!own && !!family, "the table carries a deepseek-v4.1-flash row and the deepseek/ family row");
+  ok(JSON.stringify(costFor(V41, 2000)) === JSON.stringify(rowRateAt(own, 2000)), "deepseek-v4.1-flash is priced by its own row");
+  ok(JSON.stringify(costFor(CHAT, 2000)) === JSON.stringify(rowRateAt(family, 2000)) && !modelCostRows().some(([p]) => p !== "deepseek/" && CHAT.startsWith(p)), "deepseek-chat is priced by the deepseek/ family row (no narrower row claims it)");
+  // Flat tiers: the clamp holds the worst case inside the margin and leaves a
+  // real answer, for each id as requested and as a failover link.
+  const prompt = msg1("Summarize the trade-offs of optimistic and pessimistic locking. ".repeat(40));
+  for (const [slug, tier] of Object.entries(TIERS)) {
+    if (tier.metered) continue;
+    const chainIds = new Set([...(tier.fallbacks || []), ...(tier.router === true ? rungs.flatMap(([, l]) => l) : [])]);
+    for (const m of [CHAT, V41]) {
+      if (!tierAllows(slug, m) && !chainIds.has(m)) continue;
+      const body = { model: m, messages: prompt, max_tokens: tier.maxTokens };
+      let err = null; try { clampToMargin(body, tier, 0); } catch (e) { err = e; }
+      ok(!err, `${slug} ${m}: the tier price covers a full prompt (${err ? err.message.slice(0, 80) : "clamped"})`);
+      if (err) continue;
+      const wc = worstCaseUpstreamCost(body, tier, 0).totalUsd;
+      ok(wc <= tier.price * MARGIN + 1e-12, `${slug} ${m}: the clamped worst case stays inside the margin bound of the tier price`);
+      ok(body.max_tokens >= Math.min(tier.maxTokens, 256), `${slug} ${m}: the clamp still leaves a real answer (max_tokens ${body.max_tokens})`);
+    }
+  }
+  // Metered: the quote never sits under the call's own worst case.
+  for (const m of [CHAT, V41]) {
+    const input = { model: m, messages: prompt, max_tokens: 1024 };
+    const q = meteredQuoteUsd(input);
+    let wc = Infinity; try { wc = worstCaseUpstreamCost(validateRequest(input, "v1-chat-metered", { clamp: false }), TIERS["v1-chat-metered"], 0).totalUsd; } catch { /* refused: fails below */ }
+    ok(!q.invalid && q.model === m && q.usd >= wc, `metered ${m}: the quote covers the call's worst-case cost`);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
