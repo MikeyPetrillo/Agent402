@@ -21,8 +21,10 @@
 // stalls or redirects cannot turn work done into a refund) through
 // setActualCharge; an x402 exact payment settles the quote it signed, and
 // the quote less the pages requested is booked owed in the refund ledger once that
-// payment settles (the decide-execute rule: one row per settlement transaction,
-// note class LARGE_CRAWL_UNREAD, repaid by the human-run refund job). A run that
+// payment settles (one row per settlement transaction, keyed `<tx>#unread`
+// apart from any whole-charge debt of it, note class LARGE_CRAWL_UNREAD, repaid
+// by the human-run refund job; src/refund-ledger.js). No card offer
+// (cardOffer: false): a card capture carries no x402 header. A run that
 // reads no page answers 4xx/5xx and nobody is charged.
 //
 // ROBOTS. robots.txt for Agent402Bot is read before any page, and every hop is
@@ -356,8 +358,9 @@ async function run(input, req) {
   if (pricing.owedUsd > 0) {
     onSettled(req, (settledOk, res) => {
       // Only a settled final 200 whose receipt proves the charge books a row,
-      // keyed on its settlement transaction (the ledger keeps one row per
-      // transaction, so a resend, a replay or a second final books nothing).
+      // keyed `<tx>#unread` on its settlement transaction (the ledger keeps one
+      // such row per transaction, so a resend, a replay or a second final books
+      // nothing, and a resend that voids a lost answer's debt never voids it).
       if (!settledOk || res?.statusCode !== 200) return;
       const header = String(res?.getHeader?.("payment-response") || "");
       let receipt = null;
@@ -370,7 +373,7 @@ async function run(input, req) {
       // answer said: booked on the request's own key (the ledger's fallback
       // evidence), with a note, so it reads owed until it is repaid by hand.
       const note = tx ? unreadNote(origin, charged, maxPages) : `${unreadNote(origin, charged, maxPages)}; no transaction in the receipt`;
-      Promise.resolve(bookOwed({ slug: "site-crawl-large", network: receipt?.network ?? null, payer, priceUsd: pricing.owedUsd, tx, ...(tx ? {} : { requestId: typeof req?.debtKey === "string" ? req.debtKey : null }), httpStatus: 200, note }))
+      Promise.resolve(bookOwed({ slug: "site-crawl-large", network: receipt?.network ?? null, payer, priceUsd: pricing.owedUsd, tx, ...(tx ? { crawlPart: "unread" } : { requestId: typeof req?.debtKey === "string" ? req.debtKey : null }), httpStatus: 200, note }))
         .catch((e) => console.error(`[site-crawl-large] unread pages ($${pricing.owedUsd}) NOT booked as owed (${String(e?.message || e).slice(0, 120)}); book it by hand`));
     });
   }

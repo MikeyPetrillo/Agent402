@@ -89,7 +89,7 @@ import { ALGORAND_MAINNET_CAIP2, canonicalAvmNetwork } from "../src/avm-network.
 import { withoutUrls, rpc as verifyRpc, evmTransferredInReceipt } from "../src/payment-verify.js";
 import { installPublicLog, isPublicLog } from "./lib/public-log.js";
 import { listedForReport } from "../src/refund-dormancy.js";
-import { isLargeCrawlUnreadRefund, CRAWL_LARGE_MAX_QUOTE_USD, LARGE_CRAWL_UNREAD, crawlRemainderBaseOf } from "../src/tools/crawl-large-price.js";
+import { isLargeCrawlUnreadRefund, CRAWL_LARGE_MAX_QUOTE_USD, LARGE_CRAWL_UNREAD, crawlRemainderBaseOf, crawlProofBaseOf } from "../src/tools/crawl-large-price.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
 
@@ -165,13 +165,16 @@ export const CLASS_CAPS = Object.freeze([
 // once that base row reads paid (baseStatus, from refunds.json), and is held by
 // name otherwise, so the two are never paid in the wrong order or twice.
 export const CRAWL_REMAINDER_BASE_HOLD = "crawl remainder: its settlement's first refund is not paid yet - repaid once it is";
-/** The transaction a row's on-chain proof reads: a crawl remainder row proves
- *  the settlement it names; every other row its own evidence. */
-export const proofTxOf = (row) => crawlRemainderBaseOf(row) ?? row?.evidence;
+/** The transaction a row's on-chain proof reads: a crawl remainder or
+ *  unread-pages row (`<tx>#undelivered`, `<tx>#unread`) proves the settlement
+ *  it names; every other row its own evidence. An unread-pages row is its own
+ *  debt beside the settlement's whole-charge row (which the ledger books less
+ *  it), so it waits on no other row. */
+export const proofTxOf = (row) => crawlProofBaseOf(row) ?? row?.evidence;
 // The key one payment's refund is planned under: an EVM hash in any spelling,
-// and a crawl remainder under its settlement's key plus the suffix.
+// and a crawl remainder or unread-pages row under its settlement's key plus the suffix.
 const planKeyOf = (row) => {
-  const base = crawlRemainderBaseOf(row);
+  const base = crawlProofBaseOf(row);
   return base ? `${evmEvidenceKey(base) || base}${String(row.evidence).slice(base.length)}` : evmEvidenceKey(row.evidence);
 };
 export const ONE_CLASS_ROW_PER_PAYER_HOLD = "one refund of this class per wallet a run - repaid on the next run";
@@ -581,7 +584,7 @@ export function ourPayToSet(accepts, env = process.env) {
 // when the row holds a real transaction hash (public on chain already).
 export function refundMemo(row) {
   // A per-payment key (`<tx>#<authorization nonce>`) names its transaction.
-  const ev = String(row?.evidence || "").trim().replace(/^(0x[0-9a-fA-F]{64})#0x[0-9a-fA-F]{64}$/, "$1");
+  const ev = String(row?.evidence || "").trim().replace(/^(0x[0-9a-fA-F]{64})#(?:0x[0-9a-fA-F]{64}|unread|undelivered)$/, "$1");
   return /^0x[0-9a-fA-F]{64}$/.test(ev) ? `agent402 refund for ${ev}` : "agent402 refund";
 }
 export function refundMemoHex(row) {

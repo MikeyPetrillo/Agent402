@@ -26,9 +26,10 @@
 import { refundsByTransaction } from "./refund-ledger.js";
 import { publicRefundStatus, REFUND_LEAD_ORDER, PUBLIC_REFUND_STATUSES } from "./refund-status-word.js";
 
-const KEYED_EVIDENCE = /^(0x[0-9a-fA-F]{64})#0x[0-9a-fA-F]{64}$/;
+// The large crawl's rows keyed `<tx>#unread` and `<tx>#undelivered` name their settlement too.
+const KEYED_EVIDENCE = /^(0x[0-9a-fA-F]{64})#(?:0x[0-9a-fA-F]{64}|unread|undelivered)$/;
 /** The settlement transaction a ledger row's evidence names: the evidence
- *  itself, or the part before `#` of a per-payment key. */
+ *  itself, or the part before `#` of a per-payment key or a crawl row's key. */
 export function evidenceTx(evidence) {
   const e = String(evidence || "").trim();
   const m = KEYED_EVIDENCE.exec(e);

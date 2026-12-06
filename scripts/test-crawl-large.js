@@ -273,6 +273,17 @@ const fetchedOff = () => fetched.filter((h) => new URL(h).origin !== SITE);
   ok(rows().length === 1 && Math.abs(rows()[0].priceUsd - owed) < 1e-9 && String(rows()[0].tx || rows()[0].evidence).toLowerCase().includes(res1.tx.slice(2)) && rows()[0].note.startsWith("site-crawl-large-unread: 4 of 100"), `exact, 4 of 100 requested: exactly the difference is owed, keyed on the settlement transaction (${JSON.stringify(rows()[0])})`);
   // (4) The settlement's own payer, never the address the request names.
   ok(rows()[0]?.payer?.toLowerCase() === RECEIPT_PAYER && rows()[0]?.payer?.toLowerCase() !== NAMED, `owed to the settlement's payer, not the X-Agent402-Wallet address (${rows()[0]?.payer})`);
+  // Keyed apart from any whole-charge debt of the settlement, so a resend that
+  // serves the stored answer (voidOwedOnResend on the transaction) leaves it owed.
+  {
+    const { voidOwedOnResend } = await import("../src/refund-ledger.js");
+    const { RESEND_SERVED_NOTE } = await import("../src/idempotency.js");
+    ok(rows()[0]?.evidence === `${res1.tx.toLowerCase()}#unread`, `the unread pages are keyed <tx>#unread (${rows()[0]?.evidence})`);
+    await recordRefundOwed({ slug: "site-crawl-large", network: "eip155:8453", payer: RECEIPT_PAYER, priceUsd: 100 * PER_PAGE_USD, tx: res1.tx, httpStatus: 499, hangupReason: "client gone" });
+    await voidOwedOnResend(res1.tx, RESEND_SERVED_NOTE);
+    const left = listRefunds({ status: "owed" }).filter((x) => x.evidence.startsWith(res1.tx.toLowerCase())).reduce((a, x) => a + x.priceUsd, 0);
+    ok(Math.abs(left - owed) < 1e-9, `hang-up after settlement, then a resend served from the stored answer: the $${owed} it promised is still owed ($${left})`);
+  }
   // (2) The same settlement again books nothing: a resend, a replay, a second final.
   settle(req, true, res1);
   await flush();
@@ -429,13 +440,16 @@ const fetchedOff = () => fetched.filter((h) => new URL(h).origin !== SITE);
     await new Promise((r) => setTimeout(r, 30));
     ok((await tiny.get(rec.taskId))?.status === "failed", "a result the store cannot keep fails the job");
     let rows = refundsByTransaction(tx);
-    ok(rows.length === 1 && Math.abs(rows[0].priceUsd - quote) < 1e-9 && rows[0].note.startsWith("site-crawl-large-unread: "), `one row for the settlement, owed the whole charge less the pages delivered (none): $${rows[0]?.priceUsd}`);
+    const sumOwed = (rs) => Math.round(rs.filter((r) => r.status === "owed").reduce((a, r) => a + r.priceUsd, 0) * 1e6) / 1e6;
+    const unreadRow = (rs) => rs.find((r) => r.evidence.endsWith("#unread"));
+    const baseRow = (rs) => rs.find((r) => r.evidence.toLowerCase() === tx.toLowerCase());
+    ok(rows.length === 2 && Math.abs(unreadRow(rows)?.priceUsd - out.pricing.owedUsd) < 1e-9 && Math.abs(baseRow(rows)?.priceUsd - (quote - out.pricing.owedUsd)) < 1e-9 && Math.abs(sumOwed(rows) - quote) < 1e-9 && rows.every((r) => r.note.startsWith("site-crawl-large-unread: ")), `the settlement owes the whole charge less the pages delivered (none), as its unread-pages row and the rest: ${JSON.stringify(rows.map((r) => [r.evidence.slice(-8), r.priceUsd]))}`);
     // Resend: the same payment's job again, and the same loss booked twice more.
     await book({ slug: "site-crawl-large", receipt, priceUsd: quote });
     for (const fn of req.__onSettled) fn(true, res);
     await new Promise((r) => setTimeout(r, 30));
     rows = refundsByTransaction(tx);
-    ok(rows.length === 1 && Math.abs(rows[0].priceUsd - quote) < 1e-9, "a resend books nothing more and never lowers it");
+    ok(rows.length === 2 && Math.abs(sumOwed(rows) - quote) < 1e-9, `a resend books nothing more and never lowers it (${sumOwed(rows)})`);
     // Control: a crawl that is delivered keeps only the unread pages owed.
     small4();
     const req2 = { headers: { "payment-signature": hdr }, header: (n) => (String(n).toLowerCase() === "payment-signature" ? hdr : undefined), __meteredQuoteUsd: quote };

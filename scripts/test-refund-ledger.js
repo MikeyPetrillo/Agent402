@@ -690,6 +690,56 @@ const SENDERS = { evm: true, stellar: true, algorand: true, solana: false };
   }
 }
 
+// ---- the large crawl's unread pages apart from its whole-charge debt (`<tx>#unread`) ----
+// A resend that serves a stored crawl answer voids the settlement's own row
+// (a hang-up or lost-answer debt); the unread pages that answer promised are
+// keyed apart and survive it. The two together never exceed the charge.
+{
+  const { unreadNote } = await import("../src/tools/crawl-large-kit.js");
+  const { refundsByTransaction, voidOwedOnResend, refundByEvidence } = await import("../src/refund-ledger.js");
+  const { RESEND_SERVED_NOTE } = await import("../src/idempotency.js");
+  const { proofTxOf } = await import("./refund-run.js");
+  const { refundLookup, evidenceTx } = await import("../src/refund-lookup.js");
+  const tx = (n) => `0x${String(n).padStart(64, "e")}`;
+  const unread = (t, usd) => recordRefundOwed({ slug: "site-crawl-large", network: "eip155:8453", payer: "0xP1", priceUsd: usd, tx: t, httpStatus: 200, note: unreadNote("https://site.example", 100, 500), crawlPart: "unread" });
+  const hangup = (t, usd) => recordRefundOwed({ slug: "site-crawl-large", network: "eip155:8453", payer: "0xP1", priceUsd: usd, tx: t, httpStatus: 499, hangupReason: "client gone" });
+  const owedOf = (t) => Math.round(refundsByTransaction(t).filter((r) => r.status === "owed").reduce((a, r) => a + r.priceUsd, 0) * 1e6) / 1e6;
+  for (const [label, first, second, n] of [["unread, then hang-up", unread, hangup, 11], ["hang-up, then unread", hangup, unread, 12]]) {
+    const t = tx(n);
+    ok(first(t, first === unread ? 0.8 : 1) === true && second(t, second === unread ? 0.8 : 1) === true, `${label}: both debts book`);
+    ok(owedOf(t) === 1 && refundByEvidence(`${t}#unread`)?.priceUsd === 0.8 && refundByEvidence(t)?.priceUsd === 0.2, `${label}: $0.80 unread under #unread and $0.20 under the transaction, $1.00 in all (${JSON.stringify(refundsByTransaction(t).map((r) => [r.evidence.slice(-7), r.priceUsd, r.status]))})`);
+    ok(voidOwedOnResend(t, RESEND_SERVED_NOTE) === true, `${label}: the resend that serves the stored answer voids the settlement's own row`);
+    ok(owedOf(t) === 0.8 && refundByEvidence(`${t}#unread`)?.status === "owed", `${label}: the $0.80 the answer promised is still owed after the resend (${owedOf(t)})`);
+    ok(hangup(t, 1) === false && unread(t, 0.8) === false && owedOf(t) === 0.8, `${label}: a second booking of either changes nothing`);
+  }
+  {
+    // A plain resend of a delivered crawl: only the unread row; the resend voids nothing.
+    const t = tx(1);
+    ok(unread(t, 0.3) === true && voidOwedOnResend(t, RESEND_SERVED_NOTE) === false && owedOf(t) === 0.3, "a resend of a delivered crawl voids nothing: its unread pages stay owed");
+    // At most one unread row a settlement, whatever amount a second booking names.
+    ok(unread(t, 0.5) === false && unread(t.toUpperCase().replace("0X", "0x"), 0.3) === false && refundsByTransaction(t).length === 1 && owedOf(t) === 0.3, "at most one unread row a settlement, under any spelling of it");
+    // Proven by its settlement; looked up by it; the public view names the transaction.
+    const row = refundByEvidence(`${t}#unread`);
+    ok(proofTxOf(row) === t && evidenceTx(row.evidence) === t && refundLookup(t).refunds?.length === 1, `the unread row is proven by and found under its settlement (${proofTxOf(row)})`);
+    // Control: another tool's `#unread`-looking key is its own evidence.
+    ok(proofTxOf({ slug: "hash", evidence: `${t}#unread` }) === `${t}#unread`, "control: another tool's row with that suffix is proven by its own evidence");
+  }
+  {
+    // The whole charge already paid back: an unread row after it books nothing.
+    const t = tx(2);
+    hangup(t, 1);
+    markRefundPaid(refundByEvidence(t).id, "0xpaidwhole");
+    ok(unread(t, 0.8) === false && owedOf(t) === 0, "the whole charge already repaid: the unread pages book nothing more");
+  }
+  {
+    // Every page slot unread and the answer lost: the unread row is the whole charge; nothing more under the transaction.
+    const t = tx(3);
+    ok(unread(t, 1) === true && hangup(t, 1) === false && owedOf(t) === 1 && !refundByEvidence(t), "an unread row worth the whole charge leaves nothing to book under the transaction");
+    const u = tx(4);
+    ok(hangup(u, 1) === true && unread(u, 1) === true && owedOf(u) === 1 && refundByEvidence(u)?.status === "void", "the other order: the transaction's row is voided, covered by the unread row");
+  }
+}
+
 // ---- a crawl remainder row: proven by its settlement, paid only after its base, once ----
 {
   const { proofTxOf, CRAWL_REMAINDER_BASE_HOLD } = await import("./refund-run.js");

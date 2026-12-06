@@ -23,6 +23,22 @@ export function crawlRemainderBaseOf(row) {
   const ev = String(row?.evidence || "");
   return row?.slug === CRAWL_LARGE_SLUG && ev.endsWith(CRAWL_REMAINDER_SUFFIX) && ev.length > CRAWL_REMAINDER_SUFFIX.length ? ev.slice(0, -CRAWL_REMAINDER_SUFFIX.length) : null;
 }
+/** The key suffix of a settlement's unread-pages row: the pages an exact
+ *  payment paid for and the crawl never requested, booked apart from any
+ *  debt for the whole charge (an answer lost or left unread), so a resend
+ *  that serves the stored answer voids only that debt, never this one. At most
+ *  one a settlement; its proof reads the settlement it names. */
+export const CRAWL_UNREAD_SUFFIX = "#unread";
+/** The settlement transaction a crawl unread-pages row names, or null for any other row. */
+export function crawlUnreadBaseOf(row) {
+  const ev = String(row?.evidence || "");
+  return row?.slug === CRAWL_LARGE_SLUG && ev.endsWith(CRAWL_UNREAD_SUFFIX) && ev.length > CRAWL_UNREAD_SUFFIX.length ? ev.slice(0, -CRAWL_UNREAD_SUFFIX.length) : null;
+}
+/** The settlement a crawl row keyed under a suffix proves on chain (a
+ *  remainder or an unread-pages row), or null for any other row. */
+export function crawlProofBaseOf(row) {
+  return crawlRemainderBaseOf(row) ?? crawlUnreadBaseOf(row);
+}
 /** True for a refund row of that class (its slug and its note's class). */
 export function isLargeCrawlUnreadRefund(row) {
   return row?.slug === CRAWL_LARGE_SLUG && typeof row?.note === "string" && row.note.startsWith(`${LARGE_CRAWL_UNREAD}: `);
