@@ -605,9 +605,11 @@ The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_A
 (Railway; `0` or `off` turns it off; `src/direct-upstream-spend.js`): an alarm only, it never
 refuses, caps or reroutes a call.
 `OWN_CREDITS_KEY_IDS` (credits key ids, never keys) and `OWN_CARD_EMAILS_SHA256` (digests of trimmed,
-lower-cased checkout emails) book our own credits and card purchases internal at record time
-(`src/own-sales.js`; unset = every buyer outside); rows booked before a listing are marked by
-`POST /__operator/sales/mark-own` (preview unless `confirm: true`; card rows by `paymentIds`).
+lower-cased checkout emails) book our own credits and card purchases internal at record time,
+in the sales ledger and, for credits calls, `/api/stats` (`src/own-sales.js`; unset = every buyer
+outside); ledger rows booked before a listing are marked by `POST /__operator/sales/mark-own`
+(preview unless `confirm: true`; card rows by `paymentIds`). The stats store keeps aggregates with
+no key, so earlier calls stay counted there.
 `FUNDING_RUNWAY_DAYS` (default 3; `src/funding-runway.js`) is how far ahead the operator view's
 `fundingRunway` word looks: `low-soon` when a wallet's fitted spend reaches its low-water line in that time.
 `FUNDING_WATCH_ADDRESSES` (Railway; unset = off; `src/funding-watch.js`) adds wallets the server does not

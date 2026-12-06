@@ -82,9 +82,12 @@ function servedCallWriter({ bumpCounter, bumpTool, bumpPaidTool, bumpHeartbeatTo
     // 2026-08-19 the heartbeat class was only recognised on the PoW path, so
     // ~1,000 self-buys a day would have read as paid external calls on the
     // homepage counter and the MPP-adoption counter (cost audit 2026-08-19).
-    if (method === "usdc" && internal) {
+    // A credits call on one of our own credits keys (OWN_CREDITS_KEY_IDS,
+    // src/own-sales.js; the caller decides it, no key reaches this store) is
+    // ours the same way: viaCreditsInternal, never the paid daily series.
+    if ((method === "usdc" || method === "credits") && internal) {
       bumpCounter.run("total");
-      bumpCounter.run("viaUSDCInternal");
+      bumpCounter.run(method === "credits" ? "viaCreditsInternal" : "viaUSDCInternal");
       if (wire === "mpp") bumpCounter.run("viaMPPWireInternal");
       bumpTool.run(slug);
       bumpHeartbeatTool.run(slug);
@@ -971,6 +974,9 @@ export function getStats({ wallet, walletName, network, toolCount, baseUrl, pric
       // viaMPPWire and the per-chain split above, shown here for transparency.
       viaUSDCInternal: num("viaUSDCInternal"),
       viaMPPWireInternal: num("viaMPPWireInternal"),
+      // Credits calls paid from our own credits keys: kept out of the paid
+      // daily series and the recent feed's credits label, shown here.
+      viaCreditsInternal: num("viaCreditsInternal"),
       // Subset of viaUSDC that came through the router (route-execute*) -
       // the only paid calls Agent402 earns a margin on. Pages render the
       // "how we earn" disclosure line only when this is present (it wasn't,
