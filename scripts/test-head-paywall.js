@@ -14,13 +14,14 @@
 //   3. HEAD on free surfaces (/health, /llms.txt) stays 200 — only paid
 //      catalog routes are gated.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { createServer, request as httpRequest } from "node:http";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
-const PORT = 3087;
-const FAC_PORT = 3088;
-const B = `http://127.0.0.1:${PORT}`;
+// Port 0 for the stub and the server (scripts/lib/boot-server.js): a fixed port
+// collides with another suite's when lanes run side by side (scripts/test-port-hygiene.js).
+let PORT = 0;
+let B = "", proc = null;
 
 let pass = 0;
 let facilitator = null;
@@ -46,18 +47,19 @@ facilitator = createServer((req, res) => {
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:8453" }], extensions: [], signers: {} }));
 });
-await new Promise((r) => facilitator.listen(FAC_PORT, r));
+await new Promise((r) => facilitator.listen(0, "127.0.0.1", r));
+const FAC_PORT = facilitator.address().port;
 
-const proc = spawn(process.execPath, ["src/server.js"], {
+const srv = await bootServer({
   env: {
-    ...process.env, PORT: String(PORT), FREE_MODE: "",
+    FREE_MODE: "",
     WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base",
     FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`,
     MPP_SECRET_KEY: "test-mpp-secret",
     CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYMENT_NETWORKS: "base",
   },
-  stdio: "ignore",
 });
+proc = srv.child; PORT = srv.port; B = srv.url;
 
 try {
   await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });

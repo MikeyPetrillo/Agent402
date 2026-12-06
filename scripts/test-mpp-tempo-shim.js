@@ -18,7 +18,6 @@
 // UNVERIFIED until a real TEMPO_API_KEY exists — see the approved plan's
 // "Verification" section. This file proves OUR logic, not their API.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import express from "express";
 import { Challenge, Credential } from "mppx";
@@ -33,6 +32,7 @@ import { paymentRequiredBodyMiddleware, PAYMENT_REQUIRED_OFFER_KEYS } from "../s
 import { isDeepStrictEqual } from "node:util";
 import { serverSource } from "./lib/server-source.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error("FAIL:", m); process.exit(1); } };
@@ -41,9 +41,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---------------------------------------------------------------------------
 // Group 1: real server, challenge-minting wiring only.
 // ---------------------------------------------------------------------------
-const PORT = 3079;
-const FAC_PORT = 3080;
-const B = `http://127.0.0.1:${PORT}`;
+// Port 0 for the stub and every server boot, read back (scripts/lib/boot-server.js):
+// a fixed port collides with another suite's when lanes run side by side
+// (scripts/test-port-hygiene.js). boot() sets PORT and B for the server it starts.
+let PORT = 0;
+let B = "";
 const SECRET = "test-mpp-secret";
 const TREASURY = "0x000000000000000000000000000000000000dEaD";
 const TEMPO_CURRENCY = "0x2000000000000000000000000000000000000000";
@@ -64,17 +66,24 @@ const facilitator = createServer((req, res) => {
   res.writeHead(404);
   res.end();
 });
-await new Promise((r) => facilitator.listen(FAC_PORT, r));
+await new Promise((r) => facilitator.listen(0, "127.0.0.1", r));
+const FAC_PORT = facilitator.address().port;
 
 // The slow-route sync window (src/slow-sync-window.js) is off: this suite
 // drives slow routes synchronously; test-slow-sync-window.js covers the window.
 const bootBaseEnv = {
-  ...process.env, SLOW_SYNC_WINDOW_SECONDS: "off", PORT: String(PORT), FREE_MODE: "",
+  SLOW_SYNC_WINDOW_SECONDS: "off", FREE_MODE: "",
   WALLET_ADDRESS: TREASURY, NETWORK: "base",
   FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`,
   MPP_SECRET_KEY: SECRET,
   CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYMENT_NETWORKS: "base",
 };
+
+async function boot(env) {
+  const srv = await bootServer({ env });
+  PORT = srv.port; B = srv.url;
+  return srv.child;
+}
 
 async function waitHealthy() {
   if (await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 })) return;
@@ -94,13 +103,10 @@ const RELAY_URL = `http://127.0.0.1:${relayStub.address().port}`;
 // closed local port, so a read is "unreadable" and never leaves this machine.
 const NO_RPC_URL = "http://127.0.0.1:9";
 
-let proc = spawn(process.execPath, ["src/server.js"], {
-  env: { ...bootBaseEnv, TEMPO_API_KEY: "test-tempo-key", TEMPO_RECIPIENT_ADDRESS: TREASURY, TEMPO_CURRENCY, TEMPO_API_BASE_URL: RELAY_URL, TEMPO_RPC_URL: NO_RPC_URL },
-  stdio: "ignore",
-});
+let proc = await boot({ ...bootBaseEnv, TEMPO_API_KEY: "test-tempo-key", TEMPO_RECIPIENT_ADDRESS: TREASURY, TEMPO_CURRENCY, TEMPO_API_BASE_URL: RELAY_URL, TEMPO_RPC_URL: NO_RPC_URL });
 // ok() exits the process on a failure, which skips every `finally` below: kill
-// whichever server is booted on exit, or it keeps holding the fixed port and
-// the next suite to use it talks to a stale server.
+// whichever server is booted on exit, or it keeps running after this suite
+// ends.
 process.on("exit", () => { try { proc?.kill("SIGKILL"); } catch { /* already gone */ } });
 try {
   await waitHealthy();
@@ -175,10 +181,7 @@ try {
   proc.kill("SIGKILL");
 }
 
-proc = spawn(process.execPath, ["src/server.js"], {
-  env: { ...bootBaseEnv, TEMPO_API_KEY: "", TEMPO_RECIPIENT_ADDRESS: "", TEMPO_CURRENCY: "" },
-  stdio: "ignore",
-});
+proc = await boot({ ...bootBaseEnv, TEMPO_API_KEY: "", TEMPO_RECIPIENT_ADDRESS: "", TEMPO_CURRENCY: "" });
 try {
   await waitHealthy();
   const r402 = await fetch(`${B}/api/uuid`);
@@ -190,10 +193,7 @@ try {
 }
 
 const PATH_USD_ADDRESS = "0x20c0000000000000000000000000000000000000";
-proc = spawn(process.execPath, ["src/server.js"], {
-  env: { ...bootBaseEnv, TEMPO_API_KEY: "test-tempo-key", TEMPO_RECIPIENT_ADDRESS: TREASURY, TEMPO_CURRENCY: "" },
-  stdio: "ignore",
-});
+proc = await boot({ ...bootBaseEnv, TEMPO_API_KEY: "test-tempo-key", TEMPO_RECIPIENT_ADDRESS: TREASURY, TEMPO_CURRENCY: "" });
 try {
   await waitHealthy();
   const r402 = await fetch(`${B}/api/uuid`);
@@ -211,10 +211,7 @@ try {
 // balance check, auto-swap off by default), so ORDER is the operator's
 // "which currency do my buyers hold" decision - the ecosystem's is USDC.e.
 const USDC_E = "0x20C000000000000000000000b9537d11c60E8b50";
-proc = spawn(process.execPath, ["src/server.js"], {
-  env: { ...bootBaseEnv, TEMPO_API_KEY: "test-tempo-key", TEMPO_RECIPIENT_ADDRESS: TREASURY, TEMPO_CURRENCY: `usdc, ${PATH_USD_ADDRESS}` },
-  stdio: "ignore",
-});
+proc = await boot({ ...bootBaseEnv, TEMPO_API_KEY: "test-tempo-key", TEMPO_RECIPIENT_ADDRESS: TREASURY, TEMPO_CURRENCY: `usdc, ${PATH_USD_ADDRESS}` });
 try {
   await waitHealthy();
   const r402 = await fetch(`${B}/api/uuid`);

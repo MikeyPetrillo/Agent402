@@ -16,24 +16,22 @@
 //   node scripts/test-find-ranking.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { STOCK_SLUGS, stockToolServed, stockQuoteEnabled } from "../src/tools/stock-provider.js";
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = 3099;
-const BASE = `http://127.0.0.1:${PORT}`;
 
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); proc.kill("SIGKILL"); process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
 
-const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
-  cwd: ROOT,
-  env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_SYNC_ON_START: "false" },
-  stdio: "ignore",
-});
+// Port 0, read back (scripts/lib/boot-server.js): a fixed port collides with
+// another suite's when lanes run side by side (scripts/test-port-hygiene.js).
+const srv = await bootServer({ env: { FREE_MODE: "true", X402_SYNC_ON_START: "false" } });
+const proc = srv.child;
+const BASE = srv.url;
 
 // top1: the slug an agent would obviously expect at rank 1 for this phrasing.
 // topN: a looser lock — the slug must appear in the top N. Useful when a

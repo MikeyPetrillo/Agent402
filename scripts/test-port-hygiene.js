@@ -106,6 +106,57 @@ const bareListens = files.filter((f) => BARE_LISTEN.test(readFileSync(join(DIR, 
 ok(bareListens.length === 0, `no test binds port 0 without a host (listen(0, "127.0.0.1", ...))${bareListens.length ? `:\n  ${bareListens.join("\n  ")}` : ""}`);
 ok(BARE_LISTEN.test("app.listen(0);") && BARE_LISTEN.test("s.listen(0, r)") && BARE_LISTEN.test("s.listen(0, () => r())") && !BARE_LISTEN.test('s.listen(0, "127.0.0.1", r)') && !BARE_LISTEN.test('"app.listen(0, \\"127.0.0.1\\");"'), "control: a bare port-0 bind is seen and a host-bound one is not");
 
+// Two suites that bind the same literal port collide when their lanes run
+// side by side (a local full run starts every lane at once): the second
+// bind fails with EADDRINUSE, or a client of the second suite reaches the
+// first suite's server (test-settle-preference's stub on 3971 met
+// test-supported-guard's server on 3971). A literal port below 32768 is
+// allowed above, but only one suite may bind it; the rest bind port 0
+// (a stub: listen(0, "127.0.0.1") and read address().port; the server:
+// bootServer). The package suites are read too, since a local run starts them
+// beside these.
+const PORT_ID = String.raw`(?<![A-Za-z0-9_.])(?:[A-Z0-9]+_)?PORT\d*`;
+const boundLiterals = (text) => {
+  // Comment lines name ports in usage notes (PORT=3000 node src/server.js); they bind nothing.
+  const src = text.split("\n").filter((l) => !/^\s*(?:\/\/|\*)/.test(l)).join("\n");
+  const out = new Set();
+  const add = (n) => { const v = Number(n); if (v >= 1024 && v < 32768) out.add(v); };
+  // A listen() inside a quoted string is a snippet the suite reads, not a bind.
+  const code = src.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '""');
+  for (const m of code.matchAll(/\.listen\(\s*(\d{4,5})\b/g)) add(m[1]);
+  for (const m of code.matchAll(/\.listen\(\s*\{[^}]*\bport:\s*(\d{4,5})\b/g)) add(m[1]);
+  for (const m of src.matchAll(new RegExp(`(?:\\b(?:const|let|var)\\s+|,\\s*)${PORT_ID}\\s*=\\s*(\\d{4,5})\\b`, "g"))) add(m[1]);
+  for (const m of src.matchAll(new RegExp(`${PORT_ID}:\\s*(?:String\\()?["'\`]?(\\d{4,5})\\b`, "g"))) add(m[1]);
+  // A local helper whose first parameter is the port: stub(3971), boot(3970, {...}).
+  const takers = [...src.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(\s*port\b|\b([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(\s*port\b/g)].map((m) => m[1] || m[2]);
+  for (const name of new Set(takers)) for (const m of src.matchAll(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}\\(\\s*(\\d{4,5})\\b`, "g"))) add(m[1]);
+  return out;
+};
+{
+  const ROOT = join(DIR, "..");
+  const suites = files.map((f) => ["scripts/" + f, join(DIR, f)]);
+  const walk = (rel) => {
+    let ents; try { ents = readdirSync(join(ROOT, rel), { withFileTypes: true }); } catch { return; }
+    for (const e of ents) {
+      if (e.name === "node_modules" || e.name.startsWith(".")) continue;
+      const r = `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(r);
+      else if (/(?:^test[\w.-]*|\.test)\.m?js$/.test(e.name)) suites.push([r, join(ROOT, r)]);
+    }
+  };
+  for (const d of ["adapters", "client", "facilitator", "mcp", "openclaw", "services", "tollbooth", "workers"]) walk(d);
+  // A literal that reads like a bind and is not one (the argument of a pure function under test).
+  const NOT_A_BIND = new Set(["scripts/test-boot-server.js 3000"]);
+  const holders = new Map();
+  for (const [rel, abs] of suites) for (const port of boundLiterals(readFileSync(abs, "utf8"))) if (!NOT_A_BIND.has(`${rel} ${port}`)) holders.set(port, [...(holders.get(port) || []), rel]);
+  const shared = [...holders].filter(([, fs]) => fs.length > 1).map(([port, fs]) => `${port}: ${fs.join(", ")}`);
+  ok(suites.length > files.length, `the shared-port scan reads the package suites too (${suites.length - files.length} beside scripts/)`);
+  ok(shared.length === 0, `no literal port is bound by two suites (bind port 0 instead)${shared.length ? `:\n  ${shared.join("\n  ")}` : ""}`);
+  const seen = (src) => [...boundLiterals(src)].sort().join(",");
+  ok(seen('function stubFacilitator(port, fee) {} await stubFacilitator(3971, A); const PORT = 3973, FAC_PORT = 3088; s.listen(3090); env = { PORT: String(3091) }; const boot = async (port) => 0; boot(3970);') === "3088,3090,3091,3970,3971,3973"
+    && seen('s.listen(0, "127.0.0.1"); const REPORT = 3080; x.PORT = 3081; stub(3082); const PORT = Number(process.env.PORT) || 3083;\n// FREE_MODE=true PORT=3084 node src/server.js\nconst re = /PORT=3085 node/; t = "app.listen(3086);";') === "", "control: a literal bound through listen, a PORT name, a child's PORT or a port-taking helper is seen, and port 0, a REPORT name, a helper that takes no port, a comment, a pattern and a quoted snippet are not");
+}
+
 // The scan must be able to see an offender at all.
 const planted = "const PORT = 40000 + Math.floor(Math.random() * 20000);";
 ok(/Math\.random|process\.pid/.test(planted.match(/=\s*([^;\n]+)/)[1]), "control: a planted random port would be flagged");
