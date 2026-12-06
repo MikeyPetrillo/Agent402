@@ -98,7 +98,7 @@ export const SANCTIONS_EVENT_KINDS = Object.freeze({
   "own-screen-refusal": "rejected", // our own settler's screen refused it
   "payout-refused": "rejected",    // a payout (router purchase, refund) to a listed address not sent
   "blocked-refund": "blocked",     // a refund owed to a wallet listed later: held as blocked property
-  "blocked-payment": "blocked",    // a card-checkout stablecoin payment from a listed wallet: held as blocked property, never refunded
+  "blocked-payment": "blocked",    // a credits checkout payment held as blocked property, never refunded: from a listed wallet, or billed in or started from a country under a blocking program
   "geo-payment": "rejected",       // a paid request from a sanctioned region, refused before verification
   "region-checkout": "rejected",   // a personal credits purchase billed in or started from a sanctioned region: refused and returned
   "split-leg-listed": "review",    // a share of a settled referral sale that the network's split contract paid to a listed address (found after settlement)
@@ -508,7 +508,8 @@ export function addBusinessDays(ms, days = REPORT_BUSINESS_DAYS) {
  * take it yet (logged; the write is retried at the next flush).
  * Fields: kind (required, a SANCTIONS_EVENT_KINDS key), address, rail,
  * network, amount (atomic units or USD as `amountUsd`), asset, route,
- * ip, country, region, listPublishDate, via, refundId, detail. A geo-payment
+ * ip, country, region, listPublishDate, via, refundId, detail, and
+ * paymentRef (one payment's own id: two payments are two rows, never one row's repeat). A geo-payment
  * event keeps the sanctioned country (ISO 3166-1 alpha-2) or region (ISO
  * 3166-2) code that was the refusal's reason, so a report can state it; no
  * other location value (city, coordinates, a header's own text) is stored.
@@ -518,7 +519,7 @@ export async function recordSanctionsEvent(ev = {}, { now = Date.now() } = {}) {
   try {
     const kind = String(ev.kind || "");
     if (!Object.prototype.hasOwnProperty.call(SANCTIONS_EVENT_KINDS, kind) || kind === "unproven-refusal") throw new Error(`unknown kind ${kind}`);
-    key = [kind, addressKeyOf(ev.address), routeClassOf(ev.route), codeOf(ev.country, COUNTRY_RE) || "", codeOf(ev.region, REGION_RE) || "", ev.address == null ? String(ev.ip ?? "") : "", ev.refundId == null ? "" : String(ev.refundId)].join("|");
+    key = [kind, addressKeyOf(ev.address), routeClassOf(ev.route), codeOf(ev.country, COUNTRY_RE) || "", codeOf(ev.region, REGION_RE) || "", ev.address == null ? String(ev.ip ?? "") : "", ev.refundId == null ? "" : String(ev.refundId), ev.paymentRef == null ? "" : String(ev.paymentRef)].join("|");
     const seen = seenKeys.get(key);
     if (seen && now >= seen.at && now - seen.at < SANCTIONS_EVENT_DEDUPE_MS && !seen.row.filedAt) {
       seen.row.attempts = (Number(seen.row.attempts) || 1) + 1;

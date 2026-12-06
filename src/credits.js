@@ -68,6 +68,27 @@ import { creditCentsOf, paidShareOf, cashValueMicroOf } from "./credits-paid-sha
 import { screenAddresses } from "./sanctions-screen.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
 import { recordSanctionsEvent } from "./sanctions-events.js";
+import { NON_PROGRAM_COUNTRIES } from "./sanctioned-regions.js";
+
+// A credits checkout billed in or started from a country under comprehensive
+// US sanctions gets the treatment that country's program requires:
+//   - CU: Cuban Assets Control Regulations, 31 CFR 515.201 and 515.205:
+//     property in which Cuba or a Cuban national has an interest is blocked;
+//   - KP: North Korea Sanctions Regulations, 31 CFR part 510: blocking;
+//     both are held as blocked property: nothing issued, NOTHING refunded, a
+//     "blocked-payment" event for the blocked-property report (31 CFR 501.603);
+//   - IR: Iranian Transactions and Sanctions Regulations, 31 CFR part 560:
+//     the transaction is prohibited, not blocked: refused, the payment
+//     returned, and a "region-checkout" event for the rejected-transaction
+//     report (31 CFR 501.604);
+//   - a listed country under no program today (NON_PROGRAM_COUNTRIES,
+//     src/sanctioned-regions.js): refused and returned, no report.
+export const BLOCKING_PROGRAM_COUNTRIES = Object.freeze(new Set(["CU", "KP"]));
+/** "blocked", "rejected" or "refused": the treatment for a sanctioned country's checkout. */
+export const sanctionedRegionTreatment = (country) => {
+  const c = String(country || "").toUpperCase();
+  return BLOCKING_PROGRAM_COUNTRIES.has(c) ? "blocked" : NON_PROGRAM_COUNTRIES.has(c) ? "refused" : "rejected";
+};
 import { paymentProcessing } from "./checkout-processing.js";
 import { billingStateOf } from "./us-zip-state.js";
 
@@ -1220,24 +1241,40 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return buyer.cardCountry === "" || buyer.cardCountry === "US" ? "yes" : "no";
   };
   const cardUnread = () => Object.assign(new Error("the payment's card country could not be read; the claim is made again"), { statusCode: 503, retryEvent: true });
-  // The sanctioned region a personal purchase was billed in or started from.
+  // The sanctioned country a purchase was billed in or started from.
   const sanctionedWhere = (session, buyer) => {
     const billed = billingOf(session, buyer)?.country || "";
     const where = typeof session?.metadata?.credits_where === "string" ? session.metadata.credits_where : "";
     return sanctionedCountry(billed) ? billed.toUpperCase() : sanctionedCountry(where) ? where.toUpperCase() : null;
   };
-  // A region match with no sanctions-list match is a rejected transaction:
-  // the purchase is refused and its payment returned, and a sanctions event of
-  // kind "region-checkout" records it for the rejected-transaction report
-  // (no address is kept: none is proven). A listed wallet is held instead
-  // (blockListedPayment), before this is reached.
+  // A checkout (any use) billed in or started from a sanctioned country, by
+  // its program (sanctionedRegionTreatment above). Checked after a listed
+  // wallet (held) and before anything that refunds or issues.
+  async function refuseSanctionedRegion(sessionId, paymentIntent, country, paidCents, what, { nothingPaid = false, email = null } = {}) {
+    const code = String(country).toUpperCase();
+    const treatment = sanctionedRegionTreatment(code);
+    const recordOrSay = (ev) => Promise.resolve().then(() => recordSanctions(ev))
+      .then((row) => { if (!row) log(`[credits] session ${sessionId}: its sanctions event (${ev.kind}) was NOT recorded; record it by hand`); return row; })
+      .catch(() => { log(`[credits] session ${sessionId}: its sanctions event (${ev.kind}) was NOT recorded; record it by hand`); return null; });
+    const event = (kind, outcome) => ({ kind, rail: "stripe", country: code, amount: (paidCents / 100).toFixed(2), amountUsd: paidCents / 100, route: `credits ${what}`, via: "credits-claim", paymentRef: paymentIntent || sessionId, detail: `credits ${what} session ${sessionId}, payment ${paymentIntent || "none"}: ${outcome}, nothing issued` });
+    if (treatment === "blocked" && !nothingPaid) {
+      if (!(await refuseSession(sessionId, REFUSAL_KINDS.personalRegion, "blocked"))) {
+        const theirs = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
+        return isRefused(theirs[sessionId]) ? refusedAnswer(theirs[sessionId]) : claimedAnswer(theirs[sessionId] ? await readRec(theirs[sessionId]) : null);
+      }
+      const row = await recordOrSay(event("blocked-payment", "held as blocked property, not refunded"));
+      log(`[credits] session ${sessionId} refused: billed in or started from a country under a blocking program; held as blocked property (not refunded)${row ? ", sanctions event recorded" : ""}`);
+      return refusedAnswer(`${REFUSAL_KINDS.personalRegion}:blocked`);
+    }
+    return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.personalRegion, "sanctioned_region", (refunded) => {
+      if (treatment === "rejected" && !nothingPaid) void recordOrSay(event("region-checkout", `refused and ${refunded ? "returned" : "to be returned"}`));
+      if (!email) return;
+      const text = `${PERSONAL_REGION_REFUSED} No credits were issued for your purchase and your payment ${refunded ? "was refunded in full" : "will be refunded in full"}.`;
+      sendEmail({ to: email, subject: "Your Agent402 credits purchase was not completed", text: `${text}\n\nAgent402`, html: `<p>${text}</p>` }).catch(() => {});
+    }, { nothingPaid });
+  }
   async function refusePersonal(sessionId, paymentIntent, email, opts = {}, region = false) {
     return refuseAndRefund(sessionId, paymentIntent, region ? REFUSAL_KINDS.personalRegion : REFUSAL_KINDS.personal, region ? "personal_region" : "personal_us_only", (refunded) => {
-      if (region && !opts.nothingPaid) {
-        Promise.resolve().then(() => recordSanctions({ kind: "region-checkout", rail: "stripe", country: opts.country || null, route: "credits checkout", via: "credits-claim", detail: `credits session ${sessionId}, payment ${paymentIntent || "none"}: refused and ${refunded ? "returned" : "to be returned"}, nothing issued` }))
-          .then((row) => { if (!row) log(`[credits] session ${sessionId}: the region refusal's sanctions event was NOT recorded; record it by hand`); })
-          .catch(() => log(`[credits] session ${sessionId}: the region refusal's sanctions event was NOT recorded; record it by hand`));
-      }
       if (!email) return;
       const text = `${region ? PERSONAL_REGION_REFUSED : PERSONAL_US_ONLY} No credits were issued for your purchase and your payment ${refunded ? "was refunded in full" : "will be refunded in full"}.`;
       sendEmail({ to: email, subject: "Your Agent402 credits purchase was not completed", text: `${text}\n\nAgent402`, html: `<p>${text}</p>` }).catch(() => {});
@@ -1540,6 +1577,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // A stablecoin payment from a wallet on the sanctions list: blocked
     // property, held and never refunded (checked before any refusal that refunds).
     if (!wholeRefunded && !nothingPaid && buyer.listedWallet) return blockListedPayment(sessionId, paymentIntent, buyer, paidCents, "purchase");
+    const sanctionedAt = wholeRefunded ? null : sanctionedWhere(session, buyer);
+    if (sanctionedAt) return refuseSanctionedRegion(sessionId, paymentIntent, sanctionedAt, paidCents, "purchase", { nothingPaid, email: emailKeyOf(session.metadata?.credits_account) });
     if (!wholeRefunded && await warnedPayment(paymentIntent)) return refuse(REFUSAL_KINDS.review, "fraud_warning");
     // A stablecoin payment from a wallet this server blocks issues nothing and is refunded.
     if (!wholeRefunded && buyer.walletBlocked) return refuse(REFUSAL_KINDS.review, "wallet_screen");
@@ -1555,7 +1594,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (us === "unread") throw cardUnread();
       // Mailed to the signed-in account the checkout was made from, never to the
       // address typed at payment; a checkout with no account gets no mail.
-      if (us === "no" || us === "region") return refusePersonal(sessionId, paymentIntent, emailKeyOf(session.metadata?.credits_account), { nothingPaid, country: us === "region" ? sanctionedWhere(session, buyer) : null }, us === "region");
+      if (us === "no" || us === "region") return refusePersonal(sessionId, paymentIntent, emailKeyOf(session.metadata?.credits_account), { nothingPaid }, us === "region");
     }
     // The cap on one key's balance (lowered after this checkout began).
     if (p.cents > creditsBalanceMaxCents()) return refuse(REFUSAL_KINDS.cap, "balance_cap");
@@ -1667,6 +1706,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // A stablecoin payment from a wallet on the sanctions list: blocked
     // property, held and never refunded (checked before any refusal that refunds).
     if (!wholeRefunded && !nothingPaid && buyer.listedWallet) return blockListedPayment(sessionId, paymentIntent, buyer, paidCents, "top-up");
+    const sanctionedAt = wholeRefunded ? null : sanctionedWhere(session, buyer);
+    if (sanctionedAt) return refuseSanctionedRegion(sessionId, paymentIntent, sanctionedAt, paidCents, "top-up", { nothingPaid, email: account });
     if (!wholeRefunded && await warnedPayment(paymentIntent)) return refuse(REFUSAL_KINDS.review, "fraud_warning");
     // A stablecoin payment from a wallet this server blocks issues nothing and is refunded.
     if (!wholeRefunded && buyer.walletBlocked) return refuse(REFUSAL_KINDS.review, "wallet_screen");
@@ -1720,7 +1761,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       return { rec, result: { ok: true, email: rec.email, balanceMicro: rec.balanceMicro } };
     }) : { why: "topup_target" };
     if (out?.why === "card_unread") throw cardUnread();
-    if (out?.why === "personal_us_only" || out?.why === "personal_region") return refusePersonal(sessionId, paymentIntent, account, { nothingPaid, country: out.why === "personal_region" ? sanctionedWhere(session, buyer) : null }, out.why === "personal_region");
+    if (out?.why === "personal_us_only" || out?.why === "personal_region") return refusePersonal(sessionId, paymentIntent, account, { nothingPaid }, out.why === "personal_region");
     if (out?.why) return refuse(out.why === "balance_cap" ? REFUSAL_KINDS.cap : REFUSAL_KINDS.topup, out.why);
     if (usePg) {
       const index = await claimSessionPg(sessionId, hash);
