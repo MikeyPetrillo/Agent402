@@ -227,6 +227,33 @@ ok(cp.status === "minted", "control: a business purchase in stablecoins issues w
 const cpp = await cr.claim(session("cs_cpp", { charge: crypto("0x00000000000000000000000000000000000000ca"), email: "cpp@x.com", use: "personal" }));
 ok(cpp.status === "not_completed" && refunds.at(-1).payment_intent === "pi_cs_cpp", "stablecoins, personal use: no card issued in the US, refunded in full (to the paying wallet, by Stripe)");
 delete process.env.CREDITS_PERSONAL_US;
+// A stablecoin payment from a wallet refused on every other rail (the U.S.
+// sanctions list we screen against, or blocked by this server) issues nothing
+// and is refunded, at a purchase and at a top-up; the address is never kept.
+{
+  const W = await import("../src/wallet-blocklist-extra.js");
+  const S = await import("../src/sanctions-screen.js");
+  const { readFileSync } = await import("node:fs");
+  process.env.SANCTIONS_SCREEN_FILE = join(TMP, "screen.json");
+  const sdn = readFileSync(new URL("./fixtures/ofac-sdn-sample.xml", import.meta.url), "utf8");
+  const loaded = await S.refreshSanctionsScreen({ fetchImpl: async () => new Response(sdn, { status: 200, headers: { "content-type": "application/xml" } }), log: () => {} });
+  ok(loaded.ok === true, "the sanctions list fixture loads");
+  const LISTED = "0xBAD0000000000000000000000000000000000001", BLOCKED = "0x00000000000000000000000000000000000000b1";
+  const listed = await cr.claim(session("cs_sdn", { charge: crypto(LISTED), email: "sdn@x.com" }));
+  const keysAfterListed = (await cr.balanceRecords()).length;
+  ok(listed.status === "not_completed" && !listed.key && refunds.at(-1).payment_intent === "pi_cs_sdn" && refunds.at(-1).metadata?.credits_refused === "wallet_screen", `stablecoins: a wallet on the sanctions list buys nothing and is refunded in full (${listed.status})`);
+  W.addBlockedWallet(BLOCKED);
+  const blocked = await cr.claim(session("cs_blk", { charge: crypto(BLOCKED), email: "blk@x.com" }));
+  ok(blocked.status === "not_completed" && !blocked.key && refunds.at(-1).payment_intent === "pi_cs_blk" && (await cr.balanceRecords()).length === keysAfterListed, `stablecoins: a wallet this server blocked buys nothing and is refunded in full (${blocked.status})`);
+  const clean = await cr.claim(session("cs_cln", { charge: crypto("0x00000000000000000000000000000000000000b2"), email: "cln@x.com" }));
+  ok(clean.status === "minted", "control: another wallet with the list loaded and a block in place issues the pack");
+  const cleanRec = await recOf(clean.key);
+  const top = await cr.claim(session("cs_blkt", { charge: crypto(BLOCKED), email: "cln@x.com", meta: { credits_topup: cleanRec.keyId, credits_account: "cln@x.com" } }));
+  ok(top.status === "not_completed" && refunds.at(-1).payment_intent === "pi_cs_blkt" && (await recOf(clean.key)).balanceMicro === cleanRec.balanceMicro, `stablecoins: a top-up paid from a blocked wallet adds nothing and is refunded (${top.status})`);
+  ok(!JSON.stringify(await cr.balanceRecords()).toLowerCase().includes(BLOCKED.slice(2, 30)) && !JSON.stringify(await cr.balanceRecords()).toLowerCase().includes("bad000000"), "the screened addresses are never stored");
+  W.__resetRuntimeBlockedWallets();
+  S.__resetSanctionsScreenForTests();
+}
 // A stablecoin purchase bought at a discount: the refund is capped at what was paid.
 const cd = await cr.claim(session("cs_cd", { total: CENTS / 2, promo: "promo_HALF", charge: crypto("0x00000000000000000000000000000000000000cd"), email: "cd@x.com" }));
 await cr.requestRefund(cd.key);

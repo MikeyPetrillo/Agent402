@@ -64,6 +64,8 @@ import { salePathOf } from "./sale-path.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { creditListedForReport, forgetUnclaimedReportWord } from "./refund-dormancy.js";
 import { creditCentsOf, paidShareOf, cashValueMicroOf } from "./credits-paid-share.js";
+import { screenAddresses } from "./sanctions-screen.js";
+import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
 
 // A hold whose buyer left before the first byte is decided when the response
 // ends; one that nothing ends within this long is released (call-time read,
@@ -137,7 +139,8 @@ export { creditsDailyMaxCents };
 // "refused-topup" is a top-up whose balance can no longer take it (refunded,
 // disabled, replaced, or not the signed-in buyer's).
 // "refused-review" is a purchase a purchase check refused (src/credits-sales.js
-// purchaseChecks, a flagged payment); its answer never names the check.
+// purchaseChecks, a flagged payment, a stablecoin payment from a wallet the
+// sanctions screen or the wallet blocklist refuses); its answer never names the check.
 // "refused-personal" is a personal-use purchase not made with a US billing address and a card issued in the US.
 const REFUSAL_KINDS = { personal: "refused-personal", limit: "refused", taxId: "refused-taxid", refunded: "refused-refunded", cap: "refused-cap", topup: "refused-topup", review: "refused-review" };
 // WHAT A KEY WAS BOUGHT FOR: the buyer's answer at checkout, kept on the key.
@@ -276,6 +279,13 @@ const walletOfCharge = (details) => {
   if (typeof a !== "string" || !a || a.length > 128) return null;
   return /^0x[0-9a-fA-F]{40}$/.test(a) ? a.toLowerCase() : a;
 };
+// Whether the wallet a stablecoin payment came from is one we refuse on every
+// other rail: on the U.S. sanctions list we screen against
+// (src/sanctions-screen.js) or blocked by this server (WALLET_BLOCKLIST and
+// the runtime list, src/wallet-blocklist-extra.js). Read from the raw address
+// at the claim and never stored; a list not yet loaded is no hit.
+export const walletRefused = (wallet) => typeof wallet === "string" && wallet !== ""
+  && (screenAddresses([wallet]).reason === "listed" || blockedWalletAmong([wallet]) != null);
 
 // ONE NORMALIZED EMAIL. The email a balance is found by is normalized once,
 // here (trimmed, NFC, lowercased by JS), stored on the key's record as
@@ -882,12 +892,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // the email and the Stripe customer are what its checks match.
   async function buyerOf(session, paymentIntent, { nothingPaid = false } = {}) {
     const email = emailKeyOf(session.customer_details?.email || session.customer_email);
-    let cardFingerprint = null, cardCountry = nothingPaid && !paymentIntent ? "" : null, refundedCents = 0, flagged = false;
+    let cardFingerprint = null, cardCountry = nothingPaid && !paymentIntent ? "" : null, refundedCents = 0, flagged = false, walletBlocked = false;
     if (paymentIntent && stripe.paymentIntents?.retrieve) {
       try {
         const pi = await stripe.paymentIntents.retrieve(paymentIntent, { expand: ["latest_charge"] });
         const wallet = walletOfCharge(pi?.latest_charge?.payment_method_details);
         cardFingerprint = pi?.latest_charge?.payment_method_details?.card?.fingerprint || (wallet ? `wallet_${tagOf("wallet", wallet)}` : null);
+        walletBlocked = walletRefused(wallet);
         // Where the card was issued ("" when the payment names none; null = unread).
         const paidWith = pi?.latest_charge?.payment_method_details;
         if (pi?.latest_charge) cardCountry = String(paidWith?.card?.country || paidWith?.link?.country || "").toUpperCase();
@@ -896,7 +907,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       } catch { /* the email still matches */ }
     }
     const customer = typeof session.customer === "string" ? session.customer : session.customer?.id || null;
-    return { email, cardFingerprint, cardCountry, customer, refundedCents, flagged };
+    return { email, cardFingerprint, cardCountry, customer, refundedCents, flagged, walletBlocked };
   }
   // Credits this buyer was issued in the 24 hours before `at`, in cents.
   // A key minted for `sessionId` itself never counts against that session.
@@ -1280,6 +1291,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const wholeRefunded = paidCents > 0 && buyer.refundedCents >= paidCents;
     const refuse = (prefix, why) => refuseAndRefund(sessionId, paymentIntent, prefix, why, null, { nothingPaid });
     if (!wholeRefunded && await warnedPayment(paymentIntent)) return refuse(REFUSAL_KINDS.review, "fraud_warning");
+    // A stablecoin payment from a wallet we refuse on every rail issues nothing and is refunded.
+    if (!wholeRefunded && buyer.walletBlocked) return refuse(REFUSAL_KINDS.review, "wallet_screen");
     // Nothing about VAT refuses a purchase: with no VAT number the credits are
     // a consumer sale (VAT inside the price); with one the authority has not
     // confirmed, a consumer sale relabeled reverse charge once it is.
@@ -1400,6 +1413,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const wholeRefunded = paidCents > 0 && buyer.refundedCents >= paidCents;
     const refuse = (prefix, why) => refuseAndRefund(sessionId, paymentIntent, prefix, why, null, { nothingPaid });
     if (!wholeRefunded && await warnedPayment(paymentIntent)) return refuse(REFUSAL_KINDS.review, "fraud_warning");
+    // A stablecoin payment from a wallet we refuse on every rail issues nothing and is refunded.
+    if (!wholeRefunded && buyer.walletBlocked) return refuse(REFUSAL_KINDS.review, "wallet_screen");
     // Nothing about VAT refuses a purchase: with no VAT number the credits are
     // a consumer sale (VAT inside the price); with one the authority has not
     // confirmed, a consumer sale relabeled reverse charge once it is.
