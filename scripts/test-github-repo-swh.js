@@ -3,7 +3,7 @@
 // src/tools/enrich-kit.js), driven with the archive stubbed at fetch:
 //   - the answer keeps github-repo's shape (the published example's keys),
 //     fills what the archive holds, and gives null with a named reason in
-//     `unavailable` for every field it does not hold;
+//     `unavailable` (its fields and the reason) for every field it does not hold;
 //   - no person's name or email from the archive's metadata reaches the answer
 //     (its terms, 3.1), though the stub sends both;
 //   - attribution is on the answer and in the description; the only host read
@@ -15,7 +15,7 @@
 // No network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { ENRICH_TOOLS } from "../src/tools/enrich-kit.js";
-import { createSwhPace, _setSwhPaceForTest, SWH_HOST, SWH_READS_PER_CALL, SWH_READS_PER_HOUR, UNAVAILABLE_REASONS } from "../src/tools/swh-repo.js";
+import { createSwhPace, _setSwhPaceForTest, SWH_HOST, SWH_READS_PER_CALL, SWH_READS_PER_HOUR, UNAVAILABLE } from "../src/tools/swh-repo.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
@@ -76,8 +76,8 @@ _setSwhPaceForTest(createSwhPace());
   ok(out.license === "MIT" && out.description.startsWith("Fast") && out.homepage === "https://expressjs.com/" && out.version === "5.3.0" && out.language === "JavaScript" && out.topics.join(",") === "api,web,framework", "license (SPDX), description, homepage, version, language and keywords from the archive's metadata");
   const NULLS = ["stars", "forks", "watchers", "openIssues", "languages", "createdAt", "archived", "fork"];
   ok(NULLS.every((k) => out[k] === null), "every field the archive does not hold is null");
-  ok(NULLS.every((k) => typeof out.unavailable?.[k] === "string" && out.unavailable[k].length > 10) && Object.keys(out.unavailable).sort().join() === [...NULLS].sort().join(), "and each is named in unavailable with its reason, and nothing else is");
-  ok(JSON.stringify(out.unavailable) === JSON.stringify(UNAVAILABLE_REASONS) && JSON.stringify(example.unavailable) === JSON.stringify(UNAVAILABLE_REASONS), "the published example carries the same reasons");
+  ok(JSON.stringify(out.unavailable?.fields) === JSON.stringify(NULLS) && typeof out.unavailable.reason === "string" && out.unavailable.reason.length > 10 && Object.keys(out.unavailable).join() === "fields,reason", "and unavailable lists exactly those fields, with the reason");
+  ok(JSON.stringify(out.unavailable) === JSON.stringify(UNAVAILABLE) && JSON.stringify(example.unavailable) === JSON.stringify(UNAVAILABLE), "the published example carries the same list and reason");
   ok(out.source === "Software Heritage" && /archive\.softwareheritage\.org/.test(out.attribution) && out.archiveUrl === `https://${SWH_HOST}/browse/origin/?origin_url=${encodeURIComponent(ORIGIN)}`, "the answer credits the archive and links its page");
   const text = JSON.stringify(out);
   ok(!text.includes(PERSON) && !text.includes(EMAIL) && !text.includes("commit message"), "no person's name or email (and no commit message) from the archive reaches the answer");

@@ -22,7 +22,7 @@ import { sourceField } from "./source-field.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
-import { swhRepoFacts, SWH_HOST, SWH_SOURCE, SWH_ATTRIBUTION, UNAVAILABLE_REASONS } from "./swh-repo.js";
+import { swhRepoFacts, SWH_HOST, SWH_SOURCE, SWH_ATTRIBUTION, UNAVAILABLE } from "./swh-repo.js";
 import { partialFields, clampFields } from "../partial-answer.js";
 import { withoutNestedTags } from "../linear-text.js";
 import { createHash } from "node:crypto";
@@ -873,7 +873,7 @@ export const ENRICH_TOOLS = [
     price: "$0.005",
     upstreamHosts: [SWH_HOST],
     description:
-      "Facts about a public GitHub-hosted repository, read from the Software Heritage archive (archive.softwareheritage.org). Gives the default branch, the last commit time on it, and from the repository's own metadata files its description, homepage, SPDX license, keywords, language and version. asOf is when the archive last visited the repository, and archiveUrl links its archive page. Stars, forks, watchers, open issues, the language byte mix, creation time and the archived and fork flags are not held by the archive: each is null and named with its reason in unavailable. No person's name or email is returned. A repository the archive has not visited returns 404. Reads are paced under the archive's hourly quota; past it a call answers 503 with Retry-After.",
+      "Facts about a public GitHub-hosted repository, read from the Software Heritage archive (archive.softwareheritage.org). Gives the default branch, the last commit time on it, and from the repository's own metadata files its description, homepage, SPDX license, keywords, language and version. asOf is when the archive last visited the repository, and archiveUrl links its archive page. Stars, forks, watchers, open issues, the language byte mix, creation time and the archived and fork flags are not held by the archive: each is null and listed in unavailable with the reason. No person's name or email is returned. A repository the archive has not visited returns 404. Reads are paced under the archive's hourly quota; past it a call answers 503 with Retry-After.",
     tags: ["data", "github", "repository", "oss", "enrichment", "dev", "license", "software-heritage"],
     discovery: {
       bodyType: "json",
@@ -899,7 +899,7 @@ export const ENRICH_TOOLS = [
           url: "https://github.com/expressjs/express",
           archiveUrl: "https://archive.softwareheritage.org/browse/origin/?origin_url=https%3A%2F%2Fgithub.com%2Fexpressjs%2Fexpress",
           asOf: "2026-11-29T15:35:14.351Z",
-          unavailable: UNAVAILABLE_REASONS,
+          unavailable: { fields: [...UNAVAILABLE.fields], reason: UNAVAILABLE.reason },
           source: SWH_SOURCE,
           attribution: SWH_ATTRIBUTION,
         },
