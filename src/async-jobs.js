@@ -95,7 +95,9 @@ const FORWARD = ["content-type", "accept", "payment-signature", "x-payment", "pa
 // Response headers worth keeping with the result (the receipts, the balance).
 // agent402-receipt: the signed receipt over the run's answer (a JSON result is
 // that answer parsed, so JSON.stringify(result.body) recomputes its digest).
-const KEEP = ["payment-response", "payment-receipt", "agent402-receipt", "x-credits-balance", "x-idempotent-replay", "x-metered-usd", "x-cache"];
+// x-charged-usd: the amount an upto run named below its quote (src/actual-charge.js),
+// so a debt for a lost answer books what was settled, not the ceiling signed.
+const KEEP = ["payment-response", "payment-receipt", "agent402-receipt", "x-credits-balance", "x-idempotent-replay", "x-metered-usd", "x-charged-usd", "x-cache"];
 
 function decodeReceipt(b64) {
   if (!b64) return null;
@@ -286,7 +288,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
         if (r.status === 200) {
           admitNotices();
           const receipt = decodeReceipt(kept["payment-response"]);
-          await store.complete(rec.taskId, { httpStatus: 200, headers: kept, body: payload }, { receipt, priceUsd: paidUsd(receipt, kept["x-metered-usd"]) });
+          await store.complete(rec.taskId, { httpStatus: 200, headers: kept, body: payload }, { receipt, priceUsd: paidUsd(receipt, kept["x-metered-usd"] ?? kept["x-charged-usd"]) });
         } else {
           await store.fail(rec.taskId, { httpStatus: r.status, body: payload, ...(Object.keys(kept).length ? { headers: kept } : {}) },
             failedRunSummary(r.status, payload));
@@ -301,7 +303,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
         if (r && r.status === 200) {
           const receipt = decodeReceipt(r.headers.get("payment-response"));
           if (receipt && receipt.success === true && typeof onChargedFailure === "function") {
-            try { booked = (await onChargedFailure({ slug: def.slug, receipt, priceUsd: paidUsd(receipt, r.headers.get("x-metered-usd")) })) !== false; } catch { booked = false; }
+            try { booked = (await onChargedFailure({ slug: def.slug, receipt, priceUsd: paidUsd(receipt, r.headers.get("x-metered-usd") ?? r.headers.get("x-charged-usd")) })) !== false; } catch { booked = false; }
           }
         }
         const message = !r || r.status !== 200

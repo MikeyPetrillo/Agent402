@@ -643,6 +643,50 @@ const SENDERS = { evm: true, stellar: true, algorand: true, solana: false };
   ok(renoteVoidRefund(H, refundByEvidence(h)?.note, "served") === true && refundByEvidence(h)?.note === "served", "renote of a void row reaches it under another spelling");
 }
 
+// ---- the large crawl's one row a settlement (src/refund-ledger.js raiseCrawlOwed) ----
+{
+  const { unreadNote } = await import("../src/tools/crawl-large-kit.js");
+  const { isLargeCrawlUnreadRefund } = await import("../src/tools/crawl-large-price.js");
+  const { refundsByTransaction } = await import("../src/refund-ledger.js");
+  const tx = (n) => `0x${String(n).padStart(64, "c")}`;
+  const crawlRows = (t) => refundsByTransaction(t);
+  const unread = (t, usd) => recordRefundOwed({ slug: "site-crawl-large", network: "eip155:8453", payer: "0xP1", priceUsd: usd, tx: t, httpStatus: 200, note: unreadNote("https://site.example", 30, 100) });
+  const lost = (t, usd) => recordRefundOwed({ slug: "site-crawl-large", network: "eip155:8453", payer: "0xP1", priceUsd: usd, tx: t, httpStatus: 500 });
+  {
+    // The unread pages at settlement, then the answer lost: one row, raised to the whole charge.
+    const t = tx(1);
+    ok(unread(t, 0.14) === true, "the unread pages are booked at settlement");
+    ok(lost(t, 0.2) === true, "the answer lost after settlement raises that row");
+    const rows = crawlRows(t);
+    ok(rows.length === 1 && rows[0].priceUsd === 0.2 && rows[0].httpStatus === 500 && isLargeCrawlUnreadRefund(rows[0]), `one row, owed the whole charge, in the crawl class (${JSON.stringify(rows.map((r) => [r.priceUsd, r.note]))})`);
+    ok(lost(t, 0.2) === false && unread(t, 0.14) === false && crawlRows(t).length === 1 && crawlRows(t)[0].priceUsd === 0.2, "a resend of either books nothing more and never lowers it");
+  }
+  {
+    // The other order: the loss first, the unread pages after: one row at the whole charge.
+    const t = tx(2);
+    ok(lost(t, 0.2) === true && unread(t, 0.14) === false, "the loss first, then the unread pages: the second books nothing");
+    const rows = crawlRows(t);
+    ok(rows.length === 1 && rows[0].priceUsd === 0.2 && isLargeCrawlUnreadRefund(rows[0]) && /undelivered \(HTTP 500\)/.test(rows[0].note), `a charged failure alone is booked in the crawl class (${rows[0]?.note})`);
+  }
+  {
+    // The unread row already paid out by a refund run: only the rest is owed, once.
+    const t = tx(3);
+    unread(t, 0.14);
+    const row = crawlRows(t)[0];
+    markRefundPaid(row.id, "0xpaidout");
+    ok(lost(t, 0.2) === true, "a loss after the unread row was paid books the rest");
+    const rows = crawlRows(t).filter((r) => r.status === "owed");
+    ok(rows.length === 1 && Math.abs(rows[0].priceUsd - 0.06) < 1e-9 && rows[0].evidence.endsWith("#undelivered") && isLargeCrawlUnreadRefund(rows[0]), `only the rest ($0.06) is owed (${JSON.stringify(rows.map((r) => [r.evidence, r.priceUsd]))})`);
+    ok(lost(t, 0.2) === false && crawlRows(t).filter((r) => r.status === "owed").length === 1, "and a resend books nothing more");
+  }
+  {
+    // Control: another tool's duplicate transaction is still dropped, never raised.
+    const t = tx(4);
+    recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0xP2", priceUsd: 0.01, tx: t, httpStatus: 502 });
+    ok(recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0xP2", priceUsd: 0.05, tx: t, httpStatus: 500 }) === false && crawlRows(t).length === 1 && crawlRows(t)[0].priceUsd === 0.01, "control: another tool's second debt for one transaction stays dropped");
+  }
+}
+
 // ---- per-class caps: the large crawl's unread pages (scripts/refund-run.js CLASS_CAPS) ----
 {
   const { CLASS_CAPS, ONE_CLASS_ROW_PER_PAYER_HOLD } = await import("./refund-run.js");

@@ -103,6 +103,21 @@ try {
   ok((await rl.releaseStuckSend(id, "checked")) === false, "release touches only a sending row");
   ok(rl.refundTotals().paid.n === 2 && rl.refundTotals().void.n === 1 && rl.refundTotals().owed.n === 1, `totals after the transitions (${JSON.stringify(rl.refundTotals())})`);
   // Note rewrites, keyed on the current note.
+  {
+    // The large crawl's one row a settlement: the unread pages, then the lost
+    // answer for the same transaction, raise that row (never a second row,
+    // never lower); another tool's duplicate stays dropped.
+    const t = "0x" + "e7".repeat(32);
+    const base = { slug: "site-crawl-large", network: "eip155:8453", payer: "0xAbCd0000000000000000000000000000000000c7", tx: t };
+    ok((await rl.recordRefundOwed({ ...base, priceUsd: 0.14, httpStatus: 200, note: "site-crawl-large-unread: 30 of 100 pages requested at https://a.example" })) === true, "crawl: the unread pages are booked");
+    ok((await rl.recordRefundOwed({ ...base, priceUsd: 0.2, httpStatus: 500 })) === true, "crawl: the lost answer raises that row");
+    ok((await rl.recordRefundOwed({ ...base, priceUsd: 0.14, httpStatus: 200, note: "site-crawl-large-unread: again" })) === false, "crawl: a smaller resend changes nothing");
+    const got = await pgRows("evidence = $1", [t]);
+    ok(got.length === 1 && Number(got[0].price_usd) === 0.2 && Number(got[0].http_status) === 500 && String(got[0].note).startsWith("site-crawl-large-unread: undelivered"), `crawl: one database row at the whole charge (${JSON.stringify(got.map((r) => [r.price_usd, r.note]))})`);
+    const o = "0x" + "e8".repeat(32);
+    await rl.recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: base.payer, priceUsd: 0.01, tx: o, httpStatus: 502 });
+    ok((await rl.recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: base.payer, priceUsd: 0.05, tx: o, httpStatus: 500 })) === false && Number((await pgRows("evidence = $1", [o]))[0].price_usd) === 0.01, "control: another tool's duplicate is not raised");
+  }
   ok((await rl.recordRefundOwed({ slug: "x", network: "tempo", payer: "0xAbCd000000000000000000000000000000000003", priceUsd: 0.01, tx: "0xpush1", httpStatus: 400, wire: "mpp-tempo", note: "push unclaimed: input refused" })) === true, "a push debt is booked");
   ok((await rl.promoteOwedToHangup("0xpush1", { from: "push unclaimed: input refused", hangupReason: "no ticket", append: "claimed on retry, then disconnected" })) === true, "promoted to a disconnect debt");
   ok(rl.refundByEvidence("0xpush1")?.httpStatus === 499 && rl.refundByEvidence("0xpush1")?.hangupReason === "no ticket" && rl.refundByEvidence("0xpush1")?.note.endsWith("then disconnected"), "the mirror shows the promoted row");
