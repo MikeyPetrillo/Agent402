@@ -283,7 +283,7 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
     // The shell clips a description to the sentences that fit, so the template
     // is read too: the sentence that says it is scoped wherever it is shown.
     const pricingSrc = readFileSync(new URL("../src/ledger-pricing.js", import.meta.url), "utf8");
-    ok(!/No signup(?! to pay from a wallet)/.test(prOn) && /No signup\$\{credits \? " to pay from a wallet" : ""\}, no minimum/.test(pricingSrc) && /export function ledgerPricingPage\(baseUrl, catalog, \{ credits = creditsSalesEnabled\(\) \} = \{\}\)/.test(pricingSrc) && !/No signup, no minimum/.test(pricingSrc), `pricing meta: "No signup" is bare only while credits are off, scoped to a wallet while on`);
+    ok(!/No signup(?! to pay from a wallet)/.test(prOn) && /No signup\$\{credits \? " to pay from a wallet" : ""\}, no minimum/.test(pricingSrc) && /export function ledgerPricingPage\(baseUrl, catalog, \{ credits = creditsSalesEnabled\(\), mpp = mppMethodsSummary\(\)\.enabled \} = \{\}\)/.test(pricingSrc) && !/No signup, no minimum/.test(pricingSrc), `pricing meta: "No signup" is bare only while credits are off, scoped to a wallet while on`);
   } finally { if (prior === undefined) delete process.env.CREDITS_SALES; else process.env.CREDITS_SALES = prior; }
 }
 // "No signup, no API key" and "No accounts" said of the whole service are the

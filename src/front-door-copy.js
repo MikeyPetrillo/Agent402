@@ -4,7 +4,8 @@
 // the switch that sells credits (creditsSalesEnabled), so a server that sells
 // none never offers a card. The machine surfaces read it from here: /llms.txt
 // and /llms-full.txt, /openapi.json's info.description, and the hosted MCP
-// connector's server.describe and payment.info (scripts/test-front-door-copy.js).
+// connector's server.describe and payment.info (scripts/test-front-door.js and
+// scripts/test-llms-txt.js).
 //
 // How a client with no wallet pays by card (cardPaySentence) names the
 // connector sign-in first while it is on (creditsConnectorOn: credits on sale
@@ -47,7 +48,7 @@ export function cardPaySentence(baseUrl, { card = creditsSalesEnabled(), connect
  *  thumbnail and a seller check. A slug the catalog does not list is left out
  *  where it is rendered, and a group with none is dropped. company-financials
  *  and image-ocr stay in the catalog and are not featured here
- *  (scripts/test-front-door-copy.js). */
+ *  (scripts/test-llms-txt.js, scripts/test-front-door.js). */
 export const FEATURED_TOOLS = [
   ["a live page", ["render", "extract", "fetch-json"]],
   ["market data", ["perp-funding", "perp-basis", "treasury-yield-curve"]],

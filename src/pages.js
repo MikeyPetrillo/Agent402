@@ -709,7 +709,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   if (isMeteredChatSlug(tool.slug)) facts.push(e(meteredTimeoutSentence()));
   // The tier rule in one line (the whole note is on /api/pricing and /openapi.json).
   if (typeof tool.tierQuote === "function") facts.push(`A body naming another flat tier's model is quoted and served at that tier's price; the answer names it in <code>agent402_tier</code>.`);
-  if (cacheTtl) facts.push(`Cached: an identical request within ${e(fmtTtl(cacheTtl))} is answered from cache with <code>X-Cache: hit</code>.`);
+  if (cacheTtl) facts.push(`Cached: an identical request within ${e(fmtTtl(cacheTtl))} is answered from cache with <code>X-Cache: hit</code> and an <code>Age</code> header (seconds since the data was read); a JSON answer keeps its original <code>fetchedAt</code> and adds <code>cached: true</code>.`);
   // The method alias (server.js) runs only when no catalog route of the other
   // method shares this path: /api/memory has both, so neither page says it.
   if (!otherMethodRouted) {
@@ -813,8 +813,10 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   <p style="margin:16px 0 0;"><a class="btn btn-secondary btn-sm ml-cta" href="/playground?slug=${e(tool.slug)}" rel="nofollow" style="display:inline-block;">Try in playground →</a></p>`;
   // The address to paste into an AI app: the credits connector while the
   // connector sign-in is on and credits pay this route (it signs in by email
-  // and pays from card credits), else the hosted connector.
-  const connectUrl = `${baseUrl}${creditsPay && creditsConnectorOn() ? CREDITS_CONNECTOR_PATH : "/mcp"}`;
+  // and pays from card credits), else the hosted connector. A proof-of-work
+  // tool is free on the hosted connector (the note below says so), so its
+  // page never sends the reader to the paid sign-in.
+  const connectUrl = `${baseUrl}${!computePayable && creditsPay && creditsConnectorOn() ? CREDITS_CONNECTOR_PATH : "/mcp"}`;
   // It opens the first section, the MCP client's call to this tool under it.
   const connectHtml = `<h2 class="tp-h2 tp-connect">In your AI app</h2>
   ${codeBlock(connectUrl, { name: "the connector address", style: "max-width:560px" })}
@@ -1043,7 +1045,7 @@ export function faqItems({ creditsOnSale = creditsSalesEnabled(), connector = cr
     // before paying, and the same email opens the balance (and connects an app).
     ? `Not to call a tool: payment - USDC, proof-of-work, or a prepaid card-credits key you bought at <a href="/credits">/credits</a> - is the only credential, charged per call. Credits are the one sign-in: you sign in with your email to buy them${connector ? ", to open your balance and to connect an MCP app to it" : " and to open your balance"}.`
     : `No. Nothing here has a signup. Payment - USDC, proof-of-work, or a prepaid card-credits key you already hold - is the only credential, charged per call.` },
-  { g: "paying", q: "Can I pay by card instead of crypto?", a: `Yes: buy a finished report at <a href="/reports">/reports</a> (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per report"} by card, refunded if it fails)${monitorSalesEnabled() ? ` or subscribe to a monitor at <a href="/monitors">/monitors</a> (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "priced per month"} a month, cancel anytime)` : ""}.${creditsOnSale ? ' Prepaid credits at <a href="/credits">/credits</a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds; the unspent balance is refunded to your card on request.' : " Prepaid card credits are not on sale; a credits key bought earlier still pays any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds."}` },
+  { g: "paying", q: "Can I pay by card instead of crypto?", a: `Yes: buy a finished report at <a href="/reports">/reports</a> (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per report"} by card, refunded if it fails)${monitorSalesEnabled() ? ` or subscribe to a monitor at <a href="/monitors">/monitors</a> (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "priced per month"} a month, cancel anytime)` : ""}.${creditsOnSale ? ' Prepaid credits at <a href="/credits">/credits</a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds; the unspent balance is refunded on request to the payment method that paid.' : " Prepaid card credits are not on sale; a credits key bought earlier still pays any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds."}` },
   // DERIVED. Every figure in this answer was typed once and then outlived two
   // repricings: the pack ceiling was over ten times the real one and the card
   // range was quoted below its own floor, which a reader meets at checkout.

@@ -202,10 +202,9 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
             <p ${P}>${esc(a.manual)}</p>
             <div class="st-url"><code id="st-connector-url">${esc(a.copy)}</code><button type="button" class="btn btn-secondary st-copy" data-st-copy="st-connector-url" aria-describedby="st-copy-say" hidden>Copy address</button></div>
             <span id="st-copy-say" class="st-say" role="status" aria-live="polite"></span>
-            ${a.after ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:12px 0 0;">${esc(a.after)}</p>` : ""}
           </div>
           <div>
-            <p ${P}>${esc(a.then)}</p>
+            <p ${P}>${a.after ? `<span data-st-after>${esc(a.after)}</span> ` : ""}${esc(a.then)}</p>
             <p class="st-ask" style="color:var(--ink);font-size:var(--fs-base);font-weight:600;line-height:1.6;margin:0 0 8px;">${esc(a.promptLabel)}</p>
             ${block(a.prompt, "the first prompt", "margin:0 0 12px")}
             <p ${P} data-st-success>${esc(a.success)}</p>
@@ -285,7 +284,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.02;margin:0 0 16px;text-wrap:balance;">${esc(START_TITLE)}</h1>
     <p class="ml-measure st-foryou" style="color:var(--ink);font-size:var(--fs-lg);line-height:1.55;margin:0 0 ${credits ? 16 : 32}px;text-wrap:pretty;">${esc(FOR_YOU_LINE)}</p>
 
-    ${credits ? `<p class="ml-measure st-card-path" style="color:var(--ink);font-size:var(--fs-base);line-height:1.6;margin:0 0 32px;text-wrap:pretty;"><strong>${esc(PAY_BY_CARD_DOOR)}.</strong> ${esc(viaCredits ? CONNECTOR_SIGN_IN_LINE : "Prepaid credits pay for most paid tools.")} <a href="/credits" ${A}>Buy credits</a></p>` : ""}
+    ${credits ? `<p class="ml-measure st-card-path" style="color:var(--ink);font-size:var(--fs-base);line-height:1.6;margin:0 0 32px;text-wrap:pretty;"><strong>${esc(PAY_BY_CARD_DOOR)}.</strong> ${esc(viaCredits ? CONNECTOR_SIGN_IN_LINE : "Prepaid credits pay for most paid tools.")} <a href="/credits" ${A}>${viaCredits ? "Go to credits" : "Buy credits"}</a></p>` : ""}
     <div class="st-first">
       <p class="st-act" style="margin:0;"><a class="btn btn-primary" href="${esc(phone.install)}" rel="noopener" data-st-install>Add to Claude</a></p>
       ${phone.after ? `<p ${P}>${esc(phone.after)}</p>` : ""}
@@ -300,7 +299,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
       ${newHere.after.map((t) => `<p class="ml-measure" ${P}>${t}</p>`).join("\n      ")}
     </section>
 
-    <section id="apps" style="margin-bottom:56px;">
+    <section id="apps" data-credits-connector="${viaCredits ? "on" : "off"}" style="margin-bottom:56px;">
       <h2 ${H2}>${viaCredits ? "Add Agent402 and pay by card" : "Add Agent402 to your app"}</h2>
       ${appsLead}
       <div class="st-grid" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;">
@@ -325,11 +324,14 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   // browser steps beside its app steps; the one-line terminal command has the
   // last row to itself, so no card is stretched to a taller neighbor. At phone
   // width everything stacks.
-  const extraCss = `main [id]{scroll-margin-top:90px}main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}@media (max-width:900px){.st-grid,.st-cols{grid-template-columns:minmax(0,1fr)!important}}`
+  const extraCss = `main [id]{scroll-margin-top:90px}main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}@media (max-width:900px){.st-grid{grid-template-columns:minmax(0,1fr)!important}}@media (max-width:1100px){.st-cols{grid-template-columns:minmax(0,1fr)}.st-cols>div{max-width:76ch}}`
     // The address and its copy button: one row, the button a 48px thumb
     // target that reads Copied after a copy; stacked full width on a phone.
     // The QR code is for a desktop screen, so a phone or a tablet (1100px and
-    // under, where it would narrow the steps beside it) does not show it.
-    + `.st-url{display:flex;align-items:stretch;gap:8px;margin:0}.st-url code{flex:1 1 auto;min-width:0;display:flex;align-items:center;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);background:var(--card-zebra);border:1px solid var(--hairline);border-radius:var(--radius);padding:10px 12px;overflow-wrap:anywhere}.st-copy{min-height:48px;min-width:132px}.st-copy[hidden]{display:none}.st-copy.is-done{border-color:var(--accent);color:var(--accent)}.st-act .btn{min-height:48px}.st-first{display:none}@media (max-width:600px){.st-first{display:grid;gap:12px;margin:0 0 40px}}.st-say{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.st-head{display:flex;align-items:flex-start;gap:20px}.st-head>div{flex:1 1 auto;min-width:0}.st-qr{flex:0 0 132px;margin:0 0 16px}.st-qr svg{display:block;width:132px;height:132px;border-radius:var(--radius)}.st-qr figcaption{color:var(--muted);font-size:var(--fs-sm);line-height:1.4;margin-top:6px;white-space:nowrap}@media (max-width:1100px){.st-qr{display:none}}@media (max-width:900px){.st-url{margin-bottom:12px}}@media (max-width:600px){.st-url{flex-direction:column}.st-copy{width:100%}.st-act .btn{width:100%}}`;
+    // under, where it would narrow the steps beside it) does not show it, and
+    // there the phone card's two columns stack at a reading measure: without
+    // the QR the columns' heights part by more than a line (the sign-in step
+    // of the credits connector made the second column two lines longer).
+    + `.st-url{display:flex;align-items:stretch;gap:8px;margin:0}.st-url code{flex:1 1 auto;min-width:0;display:flex;align-items:center;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);background:var(--card-zebra);border:1px solid var(--hairline);border-radius:var(--radius);padding:10px 12px;overflow-wrap:anywhere}.st-copy{min-height:48px;min-width:132px}.st-copy[hidden]{display:none}.st-copy.is-done{border-color:var(--accent);color:var(--accent)}.st-act .btn{min-height:48px}.st-first{display:none}@media (max-width:600px){.st-first{display:grid;gap:12px;margin:0 0 40px}}.st-say{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.st-head{display:flex;align-items:flex-start;gap:20px}.st-head>div{flex:1 1 auto;min-width:0}.st-qr{flex:0 0 132px;margin:0 0 16px}.st-qr svg{display:block;width:132px;height:132px;border-radius:var(--radius)}.st-qr figcaption{color:var(--muted);font-size:var(--fs-sm);line-height:1.4;margin-top:6px;white-space:nowrap}@media (max-width:1100px){.st-qr{display:none}.st-url{margin-bottom:12px}}@media (max-width:600px){.st-url{flex-direction:column}.st-copy{width:100%}.st-act .btn{width:100%}}`;
   return ledgerShell({ title, description, canonical, baseUrl, activePath: START_PATH, jsonLd: [pageLd], extraCss, body });
 }

@@ -244,6 +244,26 @@ ok(titleName("Hash", 2) === "Ha" && titleName("One two", 5) === "One", "titleNam
       ok(/pays from a wallet\.$/.test(n) && !/AGENT402_CREDITS_KEY/.test(n), `MCP note: no credits key on a tool ${what} (${n.slice(-60)})`);
     }
   }
+  // The connector address: with credits on sale and the connector sign-in on,
+  // a paid tool's page gives the credits connector, but a proof-of-work tool's
+  // page gives the hosted /mcp, which its note says is free (it once sent the
+  // reader of /tools/hash to the paid sign-in).
+  {
+    const saved = { s: process.env.CREDITS_SALES, o: process.env.MCP_OAUTH };
+    const restore = () => { for (const [k, v] of [["CREDITS_SALES", saved.s], ["MCP_OAUTH", saved.o]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } };
+    const addrOf = (html) => decode(stripTags((html.match(/In your AI app<\/h2>([\s\S]*?)<\/pre>/) || [])[1] || "")).trim();
+    try {
+      process.env.CREDITS_SALES = "on"; process.env.MCP_OAUTH = "on";
+      ok(creditsSalesEnabled(), "connector address: credits on sale in this check (the guards table is loaded)");
+      const freeAddr = addrOf(toolPage("https://example.test", plain, [], { computePayable: true, powDifficulty: 16 }));
+      const paidAddr = addrOf(toolPage("https://example.test", plain, [], { computePayable: false }));
+      ok(freeAddr.endsWith("https://example.test/mcp"), `connector address: a proof-of-work tool gives the free hosted /mcp while the credits connector is on (${freeAddr})`);
+      ok(paidAddr.endsWith("https://example.test/mcp/credits"), `connector address: a paid tool gives the credits connector while it is on (${paidAddr})`);
+      delete process.env.MCP_OAUTH;
+      const paidOff = addrOf(toolPage("https://example.test", plain, [], { computePayable: false }));
+      ok(paidOff.endsWith("https://example.test/mcp"), `connector address: a paid tool gives the hosted /mcp while the sign-in is off (${paidOff})`);
+    } finally { restore(); }
+  }
   // A lead cut to its budget ends at a clause boundary, with every parenthesis closed, never inside a phrase.
   {
     const leadOfPage = (description) => decode(stripTags((toolPage("https://example.test", { ...plain, description }, []).match(/<p class="tp-lead">([\s\S]*?)<\/p>/) || [])[1] || ""));

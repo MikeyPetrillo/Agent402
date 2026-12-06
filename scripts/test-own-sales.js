@@ -104,6 +104,18 @@ try {
     ok(outside.length === 4 && outside.every((x) => x.internal === 0), "an unlisted key's call, a keyless credits row and unnamed card rows stay outside sales");
     const again = await sl.markOwnSalesInternal({ paymentIds: ["pi_before1"], confirm: true });
     ok(again.changed === 0 && again.matched.length === 0, "a second run finds nothing left to mark");
+    // Control: paymentIds name card rows only. A pack load (card-prepaid) on a
+    // key that is not ours, named by its own pi_ id, stays outside: a credits
+    // purchase is ours only through OWN_CREDITS_KEY_IDS, never by a named id.
+    {
+      const w2 = new Database(DB);
+      w2.prepare("INSERT INTO sales (ts, slug, price_usd, rail, network, payer, tx, internal, wire, credits_key) VALUES (?,?,?,?,?,?,?,0,?,?)")
+        .run(Date.now() - 1000, "credits:starter", 5, "card-prepaid", "stripe", null, "pi_otherload", "stripe-checkout", OTHER_KEY);
+      w2.close();
+      const named = await sl.markOwnSalesInternal(sl.ownMarkRequestOf({ paymentIds: ["pi_otherload"], confirm: true }));
+      const row = rowsOf("SELECT internal FROM sales WHERE tx = 'pi_otherload'");
+      ok(named.changed === 0 && named.matched.length === 0 && row.length === 1 && row[0].internal === 0, `a card-prepaid row named by its pi_ id stays outside (changed ${named.changed}, matched ${named.matched.length})`);
+    }
     let r1 = null, r2 = null, r3 = null;
     try { await sl.markOwnSalesInternal({ paymentIds: ["0xnotstripe"] }); } catch (e) { r1 = e.statusCode; }
     try { await sl.markOwnSalesInternal({ paymentIds: "pi_x" }); } catch (e) { r2 = e.statusCode; }
