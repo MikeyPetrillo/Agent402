@@ -405,6 +405,34 @@ try {
     ok(JSON.stringify(r.internal) === "[1]" && r.again.matched.length === 0, `a fresh process reads the row internal from the table (${JSON.stringify(r)})`);
   }
 
+  // ---- the operator's AWS sales record (awsSalesPage) in database mode ----
+  {
+    // Another process books an AWS sale and a card sale; this process's
+    // timer never pulls (its interval is set past the run), so the record
+    // reads them only through its own fresh pull.
+    const src = `
+      const sl = await import(${JSON.stringify(join(ROOT, "src/sales-ledger.js"))});
+      const sdb = await import(${JSON.stringify(join(ROOT, "src/state-db.js"))});
+      await sl.salesLedgerReady();
+      const a = await sl.recordSale({ slug: "redact", priceUsd: 0.005, quoteUsd: 0.005, rail: "aws", network: "aws:base", payer: null, tx: "awspay-pg-other", wire: "aws" });
+      const c = await sl.recordSale({ slug: "brief", priceUsd: 2, rail: "card", network: "stripe", payer: null, tx: "pi_pg_record_ctl", wire: "stripe-checkout" });
+      await sl.salesLedgerFlush();
+      console.log(JSON.stringify({ a, c }));
+      await sdb.closeStateDb(); process.exit(0);
+    `;
+    const w = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: join(DIR, "absent-awsrec", "agent402-sales.db") }, cwd: ROOT, encoding: "utf8" }));
+    const page = await sl.awsSalesPage();
+    const ids = page.rows.map((r) => r.paymentId);
+    const dbIds = (await q(`SELECT tx FROM ${S}.sales WHERE rail = 'aws' ORDER BY ts DESC, id DESC`)).map((r) => r.tx);
+    ok(w.a === true && w.c === true && ids[0] === "awspay-pg-other" && JSON.stringify(ids) === JSON.stringify(dbIds), `the record is the table's aws rows, newest first, another process's included (${ids.join(",")})`);
+    ok(!JSON.stringify(page).includes("pi_pg_record_ctl") && page.rows.every((r) => !/^0x|^pi_|^sol/.test(String(r.paymentId))), "no other rail's row appears in it");
+    const own = page.rows.find((r) => r.paymentId === "awspay-pg-own-1");
+    ok(own?.internal === true && page.rows.find((r) => r.paymentId === "awspay-pg-other")?.internal === false && page.allTime.sales === dbIds.length && page.allTime.outside.sales === dbIds.length - 1, `the internal flag and the totals read the table (${JSON.stringify(page.allTime)})`);
+    const p1 = await sl.awsSalesPage({ limit: 1 });
+    const p2 = await sl.awsSalesPage({ limit: 1, cursor: p1.nextCursor });
+    ok(p1.rows[0]?.paymentId === dbIds[0] && p2.rows[0]?.paymentId === dbIds[1], "the cursor pages the record in database mode too");
+  }
+
   // ---- our own credits key and card email (src/own-sales.js): booked internal, and the backfill ----
   {
     const own = await import("../src/own-sales.js");

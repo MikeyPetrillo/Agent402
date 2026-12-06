@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (58 scripts, one process each)
+# @step 1: Offline suites (59 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
@@ -55,6 +55,7 @@ t node scripts/test-revenue-live-refresh.js
 t node scripts/test-revenue-mpp-last.js
 # Lightning sales (x402 lnbtc, L402, MPP) counted once on /revenue, /api/sales and the all-time figures (fixture ledgers, jsdom, offline)
 t node scripts/test-revenue-lightning.js
+t node scripts/test-revenue-aws.js
 # Prices quoted in PROSE match real prices (meta + og descriptions, which docs-truth cannot see - offline)
 t node scripts/test-price-prose.js
 # "Live 402 quote (a priceless row learns its price from the challenge; unpriceable never becomes $0; PUT/PATCH/DELETE never probed — offline)"
