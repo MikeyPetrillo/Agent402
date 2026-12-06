@@ -293,7 +293,7 @@ ok(/refunded on request to the payment method that paid/.test(desc) && /no fees/
   ok(CARD_ONLY_CREDITS_REFUND.test("the unspent balance on the key is refunded to this card on request") && CARD_ONLY_CREDITS_REFUND.test("is refunded to the card that bought the key") && CARD_ONLY_CREDITS_REFUND.test("refunded to the cards that paid, newest payment first") && CARD_ONLY_CREDITS_REFUND.test("Refund the unspent balance to your card: POST"), "control: the card-only refund sentences are caught");
   ok(!CARD_ONLY_CREDITS_REFUND.test("if the report fails to generate, the charge is refunded to the card automatically"), "control: a card report keeps its refund to the card");
   ok(!CARD_ONLY_CREDITS_REFUND.test(msg) && !CARD_ONLY_CREDITS_REFUND.test(desc), "the checkout's pay text and product description name no card as where the refund goes");
-  const SURFACES = ["credits.js", "credits-account.js", "credits-page.js", "wind-down.js", "refund-terms-doc.js", "terms.js", "conformance.js", "server.js"];
+  const SURFACES = ["credits.js", "credits-account.js", "credits-page.js", "wind-down.js", "refund-terms-doc.js", "terms.js", "conformance.js", "server.js", "pages.js"];
   for (const name of SURFACES) {
     const src = readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
     const hit = src.match(CARD_ONLY_CREDITS_REFUND);
@@ -389,7 +389,7 @@ ok(/the key's record also keeps the amount refunded, when you asked, and Stripe'
   // The on-sale lines that name where a key pays name the routes that refuse one.
   const learnSrc = readFileSync(new URL("../src/learn.js", import.meta.url), "utf8"), pagesSrc = readFileSync(new URL("../src/pages.js", import.meta.url), "utf8");
   ok(/creditsSalesEnabled\(\) \? "For most of the rest, a prepaid card-credits key works on any paid tool except the wallet-scoped ones \(memory, usage\) and the routes that buy from an outside seller/.test(learnSrc), "/learn (on) names the routes a key does not pay");
-  ok(/creditsOnSale \? ' Prepaid credits at <a href="\/credits">\/credits<\/a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller[^']*refunded to your card on request\.'/.test(pagesSrc), "/faq (on) names the routes a key does not pay and the refund on request");
+  ok(/creditsOnSale \? ' Prepaid credits at <a href="\/credits">\/credits<\/a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller[^']*refunded on request to the payment method that paid\.'/.test(pagesSrc), "/faq (on) names the routes a key does not pay and the refund on request");
 }
 
 rmSync(DIR, { recursive: true, force: true });
