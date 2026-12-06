@@ -10773,7 +10773,7 @@ app.get("/__operator/aws.json", async (req, res) => {
   res.set("Cache-Control", "private, no-store");
   let sales;
   try { sales = await awsSalesPage({ limit: req.query.limit, cursor: req.query.cursor }); }
-  catch (e) { return res.status(e?.statusCode === 400 ? 400 : 500).json({ error: e?.statusCode === 400 ? e.message : "the AWS sales record could not be read" }); }
+  catch (e) { return res.status(e?.statusCode === 400 ? 400 : 500).json({ error: e?.statusCode === 400 ? redactSecrets(e.message) : "the AWS sales record could not be read" }); }
   res.json(AWS_GATE
     ? { enabled: true, routes: AWS_GATE.slugs(), endpointSlug: AWS_GATE.endpointSlug, notServed: AWS_ROUTES.refused, sinceBoot: AWS_GATE.stats(), recentBuyers: AWS_GATE.recentBuyers(), unanswered, chargedWithoutAnswerReadable: record.ok, chargedWithoutAnswer: record.entries, sales }
     : { enabled: false, ...(AWS_ROUTES ? { notServed: AWS_ROUTES.refused } : {}), sales });
