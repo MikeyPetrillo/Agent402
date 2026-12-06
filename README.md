@@ -214,6 +214,8 @@ On Base, an x402 exact payment is a signature (EIP-3009): the facilitator submit
 
 More: [Paying with MPP](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-MPP) · [Paying with x402](https://github.com/MikeyPetrillo/Agent402/wiki/Paying-with-x402).
 
+**On your AWS bill:** Agent402 tools are also sold in [AWS Marketplace](https://aws.amazon.com/marketplace/pp/prodview-77f44jq2e4kki). An agent on Amazon Bedrock AgentCore pays per call through AgentCore Payments with the AWS Billing connector, and the charges arrive on your AWS invoice. Setup guide: [agent402.tools/aws/start](https://agent402.tools/aws/start). Amazon Web Services, AWS and Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its affiliates.
+
 ## Reference
 
 The long reference lives in the [wiki](https://github.com/MikeyPetrillo/Agent402/wiki), one page per subject:

@@ -4,6 +4,7 @@
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { INTEGRATIONS, NO_WALLET_NOTE, CREDITS_HELD } from "./integration-pages.js";
 import { listedPlatformIntegrations } from "./platform-integrations.js";
+import { awsPresence } from "./aws-presence.js";
 
 // Rows are derived from the per-package pages, so the hub lists exactly the
 // packages that have an /integrations/<slug> page.
@@ -18,7 +19,17 @@ const listJoin = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", "
 const SHAPE_NOTE = `The per-slug adapters (${listJoin(namesOf("perSlug"))}) share this shape. ${listJoin(namesOf("meta"))} expose four meta tools: find, route, call and about. ${listJoin(namesOf("other"))} have their own shapes. See each package's page.`;
 
 function adapterRow(a, isLast) {
-  return `<div class="ml-adapter-row" style="display:grid;grid-template-columns:220px 1fr auto;gap:18px;align-items:center;padding:16px 20px;${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><div style="font-weight:700;font-size:var(--fs-lg);"><a href="/integrations/${a.slug}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${a.name}</a></div><div style="font-size:var(--fs-md);color:var(--muted);">${a.desc}</div><code style="font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:6px 10px;white-space:nowrap;">${a.pkg}</code></div>`;
+  return `<div class="ml-adapter-row" style="display:grid;grid-template-columns:220px 1fr auto;gap:18px;align-items:center;padding:16px 20px;${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><div style="font-weight:700;font-size:var(--fs-lg);"><a href="${a.href || `/integrations/${a.slug}`}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${a.name}</a></div><div style="font-size:var(--fs-md);color:var(--muted);">${a.desc}</div><code style="font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:6px 10px;white-space:nowrap;">${a.pkg}</code></div>`;
+}
+
+// The platform rows: each listed platform page, then the AWS Marketplace
+// setup guide while the public listing is named (src/aws-presence.js).
+function platformRows() {
+  const aws = awsPresence();
+  return [
+    ...listedPlatformIntegrations().map((p) => ({ name: esc(p.name), desc: esc(p.line), pkg: esc(p.surface), slug: p.slug })),
+    ...(aws ? [{ name: "AWS Marketplace", desc: "Agent402 tools billed per call on your AWS bill, paid through AgentCore Payments with the AWS Billing connector.", pkg: esc(aws.guidePath), href: esc(aws.guidePath) }] : []),
+  ];
 }
 
 export function ledgerIntegrationsPage(baseUrl) {
@@ -62,7 +73,7 @@ export function ledgerIntegrationsPage(baseUrl) {
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 22px;">Agent platforms</h2>
     <div style="border:1px solid var(--hairline);background:var(--card);">
-      ${listedPlatformIntegrations().map((p, i, all) => adapterRow({ name: esc(p.name), desc: esc(p.line), pkg: esc(p.surface), slug: p.slug }, i === all.length - 1)).join("\n      ")}
+      ${platformRows().map((p, i, all) => adapterRow(p, i === all.length - 1)).join("\n      ")}
     </div>
   </section>
 

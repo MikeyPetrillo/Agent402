@@ -17,6 +17,7 @@ import { sentenceFit } from "./seo-meta.js";
 import { REPO_SLUG } from "./repo-link.js";
 import { getWalletHtml } from "./get-a-wallet.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
+import { awsPresence } from "./aws-presence.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WIKI_DIR = join(__dirname, "..", "wiki");
@@ -406,8 +407,14 @@ const KEY_PLACEHOLDER = /AGENT_KEY(?:=|"?\s*:\s*")0x(?:[A-Z_]{3,}|\.\.\.|<[^>]*>
 // A page whose file name is not its title: the API reference, and the AgentCore
 // page, whose title names the product by its own name with ours first.
 const DOC_TITLES = { "API-Reference": "API Reference Guide", "AWS-Bedrock-AgentCore": "Agent402 with Amazon Bedrock AgentCore" };
+// A wiki section between <!-- aws-presence --> and <!-- /aws-presence --> sells
+// the AWS Marketplace listing: GitHub shows it, and the site shows it only
+// while this server names the listing (src/aws-presence.js), so a server
+// without its /aws/start guide never links one.
+const AWS_SECTION = /<!-- aws-presence -->[\s\S]*?<!-- \/aws-presence -->\n*/g;
+export const docMarkdown = (md, aws = awsPresence()) => (aws ? md : String(md).replace(AWS_SECTION, ""));
 export function docsPage(baseUrl, slug) {
-  const md = Object.hasOwn(WIKI, slug) && docShown(slug) ? WIKI[slug] : null;
+  const md = Object.hasOwn(WIKI, slug) && docShown(slug) ? docMarkdown(WIKI[slug]) : null;
   if (!md) return null;
   const title = DOC_TITLES[slug] || slug.replace(/-/g, " ");
   const description = docDescription(md, title, slug);

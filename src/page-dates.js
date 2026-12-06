@@ -57,6 +57,7 @@ export const PAGE_SOURCES = {
   "/tollbooth": ["src/tollbooth-landing.js"],
   "/integrations": ["src/ledger-integrations.js"],
   "/integrations/agentcore": ["src/agentcore-page.js"],
+  "/aws/start": ["src/aws-start-page.js", "src/aws-listing.js"],
   "/integrations/claude-managed-agents": ["src/managed-agents-page.js"],
   "/pricing": ["src/ledger-pricing.js"],
   "/changelog": ["src/changelog.js"],

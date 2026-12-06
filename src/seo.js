@@ -22,6 +22,7 @@ import { tierBaseOf } from "./tier-canonical.js";
 import { BLOG_POSTS } from "./blog.js";
 import { integrationSlugs } from "./integration-pages.js";
 import { listedPlatformIntegrations } from "./platform-integrations.js";
+import { awsPresence, awsBillSentence, AWS_BILL_HEADING } from "./aws-presence.js";
 import { LEARN, learnSlugs } from "./learn.js";
 import { RAILS, RAILS_OR, countWord } from "./rails.js";
 import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
@@ -473,6 +474,8 @@ export function learnIntegrationUrls(baseUrl) {
     ...learnSlugs().map((s) => ({ loc: `${baseUrl}/learn/${s}`, priority: "0.8" })),
     ...integrationSlugs().map((s) => ({ loc: `${baseUrl}/integrations/${s}`, priority: "0.7" })),
     ...listedPlatformIntegrations().map((p) => ({ loc: `${baseUrl}/integrations/${p.slug}`, priority: "0.7" })),
+    // The AWS Marketplace setup guide, only while the public listing is named (src/aws-presence.js).
+    ...(awsPresence() ? [{ loc: `${baseUrl}${awsPresence().guidePath}`, priority: "0.7" }] : []),
   ];
 }
 export function sitemapLearn(baseUrl) {
@@ -594,6 +597,12 @@ export function leadCapabilities(catalog, { cards = creditsSalesEnabled() } = {}
   return `**Start with** ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0]}. Then ${rest}.`;
 }
 
+/** The AWS bill line (one paragraph), or "" while no public listing is named (src/aws-presence.js). */
+function awsBillLine(baseUrl) {
+  const aws = awsPresence();
+  return aws ? `**${AWS_BILL_HEADING}.** ${awsBillSentence(`${baseUrl}${aws.guidePath}`)}` : "";
+}
+
 function llmsFullBody(baseUrl, catalog) {
   const identityBoundList = identityBoundListOf(catalog);
   // Route prices in this text are READ FROM THE CATALOG at render time. They
@@ -692,7 +701,7 @@ Base URL: ${baseUrl}
 
 **Pay with USDC (x402).** Wrap fetch with \`@x402/fetch\`, register the exact EVM scheme with your signer, and call normally - the 402 is decoded, paid, and the result returned. Settlement uses ${RAILS_OR}; gas is sponsored by the facilitator on EVM chains, so callers need only hold the stablecoin${floorClause() ? ` (${floorClause()})` : ""}.${premiumClause() ? ` A chain's settlement premium is in the 402 and in \`/api/pricing\` (\`payment.premiumUsdByNetwork\`): ${premiumClause()}.` : ""} Send an \`Idempotency-Key\` header for safe retries: replaying the same key with the same payment/PoW credential returns the original result (answers up to ${IDEM_MAX_BODY_LABEL}) without paying again.${gatewayNanopaymentsLine()}${paymentChannelsLine()}${signedOffersLine(baseUrl)}${(upstreamKeyAnyTool() ? upstreamKeyLine(catalog) : "")}
 
-**${creditsSalesEnabled() ? "Pay with a prepaid credits key." : "Already hold a prepaid credits key?"}** ${creditsSalesEnabled() ? `Packs are sold by card at ${baseUrl}/credits.` : "New credits are not on sale; a key already issued keeps working."} Send it as \`Authorization: Bearer a402_...\` on any paid tool except the ones that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which take a wallet payment - the list price is held before the call and debited only on a successful (200) response; \`X-Credits-Balance\` rides on every answer and \`GET ${baseUrl}/api/credits/balance\` reports the key. agent402-mcp (AGENT402_CREDITS_KEY) and agent402-client ({ creditsKey }) support it. Identity-bound tools (${identityBoundList}) still need an EVM x402 wallet - the payment is the identity there, so credits keys and Tempo are refused on them.
+**${creditsSalesEnabled() ? "Pay with a prepaid credits key." : "Already hold a prepaid credits key?"}** ${creditsSalesEnabled() ? `Packs are sold by card at ${baseUrl}/credits.` : "New credits are not on sale; a key already issued keeps working."} Send it as \`Authorization: Bearer a402_...\` on any paid tool except the ones that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which take a wallet payment - the list price is held before the call and debited only on a successful (200) response; \`X-Credits-Balance\` rides on every answer and \`GET ${baseUrl}/api/credits/balance\` reports the key. agent402-mcp (AGENT402_CREDITS_KEY) and agent402-client ({ creditsKey }) support it. Identity-bound tools (${identityBoundList}) still need an EVM x402 wallet - the payment is the identity there, so credits keys and Tempo are refused on them.${awsBillLine(baseUrl) ? `\n\n${awsBillLine(baseUrl)}` : ""}
 
 ${reportsParagraph(baseUrl, tools)}
 
@@ -1037,6 +1046,7 @@ ${[
     signedOffersLine(baseUrl, { short: true }),
     // Nothing about own keys while no tool takes one (the switch on with no tool advertises nothing).
     upstreamKeyAnyTool() ? upstreamKeyBrief(catalog) : "",
+    awsBillLine(baseUrl),
     ...sections,
     identity,
   ].map((b) => String(b || "").replace(/^\n+|\n+$/g, "")).filter(Boolean).join("\n\n")}

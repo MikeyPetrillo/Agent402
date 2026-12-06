@@ -31,7 +31,7 @@ export function awsOpenapi({ baseUrl, defs, config, describe = (d) => d?.descrip
     const op = {
       operationId: slug.replace(/-([a-z0-9])/g, (_m, c) => c.toUpperCase()),
       summary: `${def.name || slug} (${price} per call)`,
-      description: `${describe(def)}\n\n${group.notice}\n\nPrice: ${price} per call, paid with x402 \`exact\` on \`${AWS_NETWORK}\` in US dollars through Amazon Bedrock AgentCore payments with the AWS Billing connector, billed on your AWS invoice.`,
+      description: `${describe(def)}\n\n${group.notice}\n\nPrice: ${price} per call, paid with x402 \`exact\` on \`${AWS_NETWORK}\` in US dollars through Amazon Bedrock AgentCore Payments with the AWS Billing connector, billed on your AWS invoice.`,
       tags: [group.title],
       responses: {
         200: { description: "The tool's answer.", content: { "application/json": { schema: { type: "object" } } } },

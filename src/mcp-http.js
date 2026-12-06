@@ -1,4 +1,5 @@
 import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
+import { awsPresence } from "./aws-presence.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { readOnLargePath } from "./mcp-large-body.js";
 import { frontDoorJson } from "./front-door.js";
@@ -2289,6 +2290,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               retries: "an Idempotency-Key header (or the x402 payment-identifier extension) replays a served paid call instead of charging again; a request re-sent with the same signed EVM payment and no key is answered from its first answer too (X-Replayed-Answer: 1), except on identity-bound routes, routes with a lasting effect and streamed calls",
               // The Circle Gateway batched option, read from the live offer
               // (src/gateway-nanopayments.js); absent while it is off.
+              // The AWS Marketplace listing, only while its public address is named (src/aws-presence.js).
+              ...((aws) => (aws ? { aws: { what: "Agent402 tools sold in AWS Marketplace: an agent on Amazon Bedrock AgentCore pays per call in US dollars through AgentCore Payments with the AWS Billing connector, billed on the AWS invoice", guide: `${baseUrl}${aws.guidePath}`, listing: aws.listingUrl } } : {}))(awsPresence()),
               ...(gatewayOfferPublic() ? { batched: `on ${gatewayOfferNetworkNames().join(" and ")} the 402 also carries a Circle Gateway batched accept (extra.name ${gatewayOfferPublic().kind}) at the same price: after a USDC deposit into Circle Gateway, each payment is a signature against that balance with no gas per call, settled off chain in batches. agent402-mcp and agent402-client pay the plain accept; a client that signs under the Gateway domain can choose the batched one` } : {}),
             },
             ...(mppStartHere.length ? { mppStartHere: { what: `fast, low-priced routes that ${mppFlagshipOffersPhrase()}: a good first call for a new MPP client (call by slug with catalog.call, or pay the HTTP route with mppx)`, routes: mppStartHere, more: `${baseUrl}/what-is-mpp#start-here` } } : {}),

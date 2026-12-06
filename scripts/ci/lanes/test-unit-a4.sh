@@ -62,7 +62,7 @@ t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (109 scripts, one process each)
+# @step 2: Offline suites (110 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Image to video: inputs, SSRF and pixel-bomb refusals, filter 422, parked resend (offline); video lengths, sound, shapes, quotes and failover (offline)
@@ -209,6 +209,8 @@ t node scripts/test-referral-legs.js
 t node scripts/test-aws-marketplace-gate.js
 # The AWS Marketplace listing's own surfaces: the 73 default tools served, /aws/start links nowhere past the listing and lists each tool at its catalog price, /aws/openapi.json lists exactly the served tools with examples that validate, no /aws description names a tool or path outside the served set, /terms names AWS purchases (keys made in the test).
 t node scripts/test-aws-start-page.js
+# Where the site names the AWS Marketplace listing (AWS_MARKETPLACE_LISTING_URL): only an https listing address on aws.amazon.com is taken; with the gate on and the listing named, /aws/start is indexed, canonical, in the sitemaps and links the listing, and every pay surface links it; unset, or the gate off, no surface names it (three paid boots, keys made in the test).
+t node scripts/test-aws-presence.js
 # Every address this server publishes (sitemap, llms files, OpenAPI GET paths, /.well-known documents and what they name, the AWS endpoint and its listing, referral copies, /mcp, the seed pages' links) answers as documented when opened as a browser or an agent would, on a paid boot with every gate on (stub keys); a browser opening /mcp lands on the connector page; the reader fails on a stub that breaks four (offline).
 t node scripts/test-published-addresses.js
 # The daily AWS listing check (unpaid): passes on a paid boot with the gate on its listed tools, fails on a stub with a bad quote signature, a missing tool, two offers, another network or issuer, or /aws answering a browser 405; paced against production (offline).
