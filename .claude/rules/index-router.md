@@ -136,12 +136,14 @@ Loaded when an index, discovery, router or buyer file is read.
   hourly registry discovery run through one turn queue, so they never overlap (on 2026-12-05 the cycle
   windows held 86% of the loop's blocked time and the overlap with discovery was the worst of it), and
   discovery's ticks sit half a crawl interval after the crawl's; every tick still runs once, and a tick
-  that lands while its own run waits is that run (`scripts/test-index-work-turns.js`, a fake clock).
+  that lands while its own run waits is that run. A run holds the turn at most its lease length
+  (`TURN_MAX_MS`: crawl 60 minutes, discovery 20), so one that never settles cannot stop the other kind
+  (`scripts/test-index-work-turns.js`, a fake clock).
 - **Persist only what changed:** with the state database and no cache file to write through, a persist
   rebuilds and hashes only the origins marked since their row was written (`persistDirty`): a store
   through `IndexCache.set` marks the origin, and so does `enrichLiveQuotes` after its last write (its
   quotes and gone-route drop land on the stored rows in a re-price); a removed origin needs no mark
-  (the persist deletes rows the cache no longer holds). A mark the save did not record is put back. A
+  (the persist deletes rows the cache no longer holds). A save that fails gives back every mark it took (an origin whose row it was to delete included); one that finishes keeps marked each origin whose row it did not record. A
   new path that writes a stored entry's persisted field in place calls `markIndexDirty(origin)`
   (`scripts/test-index-persist-changed-pg.js`: the table equals what a full persist leaves).
   `PERSIST_ONLY_CHANGED=off` rebuilds every origin as before. The upsert sends a batch's bodies as one

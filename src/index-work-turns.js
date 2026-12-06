@@ -19,28 +19,52 @@
 // The cadences are otherwise unchanged: every crawl tick and every discovery
 // tick still runs once.
 
-/** A turn queue: `run(name, fn)` runs fn when no earlier run holds the turn.
- *  Returns fn's promise; a duplicate of a waiting run gets the waiting run's. */
-export function createTurns() {
+/**
+ * A turn queue: `run(name, fn, maxMs)` runs fn when no earlier run holds the
+ * turn. Returns fn's promise; a duplicate of a waiting run gets the waiting
+ * run's. A run holds the turn at most `maxMs` (0: no bound): past it the turn
+ * passes on while the run itself goes on, so one run that never settles (a
+ * hung read, a store that never answers) cannot stop the other kind for good.
+ * `timers` is injectable (a test's fake clock).
+ */
+export function createTurns({ timers = globalThis } = {}) {
   let tail = Promise.resolve();
   const waiting = new Map(); // name -> promise of the run not yet started
-  let holder = null;
+  let holder = null, released = 0;
   return {
-    run(name, fn) {
+    run(name, fn, maxMs = 0) {
       if (waiting.has(name)) return waiting.get(name);
-      const p = tail.then(async () => {
+      let job;
+      const started = tail.then(() => {
         waiting.delete(name);
         holder = name;
-        try { return await fn(); } finally { holder = null; }
+        job = Promise.resolve().then(fn);
+        return job;
       });
-      waiting.set(name, p);
-      tail = p.catch(() => {});
-      return p;
+      // The turn ends when the run settles or its bound passes, whichever is first.
+      const turn = tail.then(() => new Promise((resolve) => {
+        let timer = null;
+        const done = () => { if (timer) timers.clearTimeout(timer); timer = null; if (holder === name) holder = null; resolve(); };
+        if (maxMs > 0) {
+          timer = timers.setTimeout(() => { timer = null; released++; done(); }, maxMs);
+          if (timer && typeof timer.unref === "function") timer.unref();
+        }
+        started.then(done, done);
+      }));
+      waiting.set(name, started);
+      tail = turn;
+      return started;
     },
     holder: () => holder,
     waiting: () => [...waiting.keys()],
+    /** How many runs passed the turn on at their bound. */
+    released: () => released,
   };
 }
+
+// Each kind's bound: the lease its run holds (src/x402-index.js: the crawl's
+// 60 minutes, discovery's 20), so the turn passes on when the lease would.
+export const TURN_MAX_MS = { crawl: 60 * 60_000, discovery: 20 * 60_000, "first-crawl": 80 * 60_000 };
 
 /** The phase of the discovery ticks after the crawl's: half a crawl interval. */
 export function discoveryPhaseMs(crawlIntervalMs) {
@@ -53,12 +77,12 @@ export function discoveryPhaseMs(crawlIntervalMs) {
  * fake clock): { setTimeout, setInterval } returning handles with unref.
  * Returns { stop, turns }.
  */
-export function scheduleIndexWork({ crawlIntervalMs, discoveryIntervalMs, crawl, discovery, wrap = (_name, fn) => fn, timers = globalThis, turns = createTurns() }) {
+export function scheduleIndexWork({ crawlIntervalMs, discoveryIntervalMs, crawl, discovery, wrap = (_name, fn) => fn, timers = globalThis, turns = createTurns({ timers }), maxMs = TURN_MAX_MS }) {
   const handles = [];
   const unref = (h) => { if (h && typeof h.unref === "function") h.unref(); return h; };
-  handles.push(unref(timers.setInterval(wrap("index-crawl-cycle", () => { turns.run("crawl", crawl).catch(() => {}); }), crawlIntervalMs)));
+  handles.push(unref(timers.setInterval(wrap("index-crawl-cycle", () => { turns.run("crawl", crawl, maxMs.crawl).catch(() => {}); }), crawlIntervalMs)));
   const startDiscovery = () => {
-    handles.push(unref(timers.setInterval(wrap("index-discovery", () => { turns.run("discovery", discovery).catch(() => {}); }), discoveryIntervalMs)));
+    handles.push(unref(timers.setInterval(wrap("index-discovery", () => { turns.run("discovery", discovery, maxMs.discovery).catch(() => {}); }), discoveryIntervalMs)));
   };
   const phase = discoveryPhaseMs(crawlIntervalMs);
   if (phase > 0) handles.push(unref(timers.setTimeout(startDiscovery, phase)));

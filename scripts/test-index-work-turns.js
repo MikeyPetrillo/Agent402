@@ -7,12 +7,15 @@
 //   - with durations long enough to collide (a crawl longer than the gap to
 //     the next discovery, a discovery longer than a crawl interval) the runs
 //     still never overlap, and none waits longer than the run ahead of it;
+//   - a run that never settles holds the turn only to its bound (each kind's
+//     lease length), so discovery and later crawls run again; with no bound
+//     (the control) they never would;
 //   - control: the same timers WITHOUT the turn queue do overlap, so the
 //     overlap check can see one.
 // Offline; no module of the index is imported.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import assert from "node:assert/strict";
-import { createTurns, scheduleIndexWork, discoveryPhaseMs } from "../src/index-work-turns.js";
+import { createTurns, scheduleIndexWork, discoveryPhaseMs, TURN_MAX_MS } from "../src/index-work-turns.js";
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
@@ -45,7 +48,7 @@ function fakeClock() {
   };
 }
 
-function simulate({ crawlMs, discoveryMs, serial = true }) {
+function simulate({ crawlMs, discoveryMs, serial = true, maxMs = undefined }) {
   const clock = fakeClock();
   const runs = [];
   let ci = 0, di = 0;
@@ -53,14 +56,16 @@ function simulate({ crawlMs, discoveryMs, serial = true }) {
     const tick = clock.now();
     const r = { kind, start: clock.now(), end: null };
     runs.push(r);
-    await clock.sleep(durOf(kind === "crawl" ? ci++ : di++));
+    const d = durOf(kind === "crawl" ? ci++ : di++);
+    if (d === Infinity) await new Promise(() => {}); // a run that never settles
+    await clock.sleep(d);
     r.end = clock.now();
     void tick;
   };
   const crawl = job("crawl", crawlMs), discovery = job("discovery", discoveryMs);
   // Without the queue: each run starts on its tick, whatever else runs.
-  const turns = serial ? createTurns() : { run: (_name, fn) => fn() };
-  const s = scheduleIndexWork({ crawlIntervalMs: CRAWL, discoveryIntervalMs: DISCOVERY, crawl, discovery, timers: clock.timers, turns });
+  const turns = serial ? createTurns({ timers: clock.timers }) : { run: (_name, fn) => fn() };
+  const s = scheduleIndexWork({ crawlIntervalMs: CRAWL, discoveryIntervalMs: DISCOVERY, crawl, discovery, timers: clock.timers, turns, ...(maxMs ? { maxMs } : {}) });
   return { clock, runs, s };
 }
 const overlaps = (runs) => {
@@ -89,13 +94,31 @@ const overlaps = (runs) => {
 // ---- durations that collide: still disjoint, bounded waits ------------------
 {
   // Crawls of 14-34 minutes (past the 15-minute gap, some past a whole
-  // interval) and discoveries of 10-70 minutes.
-  const { clock, runs, s } = simulate({ crawlMs: (i) => (14 + ((i * 7) % 21)) * MIN, discoveryMs: (i) => (10 + ((i * 13) % 61)) * MIN });
+  // interval) and discoveries of 10-19 minutes (inside each kind's bound).
+  const { clock, runs, s } = simulate({ crawlMs: (i) => (14 + ((i * 7) % 21)) * MIN, discoveryMs: (i) => (10 + ((i * 13) % 10)) * MIN });
   await clock.runUntil(DAYS * 24 * 60 * MIN);
   s.stop();
   ok(overlaps(runs) === 0, `no two runs overlap when the durations collide (${runs.length} runs)`);
   const crawls = runs.filter((r) => r.kind === "crawl"), discos = runs.filter((r) => r.kind === "discovery");
   ok(crawls.length >= DAYS * 24 && discos.length >= DAYS * 12, `both kinds keep running (${crawls.length} crawls, ${discos.length} discoveries)`);
+}
+
+// ---- a run that never settles holds the turn only to its bound ---------------
+{
+  // The third crawl hangs for good; every other run takes its usual minutes.
+  const hung = (i) => (i === 2 ? Infinity : 5 * MIN);
+  const { clock, runs, s } = simulate({ crawlMs: hung, discoveryMs: () => 3 * MIN });
+  await clock.runUntil(DAYS * 24 * 60 * MIN);
+  s.stop();
+  const hangAt = 3 * CRAWL, bound = TURN_MAX_MS.crawl;
+  const after = runs.filter((r) => r.start > hangAt);
+  ok(after.some((r) => r.kind === "discovery") && after.some((r) => r.kind === "crawl" && r.end != null), `after a crawl that never settles, discovery and later crawls run again (${after.length} runs)`);
+  ok(Math.min(...after.map((r) => r.start)) >= hangAt + bound, `the hung crawl held the turn until its bound (${bound / MIN} minutes) and no longer`);
+  // Control: with no bound the hung crawl stops every later run.
+  const c = simulate({ crawlMs: hung, discoveryMs: () => 3 * MIN, maxMs: { crawl: 0, discovery: 0 } });
+  await c.clock.runUntil(DAYS * 24 * 60 * MIN);
+  c.s.stop();
+  ok(c.runs.filter((r) => r.start > hangAt).length === 0, "control: with no bound, the hung crawl stops discovery and every later crawl");
 }
 
 // ---- control: the same timers with no queue do overlap ----------------------

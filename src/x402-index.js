@@ -327,7 +327,7 @@ import { timSortSteps } from "./timsort-steps.js";
 import { registerMemoryStore, approxBytes } from "./memory-stores.js";
 import { contained } from "./contained-turn.js";
 import { noteTurn, timeSpan, runAsJob } from "./active-jobs.js";
-import { createTurns, scheduleIndexWork } from "./index-work-turns.js";
+import { createTurns, scheduleIndexWork, TURN_MAX_MS } from "./index-work-turns.js";
 import { parsesOffLoop, parseOffLoop, inPlaceRefusal, crawlParseRecallMs, KEEP_PREVIOUS } from "./crawl-parse.js";
 import { sellerText, firstSellerText, resourceUrlText, malformedRoute } from "./seller-text.js";
 // A seller's host for a span name (bounded; the origin itself when it does not parse).
@@ -11090,7 +11090,7 @@ export function startCrawler(opts = {}) {
   const turns = indexWorkTurns;
   firstCrawlTimer = setTimeout(contained("index-first-crawl", () => {
     firstCrawlTimer = null;
-    turns.run("first-crawl", () => runDiscoveryLeased(selfOrigin).then(() => runCrawlLeased()).then(() => persistCacheAsJob())).catch(() => {});
+    turns.run("first-crawl", () => runDiscoveryLeased(selfOrigin).then(() => runCrawlLeased()).then(() => persistCacheAsJob()), TURN_MAX_MS["first-crawl"]).catch(() => {});
   }), Math.max(0, firstDelayMs));
   if (typeof firstCrawlTimer.unref === "function") firstCrawlTimer.unref();
   indexWorkSchedule = scheduleIndexWork({
