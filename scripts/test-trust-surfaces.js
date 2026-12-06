@@ -157,9 +157,14 @@ const other = privateKeyToAccount(`0x${"22".repeat(32)}`);
 const HOST = "x.example";
 // Signatures are deterministic, so each proof here names its own second.
 let proofSeq = 0;
+// The statement's own header names, typed here as the wire contract: they are
+// not the returning-wallet headers (X-Agent402-Wallet and its proof), whose
+// proof signs a different message, so a client of one never sends the other.
+const WALLET_H = "X-Agent402-Statement-Wallet", PROOF_H = "X-Agent402-Statement-Proof";
+ok(STATEMENT_WALLET_HEADER === WALLET_H && STATEMENT_PROOF_HEADER === PROOF_H, `the spend statement reads ${WALLET_H} and ${PROOF_H} (${STATEMENT_WALLET_HEADER}, ${STATEMENT_PROOF_HEADER})`);
 async function proofFor(acct, { wallet = acct.address, time = Math.floor(Date.now() / 1000) - 120 + (proofSeq++) } = {}) {
   const signature = await acct.signMessage({ message: spendStatementProofMessage({ host: HOST, wallet, time: String(time) }) });
-  return { [STATEMENT_WALLET_HEADER.toLowerCase()]: wallet, [STATEMENT_PROOF_HEADER.toLowerCase()]: `${time}.${signature}` };
+  return { [WALLET_H.toLowerCase()]: wallet, [PROOF_H.toLowerCase()]: `${time}.${signature}` };
 }
 {
   const asked = [];
@@ -182,14 +187,14 @@ async function proofFor(acct, { wallet = acct.address, time = Math.floor(Date.no
   const again = (await svc.answer(reqStub(hdr), {})).status;
   ok(first === 200 && again === 401, `a proof is spent by its first use (${first}, then ${again})`);
   // Another encoding of the same signature (v as 0/1, or the high-s twin) is the same proof.
-  const used = hdr[STATEMENT_PROOF_HEADER.toLowerCase()];
+  const used = hdr[PROOF_H.toLowerCase()];
   const [usedTime, usedSig] = used.split(".");
   const vByte = parseInt(usedSig.slice(-2), 16);
   const vAlt = `${usedSig.slice(0, -2)}${(vByte - 27).toString(16).padStart(2, "0")}`;
   const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
   const highS = (N - BigInt(`0x${usedSig.slice(66, 130)}`)).toString(16).padStart(64, "0");
   const sAlt = `${usedSig.slice(0, 66)}${highS}${(vByte === 27 ? 28 : 27).toString(16)}`;
-  const withSig = (sig) => ({ ...hdr, [STATEMENT_PROOF_HEADER.toLowerCase()]: `${usedTime}.${sig}` });
+  const withSig = (sig) => ({ ...hdr, [PROOF_H.toLowerCase()]: `${usedTime}.${sig}` });
   const vRes = await svc.answer(reqStub(withSig(vAlt)), {});
   const sRes = await svc.answer(reqStub(withSig(sAlt)), {});
   ok(vRes.status === 401 && /already used/.test(vRes.body.error) && sRes.status === 401 && /already used/.test(sRes.body.error), `the same proof with v rewritten or in high-s form is spent too (${vRes.status} ${vRes.body.error?.slice(0, 30)}, ${sRes.status} ${sRes.body.error?.slice(0, 30)})`);
