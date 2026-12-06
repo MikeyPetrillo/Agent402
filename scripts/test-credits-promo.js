@@ -1,0 +1,206 @@
+// Promotion codes on the credits checkout (CREDITS_PROMO_CODES, off by
+// default) and purchases paid with something other than a card (stablecoins).
+// A discounted purchase loads the pack's full credits; every money figure
+// follows what was paid: the sale row, the debits' sale rows, any refund
+// (capped at what was paid, prorated to the unspent credits) and a lost
+// dispute. A purchase a code took the whole price of has no payment at all:
+// it issues once, books $0 and refunds $0. A stablecoin payment has no card
+// fingerprint: the paying wallet's keyed digest stands in for it.
+// Each rule has a control: the same step on a purchase paid at list price.
+// Offline: file backend, stubbed Stripe.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { costsOrStandIn } from "./lib/stand-in-costs.js";
+import "./lib/credits-loose-checks.js"; // wide purchase checks: this suite tests other rules
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const TMP = mkdtempSync(join(tmpdir(), "credits-promo-"));
+process.on("exit", () => rmSync(TMP, { recursive: true, force: true }));
+Object.assign(process.env, { CREDITS_SALES: "on", SALES_LEDGER_DB: join(TMP, "sales.db"), EMAIL_STATUS_FILE: join(TMP, "mail.json") });
+for (const k of ["CREDITS_PROMO_CODES", "CREDITS_PERSONAL_US", "RESEND_API_KEY", "ZEPTOMAIL_TOKEN"]) delete process.env[k];
+costsOrStandIn("test-credits-promo");
+
+const { createCredits, CREDIT_PACKS, hashKey, paidCentsOf, promoCodeOf } = await import("../src/credits.js");
+const { creditsPromoCodesOn, PROMO_CODE_NOTE } = await import("../src/credits-sales.js");
+const { creditsPage } = await import("../src/credits-page.js");
+
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
+const same = (a, b, m) => { let e = null; try { assert.deepEqual(a, b); } catch { e = JSON.stringify(a); } ok(e === null, e === null ? m : `${m} (got ${String(e).slice(0, 300)})`); };
+const promoSwitch = (on) => { if (on) process.env.CREDITS_PROMO_CODES = "on"; else delete process.env.CREDITS_PROMO_CODES; };
+const B = "https://agent402.tools", PACK = "credits-20", CENTS = CREDIT_PACKS[PACK].cents;
+
+// ---- Stripe, stubbed -------------------------------------------------------------
+const creates = [], refunds = [], sessions = {}, charges = {};
+let refundFails = false;
+// A paid session: `total` is the session's amount_total, `charge` the latest
+// charge's payment method details (a card by default).
+const session = (id, { total = CENTS, promo = null, use = "business", country = "US", charge = null, free = false, email = `${id}@x.com`, meta = {} } = {}) => {
+  const pi = free ? null : `pi_${id}`;
+  if (pi) charges[pi] = { amount: total, amount_refunded: 0, payment_method_details: charge || { type: "card", card: { fingerprint: `fp_${id}`, country: "US" } } };
+  sessions[id] = { id, mode: "payment", payment_status: free ? "no_payment_required" : "paid", amount_total: total, payment_intent: pi, customer: `cus_${id}`, ...(promo ? { discounts: [{ coupon: "co_1", promotion_code: promo }] } : {}), customer_details: { email, address: { country, state: "NY", postal_code: "10001" } }, custom_fields: [{ key: "use", dropdown: { value: use } }, { key: "terms", dropdown: { value: "agreed" } }], metadata: { credits_pack: PACK, terms: "t", ...meta } };
+  return id;
+};
+const stripe = {
+  checkout: { sessions: { create: async (a) => { creates.push(a); return { id: "cs_new", url: "https://checkout.stripe.com/c/x" }; }, retrieve: async (id) => sessions[id] } },
+  paymentIntents: { retrieve: async (pi) => ({ id: pi, latest_charge: charges[pi] ? { ...charges[pi] } : null }) },
+  refunds: {
+    create: async (a) => { if (refundFails) throw new Error("this payment cannot be refunded automatically"); refunds.push(a); if (charges[a.payment_intent]) charges[a.payment_intent].amount_refunded += a.amount ?? charges[a.payment_intent].amount; return { id: `re_${refunds.length}`, status: "succeeded", amount: a.amount }; },
+    list: async () => ({ data: [] }),
+    retrieve: async (id) => ({ id, status: "succeeded" }),
+  },
+};
+const loads = [], debits = [];
+const cr = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: (l) => loads.push(l), onDebit: (d) => debits.push(d) });
+const recOf = async (key) => (await cr.balanceRecords()).find((r) => r.keyId === hashKey(key).slice(0, 12));
+
+// ---- the checkout: off is today's session, on adds the code field ----------------------
+promoSwitch(false);
+await cr.createCheckout(PACK, { email: "a@x.com", ip: "203.0.113.1" });
+const off = creates.pop();
+ok(!("allow_promotion_codes" in off), "switch off: the pack checkout carries no promotion code field");
+ok(!creditsPromoCodesOn() && !creditsPage(B, true).includes(PROMO_CODE_NOTE), "switch off: the credits page says nothing about a code");
+promoSwitch(true);
+await cr.createCheckout(PACK, { email: "a@x.com", ip: "203.0.113.1" });
+const on = creates.pop();
+ok(on.allow_promotion_codes === true, "switch on: the pack checkout takes a promotion code");
+const { allow_promotion_codes: _drop, ...rest } = on;
+same(rest, off, "switch on: every other session parameter is the one the switch-off checkout sends");
+ok(creditsPage(B, true).includes(PROMO_CODE_NOTE), "switch on: the credits page says a code is entered at checkout");
+delete process.env.CREDITS_SALES;
+ok(!creditsPromoCodesOn(), "switch on with credits off sale: no code is offered");
+process.env.CREDITS_SALES = "on";
+
+// ---- the helpers --------------------------------------------------------------------
+ok(paidCentsOf({ amount_total: 1000 }, 2000) === 1000 && paidCentsOf({ amount_total: 0 }, 2000) === 0, "paidCentsOf: the amount paid when under the price, 0 allowed");
+ok(paidCentsOf({}, 2000) === 2000 && paidCentsOf({ amount_total: 2000 }, 2000) === 2000 && paidCentsOf({ amount_total: "x" }, 2000) === 2000, "paidCentsOf control: no total, the full price or junk reads the list price");
+ok(promoCodeOf({ discounts: [{ promotion_code: "promo_ABC1" }] }) === "promo_ABC1" && promoCodeOf({ discounts: [{ promotion_code: { id: "promo_X" } }] }) === "promo_X", "promoCodeOf: Stripe's id, as a string or an expanded object");
+ok(promoCodeOf({ discounts: [{ coupon: "co_1" }] }) === null && promoCodeOf({ discounts: [{ promotion_code: "SUMMER<script>" }] }) === null && promoCodeOf({}) === null, "promoCodeOf control: no code, or anything that is not a promotion code id, is null");
+
+// ---- control: a purchase at list price --------------------------------------------------
+const full = await cr.claim(session("cs_full"));
+ok(full.status === "minted" && full.balanceUsd === CENTS / 100, "control: a purchase at list price loads the pack");
+ok(loads.at(-1).priceUsd === CENTS / 100, "control: its sale is booked at the list price");
+ok(!(await recOf(full.key)).payments, "control: a key bought at list price keeps the record shape it always had (no payments list)");
+await cr.charge(hashKey(full.key), 1, "whois");
+ok(debits.at(-1).priceUsd === 1, "control: a $1 debit on it is booked as a $1 sale");
+
+// ---- half off ------------------------------------------------------------------------
+const half = await cr.claim(session("cs_half", { total: CENTS / 2, promo: "promo_HALF" }));
+ok(half.status === "minted" && half.balanceUsd === CENTS / 100, "50% off: the key loads the pack's full credits");
+ok(loads.at(-1).priceUsd === CENTS / 200, `50% off: the sale is booked at the amount paid ($${CENTS / 200}), not the list price`);
+const hrec = await recOf(half.key);
+same(hrec.payments.map((p) => ({ cents: p.cents, creditCents: p.creditCents, promo: p.promo })), [{ cents: CENTS / 2, creditCents: CENTS, promo: "promo_HALF" }], "50% off: the payment keeps the money paid, the credits loaded and the code's id");
+const redemption = (await cr.status()).promoRedemptions.find((r) => r.keyId === half.keyId);
+ok(redemption && redemption.promo === "promo_HALF" && redemption.paidUsd === CENTS / 200 && redemption.creditUsd === CENTS / 100, "the operator view lists the redemption (code id, paid, credits)");
+ok(!(await cr.status()).promoRedemptions.some((r) => r.keyId === full.keyId), "control: a list-price purchase is not listed as a redemption");
+await cr.charge(hashKey(half.key), 2, "whois");
+ok(debits.at(-1).priceUsd === 1, "50% off: a $2 debit is booked as a $1 sale (the share paid)");
+// Unspent: CENTS - 200 credits; refund at the price paid for them.
+const hr = await cr.requestRefund(half.key);
+const sent = refunds.at(-1);
+const expect = Math.ceil(((CENTS - 200) * (CENTS / 2)) / CENTS);
+ok(hr.status === "refunded" && sent.payment_intent === "pi_cs_half" && sent.amount === expect, `50% off: the refund of the unspent $${(CENTS - 200) / 100} sends $${expect / 100} (prorated), got ${sent.amount}`);
+ok(sent.amount <= CENTS / 2, "50% off: the refund never exceeds what was paid");
+
+// Full unspent balance: exactly what was paid, never the list price.
+const half2 = await cr.claim(session("cs_half2", { total: CENTS / 2, promo: "promo_HALF" }));
+await cr.requestRefund(half2.key);
+ok(refunds.at(-1).amount === CENTS / 2, `50% off, nothing spent: the refund is the $${CENTS / 200} paid, not the $${CENTS / 100} of credits`);
+
+// A refund made at Stripe for the whole payment: every credit leaves, the key is closed.
+const half3 = await cr.claim(session("cs_half3", { total: CENTS / 2, promo: "promo_HALF" }));
+await cr.disableByPaymentIntent("pi_cs_half3", "refunded", { amountRefundedCents: CENTS / 4, fullyRefunded: false });
+let r3 = await recOf(half3.key);
+ok(r3.balanceMicro === (CENTS / 2) * 10_000 && !r3.disabled, "50% off: a quarter of the price refunded at Stripe takes half the credits (what that money bought), the key stays open");
+await cr.disableByPaymentIntent("pi_cs_half3", "refunded", { amountRefundedCents: CENTS / 2, fullyRefunded: null });
+r3 = await recOf(half3.key);
+ok(r3.balanceMicro === 0 && r3.disabled === true, "50% off: the whole payment refunded at Stripe empties and closes the key, even when the event does not say fully refunded");
+const half4 = await cr.claim(session("cs_half4", { total: CENTS / 2, promo: "promo_HALF" }));
+await cr.disableByPaymentIntent("pi_cs_half4", "disputed", { disputeId: "dp_1" });
+await cr.disputeClosed("pi_cs_half4", { status: "lost", amountCents: CENTS / 4 });
+ok((await recOf(half4.key)).balanceMicro === (CENTS / 2) * 10_000, "50% off: a lost dispute for a quarter of the price takes the credits that money bought");
+
+// A Stripe refund on a list-price key (control): one money cent, one credit cent.
+const fullB = await cr.claim(session("cs_fullB"));
+await cr.disableByPaymentIntent("pi_cs_fullB", "refunded", { amountRefundedCents: CENTS / 4, fullyRefunded: false });
+ok((await recOf(fullB.key)).balanceMicro === (CENTS * 3 / 4) * 10_000, "control: a quarter refunded at Stripe on a list-price key takes a quarter of the credits");
+
+// ---- a top-up at a discount ---------------------------------------------------------
+promoSwitch(false);
+const base = await cr.claim(session("cs_base", { email: "tu@x.com", total: CENTS }));
+await cr.createTopupCheckout(base.keyId, "tu@x.com", "credits-5", { ip: "203.0.113.2" });
+const tuOff = creates.pop();
+promoSwitch(true);
+await cr.createTopupCheckout(base.keyId, "tu@x.com", "credits-5", { ip: "203.0.113.2" });
+const tuOn = creates.pop();
+const { allow_promotion_codes: tuFlag, ...tuRest } = tuOn;
+ok(!("allow_promotion_codes" in tuOff) && tuFlag === true, "top-up checkout: a code field only with the switch on");
+same(tuRest, tuOff, "top-up checkout: every other parameter is unchanged by the switch");
+const T = CREDIT_PACKS["credits-5"].cents;
+sessions.cs_tu = { ...sessions[session("cs_tu", { email: "tu@x.com", total: T / 5, promo: "promo_TOPUP" })], metadata: { credits_pack: "credits-5", credits_topup: base.keyId, credits_account: "tu@x.com", terms: "t" } };
+const tu = await cr.claim("cs_tu");
+ok(tu.status === "topped_up" && tu.balanceUsd === (CENTS + T) / 100, "top-up at 80% off: the full top-up's credits are added");
+ok(loads.at(-1).priceUsd === T / 500, "top-up at 80% off: its sale is booked at the amount paid");
+await cr.requestRefund(base.key);
+const tuParts = refunds.slice(-2).map((r) => [r.payment_intent, r.amount]);
+same(tuParts, [["pi_cs_tu", T / 5], ["pi_cs_base", CENTS]], "refund of a key with a discounted top-up: the top-up part is what it paid, the list-price purchase part is its own");
+
+// ---- a code that takes the whole price --------------------------------------------------
+const loadsBefore = loads.length;
+const free = await cr.claim(session("cs_free", { total: 0, promo: "promo_FREE", free: true }));
+ok(free.status === "minted" && free.balanceUsd === CENTS / 100, "100% off: a session with no payment issues the pack's credits through the claim");
+ok(loads.length === loadsBefore + 1 && loads.at(-1).priceUsd === 0 && loads.at(-1).paymentIntent === null, "100% off: the sale is booked at $0 with no payment");
+const again = await cr.claim("cs_free");
+ok(again.status === "claimed" && loads.length === loadsBefore + 1, "100% off: the webhook delivered again (a second claim) issues nothing more and books nothing more");
+const frec = await recOf(free.key);
+ok(frec.cardFingerprint === null && frec.payments[0].cents === 0 && frec.payments[0].creditCents === CENTS, "100% off: no instrument is recorded; the payment reads $0 paid for the pack's credits");
+await cr.charge(hashKey(free.key), 3, "whois");
+ok(debits.at(-1).priceUsd === 0, "100% off: a debit on it books a $0 sale");
+const refundsBefore = refunds.length;
+const fr = await cr.requestRefund(free.key);
+ok(fr.status === "nothing_to_refund" && refunds.length === refundsBefore, "100% off: a refund request sends nothing ($0 was paid)");
+ok(!(await recOf(free.key)).disabled, "100% off: the key keeps working after that request");
+// A free session that is not one: no_payment_required with a total above 0 is unpaid.
+session("cs_odd", { total: 500, free: true });
+ok((await cr.claim("cs_odd")).status === "unpaid", "control: no_payment_required with a total above 0 issues nothing");
+// A free session the checks refuse: nothing to refund, never listed as owed.
+process.env.CREDITS_PERSONAL_US = "on";
+const freePersonal = await cr.claim(session("cs_freep", { total: 0, promo: "promo_FREE", free: true, use: "personal" }));
+ok(freePersonal.status === "not_completed" && refunds.length === refundsBefore, "100% off, personal use with no card: refused, nothing sent back");
+ok(!(await cr.refusalsToRefund()).some((x) => String(x?.sessionId || x) === "cs_freep"), "...and never listed as a refund owed");
+delete process.env.CREDITS_PERSONAL_US;
+
+// ---- paid in stablecoins -----------------------------------------------------------------
+const crypto = (addr) => ({ type: "crypto", crypto: { buyer_address: addr, network: "base", token_currency: "usdc" } });
+const c1 = await cr.claim(session("cs_c1", { charge: crypto("0xAbCdEf0000000000000000000000000000000001") }));
+ok(c1.status === "minted" && loads.at(-1).priceUsd === CENTS / 100, "stablecoins: a payment with no card issues the pack and books the USD paid");
+const c1rec = await recOf(c1.key);
+ok(/^wallet_[0-9a-f]{24}$/.test(String(c1rec.cardFingerprint)) && !JSON.stringify(c1rec).toLowerCase().includes("abcdef0000"), "stablecoins: the wallet's keyed digest stands in for the card fingerprint; the address is not stored");
+const c2 = await cr.claim(session("cs_c2", { charge: crypto("0xabcdef0000000000000000000000000000000001"), email: "other@x.com" }));
+ok((await recOf(c2.key)).cardFingerprint === c1rec.cardFingerprint, "stablecoins: the same EVM wallet in another letter case is the same instrument (the checks match it)");
+const s1 = await cr.claim(session("cs_s1", { charge: crypto("So1anaAddrCaseMatters111111111111111111111"), email: "s1@x.com" }));
+const s2 = await cr.claim(session("cs_s2", { charge: crypto("so1anaaddrcasematters111111111111111111111"), email: "s2@x.com" }));
+ok((await recOf(s1.key)).cardFingerprint !== (await recOf(s2.key)).cardFingerprint, "stablecoins: a non-EVM address is never case-folded");
+process.env.CREDITS_PERSONAL_US = "on";
+const cp = await cr.claim(session("cs_cp", { charge: crypto("0x00000000000000000000000000000000000000c9"), email: "cp@x.com" }));
+ok(cp.status === "minted", "control: a business purchase in stablecoins issues with personal use on");
+const cpp = await cr.claim(session("cs_cpp", { charge: crypto("0x00000000000000000000000000000000000000ca"), email: "cpp@x.com", use: "personal" }));
+ok(cpp.status === "not_completed" && refunds.at(-1).payment_intent === "pi_cs_cpp", "stablecoins, personal use: no card issued in the US, refunded in full (to the paying wallet, by Stripe)");
+delete process.env.CREDITS_PERSONAL_US;
+// A stablecoin purchase bought at a discount: the refund is capped at what was paid.
+const cd = await cr.claim(session("cs_cd", { total: CENTS / 2, promo: "promo_HALF", charge: crypto("0x00000000000000000000000000000000000000cd"), email: "cd@x.com" }));
+await cr.requestRefund(cd.key);
+ok(refunds.at(-1).payment_intent === "pi_cs_cd" && refunds.at(-1).amount === CENTS / 2, "stablecoins at 50% off: the refund is the amount paid");
+// A refund Stripe will not send: answered pending and listed owed for a person, never silent.
+const cf = await cr.claim(session("cs_cf", { charge: crypto("0x00000000000000000000000000000000000000cf"), email: "cf@x.com" }));
+refundFails = true;
+const cfr = await cr.requestRefund(cf.key);
+refundFails = false;
+ok(cfr.status === "pending", "a refund Stripe refuses to send answers pending, not refunded");
+ok((await cr.refundRequestsOwed()).includes(cf.keyId), "...and is listed owed for a person to refund by hand");
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

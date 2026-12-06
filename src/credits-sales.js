@@ -36,6 +36,14 @@ export const creditsHoldersServed = () => creditsSalesSwitch() && creditsGuardsR
 // build without it makes. A key keeps the use it was bought for either way
 // (src/credits.js buyerUseOf).
 export const creditsPersonalUsOn = () => creditsSalesEnabled() && String(process.env.CREDITS_PERSONAL_US || "").trim() === "on";
+// PROMOTION CODES. Off unless CREDITS_PROMO_CODES=on, and then only while
+// credits are on sale: a pack or top-up checkout lets the buyer enter a code
+// the operator made in the Stripe dashboard (nothing here makes one). Off,
+// every checkout and page is the one a build without it makes. A discounted
+// purchase loads the pack's full credits; the money figures follow what was
+// paid (src/credits.js paidCentsOf).
+export const creditsPromoCodesOn = () => creditsSalesEnabled() && String(process.env.CREDITS_PROMO_CODES || "").trim() === "on";
+export const PROMO_CODE_NOTE = "Have a code? Enter it at checkout.";
 /** Whether a checkout offers personal use: the switch, and a buyer the CDN places in the US (src/buyer-location.js). */
 export const personalUseOffered = (country) => creditsPersonalUsOn() && country === "US";
 /** What credits are sold for, as every page and checkout says it. */

@@ -114,6 +114,17 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   the cap is not offered, a checkout for it is refused, and a paid session above it is refunded in full
   with no key issued. `POST /api/credits/refund` (the key as Bearer) refunds a key's unspent balance
   and disables it; it is served only while `CREDITS_SALES` is on.
+- **Promotion codes and non-card payments on credits:** `CREDITS_PROMO_CODES=on` (default off; read only while credits are on
+  sale, `creditsPromoCodesOn`, `src/credits-sales.js`) sets `allow_promotion_codes` on the pack and top-up checkouts (codes are made in
+  the Stripe dashboard, never in code; off, the session is the one a build without it sends). A discounted payment keeps `cents` as the
+  money paid (`paidCentsOf`: the session's `amount_total` when under the price) and `creditCents` as the credits loaded, plus the code's
+  id (`promo`): the pack sale row and every debit's sale row are booked at the paid share (`bookedMicroOf`), and every refund, Stripe
+  refund and lost dispute moves credits at the price paid for them, never more money than was paid (`refundPlan`, `creditMicroForMoney`).
+  A session a code took whole completes `no_payment_required` with no payment: it issues through the same claim, books $0, refunds $0,
+  and a refusal of it is claimed with nothing owed. A payment made with stablecoins has no card: the paying wallet's keyed digest
+  (`wallet_<tag>`, an EVM address lowercased first, any other exactly) stands in for the card fingerprint, its card country reads ""
+  (so personal use is refused and refunded), and Stripe refunds it to the paying wallet; a refund Stripe will not send is owed for a
+  person like any other. Redemptions are listed on `/__operator/credits.json` (`promoRedemptions`) (`scripts/test-credits-promo.js`).
 - **Personal-use credits (US only):** `CREDITS_PERSONAL_US=on` (default off; read only while credits are on sale,
   `creditsPersonalUsOn`, `src/credits-sales.js`) adds "Personal use (US only)" to the checkout's use question for a buyer the CDN
   places in the US; every other buyer's checkout is unchanged. A personal purchase or top-up without a US billing address and a card issued in the US

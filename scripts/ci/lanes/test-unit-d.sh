@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (273 scripts, one process each)
+# @step 1: Offline suites (274 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -121,6 +121,7 @@ t node scripts/test-credits.js
 t node scripts/test-credits-terms.js
 # Personal-use credits (off by default): offered in the US only, billed elsewhere refunded, the use kept on the key, Gemini models through Google Cloud only.
 t node scripts/test-credits-personal.js
+t node scripts/test-credits-promo.js
 # A refund retry racing its own refund.failed never records the older refund over a newer one; a success settles once.
 t node scripts/test-credits-refund-race.js
 # Claim-once on the file store: racing claims (two buyers, a refusal, a top-up, two processes sharing the directory) keep every index entry; one session mints one key.
