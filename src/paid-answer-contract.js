@@ -117,7 +117,7 @@ export function paidAnswerContractField(def, { baseUrl = "", env = process.env }
       nonEmpty: [...c.nonEmpty],
       unmetStatus: CONTRACT_UNMET_STATUS,
       rule: contractRuleText(),
-      refundTerms: `${String(baseUrl || "").replace(/\/+$/, "")}${REFUND_TERMS_PATH}`,
+      refundTerms: `${String(baseUrl || "").replace(/(?<!\/)\/+$/, "")}${REFUND_TERMS_PATH}`,
     },
   };
 }
@@ -129,7 +129,7 @@ export function paidAnswerContractsSummary(catalog, { baseUrl = "", env = proces
   if (!defs.length) return null;
   return {
     rule: contractRuleText(),
-    refundTerms: `${String(baseUrl || "").replace(/\/+$/, "")}${REFUND_TERMS_PATH}`,
+    refundTerms: `${String(baseUrl || "").replace(/(?<!\/)\/+$/, "")}${REFUND_TERMS_PATH}`,
     tools: defs.map((d) => ({ slug: d.slug, required: [...PAID_ANSWER_CONTRACTS[d.slug].required], nonEmpty: [...PAID_ANSWER_CONTRACTS[d.slug].nonEmpty] })),
   };
 }

@@ -107,7 +107,7 @@ export function unreadNote(origin, requested, maxPages) { return `${LARGE_CRAWL_
 // Where a buyer reads an owed refund's state: the transaction from its
 // PAYMENT-RESPONSE receipt goes in {transaction}.
 const REFUND_STATUS_PATH = "/api/refunds?tx={transaction}";
-const refundStatusUrl = () => `${String(process.env.BASE_URL || "").replace(/\/+$/, "")}${REFUND_STATUS_PATH}`;
+const refundStatusUrl = () => `${String(process.env.BASE_URL || "").replace(/(?<!\/)\/+$/, "")}${REFUND_STATUS_PATH}`;
 let bookOwed = async (row) => (await import("../refund-ledger.js")).recordRefundOwed(row);
 // A post-settlement hook on the request (server.js runs each one once with
 // whether the payment settled, as decide-execute's are).
