@@ -7,9 +7,65 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
-## v2.27.1 - 2026-12-05
+## v2.27.1 - 2026-12-06
 
-### 2026-12-05 (Lightning listed with the other payment options)
+### 2026-12-06 (Large site crawls as a job)
+Tools:
+- New: `POST /api/site-crawl-large` crawls up to 500 pages of one website as a
+  job, its sitemap first, with robots.txt read before the first page and
+  checked on every page and redirect. It is priced per page and the 402 quotes
+  the `maxPages` you send; an `upto` or credits payment settles for the pages
+  requested, and with an x402 `exact` payment the pages never requested are
+  booked as a refund owed (the answer names `pagesRequested`, `chargedUsd`,
+  `owedUsd` and `refundStatusUrl`).
+
+### 2026-12-06 (Repository facts from the open archive)
+Tools:
+- `github-repo` reads public repository facts from the Software Heritage
+  archive: default branch, last commit, license, keywords, homepage and
+  version, with `asOf` and an archive link. Stars, forks, watchers, open
+  issues and the language mix come back null, each with its reason in
+  `unavailable`.
+- `mcp-package-check` reports a package's declared repository as declared and
+  reads nothing more about it.
+
+### 2026-12-06 (Tokenized assets)
+Tools:
+- `rwa-asset` compares an asset's perpetual futures with its tokenized market
+  and lists each token's issuer, contracts and share of perpetual volume; new
+  `rwa-perps` lists the perpetual venues for one asset with open-interest
+  shares, basis, funding sign and the 24-hour move band. Every figure is
+  computed; neither returns a price feed.
+
+### 2026-12-06 (Signed statements and tool fingerprints)
+Surfaces:
+- New: `GET /api/spend-statement` answers a buyer's own paid calls over a
+  window, signed with the receipt key and checkable offline; a credits key, a
+  wallet session or a one-time wallet signature names the buyer, and it never
+  answers for anyone else.
+- New: `GET /api/tool-fingerprints` publishes a signed fingerprint per route
+  (its method, path, price rule, schemas and description), so an agent can
+  tell when a tool changed; `?slug=` narrows it to one tool.
+
+### 2026-12-06 (Seller index quotes)
+Seller index:
+- A route priced per request is quoted again on each crawl's normal cadence
+  and on re-registration, so its listed price and `priceObservedAt` follow the
+  seller's latest quote.
+
+### 2026-12-06 (Status words)
+Surfaces:
+- `/api/gateway-status` names `receiptPostQuantum` (the second receipt
+  signature) and `svmStructure` (the Solana payment check's mode and whether
+  it disagreed with the settlement).
+
+### 2026-12-06 (Privacy)
+Site:
+- /privacy says that for a payment header that could not be read, the refusal
+  record keeps a one-word description of its format and a band for its length,
+  never the header or any part of it.
+
+### 2026-12-06 (Lightning listed with the other payment options)
 Site:
 - On a server with Lightning payments on, the homepage and /pricing list
   Lightning beside the chains: the wires that are on, the price floor, the

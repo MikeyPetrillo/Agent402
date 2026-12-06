@@ -80,7 +80,58 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
-    date: "2026-12-05",
+    date: "2026-12-06",
+    title: "Large site crawls as a job",
+    items: [
+      "Tools: New: `POST /api/site-crawl-large` crawls up to 500 pages of one website as a job, its sitemap first, with robots.txt read before the first page and checked on every page and redirect. It is priced per page and the 402 quotes the `maxPages` you send; an `upto` or credits payment settles for the pages requested, and with an x402 `exact` payment the pages never requested are booked as a refund owed (the answer names `pagesRequested`, `chargedUsd`, `owedUsd` and `refundStatusUrl`).",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Repository facts from the open archive",
+    items: [
+      "Tools: `github-repo` reads public repository facts from the Software Heritage archive: default branch, last commit, license, keywords, homepage and version, with `asOf` and an archive link. Stars, forks, watchers, open issues and the language mix come back null, each with its reason in `unavailable`.",
+      "Tools: `mcp-package-check` reports a package's declared repository as declared and reads nothing more about it.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Tokenized assets",
+    items: [
+      "Tools: `rwa-asset` compares an asset's perpetual futures with its tokenized market and lists each token's issuer, contracts and share of perpetual volume; new `rwa-perps` lists the perpetual venues for one asset with open-interest shares, basis, funding sign and the 24-hour move band. Every figure is computed; neither returns a price feed.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Signed statements and tool fingerprints",
+    items: [
+      "Surfaces: New: `GET /api/spend-statement` answers a buyer's own paid calls over a window, signed with the receipt key and checkable offline; a credits key, a wallet session or a one-time wallet signature names the buyer, and it never answers for anyone else.",
+      "Surfaces: New: `GET /api/tool-fingerprints` publishes a signed fingerprint per route (its method, path, price rule, schemas and description), so an agent can tell when a tool changed; `?slug=` narrows it to one tool.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Seller index quotes",
+    items: [
+      "Seller index: A route priced per request is quoted again on each crawl's normal cadence and on re-registration, so its listed price and `priceObservedAt` follow the seller's latest quote.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Status words",
+    items: [
+      "Surfaces: `/api/gateway-status` names `receiptPostQuantum` (the second receipt signature) and `svmStructure` (the Solana payment check's mode and whether it disagreed with the settlement).",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Privacy",
+    items: [
+      "Site: /privacy says that for a payment header that could not be read, the refusal record keeps a one-word description of its format and a band for its length, never the header or any part of it.",
+    ],
+  },
+  {
+    date: "2026-12-06",
     title: "Lightning listed with the other payment options",
     shownWhen: lightningAnyEnabled,
     items: [
