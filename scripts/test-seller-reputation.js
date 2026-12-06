@@ -216,7 +216,10 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
   ok(seo.includes(`delivery (${LABEL})`), "the llms.txt line labels delivery");
   // Nothing that qualifies, ranks or pays a seller reads reputation
   // (src/router-benchmarks.js is a surface: the aggregate document).
-  // (src/guides.js is a surface too: a guide page prints the metric names.)
+  // (src/guides.js is a surface too: a guide page prints the metric names;
+  // src/crawler-page.js prints the paywall minimum its scoring reads aim at.
+  // src/x402-index.js reads a seller's paywall sample only to schedule the
+  // measurement itself, paywallScoringTurn.)
   const { readdirSync } = await import("node:fs");
   const srcDir = new URL("../src/", import.meta.url);
   const importers = [];
@@ -224,7 +227,7 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
   walk(srcDir, "src/");
   // A module moved out of src/server.js (src/server/) imports for it.
   const importerSet = [...new Set(importers.map((f) => (f.startsWith("src/server/") ? "src/server.js" : f)))];
-  ok(JSON.stringify(importerSet.sort()) === JSON.stringify(["src/guides.js", "src/market-page.js", "src/router-benchmarks.js", "src/server.js", "src/tempo-buyer.js", "src/tools/seller-reputation-kit.js", "src/x402-buyer.js", "src/x402-index.js"]), `only the surfaces (the paid detail tool among them) and the two writers import it, no dispatch, floor or ranking module (${importers.join(", ")})`);
+  ok(JSON.stringify(importerSet.sort()) === JSON.stringify(["src/crawler-page.js", "src/guides.js", "src/market-page.js", "src/router-benchmarks.js", "src/server.js", "src/tempo-buyer.js", "src/tools/seller-reputation-kit.js", "src/x402-buyer.js", "src/x402-index.js"]), `only the surfaces (the paid detail tool among them) and the two writers import it, no dispatch, floor or ranking module (${importers.join(", ")})`);
   const buyerSrc = readFileSync(new URL("../src/x402-buyer.js", import.meta.url), "utf8") + readFileSync(new URL("../src/tempo-buyer.js", import.meta.url), "utf8");
   ok(!/import \{[^}]*(sellerReputation|sellerDeliveryRoutes|reputationOf)[^}]*\} from "\.\/seller-reputation\.js"/.test(buyerSrc), "the buyers only write outcomes, never read a score");
   const idx = indexSource();

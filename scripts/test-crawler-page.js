@@ -86,6 +86,13 @@ ok(text.includes(`No request to a site in our index, or to a URL a caller names,
     const { PAYWALL_PROBE_MORE_ROUTES } = await import("../src/crawl-cadence.js");
     ok(text.includes(`is one request to a paid route, on a rotation across the index, with the example parameters your own documents give for a GET. When that route refuses the shape of our request, another may be asked, at most ${1 + PAYWALL_PROBE_MORE_ROUTES} in one check; when the last refuses it too, the check is not repeated for ${spanLabel(ROUTE_PROBE_MIN_INTERVAL_MS)}.`), "and what the paywall check sends, how many routes it may ask, and the wait after a refusal of our request's shape");
   }
+  {
+    // The daily scoring read for a seller below its paywall minimum, from code
+    // (src/x402-index.js paywallScoringTurn).
+    const { PAYWALL_SCORING_PER_CYCLE, PAYWALL_SCORING_MIN_GAP_MS } = await import("../src/crawl-cadence.js");
+    const { MIN_SAMPLES, WINDOW_DAYS } = await import("../src/seller-reputation.js");
+    ok(PAYWALL_SCORING_PER_CYCLE > 0 && text.includes(`A site whose seller reputation record holds fewer than ${MIN_SAMPLES.paywallUptime} of these checks in its ${WINDOW_DAYS}-day window, the fewest that record scores, is checked again from a small allowance each crawl cycle, never sooner than ${spanLabel(PAYWALL_SCORING_MIN_GAP_MS)} after its last check, until it has them; then the rotation alone checks it.`), "the page states the scoring read for a seller below its paywall minimum, from code");
+  }
   ok(text.includes(`The unpaid price checks take at most ${SL.probeShareLabel()} of that`) && text.includes("counted apart and never use that allowance"), "the probes' share and the registration reads' own count are stated, from code");
   // The rule for requests that follow a redirect onto another site
   // (src/seller-load.js landingGate; scripts/test-crawl-redirect-budget.js
