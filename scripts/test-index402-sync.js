@@ -84,6 +84,37 @@ ok(rw.length === 1 && rw[0].id === "q4", "only an imported listing of a fixed-pr
 ok(planUpdates([{ id: "q4", url: "https://agent402.tools/api/x-user-tweets", source: "bazaar", price_usd: 0.08 }], livePrices(pricingQ), D).updates[0].quoted === false, "without the quoted set no route reads as quoted");
 ok(holdsPrice({ price_usd: 0.09 }, 0.09) && holdsPrice({ price_usd: "0.090" }, 0.09) && !holdsPrice({ price_usd: 0.08 }, 0.09) && !holdsPrice({ price_usd: null }, 0.09) && !holdsPrice(undefined, 0.09), "holdsPrice compares the listing read back with the price we set");
 
+// The hosted connector's MCP tool listings (`/mcp#<tool>`) are sold: each is
+// priced at its tool's route price from the list the MCP keep-alive buys
+// (scripts/lib/mcp-listings.js). Controls: a retired route and a listed tool
+// the catalog does not carry (a key-gated one) still read as not sold.
+{
+  const pricingM = { endpoints: [
+    { slug: "weather-current", path: "/api/weather-current", price: "$0.002" },
+    { slug: "pdf-to-markdown", path: "/api/pdf-to-markdown", price: "$0.003" },
+    { slug: "memory-read", path: "/api/memory", price: "$0.001" },
+    { slug: "us-macro-series", path: "/api/us-macro-series", price: "$0.001" },
+    { slug: "render", path: "/api/render", price: "$0.003" },
+  ] };
+  const pm = livePrices(pricingM);
+  ok(pm.get("/mcp#weather.current") === 2000 && pm.get("/mcp#browser.render") === 3000 && pm.get("/mcp#memory.read") === 1000 && !pm.has("/mcp#market.quote") && !pm.has("/mcp"), "every MCP tool listing the catalog carries is priced at its route's price, and no other");
+  const m = planUpdates([
+    { id: "m1", url: "https://agent402.tools/mcp#weather.current", protocol: "x402", source: "bazaar", price_usd: 0.002 },
+    { id: "m2", url: "https://agent402.tools/mcp#pdf.markdown", protocol: "x402", source: "bazaar", price_usd: 0.003 },
+    { id: "m3", url: "https://agent402.tools/mcp#memory.read", protocol: "x402", source: "bazaar", price_usd: 0.001 },
+    { id: "m4", url: "https://agent402.tools/mcp#browser.render", protocol: "x402", source: "bazaar", price_usd: 0.003 },
+    { id: "m5", url: "https://agent402.tools/mcp#macro.series", protocol: "x402", source: "bazaar", price_usd: 0.002 },
+    { id: "r1", url: "https://agent402.tools/api/stock-quote", protocol: "MPP", price_usd: 0.001 },
+    { id: "r2", url: "https://agent402.tools/mcp#market.quote", protocol: "x402", source: "bazaar", price_usd: 0.001 },
+    { id: "r3", url: "https://agent402.tools/mcp#web.search", protocol: "x402", source: "bazaar", price_usd: 0.01 },
+    { id: "r4", url: "https://agent402.tools/mcp", protocol: "x402", price_usd: 0.01 },
+  ], pm, D, quotedPaths(pricingM));
+  const unk = m.unknown.map((l) => l.id).sort().join(",");
+  ok(unk === "r1,r2,r3,r4", `live MCP listings never read as not sold; a retired route, a tool the catalog lacks, a retired tool and the bare connector path still do (${unk})`);
+  ok(m.updates.length === 1 && m.updates[0].id === "m5" && m.updates[0].to === 0.001 && m.updates[0].imported && !m.updates[0].quoted && rewrittenByImporter(m.updates).length === 1, "an MCP listing off its route's price is corrected and, imported, counts as written back");
+  ok(quotedPaths({ endpoints: [{ slug: "render", path: "/api/render", price: "$0.003", quoted: true }] }).has("/mcp#browser.render"), "the MCP listing of a quoted route reads as quoted");
+}
+
 // ---- the script against a stub index ----
 const SCRIPT = fileURLToPath(new URL("./index402-sync.js", import.meta.url));
 const endpoints = [];

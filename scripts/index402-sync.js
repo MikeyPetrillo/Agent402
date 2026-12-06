@@ -44,6 +44,7 @@
 // budget) still exit 1, and outrank it.
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { mcpListingRoutes, MCP_ENDPOINT_PATH } from "./lib/mcp-listings.js";
 
 /** "$0.08" | 0.08 | "0.080" -> integer micro-dollars, or null. */
 export function microUsd(v) {
@@ -52,13 +53,27 @@ export function microUsd(v) {
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 1e6) : null;
 }
 
-/** Live catalog price by path, in micro-dollars. */
+/** The key a listing is priced by: its path, and for the hosted connector's
+ *  MCP tool listings (`/mcp#<tool>`) the path with the tool's fragment. */
+export function listingKey(u) {
+  return u.pathname === MCP_ENDPOINT_PATH && u.hash ? `${u.pathname}${u.hash}` : u.pathname;
+}
+
+/** Live catalog price by listing key, in micro-dollars: every priced route,
+ *  and each MCP tool listing the connector sells (scripts/lib/mcp-listings.js,
+ *  the list the MCP keep-alive buys), at its tool's route price. A tool the
+ *  catalog does not carry (a key-gated or retired one) has no key, so its
+ *  listing still reads as not sold. */
 export function livePrices(pricing) {
   const out = new Map();
   for (const e of pricing?.endpoints || []) {
     const path = e.path || e.route;
     const p = microUsd(e.price ?? e.priceUsd);
     if (path && p !== null) out.set(path, p);
+  }
+  for (const m of mcpListingRoutes(pricing)) {
+    const p = out.get(m.path);
+    if (p !== undefined) out.set(m.key, p);
   }
   return out;
 }
@@ -71,6 +86,7 @@ export function quotedPaths(pricing) {
     const path = e.path || e.route;
     if (path && (e.quoted === true || e.pricedByModel === true)) out.add(path);
   }
+  for (const m of mcpListingRoutes(pricing)) if (out.has(m.path)) out.add(m.key);
   return out;
 }
 
@@ -86,9 +102,10 @@ export function planUpdates(listings, prices, domain, quoted = new Set()) {
     if (u.hostname !== domain) continue;
     const listed = microUsd(l.price_usd);
     if (listed === null) continue;
-    const live = prices.get(u.pathname);
+    const key = listingKey(u);
+    const live = prices.get(key);
     if (live === undefined) { unknown.push(l); continue; }
-    if (live !== listed) updates.push({ id: l.id, url: l.url, protocol: l.protocol, from: listed / 1e6, to: live / 1e6, imported: l.source === "bazaar", quoted: quoted.has(u.pathname) });
+    if (live !== listed) updates.push({ id: l.id, url: l.url, protocol: l.protocol, from: listed / 1e6, to: live / 1e6, imported: l.source === "bazaar", quoted: quoted.has(key) });
   }
   return { updates, unknown };
 }
