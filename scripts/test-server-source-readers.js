@@ -27,6 +27,7 @@ const DIRECT_READERS = new Map([
   ["scripts/test-crash-containment.js", "edits src/x402-index.js in a tree copy it then boots"],
   ["scripts/test-seller-tool-cap.js", "edits src/x402-index.js in a tree copy it then boots"],
   ["scripts/test-per-request-pricing.js", "edits src/x402-index.js in a tree copy it then imports"],
+  ["scripts/test-per-request-requote.js", "edits src/x402-index.js in a tree copy it then imports"],
 ]);
 
 const PATH_TEXT = /(?:src\/(?:server|x402-index)\.js|"src",\s*"(?:server|x402-index)\.js"|new URL\("(?:server|x402-index)\.js",)/;

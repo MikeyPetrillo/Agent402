@@ -31,7 +31,7 @@
 //
 // FIELDS THE ARCHIVE DOES NOT HOLD (stars, forks, watchers, open issues, the
 // language byte mix, creation time, the archived and fork flags) are null,
-// and `unavailable` names each with the reason.
+// and `unavailable` lists them (`fields`) with the reason.
 import { upstreamFetch, bodyUnderDeadline } from "../upstream-deadline.js";
 import { ssrfDispatcher } from "./fetch-guard.js";
 import { sourceFieldMissing } from "./source-field.js";
@@ -39,22 +39,18 @@ import { sourceFieldMissing } from "./source-field.js";
 export const SWH_HOST = "archive.softwareheritage.org";
 export const SWH_API = `https://${SWH_HOST}/api/1`;
 export const SWH_SOURCE = "Software Heritage";
-export const SWH_ATTRIBUTION = "Repository facts from the Software Heritage archive (archive.softwareheritage.org), used under its API terms of use; stars, forks, watchers and open issues are not held there.";
+export const SWH_ATTRIBUTION = "Software Heritage (archive.softwareheritage.org), API terms of use";
 export const SWH_READS_PER_HOUR = 600;
 export const SWH_REMAINING_FLOOR = 20;
 export const SWH_READS_PER_CALL = 4;
 const HOUR_MS = 3_600_000;
 const TIMEOUT_MS = 10_000;
 
-export const UNAVAILABLE_REASONS = Object.freeze({
-  stars: "not in the archive: star counts are kept only by the hosting site",
-  forks: "not in the archive: fork counts are kept only by the hosting site",
-  watchers: "not in the archive: watcher counts are kept only by the hosting site",
-  openIssues: "not in the archive: issues are kept only by the hosting site",
-  languages: "not in the archive's metadata: no language byte mix is published",
-  createdAt: "not in the archive: the repository's creation time is kept only by the hosting site",
-  archived: "not in the archive: the archived flag is kept only by the hosting site",
-  fork: "not in the archive: the fork flag is kept only by the hosting site",
+// Short on purpose: it rides in the published example, and the 402 carries
+// that example only while it fits the challenge's byte budget.
+export const UNAVAILABLE = Object.freeze({
+  fields: Object.freeze(["stars", "forks", "watchers", "openIssues", "languages", "createdAt", "archived", "fork"]),
+  reason: "kept only by the hosting site",
 });
 
 const bad = (message, statusCode, extra) => Object.assign(new Error(message), { statusCode }, extra || {});
@@ -188,7 +184,7 @@ async function swhFacts(owner, repo, { fetchImpl, made }) {
     url: origin,
     archiveUrl: `https://${SWH_HOST}/browse/origin/?origin_url=${encodeURIComponent(origin)}`,
     asOf: utc(visit.date),
-    unavailable: { ...UNAVAILABLE_REASONS },
+    unavailable: { fields: [...UNAVAILABLE.fields], reason: UNAVAILABLE.reason },
     source: SWH_SOURCE,
     attribution: SWH_ATTRIBUTION,
   };

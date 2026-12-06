@@ -1537,6 +1537,8 @@ export function bazaarTagsFor(item) {
  *  /api/find) is untouched. scripts/test-bazaar-descriptions.js pins every
  *  key to a real slug and the cap. */
 export const BAZAAR_DESCRIPTIONS = Object.freeze({
+  // Short so the 402 keeps the sample output (with its unavailable list) inside the byte budget.
+  "github-repo": "A public GitHub repository's default branch, last commit time, license, keywords and version, from the Software Heritage archive. Use it to vet a dependency's license or activity.",
   // The catalog text's lead is cut to fit the four-source data credit, which
   // left the listing without the score and the ranking it sells.
   "weather-risk-brief": `Ranked 7-day weather risk for up to 50 sites in one call: each site gets a 0-100 risk score from frost, heat, gust, heavy rain, snow and air-quality checks. Use it to triage many sites at once. ${ATTRIBUTIONS["open-meteo-copernicus-geonames"]}`,
