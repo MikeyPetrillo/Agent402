@@ -107,7 +107,7 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   ok(!bud.fits("0.60") && bud.fits("0.40") && bud.signCapUsd(2) === 0.4 && bud.signatures === 1, "what was signed is counted: the next route must fit what is left, and so must the next signature");
   bud.record(400_000);
   ok(bud.signCapUsd(2) === 0 && !signedSpendBudget("0").fits("0.01"), "a spent budget, or no cap, refuses every signature");
-  ok(routeCountVerdict(new Array(25), 25).ok && !routeCountVerdict(new Array(26), 25).ok && !routeCountVerdict([], "x").ok && PRICE_CHANGE_MAX_ROUTES === 25, "the price-change set is refused above its route-count cap");
+  ok(routeCountVerdict(new Array(25), 25).ok && !routeCountVerdict(new Array(26), 25).ok && !routeCountVerdict([], "x").ok && PRICE_CHANGE_MAX_ROUTES === 100, "the price-change set is refused above its route-count cap (default 100)");
   const outFile = join(mkdtempSync(join(tmpdir(), "ka-plan-")), "out");
   writeFileSync(outFile, "");
   const logs = [];
@@ -130,12 +130,23 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   writeFileSync(outFile, "");
   const code4b = await run(["changed", snap], { env: { MAX_SPEND_USD: "5", MAX_ROUTES: "1", GITHUB_OUTPUT: outFile }, log: L, err: L, fetchPricing });
   ok(code4b === 3 && /^slugs=$/m.test(readFileSync(outFile, "utf8")) && /route-count cap/.test(logs.join("\n")), "a price-change set over its route-count cap exits 3 with no slugs");
-  const many = Array.from({ length: 30 }, (_, i) => row(`r${i}`, "$0.20"));
+  const many = Array.from({ length: 101 }, (_, i) => row(`r${i}`, "$0.20"));
   const snapMany = join(mkdtempSync(join(tmpdir(), "ka-snap-")), "before.json");
   writeFileSync(snapMany, JSON.stringify(priceSnapshot(many.map((r) => ({ ...r, price: "$0.10" })))));
   writeFileSync(outFile, "");
   const code4c = await run(["changed", snapMany], { env: { MAX_SPEND_USD: "100", GITHUB_OUTPUT: outFile }, log: L, err: L, fetchPricing: async () => ({ endpoints: many }) });
-  ok(code4c === 3 && /^slugs=$/m.test(readFileSync(outFile, "utf8")), "with no MAX_ROUTES set the default cap of 25 still refuses 30 changed routes");
+  ok(code4c === 3 && /^slugs=$/m.test(readFileSync(outFile, "utf8")), "with no MAX_ROUTES set the default cap of 100 still refuses 101 changed routes");
+  // A repricing deploy is bought by the deploy itself. The 2026-12-03 deploy
+  // changed 45 fixed prices; at the old cap of 25 the whole set was refused,
+  // the hand pass bought only what the 402 Index importer had already written
+  // back, and the rest kept their old Bazaar price (issue #2131 reopened).
+  const reprice = Array.from({ length: 45 }, (_, i) => row(`p${i}`, "$0.008"));
+  const snapReprice = join(mkdtempSync(join(tmpdir(), "ka-snap-")), "before.json");
+  writeFileSync(snapReprice, JSON.stringify(priceSnapshot(reprice.map((r) => ({ ...r, price: "$0.009" })))));
+  writeFileSync(outFile, "");
+  const code4d = await run(["changed", snapReprice], { env: { MAX_SPEND_USD: "5", GITHUB_OUTPUT: outFile }, log: L, err: L, fetchPricing: async () => ({ endpoints: reprice }) });
+  const repriceSlugs = (/^slugs=(.*)$/m.exec(readFileSync(outFile, "utf8")) || [])[1] || "";
+  ok(code4d === 0 && repriceSlugs.split(",").length === 45, `a 45-route repricing under the default caps is bought whole by the deploy (${repriceSlugs.split(",").filter(Boolean).length} slugs)`);
   ok(logs.length >= 6 && !logs.some((m) => DOLLAR_FIGURE.test(m)), `the plan's log lines carry no dollar figure (${logs.filter((m) => DOLLAR_FIGURE.test(m)).join(" | ")})`);
   const code5 = await run(["changed", join(tmpdir(), "no-such-snapshot.json")], { env: {}, log: () => {}, err: () => {}, fetchPricing });
   const code6 = await run(["tail"], { env: { MAX_SPEND_USD: "25" }, log: () => {}, err: () => {}, fetchPricing: async () => { throw new Error("down"); } });
@@ -295,7 +306,7 @@ async function signedPass({ routes, cap, maxPrice = "2" }) {
   ok(/BURNER_KEY="" POW_SECRET="" node scripts\/keepalive-plan\.js changed/.test(b.run) && /steps\.verify\.outcome == 'success'/.test(String(b.if)), "the plan runs without the key, and only on a verified deploy");
   ok(b["continue-on-error"] === true, "the price-change buy can never fail the deploy job (continue-on-error)");
   ok(Number.isInteger(b["timeout-minutes"]) && b["timeout-minutes"] >= 15 && b["timeout-minutes"] <= 20, `the price-change buy has its own 15 to 20 minute bound (${b["timeout-minutes"]})`);
-  ok(String(b.env?.MAX_ROUTES) === "${{ vars.BAZAAR_PRICE_CHANGE_MAX_ROUTES || '25' }}", `the price-change buy refuses more routes than the repo variable BAZAAR_PRICE_CHANGE_MAX_ROUTES names, 25 when it is unset (MAX_ROUTES ${b.env?.MAX_ROUTES})`);
+  ok(String(b.env?.MAX_ROUTES) === `\${{ vars.BAZAAR_PRICE_CHANGE_MAX_ROUTES || '${PRICE_CHANGE_MAX_ROUTES}' }}`, `the price-change buy refuses more routes than the repo variable BAZAAR_PRICE_CHANGE_MAX_ROUTES names, the plan's default when it is unset (MAX_ROUTES ${b.env?.MAX_ROUTES})`);
   const warnings = String(b.run).split("\n").filter((l) => /::warning::/.test(l));
   ok(warnings.length >= 3 && !warnings.some((l) => DOLLAR_FIGURE.test(l) || /\$OUT\b/.test(l) || /\$MAXP\b|\$MAX_SPEND_USD\b/.test(l)), "no warning in the price-change step echoes a figure, the cap or the plan's output");
   const tailWf = read(".github/workflows/bazaar-keepalive-tail.yml");
@@ -318,7 +329,7 @@ async function signedPass({ routes, cap, maxPrice = "2" }) {
     ok(/vars\.BAZAAR_PRESENCE_MAX_USD \|\| '(\d+)'/.exec(read(".github/workflows/bazaar-presence.yml"))?.[1] === String(PRESENCE_MAX_SPEND_USD), "the presence workflow's route cap default is the one low-water counts");
   }
   const claude = read("CLAUDE.md");
-  ok(/`BAZAAR_PRICE_CHANGE_MAX_USD`/.test(claude) && /`BAZAAR_PRICE_CHANGE_MAX_ROUTES`[^\n]*default 25/.test(claude) && /`CANARY_BURNER_LOW_USD`[^\n]*floor/.test(claude), "CLAUDE.md documents both repo variables");
+  ok(/`BAZAAR_PRICE_CHANGE_MAX_USD`/.test(claude) && /`BAZAAR_PRICE_CHANGE_MAX_ROUTES`[^\n]*default 100/.test(claude) && /`CANARY_BURNER_LOW_USD`[^\n]*floor/.test(claude), "CLAUDE.md documents both repo variables");
 }
 
 // --- the burner alarm, run as written with stubbed node, curl and gh ---------

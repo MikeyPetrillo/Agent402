@@ -5643,7 +5643,8 @@ jobs:
       # (scripts/lib/keepalive-plan.js). Same buyer as the keep-alive
       # (scripts/refresh-bazaar.js, the burner, Base), the whole set capped by
       # BAZAAR_PRICE_CHANGE_MAX_USD and by BAZAAR_PRICE_CHANGE_MAX_ROUTES routes
-      # (default 25; a repricing raises it for one deploy): over either,
+      # (default 100, sized to this step's time bound, so a repricing deploy buys
+      # its own changes; scripts/lib/keepalive-plan.js): over either,
       # nothing is bought and the warning names the hand pass. Never fails the
       # deploy, which has already shipped (continue-on-error, its own timeout);
       # a refusal or a failed buy is a warning on the run. The logs carry route
@@ -5665,7 +5666,7 @@ jobs:
           WALLET_ADDRESS: ""
           TARGET_URL: https://agent402.tools
           MAX_SPEND_USD: ${{ vars.BAZAAR_PRICE_CHANGE_MAX_USD || '5' }}
-          MAX_ROUTES: ${{ vars.BAZAAR_PRICE_CHANGE_MAX_ROUTES || '25' }}
+          MAX_ROUTES: ${{ vars.BAZAAR_PRICE_CHANGE_MAX_ROUTES || '100' }}
           BURNER_KEY: ${{ secrets.BURNER_KEY }}
           POW_SECRET: ${{ secrets.POW_SECRET }}
         run: |

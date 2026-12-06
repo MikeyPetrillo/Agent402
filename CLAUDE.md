@@ -392,8 +392,8 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   renamed check adds its old title there.
 - Keep-alive knobs (repo variables): `BAZAAR_PRICE_CHANGE_MAX_USD` caps the deploy job's one buy
   of each route whose fixed price changed (default 5), and
-  `BAZAAR_PRICE_CHANGE_MAX_ROUTES` its route count (default 25; raised for one repricing
-  deploy, then unset). `CANARY_BURNER_LOW_USD` (default 1) is now a floor: the heartbeat's burner low-water
+  `BAZAAR_PRICE_CHANGE_MAX_ROUTES` its route count (default 100, sized to the step's time
+  bound, so a repricing deploy buys its own changes and no hand pass is needed). `CANARY_BURNER_LOW_USD` (default 1) is now a floor: the heartbeat's burner low-water
   mark is one above-ceiling keep-alive pass plus the most one presence check may sign (its three
   buys at their caps, read from the same repo variables) plus a margin, read from the live catalog
   (`scripts/keepalive-plan.js low-water`), never under it, and the variable alone when the

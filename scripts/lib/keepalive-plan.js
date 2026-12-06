@@ -127,9 +127,15 @@ export function stalestFirst(routes, ageMsOf) {
 }
 
 /** The most routes one deploy's price-change buy takes (deploy.yml passes
- *  MAX_ROUTES): a deploy that changes more prices than this is a repricing,
- *  bought by a hand pass, not inside the deploy job. */
-export const PRICE_CHANGE_MAX_ROUTES = 25;
+ *  MAX_ROUTES). Sized to the step's own time bound, not to a typical deploy:
+ *  a measured pass buys a route in about 3 s, so 100 fit well inside the
+ *  step's 18 minutes with retries. A repricing deploy (40 and 45 routes in the
+ *  last two) is bought by the deploy itself: at 25 it was refused whole and
+ *  left for a hand pass that only ever bought what the 402 Index importer had
+ *  already written back, so the importer's source (the Bazaar listing) kept
+ *  the old price for the rest and the index check reopened one route at a
+ *  time. Only a larger change is refused; the spend cap is the money guard. */
+export const PRICE_CHANGE_MAX_ROUTES = 100;
 
 /** Whether a set of routes is within a route-count cap; a cap that is not a
  *  positive integer refuses everything. */
