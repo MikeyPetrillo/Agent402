@@ -385,7 +385,7 @@ personal(true);
   const [cAll, tAll, pAll] = pages();
   ok(cAll.includes(PERSONAL_ALL_NOTE) && cAll.includes(`${BUSINESS_USE}, or for personal use`) && !cAll.includes("personal use in the US"), "/credits offers personal use everywhere");
   ok(/sold to buyers who are 18 or older, outside the regions under comprehensive U\.S\. sanctions/.test(tAll) && /sales tax, VAT or GST that applies where you are billed computed at checkout/.test(tAll), "/terms states who may buy and how the tax is charged");
-  ok(/postal code and state/.test(pAll) && /evidence of where you are for tax/.test(pAll), "/privacy says what location is kept and why");
+  ok(/postal code when the checkout asked for it and, in the US, the state that ZIP code is in/.test(pAll) && !/street address, /.test(pAll.replace("never a street address", "")) && /evidence of where you are for tax/.test(pAll), "/privacy says what location is kept and why");
   all(false);
   const [, tUs, pUs] = pages();
   ok(!/VAT or GST/.test(tUs) && !/evidence of where you are/.test(pUs) && /when a card pays, the country that issued it/.test(pUs), "control: US only, the pages read as before");
