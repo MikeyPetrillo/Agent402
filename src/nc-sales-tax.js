@@ -172,9 +172,11 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
       continue;
     }
     if (!billing) { unknownAddress++; continue; }
-    // A balance whose tax was collected at sale (src/credits.js billingByKeyId):
-    // its calls are not taxed again.
-    if (source === "credits" && billing.taxAtSale === true) continue;
+    // A call paid from credits whose tax was collected at sale is not taxed
+    // again: the row says so (taxStatus "collected", booked per call by the
+    // taxed share of its key, src/credits.js drawTaxed). A row read without a
+    // tax status field falls back to the key's taxAtSale (billingByKeyId).
+    if (source === "credits" && (r.taxStatus === "collected" || (!Object.hasOwn(r, "taxStatus") && billing.taxAtSale === true))) continue;
     // A US payment with no state and no ZIP code (the checkout collects the
     // least location; a payment by bank or stablecoin may carry neither)
     // cannot be sourced: counted, like a wallet sale with no region, never dropped.

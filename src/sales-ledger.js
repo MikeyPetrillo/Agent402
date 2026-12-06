@@ -1629,7 +1629,7 @@ export function externalSalesForSlugs(slugs, sinceMs, untilMs) {
   const holes = list.map(() => "?").join(",");
   try {
     return db.prepare(
-      `SELECT ts, slug, price_usd AS priceUsd, network, payer, tx, rail, buyer_country AS buyerCountry, buyer_region AS buyerRegion, credits_key AS creditsKey
+      `SELECT ts, slug, price_usd AS priceUsd, network, payer, tx, rail, buyer_country AS buyerCountry, buyer_region AS buyerRegion, credits_key AS creditsKey, tax_status AS taxStatus
          FROM sales
         WHERE internal = 0 AND ${PUBLIC_RAIL_SQL} AND ${ONCE_SQL} AND ts >= ? AND ts < ? AND slug IN (${holes})
         ORDER BY ts ASC`

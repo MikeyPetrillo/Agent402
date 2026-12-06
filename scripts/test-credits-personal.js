@@ -74,7 +74,8 @@ const stripe = {
 };
 const loads = [];
 const sanctionsEvents = [];
-const cr = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: (l) => loads.push(l), recordSanctions: async (ev) => { sanctionsEvents.push(ev); return { id: sanctionsEvents.length }; } });
+const debits = [];
+const cr = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: (l) => loads.push(l), onDebit: (d) => debits.push(d), recordSanctions: async (ev) => { sanctionsEvents.push(ev); return { id: sanctionsEvents.length }; } });
 const checkout = async (country) => { await cr.createCheckout(PACK, { email: "a@x.com", country }); return creates.pop(); };
 const usesOf = (c) => c.custom_fields.find((f) => f.key === "use").dropdown.options.map((o) => o.label);
 
@@ -376,9 +377,42 @@ personal(true);
   const bill = await cr.billingByKeyId([NC.keyId, NY.keyId, A.keyId]);
   ok(bill.get(NC.keyId)?.state === "NC" && bill.get(NY.keyId)?.state === "NY", "a US billing ZIP with no state reads the state its ZIP code is in (North Carolina for 27601, New York for 10001)");
   ok(bill.get(A.keyId)?.taxAtSale === true && bill.get(NC.keyId)?.taxAtSale === undefined, "a balance taxed at sale says so to the tax report; one that was not, does not");
-  // A top-up with no tax at sale ends the taxed-at-sale state (counted at use again).
+  // A taxed balance topped up with no tax at sale: the key is no longer wholly
+  // taxed, and each call is booked by the taxed share still on the key (drawn
+  // first), so the taxed credits are never counted again at use and the
+  // untaxed ones always are.
   const AT = await cr.claim(paid("cs_all_top", { card: "DE", country: "DE", email: "cs_all_de@x.com", meta: { credits_topup: A.keyId, credits_account: "cs_all_de@x.com", credits_where: "DE" } }));
-  ok(AT.status === "topped_up" && (await cr.billingByKeyId([A.keyId])).get(A.keyId)?.taxAtSale === undefined, "a top-up with no tax at sale returns the balance's calls to the tax counted at use");
+  ok(AT.status === "topped_up" && (await cr.billingByKeyId([A.keyId])).get(A.keyId)?.taxAtSale === undefined, "a top-up with no tax at sale ends the wholly-taxed state");
+  const spendOn = (key, usd) => { const a = cr.authorize(key, usd); if (!a.ok) throw new Error(`authorize ${a.reason}`); return cr.settle(a.hash, a.heldMicro, "tts"); };
+  const usd = (xs) => Math.round(xs.reduce((s, d) => s + d.priceUsd, 0) * 1e6) / 1e6;
+  const PACK_USD = CENTS / 100;
+  {
+    const d0 = debits.length;
+    await spendOn(A.key, PACK_USD - 1);
+    await spendOn(A.key, 2);
+    await spendOn(A.key, 1);
+    const ds = debits.slice(d0);
+    const collected = ds.filter((d) => d.taxStatus === "collected"), atUse = ds.filter((d) => d.taxStatus !== "collected");
+    ok(usd(collected) === PACK_USD && usd(atUse) === 2 && atUse.every((d) => d.taxStatus === "consumer"), `taxed then untaxed: exactly the taxed pack is booked collected and the rest is taxed at use (${JSON.stringify(ds.map((d) => [d.priceUsd, d.taxStatus]))})`);
+    ok(ds.length === 4 && ds[1].priceUsd === 1 && ds[1].taxStatus === "collected" && ds[2].priceUsd === 1 && ds[2].taxStatus === "consumer", "the call that crosses from taxed to untaxed credits is booked in two parts, one each");
+  }
+  // The reverse: an untaxed US balance topped up with tax at sale.
+  {
+    const U = await cr.claim(at("cs_all_rev", { card: "crypto", where: "US", address: { country: "US", postal_code: "27601" } }));
+    ok(U.status === "minted" && loads.at(-1).taxStatus === null, "setup: an untaxed balance");
+    const UT = await cr.claim(paid("cs_all_revtop", { card: "US", country: "US", email: "cs_all_rev@x.com", address: { country: "US", postal_code: "27601" }, meta: { credits_topup: U.keyId, credits_account: "cs_all_rev@x.com", credits_where: "US" }, extra: { automatic_tax: { enabled: true, status: "complete" }, total_details: { amount_tax: 30 } } }));
+    ok(UT.status === "topped_up" && loads.at(-1).taxStatus === "collected" && (await cr.billingByKeyId([U.keyId])).get(U.keyId)?.taxAtSale === undefined, `untaxed then taxed: the top-up is booked collected, the key is not wholly taxed (${UT.status})`);
+    const d0 = debits.length;
+    await spendOn(U.key, PACK_USD + 1);
+    await spendOn(U.key, PACK_USD - 1);
+    const ds = debits.slice(d0);
+    ok(usd(ds.filter((d) => d.taxStatus === "collected")) === PACK_USD && usd(ds.filter((d) => d.taxStatus !== "collected")) === PACK_USD, `untaxed then taxed: the taxed top-up is booked collected once and the untaxed pack is taxed at use (${JSON.stringify(ds.map((d) => [d.priceUsd, d.taxStatus]))})`);
+    // The North Carolina report reads each call's row: the collected part is left out.
+    const { ncTaxReport: nct } = await import("../src/nc-sales-tax.js");
+    const rows = ds.map((d) => ({ ts: Date.UTC(2027, 1, 2), slug: "tts", priceUsd: d.priceUsd, rail: "credits", creditsKey: U.keyId, taxStatus: d.taxStatus ?? null }));
+    const ncr = await nct(rows, { billingForKey: () => ({ country: "US", state: "NC", postal: "27601" }), billingForPayment: async () => null });
+    ok(Math.abs((ncr.months["2027-02"]?.grossReceiptsUsd || 0) - PACK_USD) < 1e-9, `the North Carolina report counts only the untaxed credits' calls (${ncr.months["2027-02"]?.grossReceiptsUsd})`);
+  }
   // The reports never count tax collected at sale again.
   const { vatReport } = await import("../src/vat-report.js");
   const { ncTaxReport } = await import("../src/nc-sales-tax.js");

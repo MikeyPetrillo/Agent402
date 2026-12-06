@@ -767,12 +767,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           const at = now();
           rec.calls = (rec.calls || 0) + spends.length; rec.lastUsedAt = new Date(at).toISOString();
           rec.settledHolds = recentSettled({ ...(rec.settledHolds || {}), ...Object.fromEntries(spends.map(([id, held, taken, , , r]) => [id, { m: taken, h: held, at, booked: true, ...(r ? { r } : {}) }])) });
+          for (const sp of spends) sp.push(debitParts(rec, sp[2], drawTaxed(rec, sp[2])));
           for (const [, , taken, slug] of spends) note(rec, { k: "charge", slug: slug ?? null, m: taken });
           if (lowCrossed(rec, spent)) low = lowNotice(rec);
         }
         const keyId = rec.keyId;
-        const billing = rec.billing || null, taxStatus = taxStatusOf(rec);
-        return { rec, result: { n, back, s: spends.length, spent, keyId }, after: () => { for (const [, , taken, slug, via, r] of spends) onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(rec, taken)), keyId, via, billing, taxStatus, ...(r ? { runKey: r } : {}) }); low?.(); } };
+        const billing = rec.billing || null;
+        return { rec, result: { n, back, s: spends.length, spent, keyId }, after: () => { for (const [, , , slug, via, r, parts] of spends) for (const [m, taxStatus] of parts || []) onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(rec, m)), keyId, via, billing, taxStatus, ...(r ? { runKey: r } : {}) }); low?.(); } };
       });
       if (out?.n) { released += out.n; micro += out.back; log(`[credits] released ${out.n} abandoned hold(s) on key ${out.keyId} ($${microToUsd(out.back)}): no settle or release landed within ${Math.round(age / 1000)} s`); }
       if (out?.s) { settled += out.s; settledMicro += out.spent; log(`[credits] debited ${out.s} settling hold(s) on key ${out.keyId} ($${microToUsd(out.spent)}): their calls answered 200 and no settle landed within ${Math.round(age / 1000)} s`); }
@@ -1156,6 +1157,26 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
    *  counts the tax again on the calls it pays for); else null outside the EU
    *  and the UK. */
   const taxStatusOf = (rec) => (rec?.taxAtSale === true ? "collected" : rec?.taxIdStatus === "verified" ? "reverse-charge" : rec?.taxIdStatus === "unverified" ? "consumer-unverified" : rec?.taxIdStatus === "none" ? "consumer" : null);
+  // TAXED CREDITS. `taxedMicro` is the part of a key's balance and holds
+  // that payments with their tax collected at sale loaded and no call has
+  // spent yet. A debit draws on it first: the part drawn is booked
+  // "collected" (no report taxes it again) and the rest with the key's own
+  // status (taxed at use), so a balance that mixes taxed and untaxed payments
+  // has each credit's tax counted exactly once. A key written before the
+  // field reads wholly taxed while taxAtSale holds.
+  const drawTaxed = (rec, taken) => {
+    if (rec.taxedMicro == null) return rec.taxAtSale === true ? taken : 0;
+    const t = Math.max(0, Math.min(taken, Number(rec.taxedMicro) || 0));
+    rec.taxedMicro = (Number(rec.taxedMicro) || 0) - t;
+    return t;
+  };
+  /** One debit as its booked parts: [[micro, taxStatus], ...] (the taxed part first). */
+  const debitParts = (rec, taken, taxed) => {
+    const base = taxStatusOf({ ...rec, taxAtSale: false });
+    if (!(taxed > 0)) return [[taken, base]];
+    if (taxed >= taken) return [[taken, "collected"]];
+    return [[taxed, "collected"], [taken - taxed, base]];
+  };
   /** A Customer's tax ID changed (webhook): a key still unverified whose
    *  number now reads verified is marked verified and its sales relabeled.
    *  Answers the keys relabeled. */
@@ -1566,7 +1587,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const taxIds = Array.isArray(session.customer_details?.tax_ids) ? session.customer_details.tax_ids.map((t) => ({ type: String(t?.type || ""), value: String(t?.value || "") })).filter((t) => t.value) : [];
     // Tax Stripe Tax computed and collected inside the price (CREDITS_PERSONAL_ALL).
     const taxCents = saleTaxCentsOf(session);
-    const rec = { keyId, balanceMicro: loadedMicro - refundedCreditMicro, loadedMicro, ...(refundedMicro ? { refundedMicro } : {}), spentMicro: 0, calls: 0, createdAt: new Date(now()).toISOString(), email, ...(emailDigestOf(email) ? { emailDigest: emailDigestOf(email) } : {}), ...(buyer.cardDigest ? { cardDigest: buyer.cardDigest } : {}), ...(buyer.customer ? { customer: buyer.customer } : {}), billing, consent, taxIds, ...(taxIdStatus ? { taxIdStatus } : {}), ...(taxCents ? { taxAtSale: true, taxCents } : {}), sessions: [sessionId], paymentIntents: paymentIntent ? [paymentIntent] : [], ...(pay ? { payments: [pay] } : {}), pack: packKey, lastUsedAt: null };
+    const rec = { keyId, balanceMicro: loadedMicro - refundedCreditMicro, loadedMicro, ...(refundedMicro ? { refundedMicro } : {}), spentMicro: 0, calls: 0, createdAt: new Date(now()).toISOString(), email, ...(emailDigestOf(email) ? { emailDigest: emailDigestOf(email) } : {}), ...(buyer.cardDigest ? { cardDigest: buyer.cardDigest } : {}), ...(buyer.customer ? { customer: buyer.customer } : {}), billing, consent, taxIds, ...(taxIdStatus ? { taxIdStatus } : {}), ...(taxCents ? { taxAtSale: true, taxCents, taxedMicro: loadedMicro - refundedCreditMicro } : {}), sessions: [sessionId], paymentIntents: paymentIntent ? [paymentIntent] : [], ...(pay ? { payments: [pay] } : {}), pack: packKey, lastUsedAt: null };
     note(rec, { k: "purchase", m: loadedMicro - refundedCreditMicro });
     if (usePg) {
       // The record first (nobody holds its key yet), then the claim; a claim
@@ -1681,13 +1702,18 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       rec.payments = [...pays, entry];
       rec.loadedMicro = (Number(rec.loadedMicro) || 0) + p.cents * 10_000;
       rec.refundedMicro = rec.payments.reduce((a, x) => a + (Number(x.refundedCents) || 0) * 10_000, 0);
+      // The taxed credits still on the key before this top-up (never more
+      // than what is left on it): a key written before taxedMicro was kept
+      // and wholly taxed starts it here.
+      const leftBefore = (Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0);
+      if (rec.taxedMicro != null) rec.taxedMicro = Math.min(Math.max(0, Number(rec.taxedMicro) || 0), leftBefore);
+      else if (rec.taxAtSale === true) rec.taxedMicro = leftBefore;
       rec.balanceMicro = (Number(rec.balanceMicro) || 0) + addMicro;
       rec.sessions = [...(Array.isArray(rec.sessions) ? rec.sessions : []), sessionId];
-      // A balance reads tax collected only while every payment that loaded it
-      // had its tax collected at sale; a top-up without it ends that, so the
-      // calls it pays for are counted at use again (never counted twice, never
-      // left out).
-      if (taxCents) rec.taxCents = (Number(rec.taxCents) || 0) + taxCents; else delete rec.taxAtSale;
+      // taxAtSale: every payment that loaded the balance had its tax collected
+      // at sale. Each call's sale is booked by taxedMicro (drawTaxed), so a
+      // mixed balance counts each credit's tax once: at sale or at use.
+      if (taxCents) { rec.taxCents = (Number(rec.taxCents) || 0) + taxCents; rec.taxedMicro = (Number(rec.taxedMicro) || 0) + addMicro; } else delete rec.taxAtSale;
       rec.paymentIntents = [...(Array.isArray(rec.paymentIntents) ? rec.paymentIntents : []), ...(paymentIntent ? [paymentIntent] : [])];
       if ((Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0) >= LOW_BALANCE_MICRO) delete rec.lowNoticeAt;
       note(rec, { k: "topup", m: addMicro });
@@ -1834,7 +1860,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // A hold the sweep debited (`booked`) already booked its sale.
     if (prior) {
       const taken = Number(prior.m) || 0;
-      return { result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(Number(prior.h) || taken), returnedUsd: microToUsd(Math.max(0, (Number(prior.h) || taken) - taken)) }, ...(prior.booked ? {} : { after: () => onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(rec, taken)), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus: taxStatusOf(rec), ...runOf(prior) }) }) };
+      return { result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(Number(prior.h) || taken), returnedUsd: microToUsd(Math.max(0, (Number(prior.h) || taken) - taken)) }, ...(prior.booked ? {} : { after: () => { for (const [m, taxStatus] of debitParts(rec, taken, prior.t != null ? Number(prior.t) || 0 : rec.taxedMicro == null && rec.taxAtSale === true ? taken : 0)) onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(rec, m)), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus, ...runOf(prior) }); } }) };
     }
     // A key frozen while this call ran (a dispute or a fraud warning on the
     // payment that loaded it) takes nothing more: the hold goes back.
@@ -1851,11 +1877,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const returned = held - taken;
     rec.heldMicro = (rec.heldMicro || 0) - held; rec.balanceMicro += returned; rec.spentMicro += taken; rec.calls += 1; rec.lastUsedAt = new Date(now()).toISOString();
     addDaySpent(rec, taken);
-    if (holdId) rec.settledHolds = recentSettled({ ...(rec.settledHolds || {}), [holdId]: { m: taken, h: held, at: now(), ...(entry?.r ? { r: entry.r } : {}) } });
+    const taxed = drawTaxed(rec, taken);
+    if (holdId) rec.settledHolds = recentSettled({ ...(rec.settledHolds || {}), [holdId]: { m: taken, h: held, at: now(), ...(taxed ? { t: taxed } : {}), ...(entry?.r ? { r: entry.r } : {}) } });
     // `d`: the debit id a signed receipt names as its settlement.
     note(rec, { k: "charge", slug: slug ?? null, m: taken, ...(typeof debitId === "string" && debitId ? { d: debitId } : {}) });
     const low = lowCrossed(rec, taken) ? lowNotice(rec) : null;
-    return { rec, result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(held), returnedUsd: microToUsd(returned) }, after: () => { onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(rec, taken)), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus: taxStatusOf(rec), ...runOf(entry) }); low?.(); } };
+    return { rec, result: { balanceUsd: microToUsd(rec.balanceMicro), chargedUsd: microToUsd(taken), chargedMicro: taken, heldUsd: microToUsd(held), returnedUsd: microToUsd(returned) }, after: () => { for (const [m, taxStatus] of debitParts(rec, taken, taxed)) onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(rec, m)), keyId: rec.keyId, via, billing: rec.billing || null, taxStatus, ...runOf(entry) }); low?.(); } };
   }
   // What each recent settle took, by hold id (database only): kept long
   // enough for a retry of a settle whose reply was lost, then dropped.
@@ -1880,9 +1907,10 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const taken = Math.min(need, a.balanceMicro);
     a.balanceMicro -= taken; a.spentMicro += taken; a.calls += 1; a.lastUsedAt = new Date(now()).toISOString();
     addDaySpent(a, taken);
+    const parts = debitParts(a, taken, drawTaxed(a, taken));
     note(a, { k: "charge", slug: slug ?? null, m: taken });
     const low = lowCrossed(a, taken) ? lowNotice(a) : null;
-    return { rec: a, result: { balanceUsd: microToUsd(a.balanceMicro), chargedUsd: microToUsd(taken) }, after: () => { onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(a, taken)), keyId: a.keyId, billing: a.billing || null, taxStatus: taxStatusOf(a) }); low?.(); } };
+    return { rec: a, result: { balanceUsd: microToUsd(a.balanceMicro), chargedUsd: microToUsd(taken) }, after: () => { for (const [m, taxStatus] of parts) onDebit?.({ slug, priceUsd: microToUsd(bookedMicroOf(a, m)), keyId: a.keyId, billing: a.billing || null, taxStatus }); low?.(); } };
   }
 
   // Pre-handler authorization WITH RESERVATION: the list price is moved from
