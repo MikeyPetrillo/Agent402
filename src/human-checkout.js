@@ -865,6 +865,16 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
       return { id: r.id, pending: false };
     } catch (e) { log(`[human-checkout] existing refund lookup failed: ${String(e?.message || e).slice(0, 160)}`); return NO_REFUND; }
   }
+  // Whether a payment has any refund on it (read once before a first
+  // fulfillment). A read that fails is not a refund: the buyer is served.
+  async function paymentRefunded(piId) {
+    if (!stripe?.paymentIntents?.retrieve) return false;
+    try {
+      const pi = await stripe.paymentIntents.retrieve(piId, { expand: ["latest_charge"] });
+      const c = pi?.latest_charge;
+      return Boolean(c && typeof c === "object" && (c.refunded === true || Number(c.amount_refunded) > 0));
+    } catch { return false; }
+  }
   // Persist an error outcome; an unrefunded one is OWED (indexed, retried).
   // `intent`: the record written BEFORE a refund is issued (database mode):
   // owed, no attempt counted, due at once.
@@ -1377,6 +1387,20 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
     // names no report product): this route has nothing to deliver for it and
     // nothing to refund. Answered like an id that is not a report's.
     if (!isReportPurchase(session)) return { status: "invalid" };
+    // A session with no record is fulfilled once, and only while it could
+    // still have one: a session older than the retention period is one whose
+    // record the retention pass deleted (it is never made again, for free, or
+    // booked as a second sale), and a payment that was refunded (a Checkout
+    // Session reads paid forever) is never fulfilled.
+    if (!disk) {
+      const createdMs = Number(session.created) * 1000;
+      if (createdMs > 0 && createdMs <= yearsBack(now(), CARD_REPORT_RETENTION_YEARS)) return negSet(sessionId, "not_found");
+      const piId = typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null;
+      if (piId && await paymentRefunded(piId)) {
+        log(`[human-checkout] ${sessionId}: its payment was refunded; no report is made`);
+        return { status: "error", error: "This purchase was refunded, so no report is made for it." };
+      }
+    }
 
     const productKey = session.metadata?.product;
     const input = unchunkInput(session.metadata || {});

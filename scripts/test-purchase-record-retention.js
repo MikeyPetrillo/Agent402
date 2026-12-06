@@ -58,6 +58,8 @@ try {
     put("refund", base("refundkey001", { refundRequest: { state: "pending", at: old } }));
     put("recent", base("recentkey001", { lastUsedAt: iso(yearsAgo(T, 1)) }));
     put("history", base("historykey01", { history: [{ t: yearsAgo(T, 1), k: "topup", m: 0 }] }));
+    put("fraud", base("fraudkey0001", { fraudReview: { state: "owed", at: iso(old) } }));
+    put("fraudpaid", base("fraudpaid001", { fraudReview: { state: "disputed", at: iso(old) } }));
     put("dispute", base("disputekey01", { disputes: { pi_x: { id: "dp_x", at: iso(old), closedAt: iso(old), outcome: "review", review: true } } }));
     put("stub", { keyId: "stubkey00001", createdAt: iso(yearsAgo(T, 9)), lastActivityAt: iso(yearsAgo(T, CREDITS_STUB_YEARS, DAY)), reducedAt: iso(yearsAgo(T, 4)), balanceMicro: 0, heldMicro: 0, loadedMicro: 5_000_000, spentMicro: 5_000_000, calls: 3, billing: { country: "DE" } });
     put("remit", { keyId: "remitkey0001", createdAt: iso(yearsAgo(T, 10)), lastActivityAt: iso(yearsAgo(T, 8)), reducedAt: iso(yearsAgo(T, 5)), balanceMicro: 0, heldMicro: 0, loadedMicro: 5_000_000, spentMicro: 1_000_000, calls: 1, remitted: [{ reference: "NC-1", micro: 4_000_000, at: iso(yearsAgo(T, CREDITS_REMIT_KEEP_YEARS - 1)) }] });
@@ -81,6 +83,7 @@ try {
     ok(get("remit")?.remitted?.length === 1, "a record whose balance was remitted as unclaimed property is kept for five years after the remit");
     ok(get("remitwhole")?.email === "remitwhole01@buyer.example" && get("remitwhole")?.emailDigest && !get("remitwhole")?.reducedAt, "a remitted record is not reduced (its owner's email and digest stay) while the remittance is under five years old");
     ok(get("remitold")?.reducedAt && !get("remitold")?.email && get("remitold")?.remitted?.length === 1, "control: a remittance over five years old lets the record be reduced, its remittance kept");
+    ok(get("fraud")?.email && !get("fraud")?.reducedAt && get("fraudpaid")?.email && !get("fraudpaid")?.reducedAt, "a fraud-review refund still owed, or a fraud review under dispute, keeps the record whole");
     ok(get("balance")?.email && get("refund")?.email && get("recent")?.email && get("history")?.email && get("dispute")?.email, "a balance, a refund under way, a recent use, recent history and a dispute in review each keep the record whole");
     ok((await cr.balancesForEmail("spentkey0001@buyer.example")).length === 0 && (await cr.balancesForEmail("recentkey001@buyer.example")).length === 1, "the balance page no longer finds a reduced record by its old email");
     ok((await cr.pruneRetention({ now: T })).due === 0, "a second pass the same day finds nothing more");
@@ -147,6 +150,28 @@ try {
     ok(r.removed === 2 && !existsSync(join(DIR, "cs_olddone.json")) && !existsSync(join(DIR, "cs_oldfail.json")), `a delivered or refunded report past ${CARD_REPORT_RETENTION_YEARS} years is deleted (${JSON.stringify(r)})`);
     ok(readPublicReport("rp_oldoldoldold1", DIR) === null && !("rp_oldoldoldold1" in readJson(join(DIR, "_public.json"))), "its public link is removed with it");
     ok(existsSync(join(DIR, "cs_oldowed.json")) && existsSync(join(DIR, "cs_oldissue.json")) && existsSync(join(DIR, "cs_recent.json")), "a record whose refund is owed, one on the owed list and a recent one are kept");
+    // A deleted record's session is never fulfilled again (no free report, no
+    // second sale), nor is a session whose payment was refunded; a fresh paid
+    // one is (the control).
+    const created = (ms) => Math.floor(ms / 1000);
+    const sess = {
+      cs_olddone: { id: "cs_olddone", mode: "payment", payment_status: "paid", created: created(Date.parse(old) - 60_000), payment_intent: "pi_olddone", customer_details: { email: "o@example.com" }, metadata: { product: "dossier", input: "AAPL" } },
+      cs_refd: { id: "cs_refd", mode: "payment", payment_status: "paid", created: created(T - 3_600_000), payment_intent: "pi_refd", customer_details: { email: "r@example.com" }, metadata: { product: "dossier", input: "AAPL" } },
+      cs_freshpaid: { id: "cs_freshpaid", mode: "payment", payment_status: "paid", created: created(T - 3_600_000), payment_intent: "pi_fresh", customer_details: { email: "f@example.com" }, metadata: { product: "dossier", input: "AAPL" } },
+    };
+    const charges = { pi_olddone: { amount: 900, amount_refunded: 900, refunded: true }, pi_refd: { amount: 900, amount_refunded: 900, refunded: true }, pi_fresh: { amount: 900, amount_refunded: 0, refunded: false } };
+    let gens = 0; const sales = [];
+    const st = { checkout: { sessions: { retrieve: async (id) => sess[id] } }, paymentIntents: { retrieve: async (pi) => ({ id: pi, latest_charge: charges[pi] }) }, refunds: { create: async () => ({ id: "re_x", status: "succeeded" }), list: async () => ({ data: [] }) } };
+    const hc2 = createHumanCheckout({ stripe: st, generate: async () => { gens++; return { report: "# again", title: "AAPL", sources: [], tables: [] }; }, baseUrl: "https://agent402.tools", storeDir: DIR, onSale: (s) => sales.push(s), now: () => T, log: () => {} });
+    const again = await hc2.fulfill("cs_olddone");
+    charges.pi_olddone = { amount: 900, amount_refunded: 0, refunded: false };
+    const againUnrefunded = await hc2.fulfill("cs_olddone", { fresh: true });
+    const refd = await hc2.fulfill("cs_refd");
+    ok(again.status === "not_found" && againUnrefunded.status === "not_found" && !existsSync(join(DIR, "cs_olddone.json")), `a session whose record the retention pass deleted is not fulfilled again, refunded or not (${again.status}, ${againUnrefunded.status})`);
+    ok(refd.status === "error" && /refunded/.test(refd.error) && !existsSync(join(DIR, "cs_refd.json")), `a session whose payment was refunded is not fulfilled (${refd.status})`);
+    const fresh = await hc2.fulfill("cs_freshpaid");
+    await waitUntil(() => { const p = hc2.peek("cs_freshpaid"); return p && p.status !== "generating"; }, { deadlineMs: 20_000, stepMs: 10 });
+    ok(fresh.status === "generating" && hc2.peek("cs_freshpaid")?.status === "done" && gens === 1 && sales.length === 1, `control: a fresh paid session is fulfilled once and booked once (${gens} generation, ${sales.length} sale)`);
   }
 
   // ---- a failed report is counted under a keyed digest -----------------------------------------
