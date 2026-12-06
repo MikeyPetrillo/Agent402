@@ -129,7 +129,8 @@ ok((read("mcp/index.js").match(/positioning: `[^`]*Agentic Finance[^`]*MPP/g) ||
     const n = (line.match(/500\+/g) || []).length;
     ok(n === 0, `openapi.json description types no "500+" of its own beside the supporting line (${n})`);
   }
-  ok(!/AIFI/.test(HOSTED_DESC) && HOSTED_DESC.startsWith("Agent402"), "MCP serverInfo.description leads with Agent402, no acronym");
+  // It opens with the front door's lead (scripts/test-positioning.js), which names Agent402 in its second sentence.
+  ok(!/AIFI/.test(HOSTED_DESC) && /^Your AI can read about the world\. Agent402 /.test(HOSTED_DESC), "MCP serverInfo.description names Agent402 in its lead, no acronym");
   for (const d of pkgDirs) ok(!/AIFI/.test(JSON.parse(read(`${d}/package.json`)).description), `${d} description carries no AIFI acronym`);
   ok(!/AIFI/.test(serverJson.description), "mcp/server.json description carries no AIFI acronym");
   ok(!/AIFI/.test(read("README.md").split("\n")[0]), "README H1 carries no AIFI acronym");
