@@ -45,6 +45,11 @@ Payments:
 - A Solana payment refused for the layout of its transaction gets a 402 with
   the `svm-transaction-layout` reason, naming the instruction to change and
   the layout the exact scheme takes.
+- A stablecoin credits payment from a wallet on the sanctions list is held as
+  blocked property instead of being refunded, a card report is never made
+  again once its record is deleted or its payment refunded, and a credits
+  balance that mixes taxed and untaxed payments has each credit's tax counted
+  once.
 Operations:
 - A Solana board batch waits for every transaction read in it, so a read that
   keeps failing is skipped at its limit even when another read fails the same

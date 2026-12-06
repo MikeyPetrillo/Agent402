@@ -112,6 +112,7 @@ const ENTRIES = [
       "Site: Purchase records follow the retention /privacy states: credits key records are reduced three years after last use and deleted at seven, card report records are deleted at seven years, and card values and lookup keys are keyed hashes; the email is kept for receipts, sign-in and unclaimed-property reports.",
       "Site: The transactions page counts AWS Marketplace sales in its headline payment count and revenue total, and names their share once there is one.",
       "Payments: A Solana payment refused for the layout of its transaction gets a 402 with the `svm-transaction-layout` reason, naming the instruction to change and the layout the exact scheme takes.",
+      "Payments: A stablecoin credits payment from a wallet on the sanctions list is held as blocked property instead of being refunded, a card report is never made again once its record is deleted or its payment refunded, and a credits balance that mixes taxed and untaxed payments has each credit's tax counted once.",
       "Operations: A Solana board batch waits for every transaction read in it, so a read that keeps failing is skipped at its limit even when another read fails the same scan.",
     ],
   },
