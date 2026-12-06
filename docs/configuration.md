@@ -305,7 +305,7 @@ holds it.
 | `CREDITS_INDEXES` | Prepaid credits table indexes built in the background; off leaves them to an operator. | `on` | `src/credits.js` |
 | `CREDITS_INDEX_DELAY_MS` | Delay before the prepaid credits index build starts after the store's first load, in milliseconds. | `60000` | `src/credits.js` |
 | `CREDITS_PERSONAL_US` | on opens personal-use credits keys to people in the US with a card issued there, while CREDITS_SALES is on; unset keeps keys to business and builder use. |  | `src/credits-sales.js` |
-| `CREDITS_PROMO_CODES` | on lets a credits pack or top-up checkout take a promotion code made in the Stripe dashboard, while CREDITS_SALES is on; the pack loads its full credits and the sale, tax figures and any refund follow the amount paid. Unset, no checkout takes a code. |  | `src/credits-sales.js` |
+| `CREDITS_PROMO_CODES` | on lets a credits checkout or top-up checkout take a promotion code made in the Stripe dashboard, while CREDITS_SALES is on; the credits loaded are unchanged and the sale, tax figures and any refund follow the amount paid. Unset, no checkout takes a code. |  | `src/credits-sales.js` |
 | `CREDITS_SALES` | 1, true, on or yes turns prepaid credit sales on; unset keeps them off. |  | `src/credits-sales.js` |
 
 ## DATABENTO

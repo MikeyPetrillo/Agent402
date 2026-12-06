@@ -328,7 +328,7 @@
     "CREDITS_GUARDS_FILE": "A file holding the private credits table, read when CREDITS_GUARDS_JSON is unset.",
     "CREDITS_EFW_AUTO_REFUND": "off, false, 0 or no stops the card refund made without review of a key's unspent balance after an early fraud warning (the key is still frozen and the balance listed as owed); on by default, inside the private table's day total (CREDITS_GUARDS_JSON).",
     "CREDITS_PERSONAL_US": "on opens personal-use credits keys to people in the US with a card issued there, while CREDITS_SALES is on; unset keeps keys to business and builder use.",
-    "CREDITS_PROMO_CODES": "on lets a credits pack or top-up checkout take a promotion code made in the Stripe dashboard, while CREDITS_SALES is on; the pack loads its full credits and the sale, tax figures and any refund follow the amount paid. Unset, no checkout takes a code.",
+    "CREDITS_PROMO_CODES": "on lets a credits checkout or top-up checkout take a promotion code made in the Stripe dashboard, while CREDITS_SALES is on; the credits loaded are unchanged and the sale, tax figures and any refund follow the amount paid. Unset, no checkout takes a code.",
     "CREDITS_SALES": "1, true, on or yes turns prepaid credit sales on; unset keeps them off.",
     "CRYPTO_USER_AGENT": "Crypto user agent.",
     "DATABASE_URL": "Postgres connection string the analytics stores fall back to and the boot reachability ping reads.",
