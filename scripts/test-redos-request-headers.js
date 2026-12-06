@@ -186,8 +186,8 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
     "returning-wallet walletHintOf (x-agent402-wallet)": (v) => returningWallet.walletHintOf({ headers: { "x-agent402-wallet": v } }),
     "returning-wallet walletProofShape (x-agent402-wallet-proof)": (v) => returningWallet.walletProofShape(v),
     // Read only on GET /api/spend-statement (src/spend-statement.js): the proof's shape, then the whole check of a request.
-    "spend-statement statementProofShape (x-agent402-wallet-proof)": (v) => spendStatement.statementProofShape(v),
-    "spend-statement provenWallet (x-agent402-wallet, x-agent402-wallet-proof)": (v) => spendStatement.createSpendStatement({ host: "agent402.tools" }).provenWallet({ headers: { "x-agent402-wallet": v, "x-agent402-wallet-proof": v } }),
+    "spend-statement statementProofShape (x-agent402-statement-proof)": (v) => spendStatement.statementProofShape(v),
+    "spend-statement provenWallet (x-agent402-statement-wallet, x-agent402-statement-proof)": (v) => spendStatement.createSpendStatement({ host: "agent402.tools" }).provenWallet({ headers: { "x-agent402-statement-wallet": v, "x-agent402-statement-proof": v } }),
     // Read on every request at intake, and its shape on a route that takes a buyer's key (src/upstream-key.js).
     "upstream-key takeUpstreamKey (x-agent402-upstream-key)": (v) => { const was = process.env.UPSTREAM_KEY; process.env.UPSTREAM_KEY = "on"; try { return upstreamKey.takeUpstreamKey({ headers: { "x-agent402-upstream-key": v }, rawHeaders: ["X-Agent402-Upstream-Key", v] }); } finally { if (was === undefined) delete process.env.UPSTREAM_KEY; else process.env.UPSTREAM_KEY = was; } },
     // Read at intake while LINK_IDENTITY_PERK is on (src/link-identity.js): the scheme test on Authorization.

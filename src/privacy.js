@@ -47,6 +47,7 @@ import { publicIndexPrivacyText, publicIndexNoSaleText, withPublicIndexDate, PUB
 import { referralOffered } from "./referral-gate.js";
 import { LEGAL_ENTITY_NAME, FORMER_LEGAL_NAME } from "./legal-entity.js";
 import { walletSignInEnabled } from "./wallet-sign-in.js";
+import { STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement.js";
 import { webBotAuthEnabled } from "./web-bot-auth.js";
 import { awsMarketplaceOffered, RECENT_BUYERS_MAX } from "./aws-marketplace-gate.js";
 import { AWS_UNANSWERED_KEEP_DAYS } from "./aws-unanswered.js";
@@ -274,8 +275,8 @@ so every claim below is verifiable in code.</p>
     export it in its <code>/api/audit-report</code>. Three things open that wallet's calls: a payment
     from the wallet to <code>/api/audit-report</code>; or, at <code>/api/spend-statement</code>,
     a one-time EVM wallet signature over that request, with the wallet named in the
-    <code>X-Agent402-Wallet</code> header (this route reads that header whatever our other settings
-    say), or a wallet session where wallet sign-in is on. <code>/api/spend-statement</code> takes no payment. A credits key opens only its own charges
+    <code>${STATEMENT_WALLET_HEADER}</code> header and the signature in
+    <code>${STATEMENT_PROOF_HEADER}</code>, or a wallet session where wallet sign-in is on. <code>/api/spend-statement</code> takes no payment. A credits key opens only its own charges
     there, to whoever presents it. A used signature is remembered as its wallet, our host name and its
     time, in this server's memory only (at most 20,000 at once, each until its five-minute window
     closes), so it cannot be used twice; it is never written anywhere.

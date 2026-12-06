@@ -7,8 +7,10 @@
 //     (src/credits.js spendView, the key's own record only);
 //   - a wallet session, `X-Wallet-Session` (src/wallet-sign-in.js, scope
 //     my-usage, served only while sign-in is on);
-//   - a wallet proof for this request: `X-Agent402-Wallet: <0x address>` and
-//     `X-Agent402-Wallet-Proof: <unix seconds>.<signature>`, the wallet's
+//   - a wallet proof for this request: `X-Agent402-Statement-Wallet: <0x
+//     address>` and `X-Agent402-Statement-Proof: <unix seconds>.<signature>`
+//     (headers of this route's own, never the returning-wallet offer's
+//     X-Agent402-Wallet pair, which is named only while that offer is on), the wallet's
 //     EIP-191 (personal_sign) signature over spendStatementProofMessage
 //     (this server's host name, this route, the wallet in lowercase and the
 //     same seconds), within PROOF_SKEW_SECONDS of this server's clock. A
@@ -43,8 +45,8 @@ export const SPEND_STATEMENT_SLUG = "spend-statement";
 export const SPEND_STATEMENT_DOCUMENT = "agent402-spend-statement";
 /** The rail a statement's summary receipt names: a statement, not a payment. */
 export const SPEND_STATEMENT_RAIL = "spend-statement";
-export const STATEMENT_WALLET_HEADER = "X-Agent402-Wallet";
-export const STATEMENT_PROOF_HEADER = "X-Agent402-Wallet-Proof";
+export const STATEMENT_WALLET_HEADER = "X-Agent402-Statement-Wallet";
+export const STATEMENT_PROOF_HEADER = "X-Agent402-Statement-Proof";
 export const PROOF_SKEW_SECONDS = 300;
 export const PROOF_SEEN_MAX = 20_000;
 /** The most credits history entries a statement reads (src/credits.js HISTORY_MAX). */

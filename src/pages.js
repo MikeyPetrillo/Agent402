@@ -8,6 +8,7 @@ import { usdToBaseUnits } from "./base-units.js";
 import { frontDoorOneLine } from "./front-door.js";
 import { leadSentence, SUPPORT_LINE, FOLD_MARKER } from "./positioning.js";
 import { receiptsServed, RECEIPT_FETCH_PATH, RECEIPT_URL_HEADER, RECEIPT_HEADER } from "./receipt-signing.js";
+import { STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { RECEIPT_FETCH_DAYS } from "./receipt-store.js";
 import { gatewayProductSentence } from "./gateway-product-copy.js";
@@ -1466,8 +1467,54 @@ export function openapiSpec(baseUrl, catalog) {
       operationId: "getSpendStatement",
       security: [],
       summary: "Your own paid calls over a window, signed with the receipt key",
-      description: "Free. Names the buyer by a credits key (Bearer), a wallet session where wallet sign-in is on, or a one-time EVM wallet signature in X-Agent402-Wallet and X-Agent402-Wallet-Proof, and answers only that buyer's calls. The statement is signed with the receipt key and checkable offline against /.well-known/agent402-receipt-key.json; it answers 503 while no receipt key is loaded. Rate limited per client address.",
-      responses: { 200: { description: "The statement." }, 400: { description: "A malformed window or proof." }, 401: { description: "No buyer named or proven." }, 429: { description: "Rate limited." }, 503: { description: "No receipt key loaded." } },
+      description: `Free. Names the buyer by a credits key (Bearer), a wallet session where wallet sign-in is on, or a one-time EVM wallet signature in ${STATEMENT_WALLET_HEADER} and ${STATEMENT_PROOF_HEADER}, and answers only that buyer's calls. The statement is signed with the receipt key and checkable offline against /.well-known/agent402-receipt-key.json; it answers 503 while no receipt key is loaded. A wallet statement can answer its rows as CSV (format=csv; the summary receipt rides in a header); a credits statement is JSON only. Rate limited per client address.`,
+      parameters: [
+        { name: "from", in: "query", required: false, schema: { type: "string", maxLength: 256 }, description: "ISO date or timestamp, inclusive." },
+        { name: "to", in: "query", required: false, schema: { type: "string", maxLength: 256 }, description: "ISO date or timestamp, inclusive. Default now." },
+        { name: "limit", in: "query", required: false, schema: { type: "string", pattern: "^[0-9]{1,6}$" }, description: "Rows per page (wallet statement)." },
+        { name: "cursor", in: "query", required: false, schema: { type: "string", maxLength: 256 }, description: "The nextCursor of the previous page (wallet statement)." },
+        { name: "format", in: "query", required: false, schema: { type: "string", enum: ["json", "csv"] }, description: "json (default) or csv (wallet statement only)." },
+      ],
+      responses: {
+        200: {
+          description: "The statement: the report, its SHA-256 and a summary receipt signed over it; or, with format=csv, the rows as a CSV file.",
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["report", "reportSha256", "summaryReceipt", "verification"],
+                properties: {
+                  report: {
+                    type: "object",
+                    required: ["document", "version", "window", "currency", "totals", "byTool", "byDay", "rows"],
+                    properties: {
+                      document: { type: "string", const: "agent402-spend-statement" },
+                      version: { type: "integer" },
+                      issuer: { type: ["string", "null"] },
+                      wallet: { type: "string", description: "The proven wallet (wallet statement)." },
+                      account: { type: "object", description: "The credits key's id (credits statement).", properties: { kind: { type: "string" }, keyId: { type: "string" } } },
+                      generatedAt: { type: "string", format: "date-time" },
+                      window: { type: "object", properties: { from: { type: "string", format: "date-time" }, to: { type: "string", format: "date-time" } } },
+                      currency: { type: "string" },
+                      totals: { type: "object", additionalProperties: true },
+                      byTool: { type: "array", items: { type: "object" } },
+                      byDay: { type: "array", items: { type: "object" } },
+                      rows: { type: "array", items: { type: "object", properties: { at: { type: "string" }, slug: { type: ["string", "null"] }, route: { type: ["string", "null"] }, priceUsd: {} } } },
+                      receipts: { type: "object" },
+                      refunds: { type: "object" },
+                    },
+                  },
+                  reportSha256: { type: "string", pattern: "^[0-9a-f]{64}$" },
+                  summaryReceipt: { type: ["string", "null"], description: "A compact JWS over reportSha256, signed with the receipt key." },
+                  verification: { type: "object", properties: { keys: { type: "string" }, verify: { type: "string" }, summary: { type: "string" } } },
+                },
+              },
+            },
+            "text/csv": { schema: { type: "string" } },
+          },
+        },
+        400: { description: "A malformed window or proof." }, 401: { description: "No buyer named or proven." }, 429: { description: "Rate limited." }, 503: { description: "No receipt key loaded." },
+      },
     },
   };
   paths["/api/tool-fingerprints"] = {
@@ -1477,7 +1524,42 @@ export function openapiSpec(baseUrl, catalog) {
       summary: "A fingerprint per route, so an agent can tell when a tool changed",
       description: "Free. A sha256 per route over its method, path, price rule, input schema, published output schema and description; ?slug= narrows to one tool. The document is signed with the receipt key while one is loaded.",
       parameters: [{ name: "slug", in: "query", required: false, schema: { type: "string", maxLength: 120 } }],
-      responses: { 200: { description: "The fingerprints." } },
+      responses: {
+        200: {
+          description: "The fingerprints.",
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["document", "version", "algorithm", "listFingerprint", "routes", "tools"],
+                properties: {
+                  document: { type: "string", const: "agent402-catalog-fingerprints" },
+                  version: { type: "integer" },
+                  url: { type: "string" },
+                  algorithm: { type: "string", const: "sha256" },
+                  canonicalization: { type: "string" },
+                  covers: { type: "array", items: { type: "string" } },
+                  use: { type: "string" },
+                  connector: { type: "string" },
+                  listFingerprint: { type: "string", pattern: "^sha256:[0-9a-f]{64}$", description: "sha256 over every route's method, path and fingerprint." },
+                  routes: { type: "integer", description: "Routes in the catalog." },
+                  slug: { type: "string" },
+                  tools: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["method", "path", "fingerprint"],
+                      properties: { slug: { type: ["string", "null"] }, method: { type: "string" }, path: { type: "string" }, fingerprint: { type: "string", pattern: "^sha256:[0-9a-f]{64}$" } },
+                    },
+                  },
+                  signature: { type: "object", description: "Present while a receipt key is loaded.", properties: { jws: { type: "string" }, typ: { type: "string" }, keys: { type: "string" }, covers: { type: "string" } } },
+                },
+              },
+            },
+          },
+        },
+        404: { description: "No tool with that slug." },
+      },
     },
   };
   // A streamed paid answer's signed receipt, kept where its head said.
