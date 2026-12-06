@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1249 variables in 123 groups.
+1250 variables in 123 groups.
 
 ## Contents
 
@@ -612,6 +612,7 @@ holds it.
 | `INDEX_RELEASE_AFTER_DAYS` | Index release after, in days. | `30` | `src/x402-index.js` |
 | `INDEX_REPRICE_COOLDOWN_MS` | Index reprice cooldown, in milliseconds. | `600000` | `src/x402-index.js` |
 | `INDEX_REPRICE_MAX_PER_ORIGIN_HOUR` | Index reprice maximum per origin hour. | `240` | `src/x402-index.js` |
+| `INDEX_ROW_INTERN` | off stores each crawled row as parsed; unset, a stored seller's rows hold each repeated short text (origin, method, networks, payTo addresses, tags) once. |  | `src/x402-index.js` |
 | `INDEX_SELLER_TOOL_CAP` | Index seller tool cap. |  | `src/seller-tool-cap.js` |
 | `INDEX_SETTLED_RELEASE_AFTER_DAYS` | Index settled release after, in days. | `90` | `src/x402-index.js` |
 | `INDEX_TUNNEL_RELEASE_AFTER_DAYS` | Index tunnel release after, in days. | `3` | `src/x402-index.js` |

@@ -147,6 +147,13 @@ Loaded when an index, discovery, router or buyer file is read.
   `PERSIST_ONLY_CHANGED=off` rebuilds every origin as before. The upsert sends a batch's bodies as one
   JSON array text (`jsonb_array_elements`), not a `jsonb[]`, whose literal the driver escapes at about
   ten bytes allocated per byte written.
+- **Repeated row texts held once:** after a store, `IndexCache.set` queues the stored rows so each one's
+  equal short texts (up to 256 characters, three levels down) point at one copy per list
+  (`internRowTexts`), a slice of rows per event-loop turn (`INTERN_SLICE_MS`), never in the store's own
+  turn; a frozen or non-plain object and a field that cannot be read are left alone, and a list the
+  cache no longer holds is dropped. Values are unchanged, so every reader, answer and persisted line is
+  the same (`scripts/test-index-row-intern.js`); a production-shaped warm start of 6,000 sellers holds
+  about a fifth less index heap. `INDEX_ROW_INTERN=off` stores rows as parsed.
 - **Our User-Agents:** `src/user-agents.js` is the one list of what each component sends to a
   seller, rendered on /crawler: `Agent402-Crawler` (document and registry reads; robots.txt is
   matched on it, and an `Agent402` group still applies), `Agent402-Probe` (paywall, quote and

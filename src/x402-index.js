@@ -801,6 +801,86 @@ function cleanSellerTool(t) {
   }
   return out || t;
 }
+// REPEATED TEXT, HELD ONCE. A seller's rows repeat the same short texts on
+// every row (its origin, method, source, network ids, payTo addresses, tags,
+// the EIP-712 domain), and JSON.parse makes a fresh copy of each: about a
+// third of a large seller's row heap (measured 2026-12-05: 1432 B a row on
+// production-shaped rows, 1001 B with each repeated text held once; a warm
+// start of 6,000 sellers, 367 MB of index heap against 294 MB). After a store
+// each row's equal texts point at one copy (values are equal, so every
+// reader, answer and persisted line is the same). Texts up to INTERN_MAX_CHARS
+// characters, plain objects and arrays down to INTERN_DEPTH levels; a frozen
+// object is left as it is. The table of texts lives for one list only.
+const INTERN_MAX_CHARS = 256;
+// INDEX_ROW_INTERN=off stores rows as parsed (no text sharing).
+const INTERN_ROW_TEXTS = String(process.env.INDEX_ROW_INTERN || "").trim().toLowerCase() !== "off";
+const INTERN_DEPTH = 3;
+function internRowTexts(x, pool, depth) {
+  if (Array.isArray(x)) {
+    if (Object.isFrozen(x)) return;
+    for (let i = 0; i < x.length; i++) {
+      const v = x[i];
+      if (typeof v === "string") { if (v.length <= INTERN_MAX_CHARS) { const c = pool.get(v); if (c === undefined) pool.set(v, v); else x[i] = c; } }
+      else if (v && typeof v === "object" && depth < INTERN_DEPTH) internRowTexts(v, pool, depth + 1);
+    }
+    return;
+  }
+  if (!x || typeof x !== "object" || Object.isFrozen(x) || Object.getPrototypeOf(x) !== Object.prototype) return;
+  for (const k in x) {
+    if (!Object.hasOwn(x, k)) continue;
+    const v = x[k];
+    if (typeof v === "string") { if (v.length <= INTERN_MAX_CHARS) { const c = pool.get(v); if (c === undefined) pool.set(v, v); else x[k] = c; } }
+    else if (v && typeof v === "object" && depth < INTERN_DEPTH) internRowTexts(v, pool, depth + 1);
+  }
+}
+// The sharing runs after the store, a slice of rows per event-loop turn
+// (INTERN_SLICE_MS): a store of a seller with tens of thousands of rows, or a
+// pull folding many, never pays for it in its own turn. A row whose field
+// cannot be read (a getter that throws) is left as it is. A list the cache no
+// longer holds when its turn comes is dropped.
+const INTERN_SLICE_MS = 4;
+const internQueue = []; // { origin, tools, i, pool }
+let internPumping = false, internIdle = null;
+function internPump() {
+  const until = performance.now() + INTERN_SLICE_MS;
+  while (internQueue.length && performance.now() < until) {
+    const job = internQueue[0];
+    if (cache.get(job.origin)?.tools !== job.tools) { internQueue.shift(); continue; }
+    const end = Math.min(job.tools.length, job.i + 64);
+    for (; job.i < end; job.i++) {
+      const t = job.tools[job.i];
+      if (t && typeof t === "object") { try { internRowTexts(t, job.pool, 1); } catch { /* a field that cannot be read: left as is */ } }
+    }
+    if (job.i >= job.tools.length) internQueue.shift();
+  }
+  if (internQueue.length) { setImmediate(internPumpTurn); return; }
+  internPumping = false;
+  if (internIdle) { const r = internIdle; internIdle = null; r.resolve(); }
+}
+// Each turn runs contained (src/contained-turn.js): rows are seller data.
+const internPumpTurn = contained("index-row-intern", () => {
+  try { internPump(); }
+  catch (e) { internQueue.shift(); if (internQueue.length) setImmediate(internPumpTurn); else { internPumping = false; if (internIdle) { const r = internIdle; internIdle = null; r.resolve(); } } throw e; }
+});
+/** Queue the stored rows of `origin` for the sharing (internRowTexts). */
+function internToolTexts(origin, tools) {
+  if (!Array.isArray(tools) || tools.length < 2) return;
+  internQueue.push({ origin, tools, i: 0, pool: new Map() });
+  if (!internPumping) { internPumping = true; setImmediate(internPumpTurn); }
+}
+/** Test hook: resolves once every queued list has been shared. */
+export function _internSettledForTests() {
+  if (!internPumping) return Promise.resolve();
+  if (!internIdle) { let resolve; const promise = new Promise((r) => { resolve = r; }); internIdle = { promise, resolve }; }
+  return internIdle.promise;
+}
+/** Test hook: the sharing applied to a list at once (no queue). */
+export function _internToolTextsForTests(tools) {
+  const pool = new Map();
+  for (const t of tools) if (t && typeof t === "object") { try { internRowTexts(t, pool, 1); } catch { /* left as is */ } }
+  return tools;
+}
+
 /** The entry with every seller field as its readers take it; the same object when nothing needed it. */
 function cleanSellerEntry(v) {
   if (!v || typeof v !== "object") return v;
@@ -855,6 +935,7 @@ class IndexCache extends Map {
     markIndexDirty(origin);
     routeIndexNoteSet(origin, prev, v);
     super.set(origin, v);
+    if (INTERN_ROW_TEXTS) internToolTexts(origin, v?.tools);
     if (listings) listingsChanged(origin);
     if (replicaObserver) replicaObserver("cache", "set", origin, v);
     return this;

@@ -550,6 +550,7 @@
     "INDEX_RELEASE_AFTER_DAYS": "Index release after, in days.",
     "INDEX_REPRICE_COOLDOWN_MS": "Index reprice cooldown, in milliseconds.",
     "INDEX_REPRICE_MAX_PER_ORIGIN_HOUR": "Index reprice maximum per origin hour.",
+    "INDEX_ROW_INTERN": "off stores each crawled row as parsed; unset, a stored seller's rows hold each repeated short text (origin, method, networks, payTo addresses, tags) once.",
     "INDEX_SELLER_TOOL_CAP": "Index seller tool cap.",
     "INDEX_SETTLED_RELEASE_AFTER_DAYS": "Index settled release after, in days.",
     "INDEX_TUNNEL_RELEASE_AFTER_DAYS": "Index tunnel release after, in days.",
