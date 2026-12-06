@@ -905,6 +905,53 @@ export function awsMarkRequestOf(body) {
   return { paymentId: b.paymentId ?? null, fromMs: at(b.from), toMs: at(b.to), apply: b.apply === true };
 }
 
+// The AWS Marketplace sales record the operator reads (GET /__operator/aws.json
+// `sales`): every row on the private rail "aws", newest first, a page at a
+// time, with counts and dollars for all time and a recent window. Operator
+// only: it returns each row's payment id, which no public reader does.
+export const AWS_SALES_PAGE_DEFAULT = 100;
+export const AWS_SALES_PAGE_MAX = 500;
+const selectAwsSalesPage = db.prepare(`SELECT id, ts, slug, price_usd, tx, internal FROM sales /* private-rail */ WHERE rail = 'aws' AND (@cts IS NULL OR ts < @cts OR (ts = @cts AND id < @cid)) ORDER BY ts DESC, id DESC LIMIT @lim`);
+const selectAwsSalesTotals = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(price_usd), 0) AS usd, COALESCE(SUM(CASE WHEN internal = 0 THEN 1 ELSE 0 END), 0) AS xn, COALESCE(SUM(CASE WHEN internal = 0 THEN price_usd ELSE 0 END), 0) AS xusd FROM sales /* private-rail */ WHERE rail = 'aws' AND ts >= @from`);
+/** The cursor a page hands back: the last row's time and id, opaque to callers. */
+function awsSalesCursorOf(r) { return Buffer.from(`${Number(r.ts)}:${Number(r.id)}`).toString("base64url"); }
+function awsSalesCursorParse(c) {
+  if (c == null || c === "") return null;
+  const m = /^(\d{1,16}):(\d{1,16})$/.exec(Buffer.from(String(c).slice(0, 64), "base64url").toString("latin1"));
+  if (!m) throw Object.assign(new Error("cursor must be the nextCursor of an earlier page"), { statusCode: 400 });
+  return { ts: Number(m[1]), id: Number(m[2]) };
+}
+/**
+ * One page of AWS Marketplace sales, newest first: { rows: [{ at, slug,
+ * priceUsd, paymentId, internal }], limit, nextCursor (null on the last page),
+ * allTime and recent: { sales, usd, outside: { sales, usd } } (outside leaves
+ * out rows marked internal; `recent` also names its `days`) }. `limit` is
+ * 1..AWS_SALES_PAGE_MAX (default 100). Database mode waits for the first load
+ * and one fresh pull of other containers' writes, then reads the mirror, as
+ * every other reader does. Throws a 400 error on an unusable cursor or limit.
+ */
+export async function awsSalesPage({ limit = AWS_SALES_PAGE_DEFAULT, cursor = null, days = 30, now = Date.now() } = {}) {
+  const lim = limit == null || limit === "" ? AWS_SALES_PAGE_DEFAULT : Number(limit);
+  if (!Number.isInteger(lim) || lim < 1 || lim > AWS_SALES_PAGE_MAX) throw Object.assign(new Error(`limit must be a whole number from 1 to ${AWS_SALES_PAGE_MAX}`), { statusCode: 400 });
+  const after = awsSalesCursorParse(cursor);
+  if (USE_PG) { try { await readyP(); await puller.fresh(); } catch { /* the database is unreachable: answer from the mirror */ } }
+  const found = selectAwsSalesPage.all({ cts: after ? after.ts : null, cid: after ? after.id : null, lim: lim + 1 });
+  const rows = found.slice(0, lim);
+  const money = (v) => +(Number(v) || 0).toFixed(6);
+  const totals = (from) => {
+    const t = selectAwsSalesTotals.get({ from });
+    return { sales: Number(t.n) || 0, usd: money(t.usd), outside: { sales: Number(t.xn) || 0, usd: money(t.xusd) } };
+  };
+  const d = Number.isFinite(Number(days)) && Number(days) > 0 ? Number(days) : 30;
+  return {
+    rows: rows.map((r) => ({ at: new Date(Number(r.ts)).toISOString(), slug: r.slug, priceUsd: Number(r.price_usd) || 0, paymentId: r.tx ?? null, internal: Number(r.internal) === 1 })),
+    limit: lim,
+    nextCursor: found.length > lim ? awsSalesCursorOf(rows[rows.length - 1]) : null,
+    allTime: totals(0),
+    recent: { days: d, ...totals(Number(now) - d * 86_400_000) },
+  };
+}
+
 // Our own card-side sales booked as outside sales before their key or email
 // was listed (src/own-sales.js), marked internal by the operator (POST
 // /__operator/sales/mark-own). Credits rows (calls and pack loads) are matched
@@ -2829,6 +2876,28 @@ export function gatewayBatchedPayments() {
       if (!r.internal) { out.externalCount += n; out.externalUsd += usd; }
     }
   } catch { /* an unreadable ledger reads as no batched sales */ }
+  out.usd = +out.usd.toFixed(6); out.externalUsd = +out.externalUsd.toFixed(6);
+  return out;
+}
+
+// AWS Marketplace sales (src/aws-marketplace-gate.js): paid on the buyer's AWS
+// bill, booked on the private rail "aws" with no payer and the payment id as
+// the tx. No chain carries them, so the revenue ledger's chain scan never sees
+// one: the /revenue headline adds them from here, once each. Aggregates only
+// (a count and dollars, ours and others' apart); no row leaves this reader.
+const qAwsMarketplace = db.prepare(`
+  SELECT internal, COUNT(*) AS n, SUM(price_usd) AS usd FROM sales /* private-rail */
+  WHERE rail = 'aws' AND ${ONCE_SQL} GROUP BY internal`);
+/** { count, usd, externalCount, externalUsd } of every AWS Marketplace sale; zeros on an unreadable ledger. */
+export function awsMarketplaceSales() {
+  const out = { count: 0, usd: 0, externalCount: 0, externalUsd: 0 };
+  try {
+    for (const r of qAwsMarketplace.all()) {
+      const n = Number(r.n) || 0, usd = Number(r.usd) || 0;
+      out.count += n; out.usd += usd;
+      if (!r.internal) { out.externalCount += n; out.externalUsd += usd; }
+    }
+  } catch { /* an unreadable ledger reads as no AWS sales */ }
   out.usd = +out.usd.toFixed(6); out.externalUsd = +out.externalUsd.toFixed(6);
   return out;
 }
