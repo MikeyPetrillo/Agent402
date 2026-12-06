@@ -880,8 +880,8 @@ export const ENRICH_TOOLS = [
       input: { owner: "expressjs", repo: "express" },
       inputSchema: {
         properties: {
-          owner: { type: "string", maxLength: 39, description: "Repository owner (user or org) on github.com." },
-          repo: { type: "string", maxLength: 128, description: "Repository name." },
+          owner: { type: "string", maxLength: 39, description: "User or org." },
+          repo: { type: "string", maxLength: 128, description: "Repo name." },
         },
         required: ["owner", "repo"],
       },

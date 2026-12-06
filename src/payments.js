@@ -1220,6 +1220,15 @@ export function fitChallenge(slim, description, declare, max = CHALLENGE_VARIABL
     if (fit >= tail.length + 1 + ATTRIBUTION_MIN_LEAD) { d = bazaarCapDescription(d, fit); trimmed.push("description-lead"); }
   }
   toPointer();
+  // The input cuts above were made to room the sample output held. Once it is
+  // the pointer that room is back, so the listing is fitted again from the
+  // route's full input and description with the pointer in place: the input
+  // gives way only as far as the pointer still needs (as for a sample that
+  // was over the size cap from the start), never further.
+  if (trimmed.includes("output-example") && slim?.output && !isExamplePointer(slim.output.example)) {
+    const again = fitChallenge({ ...slim, output: b.output }, description, declare, max, { keepListing, descriptionFirst });
+    return { ...again, trimmed: [...again.trimmed, "output-example"] };
+  }
   // The cuts above are made before the sample output gives way, and the fixed
   // cut to CHALLENGE_SHORT_DESCRIPTION_MAX can take far more than the overage:
   // a cut description takes back, from its full text, all the room the
@@ -1537,8 +1546,9 @@ export function bazaarTagsFor(item) {
  *  /api/find) is untouched. scripts/test-bazaar-descriptions.js pins every
  *  key to a real slug and the cap. */
 export const BAZAAR_DESCRIPTIONS = Object.freeze({
-  // Short so the 402 keeps the sample output (with its unavailable list) inside the byte budget.
-  "github-repo": "A public GitHub repository's default branch, last commit time, license, keywords and version, from the Software Heritage archive. Use it to vet a dependency's license or activity.",
+  // Short so the 402 keeps the sample output (with its unavailable list) and the
+  // input field descriptions inside the byte budget.
+  "github-repo": "A GitHub repo's default branch, last commit, license, keywords and version (Software Heritage). Use it to vet a dependency.",
   // The catalog text's lead is cut to fit the four-source data credit, which
   // left the listing without the score and the ranking it sells.
   "weather-risk-brief": `Ranked 7-day weather risk for up to 50 sites in one call: each site gets a 0-100 risk score from frost, heat, gust, heavy rain, snow and air-quality checks. Use it to triage many sites at once. ${ATTRIBUTIONS["open-meteo-copernicus-geonames"]}`,

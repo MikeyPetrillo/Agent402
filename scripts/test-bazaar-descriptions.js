@@ -329,8 +329,22 @@ ok(bazaarCapDescription("Series data. ?id=GDPC1&units=pc1. This product is not e
     const df = fitChallenge(enumBlock, long, declare, noOut + long.length, { descriptionFirst: true });
     ok(df.trimmed.join() === "input-descriptions-short,input-descriptions,output-example" && df.description === long && JSON.stringify(df.slim.inputSchema.properties.model.enum) === '["a","b"]' && isExamplePointer(df.slim.output.example),
       `budget: descriptionFirst gives the sample output up before the input enum and the description (got ${df.trimmed.join()})`);
-    const plain = fitChallenge(enumBlock, long, declare, noOut + long.length);
-    ok(plain.trimmed.includes("input-types-only") || plain.trimmed.includes("description"), "budget: without descriptionFirst the same block cuts the input or the description first");
+    // Without descriptionFirst, a budget the bare input meets beside the real
+    // sample keeps the sample and loses the enum; descriptionFirst gives the
+    // sample up instead.
+    const bareReal = JSON.stringify(declare({ ...enumBlock, inputSchema: { properties: { model: { type: "string" } } } })).length + long.length;
+    const plain = fitChallenge(enumBlock, long, declare, bareReal);
+    ok(plain.trimmed.includes("input-types-bare") && !isExamplePointer(plain.slim.output.example) && plain.slim.inputSchema.properties.model.enum === undefined, `budget: without descriptionFirst the input's bounds go before the sample output (got ${plain.trimmed.join()})`);
+    const dfBare = fitChallenge(enumBlock, long, declare, bareReal, { descriptionFirst: true });
+    ok(isExamplePointer(dfBare.slim.output.example) && JSON.stringify(dfBare.slim.inputSchema.properties.model.enum) === '["a","b"]', `budget: with descriptionFirst the same budget keeps the enum and points the sample (got ${dfBare.trimmed.join()})`);
+    // Once the sample output is the pointer anyway, the input is fitted again
+    // to the room the pointer leaves: it keeps every detail that fits.
+    const refit = fitChallenge(enumBlock, long, declare, noOut + long.length);
+    ok(isExamplePointer(refit.slim.output.example) && refit.trimmed.join() === "input-descriptions-short,input-descriptions,output-example" && JSON.stringify(refit.slim.inputSchema.properties.model.enum) === '["a","b"]' && refit.description === long && refit.bytes <= noOut + long.length,
+      `budget: a sample that became the pointer gives the input back the room it held (got ${refit.trimmed.join()})`);
+    const short1 = JSON.stringify(declare({ ...enumBlock, inputSchema: { properties: { model: { type: "string", enum: ["a", "b"], description: "z".repeat(INPUT_DESCRIPTION_SHORT) } } }, output: { type: "json", example: { truncated: true, note: "full example in /openapi.json" } } })).length + long.length;
+    const refitShort = fitChallenge(enumBlock, long, declare, short1);
+    ok(isExamplePointer(refitShort.slim.output.example) && refitShort.trimmed.join() === "input-descriptions-short,output-example" && refitShort.slim.inputSchema.properties.model.description.length > 0, `budget: and keeps the input descriptions cut short when those fit (got ${refitShort.trimmed.join()})`);
     const roomyDf = fitChallenge(enumBlock, long, declare, 1_000_000, { descriptionFirst: true });
     ok(roomyDf.trimmed.length === 0 && roomyDf.slim.output.example === block.output.example, "budget: descriptionFirst under the budget keeps the real sample output");
   }
