@@ -109,8 +109,11 @@ export function ageSecondsOf(body, now = Date.now()) {
 
 // Paid tools that reach the network but read no outside source for their
 // answer: they act on the caller's own input (an upload) or on this server's
-// own records, so a read time would claim a read that never happened.
+// own records, so a read time would claim a read that never happened. A
+// registration whose later checks read a source (coin-alert) answers with
+// what it kept, read from nothing.
 export const NOT_SOURCE_READ_SLUGS = new Set([
+  "coin-alert",
   "memory-write", "memory-read", "memory-list", "memory-delete", "memory-incr", "memory-cas", "memory-grant", "memory-revoke",
   "memory-grants", "memory-log", "memory-remember", "memory-recall", "memory-forget",
   "my-usage", "receipts", "feedback", "attest", "audit-report", "testnet-fund", "onramp-link", "transfer-authorization",
