@@ -6122,7 +6122,7 @@ if (_credits) {
   // Revoke a key without spending it: whoever holds the key (its owner, or
   // anyone who found it leaked) sends it and it stops working. The same answer
   // for every key, so nothing says whether one existed. The balance stays
-  // refundable to the card that bought it from the balance page.
+  // refundable to the payment method that bought it from the balance page.
   app.post("/api/credits/revoke", express.json({ limit: "4kb" }), async (req, res) => {
     res.set("Cache-Control", "no-store");
     { const rl = creditsRevokeLimiter.check(clientIp(req)); if (rl.limited) { res.set("Retry-After", String(Math.max(1, Math.ceil(Number(rl.retryAfterSeconds) || 60)))); return res.status(429).json({ status: "rate_limited", error: "Too many requests, please slow down." }); } }
@@ -6159,7 +6159,7 @@ if (_credits) {
   mountCreditsSpend(app, { credits: _credits, salesOn: creditsHoldersServed, baseUrl: BASE_URL,
     grantsForKey: (keyId) => (_mcpOAuth && _mcpOAuth.enabled() ? _mcpOAuth.grantsForKey(keyId) : []) });
   // Refund on request (src/credits.js requestRefund): the holder presents the
-  // key and its whole unspent balance goes back to the card that bought it,
+  // key and its whole unspent balance goes back to the payment method that bought it,
   // with no fee, and the key is disabled. Served only while credits are on
   // sale (the terms that offer it show only then); otherwise the request
   // falls through as if the route did not exist.
@@ -6175,7 +6175,7 @@ if (_credits) {
     catch (e) { console.warn("[credits] refund request failed:", redactSecrets(String(e?.message || e)).slice(0, 200)); return res.status(503).json({ status: "error", error: "Could not take the refund request right now; nothing moved. Retry shortly." }); }
     if (r.status === "unknown" || r.status === "malformed") { const busy = await _credits.badKeyHeld(req.ip); _credits.noteBadKey(req.ip); if (busy) { res.set("Retry-After", String(_credits.badKeyRetryAfter(req.ip))); return res.status(429).json({ status: "rate_limited", error: "Too many requests with a credits key from this client. Try again later. Nothing moved." }); } }
     const said = {
-      refunded: `The unspent balance was refunded to the card that bought this key ($${Number(r.refundedUsd || 0).toFixed(2)}); the key is disabled.`,
+      refunded: `The unspent balance was refunded to the payment method that bought this key ($${Number(r.refundedUsd || 0).toFixed(2)}); the key is disabled.`,
       nothing_to_refund: "This key holds no unspent balance; nothing was refunded.",
       pending: `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the key is disabled, but the card refund has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand.`,
       in_flight: "A call on this key is still running; send the request again when it ends. Nothing moved.",
@@ -10148,7 +10148,7 @@ app.get("/api/pricing", (_req, res) => {
         balance: `${BASE_URL}/api/credits/balance`,
         // The terms the purchase carries (src/terms.js), as fields.
         balanceMaxUsd: creditsBalanceMaxCents() / 100, expires: false, inactiveBalance: CREDITS_INACTIVE_SENTENCE, feesUsd: 0,
-        refund: { method: "POST", url: `${BASE_URL}/api/credits/refund`, auth: "Authorization: Bearer a402_<key>", returns: "the whole unspent balance, rounded up to the cent, to the card that bought the key; the key is disabled" } }
+        refund: { method: "POST", url: `${BASE_URL}/api/credits/refund`, auth: "Authorization: Bearer a402_<key>", returns: "the whole unspent balance, rounded up to the cent, to the payment method that bought the key; the key is disabled" } }
         : { onSale: false, how: "new credits are not on sale; a key already issued keeps working: Authorization: Bearer a402_<key> on any paid route except the wallet-identity-bound ones and the routes that buy from an outside seller; the list price is held before the call and debited only on a 200", balance: `${BASE_URL}/api/credits/balance`, revoke: { method: "POST", url: `${BASE_URL}/api/credits/revoke`, auth: "Authorization: Bearer a402_<key>" } },
       humanProducts: {
         reports: Object.entries(HUMAN_PRODUCTS).map(([k, p]) => ({ product: k, label: p.label, priceUsd: p.price / 100, slug: p.slug, buy: `${BASE_URL}/reports` })),

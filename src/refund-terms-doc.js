@@ -117,7 +117,7 @@ export function refundTermsFullDocument(baseUrl = "", { freeMode = false, rails 
         debitedOnlyOnFinal200: true,
         holdReleasedOtherwise: true,
         refundOnRequest: served
-          ? { method: "POST", url: `${baseUrl}/api/credits/refund`, auth: "Authorization: Bearer a402_<key>", returns: "the whole unspent balance to the card that bought the key; the key is disabled" }
+          ? { method: "POST", url: `${baseUrl}/api/credits/refund`, auth: "Authorization: Bearer a402_<key>", returns: "the whole unspent balance to the payment method that bought the key; the key is disabled" }
           : null,
         ...(served ? {} : { note: "Credits are not on sale, so the refund-on-request route is not served; a key already issued is still debited only on a final 200." }),
       },

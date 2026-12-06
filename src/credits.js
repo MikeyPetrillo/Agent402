@@ -94,8 +94,8 @@ export const CREDITS_TAX_CODE = "txcd_00000000";
 export function creditsProductData(p, { topup = false, personal = false } = {}) {
   const usd = `$${(p.cents / 100).toFixed(0)}`;
   return topup
-    ? { name: `Agent402 credits top-up (${usd})`, description: `Added to your existing Agent402 credits balance. A prepayment for Agent402's own pay-per-call services, ${creditsUsePhrase(personal)}. Spent per request at list price; never expire; no fees; the unspent balance is refunded to the card that paid on request; not cash, not transferable. ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE }
-    : { name: `Agent402 credits - ${p.label} (${usd})`, description: `A prepayment for Agent402's own pay-per-call services, ${creditsUsePhrase(personal)}. Spent per request at list price; never expire; no fees; the unspent balance is refunded to this card on request; not cash, not transferable. ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE };
+    ? { name: `Agent402 credits top-up (${usd})`, description: `Added to your existing Agent402 credits balance. A prepayment for Agent402's own pay-per-call services, ${creditsUsePhrase(personal)}. Spent per request at list price; never expire; no fees; the unspent balance is refunded on request to the payment method that paid; not cash, not transferable. ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE }
+    : { name: `Agent402 credits - ${p.label} (${usd})`, description: `A prepayment for Agent402's own pay-per-call services, ${creditsUsePhrase(personal)}. Spent per request at list price; never expire; no fees; the unspent balance is refunded on request to the payment method that paid; not cash, not transferable. ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE };
 }
 // A key: the recognizable prefix KEY_PREFIX and 32 random bytes (base64url).
 // Keys issued before the prefix ("a402_" and 24 random bytes) keep working;
@@ -852,7 +852,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       customer_creation: "always",
       custom_fields: checkoutQuestions({ personal }),
       // The buyer sees the terms and the credit rules on the pay button's page.
-      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). Credits are ${creditsUsePhrase(personal)}, are spent only on Agent402's own services, never expire and carry no fees, and the unspent balance on the key is refunded to this card on request. ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` + (personal ? ` ${PERSONAL_USE_NOTE}` : "") } },
+      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). Credits are ${creditsUsePhrase(personal)}, are spent only on Agent402's own services, never expire and carry no fees, and the unspent balance on the key is refunded on request to the payment method that paid. ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` + (personal ? ` ${PERSONAL_USE_NOTE}` : "") } },
       ...(creditsPromoCodesOn() ? { allow_promotion_codes: true } : {}),
       metadata: { credits_pack: packKey, terms: creditsTermsVersion(), ...(email ? { credits_account: emailKeyOf(email) } : {}), ...(REVEAL_DIGEST_RE.test(String(revealDigest || "")) ? { credits_reveal: revealDigest } : {}), ...(from ? { source: from } : {}) },
       success_url: returnTo?.success || `${baseUrl}/credits/thanks?session={CHECKOUT_SESSION_ID}`,
@@ -1365,7 +1365,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     await warnedAfterIssue(paymentIntent);
     if (email) {
       sendEmail({ to: email, subject: "Your Agent402 credits key",
-        text: `Your prepaid credits are ready: $${(p.cents / 100).toFixed(2)} loaded.\n\nYour key (keep it secret, it is shown only here and on the thanks page):\n\n${key}\n\nUse it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):\ncurl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com\n\nBalance: GET ${baseUrl}/api/credits/balance with the same header.\nRefund the unspent balance to your card: POST ${baseUrl}/api/credits/refund with the same header (the key is then disabled).\nAnother key: ${baseUrl}/credits${creditsSalesEnabled() ? `\nYour balance, its history, top-ups and a new key if you lose this one: sign in with this email at ${baseUrl}/credits/account` : ""}\n\nAgent402`,
+        text: `Your prepaid credits are ready: $${(p.cents / 100).toFixed(2)} loaded.\n\nYour key (keep it secret, it is shown only here and on the thanks page):\n\n${key}\n\nUse it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):\ncurl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com\n\nBalance: GET ${baseUrl}/api/credits/balance with the same header.\nRefund the unspent balance to the payment method that paid: POST ${baseUrl}/api/credits/refund with the same header (the key is then disabled).\nAnother key: ${baseUrl}/credits${creditsSalesEnabled() ? `\nYour balance, its history, top-ups and a new key if you lose this one: sign in with this email at ${baseUrl}/credits/account` : ""}\n\nAgent402`,
         html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;color:#111315"><h2 style="font-weight:700">Your Agent402 credits key</h2><p>$${(p.cents / 100).toFixed(2)} loaded. Keep the key secret - it is shown only here and on the thanks page.</p><pre style="background:#0c0d0f;color:#e9eaec;padding:14px 16px;border-radius:4px;font-size:13px;overflow:auto">${key}</pre><p>Use it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):</p><pre style="background:#f3f4f5;padding:12px 14px;border-radius:4px;font-size:13px;overflow:auto">curl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com</pre><p style="color:#626970;font-size:13px">Balance: <code>GET ${baseUrl}/api/credits/balance</code> with the same header · Refund the unspent balance: <code>POST ${baseUrl}/api/credits/refund</code> with the same header (disables the key) · Another key at <a href="${baseUrl}/credits">${baseUrl}/credits</a></p></div>` }).catch(() => {}); // design-tokens: literal (email body)
     }
     receipt({ kind: "purchase", email, keyId, cents: paidCents, balanceMicro: rec.balanceMicro, paymentIntent, sessionId });
@@ -1494,7 +1494,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // authority only once it is saved to one (taxIdVerification below).
       customer_creation: "always",
       custom_fields: checkoutQuestions({ only: buyerUseOf(rec) }),
-      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). The top-up is added to your existing balance, is spent only on Agent402's own services, never expires and carries no fees, and the unspent balance is refunded to the card that paid on request. ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` + (personal ? ` ${PERSONAL_USE_NOTE}` : "") } },
+      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). The top-up is added to your existing balance, is spent only on Agent402's own services, never expires and carries no fees, and the unspent balance is refunded on request to the payment method that paid. ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` + (personal ? ` ${PERSONAL_USE_NOTE}` : "") } },
       ...(creditsPromoCodesOn() ? { allow_promotion_codes: true } : {}),
       metadata: { credits_pack: packKey, credits_topup: rec.keyId, credits_account: account, terms: creditsTermsVersion() },
       success_url: `${baseUrl}/credits/account?topup={CHECKOUT_SESSION_ID}`,
@@ -2194,7 +2194,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // the card refund is made; a key with a call in flight (a hold) answers
   // "in_flight" and moves nothing. The refund is the whole unspent balance,
   // rounded up to the cent and never more than the charge has left, with no
-  // fee, to the card that bought the key. Each request sends under one Stripe
+  // fee, to the payment method that bought the key. Each request sends under one Stripe
   // idempotency key, and a later send first reads the charge: a refund that
   // already landed (a lost reply, or one made by hand) is recorded, never sent
   // again. A send that fails leaves the request "failed" (owed: creditsRefunds
@@ -2401,7 +2401,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
   // ---- wind-down (src/credits-winddown.js) -------------------------------
   // What the wind-down run would do with each key, from the records as they
-  // are: `refund` (a balance to refund to its card), `pending` (a wind-down or
+  // are: `refund` (a balance to refund to the payment that loaded it), `pending` (a wind-down or
   // holder request not finished: sent again), `needs-other-method` (a
   // wind-down refund the card refused: listed, never sent again here),
   // `held` (a call in flight: the next pass), `skipped` (disabled for a
@@ -3113,7 +3113,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
   /** Disable a key presented in full, without spending it. The same answer for
    *  any key, live or not: nothing says whether the key existed. */
-  const REVOKED = { status: "received", message: "If this is a live credits key, it is now disabled and cannot be spent. Its unspent balance stays refundable to the card that bought it, from the balance page." };
+  const REVOKED = { status: "received", message: "If this is a live credits key, it is now disabled and cannot be spent. Its unspent balance stays refundable to the payment method that bought it, from the balance page." };
   async function revokeByKey(keyString) {
     if (typeof keyString === "string" && KEY_RE.test(keyString)) {
       await mutate(hashKey(keyString), (r) => {
