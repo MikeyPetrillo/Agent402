@@ -409,9 +409,19 @@ export function placePinned({ name, version }, tmp, { root = ROOT, run = spawnSy
   return { ok: true, note: `${name}@${version} put in node_modules` };
 }
 
-/** Bring origin/main up to date; false when the remote could not be read. */
+/** Bring origin/main up to date; false when the remote could not be read.
+ *  An origin that is another local checkout (a clone of a clone, as a gate's
+ *  fresh clone is) may hold a main branch of its own that was never moved: its
+ *  own origin/main is the current one, so when that is ahead it is taken. */
 export function refreshMain({ root = ROOT, run = spawnSync } = {}) {
-  return run("git", ["fetch", "--quiet", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"], { cwd: root, stdio: "ignore", timeout: 60_000 })?.status === 0;
+  const git = (args, o = {}) => run("git", args, { cwd: root, stdio: "ignore", timeout: 60_000, ...o });
+  if (git(["fetch", "--quiet", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"])?.status !== 0) return false;
+  const url = String(git(["remote", "get-url", "origin"], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" })?.stdout || "").trim();
+  if (!/^(\/|\.|file:\/\/)/.test(url)) return true; // a network remote's main is its own
+  if (git(["fetch", "--quiet", "--no-tags", "origin", "refs/remotes/origin/main"])?.status !== 0) return true; // that checkout tracks no remote main
+  const ahead = git(["merge-base", "--is-ancestor", "refs/remotes/origin/main", "FETCH_HEAD"])?.status === 0;
+  if (ahead) git(["update-ref", "refs/remotes/origin/main", "FETCH_HEAD"]);
+  return true;
 }
 
 /**

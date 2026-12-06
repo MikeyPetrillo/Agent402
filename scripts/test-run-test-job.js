@@ -301,6 +301,19 @@ ok(rewritePort("sudo dmesg | x || true\n  sudo -n ls", 1) === "sudo -n dmesg | x
     g(up, "commit", "-q", "--allow-empty", "-m", "c");
     ok(mainRefusal({ root: co, env: {} }) === null && g(co, "rev-parse", "origin/main") === g(up, "rev-parse", "main"), "a suite that compares with origin/main brings its copy up to date first");
     ok(mainRefusal({ root: up, env: {} }) === null, "a checkout with no remote compares with its own main");
+    // A clone of a clone: the middle checkout's own main branch was never moved,
+    // and its origin/main is current, so the outer copy reads the current one.
+    {
+      const mid = join(tmp, "mid"), outer = join(tmp, "outer");
+      g(tmp, "clone", "-q", up, mid);
+      g(mid, "branch", "-f", "main", g(up, "rev-parse", "main~1"));
+      g(tmp, "clone", "-q", "--no-checkout", mid, outer);
+      g(up, "commit", "-q", "--allow-empty", "-m", "d");
+      g(mid, "fetch", "-q", "origin");
+      ok(refreshMain({ root: outer }) && g(outer, "rev-parse", "origin/main") === g(up, "rev-parse", "main"), "a copy whose origin is a local checkout with a stale main branch reads that checkout's current origin/main");
+      g(mid, "update-ref", "refs/remotes/origin/main", g(up, "rev-parse", "main~3"));
+      ok(refreshMain({ root: outer }) && g(outer, "rev-parse", "origin/main") === g(mid, "rev-parse", "main"), "control: a local checkout's main branch ahead of its origin/main is the one read");
+    }
     g(co, "remote", "set-url", "origin", join(tmp, "gone"));
     ok(/stale/.test(mainRefusal({ root: co, env: {} }) || "") && mainRefusal({ root: co, env: { GITHUB_ACTIONS: "true" } }) === null, "a copy that cannot be brought up to date is refused, except on a runner's own checkout");
     ok(/mainRefusal\(\)/.test(readFileSync(new URL("./test-bazaar-listing-parity.js", import.meta.url), "utf8")), "the listing parity suite asks before it reads origin/main");
