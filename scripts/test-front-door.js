@@ -335,11 +335,11 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   // These boots load no receipt signing key, so the line carries no
   // signed-receipt clause (scripts/test-receipt-signing.js boots with one).
   {
-    const { leadSentence } = await import("../src/positioning.js");
+    const { LEAD_ACTIONS_LINE, LEAD_FRESH, leadSentence } = await import("../src/positioning.js");
     const lead = leadSentence({ mpp, receipts: false });
     const home = await (await fetch(`${B}/`)).text();
-    const lede = stripTags((home.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "", "");
-    ok(lede === lead, `${tag} GET /: the hero lede is the lead sentence for MPP ${mpp ? "on" : "off"} ("${lede}")`);
+    const lede = stripTags((home.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "", "").replace(/&#39;/g, "'");
+    ok(lede.startsWith(LEAD_ACTIONS_LINE) && lede.includes(LEAD_FRESH), `${tag} GET /: the hero lede is the approved lead (actions line and live-data sentence) for MPP ${mpp ? "on" : "off"} ("${lede.slice(0, 120)}")`);
     const init = await fetch(`${B}/mcp`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },

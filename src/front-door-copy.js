@@ -10,12 +10,14 @@
 // connector sign-in first while it is on (creditsConnectorOn: credits on sale
 // AND the sign-in switch), the card checkout while only credits are on sale,
 // and nothing while credits are off: the wallet wording then stands alone.
+import { LEAD_WHAT, LEAD_FRESH } from "./positioning.js";
 import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
 
 /** Sentence 1: what Agent402 lets an AI do. */
-export const LEAD_ACT = "Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time.";
+// The approved lead lives in src/positioning.js; this module re-exports it.
+export const LEAD_ACT = LEAD_WHAT;
 /** Sentence 2: how an answer is read. */
-export const LEAD_FRESH = "Live data is read from the source when you ask, with the time it was read, not a cached search snippet.";
+export { LEAD_FRESH };
 
 /** Sentence 3: how a call is paid. The card only while credits are on sale;
  *  the wires follow the MPP switch where a surface reads it. */

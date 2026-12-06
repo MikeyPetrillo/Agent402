@@ -119,7 +119,8 @@ ok((read("mcp/index.js").match(/positioning: `[^`]*Agentic Finance[^`]*MPP/g) ||
 // <title>, OpenAPI title, serverInfo/package/manifest description or the homepage hero.
 {
   const home = read("src/ledger-home.js");
-  ok(/const title = `Agent402: /.test(home) && !/const title = `[^`]*AIFI/.test(home), "homepage <title> leads with the brand word Agent402 (the entity Google must tie to this domain) and carries no AIFI acronym");
+  const { LEAD_TITLE } = await import("../src/positioning.js");
+  ok(/const title = LEAD_TITLE;/.test(home) && LEAD_TITLE.startsWith("Agent402: ") && !/AIFI/.test(LEAD_TITLE), "homepage <title> leads with the brand word Agent402 (the entity Google must tie to this domain) and carries no AIFI acronym");
   ok(!/<h1[^>]*>[^<]*Agentic Finance/.test(home), "homepage hero H1 is not the category name");
   ok(/title: "Agent402\.tools",/.test(read("src/pages.js")), "openapi.json title is the plain product name Agent402.tools");
   // The front door's lead (src/front-door-copy.js, its card sentence on its switch) opens it, then the first call and the lead sentence.
