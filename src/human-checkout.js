@@ -91,6 +91,7 @@ import { cleanSaleSource } from "./sale-source.js";
 import { createWithConsent, REPORT_REFUND_LINE, FOLLOWUPS_FIELD, START_NOW_FIELD, followupsOptedOut, startNowAgreed, consentRecordOf } from "./checkout-consent.js";
 import { REPORT_MODEL_NOTE, reportIsModelWritten } from "./report-disclosure.js";
 import { checkoutTaxFields, lineTaxFields, productTaxFields } from "./checkout-tax.js";
+import { paymentProcessing } from "./checkout-processing.js";
 
 // ---- Public reports -------------------------------------------------------
 // A buyer may make a delivered report public: it gets a second, unguessable
@@ -1241,8 +1242,12 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
 
   // Idempotent, generate-once, refund-on-failure. Returns a status object the
   // page polls. NEVER generates without a verified-paid Stripe session.
-  async function fulfill(sessionId) {
+  // `fresh`: the payment webhook's call (checkout.session.completed or
+  // async_payment_succeeded): nothing remembered about the session (an
+  // "unpaid" answer, a kept or running read) stands in for reading it again.
+  async function fulfill(sessionId, { fresh = false } = {}) {
     if (typeof sessionId !== "string" || !SESSION_RE.test(sessionId)) return { status: "invalid" };
+    if (fresh) { negative.delete(sessionId); sessionRead.delete(sessionId); sessionReading.delete(sessionId); }
     const cached = USE_PG ? null : mem.get(sessionId);
     if (cached) return cached.status === "error" ? retryOwedRefund(sessionId, cached) : cached;
     if (inFlight.has(sessionId)) return { status: "generating" };
@@ -1307,6 +1312,9 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
     const session = got.session;
     // "no_payment_required" is a 100%-off promotion code the operator created
     // in the dashboard: fulfil it (the operator chose that) but book $0.
+    // A delayed payment still processing is not unpaid, and is never cached
+    // as unpaid: its async_payment_succeeded event fulfills it (src/checkout-processing.js).
+    if (paymentProcessing(session)) return { status: "processing" };
     if (!session || (session.payment_status !== "paid" && session.payment_status !== "no_payment_required")) return negSet(sessionId, "unpaid");
     if (session.mode && session.mode !== "payment") return { status: "invalid" };
     // Not a report purchase (a credits pack, or any session whose metadata

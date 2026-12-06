@@ -4153,7 +4153,7 @@ try {
     // claim-guarded, so a later /r/ visit polls the same job). _credits and
     // _humanCheckout are wired below.
     onPaymentSession: (session) => (session?.metadata?.credits_pack && _credits ? _credits.claim(session.id)
-      : session?.metadata?.product && _humanCheckout ? _humanCheckout.fulfill(session.id) : null),
+      : session?.metadata?.product && _humanCheckout ? _humanCheckout.fulfill(session.id, { fresh: true }) : null),
     // A refunded or disputed pack payment: the refunded amount leaves the key's
     // balance; the key is disabled once the payment is fully reversed.
     onChargeReversed: (paymentIntent, type, reversal) => (_credits ? _credits.disableByPaymentIntent(paymentIntent, type === "charge.dispute.created" ? "disputed" : "refunded", reversal) : null),

@@ -254,6 +254,26 @@ delete process.env.CREDITS_PERSONAL_US;
   W.__resetRuntimeBlockedWallets();
   S.__resetSanctionsScreenForTests();
 }
+// A delayed payment still processing (the checkout completed, the payment has
+// not landed): the claim answers processing and issues nothing; once the
+// payment lands the same claim issues the key. An open unpaid session is unpaid.
+{
+  session("cs_proc", { charge: crypto("0x00000000000000000000000000000000000000d1"), email: "proc@x.com" });
+  Object.assign(sessions.cs_proc, { status: "complete", payment_status: "unpaid" });
+  const keysBefore = (await cr.balanceRecords()).length;
+  const p1 = await cr.claim("cs_proc");
+  ok(p1.status === "processing" && (await cr.balanceRecords()).length === keysBefore, `a completed checkout whose payment is processing answers processing and issues nothing (${p1.status})`);
+  sessions.cs_proc.payment_status = "paid";
+  const p2 = await cr.claim("cs_proc");
+  ok(p2.status === "minted", `the same claim issues the key once the payment lands (${p2.status})`);
+  session("cs_open", { email: "open@x.com" });
+  Object.assign(sessions.cs_open, { status: "open", payment_status: "unpaid" });
+  ok((await cr.claim("cs_open")).status === "unpaid", "control: an open session with no payment made reads unpaid");
+  const { readFileSync: rf } = await import("node:fs");
+  const thanks = rf(new URL("../assets/js/credits-thanks.js", import.meta.url), "utf8");
+  const procLine = thanks.split("\n").find((l) => /s\.status === "processing"/.test(l)) || "";
+  ok(/Payment processing/.test(procLine) && /setTimeout\(claim, \d+\)/.test(procLine) && !/Start over/.test(procLine), "the credits thanks page shows Payment processing and checks again");
+}
 // A stablecoin purchase bought at a discount: the refund is capped at what was paid.
 const cd = await cr.claim(session("cs_cd", { total: CENTS / 2, promo: "promo_HALF", charge: crypto("0x00000000000000000000000000000000000000cd"), email: "cd@x.com" }));
 await cr.requestRefund(cd.key);

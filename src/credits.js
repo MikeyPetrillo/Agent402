@@ -66,6 +66,7 @@ import { creditListedForReport, forgetUnclaimedReportWord } from "./refund-dorma
 import { creditCentsOf, paidShareOf, cashValueMicroOf } from "./credits-paid-share.js";
 import { screenAddresses } from "./sanctions-screen.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
+import { paymentProcessing } from "./checkout-processing.js";
 
 // A hold whose buyer left before the first byte is decided when the response
 // ends; one that nothing ends within this long is released (call-time read,
@@ -1262,6 +1263,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // A session a promotion code took the whole price of completes with no
     // payment (no_payment_required); only one whose total is 0 is read so.
     const free = Boolean(p) && session?.payment_status === "no_payment_required" && paidCentsOf(session, p.cents) === 0;
+    // A delayed payment still processing: its async_payment_succeeded event issues the key.
+    if (paymentProcessing(session)) return { status: "processing" };
     if (!session || session.mode !== "payment" || (session.payment_status !== "paid" && !free)) return { status: "unpaid" };
     if (!p) return { status: "invalid" };
     const email = session.customer_details?.email || session.customer_email || null;

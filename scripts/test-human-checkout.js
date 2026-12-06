@@ -700,7 +700,7 @@ ok(hc.peek("cs_old") == null && !existsSync(join(DIR, "cs_old.json")) && readFil
   if (prevSecret === undefined) delete process.env.STRIPE_WEBHOOK_SECRET; else process.env.STRIPE_WEBHOOK_SECRET = prevSecret;
   try { rmSync(subsStore); } catch { /* ignore */ }
   const serverSrc = serverSource();
-  ok(/onPaymentSession: \(session\) => \([\s\S]{0,200}session\?\.metadata\?\.product && _humanCheckout \? _humanCheckout\.fulfill\(session\.id\)/.test(serverSrc),
+  ok(/onPaymentSession: \(session\) => \([\s\S]{0,200}session\?\.metadata\?\.product && _humanCheckout \? _humanCheckout\.fulfill\(session\.id(, \{ fresh: true \})?\)/.test(serverSrc),
     "server.js wires the webhook's payment-session hook to the report store's fulfill");
   // The dispute-closed hook hands every outcome to the credits store, which
   // lifts a key only on a win and takes a lost payment off the balance
@@ -712,6 +712,55 @@ ok(hc.peek("cs_old") == null && !existsSync(join(DIR, "cs_old.json")) && readFil
   // Offline here, so a run without Postgres checks it too.
   const serverCode = serverSrc.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
   ok(/^\s*_humanCheckout\.start\(\);/m.test(serverCode), "src/server.js starts the owed card refund read-back (_humanCheckout.start())");
+}
+
+// --- a delayed payment (bank debit, stablecoin): the checkout completes with
+// the payment still processing, then checkout.session.async_payment_succeeded
+// arrives seconds later. The first answer is "processing" (never cached as
+// unpaid), the page keeps polling, and the success event generates the
+// report at once, through the same wiring server.js uses ({ fresh: true }).
+{
+  const { createStripeSubscriptions } = await import("../src/stripe-subscriptions.js");
+  sessions.cs_async = { id: "cs_async", object: "checkout.session", mode: "payment", status: "complete", payment_status: "unpaid", payment_intent: "pi_async", customer_details: { email: "async@example.com" }, metadata: { product: "dossier", input: "AMD" } };
+  const hookStripe = { ...stripe, webhooks: { constructEvent: (body, sig, secret) => { if (sig !== "goodsig" || secret !== "whsec_test") throw new Error("bad signature"); return JSON.parse(body.toString()); } } };
+  const subsStore = join(ROOT, "subscriptions-async.json");
+  const serverSrc = serverSource();
+  const wired = /_humanCheckout\.fulfill\(session\.id, \{ fresh: true \}\)/.test(serverSrc);
+  ok(wired, "server.js hands the webhook's payment session to fulfill with fresh: true");
+  const subs = createStripeSubscriptions({ stripe: hookStripe, baseUrl: "https://agent402.tools", storePath: subsStore,
+    onPaymentSession: (session) => (session?.metadata?.product && hc ? hc.fulfill(session.id, wired ? { fresh: true } : {}) : null) });
+  const prevSecret = process.env.STRIPE_WEBHOOK_SECRET;
+  process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
+  const before = genCalls;
+  const send = (id, type) => subs.handleWebhook(Buffer.from(JSON.stringify({ id, type, created: 1, data: { object: { ...sessions.cs_async } } })), "goodsig");
+  const first = await send("evt_async_1", "checkout.session.completed");
+  const poll1 = await hc.fulfill("cs_async");
+  ok(first.received === true && poll1.status === "processing" && genCalls === before, `a completed checkout whose payment is processing answers processing, not unpaid, and generates nothing (${poll1.status})`);
+  sessions.cs_async.payment_status = "paid";
+  clock += 3000; // inside the 10 s an "unpaid" answer would have been kept
+  const second = await send("evt_async_2", "checkout.session.async_payment_succeeded");
+  const done = await settle("cs_async", 5_000).catch(() => hc.peek("cs_async"));
+  ok(second.received === true && done?.status === "done" && genCalls === before + 1, `the async_payment_succeeded event generates the report at once, never swallowed by a kept answer (${done?.status}, generated ${genCalls - before})`);
+  // An "unpaid" answer a poll left in the 10 s cache never swallows the
+  // webhook: the webhook's call reads the session again (fresh: true).
+  sessions.cs_async2 = { id: "cs_async2", object: "checkout.session", mode: "payment", payment_status: "unpaid", payment_intent: "pi_async2", customer_details: { email: "async2@example.com" }, metadata: { product: "dossier", input: "INTC" } };
+  ok((await hc.fulfill("cs_async2")).status === "unpaid", "a poll of a session not yet paid reads unpaid (and keeps that answer briefly)");
+  sessions.cs_async2.payment_status = "paid";
+  clock += 2000;
+  const before2 = genCalls;
+  await subs.handleWebhook(Buffer.from(JSON.stringify({ id: "evt_async2", type: "checkout.session.async_payment_succeeded", created: 1, data: { object: { ...sessions.cs_async2 } } })), "goodsig");
+  const done2 = await settle("cs_async2", 5_000).catch(() => hc.peek("cs_async2"));
+  ok(done2?.status === "done" && genCalls === before2 + 1, `the payment webhook reads the session again over a kept unpaid answer and generates the report (${done2?.status})`);
+  // Control: an open, unpaid session (no payment made) still reads unpaid.
+  sessions.cs_open = { id: "cs_open", mode: "payment", status: "open", payment_status: "unpaid", metadata: { product: "dossier", input: "AMD" } };
+  ok((await hc.fulfill("cs_open")).status === "unpaid", "control: a session with no payment made still reads unpaid");
+  // The /r/ page: "processing" says so and keeps polling (render answers
+  // false), never the unpaid "Start over".
+  const view = readFileSync(new URL("../assets/js/report-view.js", import.meta.url), "utf8");
+  const procLine = view.split("\n").find((l) => /s\.status === "processing"/.test(l)) || "";
+  ok(/Payment processing/.test(procLine) && /return false;/.test(procLine) && !/Start over/.test(procLine), "the report page shows Payment processing and keeps polling");
+  if (prevSecret === undefined) delete process.env.STRIPE_WEBHOOK_SECRET; else process.env.STRIPE_WEBHOOK_SECRET = prevSecret;
+  try { rmSync(subsStore); } catch { /* ignore */ }
 }
 
 // --- failure breaker: after three failed reports from one address, the next paid session is refunded with NO generation attempt
