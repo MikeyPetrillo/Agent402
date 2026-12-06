@@ -158,7 +158,7 @@ export function privacyPage(baseUrl) {
 <section>
 <div class="pv-eyebrow">$ GET /privacy</div>
 <h1 class="pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-05.</p>
+<p class="pv-updated">Agent402 (agent402.tools) - last updated 2026-12-06.</p>
 <!--lg-top-->
 </section>
 
@@ -615,8 +615,9 @@ address the request came from, the list entry, the number of attempts within a d
 hourly count of refusals made before a payment was verified, or that name an address other than the verified payer${geoBlockOn ? ", and of refusals by location past the per-caller and hourly bounds" : ""} (no address is kept with it${geoBlockOn ? "; a count of refusals by location keeps the country or region code" : ""}), are
 kept privately for ten years, as US sanctions rules require. A record of each payment we refuse on a paid
 route (the day, the first and last time, the tool, the payment rail and network, the refusal's reason code,
-the HTTP status, the price quoted, how many times it repeated that day, and the paying wallet only when its
-payment verified on that request; no IP address, request body or signature) is kept privately for
+the HTTP status, the price quoted, how many times it repeated that day, for a payment header we could not read
+a one-word description of its format and a band for its length (never the header or any part of it), and the
+paying wallet only when its payment verified on that request; no IP address, request body or signature) is kept privately for
 ${PAYMENT_REFUSAL_RETENTION_DAYS} days, so we can tell why a payment did not go through after our logs expire. A route-and-execute call's record (the payer's wallet address or credits key id, the outcome and the seller host) is kept privately for ${routerCallKeepDays()} days. The consent a card checkout records (that you accepted
 the terms, asked us to start at once and, for a monitor, agreed to the automatic renewal at the price shown, with the
 time and the checkout session id) is kept with the purchase or subscription record for as long as that record is kept. A feedback verdict and its reason are kept with the sale they rate${awsOn ? `; an AWS payment that bought no answer is kept ${AWS_UNANSWERED_KEEP_DAYS} days` : ""}.
