@@ -566,11 +566,6 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
     ok(String(about.paidAccess || "").startsWith(`${card} From a wallet: every tool`), "prod: server.describe paidAccess names the card path before the wallet");
     const payInfo = await describeOf(B, "payment.info");
     ok(Object.keys(payInfo)[0] === "payByCard" && payInfo.payByCard === card, "prod: payment.info opens with the card path, the connector sign-in first");
-    const listRes = await fetch(`${B}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) });
-    const listText = await listRes.text();
-    const list = (listRes.headers.get("content-type") || "").startsWith("text/event-stream") ? JSON.parse(listText.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("")) : JSON.parse(listText);
-    const payTool = (list.result?.tools || []).find((t) => t.name === "payment.info");
-    ok(String(payTool?.description || "").includes(`No wallet? Pay by card: connect ${BASE_URL}/mcp/credits`), "prod: the payment.info tool description names the card sign-in");
     const init = await fetch(`${B}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "front-door-test", version: "0" } } }) });
     const it = await init.text();
     const ir = (init.headers.get("content-type") || "").startsWith("text/event-stream") ? JSON.parse(it.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("")) : JSON.parse(it);

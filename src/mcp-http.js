@@ -966,7 +966,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         title: "Payment and wallet setup",
         annotations: { title: "Payment and wallet setup", ...SAFE },
         description:
-          signedIn ? `How paying for Agent402 tools works: this app is signed in to this account's credits, which pay for paid tools under a daily cap. Balance and caps: ${baseUrl}/credits/account.` : `How paying for Agent402 tools works. This connector holds no wallet: ${freeCount} pure-CPU tools run free through proof-of-work, and the rest settle in USDC over x402${payMpp ? " or MPP" : ""}${inCallWires ? ` (payable here, in the call, over ${inCallWires})` : ""}.${creditsConnectorOn() ? ` No wallet? Pay by card: connect ${baseUrl}${CREDITS_CONNECTOR_PATH} and sign in with your email.` : ""} Covers wallet setup, per-call and session spend caps, the payment rails, and checking a wallet's balance. Returns { connector, freeTier, pay, spendControls, balanceAndHistory }.`,
+          signedIn ? `How paying for Agent402 tools works: this app is signed in to this account's credits, which pay for paid tools under a daily cap. Balance and caps: ${baseUrl}/credits/account.` : `How paying for Agent402 tools works. This connector holds no wallet: ${freeCount} pure-CPU tools run free through proof-of-work, and the rest settle in USDC over x402${payMpp ? " or MPP" : ""}${inCallWires ? ` (payable here, in the call, over ${inCallWires})` : ""}. Covers wallet setup, per-call and session spend caps, the payment rails, and checking a wallet's balance. Returns { connector, freeTier, pay, spendControls, balanceAndHistory }.`,
         inputSchema: { type: "object", properties: {} },
         outputSchema: META_OUTPUT_SCHEMAS["payment.info"],
       },
