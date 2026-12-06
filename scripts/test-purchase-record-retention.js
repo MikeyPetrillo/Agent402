@@ -241,6 +241,28 @@ try {
     const a = await deps.creditKeys({ apply: true }), b = await deps.cardReports({ apply: true });
     ok(calls.length === 1 && a.reduced === 1 && b.skipped === "store off", "the stores are read when the pass runs (a store that is off is skipped)");
   }
+
+  // ---- what the public text says about these records matches the code -----------------------
+  {
+    const { CHANGELOG_ENTRIES } = await import("../src/changelog.js");
+    const items = CHANGELOG_ENTRIES.flatMap((e) => e.items || []).join("\n");
+    const md = readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+    for (const [where, t] of [["src/changelog.js", items], ["CHANGELOG.md", md]]) {
+      // A key's record keeps the email itself (receipts, sign-in, the unclaimed-property report).
+      ok(!/stored email and card values are keyed hashes/.test(t) && /card values and lookup keys are keyed hashes; the email is kept for receipts, sign-in and unclaimed-property reports/.test(t), `${where}: the retention line says the email is kept, and what for`);
+      // The least-location checkout collects a billing country, never an address.
+      ok(!/identified by a US billing address/.test(t) && /identified by a US billing country/.test(t), `${where}: personal use names a US billing country, not an address`);
+      ok(!/with any sales tax, VAT or GST included/.test(t), `${where}: the personal-use-everywhere line names only the tax Stripe calculates where we are registered`);
+    }
+    const { PERSONAL_ALL_NOTE } = await import("../src/credits-sales.js");
+    ok(/Stripe calculates where we are registered/.test(PERSONAL_ALL_NOTE) && !/that applies where you are/.test(PERSONAL_ALL_NOTE), "the personal-use-everywhere note is scoped to where we are registered");
+    // /privacy: what the email itself is kept for, and the remitted record's hold.
+    const { privacyPage } = await import("../src/privacy.js");
+    const { pageText } = await import("./lib/html-text.js");
+    const pv = pageText(privacyPage("https://agent402.tools")).replace(/\s+/g, " ");
+    ok(!/the email itself is kept only to send/.test(pv) && /reported to North Carolina's unclaimed property program where the law requires it, as the owner's detail in that report and remittance/.test(pv), "/privacy: the email is the owner's detail in an unclaimed-property report and remittance");
+    ok(/the record is neither reduced nor deleted sooner than five years after that report/.test(pv), "/privacy: a remitted record is neither reduced nor deleted for five years after the report");
+  }
 } finally {
   rmSync(ROOT, { recursive: true, force: true });
 }
