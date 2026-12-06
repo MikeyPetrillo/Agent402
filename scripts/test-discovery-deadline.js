@@ -93,7 +93,13 @@ ok(/process\.env\.FREE_MODE === "true" && process\.env\.DISCOVERY_TEST_HANG_QUER
 ok(gate.indexOf("discoveryInFlight.live()") > 0 && gate.indexOf("discoveryInFlight.live()") < gate.indexOf("computeFn("), "admission reads the live count (entries younger than the deadline), before the compute");
 ok(gate.indexOf("raceDeadline(pending, DISCOVERY_COMPUTE_DEADLINE_MS)") > 0, "the compute is awaited under the deadline");
 ok(gate.indexOf("releaseSlot()") > gate.indexOf("raceDeadline(pending") && gate.indexOf("releaseSlot()") < gate.indexOf("if (pastDeadline)"), "the slot is released before the deadline answer is written");
-ok(gate.indexOf("cacheSet(cacheKey") > gate.indexOf("if (pastDeadline)"), "nothing is cached on the deadline path");
+{
+  // Every cache write (cacheSet or cacheSetAnswer, src/cache.js) comes after
+  // the deadline branch has returned.
+  const writes = [...gate.matchAll(/cacheSet(?:Answer)?\(cacheKey\b/g)].map((m) => m.index);
+  const deadline = gate.indexOf("if (pastDeadline)");
+  ok(writes.length > 0 && deadline > 0 && writes.every((i) => i > deadline), "nothing is cached on the deadline path");
+}
 
 // --- 5. booted server
 const TOKEN = "discovery-deadline-operator-token-0123456789";

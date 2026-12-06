@@ -18,7 +18,10 @@ const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
 // --- 3. placement, from source
 const src = serverSource();
 const body = src.slice(src.indexOf("async function serveCachedDiscovery("), src.indexOf('app.get("/api/find"'));
-ok(body.indexOf("cacheGet(cacheKey)") > 0 && body.indexOf("discoveryComputeLimiter.check(") > body.indexOf("cacheGet(cacheKey)"), "the compute limiter runs after the cache lookup, so a cache hit never counts");
+// The lookup is cacheGet or cacheGetAnswer (src/cache.js: the body with its
+// read time); the limiter follows the first one, whichever it is.
+const lookup = body.search(/cacheGet(?:Answer)?\(cacheKey\b/);
+ok(lookup > 0 && body.indexOf("discoveryComputeLimiter.check(") > lookup, "the compute limiter runs after the cache lookup, so a cache hit never counts");
 ok(body.indexOf("discoveryComputeLimiter.check(") < body.indexOf("computeFn("), "...and before the compute");
 
 // --- 4. memo
