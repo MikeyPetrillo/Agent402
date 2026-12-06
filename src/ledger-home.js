@@ -32,6 +32,7 @@ import { powCostPhrase } from "./pow.js";
 import { METERED_WIRES, meteredQuoteSentence, flatTiersLine } from "./metered-lead.js";
 import { SUPPORT_LINE, NEW_HERE_HREF, NEW_HERE_LABEL, LEAD_H1, LEAD_TITLE, LEAD_ACTIONS_LINE, LEAD_ACTION_LINKS, LEAD_FRESH, leadForSurface, PAY_BY_CARD_DOOR, PAY_FROM_WALLET_DOOR, FOLD_MARKER } from "./positioning.js";
 import { receiptsServed } from "./receipt-signing.js";
+import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 // PRICES IN COPY ARE DERIVED, NEVER TYPED.
 //
 // These chips were hardcoded and went stale at the 2026-08-23 repricing: the
@@ -192,7 +193,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
           </div>` : "";
   const walletDoorHtml = `<div class="hm-card hm-paydoor" id="hm-pay-wallet">
             <h2 class="hm-paydoor-h">${esc(PAY_FROM_WALLET_DOOR)}</h2>
-            <p>Your agent pays each call from its own wallet over ${mpp ? "x402 or MPP" : "x402"}, with no API key. An x402 payment settles after a successful answer.</p>
+            <p>Your agent pays each call from its own wallet over ${mpp ? "x402 or MPP" : "x402"}, with no API key. An x402 payment settles after a successful answer.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""}</p>
             <div class="hm-paydoor-act"><a class="btn ${lead.card ? "btn-secondary" : "btn-primary"}" href="/start">Add to your agent</a></div>
           </div>`;
   const viaPow = Number(served.viaProofOfWork) || 0;

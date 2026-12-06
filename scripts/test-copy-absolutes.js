@@ -1279,7 +1279,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   // Served copy outside COPY_SURFACES' names: the /tools ledger, the discovery
   // manifest, the 202 job message, the MCP task notices and /what-is-mpp.
   const EXTRA = new Set(["src/settlement-footnote.js", "src/refund-terms.js", "src/refund-terms-doc.js", "src/conformance.js", "src/mcp-http.js", "mcp/index.js", "src/agentcore-page.js",
-    "src/ledger-catalog.js", "src/discovery.js", "src/async-jobs.js", "src/mcp-tasks.js", "src/what-is-mpp.js",
+    "src/ledger-catalog.js", "src/ledger-home.js", "src/discovery.js", "src/async-jobs.js", "src/mcp-tasks.js", "src/what-is-mpp.js",
     // The job advice a slow route's 402, description and sync-window refusals carry.
     "src/slow-routes.js", "src/evm-validity.js", "src/cdn-sync-window.js", "src/slow-sync-window.js"]);
   // A per-route sentence carries it through settleFirstClause(def): the

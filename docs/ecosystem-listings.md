@@ -15,9 +15,9 @@ catalog without that check.
   Tempo and card, and proof of work for the pure-CPU tools, on one server. An
   x402 payment settles after a successful answer, a hang-up before the answer
   can be forgiven, and a charged failure is booked and repaid against the chain
-  record. A crawled index of outside x402 sellers feeds a router that buys from
-  the proven ones. Open source and self-hostable, with a pay-per-crawl
-  tollbooth for sites and a buyer SDK.
+  record. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded. A crawled index of outside x402 sellers feeds a router
+  that buys from the proven ones. Open source and self-hostable, with a
+  pay-per-crawl tollbooth for sites and a buyer SDK.
 - **Catalog:** 500+ ready tools on the same rails, including multi-tool skill packs:
   headless browser, PDFs, OCR, SEC filings, macro and on-chain data, computed
   market answers, durable wallet-keyed memory, 150+ pure-CPU utilities.
