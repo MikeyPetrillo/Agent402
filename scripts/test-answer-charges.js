@@ -82,6 +82,27 @@ kept(markUntrusted(charged({ a: 1 })), "markUntrusted");
 kept(await withNextCall(async () => charged({ a: 1 }), { slug: "n" })({}), "withNextCall");
 kept(await withHouseStyle(async () => charged({ title: "A title", body: "x" }))({}), "withHouseStyle");
 {
+  // The read-time stamp (src/read-time.js) returns a copy when it adds
+  // `fetchedAt` or `cached`; that copy keeps the figures.
+  const { withReadTime, noteSourceRead } = await import("../src/read-time.js");
+  const src = charged({ a: 1 });
+  const out = await withReadTime(async () => src)({});
+  ok(out !== src && typeof out.fetchedAt === "string", "withReadTime stamps a copy");
+  kept(out, "withReadTime (fetchedAt added)");
+  const old = await withReadTime(async () => { noteSourceRead(Date.now() - 60_000); return charged({ a: 1 }); })({});
+  ok(old.cached === true, "withReadTime marks an earlier read cached");
+  kept(old, "withReadTime (fetchedAt moved back, cached added)");
+}
+{
+  // The answer contract returns the inner answer or throws (no copy).
+  const { withPaidAnswerContract } = await import("../src/paid-answer-contract.js");
+  const def = { slug: "weather-current" };
+  const src = charged({ lat: 1, lon: 2, current: { t: 1 } });
+  const out = await withPaidAnswerContract(def, async () => src, { enabled: () => true })({}, { headers: {} });
+  ok(out === src, "withPaidAnswerContract returns the inner answer itself");
+  kept(out, "withPaidAnswerContract (contract met)");
+}
+{
   const { labelHlStaleness, withHlFreshness } = await import("../src/tools/hyperliquid-shared.js");
   ok(typeof labelHlStaleness === "function" && typeof withHlFreshness === "function", "the hyperliquid staleness label is read below (source)");
 }
@@ -147,7 +168,7 @@ const WRAPPERS = {
   "src/tools/provenance.js": 1, "src/tools/solana-intel-kit.js": 1, "src/tools/x-data-kit.js": 1, "src/tools/crawl-kit.js": 1, // markUntrusted, keeps
   "src/tools/coingecko-rate.js": 1,  // cgScoped: returns the inner answer
   "src/upstream-deadline.js": 1,     // underBudget: returns the inner answer
-  "src/server.js": 6,                // the media and browser worker binders (return the inner answer), house style, next call (keep, above), caller-input errors and cap count (return the inner answer)
+  "src/server.js": 9,                // the media and browser worker binders (return the inner answer), house style, next call (keep, above), caller-input errors and cap count (return the inner answer), read time on the catalog and on the bespoke route handlers (keep, above), answer contract (returns the inner answer, above)
   "src/tools/html-kit.js": 1,        // the HTML worker binder: a worker's answer, no charge figures
   "src/tools/hyperliquid-shared.js": 1, // staleness label, keeps (source read below)
 };
