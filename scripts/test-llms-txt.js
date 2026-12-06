@@ -78,6 +78,16 @@ try {
     ok(at("**Start with** a live page (`/api/render`") > 0 && at("a live page") < at("market data (`/api/perp-funding`") && at("market data") < at("barcodes (`/api/barcode-decode`)"), "the featured tools lead with a live page, then market data, then barcodes");
     ok(NOT_FEATURED.every((x) => !summary.includes(x)), `the summary features neither ${NOT_FEATURED.join(" nor ")}`);
   }
+  // While the lead offers card, a featured tool credits cannot pay (one that
+  // buys from an outside seller with our wallet) is not featured after it;
+  // with card off it stays (control).
+  {
+    const { leadCapabilities } = await import("../src/seo.js");
+    const cat = { "GET /api/render": { slug: "render" }, "POST /api/seller-payability": { slug: "seller-payability", spendsOwnWallet: true } };
+    const withCard = leadCapabilities(cat, { cards: true }), noCard = leadCapabilities(cat, { cards: false });
+    ok(!withCard.includes("seller-payability") && withCard.includes("/api/render"), `with card offered, the featured list leaves out a tool credits cannot pay (${withCard.slice(0, 120)})`);
+    ok(noCard.includes("/api/seller-payability"), "control: with card off, the seller check is featured");
+  }
 
   // Tool count claim must match the live catalog. We get the live count from
   // /api/pricing (same source-of-truth /openapi.json + capabilities.tools use)

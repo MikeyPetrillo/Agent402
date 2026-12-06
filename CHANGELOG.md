@@ -49,9 +49,9 @@ Surfaces:
 
 ### 2026-12-06 (Our own test purchases)
 Site:
-- Sales paid from our own credits keys or card checkouts are booked as our own
-  traffic, so revenue figures count only outside buyers; the revenue page
-  reads "card and credits payments".
+- Sales paid from credits keys or card checkouts the operator lists as its own
+  are booked as internal from then on, and revenue figures leave them out; the
+  revenue page reads "card and credits payments".
 Surfaces:
 - `GET /api/spend-statement` takes its wallet proof in
   `X-Agent402-Statement-Wallet` and `X-Agent402-Statement-Proof`, and

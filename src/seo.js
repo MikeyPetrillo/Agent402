@@ -55,6 +55,7 @@ import { returningWalletSentence } from "./returning-wallet.js";
 import { upstreamKeyLine, upstreamKeyBrief, upstreamKeyAnyTool } from "./upstream-key.js";
 import { slowRouteMarker } from "./slow-routes.js";
 import { creditsSalesEnabled, creditsKeyQualifier, noSignupSentence } from "./credits-sales.js";
+import { paysThirdParty } from "./third-party-routes.js";
 import { fromPriceLabel } from "./quoted-from.js";
 import { frontDoorMarkdown, AGENTS_MD_PATH, LATE_SETTLE_EXCEPTION, UNCONFIRMED_RECEIPT_EXCEPTION } from "./front-door.js";
 import { connectorPayShort, connectorWires } from "./connector-pay.js";
@@ -579,10 +580,13 @@ function chainClauses() {
 // (src/front-door-copy.js FEATURED_TOOLS: a live page, live market data, a
 // barcode, an image, a voice clip, a thumbnail and a seller check), then the
 // rest of the catalog. Each route is read from the catalog and a tool it does
-// not list is left out; a model-backed tool says so.
-export function leadCapabilities(catalog) {
+// not list is left out; a model-backed tool says so. While the lead offers
+// card (`cards`: credits on sale), a tool credits cannot pay (one that buys
+// from an outside seller with our wallet, src/third-party-routes.js) is not
+// featured right after it.
+export function leadCapabilities(catalog, { cards = creditsSalesEnabled() } = {}) {
   const routes = new Map();
-  for (const [key, def] of Object.entries(catalog || {})) if (def && typeof def.slug === "string" && !routes.has(def.slug)) routes.set(def.slug, { path: key.split(" ")[1], modelBacked: def.modelBacked === true });
+  for (const [key, def] of Object.entries(catalog || {})) if (def && typeof def.slug === "string" && !routes.has(def.slug) && !(cards && paysThirdParty(def))) routes.set(def.slug, { path: key.split(" ")[1], modelBacked: def.modelBacked === true });
   const parts = FEATURED_TOOLS.map(([label, slugs]) => [label, slugs.filter((s) => routes.has(s))]).filter(([, slugs]) => slugs.length)
     .map(([label, slugs]) => `${label} (${slugs.map((s) => `\`${routes.get(s).path}\``).join(", ")}${slugs.some((s) => routes.get(s).modelBacked) ? ", model-backed" : ""})`);
   const rest = "the rest via `/api/find`: deterministic utilities, metered model tiers and report products (model-backed)";

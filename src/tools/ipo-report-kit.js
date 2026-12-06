@@ -12,6 +12,7 @@
 import { bad } from "./llm-gateway-kit.js";
 import { EDGAR_TOOLS, edgarGetJson } from "./edgar-kit.js";
 import { neutralizeQuoteMarkers } from "../report-grounding.js";
+import { noteSourceRead } from "../read-time.js";
 
 export const IPO_TIERS = { "ipo-report": { price: "$0.05", maxDays: 90, limit: 200 } };
 const MAX_KEYWORD = 60;
@@ -67,11 +68,15 @@ export function classifyFromSubmissions(sub, filedDate) {
 async function readSubmissions(cik) {
   const key = String(cik).padStart(10, "0");
   const hit = classifyCache.get(key);
-  if (hit && Date.now() - hit.at < CLASSIFY_TTL_MS) return hit.sub;
+  // A kept filer index is part of the answer: its read time is the answer's
+  // when it is the oldest (src/read-time.js).
+  if (hit && Date.now() - hit.at < CLASSIFY_TTL_MS) { if (hit.sub) noteSourceRead(hit.at); return hit.sub; }
   let sub = null;
   try { sub = await edgarGetJson(`https://data.sec.gov/submissions/CIK${key}.json`); } catch { sub = null; }
   if (classifyCache.size > 2000) classifyCache.clear();
-  classifyCache.set(key, { at: Date.now(), sub });
+  const at = Date.now();
+  classifyCache.set(key, { at, sub });
+  if (sub) noteSourceRead(at);
   return sub;
 }
 async function classifyRows(rows) {

@@ -47,7 +47,7 @@ import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private
 import { join, basename } from "node:path";
 import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { sendEmail } from "./email.js";
-import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, purchaseChecks, PURCHASE_REFUSED, CREDITS_INACTIVE_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, PERSONAL_USE_NOTE, PERSONAL_US_ONLY, creditsPromoCodesOn } from "./credits-sales.js";
+import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, purchaseChecks, PURCHASE_REFUSED, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, PERSONAL_USE_NOTE, PERSONAL_US_ONLY, creditsPromoCodesOn } from "./credits-sales.js";
 import { shared } from "./shared-limits.js";
 import { creditsGuards } from "./credits-guards.js";
 import { limiterKey } from "./rate-limit.js";
@@ -63,6 +63,10 @@ import { runGoogleCloudOnly } from "./google-cloud-only.js";
 import { salePathOf } from "./sale-path.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { creditListedForReport, forgetUnclaimedReportWord } from "./refund-dormancy.js";
+import { creditCentsOf, paidShareOf, cashValueMicroOf } from "./credits-paid-share.js";
+import { screenAddresses } from "./sanctions-screen.js";
+import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
+import { paymentProcessing } from "./checkout-processing.js";
 
 // A hold whose buyer left before the first byte is decided when the response
 // ends; one that nothing ends within this long is released (call-time read,
@@ -94,8 +98,8 @@ export const CREDITS_TAX_CODE = "txcd_00000000";
 export function creditsProductData(p, { topup = false, personal = false } = {}) {
   const usd = `$${(p.cents / 100).toFixed(0)}`;
   return topup
-    ? { name: `Agent402 credits top-up (${usd})`, description: `Added to your existing Agent402 credits balance. A prepayment for Agent402's own pay-per-call services, ${creditsUsePhrase(personal)}. Spent per request at list price; never expire; no fees; the unspent balance is refunded on request to the payment method that paid; not cash, not transferable. ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE }
-    : { name: `Agent402 credits - ${p.label} (${usd})`, description: `A prepayment for Agent402's own pay-per-call services, ${creditsUsePhrase(personal)}. Spent per request at list price; never expire; no fees; the unspent balance is refunded on request to the payment method that paid; not cash, not transferable. ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE };
+    ? { name: `Agent402 credits top-up (${usd})`, description: `Added to your existing Agent402 credits balance. A prepayment for Agent402's own pay-per-call services, ${creditsUsePhrase(personal)}. Spent per request at list price; never expire; no fees; the unspent balance is refunded on request to the payment method that paid; not cash, not transferable. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE }
+    : { name: `Agent402 credits - ${p.label} (${usd})`, description: `A prepayment for Agent402's own pay-per-call services, ${creditsUsePhrase(personal)}. Spent per request at list price; never expire; no fees; the unspent balance is refunded on request to the payment method that paid; not cash, not transferable. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE };
 }
 // A key: the recognizable prefix KEY_PREFIX and 32 random bytes (base64url).
 // Keys issued before the prefix ("a402_" and 24 random bytes) keep working;
@@ -136,7 +140,8 @@ export { creditsDailyMaxCents };
 // "refused-topup" is a top-up whose balance can no longer take it (refunded,
 // disabled, replaced, or not the signed-in buyer's).
 // "refused-review" is a purchase a purchase check refused (src/credits-sales.js
-// purchaseChecks, a flagged payment); its answer never names the check.
+// purchaseChecks, a flagged payment, a stablecoin payment from a wallet the
+// sanctions screen or the wallet blocklist refuses); its answer never names the check.
 // "refused-personal" is a personal-use purchase not made with a US billing address and a card issued in the US.
 const REFUSAL_KINDS = { personal: "refused-personal", limit: "refused", taxId: "refused-taxid", refunded: "refused-refunded", cap: "refused-cap", topup: "refused-topup", review: "refused-review" };
 // WHAT A KEY WAS BOUGHT FOR: the buyer's answer at checkout, kept on the key.
@@ -255,21 +260,12 @@ export const promoCodeOf = (session) => {
   const v = d ? (typeof d.promotion_code === "string" ? d.promotion_code : d.promotion_code?.id) : null;
   return typeof v === "string" && /^promo_[A-Za-z0-9]{1,64}$/.test(v) ? v : null;
 };
-/** The credits (cents) one payment loaded. */
-export const creditCentsOf = (pay) => Number(pay?.creditCents ?? pay?.cents) || 0;
+export { creditCentsOf, paidShareOf };
 /** The credits (micro-USD) a money amount (cents) of one payment stands for: the amount itself unless the payment was discounted. */
 export const creditMicroForMoney = (pay, moneyCents) => {
   if (pay?.creditCents == null) return Math.round(Number(moneyCents) * 10_000) || 0;
   const c = Number(pay.cents) || 0;
   return c > 0 ? Math.round((Number(moneyCents) * 10_000 * creditCentsOf(pay)) / c) : 0;
-};
-/** The share of a key's credits that was paid for (null: all of it, no discounted payment). A debit's sale is booked at that share. */
-export const paidShareOf = (rec) => {
-  const pays = Array.isArray(rec?.payments) ? rec.payments : [];
-  if (!pays.some((p) => p && p.creditCents != null)) return null;
-  const credit = pays.reduce((a, p) => a + creditCentsOf(p), 0);
-  const paid = pays.reduce((a, p) => a + (Number(p.cents) || 0), 0);
-  return credit > 0 ? Math.min(1, paid / credit) : null;
 };
 /** What a debit of `taken` micro-USD on this key books as a sale. */
 export const bookedMicroOf = (rec, taken) => {
@@ -284,6 +280,13 @@ const walletOfCharge = (details) => {
   if (typeof a !== "string" || !a || a.length > 128) return null;
   return /^0x[0-9a-fA-F]{40}$/.test(a) ? a.toLowerCase() : a;
 };
+// Whether the wallet a stablecoin payment came from is one we refuse on every
+// other rail: on the U.S. sanctions list we screen against
+// (src/sanctions-screen.js) or blocked by this server (WALLET_BLOCKLIST and
+// the runtime list, src/wallet-blocklist-extra.js). Read from the raw address
+// at the claim and never stored; a list not yet loaded is no hit.
+export const walletRefused = (wallet) => typeof wallet === "string" && wallet !== ""
+  && (screenAddresses([wallet]).reason === "listed" || blockedWalletAmong([wallet]) != null);
 
 // ONE NORMALIZED EMAIL. The email a balance is found by is normalized once,
 // here (trimmed, NFC, lowercased by JS), stored on the key's record as
@@ -852,7 +855,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       customer_creation: "always",
       custom_fields: checkoutQuestions({ personal }),
       // The buyer sees the terms and the credit rules on the pay button's page.
-      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). Credits are ${creditsUsePhrase(personal)}, are spent only on Agent402's own services, never expire and carry no fees, and the unspent balance on the key is refunded on request to the payment method that paid. ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` + (personal ? ` ${PERSONAL_USE_NOTE}` : "") } },
+      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). Credits are ${creditsUsePhrase(personal)}, are spent only on Agent402's own services, never expire and carry no fees, and the unspent balance on the key is refunded on request to the payment method that paid. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` + (personal ? ` ${PERSONAL_USE_NOTE}` : "") } },
       ...(creditsPromoCodesOn() ? { allow_promotion_codes: true } : {}),
       metadata: { credits_pack: packKey, terms: creditsTermsVersion(), ...(email ? { credits_account: emailKeyOf(email) } : {}), ...(REVEAL_DIGEST_RE.test(String(revealDigest || "")) ? { credits_reveal: revealDigest } : {}), ...(from ? { source: from } : {}) },
       success_url: returnTo?.success || `${baseUrl}/credits/thanks?session={CHECKOUT_SESSION_ID}`,
@@ -890,12 +893,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // the email and the Stripe customer are what its checks match.
   async function buyerOf(session, paymentIntent, { nothingPaid = false } = {}) {
     const email = emailKeyOf(session.customer_details?.email || session.customer_email);
-    let cardFingerprint = null, cardCountry = nothingPaid && !paymentIntent ? "" : null, refundedCents = 0, flagged = false;
+    let cardFingerprint = null, cardCountry = nothingPaid && !paymentIntent ? "" : null, refundedCents = 0, flagged = false, walletBlocked = false;
     if (paymentIntent && stripe.paymentIntents?.retrieve) {
       try {
         const pi = await stripe.paymentIntents.retrieve(paymentIntent, { expand: ["latest_charge"] });
         const wallet = walletOfCharge(pi?.latest_charge?.payment_method_details);
         cardFingerprint = pi?.latest_charge?.payment_method_details?.card?.fingerprint || (wallet ? `wallet_${tagOf("wallet", wallet)}` : null);
+        walletBlocked = walletRefused(wallet);
         // Where the card was issued ("" when the payment names none; null = unread).
         const paidWith = pi?.latest_charge?.payment_method_details;
         if (pi?.latest_charge) cardCountry = String(paidWith?.card?.country || paidWith?.link?.country || "").toUpperCase();
@@ -904,7 +908,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       } catch { /* the email still matches */ }
     }
     const customer = typeof session.customer === "string" ? session.customer : session.customer?.id || null;
-    return { email, cardFingerprint, cardCountry, customer, refundedCents, flagged };
+    return { email, cardFingerprint, cardCountry, customer, refundedCents, flagged, walletBlocked };
   }
   // Credits this buyer was issued in the 24 hours before `at`, in cents.
   // A key minted for `sessionId` itself never counts against that session.
@@ -1259,6 +1263,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // A session a promotion code took the whole price of completes with no
     // payment (no_payment_required); only one whose total is 0 is read so.
     const free = Boolean(p) && session?.payment_status === "no_payment_required" && paidCentsOf(session, p.cents) === 0;
+    // A delayed payment still processing: its async_payment_succeeded event issues the key.
+    if (paymentProcessing(session)) return { status: "processing" };
     if (!session || session.mode !== "payment" || (session.payment_status !== "paid" && !free)) return { status: "unpaid" };
     if (!p) return { status: "invalid" };
     const email = session.customer_details?.email || session.customer_email || null;
@@ -1288,6 +1294,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const wholeRefunded = paidCents > 0 && buyer.refundedCents >= paidCents;
     const refuse = (prefix, why) => refuseAndRefund(sessionId, paymentIntent, prefix, why, null, { nothingPaid });
     if (!wholeRefunded && await warnedPayment(paymentIntent)) return refuse(REFUSAL_KINDS.review, "fraud_warning");
+    // A stablecoin payment from a wallet we refuse on every rail issues nothing and is refunded.
+    if (!wholeRefunded && buyer.walletBlocked) return refuse(REFUSAL_KINDS.review, "wallet_screen");
     // Nothing about VAT refuses a purchase: with no VAT number the credits are
     // a consumer sale (VAT inside the price); with one the authority has not
     // confirmed, a consumer sale relabeled reverse charge once it is.
@@ -1365,8 +1373,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     await warnedAfterIssue(paymentIntent);
     if (email) {
       sendEmail({ to: email, subject: "Your Agent402 credits key",
-        text: `Your prepaid credits are ready: $${(p.cents / 100).toFixed(2)} loaded.\n\nYour key (keep it secret, it is shown only here and on the thanks page):\n\n${key}\n\nUse it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):\ncurl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com\n\nBalance: GET ${baseUrl}/api/credits/balance with the same header.\nRefund the unspent balance to the payment method that paid: POST ${baseUrl}/api/credits/refund with the same header (the key is then disabled).\nAnother key: ${baseUrl}/credits${creditsSalesEnabled() ? `\nYour balance, its history, top-ups and a new key if you lose this one: sign in with this email at ${baseUrl}/credits/account` : ""}\n\nAgent402`,
-        html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;color:#111315"><h2 style="font-weight:700">Your Agent402 credits key</h2><p>$${(p.cents / 100).toFixed(2)} loaded. Keep the key secret - it is shown only here and on the thanks page.</p><pre style="background:#0c0d0f;color:#e9eaec;padding:14px 16px;border-radius:4px;font-size:13px;overflow:auto">${key}</pre><p>Use it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):</p><pre style="background:#f3f4f5;padding:12px 14px;border-radius:4px;font-size:13px;overflow:auto">curl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com</pre><p style="color:#626970;font-size:13px">Balance: <code>GET ${baseUrl}/api/credits/balance</code> with the same header · Refund the unspent balance: <code>POST ${baseUrl}/api/credits/refund</code> with the same header (disables the key) · Another key at <a href="${baseUrl}/credits">${baseUrl}/credits</a></p></div>` }).catch(() => {}); // design-tokens: literal (email body)
+        text: `Your prepaid credits are ready: $${(p.cents / 100).toFixed(2)} loaded.\n\nYour key (keep it secret, it is shown only here and on the thanks page):\n\n${key}\n\nUse it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):\ncurl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com\n\nBalance: GET ${baseUrl}/api/credits/balance with the same header.\nRefund the unspent balance to the payment method that paid: POST ${baseUrl}/api/credits/refund with the same header (the key is then disabled). ${PROMO_REFUND_SENTENCE}\nAnother key: ${baseUrl}/credits${creditsSalesEnabled() ? `\nYour balance, its history, top-ups and a new key if you lose this one: sign in with this email at ${baseUrl}/credits/account` : ""}\n\nAgent402`,
+        html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;color:#111315"><h2 style="font-weight:700">Your Agent402 credits key</h2><p>$${(p.cents / 100).toFixed(2)} loaded. Keep the key secret - it is shown only here and on the thanks page.</p><pre style="background:#0c0d0f;color:#e9eaec;padding:14px 16px;border-radius:4px;font-size:13px;overflow:auto">${key}</pre><p>Use it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):</p><pre style="background:#f3f4f5;padding:12px 14px;border-radius:4px;font-size:13px;overflow:auto">curl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com</pre><p style="color:#626970;font-size:13px">Balance: <code>GET ${baseUrl}/api/credits/balance</code> with the same header · Refund the unspent balance: <code>POST ${baseUrl}/api/credits/refund</code> with the same header (disables the key). ${PROMO_REFUND_SENTENCE} · Another key at <a href="${baseUrl}/credits">${baseUrl}/credits</a></p></div>` }).catch(() => {}); // design-tokens: literal (email body)
     }
     receipt({ kind: "purchase", email, keyId, cents: paidCents, balanceMicro: rec.balanceMicro, paymentIntent, sessionId });
     log(`[credits] minted key ${keyId} ($${(p.cents / 100).toFixed(2)}) for session ${sessionId}`);
@@ -1408,6 +1416,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const wholeRefunded = paidCents > 0 && buyer.refundedCents >= paidCents;
     const refuse = (prefix, why) => refuseAndRefund(sessionId, paymentIntent, prefix, why, null, { nothingPaid });
     if (!wholeRefunded && await warnedPayment(paymentIntent)) return refuse(REFUSAL_KINDS.review, "fraud_warning");
+    // A stablecoin payment from a wallet we refuse on every rail issues nothing and is refunded.
+    if (!wholeRefunded && buyer.walletBlocked) return refuse(REFUSAL_KINDS.review, "wallet_screen");
     // Nothing about VAT refuses a purchase: with no VAT number the credits are
     // a consumer sale (VAT inside the price); with one the authority has not
     // confirmed, a consumer sale relabeled reverse charge once it is.
@@ -1494,7 +1504,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       // authority only once it is saved to one (taxIdVerification below).
       customer_creation: "always",
       custom_fields: checkoutQuestions({ only: buyerUseOf(rec) }),
-      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). The top-up is added to your existing balance, is spent only on Agent402's own services, never expires and carries no fees, and the unspent balance is refunded on request to the payment method that paid. ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` + (personal ? ` ${PERSONAL_USE_NOTE}` : "") } },
+      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). The top-up is added to your existing balance, is spent only on Agent402's own services, never expires and carries no fees, and the unspent balance is refunded on request to the payment method that paid. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` + (personal ? ` ${PERSONAL_USE_NOTE}` : "") } },
       ...(creditsPromoCodesOn() ? { allow_promotion_codes: true } : {}),
       metadata: { credits_pack: packKey, credits_topup: rec.keyId, credits_account: account, terms: creditsTermsVersion() },
       success_url: `${baseUrl}/credits/account?topup={CHECKOUT_SESSION_ID}`,
@@ -1802,10 +1812,14 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const out = await mutate(hits[0].hash, (rec) => {
       if (!rec || rec.keyId !== keyId) return { result: { status: "not_found" } };
       if ((Number(rec.heldMicro) || 0) > 0 || !creditListedForReport(rec, at)) return { result: { status: "not_listed" } };
-      const amount = Number(rec.balanceMicro) || 0;
+      // Only the paid share of the balance is owed to the state (credits
+      // loaded free under a promotion code have no cash value); the whole
+      // balance leaves the key.
+      const balance = Number(rec.balanceMicro) || 0;
+      const amount = cashValueMicroOf(rec);
       rec.balanceMicro = 0;
-      rec.remitted = [...(Array.isArray(rec.remitted) ? rec.remitted : []), { reference: ref, note: why, micro: amount, at: new Date(at).toISOString() }];
-      note(rec, { k: "remitted", m: amount });
+      rec.remitted = [...(Array.isArray(rec.remitted) ? rec.remitted : []), { reference: ref, note: why, micro: amount, ...(amount !== balance ? { creditMicro: balance } : {}), at: new Date(at).toISOString() }];
+      note(rec, { k: "remitted", m: balance });
       if (dormantRead) dormantRead = null;
       return { rec, result: { status: "remitted", keyId, amountUsd: microToUsd(amount) } };
     });

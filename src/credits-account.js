@@ -46,7 +46,7 @@ import { SKIP_UPDATE } from "./json-document.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { escapeHtml, headerText } from "./email-text.js";
 import { creditsGuards } from "./credits-guards.js";
-import { CREDITS_INACTIVE_SENTENCE, personalUseOffered, PERSONAL_USE_NOTE } from "./credits-sales.js";
+import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, PERSONAL_USE_NOTE } from "./credits-sales.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { CREDITS_CLOSED } from "./wind-down.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
@@ -129,7 +129,7 @@ export function buildReceiptEmail({ kind, amountUsd, balanceUsd, keyId, at, paym
     ...(ref ? [["Payment reference", `...${ref}`]] : []),
     ...(termsVersion ? [["Terms accepted", `version ${termsVersion}`]] : []),
   ];
-  const terms = `Credits are spent only on Agent402's own services, at list price, and only when a call succeeds. They never expire, carry no fees, and the unspent balance is refunded on request to the payment method that paid. ${CREDITS_INACTIVE_SENTENCE}`;
+  const terms = `Credits are spent only on Agent402's own services, at list price, and only when a call succeeds. They never expire, carry no fees, and the unspent balance is refunded on request to the payment method that paid. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE}`;
   // design-tokens: literal-start (email HTML)
   const table = `<table style="border-collapse:collapse;font-size:14px;color:#3A3F45">${rows.map(([k, v]) => `<tr><td style="padding:4px 16px 4px 0;color:#626970">${escapeHtml(k)}</td><td style="padding:4px 0">${escapeHtml(v)}</td></tr>`).join("")}</table>`;
   // design-tokens: literal-end

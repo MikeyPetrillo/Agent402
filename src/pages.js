@@ -1476,6 +1476,8 @@ export function openapiSpec(baseUrl, catalog) {
         { name: "limit", in: "query", required: false, schema: { type: "string", pattern: "^[0-9]{1,6}$" }, description: "Rows per page (wallet statement)." },
         { name: "cursor", in: "query", required: false, schema: { type: "string", maxLength: 256 }, description: "The nextCursor of the previous page (wallet statement)." },
         { name: "format", in: "query", required: false, schema: { type: "string", enum: ["json", "csv"] }, description: "json (default) or csv (wallet statement only)." },
+        { name: STATEMENT_WALLET_HEADER, in: "header", required: false, schema: { type: "string", pattern: "^0x[0-9a-fA-F]{40}$" }, description: `The EVM wallet the statement is for, sent with ${STATEMENT_PROOF_HEADER} (a wallet statement).` },
+        { name: STATEMENT_PROOF_HEADER, in: "header", required: false, schema: { type: "string", pattern: "^[0-9]{9,11}\\.0x[0-9a-fA-F]{130}$" }, description: `<unix seconds>.<signature>: the wallet's personal_sign signature over the statement message, sent with ${STATEMENT_WALLET_HEADER}.` },
       ],
       responses: {
         200: {

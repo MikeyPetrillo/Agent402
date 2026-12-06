@@ -37,6 +37,7 @@ import { assertPublicUrl } from "./fetch-guard.js";
 // edgar-kit imports this module too; edgarUserAgent is a hoisted function
 // and is only called inside a request, so the cycle is safe.
 import { edgarUserAgent } from "./edgar-kit.js";
+import { noteSourceRead } from "../read-time.js";
 
 export const DATASETS_INDEX_URL = "https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets";
 export const DATASETS_README_URL = "https://www.sec.gov/files/form_13f_readme.pdf";
@@ -290,6 +291,8 @@ export async function dataSetsIndex({ limit } = {}) {
   const lim = limit == null || limit === "" ? 60 : Number(limit);
   if (!Number.isInteger(lim) || lim < 1 || lim > 200) throw bad('"limit" must be an integer from 1 to 200');
   const rows = await listDataSets();
+  // The listing's read time, kept or fresh, is the answer's (src/read-time.js).
+  noteSourceRead(indexCache.at);
   return {
     total: rows.length,
     count: Math.min(rows.length, lim),

@@ -465,6 +465,8 @@
     if (s.status === "done") return renderDone(s);
     if (s.status === "error") { app.innerHTML = '<div class="status"><h2>Something went wrong</h2><p>' + esc(s.error || "We couldn't complete this report.") + '</p><p><a href="/reports">Try another report</a></p></div>'; return true; }
     if (s.status === "unpaid") { app.innerHTML = '<div class="status"><h2>Payment not completed</h2><p>This report hasn\'t been paid for yet. <a href="/reports">Start over</a></p></div>'; return true; }
+    // A delayed payment still processing: say so and keep polling (never "start over").
+    if (s.status === "processing") { if (!document.getElementById("rv-processing")) app.innerHTML = '<div class="status" id="rv-processing"><h2>Payment processing</h2><p>Your payment is still processing. This page checks again on its own and shows the report once the payment lands; you can also come back to this link later.</p></div>'; return false; }
     if (s.status === "not_found" || s.status === "invalid") { app.innerHTML = notFound(); return true; }
     return false; // generating -> keep polling
   }

@@ -120,6 +120,10 @@ export const NOT_SOURCE_READ_SLUGS = new Set([
   "sql-guard", "action-gate", "captcha-verify", "browser-session",
   "pdf-merge", "pdf-rotate", "pdf-extract-pages", "images-to-pdf", "audio-convert", "audio-normalize", "media-info",
   "image-crop", "image-exif", "image-dominant-color", "image-ocr", "pdf-info", "pdf-to-markdown",
+  // Paid reads of this server's own records (the sales ledger, the seller
+  // index and leaderboard, the demand board, our reputation measurements):
+  // wallet-only to be charged for, not because they read a source.
+  "bestsellers", "seller-reputation", "x402-trending", "demand-radar", "seller-dossier",
 ]);
 
 // Model-backed tools whose answer is built from a live read of a source the
@@ -150,7 +154,7 @@ export const READ_TIME_OUTPUT_FIELDS = Object.freeze({
 
 /** `optional` without the read-time fields this module added (the same
  *  objects): the 402's listing leaves them to /openapi.json, as it does the
- *  answer-only licence and credit fields, so they never take room from the
+ *  answer-only license and credit fields, so they never take room from the
  *  listing's description or its sample (src/payments.js). */
 export function withoutReadTimeOutput(optional) {
   if (!optional || typeof optional !== "object" || Array.isArray(optional)) return optional;

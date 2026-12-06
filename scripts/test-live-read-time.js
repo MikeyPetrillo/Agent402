@@ -44,6 +44,8 @@ const LIVE_DATA = [
 ];
 // Deterministic tools: no source, so no read time.
 const DETERMINISTIC = ["uuid", "unit-convert", "hash"];
+// Paid reads of this server's own records: wallet-only, but no source read.
+const OWN_RECORDS = ["bestsellers", "seller-reputation", "x402-trending", "demand-radar", "seller-dossier"];
 
 // ---- 1. the helper ----------------------------------------------------------------
 {
@@ -143,6 +145,63 @@ const DETERMINISTIC = ["uuid", "unit-convert", "hash"];
   }
 }
 
+// ---- 3b. more kits that keep data: the SEC 13F listing and the suggest prefixes ----
+{
+  const realFetch = globalThis.fetch;
+  let reads = 0;
+  const listing = `<table><tbody><tr><td><a href="/files/structureddata/data/form-13f-data-sets/2013q2_form13f.zip" download>2013 Q2 13F</a></td><td>ZIP</td><td>1.87 MB</td></tr></tbody></table>`;
+  globalThis.fetch = async (input) => {
+    const url = String(input?.url ?? input);
+    reads++;
+    if (url.startsWith("https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets")) return new Response(listing, { status: 200, headers: { "content-type": "text/html" } });
+    if (url.startsWith("https://en.wikipedia.org/w/api.php")) return new Response(JSON.stringify(["agent4", ["Agent 47", "Agent 44"]]), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response("{}", { status: 404 });
+  };
+  const keptKeepsReadTime = async (label, call) => {
+    const first = await call();
+    const r1 = reads;
+    await waitUntil(() => Date.now() > Date.parse(first.fetchedAt) + 1, { deadlineMs: 5_000, stepMs: 2 });
+    const second = await call();
+    ok(reads === r1, `${label}'s second call answers from its kept read (no new read)`);
+    ok(typeof first.fetchedAt === "string" && !("cached" in first), `${label} answers a fresh read with its read time and no cached mark (${first.fetchedAt})`);
+    ok(second.fetchedAt === first.fetchedAt && second.cached === true,
+      `${label} from kept data keeps the original read time and says cached: true (${first.fetchedAt} / ${second.fetchedAt} ${second.cached})`);
+  };
+  try {
+    const sec = await import("../src/tools/edgar-13f-datasets.js");
+    sec._resetIndexCache();
+    const { EDGAR_TOOLS } = await import("../src/tools/edgar-kit.js");
+    const idx = withReadTime(EDGAR_TOOLS.find((t) => t.slug === "edgar-13f-datasets").handler);
+    await keptKeepsReadTime("edgar-13f-datasets", () => idx({ limit: 1 }));
+    sec._resetIndexCache();
+
+    const sug = await import("../src/tools/wikipedia-suggest.js");
+    sug._clearSuggestCacheForTest();
+    const { SEARCH_TOOLS } = await import("../src/tools/search.js");
+    const suggest = withReadTime(SEARCH_TOOLS.find((t) => t.slug === "search-suggest").handler);
+    await keptKeepsReadTime("search-suggest", () => suggest({ q: "agent4", count: 2 }));
+    sug._clearSuggestCacheForTest();
+
+    // perp-funding's shared Hyperliquid read: a fresh read is the answer's
+    // read time, not the end of the call (the kit stamps its own later time).
+    const hl = await import("../src/tools/hyperliquid-shared.js");
+    hl.__hlShared.clear();
+    let readDoneAt = 0;
+    const kit = withReadTime(async () => {
+      await hl.hlSharedInfo({ type: "predictedFundings" }, async () => { readDoneAt = Date.now(); return [["BTC", []]]; });
+      await waitUntil(() => Date.now() > readDoneAt + 5, { deadlineMs: 5_000, stepMs: 2 });
+      return { fundings: [], fetchedAt: new Date().toISOString() };
+    });
+    const fresh = await kit();
+    const at = Date.parse(fresh.fetchedAt);
+    ok(at >= readDoneAt && at <= readDoneAt + 3 && !("cached" in fresh),
+      `perp-funding's fresh shared read is the answer's read time, not the end of the call (${fresh.fetchedAt}, read ${new Date(readDoneAt).toISOString()})`);
+    hl.__hlShared.clear();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
 // ---- 4. the catalog, booted ---------------------------------------------------------
 const srv = await bootServer({
   stores: "live-read-time",
@@ -165,6 +224,11 @@ try {
     const props = propsOf(slug);
     ok(props && !("fetchedAt" in props), `control: ${slug} (deterministic) publishes no read time`);
   }
+  for (const slug of OWN_RECORDS) {
+    ok(isLiveDataTool({ slug }, { egress: true }) === false, `${slug} reads this server's own records, so it is not live data though it is wallet-only`);
+    const props = propsOf(slug);
+    ok(props && !("fetchedAt" in props), `${slug} (our own records) publishes no read time`);
+  }
 
   const get = async (path, init) => {
     const r = await fetch(`${srv.url}${path}`, init);
@@ -185,6 +249,9 @@ try {
   ok(w2.status === 200 && w2.body?.fetchedAt === w1.body?.fetchedAt && w2.body?.cached === true, `weather-current from kept data keeps the original read time (${w2.body?.fetchedAt})`);
   const expectAge = Math.floor((Date.now() - Date.parse(w1.body?.fetchedAt)) / 1000);
   ok(w2.age !== null && Number(w2.age) >= 0 && Number(w2.age) <= expectAge + 1, `weather-current from kept data carries an Age header (${w2.age})`);
+
+  const best = await get("/api/bestsellers");
+  ok(best.status === 200 && !("fetchedAt" in (best.body || {})) && best.age === null, `bestsellers answers from our own sales ledger with no read time (${best.status} ${best.body?.fetchedAt ?? "none"})`);
 
   const u = await get("/api/uuid");
   ok(u.status === 200 && !("fetchedAt" in (u.body || {})) && u.age === null, "control: a deterministic tool answers no read time and no Age");

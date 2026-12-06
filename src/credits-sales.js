@@ -4,7 +4,13 @@ import { windDownOn } from "./wind-down.js";
 // The sentence every surface that says credits never expire carries beside it
 // (scripts/test-credits-inactive-copy.js). The years and the state depend on
 // where the owner is, so it names neither.
-export const CREDITS_INACTIVE_SENTENCE = "A balance with no activity for several years may have to be paid to a state's unclaimed property program, where the owner can claim it.";
+export const CREDITS_INACTIVE_SENTENCE = "The paid share of a balance with no activity for several years may have to be paid to a state's unclaimed property program, where the owner can claim it.";
+
+// The sentence every surface that states the refund of an unspent balance
+// carries beside it (scripts/test-credits-promo-refund-copy.js). Unconditional:
+// a key bought with a promotion code outlives the switch that sold it, and the
+// refund planner (src/credits.js refundPlan) pays the paid share only.
+export const PROMO_REFUND_SENTENCE = "A key bought with a promotion code is refunded in proportion to what was paid: the unspent share of the amount paid, never more. Credits loaded free under a code have no cash value.";
 
 // Whether prepaid card credits are on sale, in a leaf module so page renderers
 // can state it without importing server.js. Off unless CREDITS_SALES is set;

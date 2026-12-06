@@ -250,10 +250,15 @@ LLC: credit the entity, never a personal name.
 - **Identity-bound routes** (memory, my-usage, attest, feedback) are keyed on the signed
   EIP-3009 `authorization.from` (`src/payer.js` `identityPayerOf`: null in FREE_MODE, where no
   header is verified); they are EVM-exact only and refused on Tempo/credits gates. A wallet session (`src/wallet-sign-in.js`, off by default) names the wallet only where no signed payer does, and never for attribution. Never weaken payer attribution. Never case-fold base58/Stellar addresses.
-- Catalog floor: 400 entries, CI-checked by `node scripts/sync-count.js --check`. Marketing leads
-  with the payment and trust layer; catalog size appears only as a supporting line, as "500+ tools",
-  never an exact number. The lead sentence lives in `src/positioning.js` (its signed-receipt clause
-  reads `receiptsServed()`); runtime surfaces derive exact counts.
+- Catalog floor: 400 entries, CI-checked by `node scripts/sync-count.js --check`. The home page,
+  /start, /pricing, the tool pages and the agent front door (`src/front-door-copy.js`: /llms.txt,
+  /openapi.json, the connector's server.describe and payment.info) lead with the owner-approved lead
+  in `src/positioning.js` (`LEAD_*`, `LEAD_SENTENCES`, word for word; never reworded in a brief); the
+  payment-and-trust sentence stays as `leadSentence()` for the surfaces that use it (the MCP
+  instructions, page descriptions, /press, the README and the packages; its signed-receipt clause
+  reads `receiptsServed()`).
+  Catalog size appears only as a supporting line, as "500+ tools", never an exact number; runtime
+  surfaces derive exact counts.
 - Retired routes answer 410 with a replacement: add every retirement to `src/retired-tools.js`.
   `scripts/published-slugs.json` records every route ever published; after adding a tool or
   pack run `node scripts/published-slugs.js --write` (`test-retired-routes.js` fails otherwise,

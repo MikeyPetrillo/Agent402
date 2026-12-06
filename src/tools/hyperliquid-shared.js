@@ -113,9 +113,10 @@ export async function hlSharedInfo(payload, fetchInfo, { cacheKey, ttlMs } = {})
   }
   try {
     const { value, cached, ageMs } = await cache.get(key, ttl, () => readOnceMore(payload, fetchInfo));
-    if (!cached) remember(key, value);
-    // A kept market read is the answer's read time (src/read-time.js); a kept
+    // A fresh read is the answer's read time, not the end of the call; a
+    // kept market read is the answer's read time (src/read-time.js); a kept
     // listing (names, decimals) is not market data and moves nothing.
+    if (!cached) { remember(key, value); if (ttl !== HL_LISTING_TTL_MS) noteSourceRead(nowFn()); }
     else if (ageMs > 0 && ttl !== HL_LISTING_TTL_MS) noteSourceRead(nowFn() - ageMs);
     return value;
   } catch (err) {

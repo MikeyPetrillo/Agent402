@@ -73,6 +73,43 @@ delete process.env.CREDITS_SALES;
 ok(!creditsPromoCodesOn(), "switch on with credits off sale: no code is offered");
 process.env.CREDITS_SALES = "on";
 
+// ---- the refund promise names the promotion-code rule, whatever the switch ------------
+// A discounted key outlives the switch that sold it, so every surface that
+// states the refund of an unspent balance carries PROMO_REFUND_SENTENCE.
+{
+  const { PROMO_REFUND_SENTENCE } = await import("../src/credits-sales.js");
+  const { termsPage } = await import("../src/terms.js");
+  const { buildReceiptEmail } = await import("../src/credits-account.js");
+  const { refundTermsFullDocument } = await import("../src/refund-terms-doc.js");
+  const flat = (h) => String(h).replace(/<[^>]+>/g, " ").replace(/&#39;|&#x27;/g, "'").replace(/\s+/g, " ");
+  ok(/in proportion to what was paid: the unspent share of the amount paid, never more\. Credits loaded free under a code have no cash value\.$/.test(PROMO_REFUND_SENTENCE), "the sentence states the paid-share cap and the free credits' lack of cash value");
+  for (const on of [false, true]) {
+    promoSwitch(on);
+    await cr.createCheckout(PACK, { email: "a@x.com", ip: "203.0.113.1" });
+    const s = creates.pop();
+    const msg = s.custom_text?.submit?.message || "";
+    ok(msg.includes(PROMO_REFUND_SENTENCE) && msg.length <= 1200, `switch ${on ? "on" : "off"}: the pack checkout's submit text carries the promotion-code refund rule within Stripe's 1200 characters (${msg.length})`);
+    ok(JSON.stringify(s.line_items || []).includes(PROMO_REFUND_SENTENCE), `switch ${on ? "on" : "off"}: the pack's line item carries it`);
+    ok(flat(creditsPage(B, true)).includes(PROMO_REFUND_SENTENCE), `switch ${on ? "on" : "off"}: the credits page carries it`);
+  }
+  promoSwitch(false);
+  for (const sales of [true, false]) {
+    if (sales) process.env.CREDITS_SALES = "on"; else delete process.env.CREDITS_SALES;
+    const t = flat(termsPage(B));
+    ok(t.includes(PROMO_REFUND_SENTENCE), `/terms (credits ${sales ? "on sale" : "off sale"}) carries the promotion-code refund rule`);
+  }
+  process.env.CREDITS_SALES = "on";
+  const termsOn = flat(termsPage(B));
+  ok(!/the whole unspent balance/.test(termsOn) && /unspent balance, rounded up to the cent, is refunded to the payment method that bought the key/.test(termsOn), "/terms no longer promises the whole unspent balance");
+  const receipt = buildReceiptEmail({ kind: "purchase", amountUsd: 20, balanceUsd: 20, keyId: "k1", at: new Date().toISOString(), paymentIntent: "pi_1", accountUrl: `${B}/credits/account`, termsUrl: `${B}/terms`, termsVersion: "2026-12-06" });
+  ok(flat(receipt.html || "").includes(PROMO_REFUND_SENTENCE) && String(receipt.text || "").includes(PROMO_REFUND_SENTENCE), "the purchase receipt carries it");
+  const onReq = JSON.stringify(refundTermsFullDocument(B) || {});
+  ok(onReq.includes(PROMO_REFUND_SENTENCE) && !onReq.includes("the whole unspent balance"), "the machine-readable refund terms carry it and drop \"the whole unspent balance\"");
+  const { serverSource } = await import("./lib/server-source.js");
+  const src = serverSource();
+  ok(/refund: \{ method: "POST", url: `\$\{BASE_URL\}\/api\/credits\/refund`[^}]*promotionCode: PROMO_REFUND_SENTENCE \}/.test(src) && !/returns: "the whole unspent balance/.test(src), "/api/pricing's credits refund carries it as a field and no longer says the whole unspent balance");
+}
+
 // ---- the helpers --------------------------------------------------------------------
 ok(paidCentsOf({ amount_total: 1000 }, 2000) === 1000 && paidCentsOf({ amount_total: 0 }, 2000) === 0, "paidCentsOf: the amount paid when under the price, 0 allowed");
 ok(paidCentsOf({}, 2000) === 2000 && paidCentsOf({ amount_total: 2000 }, 2000) === 2000 && paidCentsOf({ amount_total: "x" }, 2000) === 2000, "paidCentsOf control: no total, the full price or junk reads the list price");
@@ -190,6 +227,53 @@ ok(cp.status === "minted", "control: a business purchase in stablecoins issues w
 const cpp = await cr.claim(session("cs_cpp", { charge: crypto("0x00000000000000000000000000000000000000ca"), email: "cpp@x.com", use: "personal" }));
 ok(cpp.status === "not_completed" && refunds.at(-1).payment_intent === "pi_cs_cpp", "stablecoins, personal use: no card issued in the US, refunded in full (to the paying wallet, by Stripe)");
 delete process.env.CREDITS_PERSONAL_US;
+// A stablecoin payment from a wallet refused on every other rail (the U.S.
+// sanctions list we screen against, or blocked by this server) issues nothing
+// and is refunded, at a purchase and at a top-up; the address is never kept.
+{
+  const W = await import("../src/wallet-blocklist-extra.js");
+  const S = await import("../src/sanctions-screen.js");
+  const { readFileSync } = await import("node:fs");
+  process.env.SANCTIONS_SCREEN_FILE = join(TMP, "screen.json");
+  const sdn = readFileSync(new URL("./fixtures/ofac-sdn-sample.xml", import.meta.url), "utf8");
+  const loaded = await S.refreshSanctionsScreen({ fetchImpl: async () => new Response(sdn, { status: 200, headers: { "content-type": "application/xml" } }), log: () => {} });
+  ok(loaded.ok === true, "the sanctions list fixture loads");
+  const LISTED = "0xBAD0000000000000000000000000000000000001", BLOCKED = "0x00000000000000000000000000000000000000b1";
+  const listed = await cr.claim(session("cs_sdn", { charge: crypto(LISTED), email: "sdn@x.com" }));
+  const keysAfterListed = (await cr.balanceRecords()).length;
+  ok(listed.status === "not_completed" && !listed.key && refunds.at(-1).payment_intent === "pi_cs_sdn" && refunds.at(-1).metadata?.credits_refused === "wallet_screen", `stablecoins: a wallet on the sanctions list buys nothing and is refunded in full (${listed.status})`);
+  W.addBlockedWallet(BLOCKED);
+  const blocked = await cr.claim(session("cs_blk", { charge: crypto(BLOCKED), email: "blk@x.com" }));
+  ok(blocked.status === "not_completed" && !blocked.key && refunds.at(-1).payment_intent === "pi_cs_blk" && (await cr.balanceRecords()).length === keysAfterListed, `stablecoins: a wallet this server blocked buys nothing and is refunded in full (${blocked.status})`);
+  const clean = await cr.claim(session("cs_cln", { charge: crypto("0x00000000000000000000000000000000000000b2"), email: "cln@x.com" }));
+  ok(clean.status === "minted", "control: another wallet with the list loaded and a block in place issues the pack");
+  const cleanRec = await recOf(clean.key);
+  const top = await cr.claim(session("cs_blkt", { charge: crypto(BLOCKED), email: "cln@x.com", meta: { credits_topup: cleanRec.keyId, credits_account: "cln@x.com" } }));
+  ok(top.status === "not_completed" && refunds.at(-1).payment_intent === "pi_cs_blkt" && (await recOf(clean.key)).balanceMicro === cleanRec.balanceMicro, `stablecoins: a top-up paid from a blocked wallet adds nothing and is refunded (${top.status})`);
+  ok(!JSON.stringify(await cr.balanceRecords()).toLowerCase().includes(BLOCKED.slice(2, 30)) && !JSON.stringify(await cr.balanceRecords()).toLowerCase().includes("bad000000"), "the screened addresses are never stored");
+  W.__resetRuntimeBlockedWallets();
+  S.__resetSanctionsScreenForTests();
+}
+// A delayed payment still processing (the checkout completed, the payment has
+// not landed): the claim answers processing and issues nothing; once the
+// payment lands the same claim issues the key. An open unpaid session is unpaid.
+{
+  session("cs_proc", { charge: crypto("0x00000000000000000000000000000000000000d1"), email: "proc@x.com" });
+  Object.assign(sessions.cs_proc, { status: "complete", payment_status: "unpaid" });
+  const keysBefore = (await cr.balanceRecords()).length;
+  const p1 = await cr.claim("cs_proc");
+  ok(p1.status === "processing" && (await cr.balanceRecords()).length === keysBefore, `a completed checkout whose payment is processing answers processing and issues nothing (${p1.status})`);
+  sessions.cs_proc.payment_status = "paid";
+  const p2 = await cr.claim("cs_proc");
+  ok(p2.status === "minted", `the same claim issues the key once the payment lands (${p2.status})`);
+  session("cs_open", { email: "open@x.com" });
+  Object.assign(sessions.cs_open, { status: "open", payment_status: "unpaid" });
+  ok((await cr.claim("cs_open")).status === "unpaid", "control: an open session with no payment made reads unpaid");
+  const { readFileSync: rf } = await import("node:fs");
+  const thanks = rf(new URL("../assets/js/credits-thanks.js", import.meta.url), "utf8");
+  const procLine = thanks.split("\n").find((l) => /s\.status === "processing"/.test(l)) || "";
+  ok(/Payment processing/.test(procLine) && /setTimeout\(claim, \d+\)/.test(procLine) && !/Start over/.test(procLine), "the credits thanks page shows Payment processing and checks again");
+}
 // A stablecoin purchase bought at a discount: the refund is capped at what was paid.
 const cd = await cr.claim(session("cs_cd", { total: CENTS / 2, promo: "promo_HALF", charge: crypto("0x00000000000000000000000000000000000000cd"), email: "cd@x.com" }));
 await cr.requestRefund(cd.key);
