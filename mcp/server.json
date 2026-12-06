@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "tools.agent402/agent402",
   "title": "Agent402.Tools: payments and trust for AI agents",
-  "description": "Payment and trust layer for agentic commerce (Agentic Finance): pay and verify over x402 and MPP",
-  "version": "0.21.0",
+  "description": "Agentic Finance: your AI acts on live pages, market data, images and voice, paid over x402 and MPP",
+  "version": "0.21.1",
   "repository": {
     "url": "https://github.com/MikeyPetrillo/Agent402",
     "source": "github"
@@ -20,7 +20,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "agent402-mcp",
-      "version": "0.21.0",
+      "version": "0.21.1",
       "transport": {
         "type": "stdio"
       },
@@ -157,7 +157,7 @@
         "server.describe",
         "weather.current"
       ],
-      "toolsDigest": "sha256:37ed4a2df3b2e71354196f116039d4d800c79f36de000a1fbc1b400099430aeb"
+      "toolsDigest": "sha256:80dd05bc47ade9c000331bd5d38a1e2dd3a29d9684088583082442c6f378a5ff"
     }
   }
 }

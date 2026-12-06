@@ -755,6 +755,10 @@ try {
   const NEXT = { off: connectorNextStep(SITE, { connector: false }), on: connectorNextStep(SITE, { connector: true, creditsPay: true }) };
   const timesIn = (t, sentence) => t.split(sentence).length - 1;
   const withoutNext = (t, sentence) => t.split(sentence).join("<next step>");
+  // The initialize instructions' card line (src/mcp-flagship.js cardConnector),
+  // on only with the sign-in: set aside by its exact text as it rides in the
+  // JSON body, asserted present once with the switch on and absent with it off.
+  const CARD_LINE = JSON.stringify(`\nNo wallet? Pay by card: connect ${SITE}/mcp/credits instead and sign in with your email; paid calls spend prepaid credits bought by card.`).slice(1, -1);
   const onAnswers = [];
   for (let i = 0; i < UNAUTH_PROBES.length; i++) {
     const r = await mcp(B, UNAUTH_PROBES[i]);
@@ -766,7 +770,9 @@ try {
     const refusal = UNAUTH_PROBES[i].params?.arguments?.slug === "sql-guard";
     ok(refusal ? nOff >= 1 && nOn === nOff && timesIn(onText, NEXT.off) === 0 && timesIn(offText, NEXT.on) === 0 : nOff + nOn + timesIn(onText, NEXT.off) + timesIn(offText, NEXT.on) === 0,
       `${label}: ${refusal ? `the next step names the credits connector with the switch on and the wallet with it off (${nOn}/${nOff})` : "carries no next-step sentence"}`);
-    ok(r.status === offAnswers[i].status && withoutNext(onText, NEXT.on) === withoutNext(offText, NEXT.off) && headerSet(r.headers) === headerSet(offAnswers[i].headers), `${label} answers as with the switch off (status, headers, body${refusal ? " but its next step" : ""})`);
+    const init = UNAUTH_PROBES[i].method === "initialize";
+    ok(init ? timesIn(onText, CARD_LINE) === 1 && timesIn(offText, CARD_LINE) === 0 : timesIn(onText, CARD_LINE) + timesIn(offText, CARD_LINE) === 0, `${label}: ${init ? "the instructions name the card sign-in with the switch on, not with it off" : "carries no card line"}`);
+    ok(r.status === offAnswers[i].status && withoutNext(onText.split(CARD_LINE).join(""), NEXT.on) === withoutNext(offText, NEXT.off) && headerSet(r.headers) === headerSet(offAnswers[i].headers), `${label} answers as with the switch off (status, headers, body${refusal ? " but its next step" : ""})`);
   }
   ok((await (await fetch(`${B}/privacy`)).text()).includes('id="connected-apps"'), "switch on: the privacy page says what a connected app keeps");
   const otherBearer = await mcp(B, UNAUTH_PROBES[2], { token: "sk-something-else" });

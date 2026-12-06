@@ -122,13 +122,15 @@ ok((read("mcp/index.js").match(/positioning: `[^`]*Agentic Finance[^`]*MPP/g) ||
   ok(/const title = `Agent402: /.test(home) && !/const title = `[^`]*AIFI/.test(home), "homepage <title> leads with the brand word Agent402 (the entity Google must tie to this domain) and carries no AIFI acronym");
   ok(!/<h1[^>]*>[^<]*Agentic Finance/.test(home), "homepage hero H1 is not the category name");
   ok(/title: "Agent402\.tools",/.test(read("src/pages.js")), "openapi.json title is the plain product name Agent402.tools");
-  ok(/`\$\{frontDoorOneLine\(catalog\)\} \$\{leadSentence\(\{ mpp: Boolean\(mppShort\), receipts: receiptsServed\(\) \}\)\} \$\{SUPPORT_LINE\} /.test(read("src/pages.js")), "openapi.json description leads with the lead sentence (wires and receipts from their switches), then the supporting line");
+  // The front door's lead (src/front-door-copy.js, its card sentence on its switch) opens it, then the first call and the lead sentence.
+  ok(/`\$\{frontDoorLead\(\{ mpp: Boolean\(mppShort\) \}\)\}\$\{cardPaySentence\(baseUrl\) \? ` \$\{cardPaySentence\(baseUrl\)\}` : ""\} \$\{frontDoorOneLine\(catalog\)\} \$\{leadSentence\(\{ mpp: Boolean\(mppShort\), receipts: receiptsServed\(\) \}\)\} \$\{SUPPORT_LINE\} /.test(read("src/pages.js")), "openapi.json description opens with the front door's lead, then the first call, the lead sentence (wires and receipts from their switches) and the supporting line");
   {
     const line = read("src/pages.js").split("\n").find((l) => l.includes("${SUPPORT_LINE} The open-source")) || "";
     const n = (line.match(/500\+/g) || []).length;
     ok(n === 0, `openapi.json description types no "500+" of its own beside the supporting line (${n})`);
   }
-  ok(!/AIFI/.test(HOSTED_DESC) && HOSTED_DESC.startsWith("Agent402"), "MCP serverInfo.description leads with Agent402, no acronym");
+  // It opens with the front door's lead (scripts/test-positioning.js), which names Agent402 in its second sentence.
+  ok(!/AIFI/.test(HOSTED_DESC) && /^Your AI can read about the world\. Agent402 /.test(HOSTED_DESC), "MCP serverInfo.description names Agent402 in its lead, no acronym");
   for (const d of pkgDirs) ok(!/AIFI/.test(JSON.parse(read(`${d}/package.json`)).description), `${d} description carries no AIFI acronym`);
   ok(!/AIFI/.test(serverJson.description), "mcp/server.json description carries no AIFI acronym");
   ok(!/AIFI/.test(read("README.md").split("\n")[0]), "README H1 carries no AIFI acronym");

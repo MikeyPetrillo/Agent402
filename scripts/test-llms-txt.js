@@ -66,18 +66,17 @@ try {
     ok(txt.slice(after, after + 2) === "\n\n" && txt[after + 2] !== "\n", "the compact MPP block is followed by exactly one blank line");
   }
   ok(txt.startsWith("# Agent402"), `body opens with '# Agent402' (got '${txt.slice(0, 30)}…')`);
-  // The capability list leads with web search, cited answers, page rendering
-  // and the model tiers, after the payment-and-trust lead sentence, and only
-  // then names company filings; the cited answer and the models say model-backed.
+  // The summary opens with the front door's lead (src/front-door-copy.js):
+  // this FREE_MODE boot sells no credits, so no card is offered; then the
+  // featured tools, a live page first, images and voice marked model-backed,
+  // and neither company-financials nor image-ocr featured.
   {
+    const { frontDoorLead, NOT_FEATURED } = await import("../src/front-door-copy.js");
     const summary = txt.split("\n").find((l) => l.startsWith("> ")) || "";
     const at = (s) => summary.indexOf(s);
-    ok(at("payment and trust layer") >= 0 && at("payment and trust layer") < at("live web search (`/api/search`)")
-      && at("live web search") < at("answers with citations (`/api/answer`, model-backed)")
-      && at("answers with citations") < at("page rendering (`/api/render`)")
-      && at("page rendering") < at("metered model tiers on four wires")
-      && at("metered model tiers") < at("/api/edgar-filings") && /model tiers on four wires \([^)]*model-backed\)/.test(summary),
-      `the summary leads with search, cited answers, render and the model tiers, then filings (${summary.slice(0, 160)}...)`);
+    ok(/^> Your AI can read about the world\. Agent402 lets it act on it: /.test(summary) && (summary.startsWith(`> ${frontDoorLead({ card: false, mpp: true })}`) || summary.startsWith(`> ${frontDoorLead({ card: false, mpp: false })}`)) && !/by card/i.test(summary), `the summary opens with the front door's lead, no card while credits are off (${summary.slice(0, 160)}...)`);
+    ok(at("**Start with** a live page (`/api/render`") > 0 && at("a live page") < at("market data (`/api/perp-funding`") && at("market data") < at("barcodes (`/api/barcode-decode`)"), "the featured tools lead with a live page, then market data, then barcodes");
+    ok(NOT_FEATURED.every((x) => !summary.includes(x)), `the summary features neither ${NOT_FEATURED.join(" nor ")}`);
   }
 
   // Tool count claim must match the live catalog. We get the live count from
