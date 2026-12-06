@@ -24,7 +24,7 @@
 //   • The router uses the same lexical scoring shape as /api/find so rankings
 //     are consistent whether a buyer searches local-only or cross-seller.
 import { resolveLocalRefs } from "./openapi-deref.js";
-import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES } from "./probe-example.js";
+import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES, boundedProbeExample } from "./probe-example.js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -5368,6 +5368,17 @@ export function paywallShapeRefusalHeld(pw, now = Date.now()) {
   if (!(at > 0) || now - at >= ROUTE_PROBE_MIN_INTERVAL_MS) return false;
   return pw.unknown === true && Number(pw.status) > 0 && !paywallVerdictOnTemplate(pw);
 }
+/** Was this seller's last paywall reading a POST that carried its own
+ *  example body and did not read a 402, inside the per-route interval
+ *  (ROUTE_PROBE_MIN_INTERVAL_MS)? With the paywall down, that body may have
+ *  run the seller's operation unpaid; it is not sent again sooner than the
+ *  live-402 quote probe would send it (one unpaid read per route per
+ *  interval). A registration still probes at once. */
+export function paywallExampleRunHeld(pw, now = Date.now()) {
+  if (!(ROUTE_PROBE_MIN_INTERVAL_MS > 0) || !pw || typeof pw !== "object" || pw.probeBody !== "example" || pw.ok === true) return false;
+  const at = Number(pw.at);
+  return at > 0 && now - at < ROUTE_PROBE_MIN_INTERVAL_MS;
+}
 /** Does THIS crawl of the origin probe its paywall? `force` is an explicit
  *  re-registration (bounded upstream by the per-origin forced-crawl window);
  *  an expired failure spends the per-cycle re-check budget; otherwise the
@@ -5381,6 +5392,7 @@ function paywallProbeTurn(prev, { force = false, now = Date.now(), tools = null,
   // A check the route refused for the shape of our request is not repeated
   // inside the per-route interval, though the re-check window comes round.
   if (paywallShapeRefusalHeld(prev?.paywall, now)) return false;
+  if (paywallExampleRunHeld(prev?.paywall, now)) return false;
   if (paywallRecheckBudget > 0 && paywallVerdictExpired(prev?.paywall, now)) { paywallRecheckBudget--; return true; }
   // The rotation first, so its cursor moves exactly as it would without the
   // scoring reads below and every other seller keeps its turn.
@@ -6787,9 +6799,25 @@ export function paywallProbeRequest(tool, routeUrl, probeExamples = null) {
     }
     return { method, target: routeUrl, routeUrl, body: null, shape: "bare" };
   }
-  // A POST carries no example: with the paywall down, a working input would
-  // run the seller's operation.
-  return { method, target: routeUrl, routeUrl, body: "{}", shape: "bare" };
+  // A POST carries the body the seller publishes for this route, when it
+  // publishes one: a seller that checks its input before it asks for payment
+  // answers `{}` with a 400, which read as our malformed probe and never as its
+  // paywall. The same example the live-402 quote probe sends first
+  // (src/x402-live-quote.js probeAttemptsFor), re-checked here against the same
+  // bounds (src/probe-example.js MAX_EXAMPLE_BYTES and boundedProbeExample),
+  // and never a body we fill in ourselves: anything else, or an example
+  // outside the bounds, sends `{}` as before and the verdict says which.
+  const own = paywallProbeBody(text);
+  if (own) return { method, target: routeUrl, routeUrl, body: own, shape: "example" };
+  return { method, target: routeUrl, routeUrl, body: "{}", shape: "bare", ...(text ? { exampleRefused: true } : {}) };
+}
+/** The seller's own example as a paywall probe body: bounded JSON text of an
+ *  object, or null (no example, an empty one, or one outside the bounds). */
+export function paywallProbeBody(text) {
+  if (typeof text !== "string" || !text || Buffer.byteLength(text, "utf8") > MAX_PROBE_EXAMPLE_BYTES) return null;
+  let own = null;
+  try { own = boundedProbeExample(JSON.parse(text)); } catch { return null; }
+  return own && own !== "{}" ? own : null;
 }
 /** The answering URL as a verdict records it: the route's own query, never
  *  the one an example added (the sample is never stored or projected). */
@@ -6865,14 +6893,18 @@ async function probePaywall(tools, { redirectedTo = null, gated = false, probeEx
     // No verdict from this route; the next cheapest is asked, within the bound.
     if (PAYWALL_PROBE_SHAPE_STATUSES.has(res.status)) {
       await res.body?.cancel?.().catch?.(() => {});
-      const sent = req.shape === "example" ? "the route's own declared example" : method === "GET" ? "a request without parameters" : "an empty JSON body";
+      const sent = req.shape === "example" ? "the route's own declared example" : method === "GET" ? "a request without parameters"
+        : req.exampleRefused ? "an empty JSON body, the route's published example being outside our size bounds" : "an empty JSON body";
       lastNoVerdict = paywallUnknown(url, `our unpaid probe was not a well-formed request for this route (HTTP ${res.status} to ${sent}); no paywall verdict`, res.status, "probe_malformed");
       continue;
     }
     // `url` is the URL that answered, which is the upgraded one after a 301/308.
     const ms = probeAnswerMs.get(res);
     const reason = res.status === 402 ? null : paywallFailureReason(res.status);
-    return { ok: res.status === 402, status: res.status, url, at: Date.now(), mpp, ...(reason ? { reason } : {}), ...(Number.isFinite(ms) ? { ms } : {}) };
+    // probeBody: the request carried the seller's own example body (never
+    // the body itself), so a verdict other than a 402 is not asked again
+    // inside the per-route interval (paywallExampleRunHeld).
+    return { ok: res.status === 402, status: res.status, url, at: Date.now(), mpp, ...(reason ? { reason } : {}), ...(Number.isFinite(ms) ? { ms } : {}), ...(req.shape === "example" && method !== "GET" ? { probeBody: "example" } : {}) };
   }
   return lastNoVerdict;
 }

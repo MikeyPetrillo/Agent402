@@ -19,7 +19,11 @@
 //     402 when its manifest entry declares an example (discovery-extension
 //     queryParams), and the stored verdict URL carries no example value;
 //   * the same seller re-registering is probed by the same probe;
-//   * a GET is probed before a cheaper POST, and a POST carries no example;
+//   * a GET is probed before a cheaper POST; a POST carries the body the
+//     seller publishes for the route (bounded, never one we fill in), so a
+//     POST that 400s on `{}` and 402s on its example reads 402; a POST whose
+//     example read anything but a 402 is not asked again inside the
+//     per-route interval (paywallExampleRunHeld);
 //   * a route that keeps refusing the shape moves the probe to the next
 //     cheapest, at most PAYWALL_PROBE_MORE_ROUTES more, in price order;
 //   * CONTROL: a seller that declares no example is probed with the bare
@@ -81,7 +85,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   const g = paywallProbeRequest(row("GET", "/g", "$0.01"), `${S}/g`, ex);
   ok(g.target === `${S}/g?x=1` && g.routeUrl === `${S}/g` && g.shape === "example", `a GET example becomes the query (${g.target})`);
   const p = paywallProbeRequest(row("POST", "/p", "$0.01"), `${S}/p`, ex);
-  ok(p.body === "{}" && p.shape === "bare" && p.target === `${S}/p`, "a POST example is never sent");
+  ok(p.body === JSON.stringify({ q: "abc" }) && p.shape === "example" && p.target === `${S}/p`, `a POST carries the route's own example as its body (${p.body})`);
   const big = paywallProbeRequest(row("GET", "/big", "$0.01"), `${S}/big`, ex);
   ok(big.target === `${S}/big` && big.shape === "bare", "an over-long GET example is not sent: the bare request goes");
   const free = paywallProbeRequest({ ...row("GET", "/g", "$0.01"), paid: false }, `${S}/g`, ex);
@@ -89,7 +93,15 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
   const kept = paywallProbeRequest(row("GET", "/g?x=9", "$0.01"), `${S}/g?x=9`, (() => { const m = new Map(); noteProbeExample(m, "GET", "/g?x=9", JSON.stringify({ x: 1, y: 2 })); return m; })());
   ok(kept.target === `${S}/g?x=9&y=2`, `a parameter the route already carries is left alone (${kept.target})`);
   const oversizedBody = new Map([["POST /p", JSON.stringify({ q: "z".repeat(MAX_EXAMPLE_BYTES) })]]);
-  ok(paywallProbeRequest(row("POST", "/p", "$0.01"), `${S}/p`, oversizedBody).body === "{}", "an oversized body example is not sent: `{}` goes");
+  const over = paywallProbeRequest(row("POST", "/p", "$0.01"), `${S}/p`, oversizedBody);
+  ok(over.body === "{}" && over.shape === "bare" && over.exampleRefused === true, "an oversized body example is not sent: `{}` goes, marked as a refused example");
+  const atCap = new Map([["POST /p", JSON.stringify({ q: "z".repeat(MAX_EXAMPLE_BYTES - 8) })]]);
+  ok(Buffer.byteLength(atCap.get("POST /p")) === MAX_EXAMPLE_BYTES && paywallProbeRequest(row("POST", "/p", "$0.01"), `${S}/p`, atCap).shape === "example", "an example of exactly the bound is sent");
+  const wide = new Map([["POST /p", JSON.stringify({ q: "\u00e9".repeat(MAX_EXAMPLE_BYTES / 2) })]]);
+  ok(wide.get("POST /p").length < MAX_EXAMPLE_BYTES && Buffer.byteLength(wide.get("POST /p")) > MAX_EXAMPLE_BYTES && paywallProbeRequest(row("POST", "/p", "$0.01"), `${S}/p`, wide).body === "{}", "the bound is in bytes: a short text of wide characters over it is not sent");
+  ok(paywallProbeRequest(row("POST", "/p", "$0.01"), `${S}/p`, new Map([["POST /p", JSON.stringify({ apiKey: "k" })]])).body === "{}", "an example naming a credential is not sent");
+  ok(paywallProbeRequest({ ...row("POST", "/p", "$0.01"), paid: false }, `${S}/p`, ex).body === "{}", "a POST the seller marks free gets no example");
+  ok(paywallProbeRequest(row("POST", "/p", "$0.01"), `${S}/p`, new Map([["POST /p", "{}"]])).body === "{}", "an empty example is the bare `{}`");
   ok(paywallProbeRequest(row("POST", "/p", "$0.01"), `${S}/p`, new Map([["POST /p", "{not json"]])).body === "{}", "a malformed body example is not sent");
   ok(paywallProbeRequest(row("GET", "/n", "$0.01"), `${S}/n`, null).target === `${S}/n` && paywallProbeRequest(row("POST", "/n", "$0.01"), `${S}/n`, null).body === "{}", "no example: the bare request, as before");
 
@@ -260,16 +272,72 @@ const TIMER_EXAMPLE = { clock_hz: 72000000, freq_hz: 1000, duty_pct: 50 };
   ok(x?.paywall?.ok === false && x.paywall.reason === "server_error" && seen(f).length === 1, `a 5xx is the verdict and asks nothing more (${JSON.stringify(x?.paywall)})`);
 }
 
-// A verb that changes or removes something is never asked, however cheap, and a
-// POST never carries the seller's example.
+// A verb that changes or removes something is never asked, however cheap; a
+// POST whose paywall is down is sent its example once, then held to the
+// per-route interval like the live-402 quote probe.
 {
   const { paywallProbeOrder } = await import("../src/x402-index.js");
   const row = (method, price) => ({ seller: "https://verbs.example", route: `/v1/${method.toLowerCase()}`, method, price });
   ok(paywallProbeOrder([row("DELETE", "$0.001"), row("PUT", "$0.002"), row("PATCH", "$0.003"), row("POST", "$0.01"), row("GET", "$0.02")]).map((t) => t.method).join() === "GET,POST", "only GET and POST routes are asked, a GET first");
   const o = seller("openpost", (o) => [{ resource: `${o}/v1/send`, method: "POST", description: "Sends.", price: "$0.01", accepts, extensions: { bazaar: { info: { input: { type: "http", method: "POST", bodyType: "json", body: { text: "hi" } } } } } }]);
   behavior.set(hostOf(o), () => 200);
-  await crawl(o);
-  ok(seen(o).length === 1 && seen(o)[0].body === "{}", `a POST whose paywall is down is never sent its working example (${JSON.stringify(seen(o))})`);
+  const v = await crawl(o);
+  ok(seen(o).length === 1 && seen(o)[0].body === JSON.stringify({ text: "hi" }), `a POST is sent its own example (${JSON.stringify(seen(o))})`);
+  ok(v?.paywall?.ok === false && v.paywall.reason === "answered_free" && v.paywall.probeBody === "example" && !JSON.stringify(v.paywall).includes("hi\\\""), `its verdict records that the example went, never the example (${JSON.stringify(v?.paywall)})`);
+  // Scheduled crawls after it: the expired-failure re-check and the rotation do not send it again inside the interval.
+  const { ROUTE_PROBE_MIN_INTERVAL_MS } = await import("../src/crawl-cadence.js");
+  const cur = _cacheForTests().get(o);
+  cur.paywall = { ...cur.paywall, at: Date.now() - 25 * 3_600_000 };
+  for (let i = 0; i < 3; i++) { __resetRobotsCacheForTest(); __resetPaywallProbeForTest({ cursor: 0 }); await __crawlSellerForTest(o); }
+  ok(seen(o).length === 1, `not sent again inside the per-route interval, re-check and rotation included (${seen(o).length})`);
+  cur.paywall = { ..._cacheForTests().get(o).paywall, at: Date.now() - ROUTE_PROBE_MIN_INTERVAL_MS - 60_000 };
+  _cacheForTests().get(o).paywall = cur.paywall;
+  __resetRobotsCacheForTest(); __resetPaywallProbeForTest({ cursor: 1 });
+  await __crawlSellerForTest(o);
+  ok(seen(o).length === 2, `past the interval the re-check asks once more (${seen(o).length})`);
+  // CONTROL: a 402 with the example is not held.
+  const k = seller("postok", (o) => [{ resource: `${o}/v1/send`, method: "POST", description: "Sends.", price: "$0.01", accepts, exampleRequest: { text: "hi" } }]);
+  behavior.set(hostOf(k), () => 402);
+  await crawl(k);
+  const pk = _cacheForTests().get(k);
+  ok(pk.paywall.ok === true && pk.paywall.probeBody === "example", "a 402 read with the example is a pass");
+  __resetRobotsCacheForTest(); __resetPaywallProbeForTest({ cursor: 0 });
+  await __crawlSellerForTest(k);
+  ok(seen(k).length === 2, `and stays on the rotation (${seen(k).length} requests)`);
+}
+
+// A POST that checks its input before its paywall: 400 to `{}`, 402 to its example.
+{
+  const POST_VALIDATES = (method, path, q, body) => {
+    if (method !== "POST" || path !== "/v1/convert") return 404;
+    let b = null; try { b = JSON.parse(body || "null"); } catch { /* not JSON */ }
+    return b && Number.isFinite(b.value) && typeof b.from === "string" ? 402 : 400;
+  };
+  const o = seller("postvalidates", (o) => [{ resource: `${o}/v1/convert`, method: "POST", description: "Convert.", price: "$0.01", accepts, exampleRequest: { value: 25.4, from: "mm" } }]);
+  behavior.set(hostOf(o), POST_VALIDATES);
+  const v = await crawl(o);
+  ok(v?.paywall?.ok === true && v.paywall.status === 402 && v.paywall.reason === undefined, `a POST that 400s on \`{}\` and 402s on its declared example reads a pass (${JSON.stringify(v?.paywall)})`);
+  ok(seen(o).length === 1 && seen(o)[0].body === JSON.stringify({ value: 25.4, from: "mm" }), `in one request carrying the example (${JSON.stringify(seen(o))})`);
+  // CONTROL: the same route with no example reads probe_malformed, one `{}` request, as before.
+  const n = seller("postnoexample", (o) => [{ resource: `${o}/v1/convert`, method: "POST", description: "Convert.", price: "$0.01", accepts }]);
+  behavior.set(hostOf(n), POST_VALIDATES);
+  const w = await crawl(n);
+  ok(w?.paywall?.ok === null && w.paywall.reason === "probe_malformed" && /an empty JSON body\)/.test(w.paywall.error || "") && seen(n).length === 1 && seen(n)[0].body === "{}", `no example: one \`{}\` and probe_malformed, as before (${JSON.stringify(w?.paywall)})`);
+  // The seller's own example still refused: the 400 rule stands, named as the example.
+  const b = seller("postbadexample", (o) => [{ resource: `${o}/v1/convert`, method: "POST", description: "Convert.", price: "$0.01", accepts, exampleRequest: { value: "x" } }]);
+  behavior.set(hostOf(b), POST_VALIDATES);
+  const x = await crawl(b);
+  ok(x?.paywall?.ok === null && x.paywall.reason === "probe_malformed" && /the route's own declared example/.test(x.paywall.error || "") && seen(b).length === 1, `a 400 to the seller's own example is still no verdict, and says the example went (${JSON.stringify(x?.paywall)})`);
+  // An example over the bound in the document is never sent: `{}` goes.
+  const big = seller("postbig", (o) => [{ resource: `${o}/v1/convert`, method: "POST", description: "Convert.", price: "$0.01", accepts, exampleRequest: { value: 1, from: "z".repeat(MAX_EXAMPLE_BYTES) } }]);
+  behavior.set(hostOf(big), POST_VALIDATES);
+  const y = await crawl(big);
+  ok(seen(big).length === 1 && seen(big)[0].body === "{}" && y?.paywall?.reason === "probe_malformed" && /an empty JSON body/.test(y.paywall.error || ""), `an oversize example is not sent: one \`{}\`, read as our malformed request (${JSON.stringify(seen(big)).slice(0, 120)})`);
+  // CONTROL: a GET probe is unchanged byte for byte (no body, the example's query).
+  const g = seller("getcontrol", (o) => [{ resource: `${o}/v1/calc/timer`, method: "GET", description: "Timer.", price: "$0.01", accepts, extensions: { bazaar: { info: { input: { type: "http", method: "GET", queryParams: TIMER_EXAMPLE } } } } }]);
+  behavior.set(hostOf(g), VALIDATES);
+  await crawl(g);
+  ok(JSON.stringify(seen(g)) === JSON.stringify([{ method: "GET", path: "/v1/calc/timer", query: "?clock_hz=72000000&freq_hz=1000&duty_pct=50", body: "" }]), `CONTROL: a GET probe is the same one request as before (${JSON.stringify(seen(g))})`);
 }
 
 // A long list: the probe's pick and the passes before the quote probes run over
@@ -375,12 +443,12 @@ const TIMER_EXAMPLE = { clock_hz: 72000000, freq_hz: 1000, duty_pct: 50 };
   ok(w?.paywall?.ok === true && seen(s2).length === 1 && seen(s2)[0].query === "?clock_hz=72000000&freq_hz=1000&duty_pct=50", `the schema's declared values reach the route and it reads 402 (${JSON.stringify(seen(s2))})`);
 
   // CONTROL: the same envelope seller whose route takes no parameters answers
-  // 402 with the same one request; and a POST still carries no example.
+  // 402 with the same one request; a POST carries the envelope's body.
   const p = envelopeSeller("envelopepost", (o) => ({ method: "POST", url: `${o}/v1/calc/timer`, body: { clock_hz: 1 } }));
   served.get(`${p}/.well-known/x402`).services[0].method = "POST";
   behavior.set(hostOf(p), () => 402);
   const x = await crawl(p);
-  ok(x?.paywall?.ok === true && seen(p).length === 1 && seen(p)[0].body === "{}", `CONTROL: a POST's paywall probe still sends \`{}\` (${JSON.stringify(seen(p))})`);
+  ok(x?.paywall?.ok === true && seen(p).length === 1 && seen(p)[0].body === JSON.stringify({ clock_hz: 1 }), `a POST's paywall probe sends the envelope's body, one request (${JSON.stringify(seen(p))})`);
 }
 
 server.close();
