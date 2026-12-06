@@ -678,12 +678,45 @@ const SENDERS = { evm: true, stellar: true, algorand: true, solana: false };
     const rows = crawlRows(t).filter((r) => r.status === "owed");
     ok(rows.length === 1 && Math.abs(rows[0].priceUsd - 0.06) < 1e-9 && rows[0].evidence.endsWith("#undelivered") && isLargeCrawlUnreadRefund(rows[0]), `only the rest ($0.06) is owed (${JSON.stringify(rows.map((r) => [r.evidence, r.priceUsd]))})`);
     ok(lost(t, 0.2) === false && crawlRows(t).filter((r) => r.status === "owed").length === 1, "and a resend books nothing more");
+    const { crawlRemainderBaseStatus } = await import("../src/refund-ledger.js");
+    const rem = crawlRows(t).find((r) => r.status === "owed");
+    ok(crawlRemainderBaseStatus(rem) === "paid" && crawlRemainderBaseStatus(crawlRows(t).find((r) => r.status === "paid")) === null, "the remainder row reads its base row's status; the base row is no remainder");
   }
   {
     // Control: another tool's duplicate transaction is still dropped, never raised.
     const t = tx(4);
     recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0xP2", priceUsd: 0.01, tx: t, httpStatus: 502 });
     ok(recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0xP2", priceUsd: 0.05, tx: t, httpStatus: 500 }) === false && crawlRows(t).length === 1 && crawlRows(t)[0].priceUsd === 0.01, "control: another tool's second debt for one transaction stays dropped");
+  }
+}
+
+// ---- a crawl remainder row: proven by its settlement, paid only after its base, once ----
+{
+  const { proofTxOf, CRAWL_REMAINDER_BASE_HOLD } = await import("./refund-run.js");
+  const base = "0x" + "ab".repeat(32);
+  const rem = (over) => mk({ id: 40, slug: "site-crawl-large", evidence: `${base}#undelivered`, note: "site-crawl-large-unread: undelivered (HTTP 500)", priceUsd: 0.06, payer: "0xJ", ...over });
+  const heldBy = (p, row) => Object.entries(p.held).find(([, rs]) => rs.some((x) => x.id === row.id))?.[0] || null;
+  ok(proofTxOf(rem()) === base, "the proof reads the settlement a remainder names");
+  ok(proofTxOf(mk({ evidence: base })) === base && proofTxOf(mk({ slug: "hash", evidence: `${base}#undelivered` })) === `${base}#undelivered`, "control: every other row, another tool's suffix included, is proven by its own evidence");
+  {
+    const r = rem({ baseStatus: "paid" });
+    const p = planRefunds([r], { senders: SENDERS });
+    ok(p.send.length === 1 && p.send[0].id === r.id, `a remainder whose base is paid is planned in a dry run (${JSON.stringify(p.held)})`);
+  }
+  for (const st of ["owed", "sending", undefined]) {
+    const r = rem(st ? { baseStatus: st } : {});
+    const p = planRefunds([r], { senders: SENDERS });
+    ok(p.send.length === 0 && heldBy(p, r) === CRAWL_REMAINDER_BASE_HOLD, `a remainder whose base is ${st || "not named"} is held (${heldBy(p, r)})`);
+  }
+  {
+    const a = rem({ id: 41, baseStatus: "paid" }), b = rem({ id: 42, baseStatus: "paid", payer: "0xK", evidence: `${base.toUpperCase().replace("0X", "0x")}#undelivered` }); // another payer, so the one-per-wallet rule is not what holds it
+    const p = planRefunds([a, b], { senders: SENDERS });
+    ok(p.send.length === 1 && p.send[0].id === 41, `one remainder per settlement is paid, whatever the spelling (${p.send.length} planned)`);
+  }
+  {
+    // The live run proves the row by proofTxOf.
+    const src = (await import("node:fs")).readFileSync(new URL("./refund-run.js", import.meta.url), "utf8");
+    ok(/tx: proofTxOf\(row\), createdAt: row\.createdAt/.test(src) && !/tx: row\.evidence, createdAt/.test(src), "refund-run's on-chain proof reads proofTxOf(row)");
   }
 }
 

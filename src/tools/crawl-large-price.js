@@ -14,6 +14,15 @@ export const CRAWL_LARGE_SLUG = "site-crawl-large";
 /** The note class of a refund row for pages an exact payment paid for and the
  *  crawl never requested; owed and repaid like every other owed row. */
 export const LARGE_CRAWL_UNREAD = "site-crawl-large-unread";
+/** The key suffix of the one remainder row a settlement can get: the larger
+ *  debt's rest when the settlement's first row was already paid out. The
+ *  refund pays this key once; the proof reads the settlement it names. */
+export const CRAWL_REMAINDER_SUFFIX = "#undelivered";
+/** The settlement transaction a crawl remainder row names, or null for any other row. */
+export function crawlRemainderBaseOf(row) {
+  const ev = String(row?.evidence || "");
+  return row?.slug === CRAWL_LARGE_SLUG && ev.endsWith(CRAWL_REMAINDER_SUFFIX) && ev.length > CRAWL_REMAINDER_SUFFIX.length ? ev.slice(0, -CRAWL_REMAINDER_SUFFIX.length) : null;
+}
 /** True for a refund row of that class (its slug and its note's class). */
 export function isLargeCrawlUnreadRefund(row) {
   return row?.slug === CRAWL_LARGE_SLUG && typeof row?.note === "string" && row.note.startsWith(`${LARGE_CRAWL_UNREAD}: `);

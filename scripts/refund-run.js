@@ -89,7 +89,7 @@ import { ALGORAND_MAINNET_CAIP2, canonicalAvmNetwork } from "../src/avm-network.
 import { withoutUrls, rpc as verifyRpc, evmTransferredInReceipt } from "../src/payment-verify.js";
 import { installPublicLog, isPublicLog } from "./lib/public-log.js";
 import { listedForReport } from "../src/refund-dormancy.js";
-import { isLargeCrawlUnreadRefund, CRAWL_LARGE_MAX_QUOTE_USD, LARGE_CRAWL_UNREAD } from "../src/tools/crawl-large-price.js";
+import { isLargeCrawlUnreadRefund, CRAWL_LARGE_MAX_QUOTE_USD, LARGE_CRAWL_UNREAD, crawlRemainderBaseOf } from "../src/tools/crawl-large-price.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
 
@@ -160,6 +160,20 @@ const MIN_REFUND = capUsd(process.env.REFUND_MIN_USD, "0", "REFUND_MIN_USD");
 export const CLASS_CAPS = Object.freeze([
   Object.freeze({ name: LARGE_CRAWL_UNREAD, matches: isLargeCrawlUnreadRefund, maxEachUsd: CRAWL_LARGE_MAX_QUOTE_USD, onePerPayerPerRun: true }),
 ]);
+// A crawl remainder row (`<tx>#undelivered`) is the rest of a debt whose base
+// row (keyed on the settlement itself) was already paid out: it is paid only
+// once that base row reads paid (baseStatus, from refunds.json), and is held by
+// name otherwise, so the two are never paid in the wrong order or twice.
+export const CRAWL_REMAINDER_BASE_HOLD = "crawl remainder: its settlement's first refund is not paid yet - repaid once it is";
+/** The transaction a row's on-chain proof reads: a crawl remainder row proves
+ *  the settlement it names; every other row its own evidence. */
+export const proofTxOf = (row) => crawlRemainderBaseOf(row) ?? row?.evidence;
+// The key one payment's refund is planned under: an EVM hash in any spelling,
+// and a crawl remainder under its settlement's key plus the suffix.
+const planKeyOf = (row) => {
+  const base = crawlRemainderBaseOf(row);
+  return base ? `${evmEvidenceKey(base) || base}${String(row.evidence).slice(base.length)}` : evmEvidenceKey(row.evidence);
+};
 export const ONE_CLASS_ROW_PER_PAYER_HOLD = "one refund of this class per wallet a run - repaid on the next run";
 const ONLY_CHAIN = (process.env.REFUND_ONLY_CHAIN || "").trim(); // optional CAIP-2 filter
 // When this process started: the time budget below is counted from here.
@@ -392,17 +406,18 @@ export function planRefunds(rawRows, {
   const firstOfKey = new Map(); // lowercased EVM key -> the row planned for it
   for (const row of rows) {
     if (row.status && row.status !== "owed") continue;
-    const key = evmEvidenceKey(row.evidence);
+    const key = planKeyOf(row);
     if (!key) continue;
     const have = firstOfKey.get(key);
     if (!have || (Number.isFinite(Number(row.id)) && Number.isFinite(Number(have.id)) && Number(row.id) < Number(have.id))) firstOfKey.set(key, row);
   }
   for (const row of rows) {
     if (row.status && row.status !== "owed") continue;
-    const evmKey = evmEvidenceKey(row.evidence);
+    const evmKey = planKeyOf(row);
     if (evmKey && firstOfKey.get(evmKey) !== row) { hold(DUPLICATE_EVIDENCE_HOLD, row); continue; }
     if (onlyChain && row.network !== onlyChain) { hold("filtered by chain", row); continue; }
     if (onlyRows && !rowFilterMatches(onlyRows, row)) { hold("filtered by row", row); continue; }
+    if (crawlRemainderBaseOf(row) && row.baseStatus !== "paid") { hold(CRAWL_REMAINDER_BASE_HOLD, row); continue; }
     if (row.synthetic && !includeSynthetic) { hold("synthetic (our own canary - opt in to refund it)", row); continue; }
     // A debt the unclaimed-property report for the last June 30 cutoff lists
     // (src/refund-dormancy.js listedForReport): from July 1 it is reported and
@@ -1281,7 +1296,7 @@ async function main() {
       verifyInbound: async (row) => {
         const inbound = (over = {}) => verifyInboundPayment({
         network: row.network, payer: row.payer, amountUsd: row.priceUsd,
-        tx: row.evidence, createdAt: row.createdAt,
+        tx: proofTxOf(row), createdAt: row.createdAt,
         // gateway-batched rows are proven by Gateway's transfer record.
         wire: row.wire,
         acceptsFor: (n) => accepts[n],
