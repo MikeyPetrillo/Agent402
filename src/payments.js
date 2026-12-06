@@ -73,8 +73,8 @@ import { createRobinhoodOrder, stateDbOrderStore, withRobinhoodGasOrder, ownFirs
 import { toolFailureMonitor, setDemotedReader } from "./tool-failure-monitor.js";
 import { isPaymentVerdictReason, isUsedAuthorizationReason } from "./settle-verdict.js";
 import { setPublicIndexBootFacilitator, setPublicIndexOfferedChains, publicIndexUnofferedWarnings } from "./facilitator-public-index.js";
-import { isGatewayBatchedPayment } from "./gateway-wire.js";
-import { GatewayNanopaymentsClient, createGatewayPendingBook, gatewayAcceptFields, gatewayNanopaymentNetworks, gatewayNanopaymentsEnabled, gatewayPendingFile, installGatewayRouting, setGatewayOffer, startGatewayBalanceWatch, startGatewayPendingResolver, byTransferIdAnyCase, gatewayTransferId, GATEWAY_DOMAINS } from "./gateway-nanopayments.js";
+import { isGatewayBatchedPayment, GATEWAY_KIND_NAME } from "./gateway-wire.js";
+import { GatewayNanopaymentsClient, createGatewayPendingBook, gatewayAcceptFields, gatewayKindAssetMatches, gatewayAcceptJsonBytes, GATEWAY_BUDGET_FREE_CAIP2, GATEWAY_EXTRA_RESERVE_BYTES, gatewayNanopaymentNetworks, gatewayNanopaymentsEnabled, gatewayPendingFile, installGatewayRouting, setGatewayOffer, startGatewayBalanceWatch, startGatewayPendingResolver, byTransferIdAnyCase, gatewayTransferId, GATEWAY_DOMAINS } from "./gateway-nanopayments.js";
 import { existsSync } from "node:fs";
 import { refusingHook, passingHook, HOOK_NAMES, ARC_CONTRACT_WALLET_CHECK_FAILED, WALLET_CHECK_FAILED } from "./x402-hook-guard.js";
 import { verifyFailureLine, payerNamedBy } from "./verify-failure-log.js";
@@ -2672,9 +2672,16 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     if (wanted.length && gatewayRead) {
       const r = await gatewayRead;
       if (r.supported) {
-        gatewayKinds = new Map([...gatewayClient.kinds()].filter(([c]) => wanted.includes(c)));
-        const unlisted = wanted.filter((c) => !gatewayKinds.has(c));
-        why = unlisted.length ? `Gateway's /supported does not list the batched kind on ${unlisted.join(", ")}` : "";
+        const listed = new Map([...gatewayClient.kinds()].filter(([c]) => wanted.includes(c)));
+        // A kind naming another USDC than our plain accept would be refused at
+        // preflight on every payment: not offered, and read as not advertised.
+        const otherAsset = [...listed].filter(([c, k]) => !gatewayKindAssetMatches(c, k)).map(([c]) => c);
+        gatewayKinds = new Map([...listed].filter(([c]) => !otherAsset.includes(c)));
+        const unlisted = wanted.filter((c) => !listed.has(c));
+        why = [
+          unlisted.length ? `Gateway's /supported does not list the batched kind on ${unlisted.join(", ")}` : "",
+          otherAsset.length ? `Gateway's batched kind names another USDC than our accept on ${otherAsset.join(", ")}` : "",
+        ].filter(Boolean).join("; ");
         word = "not-advertised";
       } else {
         // Only our own reason code is printed (src/gateway-nanopayments.js).
@@ -3183,8 +3190,17 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   const cashcatWithheld = new WeakSet();
   // Routes whose 402 leaves no room for the BNB Chain accept beside their listing.
   const bnbWithheld = new WeakSet();
+  // The Gateway batched networks past the default ones (GATEWAY_BUDGET_FREE_CAIP2)
+  // that fit each route's budget beside its listing. A route with no entry
+  // (not judged) offers none of them: fail closed.
+  const gatewayExtraFit = new WeakMap();
+  const GATEWAY_JUDGING = Symbol("judging");
   const acceptsFor = (item) => {
     let rails = railsNow();
+    if (rails.gatewayKinds instanceof Map && rails.gatewayKinds.size && gatewayExtraFit.get(item) !== GATEWAY_JUDGING && [...rails.gatewayKinds.keys()].some((c) => !GATEWAY_BUDGET_FREE_CAIP2.has(c))) {
+      const fit = gatewayExtraFit.get(item);
+      rails = { ...rails, gatewayKinds: new Map([...rails.gatewayKinds].filter(([c]) => GATEWAY_BUDGET_FREE_CAIP2.has(c) || (fit instanceof Set && fit.has(c)))) };
+    }
     if (batchWithheld.has(item)) { const { batchCaip2: _withheld, ...rest } = rails; rails = rest; }
     if (bnbWithheld.has(item)) rails = { ...rails, evmCaip2: rails.evmCaip2.filter((c) => c !== BNB_CAIP2) };
     if (cashcatWithheld.has(item)) rails = { ...rails, cashcatWithheld: true };
@@ -3325,6 +3341,24 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         const extra = acceptsFor(item).some(isCashcatOption) ? CASHCAT_ACCEPT_JSON_BYTES : 0;
         const spent = fitted.bytes + extra + (uptoWithheld.has(item) ? 0 : uptoBytes) + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0);
         if (spent + bnbAcceptJsonBytes(bnbToken()) > CHALLENGE_VARIABLE_MAX_BYTES) bnbWithheld.add(item);
+      }
+      // The Gateway batched accepts past the default networks the same way,
+      // after every other accept's room, network by network in offer order:
+      // each one that still fits is offered on this route, the rest are not.
+      if (gatewayKinds.size && [...gatewayKinds.keys()].some((c) => !GATEWAY_BUDGET_FREE_CAIP2.has(c))) {
+        gatewayExtraFit.set(item, GATEWAY_JUDGING);
+        const all = acceptsFor(item);
+        const extras = all.filter((a) => a.extra?.name === GATEWAY_KIND_NAME && !GATEWAY_BUDGET_FREE_CAIP2.has(a.network));
+        let spent = fitted.bytes + (uptoWithheld.has(item) ? 0 : uptoBytes)
+          + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0)
+          + (all.some(isCashcatOption) && !cashcatWithheld.has(item) ? CASHCAT_ACCEPT_JSON_BYTES : 0)
+          + (configuredRails.evm.includes(BNB_CAIP2) && !bnbWithheld.has(item) ? bnbAcceptJsonBytes(bnbToken()) : 0);
+        const fit = new Set();
+        for (const a of extras) {
+          const bytes = gatewayAcceptJsonBytes(gatewayKinds.get(a.network));
+          if (spent + bytes + GATEWAY_EXTRA_RESERVE_BYTES <= CHALLENGE_VARIABLE_MAX_BYTES) { fit.add(a.network); spent += bytes; }
+        }
+        gatewayExtraFit.set(item, fit);
       }
       if (fitted.slim) Object.assign(ext, declareFor(fitted.slim));
       if (ext.bazaar) LISTED_BAZAAR.set(route, ext.bazaar);

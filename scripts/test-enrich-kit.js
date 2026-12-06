@@ -3,7 +3,7 @@
 //
 // Pattern matches scripts/test-contract-kit.js:
 //   • Catalog envelope + input validation always run (deterministic).
-//   • Live upstream calls (GLEIF, Wikidata, GitHub, favicon fetch)
+//   • Live upstream calls (GLEIF, Wikidata, Software Heritage, favicon fetch)
 //     are opt-in via ENRICH_LIVE_TEST=1.
 
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -82,36 +82,19 @@ await throws(h("github-repo")({ owner: "a".repeat(40), repo: "x" }), 400, "githu
 await throws(h("github-repo")({ owner: "MikeyPetrillo", repo: ".." }), 400, "github-repo: repo '..' rejected");
 await throws(h("github-repo")({ owner: "MikeyPetrillo", repo: "." }), 400, "github-repo: repo '.' rejected");
 await throws(h("github-repo")({ owner: "MikeyPetrillo", repo: "a..b" }), 400, "github-repo: '..' substring in repo rejected");
-// Dotted REPO names are legit (.github, repo.js) — validation must pass and the
-// handler must reach the fetch. Whatever happens upstream (404 for a repo that
-// doesn't exist, 5xx offline), it must NOT be a validation 400.
-try {
-  await h("github-repo")({ owner: "MikeyPetrillo", repo: "repo.js" });
-  ok(true, "github-repo: dotted repo passes validation (reached upstream)");
-} catch (e) {
-  ok(e.statusCode !== 400, `github-repo: dotted repo passes validation — non-400 upstream error is fine (got ${e.statusCode}: ${e.message})`);
-}
-
-// A private repository (what a token with access would see) answers exactly
-// like a missing one. The GitHub API is stubbed: no egress.
+// Dotted REPO names are legit (.github, repo.js): validation passes and the
+// handler reaches the archive (stubbed here: no egress), whose 404 for a
+// repository it has not visited is the answer. Fuller cases are in
+// scripts/test-github-repo-swh.js.
 {
   const realFetch = globalThis.fetch;
   const seen = [];
-  globalThis.fetch = async (url) => {
-    const u = String(url);
-    seen.push(u);
-    if (u === "https://api.github.com/repos/acme/hidden") {
-      return new Response(JSON.stringify({ full_name: "acme/hidden", private: true, description: "internal notes", stargazers_count: 3 }), { status: 200, headers: { "content-type": "application/json" } });
-    }
-    return new Response(JSON.stringify({ message: "Not Found" }), { status: 404, headers: { "content-type": "application/json" } });
-  };
+  globalThis.fetch = async (url) => { seen.push(String(url)); return new Response(JSON.stringify({ exception: "NotFoundExc" }), { status: 404, headers: { "content-type": "application/json" } }); };
   try {
-    let hidden = null, missing = null;
-    try { await h("github-repo")({ owner: "acme", repo: "hidden" }); } catch (e) { hidden = e; }
-    try { await h("github-repo")({ owner: "acme", repo: "missing" }); } catch (e) { missing = e; }
-    ok(seen.some((u) => u === "https://api.github.com/repos/acme/hidden"), "github-repo: (control) the stubbed API was read");
-    ok(hidden?.statusCode === 404 && missing?.statusCode === 404 && hidden.message.replace("hidden", "X") === missing.message.replace("missing", "X"),
-      `github-repo: a private repository answers 404 like a missing one (${hidden?.statusCode} ${hidden?.message})`);
+    let err = null;
+    try { await h("github-repo")({ owner: "MikeyPetrillo", repo: "repo.js" }); } catch (e) { err = e; }
+    ok(err?.statusCode === 404 && /not in the Software Heritage archive/.test(err.message), `github-repo: dotted repo passes validation and an unvisited repository answers 404 (${err?.statusCode} ${err?.message})`);
+    ok(seen.length === 1 && seen[0].startsWith("https://archive.softwareheritage.org/api/1/origin/https://github.com/MikeyPetrillo/repo.js/visit/latest/"), `github-repo: the one read is the archive's, never the hosting site's API (${seen[0]})`);
   } finally { globalThis.fetch = realFetch; }
 }
 
@@ -144,8 +127,8 @@ if (process.env.ENRICH_LIVE_TEST === "1") {
     (r) => r.found === true && /Apple/i.test(r.label) && r.facts && Object.keys(r.facts).length > 0);
   await live("wikidata-entity name search", () => h("wikidata-entity")({ name: "Apple Inc" }),
     (r) => r.found === true && r.matches.some((m) => m.id === "Q312"));
-  await live("github-repo Agent402", () => h("github-repo")({ owner: "MikeyPetrillo", repo: "Agent402" }),
-    (r) => r.fullName === "MikeyPetrillo/Agent402" && typeof r.stars === "number");
+  await live("github-repo express", () => h("github-repo")({ owner: "expressjs", repo: "express" }),
+    (r) => r.fullName === "expressjs/express" && r.stars === null && typeof r.defaultBranch === "string" && r.source === "Software Heritage");
   await live("favicon-grab github.com", () => h("favicon-grab")({ url: "https://github.com" }),
     (r) => r.found === true && typeof r.dataUri === "string" && r.dataUri.startsWith("data:image"));
   console.log(`\nlive: ${liveOk} ok, ${liveErr} failed`);

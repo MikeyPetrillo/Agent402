@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1253 variables in 124 groups.
+1255 variables in 124 groups.
 
 ## Contents
 
@@ -174,7 +174,7 @@ holds it.
 | `BASE_NOTIFICATIONS_API_KEY` | Base notifications API key (a credential, set on the host); /health reports only whether it is set. |  | `src/server.js` |
 | `BASE_RPCS` | Base RPC endpoints. |  | `src/leaderboard.js` |
 | `BASE_SEPOLIA_DENIM_ACTIVATION_TIMESTAMP` | Base sepolia denim activation timestamp. |  | `src/chain-block-time.js` |
-| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/early-listener.js` and 7 more |
+| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/early-listener.js` and 8 more |
 
 ## BAZAAR
 
@@ -1667,6 +1667,8 @@ holds it.
 | `UPSTREAM_FAIL_RATE` | Upstream fail rate. |  | `src/tool-failure-monitor.js` |
 | `UPSTREAM_HANDLER_BUDGET_MS` | Upstream handler budget, in milliseconds. |  | `src/upstream-deadline.js` |
 | `UPSTREAM_KEY` | Set to on to let a buyer send their own key for a listed tool's provider in the X-Agent402-Upstream-Key header and pay the own-key price on that call (off by default; while off the header is removed from every request unread and no surface mentions it). |  | `src/upstream-key.js` |
+| `UPSTREAM_KEY_FIXTURE_OWN_KEY` | Test seam (never honored on a production boot): the stand-in server key the bring-your-own-key fixture tool sends when a call carries no buyer key. |  | `src/tools/upstream-key-fixture-kit.js` |
+| `UPSTREAM_KEY_TEST_FIXTURE` | Test seam (never honored on a production boot): set to 1 to register the bring-your-own-key test fixture tool the suites drive. |  | `src/tools/upstream-key-fixture-kit.js`, `src/upstream-key.js` |
 | `UPSTREAM_UNANSWERED_ALL_HELD_MIN` | Upstream unanswered all held minimum. |  | `src/unanswered-rule.js` |
 | `UPSTREAM_UNANSWERED_MIN` | Upstream unanswered minimum. |  | `src/unanswered-rule.js` |
 | `UPSTREAM_UNANSWERED_MIN_CALLERS` | Upstream unanswered minimum callers. |  | `src/unanswered-rule.js` |
@@ -1789,7 +1791,6 @@ holds it.
 | `FRONT_DOOR_402` | Adds the front-door block to a first-contact 402 body; off unless set to on. |  | `src/server.js` |
 | `GATED_RAIL_HISTORY_FILE` | Gated rail history file path. | `/data/gated-rail-history.json` | `src/gated-rail-history.js` |
 | `GA_MEASUREMENT_ID` | Analytics measurement id. |  | `src/ledger-chrome.js` |
-| `GITHUB_TOKEN` | GitHub token (a credential, set on the host); the github-repo tool sends it to lift the keyless rate limit. |  | `src/tools/enrich-kit.js` |
 | `GITHUB_TRAFFIC_TOKEN` | Github traffic token (a credential, set on the host). |  | `src/transparency.js` |
 | `GIT_COMMIT_SHA` | Build id for /health, the MCP version and asset URLs when the host platform does not provide one. | `dev` | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/posthog.js` and 2 more |
 | `GLAMA_MAINTAINER_EMAIL` | Maintainer address published in /.well-known/glama.json (a fork sets its own). | `help@agent402.tools` | `src/server.js` |
@@ -1858,6 +1859,7 @@ holds it.
 | `REPUTATION_RECHECK_PER_IP_HOUR` | Seller reputation re-check requests one caller may send per hour. | `10` | `src/server.js` |
 | `RESALE_CLEARED_FOR_TEST` | Test suites only, never read in production: slugs a test boot treats as cleared for resale through a third party (comma list). |  | `src/resale-terms.js` |
 | `RESEARCH_DEBUG` | Research debug. |  | `src/tools/domain-audit-kit.js`, `src/tools/dossier-kit.js`, `src/tools/fund-report-kit.js` and 4 more |
+| `RESEARCH_SUBQUESTION_RERANK` | Runtime switch for per-sub-question source ranking in the research reports that plan many sub-questions (off: every source is ranked against the question). |  | `src/tools/research-deep-kit.js` |
 | `RESEND_API_KEY` | Resend API key (a credential, set on the host). |  | `src/email.js` |
 | `ROUTABLE_SUMMARY_TTL_MS` | Routable summary lifetime, in milliseconds. |  | `src/x402-index.js` |
 | `SALES_LEDGER_DB` | Sales ledger database. |  | `src/sales-ledger.js` |

@@ -24,6 +24,11 @@ export const RUNTIME_FLAGS = Object.freeze({
   // Price webhook deliveries (src/price-webhooks.js): off stops every outbound
   // delivery; registrations, listings and removals keep working.
   PRICE_WEBHOOK_DELIVERIES: Object.freeze({ default: true, purpose: "outbound price webhook and coin price alert deliveries" }),
+  // Research reports (src/tools/research-deep-kit.js): on, the tiers that
+  // plan many sub-questions rank each search's sources against its own
+  // sub-question and take turns across them, so no sub-question is left
+  // without sources; off, every source is ranked against the question.
+  RESEARCH_SUBQUESTION_RERANK: Object.freeze({ default: false, purpose: "per-sub-question source ranking in the research reports that plan many sub-questions" }),
 });
 
 let provider = null;

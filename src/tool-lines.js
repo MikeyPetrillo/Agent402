@@ -245,7 +245,7 @@ export const TOOL_LINES = Object.freeze({
   "tx-simulate": "Simulate a transaction before sending it: a dry run with a gas estimate.",
   "address-label": "Label a known EVM address from a curated, committed dataset.",
   "name-records": "What public sources record for a name, such as a brand, character or work.",
-  "github-repo": "Enrich a public GitHub repository: stars, forks, license, topics and languages.",
+  "github-repo": "Facts about a public GitHub-hosted repository from the Software Heritage archive: branch, last commit, license and keywords.",
   "favicon-grab": "Fetch a site's favicon or logo from the icons its page declares.",
   "archive-snapshot": "Build the Wayback Machine link for a URL, closest to an optional timestamp.",
   "feed-parse": "Fetch an RSS or Atom feed and parse it into normalized JSON.",

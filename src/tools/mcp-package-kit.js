@@ -1,15 +1,15 @@
 // MCP package check: the published facts about an npm package that ships an
 // MCP server, read before an agent runs `npx -y <package>` against it.
 //
-// Sources, both read only through fetch-guard's safeFetch (size cap, timeout,
+// Source, read only through fetch-guard's safeFetch (size cap, timeout,
 // SSRF guard):
 //   * registry.npmjs.org: the package document (dist-tags, every version's
 //     manifest, publish times, maintainers). A document past the byte cap
 //     falls back to the single version document, which carries everything
 //     except publish times and the version count; the answer says so.
-//   * api.github.com: one keyless read of the repository the manifest names,
-//     when it names one on GitHub. A refusal, a rate limit or an outage never
-//     fails the call; the block is marked unread and the answer is partial.
+// The repository the manifest names is reported as declared; the hosting
+// site's own record of it is not read (GitHub's terms bar reselling its
+// Service; scripts/test-no-github-api-tools.js keeps its API out of every tool).
 //
 // The answer is observations, each in its own field plus a `signals` list of
 // short neutral statements. There is no score and no verdict: whether a
@@ -19,19 +19,15 @@
 // Egress -> wallet-only by default (src/free-tier.js does not list the slug).
 
 import { safeFetch } from "./fetch-guard.js";
-import { ghHeaders } from "./enrich-kit.js";
 import { partialFields } from "../partial-answer.js";
 
 const REGISTRY = "https://registry.npmjs.org";
-const GITHUB_API = "https://api.github.com";
 // A popular package's document carries every version ever published plus the
 // readme; the cap keeps one answer from streaming tens of megabytes. Past it
 // the version document (a few KB) answers instead.
 const PACKUMENT_MAX_BYTES = 6 * 1024 * 1024;
 const VERSION_DOC_MAX_BYTES = 1024 * 1024;
-const GITHUB_MAX_BYTES = 512 * 1024;
 const REGISTRY_TIMEOUT_MS = 10_000;
-const GITHUB_TIMEOUT_MS = 8_000;
 const CACHE_TTL_MS = 10 * 60_000;
 const CACHE_MAX = 200;
 const MAX_LIST = 20;
@@ -127,7 +123,6 @@ export function parsePackageInput(input = {}) {
 // --- reads ------------------------------------------------------------------
 
 const packumentCache = new Map();
-const githubCache = new Map();
 
 function cached(map, key) {
   const hit = map.get(key);
@@ -191,39 +186,6 @@ async function readVersionDoc(name, version) {
   return doc;
 }
 
-/**
- * The repository record, or `{ skipped: reason }`. Never throws: the
- * repository is the second source, and the registry facts stand on their own.
- */
-async function readGithub(owner, repo) {
-  const key = `${owner}/${repo}`.toLowerCase();
-  const hit = cached(githubCache, key);
-  if (hit !== undefined) return hit;
-  let text;
-  try {
-    ({ html: text } = await safeFetch(`${GITHUB_API}/repos/${owner}/${repo}`, {
-      headers: ghHeaders(), maxBytes: GITHUB_MAX_BYTES, timeoutMs: GITHUB_TIMEOUT_MS, ownUpstream: true,
-    }));
-  } catch (err) {
-    const s = err?.upstreamStatus;
-    const reason = s === 404 ? "repository not found on GitHub (HTTP 404)"
-      : s === 403 || s === 429 ? `GitHub rate limit or refusal (HTTP ${s})`
-      : s ? `GitHub answered HTTP ${s}`
-      : err?.statusCode === 413 ? "GitHub record over the size cap"
-      : "GitHub did not answer in time";
-    // A rate limit clears on its own; a 404 or a size cap would not, but the
-    // record is cached only briefly either way.
-    return remember(githubCache, key, { skipped: reason });
-  }
-  let doc;
-  try { doc = JSON.parse(text); } catch { return remember(githubCache, key, { skipped: "GitHub returned a document that is not JSON" }); }
-  if (!doc || typeof doc !== "object" || typeof doc.full_name !== "string") return remember(githubCache, key, { skipped: "GitHub returned a record without a name" });
-  // A private repository a configured token can read answers exactly like a
-  // missing one: nothing about it leaves through this tool.
-  if (doc.private === true) return remember(githubCache, key, { skipped: "repository not found on GitHub (HTTP 404)" });
-  return remember(githubCache, key, doc);
-}
-
 // --- facts ------------------------------------------------------------------
 
 /** owner/repo from a manifest `repository` field, when it points at GitHub. */
@@ -249,7 +211,7 @@ const countOf = (v) => (v && typeof v === "object" && !Array.isArray(v) ? Object
  * Observations from the manifests and the optional repository record. Pure,
  * so the fixtures drive it directly; `now` only for the age arithmetic.
  */
-export function describePackage({ name, requestedVersion, versionDoc, packument = null, github = null, skippedReads = [] }) {
+export function describePackage({ name, requestedVersion, versionDoc, packument = null, skippedReads = [] }) {
   const version = versionDoc.version;
   const time = packument?.time && typeof packument.time === "object" ? packument.time : null;
   const publishedAt = typeof time?.[version] === "string" ? time[version] : null;
@@ -286,36 +248,7 @@ export function describePackage({ name, requestedVersion, versionDoc, packument 
     declared: declaredRepo,
     directory: typeof versionDoc.repository?.directory === "string" ? versionDoc.repository.directory : null,
     github: gh ? `${gh.owner}/${gh.repo}` : null,
-    read: false,
-    matchesManifest: null,
-    resolvedName: null,
-    url: null,
-    archived: null,
-    fork: null,
-    disabled: null,
-    createdAt: null,
-    pushedAt: null,
-    stars: null,
-    defaultBranch: null,
-    license: null,
   };
-  if (github && !github.skipped) {
-    const same = typeof github.full_name === "string" && gh && github.full_name.toLowerCase() === `${gh.owner}/${gh.repo}`.toLowerCase();
-    Object.assign(repository, {
-      read: true,
-      matchesManifest: same,
-      resolvedName: github.full_name,
-      url: typeof github.html_url === "string" ? github.html_url : null,
-      archived: Boolean(github.archived),
-      fork: Boolean(github.fork),
-      disabled: Boolean(github.disabled),
-      createdAt: typeof github.created_at === "string" ? github.created_at : null,
-      pushedAt: typeof github.pushed_at === "string" ? github.pushed_at : null,
-      stars: Number.isFinite(github.stargazers_count) ? github.stargazers_count : null,
-      defaultBranch: typeof github.default_branch === "string" ? github.default_branch : null,
-      license: github.license?.spdx_id && github.license.spdx_id !== "NOASSERTION" ? github.license.spdx_id : github.license?.name ?? null,
-    });
-  }
 
   const versionAgeDays = daysSince(publishedAt);
   const packageAgeDays = daysSince(createdAt);
@@ -333,15 +266,8 @@ export function describePackage({ name, requestedVersion, versionDoc, packument 
   signals.push(`${countOf(versionDoc.dependencies)} runtime dependencies, ${countOf(versionDoc.optionalDependencies)} optional`);
   if (bundled.length) signals.push(`${bundled.length} bundled dependencies: ${bundled.join(", ")}`);
   if (!declaredRepo) signals.push("no repository declared in the manifest");
-  else if (!gh) signals.push("repository declared outside GitHub; not read");
-  else if (repository.read) {
-    signals.push(repository.matchesManifest ? "GitHub repository matches the manifest" : `GitHub resolves the manifest repository to ${repository.resolvedName}`);
-    if (repository.archived) signals.push("GitHub repository is archived");
-    if (repository.fork) signals.push("GitHub repository is a fork");
-    if (repository.disabled) signals.push("GitHub repository is disabled");
-  } else signals.push(`GitHub repository not read: ${github?.skipped || "skipped"}`);
 
-  const planned = 1 + (gh ? 1 : 0);
+  const planned = 1;
   const completed = planned - skippedReads.length;
   const coverage = partialFields(planned, completed);
 
@@ -372,12 +298,11 @@ export function describePackage({ name, requestedVersion, versionDoc, packument 
     signals,
     reads: {
       registry: packument ? "package document" : "version document",
-      github: !gh ? "not applicable" : repository.read ? "read" : "skipped",
     },
     skippedReads,
     complete: coverage.complete,
     partial: coverage.truncated,
-    sources: ["registry.npmjs.org", ...(repository.read ? ["api.github.com"] : [])],
+    sources: ["registry.npmjs.org"],
   };
 }
 
@@ -401,13 +326,7 @@ async function check(input) {
     }
     versionDoc = { ...packument.versions[resolved], version: resolved };
   }
-  let github = null;
-  const gh = githubRepoOf(versionDoc.repository);
-  if (gh) {
-    github = await readGithub(gh.owner, gh.repo);
-    if (github.skipped) skippedReads.push({ read: "github repository", reason: github.skipped });
-  }
-  return describePackage({ name, requestedVersion, versionDoc, packument, github, skippedReads });
+  return describePackage({ name, requestedVersion, versionDoc, packument, skippedReads });
 }
 
 export const MCP_PACKAGE_TOOLS = [
@@ -418,7 +337,7 @@ export const MCP_PACKAGE_TOOLS = [
     category: "data",
     price: "$0.005",
     description:
-      "The published facts about an npm package that ships an MCP server, read before running it: resolved version and publish date, package and version age, maintainer count, provenance attestation, install scripts (preinstall, install, postinstall; prepare listed apart), dependency, optional and bundled counts, declared binaries, deprecation, and the GitHub repository the manifest names (one keyless read: resolved name against the manifest, archived, fork, last push). Accepts a name, name@version, or an npx command line. Observations only, each as a field plus a neutral sentence in signals; no score. A skipped read (oversize package document, GitHub rate limit) is named and the answer is marked partial.",
+      "The published facts about an npm package that ships an MCP server, read before running it: resolved version and publish date, package and version age, maintainer count, provenance attestation, install scripts (preinstall, install, postinstall; prepare listed apart), dependency, optional and bundled counts, declared binaries, deprecation, and the repository the manifest declares (as declared; the hosting site's own record is not read). Accepts a name, name@version, or an npx command line. Observations only, each as a field plus a neutral sentence in signals; no score. A skipped read (an oversize package document) is named and the answer is marked partial.",
     tags: ["data", "npm", "mcp", "package", "supply-chain", "provenance", "github", "dev"],
     discovery: {
       bodyType: "json",
@@ -485,19 +404,7 @@ export const MCP_PACKAGE_TOOLS = [
           "repository": {
             "declared": "git+https://github.com/modelcontextprotocol/servers.git",
             "directory": null,
-            "github": "modelcontextprotocol/servers",
-            "read": true,
-            "matchesManifest": true,
-            "resolvedName": "modelcontextprotocol/servers",
-            "url": "https://github.com/modelcontextprotocol/servers",
-            "archived": false,
-            "fork": false,
-            "disabled": false,
-            "createdAt": "2024-11-19T01:10:17Z",
-            "pushedAt": "2026-10-19T06:46:48Z",
-            "stars": 91406,
-            "defaultBranch": "main",
-            "license": "Other"
+            "github": "modelcontextprotocol/servers"
           },
           "signals": [
             "version 2.0.0 published 1 day ago",
@@ -507,19 +414,16 @@ export const MCP_PACKAGE_TOOLS = [
             "no install script declared",
             "prepare script declared (runs for a git or local install, not a registry install)",
             "declares 1 binary: mcp-server-filesystem",
-            "5 runtime dependencies, 0 optional",
-            "GitHub repository matches the manifest"
+            "5 runtime dependencies, 0 optional"
           ],
           "reads": {
-            "registry": "package document",
-            "github": "read"
+            "registry": "package document"
           },
           "skippedReads": [],
           "complete": true,
           "partial": false,
           "sources": [
-            "registry.npmjs.org",
-            "api.github.com"
+            "registry.npmjs.org"
           ]
         },
       },
@@ -529,6 +433,6 @@ export const MCP_PACKAGE_TOOLS = [
 ];
 
 export const __test = {
-  reset() { packumentCache.clear(); githubCache.clear(); },
+  reset() { packumentCache.clear(); },
   PACKUMENT_MAX_BYTES,
 };

@@ -501,14 +501,16 @@
       },
       "expect": {
         "equals": {
-          "fullName": "nodejs/node"
-        },
-        "gt": {
-          "stars": 50000
+          "fullName": "nodejs/node",
+          "stars": null,
+          "source": "Software Heritage"
         },
         "populated": [
-          "license",
-          "defaultBranch"
+          "defaultBranch",
+          "pushedAt",
+          "asOf",
+          "unavailable.stars",
+          "attribution"
         ]
       }
     },

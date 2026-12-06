@@ -5494,15 +5494,16 @@ const BLANK = { REFERRAL_PAY_TO: "", REFERRAL_FACILITATOR_URL: "", REFERRAL_SIGN
 {
   const w = await bootPaidServer({
     label: "referral-wiring",
-    env: { ...REF_ENV, ...COSTS, REFERRAL_SLUGS: "hash,v1-chat-metered,onchain-sql,github-repo", RESALE_CLEARED_FOR_TEST: `${CLEARED_FOR_TEST},github-repo`, UPSTREAM_KEY: "on", TRUST_PROXY_HOPS: "1", UNPAID_QUOTE_BUDGET_PER_HOUR: "5", SHED_INFLIGHT: "1" },
+    env: { ...REF_ENV, ...COSTS, REFERRAL_SLUGS: "hash,v1-chat-metered,onchain-sql,key-fixture", RESALE_CLEARED_FOR_TEST: `${CLEARED_FOR_TEST},key-fixture`, UPSTREAM_KEY: "on", UPSTREAM_KEY_TEST_FIXTURE: "1", TRUST_PROXY_HOPS: "1", UNPAID_QUOTE_BUDGET_PER_HOUR: "5", SHED_INFLIGHT: "1" },
   });
   const at = (ip, extra = {}) => ({ "x-forwarded-for": ip, ...extra });
   try {
     ok(/Referral gate enabled for 3 route\(s\): hash, v1-chat-metered, onchain-sql/.test(w.log()), "the wiring boot serves hash, the metered chat tier and onchain-sql");
-    // Price parity with a buyer's own upstream key (src/upstream-key.js): a
-    // tool that takes one on the public route is refused under /ref at boot,
+    // Price parity with a buyer's own upstream key (src/upstream-key.js; the
+    // test fixture tool, as no served tool takes one): a tool that takes one
+    // on the public route is refused under /ref at boot,
     // its resale terms cleared or not (the boot above still serves three).
-    ok(w.log().split("\n").some((l) => l.endsWith("[referral] github-repo is not served under /ref: the public route can be had for less than the listed price (a buyer's own upstream key prices it at the own-key price)")), "a tool that takes a buyer's own upstream key is refused under /ref at boot, with the reason");
+    ok(w.log().split("\n").some((l) => l.endsWith("[referral] key-fixture is not served under /ref: the public route can be had for less than the listed price (a buyer's own upstream key prices it at the own-key price)")), "a tool that takes a buyer's own upstream key is refused under /ref at boot, with the reason");
     // Load shed: with the in-flight ceiling at 1 a free route is shed, a /ref copy is not.
     const free = await call(`${w.url}/api/find?q=hash`, { method: "GET", headers: at("198.51.100.1") });
     const ref = await call(`${w.url}/ref/hash`, { method: "GET", headers: at("198.51.100.1") });

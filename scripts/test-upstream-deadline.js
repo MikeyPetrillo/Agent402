@@ -215,7 +215,7 @@ const KITS = [
   ["lending-rates-kit.js", "LENDING_TOOLS", "lending-rates", { network: "ethereum" }, /^Chain RPC$/, /^eth_call$/],
   ["crypto-markets-kit.js", "CRYPTO_MARKETS_TOOLS", "exchange-rates", { currencies: "usd,eur,eth,xau" }, /^Market data upstream$/, /^exchange rates$/],
   ["contract-kit.js", "CONTRACT_TOOLS", "contract-abi", { address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", network: "base" }, /^[\w .-]+$/, /^lookup$/],
-  ["enrich-kit.js", "ENRICH_TOOLS", "github-repo", { owner: "expressjs", repo: "express" }, /^GitHub$/, /^lookup$/],
+  ["enrich-kit.js", "ENRICH_TOOLS", "github-repo", { owner: "expressjs", repo: "express" }, /^Software Heritage$/, /^lookup$/],
   ["b2b-enrich-kit.js", "B2B_ENRICH_TOOLS", "hunter-domain-search", { domain: "stripe.com", limit: 10 }, /^[\w .-]+$/, /^lookup$/],
   ["x-data-kit.js", "X_DATA_TOOLS", "x-search-recent", { query: "x402 -is:retweet", max_results: 10 }, /^X API$/, /^tweets search recent$/],
   ["cve-kit.js", "CVE_TOOLS", "cve-lookup", { cve: "CVE-2024-3094" }, /^The NVD API$/, /^lookup$/],

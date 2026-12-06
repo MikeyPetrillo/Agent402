@@ -67,7 +67,10 @@ import {
   refreshGatewayBalance, _resetGatewayBalanceForTests, startGatewayBalanceWatch, gatewayNanopaymentNetworks, gatewayNanopaymentsEnabled,
   CDN_PENDING_RESERVE_MS, pendingKey, createGatewayPendingResolver, gatewayResourceOf, gatewayArrivalOf,
   gatewayPendingLost, _resetGatewayPendingLostForTests, notePendingLost, retryLostPending, gatewayLostDurableStore, _gatewayLostDurableSettled, _gatewayLostPathsForTests, LOST_EVICTED_WINDOW_MS, byTransferIdAnyCase, gatewayTransferMatches, normalizeGatewayTransfer,
+  GATEWAY_NETWORK_NAMES, GATEWAY_DOMAINS, gatewayKindAssetMatches,
 } from "../src/gateway-nanopayments.js";
+import { RAILS } from "../src/rails.js";
+import { USDC_DOMAIN_BY_NETWORK } from "../src/evm-usdc-domain.js";
 import { GATEWAY_MAX_TIMEOUT_SECONDS } from "../client/index.js";
 import { createMcpX402Gate } from "../src/mcp-x402-routes.js";
 import { mcpLoopbackHeaders } from "../src/mcp-loopback.js";
@@ -136,7 +139,7 @@ async function mcpPaymentInfo(base) {
 }
 
 await check("/supported: every listed chain parses to a kind with the Gateway domain, the USDC asset and a 7-day window", () => {
-  assert.deepEqual([...kinds.keys()].sort(), ["eip155:5042", "eip155:8453"], "by default only the chains the option can settle");
+  assert.deepEqual([...kinds.keys()].sort(), ["eip155:137", "eip155:5042", "eip155:8453"], "by default only the chains the option can settle (Ethereum is listed by Gateway and not one of ours)");
   assert.deepEqual([...gatewayKindsFromSupported(SUPPORTED, ["eip155:1", "eip155:137", "eip155:5042", "eip155:8453"]).keys()].sort(), ["eip155:1", "eip155:137", "eip155:5042", "eip155:8453"], "every listed chain parses when asked for");
   assert.equal(baseKind.name, GATEWAY_KIND_NAME);
   assert.equal(baseKind.version, "1");
@@ -172,8 +175,9 @@ await check("the switch and the network list", () => {
   assert.deepEqual(gatewayNanopaymentNetworks({}), ["eip155:5042", "eip155:8453"], "default arc,base");
   assert.deepEqual(gatewayNanopaymentNetworks({ GATEWAY_NANOPAYMENT_NETWORKS: "base" }), ["eip155:8453"]);
   const warned = [];
-  assert.deepEqual(gatewayNanopaymentNetworks({ GATEWAY_NANOPAYMENT_NETWORKS: "arc,polygon,eip155:8453" }, (m) => warned.push(m)), ["eip155:5042", "eip155:8453"]);
+  assert.deepEqual(gatewayNanopaymentNetworks({ GATEWAY_NANOPAYMENT_NETWORKS: "arc,ethereum,eip155:8453" }, (m) => warned.push(m)), ["eip155:5042", "eip155:8453"]);
   assert.equal(warned.length, 1, "an unknown name is dropped with one warning");
+  assert.deepEqual(gatewayNanopaymentNetworks({ GATEWAY_NANOPAYMENT_NETWORKS: "polygon,arbitrum,optimism,avalanche,sei" }), ["eip155:137", "eip155:42161", "eip155:10", "eip155:43114", "eip155:1329"], "the other chains of the plain offer Gateway settles are nameable");
 });
 await check("isGatewayBatchedPayment: only extra.name says so", () => {
   assert.equal(isGatewayBatchedPayment({ accepted: baseAccept }), true);
@@ -196,7 +200,7 @@ await check("preflight: a payment that does not match the requirement or the Gat
   assert.equal(await r(await signed({ accept: baseAccept, chainId: 8453, to: `0x${"0b".repeat(20)}` })), "address_mismatch");
   assert.equal(await r(await signed({ accept: baseAccept, chainId: 8453, validBefore: now() - 1 })), "authorization_expired");
   assert.equal(await r({ ...good, accepted: plainAccept }, plainAccept), "unsupported_domain", "a plain accept is not this client's");
-  assert.equal(await r(good, { ...baseAccept, network: "eip155:137" }), "unsupported_network", "a chain the offer does not carry");
+  assert.equal(await r(good, { ...baseAccept, network: "eip155:1" }), "unsupported_network", "a chain the offer does not carry");
   assert.equal(await r(good, { ...baseAccept, asset: POLY_USDC }), "unsupported_asset");
   const contractShaped = { ...good, payload: { ...good.payload, signature: `0x${"ab".repeat(80)}` } };
   assert.equal(await r(contractShaped), "invalid_signature", "a signature that is not an EOA ECDSA one");
@@ -1489,6 +1493,7 @@ const gwStub = createServer(async (req, res) => {
     if (st.gwSupported === "die") return rawJson(res, 500, `<html>${MARKER}</html>`, "text/html");
     if (st.gwSupported === "hang") return undefined; // never answers
     if (st.gwSupported === "baseonly") return rawJson(res, 200, { ...SUPPORTED, kinds: SUPPORTED.kinds.filter((k) => k.network === "eip155:8453") });
+    if (st.gwSupported === "polyother") return rawJson(res, 200, { ...SUPPORTED, kinds: SUPPORTED.kinds.map((k) => (k.network === "eip155:137" ? kindOf("eip155:137", `0x${"c3".repeat(20)}`) : k)) });
     return rawJson(res, 200, SUPPORTED);
   }
   if (req.url === "/v1/balances") return rawJson(res, 200, { token: "USDC", balances: [{ domain: 6, depositor: body?.sources?.[0]?.depositor, balance: "30.5" }] });
@@ -2184,6 +2189,57 @@ await check("switch on, Gateway lists Base only: the batched accept rides on Bas
     assert.deepEqual(rails.gatewayBatched.dropped, [{ network: "eip155:5042", reason: "not-advertised" }], "/api/rails: Arc's batched kind is not advertised");
     assert.deepEqual(rails.gatewayBatched.networks, ["base"], "the live networks are unchanged in shape");
   } finally { proc.kill("SIGKILL"); st.gwSupported = "full"; }
+});
+
+await check("a network beyond the default rides only when named, in the plain accept's own USDC", async () => {
+  const dflt = await boot();
+  try {
+    const { env } = await read402(dflt.base);
+    assert.ok(!batchedOf(env, "eip155:137") && env.accepts.some((a) => a.network === "eip155:137"), "control: Polygon is in the plain offer and carries no batched accept by default");
+  } finally { dflt.proc.kill("SIGKILL"); }
+  // Room in the route's budget for every accept, so the named network rides.
+  const named = await boot({ GATEWAY_NANOPAYMENT_NETWORKS: "base,polygon", CHALLENGE_VARIABLE_MAX_BYTES: "20000" });
+  try {
+    const { env } = await read402(named.base);
+    const poly = batchedOf(env, "eip155:137");
+    const plain = env.accepts.find((a) => a.network === "eip155:137" && a.extra?.name !== GATEWAY_KIND_NAME);
+    assert.ok(poly && batchedOf(env, "eip155:8453") && !batchedOf(env, "eip155:5042"), "named: Polygon and Base carry it, Arc (not named) does not");
+    assert.equal(poly.asset.toLowerCase(), plain.asset.toLowerCase(), "the batched accept names the plain accept's USDC");
+    assert.equal(poly.asset.toLowerCase(), POLY_USDC.toLowerCase());
+    assert.equal(poly.amount, plain.amount, "at the same price");
+    assert.equal(poly.payTo.toLowerCase(), plain.payTo.toLowerCase(), "to the same payTo");
+    const pricing = await (await fetch(`${named.base}/api/pricing`)).json();
+    assert.deepEqual(Object.keys(pricing.payment.gatewayNanopayments.networks).sort(), ["eip155:137", "eip155:8453"]);
+  } finally { named.proc.kill("SIGKILL"); }
+  // No room beside the listing: the named network's accept is charged to the
+  // route's budget and left out, while the default ones ride as before.
+  const tight = await boot({ GATEWAY_NANOPAYMENT_NETWORKS: "base,arc,polygon", CHALLENGE_VARIABLE_MAX_BYTES: "1" });
+  try {
+    const { env } = await read402(tight.base);
+    assert.ok(!batchedOf(env, "eip155:137") && batchedOf(env, "eip155:8453") && batchedOf(env, "eip155:5042"), "a route with no room keeps Base and Arc and leaves Polygon out");
+    const pricing = await (await fetch(`${tight.base}/api/pricing`)).json();
+    assert.ok(Object.keys(pricing.payment.gatewayNanopayments.networks).includes("eip155:137"), "the option itself is still offered on Polygon (a roomier route can carry it)");
+  } finally { tight.proc.kill("SIGKILL"); }
+  st.gwSupported = "polyother";
+  const other = await boot({ GATEWAY_NANOPAYMENT_NETWORKS: "base,polygon", CHALLENGE_VARIABLE_MAX_BYTES: "20000" });
+  try {
+    const { env } = await read402(other.base);
+    assert.ok(!batchedOf(env, "eip155:137") && batchedOf(env, "eip155:8453"), "a Polygon kind naming another USDC is not offered; Base still is");
+    assert.match(other.log.text, /Gateway's batched kind names another USDC than our accept on eip155:137/);
+    const rails = await (await fetch(`${other.base}/api/rails`)).json();
+    assert.deepEqual(rails.gatewayBatched.dropped, [{ network: "eip155:137", reason: "not-advertised" }], "/api/rails names it dropped");
+  } finally { other.proc.kill("SIGKILL"); st.gwSupported = "full"; }
+});
+
+await check("every nameable network is a chain of the plain offer whose USDC the chain-checked table knows", () => {
+  for (const [name, net] of Object.entries(GATEWAY_NETWORK_NAMES)) {
+    assert.ok(RAILS.some((r) => r.caip2 === net), `${name}: in src/rails.js`);
+    assert.ok(Number.isInteger(GATEWAY_DOMAINS[net]), `${name}: a Gateway domain id`);
+    assert.ok(gatewayKindAssetMatches(net, { asset: USDC_DOMAIN_BY_NETWORK[net].asset.toUpperCase().replace("0X", "0x") }), `${name}: its own USDC matches, in any case`);
+    assert.ok(!gatewayKindAssetMatches(net, { asset: `0x${"c3".repeat(20)}` }), `${name}: another address does not`);
+  }
+  assert.ok(!gatewayKindAssetMatches("eip155:999999", { asset: POLY_USDC }), "a network the table does not know is not offered");
+  for (const net of ["eip155:4663", "eip155:57073"]) assert.ok(!Object.values(GATEWAY_NETWORK_NAMES).includes(net), `${net} (own settle order) is never a batched network here`);
 });
 
 await check("switch on with a network list of one: only that chain carries it", async () => {

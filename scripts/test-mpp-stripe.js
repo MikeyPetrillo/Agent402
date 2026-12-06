@@ -125,17 +125,18 @@ for (const seam of [true, false]) {
 // charged. The same credential without the header is the control.
 {
   process.env.UPSTREAM_KEY = "on"; // the feature's switch (off by default)
+  process.env.UPSTREAM_KEY_TEST_FIXTURE = "1"; // the test fixture's provider and tool (no served tool takes a key)
   const uk = await import("../src/upstream-key.js");
-  const def = { slug: "github-repo", price: "$0.50" };
+  const def = { slug: uk.UPSTREAM_KEY_FIXTURE_SLUG, price: "$0.50" };
   uk.configureUpstreamKeys({ catalog: { a: def, b: { slug: "hash", price: "$0.001" } } });
-  const KEY = "ghp_" + "k".repeat(36);
+  const KEY = "fxk_" + "k".repeat(36);
   let settles = 0, handled = 0, sawKey = null, applied = null;
   const app = express();
   app.use(uk.upstreamKeyIntake());
   app.use(createStripeGate({ ...GATE, validate: async () => ({ ok: true, validation: {} }),
     settle: async () => { settles++; return { ok: true, receipt: { method: "stripe", status: "success", reference: "pi_test_uk", timestamp: new Date().toISOString() } }; } }));
   app.use(uk.upstreamKeyGate(() => def));
-  app.post("/paid", (req, res) => { handled++; sawKey = uk.upstreamKeyFor(req, "github-repo"); applied = uk.upstreamKeyApplies(req, def); res.status(200).json({ result: "ok" }); });
+  app.post("/paid", (req, res) => { handled++; sawKey = uk.upstreamKeyFor(req, uk.UPSTREAM_KEY_FIXTURE_SLUG); applied = uk.upstreamKeyApplies(req, def); res.status(200).json({ result: "ok" }); });
   const { s, url } = await listen(app);
   const res = await fetch(`${url}/paid`, { method: "POST", headers: { Authorization: credFor({ spt: "spt_test_uk1" }), "X-Agent402-Upstream-Key": KEY } });
   const body = await res.json();
