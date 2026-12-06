@@ -397,6 +397,7 @@ export const TOOL_LINES = Object.freeze({
   // sites
   "site-map": "Discover a website's URLs in one call, from robots.txt and its sitemaps.",
   "site-crawl": "Crawl a website breadth-first and return each page as clean markdown.",
+  "site-crawl-large": "Crawl many pages of one website as a job, each page as clean markdown.",
   // computed crypto
   "crypto-indicators": "Technical indicators for one perpetual, computed from Hyperliquid candles.",
   "crypto-market-pulse": "One-call market breadth snapshot across every perpetual listed on Hyperliquid.",

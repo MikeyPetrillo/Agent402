@@ -89,6 +89,7 @@ import { ALGORAND_MAINNET_CAIP2, canonicalAvmNetwork } from "../src/avm-network.
 import { withoutUrls, rpc as verifyRpc, evmTransferredInReceipt } from "../src/payment-verify.js";
 import { installPublicLog, isPublicLog } from "./lib/public-log.js";
 import { listedForReport } from "../src/refund-dormancy.js";
+import { isLargeCrawlUnreadRefund, CRAWL_LARGE_MAX_QUOTE_USD, LARGE_CRAWL_UNREAD } from "../src/tools/crawl-large-price.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
 
@@ -146,6 +147,20 @@ const MAX_PER_PAYER = capUsd(process.env.REFUND_MAX_PER_PAYER_USD, "0.5", "REFUN
 // silently is exactly what this pipeline exists to prevent. Set it only when
 // gas genuinely outweighs the debt, and the held rows say so out loud.
 const MIN_REFUND = capUsd(process.env.REFUND_MIN_USD, "0", "REFUND_MIN_USD");
+// PER-CLASS CAPS (owner decision 2026-12-05). A narrow named list: a row of a
+// listed class meets its own per-refund cap instead of MAX_EACH, and one such
+// row per payer per run may pass the per-payer cap up to its own amount (the
+// per-payer allowance for that row is the larger of MAX_PER_PAYER and the row);
+// a second row of the class for the same payer waits for the next run. The
+// run total (MAX_TOTAL) binds every row. Every other row is capped exactly as
+// before.
+//   site-crawl-large-unread: the pages an exact payment paid for that the large
+//   crawl never requested, at most the crawl's largest quote (its page cap times
+//   its page price, read from the tool's own module).
+export const CLASS_CAPS = Object.freeze([
+  Object.freeze({ name: LARGE_CRAWL_UNREAD, matches: isLargeCrawlUnreadRefund, maxEachUsd: CRAWL_LARGE_MAX_QUOTE_USD, onePerPayerPerRun: true }),
+]);
+export const ONE_CLASS_ROW_PER_PAYER_HOLD = "one refund of this class per wallet a run - repaid on the next run";
 const ONLY_CHAIN = (process.env.REFUND_ONLY_CHAIN || "").trim(); // optional CAIP-2 filter
 // When this process started: the time budget below is counted from here.
 const STARTED_AT = Date.now();
@@ -357,6 +372,7 @@ export function planRefunds(rawRows, {
   lightningClaimed = null,   // Set of payment hashes a buyer has claimed (null: not read, every Lightning row is planned)
   lightningHeld = null,      // Set of payment hashes the server holds (a proof the region check refused): never planned
   now = Date.now(),          // the unclaimed-property hold reads the last cutoff at this time
+  classCaps = CLASS_CAPS,    // the per-class caps above
 } = {}) {
   // Normalized ONCE at intake so familyOf, the accepts lookup and the row the
   // sender receives all agree on the CAIP-2 form.
@@ -368,6 +384,7 @@ export function planRefunds(rawRows, {
   const hold = (reason, row) => { (held[reason] ||= []).push(row); };
   let total = 0;
   const perPayer = new Map();   // payer -> usd already planned this run
+  const classRowFor = new Set(); // "<class>|<payer>" with a row of a one-per-payer class planned this run
   // ONE REFUND A PAYMENT. Owed rows whose evidence is one EVM hash in two
   // spellings (written before the ledger keyed such hashes in lowercase) are
   // one payment: the earliest row (lowest id, else first listed) is planned,
@@ -416,7 +433,9 @@ export function planRefunds(rawRows, {
     if (lightningRow && lightningClaimed && !lightningClaimed.has(String(row.evidence || "").toLowerCase())) { hold(LIGHTNING_UNCLAIMED_HOLD, row); continue; }
     const usd = Number(row.priceUsd) || 0;
     if (usd <= 0) { hold("zero amount - void with a note", row); continue; }
-    if (!(usd <= maxEachUsd)) { hold(`over per-refund cap $${maxEachUsd}`, row); continue; }
+    const cls = classCaps.find((c) => c.matches(row)) || null;
+    const eachCap = cls ? cls.maxEachUsd : maxEachUsd;
+    if (!(usd <= eachCap)) { hold(`over per-refund cap $${eachCap}`, row); continue; }
     const family = familyOf(row.network);
     if (family === "unknown") { hold(`unsupported network ${row.network}`, row); continue; }
     // A Circle Gateway batched debt is proven by Gateway's transfer record,
@@ -436,9 +455,13 @@ export function planRefunds(rawRows, {
     // burner one sponsored call at a time.
     const payerKey = row.payer || `lightning:${row.evidence}`;
     const already = perPayer.get(payerKey) || 0;
-    if (!(already + usd <= maxPerPayerUsd)) { hold(`per-payer cap $${maxPerPayerUsd} reached for this wallet - review before repaying more`, row); continue; }
+    const classKey = cls?.onePerPayerPerRun ? `${cls.name}|${payerKey}` : null;
+    if (classKey && classRowFor.has(classKey)) { hold(ONE_CLASS_ROW_PER_PAYER_HOLD, row); continue; }
+    const payerCap = classKey ? Math.max(maxPerPayerUsd, usd) : maxPerPayerUsd;
+    if (!(already + usd <= payerCap)) { hold(`per-payer cap $${payerCap} reached for this wallet - review before repaying more`, row); continue; }
     if (!(total + usd <= maxTotalUsd)) { hold(`deferred - run total would exceed $${maxTotalUsd}`, row); continue; }
     perPayer.set(payerKey, already + usd);
+    if (classKey) classRowFor.add(classKey);
     total += usd;
     send.push(row);
   }
