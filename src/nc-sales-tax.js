@@ -166,6 +166,9 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
       continue;
     }
     if (!billing) { unknownAddress++; continue; }
+    // A balance whose tax was collected at sale (src/credits.js billingByKeyId):
+    // its calls are not taxed again.
+    if (source === "credits" && billing.taxAtSale === true) continue;
     if (!isNcBilling(billing)) continue;
     add(monthOf(r.ts), zip5(billing.postal), Number(r.priceUsd), source);
   }

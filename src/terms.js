@@ -9,7 +9,7 @@ import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 
 import { REPO_URL } from "./repo-link.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
-import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsSalesEnabled, creditsHoldersServed, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate, creditsUsePhrase, personalUseTerms } from "./credits-sales.js";
+import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalAllOn, creditsSalesEnabled, creditsHoldersServed, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsDailyMaxCents, creditsBalanceMaxCents, withCreditsSalesDate, creditsUsePhrase, personalUseTerms } from "./credits-sales.js";
 import { answerShareEnabled, sharePagesMayBeLive } from "./answer-share.js";
 import { publicIndexTermsText, withPublicIndexDate } from "./facilitator-public-index.js";
 import { referralOffered } from "./referral-gate.js";
@@ -356,7 +356,7 @@ authority confirms it, the sale is treated as a sale to that business. Card pric
 payment processing and are shown before you pay. Prices are the same everywhere and include North Carolina
 sales tax where it applies: for a credits key or a card payment billed to a North Carolina address, a
 call that returns generated speech, audio or video, or that edits an image or audio file you send, includes
-that tax.</p>
+that tax.${creditsPersonalAllOn() ? " A credits pack or top-up is sold with any sales tax, VAT or GST that applies where you are billed computed at checkout and included in the price shown there; the calls a balance taxed that way pays for carry no further tax." : ""}</p>
 <p id="withdrawal"><b>Withdrawal right (EU and UK consumers).</b> If you are a consumer in the European Union or the
 United Kingdom, you normally have 14 days to withdraw from a purchase of digital content or a digital service. A report
 is digital content that we produce and deliver right after you pay, and a monitor delivers each report as it is

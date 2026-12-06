@@ -1,5 +1,6 @@
 import { creditsGuards, creditsGuardsReady } from "./credits-guards.js";
 import { windDownOn } from "./wind-down.js";
+import { sanctionedCountries } from "./sanctioned-regions.js";
 
 // The sentence every surface that says credits never expire carries beside it
 // (scripts/test-credits-inactive-copy.js). The years and the state depend on
@@ -42,6 +43,15 @@ export const creditsHoldersServed = () => creditsSalesSwitch() && creditsGuardsR
 // build without it makes. A key keeps the use it was bought for either way
 // (src/credits.js buyerUseOf).
 export const creditsPersonalUsOn = () => creditsSalesEnabled() && String(process.env.CREDITS_PERSONAL_US || "").trim() === "on";
+// PERSONAL USE EVERYWHERE. Off unless CREDITS_PERSONAL_ALL=on as well, and then
+// only while personal use is sold in the US: personal use is offered to every
+// buyer outside the regions under comprehensive US sanctions
+// (src/sanctioned-regions.js), and the checkout has Stripe Tax compute the
+// sales tax, VAT or GST inside the price (src/credits.js). Off, everything is
+// the US-only build's.
+export const creditsPersonalAllOn = () => creditsPersonalUsOn() && String(process.env.CREDITS_PERSONAL_ALL || "").trim() === "on";
+/** A country under comprehensive US sanctions (the region block's own set). */
+export const sanctionedCountry = (country) => typeof country === "string" && sanctionedCountries().has(country.toUpperCase());
 // PROMOTION CODES. Off unless CREDITS_PROMO_CODES=on, and then only while
 // credits are on sale: a pack or top-up checkout lets the buyer enter a code
 // the operator made in the Stripe dashboard (nothing here makes one). Off,
@@ -50,15 +60,27 @@ export const creditsPersonalUsOn = () => creditsSalesEnabled() && String(process
 // paid (src/credits.js paidCentsOf).
 export const creditsPromoCodesOn = () => creditsSalesEnabled() && String(process.env.CREDITS_PROMO_CODES || "").trim() === "on";
 export const PROMO_CODE_NOTE = "Have a code? Enter it at checkout.";
-/** Whether a checkout offers personal use: the switch, and a buyer the CDN places in the US (src/buyer-location.js). */
-export const personalUseOffered = (country) => creditsPersonalUsOn() && country === "US";
+/** Whether a checkout offers personal use: the switch, and a buyer the CDN
+ *  places in the US (src/buyer-location.js); with CREDITS_PERSONAL_ALL, any
+ *  buyer the CDN does not place in a sanctioned region. */
+export const personalUseOffered = (country) => (creditsPersonalAllOn() ? !sanctionedCountry(country) : creditsPersonalUsOn() && country === "US");
 /** What credits are sold for, as every page and checkout says it. */
 export const BUSINESS_USE = "for business and builder use";
-export const creditsUsePhrase = (personal = creditsPersonalUsOn()) => (personal ? `${BUSINESS_USE}, or for personal use in the US` : BUSINESS_USE);
-export const PERSONAL_USE_NOTE = "Personal use: you must be 18 or older and in the US, with a card issued there. A purchase billed outside the US, or paid with a card issued elsewhere, is refunded in full and issues no credits. AI answers can be wrong. Check important ones.";
-export const PERSONAL_US_ONLY = "Personal-use credits are sold only with a US billing address and a card issued in the US.";
+export const creditsUsePhrase = (personal = creditsPersonalUsOn()) => (!personal ? BUSINESS_USE : creditsPersonalAllOn() ? `${BUSINESS_USE}, or for personal use` : `${BUSINESS_USE}, or for personal use in the US`);
+export const PERSONAL_USE_NOTE = "Personal use: you must be 18 or older and in the US. A purchase billed outside the US, or paid with a card issued elsewhere, is refunded in full and issues no credits. AI answers can be wrong. Check important ones.";
+export const PERSONAL_ALL_NOTE = "Personal use: you must be 18 or older. Any sales tax, VAT or GST that applies where you are is included in the price and shown at checkout. AI answers can be wrong. Check important ones.";
+/** The personal-use note every page and checkout shows, by the switches. */
+export const personalUseNote = () => (creditsPersonalAllOn() ? PERSONAL_ALL_NOTE : PERSONAL_USE_NOTE);
+export const PERSONAL_US_ONLY = "Personal-use credits are sold only to buyers in the US: a US billing address, a checkout started from the US and, when a card pays, a card issued in the US.";
+export const PERSONAL_REGION_REFUSED = "Personal-use credits are not sold in a region under comprehensive US sanctions.";
 /** The /terms sentences, shown only while personal use is sold. */
-export const personalUseTerms = () => (creditsPersonalUsOn() ? ` <span id="credits-personal">Credits for personal use are sold to buyers in the United States, with a card issued there, who are 18 or older. A personal-use purchase billed to an address outside the United States, or paid with a card issued elsewhere, is refunded in full and issues no credits. For 30 days after a personal-use purchase you can ask for a full refund of the unused balance to the card that paid, and after that on the same <a href="#refunds">refund terms</a>. AI answers can be wrong. Check important ones.</span>` : "");
+export const personalUseTerms = () => {
+  if (!creditsPersonalUsOn()) return "";
+  const who = creditsPersonalAllOn()
+    ? `Credits for personal use are sold to buyers who are 18 or older, outside the regions under comprehensive U.S. sanctions (see <a href="#acceptable-use">Acceptable use</a>); any sales tax, VAT or GST that applies is included in the price and shown at checkout.`
+    : "Credits for personal use are sold to buyers in the United States who are 18 or older. A personal-use purchase billed to an address outside the United States, started from outside the United States, or paid with a card issued elsewhere, is refunded in full and issues no credits.";
+  return ` <span id="credits-personal">${who} For 30 days after a personal-use purchase you can ask for a full refund of the unused balance to the payment method that paid, and after that on the same <a href="#refunds">refund terms</a>. AI answers can be wrong. Check important ones.</span>`;
+};
 
 // The terms version a credits checkout records (the date printed on /terms;
 // scripts/test-nc-sales-tax.js checks they match).

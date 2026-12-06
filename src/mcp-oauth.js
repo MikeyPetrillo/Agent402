@@ -798,7 +798,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         } else if (owner) {
           message = "That purchase was made with another email. Sign in with it to use the balance.";
         } else {
-          message = c?.status === "unpaid" || c?.status === "error" ? "The purchase is not confirmed yet. Reload this page in a moment." : c?.reason === "personal_us_only" ? `${c.error} ${c.refunded ? "Your payment was refunded in full." : "Your payment will be refunded in full."}` : "The purchase did not load a balance. Check your email for the receipt or refund.";
+          message = c?.status === "unpaid" || c?.status === "error" ? "The purchase is not confirmed yet. Reload this page in a moment." : c?.reason === "personal_us_only" || c?.reason === "personal_region" ? `${c.error} ${c.refunded ? "Your payment was refunded in full." : "Your payment will be refunded in full."}` : "The purchase did not load a balance. Check your email for the receipt or refund.";
         }
       }
       try { p = await pending(req, rid); } catch { return errPage(res, 503, "Sign-in is unavailable", "Try again in a moment."); }
