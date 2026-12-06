@@ -69,7 +69,7 @@
     "src/tools/attest-kit.js": "2026-11-29",
     "src/tools/audio-probe-worker.js": "2026-12-03",
     "src/tools/audio-probe.js": "2026-12-03",
-    "src/tools/audit-report-kit.js": "2026-12-04",
+    "src/tools/audit-report-kit.js": "2026-12-05",
     "src/tools/b20-kit.js": "2026-11-29",
     "src/tools/b2b-enrich-kit.js": "2026-11-21",
     "src/tools/barcode-kit.js": "2026-12-03",

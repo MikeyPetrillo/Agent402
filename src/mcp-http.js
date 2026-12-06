@@ -83,6 +83,7 @@ import { meteredFromPrice, meteredQuoteSentence, flatTiersLine } from "./metered
 import { leadSentence, SUPPORT_LINE } from "./positioning.js";
 import { receiptsServed, RECEIPT_HEADER, RECEIPT_URL_HEADER } from "./receipt-signing.js";
 import { withFingerprints, fingerprintsDocument, FINGERPRINTS_SUBPATH } from "./mcp-fingerprints.js";
+import { paidAnswerContractField, paidAnswerContractsSummary } from "./paid-answer-contract.js";
 import { stockQuoteEnabled } from "./tools/stock-provider.js";
 
 /** The `_meta` key a paid tools/call result carries the route's signed
@@ -1979,6 +1980,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             inputSchema: t.inputSchema,
             description: t.description.length > 200 ? `${t.description.slice(0, 200)}…` : t.description,
             ...(t.reversed ? { reversed: true } : {}),
+            // What a successful answer holds (src/paid-answer-contract.js; on a listed tool while its switch is on).
+            ...paidAnswerContractField(tools.get(t.slug)?.def, { baseUrl }),
           }));
           // Weak/empty match: this IS a task-intent signal (unlike
           // search_tools' looser lexical search), so capture it as a
@@ -2228,6 +2231,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // call_tool but use `name` as the slug and `args` as params directly.
         if (name === "payment.info") {
           return mcpJsonResult({
+            // Every tool's answer contract and its rule (src/paid-answer-contract.js; absent while its switch is off).
+            ...((ac) => (ac ? { answerContracts: ac } : {}))(paidAnswerContractsSummary(catalog, { baseUrl })),
             connector: grant ? `signed in to credits: call a paid tool and it is paid from this account's balance, under a daily cap, with no wallet. A tool that takes minutes answers with a link to its result. Balance and caps: ${baseUrl}/credits/account` : "hosted free tier - no wallet is held on this connector (authless)",
             credits: { onSale: creditsSalesEnabled(), how: `${creditsSalesEnabled() ? `packs are sold by card at ${baseUrl}/credits` : "new credits are not on sale; a key already issued keeps working"}: Authorization: Bearer a402_<key> on any paid HTTP route except the wallet-identity-bound ones and the routes that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which take a wallet payment, or AGENT402_CREDITS_KEY on the agent402-mcp npm server; the list price is held before the call and debited only on success`, balance: `${baseUrl}/api/credits/balance`,
               // Named only while credits are on sale and the connector sign-in is on.

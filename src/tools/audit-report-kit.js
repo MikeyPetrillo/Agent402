@@ -147,7 +147,7 @@ export function auditCsv(rows) {
 /** The SHA-256 a summary receipt names for a JSON report: the report object, JSON.stringify'd, UTF-8. */
 export function reportDigest(report) { return createHash("sha256").update(JSON.stringify(report), "utf8").digest("hex"); }
 
-function verificationOf(iss) {
+function verificationOf(iss, rail = AUDIT_SUMMARY_RAIL) {
   return {
     keys: `${iss}${RECEIPT_KEYS_PATH}`,
     verify: `${iss}${RECEIPT_VERIFY_PATH}`,
@@ -157,7 +157,7 @@ function verificationOf(iss) {
       "Each receipt is a compact JWS: base64url(header).base64url(record).base64url(signature). The header names alg EdDSA, typ agent402-receipt+jws and the kid; verify the signature over the ASCII bytes header.record with that kid's key.",
       "Check the record's iat falls inside the key's validFrom and validUntil.",
       "For a row: the record's settlement equals the row's settlement, its responseSha256 equals the SHA-256 of the answer bytes you kept, and its requestSha256 equals the SHA-256 of \"<METHOD> <path>[?query]\\n\" followed by JSON.stringify of the request body you sent (\"-\" when it had none).",
-      "For the summary: its payer is this wallet, its rail is audit-summary, and its responseSha256 equals reportSha256 (the SHA-256 of JSON.stringify(report), or of the CSV bytes).",
+      `For the summary: its payer is this wallet, its rail is ${rail}, and its responseSha256 equals reportSha256 (the SHA-256 of JSON.stringify(report), or of the CSV bytes).`,
       "Each settlement is also checkable without us: an on-chain transaction on the row's network, a Gateway transfer id, or an MPP reference.",
     ],
   };
@@ -210,10 +210,15 @@ export function makeAuditReportHandler(deps = {}) {
   const refundRefresh = deps.refundRefresh || (async (ms = 2000) => { await Promise.race([refundLedgerRefresh().catch(() => {}), new Promise((r) => setTimeout(r, ms).unref?.())]); });
   const signerOf = deps.signer || (() => (receiptsServed() ? receiptKeys().signer : null));
   const nowOf = deps.now || (() => Date.now());
+  // The same report under another free surface (src/spend-statement.js): its
+  // own path, method, slug, document name and summary rail; the paid route
+  // keeps these defaults.
+  const doc = { path: deps.path || AUDIT_REPORT_PATH, method: deps.method || "POST", slug: deps.slug || AUDIT_SLUG, document: deps.document || "agent402-audit-report", rail: deps.summaryRail || AUDIT_SUMMARY_RAIL, noWallet: deps.noWallet || null };
 
   return async (input, req) => {
     const wallet = payerOf(req);
     if (!wallet) {
+      if (doc.noWallet) throw bad(doc.noWallet, 401);
       if (freeModeOn()) throw bad(FREE_MODE_IDENTITY_NOTE);
       throw bad("The audit report is keyed to the wallet that PAYS for it. Pay via x402 with an EIP-3009 authorization (USDC on any EVM chain this route offers) and the report covers that wallet's history. Solana, Stellar and Algorand payments carry no signed payer the server can verify, and a credits key's history is on its balance page.");
     }
@@ -258,7 +263,7 @@ export function makeAuditReportHandler(deps = {}) {
 
     const partial = partialFields(page.matched, out.length);
     const report = {
-      document: "agent402-audit-report",
+      document: doc.document,
       version: 1,
       issuer: ctx.iss || null,
       wallet,
@@ -280,9 +285,9 @@ export function makeAuditReportHandler(deps = {}) {
     const sign = (bodySha256) => {
       if (!signer) return null;
       const record = buildReceiptRecord({
-        iss: ctx.iss || null, method: "POST", path: AUDIT_REPORT_PATH, slug: AUDIT_SLUG,
-        requestSha256: requestDigest("POST", AUDIT_REPORT_PATH, input && typeof input === "object" ? input : {}),
-        responseSha256: bodySha256, priceUsd: null, rail: AUDIT_SUMMARY_RAIL, network: null, payer: wallet, settlement: null, replay: false, now,
+        iss: ctx.iss || null, method: doc.method, path: doc.path, slug: doc.slug,
+        requestSha256: requestDigest(doc.method, doc.path, input && typeof input === "object" ? input : {}),
+        responseSha256: bodySha256, priceUsd: null, rail: doc.rail, network: null, payer: wallet, settlement: null, replay: false, now,
       });
       const jws = signReceipt(record, signer);
       return jws.length <= RECEIPT_MAX_BYTES ? jws : null;
@@ -301,7 +306,7 @@ export function makeAuditReportHandler(deps = {}) {
       report,
       reportSha256,
       summaryReceipt: sign(reportSha256),
-      verification: verificationOf(ctx.iss || ""),
+      verification: verificationOf(ctx.iss || "", doc.rail),
       ...(signer ? {} : { note: "Signed receipts are not issued on this server, so the report carries no summary receipt; every settlement is still checkable on its network." }),
     };
   };

@@ -89,5 +89,7 @@ t node scripts/test-mcp-protocol-input-bound.js
 t node scripts/test-mcp-protocol-versions.js
 # MCP tool-definition fingerprints: tools/list _meta and /mcp/fingerprints.json agree, stay put across a restart, move on any covered edit, and sign with the receipt key (boots two free servers)
 t node scripts/test-mcp-fingerprints.js
+# Buyer-trust surfaces: the paid answer contract (402 field on and off, 502 on a route call that misses it, unlisted tools unchanged), catalog fingerprints at /api/tool-fingerprints, and the signed spend statement (boots two paid servers)
+t node scripts/test-trust-surfaces.js
 # Prepared Railway IaC file carries the facilitator and worker service settings as a named partial with unmanaged variables
 t node scripts/test-railway-iac.js
