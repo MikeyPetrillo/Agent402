@@ -9913,7 +9913,10 @@ function settledOnChainCount() {
   return __settledMemo.n;
 }
 
-app.get("/api/stats", (_req, res) => {
+app.get("/api/stats", (req, res) => {
+  // The count of credits calls paid from our own keys is the operator's
+  // alone: beside the public viaCredits it would say how much of that is us.
+  const operator = operatorView(req, res);
   const base = getStats({ wallet: WALLET_ADDRESS, walletName: WALLET_ENS, network: NETWORK, toolCount: Object.keys(CATALOG).length, baseUrl: BASE_URL, prices: TOOL_PRICES });
   const perf = getPerformance24h();
   if (perf) base.performance24h = perf;
@@ -9925,6 +9928,7 @@ app.get("/api/stats", (_req, res) => {
   // Every chain this instance takes and the MPP methods its 402 offers, not
   // only the primary network (the same sources /api/pricing and the manifest read).
   base.payment = { ...base.payment, networks: publicNetworks(), mpp: mppMethodsSummary() };
+  if (!operator && base.toolCallsServed) delete base.toolCallsServed.viaCreditsInternal;
   res.json(base);
 });
 

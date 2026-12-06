@@ -15,6 +15,7 @@
 // matches (a stale entry fails, so the list only shrinks).
 //
 //   node scripts/test-read-time-kit-caches.js
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
