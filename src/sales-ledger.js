@@ -66,6 +66,7 @@ import { isOneSaleSettlement, oneSaleScopeSql, repeatRowsSql } from "./sale-repe
 import { x402SalesSql } from "./payer-origin.js";
 import { buildSourceBreakdown, PACK_RAIL, MPP_WIRES } from "./revenue-sources.js";
 import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
+import { isOwnCreditsKey, isOwnCardEmail, ownCreditsKeyIds } from "./own-sales.js";
 
 const HAS_DATA_DIR = existsSync("/data");
 const DB_PATH = process.env.SALES_LEDGER_DB || join(dataRoot(), "agent402-sales.db");
@@ -661,6 +662,16 @@ export function txFromPaymentResponse(headerValue) {
   }
 }
 
+// Our own card-side purchases (src/own-sales.js): a credits call or pack load
+// on one of our credits keys, or a card checkout whose buyer email is ours.
+// `buyerEmail` is only compared here (by digest), never stored.
+const OWN_KEY_RAILS = new Set(["credits", "card-prepaid"]);
+function isOwnCardSideSale({ rail, creditsKey, buyerEmail }) {
+  if (OWN_KEY_RAILS.has(rail)) return isOwnCreditsKey(creditsKey);
+  if (rail === "card") return isOwnCardEmail(buyerEmail);
+  return false;
+}
+
 /**
  * Record one served catalog call. Fire-and-forget from the serving path:
  * never throws, and a broken disk only costs the row, not the response.
@@ -668,10 +679,10 @@ export function txFromPaymentResponse(headerValue) {
  * when the write failed), queued behind earlier writes so rows land in call
  * order; the serving path does not wait on it.
  */
-export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic, wire, quoteUsd, responseSha256, via, runKey = null, source = null, asset = null, tokenAmount = null, buyerCountry = null, buyerRegion = null, taxStatus = null, creditsKey = null }) {
+export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic, wire, quoteUsd, responseSha256, via, runKey = null, source = null, asset = null, tokenAmount = null, buyerCountry = null, buyerRegion = null, taxStatus = null, creditsKey = null, buyerEmail = null }) {
   try {
     const p = normalizePayerAddress(payer); // lowercases EVM only — base58/Stellar stay case-exact
-    const internal = Boolean(synthetic) || rail === "heartbeat" || (p !== null && BURNERS.has(p));
+    const internal = Boolean(synthetic) || rail === "heartbeat" || (p !== null && BURNERS.has(p)) || isOwnCardSideSale({ rail, creditsKey, buyerEmail });
     const q = Number(quoteUsd);
     const vals = [
       Date.now(),
@@ -892,6 +903,70 @@ export function awsMarkRequestOf(body) {
   const b = body && typeof body === "object" ? body : {};
   const at = (v) => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : Date.parse(String(v)));
   return { paymentId: b.paymentId ?? null, fromMs: at(b.from), toMs: at(b.to), apply: b.apply === true };
+}
+
+// Our own card-side sales booked as outside sales before their key or email
+// was listed (src/own-sales.js), marked internal by the operator (POST
+// /__operator/sales/mark-own). Credits rows (calls and pack loads) are matched
+// by the configured OWN_CREDITS_KEY_IDS against the row's credits_key (a row
+// booked before the ledger kept the key names none and is not matched: its
+// payer column is empty, a key id not being a wallet). A card row keeps no email, so card
+// checkouts and subscription invoices are named one by one: `paymentIds`, the
+// PaymentIntent or invoice id the row carries. A preview unless `confirm` is
+// the JSON true; nothing but the matched rows' internal flag is written, and a
+// second run finds nothing left to mark.
+export const OWN_SALE_MAX_ROWS = 200;
+export const OWN_SALE_MAX_PAYMENT_IDS = 50;
+const ownSaleSelectSql = (nKeys, nIds) => {
+  const parts = [];
+  if (nKeys) { const h = Array(nKeys).fill("?").join(","); parts.push(`(rail IN ('credits', 'card-prepaid') AND credits_key IN (${h}))`); }
+  if (nIds) parts.push(`(rail = 'card' AND tx IN (${Array(nIds).fill("?").join(",")}))`);
+  return `SELECT id, ts, slug, price_usd, rail, tx, credits_key FROM sales /* private-rail */ WHERE internal = 0 AND (${parts.join(" OR ")}) ORDER BY ts LIMIT ${OWN_SALE_MAX_ROWS + 1}`;
+};
+const markOwnInternal = db.prepare("UPDATE sales /* private-rail */ SET internal = 1 WHERE internal = 0 AND rail IN ('credits', 'card-prepaid', 'card') AND id = ?");
+/**
+ * Mark our own credits and card sales internal. Returns { confirm, keys,
+ * paymentIds, matched: [{ ts, slug, rail, priceUsd, idTail }], changed, limit,
+ * more }: at most `limit` rows per call, `more: true` when others match (call
+ * again). Throws a 400 error on an unusable selector. Database mode writes
+ * Postgres and the mirror; file mode the file.
+ */
+export async function markOwnSalesInternal({ paymentIds = [], confirm = false, keyIds = ownCreditsKeyIds() } = {}) {
+  const bad = (m) => Object.assign(new Error(m), { statusCode: 400 });
+  if (paymentIds != null && !Array.isArray(paymentIds)) throw bad("paymentIds must be a list of PaymentIntent or invoice ids");
+  const ids = [...new Set((paymentIds || []).map((v) => (typeof v === "string" ? v.trim() : v)))];
+  if (ids.length > OWN_SALE_MAX_PAYMENT_IDS) throw bad(`name at most ${OWN_SALE_MAX_PAYMENT_IDS} paymentIds per call`);
+  if (ids.some((v) => typeof v !== "string" || !/^(pi|in)_[A-Za-z0-9]{1,200}$/.test(v))) throw bad("each paymentId is a PaymentIntent (pi_...) or invoice (in_...) id");
+  const keys = [...new Set(keyIds || [])].filter((k) => /^[0-9a-f]{12}$/.test(k));
+  const page = { limit: OWN_SALE_MAX_ROWS, keys: keys.length, paymentIds: ids.length };
+  if (!keys.length && !ids.length) return { confirm: false, matched: [], changed: 0, more: false, ...page, note: "nothing to match: set OWN_CREDITS_KEY_IDS or pass paymentIds" };
+  if (USE_PG) await readyP();
+  const found = db.prepare(ownSaleSelectSql(keys.length, ids.length)).all(...keys, ...ids);
+  const more = found.length > OWN_SALE_MAX_ROWS;
+  const rows = found.slice(0, OWN_SALE_MAX_ROWS);
+  const matched = rows.map((r) => ({ ts: new Date(Number(r.ts)).toISOString(), slug: r.slug, rail: r.rail, priceUsd: Number(r.price_usd) || 0, idTail: String(r.rail === "card" ? r.tx || "" : r.credits_key || "").slice(-4) }));
+  if (confirm !== true || !rows.length) return { confirm: confirm === true, matched, changed: 0, more, ...page };
+  const rowIds = rows.map((r) => Number(r.id));
+  if (USE_PG) {
+    const changed = await pgWrite("mark-own-internal", async () => {
+      const r = await stateQuery(`UPDATE ${T("sales")} SET internal = 1, updated_at = ${PG_NOW_MS} WHERE internal = 0 AND rail IN ('credits', 'card-prepaid', 'card') AND id = ANY($1::bigint[]) RETURNING *`, [rowIds]);
+      for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
+      return r.rows.length;
+    }, 0);
+    return { confirm: true, matched, changed, more, ...page };
+  }
+  let changed = 0;
+  for (const i of rowIds) changed += markOwnInternal.run(i).changes;
+  return { confirm: true, matched, changed, more, ...page };
+}
+
+/** The mark-own request body as markOwnSalesInternal reads it: `paymentIds`
+ *  a list, and `confirm` only when it is the JSON `true` (any other value, the
+ *  string "true" included, is a preview). The key ids come from the
+ *  environment, never the body. */
+export function ownMarkRequestOf(body) {
+  const b = body && typeof body === "object" ? body : {};
+  return { paymentIds: b.paymentIds ?? [], confirm: b.confirm === true };
 }
 
 /** The newest sale settled by this transaction (hash or signature, as the

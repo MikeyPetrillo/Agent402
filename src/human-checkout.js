@@ -1087,7 +1087,7 @@ export function createHumanCheckout({ stripe, generate, baseUrl, storeDir, onSal
     if (email) { try { onDelivered?.({ sessionId, email, product: p.slug, kind: p.kind, label: p.label, input, followupsOptOut: followupsOptedOut(session) }); } catch { /* follow-ups never break delivery */ } }
     // Book what Stripe actually collected (a promotion code lowers it), never the list price.
     const paidUsd = Number.isFinite(Number(session.amount_total)) ? Number(session.amount_total) / 100 : p.price / 100;
-    try { onSale?.({ sessionId, product: p.slug, priceUsd: paidUsd, listPriceUsd: p.price / 100, paymentIntent: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null, source: cleanSaleSource(session.metadata?.source), billing: session.customer_details?.address || null }); } catch { /* accounting never breaks delivery */ }
+    try { onSale?.({ sessionId, product: p.slug, priceUsd: paidUsd, listPriceUsd: p.price / 100, paymentIntent: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null, source: cleanSaleSource(session.metadata?.source), billing: session.customer_details?.address || null, email: session.customer_details?.email || session.customer_email || null }); } catch { /* accounting never breaks delivery */ }
   }
   // The same, for a record a replay booked: the session (the address, what
   // was paid) is read again from Stripe, never kept in the journal.

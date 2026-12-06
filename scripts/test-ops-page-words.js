@@ -99,14 +99,14 @@ const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++;
     range: { window: { from: "2026-10-29", to: "2026-11-27", preset: "30d" }, firstDay: "2026-06-15", today: "2026-11-27", notice: "bad date", totals: { externalPayments: 18965, externalUsd: 185.73, settlements: 27085, buyers: 391 } },
     hashPriceUsd: 0.001,
   });
-  ok(/distinct outside wallets have paid us on-chain/.test(html) && /Circle Gateway batched/.test(html) && /card checkout purchases/.test(html) && /ledger still backfilling/.test(html), "the fixture renders the hero's longest variant");
+  ok(/distinct outside wallets have paid us on-chain/.test(html) && /Circle Gateway batched/.test(html) && /card and credits payments/.test(html) && /ledger still backfilling/.test(html), "the fixture renders the hero's longest variant");
   const above = wordsBeforeFirstH2(html), total = mainProseWords(html);
   ok(above <= ABOVE_H2_MAX, `/revenue: ${above} prose words above the first h2 (at most ${ABOVE_H2_MAX})`);
   ok(total <= BODY_MAX, `/revenue: ${total} prose words in the body with detail closed (at most ${BODY_MAX})`);
   // The figures lead: the hero comes before any explanatory paragraph.
   const m = mainOf(html);
   ok(m.indexOf('id="rvExternal"') > 0 && m.indexOf('id="rvExternal"') < m.indexOf("floor, not a lifetime total"), "/revenue leads with the figures, the scope sentences follow them");
-  ok(/read from the chain, plus card checkout purchases from our card processor/.test(html) && /floor, not a lifetime total/.test(html) && /THE MARKET WE INDEX/.test(html), "/revenue keeps its scope sentences and the standing band");
+  ok(/read from the chain, plus card and credits payments from our card processor/.test(html) && /floor, not a lifetime total/.test(html) && /THE MARKET WE INDEX/.test(html), "/revenue keeps its scope sentences and the standing band");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
