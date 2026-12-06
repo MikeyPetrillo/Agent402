@@ -1593,7 +1593,7 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   // and "weather forecast" but none of our routes came back; these carry
   // the words a buyer types. The search copy keeps its "one call returns" lead
   // and stays short enough to ride the 402 header whole (scripts/test-front-door.js).
-  "search": "Web search API: search the live web and get up to 20 ranked web search results as clean JSON (title, URL, snippet, age, publish date) from an independent search index, with an optional freshness filter. Use it as the web search step of an AI agent that needs current pages on a topic. Results are marked as untrusted external content.",
+  "search": "Web search: one call returns up to 20 ranked web search results as clean JSON (title, URL, snippet, age, publish date) from an independent search index, with an optional freshness filter. Use it as the web search step of an agent that needs current pages on a topic. Results are marked untrusted external content.",
   "weather-daily": `Weather forecast API for AI agents: the daily weather forecast for any place on Earth by coordinates or place name, 7 days by default and up to 16: high and low temperature, precipitation sum and probability, max wind, UV index, sunrise and sunset. Use it to plan a trip, an event or outdoor work. ${ATTRIBUTIONS["open-meteo"]}`,
   // The Bazaar search reads the query's words in the listing text: these two
   // forecast routes lead with "weather forecast" as a buyer types it.
