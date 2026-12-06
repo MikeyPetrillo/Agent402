@@ -256,6 +256,8 @@ t node scripts/test-crawl-cycle-heap-turns.js
 t node scripts/test-crawl-parse-off-loop.js
 # No document under the crawl's byte caps ends the server through its parser: shapes searched for heap per character, run at the caps under the image's NODE_OPTIONS (offline)
 t node scripts/test-crawl-parse-contained.js
+# The image's V8 old-generation ceiling leaves a full collection's trigger room above the live heap, read from the runtime under the image's NODE_OPTIONS (offline)
+t node scripts/test-heap-headroom.js
 # A document too long to parse in place is not parsed in place when the parser cannot start, times out, is paused or stopped; CRAWL_PARSE_WORKER=off still parses it (offline)
 t node scripts/test-crawl-parse-large-fallback.js
 # An origin whose document the crawl did not parse waits out the parser's memory of it: scheduled turns make no request, explicit crawls still read, the entry is kept (offline)
