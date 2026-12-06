@@ -41,11 +41,12 @@ Tools:
 Surfaces:
 - New: `GET /api/spend-statement` answers a buyer's own paid calls over a
   window, signed with the receipt key and checkable offline; a credits key, a
-  wallet session or a one-time wallet signature names the buyer, and it never
-  answers for anyone else.
-- New: `GET /api/tool-fingerprints` publishes a signed fingerprint per route
-  (its method, path, price rule, schemas and description), so an agent can
-  tell when a tool changed; `?slug=` narrows it to one tool.
+  one-time wallet signature or (where wallet sign-in is on) a wallet session
+  names the buyer, and it never answers for anyone else.
+- New: `GET /api/tool-fingerprints` publishes a fingerprint per route (its
+  method, path, price rule, schemas and description), signed while a receipt
+  key is loaded, so an agent can tell when a tool changed; `?slug=` narrows it
+  to one tool.
 
 ### 2026-12-06 (Seller index quotes)
 Seller index:
@@ -67,14 +68,14 @@ Site:
 
 ### 2026-12-06 (Lightning listed with the other payment options)
 Site:
-- On a server with Lightning payments on, the homepage and /pricing list
-  Lightning beside the chains: the wires that are on, the price floor, the
-  routes it is not offered on and that it is paid before the run, with a link
-  to the wiki's Lightning page.
+- On a server that sets `MPP_LIGHTNING=on` (or another Lightning wire), the
+  homepage and /pricing list Lightning beside the chains: the wires that are
+  on, the price floor, the routes it is not offered on and that it is paid
+  before the run, with a link to the wiki's Lightning page.
 Surfaces:
-- On a server with Lightning payments on, `GET /api/rails` adds a `lightning`
-  object (`wires`, `minPriceUsd`, `notOffered`, `note`, `docs`); `rails` and
-  its counts are unchanged.
+- On such a server, `GET /api/rails` adds a `lightning` object (`wires`,
+  `minPriceUsd`, `notOffered`, `note`, `docs`); `rails` and its counts are
+  unchanged.
 
 ## v2.27.0 - 2026-12-05
 

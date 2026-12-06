@@ -1447,6 +1447,26 @@ export function openapiSpec(baseUrl, catalog) {
       429: { description: "Too many lookups from this address; retry after Retry-After seconds." },
     },
   });
+  // The buyer's own signed statement of paid calls, and each route's fingerprint.
+  paths["/api/spend-statement"] = {
+    get: {
+      operationId: "getSpendStatement",
+      security: [],
+      summary: "Your own paid calls over a window, signed with the receipt key",
+      description: "Free. Names the buyer by a credits key (Bearer), a wallet session where wallet sign-in is on, or a one-time wallet signature in X-Agent402-Wallet and X-Agent402-Wallet-Proof, and answers only that buyer's calls. The statement is signed with the receipt key and checkable offline against /.well-known/agent402-receipt-key.json; it answers 503 while no receipt key is loaded. Rate limited per client address.",
+      responses: { 200: { description: "The statement." }, 400: { description: "A malformed window or proof." }, 401: { description: "No buyer named or proven." }, 429: { description: "Rate limited." }, 503: { description: "No receipt key loaded." } },
+    },
+  };
+  paths["/api/tool-fingerprints"] = {
+    get: {
+      operationId: "getToolFingerprints",
+      security: [],
+      summary: "A fingerprint per route, so an agent can tell when a tool changed",
+      description: "Free. A sha256 per route over its method, path, price rule, input schema, published output schema and description; ?slug= narrows to one tool. The document is signed with the receipt key while one is loaded.",
+      parameters: [{ name: "slug", in: "query", required: false, schema: { type: "string", maxLength: 120 } }],
+      responses: { 200: { description: "The fingerprints." } },
+    },
+  };
   // A streamed paid answer's signed receipt, kept where its head said.
   if (receiptsServed()) paths[`${RECEIPT_FETCH_PATH}/{key}`] = {
     get: {

@@ -93,7 +93,7 @@ LLC: credit the entity, never a personal name.
   `.claude/rules/payments.md`).
 - `src/link-identity.js` (Link agent identity as a perk, off unless `LINK_IDENTITY_PERK=on`: a verified
   Link agent attestation token in `Authorization: PrivateToken` claims the first-call allowance under its
-  own per-address count, `LINK_IDENTITY_IP_PER_DAY`; taken off the request before any payment gate, used
+  own per-address count, `LINK_IDENTITY_IP_PER_DAY` (default 10); taken off the request before any payment gate, used
   once by its SHA-256 digest; a caller without one is served as before).
 - `src/upstream-key.js` (bring your own key, off unless `UPSTREAM_KEY=on`: a listed tool takes the
   buyer's own provider key in `X-Agent402-Upstream-Key` and is priced at the own-key price, decided per
@@ -613,4 +613,5 @@ of `label:chain:address:lineUsd` (chain `base` or `tempo`). No key for a watched
 read at boot: a floor above the list price raises the catalog price to it (then regenerate the pack prices,
 `scripts/pack-prices.js`, for packs that call it). It is set from the per-call usage record
 (`src/answer-usage.js`: requests, searches, tokens and the call's total, never buyer content), read with a
-suggested floor as `upstreamCalls.brave.answerFloor` on `/__operator/stats`.
+suggested floor as `upstreamCalls.brave.answerFloor` on `/__operator/stats`; the record lives in the state store, or
+in `ANSWER_USAGE_FILE` on a build with no state database.

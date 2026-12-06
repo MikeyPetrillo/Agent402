@@ -31,7 +31,7 @@ const { sttLongEnabled } = await import("../src/tools/stt-kit.js");
 const { creditsSalesEnabled, creditsConnectorOn } = await import("../src/credits-sales.js");
 const { webBotAuthEnabled } = await import("../src/web-bot-auth.js");
 const { tempoOusdShown } = await import("../src/changelog.js");
-const { upstreamKeyEnabled } = await import("../src/upstream-key.js");
+const { upstreamKeyEnabled, upstreamKeyAnyTool, UPSTREAM_KEY_TOOLS } = await import("../src/upstream-key.js");
 const { jobNotifyEnabled } = await import("../src/job-notify.js");
 const cashcat = await import("../src/cashcat-accept.js");
 // `offs`: values that leave the switch off (default: unset, empty, off, yes);
@@ -44,7 +44,6 @@ const SWITCHED = [
   { route: "OUSD", env: "TEMPO_CURRENCY", on: "usdc,ousd", fn: tempoOusdShown, offs: [undefined, "", "usdc", "pathusd"], also: { TEMPO_API_KEY: "test-key", TEMPO_RECIPIENT_ADDRESS: "0x000000000000000000000000000000000000dEaD" } },
   { route: "Visa CLI", env: "WEB_BOT_AUTH", on: "on", fn: webBotAuthEnabled },
   // Bring your own key (src/upstream-key.js): off by default.
-  { route: "X-Agent402-Upstream-Key", env: "UPSTREAM_KEY", on: "on", fn: upstreamKeyEnabled, offs: [undefined, "", "off", "no"] },
   // Job-done notices (src/job-notify.js): off unless JOB_NOTIFY=on exactly.
   { route: "one signed POST", env: "JOB_NOTIFY", on: "on", fn: jobNotifyEnabled, offs: [undefined, "", "off", "yes", "ON"] },
   // Buying credits by an emailed code (the 2026-11-30 "Credits by code" entry).
@@ -72,6 +71,19 @@ for (const s of SWITCHED) {
   ok(page.includes(s.route) && rss.includes(s.route), `${s.env}=${s.on}: /changelog and /changelog.xml name ${s.route}`);
   delete process.env[s.env];
   for (const [k, v] of Object.entries(prior)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+}
+
+// Bring your own key: its entry reads upstreamKeyAnyTool (the switch AND a
+// tool that takes a key). With the switch on and no such tool (this build
+// lists none outside the test fixture seam), nothing names the header.
+{
+  const entries = CHANGELOG_ENTRIES.filter((e) => e.items.some((i) => i.includes("X-Agent402-Upstream-Key")));
+  ok(entries.length > 0 && entries.every((e) => e.shownWhen === upstreamKeyAnyTool), "every entry that names X-Agent402-Upstream-Key is shown only while a route takes a key (upstreamKeyAnyTool)");
+  const prev = process.env.UPSTREAM_KEY;
+  process.env.UPSTREAM_KEY = "on";
+  const page = changelogPage("https://example.test"), rss = changelogRss("https://example.test");
+  ok(Object.keys(UPSTREAM_KEY_TOOLS).length === 0 && upstreamKeyEnabled() && !upstreamKeyAnyTool() && !page.includes("X-Agent402-Upstream-Key") && !rss.includes("X-Agent402-Upstream-Key"), "UPSTREAM_KEY=on with no tool that takes a key: /changelog and /changelog.xml do not name the header");
+  if (prev === undefined) delete process.env.UPSTREAM_KEY; else process.env.UPSTREAM_KEY = prev;
 }
 
 // The CASHCAT accept is a boot-gated state (src/cashcat-accept.js), not a
@@ -284,6 +296,7 @@ const mdItemAt = (needle) => {
     ["MPP session payments", mppSessionsConfigured, "TEMPO_SESSION_OPERATOR_KEY"],
     ["Signed offers", offerSigningEnabled, "OFFER_SIGNING_KEY"],
     ["Lightning payments", lightningAnyEnabled, "MPP_LIGHTNING=on"],
+    ["Lightning listed with the other payment options", lightningAnyEnabled, "MPP_LIGHTNING=on"],
     ["Site climate report and weather watch", noLongerOffered, "WEATHER_CARD_PRODUCTS=on"],
     ["Federal contractor report", contractorReportEnabled, "CONTRACTOR_REPORT=on"],
     ["Solana token safety from the chain", rugcheckEnabled, "RUGCHECK_TOOLS=on"],

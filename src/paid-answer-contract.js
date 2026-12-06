@@ -23,7 +23,7 @@
 // the fields below are promised on every success. A route that may be paid
 // before it runs (src/settle-first.js, `def.settlesFirst`) never carries a
 // contract here: its payment settles before the answer exists.
-// scripts/test-paid-answer-contract.js holds each contract to its tool's own
+// scripts/test-trust-surfaces.js holds each contract to its tool's own
 // published example and proves every other tool answers as before.
 import { notChargedOn, isRouteCall } from "./not-charged.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";

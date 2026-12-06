@@ -112,6 +112,12 @@ export const PROVIDERS = Object.freeze(FIXTURE_ON ? {
 } : {});
 /** Tool slug -> provider id. Empty outside the fixture seam. */
 export const UPSTREAM_KEY_TOOLS = Object.freeze(FIXTURE_ON ? { [UPSTREAM_KEY_FIXTURE_SLUG]: "fixture" } : {});
+/** Whether any route takes a key now: the switch is on AND a listed tool
+ *  exists. Copy that offers the feature (the changelog entry) reads this, so
+ *  a server with the switch on and no tool advertises nothing. */
+export function upstreamKeyAnyTool(env = process.env) {
+  return upstreamKeyEnabled(env) && Object.keys(UPSTREAM_KEY_TOOLS).length > 0;
+}
 
 const referralSlugs = (env = process.env) => new Set(String(env.REFERRAL_SLUGS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
 

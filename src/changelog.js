@@ -1,6 +1,6 @@
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
-import { upstreamKeyEnabled } from "./upstream-key.js";
+import { upstreamKeyEnabled, upstreamKeyAnyTool } from "./upstream-key.js";
 import { stockToolServed } from "./tools/stock-provider.js";
 import { OFFER_SWEEP_FIRST_MS, OFFER_SWEEP_INTERVAL_MS } from "./mpp-subscription-retention.js";
 import { READBACK_FIRST_MS, READBACK_INTERVAL_MS, READBACK_PENDING_INTERVAL_MS } from "./card-refund-readback.js";
@@ -105,8 +105,8 @@ const ENTRIES = [
     date: "2026-12-06",
     title: "Signed statements and tool fingerprints",
     items: [
-      "Surfaces: New: `GET /api/spend-statement` answers a buyer's own paid calls over a window, signed with the receipt key and checkable offline; a credits key, a wallet session or a one-time wallet signature names the buyer, and it never answers for anyone else.",
-      "Surfaces: New: `GET /api/tool-fingerprints` publishes a signed fingerprint per route (its method, path, price rule, schemas and description), so an agent can tell when a tool changed; `?slug=` narrows it to one tool.",
+      "Surfaces: New: `GET /api/spend-statement` answers a buyer's own paid calls over a window, signed with the receipt key and checkable offline; a credits key, a one-time wallet signature or (where wallet sign-in is on) a wallet session names the buyer, and it never answers for anyone else.",
+      "Surfaces: New: `GET /api/tool-fingerprints` publishes a fingerprint per route (its method, path, price rule, schemas and description), signed while a receipt key is loaded, so an agent can tell when a tool changed; `?slug=` narrows it to one tool.",
     ],
   },
   {
@@ -135,8 +135,8 @@ const ENTRIES = [
     title: "Lightning listed with the other payment options",
     shownWhen: lightningAnyEnabled,
     items: [
-      "Site: On a server with Lightning payments on, the homepage and /pricing list Lightning beside the chains: the wires that are on, the price floor, the routes it is not offered on and that it is paid before the run, with a link to the wiki's Lightning page.",
-      "Surfaces: On a server with Lightning payments on, `GET /api/rails` adds a `lightning` object (`wires`, `minPriceUsd`, `notOffered`, `note`, `docs`); `rails` and its counts are unchanged.",
+      "Site: On a server that sets `MPP_LIGHTNING=on` (or another Lightning wire), the homepage and /pricing list Lightning beside the chains: the wires that are on, the price floor, the routes it is not offered on and that it is paid before the run, with a link to the wiki's Lightning page.",
+      "Surfaces: On such a server, `GET /api/rails` adds a `lightning` object (`wires`, `minPriceUsd`, `notOffered`, `note`, `docs`); `rails` and its counts are unchanged.",
     ],
   },
   {
@@ -859,7 +859,7 @@ const ENTRIES = [
   {
     date: "2026-11-26",
     title: "Bring your own key",
-    shownWhen: upstreamKeyEnabled,
+    shownWhen: upstreamKeyAnyTool,
     items: [
       "API: On a server that sets `UPSTREAM_KEY=on`, github-repo takes your own GitHub token in the `X-Agent402-Upstream-Key` header with an x402 payment and sells the call at the own-key price, the catalog's lowest flat price. The key is sent only to GitHub, used for that one call and never stored. A key GitHub refuses answers 401 or 403 with `charged: false`, a key that arrives over plain HTTP answers 400 and is not used, and after 5 refused keys in 15 minutes the header answers 429 with Retry-After while the same call without it stays on sale.",
       "Site: On a server that sets `UPSTREAM_KEY=on`, /terms and /privacy each carry an item about a key you send for another service, dated 2026-11-26.",
