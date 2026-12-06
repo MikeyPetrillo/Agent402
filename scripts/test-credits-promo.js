@@ -193,7 +193,7 @@ ok(loads.length === loadsBefore + 1 && loads.at(-1).priceUsd === 0 && loads.at(-
 const again = await cr.claim("cs_free");
 ok(again.status === "claimed" && loads.length === loadsBefore + 1, "100% off: the webhook delivered again (a second claim) issues nothing more and books nothing more");
 const frec = await recOf(free.key);
-ok(frec.cardFingerprint === null && frec.payments[0].cents === 0 && frec.payments[0].creditCents === CENTS, "100% off: no instrument is recorded; the payment reads $0 paid for the pack's credits");
+ok(!("cardFingerprint" in frec) && !("cardDigest" in frec) && frec.payments[0].cents === 0 && frec.payments[0].creditCents === CENTS, "100% off: no instrument is recorded; the payment reads $0 paid for the pack's credits");
 await cr.charge(hashKey(free.key), 3, "whois");
 ok(debits.at(-1).priceUsd === 0, "100% off: a debit on it books a $0 sale");
 const refundsBefore = refunds.length;
@@ -215,12 +215,12 @@ const crypto = (addr) => ({ type: "crypto", crypto: { buyer_address: addr, netwo
 const c1 = await cr.claim(session("cs_c1", { charge: crypto("0xAbCdEf0000000000000000000000000000000001") }));
 ok(c1.status === "minted" && loads.at(-1).priceUsd === CENTS / 100, "stablecoins: a payment with no card issues the pack and books the USD paid");
 const c1rec = await recOf(c1.key);
-ok(/^wallet_[0-9a-f]{24}$/.test(String(c1rec.cardFingerprint)) && !JSON.stringify(c1rec).toLowerCase().includes("abcdef0000"), "stablecoins: the wallet's keyed digest stands in for the card fingerprint; the address is not stored");
+ok(/^[0-9a-f]{32}$/.test(String(c1rec.cardDigest)) && !("cardFingerprint" in c1rec) && !JSON.stringify(c1rec).toLowerCase().includes("abcdef0000"), "stablecoins: the wallet's keyed digest stands in for the card fingerprint; the address is not stored");
 const c2 = await cr.claim(session("cs_c2", { charge: crypto("0xabcdef0000000000000000000000000000000001"), email: "other@x.com" }));
-ok((await recOf(c2.key)).cardFingerprint === c1rec.cardFingerprint, "stablecoins: the same EVM wallet in another letter case is the same instrument (the checks match it)");
+ok((await recOf(c2.key)).cardDigest === c1rec.cardDigest, "stablecoins: the same EVM wallet in another letter case is the same instrument (the checks match it)");
 const s1 = await cr.claim(session("cs_s1", { charge: crypto("So1anaAddrCaseMatters111111111111111111111"), email: "s1@x.com" }));
 const s2 = await cr.claim(session("cs_s2", { charge: crypto("so1anaaddrcasematters111111111111111111111"), email: "s2@x.com" }));
-ok((await recOf(s1.key)).cardFingerprint !== (await recOf(s2.key)).cardFingerprint, "stablecoins: a non-EVM address is never case-folded");
+ok((await recOf(s1.key)).cardDigest !== (await recOf(s2.key)).cardDigest, "stablecoins: a non-EVM address is never case-folded");
 process.env.CREDITS_PERSONAL_US = "on";
 const cp = await cr.claim(session("cs_cp", { charge: crypto("0x00000000000000000000000000000000000000c9"), email: "cp@x.com" }));
 ok(cp.status === "minted", "control: a business purchase in stablecoins issues with personal use on");

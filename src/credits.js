@@ -63,7 +63,7 @@ import { updateJsonIndex, withFileLockSync } from "./file-index-lock.js";
 import { runGoogleCloudOnly } from "./google-cloud-only.js";
 import { salePathOf } from "./sale-path.js";
 import { cleanSaleSource } from "./sale-source.js";
-import { creditListedForReport, forgetUnclaimedReportWord } from "./refund-dormancy.js";
+import { creditListedForReport, forgetUnclaimedReportWord, creditActivityAt } from "./refund-dormancy.js";
 import { creditCentsOf, paidShareOf, cashValueMicroOf } from "./credits-paid-share.js";
 import { screenAddresses } from "./sanctions-screen.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
@@ -323,29 +323,35 @@ export const walletRefused = (wallet) => typeof wallet === "string" && wallet !=
   && (screenAddresses([wallet]).reason === "listed" || blockedWalletAmong([wallet]) != null);
 
 // ONE NORMALIZED EMAIL. The email a balance is found by is normalized once,
-// here (trimmed, NFC, lowercased by JS), stored on the key's record as
-// `emailKey` beside the email as given, and compared as stored: the balance
-// page never lowercases in SQL, whose lower() follows the database's locale
-// and does not agree with JS for every letter ("İ"). A row an older build
-// wrote without the field is given it at the next load (computed here); until
-// then the lookup falls back to lower() of its email.
+// here (trimmed, NFC, lowercased by JS), and a key's record keeps a keyed
+// digest of it (`emailDigest`, createCredits below) beside the email as
+// given, which the receipts and notices are sent to. The balance page finds
+// a record by the digest and never lowercases in SQL, whose lower() follows
+// the database's locale and does not agree with JS for every letter ("İ").
+// A row an older build wrote (no digest, or the normalized email itself in
+// `emailKey`) is rewritten at the next load (migrateBuyerDigests); until then
+// the lookup also matches it by that older form.
 export function emailKeyOf(email) {
   const e = String(email ?? "").trim().normalize("NFC").toLowerCase();
   return e || null;
 }
-const sameEmail = (a, b) => { const k = emailKeyOf(a); return k !== null && k === emailKeyOf(b); };
 const recEmailKey = (rec) => (typeof rec?.emailKey === "string" && rec.emailKey ? rec.emailKey : emailKeyOf(rec?.email));
 
 // THE BALANCE PAGE'S TWO LOOKUPS and the expression indexes they use (partial,
 // on the credits rows of the shared records table). The collection is written
 // into the statement so the planner can match the indexes' predicate.
+// An email is looked up twice, each on its own index: by the digest, and by
+// the older form (a row not yet given its digest, or one an older build
+// wrote during a deploy's overlap or a rollback).
 export const CREDITS_LOOKUP_SQL = Object.freeze({
   keyId: (t) => `SELECT id, body FROM ${t} WHERE collection = 'credits' AND id LIKE 'k\\_%' ESCAPE '\\' AND (body->>'keyId') = $1`,
+  emailDigest: (t) => `SELECT id, body FROM ${t} WHERE collection = 'credits' AND id LIKE 'k\\_%' ESCAPE '\\' AND (body->>'emailDigest') = $1`,
   email: (t) => `SELECT id, body FROM ${t} WHERE collection = 'credits' AND id LIKE 'k\\_%' ESCAPE '\\' AND COALESCE(body->>'emailKey', lower(body->>'email')) = $1`,
 });
 export const CREDITS_INDEXES = Object.freeze([
   { name: "credits_email_key_idx", expr: "(COALESCE(body->>'emailKey', lower(body->>'email')))" },
   { name: "credits_key_id_idx", expr: "((body->>'keyId'))" },
+  { name: "credits_email_digest_idx", expr: "((body->>'emailDigest'))" },
 ]);
 // Built CONCURRENTLY (writes go on during the build), each statement on a
 // connection of its own outside any transaction (Postgres refuses one inside
@@ -403,6 +409,51 @@ export function grantDayOf(rec, grantId, t) {
   return { spentTodayUsd: live ? microToUsd(Number(g.s) || 0) : 0, heldUsd: live ? microToUsd(Number(g.h) || 0) : 0, resetsAt: nextUtcMidnight(t) };
 }
 
+// RETENTION (/privacy prints these periods; the daily pass is
+// src/ledger-retention.js). A key's record is kept for the life of its
+// balance and CREDITS_REDUCE_YEARS after its last activity (North Carolina's
+// period for sales tax records), then reduced to what the tax and accounting
+// records still need (the amounts, the dates, the billing country and state
+// and the tax status: no email, digest, card, customer, postal code, tax ID,
+// session, consent or history), and that reduced record is deleted
+// CREDITS_STUB_YEARS after the last activity (the sales ledger's period), and
+// never sooner than CREDITS_REMIT_KEEP_YEARS after a balance on it was
+// reported to North Carolina as unclaimed property. A record with money on it
+// (a balance, a hold, a refund or a dispute not yet decided) is never touched.
+export const CREDITS_REDUCE_YEARS = 3;
+export const CREDITS_STUB_YEARS = 7;
+export const CREDITS_REMIT_KEEP_YEARS = 5;
+const yearsBack = (t, years) => { const d = new Date(t); d.setUTCFullYear(d.getUTCFullYear() - years); return d.getTime(); };
+const msOf = (v) => { const n = typeof v === "number" ? v : Date.parse(v); return Number.isFinite(n) ? n : 0; };
+/** The last time anything happened on a key's record (ms; 0 when undated). */
+export function creditRecordLastActivity(rec) {
+  if (!rec || typeof rec !== "object") return 0;
+  let last = Math.max(creditActivityAt(rec), msOf(rec.lastActivityAt));
+  for (const h of Array.isArray(rec.history) ? rec.history : []) last = Math.max(last, msOf(h?.t));
+  for (const r of Array.isArray(rec.remitted) ? rec.remitted : []) last = Math.max(last, msOf(r?.at));
+  for (const d of Object.values(rec.disputes && typeof rec.disputes === "object" ? rec.disputes : {})) last = Math.max(last, msOf(d?.at), msOf(d?.closedAt));
+  last = Math.max(last, msOf(rec.disputeAt), msOf(rec.disputeClosedAt), msOf(rec.fraudReview?.at), msOf(rec.refundRequest?.doneAt));
+  return last;
+}
+/** What a key's record keeps once reduced (see RETENTION above). */
+export function reducedCreditRecord(rec, at, lastAt) {
+  const b = rec.billing && typeof rec.billing === "object" ? rec.billing : null;
+  const n = (v) => Number(v) || 0;
+  return {
+    keyId: rec.keyId, createdAt: rec.createdAt || null, lastUsedAt: rec.lastUsedAt || null,
+    lastActivityAt: new Date(lastAt).toISOString(), reducedAt: new Date(at).toISOString(),
+    balanceMicro: n(rec.balanceMicro), heldMicro: 0, loadedMicro: n(rec.loadedMicro), spentMicro: n(rec.spentMicro),
+    ...(rec.refundedMicro ? { refundedMicro: n(rec.refundedMicro) } : {}), calls: n(rec.calls),
+    ...(rec.pack ? { pack: rec.pack } : {}),
+    ...(rec.disabled ? { disabled: true, disabledReason: rec.disabledReason || "operator" } : {}),
+    billing: b ? { country: b.country || null, ...(b.state ? { state: b.state } : {}) } : null,
+    ...(rec.taxIdStatus ? { taxIdStatus: rec.taxIdStatus } : {}),
+    ...(rec.taxAtSale === true ? { taxAtSale: true, taxCents: n(rec.taxCents) } : {}),
+    ...(Array.isArray(rec.payments) ? { payments: rec.payments.map((p) => ({ at: p?.at ?? null, kind: p?.kind || null, cents: n(p?.cents), ...(p?.creditCents != null ? { creditCents: n(p.creditCents) } : {}), ...(p?.refundedCents ? { refundedCents: n(p.refundedCents) } : {}) })) } : {}),
+    ...(Array.isArray(rec.remitted) ? { remitted: rec.remitted.map((r) => ({ reference: r?.reference ?? null, micro: n(r?.micro), at: r?.at ?? null })) } : {}),
+  };
+}
+
 /**
  * @param {object} deps
  * @param {import("stripe")} deps.stripe
@@ -432,6 +483,37 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   const recPath = (hash) => join(dir, `k_${hash}.json`);
   const usePg = stateDbEnabled();
   const cache = new Map(); // hash -> record (write-through; file backend only)
+  // BUYER DIGESTS. What a key's record keeps to match one buyer across
+  // purchases: a keyed digest (HMAC under tagSecret, the key the Stripe-facing
+  // tags use) of the normalized email (`emailDigest`) and of the card's
+  // fingerprint or the paying wallet's digest (`cardDigest`), never the
+  // fingerprint itself. The email as given stays on the record only because
+  // the receipts and notices are sent to it. A record an older build wrote
+  // (`emailKey`, the normalized email, and `cardFingerprint`, the raw
+  // fingerprint) is rewritten by migrateBuyerDigests; until then every match
+  // below also compares that older form, so no buyer is missed meanwhile.
+  const digestOf = (kind, v) => (tagSecret ? createHmac("sha256", tagSecret) : createHash("sha256")).update(`credits-${kind}|${String(v)}`).digest("hex").slice(0, 32);
+  const emailDigestOf = (email) => { const k = emailKeyOf(email); return k ? digestOf("email", k) : null; };
+  const cardDigestOf = (fingerprint) => (typeof fingerprint === "string" && fingerprint ? digestOf("card", fingerprint) : null);
+  // `e` is a normalized email (emailKeyOf), `d` its digest.
+  const recHasEmail = (rec, e, d = emailDigestOf(e)) => Boolean(e && rec) && ((typeof rec.emailDigest === "string" && rec.emailDigest === d) || recEmailKey(rec) === e);
+  // `buyer` as buyerOf answers it: { cardFingerprint (raw, never stored), cardDigest }.
+  const recHasCard = (rec, buyer) => Boolean(rec && buyer?.cardDigest) && (rec.cardDigest === buyer.cardDigest || (typeof rec.cardFingerprint === "string" && rec.cardFingerprint !== "" && rec.cardFingerprint === buyer.cardFingerprint));
+  // One record's older fields rewritten as digests (true when it changed).
+  function digestRecord(rec) {
+    if (!rec || typeof rec !== "object") return false;
+    let changed = false;
+    if (!(typeof rec.emailDigest === "string" && rec.emailDigest)) {
+      const d = emailDigestOf(rec.email || rec.emailKey);
+      if (d) { rec.emailDigest = d; changed = true; }
+    }
+    if (Object.hasOwn(rec, "emailKey")) { delete rec.emailKey; changed = true; }
+    if (Object.hasOwn(rec, "cardFingerprint")) {
+      if (!rec.cardDigest) { const c = cardDigestOf(rec.cardFingerprint); if (c) rec.cardDigest = c; }
+      delete rec.cardFingerprint; changed = true;
+    }
+    return changed;
+  }
 
   const load = (hash) => cache.get(hash) || (() => { const r = readJson(recPath(hash)); if (r) cache.set(hash, r); return r; })();
   function save(hash, rec) { cache.set(hash, rec); writeJsonAtomic(recPath(hash), rec); idxPut(hash, rec); }
@@ -484,18 +566,22 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // id, or every row bought with an email.
   // (CREDITS_LOOKUP_SQL, on their expression indexes once built.)
   const pgKeysByKeyId = async (keyId) => (await stateQuery(CREDITS_LOOKUP_SQL.keyId(RT()), [keyId])).rows.map((r) => ({ hash: r.id.slice(2), rec: r.body }));
-  const pgKeysByEmail = async (email) => (await stateQuery(CREDITS_LOOKUP_SQL.email(RT()), [email])).rows.map((r) => ({ hash: r.id.slice(2), rec: r.body }));
-  // Every key row an older build wrote without `emailKey` is given it,
-  // computed in JS, in one merge per row that leaves every other field as it is.
-  async function backfillEmailKeys() {
-    const rows = (await stateQuery(`SELECT id, body->>'email' AS email FROM ${RT()} WHERE collection = $1 AND id LIKE 'k\\_%' ESCAPE '\\' AND NOT (body ? 'emailKey') AND COALESCE(body->>'email', '') <> ''`, [COLL])).rows;
+  const pgKeysByEmail = async (digest, email) => {
+    const byId = new Map();
+    for (const r of (await stateQuery(CREDITS_LOOKUP_SQL.emailDigest(RT()), [digest])).rows) byId.set(r.id, r.body);
+    for (const r of (await stateQuery(CREDITS_LOOKUP_SQL.email(RT()), [email])).rows) if (!byId.has(r.id)) byId.set(r.id, r.body);
+    return [...byId].map(([id, body]) => ({ hash: id.slice(2), rec: body }));
+  };
+  // Every key row an older build wrote (no digest, a normalized email in
+  // `emailKey` or a raw card fingerprint) is rewritten under its row lock
+  // (digestRecord): computed in JS, every other field left as it is.
+  async function migrateBuyerDigestsPg() {
+    const rows = (await stateQuery(`SELECT id FROM ${RT()} WHERE collection = $1 AND id LIKE 'k\\_%' ESCAPE '\\' AND ((body ? 'emailKey') OR (body ? 'cardFingerprint') OR (NOT (body ? 'emailDigest') AND COALESCE(body->>'email', '') <> ''))`, [COLL])).rows;
     let n = 0;
     for (const r of rows) {
-      const k = emailKeyOf(r.email);
-      if (!k) continue;
-      n += (await stateQuery(`UPDATE ${RT()} SET body = body || jsonb_build_object('emailKey', $3::text) WHERE collection = $1 AND id = $2 AND NOT (body ? 'emailKey')`, [COLL, r.id, k])).rowCount;
+      if (await mutatePgNow(r.id.slice(2), (rec) => (digestRecord(rec) ? { rec, result: true } : { result: false }))) n++;
     }
-    if (n) log(`[credits] gave ${n} key record(s) their normalized email`);
+    if (n) log(`[credits] rewrote ${n} key record(s) with keyed buyer digests`);
     return n;
   }
   // Write-through to the directory while it is there, so a rollback reads
@@ -572,7 +658,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   const loader = usePg ? retryingLoad("[credits]", async () => {
     await importOnce(basename(dir), { source: dir, run: importDir });
     await rollForwardIfFilesNewer();
-    await backfillEmailKeys();
+    await migrateBuyerDigestsPg();
     await sweepAbandonedHolds().catch((e) => log(`[credits] hold sweep failed: ${String(e?.message || e).slice(0, 120)}`));
   }, { log }) : null;
   const readyP = () => (loader ? loader.ready() : Promise.resolve());
@@ -718,6 +804,17 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return out.result;
   }
   const mutate = usePg ? mutatePg : mutateFile;
+  // The file store's records rewritten with digests (migrateBuyerDigestsPg
+  // on the database), once, when the store is made.
+  function migrateBuyerDigestsFile() {
+    let n = 0;
+    for (const f of keyFiles()) {
+      try { if (mutateFile(f.slice(2, -5), (rec) => (digestRecord(rec) ? { rec, result: true } : { result: false }))) n++; } catch { /* the next start tries again; the matches read both forms */ }
+    }
+    if (n) log(`[credits] rewrote ${n} key record(s) with keyed buyer digests`);
+    return n;
+  }
+  if (!usePg) migrateBuyerDigestsFile();
   const readRec = usePg ? async (hash) => { await readyP(); return pgGet(recId(hash)); } : load;
   const allKeys = usePg ? async () => { await readyP(); return pgKeys(); } : () => keyFiles().map((f) => ({ hash: f.slice(2, -5), rec: readJson(join(dir, f)) })).filter((x) => x.rec);
   const allKeysLite = usePg ? async () => { await readyP(); return pgKeysLite(); } : allKeys;
@@ -734,8 +831,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (!email) return [];
     const k = emailKeyOf(email);
     if (!k) return [];
-    if (usePg) { await readyP(); return (await pgKeysByEmail(k)).filter((x) => recEmailKey(x.rec) === k); }
-    return [...(fileIndex().byEmail.get(k) || [])].map((hash) => ({ hash, rec: load(hash) })).filter((x) => x.rec && recEmailKey(x.rec) === k);
+    const d = emailDigestOf(k);
+    if (usePg) { await readyP(); return (await pgKeysByEmail(d, k)).filter((x) => recHasEmail(x.rec, k, d)); }
+    return [...(fileIndex().byEmail.get(k) || [])].map((hash) => ({ hash, rec: load(hash) })).filter((x) => x.rec && recHasEmail(x.rec, k, d));
   }
   const answer = (v) => (usePg ? Promise.resolve(v) : v);
   const note = (rec, ev) => noteEvent(rec, ev, now());
@@ -805,10 +903,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // customer; the session being decided never counts against itself.
   async function purchasesIn(buyer, at, windowMs, sessionId = null) {
     let n = 0;
+    const emailD = emailDigestOf(buyer.email);
     for (const { rec } of await allKeys()) {
       if (!rec) continue;
-      const same = (buyer.email && recEmailKey(rec) === buyer.email)
-        || (buyer.cardFingerprint && rec.cardFingerprint === buyer.cardFingerprint)
+      const same = recHasEmail(rec, buyer.email, emailD)
+        || recHasCard(rec, buyer)
         || (buyer.customer && rec.customer === buyer.customer);
       if (!same) continue;
       if (Array.isArray(rec.payments) && rec.payments.length) {
@@ -947,16 +1046,16 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       } catch { /* the email still matches */ }
     }
     const customer = typeof session.customer === "string" ? session.customer : session.customer?.id || null;
-    return { email, cardFingerprint, cardCountry, customer, refundedCents, flagged, walletBlocked, chargeBilling };
+    return { email, cardFingerprint, cardDigest: cardDigestOf(cardFingerprint), cardCountry, customer, refundedCents, flagged, walletBlocked, chargeBilling };
   }
   // Credits this buyer was issued in the 24 hours before `at`, in cents.
   // A key minted for `sessionId` itself never counts against that session.
   async function boughtInDayCents(buyer, at, sessionId = null) {
     let micro = 0;
+    const emailD = emailDigestOf(buyer.email);
     for (const { rec } of await allKeys()) {
       if (!rec) continue;
-      const same = (buyer.email && recEmailKey(rec) === buyer.email)
-        || (buyer.cardFingerprint && rec.cardFingerprint === buyer.cardFingerprint);
+      const same = recHasEmail(rec, buyer.email, emailD) || recHasCard(rec, buyer);
       if (!same) continue;
       // A key topped up counts each payment on its own day.
       if (Array.isArray(rec.payments) && rec.payments.length) {
@@ -1153,7 +1252,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }
   }
   async function withBuyerLock(buyer, fn) {
-    const keys = [buyer.email && `e:${buyer.email}`, buyer.cardFingerprint && `c:${buyer.cardFingerprint}`].filter(Boolean).sort();
+    // Lock names carry the buyer's digests, never an email or a fingerprint.
+    const keys = [buyer.email && `e:${emailDigestOf(buyer.email)}`, buyer.cardDigest && `c:${buyer.cardDigest}`].filter(Boolean).sort();
     const run = async () => {
       const lock = await sharedBuyerLock(keys);
       try { return await fn(); } finally { if (lock) await releaseShared(lock.c, lock.held, lock.token); }
@@ -1405,7 +1505,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const taxIds = Array.isArray(session.customer_details?.tax_ids) ? session.customer_details.tax_ids.map((t) => ({ type: String(t?.type || ""), value: String(t?.value || "") })).filter((t) => t.value) : [];
     // Tax Stripe Tax computed and collected inside the price (CREDITS_PERSONAL_ALL).
     const taxCents = saleTaxCentsOf(session);
-    const rec = { keyId, balanceMicro: loadedMicro - refundedCreditMicro, loadedMicro, ...(refundedMicro ? { refundedMicro } : {}), spentMicro: 0, calls: 0, createdAt: new Date(now()).toISOString(), email, emailKey: emailKeyOf(email), cardFingerprint: buyer.cardFingerprint, ...(buyer.customer ? { customer: buyer.customer } : {}), billing, consent, taxIds, ...(taxIdStatus ? { taxIdStatus } : {}), ...(taxCents ? { taxAtSale: true, taxCents } : {}), sessions: [sessionId], paymentIntents: paymentIntent ? [paymentIntent] : [], ...(pay ? { payments: [pay] } : {}), pack: packKey, lastUsedAt: null };
+    const rec = { keyId, balanceMicro: loadedMicro - refundedCreditMicro, loadedMicro, ...(refundedMicro ? { refundedMicro } : {}), spentMicro: 0, calls: 0, createdAt: new Date(now()).toISOString(), email, ...(emailDigestOf(email) ? { emailDigest: emailDigestOf(email) } : {}), ...(buyer.cardDigest ? { cardDigest: buyer.cardDigest } : {}), ...(buyer.customer ? { customer: buyer.customer } : {}), billing, consent, taxIds, ...(taxIdStatus ? { taxIdStatus } : {}), ...(taxCents ? { taxAtSale: true, taxCents } : {}), sessions: [sessionId], paymentIntents: paymentIntent ? [paymentIntent] : [], ...(pay ? { payments: [pay] } : {}), pack: packKey, lastUsedAt: null };
     note(rec, { k: "purchase", m: loadedMicro - refundedCreditMicro });
     if (usePg) {
       // The record first (nobody holds its key yet), then the claim; a claim
@@ -1507,7 +1607,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const out = hash ? await mutate(hash, (rec) => {
       if (!rec || rec.keyId !== keyId) return { result: { why: "topup_target" } };
       if (Array.isArray(rec.sessions) && rec.sessions.includes(sessionId)) return { result: { dup: true } };
-      if (!account || !sameEmail(recEmailKey(rec), account) || rec.disabled || rec.refundRequest) return { result: { why: "topup_target" } };
+      if (!account || !recHasEmail(rec, emailKeyOf(account)) || rec.disabled || rec.refundRequest) return { result: { why: "topup_target" } };
       if (buyerUseOf(rec) === "personal" && us !== "yes") return { result: { why: us === "unread" ? "card_unread" : us === "region" ? "personal_region" : "personal_us_only" } };
       if ((Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0) + p.cents * 10_000 > creditsBalanceMaxCents() * 10_000) return { result: { why: "balance_cap" } };
       const pays = Array.isArray(rec.payments) && rec.payments.length ? rec.payments : (() => {
@@ -1556,7 +1656,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (!p) throw bad(`Unknown credit pack. Valid packs: ${Object.keys(sellablePacks()).join(", ")}`, { validPacks: Object.keys(sellablePacks()) });
     const hash = await keyHashById(String(keyId || ""));
     const rec = hash ? await readRec(hash) : null;
-    if (!rec || !account || !sameEmail(recEmailKey(rec), account)) throw Object.assign(new Error("No balance with that id is on this account."), { statusCode: 404, buyerSafe: true });
+    if (!rec || !account || !recHasEmail(rec, emailKeyOf(account))) throw Object.assign(new Error("No balance with that id is on this account."), { statusCode: 404, buyerSafe: true });
     if (rec.disabled || rec.refundRequest) throw bad("This balance is closed (refunded or switched off), so it cannot be topped up.");
     const personal = buyerUseOf(rec) === "personal";
     if (personal && !personalUseOffered(country)) throw bad(creditsPersonalAllOn() ? `${PERSONAL_REGION_REFUSED} What this balance holds keeps working.` : creditsPersonalUsOn() ? "This balance is for personal use, which is sold only to buyers in the US, so it cannot be topped up from here. What it holds keeps working." : "Personal-use credits are not on sale, so this balance cannot be topped up. What it holds keeps working.");
@@ -1838,7 +1938,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   const statusOf = (keys) => {
     const tot = (k) => keys.reduce((a, r) => a + (Number(r[k]) || 0), 0);
     return {
-      keys: keys.length, personalAccounts: new Set(keys.filter((r) => buyerUseOf(r) === "personal").map((r) => recEmailKey(r) || r.keyId)).size, loadedUsd: microToUsd(tot("loadedMicro")), spentUsd: microToUsd(tot("spentMicro")), outstandingUsd: microToUsd(tot("balanceMicro")), heldUsd: microToUsd(tot("heldMicro")), calls: tot("calls"),
+      keys: keys.length, personalAccounts: new Set(keys.filter((r) => buyerUseOf(r) === "personal").map((r) => recEmailKey(r) || r.emailDigest || r.keyId)).size, loadedUsd: microToUsd(tot("loadedMicro")), spentUsd: microToUsd(tot("spentMicro")), outstandingUsd: microToUsd(tot("balanceMicro")), heldUsd: microToUsd(tot("heldMicro")), calls: tot("calls"),
       // Payments a promotion code discounted: the code's Stripe id, what was paid and the credits loaded (the newest 200).
       promoRedemptions: keys.flatMap((r) => (Array.isArray(r.payments) ? r.payments.filter((p) => p && p.creditCents != null).map((p) => ({ keyId: r.keyId, promo: p.promo || null, kind: p.kind || null, paidUsd: (Number(p.cents) || 0) / 100, creditUsd: creditCentsOf(p) / 100, at: Number(p.at) || null })) : [])).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 200),
       rows: keys.sort((a, b) => String(b.lastUsedAt || b.createdAt).localeCompare(String(a.lastUsedAt || a.createdAt))).slice(0, 200).map((r) => ({ keyId: r.keyId, balanceUsd: microToUsd(r.balanceMicro), spentUsd: microToUsd(r.spentMicro), calls: r.calls, createdAt: r.createdAt, lastUsedAt: r.lastUsedAt, disabled: !!r.disabled, disabledReason: r.disabled ? r.disabledReason || null : null })),
@@ -3221,7 +3321,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const hit = await ownedRec(keyId, email);
     if (!hit) return { status: "unknown" };
     await mutate(hit.hash, (r) => {
-      if (!r || recEmailKey(r) !== emailKeyOf(email)) return { result: null };
+      if (!r || !recHasEmail(r, emailKeyOf(email))) return { result: null };
       if (r.disabled && CAUSE_RANK[r.disabledReason] >= CAUSE_RANK.revoked) return { result: null };
       disableFor(r, "revoked"); note(r, { k: "revoked" });
       return { rec: r, result: true };
@@ -3236,7 +3336,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const toMicro = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.min(usdToMicro(n), creditsBalanceMaxCents() * 10_000) : 0; };
     const limits = { dailyMicro: toMicro(dailyUsd), perCallMicro: toMicro(perCallUsd) };
     await mutate(hit.hash, (r) => {
-      if (!r || recEmailKey(r) !== emailKeyOf(email)) return { result: null };
+      if (!r || !recHasEmail(r, emailKeyOf(email))) return { result: null };
       r.limits = limits;
       return { rec: r, result: true };
     });
@@ -3245,7 +3345,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
 
   async function ownedRec(keyId, email) {
     const e = emailKeyOf(email);
-    const hit = e ? (await keysByKeyId(keyId)).find((x) => recEmailKey(x.rec) === e) : null;
+    const hit = e ? (await keysByKeyId(keyId)).find((x) => recHasEmail(x.rec, e)) : null;
     return hit || null;
   }
   /** One balance's history (newest first), its totals by tool and what is held now; null when the email does not hold it. */
@@ -3314,7 +3414,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const key = newKeyString();
     const next = hashKey(key);
     const move = (rec) => {
-      if (!rec || rec.keyId !== keyId || !sameEmail(recEmailKey(rec), email)) return { status: "unknown" };
+      if (!rec || rec.keyId !== keyId || !recHasEmail(rec, emailKeyOf(email))) return { status: "unknown" };
       if ((Number(rec.heldMicro) || 0) > 0) return { status: "in_flight" };
       const out = { ...rec, rotatedAt: new Date(now()).toISOString() };
       delete out.holds; delete out.settledHolds;
@@ -3374,5 +3474,59 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const pick = (xs) => { const hit = xs.find((x) => x.rec && x.rec.keyId === keyId); return hit ? microToUsd(hit.rec.balanceMicro) : null; };
     return usePg ? allKeys().then(pick) : pick(allKeys());
   }
-  return { endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  // ---- retention (RETENTION above; the daily pass in src/ledger-retention.js)
+  // A record with money still on it, or a refund or dispute not yet decided.
+  const moneyOpen = (rec) => (Number(rec.balanceMicro) || 0) > 0 || (Number(rec.heldMicro) || 0) > 0
+    || Object.keys(rec.holds || {}).length > 0
+    || (rec.refundRequest && rec.refundRequest.state !== "done" && rec.refundRequest.state !== "returned")
+    || rec.fraudReview?.state === "owed" || rec.fraudReview?.state === "disputed"
+    || disputeHolds(rec);
+  function retentionVerdict(rec, t) {
+    if (!rec || typeof rec !== "object" || moneyOpen(rec)) return null;
+    const last = creditRecordLastActivity(rec);
+    if (!last) return null;
+    const remitAt = Math.max(0, ...(Array.isArray(rec.remitted) ? rec.remitted.map((r) => msOf(r?.at)) : []));
+    if (last <= yearsBack(t, CREDITS_STUB_YEARS) && remitAt <= yearsBack(t, CREDITS_REMIT_KEEP_YEARS)) return "delete";
+    if (!rec.reducedAt && last <= yearsBack(t, CREDITS_REDUCE_YEARS)) return "reduce";
+    return null;
+  }
+  // One record decided again under its lock: reduced, deleted, or left.
+  async function retireOne(hash, t) {
+    if (usePg) {
+      const out = await withStateTx(async (c) => {
+        const r = await c.query(`SELECT body FROM ${RT()} WHERE collection = $1 AND id = $2 FOR UPDATE`, [COLL, recId(hash)]);
+        const rec = r.rows[0]?.body ?? null;
+        const v = retentionVerdict(rec, t);
+        if (v === "delete") { await c.query(`DELETE FROM ${RT()} WHERE collection = $1 AND id = $2`, [COLL, recId(hash)]); return { v }; }
+        if (v === "reduce") { const next = reducedCreditRecord(rec, t, creditRecordLastActivity(rec)); await c.query(`UPDATE ${RT()} SET body = $3::jsonb, updated_at = now() WHERE collection = $1 AND id = $2`, [COLL, recId(hash), JSON.stringify(next)]); return { v, next }; }
+        return { v: null };
+      });
+      if (out.v === "delete" && existsSync(recPath(hash))) { try { unlinkSync(recPath(hash)); } catch { /* the row is the record */ } }
+      if (out.v === "reduce") through(recPath(hash), out.next);
+      return out.v;
+    }
+    const v = lockedRecord(hash, (rec, write, stillHeld) => {
+      const verdict = retentionVerdict(rec, t);
+      if (verdict === "delete") { stillHeld(); unlinkSync(recPath(hash)); }
+      else if (verdict === "reduce") write(reducedCreditRecord(rec, t, creditRecordLastActivity(rec)));
+      return verdict;
+    });
+    if (v === "delete") { cache.delete(hash); idxPut(hash, null); }
+    return v;
+  }
+  /** The retention pass: { due, reduced, removed } (`apply: false` counts only). */
+  async function pruneRetention({ now: t = now(), apply = true } = {}) {
+    let due = 0, reduced = 0, removed = 0;
+    for (const { hash, rec } of await allKeys()) {
+      if (!retentionVerdict(rec, t)) continue;
+      due++;
+      if (!apply) continue;
+      const v = await retireOne(hash, t);
+      if (v === "reduce") reduced++;
+      else if (v === "delete") removed++;
+    }
+    return { due, reduced, removed };
+  }
+
+  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

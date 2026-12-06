@@ -311,7 +311,9 @@ export function dormantCreditBalances(recs, cut, threshold) {
     if (!at) { undated++; continue; }
     if (at > listedBy) continue;
     const usdBal = bal / 1e6;
-    const k = (typeof rec.emailKey === "string" && rec.emailKey) || (typeof rec.email === "string" && rec.email.trim().toLowerCase()) || `key:${keys}`;
+    // One owner per email: the email as given (kept on a record with a
+    // balance), else its keyed digest, else the older normalized form.
+    const k = (typeof rec.email === "string" && rec.email.trim().normalize("NFC").toLowerCase()) || (typeof rec.emailDigest === "string" && rec.emailDigest) || (typeof rec.emailKey === "string" && rec.emailKey) || `key:${keys}`;
     byOwner.set(k, usd((byOwner.get(k) || 0) + usdBal));
     keys++; total = usd(total + usdBal);
     listed.push({ keyId: typeof rec.keyId === "string" ? rec.keyId : null, balanceUsd: usd(usdBal), lastActivity: ISO_DAY(at), owner: k });
