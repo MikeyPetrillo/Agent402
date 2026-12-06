@@ -96,6 +96,7 @@ const ENTRIES = [
       "Site: /pricing names MPP only while it is offered, and a free tool's page gives the free /mcp address.",
       "Tools: The stock token daily bars tool's published example matches what the tool answers, with block numbers inside their dates.",
       "Packages: Image tools run on jimp 2.3.0.",
+      "Gateway: On the auto and grounded tiers, a deepseek-chat call whose upstream fails is served by deepseek-v4.1-flash, in the same family, before the tier fallback.",
     ],
   },
   {

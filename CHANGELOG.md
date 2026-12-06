@@ -31,6 +31,9 @@ Tools:
   answers, with block numbers inside their dates.
 Packages:
 - Image tools run on jimp 2.3.0.
+Gateway:
+- On the auto and grounded tiers, a deepseek-chat call whose upstream fails is
+  served by deepseek-v4.1-flash, in the same family, before the tier fallback.
 
 ### 2026-12-06 (A front door for paying by card)
 Site:
