@@ -391,7 +391,10 @@ const MEMORY_NS = `smoke-all-${process.pid}-${Date.now().toString(36)}`;
 // Wallet-keyed tools (payment = identity): in free mode there is no payment,
 // so their documented "pay to unlock" 4xx is the CORRECT answer, not a bug —
 // same leniency class as the memory tools.
-const isWalletIdentity = (p) => isMemory(p) || p === "/api/my-usage" || p === "/api/receipts" || p === "/api/audit-report" || p === "/api/feedback";
+const isWalletIdentity = (p) => isMemory(p) || p === "/api/my-usage" || p === "/api/receipts" || p === "/api/audit-report" || p === "/api/feedback" || p === "/api/spend-statement";
+// The spend statement is signed with the receipt key; a boot without one (keyless CI)
+// answers 503 reason "signing-off", the honest answer, and only that 503 is excused.
+const signingOff = (p, status, body) => p === "/api/spend-statement" && status === 503 && body?.reason === "signing-off";
 
 // The seller index must have loaded before the strict sweep: seller-dossier
 // (and every tool that answers about a third-party seller) refuses with a 503
@@ -622,7 +625,7 @@ for (const r of results) {
       if (status >= 500 && ![502, 503, 504].includes(status)) { serverErr++; failures.push(`${method} ${path} → server ${status}`); }
     } else if (isWalletIdentity(path)) {
       lenient++;
-      if (threw || (status >= 500)) { serverErr++; failures.push(`${method} ${path} → ${threw || status}`); }
+      if (threw || (status >= 500 && !signingOff(path, status, body))) { serverErr++; failures.push(`${method} ${path} → ${threw || status}`); }
     } else {
       if (okStrict) { strictPass++; cats[cat].pass++; }
       else { strictFail++; failures.push(`${method} ${path} → ${threw || `HTTP ${status}`}${r.stillShed ? ` (still shed at the bound of ${SHED_MAX_ASKS} asks)` : ""}${body && body.error ? " " + JSON.stringify(body.error).slice(0, 60) : ""}`); }
