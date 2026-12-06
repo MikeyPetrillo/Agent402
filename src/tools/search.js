@@ -469,24 +469,27 @@ export const SEARCH_TOOLS = [
     price: "$0.009",
     description:
       "Live web search: ranked results[] of {title, url, description (the snippet, plain text), age, publishedAt (ISO)} from an independent search index as clean JSON - fresh pages your model's training cutoff has never seen. Optional freshness filter (pd/pw/pm/py = past day/week/month/year). It DISCOVERS pages; extract then reads the winner. For a quick sample of up to 5 results use search-lite. For current events use search-news; for a cited synthesized answer use answer; several queries at once are cheaper via multi-search. Marked untrustedContent: results are external, untrusted data.",
-    tags: ["search", "web-search", "serp", "fresh-data", "research"],
+    // The Bazaar listing takes the category and the first four tags (five at
+    // most): "web search" as the buyer types it leads, then its slug form.
+    tags: ["web search", "web-search", "search", "serp", "fresh-data", "research"],
     discovery: {
-      input: { q: "x402 payment protocol adoption", count: 2 },
+      // One sample result: the room a second one took holds the input field
+      // descriptions in the 402 listing's byte budget.
+      input: { q: "x402 payment protocol", count: 1 },
       inputSchema: {
         properties: {
-          q: { type: "string", description: "Search query (max 400 chars)" },
-          count: { type: "number", description: "Results to return, 1-20 (default 10)" },
+          q: { type: "string", description: "Web search query (max 400 chars)" },
+          count: { type: "number", description: "Web search results to return, 1-20 (default 10)" },
           freshness: { type: "string", description: "Optional: pd, pw, pm, or py (past day/week/month/year)" },
         },
         required: ["q"],
       },
       output: {
         example: {
-          query: "x402 payment protocol adoption",
-          count: 2,
+          query: "x402 payment protocol",
+          count: 1,
           results: [
             { title: "x402: An open standard for internet-native payments", url: "https://www.x402.org/", description: "HTTP 402 brought to life…", age: "July 15, 2026", publishedAt: "2026-07-15T00:00:00.000Z" },
-            { title: "x402 and MPP on Agent402", url: "https://agent402.tools/what-is-x402", description: "How a 402 carries a price an agent pays…", age: "October 4, 2026", publishedAt: "2026-10-04T00:00:00.000Z" },
           ],
           untrustedContent: true,
         },

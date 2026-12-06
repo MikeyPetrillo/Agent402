@@ -617,7 +617,7 @@ export const WEATHER_TOOLS = [
     price: "$0.002",
     description:
       `Hourly weather forecast for any location, 48 hours by default and up to 168: temperature, precipitation probability and amount, wind, cloud cover, humidity. Global coverage by coordinates or place name; no account needed. ${cacheNote("forecast")} ?lat=-33.87&lon=151.21 or ?place=Sydney. ${OPEN_METEO_ATTRIBUTION}`,
-    tags: ["weather", "forecast", "hourly", "global"],
+    tags: ["weather-forecast", "weather", "forecast", "hourly", "global"],
     discovery: {
       input: { lat: -33.8688, lon: 151.2093 },
       inputSchema: {
