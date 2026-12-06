@@ -264,6 +264,18 @@ try {
     clock += 6_000;
     ok(Array.isArray((await B.listIssues()).refundOwed), "the owed list reads the same with the index in place");
   }
+  // ---- (8) failure counts are deleted after their window, on the row -----------
+  {
+    const DAY = 24 * 60 * 60 * 1000;
+    await sdb.stateQuery(`INSERT INTO ${sdb.stateDbSchema()}.records (collection, id, body) VALUES ('human-checkout', '_failures', $1::jsonb) ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body`,
+      [JSON.stringify({ old: [clock - 3 * DAY, clock - 2 * DAY], mixed: [clock - 2 * DAY, clock - 60_000], fresh: [clock - 1000], junk: "x", odd: ["y", clock - 5] })]);
+    await B.pruneFailures();
+    const body = await row("_failures");
+    ok(JSON.stringify(Object.keys(body || {}).sort()) === JSON.stringify(["fresh", "mixed", "odd"]) && body.mixed.length === 1 && Number(body.mixed[0]) === clock - 60_000 && body.odd.length === 1, `the row keeps only the counts inside the window (${JSON.stringify(body)})`);
+    clock += 2 * DAY;
+    await B.pruneFailures();
+    ok(JSON.stringify(await row("_failures")) === "{}", "...and a window later the row holds nothing");
+  }
 } finally {
   await sdb.__dropStateSchema().catch(() => {});
   await sdb.closeStateDb();

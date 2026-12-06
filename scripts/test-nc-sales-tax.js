@@ -142,7 +142,10 @@ for (const slug of Object.keys(NC_TAXABLE_SLUGS)) ok(toolsSrc.includes(`slug: "$
 
 // Checkout collects what the report and the rules need, and adds no tax of its own.
 const credits = src("credits.js");
-ok(/billing_address_collection: "required"/.test(credits) && /tax_id_collection: \{ enabled: true \}/.test(credits), "credits checkout requires a billing address and offers a tax ID field");
+// The least location (country and ZIP code, no street address) is all the
+// report needs: a US ZIP code places a sale in its state (src/us-zip-state.js).
+// "required" was pinned here while the report read the state the buyer typed.
+ok(!/billing_address_collection: "required"/.test(credits) && /billing_address_collection: "auto"/.test(credits) && /tax_id_collection: \{ enabled: true \}/.test(credits), "credits checkout collects the least billing location (never a street address) and offers a tax ID field");
 ok(/key: "terms"[\s\S]{0,200}optional: false/.test(credits) && /key: "use"[\s\S]{0,200}optional: false/.test(credits), "checkout requires the business-use and terms answers");
 ok(!/automatic_tax/.test(credits.slice(credits.indexOf("async function createCheckout"), credits.indexOf("const claimedAnswer"))), "credits checkout adds no Stripe tax on top of a tax-included price");
 ok(/metadata: \{ credits_pack: packKey, terms: creditsTermsVersion\(\)[ ,}]/.test(credits), "checkout records the terms version");

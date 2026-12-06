@@ -423,8 +423,8 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     const session = await createWithConsent(stripe, {
       mode: "subscription",
       custom_fields: [autoRenewField(p.price), START_NOW_FIELD],
-      // Billing address, tax ID, and the computed tax only while
-      // STRIPE_AUTOMATIC_TAX=true (src/checkout-tax.js).
+      // The least billing location, a tax ID field, and the computed tax only
+      // while STRIPE_AUTOMATIC_TAX=true (src/checkout-tax.js).
       ...checkoutTaxFields({ mode: "subscription" }),
       line_items: [{
         quantity: 1,
@@ -505,7 +505,9 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
       ...(live ? { statusEventAt: Math.max(Number(cur?.statusEventAt) || 0, readAt) } : {}),
       product: cur?.product || session.metadata?.product || null,
       target: cur?.target || session.metadata?.target || null,
-      email: session.customer_details?.email || session.customer_email || cur?.email || null,
+      // A canceled subscription keeps no email (/privacy: for the life of
+      // the subscription); a late read of its checkout never puts it back.
+      email: cur?.status === "canceled" ? null : session.customer_details?.email || session.customer_email || cur?.email || null,
       createdAt: cur?.createdAt || new Date().toISOString(),
     }));
     const rec = store.get(subId) || {};
@@ -607,7 +609,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
               consent: cur?.consent || consentRecordOf(s, { priceCents: MONITOR_PRODUCTS_ALL[s.metadata?.product]?.price ?? null }),
               customer: s.customer || cur?.customer || null, status: cur?.status || "active",
               product: s.metadata?.product || cur?.product || null, target: s.metadata?.target || cur?.target || null,
-              email: s.customer_details?.email || s.customer_email || cur?.email || null,
+              email: cur?.status === "canceled" ? null : s.customer_details?.email || s.customer_email || cur?.email || null,
               createdAt: cur?.createdAt || new Date().toISOString(),
             }));
           }
@@ -653,8 +655,10 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
         case "customer.subscription.deleted": {
           const sub = event.data.object;
           const evAt = Number(event.created);
+          // The email was kept to send the monitor's reports and notices; a
+          // canceled subscription is sent neither, so it is deleted here.
           stored = stored && await upsert(sub.id, (cur) => ({
-            status: "canceled",
+            status: "canceled", email: null,
             ...(Number.isFinite(evAt) ? { statusEventAt: Math.max(Number(cur?.statusEventAt) || 0, evAt) } : {}),
           }));
           break;

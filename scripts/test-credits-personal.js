@@ -56,7 +56,7 @@ globalThis.fetch = async (url, init) => {
 };
 
 // ---- Stripe, stubbed -----------------------------------------------------------
-const creates = [], refunds = [], sessions = {}, cards = {};
+const creates = [], refunds = [], sessions = {}, cards = {}, chargeAddr = {};
 const paid = (id, { country = "US", use = "business", meta = {}, email = `${id}@x.com`, card = "US", address = null, extra = {} } = {}) => {
   cards[`pi_${id}`] = card;
   sessions[id] = { id, mode: "payment", payment_status: "paid", payment_intent: `pi_${id}`, ...extra, customer_details: { email, address: address || { country, state: "NY", postal_code: "10001" } }, custom_fields: use ? [{ key: "use", dropdown: { value: use } }, { key: "terms", dropdown: { value: "agreed" } }] : [], metadata: { credits_pack: PACK, terms: "t", ...meta } };
@@ -68,7 +68,7 @@ const stripe = {
     if (cards[pi] === "down") throw new Error("read down");
     // A stablecoin payment: no card, the paying wallet in its place.
     if (cards[pi] === "crypto") return { id: pi, latest_charge: { amount: CENTS, amount_refunded: 0, payment_method_details: { type: "crypto", crypto: { buyer_address: `0x${createHash("sha256").update(pi).digest("hex").slice(0, 40)}`, network: "base", token_currency: "usdc" } } } };
-    return { id: pi, latest_charge: { amount: CENTS, amount_refunded: 0, payment_method_details: { card: { fingerprint: `fp_${pi}`, country: cards[pi] } } } };
+    return { id: pi, latest_charge: { amount: CENTS, amount_refunded: 0, ...(chargeAddr[pi] ? { billing_details: { address: chargeAddr[pi] } } : {}), payment_method_details: { card: { fingerprint: `fp_${pi}`, country: cards[pi] } } } };
   } },
   refunds: { create: async (a) => { refunds.push(a); return { id: "re_1", status: "succeeded" }; } },
 };
@@ -102,7 +102,7 @@ ok(O.status === "minted" && buyerUseOf({}) === "business" && buyerUseOf({ consen
 mails.length = 0;
 const before = loads.length;
 const C = await cr.claim(paid("cs_ca", { use: "personal", country: "CA", email: "typed@victim.example", meta: { credits_account: "Owner@x.com" } }));
-ok(C.status === "not_completed" && C.reason === "personal_us_only" && C.refunded === true && /US billing address/.test(C.error) && !C.key && loads.length === before, "a personal purchase billed outside the US issues nothing and says why");
+ok(C.status === "not_completed" && C.reason === "personal_us_only" && C.refunded === true && /billed in the US/.test(C.error) && !C.key && loads.length === before, "a personal purchase billed outside the US issues nothing and says why");
 same(refunds.map((r) => [r.payment_intent, r.amount]), [["pi_cs_ca", undefined]], "...and is refunded in full, once");
 ok(mails.length === 1 && /card issued in the US/.test(JSON.stringify(mails[0])) && /refunded in full/.test(JSON.stringify(mails[0])), "...and the reason is emailed");
 ok([].concat(mails[0].to).join() === "owner@x.com", `...to the signed-in account, never the address typed at checkout (${mails[0].to})`);
@@ -114,8 +114,23 @@ ok([].concat(mails[0].to).join() === "owner@x.com", `...to the signed-in account
 }
 const C2 = await cr.claim("cs_ca");
 ok(C2.reason === "personal_us_only" && refunds.length === 1 && mails.length === 1, "a second claim answers the same and refunds nothing more");
-const N = await cr.claim(paid("cs_none", { use: "personal", country: "" }));
-ok(N.reason === "personal_us_only" && refunds.length === 2, "a personal purchase with no billing country is refunded too");
+// The checkout collects the least location, so a session may carry none.
+const N = await cr.claim(paid("cs_none", { use: "personal", address: {}, meta: { credits_where: "CA" } }));
+ok(N.reason === "personal_us_only" && refunds.length === 2, "a personal purchase with no billing country, started outside the US, is refunded");
+{
+  const NU = await cr.claim(paid("cs_none_us", { use: "personal", address: {}, meta: { credits_where: "US" } }));
+  ok(NU.status === "minted" && cr.balance(NU.key).use === "personal" && refunds.length === 2, `a personal purchase with no billing country, started from the US with a US card, issues its key: a missing address refuses nobody (${NU.status} ${NU.reason || ""})`);
+  // The payment's own location stands in for a session that collected none.
+  chargeAddr["pi_cs_none_ca"] = { country: "CA", postal_code: "V1X 1X1" };
+  const NC = await cr.claim(paid("cs_none_ca", { use: "personal", address: {}, meta: { credits_where: "US" } }));
+  ok(NC.reason === "personal_us_only" && refunds.length === 3, "...but one whose payment carries a billing country elsewhere is refunded");
+  refunds.length = 2;
+  chargeAddr["pi_cs_none_nc"] = { country: "US", postal_code: "27601", line1: "never kept", city: "never kept" };
+  const NN = await cr.claim(paid("cs_none_nc", { address: {} }));
+  const nb = (await cr.billingByKeyId([NN.keyId])).values().next().value;
+  same(nb, { country: "US", state: "NC", postal: "27601" }, "a sale's billing location comes from the payment when the session has none, its state from the ZIP code, and nothing else is kept");
+  same(loads[loads.length - 1].billing, { country: "US", state: "NC", postal: "27601" }, "...and is the location booked with the sale");
+}
 
 const F = await cr.claim(paid("cs_fcard", { use: "personal", card: "GB" }));
 ok(F.reason === "personal_us_only" && F.refunded && refunds.length === 3 && !F.key, "a US billing address with a card issued elsewhere is refunded and issues nothing");
@@ -173,7 +188,7 @@ ok(rotated.status === "issued" && cr.balance(rotated.key).use === "personal", "a
 ok((await cr.balancesForEmail("cs_us@x.com"))[0].use === "personal" && (await cr.balancesForEmail("cs_de@x.com"))[0].use === undefined, "the account's balances name the use");
 await cr.claim(paid("cs_us2", { use: "personal", email: "CS_US@x.com" }));
 const st = cr.status();
-ok(st.personalAccounts === 2 && !JSON.stringify(st).includes("@"), "the operator view counts personal accounts (three keys on two emails are two) and names nobody");
+ok(st.personalAccounts === 3 && !JSON.stringify(st).includes("@"), "the operator view counts personal accounts (four keys on three emails are three) and names nobody");
 
 // ---- Gemini models, through the real gate and the real chat handler ----------------
 const chat = LLM_GATEWAY_TOOLS.find((t) => t.slug === "v1-chat");
@@ -319,7 +334,7 @@ personal(true);
   same(await checkout("US"), off, "CREDITS_PERSONAL_ALL alone changes nothing: the checkout is the one made with both off");
   personal(true); all(false);
   const usOnly = await checkout("US");
-  ok(usOnly.billing_address_collection === "required" && usOnly.automatic_tax === undefined && usOnly.line_items[0].price_data.product_data.tax_code === "txcd_00000000" && usOnly.line_items[0].price_data.tax_behavior === undefined, "control: US only, the checkout takes the full address and adds no tax at sale");
+  ok(usOnly.billing_address_collection === "auto" && usOnly.automatic_tax === undefined && usOnly.line_items[0].price_data.product_data.tax_code === "txcd_00000000" && usOnly.line_items[0].price_data.tax_behavior === undefined, "control: US only, the checkout takes the least location and adds no tax at sale");
   all(true);
   const de = await checkout("DE");
   same(usesOf(de), ["Business or builder use", "Personal use"], "everywhere: a buyer in Germany is offered both uses");
@@ -348,7 +363,7 @@ personal(true);
   const NC = await cr.claim(at("cs_all_nc", { card: "crypto", where: "US", address: { country: "US", postal_code: "27601" } }));
   const NY = await cr.claim(at("cs_all_ny", { card: "crypto", where: "US", address: { country: "US", postal_code: "10001" } }));
   const bill = await cr.billingByKeyId([NC.keyId, NY.keyId, A.keyId]);
-  ok(bill.get(NC.keyId)?.state === "NC" && bill.get(NY.keyId)?.state === null, "a US billing ZIP with no state reads North Carolina only for 27xxx and 28xxx");
+  ok(bill.get(NC.keyId)?.state === "NC" && bill.get(NY.keyId)?.state === "NY", "a US billing ZIP with no state reads the state its ZIP code is in (North Carolina for 27601, New York for 10001)");
   ok(bill.get(A.keyId)?.taxAtSale === true && bill.get(NC.keyId)?.taxAtSale === undefined, "a balance taxed at sale says so to the tax report; one that was not, does not");
   // A top-up with no tax at sale ends the taxed-at-sale state (counted at use again).
   const AT = await cr.claim(paid("cs_all_top", { card: "DE", country: "DE", email: "cs_all_de@x.com", meta: { credits_topup: A.keyId, credits_account: "cs_all_de@x.com", credits_where: "DE" } }));

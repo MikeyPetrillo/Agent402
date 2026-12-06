@@ -68,6 +68,7 @@ import { creditCentsOf, paidShareOf, cashValueMicroOf } from "./credits-paid-sha
 import { screenAddresses } from "./sanctions-screen.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
 import { paymentProcessing } from "./checkout-processing.js";
+import { billingStateOf } from "./us-zip-state.js";
 
 // A hold whose buyer left before the first byte is decided when the response
 // ends; one that nothing ends within this long is released (call-time read,
@@ -147,7 +148,7 @@ export { creditsDailyMaxCents };
 // "refused-review" is a purchase a purchase check refused (src/credits-sales.js
 // purchaseChecks, a flagged payment, a stablecoin payment from a wallet the
 // sanctions screen or the wallet blocklist refuses); its answer never names the check.
-// "refused-personal" is a personal-use purchase not made with a US billing address and a card issued in the US.
+// "refused-personal" is a personal-use purchase billed outside the US, started outside it, or paid with a card issued elsewhere.
 // "refused-pregion" is a personal-use purchase, while personal use is offered
 // everywhere, billed in or started from a region under comprehensive US sanctions.
 const REFUSAL_KINDS = { personal: "refused-personal", personalRegion: "refused-pregion", limit: "refused", taxId: "refused-taxid", refunded: "refused-refunded", cap: "refused-cap", topup: "refused-topup", review: "refused-review" };
@@ -162,15 +163,17 @@ const checkoutQuestions = ({ personal = false, only = null } = {}) => { const u 
   { key: "use", label: { type: "custom", custom: "Use" }, type: "dropdown", optional: false, dropdown: { options: only ? [u[only]] : [u.business, ...(personal ? [u.personal] : [])] } },
   { key: "terms", label: { type: "custom", custom: "Terms of Service" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "I agree to the Terms of Service", value: "agreed" }] } },
 ]; };
-// How a pack or top-up checkout is taxed and what it collects. Off
-// CREDITS_PERSONAL_ALL: the full billing address (the North Carolina report
-// sources a spend by billing state and ZIP, src/nc-sales-tax.js), and no tax
-// added at sale. On: the least location tax needs (Stripe collects the country,
-// and the postal code where the tax needs it) and Stripe Tax computing the tax
-// inside the price (an inclusive line, never added on top).
+// How a pack or top-up checkout is taxed and what it collects. Every checkout
+// collects the least location (billing_address_collection "auto": the country,
+// and the postal code where it is needed; never a street address). The North
+// Carolina report sources a spend by billing ZIP and the state that ZIP is in
+// (src/us-zip-state.js), and the VAT records by country. Off
+// CREDITS_PERSONAL_ALL: no tax added at sale. On: Stripe Tax computing the tax
+// inside the price (an inclusive line, never added on top), for which "auto"
+// collects exactly the fields the calculation needs.
 const saleTaxFields = () => (creditsPersonalAllOn()
   ? { billing_address_collection: "auto", automatic_tax: { enabled: true } }
-  : { billing_address_collection: "required" });
+  : { billing_address_collection: "auto" });
 const lineTaxFields = () => (creditsPersonalAllOn() ? { tax_behavior: "inclusive" } : {});
 const PRICE_TAX_SENTENCE = () => (creditsPersonalAllOn() ? "Prices include any sales tax, VAT or GST that applies, shown at checkout." : "Prices include North Carolina sales tax where it applies.");
 // The CDN country at checkout start, kept on a checkout that offers personal
@@ -193,17 +196,19 @@ const refusalRefunded = (v) => { const o = refusalOutcome(v); return o === "refu
 // inside the price); with one, as a consumer until the number is verified,
 // then reverse charged (taxIdVerification, taxIdUpdated).
 const EU_UK = new Set(["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "GB"]);
-/** Where a checkout session was billed ({ country, state, postal }), or null. */
-function billingOfSession(session) {
-  const addr = session?.customer_details?.address || {};
-  const country = addr.country ? String(addr.country).toUpperCase() : null;
+/** A billing location ({ country, state, postal }) from a Stripe address, or null. Only these three are kept. */
+function billingOfAddress(addr) {
+  const country = addr?.country ? String(addr.country).toUpperCase() : null;
+  if (!country) return null;
   const postal = addr.postal_code ? String(addr.postal_code) : null;
-  // A checkout that collects the least location (CREDITS_PERSONAL_ALL) may
-  // carry a US postal code and no state: ZIP codes 270xx to 289xx are North
-  // Carolina's, the one state a spend is sourced to (src/nc-sales-tax.js).
-  const state = addr.state ? String(addr.state).toUpperCase() : country === "US" && /^2[78]\d{3}/.test(postal || "") ? "NC" : null;
-  return country ? { country, state, postal } : null;
+  // The checkout collects no street address and often no state: a US
+  // location's state is the one its ZIP code is in (src/us-zip-state.js).
+  return { country, state: billingStateOf({ country, state: addr.state || null, postal }), postal };
 }
+/** Where a checkout session was billed ({ country, state, postal }), or null. */
+function billingOfSession(session) { return billingOfAddress(session?.customer_details?.address); }
+/** Where a sale was billed: the session's location, else the location the payment itself carries (the card form's country and ZIP). */
+const billingOf = (session, buyer) => billingOfSession(session) || buyer?.chargeBilling || null;
 const DAY_MS = 86_400_000;
 const SESSION_RE = /^cs_[A-Za-z0-9_]+$/;
 const REVEAL_DIGEST_RE = /^[0-9a-f]{64}$/;
@@ -873,7 +878,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       ...(email ? { customer_email: email } : {}),
       payment_method_options: guard.payment_method_options,
       line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, ...lineTaxFields(), product_data: creditsProductData(p, { personal, taxedAtSale: creditsPersonalAllOn() }) } }],
-      // A billing address sources sales tax (src/nc-sales-tax.js); a business
+      // A billing location sources sales tax (src/nc-sales-tax.js); a business
       // may add its tax ID; the buyer confirms business or builder use and
       // accepts the terms, both required and kept on the key's record. Tax is
       // included in the price: accounted at use, or, with personal use offered
@@ -924,7 +929,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // the email and the Stripe customer are what its checks match.
   async function buyerOf(session, paymentIntent, { nothingPaid = false } = {}) {
     const email = emailKeyOf(session.customer_details?.email || session.customer_email);
-    let cardFingerprint = null, cardCountry = nothingPaid && !paymentIntent ? "" : null, refundedCents = 0, flagged = false, walletBlocked = false;
+    let cardFingerprint = null, cardCountry = nothingPaid && !paymentIntent ? "" : null, refundedCents = 0, flagged = false, walletBlocked = false, chargeBilling = null;
     if (paymentIntent && stripe.paymentIntents?.retrieve) {
       try {
         const pi = await stripe.paymentIntents.retrieve(paymentIntent, { expand: ["latest_charge"] });
@@ -936,10 +941,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         if (pi?.latest_charge) cardCountry = String(paidWith?.card?.country || paidWith?.link?.country || "").toUpperCase();
         refundedCents = Math.max(0, Number(pi?.latest_charge?.amount_refunded) || 0);
         flagged = chargeFlagged(pi?.latest_charge);
+        // The country and ZIP the payment itself carries: the location a sale
+        // is sourced to when the session collected none.
+        chargeBilling = billingOfAddress(pi?.latest_charge?.billing_details?.address);
       } catch { /* the email still matches */ }
     }
     const customer = typeof session.customer === "string" ? session.customer : session.customer?.id || null;
-    return { email, cardFingerprint, cardCountry, customer, refundedCents, flagged, walletBlocked };
+    return { email, cardFingerprint, cardCountry, customer, refundedCents, flagged, walletBlocked, chargeBilling };
   }
   // Credits this buyer was issued in the 24 hours before `at`, in cents.
   // A key minted for `sessionId` itself never counts against that session.
@@ -1046,7 +1054,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
 
   // Who may keep a personal-use purchase. US only (CREDITS_PERSONAL_ALL off): a
-  // US billing address AND a checkout started from the US (the CDN country
+  // US billing country (when the payment carries one) AND a checkout started from the US (the CDN country
   // kept as credits_where, the same reading that offered personal use), with
   // the card's issuing country as one more signal only when a card paid: a card
   // issued elsewhere is refused, and a payment with no card (stablecoins, a
@@ -1059,10 +1067,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // "unread": the payment could not be read, so nothing is decided; the
   // webhook is delivered again.
   const usBuyer = (session, buyer) => {
-    const billed = billingOfSession(session)?.country || "";
+    const billed = billingOf(session, buyer)?.country || "";
     const where = typeof session?.metadata?.credits_where === "string" ? session.metadata.credits_where : null;
     if (creditsPersonalAllOn()) return sanctionedCountry(billed) || sanctionedCountry(where) ? "region" : "yes";
-    if (billed !== "US") return "no";
+    // A billing country elsewhere refuses; none at all (the checkout collects
+    // the least location, and a payment with no card may carry none) is
+    // decided on the other two readings.
+    if (billed && billed !== "US") return "no";
     if (buyer.cardCountry === null) return "unread";
     if (where === null) return buyer.cardCountry === "US" ? "yes" : "no";
     if (where !== "US") return "no";
@@ -1339,7 +1350,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (isRefused(again[sessionId])) return refusedAnswer(again[sessionId]);
     if (again[sessionId]) return claimedAnswer(await readRec(again[sessionId]), sessionId);
     // An EU or UK billing address: the tax treatment of the sale (below).
-    const country = String(session.customer_details?.address?.country || "").toUpperCase();
+    const country = billingOf(session, buyer)?.country || "";
     const hasTaxId = Array.isArray(session.customer_details?.tax_ids) && session.customer_details.tax_ids.some((t) => t?.value && (t.type === "eu_vat" || t.type === "gb_vat"));
     // What was paid (less than the pack's price under a promotion code), and
     // whether all of it already went back (never true when nothing was paid).
@@ -1390,7 +1401,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const hash = hashKey(key);
     const keyId = hash.slice(0, 12);
     // Where the buyer is billed (sales tax sourcing) and any business tax ID given.
-    const billing = billingOfSession(session);
+    const billing = billingOf(session, buyer);
     const taxIds = Array.isArray(session.customer_details?.tax_ids) ? session.customer_details.tax_ids.map((t) => ({ type: String(t?.type || ""), value: String(t?.value || "") })).filter((t) => t.value) : [];
     // Tax Stripe Tax computed and collected inside the price (CREDITS_PERSONAL_ALL).
     const taxCents = saleTaxCentsOf(session);
@@ -1465,7 +1476,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const again = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
     if (isRefused(again[sessionId])) return refusedAnswer(again[sessionId]);
     if (again[sessionId]) return claimedAnswer(await readRec(again[sessionId]), sessionId);
-    const country = String(session.customer_details?.address?.country || "").toUpperCase();
+    const country = billingOf(session, buyer)?.country || "";
     const hasTaxId = Array.isArray(session.customer_details?.tax_ids) && session.customer_details.tax_ids.some((t) => t?.value && (t.type === "eu_vat" || t.type === "gb_vat"));
     const paidCents = paidCentsOf(session, p.cents);
     const nothingPaid = paidCents === 0;
@@ -1528,7 +1539,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       await claimSessionFile(sessionId, hash);
     }
     if (out?.dup) return claimedAnswer(await readRec(hash), sessionId);
-    try { onLoad?.({ sessionId, pack: packKey, priceUsd: paidCents / 100, keyId, paymentIntent, billing: billingOfSession(session), taxStatus: taxCents ? "collected" : taxStatusOf({ taxIdStatus }) }); } catch { /* accounting never breaks a top-up */ }
+    try { onLoad?.({ sessionId, pack: packKey, priceUsd: paidCents / 100, keyId, paymentIntent, billing: billingOf(session, buyer), taxStatus: taxCents ? "collected" : taxStatusOf({ taxIdStatus }) }); } catch { /* accounting never breaks a top-up */ }
     await warnedAfterIssue(paymentIntent);
     const rec = await readRec(hash);
     receipt({ kind: "topup", email: out.email, keyId, cents: paidCents, balanceMicro: out.balanceMicro, paymentIntent, sessionId });
