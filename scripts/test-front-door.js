@@ -348,8 +348,11 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
     const t = await init.text();
     const r = (init.headers.get("content-type") || "").startsWith("text/event-stream") ? JSON.parse(t.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("")) : JSON.parse(t);
     const desc = r.result?.serverInfo?.description || "", instr = r.result?.instructions || "";
-    ok(desc.startsWith(lead) && (mpp || !/MPP/.test(desc)), `${tag} MCP initialize: serverInfo.description opens with that lead sentence${mpp ? "" : " and names no MPP"}`);
-    ok(instr.split("\n")[0].startsWith(lead), `${tag} MCP initialize: the instructions open with that lead sentence`);
+    // The front door's lead first (src/front-door-copy.js; these boots sell no credits, so no card), then the lead sentence.
+    const { frontDoorLead: fdl } = await import("../src/front-door-copy.js");
+    const opens = `${fdl({ card: false, mpp })} ${lead}`;
+    ok(desc.startsWith(opens) && (mpp || !/MPP/.test(desc)), `${tag} MCP initialize: serverInfo.description opens with the front door's lead (no card) and that lead sentence${mpp ? "" : " and names no MPP"}`);
+    ok(instr.split("\n")[0].startsWith(opens), `${tag} MCP initialize: the instructions open with the front door's lead (no card) and that lead sentence`);
     const pos = (await describeOf(B)).positioning || "";
     ok(pos.startsWith(lead) && (mpp || !/MPP/.test(pos)), `${tag} server.describe: positioning opens with that lead sentence${mpp ? "" : " and names no MPP"}`);
   }
@@ -562,7 +565,7 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   {
     const { upstreamKeyAnyTool } = await import("../src/upstream-key.js");
     const anyTool = upstreamKeyAnyTool({ ...process.env, UPSTREAM_KEY: "on" });
-    const ownKey = /Bring your own key|own key|X-Agent402-Upstream-Key/i;
+    const ownKey = /Bring your own key|own key in the|X-Agent402-Upstream-Key|own-key price/i;
     const full = await (await fetch(`${B}/llms-full.txt`)).text();
     ok(anyTool ? /\*\*Bring your own key:\*\*/.test(llms) : !ownKey.test(llms) && !ownKey.test(full), `prod: /llms.txt and /llms-full.txt ${anyTool ? "offer" : "say nothing about"} own keys (a tool takes one: ${anyTool})`);
     const { execFileSync } = await import("node:child_process");
