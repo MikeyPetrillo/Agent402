@@ -286,7 +286,15 @@ Loaded when an index, discovery, router or buyer file is read.
   `X402_PAYWALL_RECHECKS_PER_CYCLE` (default 25, refilled at the start of each crawl cycle; 0 stops
   re-checks). A seller that keeps failing is stamped again and waits a whole window; a passing verdict
   stays on the rotation; an explicit re-registration probes whenever probes are on (`paywallVerdictExpired` in
-  `src/x402-index.js`, `scripts/test-index-paywall-recheck.js`).
+  `src/x402-index.js`, `scripts/test-index-paywall-recheck.js`). A seller that holds a reading and has
+  fewer than `MIN_SAMPLES.paywallUptime` paywall readings in the reputation window (`paywallBelowMinimum`,
+  `src/seller-reputation.js`, false while this process records no reputation) is read again once
+  `PAYWALL_SCORING_MIN_GAP_MS` (24 hours) has passed since its last reading, from
+  `X402_PAYWALL_SCORING_PER_CYCLE` reads per cycle (default 25, refilled with the re-check budget; 0
+  stops them; `src/crawl-cadence.js`, printed on /crawler), until it reaches the minimum
+  (`paywallScoringTurn`). The rotation is asked first, so its cursor moves as it would without these
+  reads; the holds above still apply; a read that sent nothing gives its place back
+  (`scripts/test-paywall-scoring-reads.js`, a fake clock over a stub fleet).
 - **Our read is not the seller's answer:** a crawl read that failed on our side (our time limit, our
   resolver, our byte cap: `crawlReadFailureIsOurs` in `src/x402-index.js`) counts toward a path's
   backoff only once per `CRAWL_OURS_PER_STEP` (3) in a row; a connection the seller's host refused,

@@ -1323,6 +1323,7 @@
     "X402_PAYWALL_FAILED_RECHECK_HOURS": "X402 paywall failed recheck, in hours.",
     "X402_PAYWALL_PROBES_PER_CYCLE": "X402 paywall probes per cycle.",
     "X402_PAYWALL_RECHECKS_PER_CYCLE": "X402 paywall rechecks per cycle.",
+    "X402_PAYWALL_SCORING_PER_CYCLE": "Paywall reads per crawl cycle for sellers whose reputation record holds fewer paywall readings than it scores (each read at most once a day; 0 stops them).",
     "X402_RAIL_RECHECK_MAX_MS": "X402 rail recheck maximum, in milliseconds.",
     "X402_RAIL_RECHECK_MS": "X402 rail recheck, in milliseconds.",
     "X402_SUPPORTED_BOOT_MS": "X402 supported boot, in milliseconds.",

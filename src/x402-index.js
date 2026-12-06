@@ -195,7 +195,7 @@ import { parseRobots, robotsAllows } from "./tools/kit.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { responseContractOf, packResponseContract, responseContractProjection } from "./response-contract.js";
 import { deliveryProjection } from "./response-observation.js";
-import { sellerReputation, sellerDeliveryRoutes, reputationSummaryOf, toolReputationSummaryOf, TOOL_REPUTATION_SUMMARY_LEGEND } from "./seller-reputation.js";
+import { sellerReputation, sellerDeliveryRoutes, paywallBelowMinimum, reputationSummaryOf, toolReputationSummaryOf, TOOL_REPUTATION_SUMMARY_LEGEND } from "./seller-reputation.js";
 import { capabilityGap, gapNamedBy } from "./capability-gaps.js";
 import { requestContractOf, requestContractFromInputSchema, packRequestContract, unpackRequestContract, requestContractProjection, requestContractStrength } from "./request-contract.js";
 import { toolList } from "./pages.js";
@@ -306,7 +306,7 @@ export function isSelfSeller(origin, { baseUrl = "", redirectedTo = null } = {})
 // this is the multiplier.
 // 30 min crawl, 1 hr discovery: defined in src/crawl-cadence.js so the pages
 // that quote the cadence read the same constants without importing this file.
-import { CRAWL_INTERVAL_MS, DISCOVERY_INTERVAL_MS, isSlowOrigin, SLOW_ORIGINS, LIVE_QUOTE_MAX_AGE_MS, NETWORKS_VERIFY_AGE_MS, QUOTE_REFUSED_BACKOFF_MS, QUOTE_REFUSED_BACKOFF_MAX_MS, ROUTE_PROBE_MIN_INTERVAL_MS, PAYWALL_PROBE_MORE_ROUTES } from "./crawl-cadence.js";
+import { CRAWL_INTERVAL_MS, DISCOVERY_INTERVAL_MS, isSlowOrigin, SLOW_ORIGINS, LIVE_QUOTE_MAX_AGE_MS, NETWORKS_VERIFY_AGE_MS, QUOTE_REFUSED_BACKOFF_MS, QUOTE_REFUSED_BACKOFF_MAX_MS, ROUTE_PROBE_MIN_INTERVAL_MS, PAYWALL_PROBE_MORE_ROUTES, PAYWALL_SCORING_PER_CYCLE, PAYWALL_SCORING_MIN_GAP_MS } from "./crawl-cadence.js";
 import { operatorKey } from "./operator-key.js";
 import { CRAWLER_UA, CRAWLER_TOKEN } from "./user-agents.js";
 import { sellerLoad, bodyHash, landingGate, RequestHeld, runAsRegistrant, revisitHintMsOf } from "./seller-load.js";
@@ -5372,7 +5372,7 @@ export function paywallShapeRefusalHeld(pw, now = Date.now()) {
  *  re-registration (bounded upstream by the per-origin forced-crawl window);
  *  an expired failure spends the per-cycle re-check budget; otherwise the
  *  rotation decides. */
-function paywallProbeTurn(prev, { force = false, now = Date.now(), tools = null } = {}) {
+function paywallProbeTurn(prev, { force = false, now = Date.now(), tools = null, origin = null } = {}) {
   if (PAYWALL_PROBES_PER_CYCLE === 0) return false;
   if (force) return true;
   // Read once a week, like its price reads, whatever the rotation or an
@@ -5382,13 +5382,43 @@ function paywallProbeTurn(prev, { force = false, now = Date.now(), tools = null 
   // inside the per-route interval, though the re-check window comes round.
   if (paywallShapeRefusalHeld(prev?.paywall, now)) return false;
   if (paywallRecheckBudget > 0 && paywallVerdictExpired(prev?.paywall, now)) { paywallRecheckBudget--; return true; }
-  return paywallProbeDue();
+  // The rotation first, so its cursor moves exactly as it would without the
+  // scoring reads below and every other seller keeps its turn.
+  if (paywallProbeDue()) return true;
+  if (paywallScoringBudget > 0 && paywallScoringTurn(prev, origin, now)) { paywallScoringBudget--; return PAYWALL_SCORING_TURN; }
+  return false;
 }
-/** Test seam: the rotation cursor and the re-check budget. */
-export function __resetPaywallProbeForTest({ cursor = 0, recheckBudget = PAYWALL_RECHECKS_PER_CYCLE } = {}) {
+// A SELLER BELOW ITS PAYWALL MINIMUM IS READ DAILY. The reputation record
+// scores paywallUptime only past MIN_SAMPLES.paywallUptime readings in its
+// window (src/seller-reputation.js), and the rotation reads a seller days
+// apart, so a seller with a working paywall and one reading waited about a
+// month to score. A seller that holds a reading and has fewer than the
+// minimum is read again once PAYWALL_SCORING_MIN_GAP_MS has passed since its
+// last reading (whatever it read), from PAYWALL_SCORING_PER_CYCLE reads per
+// cycle (src/crawl-cadence.js), refilled with the re-check budget; the
+// visiting order rotates, so the budget reaches every such seller. At the
+// minimum it is the rotation's again. A seller with no reading at all is the
+// rotation's (and a registration's) to read first. The holds above still
+// apply, and X402_PAYWALL_PROBES_PER_CYCLE=0 still stops every probe.
+const PAYWALL_SCORING_TURN = "scoring";
+let paywallScoringBudget = PAYWALL_SCORING_PER_CYCLE;
+/** Is this seller due a scoring read now? Pure apart from the reputation
+ *  lookup, which reads this process's loaded record. */
+export function paywallScoringTurn(prev, origin, now = Date.now()) {
+  const at = Number(prev?.paywall?.at);
+  if (!(at > 0) || now - at < PAYWALL_SCORING_MIN_GAP_MS) return false;
+  return typeof origin === "string" && paywallBelowMinimum(origin, { now });
+}
+/** Test seam: the rotation cursor and the re-check and scoring budgets. */
+export function __resetPaywallProbeForTest({ cursor = 0, recheckBudget = PAYWALL_RECHECKS_PER_CYCLE, scoringBudget = PAYWALL_SCORING_PER_CYCLE } = {}) {
   paywallProbeCursor = cursor;
   paywallRecheckBudget = recheckBudget;
+  paywallScoringBudget = scoringBudget;
 }
+/** Test seam: one crawl's paywall decision for `prev` at `now`, as the crawl
+ *  takes it (true, "scoring" or false), and the budgets left. */
+export function __paywallProbeTurnForTest(prev, opts) { return paywallProbeTurn(prev, opts); }
+export function __paywallBudgetsForTest() { return { recheck: paywallRecheckBudget, scoring: paywallScoringBudget, cursor: paywallProbeCursor }; }
 
 // How many priceless routes we will quote-probe per seller per crawl. The
 // crawl runs every 30 minutes across ~2,200 origins, so this is the difference
@@ -6887,9 +6917,14 @@ export function paywallWithReason(p) {
 const PAYWALL_NOT_SENT = Symbol("paywall-not-sent");
 /** The paywall verdict a crawl stores: a fresh probe on this seller's turn,
  *  else (or when the probe was held back) the last reading carried forward. */
-async function paywallForCrawl(prev, tools, { redirectedTo, force, pastDeadline, gated, probeExamples = null }) {
-  if (pastDeadline() || !paywallProbeTurn(prev, { force, tools })) return prev?.paywall ?? null;
+async function paywallForCrawl(prev, tools, { origin = null, redirectedTo, force, pastDeadline, gated, probeExamples = null }) {
+  if (pastDeadline()) return prev?.paywall ?? null;
+  const turn = paywallProbeTurn(prev, { force, tools, origin });
+  if (!turn) return prev?.paywall ?? null;
   const v = await probePaywall(tools, { redirectedTo, gated, probeExamples });
+  // A scoring read that sent nothing (no paid route to ask, or the host's
+  // load controls held it back) gives its place back to the next seller.
+  if (turn === PAYWALL_SCORING_TURN && (v === PAYWALL_NOT_SENT || v == null)) paywallScoringBudget++;
   return v === PAYWALL_NOT_SENT ? (prev?.paywall ?? null) : v;
 }
 // The answers to our own malformed probe request, read as no verdict.
@@ -7924,7 +7959,7 @@ async function crawlReadUnchanged({ originUrl, prev, reuse, manifestRes, manifes
   let tools = await enrichLiveQuotes(was, originUrl, { deadlineAt, redirectedTo, probeExamples: probeExampleMemo.merged(originUrl), gated: scheduled, x402Listed: reuse.x402Listed, candidatePass, laneTurn: crawlLaneTurn, copyOnWrite: true });
   const changed = tools.length !== was.length || tools.some((t, i) => t !== was[i]);
   if (!changed) tools = was;
-  const paywall = await paywallForCrawl(prev, tools, { redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples: probeExampleMemo.merged(originUrl) });
+  const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples: probeExampleMemo.merged(originUrl) });
   // The packed manifest for a later 304: the one held (the same bytes), or
   // packed now when the origin has just started sending a validator.
   const manifestBody = manifestRes.notModified
@@ -7995,7 +8030,7 @@ async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, force
   let tools = await enrichLiveQuotes(was, originUrl, { deadlineAt, redirectedTo: prev?.redirectedTo ?? null, probeExamples: probeExampleMemo.get(originUrl, "openapi"), gated: scheduled, laneTurn: crawlLaneTurn, candidatePass, copyOnWrite: true });
   const changed = tools.length !== was.length || tools.some((t, i) => t !== was[i]);
   if (!changed) tools = was;
-  const paywall = await paywallForCrawl(prev, tools, { redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples: probeExampleMemo.get(originUrl, "openapi") });
+  const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples: probeExampleMemo.get(originUrl, "openapi") });
   await crawlLaneTurn();
   const listBase = freshListBase(prev); // the stored list is not capped (reusableFallback)
   cache.set(originUrl, {
@@ -8228,7 +8263,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     tools = await enrichLiveQuotes(tools, originUrl, { deadlineAt, redirectedTo, probeExamples, gated: scheduled, x402Listed, candidatePass, laneTurn: crawlLaneTurn });
     // Not this seller's turn: carry the last reading forward rather than
     // dropping it — null must mean "never probed", not "not probed today".
-    const paywall = await paywallForCrawl(prev, tools, { redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
+    const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
     // The store (the cap, the cleaning, the route index's queue) in a lane
     // turn of its own, like the passes above.
     const openapiPathCount = await manifestPass(() => (openapiTools && openapi ? Object.keys(openapi.paths || {}).length : 0));
@@ -8558,7 +8593,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       if (passTurn) await passTurn();
       // Registry rows alone, and a read of ours did not complete: no verdict.
       if (!openapiTools.length && holdOnOurs()) return;
-      const paywall = await paywallForCrawl(prev, tools, { redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
+      const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
       // The store in a crawl-lane turn of its own (see the manifest path).
       await crawlLaneTurn();
       cache.set(originUrl, {
@@ -9246,6 +9281,7 @@ async function runCrawl() {
     const seeds = seedList();
     liveQuoteBudget = LIVE_QUOTE_PROBES_PER_CYCLE;   // fresh allowance each cycle
     paywallRecheckBudget = PAYWALL_RECHECKS_PER_CYCLE; // expired failed paywall verdicts, per cycle
+    paywallScoringBudget = PAYWALL_SCORING_PER_CYCLE; // sellers below the paywall minimum, per cycle
     // ROTATE the visiting order each cycle. The per-cycle quote budget is spent
     // first-come, so a fixed order hands every probe to whichever sellers sit at
     // the front of the list and starves the tail FOREVER - the sellers at the
