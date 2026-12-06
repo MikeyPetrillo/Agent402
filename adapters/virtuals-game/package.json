@@ -1,6 +1,6 @@
 {
   "name": "agent402-worker-functions",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Agent402 worker and functions for use with the GAME framework: search, find and call Agent402's 500+ pay-per-call web tools (x402 or MPP; Agentic Finance), plus the flagship tools as their own functions. Pays over x402 in USDC from a spending key under a per-call ceiling, or with a prepaid credits key for Agent402's own services; the pure-CPU tools are free via proof-of-work.",
   "type": "module",
   "main": "index.js",
@@ -48,7 +48,7 @@
   },
   "homepage": "https://agent402.tools",
   "dependencies": {
-    "agent402-client": ">=0.12.2 <1.0.0"
+    "agent402-client": ">=0.13.0 <1.0.0"
   },
   "peerDependencies": {
     "@virtuals-protocol/game": ">=0.1.14 <0.2",
