@@ -1,6 +1,6 @@
 // When a live answer's data was read from its source: one field, `fetchedAt`.
 //
-// The front door says live data is read from the source when you ask, with the
+// The front door says live data comes straight from its source, with the
 // time it was read (src/positioning.js LEAD_FRESH). This module is what makes
 // that true for every live-data tool at once, whatever kit it lives in:
 //

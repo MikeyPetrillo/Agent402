@@ -1,6 +1,6 @@
 # Agent402: the payment and trust layer for agentic commerce
 
-Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data is read from the source when you ask, with the time it was read, not a cached search snippet. Pay per call by card, or from a wallet over x402 and MPP.
+Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP.
 
 Live at **[agent402.tools](https://agent402.tools)**.
 

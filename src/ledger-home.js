@@ -277,9 +277,8 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 .hm-kicker { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--accent); margin-bottom: 12px; }
 .hm-h2 { font-weight:700; font-size: var(--fs-3xl); line-height: 1.05; letter-spacing: -.03em; margin: 0; color: var(--ink); text-wrap: balance; }
 .hm-lede { font-size: var(--fs-lg); line-height: 1.55; color: var(--muted); font-weight: 300; }
-/* The hero lead wraps pretty; on a phone it is balanced, so its six lines
-   never end on a short pair of words (at 375 px pretty left "not a" to close
-   one line and "cached search snippet." alone on the next). */
+/* The hero lead wraps pretty; on a phone it is balanced, so its lines
+   never end on a short pair of words. */
 #hm-lead { text-wrap: pretty; }
 @media (max-width: 600px) { #hm-lead { text-wrap: balance; } }
 .hm-claim { padding: 22px 24px; display: flex; flex-direction: column; gap: 8px; }

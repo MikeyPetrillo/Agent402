@@ -1,6 +1,6 @@
 // Live data carries the time it was read (src/read-time.js).
 //
-// The front door says live data is read from the source when you ask, with the
+// The front door says live data comes straight from its source, with the
 // time it was read (src/positioning.js LEAD_FRESH). This suite holds the code
 // to it, offline:
 //   1. The helper: an answer without `fetchedAt` gets the run's start; a kit

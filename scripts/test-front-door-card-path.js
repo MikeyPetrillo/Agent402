@@ -55,7 +55,7 @@ const textOf = (html) => pageText(html).replace(/\s+/g, " ");
 {
   const APPROVED = [
     "Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time.",
-    "Live data is read from the source when you ask, with the time it was read, not a cached search snippet.",
+    "Live data comes straight from its source, with the time it was read.",
     "Pay per call by card, or from a wallet over x402 and MPP.",
   ];
   ok(LEAD_SENTENCES.length === 3 && LEAD_SENTENCES.every((s, i) => s === APPROVED[i]), "the three lead sentences are the approved ones, word for word");
