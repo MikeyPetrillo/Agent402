@@ -2543,7 +2543,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
 // and still leaves a real answer, v4.1-flash is priced by its own row (never
 // the family row), and the metered quote never sits under the call's cost.
 {
-  const { failoverChain, clampToMargin, worstCaseUpstreamCost, MARGIN } = await import("../src/tools/llm-gateway-kit.js");
+  const { failoverChain, clampToMargin, worstCaseUpstreamCost, MARGIN, AVAILABILITY_SUCCESSORS } = await import("../src/tools/llm-gateway-kit.js");
   const { rowRateAt } = await import("../src/upstream-costs.js");
   const CHAT = "deepseek/deepseek-chat", V41 = "deepseek/deepseek-v4.1-flash";
   const rungs = Object.entries(AUTO_RANKINGS).flatMap(([q, byCat]) => Object.entries(byCat).map(([c, list]) => [`${q}.${c}`, list]));
@@ -2554,12 +2554,39 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     let v = null; try { v = validateRequest({ model: "deepseek-chat", messages: msg1(), max_tokens: 16 }, slug, { clamp: false }); } catch (e) { v = { model: `refused: ${e.message.slice(0, 60)}` }; }
     ok(v.model === CHAT, `${slug}: a request naming bare deepseek-chat is served as ${CHAT} (got ${v.model})`);
     const chain = failoverChain(CHAT, slug);
-    // Auto and grounded admit no DeepSeek successor of deepseek-chat (v4-flash
-    // holds no rung there), so their next link is the tier's own fallback.
-    const next = ["v1-chat-auto", "v1-chat-grounded"].includes(slug) ? TIERS[slug].fallbacks[0] : null;
-    ok(chain[0] === CHAT && chain.length > 1 && (next ? chain[1] === next : /^deepseek\/deepseek-v4/.test(chain[1])), `${slug}: a failed deepseek-chat call is served by the next link, never an error (${chain.slice(0, 3).join(" > ")})`);
+    ok(chain[0] === CHAT && chain.length > 1 && /^deepseek\/deepseek-v4/.test(chain[1]), `${slug}: a failed deepseek-chat call is served by the next link, in the family, never an error (${chain.slice(0, 3).join(" > ")})`);
   }
   ok(failoverChain(CHAT, "v1-chat-nano")[1] === V41, "nano: deepseek-chat's next link is deepseek-v4.1-flash");
+  // Auto and grounded admit v4.1-flash and not v4-flash: a failed deepseek-chat
+  // call there stays in the family (v4.1-flash), then the tier's own fallback.
+  for (const slug of ["v1-chat-auto", "v1-chat-grounded"]) {
+    const chain = failoverChain(CHAT, slug);
+    ok(chain.join() === [CHAT, V41, ...TIERS[slug].fallbacks].join(), `${slug}: deepseek-chat fails over to ${V41}, then the tier fallback (${chain.join(" > ")})`);
+    ok(failoverChain(CHAT, slug, { fallback: false }).join() === CHAT, `${slug}: model_fallback:false still keeps deepseek-chat alone`);
+  }
+  // Controls: the tiers that admit v4-flash keep it as the successor, nano's
+  // chain is what it was, and a model of another family fails over as before.
+  ok(failoverChain(CHAT, "v1-chat")[1] === "deepseek/deepseek-v4-flash" && failoverChain(CHAT, "v1-chat-metered").join() === `${CHAT},deepseek/deepseek-v4-flash`, "base and metered: deepseek-chat's successor stays deepseek-v4-flash");
+  ok(failoverChain(CHAT, "v1-chat-nano").join() === [CHAT, ...TIERS["v1-chat-nano"].fallbacks].join(), "nano: deepseek-chat's chain is the tier fallbacks, unchanged");
+  ok(failoverChain("openai/gpt-4o-mini", "v1-chat-auto").join() === "openai/gpt-4o-mini,openai/gpt-6-luna" && failoverChain("google/gemini-3.1-flash-lite", "v1-chat-auto").join() === ["google/gemini-3.1-flash-lite", ...TIERS["v1-chat-auto"].fallbacks].join(), "auto: a non-DeepSeek model's failover is unchanged");
+  // The successor each tier picks for deepseek-chat clears that tier's clamp at
+  // the tier's full input and output caps, inside the margin, and sits inside
+  // the tier's max_price bound (the per-link clamp prices it at its own row).
+  for (const slug of ["v1-chat-nano", "v1-chat", "v1-chat-auto", "v1-chat-grounded"]) {
+    const tier = TIERS[slug];
+    const succ = (AVAILABILITY_SUCCESSORS[CHAT] || []).find((m) => tierAllows(slug, m));
+    if (!succ) continue;
+    const body = { model: succ, messages: msg1("x".repeat(tier.maxInputChars - 8)), max_tokens: tier.maxTokens };
+    let err = null; try { clampToMargin(body, tier, 0); } catch (e) { err = e; }
+    ok(!err && worstCaseUpstreamCost(body, tier, 0).totalUsd <= tier.price * MARGIN + 1e-12, `${slug}: deepseek-chat's successor ${succ} clears the clamp at the tier's full input (${err ? err.message.slice(0, 80) : `max_tokens ${body.max_tokens}`})`);
+    // The row-inside-bound check is for the tiers this successor joined (nano
+    // already served v4.1-flash as its first fallback; its bound filters
+    // endpoints, and the clamp above holds there at the row).
+    if (slug === "v1-chat-nano") continue;
+    ok(!err && body.max_tokens >= Math.min(tier.maxTokens, 256), `${slug}: the clamp leaves ${succ} a real answer at the tier's full input (max_tokens ${body.max_tokens})`);
+    const c = costFor(succ, 2000);
+    ok(c.prompt <= tier.maxPrice.prompt && c.completion <= tier.maxPrice.completion, `${slug}: ${succ}'s row sits inside the tier's max_price bound`);
+  }
   // The private table: v4.1-flash has its own row and is priced by it.
   const own = ROW(V41), family = ROW("deepseek/");
   ok(!!own && !!family, "the table carries a deepseek-v4.1-flash row and the deepseek/ family row");

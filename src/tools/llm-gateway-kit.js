@@ -921,7 +921,10 @@ export function refuseUnlistedMeteredModel(tier, model) {
  *  who needs the exact model sends model_fallback:false and gets the error. */
 export const AVAILABILITY_SUCCESSORS = Object.freeze({
   // Each value is an ordered list: the first entry the serving tier admits is used.
-  "deepseek/deepseek-chat": ["deepseek/deepseek-v4-flash"],
+  // v4-flash first where the tier admits it (base, metered); auto and grounded
+  // admit only v4.1-flash, which holds every rung deepseek-chat held, so a
+  // failed deepseek-chat call there stays in the family instead of leaving it.
+  "deepseek/deepseek-chat": ["deepseek/deepseek-v4-flash", "deepseek/deepseek-v4.1-flash"],
   // qwen-2.5-7b-instruct left this table 2026-11-11: the id is gone upstream
   // and RETIRING_MODELS serves its successor before any upstream attempt.
   // Not gpt-4.1-nano (removed 2026-10-23) or gpt-5-nano (removed 2026-12-11):
@@ -964,9 +967,11 @@ export function failoverChain(model, tierSlug, { fallback = true } = {}) {
  *                        before any attempt, so the mapped id is never sent;
  *    no_tier             a mapped id no tier admits;
  *    successor_unmapped  an availability pair (requested id, successors) in a
- *                        vendor family the map serves, with none of its ids
- *                        mapped, whose successor the direct upstream offers:
- *                        map the successor, not the requested alias;
+ *                        vendor family the map serves, the requested id
+ *                        unmapped: each successor a tier picks for it (the
+ *                        first that tier admits) that the direct upstream
+ *                        offers and the map leaves out. Map the successor,
+ *                        not the requested alias;
  *    listed_unmapped     an exact id a tier lists by name, in a vendor
  *                        family the map serves, that the direct upstream
  *                        offers and the map leaves out: its own calls never
@@ -995,10 +1000,21 @@ export function directMapGaps(models = directUpstreamConfig()?.models, { offered
   for (const [req, succs] of Object.entries(AVAILABILITY_SUCCESSORS)) {
     const family = req.slice(0, req.indexOf("/") + 1);
     if (!ids.some((id) => id.startsWith(family))) continue;
-    if ([req, ...succs].some((m) => mapped.has(m))) continue;
-    if (!listed) { out.push({ code: "successor_unchecked", id: succs[0], info: true }); continue; }
-    const succ = succs.find(isOffered);
-    if (succ) out.push({ code: "successor_unmapped", id: succ });
+    if (mapped.has(req)) continue;
+    // Each successor some tier serving `req` actually picks (the first one that
+    // tier admits, as failoverChain does): mapping one of them leaves the
+    // other tiers' failover on OpenRouter, so each is judged on its own.
+    const picked = new Set();
+    for (const t of Object.keys(TIERS)) {
+      if (!tierAllows(t, req)) continue;
+      const s = succs.find((m) => m !== req && tierAllows(t, m));
+      if (s) picked.add(s);
+    }
+    for (const succ of picked) {
+      if (mapped.has(succ)) continue;
+      if (!listed) out.push({ code: "successor_unchecked", id: succ, info: true });
+      else if (isOffered(succ)) out.push({ code: "successor_unmapped", id: succ });
+    }
   }
   const families = new Set(ids.map((id) => id.slice(0, id.indexOf("/") + 1)));
   const named = new Set();
@@ -1006,8 +1022,10 @@ export function directMapGaps(models = directUpstreamConfig()?.models, { offered
     const id = String(p).toLowerCase();
     if (!id.endsWith("/") && families.has(id.slice(0, id.indexOf("/") + 1))) named.add(id);
   }
+  // An id already named as a successor gap is one gap, reported once.
+  const reported = new Set(out.map((g) => g.id));
   for (const id of named) {
-    if (mapped.has(id) || retiringModel(id)) continue;
+    if (mapped.has(id) || retiringModel(id) || reported.has(id)) continue;
     if (!listed) out.push({ code: "listed_unchecked", id, info: true });
     else if (isOffered(id)) out.push({ code: "listed_unmapped", id });
   }
