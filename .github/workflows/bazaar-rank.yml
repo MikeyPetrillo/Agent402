@@ -12,7 +12,9 @@
 # gets a comment only when that set changes, and closes when none is left. A
 # query in the repository variable BAZAAR_RANK_ACK (comma list) never pages. A
 # run that cannot read the search changes nothing and says "not measured this
-# week" in its own job summary. Spends nothing, needs no key.
+# week" in its own job summary, which also counts the queries measured and
+# names the reason class (an HTTP status, a timeout, a partial reply) for each
+# one that was not. Spends nothing, needs no key.
 name: Bazaar listing check (weekly)
 
 on:
@@ -79,3 +81,6 @@ jobs:
           else
             echo "Not measured this week." >> "$GITHUB_STEP_SUMMARY"
           fi
+          # How many queries were read, and the reason class (an HTTP status,
+          # a timeout, a partial reply) for each one that was not.
+          if [ -f out/coverage.md ]; then cat out/coverage.md >> "$GITHUB_STEP_SUMMARY"; fi

@@ -550,7 +550,8 @@ function unchargedFields(e, queries) {
 // a refusal before any query), by the response's final status and what the
 // server read from it (charged, free or neither), never by what the handler
 // returned. A call outside a request (the economy panel's refresh) is not
-// counted. Counting never changes or fails the call.
+// counted, nor is this server's own read made inside one. Counting never
+// changes or fails the call.
 // This server's own reads (the economy snapshot, src/x402-economy.js) run
 // the same handler through ownSqlQuery below. The mark is private to this
 // module, so no request can carry it: an own read takes a send slot only
@@ -585,8 +586,11 @@ function countedSqlCall(run) {
     try { return await (own ? run(input, call) : underPaymentLife(ctx, () => run(input, call))); }
     catch (e) { if (e?.queryBudgetSpent) call.budgetSpent = true; throw e; }
     finally {
-      // The query histogram is onchain-sql's (src/sql-query-stats.js).
-      try {
+      // The query histogram is onchain-sql's (src/sql-query-stats.js): a
+      // buyer's calls only. This server's own read is never one, also when
+      // it runs inside a request (a page that refreshes the economy
+      // snapshot), where it would be counted under that page's status.
+      if (!own) try {
         const used = call.queries.sent, budgetSpent = call.budgetSpent;
         onFinalResponse((status, scope) => noteSqlCall({ status, queries: used, budgetSpent, synthetic: !!scope?.synthetic, sale: status === 200 && typeof scope?.saleOutcome === "function" ? scope.saleOutcome() : null }));
       } catch { /* bookkeeping only */ }
