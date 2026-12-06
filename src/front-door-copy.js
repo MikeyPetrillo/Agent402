@@ -15,7 +15,7 @@ import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH } from 
 /** Sentence 1: what Agent402 lets an AI do. */
 export const LEAD_ACT = "Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time.";
 /** Sentence 2: how an answer is read. */
-export const LEAD_FRESH = "Every answer is read from the source when you ask, with the time it was read, not a cached search snippet.";
+export const LEAD_FRESH = "Live data is read from the source when you ask, with the time it was read, not a cached search snippet.";
 
 /** Sentence 3: how a call is paid. The card only while credits are on sale;
  *  the wires follow the MPP switch where a surface reads it. */

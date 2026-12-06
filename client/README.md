@@ -1,6 +1,6 @@
 # agent402-client
 
-Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Every answer is read from the source when you ask, with the time it was read, not a cached search snippet. Pay per call by card, or from a wallet over x402 and MPP.
+Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data is read from the source when you ask, with the time it was read, not a cached search snippet. Pay per call by card, or from a wallet over x402 and MPP.
 
 Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails.
 
