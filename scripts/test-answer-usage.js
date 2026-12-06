@@ -49,6 +49,19 @@ try {
   const old = await U.answerUsageSummary({ now: NOW + U.ANSWER_USAGE_KEEP_DAYS * 86_400_000, days: 999 });
   ok(old.windowDays === U.ANSWER_USAGE_KEEP_DAYS && old.totals.calls === 1, "days past the window are not read");
 
+  // ---- the drain's flush holds what was counted while another flush was running ----
+  U.__resetAnswerUsageForTest();
+  rmSync(FILE, { force: true });
+  U.noteAnswerUsage(tag({ "X-Request-Tokens-In": 1111 }), NOW);
+  const timerFlush = U.flushAnswerUsage({ now: NOW }); // in flight: it has taken its batch
+  U.noteAnswerUsage(tag({ "X-Request-Tokens-In": 2222 }), NOW); // counted after that flush began
+  const drain = await U.flushAnswerUsage({ now: NOW }); // the shutdown flush
+  await timerFlush;
+  const storedNow = JSON.parse(readFileSync(FILE, "utf8"));
+  const row = storedNow.days?.["2026-12-05"];
+  ok(drain.ok && row?.calls === 2 && row.f.tokensIn.sum === 3333, `the shutdown flush stores both the in-flight batch and the call counted during it (${row?.calls} calls, ${row?.f?.tokensIn?.sum} tokens in)`);
+  ok((await U.flushAnswerUsage({ now: NOW })).flushed === false, "control: with nothing pending a flush writes nothing");
+
   // ---- the answer handler feeds it, and nothing the buyer sent is kept ----
   U.__resetAnswerUsageForTest();
   rmSync(FILE, { force: true });

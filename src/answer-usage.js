@@ -121,8 +121,22 @@ function prune(days, now = Date.now()) {
   return days;
 }
 
-/** Fold the pending counts into the document. Never throws. */
+/**
+ * Fold the pending counts into the document. Never throws. A flush already
+ * in progress is awaited first, and then whatever was counted since it took
+ * its batch is flushed too, so a flush at the drain holds every call counted
+ * before it was asked for.
+ */
 export async function flushAnswerUsage({ now = Date.now() } = {}) {
+  if (flushing) {
+    const first = await flushing;
+    if (!Object.keys(pending).length) return first;
+    if (flushing) await flushing; // another caller started the follow-up flush
+    return flushOnce(now);
+  }
+  return flushOnce(now);
+}
+function flushOnce(now) {
   if (flushing) return flushing;
   const batch = pending;
   if (!Object.keys(batch).length) return { ok: true, flushed: false };
