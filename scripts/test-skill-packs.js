@@ -11,7 +11,6 @@
 //
 //   node scripts/test-skill-packs.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { SKILL_PACKS, buildPromptMessages, STOCK_TRIMMED_PACK_SLUGS, packServedInFull } from "../src/skills.js";
@@ -19,20 +18,19 @@ import { PACK_STEPS, __test as runnerTest } from "../src/tools/skill-runner.js";
 const { getStepConfig } = runnerTest;
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = 3098;
-const BASE = `http://127.0.0.1:${PORT}`;
 
 const fail = (m) => { console.error("FAIL:", m); proc.kill("SIGKILL"); process.exit(1); };
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
 
-const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
-  cwd: ROOT,
-  env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_SYNC_ON_START: "false" },
-  stdio: "ignore",
-});
+// Port 0, read back (scripts/lib/boot-server.js): a fixed port collides with
+// another suite's when lanes run side by side (scripts/test-port-hygiene.js).
+const srv = await bootServer({ env: { FREE_MODE: "true", X402_SYNC_ON_START: "false" } });
+const proc = srv.child;
+const BASE = srv.url;
 
 try {
   await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });

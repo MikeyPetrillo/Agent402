@@ -99,7 +99,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
 // ---------------------------------------------------------------------------
 // Booted: the production order against two stubs. Each stub names its own
 // transactions (a Solana transaction answers one request).
-function stubFacilitator(port, feePayer) {
+function stubFacilitator(feePayer) {
   const state = { verify: [], settle: [], feePayer };
   const srv = createServer((req, res) => {
     let body = "";
@@ -122,11 +122,13 @@ function stubFacilitator(port, feePayer) {
     });
   });
   stubs.push(srv);
-  return new Promise((r) => srv.listen(port, () => r(state)));
+  // Port 0: the kernel picks a port nobody holds, so a parallel lane binding a
+  // fixed port can never meet this stub (scripts/test-port-hygiene.js).
+  return new Promise((r) => srv.listen(0, "127.0.0.1", () => { state.url = `http://127.0.0.1:${srv.address().port}`; r(state); }));
 }
 
-const first = await stubFacilitator(3971, FEE_A);
-const second = await stubFacilitator(3972, FEE_B);
+const first = await stubFacilitator(FEE_A);
+const second = await stubFacilitator(FEE_B);
 const PORT = 3973;
 const B = `http://127.0.0.1:${PORT}`;
 const log = { text: "" };
@@ -136,8 +138,8 @@ proc = spawn(process.execPath, ["src/server.js"], {
     WALLET_ADDRESS: TREASURY, NETWORK: "base", PAYMENT_NETWORKS: "base,solana",
     SOLANA_WALLET_ADDRESS: SOL_PAYTO,
     CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", FACILITATOR_URL: "",
-    CDP_FACILITATOR_URL: "http://127.0.0.1:3971",
-    PAYAI_FACILITATOR_URL: "http://127.0.0.1:3972",
+    CDP_FACILITATOR_URL: first.url,
+    PAYAI_FACILITATOR_URL: second.url,
     AGENT402_OPERATOR_TOKEN: TOKEN,
     // Hermetic boot: nothing below may add a client that probes a real host.
     PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", SOLVADOR_KEY: "",

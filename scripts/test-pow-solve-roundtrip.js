@@ -27,15 +27,13 @@
 //
 //   node scripts/test-pow-solve-roundtrip.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = 3087;
-const BASE = `http://127.0.0.1:${PORT}`;
 
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); try { proc.kill("SIGKILL"); } catch {} process.exit(1); };
@@ -65,20 +63,21 @@ function solve(challenge, difficulty, maxIter = 5_000_000) {
 // never touch (X402_SYNC_ON_START=false; PoW path bypasses settlement).
 // POW_DIFFICULTY=12 keeps solve time under ~10ms; the default of 16 is also
 // tractable but adds runtime variance.
-const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
-  cwd: ROOT,
+// Port 0, read back (scripts/lib/boot-server.js): a fixed port collides with
+// another suite's when lanes run side by side (scripts/test-port-hygiene.js).
+const srv = await bootServer({
+  readyPath: "/api/pow",
   env: {
-    ...process.env,
     WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD",
     NETWORK: "base",
     FACILITATOR_URL: "https://facilitator.payai.network",
     X402_SYNC_ON_START: "false",
     POW_DIFFICULTY: "12",
-    PORT: String(PORT),
     FREE_MODE: "",
   },
-  stdio: "ignore",
 });
+const proc = srv.child;
+const BASE = srv.url;
 
 try {
   await waitUntil(async () => { try { return (await fetch(`${BASE}/api/pow`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
