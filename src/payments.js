@@ -1,3 +1,4 @@
+import { withoutReadTimeOutput } from "./read-time.js";
 import { usdToBaseUnits } from "./base-units.js";
 import { stashVerifiedPayment, verifiedPaymentOf } from "./verified-payment.js";
 import { defaultSolanaRpcs } from "./rpc-terms.js";
@@ -3288,7 +3289,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       // (withoutAnswerOnlyFields).
       const example = withoutAnswerOnlyFields(withoutLicenseFields(slim.output.example));
       const oversized = example !== undefined && JSON.stringify(example).length > 2048;
-      const schema = oversized ? null : boundedResponseSchemaFor(path, example, BAZAAR_SCHEMA_MAX_BYTES, slim.output.optional);
+      // The read-time fields every live answer carries (src/read-time.js) are
+      // listed in /openapi.json and left out here, like the licence fields.
+      const schema = oversized ? null : boundedResponseSchemaFor(path, example, BAZAAR_SCHEMA_MAX_BYTES, withoutReadTimeOutput(slim.output.optional));
       slim.output = {
         type: slim.output.type || "json",
         ...(example !== undefined

@@ -31,6 +31,7 @@
 // copied into it (`registrar` and `status` stay in the shape, reading null).
 // Lookups share whois's per-registry pacing and daily ceiling
 // (./rdap-registry-limits.js).
+import { noteSourceRead } from "../read-time.js";
 import { ssrfDispatcher, retryAfterSeconds, upstreamFailure } from "./fetch-guard.js";
 import { parseRdapBootstrap, rdapSaysNotFound } from "./kit.js";
 import { canonicalDnsName, internalNameReason } from "./dns-name-filter.js";
@@ -230,7 +231,7 @@ export function createDomainAvailability({ fetchImpl = null, now = () => Date.no
     const domain = domainOf(input);
     const t = now();
     const kept = answers.get(domain);
-    if (kept && t - kept.at < CACHE_TTL_MS) return structuredClone(kept.answer);
+    if (kept && t - kept.at < CACHE_TTL_MS) { noteSourceRead(kept.at); return structuredClone(kept.answer); }
     const map = await bootstrapMap();
     if (!map) {
       throw Object.assign(new Error("The registry list (IANA's RDAP bootstrap) could not be read just now; retry shortly"), { statusCode: 503, retryAfter: 30, attribution: "upstream" });

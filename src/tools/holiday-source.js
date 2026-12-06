@@ -19,6 +19,7 @@
 // some to the observed weekday). A business-day answer applies a published
 // observance rule where one is in OBSERVANCE below, each cited by URL; any other
 // country is answered from the listed dates alone and says so.
+import { noteSourceRead } from "../read-time.js";
 import { safeFetch } from "./fetch-guard.js";
 import { ceilingPassed } from "../run-ceiling.js";
 
@@ -75,6 +76,7 @@ function cacheGet(cache, key) {
   const e = cache.get(key);
   if (!e) return null;
   if (now() - e.fetchedAt >= MAX_AGE_MS) { cache.delete(key); return null; }
+  noteSourceRead(e.fetchedAt); // the answer's read time (src/read-time.js)
   return e;
 }
 function cachePut(cache, key, rows) {
@@ -83,7 +85,9 @@ function cachePut(cache, key, rows) {
     for (const [k, v] of cache) if (v.fetchedAt < oldestAt) { oldestAt = v.fetchedAt; oldestKey = k; }
     if (oldestKey !== null) cache.delete(oldestKey);
   }
-  cache.set(key, { rows, fetchedAt: now() });
+  const fetchedAt = now();
+  noteSourceRead(fetchedAt);
+  cache.set(key, { rows, fetchedAt });
 }
 
 // ── input checks ─────────────────────────────────────────────────────────────

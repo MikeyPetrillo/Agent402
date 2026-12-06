@@ -20,6 +20,7 @@
 //
 // A MISS IS NEVER A CLEARANCE - see src/tools/sanctions-core.js for why the
 // verdict vocabulary has no word in it that reads as permission.
+import { noteSourceRead } from "../read-time.js";
 import { dataRoot } from "../data-root.js";
 import { sdnCryptoAddressSteps, sdnNameSteps, screenName, normalizeAddress, lookupAddress, SANCTIONS_VERDICTS } from "./sanctions-core.js";
 import { loadSdnList, onSdnList, runSliced, storedBodySteps } from "../ofac-sdn.js";
@@ -259,7 +260,9 @@ const LISTS = [{ list: "OFAC SDN", authority: "US Treasury OFAC", url: "https://
 // "this value does not appear on the lists" directly under `verdict: match`,
 // which is nonsense and would teach a reader to skip the field entirely. Found
 // 2026-09-12 by reading an actual response rather than the shape of one.
-const envelope = (matched) => ({
+// The answer is read from the list as fetched at state.fetchedAt: that read
+// time is the answer's fetchedAt (src/read-time.js).
+const envelope = (matched) => (noteSourceRead(state.fetchedAt), {
   listsChecked: LISTS,
   listsFetchedAt: state.fetchedAt ? new Date(state.fetchedAt).toISOString() : null,
   ...(matched

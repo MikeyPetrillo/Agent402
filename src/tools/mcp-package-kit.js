@@ -17,6 +17,7 @@
 //
 // Egress -> wallet-only by default (src/free-tier.js does not list the slug).
 
+import { noteSourceRead } from "../read-time.js";
 import { safeFetch } from "./fetch-guard.js";
 import { partialFields } from "../partial-answer.js";
 
@@ -125,13 +126,15 @@ const packumentCache = new Map();
 
 function cached(map, key) {
   const hit = map.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) { noteSourceRead(hit.at); return hit.value; }
   if (hit) map.delete(key);
   return undefined;
 }
 function remember(map, key, value) {
   if (map.size >= CACHE_MAX) map.delete(map.keys().next().value);
-  map.set(key, { at: Date.now(), value });
+  const at = Date.now();
+  noteSourceRead(at);
+  map.set(key, { at, value });
   return value;
 }
 

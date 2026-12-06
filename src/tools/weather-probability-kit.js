@@ -15,6 +15,7 @@
 // Market prices: this kit reads NO market feed. A bracket's price is a number
 // the caller passes in, echoed beside the forecast probability as two facts.
 // No field compares them and no text rates one against the other.
+import { noteSourceRead } from "../read-time.js";
 import { markEndsAtCeiling } from "../run-ceiling.js";
 import { OPEN_METEO_ATTRIBUTION, openMeteoLicensed } from "../data-attribution.js";
 import { bad, openMeteoJson, resolveLocation, requireCoords, locationFields, tempUnitOf, LOCATION_PROPERTIES, cacheNote } from "./weather-kit.js";
@@ -133,7 +134,7 @@ async function readEnsembles(locations, opts) {
     const key = prefix + coordKey(l);
     if (answers.has(key) || firstOf.has(key)) continue;
     const e = ensembleCache.get(key);
-    if (e && now - e.at < ENSEMBLE_CACHE_TTL_MS) answers.set(key, e.value);
+    if (e && now - e.at < ENSEMBLE_CACHE_TTL_MS) { answers.set(key, e.value); noteSourceRead(e.at); }
     else firstOf.set(key, l);
   }
   const missing = [...firstOf.values()];
