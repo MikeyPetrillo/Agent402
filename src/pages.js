@@ -709,7 +709,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   if (isMeteredChatSlug(tool.slug)) facts.push(e(meteredTimeoutSentence()));
   // The tier rule in one line (the whole note is on /api/pricing and /openapi.json).
   if (typeof tool.tierQuote === "function") facts.push(`A body naming another flat tier's model is quoted and served at that tier's price; the answer names it in <code>agent402_tier</code>.`);
-  if (cacheTtl) facts.push(`Cached: an identical request within ${e(fmtTtl(cacheTtl))} is answered from cache with <code>X-Cache: hit</code>.`);
+  if (cacheTtl) facts.push(`Cached: an identical request within ${e(fmtTtl(cacheTtl))} is answered from cache with <code>X-Cache: hit</code> and an <code>Age</code> header (seconds since the data was read); a JSON answer keeps its original <code>fetchedAt</code> and adds <code>cached: true</code>.`);
   // The method alias (server.js) runs only when no catalog route of the other
   // method shares this path: /api/memory has both, so neither page says it.
   if (!otherMethodRouted) {
