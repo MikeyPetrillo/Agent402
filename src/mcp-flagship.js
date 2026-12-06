@@ -14,6 +14,7 @@
 // Exactly 8 catalog flagships so hosted tools/list stays ~15 with meta tools
 // (Glama's well-scoped band is 3–15).
 
+import { CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
 import { leadSentence, SUPPORT_LINE } from "./positioning.js";
 import { stockQuoteEnabled } from "./tools/stock-provider.js";
 
@@ -736,7 +737,10 @@ export function signedInInstructions(baseUrl, { has = () => true, balanceTool = 
   ].join("\n");
 }
 
-export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false, x402 = false, mppOffered = true, receipts = true, demand = true, stock = stockQuoteEnabled() } = {}) {
+// `cardConnector`: the hosted connector passes creditsConnectorOn() (credits on
+// sale and the connector sign-in on), and the instructions then name the card
+// path beside the wallet; the stdio package passes nothing.
+export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false, x402 = false, mppOffered = true, receipts = true, demand = true, stock = stockQuoteEnabled(), cardConnector = false } = {}) {
   const install = mcpInstallHints(baseUrl);
   const hosted = install.hostedUrl;
   return [
@@ -751,6 +755,7 @@ export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false
     `Also: server.describe (connector details), payment.info (wallet and payment setup)${demand ? ", demand.request (report a missing tool)" : ""}.`,
     `Install (npm package, pinned): ${install.claudeCodeNpm}`,
     `Hosted connector (proof-of-work tools free; ${x402 || mpp ? `other tools paid in the call over ${[x402 && "x402", mpp && "MPP"].filter(Boolean).join(" or ")} from a wallet` : "others need a wallet on the npm package"}): ${install.claudeCodeHosted}`,
+    ...(cardConnector ? [`No wallet? Pay by card: connect ${String(baseUrl).replace(/\/$/, "")}${CREDITS_CONNECTOR_PATH} instead and sign in with your email; paid calls spend prepaid credits bought by card.`] : []),
     `Cursor mcp.json: { "mcpServers": { "agent402": { "url": "${hosted}" } } }`,
     `Docs: ${baseUrl}/llms.txt · status ${baseUrl}/status`,
     mcpTermsLine(baseUrl),

@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { LEAD_SENTENCE, CATEGORY_LINE, SUPPORT_LINE, leadSentence, categoryLine } from "../src/positioning.js";
 import { receiptsServed } from "../src/receipt-signing.js";
 import { ledgerHomePage } from "../src/ledger-home.js";
-import { llmsTxt } from "../src/seo.js";
+import { llmsTxt, llmsFullTxt } from "../src/seo.js";
 import { mppMethodsSummary } from "../src/mpp-offers.js";
 import { MCP_SERVER_DESCRIPTION as HOSTED_DESC, mcpInitializeInstructions as hostedInstructions, mcpServerDescription } from "../src/mcp-flagship.js";
 import { MCP_SERVER_DESCRIPTION as STDIO_DESC, mcpInitializeInstructions as stdioInstructions } from "../mcp/output-schemas.js";
@@ -78,10 +78,15 @@ ok(/\bx402 and MPP\b/.test(CATEGORY_LINE) && categoryLine({ mpp: false }) === "P
 
 // --- machine surfaces ----------------------------------------------------------------
 {
+  // The short index opens with the front door's lead (src/front-door-copy.js);
+  // /llms-full.txt's summary keeps the lead sentence right after it.
+  const { frontDoorLead } = await import("../src/front-door-copy.js");
   const llms = llmsTxt("https://example.test", {});
   const summary = (llms.match(/^> (.*)$/m) || [])[1] || "";
-  ok(summary.startsWith(leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })), "/llms.txt's summary line opens with the lead sentence (wires and receipts from their switches)");
+  ok(summary.startsWith(frontDoorLead({ mpp: mppMethodsSummary().enabled })), "/llms.txt's summary line opens with the front door's lead (wires from their switch)");
   ok(summary.includes(SUPPORT_LINE), "/llms.txt's summary carries the supporting line");
+  const full = (llmsFullTxt("https://example.test", {}).match(/^> (.*)$/m) || [])[1] || "";
+  ok(full.startsWith(frontDoorLead({ mpp: mppMethodsSummary().enabled })) && full.includes(` ${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })} ${SUPPORT_LINE}`), "/llms-full.txt's summary carries the front door's lead, then the lead sentence (wires and receipts from their switches) and the supporting line");
 }
 ok(HOSTED_DESC.startsWith(`${LEAD_SENTENCE} ${SUPPORT_LINE}`) && STDIO_DESC.startsWith(`${LEAD_SENTENCE} ${SUPPORT_LINE}`), "MCP serverInfo description (hosted and stdio) opens with the lead sentence, then the supporting line");
 for (const [name, fn] of [["hosted", hostedInstructions], ["stdio", stdioInstructions]]) {
@@ -115,6 +120,19 @@ for (const p of ["README.md", "mcp/README.md", "client/README.md", "tollbooth/RE
   const top = mdText(read(p).slice(0, 3000));
   ok(top.includes(LEAD_SENTENCE), `${p} carries the lead sentence near the top`);
   ok(!/catalog of 500\+/.test(top) && /500\+ ready tools/.test(top) && top.indexOf("500+ ready tools") > top.indexOf(LEAD_SENTENCE), `${p}: the catalog's size follows the lead sentence as a supporting line`);
+}
+// The front door's lead (src/front-door-copy.js) opens the first screen of the
+// README, the wiki home and the buyer package READMEs, word for word, ahead of
+// the lead sentence. A markdown file cannot read the credits switch: its pay
+// sentence names the card, which an MPP card payment and the card reports
+// offer whatever that switch says.
+{
+  const { frontDoorLead } = await import("../src/front-door-copy.js");
+  const want = frontDoorLead({ card: true, mpp: true });
+  for (const p of ["README.md", "wiki/Home.md", "mcp/README.md", "client/README.md"]) {
+    const top = mdText(read(p).slice(0, 3000));
+    ok(top.includes(want) && top.indexOf(want) < top.indexOf(LEAD_SENTENCE), `${p} opens with the front door's lead, ahead of the lead sentence`);
+  }
 }
 ok(!/\d/.test(read("README.md").split("\n")[0].replace(/Agent402/g, "")), "the README H1 names no count");
 for (const p of ["package.json", "mcp/package.json"]) {
