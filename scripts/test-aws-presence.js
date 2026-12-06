@@ -9,7 +9,7 @@
 //     (every entry point appears: /aws/start indexed, canonical, in both
 //     sitemaps with a lastmod, opening with the listing link; /how-to-pay,
 //     /pricing, /integrations, /integrations/agentcore, the homepage, the Docs
-//     menu, /llms.txt, /llms-full.txt, /openapi.json and payment.info link the
+//     menu, the wiki page at /docs/AWS-Bedrock-AgentCore, /llms.txt, /llms-full.txt, /openapi.json and payment.info link the
 //     guide), and two controls that name no listing anywhere: the gate on with
 //     the variable unset (today's behavior), and the variable set with the
 //     gate off.
@@ -76,7 +76,7 @@ async function surfaces(srv) {
     home: await get("/"), howToPay: await get("/how-to-pay"), pricing: await get("/pricing"), integrations: await get("/integrations"),
     agentcore: await get("/integrations/agentcore"), llms: await get("/llms.txt"), llmsFull: await get("/llms-full.txt"),
     openapi: await get("/openapi.json"), sitemap: await get("/sitemap.xml"), sitemapLearn: await get("/sitemap-learn.xml"),
-    start: await get("/aws/start"), mcp,
+    start: await get("/aws/start"), docs: await get("/docs/AWS-Bedrock-AgentCore"), mcp,
   };
 }
 
@@ -94,6 +94,7 @@ const MARKS = {
   openapi: (s) => /\/aws\/start\./.test(JSON.parse(s.openapi.text).info.description),
   sitemap: (s) => /<loc>[^<]*\/aws\/start<\/loc>\s*<lastmod>\d{4}-\d\d-\d\d<\/lastmod>/.test(s.sitemap.text),
   sitemapLearn: (s) => /<loc>[^<]*\/aws\/start<\/loc>/.test(s.sitemapLearn.text),
+  docs: (s) => s.docs.text.includes("Pay on your AWS bill") && /<a [^>]*href="[^"]*\/aws\/start"[^>]*>agent402\.tools\/aws\/start<\/a>/.test(s.docs.text),
   paymentInfo: (s) => /\/aws\/start/.test(s.mcp.text),
 };
 const anyListing = (s) => Object.entries(s).filter(([, v]) => v.text.includes("aws.amazon.com/marketplace")).map(([k]) => k);
