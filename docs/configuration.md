@@ -1845,7 +1845,7 @@ holds it.
 | `OPERATOR_SESSION_IDLE_SECONDS` | Idle lifetime of a browser operator session, in seconds. |  | `src/operator-session-limits.js` |
 | `OWED_ESCALATE_DAYS` | Owed escalate, in days. |  | `src/tempo-push-debts.js` |
 | `OWN_CARD_EMAILS_SHA256` | Comma list of sha256 hex digests of our own card checkout emails (trimmed and lower-cased before hashing; the email itself is never configured or stored). A card checkout or subscription invoice whose buyer email matches is booked internal; unset treats every buyer as outside. Never printed. |  | `src/own-sales.js` |
-| `OWN_CREDITS_KEY_IDS` | Comma list of our own prepaid credits key ids (the 12-character id on a purchase receipt and the balance page, never a key). A credits call or pack load on one is booked internal, so no public figure counts it; unset treats every key as outside. Never printed. |  | `src/own-sales.js` |
+| `OWN_CREDITS_KEY_IDS` | Comma list of our own prepaid credits key ids (the 12-character id on a purchase receipt and the balance page, not the key itself). A credits call or pack load on one is booked internal, so no public figure counts it; unset treats every key as outside. Never printed. |  | `src/own-sales.js` |
 | `PAYEE_TOTALS_FILE` | Where the spending wallets' yearly totals per recipient keep their progress without a state database. |  | `src/payee-totals.js` |
 | `PAYEE_TOTALS_MARK_USD` | The yearly total at which the operator's recipient list marks an address (default 2000). |  | `src/server.js` |
 | `PERSIST_ONLY_CHANGED` | off rebuilds every seller origin on each index persist; unset, a persist with the state database and no cache file rebuilds only the origins written since their row. |  | `src/x402-index.js` |
