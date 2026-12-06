@@ -473,23 +473,24 @@ export const SEARCH_TOOLS = [
     // most): "web search" as the buyer types it leads, then its slug form.
     tags: ["web search", "web-search", "search", "serp", "fresh-data", "research"],
     discovery: {
-      // One sample result: the room a second one took holds the input field
-      // descriptions in the 402 listing's byte budget.
-      input: { q: "x402 payment protocol", count: 1 },
+      // Two short sample results: the listing keeps a multi-result sample and
+      // the input field descriptions inside the 402 listing's byte budget.
+      input: { q: "x402", count: 2 },
       inputSchema: {
         properties: {
           q: { type: "string", description: "Web search query (max 400 chars)" },
-          count: { type: "number", description: "Web search results to return, 1-20 (default 10)" },
-          freshness: { type: "string", description: "Optional: pd, pw, pm, or py (past day/week/month/year)" },
+          count: { type: "number", description: "Web search results: 1-20, default 10" },
+          freshness: { type: "string", description: "pd, pw, pm or py: past day/week/month/year" },
         },
         required: ["q"],
       },
       output: {
         example: {
-          query: "x402 payment protocol",
-          count: 1,
+          query: "x402",
+          count: 2,
           results: [
-            { title: "x402: An open standard for internet-native payments", url: "https://www.x402.org/", description: "HTTP 402 brought to life…", age: "July 15, 2026", publishedAt: "2026-07-15T00:00:00.000Z" },
+            { title: "x402", url: "https://www.x402.org/", description: "HTTP 402 payments…", age: "July 5, 2026", publishedAt: "2026-07-05T00:00:00.000Z" },
+            { title: "What is x402", url: "https://agent402.tools/what-is-x402", description: "A paid 402…", age: "June 4, 2026", publishedAt: "2026-06-04T00:00:00.000Z" },
           ],
           untrustedContent: true,
         },
