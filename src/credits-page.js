@@ -2,7 +2,7 @@
 // key) and /credits/thanks (claims the key ONCE and shows it). Shared ledger
 // shell + REPORTS_CSS; external JS (site CSP drops inline script).
 import { sellablePacks } from "./credits.js";
-import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, PERSONAL_USE_NOTE, creditsPromoCodesOn, PROMO_CODE_NOTE } from "./credits-sales.js";
+import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE } from "./credits-sales.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 
@@ -65,7 +65,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
     <div class="trust"><span><span class="dot"></span> Debited only on a successful call</span><span><span class="dot"></span> No expiry date</span>${salesEnabled ? '<span><span class="dot"></span> No fees</span><span><span class="dot"></span> Unspent balance refunded on request</span><span><span class="dot"></span> Secured by Stripe</span>' : ""}</div>
     <p class="note" id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</p>${salesEnabled ? `
     <p class="note" id="credits-promo-refund">${PROMO_REFUND_SENTENCE}</p>` : ""}${salesEnabled && creditsPersonalUsOn() ? `
-    <p class="note" id="credits-personal">${PERSONAL_USE_NOTE}</p>` : ""}${salesEnabled && creditsPromoCodesOn() ? `
+    <p class="note" id="credits-personal">${personalUseNote()}</p>` : ""}${salesEnabled && creditsPromoCodesOn() ? `
     <p class="note" id="credits-promo">${PROMO_CODE_NOTE}</p>` : ""}
   </section>
   <section>

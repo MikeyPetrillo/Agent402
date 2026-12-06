@@ -589,7 +589,8 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 (`src/contractor-report-switch.js`) offers the federal contractor report; unset, it is unlisted, unsold and answers 503. `HEIC_DECODE=on`
 (`src/heic-switch.js`) decodes HEIC photos for the image tools when the optional decoder package is installed; unset, no HEVC decoder runs, a HEIC photo
 answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `CREDITS_PERSONAL_US=on` (`src/credits-sales.js`)
-sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `LINK_IDENTITY_PERK=on`
+sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `CREDITS_PERSONAL_ALL=on` (with it)
+offers personal use everywhere outside sanctioned regions, with Stripe Tax computing the tax inside the price at checkout; unset, personal use stays US only. `LINK_IDENTITY_PERK=on`
 (`src/link-identity.js`) lets a verified Link agent attestation token claim the first-call allowance under its own per-address count; unset, the header is not read or moved and no surface mentions it. `CREDITS_PROMO_CODES=on`
 (`src/credits-sales.js`) lets the credits checkouts take a Stripe promotion code (made in the dashboard) while credits are on sale; money figures follow the amount paid. `UPSTREAM_KEY=on`
 (`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `PAID_ANSWER_CONTRACT=on`

@@ -47,7 +47,8 @@ import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private
 import { join, basename } from "node:path";
 import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { sendEmail } from "./email.js";
-import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, purchaseChecks, PURCHASE_REFUSED, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, PERSONAL_USE_NOTE, PERSONAL_US_ONLY, creditsPromoCodesOn } from "./credits-sales.js";
+import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, purchaseChecks, PURCHASE_REFUSED, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn } from "./credits-sales.js";
+import { REPORT_TAX_CODE } from "./checkout-tax.js";
 import { shared } from "./shared-limits.js";
 import { creditsGuards } from "./credits-guards.js";
 import { limiterKey } from "./rate-limit.js";
@@ -95,11 +96,15 @@ export const CREDITS_TAX_CODE = "txcd_00000000";
 // The product a pack or top-up checkout sells, as Stripe shows and records it.
 // No name or description calls it a gift card or a wallet
 // (scripts/test-credits-terms.js).
-export function creditsProductData(p, { topup = false, personal = false } = {}) {
+// With personal use offered everywhere (CREDITS_PERSONAL_ALL) the pack is sold
+// as a taxable digital service instead, so Stripe Tax computes any sales tax,
+// VAT or GST at sale, inside the price (saleTaxFields below).
+export function creditsProductData(p, { topup = false, personal = false, taxedAtSale = false } = {}) {
   const usd = `$${(p.cents / 100).toFixed(0)}`;
+  const tax_code = taxedAtSale ? REPORT_TAX_CODE : CREDITS_TAX_CODE;
   return topup
-    ? { name: `Agent402 credits top-up (${usd})`, description: `Added to your existing Agent402 credits balance. A prepayment for Agent402's own pay-per-call services, ${creditsUsePhrase(personal)}. Spent per request at list price; never expire; no fees; the unspent balance is refunded on request to the payment method that paid; not cash, not transferable. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE }
-    : { name: `Agent402 credits - ${p.label} (${usd})`, description: `A prepayment for Agent402's own pay-per-call services, ${creditsUsePhrase(personal)}. Spent per request at list price; never expire; no fees; the unspent balance is refunded on request to the payment method that paid; not cash, not transferable. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE}`, tax_code: CREDITS_TAX_CODE };
+    ? { name: `Agent402 credits top-up (${usd})`, description: `Added to your existing Agent402 credits balance. A prepayment for Agent402's own pay-per-call services, ${creditsUsePhrase(personal)}. Spent per request at list price; never expire; no fees; the unspent balance is refunded on request to the payment method that paid; not cash, not transferable. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE}`, tax_code }
+    : { name: `Agent402 credits - ${p.label} (${usd})`, description: `A prepayment for Agent402's own pay-per-call services, ${creditsUsePhrase(personal)}. Spent per request at list price; never expire; no fees; the unspent balance is refunded on request to the payment method that paid; not cash, not transferable. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE}`, tax_code };
 }
 // A key: the recognizable prefix KEY_PREFIX and 32 random bytes (base64url).
 // Keys issued before the prefix ("a402_" and 24 random bytes) keep working;
@@ -143,17 +148,35 @@ export { creditsDailyMaxCents };
 // purchaseChecks, a flagged payment, a stablecoin payment from a wallet the
 // sanctions screen or the wallet blocklist refuses); its answer never names the check.
 // "refused-personal" is a personal-use purchase not made with a US billing address and a card issued in the US.
-const REFUSAL_KINDS = { personal: "refused-personal", limit: "refused", taxId: "refused-taxid", refunded: "refused-refunded", cap: "refused-cap", topup: "refused-topup", review: "refused-review" };
+// "refused-pregion" is a personal-use purchase, while personal use is offered
+// everywhere, billed in or started from a region under comprehensive US sanctions.
+const REFUSAL_KINDS = { personal: "refused-personal", personalRegion: "refused-pregion", limit: "refused", taxId: "refused-taxid", refunded: "refused-refunded", cap: "refused-cap", topup: "refused-topup", review: "refused-review" };
 // WHAT A KEY WAS BOUGHT FOR: the buyer's answer at checkout, kept on the key.
 // A key with no answer, or bought before personal use was sold, is a business key.
 export const buyerUseOf = (rec) => (rec?.consent?.use === "personal" ? "personal" : "business");
 // The required checkout questions. `personal`: personal use is offered too;
 // `only`: a top-up keeps the use its key was bought for.
 const USES = { business: { label: "Business or builder use", value: "business" }, personal: { label: "Personal use (US only)", value: "personal" } };
-const checkoutQuestions = ({ personal = false, only = null } = {}) => [
-  { key: "use", label: { type: "custom", custom: "Use" }, type: "dropdown", optional: false, dropdown: { options: only ? [USES[only]] : [USES.business, ...(personal ? [USES.personal] : [])] } },
+const usesNow = () => (creditsPersonalAllOn() ? { ...USES, personal: { label: "Personal use", value: "personal" } } : USES);
+const checkoutQuestions = ({ personal = false, only = null } = {}) => { const u = usesNow(); return [
+  { key: "use", label: { type: "custom", custom: "Use" }, type: "dropdown", optional: false, dropdown: { options: only ? [u[only]] : [u.business, ...(personal ? [u.personal] : [])] } },
   { key: "terms", label: { type: "custom", custom: "Terms of Service" }, type: "dropdown", optional: false, dropdown: { options: [{ label: "I agree to the Terms of Service", value: "agreed" }] } },
-];
+]; };
+// How a pack or top-up checkout is taxed and what it collects. Off
+// CREDITS_PERSONAL_ALL: the full billing address (the North Carolina report
+// sources a spend by billing state and ZIP, src/nc-sales-tax.js), and no tax
+// added at sale. On: the least location tax needs (Stripe collects the country,
+// and the postal code where the tax needs it) and Stripe Tax computing the tax
+// inside the price (an inclusive line, never added on top).
+const saleTaxFields = () => (creditsPersonalAllOn()
+  ? { billing_address_collection: "auto", automatic_tax: { enabled: true } }
+  : { billing_address_collection: "required" });
+const lineTaxFields = () => (creditsPersonalAllOn() ? { tax_behavior: "inclusive" } : {});
+const PRICE_TAX_SENTENCE = () => (creditsPersonalAllOn() ? "Prices include any sales tax, VAT or GST that applies, shown at checkout." : "Prices include North Carolina sales tax where it applies.");
+// The CDN country at checkout start, kept on a checkout that offers personal
+// use (metadata credits_where): the second piece of location evidence beside
+// the billing country, and the only one a payment with no card carries.
+const whereMeta = (personal, country) => (personal ? { credits_where: typeof country === "string" && /^[A-Z]{2}$/.test(country) ? country : "none" } : {});
 const isRefused = (v) => typeof v === "string" && v.startsWith("refused");
 // "<kind>:pending@<ms>" carries when the refusal began, so a refund stuck
 // there (a crash between refusing and refunding) is owed after STUCK_MS.
@@ -173,7 +196,13 @@ const EU_UK = new Set(["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR
 /** Where a checkout session was billed ({ country, state, postal }), or null. */
 function billingOfSession(session) {
   const addr = session?.customer_details?.address || {};
-  return addr.country ? { country: String(addr.country).toUpperCase(), state: addr.state ? String(addr.state).toUpperCase() : null, postal: addr.postal_code ? String(addr.postal_code) : null } : null;
+  const country = addr.country ? String(addr.country).toUpperCase() : null;
+  const postal = addr.postal_code ? String(addr.postal_code) : null;
+  // A checkout that collects the least location (CREDITS_PERSONAL_ALL) may
+  // carry a US postal code and no state: ZIP codes 270xx to 289xx are North
+  // Carolina's, the one state a spend is sourced to (src/nc-sales-tax.js).
+  const state = addr.state ? String(addr.state).toUpperCase() : country === "US" && /^2[78]\d{3}/.test(postal || "") ? "NC" : null;
+  return country ? { country, state, postal } : null;
 }
 const DAY_MS = 86_400_000;
 const SESSION_RE = /^cs_[A-Za-z0-9_]+$/;
@@ -843,21 +872,22 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       mode: "payment",
       ...(email ? { customer_email: email } : {}),
       payment_method_options: guard.payment_method_options,
-      line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, product_data: creditsProductData(p, { personal }) } }],
+      line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, ...lineTaxFields(), product_data: creditsProductData(p, { personal, taxedAtSale: creditsPersonalAllOn() }) } }],
       // A billing address sources sales tax (src/nc-sales-tax.js); a business
       // may add its tax ID; the buyer confirms business or builder use and
       // accepts the terms, both required and kept on the key's record. Tax is
-      // included in the price and accounted at use, so Stripe adds none here.
-      billing_address_collection: "required",
+      // included in the price: accounted at use, or, with personal use offered
+      // everywhere, computed by Stripe Tax at sale (saleTaxFields).
+      ...saleTaxFields(),
       tax_id_collection: { enabled: true },
       // A saved Customer: a VAT number given here is checked with the tax
       // authority only once it is saved to one (taxIdVerification below).
       customer_creation: "always",
       custom_fields: checkoutQuestions({ personal }),
       // The buyer sees the terms and the credit rules on the pay button's page.
-      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). Credits are ${creditsUsePhrase(personal)}, are spent only on Agent402's own services, never expire and carry no fees, and the unspent balance on the key is refunded on request to the payment method that paid. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` + (personal ? ` ${PERSONAL_USE_NOTE}` : "") } },
+      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). Credits are ${creditsUsePhrase(personal)}, are spent only on Agent402's own services, never expire and carry no fees, and the unspent balance on the key is refunded on request to the payment method that paid. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE} ${PRICE_TAX_SENTENCE()}` + (personal ? ` ${personalUseNote()}` : "") } },
       ...(creditsPromoCodesOn() ? { allow_promotion_codes: true } : {}),
-      metadata: { credits_pack: packKey, terms: creditsTermsVersion(), ...(email ? { credits_account: emailKeyOf(email) } : {}), ...(REVEAL_DIGEST_RE.test(String(revealDigest || "")) ? { credits_reveal: revealDigest } : {}), ...(from ? { source: from } : {}) },
+      metadata: { credits_pack: packKey, terms: creditsTermsVersion(), ...whereMeta(personal, country), ...(email ? { credits_account: emailKeyOf(email) } : {}), ...(REVEAL_DIGEST_RE.test(String(revealDigest || "")) ? { credits_reveal: revealDigest } : {}), ...(from ? { source: from } : {}) },
       success_url: returnTo?.success || `${baseUrl}/credits/thanks?session={CHECKOUT_SESSION_ID}`,
       cancel_url: returnTo?.cancel || `${baseUrl}/credits?canceled=1`,
       payment_intent_data: { description: `Agent402 credits ${p.label}`, metadata: guard.piMetadata },
@@ -881,7 +911,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   const topupRefusedAnswer = (refunded) => ({ status: "topup_refused", refunded });
   const reviewAnswer = (refunded) => ({ status: "not_completed", refunded, error: PURCHASE_REFUSED });
   const personalAnswer = (refunded) => ({ status: "not_completed", reason: "personal_us_only", refunded, error: PERSONAL_US_ONLY });
-  const refusedAnswer = (v) => (String(v).startsWith(REFUSAL_KINDS.personal) ? personalAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.review) ? reviewAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.taxId) ? taxIdAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.refunded) ? refundedAnswer() : String(v).startsWith(REFUSAL_KINDS.cap) ? capAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.topup) ? topupRefusedAnswer(refusalRefunded(v)) : overLimitAnswer(refusalRefunded(v)));
+  const regionAnswer = (refunded) => ({ status: "not_completed", reason: "personal_region", refunded, error: PERSONAL_REGION_REFUSED });
+  const refusedAnswer = (v) => (String(v).startsWith(REFUSAL_KINDS.personalRegion) ? regionAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.personal) ? personalAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.review) ? reviewAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.taxId) ? taxIdAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.refunded) ? refundedAnswer() : String(v).startsWith(REFUSAL_KINDS.cap) ? capAnswer(refusalRefunded(v)) : String(v).startsWith(REFUSAL_KINDS.topup) ? topupRefusedAnswer(refusalRefunded(v)) : overLimitAnswer(refusalRefunded(v)));
   // Who bought: lowercased email and the card's fingerprint, whichever the
   // session carries, and how much of the payment Stripe has refunded already
   // (cents). A read that fails leaves a field null; the other still matches.
@@ -991,8 +1022,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const ids = (Array.isArray(list?.data) ? list.data : []).filter((t) => VAT_TYPES.has(t?.type) && given.has(normVat(t?.value)));
     return ids.some((t) => t?.verification?.status === "verified") ? "verified" : "unverified";
   }
-  /** A credits sale's tax status from its key: null outside the EU and the UK. */
-  const taxStatusOf = (rec) => (rec?.taxIdStatus === "verified" ? "reverse-charge" : rec?.taxIdStatus === "unverified" ? "consumer-unverified" : rec?.taxIdStatus === "none" ? "consumer" : null);
+  /** The tax Stripe Tax computed inside a checkout's price, in cents (0 when it computed none). */
+  const saleTaxCentsOf = (session) => (session?.automatic_tax?.enabled === true ? Math.max(0, Math.round(Number(session?.total_details?.amount_tax) || 0)) : 0);
+  /** A credits sale's tax status from its key: "collected" when every payment
+   *  that loaded it had its tax computed and collected at sale (so no report
+   *  counts the tax again on the calls it pays for); else null outside the EU
+   *  and the UK. */
+  const taxStatusOf = (rec) => (rec?.taxAtSale === true ? "collected" : rec?.taxIdStatus === "verified" ? "reverse-charge" : rec?.taxIdStatus === "unverified" ? "consumer-unverified" : rec?.taxIdStatus === "none" ? "consumer" : null);
   /** A Customer's tax ID changed (webhook): a key still unverified whose
    *  number now reads verified is marked verified and its sales relabeled.
    *  Answers the keys relabeled. */
@@ -1009,16 +1045,34 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return n;
   }
 
-  // A personal-use purchase needs a US billing address and a card issued in the
-  // US. Otherwise it is refunded in full, nothing is issued, and the buyer is told
-  // why by email too (the thanks page may be closed). "unread": the card could not
-  // be read, so nothing is decided; the webhook is delivered again.
-  const usBuyer = (session, buyer) => (billingOfSession(session)?.country !== "US" ? "no" : buyer.cardCountry === null ? "unread" : buyer.cardCountry === "US" ? "yes" : "no");
-  const cardUnread = () => Object.assign(new Error("the card's country could not be read; the claim is made again"), { statusCode: 503, retryEvent: true });
-  async function refusePersonal(sessionId, paymentIntent, email, opts = {}) {
-    return refuseAndRefund(sessionId, paymentIntent, REFUSAL_KINDS.personal, "personal_us_only", (refunded) => {
+  // Who may keep a personal-use purchase. US only (CREDITS_PERSONAL_ALL off): a
+  // US billing address AND a checkout started from the US (the CDN country
+  // kept as credits_where, the same reading that offered personal use), with
+  // the card's issuing country as one more signal only when a card paid: a card
+  // issued elsewhere is refused, and a payment with no card (stablecoins, a
+  // promotion code that took the whole price) is never refused for lacking
+  // one. A checkout made before credits_where was kept is held to the card
+  // rule it was sold under. Everywhere (CREDITS_PERSONAL_ALL on): every buyer
+  // but one billed in, or starting from, a region under comprehensive US
+  // sanctions. Otherwise the purchase is refunded in full, nothing is issued,
+  // and the buyer is told why by email too (the thanks page may be closed).
+  // "unread": the payment could not be read, so nothing is decided; the
+  // webhook is delivered again.
+  const usBuyer = (session, buyer) => {
+    const billed = billingOfSession(session)?.country || "";
+    const where = typeof session?.metadata?.credits_where === "string" ? session.metadata.credits_where : null;
+    if (creditsPersonalAllOn()) return sanctionedCountry(billed) || sanctionedCountry(where) ? "region" : "yes";
+    if (billed !== "US") return "no";
+    if (buyer.cardCountry === null) return "unread";
+    if (where === null) return buyer.cardCountry === "US" ? "yes" : "no";
+    if (where !== "US") return "no";
+    return buyer.cardCountry === "" || buyer.cardCountry === "US" ? "yes" : "no";
+  };
+  const cardUnread = () => Object.assign(new Error("the payment's card country could not be read; the claim is made again"), { statusCode: 503, retryEvent: true });
+  async function refusePersonal(sessionId, paymentIntent, email, opts = {}, region = false) {
+    return refuseAndRefund(sessionId, paymentIntent, region ? REFUSAL_KINDS.personalRegion : REFUSAL_KINDS.personal, region ? "personal_region" : "personal_us_only", (refunded) => {
       if (!email) return;
-      const text = `${PERSONAL_US_ONLY} Your purchase did not have both, so no credits were issued and your payment ${refunded ? "was refunded in full" : "will be refunded in full"}.`;
+      const text = `${region ? PERSONAL_REGION_REFUSED : PERSONAL_US_ONLY} No credits were issued for your purchase and your payment ${refunded ? "was refunded in full" : "will be refunded in full"}.`;
       sendEmail({ to: email, subject: "Your Agent402 credits purchase was not completed", text: `${text}\n\nAgent402`, html: `<p>${text}</p>` }).catch(() => {});
     }, opts);
   }
@@ -1308,7 +1362,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (us === "unread") throw cardUnread();
       // Mailed to the signed-in account the checkout was made from, never to the
       // address typed at payment; a checkout with no account gets no mail.
-      if (us === "no") return refusePersonal(sessionId, paymentIntent, emailKeyOf(session.metadata?.credits_account), { nothingPaid });
+      if (us === "no" || us === "region") return refusePersonal(sessionId, paymentIntent, emailKeyOf(session.metadata?.credits_account), { nothingPaid }, us === "region");
     }
     // The cap on one key's balance (lowered after this checkout began).
     if (p.cents > creditsBalanceMaxCents()) return refuse(REFUSAL_KINDS.cap, "balance_cap");
@@ -1338,7 +1392,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // Where the buyer is billed (sales tax sourcing) and any business tax ID given.
     const billing = billingOfSession(session);
     const taxIds = Array.isArray(session.customer_details?.tax_ids) ? session.customer_details.tax_ids.map((t) => ({ type: String(t?.type || ""), value: String(t?.value || "") })).filter((t) => t.value) : [];
-    const rec = { keyId, balanceMicro: loadedMicro - refundedCreditMicro, loadedMicro, ...(refundedMicro ? { refundedMicro } : {}), spentMicro: 0, calls: 0, createdAt: new Date(now()).toISOString(), email, emailKey: emailKeyOf(email), cardFingerprint: buyer.cardFingerprint, ...(buyer.customer ? { customer: buyer.customer } : {}), billing, consent, taxIds, ...(taxIdStatus ? { taxIdStatus } : {}), sessions: [sessionId], paymentIntents: paymentIntent ? [paymentIntent] : [], ...(pay ? { payments: [pay] } : {}), pack: packKey, lastUsedAt: null };
+    // Tax Stripe Tax computed and collected inside the price (CREDITS_PERSONAL_ALL).
+    const taxCents = saleTaxCentsOf(session);
+    const rec = { keyId, balanceMicro: loadedMicro - refundedCreditMicro, loadedMicro, ...(refundedMicro ? { refundedMicro } : {}), spentMicro: 0, calls: 0, createdAt: new Date(now()).toISOString(), email, emailKey: emailKeyOf(email), cardFingerprint: buyer.cardFingerprint, ...(buyer.customer ? { customer: buyer.customer } : {}), billing, consent, taxIds, ...(taxIdStatus ? { taxIdStatus } : {}), ...(taxCents ? { taxAtSale: true, taxCents } : {}), sessions: [sessionId], paymentIntents: paymentIntent ? [paymentIntent] : [], ...(pay ? { payments: [pay] } : {}), pack: packKey, lastUsedAt: null };
     note(rec, { k: "purchase", m: loadedMicro - refundedCreditMicro });
     if (usePg) {
       // The record first (nobody holds its key yet), then the claim; a claim
@@ -1433,14 +1489,15 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }
     const hash = await keyHashById(keyId);
     const promo = promoCodeOf(session);
-    const entry = { pi: paymentIntent, cents: paidCents, ...(paidCents < p.cents ? { creditCents: p.cents } : {}), refundedCents: buyer.refundedCents, at: now(), kind: "topup", session: sessionId, pack: packKey, ...(paidCents < p.cents && promo ? { promo } : {}) };
+    const taxCents = saleTaxCentsOf(session);
+    const entry = { pi: paymentIntent, cents: paidCents, ...(paidCents < p.cents ? { creditCents: p.cents } : {}), refundedCents: buyer.refundedCents, at: now(), kind: "topup", session: sessionId, pack: packKey, ...(paidCents < p.cents && promo ? { promo } : {}), ...(taxCents ? { taxCents } : {}) };
     const addMicro = p.cents * 10_000 - creditMicroForMoney(entry, buyer.refundedCents);
     const us = usBuyer(session, buyer);
     const out = hash ? await mutate(hash, (rec) => {
       if (!rec || rec.keyId !== keyId) return { result: { why: "topup_target" } };
       if (Array.isArray(rec.sessions) && rec.sessions.includes(sessionId)) return { result: { dup: true } };
       if (!account || !sameEmail(recEmailKey(rec), account) || rec.disabled || rec.refundRequest) return { result: { why: "topup_target" } };
-      if (buyerUseOf(rec) === "personal" && us !== "yes") return { result: { why: us === "unread" ? "card_unread" : "personal_us_only" } };
+      if (buyerUseOf(rec) === "personal" && us !== "yes") return { result: { why: us === "unread" ? "card_unread" : us === "region" ? "personal_region" : "personal_us_only" } };
       if ((Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0) + p.cents * 10_000 > creditsBalanceMaxCents() * 10_000) return { result: { why: "balance_cap" } };
       const pays = Array.isArray(rec.payments) && rec.payments.length ? rec.payments : (() => {
         const first = Array.isArray(rec.paymentIntents) ? rec.paymentIntents[0] || null : null;
@@ -1451,13 +1508,18 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       rec.refundedMicro = rec.payments.reduce((a, x) => a + (Number(x.refundedCents) || 0) * 10_000, 0);
       rec.balanceMicro = (Number(rec.balanceMicro) || 0) + addMicro;
       rec.sessions = [...(Array.isArray(rec.sessions) ? rec.sessions : []), sessionId];
+      // A balance reads tax collected only while every payment that loaded it
+      // had its tax collected at sale; a top-up without it ends that, so the
+      // calls it pays for are counted at use again (never counted twice, never
+      // left out).
+      if (taxCents) rec.taxCents = (Number(rec.taxCents) || 0) + taxCents; else delete rec.taxAtSale;
       rec.paymentIntents = [...(Array.isArray(rec.paymentIntents) ? rec.paymentIntents : []), ...(paymentIntent ? [paymentIntent] : [])];
       if ((Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0) >= LOW_BALANCE_MICRO) delete rec.lowNoticeAt;
       note(rec, { k: "topup", m: addMicro });
       return { rec, result: { ok: true, email: rec.email, balanceMicro: rec.balanceMicro } };
     }) : { why: "topup_target" };
     if (out?.why === "card_unread") throw cardUnread();
-    if (out?.why === "personal_us_only") return refusePersonal(sessionId, paymentIntent, account, { nothingPaid });
+    if (out?.why === "personal_us_only" || out?.why === "personal_region") return refusePersonal(sessionId, paymentIntent, account, { nothingPaid }, out.why === "personal_region");
     if (out?.why) return refuse(out.why === "balance_cap" ? REFUSAL_KINDS.cap : REFUSAL_KINDS.topup, out.why);
     if (usePg) {
       const index = await claimSessionPg(sessionId, hash);
@@ -1466,7 +1528,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       await claimSessionFile(sessionId, hash);
     }
     if (out?.dup) return claimedAnswer(await readRec(hash), sessionId);
-    try { onLoad?.({ sessionId, pack: packKey, priceUsd: paidCents / 100, keyId, paymentIntent, billing: billingOfSession(session), taxStatus: taxStatusOf({ taxIdStatus }) }); } catch { /* accounting never breaks a top-up */ }
+    try { onLoad?.({ sessionId, pack: packKey, priceUsd: paidCents / 100, keyId, paymentIntent, billing: billingOfSession(session), taxStatus: taxCents ? "collected" : taxStatusOf({ taxIdStatus }) }); } catch { /* accounting never breaks a top-up */ }
     await warnedAfterIssue(paymentIntent);
     const rec = await readRec(hash);
     receipt({ kind: "topup", email: out.email, keyId, cents: paidCents, balanceMicro: out.balanceMicro, paymentIntent, sessionId });
@@ -1486,7 +1548,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (!rec || !account || !sameEmail(recEmailKey(rec), account)) throw Object.assign(new Error("No balance with that id is on this account."), { statusCode: 404, buyerSafe: true });
     if (rec.disabled || rec.refundRequest) throw bad("This balance is closed (refunded or switched off), so it cannot be topped up.");
     const personal = buyerUseOf(rec) === "personal";
-    if (personal && !personalUseOffered(country)) throw bad(creditsPersonalUsOn() ? "This balance is for personal use, which is sold only to buyers in the US, so it cannot be topped up from here. What it holds keeps working." : "Personal-use credits are not on sale, so this balance cannot be topped up. What it holds keeps working.");
+    if (personal && !personalUseOffered(country)) throw bad(creditsPersonalAllOn() ? `${PERSONAL_REGION_REFUSED} What this balance holds keeps working.` : creditsPersonalUsOn() ? "This balance is for personal use, which is sold only to buyers in the US, so it cannot be topped up from here. What it holds keeps working." : "Personal-use credits are not on sale, so this balance cannot be topped up. What it holds keeps working.");
     const capCents = creditsBalanceMaxCents();
     const usedCents = Math.ceil(((Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0)) / 10_000);
     const roomCents = Math.max(0, capCents - usedCents);
@@ -1497,16 +1559,16 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       mode: "payment",
       customer_email: rec.email,
       payment_method_options: guard.payment_method_options,
-      line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, product_data: creditsProductData(p, { topup: true, personal }) } }],
-      billing_address_collection: "required",
+      line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, ...lineTaxFields(), product_data: creditsProductData(p, { topup: true, personal, taxedAtSale: creditsPersonalAllOn() }) } }],
+      ...saleTaxFields(),
       tax_id_collection: { enabled: true },
       // A saved Customer: a VAT number given here is checked with the tax
       // authority only once it is saved to one (taxIdVerification below).
       customer_creation: "always",
       custom_fields: checkoutQuestions({ only: buyerUseOf(rec) }),
-      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). The top-up is added to your existing balance, is spent only on Agent402's own services, never expires and carries no fees, and the unspent balance is refunded on request to the payment method that paid. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE} Prices include North Carolina sales tax where it applies.` + (personal ? ` ${PERSONAL_USE_NOTE}` : "") } },
+      custom_text: { submit: { message: `By paying you agree to the Terms of Service (${baseUrl}/terms). The top-up is added to your existing balance, is spent only on Agent402's own services, never expires and carries no fees, and the unspent balance is refunded on request to the payment method that paid. ${PROMO_REFUND_SENTENCE} ${CREDITS_INACTIVE_SENTENCE} ${PRICE_TAX_SENTENCE()}` + (personal ? ` ${personalUseNote()}` : "") } },
       ...(creditsPromoCodesOn() ? { allow_promotion_codes: true } : {}),
-      metadata: { credits_pack: packKey, credits_topup: rec.keyId, credits_account: account, terms: creditsTermsVersion() },
+      metadata: { credits_pack: packKey, credits_topup: rec.keyId, credits_account: account, terms: creditsTermsVersion(), ...whereMeta(personal, country) },
       success_url: `${baseUrl}/credits/account?topup={CHECKOUT_SESSION_ID}`,
       cancel_url: `${baseUrl}/credits/account`,
       payment_intent_data: { description: `Agent402 credits top-up ${p.label}`, metadata: guard.piMetadata },
@@ -3007,7 +3069,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   async function billingByKeyId(keyIds) {
     const want = new Set(keyIds || []);
     const out = new Map();
-    for (const { rec } of await allKeys()) if (rec && want.has(rec.keyId)) out.set(rec.keyId, rec.billing || null);
+    // A balance whose tax was collected at sale says so (taxAtSale): the North
+    // Carolina report does not count its calls again (src/nc-sales-tax.js).
+    for (const { rec } of await allKeys()) if (rec && want.has(rec.keyId)) out.set(rec.keyId, rec.billing ? { ...rec.billing, ...(rec.taxAtSale === true ? { taxAtSale: true } : {}) } : null);
     return out;
   }
   // ---- the balance page (signed in by email, src/credits-account.js) --------

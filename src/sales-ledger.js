@@ -239,7 +239,9 @@ for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUM
 for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN credits_key TEXT"); } catch { /* exists */ } }
 /** A credits key id safe to store (12 lower-case hex), else null. */
 export const cleanCreditsKey = (v) => (typeof v === "string" && /^[0-9a-f]{12}$/.test(v) ? v : null);
-const TAX_STATUSES = new Set(["consumer", "consumer-unverified", "reverse-charge"]);
+// "collected": the tax was computed and collected at sale (Stripe Tax, a
+// credits key bought while CREDITS_PERSONAL_ALL is on), so no report taxes the row again.
+const TAX_STATUSES = new Set(["consumer", "consumer-unverified", "reverse-charge", "collected"]);
 /** A tax status safe to store, else null. */
 export const cleanTaxStatus = (v) => (typeof v === "string" && TAX_STATUSES.has(v) ? v : null);
 const ASSET_RE = /^[A-Za-z0-9:_\-]{1,128}$/;

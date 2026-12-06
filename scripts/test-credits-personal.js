@@ -1,4 +1,6 @@
-// Personal-use credits for US buyers (CREDITS_PERSONAL_US, off by default):
+// Personal-use credits for US buyers (CREDITS_PERSONAL_US, off by default),
+// and everywhere outside sanctioned regions (CREDITS_PERSONAL_ALL, off by
+// default, taxed by Stripe Tax at checkout):
 // who is offered it, what the buyer reads before paying, a purchase billed
 // outside the US refunded with the reason, the use kept on the key, and the
 // Gemini models such a balance reaches only through Google Cloud. Each rule has
@@ -14,15 +16,17 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripTags } from "./lib/html-text.js";
+import { createHash } from "node:crypto";
 
 const TMP = mkdtempSync(join(tmpdir(), "credits-personal-"));
 process.on("exit", () => rmSync(TMP, { recursive: true, force: true }));
 Object.assign(process.env, { OPENROUTER_API_KEY: "test-key", TYPESAFE_API_KEY: "test-key", RESEND_API_KEY: "test-mail", EMAIL_FROM: "a@x.com", EMAIL_STATUS_FILE: join(TMP, "mail.json"), SALES_LEDGER_DB: join(TMP, "sales.db"), CREDITS_SALES: "on" });
-delete process.env.CREDITS_PERSONAL_US; delete process.env.ZEPTOMAIL_TOKEN;
+delete process.env.CREDITS_PERSONAL_US; delete process.env.CREDITS_PERSONAL_ALL; delete process.env.ZEPTOMAIL_TOKEN;
 
 costsOrStandIn("test-credits-personal");
 const { createCredits, CREDIT_PACKS, buyerUseOf } = await import("../src/credits.js");
-const { personalUseOffered, PERSONAL_USE_NOTE, BUSINESS_USE } = await import("../src/credits-sales.js");
+const { personalUseOffered, PERSONAL_USE_NOTE, PERSONAL_ALL_NOTE, BUSINESS_USE } = await import("../src/credits-sales.js");
+const { REPORT_TAX_CODE } = await import("../src/checkout-tax.js");
 const { creditsPage } = await import("../src/credits-page.js");
 const { termsPage } = await import("../src/terms.js");
 const { privacyPage } = await import("../src/privacy.js");
@@ -53,14 +57,19 @@ globalThis.fetch = async (url, init) => {
 
 // ---- Stripe, stubbed -----------------------------------------------------------
 const creates = [], refunds = [], sessions = {}, cards = {};
-const paid = (id, { country = "US", use = "business", meta = {}, email = `${id}@x.com`, card = "US" } = {}) => {
+const paid = (id, { country = "US", use = "business", meta = {}, email = `${id}@x.com`, card = "US", address = null, extra = {} } = {}) => {
   cards[`pi_${id}`] = card;
-  sessions[id] = { id, mode: "payment", payment_status: "paid", payment_intent: `pi_${id}`, customer_details: { email, address: { country, state: "NY", postal_code: "10001" } }, custom_fields: use ? [{ key: "use", dropdown: { value: use } }, { key: "terms", dropdown: { value: "agreed" } }] : [], metadata: { credits_pack: PACK, terms: "t", ...meta } };
+  sessions[id] = { id, mode: "payment", payment_status: "paid", payment_intent: `pi_${id}`, ...extra, customer_details: { email, address: address || { country, state: "NY", postal_code: "10001" } }, custom_fields: use ? [{ key: "use", dropdown: { value: use } }, { key: "terms", dropdown: { value: "agreed" } }] : [], metadata: { credits_pack: PACK, terms: "t", ...meta } };
   return id;
 };
 const stripe = {
   checkout: { sessions: { create: async (a) => { creates.push(a); return { id: "cs_new", url: "https://checkout.stripe.com/c/x" }; }, retrieve: async (id) => sessions[id] } },
-  paymentIntents: { retrieve: async (pi) => { if (cards[pi] === "down") throw new Error("read down"); return { id: pi, latest_charge: { amount: CENTS, amount_refunded: 0, payment_method_details: { card: { fingerprint: `fp_${pi}`, country: cards[pi] } } } }; } },
+  paymentIntents: { retrieve: async (pi) => {
+    if (cards[pi] === "down") throw new Error("read down");
+    // A stablecoin payment: no card, the paying wallet in its place.
+    if (cards[pi] === "crypto") return { id: pi, latest_charge: { amount: CENTS, amount_refunded: 0, payment_method_details: { type: "crypto", crypto: { buyer_address: `0x${createHash("sha256").update(pi).digest("hex").slice(0, 40)}`, network: "base", token_currency: "usdc" } } } };
+    return { id: pi, latest_charge: { amount: CENTS, amount_refunded: 0, payment_method_details: { card: { fingerprint: `fp_${pi}`, country: cards[pi] } } } };
+  } },
   refunds: { create: async (a) => { refunds.push(a); return { id: "re_1", status: "succeeded" }; } },
 };
 const loads = [];
@@ -77,7 +86,7 @@ for (const c of [null, "CA", "PR", "DE"]) same(await checkout(c), off, `switch o
 const on = await checkout("US");
 same(usesOf(on), ["Business or builder use", "Personal use (US only)"], "switch on, buyer in the US: both uses are offered");
 const said = on.custom_text.submit.message;
-ok(/18 or older/.test(said) && said.includes("AI answers can be wrong. Check important ones.") && /in the US, with a card issued there/.test(said) && /issued elsewhere, is refunded in full/.test(said) && /By paying you agree to the Terms of Service/.test(said), "before paying the buyer reads the age, AI and US-billing sentences beside the terms agreement");
+ok(/18 or older/.test(said) && said.includes("AI answers can be wrong. Check important ones.") && /18 or older and in the US\./.test(said) && /issued elsewhere, is refunded in full/.test(said) && /By paying you agree to the Terms of Service/.test(said), "before paying the buyer reads the age, AI and US-billing sentences beside the terms agreement");
 ok(said.length <= 1200 && on.line_items[0].price_data.product_data.description.length <= 1500, `the checkout text fits Stripe's 1,200 characters (${said.length})`);
 process.env.CREDITS_SALES = "off";
 ok(!personalUseOffered("US"), "personal use is never offered while credits are not on sale");
@@ -247,7 +256,7 @@ const [cOn, tOn, pOn] = pages();
 personal(false);
 const [cOff, tOff, pOff] = pages();
 ok(cOn.includes(PERSONAL_USE_NOTE) && cOn.includes(`${BUSINESS_USE}, or for personal use in the US`), "/credits says who may buy for personal use");
-ok(/For 30 days after a personal-use purchase you can ask for a full refund of the unused balance to the card that paid/.test(tOn) && /buyers in the United States, with a card issued there, who are 18 or older/.test(tOn) && !/by check/.test(tOn), "/terms states the refund to the card that paid, the US card and the age");
+ok(/For 30 days after a personal-use purchase you can ask for a full refund of the unused balance to the payment method that paid/.test(tOn) && /buyers in the United States who are 18 or older/.test(tOn) && /started from outside the United States, or paid with a card issued elsewhere/.test(tOn) && !/by check/.test(tOn), "/terms states the refund to the payment method that paid, the US buyer, the card rule and the age");
 ok(/use \(business or personal\) and terms questions/.test(pOn), "/privacy says which answer is kept");
 ok(![cOff, tOff].some((t) => /personal use|personal-use/i.test(t)) && /business-use and terms questions/.test(pOff), "control: none of it is there with the switch off");
 // The refund the terms state, from the code that makes it.
@@ -264,6 +273,109 @@ sale({ slug: "whois", priceUsd: 0.02, rail: "credits" });
 sale({ slug: "whois", priceUsd: 0.02, rail: "credits", buyerCountry: "DE", buyerRegion: "DE-BY" });
 await new Promise((res) => setTimeout(res, 200));
 same(sl.creditsSalesByState().map((x) => ({ ...x })), [{ year: String(new Date().getUTCFullYear()), state: "NY", packs: 1, packsUsd: 5, calls: 2, callsUsd: 0.03 }], "credits sales are counted by US state and year, packs and calls apart");
+
+// ---- US only: the location at checkout start, and payments with no card ------------
+// A checkout that offers personal use keeps the CDN country it was started
+// from; a US buyer is a US billing address AND a US start, with the card's
+// issuing country an extra signal only when a card paid.
+personal(true);
+{
+  const co = await checkout("US");
+  ok(co.metadata.credits_where === "US", "a checkout that offers personal use keeps the country it was started from");
+  ok((await checkout("CA")).metadata.credits_where === undefined, "control: one that offers business use only keeps nothing new");
+  const at = (id, o) => paid(id, { use: "personal", ...o, meta: { credits_where: "US", ...(o.meta || {}) } });
+  refunds.length = 0;
+  const S = await cr.claim(at("cs_sc_us", { card: "crypto" }));
+  ok(S.status === "minted" && cr.balance(S.key).use === "personal", `a stablecoin purchase billed in the US and started from the US issues a personal key (${S.status} ${S.reason || ""})`);
+  const SZ = await cr.claim(at("cs_sc_zero", { card: "crypto", extra: { amount_total: 0, amount_subtotal: CENTS, total_details: { amount_discount: CENTS } } }));
+  ok(SZ.status !== "not_completed", `...and so does one a promotion code paid in full, which carries no card either (${SZ.status})`);
+  const SW = await cr.claim(at("cs_sc_where", { card: "crypto", meta: { credits_where: "CA" } }));
+  ok(SW.reason === "personal_us_only" && SW.refunded && !SW.key, "a stablecoin purchase started from outside the US is refunded and issues nothing");
+  const SB = await cr.claim(at("cs_sc_bill", { card: "crypto", country: "CA" }));
+  ok(SB.reason === "personal_us_only" && SB.refunded, "...and so is one billed outside the US");
+  const SN = await cr.claim(at("cs_sc_none", { card: "crypto", meta: { credits_where: "none" } }));
+  ok(SN.reason === "personal_us_only", "...and one whose start had no proven country");
+  const K = await cr.claim(at("cs_card_us", {}));
+  ok(K.status === "minted", "control: a US card, billed and started in the US, issues the key");
+  const KG = await cr.claim(at("cs_card_gb", { card: "GB" }));
+  ok(KG.reason === "personal_us_only" && KG.refunded && !KG.key, "a card issued outside the US is still refused while CREDITS_PERSONAL_ALL is off");
+  const L = await cr.claim(paid("cs_sc_legacy", { use: "personal", card: "crypto" }));
+  ok(L.reason === "personal_us_only", "control: a checkout made before the start country was kept is held to the card rule it was sold under");
+  const LB = await cr.claim(paid("cs_sc_biz", { card: "crypto", country: "CA" }));
+  ok(LB.status === "minted", "control: a business stablecoin purchase billed anywhere issues its key, as before");
+  // Top-ups keep the start country too.
+  const tco = await topup(S.keyId, "cs_sc_us@x.com", "US");
+  ok(tco.metadata?.credits_where === "US", "a personal top-up checkout keeps the country it was started from");
+  const TS = await cr.claim(paid("cs_sc_top", { card: "crypto", email: "cs_sc_us@x.com", meta: { credits_topup: S.keyId, credits_account: "cs_sc_us@x.com", credits_where: "US" } }));
+  ok(TS.status === "topped_up", `a personal top-up paid in stablecoins from the US lands (${TS.status} ${TS.reason || ""})`);
+  const TW = await cr.claim(paid("cs_sc_top2", { card: "crypto", email: "cs_sc_us@x.com", meta: { credits_topup: S.keyId, credits_account: "cs_sc_us@x.com", credits_where: "DE" } }));
+  ok(TW.reason === "personal_us_only" && TW.refunded, "...and one started from outside the US is refunded");
+}
+
+// ---- everywhere: CREDITS_PERSONAL_ALL -------------------------------------------------
+{
+  const all = (on) => { if (on) process.env.CREDITS_PERSONAL_ALL = "on"; else delete process.env.CREDITS_PERSONAL_ALL; };
+  personal(false); all(true);
+  same(await checkout("US"), off, "CREDITS_PERSONAL_ALL alone changes nothing: the checkout is the one made with both off");
+  personal(true); all(false);
+  const usOnly = await checkout("US");
+  ok(usOnly.billing_address_collection === "required" && usOnly.automatic_tax === undefined && usOnly.line_items[0].price_data.product_data.tax_code === "txcd_00000000" && usOnly.line_items[0].price_data.tax_behavior === undefined, "control: US only, the checkout takes the full address and adds no tax at sale");
+  all(true);
+  const de = await checkout("DE");
+  same(usesOf(de), ["Business or builder use", "Personal use"], "everywhere: a buyer in Germany is offered both uses");
+  ok(de.automatic_tax?.enabled === true && de.line_items[0].price_data.tax_behavior === "inclusive" && de.line_items[0].price_data.product_data.tax_code === REPORT_TAX_CODE, "...with Stripe Tax computing the tax inside the price");
+  ok(de.billing_address_collection === "auto", "...and the checkout collecting the least location the tax needs");
+  ok(de.metadata.credits_where === "DE" && /sales tax, VAT or GST/.test(de.custom_text.submit.message) && de.custom_text.submit.message.includes(PERSONAL_ALL_NOTE) && !/North Carolina/.test(de.custom_text.submit.message) && de.custom_text.submit.message.length <= 1200, "...and saying so before payment");
+  ok((await checkout(null)).metadata.credits_where === "none", "a buyer with no proven country is offered personal use too");
+  const ir = await checkout("IR");
+  same(usesOf(ir), ["Business or builder use"], "a buyer the CDN places in a sanctioned region is not offered personal use");
+  const at = (id, o) => paid(id, { use: "personal", ...o, meta: { credits_where: o.where || "DE", ...(o.meta || {}) } });
+  const loadsBefore = loads.length;
+  const A = await cr.claim(at("cs_all_de", { country: "DE", card: "DE", address: { country: "DE", postal_code: "10115" }, extra: { automatic_tax: { enabled: true, status: "complete" }, total_details: { amount_tax: 80 } } }));
+  ok(A.status === "minted" && cr.balance(A.key).use === "personal", `a personal purchase billed in Germany with a German card issues a personal key (${A.status} ${A.reason || ""})`);
+  ok(loads[loads.length - 1]?.taxStatus === "collected" && loads.length === loadsBefore + 1, "...booked as taxed at sale");
+  const AC = await cr.claim(at("cs_all_sc", { country: "BR", card: "crypto", where: "BR", address: { country: "BR" } }));
+  ok(AC.status === "minted", "a stablecoin purchase billed in Brazil issues its key");
+  ok(loads[loads.length - 1]?.taxStatus === null, "control: a sale Stripe computed no tax on is not booked as taxed");
+  const AR = await cr.claim(at("cs_all_ir", { country: "IR", card: "crypto", where: "DE" }));
+  ok(AR.status === "not_completed" && AR.reason === "personal_region" && AR.refunded && !AR.key && /sanctions/.test(AR.error), "a personal purchase billed in a sanctioned region is refunded and says why");
+  const AW = await cr.claim(at("cs_all_kp", { country: "US", card: "crypto", where: "KP" }));
+  ok(AW.reason === "personal_region" && AW.refunded, "...and so is one started from a sanctioned region");
+  ok((await cr.claim("cs_all_ir")).reason === "personal_region", "...and a second claim answers the same");
+  const AB = await cr.claim(paid("cs_all_biz", { country: "DE", card: "DE" }));
+  ok(AB.status === "minted", "control: a business purchase billed in Germany issues its key");
+  // The location the least collection leaves: a US ZIP with no state.
+  const NC = await cr.claim(at("cs_all_nc", { card: "crypto", where: "US", address: { country: "US", postal_code: "27601" } }));
+  const NY = await cr.claim(at("cs_all_ny", { card: "crypto", where: "US", address: { country: "US", postal_code: "10001" } }));
+  const bill = await cr.billingByKeyId([NC.keyId, NY.keyId, A.keyId]);
+  ok(bill.get(NC.keyId)?.state === "NC" && bill.get(NY.keyId)?.state === null, "a US billing ZIP with no state reads North Carolina only for 27xxx and 28xxx");
+  ok(bill.get(A.keyId)?.taxAtSale === true && bill.get(NC.keyId)?.taxAtSale === undefined, "a balance taxed at sale says so to the tax report; one that was not, does not");
+  // A top-up with no tax at sale ends the taxed-at-sale state (counted at use again).
+  const AT = await cr.claim(paid("cs_all_top", { card: "DE", country: "DE", email: "cs_all_de@x.com", meta: { credits_topup: A.keyId, credits_account: "cs_all_de@x.com", credits_where: "DE" } }));
+  ok(AT.status === "topped_up" && (await cr.billingByKeyId([A.keyId])).get(A.keyId)?.taxAtSale === undefined, "a top-up with no tax at sale returns the balance's calls to the tax counted at use");
+  // The reports never count tax collected at sale again.
+  const { vatReport } = await import("../src/vat-report.js");
+  const { ncTaxReport } = await import("../src/nc-sales-tax.js");
+  const { cleanTaxStatus } = await import("../src/sales-ledger.js");
+  ok(cleanTaxStatus("collected") === "collected", "the ledger keeps the taxed-at-sale status");
+  const ts = Date.UTC(2027, 0, 5);
+  const vat = vatReport([{ ts, priceUsd: 1, rail: "credits", buyerCountry: "DE", taxStatus: "collected" }, { ts, priceUsd: 2, rail: "credits", buyerCountry: "DE", taxStatus: "consumer" }]);
+  ok(vat.quarters["2027-Q1"]?.eu.DE?.credits.grossUsd === 2, "the VAT report leaves out calls whose tax was collected at sale, and counts the rest");
+  const nc = await ncTaxReport([{ ts, slug: "tts", priceUsd: 1, rail: "credits", creditsKey: "k1" }, { ts, slug: "tts", priceUsd: 2, rail: "credits", creditsKey: "k2" }], { billingForKey: (id) => ({ country: "US", state: "NC", postal: "27601", ...(id === "k1" ? { taxAtSale: true } : {}) }), billingForPayment: async () => null });
+  ok(nc.months["2027-01"]?.grossReceiptsUsd === 2, "the North Carolina report leaves out calls from a balance taxed at sale, and counts the rest");
+  // Top-ups: offered from anywhere but a sanctioned region.
+  ok((await topup(A.keyId, "cs_all_de@x.com", "FR")).metadata?.credits_where === "FR", "a personal balance is topped up from anywhere");
+  ok((await topup(A.keyId, "cs_all_de@x.com", "IR")).statusCode === 400, "...but not from a sanctioned region, before any payment");
+  // The pages.
+  const [cAll, tAll, pAll] = pages();
+  ok(cAll.includes(PERSONAL_ALL_NOTE) && cAll.includes(`${BUSINESS_USE}, or for personal use`) && !cAll.includes("personal use in the US"), "/credits offers personal use everywhere");
+  ok(/sold to buyers who are 18 or older, outside the regions under comprehensive U\.S\. sanctions/.test(tAll) && /sales tax, VAT or GST that applies where you are billed computed at checkout/.test(tAll), "/terms states who may buy and how the tax is charged");
+  ok(/postal code and state/.test(pAll) && /evidence of where you are for tax/.test(pAll), "/privacy says what location is kept and why");
+  all(false);
+  const [, tUs, pUs] = pages();
+  ok(!/VAT or GST/.test(tUs) && !/evidence of where you are/.test(pUs) && /when a card pays, the country that issued it/.test(pUs), "control: US only, the pages read as before");
+  personal(false);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
