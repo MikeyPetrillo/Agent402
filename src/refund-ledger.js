@@ -57,7 +57,7 @@ import { retryingLoad } from "./store-retry.js";
 import { registerSqliteStore } from "./memory-stores.js";
 import { enableWal } from "./sqlite-wal.js";
 import { dormancyStart, forgetUnclaimedReportWord } from "./refund-dormancy.js";
-import { LARGE_CRAWL_UNREAD, CRAWL_LARGE_SLUG } from "./tools/crawl-large-price.js";
+import { LARGE_CRAWL_UNREAD, CRAWL_LARGE_SLUG, CRAWL_REMAINDER_SUFFIX, crawlRemainderBaseOf } from "./tools/crawl-large-price.js";
 
 const HAS_DATA_DIR = existsSync("/data");
 const DATA_DIR = process.env.REFUND_DB_DIR || dataRoot();
@@ -404,6 +404,14 @@ async function replayDeadLetters() {
     landed = await deadLetter.drain(async (e) => {
       const v = e.payload;
       const isDebt = e.kind === "refund" && v?.evidence;
+      // A large-crawl debt lands by the live path's own rule (one row a
+      // settlement: insert, else raise, else the remainder), never a bare insert.
+      if (isDebt && v.slug === CRAWL_LARGE_SLUG) {
+        let landedCrawl;
+        try { landedCrawl = await landCrawlDebtPg(v); writer.answered(); }
+        catch (err) { if (isRowError(err)) { warnOnce("dead-letter row", err); return "keep"; } writer.failed(err); throw err; }
+        return landedCrawl ? "landed" : "drop";
+      }
       const isChange = e.kind === "refund-change" && OWED_CHANGES[v?.op] && Array.isArray(v.params) && v.params[0];
       if (!isDebt && !isChange) return "drop";
       let r;
@@ -685,16 +693,7 @@ function recordOwed({ slug, network, payer, priceUsd, tx, httpStatus, synthetic,
     const crawl = row.slug === CRAWL_LARGE_SLUG;
     if (crawl && !(row.note || "").startsWith(`${LARGE_CRAWL_UNREAD}: `)) row.note = `${LARGE_CRAWL_UNREAD}: undelivered (HTTP ${row.httpStatus ?? "?"})${row.note ? `; ${row.note}` : ""}`.slice(0, 200);
     if (USE_PG) {
-      if (crawl) {
-        return writer.write("record", async () => {
-          const r = await insertOwedPg(row);
-          if (r.rows[0]) return applyOrRefresh(r, "evidence = $1", [row.evidence]);
-          const up = await runOwedChange("raise", [row.evidence, row.priceUsd, row.httpStatus, row.note]);
-          if (up.rows[0]) return applyOrRefresh(up, "evidence = $1", [row.evidence]);
-          await refreshWhere("evidence = $1", [row.evidence]).catch(() => {});
-          return crawlDifferenceRow(row);
-        }, { kind: "refund", payload: row, onError: failed });
-      }
+      if (crawl) return writer.write("record", () => landCrawlDebtPg(row), { kind: "refund", payload: row, onError: failed });
       // On local disk BEFORE it is queued, removed once it lands: a debt that
       // is refused, times out, or whose process is killed first is replayed
       // insert-if-absent by evidence, so it is never dropped.
@@ -714,6 +713,16 @@ function recordOwed({ slug, network, payer, priceUsd, tx, httpStatus, synthetic,
   }
 }
 
+// A large-crawl debt in database mode, live or replayed from the dead-letter:
+// insert, else raise the owed row, else the remainder. True when it changed the books.
+async function landCrawlDebtPg(row) {
+  const r = await insertOwedPg(row);
+  if (r.rows[0]) return applyOrRefresh(r, "evidence = $1", [row.evidence]);
+  const up = await runOwedChange("raise", [row.evidence, row.priceUsd, row.httpStatus, row.note]);
+  if (up.rows[0]) return applyOrRefresh(up, "evidence = $1", [row.evidence]);
+  await refreshWhere("evidence = $1", [row.evidence]).catch(() => {});
+  return crawlDifferenceRow(row);
+}
 // The large crawl's row for this transaction could not be raised because it is
 // no longer owed (a refund run already claimed or paid it): the rest of the
 // larger debt, and only the rest, is booked once under a key derived from the
@@ -724,7 +733,7 @@ function crawlDifferenceRow(row) {
   if (!prior || !["sending", "paid", "remitted"].includes(prior.status)) return false;
   const rest = Math.round((row.priceUsd - (Number(prior.priceUsd) || 0)) * 1e6) / 1e6;
   if (!(rest >= 0.000001)) return false;
-  const diff = { ...row, evidence: `${row.evidence}#undelivered`, priceUsd: rest };
+  const diff = { ...row, evidence: `${row.evidence}${CRAWL_REMAINDER_SUFFIX}`, priceUsd: rest };
   if (USE_PG) return insertOwedPg(diff).then((r) => applyOrRefresh(r, "evidence = $1", [diff.evidence]));
   return insertOwed.run(diff).changes > 0;
 }
@@ -930,6 +939,14 @@ export async function refundRowFresh(id) {
 /** The row recorded under this evidence (a settle tx or push hash), or null.
  *  Database mode: from the mirror (this process's landed writes, plus other
  *  containers' writes as of the last refresh). */
+/** A crawl remainder row's base settlement row status ("paid", "owed", ...), or
+ *  null for any other row or a base not on the books. refund-run pays a
+ *  remainder only after its base is paid. */
+export function crawlRemainderBaseStatus(row) {
+  const base = crawlRemainderBaseOf(row);
+  if (!base) return null;
+  try { return selectByEvidence.get(evidenceKey(base))?.status || null; } catch { return null; }
+}
 export function refundByEvidence(evidence) {
   try { return (typeof evidence === "string" && evidence.trim() && selectByEvidence.get(evidenceKey(evidence))) || null; } catch { return null; }
 }
