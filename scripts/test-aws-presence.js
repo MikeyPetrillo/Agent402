@@ -86,7 +86,7 @@ const MARKS = {
   home: (s) => s.home.text.includes('id="hm-pay-aws"') && s.home.text.includes(GUIDE),
   howToPay: (s) => s.howToPay.text.includes('<section id="aws"') && s.howToPay.text.includes(GUIDE) && s.howToPay.text.includes(`href="${LISTING}"`) && s.howToPay.text.includes('href="#aws"'),
   pricing: (s) => s.pricing.text.includes('id="pricing-aws"') && s.pricing.text.includes(GUIDE),
-  integrations: (s) => s.integrations.text.includes(GUIDE),
+  integrations: (s) => /<div class="ml-adapter-row"[^>]*><div[^>]*><a href="\/aws\/start"/.test(s.integrations.text),
   agentcore: (s) => s.agentcore.text.includes('id="aws-bill"'),
   docsMenu: (s) => /<a href="\/aws\/start" class="mlnav-row"><span style="font-weight:700;">AWS Marketplace<\/span>/.test(s.pricing.text),
   llms: (s) => /\*\*Pay on your AWS bill\.\*\* .*\/aws\/start\./.test(s.llms.text),

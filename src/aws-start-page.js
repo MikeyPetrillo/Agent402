@@ -136,7 +136,7 @@ ${listingUrl ? `<div class="aw-actions"><a class="btn btn-primary" id="aws-listi
 
 <h2 id="setup">Set up</h2>
 <ol>
-  <li><b>Subscribe.</b> ${listingUrl ? `Open the <a href="${esc(listingUrl)}" rel="noopener">Agent402 listing in AWS Marketplace</a>` : "Open the Agent402 listing in AWS Marketplace"}, choose to buy, and accept the offer. There is no upfront fee: each call is priced on its own, in US dollars.</li>
+  <li><b>Subscribe.</b> ${listingUrl ? `Open the <a href="${esc(listingUrl)}" rel="noopener">Agent402 listing in AWS Marketplace</a>` : "Open the Agent402 listing in AWS Marketplace"} and subscribe.</li>
   <li><b>Connect payments.</b> In Amazon Bedrock AgentCore Payments, give your agent a payment connection that uses the AWS Billing connector, and set the most its payment session may spend (<a href="${AWS_PAYMENTS_DOC}" rel="noopener">AgentCore Payments documentation</a>).</li>
   <li><b>Call a tool.</b> Your agent sends its request to <code>${esc(endpoint)}/&lt;tool&gt;</code>. The first answer is <code>402 Payment Required</code> with one x402 offer: scheme <code>exact</code> on network <code>${esc(AWS_NETWORK)}</code>, priced in US dollars, with a quote we sign (its keys are at the JWKS address below).</li>
   <li><b>Get the answer.</b> AgentCore Payments pays the offer and your agent sends the same request again with the payment. The answer is the tool's JSON.</li>
@@ -145,7 +145,7 @@ ${request ? `<h3 id="first-call">A first call</h3>\n<p>The first tool in the lis
 
 <h2 id="billing">Billing</h2>
 <ul>
-  <li>Each call is charged at the price listed below for its tool, in US dollars, when AgentCore Payments pays the offer. There is no subscription fee and no minimum.</li>
+  <li>Each call is charged at the price listed below for its tool, in US dollars, when AgentCore Payments pays the offer.</li>
   <li>The charges appear on your AWS invoice through AWS Marketplace, beside your other AWS charges.</li>
   <li>One payment buys one answer from one tool, and covers further attempts when a call ends without one (see <a href="#refunds">failed calls and refunds</a>).</li>
 </ul>
