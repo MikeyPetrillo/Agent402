@@ -18,15 +18,17 @@
 # and every SHA is shape-checked before it is used, so an API hiccup cannot
 # turn into a merge of "null".
 #
-#   scripts/merge-on-green.sh <pr-number> [branch] [--no-strix]
+#   scripts/merge-on-green.sh <pr-number> [branch] [--no-strix] [--no-tripwire]
 #
-# After CI is green it also waits for Strix's security review of the head SHA
-# (see "Strix" below); --no-strix is the owner's explicit override.
+# After CI is green it requires a clean Tripwire block posted for the head SHA
+# (see "Tripwire" below; --no-tripwire is the owner's explicit override) and
+# waits for Strix's security review of the head SHA (see "Strix" below;
+# --no-strix is the owner's explicit override).
 #
 # Needs gh (authenticated) and jq. Exits non-zero, merging nothing, on any doubt.
 set -euo pipefail
-NO_STRIX=0; ARGS=()
-for a in "$@"; do case "$a" in --no-strix) NO_STRIX=1 ;; *) ARGS+=("$a") ;; esac; done
+NO_STRIX=0; NO_TRIPWIRE=0; ARGS=()
+for a in "$@"; do case "$a" in --no-strix) NO_STRIX=1 ;; --no-tripwire) NO_TRIPWIRE=1 ;; *) ARGS+=("$a") ;; esac; done
 set -- ${ARGS[@]+"${ARGS[@]}"}
 PR="${1:?pr number}"
 BRANCH="${2:-claude/sweet-brown-i99jl3}"
@@ -150,6 +152,36 @@ echo "every ruleset-required check is green on PR $PR"
 # its review and the wait refuses. Readiness does not move the head; the merge
 # below stays pinned to the tested SHA.
 gh pr ready "$PR" >/dev/null 2>&1 || true
+
+# TRIPWIRE. Tripwire (.claude/agents/tripwire-reviewer.md) is our local,
+# read-only reviewer; it runs on the final head before the PR is merged, and the
+# batch operator posts only the counts part of its summary block (BEGIN, Head,
+# Tripwire, END; never the findings list) as a PR comment. Require that block
+# for THIS SHA: only a comment from the repository's owner, a member or a
+# collaborator counts, the newest block for the SHA decides, and it must parse
+# exactly and read 0 everywhere (scripts/lib/tripwire-verdict.js). The block is
+# posted before this script runs, so there is no wait: a failed read, a
+# malformed block, a block for another SHA or none at all refuses here.
+if [ "$NO_TRIPWIRE" = "1" ]; then
+  echo "################################################################"
+  echo "## --no-tripwire: the OWNER chose to merge PR #$PR WITHOUT a"
+  echo "## Tripwire verdict on $SHA. Nothing below checked it."
+  echo "################################################################"
+else
+  TW_RAW=$(gh api "repos/{owner}/{repo}/issues/$PR/comments" --paginate 2>/dev/null) || TW_RAW=""
+  TW_LIST=$(printf '%s' "$TW_RAW" | jq -s -c -e 'if length > 0 and all(.[]; type == "array") then [.[][]] else error("not a list") end' 2>/dev/null) || TW_LIST=""
+  if [ -z "$TW_LIST" ]; then
+    echo "TRIPWIRE: the PR's comments could not be read, so Tripwire's verdict on $SHA cannot be checked - not merging"
+    exit 1
+  fi
+  if ! TW_OUT=$(printf '%s' "$TW_LIST" | node "$(dirname "$0")/lib/tripwire-verdict.js" "$SHA"); then
+    echo "${TW_OUT:-TRIPWIRE: the verdict could not be read} - not merging."
+    echo "Run Tripwire on $SHA, fix what it proves, and post its counts block (never the findings) as a PR comment;"
+    echo "or merge without it on purpose: scripts/merge-on-green.sh $PR --no-tripwire"
+    exit 1
+  fi
+  echo "$TW_OUT"
+fi
 
 # STRIX. Strix posts its security review as the GitHub user strix-security[bot]
 # and publishes no check run, so no required check can hold a merge for it.

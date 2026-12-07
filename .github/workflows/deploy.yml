@@ -2143,7 +2143,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (169 scripts, one process each)
+      - name: Offline suites (170 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -3241,6 +3241,9 @@ jobs:
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
       - name: Exercise tools against live sites
         run: |
+          # Downloaded images go to a folder of their own, never the checkout
+          # (RUNNER_TEMP on a runner; the system temp folder in a local run).
+          OUT="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/smoke-XXXXXX")"
           echo "=== extract: BBC News article ==="
           curl -s -X POST localhost:3000/api/extract -H 'Content-Type: application/json' \
             -d '{"url":"https://www.bbc.com/news"}' | jq '{title, siteName, wordCount, sample: (.markdown | .[0:400])}'
@@ -3260,8 +3263,8 @@ jobs:
           curl -s -X POST localhost:3000/api/render -H 'Content-Type: application/json' \
             -d '{"url":"https://react.dev"}' | jq '{title, wordCount, rendered, sample: (.markdown | .[0:300])}'
           echo "=== screenshot: example.com ==="
-          curl -s 'localhost:3000/api/screenshot?url=https://example.com' -o shot.png
-          file shot.png && ls -la shot.png
+          curl -s 'localhost:3000/api/screenshot?url=https://example.com' -o "$OUT/shot.png"
+          file "$OUT/shot.png" && ls -la "$OUT/shot.png"
           echo "=== pdf: arXiv 'Attention Is All You Need' ==="
           curl -s -X POST localhost:3000/api/pdf -H 'Content-Type: application/json' \
             -d '{"url":"https://arxiv.org/pdf/1706.03762"}' | jq 'if .error then . else {pages, wordCount, sample: (.text | .[0:150])} end'
@@ -3281,12 +3284,12 @@ jobs:
           curl -s -X POST localhost:3000/api/cron-next -H 'Content-Type: application/json' -d '{"expr":"0 9 * * 1-5","count":2}' | jq -c .
           curl -s -X POST localhost:3000/api/email-validate -H 'Content-Type: application/json' -d '{"email":"test@gmail.com"}' | jq -c '{syntaxValid, deliverableDomain}'
           curl -s 'localhost:3000/api/uuid?version=7&count=2' | jq -c .
-          curl -s 'localhost:3000/api/qr?text=https://agent402.tools' -o qr.png && file qr.png
+          curl -s 'localhost:3000/api/qr?text=https://agent402.tools' -o "$OUT/qr.png" && file "$OUT/qr.png"
           echo "=== brand assets ==="
           curl -s localhost:3000/logo.svg | grep -q '<svg' && echo "logo.svg ✓"
-          curl -sL localhost:3000/logo.png -o logo.png && file logo.png | grep -q 'PNG image' && echo "logo.png ✓"
+          curl -sL localhost:3000/logo.png -o "$OUT/logo.png" && file "$OUT/logo.png" | grep -q 'PNG image' && echo "logo.png ✓"
           curl -s localhost:3000/card.svg | grep -q '<svg' && echo "card.svg ✓"
-          curl -sL localhost:3000/card.png -o card.png && file card.png | grep -q 'PNG image' && echo "card.png (1200x630 social card) ✓"
+          curl -sL localhost:3000/card.png -o "$OUT/card.png" && file "$OUT/card.png" | grep -q 'PNG image' && echo "card.png (1200x630 social card) ✓"
           echo "=== search: live web search (opt-in via BRAVE_LIVE_TEST=1) ==="
           # Every [test] run otherwise burns the Brave subscription with calls the
           # daily paid-canary (scripts/paid-canary.js) already covers post-deploy.

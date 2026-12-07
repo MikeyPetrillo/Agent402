@@ -99,8 +99,15 @@ const { longestBusyRun, startStallProfiler } = await import("../src/stall-profil
   }
   const dir = mkdtempSync(join(tmpdir(), "a402-persist-"));
   const file = join(dir, "x402-index-cache.json");
-  let worst = 0, last = performance.now();
-  const iv = setInterval(() => { const now = performance.now(); worst = Math.max(worst, now - last); last = now; }, 1);
+  // The longest stretch between event-loop turns, in this thread's CPU time
+  // rather than wall time: a loaded host preempts the process and stretches
+  // every wall-clock gap, but a block of work costs the same CPU however busy
+  // the machine is.
+  const cpuMs = typeof process.threadCpuUsage === "function"
+    ? () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; }
+    : () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
+  let worst = 0, last = cpuMs();
+  const iv = setInterval(() => { const now = cpuMs(); worst = Math.max(worst, now - last); last = now; }, 1);
   const done = await x.persistIndexCacheAsync(file);
   clearInterval(iv);
   ok(done === true, "persist wrote");
@@ -110,7 +117,18 @@ const { longestBusyRun, startStallProfiler } = await import("../src/stall-profil
   ok(legacy === JSON.stringify({ savedAt: parsed.savedAt, entries: parsed.entries }), "the legacy file is byte-identical to JSON.stringify({savedAt, entries})");
   const nd = readFileSync(join(dir, "x402-index-cache.ndjson"), "utf8").trim().split("\n");
   ok(nd.length === 401 && JSON.parse(nd[0]).origins === 400 && JSON.stringify(JSON.parse(nd[1])) === JSON.stringify(parsed.entries[0]), "the NDJSON twin has a header and one line per origin matching the legacy entries");
-  ok(worst < 100, `the writer yields between batches (worst event-loop gap ${worst.toFixed(0)} ms)`);
+  ok(worst < 100, `the writer never holds the loop for the whole persist (longest CPU stretch between turns ${worst.toFixed(0)} ms)`);
+  // The writer yields between batches: on a cache whose rebuild is several
+  // slices of work, it gives up the loop more than once, counted from the
+  // slices themselves (a count of turns, which a slow host only raises).
+  for (let i = 400; i < 4000; i++) {
+    const origin = `https://seller${i}.example`;
+    cache.set(origin, { manifest: { name: `s${i}` }, tools: Array.from({ length: 40 }, (_, k) => ({ seller: origin, route: `/t${k}`, slug: `t${k}`, name: `Tool ${k}`, description: "x".repeat(200), price: 0.01 })), fetchedAt: 1, error: null, history: [1] });
+  }
+  const yieldsBefore = x._persistSliceYieldsForTest();
+  const big = await x.persistIndexCacheAsync(join(mkdtempSync(join(tmpdir(), "a402-persist-")), "x402-index-cache.json"));
+  const yields = x._persistSliceYieldsForTest() - yieldsBefore;
+  ok(big === true && yields >= 2, `the writer yields between batches (${yields} turns given up over 4000 origins)`);
   cache.clear();
 }
 

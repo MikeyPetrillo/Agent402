@@ -19,7 +19,8 @@ The 402 lists the challenges in a fixed order: `tempo` (one per currency, USDC.e
 
 - `evm` is offered on every paid route.
 - `tempo` is offered on every paid route except the identity-bound ones (wallet-keyed memory, usage history, attestations, feedback), whose identity is the signed EIP-3009 payer, and the long-running ones (report products, video, the fast and pro image tiers, seller payability checks), which can outlive a Tempo credential.
-- `stripe` is offered on routes priced $0.50 or more. Identity-bound routes and the routes that buy from an outside seller (the route-execute tiers, `seller-payability`, `/api/decide/execute` and the flight routes) never offer it.
+- `stripe` is offered on routes priced $0.50 or more, with the exceptions in the next bullet.
+- Identity-bound routes and the routes that buy from an outside seller (the route-execute tiers, `seller-payability`, `/api/decide/execute` and the flight routes) never offer `stripe`, whatever their price.
 
 A client whose User-Agent starts with `python-httpx/` gets the x402 offer alone: its `402` carries the `PAYMENT-REQUIRED` header and the same body, with no `WWW-Authenticate: Payment` challenge, so it pays over x402. To be offered MPP from such a client, send `X-Payment-Offers: mpp` (or `all`) with the request, or an `Accept-Payment` header naming the MPP methods it pays with (for example `Accept-Payment: tempo/charge`); the `402` then carries the challenges above in the same order. The Python MPP SDK sends `Accept-Payment` on its own from version 0.11.0; earlier versions do not, so a `python-httpx` client on an older SDK sends `X-Payment-Offers: mpp`. A request that carries an MPP credential is always verified as usual.
 
