@@ -885,6 +885,8 @@ export const NETWORK_TOOLS2 = [
     route: "POST /api/tech-stack",
     name: "Tech stack detection",
     slug: "tech-stack",
+    // The CMS and the frontend a site is built with are what it detects.
+    aliases: ["cms", "frontend"],
     category: "network",
     price: "$0.001",
     description:

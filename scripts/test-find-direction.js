@@ -126,7 +126,9 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const PINNED = [
   ["extract", "extract"],
   ["convert miles to kilometers", "unit-convert"],
-  ["current time in a timezone", "timezone-convert"],
+  // The phrase "current time" names the clock (src/phrase-aliases.js, 2026-12-07),
+  // which renders the time in a zone too.
+  ["current time in a timezone", "time"],
   ["make a qr code for a url", "qr"],
   ["sha256 checksum", "checksum"],
   ["i would like to extract an article from the web", "extract"],
@@ -207,7 +209,8 @@ const PINNED = [
   ["generate uuid", "uuid"],
   ["spf check", "spf-check"],
   ["earthquakes", "earthquakes"],
-  ["pdf metadata", "pdf"],
+  // "pdf metadata" is the PDF inspector's phrase (2026-12-07).
+  ["pdf metadata", "pdf-info"],
   ["html to markdown", "html-to-markdown"],
   ["markdown to html", "markdown-to-html"],
   ["ocr image", "image-ocr"],

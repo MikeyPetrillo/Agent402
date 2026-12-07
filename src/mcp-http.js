@@ -65,8 +65,9 @@ import { paysThirdParty } from "./third-party-routes.js";
 import { callPriceLabel, quotedFields } from "./quoted-from.js";
 import { mppFlagshipRows, mppFlagshipOffersPhrase } from "./mpp-flagship.js";
 import { stripeEnabled } from "./mpp-stripe.js";
-import { findTools, findRelatedSellers, applyFrontDoorTerms } from "./find.js";
+import { findTools, findRelatedSellers, applyFrontDoorTerms, FIND_STOPWORDS } from "./find.js";
 import { applySynonyms } from "./find-synonyms.js";
+import { phraseAliasHits } from "./phrase-aliases.js";
 import { buildPlanSketch } from "./plan-sketch.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { boundAnswer, withAnswerBound, mcpMaxAnswerBytes } from "./mcp-answer-bound.js";
@@ -795,16 +796,30 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     // Read as /api/find reads a task (src/find.js): the first SEARCH_QUERY_MAX
     // characters, each term once, at most SEARCH_TERMS_MAX terms, so the
     // scoring pass (terms x tools) is bounded whatever the caller sends.
-    const { q, terms } = searchTermsOf(query);
+    const { q, terms: written } = searchTermsOf(query);
+    // A function word or a single letter ("a", "is", "the") is found inside
+    // nearly every slug and description, so it is not scored: the same words
+    // /api/find sets aside (src/find.js FIND_STOPWORDS). A query of nothing
+    // else keeps its words, so it still lists what they match.
+    const content = written.filter((t) => t.length > 1 && !FIND_STOPWORDS.has(t));
+    const terms = content.length ? content : written;
     applyFrontDoorTerms(terms, q);
     // The buyer's words the catalog names another way, as /api/find reads
     // them (src/find-synonyms.js): "readclean" reaches the article extractor.
     applySynonyms(terms);
+    // The names a tool also answers to, as /api/find and /api/route read
+    // them: a curated alias's words score like a tag, and a phrase alias
+    // (src/phrase-aliases.js) only where the query writes the phrase whole.
+    const phrases = phraseAliasHits(q);
     const scored = [];
     for (const { def, free } of tools.values()) {
       const slug = def.slug.toLowerCase();
       const tagSet = new Set((def.tags || []).map((tg) => String(tg).toLowerCase()));
-      const hay = `${def.name} ${withoutAttributions(def.description)} ${def.category} ${(def.tags || []).join(" ")}`.toLowerCase();
+      const aliases = Array.isArray(def.aliases) ? def.aliases.map((a) => String(a).toLowerCase()) : [];
+      for (const a of aliases) for (const w of a.split(/[-\s]+/)) if (w.length > 1 && !FIND_STOPWORDS.has(w)) tagSet.add(w);
+      const phraseWords = phrases?.get(def.slug);
+      if (phraseWords) for (const w of phraseWords) tagSet.add(w);
+      const hay = `${def.name} ${withoutAttributions(def.description)} ${def.category} ${(def.tags || []).join(" ")} ${aliases.join(" ")}`.toLowerCase();
       let score = 0;
       for (const term of terms) {
         if (slug === term) score += 10;

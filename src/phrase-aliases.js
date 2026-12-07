@@ -26,8 +26,10 @@
 // exactly as before: this list is a separate, opt-in table.
 //
 // Adding a phrase: two words or more, on a slug in the catalog, with a case
-// for it and for its neighbors in scripts/test-phrase-aliases.js. Bounded
-// work per query (the table is a few rows); no model, no network.
+// for it and for its neighbors in scripts/test-phrase-aliases.js (or, for the
+// corpus rows below, in the corpus). Bounded work per query (a query with no
+// phrase word is done in one pass; the table is about two hundred phrases);
+// no model, no network.
 import { splitTokens } from "./query-terms.js";
 
 export const PHRASE_ALIASES = Object.freeze({
@@ -48,12 +50,74 @@ export const PHRASE_ALIASES = Object.freeze({
   // name or as "market", "exchange" or "trading": a plain "holiday calendar"
   // reads as a country's public holidays (src/find-synonyms.js), and these
   // keep the venue's own.
-  "market-calendar": Object.freeze(["market-holiday-calendar", "exchange-holiday-calendar", "trading-holiday-calendar", "nyse-holiday-calendar", "lse-holiday-calendar", "xetra-holiday-calendar", "jpx-holiday-calendar", "hkex-holiday-calendar"]),
+  "market-calendar": Object.freeze(["market-holiday-calendar", "exchange-holiday-calendar", "trading-holiday-calendar", "nyse-holiday-calendar", "lse-holiday-calendar", "xetra-holiday-calendar", "jpx-holiday-calendar", "hkex-holiday-calendar",
+    // Whether a venue is open now, and its hours, is the same calendar's read.
+    "nyse-open", "market-open", "market-hours", "trading-hours", "exchange-open"]),
+  // The phrasings of the search-quality corpus (scripts/fixtures/find-quality-corpus.json,
+  // 2026-12-07) whose words each belong to other tools: the corpus is their cases,
+  // and every other case in it is their neighbors' control.
+  "unshorten-url": Object.freeze(["shortened-link", "shortened-url", "short-link", "expand-link", "bit-ly"]),
+  "page-speed": Object.freeze(["page-load", "load-time"]),
+  "search-images": Object.freeze(["find-images", "find-pictures", "find-photos"]),
+  "search-videos": Object.freeze(["video-search", "find-videos"]),
+  "multi-search": Object.freeze(["several-web-searches", "multiple-web-searches", "several-searches", "multiple-searches", "searches-once"]),
+  "whois": Object.freeze(["owns-domain", "domain-owner", "when-domain-registered"]),
+  "dns-lookup": Object.freeze(["resolve-domain", "domain-ip"]),
+  "asn-info": Object.freeze(["owns-ip", "ip-owner"]),
+  "cidr": Object.freeze(["subnet-calculator", "ip-calculator", "netmask-calculator"]),
+  "skill-fraud-signals": Object.freeze(["phishing-site", "phishing-domain", "scam-site", "scam-website"]),
+  "url-code": Object.freeze(["percent-decode", "percent-encode", "percent-encoding"]),
+  "jwt-decode": Object.freeze(["inside-jwt", "jwt-claims", "jwt-payload"]),
+  "totp": Object.freeze(["2fa-code", "otp-code", "authenticator-code"]),
+  "json-validate": Object.freeze(["against-schema", "schema-validation"]),
+  "json-query": Object.freeze(["json-by-path", "value-from-json", "json-path"]),
+  "docx-create": Object.freeze(["word-document", "word-doc", "word-file"]),
+  "csv-aggregate": Object.freeze(["summarize-columns", "csv-columns", "column-summary"]),
+  "openapi-security-summary": Object.freeze(["openapi-authentication", "openapi-auth"]),
+  "count": Object.freeze(["count-words", "many-words", "many-characters", "character-count", "count-characters"]),
+  "readability": Object.freeze(["reading-level"]),
+  "token-count": Object.freeze(["many-tokens", "prompt-tokens", "count-tokens"]),
+  "moderate": Object.freeze(["toxic-content", "harmful-content", "hate-speech", "content-moderation"]),
+  "levenshtein": Object.freeze(["edit-distance", "string-similarity", "fuzzy-match"]),
+  "dedupe-lines": Object.freeze(["duplicate-lines", "remove-duplicates"]),
+  "text-chunk": Object.freeze(["chunks-embeddings", "split-into-chunks", "text-chunks"]),
+  "time": Object.freeze(["current-time", "local-time", "time-now"]),
+  "date-diff": Object.freeze(["days-until", "days-left", "days-since"]),
+  "age": Object.freeze(["how-old", "calculate-age", "years-old"]),
+  "relative-time": Object.freeze(["hours-ago", "days-ago", "minutes-ago", "time-ago"]),
+  "loan-payment": Object.freeze(["mortgage-calculator", "loan-calculator", "mortgage-payment"]),
+  "skill-loan-comparison": Object.freeze(["loan-offers", "compare-loans"]),
+  "weather-window": Object.freeze(["good-hours", "dry-hours", "best-hours"]),
+  "place-lookup": Object.freeze(["city-coordinates", "longitude-city", "latitude-city"]),
+  "company-financials": Object.freeze(["income-statement", "balance-sheet", "cash-flow-statement"]),
+  "coin-search": Object.freeze(["coin-id"]),
+  "token-safety": Object.freeze(["rug-pull"]),
+  "nft-holdings": Object.freeze(["nfts-owned", "owned-nfts", "wallet-nfts"]),
+  "erc721-owner": Object.freeze(["owns-nft", "owns-token"]),
+  "token-metadata": Object.freeze(["token-decimals"]),
+  "x402-quote": Object.freeze(["payment-required", "402-response"]),
+  "my-usage": Object.freeze(["purchase-history", "spending-history", "payment-history"]),
+  "route-execute": Object.freeze(["buy-call", "another-seller"]),
+  "bestsellers": Object.freeze(["agents-paying", "agents-pay", "agents-buy", "best-selling"]),
+  "tts": Object.freeze(["read-aloud", "text-aloud", "speak-text"]),
+  "skill-subtitle-pipeline": Object.freeze(["make-subtitles", "generate-subtitles", "subtitles-from-audio"]),
+  "image-ocr": Object.freeze(["text-from-screenshot", "screenshot-text", "text-from-image"]),
+  "barcode-decode": Object.freeze(["read-qr", "scan-qr", "decode-qr", "read-qr-code"]),
+  "media-info": Object.freeze(["video-codec", "video-duration", "audio-duration"]),
+  "pdf-info": Object.freeze(["pdf-metadata"]),
+  "password-strength": Object.freeze(["how-strong"]),
+  "gtin-validate": Object.freeze(["barcode-check-digit", "ean-check-digit", "upc-check-digit"]),
+  "captcha-generate": Object.freeze(["make-captcha", "create-captcha", "generate-captcha"]),
+  "email-validate": Object.freeze(["email-address-real", "real-email", "email-exists"]),
+  "email-deliverability": Object.freeze(["land-spam", "spam-folder"]),
 });
 
 // Function words a phrase is read across. Nothing that names a thing or
 // qualifies one belongs here.
-export const PHRASE_SKIP = Object.freeze(new Set(["a", "an", "the", "of", "for", "in", "on", "at", "to", "is", "are", "was", "s", "what", "whats", "me", "my"]));
+export const PHRASE_SKIP = Object.freeze(new Set(["a", "an", "the", "of", "for", "in", "on", "at", "to", "is", "are", "was", "s", "what", "whats", "me", "my",
+  // Determiners and the auxiliary "do": "who owns this domain", "what
+  // authentication does this openapi spec require".
+  "this", "these", "those", "its", "your", "our", "their", "do", "does", "did"]));
 
 const QUERY_MAX = 500;
 const WORDS_MAX = 64;
@@ -91,10 +155,12 @@ export function phraseAliasHits(query) {
   for (let i = 0; i < raw.length && !any; i++) any = ANY_WORD.has(raw[i]);
   if (!any) return null;
   const q = raw.filter((w) => !PHRASE_SKIP.has(w));
+  // A phrase is looked for in order only when the query holds every one of its words.
+  const qWords = new Set(q);
   let hits = null;
   for (const [slug, phrases] of TABLE) {
     for (const words of phrases) {
-      if (!windowHolds(q, words)) continue;
+      if (!words.every((w) => qWords.has(w)) || !windowHolds(q, words)) continue;
       let set = (hits ||= new Map()).get(slug);
       if (!set) hits.set(slug, (set = new Set()));
       for (const w of words) set.add(w);

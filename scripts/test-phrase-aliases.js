@@ -20,6 +20,12 @@
 //
 //   node scripts/test-phrase-aliases.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const { SKILL_PACKS } = await import("../src/skills.js");
+const { EXEC_TIERS } = await import("../src/tools/route-execute.js");
 const { routeQuery, _cacheForTests } = await import("../src/x402-index.js");
 const { findTools } = await import("../src/find.js");
 const { PHRASE_ALIASES, PHRASE_SKIP, phraseAliasHits } = await import("../src/phrase-aliases.js");
@@ -94,12 +100,38 @@ ok(phraseAliasHits(null) === null && phraseAliasHits(undefined) === null && phra
 
 // ---- the table ----
 ok(Object.keys(PHRASE_ALIASES).length >= 2, `the table lists ${Object.keys(PHRASE_ALIASES).length} tools`);
-ok(JSON.stringify(PHRASE_ALIASES) === JSON.stringify({ "crypto-price": ["current-bitcoin-price", "current-btc-price", "current-ethereum-price", "current-eth-price"], "crypto-history": ["bitcoin-volatility", "btc-volatility", "ethereum-volatility", "eth-volatility"], "base64": ["decode-base64-encoded-string"],
+// The rows these cases cover, as they stand; a new phrase here adds its own case and its neighbors' controls.
+const CASED_HERE = { "crypto-price": ["current-bitcoin-price", "current-btc-price", "current-ethereum-price", "current-eth-price"], "crypto-history": ["bitcoin-volatility", "btc-volatility", "ethereum-volatility", "eth-volatility"], "base64": ["decode-base64-encoded-string"],
   "password": ["join-codes"],
-  "market-calendar": ["market-holiday-calendar", "exchange-holiday-calendar", "trading-holiday-calendar", "nyse-holiday-calendar", "lse-holiday-calendar", "xetra-holiday-calendar", "jpx-holiday-calendar", "hkex-holiday-calendar"] }),
-  "the table is the phrases these cases cover (a new phrase adds its own case and its neighbors' controls here)");
+  "market-calendar": ["market-holiday-calendar", "exchange-holiday-calendar", "trading-holiday-calendar", "nyse-holiday-calendar", "lse-holiday-calendar", "xetra-holiday-calendar", "jpx-holiday-calendar", "hkex-holiday-calendar"] };
+ok(Object.entries(CASED_HERE).every(([slug, ps]) => ps.every((p) => PHRASE_ALIASES[slug]?.includes(p))), "the table holds the phrases these cases cover");
+// Every other phrase is a row of the search-quality corpus: some case there whose
+// answers name the phrase's tool writes the phrase whole, so a phrase with no case
+// fails here, and the corpus's other cases (scripts/test-find-quality.js, with
+// its per-area floors) are its neighbors' controls.
+{
+  const corpus = JSON.parse(readFileSync(join(ROOT, "scripts", "fixtures", "find-quality-corpus.json"), "utf8"));
+  const cases = Object.values(corpus.areas || {}).flat();
+  for (const [slug, phrases] of Object.entries(PHRASE_ALIASES)) {
+    for (const p of phrases) {
+      if (CASED_HERE[slug]?.includes(p)) continue;
+      const words = p.split("-");
+      const hit = cases.find(([q, slugs]) => slugs.includes(slug) && words.every((w) => phraseAliasHits(q)?.get(slug)?.has(w)));
+      ok(!!hit, `${slug}: "${p}" has its case in the search-quality corpus${hit ? ` ("${hit[0]}")` : ""}`);
+    }
+  }
+}
+// Every tool the kits define, and every skill pack as its catalog slug.
+const ALL = new Map(TOOLS.map((t) => [t.slug, t]));
+for (const f of readdirSync(join(ROOT, "src", "tools")).filter((f) => f.endsWith(".js") && !f.endsWith("-worker.js")).sort()) {
+  const m = await import(pathToFileURL(join(ROOT, "src", "tools", f)).href);
+  for (const v of Object.values(m)) if (Array.isArray(v)) for (const t of v) if (t && typeof t === "object" && typeof t.route === "string" && typeof t.slug === "string" && !ALL.has(t.slug)) ALL.set(t.slug, t);
+}
+for (const p of SKILL_PACKS) if (!ALL.has(`skill-${p.slug}`)) ALL.set(`skill-${p.slug}`, { slug: `skill-${p.slug}`, aliases: [] });
+// The route-and-execute tiers are built by a factory the server wires.
+for (const t of EXEC_TIERS) if (!ALL.has(t.slug)) ALL.set(t.slug, { slug: t.slug, aliases: [] });
 for (const [slug, phrases] of Object.entries(PHRASE_ALIASES)) {
-  const tool = TOOLS.find((t) => t.slug === slug);
+  const tool = ALL.get(slug);
   ok(!!tool, `${slug} is a catalog tool`);
   for (const p of phrases) {
     const words = p.split("-");
