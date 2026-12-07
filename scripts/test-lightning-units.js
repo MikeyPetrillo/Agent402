@@ -481,8 +481,10 @@ const L = await import("../src/lightning-rail.js");
     writeFileSync(hang, "setInterval(() => {}, 1000);\n");
     writeFileSync(bad, "process.exit(2);\n");
     const drive = (script) => {
-      const run = legStep.run.replace("timeout -s KILL 150", "timeout -s KILL 1").replace("node scripts/canary-lightning-child.js", `${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`);
-      const r = spawnSync("bash", ["-e", "-c", run], { cwd: REPO, env: { PATH: process.env.PATH, RUNNER_TEMP: dir, CANARY_CONFIGURED: "true" }, encoding: "utf8" });
+      const run = legStep.run.replace("timeout -s KILL 150", "timeout -s KILL 1").replace("node scripts/canary-lightning-child.js", "\"$LEG_NODE\" \"$LEG_SCRIPT\"");
+      // The node binary and the stand-in script reach the shell as variables,
+      // never spliced into the command text.
+      const r = spawnSync("bash", ["-e", "-c", run], { cwd: REPO, env: { PATH: process.env.PATH, RUNNER_TEMP: dir, CANARY_CONFIGURED: "true", LEG_NODE: process.execPath, LEG_SCRIPT: script }, encoding: "utf8" });
       return r.status;
     };
     // The hand-over: the leg's job puts its last result line in a job output,

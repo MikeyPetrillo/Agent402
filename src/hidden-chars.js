@@ -183,6 +183,9 @@ export function hiddenCharacters(text) {
 // per mark and never a walk across the run for each mark.
 const neighborTables = new WeakMap();
 function visibleNeighbors(chars) {
+  // Only the array hiddenCharacters makes from a string reaches here; anything
+  // else reads as no neighbors, never a walk to a length it carries.
+  if (!Array.isArray(chars)) return { before: [], after: [] };
   let t = neighborTables.get(chars);
   if (t) return t;
   const n = chars.length, before = new Array(n), after = new Array(n);
