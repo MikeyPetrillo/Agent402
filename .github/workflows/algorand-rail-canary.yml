@@ -33,16 +33,20 @@ on:
         required: false
         default: ""
 
+# The canary job installs packages and runs their code, so it holds no
+# GitHub token; the page job, which installs nothing, holds issues: write and
+# files.
 permissions:
   contents: read
-  issues: write
 
 jobs:
   canary:
     runs-on: ubuntu-24.04
     timeout-minutes: 110
-    # The workflow token is not at job scope: the install step runs
-    # better-sqlite3's install script, so only the issue step carries it.
+    # No GitHub token reaches this job: the install step runs better-sqlite3's
+    # install script, so the issue steps are the page job's.
+    outputs:
+      result: ${{ steps.sweep.outputs.result }}
     env:
       TARGET_URL: https://agent402.tools
     steps:
@@ -53,8 +57,8 @@ jobs:
         with:
           node-version: 24
       - name: Install x402 client
-        # No wallet secret and no workflow token are in scope for this step
-        # (they live on the sweep and issue steps), and --ignore-scripts blocks dependency lifecycle scripts
+        # No wallet secret is in scope for this step (they live on the sweep
+        # step; the workflow token is the page job's alone), and --ignore-scripts blocks dependency lifecycle scripts
         # entirely (audit R-07), except better-sqlite3's own rebuild: the sweep
         # imports src/payments.js, whose import chain reaches src/pow.js, which
         # opens a SQLite file at load (the same step the other paid workflows
@@ -101,6 +105,28 @@ jobs:
           path: rail-report.json
           if-no-files-found: ignore
 
+      # Only the classes this run actually failed on (the report's own
+      # failedClasses), each with what it means, in the run log; the full
+      # list when the report could not be read. The issue text stays fixed.
+      - name: Failed classes
+        if: always() && steps.sweep.outputs.result == 'fail'
+        run: node scripts/algorand-canary-classes.js rail-report.json
+
+  # Files the issues. No install and no package code: a fresh checkout without
+  # stored credentials, the runner's own node and gh, and the sweep's result
+  # from the canary job's outputs, read against the values it can take.
+  page:
+    needs: canary
+    if: always() && needs.canary.outputs.result != 'noconfig' && inputs.dry != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # An open issue this check filed under a previous title gets the current
       # one, so the lookups below find it (scripts/adopt-issue-titles.js).
       - name: Adopt an open issue filed under a previous title
@@ -113,15 +139,15 @@ jobs:
       # Alert on failure, clear on recovery — same one-issue pattern the
       # heartbeat uses, so repeated failures comment instead of piling up.
       - name: Alert (open issue) or clear (close issue)
-        if: always() && steps.sweep.outputs.result != 'noconfig' && inputs.dry != 'true'
-        # RESULT is pass/fail/unfunded/noconfig (set by this same workflow's
-        # own prior step), but routed through env: rather than spliced via
-        # ${{ }} to match the repo-wide convention for step outputs
-        # referenced inside run: - cheap consistency, not a live fix.
+        if: always()
+        # SWEEP_RESULT is pass/fail/unfunded/noconfig (the canary job's
+        # output), routed through env: and read against those words; anything
+        # else reads as no result.
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ steps.sweep.outputs.result }}
+          SWEEP_RESULT: ${{ needs.canary.outputs.result }}
         run: |
+          case "$SWEEP_RESULT" in pass|fail|unfunded|noconfig) RESULT="$SWEEP_RESULT" ;; *) RESULT="" ;; esac
           TITLE="Scheduled check needs review: algorand-rail-canary"
           FUND_TITLE="Scheduled check needs review: algorand-rail-canary-funding"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty')
@@ -140,10 +166,6 @@ jobs:
             gh issue close "$FUND_OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi
           if [ "$RESULT" = "fail" ]; then
-            # Only the classes this run actually failed on (the report's own
-            # failedClasses), each with what it means; the full list when the
-            # report could not be read.
-            CLASSES=$(node scripts/algorand-canary-classes.js rail-report.json)
             if [ -n "$OPEN" ]; then
               gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             else

@@ -40,9 +40,10 @@ on:
         description: "Hard cap for the whole pass (USD). The pass refuses to start above it."
         default: "1"
 
+# Only the job that files the issue holds issues: write; the jobs that
+# install packages and run their code hold no GitHub token.
 permissions:
   contents: read
-  issues: write
 
 jobs:
   plan:
@@ -124,6 +125,9 @@ jobs:
   report:
     needs: [plan, buy]
     if: always()
+    permissions:
+      contents: read
+      issues: write
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

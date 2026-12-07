@@ -66,15 +66,22 @@ on:
     - cron: "11 2-22/4 * * *"
   workflow_dispatch:
 
+# Each job holds what it does and no more. The presence job installs the x402
+# client and runs it, so its token can only read (the issue and run lookups,
+# all made before the install); the busy job and the page job install
+# nothing, and only they may write issues.
 permissions:
   contents: read
-  issues: write
-  actions: read
 
 jobs:
   busy:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      # The adoption step below retitles an issue filed under a previous title.
+      issues: write
     outputs:
       busy: ${{ steps.runs.outputs.busy }}
     steps:
@@ -89,6 +96,17 @@ jobs:
             if [ "$N" != "0" ]; then BUSY=true; echo "$WF: active or unreadable ($N); this check waits for the next slot."; fi
           done
           echo "busy=$BUSY" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # An open issue this check filed under a previous title gets the current
+      # one, so the presence job's lookups find it (scripts/adopt-issue-titles.js).
+      - name: Adopt an open issue filed under a previous title
+        continue-on-error: true
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adopt-issue-titles.js
 
   presence:
     needs: busy
@@ -97,6 +115,22 @@ jobs:
     # The check step (its reading ends at the script's deadline, inside the
     # step's timeout) plus the three buy steps' timeouts, with room for setup.
     timeout-minutes: 105
+    # Read only: the check step's lookups run before the install, and the
+    # issue writes are the page job's (scripts/test-ci-secretless-install.js).
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    # What the page job files: the check's decision, the open issue numbers
+    # and the two bodies, all written by the check step before the install.
+    outputs:
+      checked: ${{ steps.check.outcome }}
+      action: ${{ steps.check.outputs.action }}
+      open: ${{ steps.check.outputs.open }}
+      mcp_action: ${{ steps.check.outputs.mcp_action }}
+      mcp_open: ${{ steps.check.outputs.mcp_open }}
+      body: ${{ steps.check.outputs.body }}
+      mcp_body: ${{ steps.check.outputs.mcp_body }}
     # One group with bazaar-keepalive.yml and bazaar-keepalive-tail.yml.
     concurrency:
       group: bazaar-keepalive
@@ -130,15 +164,6 @@ jobs:
           path: .bazaar-presence
           key: bazaar-presence-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: bazaar-presence-
-      # An open issue this check filed under a previous title gets the current
-      # one, so the lookups below find it (scripts/adopt-issue-titles.js).
-      - name: Adopt an open issue filed under a previous title
-        continue-on-error: true
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/adopt-issue-titles.js
-
       - name: Check the listing (reads only, pays nothing)
         id: check
         timeout-minutes: 25
@@ -165,6 +190,10 @@ jobs:
             [ "$N" = "0" ] || HOLD=1
           done
           HOLD_BUY="$HOLD" OPEN_ISSUE="$OPEN" MCP_OPEN_ISSUE="$MCP_OPEN" OPEN_ISSUE_BODY_FILE=open-issue.md OUT_DIR=out node scripts/bazaar-presence.js
+          # The two bodies go to the page job as this step's outputs, fixed
+          # before the install below runs anything.
+          D="EOF_$(openssl rand -hex 16)"
+          { echo "body<<$D"; cat out/body.md; echo; echo "$D"; echo "mcp_body<<$D"; cat out/mcp-body.md; echo; echo "$D"; } >> "$GITHUB_OUTPUT"
       - name: Install the x402 client
         id: install
         if: (steps.check.outputs.slugs != '' || steps.check.outputs.above_slugs != '' || steps.check.outputs.mcp_slugs != '') && github.ref == 'refs/heads/main'
@@ -238,25 +267,60 @@ jobs:
         with:
           path: .bazaar-presence
           key: bazaar-presence-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # Files the two issues. No install and no package code: a fresh checkout
+  # without stored credentials, the runner's own node and gh, and the check's
+  # decision from the presence job's outputs, each read against the values it
+  # can take. Runs after a failed buy too, never after a failed check.
+  page:
+    needs: presence
+    if: always() && needs.presence.outputs.checked == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    env:
+      TITLE: "Scheduled check needs review: listing-presence"
+      MCP_TITLE: "Scheduled check needs review: mcp-listing-presence"
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Open, update or close the one issue
-        if: always() && steps.check.outcome == 'success'
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          ACTION: ${{ steps.check.outputs.action }}
-          OPEN: ${{ steps.check.outputs.open }}
+          CHECK_ACTION: ${{ needs.presence.outputs.action }}
+          CHECK_OPEN: ${{ needs.presence.outputs.open }}
+          CHECK_BODY: ${{ needs.presence.outputs.body }}
         run: |
+          case "$CHECK_ACTION" in open|update|close) ACTION="$CHECK_ACTION" ;; *) ACTION="" ;; esac
+          case "$CHECK_OPEN" in ''|*[!0-9]*) OPEN="" ;; *) OPEN="$CHECK_OPEN" ;; esac
+          if [ "$ACTION" = "update" ] || [ "$ACTION" = "close" ]; then [ -n "$OPEN" ] || { echo "::error::the check asked to $ACTION an issue it gave no number for"; exit 1; }; fi
+          mkdir -p out
+          printf '%s\n' "$CHECK_BODY" > out/body.md
+          [ "$(wc -c < out/body.md)" -le 60000 ] || { echo "::error::the issue body is longer than an issue holds"; exit 1; }
           case "$ACTION" in
             open) node scripts/check-issue.js --title "$TITLE" --body-file out/body.md ;;
             update) gh issue edit "$OPEN" --repo "$GITHUB_REPOSITORY" --body-file out/body.md ;;
             close) gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "A readable check found no route of ours missing twice in a row. Run: $RUN_URL" ;;
           esac
       - name: Open or close the one MCP listing issue
-        if: always() && steps.check.outcome == 'success'
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          MCP_ACTION: ${{ steps.check.outputs.mcp_action }}
-          MCP_OPEN: ${{ steps.check.outputs.mcp_open }}
+          CHECK_MCP_ACTION: ${{ needs.presence.outputs.mcp_action }}
+          CHECK_MCP_OPEN: ${{ needs.presence.outputs.mcp_open }}
+          CHECK_MCP_BODY: ${{ needs.presence.outputs.mcp_body }}
         run: |
+          case "$CHECK_MCP_ACTION" in open|close) MCP_ACTION="$CHECK_MCP_ACTION" ;; *) MCP_ACTION="" ;; esac
+          case "$CHECK_MCP_OPEN" in ''|*[!0-9]*) MCP_OPEN="" ;; *) MCP_OPEN="$CHECK_MCP_OPEN" ;; esac
+          if [ "$MCP_ACTION" = "close" ]; then [ -n "$MCP_OPEN" ] || { echo "::error::the check asked to close an issue it gave no number for"; exit 1; }; fi
+          mkdir -p out
+          printf '%s\n' "$CHECK_MCP_BODY" > out/mcp-body.md
+          [ "$(wc -c < out/mcp-body.md)" -le 60000 ] || { echo "::error::the issue body is longer than an issue holds"; exit 1; }
           case "$MCP_ACTION" in
             open) node scripts/check-issue.js --title "$MCP_TITLE" --body-file out/mcp-body.md ;;
             close) gh issue close "$MCP_OPEN" --repo "$GITHUB_REPOSITORY" --comment "A readable check found no MCP tool listing of ours missing twice in a row. Run: $RUN_URL" ;;

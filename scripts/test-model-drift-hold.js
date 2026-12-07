@@ -101,19 +101,21 @@ for (const [result, state, want, label] of cases) {
 // 3. The workflow wiring, and its issue step run with stubs.
 const wfText = readFileSync(join(ROOT, ".github/workflows/model-drift.yml"), "utf8");
 const wf = yamlLoad(wfText);
-ok(JSON.stringify(wf.permissions) === JSON.stringify({ contents: "read", issues: "write" }), "the workflow's permissions are read the tree and write issues");
+ok(JSON.stringify(wf.permissions) === JSON.stringify({ contents: "read" }) && JSON.stringify(wf.jobs.page?.permissions) === JSON.stringify({ contents: "read", issues: "write" }) && wf.jobs.page?.needs === "model-drift" && wf.jobs.page?.if === "always()", "the workflow reads the tree, and only the page job, after the guard job whatever it did, writes issues");
 const steps = wf.jobs["model-drift"].steps;
 const idx = (pred) => steps.findIndex(pred);
 const guardAt = idx((s) => s.id === "guard");
 const restoreAt = idx((s) => String(s.uses || "").startsWith("actions/cache/restore@") && s.with?.path === ".model-drift-result.json");
 const decideAt = idx((s) => s.id === "decide");
 const saveAt = idx((s) => String(s.uses || "").startsWith("actions/cache/save@") && s.with?.path === ".model-drift-result.json");
-const pageAt = idx((s) => /^Page \(/.test(s.name || ""));
-ok(guardAt >= 0 && restoreAt > guardAt && decideAt > restoreAt && saveAt > decideAt && pageAt > saveAt, "guard, restore, decide, save, page run in that order");
+const pageSteps = wf.jobs.page?.steps || [];
+const pageAt = pageSteps.findIndex((s) => /^Page \(/.test(s.name || ""));
+ok(guardAt >= 0 && restoreAt > guardAt && decideAt > restoreAt && saveAt > decideAt && pageAt >= 0, "guard, restore, decide, save run in that order, and the page job pages");
+ok(wf.jobs["model-drift"].outputs?.exit === "${{ steps.guard.outputs.exit }}" && wf.jobs["model-drift"].outputs?.decision === "${{ steps.decide.outputs.decision }}", "the guard job hands the page job the exit and the decision");
 ok(steps[restoreAt]?.with?.["restore-keys"] === "model-drift-result-" && /^model-drift-result-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/.test(steps[restoreAt]?.with?.key || "") && steps[saveAt]?.with?.key === steps[restoreAt]?.with?.key, "the result is saved under a per-run key and restored by its prefix");
-ok(steps[restoreAt]?.if === "always()" && steps[decideAt]?.if === "always()" && steps[saveAt]?.if === "always()" && steps[pageAt]?.if === "always()", "the hold's steps run whatever the guard did");
+ok(steps[restoreAt]?.if === "always()" && steps[decideAt]?.if === "always()" && steps[saveAt]?.if === "always()" && pageSteps[pageAt]?.if === "always()", "the hold's steps run whatever the guard did");
 ok(steps[decideAt]?.run?.trim() === "node scripts/model-drift-page.js" && steps[decideAt]?.env?.RESULT === "${{ steps.guard.outputs.exit }}" && steps[decideAt]?.env?.MODEL_DRIFT_STATE === ".model-drift-result.json", "the decision step runs the script on the guard's exit");
-ok(steps[pageAt]?.env?.DECISION === "${{ steps.decide.outputs.decision }}", "the issue step reads the decision");
+ok(pageSteps[pageAt]?.env?.GUARD_DECISION === "${{ needs.model-drift.outputs.decision }}" && pageSteps[pageAt]?.env?.GUARD_EXIT === "${{ needs.model-drift.outputs.exit }}", "the issue step reads the decision and the exit from the guard job");
 ok(/actions\/cache\/(restore|save)@[0-9a-f]{40} /.test(wfText) && !/actions\/cache\/(restore|save)@v/.test(wfText), "the cache actions are pinned by commit");
 
 const stub = mkdtempSync(join(tmpdir(), "model-drift-stub-"));
@@ -121,10 +123,10 @@ const log = join(stub, "calls.log");
 writeFileSync(join(stub, "gh"), `#!/bin/bash\necho "gh $*" >> "${log}"\nif [ "$1 $2" = "issue list" ]; then [ -n "$STUB_OPEN" ] && case "$*" in *model-catalog*) echo "$STUB_OPEN";; esac; fi\nexit 0\n`);
 writeFileSync(join(stub, "node"), `#!/bin/bash\necho "node $*" >> "${log}"\nexit 0\n`);
 chmodSync(join(stub, "gh"), 0o755); chmodSync(join(stub, "node"), 0o755);
-const script = steps[pageAt].run.replace(/\$\{\{ github\.[a-z_]+ \}\}/g, "x");
+const script = pageSteps[pageAt].run.replace(/\$\{\{ github\.[a-z_]+ \}\}/g, "x");
 const runIssueStep = ({ result, decision, open }) => {
   writeFileSync(log, "");
-  const r = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { PATH: `${stub}:/usr/bin:/bin`, RESULT: result, DECISION: decision, STUB_OPEN: open || "", GITHUB_REPOSITORY: "o/r", GITHUB_SERVER_URL: "https://h", GITHUB_RUN_ID: "1" } });
+  const r = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { PATH: `${stub}:/usr/bin:/bin`, GUARD_EXIT: result, GUARD_DECISION: decision, STUB_OPEN: open || "", GITHUB_REPOSITORY: "o/r", GITHUB_SERVER_URL: "https://h", GITHUB_RUN_ID: "1" } });
   const calls = readFileSync(log, "utf8").split("\n").filter((l) => l && !l.startsWith("gh issue list"));
   return { status: r.status, stdout: r.stdout, calls };
 };
@@ -145,6 +147,10 @@ const runIssueStep = ({ result, decision, open }) => {
   ok(n.calls.length === 1 && /^gh issue comment 42 /.test(n.calls[0]), "no decision on a failing exit pages");
   const n0 = runIssueStep({ result: "0", decision: "", open: "42" });
   ok(n0.calls.length === 1 && /^gh issue close 42 /.test(n0.calls[0]), "no decision on a clean exit closes");
+  const bad = runIssueStep({ result: "0 x", decision: "close", open: "42" });
+  ok(bad.calls.length === 1 && /^gh issue comment 42 /.test(bad.calls[0]), "an exit that is not a number reads as a failing guard and pages");
+  const odd = runIssueStep({ result: "3", decision: "warn\nclose", open: "42" });
+  ok(odd.calls.length === 1 && /^gh issue comment 42 /.test(odd.calls[0]), "a decision outside close, warn and page reads as none");
 }
 
 // 4. Rule 4b's window (scripts/lib/cost-row-drift.js gradeOverWindow).

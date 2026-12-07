@@ -188,10 +188,16 @@ fs.writeFileSync(${JSON.stringify(STATE)}, JSON.stringify(issues));
       if (!steps.some((s) => /gh issue list/.test(String(s.run || "")))) continue;
       jobs++;
       const first = steps.findIndex((s) => /gh issue (list|create|comment|close|edit)\b/.test(String(s.run || "")) || /check-issue\.js|bazaar-presence\.js/.test(String(s.run || "")));
-      const at = steps.findIndex((s) => s.name === STEP_NAME);
-      if (at < 0 || at > first) { missing.push(`${f}:${job}`); continue; }
-      const s = steps[at];
-      const checkout = steps.slice(0, at).some((x) => /^actions\/checkout@[0-9a-f]{40}$/.test(String(x.uses || "")));
+      let own = steps, at = steps.findIndex((s) => s.name === STEP_NAME);
+      // A job whose token may only read (it installs packages, so the writes
+      // are another job's) has the step run by a job it needs, which finishes first.
+      if (at < 0 && !/write/.test(JSON.stringify(j.permissions ?? doc.permissions ?? "write"))) {
+        const up = [].concat(j.needs || []).map((n) => doc.jobs[n]?.steps || []).find((st) => st.some((x) => x.name === STEP_NAME));
+        if (up) { own = up; at = up.findIndex((x) => x.name === STEP_NAME); }
+      }
+      if (at < 0 || (own === steps && at > first)) { missing.push(`${f}:${job}`); continue; }
+      const s = own[at];
+      const checkout = own.slice(0, at).some((x) => /^actions\/checkout@[0-9a-f]{40}$/.test(String(x.uses || "")));
       if (String(s.run).trim() !== "node scripts/adopt-issue-titles.js" || s.if !== "always()" || s["continue-on-error"] !== true || s.env?.GH_TOKEN !== "${{ github.token }}" || Object.keys(s.env || {}).length !== 1 || !checkout) wrong.push(`${f}:${job}`);
     }
   }

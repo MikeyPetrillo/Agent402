@@ -34,9 +34,10 @@ on:
         description: "Only pay for listings with no settlement in N days (any settlement counts). 0 = buy every selected route."
         default: "7"
 
+# Only the job that files the issue holds issues: write; the jobs that
+# install packages and run their code hold no GitHub token.
 permissions:
   contents: read
-  issues: write
 
 # One group with bazaar-keepalive.yml: one burner, never two passes at once.
 concurrency:
@@ -89,6 +90,9 @@ jobs:
   report:
     needs: sweep
     if: always()
+    permissions:
+      contents: read
+      issues: write
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

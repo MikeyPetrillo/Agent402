@@ -818,10 +818,11 @@ try {
     const wf = load(read(".github/workflows/bazaar-presence.yml"));
     const job = wf.jobs.presence;
     const check = job.steps.find((s) => s.id === "check");
-    const step = job.steps.find((s) => /--title "\$MCP_TITLE"/.test(s.run || ""));
+    const page = wf.jobs.page;
+    const step = page.steps.find((s) => /--title "\$MCP_TITLE"/.test(s.run || ""));
     ok(job.env.MCP_TITLE === MCP_ISSUE_TITLE && /select\(\.title == env\.MCP_TITLE\)/.test(check.run) && /MCP_OPEN_ISSUE="\$MCP_OPEN"/.test(check.run) && /echo "mcp_open=\$MCP_OPEN"/.test(check.run),
       "the workflow finds the open MCP listing issue by its exact title and hands it to the check");
-    ok(step && /always\(\)/.test(step.if) && /steps\.check\.outcome == .success./.test(step.if) && /--body-file out\/mcp-body\.md/.test(step.run) && /gh issue close "\$MCP_OPEN"/.test(step.run) && !/gh issue edit/.test(step.run) && /steps\.check\.outputs\.mcp_action/.test(step.env.MCP_ACTION) && !/BAZAAR_MCP_KEEPALIVE/.test(step.if),
+    ok(step && /always\(\)/.test(step.if) && /needs\.presence\.outputs\.checked == .success./.test(page.if) && page.env.MCP_TITLE === MCP_ISSUE_TITLE && /--body-file out\/mcp-body\.md/.test(step.run) && /gh issue close "\$MCP_OPEN"/.test(step.run) && !/gh issue edit/.test(step.run) && /needs\.presence\.outputs\.mcp_action/.test(step.env.CHECK_MCP_ACTION) && job.outputs?.mcp_action === "${{ steps.check.outputs.mcp_action }}" && !/BAZAAR_MCP_KEEPALIVE/.test(`${step.if} ${page.if}`),
       "a step of its own opens or closes the MCP listing issue, never edits it, whatever the switch says");
   }
 }

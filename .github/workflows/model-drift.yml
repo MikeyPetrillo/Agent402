@@ -47,9 +47,10 @@ on:
     - cron: "53 */6 * * *" # every 6 hours, at :53
   workflow_dispatch:
 
+# The guard job installs packages and runs their code, so it holds no GitHub
+# token; the page job, which installs nothing, holds issues: write and files.
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: model-drift
@@ -59,6 +60,9 @@ jobs:
   model-drift:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      exit: ${{ steps.guard.outputs.exit }}
+      decision: ${{ steps.decide.outputs.decision }}
     env:
       # One perl program, used on the log and again on the issue text.
       REDACT_RATES: >-
@@ -119,15 +123,6 @@ jobs:
         with:
           path: .model-drift-owned.json
           key: model-drift-owned-${{ github.run_id }}-${{ github.run_attempt }}
-      # An open issue this check filed under a previous title gets the current
-      # one, so the lookups below find it (scripts/adopt-issue-titles.js).
-      - name: Adopt an open issue filed under a previous title
-        continue-on-error: true
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/adopt-issue-titles.js
-
       # The previous run's result word, kept in the Actions cache between runs
       # (the decision step reads it and writes this run's word for the next).
       - name: Restore the previous run's result
@@ -153,13 +148,42 @@ jobs:
           path: .model-drift-result.json
           key: model-drift-result-${{ github.run_id }}-${{ github.run_attempt }}
 
+  # Files the issue. No install and no package code: a fresh checkout without
+  # stored credentials, the runner's own node and gh, and the guard's exit and
+  # the decision from the guard job's outputs, each read against the values it
+  # can take.
+  page:
+    needs: model-drift
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+      # An open issue this check filed under a previous title gets the current
+      # one, so the lookups below find it (scripts/adopt-issue-titles.js).
+      - name: Adopt an open issue filed under a previous title
+        continue-on-error: true
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adopt-issue-titles.js
+
       - name: Page (open / update / close the issue)
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ steps.guard.outputs.exit }}
-          DECISION: ${{ steps.decide.outputs.decision }}
+          GUARD_EXIT: ${{ needs.model-drift.outputs.exit }}
+          GUARD_DECISION: ${{ needs.model-drift.outputs.decision }}
         run: |
+          RESULT="$GUARD_EXIT"
+          case "$RESULT" in ''|*[!0-9]*) RESULT="unread" ;; esac
+          case "$GUARD_DECISION" in close|warn|page) DECISION="$GUARD_DECISION" ;; *) DECISION="" ;; esac
           TITLE="Scheduled check needs review: model-catalog"
           LEGACY="Gateway model/price guard FAILING"
           RUN="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

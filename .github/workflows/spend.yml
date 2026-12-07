@@ -157,10 +157,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: spending
+    # It installs packages and runs their code, so it holds no GitHub token:
+    # report-quality-page files the issue.
     permissions:
       contents: read
-      issues: write
+    # started: set by the first step, so a job whose approval was not given
+    # never reads as a clean run.
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+      grade: ${{ steps.grade.outcome }}
     steps:
+      - name: Mark the job started
+        id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -225,6 +234,21 @@ jobs:
             server.log
           if-no-files-found: ignore
 
+  # Files report-quality's issue. No install and no package code: a fresh
+  # checkout without stored credentials, the runner's own node and gh, and the
+  # grade step's outcome from the job's outputs, read against its values.
+  report-quality-page:
+    needs: report-quality
+    if: always() && inputs.job == 'report-quality' && needs.report-quality.outputs.started == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # An open issue this check filed under a previous title gets the current
       # one, so the lookups below find it (scripts/adopt-issue-titles.js).
       - name: Adopt an open issue filed under a previous title
@@ -239,9 +263,10 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FAILED: ${{ steps.grade.outcome }}
-          SLUGS: ${{ steps.pick.outputs.slugs }}
+          GRADE: ${{ needs.report-quality.outputs.grade }}
         run: |
+          FAILED=""
+          [ "$GRADE" = "failure" ] && FAILED=failure
           TITLE="Scheduled check needs review: report-quality"
           EXISTING=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty')
           if [ "$FAILED" = "failure" ]; then
@@ -282,19 +307,29 @@ jobs:
     # handler, so the client has to outlast the work on every one of them.
     timeout-minutes: 150
     environment: spending
+    # It installs packages and runs their code, so it holds no GitHub token:
+    # catalog-buy-page files the issue.
     permissions:
       contents: read
-      issues: write
-    # Wallet, pow and token secrets are NOT at job scope: job-scope env is in
-    # the environment of every step, including the dependency install, where a
-    # package lifecycle script could read them. They are scoped to the steps
-    # that use them.
+    # Wallet and pow secrets are NOT at job scope: job-scope env is in the
+    # environment of every step, including the dependency install, where a
+    # package lifecycle script could read them. They are scoped to the step
+    # that uses them.
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+      result: ${{ steps.buy.outputs.result }}
+      graded: ${{ steps.buy.outputs.graded }}
+      failed: ${{ steps.buy.outputs.failed }}
+      deferred: ${{ steps.buy.outputs.deferred }}
     env:
       TARGET_URL: https://agent402.tools
       # Production serves buyers first: one paid call in flight, a second apart.
       CATALOG_BUY_CONCURRENCY: "1"
       CATALOG_BUY_PACE_MS: "1000"
     steps:
+      - name: Mark the job started
+        id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -378,6 +413,22 @@ jobs:
           # that old answers do not linger.
           retention-days: 30
 
+  # Files catalog-buy's issue. No install and no package code: a fresh
+  # checkout without stored credentials, the runner's own node and gh, and the
+  # buy's result and counts from the job's outputs, each read against the
+  # values it can take.
+  catalog-buy-page:
+    needs: catalog-buy
+    if: always() && inputs.job == 'catalog-buy' && needs.catalog-buy.outputs.started == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # An open issue this check filed under a previous title gets the current
       # one, so the lookups below find it (scripts/adopt-issue-titles.js).
       - name: Adopt an open issue filed under a previous title
@@ -395,16 +446,17 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ steps.buy.outputs.result }}
-          FAILING: ${{ steps.buy.outputs.failing }}
-          DEFERRING: ${{ steps.buy.outputs.deferring }}
-          GRADED: ${{ steps.buy.outputs.graded }}
-          FAILED: ${{ steps.buy.outputs.failed }}
-          DEFERRED: ${{ steps.buy.outputs.deferred }}
+          BUY_RESULT: ${{ needs.catalog-buy.outputs.result }}
+          BUY_GRADED: ${{ needs.catalog-buy.outputs.graded }}
+          BUY_FAILED: ${{ needs.catalog-buy.outputs.failed }}
+          BUY_DEFERRED: ${{ needs.catalog-buy.outputs.deferred }}
           TIER: ${{ inputs.tier || 'all' }}
           ONLY: ${{ inputs.only || '' }}
           CATALOG_BUY_SKIP: route-execute-mid,route-execute-max,route-execute-pro,decide-execute
         run: |
+          case "$BUY_RESULT" in ok|fail|deferred|unfunded|noconfig|crashed) RESULT="$BUY_RESULT" ;; *) RESULT="unread" ;; esac
+          num() { case "$1" in ''|*[!0-9]*) echo "?" ;; *) echo "$1" ;; esac; }
+          GRADED=$(num "$BUY_GRADED"); FAILED=$(num "$BUY_FAILED"); DEFERRED=$(num "$BUY_DEFERRED")
           TITLE="Scheduled check needs review: catalog-buy"
           RUN="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty')
@@ -482,9 +534,11 @@ jobs:
     # largest gap (hundreds of routes on one leg) runs well past an hour.
     timeout-minutes: 340
     environment: spending
+    # It installs packages and runs their code, so its token can only read,
+    # and only before the install: the purchase memory download is the one
+    # step that holds it. listing-pass-report files the issue.
     permissions:
       contents: read
-      issues: write
       # Lists and downloads this repository's own listing artifacts (the
       # purchase memory).
       actions: read
@@ -508,14 +562,16 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - name: Install dependencies
-        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 @x402/svm@2.32.0 @solana/kit@8.6.0 viem@2.52.2
+      # Before the install: no code an install brings in has run when this
+      # step holds the token (the script imports node built-ins only).
       - name: Download the purchase memory (records of the last 14 days)
         # The workflow token reads artifacts only; no wallet secret here. A
         # failure stops the job before the step that spends.
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/listing-pass-memory.js --out bought --days 14
+      - name: Install dependencies
+        run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 @x402/svm@2.32.0 @solana/kit@8.6.0 viem@2.52.2
       - name: Buy each route a registry lacks once, per registry and chain
         # Wallet, gate and pow secrets are scoped to this step, never the
         # install above.
@@ -575,7 +631,6 @@ jobs:
     permissions:
       contents: read
       issues: write
-      actions: read
     steps:
       # Only the two files the next step runs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
