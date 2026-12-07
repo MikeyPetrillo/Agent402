@@ -92,6 +92,29 @@ Every setting the server reads is listed, with its purpose and default, in the g
 [configuration reference](docs/configuration.md); [`.env.example`](.env.example) is a commented
 starting file for a paid instance.
 
+### The repo's MCP server entry
+
+The root [`.mcp.json`](.mcp.json) registers the published `agent402-mcp` package as
+`agent402-dev`, so a coding agent opened in this clone gets it beside, never in place of, an
+`agent402` server you installed yourself. It runs with conservative caps
+(`AGENT402_MAX_PER_CALL` 0.10 and `AGENT402_BUDGET` 1, in USD); raise them in your own entry, not
+this one. On Windows, `npx` is a `.cmd` script that a client cannot start directly, so the same
+entry runs through `cmd`:
+
+```json
+{
+  "mcpServers": {
+    "agent402-dev": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "agent402-mcp@0.21.2"],
+      "env": { "AGENT402_MAX_PER_CALL": "0.10", "AGENT402_BUDGET": "1" }
+    }
+  }
+}
+```
+
+Add it to your client's own settings under the same name (in Claude Code, a local-scope entry takes precedence over the project's), and leave the committed `.mcp.json` as it is.
+
 ## Add a tool
 
 A tool is a plain object in one of the kit arrays under

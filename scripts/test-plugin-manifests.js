@@ -53,6 +53,26 @@ for (const entry of market.plugins ?? []) {
   ok(read(`${dir}/.claude-plugin/plugin.json`).version === root, `${dir}/.claude-plugin/plugin.json version equals ${root}`);
   ok(read(`${dir}/.mcp.json`).mcpServers?.agent402?.url === "https://agent402.tools/mcp", `${dir}/.mcp.json points at the hosted /mcp connector`);
 }
+// The repo's own .mcp.json is the contributors' entry: named agent402-dev, so
+// inside a clone it never takes the place of a user's own `agent402` server
+// (and its caps), pinned to the package version, with conservative caps. The
+// Codex plugin reads its own config, which keeps the `agent402` entry users
+// install, without the contributors' caps.
+{
+  const mcpVersion = read("mcp/package.json").version;
+  const dev = read(".mcp.json").mcpServers || {};
+  ok(!("agent402" in dev) && Object.keys(dev).join() === "agent402-dev", `the repo's .mcp.json registers agent402-dev only, never agent402 (${Object.keys(dev).join(", ")})`);
+  const e = dev["agent402-dev"] || {};
+  ok(e.command === "npx" && JSON.stringify(e.args) === JSON.stringify(["-y", `agent402-mcp@${mcpVersion}`]), `agent402-dev runs agent402-mcp@${mcpVersion} (${JSON.stringify(e.args)})`);
+  const perCall = Number(e.env?.AGENT402_MAX_PER_CALL), budget = Number(e.env?.AGENT402_BUDGET);
+  ok(perCall > 0 && perCall <= 0.1 && budget > 0 && budget <= 1, `agent402-dev sets conservative caps (AGENT402_MAX_PER_CALL ${e.env?.AGENT402_MAX_PER_CALL}, AGENT402_BUDGET ${e.env?.AGENT402_BUDGET})`);
+  const codexPath = read(".codex-plugin/plugin.json").mcpServers;
+  ok(typeof codexPath === "string" && codexPath.replace(/^\.\//, "") !== ".mcp.json", `the Codex plugin reads its own MCP config, not the contributors' .mcp.json (${codexPath})`);
+  const codex = read(String(codexPath).replace(/^\.\//, "")).mcpServers || {};
+  ok(codex.agent402?.command === "npx" && JSON.stringify(codex.agent402?.args) === JSON.stringify(["-y", `agent402-mcp@${mcpVersion}`]) && !codex.agent402?.env, "the Codex plugin's config keeps the agent402 entry users install, with no contributors' caps");
+  const contributing = readFileSync(new URL("../CONTRIBUTING.md", import.meta.url), "utf8");
+  ok(contributing.includes('"agent402-dev"') && /"command": "cmd",\s*"args": \["\/c", "npx", "-y", "agent402-mcp@/.test(contributing), "CONTRIBUTING.md gives the agent402-dev entry's Windows form (cmd /c npx)");
+}
 // Every manifest a registry or a coding agent reads leads with the approved
 // lead sentence and the supporting line (src/positioning.js), and the skill
 // the plugins ship is one real SKILL.md each manifest points at.
