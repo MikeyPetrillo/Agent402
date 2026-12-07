@@ -241,6 +241,8 @@
     var hist = h("div");
     card.appendChild(hist);
     historyBlock(b.keyId, hist);
+    // The mailto the server built: its subject names the public key id only.
+    if (b.feedback && /^mailto:/.test(String(b.feedback.href || ""))) card.appendChild(h("p", { class: "note" }, ["Questions or feedback? ", h("a", { href: b.feedback.href, text: b.feedback.email })]));
     return card;
   }
   // A new balance: each purchase issues its own key, shown once after paying.

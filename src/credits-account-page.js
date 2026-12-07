@@ -88,6 +88,7 @@ export function creditsAccountPage(baseUrl) {
       </div>
     </section>
   </template>
+  <p class="note" id="acct-request-tool">Missing a tool? Your agent can ask for it with the free <span style="font-family:var(--font-mono)">demand.request</span> tool on the connector at <span style="font-family:var(--font-mono);overflow-wrap:anywhere;">${esc(baseUrl)}/mcp</span>.</p>
   <noscript><div class="status"><h2>This page needs JavaScript</h2><p>Your key keeps working without it: <span style="font-family:var(--font-mono)">GET /api/credits/balance</span> with the key reads the balance.</p></div></noscript>
 </div>
 ${ledgerFooterCompact()}

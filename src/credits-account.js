@@ -46,7 +46,7 @@ import { SKIP_UPDATE } from "./json-document.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { escapeHtml, headerText } from "./email-text.js";
 import { creditsGuards } from "./credits-guards.js";
-import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, personalUseNote, creditsPersonalAllOn } from "./credits-sales.js";
+import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, personalUseNote, creditsPersonalAllOn, CREDITS_HELP_EMAIL, creditsFeedbackHref } from "./credits-sales.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { CREDITS_CLOSED } from "./wind-down.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
@@ -651,7 +651,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const list = packs();
     const continuePack = chosen && list.some((p) => p.id === chosen) ? chosen : null;
     const balances = await credits.balancesForEmail(email);
-    noStore(res).json({ email, ...(balances.some((b) => b.use === "personal") ? { use: "personal" } : {}), ...(personalUseOffered(saleLocationOf(req).buyerCountry) ? { useNote: `At checkout, pick business or builder use, or personal use${creditsPersonalAllOn() ? "" : " (US only)"}. ${personalUseNote()}` } : {}), balances, packs: list, capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd(), inactiveNote: CREDITS_INACTIVE_SENTENCE, ...(continuePack ? { continuePack } : {}) });
+    noStore(res).json({ email, ...(balances.some((b) => b.use === "personal") ? { use: "personal" } : {}), ...(personalUseOffered(saleLocationOf(req).buyerCountry) ? { useNote: `At checkout, pick business or builder use, or personal use${creditsPersonalAllOn() ? "" : " (US only)"}. ${personalUseNote()}` } : {}), balances: balances.map((b) => ({ ...b, feedback: { email: CREDITS_HELP_EMAIL, href: creditsFeedbackHref(b.keyId) } })), packs: list, capUsd: capUsd(), lowNoticeUsd: lowBalanceUsd(), inactiveNote: CREDITS_INACTIVE_SENTENCE, ...(continuePack ? { continuePack } : {}) });
   });
   app.get(`${ACCOUNT_PATH}/history.json`, async (req, res, next) => {
     if (!salesOn()) return next();

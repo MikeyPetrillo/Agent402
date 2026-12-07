@@ -412,6 +412,22 @@ ok((await req("/credits/account/verify", { method: "POST", body: { t: tok }, for
 const sess = await (await req("/credits/account/session.json", { headers: C })).json();
 ok(sess.email === "k@x.com" && sess.balances.length === 1 && sess.balances[0].keyId === K.keyId && sess.capUsd === 100, "the session lists the balances bought with that email");
 ok((await req("/credits/account/session.json")).status === 401, "without the cookie the page reads nothing");
+{
+  // Each balance carries a feedback mailto whose subject names its public key
+  // id (12 hex characters) and nothing that authenticates.
+  const fb = sess.balances[0].feedback || {};
+  ok(fb.email === "help@agent402.tools" && fb.href === `mailto:help@agent402.tools?subject=${encodeURIComponent(`Credits feedback, key ${K.keyId}`)}` && /^[0-9a-f]{12}$/.test(K.keyId), `each balance offers a feedback mailto with the key id in its subject (${fb.href})`);
+  ok(!fb.href.includes(K.key) && !fb.href.includes("a402_") && !fb.href.includes(hashKey(K.key)) && !fb.href.includes(hashKey(K.key).slice(0, 13)), "the feedback mailto never carries the key, its prefix or its full hash");
+  const { creditsFeedbackHref, CREDITS_HELP_EMAIL } = await import("../src/credits-sales.js");
+  const { COMPANY_MAILBOXES } = await import("../src/company.js");
+  ok(CREDITS_HELP_EMAIL === COMPANY_MAILBOXES.operator, "the feedback address is the company's support mailbox");
+  ok(creditsFeedbackHref(K.key) === "mailto:help@agent402.tools?subject=Credits%20feedback" && creditsFeedbackHref(hashKey(K.key)) === "mailto:help@agent402.tools?subject=Credits%20feedback", "given a key or a full hash instead of a key id, the subject names neither");
+  const { creditsAccountPage } = await import("../src/credits-account-page.js");
+  const page = creditsAccountPage("https://agent402.tools");
+  ok(/id="acct-request-tool">Missing a tool\? Your agent can ask for it with the free <span[^>]*>demand\.request<\/span> tool on the connector at <span[^>]*>https:\/\/agent402\.tools\/mcp<\/span>\.<\/p>/.test(page), "the balance page says an agent can ask for a missing tool with demand.request on /mcp");
+  const acctJs = readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
+  ok(/"Questions or feedback\? ", h\("a", \{ href: b\.feedback\.href, text: b\.feedback\.email \}\)/.test(acctJs), "each balance card shows the server's feedback mailto");
+}
 const csvR = await req(`/credits/account/history.csv?key=${K.keyId}`, { headers: C });
 ok(csvR.status === 200 && /text\/csv/.test(csvR.headers.get("content-type")) && /attachment; filename="agent402-credits-[0-9a-f]{12}\.csv"/.test(csvR.headers.get("content-disposition")) && (await csvR.text()).includes(",charge,whois,"), "the CSV downloads by key id");
 ok((await req(`/credits/account/history.json?key=${T.keyId}`, { headers: C })).status === 404, "a balance on another email is not found");
@@ -512,6 +528,17 @@ ok(lowMail.textbody.includes("PO Box 1, Test Town, NC 00000") && lowMail.htmlbod
 await real.sendReceipt({ kind: "topup", email: "k@x.com", keyId: K.keyId, amountUsd: 20, balanceUsd: 38.5, at: "2026-11-18T12:00:00.000Z", paymentIntent: "pi_abcdefghijklmnop" });
 const rc = sent.at(-1).body;
 ok(/receipt/.test(rc.subject) && /Amount paid: \$20\.00/.test(rc.textbody) && /Balance now: \$38\.50/.test(rc.textbody) && /Terms accepted: version 2026-11-18/.test(rc.textbody) && rc.textbody.includes("PO Box 1, Test Town, NC 00000") && !/a402_/.test(rc.textbody), "the receipt states the amount, the balance, the terms version and the postal address, and no key");
+{
+  // The email that delivers a key: a feedback mailto with the key id only.
+  paid("cs_fbmail", "credits-5", "pi_fbmail", "fbmail@x.com");
+  const F = await cr.claim("cs_fbmail");
+  await waitUntil(() => sent.some((m) => m.body.subject === "Your Agent402 credits key" && m.body.to[0].email_address.address === "fbmail@x.com"), { deadlineMs: 5000 });
+  const km = sent.find((m) => m.body.subject === "Your Agent402 credits key" && m.body.to[0].email_address.address === "fbmail@x.com")?.body || {};
+  const href = (String(km.htmlbody || "").match(/href="(mailto:[^"]*)"/) || [])[1] || "";
+  ok(F.status === "minted" && href === `mailto:help@agent402.tools?subject=${encodeURIComponent(`Credits feedback, key ${F.keyId}`)}`, `the key email links feedback with the key id in the subject (${href})`);
+  ok(!href.includes(F.key) && !href.includes("a402_") && !href.includes(hashKey(F.key)), "the key email's mailto never carries the key or its hash");
+  ok(String(km.textbody || "").includes(`Questions or feedback? Write to help@agent402.tools with the subject "Credits feedback, key ${F.keyId}".`), "the plain-text key email names the address and the subject");
+}
 ok(!/—/.test(JSON.stringify(sent)) && !/—/.test(buildLowBalanceEmail({ balanceUsd: 1, keyId: "x", accountUrl: "u", unsubscribeUrl: "v" }).text), "no em dash in our emails");
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -60,6 +60,15 @@ export const sanctionedCountry = (country) => typeof country === "string" && san
 // paid (src/credits.js paidCentsOf).
 export const creditsPromoCodesOn = () => creditsSalesEnabled() && String(process.env.CREDITS_PROMO_CODES || "").trim() === "on";
 export const PROMO_CODE_NOTE = "Have a code? Enter it at checkout.";
+// FEEDBACK. The support mailbox (COMPANY_MAILBOXES.operator, src/company.js)
+// and the mailto link the balance page and the key email carry: its subject
+// names the balance by its public key id (the first 12 hex characters of the
+// key's hash, as /credits/account and the operator view show it), never the
+// key. Anything that is not such an id is left out of the subject.
+export const CREDITS_HELP_EMAIL = "help@agent402.tools";
+const SHORT_KEY_ID_RE = /^[0-9a-f]{12}$/;
+export const creditsFeedbackSubject = (keyId) => (SHORT_KEY_ID_RE.test(String(keyId ?? "")) ? `Credits feedback, key ${keyId}` : "Credits feedback");
+export const creditsFeedbackHref = (keyId) => `mailto:${CREDITS_HELP_EMAIL}?subject=${encodeURIComponent(creditsFeedbackSubject(keyId))}`;
 // CRYPTO (USDC) AT CHECKOUT. Off unless CREDITS_CRYPTO=on, and then only while
 // credits are on sale: the pack and top-up checkouts offer the account's
 // stablecoin payment method, and every surface that says how credits are
