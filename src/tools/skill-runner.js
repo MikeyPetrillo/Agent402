@@ -1479,7 +1479,8 @@ export const PACK_STEPS = {
     mode: "chain",
     upstreamHosts: ["openrouter.ai"],
     steps: [
-      { slug: "page-images", mapInput: (a) => ({ url: a.url, minWidth: 100, includeText: true }) },
+      // The rows are read from this step's text: without it there is no answer.
+      { slug: "page-images", required: true, mapInput: (a) => ({ url: a.url, minWidth: 100, includeText: true }) },
       { slug: "html-meta", mapInput: async (a) => ({ html: await fetchPageHtml(a.url) }) },
       { slug: "image-describe", when: (a) => !!String(a.question ?? "").trim(), skipReason: "no question was asked of the photos",
         mapInput: (a, p) => {
@@ -2281,6 +2282,20 @@ async function runPack(packSlug, args, ctx) {
     throw Object.assign(
       new Error(`No step in the "${packSlug}" pack succeeded, so there is nothing to return.${notChargedHere()} ${reasons}`),
       { statusCode: allClientErrors ? 400 : 502, pack: packSlug, failedSteps: attempted.map((s) => ({ slug: s.slug, ...(s.as ? { as: s.as } : {}), statusCode: s.statusCode, error: s.error, ...(failureFacts.get(s) || {}) })) }
+    );
+  }
+  // A step may declare `required`: the pack's answer is read from it, so when
+  // it fails the other steps' answers are not a delivery either (room-types'
+  // rows come from page-images' text: without it the answer was a 200 with no
+  // rows, issue #2083). Refused like the all-failed case above, uncharged.
+  const requiredFailed = steps.filter((s, i) => config.steps[i]?.required === true && !s.ok && !s.skipped);
+  if (requiredFailed.length) {
+    const failedAll = attempted.filter((s) => !s.ok);
+    const allClientErrors = requiredFailed.every((s) => s.statusCode >= 400 && s.statusCode < 500);
+    const reasons = failedAll.map((s) => `${s.slug}: ${s.error}`).join("; ");
+    throw Object.assign(
+      new Error(`The "${packSlug}" pack's answer is read from its ${requiredFailed.map((s) => s.slug).join(", ")} step, which did not succeed, so there is nothing to return.${notChargedHere()} ${reasons}`),
+      { statusCode: allClientErrors ? 400 : 502, pack: packSlug, failedSteps: failedAll.map((s) => ({ slug: s.slug, ...(s.as ? { as: s.as } : {}), statusCode: s.statusCode, error: s.error, ...(failureFacts.get(s) || {}) })) }
     );
   }
   // A step whose tool credits its source (a `credit` field, src/data-
