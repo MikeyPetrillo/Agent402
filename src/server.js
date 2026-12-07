@@ -7188,6 +7188,9 @@ const planSketchFor = (q) => {
 };
 const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}) => {
   const result = findTools(CATALOG, q, { k, baseUrl: BASE_URL, powSlugs: POW_SLUGS });
+  // A question about how to call a tool names no task: it is answered with a
+  // worked sample (src/find.js usageQuestion) and is not a find-miss.
+  if (result.usageQuestion) return result;
   // The seller bridge: a query that looks like an indexed seller's NAME gets
   // pointed at that seller - /api/find is catalog-only, and a cluster of
   // recorded "misses" were agents hunting one indexed seller by name.

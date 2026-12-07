@@ -351,6 +351,24 @@ function directionOf(t, pairs, entry) {
   return reverse;
 }
 
+// A question about calling a tool, not a task: "simple example of how to use
+// this tool" names no job, so ranking its words picked whatever tool a word
+// grazed ("simple" is forecast-ses's). Every kept word is a usage word and at
+// least one asks how or for an example; any other word ("how to use
+// csv-to-json") is a task and is ranked as before, and "usage" is left out:
+// "show my usage" is my-usage's.
+const USAGE_CUES = new Set(["example", "examples", "use", "using", "how", "sample", "samples", "demo", "tutorial", "howto"]);
+const USAGE_WORDS = new Set([...USAGE_CUES, "simple", "simplest", "basic", "quick", "minimal", "tool", "tools", "call", "calls", "calling",
+  "show", "give", "request", "requests", "endpoint", "endpoints", "api", "help", "docs", "documentation", "guide",
+  "get", "getting", "started", "start", "quickstart", "code", "snippet", "please", "these", "those", "one", "any", "work", "works"]);
+/** True when every kept term of a query is a usage word and one of them asks how or for an example. */
+export function usageQuestion(terms) {
+  return terms.length > 0 && terms.length <= 12 && terms.every((t) => USAGE_WORDS.has(t)) && terms.some((t) => USAGE_CUES.has(t));
+}
+// The usage answer's worked sample: a free, pure-CPU tool, and the task that finds it.
+export const USAGE_SAMPLE_SLUG = "csv-to-json";
+export const USAGE_SAMPLE_TASK = "convert csv to json";
+
 export const FIND_TOP_MAX = 25;
 export const FIND_TOP_DEFAULT = 5;
 
@@ -364,6 +382,19 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // A pasted description's attribution notice is not part of the task.
   const rawTerms = queryTerms(withoutAttributions(q), { max: 64 });
   const terms = rawTerms.filter((t) => t.length > 1 && !STOPWORDS.has(t)).slice(0, 32);
+  if (usageQuestion(terms)) {
+    const row = findTools(catalog, USAGE_SAMPLE_SLUG, { k: 1, baseUrl, powSlugs }).results[0];
+    const sample = row?.slug === USAGE_SAMPLE_SLUG ? row : null;
+    return {
+      query: q, count: 0, topMax: FIND_TOP_MAX, truncated: false, ...partialFields(0, 0), results: [],
+      usageQuestion: {
+        note: "This asks how to call a tool and names no task. Send the task itself (what the tool should do) and every result carries callExample (method, path, and body or query), example, required and docs. The sample below is a worked call.",
+        findExample: `${baseUrl}/api/find?q=${encodeURIComponent(USAGE_SAMPLE_TASK)}`,
+        guide: `${baseUrl}/llms.txt`,
+        ...(sample ? { sample: { slug: sample.slug, route: sample.route, price: sample.price, callExample: sample.callExample, required: sample.required, docs: sample.docs } } : {}),
+      },
+    };
+  }
   // Arithmetic written in words ("5 plus 7", src/query-terms.js): the
   // expression is the value the calculator takes, so its words are set aside
   // and the calculator's own name stands for them. The operator outside an
@@ -748,7 +779,9 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   const top = results.length ? all.find((e) => e.t.slug === results[0].slug) : null;
   // Check the FULL catalog record, tags included: the API response omits
   // `tags`, so a tool whose match lives in a tag would read as a miss there.
-  const coversWord = (term) => !!top && (inText(top.slug, term) || inText(top.hay, term) || top.tagSet.has(term) || (nameForm.has(term) && formNames(top, nameForm.get(term))));
+  // A word of a phrase alias the query writes whole (src/phrase-aliases.js)
+  // is a word of a name the tool answers to, so it is covered too.
+  const coversWord = (term) => !!top && (inText(top.slug, term) || inText(top.hay, term) || top.tagSet.has(term) || (nameForm.has(term) && formNames(top, nameForm.get(term))) || (phraseHits !== null && phraseHits.get(top.slug)?.has(term) === true));
   // A word a synonym stands in for is covered when its catalog word is.
   const covers = (term) => coversWord(term) || (standsFor.get(term) || []).some(coversWord);
   // A web search, a cited answer or the news, asked as such: the rest of the

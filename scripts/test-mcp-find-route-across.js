@@ -82,6 +82,15 @@ try {
     const r = await withCheck.find("validate an email address");
     ok(asked.length === 0 && !("routeAcross" in r) && !("hint" in r) && r.results?.[0] && !("weak" in r.results[0]), `a task we serve asks no outside check and carries no hint (top ${r.results?.[0]?.slug}, asked ${asked.length})`);
   }
+  // A question about how to call a tool names no task: a worked sample, no
+  // wish hint, no outside check, no ranked rows (src/find.js usageQuestion).
+  {
+    asked.length = 0;
+    const r = await withCheck.find("simple example of how to use this tool");
+    ok(asked.length === 0 && Array.isArray(r.results) && r.results.length === 0 && !("hint" in r) && !("routeAcross" in r) && r.sample?.slug === "csv-to-json" && r.sample.callWith?.arguments?.slug === "csv-to-json" && typeof r.sample.callWith.arguments.params?.csv === "string" && /catalog\.find/.test(r.message), `a usage question answers a worked sample, not a miss (${JSON.stringify(r).slice(0, 160)})`);
+    const c = await withCheck.find("example of how to use csv-to-json");
+    ok(c.results?.[0]?.slug === "csv-to-json" && !("sample" in c), `CONTROL: a usage question that names the tool ranks it (${c.results?.[0]?.slug})`);
+  }
   // A check that throws reads as no seller: the answer is the wish hint, never an error.
   await withCheck.close();
   const throwing = await mount(async () => { throw new Error("index down"); });

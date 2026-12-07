@@ -48,6 +48,12 @@ try {
     const miss = !j.plan && (!j.count || (top?.score ?? 0) < floor || j.rarestTermCovered === false);
     ok(!miss && !j.weakMatches, `"${c.q}" reads as served (count ${j.count}, score ${Math.round(top?.score ?? 0)}, rarest ${j.rarestTerm} covered ${j.rarestTermCovered})`);
   }
+  // A question about how to call a tool names no task: the live answer is a
+  // worked sample with no rows and no wish hint, so it is not recorded as a miss.
+  for (const q of ["simple example of how to use this tool", "how to use this tool"]) {
+    const j = await (await fetch(`${srv.url}/api/find?q=${encodeURIComponent(q)}`)).json();
+    ok(j.count === 0 && j.usageQuestion?.sample?.slug === "csv-to-json" && live.has("csv-to-json") && !("hint" in j) && !j.weakMatches, `"${q}" answers a worked sample, not a miss (${JSON.stringify(j.usageQuestion?.sample?.slug)}, hint ${j.hint})`);
+  }
   // Real gaps stay misses: the nearby tool that ranks first does not do the operation.
   ok(gaps.length >= 5, `fixture lists gaps (${gaps.length})`);
   for (const q of gaps) {

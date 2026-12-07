@@ -757,7 +757,7 @@ export const CRYPTO_TOOLS = [
     price: "$0.003",
     description:
       "The structure of the whole crypto market, computed here: BTC and ETH dominance, the stablecoin share, the ten largest coins' share, whole-market turnover with a band, the market cap's 24h move as a band, breadth and regime flags. Computed answers, not a price feed: no total market cap, volume or count is returned. Every figure is a share, a ratio or a band, so `currency` is echoed and changes nothing.",
-    tags: ["crypto", "global", "market", "dominance", "macro", "breadth"],
+    tags: ["crypto", "global", "market", "dominance", "macro", "breadth", "summary"],
     discovery: {
       input: { currency: "usd" },
       inputSchema: {

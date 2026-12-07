@@ -689,12 +689,52 @@
     {
       "q": "captcha challenge",
       "top": "captcha-generate"
+    },
+    {
+      "q": "read the top results of a web search in one call",
+      "top": "llm-context"
+    },
+    {
+      "q": "read the top search results",
+      "top": "llm-context"
+    },
+    {
+      "q": "extract people names from text",
+      "top": "llm"
+    },
+    {
+      "q": "named entity extraction",
+      "top": "llm"
+    },
+    {
+      "q": "map csv headers onto an import schema",
+      "top": "csv-schema-map",
+      "lead": 2
+    },
+    {
+      "q": "check a supplier csv for missing required columns and wrong types",
+      "top": "csv-schema-map"
+    },
+    {
+      "q": "typed json from a sample",
+      "top": "json-schema-infer"
+    },
+    {
+      "q": "summary of crypto market intelligence",
+      "top": "crypto-global"
+    },
+    {
+      "q": "crypto market overview",
+      "top": "crypto-global"
+    },
+    {
+      "q": "validate a json document against a schema",
+      "top": "json-validate"
     }
   ],
   "gaps": [
     "verify a time zone identifier for validity",
     "split adjusted daily share prices for a year",
-    "map csv headers onto an import schema",
     "check a pgp signature on a file",
     "transpose a midi file up two semitones",
     "ip geolocation for an address",

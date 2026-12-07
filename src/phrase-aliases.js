@@ -48,6 +48,10 @@ export const PHRASE_ALIASES = Object.freeze({
   // name or as "market", "exchange" or "trading": a plain "holiday calendar"
   // reads as a country's public holidays (src/find-synonyms.js), and these
   // keep the venue's own.
+  // A summary of the whole crypto market is crypto-global's structure read
+  // (dominance, breadth, turnover, regime flags). Phrased whole only: "stock
+  // market overview" and "market summary" keep their own reading.
+  "crypto-global": Object.freeze(["crypto-market-summary", "crypto-market-overview", "crypto-market-intelligence"]),
   "market-calendar": Object.freeze(["market-holiday-calendar", "exchange-holiday-calendar", "trading-holiday-calendar", "nyse-holiday-calendar", "lse-holiday-calendar", "xetra-holiday-calendar", "jpx-holiday-calendar", "hkex-holiday-calendar"]),
 });
 
