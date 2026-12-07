@@ -357,8 +357,8 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   (`scripts/test-ci-gating.js`).
 - **Flow:** commit to the dev branch with `[test]` only (never `[deploy]` on dev), push, open a
   draft PR, let CI run, merge with `scripts/merge-on-green.sh <pr>` (push-event run, every
-  required check green, pinned to the tested SHA, and a clean Tripwire counts block for that
-  SHA posted as a PR comment by the owner, a member or a collaborator, never the findings; `--no-tripwire` overrides). It then waits `STRIX_WAIT_SECONDS` (default
+  required check green, pinned to the tested SHA, and a clean Snare counts block for that
+  SHA posted as a PR comment by the owner, a member or a collaborator, never the findings; `--no-snare` overrides). It then waits `STRIX_WAIT_SECONDS` (default
   1800) for Strix's pinned summary of that SHA and merges on a clean one (Strix posts no review
   on a clean PR). It refuses on changes requested in any review of that SHA, a Critical or High
   finding, or no current summary by the deadline (Strix may not re-review a push made after the

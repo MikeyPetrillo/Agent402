@@ -200,26 +200,26 @@ echo x >> "$STUB_DIR/sleeps"
   const review = (id, state, commit, body = "Strix flagged findings below.") => ({ id, state, commit_id: commit, body, user: { login: BOT } });
   const comment = (rid, body) => ({ pull_request_review_id: rid, body, user: { login: BOT } });
   const issue = (body, created_at = "2026-11-12T11:00:00Z") => ({ body, created_at, user: { login: BOT } });
-  const TW_CLEAN = { id: 1, author_association: "MEMBER", created_at: "2026-11-12T10:30:00Z", user: { login: "member" }, body: `TRIPWIRE-SUMMARY-BEGIN\nHead: ${SHA}\nTripwire: 0 critical, 0 high, 0 medium, 0 low | To fix before merging: 0\nTRIPWIRE-SUMMARY-END` };
+  const SNARE_CLEAN = { id: 1, author_association: "MEMBER", created_at: "2026-11-12T10:30:00Z", user: { login: "member" }, body: `SNARE-SUMMARY-BEGIN\nHead: ${SHA}\nSnare: 0 critical, 0 high, 0 medium, 0 low | To fix before merging: 0\nSNARE-SUMMARY-END` };
   const summary = (sha, lines) => `<!-- strix-pr-review:master -->\n## Strix Security Review\n\n${lines}\n\n<sub>Review 2 on this PR · \`${sha.slice(0, 7)}\` · requested</sub>`;
   const mog = (files, args = [], env = {}) => {
     const root = mkdtempSync(join(tmpdir(), "a402-mog-")), bin = join(root, "bin"), stubs = join(root, "stub"), cwd = join(root, "repo");
     for (const d of [bin, stubs, join(cwd, "scripts")]) mkdirSync(d, { recursive: true });
     copyFileSync(fileURLToPath(new URL("./merge-on-green.sh", import.meta.url)), join(cwd, "scripts", "merge-on-green.sh"));
     mkdirSync(join(cwd, "scripts", "lib"));
-    copyFileSync(fileURLToPath(new URL("./lib/tripwire-verdict.js", import.meta.url)), join(cwd, "scripts", "lib", "tripwire-verdict.js"));
+    copyFileSync(fileURLToPath(new URL("./lib/snare-verdict.js", import.meta.url)), join(cwd, "scripts", "lib", "snare-verdict.js"));
     writeFileSync(join(cwd, "package.json"), '{"type":"module"}\n');
     writeFileSync(join(cwd, "scripts", "sync-dev-branch.sh"), "echo dev-sync-stub\n");
     for (const [n, body] of [["gh", GH], ["curl", CURL], ["sleep", SLEEP]]) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
     // These cases are about Strix: every PR comments list also carries a clean
-    // Tripwire block for the head SHA from a member (scripts/test-tripwire-verdict.js
-    // covers that gate), unless the case asks for the --no-tripwire path.
-    const withTw = { ...files };
-    if (!args.includes("--no-tripwire")) {
-      if (!Object.keys(withTw).some((n) => /^issue-comments(\.\d+)?\.json$/.test(n))) withTw["issue-comments.json"] = [];
-      for (const n of Object.keys(withTw)) if (/^issue-comments(\.\d+)?\.json$/.test(n)) withTw[n] = [TW_CLEAN, ...withTw[n]];
+    // Snare block for the head SHA from a member (scripts/test-snare-verdict.js
+    // covers that gate), unless the case asks for the --no-snare path.
+    const withSnare = { ...files };
+    if (!args.includes("--no-snare")) {
+      if (!Object.keys(withSnare).some((n) => /^issue-comments(\.\d+)?\.json$/.test(n))) withSnare["issue-comments.json"] = [];
+      for (const n of Object.keys(withSnare)) if (/^issue-comments(\.\d+)?\.json$/.test(n)) withSnare[n] = [SNARE_CLEAN, ...withSnare[n]];
     }
-    for (const [n, v] of Object.entries(withTw)) writeFileSync(join(stubs, n), typeof v === "string" ? v : JSON.stringify(v));
+    for (const [n, v] of Object.entries(withSnare)) writeFileSync(join(stubs, n), typeof v === "string" ? v : JSON.stringify(v));
     let out, code = 0;
     try {
       out = execFileSync("bash", ["scripts/merge-on-green.sh", PR, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],

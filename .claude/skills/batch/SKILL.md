@@ -1,6 +1,6 @@
 ---
 name: batch
-description: Run an Agent402 batch end to end - one worktree per independent piece, briefed agents, one merge onto the dev branch, the reviewer gate (money-security, copy-rules, perf-ops, batch-reviewer, tripwire), the full suite mirroring every CI lane, a draft PR merged only by merge-on-green, production verification, and a findings log. Use when the user says /batch, "start a batch", "batch these", or asks to fan work out across agents and ship it as one PR.
+description: Run an Agent402 batch end to end - one worktree per independent piece, briefed agents, one merge onto the dev branch, the reviewer gate (money-security, copy-rules, perf-ops, batch-reviewer, snare), the full suite mirroring every CI lane, a draft PR merged only by merge-on-green, production verification, and a findings log. Use when the user says /batch, "start a batch", "batch these", or asks to fan work out across agents and ship it as one PR.
 argument-hint: "<batch name> <work items>"
 ---
 
@@ -88,7 +88,7 @@ On the merged diff (`git diff main...HEAD`), in parallel, each in its own fresh 
 - `copy-rules-reviewer` (claims against code, repo rules),
 - `perf-ops-reviewer` (hot paths against main, alarms, rollback),
 - `batch-reviewer` (merge integrity, whole-diff correctness),
-- `tripwire-reviewer` (proven exploits only, walked class by class over every changed file; its
+- `snare-reviewer` (proven exploits only, walked class by class over every changed file; its
   summary block names the head it read, and any finding in it is fixed before the PR is merged).
   Run it again on the final head; step 6 posts its counts.
 
@@ -123,15 +123,15 @@ Push only on the owner's word. Open a draft PR from the batch branch. Watch the 
 marking the PR ready, read its code-scanning alerts
 (`gh api "repos/{owner}/{repo}/code-scanning/alerts?ref=refs/pull/<pr>/merge&state=open"`) and fix
 every alert the batch introduced, test scripts included, with the same test-first rule as step 5.
-Run Tripwire on the final head, then post only the counts part of its summary block as a PR
-comment (the `TRIPWIRE-SUMMARY-BEGIN` line, the `Head:` line, the `Tripwire:` counts line and
-the `TRIPWIRE-SUMMARY-END` line; never the findings list, so no unfixed finding is published).
+Run Snare on the final head, then post only the counts part of its summary block as a PR
+comment (the `SNARE-SUMMARY-BEGIN` line, the `Head:` line, the `Snare:` counts line and
+the `SNARE-SUMMARY-END` line; never the findings list, so no unfixed finding is published).
 Merge only with `scripts/merge-on-green.sh <pr>`: it refuses unless the newest block for the
 exact SHA it merges, posted by the owner, a member or a collaborator, parses exactly and reads 0
-for every count and "To fix before merging: 0" (`scripts/lib/tripwire-verdict.js`);
-`--no-tripwire` is the owner's explicit override.
+for every count and "To fix before merging: 0" (`scripts/lib/snare-verdict.js`);
+`--no-snare` is the owner's explicit override.
 
-Result: the PR has no open code-scanning alert from the batch, carries a clean Tripwire counts
+Result: the PR has no open code-scanning alert from the batch, carries a clean Snare counts
 block for its head, and is merged by the helper, pinned to the tested SHA, every required check
 green.
 
