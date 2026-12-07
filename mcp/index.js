@@ -49,7 +49,7 @@ import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
 import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
-import { missingRequired, inputAliasesOf, inputSchemaOf } from "./required-fields.js";
+import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf } from "./required-fields.js";
 import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
@@ -378,6 +378,9 @@ async function loadCatalog() {
   ]);
   if (!Array.isArray(pricing?.endpoints)) throw new Error(`catalog load failed: ${BASE}/api/pricing carried no endpoints list`);
   skillPacks = Array.isArray(packs?.packs) ? packs.packs : [];
+  // The pre-payment required-field check runs only against a document that
+  // publishes every accepted other name (./required-fields.js).
+  const checkRequired = requiredCheckOf(openapi);
   for (const e of pricing.endpoints) {
     const slug = e.slug ?? e.docs?.split("/tools/").pop();
     if (!slug) continue;
@@ -398,6 +401,7 @@ async function loadCatalog() {
       inputSchema,
       // The other names the service fills a required field from (./required-fields.js).
       inputAliases: inputAliasesOf(op),
+      checkRequired,
     });
   }
   return pricing;

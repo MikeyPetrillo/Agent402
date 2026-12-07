@@ -1778,6 +1778,12 @@ export function openapiSpec(baseUrl, catalog) {
       { name: "transparency", description: "Figures about this service computed from its own ledgers." },
     ],
     paths,
+    // Every operation names its accepted other names for a required field in
+    // `x-agent402-input-aliases` (src/input-aliases.js). A client that checks
+    // required fields before it pays (agent402-mcp) runs that check only
+    // against a document carrying this mark: a server without it may accept
+    // names the client cannot see, so the client leaves the call to it.
+    "x-agent402-input-aliases-version": 1,
     // Top-level extension so OpenAPI consumers can enumerate workflows without
     // scanning paths. Same `promptName == slug` contract as the other surfaces.
     // MPP start here: fast, low-priced routes that offer the tempo challenge,

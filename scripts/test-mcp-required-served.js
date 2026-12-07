@@ -7,10 +7,17 @@
 // with a required field is still refused, a required field sent under a name
 // the server accepts (x-agent402-input-aliases) is not, and time-convert,
 // whose handler reads no value as now, lists no required field.
+// The same holds for every example and served case sent wrapped in
+// `params`, `input` or `args` on a POST (the service unwraps them,
+// src/handler-input.js), with the package's unwrap held equal to the
+// service's own; for a POST field sent as null wherever the service answers
+// it; and against a document without the x-agent402-input-aliases-version
+// mark the package checks nothing at all.
 import "./lib/offline-stores.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
-import { missingRequired, inputAliasesOf, inputSchemaOf } from "../mcp/required-fields.js";
+import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, servedInputOf } from "../mcp/required-fields.js";
+import { handlerInputOf } from "../src/handler-input.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -19,13 +26,15 @@ const srv = await bootServer({ env: { FREE_MODE: "true" }, stores: "mcp-required
 try {
   const pricing = await (await fetch(`${srv.url}/api/pricing`)).json();
   const openapi = await (await fetch(`${srv.url}/openapi.json`)).json();
+  ok(requiredCheckOf(openapi) === true, `/openapi.json carries the x-agent402-input-aliases-version mark (${openapi["x-agent402-input-aliases-version"]})`);
+  const checkRequired = requiredCheckOf(openapi);
   const tools = new Map();
   for (const e of pricing.endpoints || []) {
     const slug = e.slug ?? e.docs?.split("/tools/").pop();
     if (!slug) continue;
     const op = openapi.paths?.[e.path]?.[String(e.method).toLowerCase()];
     // The package builds its catalog entry from these same three reads (mcp/index.js loadCatalog).
-    const tool = { slug, method: e.method, inputSchema: inputSchemaOf(e.method, op), inputAliases: inputAliasesOf(op) };
+    const tool = { slug, method: e.method, inputSchema: inputSchemaOf(e.method, op), inputAliases: inputAliasesOf(op), checkRequired };
     let example = null;
     if (e.method === "GET") example = Object.fromEntries((op?.parameters || []).filter((p) => p.in === "query" && p.example !== undefined).map((p) => [p.name, p.example]));
     else example = op?.requestBody?.content?.["application/json"]?.example ?? null;
@@ -54,9 +63,74 @@ try {
   }
   ok(examples >= 400 && cases >= 300 && refused.length === 0, `no published example (${examples}) or served corpus case (${cases}) is refused by the package's pre-payment check (${refused.slice(0, 10).join("; ") || "none"})`);
 
+  // The same inputs wrapped as the service accepts them on a POST: in
+  // params, input or args, and in input inside params (src/handler-input.js).
+  const wrappedRefused = [];
+  let wrappedShapes = 0;
+  const wraps = [(x) => ({ params: x }), (x) => ({ input: x }), (x) => ({ args: x }), (x) => ({ params: { input: x } })];
+  const postInputs = [];
+  for (const [slug, { tool, example }] of tools) {
+    if (tool.method !== "GET" && example && typeof example === "object") postInputs.push([`example ${slug}`, tool, example]);
+  }
+  for (const f of readdirSync(dir).filter((x) => x.endsWith(".json"))) {
+    for (const c of JSON.parse(readFileSync(new URL(f, dir), "utf8")).cases || []) {
+      const t = tools.get(c.slug);
+      if (!t || t.tool.method === "GET" || Number(c.expect?.status || 200) >= 400 || !c.input || typeof c.input !== "object") continue;
+      postInputs.push([`corpus ${f} ${c.slug}`, t.tool, c.input]);
+    }
+  }
+  for (const [label, tool, input] of postInputs) {
+    for (const [i, w] of wraps.entries()) {
+      wrappedShapes++;
+      const m = missingRequired(tool, w(input));
+      if (m.length) wrappedRefused.push(`${label} wrap ${i}: ${m.join(",")}`);
+    }
+  }
+  ok(postInputs.length >= 300 && wrappedRefused.length === 0, `no POST example or served case wrapped in params, input or args (${wrappedShapes} shapes) is refused (${wrappedRefused.slice(0, 10).join("; ") || "none"})`);
+
+  // The package's unwrap is the service's own: every shape reads the same
+  // fields through servedInputOf and through handlerInputOf.
+  const shapes = [
+    { params: { a: 1 } }, { input: { a: 1 }, a: 2 }, { args: { a: 1 }, params: { a: 3 } },
+    { params: { input: { a: 1 } } }, { input: { params: { a: 1 } } }, { args: { b: null }, b: undefined },
+    { params: [1, 2] }, { params: "x" }, { input: null }, { a: null, params: { a: 5 } }, { args: { params: { q: "x" } } },
+  ];
+  const differ = shapes.filter((body) => {
+    const pkg = servedInputOf("POST", body);
+    const srvIn = handlerInputOf({ body: JSON.parse(JSON.stringify(body)), query: {} });
+    return JSON.stringify(pkg) !== JSON.stringify(srvIn);
+  });
+  ok(differ.length === 0, `the package reads a wrapped body exactly as the service does (${differ.map((d) => JSON.stringify(d)).join("; ") || "all equal"})`);
+
+  // A POST required field sent as null: whether it is missing is the tool's
+  // own answer. Every free tool's example is sent with each required field
+  // null; the package never refuses one the service answers, so a null
+  // counts as present on a POST.
+  const nullServed = [];
+  let nullTried = 0;
+  for (const e of pricing.endpoints || []) {
+    const slug = e.slug ?? e.docs?.split("/tools/").pop();
+    const t = tools.get(slug);
+    if (e.method !== "POST" || !e.computePayable || !t?.example || typeof t.example !== "object") continue;
+    for (const k of t.tool.inputSchema.required || []) {
+      nullTried++;
+      const body = { ...t.example, [k]: null };
+      const r = await fetch(`${srv.url}${e.path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      await r.arrayBuffer();
+      if (r.status < 400) nullServed.push([slug, k, missingRequired(t.tool, body)]);
+    }
+  }
+  const nullRefused = nullServed.filter(([, , m]) => m.length);
+  ok(nullTried >= 100 && nullServed.length > 0 && nullRefused.length === 0, `no null POST field the service answers is refused (${nullServed.length} of ${nullTried} served: ${nullServed.slice(0, 4).map(([s, k]) => `${s}.${k}`).join(", ")}; refused ${nullRefused.map(([s, k]) => `${s}.${k}`).join(", ") || "none"})`);
+
   // Controls.
   const site = tools.get("site-map")?.tool, search = tools.get("search")?.tool, wb = tools.get("wallet-balance")?.tool;
   ok(!!wb && missingRequired(wb, {}).length > 0, `control: an empty call to wallet-balance is still refused (${wb ? missingRequired(wb, {}).join(",") : "no tool"})`);
+  const getTool = [...tools.values()].map((t) => t.tool).find((t) => t.method === "GET" && (t.inputSchema.required || []).length);
+  const getField = getTool?.inputSchema.required[0];
+  ok(!!getTool && missingRequired(getTool, { params: { [getField]: "x" } }).includes(getField), `control: a GET sends a wrapper as query text, which the service does not unwrap, so it is still refused (${getTool?.slug})`);
+  ok(!!wb && wb.method === "POST" && missingRequired(wb, { params: {} }).includes("address") && missingRequired(wb, { input: { chain: "base" } }).includes("address") && missingRequired(wb, { args: { params: { address: "0xabc" } } }).includes("address"), "control: a POST wrapper without the required field, or one the service does not unwrap (params inside args), is still refused");
+  ok(!!wb && missingRequired({ ...wb, checkRequired: false }, {}).length === 0 && !requiredCheckOf({ paths: openapi.paths }), "a document without the x-agent402-input-aliases-version mark: nothing is checked");
   ok(!!site && missingRequired(site, {}).includes("url") && missingRequired(site, { urls: ["https://example.com/"] }).length === 0, "site-map: urls stands in for url, and an empty call is still refused");
   ok(!!search && missingRequired(search, { query: "x" }).length === 0 && missingRequired(search, {}).length > 0, "search: query stands in for q, and an empty call is still refused");
   const tc = tools.get("time-convert")?.tool;
