@@ -1451,18 +1451,20 @@ const timeTools = [
     slug: "time-convert",
     category: "time",
     price: "$0.001",
-    description: "Convert between epoch (s or ms), ISO 8601, and any IANA time zone. Give a value (epoch seconds or milliseconds, an ISO string, or 'now'), get every representation back: utc, epochSeconds, epochMillis and, with tz, timezone, localIso (ISO 8601 with the zone's offset, e.g. 2026-06-11T19:00:00+09:00), utcOffset and local (a display string). zones takes a list of up to 50 IANA time zones and returns the same instant in each, in one answer. A bare number under 1e12 is read as seconds, otherwise as milliseconds.",
+    description: "Convert between epoch (s or ms), ISO 8601, and any IANA time zone. Give a value (epoch seconds or milliseconds, an ISO string, or 'now', the default), get every representation back: utc, epochSeconds, epochMillis and, with tz, timezone, localIso (ISO 8601 with the zone's offset, e.g. 2026-06-11T19:00:00+09:00), utcOffset and local (a display string). zones takes a list of up to 50 IANA time zones and returns the same instant in each, in one answer. A bare number under 1e12 is read as seconds, otherwise as milliseconds.",
     tags: ["time", "epoch", "timezone", "convert", "iso8601"],
     discovery: {
       bodyType: "json",
       input: { value: 1781172000, tz: "Asia/Tokyo" },
+      // No value is now: the schema says so, and the synonyms a caller sends
+      // for `value` still fill it (src/input-aliases.js).
+      aliasOptional: ["value"],
       inputSchema: {
         properties: {
-          value: { description: "Epoch seconds/ms, ISO string, or 'now'" },
+          value: { description: "Epoch seconds/ms, ISO string, or 'now' (the default)" },
           tz: { type: "string", description: "IANA timezone to render in (optional)" },
           zones: { type: "array", items: { type: "string" }, description: `Up to ${TIME_CONVERT_MAX_ZONES} IANA time zones to render the same instant in (optional); a comma-separated string also works` },
         },
-        required: ["value"],
       },
       output: { example: { utc: "2026-06-11T10:00:00.000Z", epochSeconds: 1781172000, epochMillis: 1781172000000, timezone: "Asia/Tokyo", local: "2026-06-11, 19:00:00 GMT+9", localIso: "2026-06-11T19:00:00+09:00", utcOffset: "+09:00" } },
     },

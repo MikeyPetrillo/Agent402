@@ -457,7 +457,7 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
       { slug: "img-probe", method: "POST", path: "/v1/img-probe", price: "$0.001", description: "image", category: "llm", computePayable: false },
     ] });
     if (u.pathname === "/openapi.json") return send(200, { paths: {
-      "/api/addr-probe": { get: { parameters: [{ name: "address", in: "query", required: true, schema: { type: "string" } }, { name: "chain", in: "query", schema: { type: "string" } }] } },
+      "/api/addr-probe": { get: { parameters: [{ name: "address", in: "query", required: true, schema: { type: "string" } }, { name: "chain", in: "query", schema: { type: "string" } }], "x-agent402-input-aliases": { address: ["wallet"] } } },
       "/api/weather-current": { get: { parameters: [{ name: "lat", in: "query", required: true, schema: { type: "number" } }, { name: "lon", in: "query", required: true, schema: { type: "number" } }] } },
       "/v1/img-probe": { post: { requestBody: { content: { "application/json": { schema: { type: "object", properties: { prompt: { type: "string" } }, required: ["prompt"] } } } } } },
     } });
@@ -512,6 +512,12 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
         check(!beside.isError && paid() === before + 2, `${mode}: control: inputs beside the slug count as present`);
         const fl = await c.callTool({ name: "weather.current", arguments: { lat: 1, lon: 2 } });
         check(!fl.isError && paid() === before + 3, `${mode}: control: a complete flagship call is paid`);
+        // The service fills "address" from "wallet" (x-agent402-input-aliases): a call
+        // that names it is sent, and an empty one is still refused.
+        const viaAlias = await c.callTool({ name: "catalog.call", arguments: { slug: "addr-probe", params: { wallet: "0xabc" } } });
+        check(!viaAlias.isError && paid() === before + 4, `${mode}: a required field sent under a name the service accepts is not refused (${text(viaAlias).slice(0, 160)})`);
+        const emptyAlias = await c.callTool({ name: "catalog.call", arguments: { slug: "addr-probe", params: { wallet: "" } } });
+        check(emptyAlias.isError && /requires "address"/.test(text(emptyAlias)) && paid() === before + 4, `${mode}: an empty accepted name does not stand in for the field`);
         if (mode !== "proof-of-work") {
           const img = await c.callTool({ name: "catalog.call", arguments: { slug: "img-probe", params: { prompt: "a fox" } } });
           const first = JSON.parse(img.content.find((b) => b.type === "text").text);

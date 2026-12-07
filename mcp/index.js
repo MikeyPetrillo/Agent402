@@ -49,6 +49,7 @@ import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
 import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
+import { missingRequired, inputAliasesOf, inputSchemaOf } from "./required-fields.js";
 import { mediaInline, inlineImageMaxBytes, chooseOutputDir, saveMedia, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
@@ -381,23 +382,7 @@ async function loadCatalog() {
     const slug = e.slug ?? e.docs?.split("/tools/").pop();
     if (!slug) continue;
     const op = openapi.paths?.[e.path]?.[e.method.toLowerCase()];
-    let inputSchema = { type: "object" };
-    if (op) {
-      if (e.method === "GET") {
-        const params = op.parameters ?? [];
-        inputSchema = {
-          type: "object",
-          properties: Object.fromEntries(
-            params.map((p) => [p.name, { type: p.schema?.type ?? "string", ...(p.description ? { description: p.description } : {}) }])
-          ),
-        };
-        const required = params.filter((p) => p.required).map((p) => p.name);
-        if (required.length) inputSchema.required = required;
-      } else {
-        const body = op.requestBody?.content?.["application/json"]?.schema;
-        if (body) inputSchema = { type: "object", properties: body.properties ?? {}, ...(body.required?.length ? { required: body.required } : {}) };
-      }
-    }
+    const inputSchema = inputSchemaOf(e.method, op);
     catalog.set(slug, {
       slug,
       method: e.method,
@@ -411,6 +396,8 @@ async function loadCatalog() {
       quoteRange: e.quoted === true && e.quoteRange && typeof e.quoteRange === "object" ? { minUsd: Number(e.quoteRange.minUsd), maxUsd: Number(e.quoteRange.maxUsd) } : null,
       async: e.async && typeof e.async === "object" ? e.async : null,
       inputSchema,
+      // The other names the service fills a required field from (./required-fields.js).
+      inputAliases: inputAliasesOf(op),
     });
   }
   return pricing;
@@ -717,16 +704,6 @@ async function estimateCalls(calls) {
   return { totalUsd, calls: rows, withinBudget: left === null || totalUsd <= left, note: "Nothing was run or paid. A chain with a settlement premium adds it to each call paid there." };
 }
 
-/** The fields `tool`'s inputSchema lists as required that `args` does not
- *  carry: absent or undefined, or null on a GET (which sends no null). Only the
- *  schema's own `required` list is read, so no call the service would serve is
- *  refused here. */
-function missingRequired(tool, args) {
-  const required = Array.isArray(tool?.inputSchema?.required) ? tool.inputSchema.required : [];
-  const a = args && typeof args === "object" && !Array.isArray(args) ? args : {};
-  return required.filter((k) => typeof k === "string"
-    && (!Object.prototype.hasOwnProperty.call(a, k) || a[k] === undefined || (a[k] === null && tool.method === "GET")));
-}
 /** The tool result for a call missing a required field: nothing was sent. */
 function missingFieldsResult(tool, missing) {
   const names = missing.map((k) => `"${k}"`);
@@ -738,10 +715,11 @@ function missingFieldsResult(tool, missing) {
 }
 
 async function sendCall(tool, args = {}, { onProgress = null } = {}) {
-  // A call missing a field the tool requires is answered here, before any
-  // payment is signed, a credits key is sent or proof of work is solved: the
-  // service would answer it 400, and a payment sent with it stays held
-  // against the session budget until it expires.
+  // A call missing a field the tool's published inputSchema lists as
+  // required (that `required` list is the contract) is answered here, before
+  // any payment is signed, a credits key is sent or proof of work is solved,
+  // unless it carries another name the service accepts for that field
+  // (./required-fields.js). A field the service defaults is not on the list.
   const missing = missingRequired(tool, args);
   if (missing.length) return missingFieldsResult(tool, missing);
   const { url, init } = requestOf(tool, args);

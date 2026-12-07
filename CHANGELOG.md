@@ -22,6 +22,8 @@ Tools:
 - `decide-execute` publishes a starting input, a two-step plan of our own
   tools, and its list price rises to that input's quote; a paid decision
   whose credit covers its run is still quoted at the floor.
+- `time-convert` lists `value` as optional, since a call without one is read
+  as now; the other names it accepts for `value` still fill it.
 
 Gateway:
 - The image routes (`v1-images`, `v1-images-fast`, `v1-images-pro` and
@@ -31,7 +33,9 @@ Gateway:
 Packages:
 - agent402-mcp 0.21.2 refuses a call missing a field its tool requires before
   anything is paid, naming the missing fields, so nothing is signed, sent or
-  held against the session budget.
+  held against the session budget; a field sent under another name the service
+  accepts for it (`x-agent402-input-aliases` on each operation in
+  /openapi.json) counts as present.
 - agent402-mcp 0.21.2 `server.describe` and `payment.info` name the package
   version, each spending cap with where its value came from, and the folder
   media answers are written to with why it was chosen.

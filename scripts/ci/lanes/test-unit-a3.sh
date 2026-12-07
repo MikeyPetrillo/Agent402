@@ -27,6 +27,8 @@ t node scripts/test-well-known-search.js
 t node scripts/test-openapi-coverage.js
 # /openapi.json schemas: every operation's request and answer schema present, compiling under 2020-12, examples valid, GET tools declare every input (boots free-mode)
 t node scripts/test-openapi-schemas.js
+# agent402-mcp's pre-payment required-field check refuses no published example and no served corpus case; a required field sent under an accepted name counts (boots free-mode)
+t node scripts/test-mcp-required-served.js
 # MCP prompts/list + prompts/get (one prompt per skill pack; substitution renders)
 t node scripts/test-mcp-prompts.js
 # MCP outer transport limits (R-11 — per-IP cap + concurrency ceiling bound floods before server/transport allocation — spawns child)

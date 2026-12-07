@@ -112,6 +112,15 @@ function requiredOf(def) {
   return req.filter((k) => typeof k === "string");
 }
 
+/** The names a synonym may fill: the required ones, plus a declared optional
+ *  field the tool names in `discovery.aliasOptional` because its handler reads
+ *  an absent value as a default (time-convert's `value` is "now"), where a
+ *  synonym left unread would answer a different question than the one asked. */
+function aliasTargetsOf(def) {
+  const extra = Array.isArray(def?.discovery?.aliasOptional) ? def.discovery.aliasOptional.filter((k) => typeof k === "string") : [];
+  return [...new Set([...requiredOf(def), ...extra])];
+}
+
 /** Every property name the tool declares (required or not). */
 function declaredOf(def) {
   const s = def?.discovery?.inputSchema;
@@ -123,7 +132,7 @@ function declaredOf(def) {
  *  overwhelmingly common case and costs one Set lookup per required field. */
 export function applyInputAliases(input, def) {
   if (!input || typeof input !== "object" || !def) return [];
-  const required = requiredOf(def);
+  const required = aliasTargetsOf(def);
   if (!required.length) return [];
   const declared = declaredOf(def);
   const filled = [];
@@ -301,6 +310,26 @@ export function ignoredShapeParams(input, def) {
     }
   }
   return [...out].sort();
+}
+
+/** For each REQUIRED field of the tool, the other names this server fills it
+ *  from (the synonym table after rule 2, and a one-entry `urls` for the tools
+ *  that read one URL). Published per operation in /openapi.json as
+ *  `x-agent402-input-aliases`, so a client that checks required fields before
+ *  paying (agent402-mcp) does not refuse a call this server would serve. A
+ *  field with no other name is left out; {} when none has one. */
+export function requiredFieldAliasesOf(def) {
+  const declared = declaredOf(def);
+  const out = {};
+  for (const name of requiredOf(def)) {
+    const alts = new Set((PARAM_ALIASES[name] || []).filter((a) => !declared.has(a)));
+    for (const entry of SHAPE_ALIASES) {
+      if (!entry.slugs.includes(def?.slug)) continue;
+      for (const alt of entry.arrayOfOne?.[name] || []) if (!declared.has(alt)) alts.add(alt);
+    }
+    if (alts.size) out[name] = [...alts];
+  }
+  return out;
 }
 
 /** A shape we recognise and refuse rather than half-serve: several URLs sent to

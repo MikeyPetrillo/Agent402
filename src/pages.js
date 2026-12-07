@@ -55,7 +55,7 @@ import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { mppFlagshipRows } from "./mpp-flagship.js";
 import { PRICED_BY_MODEL_NOTE } from "./tools/llm-gateway-kit.js";
 import { meteredTwinPath, meteredQuoteSentence, meteredRoutesInline, flatTiersLine, isMeteredChatSlug, meteredTimeoutSentence } from "./metered-lead.js";
-import { PARAM_ALIASES } from "./input-aliases.js";
+import { PARAM_ALIASES, requiredFieldAliasesOf } from "./input-aliases.js";
 import { kalshiToolsEnabled } from "./kalshi-switch.js";
 import { UNIT_CATEGORIES } from "./tools/convert-gen.js";
 import { toolJudgeEnabled } from "./tool-judge.js";
@@ -1432,6 +1432,11 @@ export function openapiSpec(baseUrl, catalog) {
     // Machine-readable duration and async advice (src/slow-routes.js): the
     // same block /api/pricing rows and a slow route's 402 body carry.
     if (tool.asyncProfile) op["x-agent402-async"] = asyncAdvice(tool);
+    // The other names this server accepts for a required field
+    // (src/input-aliases.js): a client that checks required fields before it
+    // pays reads them, so it never refuses a call this server serves.
+    const aliases = requiredFieldAliasesOf(tool);
+    if (Object.keys(aliases).length) op["x-agent402-input-aliases"] = aliases;
     paths[path] = paths[path] ?? {};
     paths[path][method.toLowerCase()] = op;
   }

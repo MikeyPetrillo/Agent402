@@ -38,6 +38,7 @@
     "hidden-chars.js",
     "seller-text.js",
     "tool-fingerprint.js",
+    "required-fields.js",
     "quoted-from.js"
   ],
   "engines": {
