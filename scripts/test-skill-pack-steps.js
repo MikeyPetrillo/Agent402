@@ -347,11 +347,22 @@ console.log("model-backed pack derivation checked");
   // fixed page, so html-meta answers as it did in the nightly run.
   const metaStep = PACK_STEPS["room-types"].steps.find((st) => st.slug === "html-meta");
   const fetchHtml = metaStep.mapInput;
-  metaStep.mapInput = async () => ({ html: "<html><head><title>Rooms</title></head><body></body></html>" });
+  // Every later step's page fetch (its input mapping) and handler is counted:
+  // a failed required step ends the chain, so none of them runs.
+  const later = { fetch: 0, "html-meta": 0, "image-describe": 0 };
+  metaStep.mapInput = async () => { later.fetch++; return { html: "<html><head><title>Rooms</title></head><body></body></html>" }; };
+  const laterHandlers = {
+    "html-meta": async () => { later["html-meta"]++; return { jsonLd: [] }; },
+    "image-describe": async () => { later["image-describe"]++; return { results: [], overall: null }; },
+  };
   let refused = null;
-  try { await runPack("room-types", { url: "https://rooms.example.test/x" }, { packIndex, catalog: {}, inlineHandlers: { "page-images": browserGone, "html-meta": async () => ({ jsonLd: [] }) } }); }
+  try { await runPack("room-types", { url: "https://rooms.example.test/x", question: "How many beds?" }, { packIndex, catalog: {}, inlineHandlers: { "page-images": browserGone, ...laterHandlers } }); }
   catch (e) { refused = e; }
   ok(refused?.statusCode === 502 && refused.pack === "room-types" && refused.failedSteps?.length === 1 && refused.failedSteps[0].slug === "page-images" && /page-images step/.test(refused.message), `room-types: a failed page-images step refuses the pack instead of a 200 with no rows (${refused ? `${refused.statusCode} ${refused.message.slice(0, 90)}` : "answered"})`);
+  ok(later.fetch === 0 && later["html-meta"] === 0 && later["image-describe"] === 0, `room-types: a failed required step ends the chain, and no later step's fetch or handler runs (${JSON.stringify(later)})`);
+  // Control: with page-images answering, the same counters see the later steps run.
+  await runPack("room-types", { url: "https://rooms.example.test/x", question: "How many beds?" }, { packIndex, catalog: {}, inlineHandlers: { "page-images": async () => structuredClone(page), ...laterHandlers } });
+  ok(later.fetch === 1 && later["html-meta"] === 1, `room-types control: with the required step answering, the later steps run (${JSON.stringify(later)})`);
   let refused400 = null;
   try { await runPack("room-types", { url: "https://rooms.example.test/x" }, { packIndex, catalog: {}, inlineHandlers: { "page-images": async () => { throw Object.assign(new Error("Pass a public http(s) url"), { statusCode: 400 }); }, "html-meta": async () => ({ jsonLd: [] }) } }); }
   catch (e) { refused400 = e; }
