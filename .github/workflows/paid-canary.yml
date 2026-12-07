@@ -101,14 +101,26 @@ jobs:
           # three-attempt design into one attempt to fail per day.
           # A rail this run measures that is not operational (Celo is bought
           # only on the 13:17 run, so a skipped 13:17 run lets it go stale)
-          # means the run is not redundant: buy. A rail never observed is left
-          # out: its leg has not recorded a reading yet (a row whose switch just
-          # turned on, a leg that skips), and buying again every four hours
-          # would not give it one.
-          STALE_RAILS=$(printf '%s' "$SNAP" | jq -r '[.railComponents[]? | select(.current.state != "operational" and .current.reason != "never observed") | .key] | join(",")' 2>/dev/null || echo none)
+          # means the run is not redundant: buy. Three kinds of row are left
+          # out, because buying again would not give them a reading:
+          #   - a rail never observed (a row whose switch just turned on, a leg
+          #     that skips);
+          #   - a switched row (MPP on Base and on Celo, Lightning, MPP
+          #     sessions) that is behind its peers or has no recent
+          #     observation: its leg skipped, and a buy does not fix a skip;
+          #   - while a purchase settled within 18h, a failing rail that
+          #     purchase already measured (its reading is not clearly older
+          #     than settlement's, an hour apart): a lasting failure, such as
+          #     an empty canary wallet, buys once per window, not on every
+          #     attempt. A rail whose reading is older than the last purchase
+          #     still buys.
+          # The settlement reading comes from the same snapshot.
+          STALE_RAILS=$(printf '%s' "$SNAP" | jq -r '((.components[]? | select(.key == "settlement") | .current) // {}) as $s | (if $s.state == "operational" and ($s.ageMs | type) == "number" and $s.ageMs < 64800000 then $s.ageMs else null end) as $fresh | [.railComponents[]? | select(.current.state != "operational" and .current.reason != "never observed") | select(((.key | IN("rail_mpp", "rail_mpp-celo", "rail_lightning", "rail_mpp-session")) and .current.state == "unknown" and (.current.reason == "behind its peers" or .current.reason == "no recent observation")) | not) | select($fresh == null or ((.current.ageMs // 1e15) > $fresh + 3600000)) | .key] | join(",")' 2>/dev/null || echo none)
           if [ -n "$STALE_RAILS" ] && [ "$STALE_RAILS" != "none" ]; then
             echo "rails not operational: $STALE_RAILS - this attempt will buy"
-            case ",$STALE_RAILS," in *,rail_celo,*) echo "celo_stale=true" >> "$GITHUB_OUTPUT" ;; esac
+            # Each row's leg runs on this attempt: Celo's two (rail_celo and the
+            # MPP wire on Celo, rail_mpp-celo) only when the gate turns them on.
+            case ",$STALE_RAILS," in *,rail_celo,*|*,rail_mpp-celo,*) echo "celo_stale=true" >> "$GITHUB_OUTPUT" ;; esac
           elif [ "$STATE" = "operational" ] && [ "$AGE" -lt 64800000 ]; then
             echo "a real purchase settled within 18h - skipping this redundant attempt (not a failure)"
             echo "skip=true" >> "$GITHUB_OUTPUT"

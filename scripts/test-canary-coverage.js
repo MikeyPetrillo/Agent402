@@ -373,6 +373,64 @@ if (sd) {
         "control: a stale, behind-its-peers or failed rail still makes the attempt buy");
     } else ok(!process.env.CI, "jq is on the runner to drive the gate's expression (skipped only off CI)");
   }
+  // Rail-driven buys are bounded, driven through the real /status snapshot
+  // (src/status.js statusSnapshot) and the gate's own jq and case lines: a
+  // switched row whose leg skipped (behind its peers, no recent observation)
+  // never makes an attempt buy, a failing rail the last purchase already
+  // measured buys once per window rather than on every attempt, and each row
+  // that does make an attempt buy turns on the leg that measures it (Celo's
+  // two rows turn the Celo legs on).
+  {
+    const { spawnSync } = await import("node:child_process");
+    const { mkdtempSync, readFileSync: rf } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const S = await import("../src/status.js");
+    const lines = gateJob.split("\n");
+    const line = lines.find((l) => l.includes("STALE_RAILS=$(")) || "";
+    const expr = (/jq -r '([^']+)'/.exec(line) || [])[1];
+    const caseLine = (lines.find((l) => /case ",\$STALE_RAILS," in/.test(l)) || "").trim();
+    const switchedKeys = S.SWITCHED_RAIL_COMPONENTS.map((c) => c.key);
+    const named = [...new Set([...(String(expr).matchAll(/"(rail_[a-z0-9-]+)"/g))].map((m) => m[1]))];
+    ok(named.length === switchedKeys.length && switchedKeys.every((k) => named.includes(k)), `the gate's switched-row list is the /status switched rows (${named.join(",")} vs ${switchedKeys.join(",")})`);
+    const jq = spawnSync("jq", ["--version"], { encoding: "utf8" });
+    const bash = spawnSync("bash", ["--version"], { encoding: "utf8" });
+    if (jq.status === 0 && bash.status === 0 && expr && caseLine) {
+      const now = Date.now(), H = 3_600_000;
+      const gate = (extra, { settleH = 1 } = {}) => {
+        const base = ["settlement", "rail_base", "rail_celo"].filter((c) => !extra.some((r) => r.component === c)).map((component) => ({ component, ts: now - settleH * H, ok: true }));
+        const all = [...base, ...extra];
+        const latest = new Map();
+        for (const r of all) if (!latest.has(r.component) || latest.get(r.component).ts < r.ts) latest.set(r.component, r);
+        const store = { probeRows: () => [], probeCounts: () => ({}), latestByComponent: () => [...latest.values()], latestBySource: () => [], earliestObservation: () => null, totalObservations: () => all.length, statusPersistent: () => true };
+        const snap = S.statusSnapshot({ nowMs: now, store, cashcatOn: false, switchedOn: switchedKeys });
+        const stale = spawnSync("jq", ["-r", expr], { input: JSON.stringify(snap), encoding: "utf8" }).stdout.trim();
+        const dir = mkdtempSync(join(tmpdir(), "canary-gate-"));
+        const out = join(dir, "out");
+        spawnSync("bash", ["-c", `: > "$GITHUB_OUTPUT"; ${caseLine}`], { env: { PATH: process.env.PATH, STALE_RAILS: stale, GITHUB_OUTPUT: out }, encoding: "utf8" });
+        return { stale, buys: stale !== "", celo: /celo_stale=true/.test(rf(out, "utf8")) };
+      };
+      const lnMeasured = gate([{ component: "rail_lightning", ts: now - 1 * H, ok: false, detail: "the canary wallet could not pay" }]);
+      ok(!lnMeasured.buys, `a failed Lightning reading the latest purchase made does not make the next attempt buy (${lnMeasured.stale || "no rails"})`);
+      const lnSkipping = gate([{ component: "rail_lightning", ts: now - 10 * H, ok: true }]);
+      ok(!lnSkipping.buys, `a Lightning row behind its peers (its leg skipping) does not make an attempt buy (${lnSkipping.stale || "no rails"})`);
+      const lnGone = gate([{ component: "rail_lightning", ts: now - 30 * H, ok: true }]);
+      ok(!lnGone.buys, `a Lightning row with no recent observation does not make an attempt buy (${lnGone.stale || "no rails"})`);
+      const mppCelo = gate([{ component: "rail_mpp-celo", ts: now - 6 * H, ok: false, detail: "did NOT settle" }]);
+      ok(mppCelo.buys && mppCelo.stale === "rail_mpp-celo" && mppCelo.celo, `a failing MPP Celo row the last purchase did not measure buys with the Celo legs on (${mppCelo.stale}, celo ${mppCelo.celo})`);
+      for (const key of ["rail_lightning", "rail_mpp", "rail_mpp-session"]) {
+        const g = gate([{ component: key, ts: now - 6 * H, ok: false, detail: "failed" }]);
+        ok(g.buys && g.stale === key && !g.celo, `a failing ${key} row the last purchase did not measure buys, and its leg runs on every attempt (Celo legs stay off)`);
+      }
+      const core = gate([{ component: "rail_stellar", ts: now - 6 * H, ok: false, detail: "failed" }]);
+      ok(core.buys && core.stale === "rail_stellar" && !core.celo, `control: a failing core chain rail the last purchase did not measure buys (${core.stale})`);
+      const coreMeasured = gate([{ component: "rail_stellar", ts: now - 1 * H, ok: false, detail: "failed" }]);
+      ok(!coreMeasured.buys, `a failing core chain rail the latest purchase measured waits for the window (${coreMeasured.stale || "no rails"})`);
+      const celoStale = gate([{ component: "rail_celo", ts: now - 30 * H, ok: true }]);
+      ok(celoStale.buys && celoStale.celo, `control: a stale Celo rail buys with the Celo legs on (${celoStale.stale})`);
+      const old = gate([{ component: "rail_lightning", ts: now - 20 * H, ok: false, detail: "failed" }], { settleH: 20 });
+      ok(old.buys && old.stale === "rail_lightning", `past the 18h window a failing rail still names itself (${old.stale})`);
+    } else ok(!process.env.CI, "jq and bash are on the runner to drive the gate (skipped only off CI)");
+  }
   // The Lightning leg's wallet SDK resolves from the wallet service's own
   // install (services/lightning-wallet/spark-adapter.js); without that install
   // the leg skips on every run and /status's Lightning row is never measured.
