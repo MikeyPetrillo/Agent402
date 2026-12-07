@@ -419,4 +419,6 @@ Tripwire: <N> critical, <N> high, <N> medium, <N> low | To fix before merging: <
 - [LOW] <title> (<file:line>)
 TRIPWIRE-SUMMARY-END
 ```
+
+The operator posts this block on the PR without its findings lines (BEGIN, Head, Tripwire, END only), so no unfixed finding is published; `scripts/merge-on-green.sh` reads that posted block.
 Say plainly when you proved nothing: the counts read 0 and the list reads `none`.
