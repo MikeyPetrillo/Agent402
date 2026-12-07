@@ -253,14 +253,14 @@ try {
   const { CREDIT_PACKS } = await import("../src/credits.js");
   const dollars = Object.values(CREDIT_PACKS).map((p) => `$${p.cents / 100}`);
   ok(dollars[0] === "$5" && dollars[1] === "$10", "the pack table starts with the $5 and $10 starter packs");
-  ok(/^Buy \$5, \$10, \$20, \$50 or \$100 by card/.test(descOf(pageOn)), `/credits description lists every pack, starters first ("${descOf(pageOn).slice(0, 50)}...")`);
+  ok(/^Buy \$5, \$10, \$15, \$20, \$50 or \$100 by card/.test(descOf(pageOn)), `/credits description lists every pack, starters first ("${descOf(pageOn).slice(0, 50)}...")`);
   for (const [key, p] of Object.entries(CREDIT_PACKS)) ok(pageOn.includes(`data-pack-buy="${key}"`) && pageOn.includes(`Buy $${p.cents / 100} of credits`) && pageOn.includes(p.note), `/credits sells the ${key} pack with its own note`);
   const lds = [...pageOn.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].flatMap((m) => { try { const j = JSON.parse(m[1]); return Array.isArray(j["@graph"]) ? j["@graph"] : [j]; } catch { return []; } });
   const offers = lds.find((j) => j && j["@type"] === "Product" && Array.isArray(j.offers)) || {};
-  ok(Array.isArray(offers.offers) && offers.offers.map((o) => o.price).join() === "5.00,10.00,20.00,50.00,100.00", "the /credits structured data offers every pack at its table price");
-  ok(pricingOn.credits.packs.map((p) => `${p.pack}:${p.priceUsd}`).join() === "credits-5:5,credits-10:10,credits-20:20,credits-50:50,credits-100:100" && pricingOn.credits.checkout.body.pack === "credits-5", "/api/pricing lists the starter packs and its example checkout body names the smallest");
+  ok(Array.isArray(offers.offers) && offers.offers.map((o) => o.price).join() === "5.00,10.00,15.00,20.00,50.00,100.00", "the /credits structured data offers every pack at its table price");
+  ok(pricingOn.credits.packs.map((p) => `${p.pack}:${p.priceUsd}`).join() === "credits-5:5,credits-10:10,credits-15:15,credits-20:20,credits-50:50,credits-100:100" && pricingOn.credits.checkout.body.pack === "credits-5", "/api/pricing lists the starter packs and its example checkout body names the smallest");
   const ogOn = await (await fetch(`${B}/og/credits.svg`)).text();
-  ok(/\$5, \$10, \$20, \$50 or \$100\./.test(ogOn), "the credits share card lists every pack, starters first, while sales are on");
+  ok(/\$5, \$10, \$15, \$20, \$50 or \$100\./.test(ogOn), "the credits share card lists every pack, starters first, while sales are on");
   const starter = await fetch(`${B}/credits/account/buy`, { method: "POST", headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" }, body: JSON.stringify({ pack: "credits-5" }) });
   ok(starter.status === 401, `a starter pack purchase needs a signed-in balance page first (got ${starter.status})`);
   ok(/\/credits\/account\/buy$/.test(String(pricingOn.credits.checkout.url)) && /\/credits\/account$/.test(String(pricingOn.credits.checkout.signIn)), "/api/pricing names the signed-in purchase route");

@@ -19,7 +19,7 @@ import { join } from "node:path";
 const TMP = mkdtempSync(join(tmpdir(), "credits-promo-"));
 process.on("exit", () => rmSync(TMP, { recursive: true, force: true }));
 Object.assign(process.env, { CREDITS_SALES: "on", SALES_LEDGER_DB: join(TMP, "sales.db"), EMAIL_STATUS_FILE: join(TMP, "mail.json"), SANCTIONS_PAYOUT_FILE: join(TMP, "payout.json") });
-for (const k of ["CREDITS_PROMO_CODES", "CREDITS_PERSONAL_US", "RESEND_API_KEY", "ZEPTOMAIL_TOKEN"]) delete process.env[k];
+for (const k of ["CREDITS_PROMO_CODES", "CREDITS_CRYPTO", "CREDITS_PERSONAL_US", "RESEND_API_KEY", "ZEPTOMAIL_TOKEN"]) delete process.env[k];
 costsOrStandIn("test-credits-promo");
 
 const { createCredits, CREDIT_PACKS, hashKey, paidCentsOf, promoCodeOf } = await import("../src/credits.js");
@@ -72,6 +72,42 @@ ok(creditsPage(B, true).includes(PROMO_CODE_NOTE), "switch on: the credits page 
 delete process.env.CREDITS_SALES;
 ok(!creditsPromoCodesOn(), "switch on with credits off sale: no code is offered");
 process.env.CREDITS_SALES = "on";
+promoSwitch(false);
+
+// ---- crypto (USDC) at checkout: CREDITS_CRYPTO offers it and every surface says so ----
+{
+  const { creditsCryptoOn, creditsPayPhrase } = await import("../src/credits-sales.js");
+  const { consentPage } = await import("../src/mcp-oauth-page.js");
+  const { skillMd } = await import("../src/skill-md.js");
+  const ledeOf = (h) => (h.match(/<p class="lede">([^<]*)<\/p>/) || [])[1] || "";
+  const metaOf = (h) => (h.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
+  const consent = () => consentPage(B, { step: "email", client: { name: "App" }, rid: "r", csrf: "c", salesOn: true, packs: [{ id: PACK, usd: CENTS / 100 }] }) + consentPage(B, { step: "approve", client: { name: "App" }, rid: "r", csrf: "c", email: "a@x.com", salesOn: true, packs: [{ id: PACK, usd: CENTS / 100 }] });
+  delete process.env.CREDITS_CRYPTO;
+  await cr.createCheckout(PACK, { email: "a@x.com", ip: "203.0.113.1" });
+  const cOff = creates.pop();
+  ok(!creditsCryptoOn() && creditsPayPhrase() === "card", "crypto switch off: credits are bought by card");
+  same(cOff.excluded_payment_method_types, ["crypto"], "crypto switch off: the pack checkout excludes the stablecoin method");
+  const pageOff = creditsPage(B, true);
+  ok(/^Buy credits once by card and get a key/.test(ledeOf(pageOff)) && / by card, get a key/.test(metaOf(pageOff)) && !/crypto|USDC/.test(ledeOf(pageOff) + metaOf(pageOff)), "crypto switch off: the credits page says card only");
+  ok(/balance by card\./.test(consent()) && />Buy by card</.test(consent()) && !/crypto/.test(consent()), "crypto switch off: the connector sign-in says card only");
+  ok(/new keys are sold by card at /.test(skillMd(B, {})), "crypto switch off: SKILL.md says card");
+  process.env.CREDITS_CRYPTO = "on";
+  await cr.createCheckout(PACK, { email: "a@x.com", ip: "203.0.113.1" });
+  const cOn = creates.pop();
+  ok(creditsCryptoOn() && !("excluded_payment_method_types" in cOn), "crypto switch on: the pack checkout offers the stablecoin method");
+  const { excluded_payment_method_types: _x, ...offRest } = cOff;
+  same(cOn, offRest, "crypto switch on: every other session parameter is the one the switch-off checkout sends");
+  const pageOn = creditsPage(B, true);
+  ok(/^Buy credits once by card or crypto \(USDC\) and get a key/.test(ledeOf(pageOn)), "crypto switch on: the credits lede says card or crypto (USDC)");
+  const meta = metaOf(pageOn);
+  ok(/ by card or crypto \(USDC\), get a key/.test(meta) && meta.length <= 155, `crypto switch on: the description says card or crypto (USDC) and fits the snippet (${meta.length} characters)`);
+  ok(/balance by card or crypto \(USDC\)\./.test(consent()) && />Buy by card or crypto</.test(consent()), "crypto switch on: the connector sign-in says card or crypto");
+  ok(/new keys are sold by card or crypto \(USDC\) at /.test(skillMd(B, {})), "crypto switch on: SKILL.md says card or crypto (USDC)");
+  delete process.env.CREDITS_SALES;
+  ok(!creditsCryptoOn() && creditsPayPhrase() === "card", "crypto switch on with credits off sale: nothing says crypto");
+  process.env.CREDITS_SALES = "on";
+  delete process.env.CREDITS_CRYPTO;
+}
 
 // ---- the refund promise names the promotion-code rule, whatever the switch ------------
 // A discounted key outlives the switch that sold it, so every surface that
@@ -176,6 +212,14 @@ const tuOn = creates.pop();
 const { allow_promotion_codes: tuFlag, ...tuRest } = tuOn;
 ok(!("allow_promotion_codes" in tuOff) && tuFlag === true, "top-up checkout: a code field only with the switch on");
 same(tuRest, tuOff, "top-up checkout: every other parameter is unchanged by the switch");
+same(tuOff.excluded_payment_method_types, ["crypto"], "top-up checkout, crypto switch off: the stablecoin method is excluded");
+process.env.CREDITS_CRYPTO = "on";
+await cr.createTopupCheckout(base.keyId, "tu@x.com", "credits-5", { ip: "203.0.113.2" });
+const tuCrypto = creates.pop();
+delete process.env.CREDITS_CRYPTO;
+const { excluded_payment_method_types: _tuX, ...tuOffRest } = tuOff;
+ok(!("excluded_payment_method_types" in tuCrypto), "top-up checkout, crypto switch on: the stablecoin method is offered");
+same({ ...tuCrypto, allow_promotion_codes: undefined }, { ...tuOffRest, allow_promotion_codes: undefined }, "top-up checkout, crypto switch on: every other parameter is unchanged");
 const T = CREDIT_PACKS["credits-5"].cents;
 sessions.cs_tu = { ...sessions[session("cs_tu", { email: "tu@x.com", total: T / 5, promo: "promo_TOPUP" })], metadata: { credits_pack: "credits-5", credits_topup: base.keyId, credits_account: "tu@x.com", terms: "t" } };
 const tu = await cr.claim("cs_tu");

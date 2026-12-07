@@ -47,7 +47,7 @@ import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private
 import { join, basename } from "node:path";
 import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
 import { sendEmail } from "./email.js";
-import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, purchaseChecks, PURCHASE_REFUSED, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn } from "./credits-sales.js";
+import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, purchaseChecks, PURCHASE_REFUSED, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn, creditsCheckoutMethodFields } from "./credits-sales.js";
 import { REPORT_TAX_CODE } from "./checkout-tax.js";
 import { shared } from "./shared-limits.js";
 import { creditsGuards } from "./credits-guards.js";
@@ -109,6 +109,7 @@ export const holdRefreshMaxMs = () => { const n = Number(process.env.CREDITS_HOL
 export const CREDIT_PACKS = {
   "credits-5": { label: "Try", cents: 500, note: "a first key: try the tools before you commit" },
   "credits-10": { label: "Starter", cents: 1000, note: "wire one agent to the catalog and run it end to end" },
+  "credits-15": { label: "Plus", cents: 1500, note: "more room for an agent you run every day" },
   "credits-20": { label: "Regular", cents: 2000, note: "everyday calls across the catalog" },
   "credits-50": { label: "Builder", cents: 5000, note: "try the whole catalog; research, dossiers, audits included" },
   "credits-100": { label: "Pro", cents: 10000, note: "for a team or an agent fleet" },
@@ -1021,6 +1022,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       mode: "payment",
       ...(email ? { customer_email: email } : {}),
       payment_method_options: guard.payment_method_options,
+      ...creditsCheckoutMethodFields(),
       line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, ...lineTaxFields(), product_data: creditsProductData(p, { personal, taxedAtSale: creditsPersonalAllOn() }) } }],
       // A billing location sources sales tax (src/nc-sales-tax.js); a business
       // may add its tax ID; the buyer confirms business or builder use and
@@ -1806,6 +1808,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       mode: "payment",
       customer_email: rec.email,
       payment_method_options: guard.payment_method_options,
+      ...creditsCheckoutMethodFields(),
       line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: p.cents, ...lineTaxFields(), product_data: creditsProductData(p, { topup: true, personal, taxedAtSale: creditsPersonalAllOn() }) } }],
       ...saleTaxFields(),
       tax_id_collection: { enabled: true },

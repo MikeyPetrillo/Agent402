@@ -125,6 +125,9 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   (`wallet_<tag>`, an EVM address lowercased first, any other exactly) stands in for the card fingerprint, its card country reads ""
   (so personal use is refused and refunded), and Stripe refunds it to the paying wallet; a refund Stripe will not send is owed for a
   person like any other. Redemptions are listed on `/__operator/credits.json` (`promoRedemptions`) (`scripts/test-credits-promo.js`).
+  `CREDITS_CRYPTO=on` (default off; read only while credits are on sale, `creditsCryptoOn`) is what offers that method: off, the pack
+  and top-up checkouts send `excluded_payment_method_types: ["crypto"]`; every surface that says how credits are bought reads
+  `creditsPayPhrase()` ("card", or "card or crypto (USDC)" while on), never a typed method (`scripts/test-credits-promo.js`).
 - **Personal-use credits (US only):** `CREDITS_PERSONAL_US=on` (default off; read only while credits are on sale,
   `creditsPersonalUsOn`, `src/credits-sales.js`) adds "Personal use (US only)" to the checkout's use question for a buyer the CDN
   places in the US; every other buyer's checkout is unchanged. A personal purchase or top-up without a US billing address and a card issued in the US

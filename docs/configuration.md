@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1267 variables in 124 groups.
+1268 variables in 124 groups.
 
 ## Contents
 
@@ -296,6 +296,7 @@ holds it.
 | --- | --- | --- | --- |
 | `CREDITS_ABANDONED_HOLD_MS` | Credits abandoned hold, in milliseconds. |  | `src/credits.js` |
 | `CREDITS_BALANCE_MAX_USD` | The most one credits key's balance may hold, in USD; a pack or top-up above it is not offered. Never above the code ceiling CREDITS_BALANCE_CEILING_USD (1000): a larger value reads as the ceiling. | `100` | `src/changelog.js`, `src/credits-sales.js` |
+| `CREDITS_CRYPTO` | on lets the credits checkouts and top-up checkouts offer the Stripe account's stablecoin payment method (USDC), while CREDITS_SALES is on, and every surface that says how credits are bought says card or crypto (USDC). Unset, those checkouts exclude it and every surface says card. |  | `src/credits-sales.js` |
 | `CREDITS_DAILY_MAX_USD` | The most one buyer may buy in prepaid credits in any 24 hours, in USD; a pack above it is not offered. Never above the code ceiling CREDITS_DAILY_CEILING_USD (5000): a larger value reads as the ceiling. | `50` | `src/credits-sales.js` |
 | `CREDITS_DEBIT_WAIT_MS` | Credits debit wait, in milliseconds. | `3000` | `src/credits.js` |
 | `CREDITS_DIR` | Card store directories when no state database is set (default <data root>/credits and <data root>/human-checkout). |  | `src/credits.js` |

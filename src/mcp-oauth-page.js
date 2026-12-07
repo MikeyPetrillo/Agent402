@@ -7,6 +7,7 @@ import { ledgerShell, esc } from "./ledger-chrome.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 import { ACCOUNT_CSS, balanceName } from "./credits-account-page.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
+import { creditsPayPhrase } from "./credits-sales.js";
 
 export const OAUTH_CONSENT_PATH = "/oauth/consent";
 
@@ -55,12 +56,15 @@ export function consentPage(baseUrl, v) {
   const status = message && !error ? `<p class="acct-msg" role="status">${esc(message)}</p>` : "";
   const usable = balances.filter((b) => !b.disabled && !b.refund);
   const canBuy = salesOn && packs.length > 0;
+  // How a balance is bought (src/credits-sales.js creditsPayPhrase); the
+  // button keeps it short.
+  const pay = creditsPayPhrase(), payShort = pay === "card" ? "card" : "card or crypto";
   const buy = (label, { primary = false, errorHere = false } = {}) => canBuy ? `
       <form method="post" action="${OAUTH_CONSENT_PATH}">
         ${hidden(rid, csrf, "buy")}
         <label class="flabel" for="oc-pack">${esc(label)}</label>
         <div class="acct-row" style="margin-top:0"><select id="oc-pack" name="pack"${tie(errorHere)}>${packs.map((p) => `<option value="${esc(p.id)}">${esc(usd(p.usd))} of credits</option>`).join("")}</select>
-        <button class="btn ${primary ? "btn-primary" : "btn-secondary"}" type="submit">Buy by card</button></div>
+        <button class="btn ${primary ? "btn-primary" : "btn-secondary"}" type="submit">Buy by ${esc(payShort)}</button></div>
         ${errorHere ? errLine : ""}
       </form>` : "";
   const another = `<form method="post" action="${OAUTH_CONSENT_PATH}" class="oc-row">${hidden(rid, csrf, "restart")}<button class="btn btn-secondary btn-sm" type="submit">Use another email</button></form>`;
@@ -77,7 +81,7 @@ export function consentPage(baseUrl, v) {
         ${errLine}
         <div class="oc-row"><button class="btn btn-primary" type="submit">Email me a code</button></div>
       </form>
-      ${canBuy ? `<p class="note">No credits yet? Sign in with your email, then buy a balance by card.</p>` : ""}`;
+      ${canBuy ? `<p class="note">No credits yet? Sign in with your email, then buy a balance by ${esc(pay)}.</p>` : ""}`;
   } else if (step === "code") {
     title = "Enter your code";
     const off = locked ? " disabled" : "";
@@ -122,7 +126,7 @@ export function consentPage(baseUrl, v) {
       ${appBlock(client)}
       <p class="note">Signed in as <span class="oc-app">${esc(email)}</span>. No open balance is on this email.</p>
       ${status}
-      ${canBuy ? buy("Buy a balance by card", { primary: true, errorHere: true }) : errLine}
+      ${canBuy ? buy(`Buy a balance by ${pay}`, { primary: true, errorHere: true }) : errLine}
       <form method="post" action="${OAUTH_CONSENT_PATH}" class="oc-row">${hidden(rid, csrf, "deny")}<button class="btn btn-secondary" type="submit">Deny</button></form>`;
   }
   const body = `

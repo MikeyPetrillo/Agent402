@@ -2,7 +2,7 @@
 // key) and /credits/thanks (claims the key ONCE and shows it). Shared ledger
 // shell + REPORTS_CSS; external JS (site CSP drops inline script).
 import { sellablePacks } from "./credits.js";
-import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE } from "./credits-sales.js";
+import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE, creditsPayPhrase } from "./credits-sales.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 
@@ -60,7 +60,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
     <div class="eyebrow">Prepaid credits · ${salesEnabled ? "no wallet" : "issued keys"}</div>
     <h1>${salesEnabled ? "One card, <em>500+ tools.</em>" : "Prepaid credits, <em>for keys already issued.</em>"}</h1>
     <p class="lede">${salesEnabled
-      ? `Buy credits once by card and get a key, ${creditsUsePhrase()}: no wallet, no signature per call. Each paid call is debited at list price only when it succeeds, and the unspent balance is refunded on request to the payment method that paid. Wallet-scoped routes (memory, usage) and routes that buy from an outside seller take a wallet.`
+      ? `Buy credits once by ${creditsPayPhrase()} and get a key, ${creditsUsePhrase()}: no wallet, no signature per call. Each paid call is debited at list price only when it succeeds, and the unspent balance is refunded on request to the payment method that paid. Wallet-scoped routes (memory, usage) and routes that buy from an outside seller take a wallet.`
       : "This page is for holders of a key already issued. Send the key as a Bearer token on a paid route: it is debited per request at list price, only when the call succeeds. Wallet-scoped routes (memory, usage) need a wallet and refuse a key."}</p>
     <div class="trust"><span><span class="dot"></span> Debited only on a successful call</span><span><span class="dot"></span> No expiry date</span>${salesEnabled ? '<span><span class="dot"></span> No fees</span><span><span class="dot"></span> Unspent balance refunded on request</span><span><span class="dot"></span> Secured by Stripe</span>' : ""}</div>
     <p class="note" id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</p>${salesEnabled ? `
@@ -109,7 +109,7 @@ ${ledgerFooterCompact()}
     title: "Agent402 Credits: prepaid card credits for 500+ tools",
     // Fits the 155-character snippet whole with every pack listed; no claim
     // about accounts (a buyer signs in with an email before paying).
-    description: `Buy ${dollarList(Object.values(packs))} by card, get a key and spend it on 500+ paid tools and reports. Debited only on success; unspent balance refunded on request.`,
+    description: `Buy ${dollarList(Object.values(packs))} by ${creditsPayPhrase()}, get a key for 500+ paid tools. Debited only on success; unspent balance refunded on request.`,
     canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS, body,
     jsonLd: { "@context": "https://schema.org", "@type": "Product", "@id": `${baseUrl}/credits#product`, name: "Agent402 prepaid credits", description: "Prepaid card credits for every pay-per-call tool and report, debited per successful call.", image: `${baseUrl}/card.png`, url: `${baseUrl}/credits`, brand: { "@type": "Brand", name: "Agent402" }, offers: Object.entries(packs).map(([key, p]) => ({ "@type": "Offer", name: `${p.label} ($${(p.cents / 100).toFixed(0)})`, price: (p.cents / 100).toFixed(2), priceCurrency: "USD", url: `${baseUrl}/credits`, availability: "https://schema.org/InStock", seller: { "@type": "Organization", name: "Havok Holdings LLC" } })) },
   });
