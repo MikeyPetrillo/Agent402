@@ -23,6 +23,11 @@ Tools:
   tools quoted at its list price, and its list price is that quote; a paid
   decision whose credit covers its run is still quoted from the floor.
 
+Site:
+- /status shows a Lightning row while the Lightning rail is on, and rows for
+  the MPP wire on Base and on Celo and for MPP sessions while each is offered,
+  each proven by the paid canary.
+
 ## v2.27.1 - 2026-12-06
 
 ### 2026-12-06 (AWS Marketplace on the site)

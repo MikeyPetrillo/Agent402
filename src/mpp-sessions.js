@@ -144,6 +144,9 @@ function currenciesOf(env = process.env) {
   const raw = String(env.TEMPO_CURRENCY || "").split(",").map((s) => s.trim()).filter(Boolean);
   return [...new Set((raw.length ? raw : [TEMPO_PATH_USD_ADDRESS]).map(resolveTempoCurrency))];
 }
+/** The currencies a session offer names, as their labels (PathUSD, USDC.e);
+ *  read by /status's session rail row. */
+export function mppSessionCurrencyLabels(env = process.env) { return currenciesOf(env).map((a) => tempoTokenLabel(a) || a); }
 
 let operator = null;
 let operatorFor = null;
