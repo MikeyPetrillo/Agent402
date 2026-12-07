@@ -177,17 +177,29 @@ export function hiddenCharacters(text) {
   return found;
 }
 
-// The nearest character before (step -1) or after (step 1) position i that is
-// not itself default-ignorable, or "" at the end of the text.
-function visibleNeighbor(chars, i, step) {
-  for (let j = i + step; j >= 0 && j < chars.length; j += step) if (!QUICK.test(chars[j])) return chars[j];
-  return "";
+// The nearest character before and after each position that is not itself
+// default-ignorable ("" at either end of the text), built once per text in one
+// forward and one backward sweep, so a run of direction marks costs one read
+// per mark and never a walk across the run for each mark.
+const neighborTables = new WeakMap();
+function visibleNeighbors(chars) {
+  let t = neighborTables.get(chars);
+  if (t) return t;
+  const n = chars.length, before = new Array(n), after = new Array(n);
+  let seen = "";
+  for (let j = 0; j < n; j++) { before[j] = seen; if (!QUICK.test(chars[j])) seen = chars[j]; }
+  seen = "";
+  for (let j = n - 1; j >= 0; j--) { after[j] = seen; if (!QUICK.test(chars[j])) seen = chars[j]; }
+  t = { before, after };
+  neighborTables.set(chars, t);
+  return t;
 }
 // The allowances for the default-ignorable characters real text puts in a
 // sentence (the list at the top of this file).
 function allowedInContext(cp, chars, cps, i) {
   if (isDirectionMark(cp)) {
-    const prev = visibleNeighbor(chars, i, -1), next = visibleNeighbor(chars, i, 1);
+    const { before, after } = visibleNeighbors(chars);
+    const prev = before[i], next = after[i];
     return !(WORDISH.test(prev) && WORDISH.test(next));
   }
   if (cp === 0x115f) return i + 1 < cps.length && isJungseong(cps[i + 1]);

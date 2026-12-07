@@ -113,5 +113,31 @@ ok(stale.length === 0, stale.length ? `ALLOW names a file outside the set: ${sta
   ok(missing.length === 0, `CLAUDE.md's hidden-character sentence names every root the scan reads${missing.length ? ` (missing: ${[...new Set(missing.map((p) => PHRASE[p]))].join(", ")})` : ""}`);
 }
 
+// A run of direction marks is judged in time linear in its length: each mark
+// reads the nearest visible character on either side from tables built once,
+// never by walking the run again (a free caller's 87 KB run held the event
+// loop for seconds when each mark walked it). The run is still judged: marks
+// inside a word are hidden text, marks between words are not.
+{
+  const { hiddenCharacters: scan } = await import("../src/hidden-chars.js");
+  const { hiddenCharacters: scanMcp } = await import("../mcp/hidden-chars.js");
+  for (const [label, fn] of [["src", scan], ["mcp", scanMcp]]) {
+    for (const mark of ["\u200e", "\u200f", "\u061c"]) {
+      const inWord = "a" + mark.repeat(32000) + "b";
+      let t0 = performance.now();
+      const found = fn(inWord);
+      const ms = performance.now() - t0;
+      ok(found.length === 32000, `${label}: a run of 32000 ${JSON.stringify(mark)} inside a word is 32000 findings (${found.length})`);
+      ok(ms < 250, `${label}: that run is judged in ${ms.toFixed(1)} ms (bound 250)`);
+      const between = "a " + mark.repeat(32000) + " b";
+      t0 = performance.now();
+      const none = fn(between);
+      const ms2 = performance.now() - t0;
+      ok(none.length === 0, `${label}: the same run between two words is not hidden text (${none.length})`);
+      ok(ms2 < 250, `${label}: judged in ${ms2.toFixed(1)} ms (bound 250)`);
+    }
+  }
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
