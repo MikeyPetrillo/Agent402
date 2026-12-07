@@ -363,6 +363,8 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   on a clean PR). It refuses on changes requested in any review of that SHA, a Critical or High
   finding, or no current summary by the deadline (Strix may not re-review a push made after the
   PR opened: the owner re-requests it, or passes `--no-strix`, the owner's explicit override).
+  It also refuses when that summary lists any item under "To fix before merging", whatever its
+  severity, naming the count and severities, or is in neither known form (`scripts/lib/strix-summary.js`).
 - A merge to `main` is not a package release: check `npm view <pkg> version` against the local
   `package.json`.
 - `[publish]` runs npm (the `publish` job, before the deploy) and then the MCP Registry

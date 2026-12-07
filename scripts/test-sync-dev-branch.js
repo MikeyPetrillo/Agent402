@@ -207,7 +207,7 @@ echo x >> "$STUB_DIR/sleeps"
     for (const d of [bin, stubs, join(cwd, "scripts")]) mkdirSync(d, { recursive: true });
     copyFileSync(fileURLToPath(new URL("./merge-on-green.sh", import.meta.url)), join(cwd, "scripts", "merge-on-green.sh"));
     mkdirSync(join(cwd, "scripts", "lib"));
-    copyFileSync(fileURLToPath(new URL("./lib/snare-verdict.js", import.meta.url)), join(cwd, "scripts", "lib", "snare-verdict.js"));
+    for (const lib of ["snare-verdict.js", "strix-summary.js"]) copyFileSync(fileURLToPath(new URL(`./lib/${lib}`, import.meta.url)), join(cwd, "scripts", "lib", lib));
     writeFileSync(join(cwd, "package.json"), '{"type":"module"}\n');
     writeFileSync(join(cwd, "scripts", "sync-dev-branch.sh"), "echo dev-sync-stub\n");
     for (const [n, body] of [["gh", GH], ["curl", CURL], ["sleep", SLEEP]]) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
@@ -257,6 +257,21 @@ echo x >> "$STUB_DIR/sleeps"
   ok(r.code === 0 && r.merged && /Strix summary of a{40}/.test(r.out), "strix: a clean summary pinned to the head SHA (no review posted) merges");
   r = mog({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (1)\n\n- 🟠 **HIGH** [x](y)"))] });
   ok(r.code === 1 && !r.merged, "strix: a summary of the head SHA listing a High finding refuses");
+  // ANY item under "To fix before merging" refuses, whatever its severity
+  // (scripts/lib/strix-summary.js; a MEDIUM there once merged past the
+  // Critical-or-High rule), and the refusal names the count and severities.
+  r = mog({ "reviews.json": [review(9, "APPROVED", SHA, "Looks good.")], "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (1)\n\n- 🟡 **MEDIUM** [x](y) \u2014 `src/a.js:1`"))] });
+  ok(r.code === 1 && !r.merged && r.sleeps === 0 && /STRIX: Strix's summary of a{40} lists 1 item\(s\) under "To fix before merging" \(1 MEDIUM\) - not merging/.test(r.out) && /--no-strix/.test(r.out), "strix: one MEDIUM to fix in the head SHA's summary refuses at once, naming the count and severity");
+  r = mog({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (2)\n\n- 🔵 **LOW** a\n- 🔵 **LOW** b"))] });
+  ok(r.code === 1 && !r.merged && /2 item\(s\) under "To fix before merging" \(2 LOW\)/.test(r.out), "strix: LOW items to fix in the head SHA's summary refuse");
+  r = mog({ "issue-comments.json": [issue(summary(SHA, "Strix found something."))] });
+  ok(r.code === 1 && !r.merged && r.sleeps === 0 && /summary of a{40} is unreadable/.test(r.out), "strix: a summary of the head SHA in neither known form refuses as unreadable");
+  r = mog({ "issue-comments.json": [issue(summary(OLD, "**To fix before merging** (1)\n\n- 🟡 **MEDIUM** x")), ], "issue-comments.2.json": [CLEAN] });
+  ok(r.code === 0 && r.merged && r.sleeps === 1, `strix: items in an older SHA's summary wait, and the head's clean summary merges (${r.sleeps} waits)`);
+  r = mog({ "issue-comments.json": [{ ...CLEAN, user: { login: "someone" } }] });
+  ok(r.code === 1 && !r.merged && r.sleeps === 3, "strix: a clean summary from another account is not Strix's");
+  r = mog({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (1)\n\n- 🟡 **MEDIUM** x"))] }, ["--no-strix"]);
+  ok(r.code === 0 && r.merged && /--no-strix: the OWNER chose to merge PR #77 WITHOUT Strix/.test(r.out) && !/To fix before merging/.test(r.out), "strix: --no-strix merges past a MEDIUM to fix, and logs the owner's override");
   r = mog({ "issue-comments.json": [issue("<!-- strix:pr-review-billing-required -->\nStrix could not run.")] });
   ok(r.code === 1 && !r.merged && r.sleeps === 0 && /could not review/.test(r.out), "strix: Strix saying it could not run (after the head commit) stops at once for the owner");
   r = mog({ "issue-comments.json": [issue("<!-- strix:pr-review-billing-required -->\nStrix could not run.", "2026-11-12T09:00:00Z")] });

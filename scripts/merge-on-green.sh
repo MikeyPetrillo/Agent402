@@ -199,8 +199,12 @@ fi
 #     and a Critical or High finding in any of their bodies or their review
 #     comments ("**Severity:** HIGH") refuses;
 #   - the pinned summary comment (marker strix-pr-review:master), whose
-#     "Review N on this PR · `<sha>`" line must name the head SHA and must list
-#     no Critical or High finding ("**HIGH**"). A clean review posts only this.
+#     "Review N on this PR · `<sha>`" line must name the head SHA and which must
+#     say "No open security findings": ANY item under "To fix before merging"
+#     refuses whatever its severity (a MEDIUM listed there once merged past the
+#     older Critical-or-High rule), the refusal names the count and severities,
+#     and a summary of the head SHA in neither known form refuses as unreadable
+#     (scripts/lib/strix-summary.js). A clean review posts only this.
 # A review of the head SHA merges only beside a summary of the same SHA; a
 # summary that is missing or names an older SHA keeps waiting and then refuses.
 # Once the summary names the head SHA, the reviews are read again, so a
@@ -277,22 +281,31 @@ else
       STRIX_WHY="the last read of Strix's PR comments on PR $PR failed or could not be parsed, so its summary of $SHA cannot be read"
       strix_next || break; continue
     fi
-    SUMMARY=$(printf '%s' "$COMMENTS" | jq -r '[.[] | select(.body | contains("<!-- strix-pr-review:master -->"))] | last | .body // empty' 2>/dev/null || true)
-    SUMSHA=$(printf '%s' "$SUMMARY" | grep -Eo 'Review [0-9]+ on this PR · `[0-9a-f]{7,40}`' | tail -1 | grep -Eo '[0-9a-f]{7,40}' || true)
-    if [ -n "$SUMSHA" ] && [ "${SHA#"$SUMSHA"}" != "$SHA" ]; then
-      if printf '%s' "$SUMMARY" | strix_high; then echo "Strix's summary of $SHA lists a Critical or High finding - not merging"; exit 1; fi
+    # The summary's verdict (scripts/lib/strix-summary.js): exit 0 passes, 3 is
+    # "not yet" (missing, or it names an older commit), anything else refuses:
+    # ANY item under "To fix before merging", whatever its severity, a Critical
+    # or High mark, or a summary of $SHA that matches neither known form.
+    SUMCODE=0
+    SUMOUT=$(printf '%s' "$COMMENTS" | node "$(dirname "$0")/lib/strix-summary.js" "$SHA") || SUMCODE=$?
+    if [ "$SUMCODE" != "0" ] && [ "$SUMCODE" != "3" ]; then
+      echo "STRIX: ${SUMOUT:-its summary of $SHA could not be read} - not merging."
+      echo "Fix every item Strix lists and have it review $SHA again;"
+      echo "or merge without it on purpose: scripts/merge-on-green.sh $PR --no-strix"
+      exit 1
+    fi
+    if [ "$SUMCODE" = "0" ]; then
       # A review can land between the first read and the summary read: read the
       # reviews of $SHA once more, so the merge never outruns a late verdict.
       if ! strix_check_reviews; then
         STRIX_WHY="the re-read of Strix's $STRIX_READ_FAIL on PR $PR failed or could not be parsed, so its verdict on $SHA cannot be confirmed"
         strix_next || break; continue
       fi
-      if [ -n "$RID" ]; then STRIX_OK="Strix review $RID of $SHA: $RSTATE, and its summary of $SHA: no Critical or High finding"
-      else STRIX_OK="Strix summary of $SHA: no Critical or High finding"; fi
+      if [ -n "$RID" ]; then STRIX_OK="Strix review $RID of $SHA: $RSTATE, and its summary of $SHA: no open finding, nothing to fix before merging"
+      else STRIX_OK="Strix summary of $SHA: no open finding, nothing to fix before merging"; fi
       break
     fi
     if [ -n "$RID" ]; then
-      STRIX_WHY="Strix reviewed $SHA (review $RID), but its pinned summary comment is $([ -n "$SUMSHA" ] && echo "stale (it names $SUMSHA)" || echo "missing"), so its Critical and High check of $SHA cannot be read"
+      STRIX_WHY="Strix reviewed $SHA (review $RID), but its pinned summary comment is ${SUMOUT:-missing}, so its findings on $SHA cannot be read"
     fi
     if [ -n "$HEAD_DATE" ] && printf '%s' "$COMMENTS" | jq -e --arg since "$HEAD_DATE" '[.[] | select((.body | contains("<!-- strix:pr-review-billing-required -->")) and ((.created_at // "") > $since))] | length > 0' >/dev/null 2>&1; then
       STRIX_WHY="Strix says it could not review this PR (its workspace billing), after $SHA was committed; no review of $SHA exists"; STRIX_NO_REVIEW=0; break
