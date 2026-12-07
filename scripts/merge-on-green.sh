@@ -161,26 +161,33 @@ gh pr ready "$PR" >/dev/null 2>&1 || true
 # collaborator counts, the newest block for the SHA decides, and it must parse
 # exactly and read 0 everywhere (scripts/lib/tripwire-verdict.js). The block is
 # posted before this script runs, so there is no wait: a failed read, a
-# malformed block, a block for another SHA or none at all refuses here.
+# malformed block, a block for another SHA or none at all refuses here. The
+# block is read and judged twice: here, and again right before the merge (after
+# the Strix wait), so a newer block for the same SHA posted during the wait that
+# no longer passes refuses the merge.
+tripwire_gate() {
+  local raw list out
+  raw=$(gh api "repos/{owner}/{repo}/issues/$PR/comments?per_page=100" --paginate 2>/dev/null) || raw=""
+  list=$(printf '%s' "$raw" | jq -s -c -e 'if length > 0 and all(.[]; type == "array") then [.[][]] else error("not a list") end' 2>/dev/null) || list=""
+  if [ -z "$list" ]; then
+    echo "TRIPWIRE: the PR's comments could not be read, so Tripwire's verdict on $SHA cannot be checked - not merging"
+    exit 1
+  fi
+  if ! out=$(printf '%s' "$list" | node "$(dirname "$0")/lib/tripwire-verdict.js" "$SHA"); then
+    echo "${out:-TRIPWIRE: the verdict could not be read} - not merging."
+    echo "Run Tripwire on $SHA, fix what it proves, and post its counts block (never the findings) as a PR comment;"
+    echo "or merge without it on purpose: scripts/merge-on-green.sh $PR --no-tripwire"
+    exit 1
+  fi
+  echo "$out"
+}
 if [ "$NO_TRIPWIRE" = "1" ]; then
   echo "################################################################"
   echo "## --no-tripwire: the OWNER chose to merge PR #$PR WITHOUT a"
   echo "## Tripwire verdict on $SHA. Nothing below checked it."
   echo "################################################################"
 else
-  TW_RAW=$(gh api "repos/{owner}/{repo}/issues/$PR/comments" --paginate 2>/dev/null) || TW_RAW=""
-  TW_LIST=$(printf '%s' "$TW_RAW" | jq -s -c -e 'if length > 0 and all(.[]; type == "array") then [.[][]] else error("not a list") end' 2>/dev/null) || TW_LIST=""
-  if [ -z "$TW_LIST" ]; then
-    echo "TRIPWIRE: the PR's comments could not be read, so Tripwire's verdict on $SHA cannot be checked - not merging"
-    exit 1
-  fi
-  if ! TW_OUT=$(printf '%s' "$TW_LIST" | node "$(dirname "$0")/lib/tripwire-verdict.js" "$SHA"); then
-    echo "${TW_OUT:-TRIPWIRE: the verdict could not be read} - not merging."
-    echo "Run Tripwire on $SHA, fix what it proves, and post its counts block (never the findings) as a PR comment;"
-    echo "or merge without it on purpose: scripts/merge-on-green.sh $PR --no-tripwire"
-    exit 1
-  fi
-  echo "$TW_OUT"
+  tripwire_gate
 fi
 
 # STRIX. Strix posts its security review as the GitHub user strix-security[bot]
@@ -332,6 +339,13 @@ case "$DL" in
   "") echo "could not read production's ledgerDeadLetter word; continuing (the deploy job's quiet gate holds on it)" ;;
   *) echo "production ledgerDeadLetter: $DL" ;;
 esac
+
+# Tripwire's block is read and judged again: one posted for this SHA during
+# the Strix wait decides now (see TRIPWIRE above).
+if [ "$NO_TRIPWIRE" != "1" ]; then
+  echo "re-reading Tripwire's block for $SHA before merging"
+  tripwire_gate
+fi
 
 # Pinned to the tested SHA: if the branch moved since, gh refuses and we stop.
 gh pr merge "$PR" --merge --admin --match-head-commit "$SHA"
