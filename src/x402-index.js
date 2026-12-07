@@ -193,6 +193,7 @@ import { safeFetch, probePublicUrl, OUR_EGRESS_CONNECT_CODES } from "./tools/fet
 import { readTextCapped } from "./capped-body.js";
 import { parseRobots, robotsAllows } from "./tools/kit.js";
 import { partialFields, clampFields } from "./partial-answer.js";
+import { sellerLookupShape, sellerLookupBuildSteps, sellerLookupSlot, sellerBlock } from "./seller-lookup.js";
 import { responseContractOf, packResponseContract, responseContractProjection } from "./response-contract.js";
 import { deliveryProjection } from "./response-observation.js";
 import { sellerReputation, sellerDeliveryRoutes, paywallBelowMinimum, reputationSummaryOf, toolReputationSummaryOf, TOOL_REPUTATION_SUMMARY_LEGEND } from "./seller-reputation.js";
@@ -11578,6 +11579,54 @@ export function routableSellerSummaries() {
   return routableSummaryMemo.out;
 }
 export function __resetRoutableSummaryMemoForTest() { routableSummaryMemo = null; }
+
+// The seller lookup the search surfaces read (src/seller-lookup.js): Maps over
+// every held seller (host, parent host, name, payTo), rebuilt in slices once
+// the cache has changed and SELLER_LOOKUP_REBUILD_MS has passed since the last
+// build, never on a reader's turn. A reader gets the last built index (a
+// seller stored since reads after the next build) and, until the first build
+// ends, `ready: false`.
+const SELLER_LOOKUP_REBUILD_MS = Math.max(1000, Number(process.env.SELLER_LOOKUP_REBUILD_MS) || 60_000);
+let sellerLookupIdx = null; // { index, version, at }
+let sellerLookupBuild = null;
+/** Start a sliced rebuild of the seller lookup when one is due; the promise of the build in flight. */
+export function warmSellerLookup({ force = false } = {}) {
+  if (sellerLookupBuild) return sellerLookupBuild;
+  if (!removalsKnown()) return Promise.resolve(null);
+  const version = cacheVersion;
+  if (!force && sellerLookupIdx && (sellerLookupIdx.version === version || Date.now() - sellerLookupIdx.at < SELLER_LOOKUP_REBUILD_MS)) return Promise.resolve(sellerLookupIdx);
+  const pairs = [...cache.entries()];
+  sellerLookupBuild = runSlicedAsync(sellerLookupBuildSteps(pairs, { skip: (origin, v) => isSelfSeller(origin, { redirectedTo: v?.redirectedTo }) }))
+    .then((index) => { sellerLookupIdx = { index, version, at: Date.now() }; return sellerLookupIdx; })
+    .catch((e) => { console.warn(`[x402-index] seller lookup build failed: ${String(e?.message || e).slice(0, 120)}`); return sellerLookupIdx; })
+    .finally(() => { sellerLookupBuild = null; });
+  return sellerLookupBuild;
+}
+/**
+ * The `seller` block for a lookup-shaped query (src/seller-lookup.js), or null
+ * when the query is not one or the lookup has nothing to say. `miss` is
+ * whether the tool answer missed: a name is read only then. Two Map reads;
+ * a due rebuild is started, never awaited.
+ */
+export function sellerLookupBlock(query, { baseUrl = "", miss = true } = {}) {
+  const shape = sellerLookupShape(query);
+  // A host or an address is a lookup whatever the tools answer; a name is
+  // read only when no tool answers it (a word may be a task).
+  if (!shape || (!miss && shape.kind === "name")) return null;
+  if (!removalsKnown()) return null;
+  if (!sellerLookupIdx || sellerLookupIdx.version !== cacheVersion) warmSellerLookup();
+  if (!sellerLookupIdx) return null;
+  // "Not in the index" only from an index that has been read.
+  const found = sellerLookupSlot(sellerLookupIdx.index, shape);
+  // A seller removed or dropped since the build is not named (at most
+  // ORIGINS_PER_KEY reads): the lookup never shows one ?seller= no longer does.
+  const held = found ? found.origins.filter((o) => cache.has(o) && !isRemovedOrigin(o)) : [];
+  const slot = held.length ? { origins: held, count: Math.max(held.length, found.count - (found.origins.length - held.length)) } : null;
+  if (!slot && !indexReadiness().ready) return null;
+  return sellerBlock({ shape, slot, baseUrl });
+}
+/** Test hook: drop the built lookup. */
+export function _resetSellerLookupForTest() { sellerLookupIdx = null; }
 // One seller's summary row depends only on its origin and its crawl entry, and
 // the crawler replaces an entry object rather than editing it, so the row is
 // kept per entry: a rebuild projects only the sellers re-crawled since the
@@ -14963,6 +15012,7 @@ registerMemoryStore("x402-index.routeIndex", null, {
   },
 });
 registerMemoryStore("x402-index.directory", () => flatCache.rows, { note: "flattened tool directory rows" });
+registerMemoryStore("x402-index.sellerLookup", () => sellerLookupIdx?.index || null, { note: "seller lookup Maps for the search surfaces (host, parent, name, payTo -> origins)" });
 registerMemoryStore("x402-index.tokenIntern", () => tokenIntern, { note: "interned name tokens" });
 // Row-weighted: one registry-only seller can list tens of thousands of rows
 // beside ~1,500 sellers of a few, so an even sample of origins almost never

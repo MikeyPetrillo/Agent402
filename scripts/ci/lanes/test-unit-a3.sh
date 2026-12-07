@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (27 scripts, one process each)
+# @step 1: Offline suites (28 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -23,6 +23,8 @@ t node scripts/test-find-operator-quiet.js
 t node scripts/test-free-routing-counts.js
 # /.well-known/search: GET and QUERY rank as /api/find, Markdown, 400/405/413/415, wish and limit shared with /api/find, page head tags (booted)
 t node scripts/test-well-known-search.js
+# Seller lookup on /api/find, /.well-known/search, catalog.find and catalog.search: a seller's name, host or payTo gets a seller block (listed or not, verdict link, how to list) and records no wish; tool queries unchanged (offline + booted)
+t node scripts/test-seller-lookup.js
 # /openapi.json coverage (every CATALOG tool has a path + operationId + x-price)
 t node scripts/test-openapi-coverage.js
 # /openapi.json schemas: every operation's request and answer schema present, compiling under 2020-12, examples valid, GET tools declare every input (boots free-mode)
