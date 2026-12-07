@@ -41,7 +41,9 @@
 //                         lasting-effect route WITH a cleanup rule
 //                         (keepalive-plan.js CLEANUP_BUYS: browser-session,
 //                         whose example opens a session and closes it in the
-//                         same paid step) is bought like any route, and
+//                         same paid step; decide-execute, whose fromInput runs
+//                         two of our own pure-CPU tools and buys from no
+//                         outside seller) is bought like any route, and
 //                         once more when a check before left it unbought as
 //                         lasting-effect. And when
 //                         the listing or our catalog has been unreadable on
@@ -216,6 +218,11 @@ export function issueListedKeys(body) {
   for (const m of String(body || "").matchAll(/^- `([A-Z]{3,7}) (\/[^`\s]+)`/gm)) if (PATH_RE.test(m[2])) out.add(`${m[1]} ${m[2]}`);
   return out;
 }
+
+/** The exempt kinds an earlier check remembered that a later one buys once,
+ *  when the route is no longer exempt: a cleanup rule added (lasting-effect)
+ *  or a fromInput published (quoted). */
+export const REBUY_ONCE_NOTES = new Set(["lasting-effect", "quoted"]);
 
 /** Why the presence check does not buy a route, or null when it may. A route
  *  above the ceiling may be bought: under its own caps (decide). A
@@ -399,8 +406,9 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   // no longer written) is bought now, once: it still pages as a repeat.
   for (const m of repeat) if (prevMissing[m.key] === "above the ceiling" && !presenceExemption(m) && tailSlugs.has(m.slug)) wantAbove.push(m);
   // A route an earlier check left unbought as lasting-effect that now has a
-  // cleanup rule is bought once now: it still pages as a repeat.
-  for (const m of repeat) if (prevMissing[m.key] === "lasting-effect" && !presenceExemption(m)) (tailSlugs.has(m.slug) ? wantAbove : wantLow).push(m);
+  // cleanup rule, or as quoted that now publishes a fromInput (decide-execute),
+  // is bought once now: it still pages as a repeat.
+  for (const m of repeat) if (REBUY_ONCE_NOTES.has(prevMissing[m.key]) && !presenceExemption(m)) (tailSlugs.has(m.slug) ? wantAbove : wantLow).push(m);
   let wantMcp = mcpNew.filter((m) => mcpBuyable.has(m.slug));
   const aboveAsked = [...wantAbove];
   const heldBuy = held ? [...wantLow, ...wantAbove] : [];

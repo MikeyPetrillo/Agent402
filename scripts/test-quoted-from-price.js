@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { DEPTHS, priceForDepth } from "../src/decide/config.js";
+import { EXECUTE_QUOTE_FLOOR_USD } from "../src/tools/decide-kit.js";
 import { fromPriceLabel, fromUsdOf } from "../src/quoted-from.js";
 import { exemptKind } from "./lib/keepalive-plan.js";
 import { serverSource } from "./lib/server-source.js";
@@ -131,15 +132,15 @@ try {
       else ok(false, `${row.slug}: ${JSON.stringify(b).slice(0, 60)} was not quoted (status ${q.status})`);
     }
     const least = Math.min(...quotes);
-    if (FLOOR_NEEDS_A_DECISION.has(row.slug)) ok(quotes.length > 0 && least >= row.fromUsd && row.fromUsd === Number(row.price.slice(1)), `${row.slug}: no 402 quotes under the from price, which is its list price (${quotes.join(", ")} vs ${row.fromUsd})`);
+    if (FLOOR_NEEDS_A_DECISION.has(row.slug)) ok(quotes.length > 0 && least >= row.fromUsd && row.fromUsd === EXECUTE_QUOTE_FLOOR_USD && row.fromUsd < Number(row.price.slice(1)), `${row.slug}: no 402 quotes under the from price, which is its quote floor, under its list price (${quotes.join(", ")} vs ${row.fromUsd}, list ${row.price})`);
     else ok(quotes.length > 0 && least === row.fromUsd, `${row.slug}: the 402's smallest quote is the from price (${quotes.join(", ")} vs ${row.fromUsd})`);
     ok(quotes.every((q) => q <= row.quoteRange.maxUsd + 1e-9), `${row.slug}: no quote passes the published ceiling`);
   }
 
   // fromInput: every published one is quoted inside the list price.
   // tts: any text quotes over its floor (the floor is the empty text, which is
-  // refused); decide-execute reaches its floor only with a paid decision.
-  const NO_FROM_INPUT = new Set(["tts", "tts-hd", "decide-execute"]);
+  // refused).
+  const NO_FROM_INPUT = new Set(["tts", "tts-hd"]);
   for (const row of quoted) {
     const list = Number(String(row.price).replace(/[^0-9.]/g, ""));
     if (NO_FROM_INPUT.has(row.slug)) { ok(row.fromInput === undefined && exemptKind(row) !== null, `${row.slug}: no fromInput, so no keep-alive pass buys it`); continue; }
@@ -148,6 +149,16 @@ try {
     const q = await quote402(row.path, row.fromInput);
     ok(q.status === 402 && q.usd !== null && q.usd <= list + 1e-9, `${row.slug}: its fromInput is quoted at or under the list price (${q.usd} vs ${list})`);
     ok(exemptKind(row) === null || exemptKind(row) === "lasting-effect", `${row.slug}: with a fromInput the keep-alive passes may buy it (${exemptKind(row)})`);
+  }
+  // decide-execute: its fromInput (a sketch of two of our own pure-CPU tools)
+  // is quoted at exactly its list price, each step a proof-of-work tool.
+  {
+    const de = quoted.find((e) => e.slug === "decide-execute");
+    const list = Number(String(de?.price).replace(/[^0-9.]/g, ""));
+    const q = de?.fromInput ? await quote402(de.path, de.fromInput) : { usd: null };
+    ok(q.status === 402 && Math.abs(q.usd - list) < 1e-9, `decide-execute: its fromInput is quoted at its list price (${q.usd} vs ${de?.price})`);
+    const steps = (de?.fromInput?.steps || []).map((x) => pricing.endpoints.find((e) => e.slug === x));
+    ok(steps.length === 2 && steps.every((e) => e && e.computePayable === true && e.price === "$0.001" && !e.quoted), `decide-execute: its fromInput's steps are $0.001 proof-of-work tools (${steps.map((e) => `${e?.slug}:${e?.price}:${e?.computePayable}`).join(", ")})`);
   }
   // The case that failed: each bundle's published example quotes over its list price.
   for (const slug of ["weather-risk-brief", "filings-brief", "token-diligence"]) {
