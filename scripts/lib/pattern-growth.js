@@ -124,13 +124,27 @@ function repeats(alts, flags, before, out) {
 
 const context = vm.createContext({});
 const REPLACE = new vm.Script("s.replace(re, '')"), TEST = new vm.Script("re.test(s)");
+// The thread CPU one run of the pattern takes, at most `limitMs`. The vm's
+// timeout is a wall-clock watchdog, so on a loaded host it can end a run that
+// has had only part of `limitMs` of CPU: such a run is given four times the
+// wall time again (twice), and one that still ends early is read as the CPU it
+// had, a lower bound of its cost. A pattern that outgrows its text spends its
+// whole `limitMs` of CPU on any host and reads `limitMs`.
 function timeOf(re, s, limitMs) {
   context.re = re; context.s = s;
-  const t = process.threadCpuUsage();
-  try { (re.global ? REPLACE : TEST).runInContext(context, { timeout: limitMs }); }
-  catch (e) { if (!/timed out/.test(e.message)) throw e; return limitMs; }
-  const u = process.threadCpuUsage(t);
-  return (u.user + u.system) / 1000;
+  const cpuSince = (t) => { const u = process.threadCpuUsage(t); return (u.user + u.system) / 1000; };
+  for (let wall = limitMs, tries = 0; ; wall *= 4, tries++) {
+    const t = process.threadCpuUsage();
+    try { (re.global ? REPLACE : TEST).runInContext(context, { timeout: wall }); }
+    catch (e) {
+      if (!/timed out/.test(e.message)) throw e;
+      const had = cpuSince(t);
+      if (had >= limitMs) return limitMs;
+      if (tries >= 2) return had;
+      continue;
+    }
+    return cpuSince(t);
+  }
 }
 
 /** The worst shape of a pattern whose time outgrows its text, or null:
