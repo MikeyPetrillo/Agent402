@@ -78,6 +78,8 @@ await import("./test-help.js");
 await import("./test-spend-race.js");
 // 0-sellers) sellers.list screens seller-written names (./test-seller-text.js).
 await import("./test-seller-text.js");
+// 0-files) local image files as tool input (./test-local-files.js).
+await import("./test-local-files.js");
 // 0-registry) mcp/server.json records the tools the connector describes, so
 // a change to them is a new registry version (scripts/mcp-registry-tools.js).
 {

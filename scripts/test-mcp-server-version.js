@@ -36,7 +36,7 @@ ok(registry.version === pkg.version, `the registry entry lists the package versi
   const documented = [...readme.matchAll(/^\| `([A-Z][A-Z0-9_]+)` \|/gm)].map((m) => m[1]);
   const listed = registry.packages[0].environmentVariables.map((e) => e.name);
   const read = new Set();
-  for (const f of ["index.js", "init.js", "setup.js", "key-store.js", "config-dir.js", "media-output.js", "spend-ledger.js", "wallet-key.js", "wallet-new.js", "async-job.js", "stdio-call.js", "discovery.js", "networks.js"]) {
+  for (const f of ["index.js", "init.js", "setup.js", "key-store.js", "config-dir.js", "media-output.js", "local-files.js", "spend-ledger.js", "wallet-key.js", "wallet-new.js", "async-job.js", "stdio-call.js", "discovery.js", "networks.js"]) {
     let src; try { src = readFileSync(join(ROOT, "mcp", f), "utf8"); } catch { continue; }
     for (const m of src.matchAll(/process\.env\.([A-Z][A-Z0-9_]+)|env(?:Usd)?\(\s*"([A-Z][A-Z0-9_]+)"/g)) { const n = m[1] || m[2]; if (/^(AGENT402_|AGENT_KEY$|SOLANA_AGENT_KEY$)/.test(n)) read.add(n); }
   }

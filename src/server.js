@@ -4575,6 +4575,12 @@ const LARGE_BODY_ROUTES = [
 // which the gate below decides per catalog route).
 const REFERRAL_LARGE_BODY_ROUTES = LARGE_BODY_ROUTES.flatMap(([path, limit]) => referralTwinsOf((p) => p === path).filter((twin) => !priceFnOf(referralDefOfPath(twin))).map((twin) => [twin, limit]));
 LARGE_BODY_ROUTES.push(...REFERRAL_LARGE_BODY_ROUTES);
+// The JSON body limit each route's parser applies, published per operation in
+// /openapi.json (x-agent402-max-body-bytes): a large-body route's own limit,
+// the metered tier's 1 MB parser, else the global 100 KB parser.
+const GLOBAL_JSON_BODY_BYTES = 100 * 1024; // the global parser below: express.json({ limit: "100kb" })
+const LARGE_BODY_LIMIT_BY_PATH = new Map(LARGE_BODY_ROUTES.map(([path, limit]) => [path, limit]));
+const jsonBodyLimitOf = (path) => LARGE_BODY_LIMIT_BY_PATH.get(path) ?? (String(path).startsWith("/v1/metered/") || path === "/v1/metered" ? MB : GLOBAL_JSON_BODY_BYTES);
 // The metered tier's copies: priced from the body, so they take its 1 MB parser and its quote limiter.
 const REFERRAL_METERED_PATHS = referralTwinsOf((p) => p.startsWith("/v1/metered/"));
 const largeBodyUnpaidLimiter = createRateLimiter("large-body-unpaid", { perMin: LARGE_BODY_UNPAID_LIMITS.PER_MIN, perHour: LARGE_BODY_UNPAID_LIMITS.PER_HOUR });
@@ -9623,7 +9629,7 @@ app.get("/api/chain", chainIndex);
 let OPENAPI_CACHE = null;
 const openapiDocument = () => {
   if (!OPENAPI_CACHE) {
-    const json = JSON.stringify(openapiSpec(BASE_URL, CATALOG));
+    const json = JSON.stringify(openapiSpec(BASE_URL, CATALOG, { jsonBodyLimitOf }));
     OPENAPI_CACHE = { json, etag: `"${createHash("sha256").update(json).digest("hex").slice(0, 32)}"` };
   }
   return OPENAPI_CACHE;
@@ -9648,7 +9654,7 @@ function openapiSubset(kind, value) {
     ? d.category === value
     : d.category === value || (Array.isArray(d.tags) && d.tags.some((t) => String(t).toLowerCase() === value))));
   if (!keep.length) return null;
-  const spec = openapiSpec(BASE_URL, Object.fromEntries(keep));
+  const spec = openapiSpec(BASE_URL, Object.fromEntries(keep), { jsonBodyLimitOf });
   spec.info = { ...spec.info, "x-subset": { [kind]: value, operations: keep.length, full: `${BASE_URL}/openapi.json` } };
   if (kind === "tool") {
     const own = new Set(keep.map(([route]) => route.split(" ")[1]));
