@@ -1,6 +1,6 @@
 # Agent402: the payment and trust layer for agentic commerce
 
-Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP.
+Your AI can read about the world. Agent402 lets it act: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP.
 
 Live at **[agent402.tools](https://agent402.tools)**.
 
@@ -9,7 +9,7 @@ Live at **[agent402.tools](https://agent402.tools)**.
 **Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls.**
 
 - **Every rail on one server:** x402 across chains with facilitator fallbacks, MPP with Tempo and card, and proof of work for the pure-CPU tools.
-- **In the money path:** an x402 payment settles after a successful answer and an error cancels it, a hang-up before the answer can be forgiven, a charged failure is booked and repaid against the chain record, and a settled paid answer on the direct routes carries a signed receipt (a streamed one as a final event-stream comment line, or as a trailer when the request sends `TE: trailers`); a tool bought through a referral link carries none. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded.
+- **In the money path:** an x402 payment settles after a successful answer and an error cancels it, a hang-up before the answer can be forgiven, a charged failure is booked and repaid against the chain record, and a settled paid answer on the direct routes carries a signed receipt (a streamed one as a final event-stream comment line, or as a trailer when the request sends `TE: trailers`); a tool bought through a referral link carries none. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded.
 - **The outside market too:** a crawled index of x402 sellers and a router that buys from the proven ones.
 - **Open source and self-hostable,** with [`agent402-tollbooth`](tollbooth/) for sites that charge agents per request and [`agent402-client`](client/), the buyer SDK.
 

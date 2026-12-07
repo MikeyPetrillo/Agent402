@@ -1,6 +1,6 @@
 # agent402-client
 
-Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP.
+Your AI can read about the world. Agent402 lets it act: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP.
 
 Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails.
 
@@ -541,7 +541,7 @@ released and was never charged. On the built-in default host
 above) is not settled, so a hold for one ends at the authorization's
 `validBefore` plus 10 minutes, with no 24-hour floor, or 15 minutes after the
 answer when the client cannot read `validBefore` (no `x402Client`). Every other
-`baseUrl` keeps the rule above. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded. A failure whose body says
+`baseUrl` keeps the rule above. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded. A failure whose body says
 `charged: true` and `retry: "same-payment"` is that case: with `x402Client` the
 client sends the same signed payment once more and counts the amount once as
 settled spend, never held; an error that remains has `paid: true`,
