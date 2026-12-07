@@ -19,6 +19,10 @@
 // reader's cap, a next-page marker), a manifest that lists no route, and a
 // manifest served from another origin withdraw nothing; a 410 mark still
 // lapses on its clock and a re-registration still clears it.
+// Mutation-checked: the fallback drop ignoring the mark, every read withdrawing,
+// a re-registration clearing the mark, the mark lapsing on the clock, a legacy
+// row withdrawn on a failed OpenAPI read, a partial read dropping the stamps,
+// and the lift removed each fail it.
 // Offline: no network, no server.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { ownStoreEnv } from "./lib/own-stores.js";
@@ -114,9 +118,17 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   idx.markRouteGone(O, "GET", "/api/zz", { kind: "410" });
   offset += idx.GONE_ROUTE_TTL_MS + 60_000;
   ok(idx.goneMark(O, "GET", "/api/zz") == null, "CONTROL: a 410 mark still lapses after GONE_ROUTE_TTL_MS");
-  ok(idx.withdrawnMark(O, "/api/b")?.kind === "withdrawn", "a withdrawn mark outlives that clock");
+  ok(idx.withdrawnMark(O, "/api/b")?.kind === "withdrawn" && idx.goneMark(O, "*", "/api/b")?.kind === "withdrawn", "a withdrawn mark outlives that clock");
   await read(O);
   ok(same(routes(O), ["/api/a", "/api/c"]), "and the path stays out after it");
+
+  // The manifest read fails (the fallback rebuilds from the registry): the
+  // withdrawn path stays out there too.
+  docs.delete(`${O}/.well-known/x402`);
+  await read(O);
+  ok(!routes(O).includes("/api/b") && routes(O).includes("/api/c"), `a fallback read keeps the withdrawn path out and the registry-only path in (${routes(O)})`);
+  serveManifest(O, manifest(O, ["/api/a"]));
+  await read(O);
 
   // Persisted: the stored rows, and the mark across a reload of the store.
   const line = JSON.parse(idx._persistedLineForTest(O));
@@ -202,7 +214,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const before = routes(O);
     breakIt(O);
     await read(O);
-    ok(routes(O).includes("/api/b") && idx.withdrawnMark(O, "/api/b") == null, `${label} withdraws nothing (${before} -> ${routes(O)})`);
+    const after = routes(O);
+    ok(after.includes("/api/b") && idx.withdrawnMark(O, "/api/b") == null, `${label} withdraws nothing (${before.length} rows -> ${after.length}, /api/b ${after.includes("/api/b") ? "kept" : "dropped"})`);
   }
   // A whole read after a partial one still withdraws: the stamp survived it.
   const O = "https://keep-then-drop.example";
