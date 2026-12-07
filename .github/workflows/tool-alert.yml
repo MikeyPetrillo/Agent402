@@ -36,7 +36,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      GH_TOKEN: ${{ github.token }}
       PROBE_TOKEN: ${{ secrets.STATUS_PROBE_TOKEN }}
     steps:
       - name: Poll /api/selfcheck
@@ -97,6 +96,7 @@ jobs:
       - name: Open, comment, or close the alert issue
         if: steps.check.outputs.status != 'skip'
         env:
+          GH_TOKEN: ${{ github.token }}
           # DETAIL is built from upstream API error strings we don't control -
           # route it through env: (safe, runtime bash variable substitution)
           # rather than splicing it into the run: script via ${{ }} (unsafe:

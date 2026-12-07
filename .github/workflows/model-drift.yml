@@ -60,7 +60,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      GH_TOKEN: ${{ github.token }}
       # One perl program, used on the log and again on the issue text.
       REDACT_RATES: >-
         s/\$\s?[0-9][0-9.,eE+\-]*/\$[redacted]/g;
@@ -157,6 +156,7 @@ jobs:
       - name: Page (open / update / close the issue)
         if: always()
         env:
+          GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.guard.outputs.exit }}
           DECISION: ${{ steps.decide.outputs.decision }}
         run: |

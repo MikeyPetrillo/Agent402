@@ -32,8 +32,6 @@ jobs:
   reconcile:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Read the prior month's outbound Brave series
         id: series
@@ -87,6 +85,7 @@ jobs:
         # The month is routed through env: (not spliced via ${{ }} into the
         # script) to match the repo-wide convention.
         env:
+          GH_TOKEN: ${{ github.token }}
           MONTH: ${{ steps.series.outputs.month }}
         run: |
           TITLE="Scheduled check needs review: search-call-reconciliation ($MONTH)"

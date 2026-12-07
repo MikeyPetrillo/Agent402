@@ -47,7 +47,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      GH_TOKEN: ${{ github.token }}
       TARGET_URL: https://agent402.tools
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,6 +101,7 @@ jobs:
         # template-render time, before bash sees it) to match the repo-wide
         # convention and stay safe regardless of what that content ever is.
         env:
+          GH_TOKEN: ${{ github.token }}
           DETAIL: ${{ steps.check.outputs.detail }}
         run: |
           TITLE="Scheduled check needs review: discovery-consistency"

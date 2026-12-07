@@ -59,11 +59,21 @@ ok(/\^\(facilitator\/\|Dockerfile\\\.facilitator\$\)/.test(step), "gate watches 
 ok(!/railway\\\.facilitator/.test(step), "gate names no retired Railway config file");
 ok((step.match(/fail-open/g) || []).length >= 2, "both the no-base and the unreadable-diff branches run the gate (fail-open)");
 ok(/grep -qE '\^0\+\$'/.test(step), "an all-zero before SHA (first push / force-push) counts as no base");
-const envStart = yml.indexOf("TEST_PAYER_STELLAR_SECRET: ${{ secrets.TEST_PAYER_STELLAR_SECRET }}");
-const env = yml.slice(envStart, yml.indexOf("\n\n", envStart));
-ok(/GH_TOKEN: \$\{\{ github\.token \}\}/.test(env), "step env carries GH_TOKEN");
+// The scope read and the package run are two steps: the workflow token reads
+// the diff in the scope step and is never in the step that installs and runs
+// the package, which runs unless the scope step wrote run=no.
+const scopeAt = yml.indexOf("- name: Gate agent402-facilitator scope");
+const gateAt = yml.indexOf("- name: Gate agent402-facilitator (real signed");
+ok(scopeAt >= 0 && gateAt > scopeAt, "the scope step comes before the gate step");
+const scopeStep = yml.slice(scopeAt, gateAt);
+ok(/\bid: facilitator-scope\b/.test(scopeStep) && /echo "run=\$RUN_GATE" >> "\$GITHUB_OUTPUT"/.test(scopeStep), "the scope step writes its verdict to its output");
+const env = scopeStep.slice(scopeStep.indexOf("\n        env:\n"));
+ok(/GH_TOKEN: \$\{\{ github\.token \}\}/.test(env), "the scope step env carries GH_TOKEN");
 const exprMatch = /^\s*DIFF_BASE: \$\{\{ (.*) \}\}\s*$/m.exec(env);
-ok(exprMatch, "step env carries DIFF_BASE as one expression");
+ok(exprMatch, "the scope step env carries DIFF_BASE as one expression");
+const gateStep = yml.slice(gateAt, yml.indexOf("\n\n", gateAt));
+ok(/FACILITATOR_SCOPE: \$\{\{ steps\.facilitator-scope\.outputs\.run \}\}/.test(gateStep) && /\[ "\$FACILITATOR_SCOPE" != "no" \] \|\| exit 0\n\s+cd facilitator/.test(gateStep), "the gate runs unless the scope step read no facilitator change (fail-open: an empty verdict runs it)");
+ok(/npm ci --ignore-scripts/.test(gateStep) && /node test\.js/.test(gateStep) && !/GH_TOKEN|github\.token|GITHUB_TOKEN/.test(gateStep), "the step that installs and runs the package holds no workflow token");
 
 // (4) evaluate DIFF_BASE per event, with the expression language's rules
 // (&& yields the left side when it is falsy, else the right; || the left when

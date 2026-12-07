@@ -147,9 +147,8 @@ jobs:
     # Wallet/pow secrets are NOT at job scope (audit R-07): job-scope env is in
     # the environment of EVERY step, including the dependency install, where a
     # malicious package lifecycle script could read them. They are scoped to the
-    # buy step only. Only the non-secret TARGET_URL is job-wide; GH_TOKEN
-    # (github.token, issue management) is on the steps that file issues, so
-    # the Lightning leg's step holds no token it does not need.
+    # buy step only. GH_TOKEN (github.token, issue management) is on the two
+    # issue steps alone; the non-secret TARGET_URL stays job-wide.
     env:
       TARGET_URL: https://agent402.tools
     steps:

@@ -35,7 +35,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      GH_TOKEN: ${{ github.token }}
       TARGET_URL: https://agent402.tools
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,6 +74,8 @@ jobs:
         # (refused to start) pages too: a silent skip is how alarms die.
         # `always()`: a run killed by the job timeout must still page.
         if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           CODE="${{ steps.probe.outputs.code }}"
           [ -n "$CODE" ] || CODE="timeout"
