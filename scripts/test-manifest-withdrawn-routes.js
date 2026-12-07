@@ -23,6 +23,10 @@
 // a re-registration clearing the mark, the mark lapsing on the clock, a legacy
 // row withdrawn on a failed OpenAPI read, a partial read dropping the stamps,
 // and the lift removed each fail it.
+// Gaps closed: a failed manifest read carries the stamps forward, and a row
+// stored before the stamp whose path the OpenAPI still lists is withdrawn on
+// evidence (its manifest source tag, or the previous manifest's paths held in
+// this process) and kept without it.
 // Offline: no network, no server.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { ownStoreEnv } from "./lib/own-stores.js";
@@ -162,7 +166,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   serveManifest(O, manifest(O, ["/api/a", "/api/b"]));
   idx.__testSetBazaarTools(O, [registryRow(O, "/api/b")]);
   await read(O);
-  strip(O);
+  { const e = cache.get(O); cache.set(O, { ...e, tools: e.tools.map((t) => { const c = { ...t }; delete c.manifestListed; return c; }) }); }
   serveManifest(O, manifest(O, ["/api/a"]));
   await read(O);
   ok(same(routes(O), ["/api/a"]), `a legacy row the seller's documents no longer declare leaves (${routes(O)})`);
@@ -184,7 +188,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   serveOpenapi(Q, openapi(["/api/a", "/api/b"]));
   idx.__testSetBazaarTools(Q, [registryRow(Q, "/api/b")]);
   await read(Q);
-  strip(Q);
+  // As a warm start holds it: a new entry object, so no held manifest paths.
+  { const e = cache.get(Q); cache.set(Q, { ...e, tools: e.tools.map((t) => { const c = { ...t }; delete c.manifestListed; return c; }) }); }
   serveManifest(Q, manifest(Q, ["/api/a"]));
   docs.set(`${Q}/openapi.json`, { error: () => Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }) });
   await read(Q);
@@ -234,7 +239,84 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok(routes(O).includes("/api/b") && idx.withdrawnMark(O, "/api/b") == null, "a read in part that lists the path again lifts its mark");
 }
 
-// ---- 5. unit: completeness ----------------------------------------------------
+// ---- 5. a path removed while the manifest could not be read -------------------
+{
+  const O = "https://withdraw-across-failure.example";
+  serveManifest(O, manifest(O, ["/api/a", "/api/b"]));
+  idx.__testSetBazaarTools(O, [registryRow(O, "/api/b"), registryRow(O, "/api/c")]);
+  await read(O);
+  docs.delete(`${O}/.well-known/x402`);
+  await read(O);
+  ok(same(routes(O), ["/api/b", "/api/c"]) && cache.get(O).discoveryPath !== "/.well-known/x402", `a failed manifest read falls back to the registry rows (${routes(O)})`);
+  const marks = Object.fromEntries(cache.get(O).tools.map((t) => [t.route, t.manifestListed]));
+  ok(marks["/api/b"] === true && marks["/api/c"] === undefined, `the fallback carries the manifest-listed stamp and adds none (${JSON.stringify(marks)})`);
+  docs.set(`${O}/.well-known/x402`, { error: () => Object.assign(new Error(`Upstream returned HTTP 500 for ${O}`), { statusCode: 502, upstreamStatus: 500 }) });
+  await read(O);
+  ok(cache.get(O).tools.find((t) => t.route === "/api/b")?.manifestListed === true, "a second failed read in a row still carries it");
+  ok(idx.withdrawnMark(O, "/api/b") == null, "and the failed reads withdraw nothing");
+  serveManifest(O, manifest(O, ["/api/a"]));
+  await read(O);
+  ok(same(routes(O), ["/api/a", "/api/c"]), `the next whole read withdraws the path removed meanwhile; the registry-only path stays (${routes(O)})`);
+
+  // CONTROL: the same failure and return with the path still listed keeps it.
+  const P = "https://keep-across-failure.example";
+  serveManifest(P, manifest(P, ["/api/a", "/api/b"]));
+  idx.__testSetBazaarTools(P, [registryRow(P, "/api/b"), registryRow(P, "/api/c")]);
+  await read(P);
+  docs.delete(`${P}/.well-known/x402`);
+  await read(P);
+  serveManifest(P, manifest(P, ["/api/a", "/api/b"]));
+  await read(P);
+  ok(same(routes(P), ["/api/a", "/api/b", "/api/c"]) && idx.withdrawnMark(P, "/api/b") == null, `CONTROL: a path still listed after the failure stays (${routes(P)})`);
+}
+
+// ---- 6. legacy rows whose path the OpenAPI still lists ----------------------------
+{
+  // A stored entry with no stamps and no derivation memo: what a deploy's
+  // warm start holds (the copy is a new entry object).
+  const legacy = (o) => {
+    const e = cache.get(o);
+    cache.set(o, { ...e, tools: e.tools.map((t) => { const c = { ...t }; delete c.manifestListed; return c; }) });
+  };
+  const setup = async (o, manifestRoutes, api) => {
+    serveManifest(o, manifest(o, manifestRoutes));
+    serveOpenapi(o, openapi(api));
+    idx.__testSetBazaarTools(o, [registryRow(o, "/api/b")]);
+    await read(o);
+  };
+  // No evidence: kept.
+  const N = "https://legacy-no-evidence.example";
+  await setup(N, ["/api/a", "/api/b"], ["/api/a", "/api/b", "/api/d"]);
+  legacy(N);
+  serveManifest(N, manifest(N, ["/api/a"]));
+  await read(N);
+  ok(same(routes(N), ["/api/a", "/api/b", "/api/d"]), `a legacy row the OpenAPI still lists, with no evidence the manifest named it, is kept (${routes(N)})`);
+  ok(cache.get(N).tools.find((t) => t.route === "/api/b")?.manifestListed === false, "and is stamped as the OpenAPI's from now on");
+
+  // The row's source tag says it was read from the manifest: withdrawn.
+  const T = "https://legacy-tagged.example";
+  await setup(T, ["/api/a", "/api/b"], ["/api/a", "/api/b", "/api/d"]);
+  legacy(T);
+  cache.get(T).tools.find((t) => t.route === "/api/b").provenance = "manifest";
+  serveManifest(T, manifest(T, ["/api/a"]));
+  await read(T);
+  ok(same(routes(T), ["/api/a", "/api/d"]), `a legacy row tagged as read from the manifest is withdrawn though the OpenAPI lists it; the OpenAPI-only /api/d stays (${routes(T)})`);
+
+  // The previous derivation's manifest paths are held in this process: withdrawn.
+  const H = "https://legacy-held.example";
+  await setup(H, ["/api/a", "/api/b"], ["/api/a", "/api/b", "/api/d"]);
+  for (const t of cache.get(H).tools) delete t.manifestListed; // the same entry object: its memo stands
+  serveManifest(H, manifest(H, ["/api/a"]));
+  await read(H);
+  ok(same(routes(H), ["/api/a", "/api/d"]), `a legacy row on a path the held previous manifest listed is withdrawn though the OpenAPI lists it; /api/d stays (${routes(H)})`);
+
+  // CONTROL: the held paths never named /api/d, the OpenAPI drops it, the
+  // manifest never named it: the registry-free OpenAPI-only row simply leaves
+  // with the OpenAPI and no mark is written for it.
+  ok(idx.withdrawnMark(H, "/api/d") == null && idx.withdrawnMark(T, "/api/d") == null, "CONTROL: no OpenAPI-only path is ever marked withdrawn");
+}
+
+// ---- 7. unit: completeness ----------------------------------------------------
 ok(idx.manifestReadComplete({ resources: [] }) && !idx.manifestReadComplete(null) && !idx.manifestReadComplete([]) && !idx.manifestReadComplete({ tools: new Array(1001).fill("x") }) && idx.manifestReadComplete({ tools: new Array(1000).fill("x") }),
   "manifestReadComplete reads the reader's cap exactly");
 

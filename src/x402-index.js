@@ -1309,11 +1309,20 @@ function* stampDeclaredSteps(tools, declaredRoutes = []) {
 //     manifest-branch derivation on the rows whose path the manifest names
 //     (`false` on a row only the seller's OpenAPI declares; no field on the
 //     rest). A row stored before the stamp existed has none, so for it the
-//     rule reads the seller's documents together: a row a manifest-branch
-//     entry declared that this read's manifest and OpenAPI both no longer
-//     declare, when the OpenAPI read was the seller's own answer (read, or
-//     refused by the seller, never failed on our side), is withdrawn. That
+//     rule reads the evidence it has, on a manifest-branch entry: the row's
+//     own source tag (`provenance: "manifest"`, a row read from the manifest
+//     alone); the previous derivation's manifest paths, while this process
+//     holds them (derivedFrom's x402Listed); else the seller's documents read
+//     together: a declared row that this read's manifest and OpenAPI both no
+//     longer declare, when the OpenAPI read was the seller's own answer (read,
+//     or refused by the seller, never failed on our side). A row with none of
+//     that (its path still in the OpenAPI, no tag, no held paths: the stored
+//     entry never recorded which document declared it) is kept, since
+//     dropping it could drop a route only the OpenAPI ever named. That
 //     reading ends with the first derivation, which stamps every row.
+//   - A read with no manifest (the fallback) carries the stamps forward
+//     (carryManifestListedSteps), so the next whole manifest read still
+//     withdraws a path removed while the manifest could not be read.
 //   - "Complete": the manifest branch's own read (a 200 or a 304 on the kept
 //     document), served by this origin (no redirect to another), every
 //     catalogue within the reader's MANIFEST_CATALOGUE_READ_MAX entries, no
@@ -1321,8 +1330,7 @@ function* stampDeclaredSteps(tools, declaredRoutes = []) {
 //     no route at all is an anomaly and withdraws nothing. A failed, oversized,
 //     timed-out or non-200 read never reaches this branch. A read that cannot
 //     withdraw keeps the stamps the entry held, so the next whole read still
-//     knows them; a read that failed reaches the fallback, whose rows carry no
-//     stamp, so a path removed across a failed read is not withdrawn.
+//     knows them.
 //   - Only a path another source of this read still carries is marked (a path
 //     nothing else carries leaves with the rebuild), so the marks stay few.
 //   - A route the manifest never named (registry-only, OpenAPI-only, read from
@@ -1363,11 +1371,15 @@ function namedPathsMatcher(rows) {
 /** Does this read take back the row `t` of the entry `prev`? `named` is the
  *  manifest's matcher; `declaredNow` the matcher of every route this read's
  *  documents declare, or null when the OpenAPI read failed on our side. */
-function withdrawnByRead(t, prev, named, declaredNow) {
+function withdrawnByRead(t, prev, named, declaredNow, prevListed = null) {
   if (named(t.route)) return false;
   if (t.manifestListed === true) return true;
-  return t.manifestListed === undefined && t.declared === true && declaredNow != null && !declaredNow(t.route)
-    && prev?.discoveryPath === WELL_KNOWN_PATH && !prev?.redirectedTo;
+  if (t.manifestListed !== undefined || prev?.discoveryPath !== WELL_KNOWN_PATH || prev?.redirectedTo) return false;
+  // A row stored before the stamp: evidence the manifest named it, else the
+  // seller's documents read together (see "Named before" above).
+  if (t.provenance === "manifest") return true;
+  if (prevListed && prevListed.has(routePathOf(t.route))) return true;
+  return t.declared === true && declaredNow != null && !declaredNow(t.route);
 }
 /** The withdrawal a complete manifest read makes, in steps for the crawl's
  *  lane: lifts the withdrawn mark of every path the manifest names, and marks
@@ -1377,7 +1389,7 @@ function withdrawnByRead(t, prev, named, declaredNow) {
  *  the OpenAPI read failed on our side. `withdraw: false` (a manifest read in
  *  part) only lifts. `current`, when given, is this read's merged rows: a
  *  path none of them holds is left unmarked. */
-export function* manifestWithdrawalSteps(originUrl, prev, manifestRows, declaredRows = null, { withdraw = true, current = null } = {}) {
+export function* manifestWithdrawalSteps(originUrl, prev, manifestRows, declaredRows = null, { withdraw = true, current = null, prevListed = null } = {}) {
   const { exact, named } = namedPathsMatcher(manifestRows);
   const declaredNow = Array.isArray(declaredRows) ? namedPathsMatcher(declaredRows).named : null;
   let lifted = 0, withdrawn = 0, i = 0;
@@ -1391,7 +1403,7 @@ export function* manifestWithdrawalSteps(originUrl, prev, manifestRows, declared
   for (let j = 0; j < rows.length; j++) {
     if (j && j % FALLBACK_STEP_ROWS === 0) yield;
     const t = rows[j];
-    if (!t || typeof t.route !== "string" || !withdrawnByRead(t, prev, named, declaredNow)) continue;
+    if (!t || typeof t.route !== "string" || !withdrawnByRead(t, prev, named, declaredNow, prevListed)) continue;
     const p = pathOf(t.route);
     if (p && !withdrawnMark(originUrl, p)) candidates.add(p);
   }
@@ -1432,6 +1444,32 @@ function* dropWithdrawnSteps(tools, originUrl, named = null) {
   if (lifted) persistGoneRoutes();
   return tools;
 }
+/** The paths a row of `prev` was stamped manifest-listed under. */
+function* manifestListedPathsSteps(prev) {
+  const out = new Set();
+  const rows = Array.isArray(prev?.tools) ? prev.tools : [];
+  for (let i = 0; i < rows.length; i++) {
+    if (i && i % FALLBACK_STEP_ROWS === 0) yield;
+    if (rows[i]?.manifestListed === true && typeof rows[i].route === "string") out.add(pathOf(rows[i].route));
+  }
+  return out;
+}
+/** A read with no manifest (the fallback) carries the entry's stamps: a row
+ *  on a path a row of `prev` was stamped manifest-listed under is stamped
+ *  again, so the next whole manifest read can still withdraw a path the
+ *  seller removed while its manifest could not be read. Nothing else is
+ *  written; steps for the lane. */
+function* carryManifestListedSteps(tools, prev) {
+  if (!Array.isArray(tools) || !Array.isArray(prev?.tools) || !prev.tools.length) return tools;
+  const kept = yield* manifestListedPathsSteps(prev);
+  if (!kept.size) return tools;
+  for (let i = 0; i < tools.length; i++) {
+    if (i && i % FALLBACK_STEP_ROWS === 0) yield;
+    const t = tools[i];
+    if (t && typeof t.route === "string" && kept.has(pathOf(t.route))) t.manifestListed = true;
+  }
+  return tools;
+}
 /** Stamps `manifestListed`: true on the rows whose path the manifest names,
  *  false on the other declared rows (stampDeclared ran first), and no field on
  *  the rest; steps for the lane. `keep` (a read that could not withdraw: in
@@ -1441,12 +1479,7 @@ function* dropWithdrawnSteps(tools, originUrl, named = null) {
 function* stampManifestListedSteps(tools, manifestRows, keep = null) {
   if (!Array.isArray(tools)) return tools;
   const { named } = namedPathsMatcher(manifestRows);
-  const kept = new Set();
-  const prevRows = Array.isArray(keep?.tools) ? keep.tools : [];
-  for (let i = 0; i < prevRows.length; i++) {
-    if (i && i % FALLBACK_STEP_ROWS === 0) yield;
-    if (prevRows[i]?.manifestListed === true && typeof prevRows[i].route === "string") kept.add(pathOf(prevRows[i].route));
-  }
+  const kept = keep ? yield* manifestListedPathsSteps(keep) : new Set();
   for (let i = 0; i < tools.length; i++) {
     if (i && i % FALLBACK_STEP_ROWS === 0) yield;
     const t = tools[i];
@@ -8465,12 +8498,14 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // What the manifest takes back (see manifestWithdrawalSteps): only a
     // manifest this origin served that names at least one route, and only a
     // whole read withdraws; then every row on a withdrawn path leaves.
+    // The previous derivation's manifest paths, when this process holds them.
+    const priorListed = prev && typeof prev === "object" ? (derivedFrom.get(prev)?.x402Listed ?? null) : null;
     const canWithdraw = declaredRows.length > 0 && !redirectedTo && manifestReadComplete(manifest);
     if (declaredRows.length && !redirectedTo) {
       const docRows = openapiDefinite ? [...declaredRows, ...(openapiRoutes || []), ...(openapiTools || [])] : null;
       const withdrawal = await stepsPass("withdraw", (prev?.tools?.length || 0) + declaredRows.length,
-        () => manifestWithdrawalSteps(originUrl, prev, declaredRows, docRows, { withdraw: canWithdraw, current: tools }),
-        () => runSteps(manifestWithdrawalSteps(originUrl, prev, declaredRows, docRows, { withdraw: canWithdraw, current: tools })));
+        () => manifestWithdrawalSteps(originUrl, prev, declaredRows, docRows, { withdraw: canWithdraw, current: tools, prevListed: priorListed }),
+        () => runSteps(manifestWithdrawalSteps(originUrl, prev, declaredRows, docRows, { withdraw: canWithdraw, current: tools, prevListed: priorListed })));
       if (withdrawal?.withdrawn) console.log(`[x402-index] manifest-withdrawn: ${originUrl} no longer lists ${withdrawal.withdrawn} route path(s); dropped`);
     }
     const manifestNames = declaredRows.length && !redirectedTo ? namedPathsMatcher(declaredRows).named : null;
@@ -8802,6 +8837,9 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       if (!underCap) {
         const stampSteps = stampDeclaredSteps(tools, [...openapiTools, ...allRoutes]);
         if (laned) await meter.lane("stamp", stampSteps); else meter.sync("stamp", stampSteps);
+        // The manifest-listed stamps the entry held (carryManifestListedSteps).
+        if (laned) await crawlWalkLaned("manifest-marks", { origin: originUrl, doc: `${tools.length}-rows` }, carryManifestListedSteps(tools, prev));
+        else runSteps(carryManifestListedSteps(tools, prev));
         // The document rows as the next read would derive them, kept (a copy)
         // for the reuse check after the store (see the manifest path).
         if (!oursFailed && (openapiPath === "/openapi.json" || openapiPath === "/agents.json" || openapiPath === "/llms.txt" || (!openapiTools.length && !openapi)) && tools.length <= SELLER_TOOL_CAP) {
@@ -8827,6 +8865,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       let listedTotal = 0;
       if (underCap) {
         if (tools.length < SELLER_TOOL_CAP) await runCrawlLaneAsync(underCap.fill(tools), CRAWL_SLICE_MS, meter.slice);
+        await crawlWalkLaned("manifest-marks", { origin: originUrl, doc: `${tools.length}-rows` }, carryManifestListedSteps(tools, prev));
         listedTotal = tools.length + await runCrawlLaneAsync(underCap.countRest(), CRAWL_SLICE_MS, meter.slice);
       }
       {
