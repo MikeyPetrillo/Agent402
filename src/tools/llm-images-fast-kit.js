@@ -695,7 +695,8 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
     throw err;
   }
   const { link, first, usage } = served;
-  const picture = format ? await pictureInFormat(first, format) : { b64_json: first.b64_json, ...(first.media_type ? { media_type: first.media_type } : {}) };
+  const shaped = format ? await pictureInFormat(first, format, req) : null;
+  const picture = shaped ? shaped.picture : { b64_json: first.b64_json, ...(first.media_type ? { media_type: first.media_type } : {}) };
   return {
     created: Math.floor(Date.now() / 1000),
     model: link.model,
@@ -703,29 +704,53 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
     // tier's first (a failover), at the top of every image answer.
     servedBy: link.model,
     failover: link.model !== tier.chain[0].model,
+    // Only when a format was asked for: whether the picture is in it, and,
+    // when not, why (the model's own picture is served, media_type its type).
+    ...(shaped ? { formatApplied: shaped.applied, ...(shaped.note ? { formatNote: shaped.note } : {}) } : {}),
     data: [picture],
     ...(usage ? { usage } : {}),
   };
 }
 
-/** The served picture in the requested format: as it came when the bytes
- *  already are that format, else re-encoded off the main thread at the same
- *  size (the image pool's bounded workers, queue and deadline). The upstream
- *  has answered by now, so a picture that cannot be converted is our 502 and
- *  no further link is bought for it. */
-async function pictureInFormat(first, format) {
+// The most a conversion waits for its place and its run before the model's
+// own picture is served instead; shortened to what the CDN wait leaves.
+const FORMAT_CONVERT_MAX_WAIT_MS = 10_000;
+const SNIFFED_MEDIA_TYPES = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", bmp: "image/bmp", tiff: "image/tiff" };
+
+/** The served picture in the requested format, as `{ picture, applied, note }`:
+ *  as it came when the bytes already are that format, else re-encoded off the
+ *  main thread at the same size (the image pool's bounded workers and queue).
+ *  The upstream has answered by now and, on a run settled first, the buyer has
+ *  paid, so the conversion never fails the call: a pool that is busy, a
+ *  conversion past its wait or a picture the converter cannot read serves the
+ *  model's own picture with applied false, its real media_type and why. No
+ *  further link is bought for a conversion. */
+async function pictureInFormat(first, format, req) {
   const buf = Buffer.from(first.b64_json, "base64");
   const got = sniffFormat(buf);
-  if (got === format) return { b64_json: first.b64_json, media_type: IMAGE_FORMAT_MEDIA_TYPES[format] };
-  let out;
+  if (got === format) return { picture: { b64_json: first.b64_json, media_type: IMAGE_FORMAT_MEDIA_TYPES[format] }, applied: true };
+  const left = cdnSyncLeftMs(req);
+  const waitMs = left == null ? FORMAT_CONVERT_MAX_WAIT_MS : Math.max(1_000, Math.min(FORMAT_CONVERT_MAX_WAIT_MS, left - CDN_LINK_TAIL_MS));
+  let timer = null;
+  let out = null, why = null;
   try {
-    out = await runImageOffThread({ op: "convert", buffer: buf, params: { format, quality: CONVERTED_JPEG_QUALITY }, timeoutMs: LARGE_JOB_TIMEOUT_MS });
+    const job = runImageOffThread({ op: "convert", buffer: buf, params: { format, quality: CONVERTED_JPEG_QUALITY }, timeoutMs: LARGE_JOB_TIMEOUT_MS });
+    job.catch(() => {}); // a job outrun by the wait below ends on its own; nobody reads it
+    out = await Promise.race([job, new Promise((resolve) => { timer = setTimeout(() => resolve(null), waitMs); timer.unref?.(); })]);
+    if (!out) why = "the converter did not answer in time";
   } catch (e) {
-    const busy = e?.statusCode === 503;
-    throw bad(busy ? `The image was made but could not be converted to ${format.toUpperCase()} now: ${String(e.message || "").slice(0, 120)}` : `The image was made but could not be converted to ${format.toUpperCase()} (${got} answer)`, busy ? 503 : 502);
+    why = e?.statusCode === 503 ? "the converter was busy" : `the model's ${got === "unknown" ? "picture" : got.toUpperCase()} could not be read by the converter`;
+  } finally {
+    clearTimeout(timer);
   }
-  if (!Buffer.isBuffer(out?.__binary) && !(out?.__binary instanceof Uint8Array)) throw bad(`The image was made but could not be converted to ${format.toUpperCase()}`, 502);
-  return { b64_json: Buffer.from(out.__binary).toString("base64"), media_type: IMAGE_FORMAT_MEDIA_TYPES[format], converted_from: got };
+  const bytes = out && (Buffer.isBuffer(out.__binary) || out.__binary instanceof Uint8Array) ? Buffer.from(out.__binary) : null;
+  if (bytes) return { picture: { b64_json: bytes.toString("base64"), media_type: IMAGE_FORMAT_MEDIA_TYPES[format], converted_from: got }, applied: true };
+  const own = SNIFFED_MEDIA_TYPES[got] || (typeof first.media_type === "string" ? first.media_type : null);
+  return {
+    picture: { b64_json: first.b64_json, ...(own ? { media_type: own } : {}) },
+    applied: false,
+    note: `${format.toUpperCase()} was not applied: ${why || "the converter returned no picture"}. This is the model's own picture${own ? ` (${own})` : ""}; the image-convert tool converts it.`,
+  };
 }
 
 function imageFilteredError(bodyText) {

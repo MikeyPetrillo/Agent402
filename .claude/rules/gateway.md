@@ -329,8 +329,10 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   `scripts/test-images-row-gated-link.js`. Two optional inputs on every image tier (`src/tools/image-output-options.js`,
   read with the body, a bad value a 400 before any call): `failover: false` walks only the tier's first link (`imageLinksFor`),
   so its failure is the call's; `format` png or jpeg asks a link with `formatParams` (FLUX.2 Pro) for that body and converts
-  any other answer in the image pool after the walk ends (never buying another link for a conversion; a failure there is
-  after the settle point when the run settled first), and leaves out a link whose container the converter cannot read
+  any other answer in the image pool after the walk ends (never buying another link for a conversion). A conversion never
+  fails the call (a run settled first has paid by then): a busy pool, a wait past `FORMAT_CONVERT_MAX_WAIT_MS` or an
+  unreadable picture serves the model's own picture with `formatApplied: false`, its real `media_type` and `formatNote`.
+  It leaves out a link whose container the converter cannot read
   (WebP). Neither changes a default call's upstream body, the size or the price. The 402 listing leaves both out
   (`listingOmitsInputs`, `withoutListingOmittedInputs` in src/payments.js: no room beside the prompt's bounds); every other
   surface lists them. No size option: a larger output has no cost row or price. Suite: `scripts/test-images-fast-kit.js`.

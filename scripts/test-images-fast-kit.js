@@ -432,10 +432,13 @@ process.env.OPENROUTER_API_KEY = "test-key";
   calls = []; perModel = { [K4B]: () => ({ status: 502, json: {} }), [KLEIN3]: () => ({ status: 502, json: {} }) };
   const ew = await throws(() => bySlug("v1-images-fast").handler({ prompt: "a fox", format: "png" }), "", "fast + format png, both Klein links down -> fails");
   ok(ew?.statusCode >= 500 && calls.length === 2 && !calls.some((c) => c.body.model === RECRAFT), "…without buying the WebP link");
-  // a picture that cannot be converted: our 502, and no second link bought for it
+  ok(pc.formatApplied === true && pp.formatApplied === true && pc.formatNote === undefined, "a format applied reads formatApplied true, no note");
+  // a picture the converter cannot read: the model's own picture is served
+  // (the buyer paid for it), marked not applied, and no second link is bought
   calls = []; perModel = {};
-  const ec = await throws(() => bySlug("v1-images-fast").handler({ prompt: "a fox", format: "png" }), "could not be converted", "an answer the converter cannot read -> 502");
-  ok(ec?.statusCode === 502 && calls.length === 1, "…after one upstream call (the walk does not buy again for our conversion)");
+  const ec = await bySlug("v1-images-fast").handler({ prompt: "a fox", format: "png" });
+  ok(ec.formatApplied === false && ec.data[0].b64_json === JPEG_B64 && ec.data[0].media_type === "image/jpeg" && /PNG was not applied/.test(ec.formatNote) && calls.length === 1, `an answer the converter cannot read -> 200 with the model's picture, formatApplied false, one upstream call (${ec.formatNote})`);
+  ok(pinned.formatApplied === undefined && pinned.formatNote === undefined, "control: a call with no format carries neither field");
   // a format already matching: no conversion
   calls = []; perModel = { [K4B]: reply(realJpeg, "image/jpeg") };
   const fj = await bySlug("v1-images-fast").handler({ prompt: "a fox", format: "jpeg" });
@@ -452,6 +455,38 @@ process.env.OPENROUTER_API_KEY = "test-key";
   calls = []; perModel = { [PRO]: () => ({ status: 502, json: {} }), [MAI]: reply(realPng, "image/png") };
   const gm = await gen.handler({ prompt: "a fox", format: "jpeg" });
   ok(gm.servedBy === MAI && sniffFormat(Buffer.from(gm.data[0].b64_json, "base64")) === "jpeg" && gm.data[0].converted_from === "png", "…its failover's PNG is converted to JPEG");
+  // A run settled first (src/settle-first.js) whose conversion meets a full
+  // image pool: the payment settled before the upstream call, so the answer
+  // must be served, never a charged failure of our own capacity. The pool is
+  // filled by one caller's jobs on a worker that holds each for a while.
+  {
+    const pool = await import("../src/tools/image-pool.js");
+    const sf = await import("../src/settle-first.js");
+    pool.__setImageWorkerForTest(new URL("data:text/javascript," + encodeURIComponent('import { parentPort } from "node:worker_threads"; parentPort.on("message", (m) => { parentPort.postMessage({ id: m.id, started: true }); setTimeout(() => parentPort.postMessage({ id: m.id, error: "held", statusCode: 503 }), 400); });')));
+    const fillers = Array.from({ length: 40 }, () => pool.runImageOffThread({ op: "convert", buffer: Buffer.from(realJpeg, "base64"), params: { format: "png" } }).catch(() => null));
+    const st = pool.imagePoolState();
+    ok(st.busy === 2 && st.waiting >= 30, `the pool is full (${st.busy} busy, ${st.waiting} waiting)`);
+    let refusedBusy = null;
+    try { await pool.runImageOffThread({ op: "convert", buffer: Buffer.from(realJpeg, "base64"), params: { format: "png" } }); } catch (e) { refusedBusy = e; }
+    ok(refusedBusy?.statusCode === 503, `control: a conversion asked now is refused busy (${refusedBusy?.message})`);
+    const req = { headers: {} };
+    let settledAt = null;
+    const order = [];
+    sf.setSettleFirstAmbient(() => req);
+    sf.armSettleFirst(req, { run: async () => { settledAt = order.length; order.push("settle"); } });
+    calls = []; perModel = { [K4B]: (b) => { order.push("upstream"); return reply(realJpeg, "image/jpeg")(b); } };
+    let res = null, err = null;
+    try { res = await bySlug("v1-images-fast").handler({ prompt: "page 12", format: "png", failover: false }, req); } catch (e) { err = e; }
+    ok(sf.settleFirstSucceeded(req) && order.join() === "settle,upstream", `settle-first run: settled before the upstream call (${order.join(" then ")})`);
+    ok(!err && res?.formatApplied === false && res.data[0].b64_json === realJpeg && res.data[0].media_type === "image/jpeg" && /busy/.test(res.formatNote), `…and the full pool is no charged failure: 200 with the model's JPEG, formatApplied false (${err ? err.statusCode + " " + err.message : res?.formatNote})`);
+    sf.disarmSettleFirst(req);
+    sf.setSettleFirstAmbient(null);
+    pool.__setImageWorkerForTest(null);
+    await Promise.all(fillers);
+    calls = []; perModel = { [K4B]: reply(realJpeg, "image/jpeg") };
+    const after = await bySlug("v1-images-fast").handler({ prompt: "page 13", format: "png" });
+    ok(after.formatApplied === true && sniffFormat(Buffer.from(after.data[0].b64_json, "base64")) === "png", "control: with places free again the same call converts");
+  }
   calls = []; perModel = { [PRO]: () => ({ status: 502, json: {} }) };
   const gf = await throws(() => gen.handler({ prompt: "a fox", failover: false }), "failover to false", "/v1/images/generations + failover false: first model down -> fails");
   ok(gf?.statusCode === 502 && calls.length === 1 && calls[0].body.model === PRO, "…with the failover never bought");
