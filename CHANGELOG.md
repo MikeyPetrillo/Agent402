@@ -24,6 +24,9 @@ Tools:
   whose credit covers its run is still quoted at the floor.
 - `time-convert` lists `value` as optional, since a call without one is read
   as now; the other names it accepts for `value` still fill it.
+- `decide-execute` runs a paid request within the price read when it was
+  paid; a run whose price could not be read then answers 503, uncharged, with
+  Retry-After.
 
 Gateway:
 - The image routes (`v1-images`, `v1-images-fast`, `v1-images-pro` and
@@ -35,12 +38,20 @@ Packages:
   anything is paid, naming the missing fields, so nothing is signed, sent or
   held against the session budget; a field sent under another name the service
   accepts for it (`x-agent402-input-aliases` on each operation in
-  /openapi.json) counts as present.
+  /openapi.json), or inside a `params`, `input` or `args` object of a POST
+  body, counts as present. The check runs against a server whose
+  /openapi.json carries the new top-level mark
+  `x-agent402-input-aliases-version`; with any other server the call is sent
+  and that server answers.
 - agent402-mcp 0.21.2 `server.describe` and `payment.info` name the package
   version, each spending cap with where its value came from, and the folder
   media answers are written to with why it was chosen, without making that
   folder; agent402 in the OS temp folder is used only when it is this user's
   own private folder, and otherwise a new private folder is made beside it.
+  The folder is judged again before each file is written, and a filesystem
+  root set as `AGENT402_OUTPUT_DIR` holds the files.
+- The Codex plugin reads its MCP server from `mcp.json` at the plugin root,
+  in the portable MCP format, with only `plugin.json` inside `.codex-plugin/`.
 - The repository's own `.mcp.json` names its server `agent402-dev`, with low
   spending caps, so in a clone it runs beside a user's own `agent402` server
   instead of in its place; CONTRIBUTING.md gives its Windows form.

@@ -590,7 +590,15 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
     // WHAT WAS PAID is the quote the payment gate settled against (stashed on
     // the request by every gate), never a recomputation: a credit raced away
     // since the quote would otherwise make an unpaid budget spendable.
-    const quoted = Number.isFinite(req?.__meteredQuoteUsd) && req.__meteredQuoteUsd > 0 ? req.__meteredQuoteUsd : executeQuoteUsd(input, { ledger, now: t, getCatalog, fixed });
+    // A paid request with no quote stashed was priced at the route's list
+    // price (the gate's quote threw, src/payments.js), so a recomputation here
+    // could budget the run above the amount signed: it is refused before any
+    // step runs, and nothing is charged (a >= 400 is never settled).
+    const stashed = Number.isFinite(req?.__meteredQuoteUsd) && req.__meteredQuoteUsd > 0;
+    if (!stashed && (paymentHeaderOf(req) || req?.mppTempoCredential)) {
+      throw Object.assign(bad(`This run's price could not be read when it was paid, so it was not run.${notChargedOn(req)} Retry shortly.`, 503), { retryAfter: 5 });
+    }
+    const quoted = stashed ? req.__meteredQuoteUsd : executeQuoteUsd(input, { ledger, now: t, getCatalog, fixed });
     // A re-plan's price rides on the same payment and is never spent on steps.
     const planCharge = replanPriceUsd(input, d, cfg);
     const runPaid = roundUsd(Math.max(0, quoted - planCharge));
