@@ -431,45 +431,92 @@ if (sd) {
       ok(old.buys && old.stale === "rail_lightning", `past the 18h window a failing rail still names itself (${old.stale})`);
     } else ok(!process.env.CI, "jq and bash are on the runner to drive the gate (skipped only off CI)");
   }
-  // The Lightning leg's wallet SDK resolves from the wallet service's own
-  // install (services/lightning-wallet/spark-adapter.js); without that install
-  // the leg skips on every run and /status's Lightning row is never measured.
-  {
-    const job = wf.slice(wf.indexOf("\n  canary:"));
-    const from = job.indexOf("- name: Install x402 client");
-    const install = job.slice(from, job.indexOf("- name:", from + 1));
-    ok(/cd services\/lightning-wallet && npm ci --ignore-scripts/.test(install),
-      "the canary's install step installs the Lightning wallet SDK from the wallet service's lock, lifecycle scripts off");
-    ok(!/secrets\./.test(install), "the install step holds no secret");
-  }
-  // The Lightning leg runs in a step of its own whose environment holds its
-  // own seed and network, the target and a boolean, and no other secret; the
-  // buy step, which holds every other canary key, never holds the leg's seed
-  // and only reads the result the leg's step wrote. Parsed, not pattern-read.
+  // The Lightning leg runs in a JOB of its own (lightning-leg), on a runner of
+  // its own: the wallet SDK it loads is outside code, and a step can rewrite
+  // the workspace, node_modules, $GITHUB_ENV or $GITHUB_PATH for every later
+  // step of its job, so no step of that job may hold another secret and the
+  // buy job never installs the SDK or holds the leg's seed. The heartbeat
+  // tokens are made from POW_SECRET in a job that installs nothing
+  // (lightning-tokens) and reach the leg sealed. Parsed, not pattern-read.
   {
     const { load } = await import("js-yaml");
-    const job = load(wf).jobs.canary;
-    const steps = job.steps;
-    const at = (re) => steps.findIndex((st) => re.test(st.run || ""));
-    const tokensAt = at(/canary-lightning-result\.js tokens/), legAt = at(/canary-lightning-child\.js/), buyAt = steps.findIndex((st) => st.id === "canary");
-    const leg = steps[legAt] || {}, buy = steps[buyAt] || {}, tokensStep = steps[tokensAt] || {};
-    const secretsIn = (v) => [...String(v).matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1]);
-    const LEG_ENV = { LIGHTNING_CANARY_MNEMONIC: ["LIGHTNING_CANARY_MNEMONIC"], LIGHTNING_CANARY_NETWORK: [], LIGHTNING_LEG_TARGET: [], CANARY_CONFIGURED: ["BURNER_KEY"] };
-    const legEnv = leg.env || {};
-    ok(legAt >= 0 && Object.keys(legEnv).every((k) => k in LEG_ENV) && Object.entries(legEnv).every(([k, v]) => secretsIn(v).every((s) => LEG_ENV[k].includes(s))),
-      `the Lightning step's env holds only the leg's own variables (${Object.keys(legEnv).join(",")})`);
-    ok(/^\$\{\{\s*secrets\.BURNER_KEY\s*!=\s*''\s*\}\}$/.test(String(legEnv.CANARY_CONFIGURED || "")) && /^\$\{\{\s*secrets\.LIGHTNING_CANARY_MNEMONIC\s*\}\}$/.test(String(legEnv.LIGHTNING_CANARY_MNEMONIC || "")),
-      "the step's only secret value is the leg's own seed; BURNER_KEY reaches it as a boolean, never its value");
-    ok(!/secrets\.|\$\{\{/.test(leg.run || "") && !leg.uses, "the Lightning step's script names no secret and no expression");
-    const jobEnv = job.env || {};
-    ok(Object.values(jobEnv).every((v) => secretsIn(v).length === 0 && !/github\.token/.test(String(v))) && !("GH_TOKEN" in jobEnv),
-      `the canary job's env (in every step's environment) holds no secret and no token (${Object.keys(jobEnv).join(",")})`);
-    ok(tokensAt >= 0 && Object.keys(tokensStep.env || {}).join(",") === "POW_SECRET", "the heartbeat tokens are made in a step whose env holds POW_SECRET alone");
-    ok(tokensAt < legAt && legAt < buyAt, `the tokens step runs before the Lightning step, and the Lightning step before the buy step that reads its result (${tokensAt} < ${legAt} < ${buyAt})`);
+    const jobs = load(wf).jobs || {};
+    const L = jobs["lightning-leg"] || {}, T = jobs["lightning-tokens"] || {}, C = jobs.canary || {};
+    const text = (v) => JSON.stringify(v ?? null);
+    // Every secret a job's definition names: `value` when the job holds the
+    // secret itself, `bool` when only `secrets.X != ''` (a boolean) reaches it.
+    const secretRefs = (job) => {
+      const t = text(job), out = { value: new Set(), bool: new Set() };
+      for (const m of t.matchAll(/secrets\.([A-Za-z0-9_]+)(\s*!=\s*'')?/g)) out[m[2] ? "bool" : "value"].add(m[1]);
+      return out;
+    };
+    const INSTALL = /\b(npm|npx|pnpm|yarn|bun|pip3?|corepack|curl|wget|gh)\b/;
+    const installLines = (job) => (job.steps || []).flatMap((st) => String(st.run || "").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && INSTALL.test(l)));
+    const actions = (job) => (job.steps || []).filter((st) => st.uses).map((st) => String(st.uses).split("@")[0]);
+    const checkoutsClean = (job) => (job.steps || []).filter((st) => /^actions\/checkout@/.test(String(st.uses || ""))).every((st) => st.with?.["persist-credentials"] === false);
+    const GATED = /^\$\{\{\s*!cancelled\(\)\s*&&\s*needs\.gate\.outputs\.skip\s*!=\s*'true'\s*\}\}$/;
+    const needsOf = (job) => [].concat(job.needs || []);
+
+    const lRefs = secretRefs(L);
+    ok(Array.isArray(L.steps) && [...lRefs.value].join(",") === "LIGHTNING_CANARY_MNEMONIC" && [...lRefs.bool].join(",") === "BURNER_KEY",
+      `the lightning-leg job holds the leg's seed and no other secret; BURNER_KEY reaches it as a boolean only (value: ${[...lRefs.value].join(",")}; boolean: ${[...lRefs.bool].join(",")})`);
+    ok(!/github\.token|GH_TOKEN|GITHUB_TOKEN/.test(text(L)) && text(L.permissions) === text({ contents: "read" }) && checkoutsClean(L),
+      "the lightning-leg job reads the repo only: no workflow token in scope, contents read, checkout keeps no credentials");
+    const lInstalls = installLines(L);
+    ok(lInstalls.length === 2 && lInstalls[0] === "npm ci --ignore-scripts --no-audit --no-fund" && lInstalls[1] === "(cd services/lightning-wallet && npm ci --ignore-scripts --no-audit --no-fund)"
+      && actions(L).join(",") === "actions/checkout,actions/setup-node",
+      `the lightning-leg job installs from the committed locks alone (the repo's, for the MPP wire, and the wallet service's, for the SDK), lifecycle scripts off, and runs no other action (${lInstalls.join(" | ")})`);
+    const legStep = (L.steps || []).find((st) => /canary-lightning-child\.js/.test(String(st.run || ""))) || {};
+    const legEnv = legStep.env || {};
+    ok(Object.keys(legEnv).sort().join(",") === "CANARY_CONFIGURED,LIGHTNING_CANARY_MNEMONIC,LIGHTNING_CANARY_NETWORK,LIGHTNING_HEARTBEAT_SEALED,LIGHTNING_LEG_TARGET"
+      && /^\$\{\{\s*secrets\.LIGHTNING_CANARY_MNEMONIC\s*\}\}$/.test(String(legEnv.LIGHTNING_CANARY_MNEMONIC || ""))
+      && /^\$\{\{\s*needs\.lightning-tokens\.outputs\.sealed\s*\}\}$/.test(String(legEnv.LIGHTNING_HEARTBEAT_SEALED || "")),
+      `the leg's step env holds the seed, the network, the target, the sealed tokens and a boolean (${Object.keys(legEnv).join(",")})`);
+    ok(!/secrets\.|\$\{\{/.test(String(legStep.run || "")) && /\$RUNNER_TEMP\/lightning-leg-result\.txt/.test(String(legStep.run || "")) && /canary-lightning-result\.js unseal /.test(String(legStep.run || "")),
+      "the leg's script names no secret and no expression, opens the sealed tokens and writes its result under the runner's temp directory");
+    const handStep = (L.steps || []).find((st) => st.id === "result") || {};
+    ok(/^\$\{\{\s*steps\.result\.outputs\.result\s*\}\}$/.test(String(L.outputs?.result || "")) && handStep.if === "always()" && /lightning-leg-result\.txt/.test(String(handStep.run || "")) && !handStep.env,
+      "the lightning-leg job hands its result line to the buy job as a job output, whatever the leg's step did");
+
+    const tRefs = secretRefs(T);
+    ok(Array.isArray(T.steps) && installLines(T).length === 0 && actions(T).join(",") === "actions/checkout,actions/setup-node" && checkoutsClean(T)
+      && (T.steps || []).filter((st) => st.run).every((st) => /^node scripts\/canary-lightning-result\.js seal "\$GITHUB_OUTPUT"$/.test(String(st.run).trim())),
+      "the lightning-tokens job installs nothing and runs only the built-ins-only sealing script");
+    ok([...tRefs.value].sort().join(",") === "LIGHTNING_CANARY_MNEMONIC,POW_SECRET" && tRefs.bool.size === 0 && text(T.permissions) === text({ contents: "read" }) && !/github\.token|GH_TOKEN/.test(text(T))
+      && /^\$\{\{\s*steps\.seal\.outputs\.sealed\s*\}\}$/.test(String(T.outputs?.sealed || "")),
+      `the lightning-tokens job holds POW_SECRET and the seal's key alone, and hands over only the sealed tokens (${[...tRefs.value].join(",")})`);
+
+    // Nothing else holds the seed, installs the SDK or runs the leg.
+    const others = Object.entries(jobs).filter(([id]) => id !== "lightning-leg" && id !== "lightning-tokens");
+    ok(others.every(([, job]) => !/LIGHTNING_CANARY_MNEMONIC|lightning-wallet|canary-lightning-child|canary-lightning-leg|spark-sdk/.test(text(job))),
+      `no other job holds the Lightning seed, installs the wallet SDK or runs the leg (${others.map(([id]) => id).join(",")})`);
+    ok(Object.entries(jobs).every(([id, job]) => id === "lightning-tokens" || !/secrets\.POW_SECRET/.test(text(job)) || id === "canary"),
+      "POW_SECRET is held by the tokens job and the buy job only");
+
+    // The wiring: each new job runs exactly when the buy runs, and a failed or
+    // skipped Lightning job never stops the buy.
+    ok(needsOf(T).join(",") === "gate" && GATED.test(String(T.if || "")) && needsOf(L).sort().join(",") === "gate,lightning-tokens" && GATED.test(String(L.if || "")),
+      "the tokens and Lightning jobs follow the gate exactly as the buy job does, and run when an earlier job failed");
+    ok(needsOf(C).sort().join(",") === "gate,lightning-leg" && GATED.test(String(C.if || "")),
+      `the buy job waits for the Lightning job and runs whatever it concluded (needs ${needsOf(C).join(",")}; if ${C.if})`);
+    ok([T, L, C, jobs.gate].every((job) => Number.isFinite(job?.["timeout-minutes"]) && job["timeout-minutes"] > 0) && Number(legStep["timeout-minutes"]) > 0,
+      "every job, and the leg's step, carries timeout-minutes");
+
+    // The buy job: reads the handed-over line into the file the canary reads.
+    const steps = C.steps || [];
+    const resAt = steps.findIndex((st) => /^\$\{\{\s*needs\.lightning-leg\.outputs\.result\s*\}\}$/.test(String((st.env || {}).LIGHTNING_LEG_RESULT || "")));
+    const buyAt = steps.findIndex((st) => st.id === "canary");
+    const resStep = steps[resAt] || {}, buy = steps[buyAt] || {};
+    ok(resAt >= 0 && resAt < buyAt && Object.keys(resStep.env || {}).join(",") === "LIGHTNING_LEG_RESULT" && /> "\$RUNNER_TEMP\/lightning-leg-result\.txt"/.test(String(resStep.run || "")) && !/\$\{\{/.test(String(resStep.run || "")),
+      "a step of the buy job before the buy writes the Lightning job's result line to the runner's temp directory, through env, never an inline expression");
     const buyEnv = buy.env || {};
-    ok(!("LIGHTNING_CANARY_MNEMONIC" in buyEnv) && !/LIGHTNING_CANARY_MNEMONIC/.test(buy.run || "") && /^\$\{\{\s*runner\.temp\s*\}\}\/lightning-leg-result\.txt$/.test(String(buyEnv.LIGHTNING_LEG_RESULT_FILE || "")),
-      "the buy step never holds the Lightning seed and reads the leg's result from the runner's temp directory");
-    ok(/\$RUNNER_TEMP\/lightning-leg-result\.txt/.test(leg.run || ""), "the Lightning step writes its result where the buy step reads it");
+    ok(/^\$\{\{\s*runner\.temp\s*\}\}\/lightning-leg-result\.txt$/.test(String(buyEnv.LIGHTNING_LEG_RESULT_FILE || "")),
+      "the buy step reads the leg's result from that file");
+    const install = String((steps.find((st) => /^Install x402 client/.test(st.name || "")) || {}).run || "");
+    ok(install && !/lightning-wallet/.test(install.replace(/^\s*#.*$/gm, "")), "the buy job's install never installs the Lightning wallet SDK");
+    const jobEnv = C.env || {};
+    ok(Object.values(jobEnv).every((v) => !/secrets\./.test(String(v)) && !/github\.token/.test(String(v))) && !("GH_TOKEN" in jobEnv),
+      `the canary job's env (in every step's environment) holds no secret and no token (${Object.keys(jobEnv).join(",")})`);
     const issuesAt = steps.findIndex((st) => /^Alert on failure/.test(st.name || ""));
     ok(issuesAt > buyAt && /github\.token/.test(String((steps[issuesAt].env || {}).GH_TOKEN || "")), "GH_TOKEN is on the step that files issues");
   }

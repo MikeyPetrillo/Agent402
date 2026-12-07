@@ -1257,11 +1257,12 @@ async function main() {
   // wallet (LIGHTNING_CANARY_MNEMONIC) pays one call over the MPP lightning
   // method, only while production's 402 offers it. A skip records nothing; a
   // paid proof the server refuses pages (the payment was final). The leg runs
-  // in a workflow step of its own, before this one, whose environment holds
-  // its own seed and no other secret (scripts/canary-lightning-child.js); this
-  // process holds every other canary key, so it only reads the result line
-  // that step wrote (LIGHTNING_LEG_RESULT_FILE): it never loads the wallet SDK
-  // or starts a process that could read this one's environment.
+  // in a workflow job of its own on its own runner, before this one, whose
+  // environment holds its own seed and no other secret
+  // (scripts/canary-lightning-child.js); this process holds every other canary
+  // key, so it only reads the result line that job handed over
+  // (LIGHTNING_LEG_RESULT_FILE): it never loads the wallet SDK or starts a
+  // process that could read this one's environment.
   await (async () => {
     try {
       const out = readLightningLegResult(process.env.LIGHTNING_LEG_RESULT_FILE);

@@ -1,12 +1,13 @@
-// The paid canary's Lightning leg, run in a workflow step of its own
-// (.github/workflows/paid-canary.yml, "Pay one call over Lightning"), never in
-// the canary's process. The step's environment holds only the canary's
+// The paid canary's Lightning leg, run in a workflow job of its own on its own
+// runner (.github/workflows/paid-canary.yml, job lightning-leg), never beside
+// the canary's buy job. The step's environment holds only the canary's
 // Lightning seed and network, the target and where the heartbeat tokens and
 // the result live; it writes one result line to LIGHTNING_LEG_RESULT_FILE,
-// which the canary's main step reads (scripts/canary-lightning-result.js).
+// which the job hands to the buy job as an output
+// (scripts/canary-lightning-result.js reads it there).
 //
 //   LIGHTNING_LEG_TARGET (or TARGET_URL)  the server to call
-//   LIGHTNING_LEG_HEARTBEAT_FILE          the tokens an earlier step made
+//   LIGHTNING_LEG_HEARTBEAT_FILE          the tokens, unsealed by the job's step
 //   LIGHTNING_LEG_RESULT_FILE             where the result line goes
 import { existsSync, readFileSync } from "node:fs";
 import { runLightningLeg, canaryLightningWallet, canaryRateUsd } from "./canary-lightning-leg.js";

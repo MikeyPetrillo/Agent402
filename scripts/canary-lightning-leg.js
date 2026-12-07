@@ -22,11 +22,12 @@ import { createHash } from "node:crypto";
 import { decodeBolt11 } from "../src/bolt11.js";
 import { LIGHTNING_LEG_PATH } from "./canary-lightning-result.js";
 
-// The leg runs in a workflow step of its own (scripts/canary-lightning-child.js,
-// .github/workflows/paid-canary.yml), never inside the paid canary's process:
-// the canary's step holds every other canary key, and the wallet SDK this leg
-// loads is outside code. The canary reads the leg's result line from the file
-// the step writes (scripts/canary-lightning-result.js).
+// The leg runs in a workflow job of its own on its own runner
+// (scripts/canary-lightning-child.js, .github/workflows/paid-canary.yml job
+// lightning-leg), never beside the paid canary: the buy job holds every other
+// canary key, and the wallet SDK this leg loads is outside code. The buy job
+// reads the leg's result line, handed over as a job output
+// (scripts/canary-lightning-result.js).
 export { LIGHTNING_LEG_PATH };
 export const LIGHTNING_LEG_MAX_USD = 0.05;
 export const LIGHTNING_LEG_MAX_FEE_SATS = 20;
