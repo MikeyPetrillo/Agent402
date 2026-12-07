@@ -79,6 +79,9 @@ app.get("/__operator/traffic.json", (req, res) => {
     unpaidQuoteBudget: UNPAID_BUDGET ? UNPAID_BUDGET.stats() : { budget: 0 },
     // Bucketed counts of addresses trusted after a paid call, never an address.
     paidQuoteTrust: QUOTE_TRUST.stats(),
+    // AI agents and crawlers (src/ai-agents.js): the daily trend, per agent and
+    // the pages they read most, over ?aiDays= days (default 30). Operator only.
+    aiTraffic: TRAFFIC.aiReport({ days: Math.min(90, Math.max(1, parseInt(req.query.aiDays, 10) || 30)), top: Math.min(100, parseInt(req.query.top, 10) || 20) }),
   });
 });
 // Serving health for the heartbeat: one verdict plus the counts behind it,

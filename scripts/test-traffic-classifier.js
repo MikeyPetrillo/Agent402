@@ -24,9 +24,9 @@ ok(classify({ ...base, status: 402, ipDistinctPaths: 99 }) === "crawler", "...ev
 ok(classify({ ...base, ua: "Mozilla/5.0 (compatible; x402scan/1.0)" , ipDistinctPaths: 99 }) === "known-indexer", "a named indexer UA is known-indexer whatever it does");
 ok(classify({ ...base, path: "/docs", ua: "Mozilla/5.0 (Macintosh) Chrome/120", accept: "text/html,*/*" }) === "human", "a browser on an HTML page is human");
 ok(classify({ ...base, path: "/api/hash", ua: "Mozilla/5.0 (Macintosh) Chrome/120", accept: "text/html" }) === "other", "a browser on /api is not human");
-ok(classify({ ...base, ua: "Mozilla/5.0 (compatible; GPTBot/1.0)" }) === "known-indexer" && indexerFor("Mozilla/5.0 (compatible; GPTBot/1.0)").name === "ai-crawler", "AI crawlers are named");
+ok(classify({ ...base, ua: "Mozilla/5.0 (compatible; GPTBot/1.0)" }) === "ai-crawler" && indexerFor("Mozilla/5.0 (compatible; GPTBot/1.0)").name === "ai-crawler", "AI crawlers are their own class and still a named indexer (scripts/test-ai-traffic.js)");
 ok(classify({ ...base, status: 402, ua: "agent402-ci-sweep/1.0 (+https://agent402.tools/crawler)", ipDistinctPaths: 600 }) === "ours", "our own CI sweep is ours, not a crawler and not demand");
-ok(CLASSES.length === 10, "ten classes");
+ok(CLASSES.length === 12, "twelve classes");
 
 // --- paths are templated and bounded ------------------------------------------------
 ok(templatePath("/api/hash?text=x") === "/api/hash", "query dropped");
@@ -123,6 +123,9 @@ try {
   // (that is the rule working, not a defect).
   await fetch(`${base2}/docs`, { headers: { "user-agent": "Mozilla/5.0 (Macintosh) Chrome/120", accept: "text/html" } });
   await fetch(`${base2}/api/pricing`, { headers: { "user-agent": "Mozilla/5.0 (compatible; x402scan/1.0)" } });
+  // AI agents: a page read by an assistant, the markdown copy by a crawler.
+  await fetch(`${base2}/tools/hash`, { headers: { "user-agent": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot", accept: "text/html" } });
+  await fetch(`${base2}/tools/hash.md`, { headers: { "user-agent": "Mozilla/5.0 (compatible; GPTBot/1.3)" } });
   for (const p of ["hash", "uuid", "base64", "sha256", "url-parse", "slugify", "json-format"]) await fetch(`${base2}/api/${p}`, { headers: { "user-agent": "walker/1.0" } });
   const rep = await (await fetch(`${base2}/__operator/traffic.json?days=1`, { headers: { authorization: "Bearer test-operator-token" } })).json();
   const today = rep.days[0];
@@ -131,5 +134,11 @@ try {
   ok(today.classes["known-indexer"] >= 1 && today.indexers.some((x) => x.key === "x402scan"), "a named indexer is counted by name");
   ok(today.classes.human >= 1, "a browser on /docs is human");
   ok(!JSON.stringify(rep).includes("127.0.0.1"), "no raw ip in the served report");
+  const ai = rep.aiTraffic;
+  const agentRow = (n) => ai?.agents?.find((x) => x.name === n);
+  ok(today.classes["ai-agent"] >= 1 && today.classes["ai-crawler"] >= 1, `an AI agent and an AI crawler are their own classes (${today.classes["ai-agent"]}, ${today.classes["ai-crawler"]})`);
+  ok(agentRow("ChatGPT-User")?.pages === 1 && agentRow("ChatGPT-User").topPages[0]?.key === "/tools/hash", "the operator read names the agent, its page reads and the page it read");
+  ok(agentRow("GPTBot")?.markdown === 1 && agentRow("GPTBot").kind === "training", "a markdown copy served to a crawler is counted as one");
+  ok(ai.daily[0]?.aiAgent >= 1 && ai.window.days >= 1 && ai.topPages.some((x) => x.key === "/tools/hash.md"), "the AI trend carries the day and the pages read most");
 } finally { await srv.stop(); }
 console.log(`OK: ${pass} passed`);

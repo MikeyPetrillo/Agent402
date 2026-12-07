@@ -27,6 +27,8 @@ import { railOf } from "./payment-rail.js";
 import { importOnce, records, stateDbEnabled, stateDbSchema, stateQuery, trackStoreReady, withStateTx } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
 import { responseOn } from "./response-events.js";
+import { AI_AGENTS, AI_CLASS_OF_KIND, aiAgentFor } from "./ai-agents.js";
+export { aiAgentFor };
 
 // Counts in a rollup that are a size or a high-water mark, not a sum: two
 // containers' values merge by the larger one. Every other number adds.
@@ -54,7 +56,9 @@ const COLLECTION = "traffic";
 const PAYERS_ID = "payers";
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-export const CLASSES = Object.freeze(["ours", "repeat-buyer", "paid", "pow", "payment-refused", "known-indexer", "crawler", "challenge-only", "human", "other"]);
+// ai-agent: an assistant fetching a page for a person; ai-crawler: an AI
+// search or training crawler. Both named from one list (src/ai-agents.js).
+export const CLASSES = Object.freeze(["ours", "repeat-buyer", "paid", "pow", "payment-refused", "ai-agent", "ai-crawler", "known-indexer", "crawler", "challenge-only", "human", "other"]);
 // Our own probes and sweeps, by the names they send (the signed heartbeat
 // token is what marks them synthetic for money; this is only attribution).
 export const OWN_UA = /^(agent402-(heartbeat|status-probe|paid-canary|ci-sweep|rail-canary|keepalive)|Agent402\/1\.0|Mozilla\/5\.0 \(compatible; Agent402-Router)/i;
@@ -75,7 +79,8 @@ export const KNOWN_INDEXERS = Object.freeze([
   { name: "mcp-registry", re: /modelcontextprotocol|mcp[-_ ]?registry|glama|smithery|pulsemcp|mcpqueen/i, wanted: true },
   { name: "uptime-trust", re: /uptime|payability|observatory|trust[-_ ]?(monitor|index)|stelar|nsgoods|ioi-indexer/i, wanted: true },
   { name: "search-bot", re: /Googlebot|Bingbot|DuckDuckBot|Applebot|YandexBot|Baiduspider/i, wanted: true },
-  { name: "ai-crawler", re: /GPTBot|ClaudeBot|Claude-SearchBot|Claude-User|CCBot|PerplexityBot|Perplexity-User|Bytespider|Google-Extended|anthropic-ai|OAI-SearchBot|ChatGPT-User|Amazonbot|meta-externalagent/i, wanted: true },
+  // Every AI agent and crawler src/ai-agents.js names (Applebot matches search-bot first).
+  { name: "ai-crawler", re: { test: (ua) => aiAgentFor(ua) !== null }, wanted: true },
 ]);
 
 // The surfaces an indexer pulls. A client that fetches two of these and no
@@ -93,6 +98,8 @@ export const DEFAULTS = Object.freeze({
   windowMs: Number(process.env.TRAFFIC_WINDOW_MS || 10 * 60 * 1000),
   persistMs: Number(process.env.TRAFFIC_PERSIST_MS || 60 * 1000),
   keyCap: 400,      // top-N keys kept per map; the rest fold into _other
+  aiPathCap: 50,    // page paths kept per AI agent per day
+  aiPagesCap: 300,  // page paths kept across every AI agent per day
   ipCap: 20_000,    // sliding-window ip rows
   payerCap: 50_000,
   // Daily rollups hold salted ip hashes; a day file older than this is deleted
@@ -120,10 +127,13 @@ export function templatePath(url) {
 export function classify({ status, path, ua, accept, hadPayment, hadPow, paidReceipt, priorPayerCount, ipDistinctPaths, crawlerDistinctPaths = DEFAULTS.crawlerDistinctPaths }) {
   const s = Number(status) || 0;
   if (OWN_UA.test(String(ua || ""))) return "ours";
-  if (indexerFor(ua)) return "known-indexer";
+  // An AI agent that pays is a buyer first; any other request of its is its own class.
+  const ai = aiAgentFor(ua);
+  if (!ai && indexerFor(ua)) return "known-indexer";
   if (s < 300 && paidReceipt) return priorPayerCount > 0 ? "repeat-buyer" : "paid";
   if (s < 300 && hadPow) return "pow";
   if (s === 402 && hadPayment) return "payment-refused";
+  if (ai) return AI_CLASS_OF_KIND[ai.kind];
   if ((ipDistinctPaths || 0) >= crawlerDistinctPaths) return "crawler";
   if (s === 402) return "challenge-only";
   const p = String(path || "");
@@ -138,6 +148,22 @@ const bump = (map, key, cap) => {
   map[k] = 1;
 };
 const topN = (map, n) => Object.entries(map || {}).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => ({ key: k, n: v }));
+
+// A page read: a GET or HEAD of a page (HTML, or the markdown and text copies
+// agents read) that was served. API, model, connector and operator routes,
+// well-known files and static assets are not pages.
+const NOT_PAGE_PREFIX = /^\/(?:api|v1|mcp|__operator|\.well-known|js|css|assets|fonts|og|img|images)(?:\/|$)/;
+const ASSET_EXT = /\.(?:png|jpe?g|gif|webp|svg|ico|css|js|mjs|map|woff2?|ttf|json|xml|webmanifest|pdf|zip|wasm|mp[34]|webm)$/i;
+const PAGE_PATH_MAX = 120;
+/** The path a page read is counted under, or null when the request is not a page read. Exported for tests. */
+export function pageReadPath(method, path, status) {
+  const m = String(method || "").toUpperCase();
+  if ((m !== "GET" && m !== "HEAD") || !(Number(status) >= 200 && Number(status) < 400)) return null;
+  const p = String(path || "/").split("?")[0].split("#")[0];
+  if (NOT_PAGE_PREFIX.test(p) || ASSET_EXT.test(p)) return null;
+  // Only a plain path is a key (anything else counts, under one name).
+  return p.length <= PAGE_PATH_MAX && /^\/[A-Za-z0-9._~\/-]*$/.test(p) ? p : "(other)";
+}
 const emptyDay = (day) => ({ day, total: 0, classes: Object.fromEntries(CLASSES.map((c) => [c, 0])), byClass: Object.fromEntries(CLASSES.map((c) => [c, { paths: {}, uas: {}, ips: {} }])), discovery: {}, indexers: {}, crawlers: {}, distinctIps: 0 });
 
 export function createTrafficStore(opts = {}) {
@@ -335,7 +361,22 @@ export function createTrafficStore(opts = {}) {
   /** Resolves once no database write is in flight (tests and shutdown). */
   async function flush() { while (inFlight) await inFlight; }
 
-  function record({ ip, ua, path, method, status, accept, hadPayment, hadPow, paidReceipt, payer, rail = null, powAccepted = false, now = Date.now() }) {
+  // Per AI agent per day: requests, page reads, markdown copies served,
+  // 402 quotes, other answers of 400 and above, and the pages it read most; plus the pages
+  // every AI agent read most. Keyed by the agent's listed name (a bounded
+  // set) and the page path (capped per agent and per day), never an address.
+  function recordAi(r, ai, { method, path, status, contentType }) {
+    const day = r.ai || (r.ai = { agents: {}, pages: {} });
+    const a = day.agents[ai.name] || (day.agents[ai.name] = { kind: ai.kind, requests: 0, pages: 0, markdown: 0, quotes: 0, errors: 0, paths: {} });
+    a.requests += 1;
+    if (Number(status) === 402) a.quotes = (Number(a.quotes) || 0) + 1;
+    else if (Number(status) >= 400) a.errors += 1;
+    if (/^text\/markdown/i.test(String(contentType || "")) && Number(status) < 400) a.markdown += 1;
+    const page = pageReadPath(method, path, status);
+    if (page) { a.pages += 1; bump(a.paths, page, o.aiPathCap); bump(day.pages, page, o.aiPagesCap); }
+  }
+
+  function record({ ip, ua, path, method, status, accept, hadPayment, hadPow, paidReceipt, payer, rail = null, powAccepted = false, contentType = null, now = Date.now() }) {
     const day = dayOf(now);
     const r = rollup(day);
     const ipHash = h12(ip || "-", o.salt);
@@ -366,8 +407,13 @@ export function createTrafficStore(opts = {}) {
       else if (status === 402) x.refused += 1;
       else if (status >= 500) x.errored += 1;
     }
-    r.total += 1; r.classes[cls] += 1;
-    const b = r.byClass[cls];
+    // A day rolled up before a class existed (read back from the store) gets it here.
+    const classes = r.classes || (r.classes = {});
+    const byClass = r.byClass || (r.byClass = {});
+    r.total = (Number(r.total) || 0) + 1; classes[cls] = (Number(classes[cls]) || 0) + 1;
+    const b = byClass[cls] || (byClass[cls] = { paths: {}, uas: {}, ips: {} });
+    const ai = aiAgentFor(ua);
+    if (ai && cls !== "ours") recordAi(r, ai, { method, path, status, contentType });
     bump(b.paths, `${method} ${tpath}`, o.keyCap); bump(b.uas, uaToken(ua), o.keyCap); bump(b.ips, ipHash, o.keyCap);
     const dpath = String(path || "").split("?")[0];
     if (DISCOVERY_PATHS.has(dpath)) bump(r.discovery, dpath, o.keyCap);
@@ -442,8 +488,52 @@ export function createTrafficStore(opts = {}) {
       }),
     };
   }
-  const summaryLine = (day = dayOf(Date.now() - 864e5)) => { const r = days.get(day); if (!r) return null; const rails = railSummary(r.rails); return `[traffic] ${day} total=${r.total} ` + CLASSES.map((c) => `${c}=${r.classes[c]}`).join(" ") + ` distinctIps=${r.distinctIps} crawlers=${Object.keys(r.crawlers).length}` + Object.entries(rails).map(([k, v]) => ` rail.${k}=${v.paid}/${v.attempts}paid,${v.distinctPayers}payers`).join(""); };
-  return { record, report, persist, load, summaryLine, flush, bumpFunnel, funnelDays, ready: () => ready, backend: usePg ? "pg" : "file", _days: days, _payers: payers };
+  /**
+   * The AI agents' trend over the newest `days` days held (newest first):
+   * per day the AI classes' requests and page reads by kind, per agent its
+   * totals and daily series, and the pages read most over the window and by
+   * each agent. Counts only. Operator view (/__operator/traffic.json).
+   */
+  function aiReport({ days: n = 30, top = 20 } = {}) {
+    const keys = [...days.keys()].sort().reverse().slice(0, Math.max(1, n));
+    const kinds = Object.keys(AI_CLASS_OF_KIND);
+    const agents = new Map();
+    const pages = {};
+    const daily = keys.map((k) => {
+      const r = days.get(k);
+      const ai = r.ai || { agents: {}, pages: {} };
+      const byKind = Object.fromEntries(kinds.map((x) => [x, { requests: 0, pages: 0 }]));
+      for (const [name, a] of Object.entries(ai.agents || {})) {
+        const kind = kinds.includes(a.kind) ? a.kind : "training";
+        byKind[kind].requests += Number(a.requests) || 0; byKind[kind].pages += Number(a.pages) || 0;
+        const t = agents.get(name) || { name, kind, requests: 0, pages: 0, markdown: 0, quotes: 0, errors: 0, paths: {}, series: [] };
+        t.requests += Number(a.requests) || 0; t.pages += Number(a.pages) || 0; t.markdown += Number(a.markdown) || 0; t.quotes += Number(a.quotes) || 0; t.errors += Number(a.errors) || 0;
+        for (const [p, v] of Object.entries(a.paths || {})) t.paths[p] = (t.paths[p] || 0) + (Number(v) || 0);
+        t.series.push({ day: k, requests: Number(a.requests) || 0, pages: Number(a.pages) || 0 });
+        agents.set(name, t);
+      }
+      for (const [p, v] of Object.entries(ai.pages || {})) pages[p] = (pages[p] || 0) + (Number(v) || 0);
+      const classes = r.classes || {};
+      const aiRequests = (Number(classes["ai-agent"]) || 0) + (Number(classes["ai-crawler"]) || 0);
+      return {
+        day: k, total: Number(r.total) || 0,
+        aiAgent: Number(classes["ai-agent"]) || 0, aiCrawler: Number(classes["ai-crawler"]) || 0, human: Number(classes.human) || 0,
+        aiShare: r.total ? Number((aiRequests / r.total).toFixed(3)) : 0,
+        pages: Object.values(byKind).reduce((x, y) => x + y.pages, 0),
+        byKind,
+      };
+    });
+    return {
+      window: { days: keys.length, from: keys.at(-1) || null, to: keys[0] || null },
+      agentsListed: AI_AGENTS.length,
+      note: "counts only, by listed agent name and page path; an agent is named from its User-Agent token, which a client can copy",
+      daily,
+      agents: [...agents.values()].sort((a, b) => b.requests - a.requests).map(({ paths, series, ...t }) => ({ ...t, topPages: topN(paths, Math.min(top, 10)), series })),
+      topPages: topN(pages, top),
+    };
+  }
+  const summaryLine = (day = dayOf(Date.now() - 864e5)) => { const r = days.get(day); if (!r) return null; const rails = railSummary(r.rails); return `[traffic] ${day} total=${r.total} ` + CLASSES.map((c) => `${c}=${Number(r.classes?.[c]) || 0}`).join(" ") + ` distinctIps=${r.distinctIps} crawlers=${Object.keys(r.crawlers).length}` + Object.entries(rails).map(([k, v]) => ` rail.${k}=${v.paid}/${v.attempts}paid,${v.distinctPayers}payers`).join(""); };
+  return { record, report, aiReport, persist, load, summaryLine, flush, bumpFunnel, funnelDays, ready: () => ready, backend: usePg ? "pg" : "file", _days: days, _payers: payers };
 }
 
 /** Counts only: attempts, paid, refused, errored, distinct payers and paid
@@ -474,7 +564,7 @@ export function trafficMiddleware(store, { payerOf = () => null, log = console.l
         const hadPow = !!req.headers["x-pow-solution"];
         const paidReceipt = res.statusCode < 300 && !!(res.getHeader("payment-response") || res.getHeader("payment-receipt") || res.getHeader("x-credits-balance") || req.creditsSettled || req.mppTempoCredential || req.stripeSettled || req.lightningSettled);
         let payer = null; try { payer = paidReceipt ? payerOf(req, res) : null; } catch { payer = null; }
-        store.record({ ip: req.ip, ua: req.headers["user-agent"], path: req.originalUrl || req.url, method: req.method, status: res.statusCode, accept: req.headers.accept, hadPayment, hadPow, paidReceipt, payer, rail: railOf(req), powAccepted: res.getHeader("x-pow-accepted") === "true" });
+        store.record({ ip: req.ip, ua: req.headers["user-agent"], path: req.originalUrl || req.url, method: req.method, status: res.statusCode, accept: req.headers.accept, hadPayment, hadPow, paidReceipt, payer, rail: railOf(req), powAccepted: res.getHeader("x-pow-accepted") === "true", contentType: res.getHeader("content-type") });
       } catch { /* classification never breaks a response */ }
     });
     next();
