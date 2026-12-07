@@ -12,7 +12,7 @@ Older releases, v2.11.0 and earlier, are in
 ### 2026-12-07 (Credits screening, tool fixes and a decide-execute starting input)
 Payments:
 - The wallet screen for credits purchases reads every address format the
-  sanctions list publishes, not only EVM addresses.
+  sanctions list publishes.
 
 Tools:
 - `skill-room-types` answers an error, uncharged, when its page read fails,
@@ -24,11 +24,27 @@ Tools:
   whose credit covers its run is still quoted at the floor.
 - `time-convert` lists `value` as optional, since a call without one is read
   as now; the other names it accepts for `value` still fill it.
+- A skill pack run as a chain stops at its first failed required step and runs
+  none of the steps after it; `skill-room-types` is the one pack with a
+  required step.
 
 Gateway:
 - The image routes (`v1-images`, `v1-images-fast`, `v1-images-pro` and
   `v1-images-edit`) name the model that drew each picture in `servedBy` and
   set `failover` to true when a failover link drew it.
+
+Surfaces:
+- `/api/find` rows, and the `catalog.search`, `catalog.find` and
+  `server.describe` flagship rows on the hosted connector, carry
+  `quoted: true` and `fromUsd`, the least the tool's 402 can ask, for a tool
+  quoted per request.
+
+MCP:
+- The hosted connector's tool list and its payment notices price a tool whose
+  quote spans more than one price as "from" its floor, as agent402-mcp 0.21.2,
+  the category pages and /llms-full.txt do.
+- `catalog.search` offers a prepaid credits key only for a tool credits pay
+  for; any other paid tool reads as paid from a wallet.
 
 Packages:
 - agent402-mcp 0.21.2 refuses a call missing a field its tool requires before

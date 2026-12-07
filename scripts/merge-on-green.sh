@@ -18,17 +18,17 @@
 # and every SHA is shape-checked before it is used, so an API hiccup cannot
 # turn into a merge of "null".
 #
-#   scripts/merge-on-green.sh <pr-number> [branch] [--no-strix] [--no-tripwire]
+#   scripts/merge-on-green.sh <pr-number> [branch] [--no-strix] [--no-snare]
 #
-# After CI is green it requires a clean Tripwire block posted for the head SHA
-# (see "Tripwire" below; --no-tripwire is the owner's explicit override) and
+# After CI is green it requires a clean Snare block posted for the head SHA
+# (see "Snare" below; --no-snare is the owner's explicit override) and
 # waits for Strix's security review of the head SHA (see "Strix" below;
 # --no-strix is the owner's explicit override).
 #
 # Needs gh (authenticated) and jq. Exits non-zero, merging nothing, on any doubt.
 set -euo pipefail
-NO_STRIX=0; NO_TRIPWIRE=0; ARGS=()
-for a in "$@"; do case "$a" in --no-strix) NO_STRIX=1 ;; --no-tripwire) NO_TRIPWIRE=1 ;; *) ARGS+=("$a") ;; esac; done
+NO_STRIX=0; NO_SNARE=0; ARGS=()
+for a in "$@"; do case "$a" in --no-strix) NO_STRIX=1 ;; --no-snare) NO_SNARE=1 ;; *) ARGS+=("$a") ;; esac; done
 set -- ${ARGS[@]+"${ARGS[@]}"}
 PR="${1:?pr number}"
 BRANCH="${2:-claude/sweet-brown-i99jl3}"
@@ -153,41 +153,41 @@ echo "every ruleset-required check is green on PR $PR"
 # below stays pinned to the tested SHA.
 gh pr ready "$PR" >/dev/null 2>&1 || true
 
-# TRIPWIRE. Tripwire (.claude/agents/tripwire-reviewer.md) is our local,
+# SNARE. Snare (.claude/agents/snare-reviewer.md) is our local,
 # read-only reviewer; it runs on the final head before the PR is merged, and the
 # batch operator posts only the counts part of its summary block (BEGIN, Head,
-# Tripwire, END; never the findings list) as a PR comment. Require that block
+# Snare, END; never the findings list) as a PR comment. Require that block
 # for THIS SHA: only a comment from the repository's owner, a member or a
 # collaborator counts, the newest block for the SHA decides, and it must parse
-# exactly and read 0 everywhere (scripts/lib/tripwire-verdict.js). The block is
+# exactly and read 0 everywhere (scripts/lib/snare-verdict.js). The block is
 # posted before this script runs, so there is no wait: a failed read, a
 # malformed block, a block for another SHA or none at all refuses here. The
 # block is read and judged twice: here, and again right before the merge (after
 # the Strix wait), so a newer block for the same SHA posted during the wait that
 # no longer passes refuses the merge.
-tripwire_gate() {
+snare_gate() {
   local raw list out
   raw=$(gh api "repos/{owner}/{repo}/issues/$PR/comments?per_page=100" --paginate 2>/dev/null) || raw=""
   list=$(printf '%s' "$raw" | jq -s -c -e 'if length > 0 and all(.[]; type == "array") then [.[][]] else error("not a list") end' 2>/dev/null) || list=""
   if [ -z "$list" ]; then
-    echo "TRIPWIRE: the PR's comments could not be read, so Tripwire's verdict on $SHA cannot be checked - not merging"
+    echo "SNARE: the PR's comments could not be read, so Snare's verdict on $SHA cannot be checked - not merging"
     exit 1
   fi
-  if ! out=$(printf '%s' "$list" | node "$(dirname "$0")/lib/tripwire-verdict.js" "$SHA"); then
-    echo "${out:-TRIPWIRE: the verdict could not be read} - not merging."
-    echo "Run Tripwire on $SHA, fix what it proves, and post its counts block (never the findings) as a PR comment;"
-    echo "or merge without it on purpose: scripts/merge-on-green.sh $PR --no-tripwire"
+  if ! out=$(printf '%s' "$list" | node "$(dirname "$0")/lib/snare-verdict.js" "$SHA"); then
+    echo "${out:-SNARE: the verdict could not be read} - not merging."
+    echo "Run Snare on $SHA, fix what it proves, and post its counts block (never the findings) as a PR comment;"
+    echo "or merge without it on purpose: scripts/merge-on-green.sh $PR --no-snare"
     exit 1
   fi
   echo "$out"
 }
-if [ "$NO_TRIPWIRE" = "1" ]; then
+if [ "$NO_SNARE" = "1" ]; then
   echo "################################################################"
-  echo "## --no-tripwire: the OWNER chose to merge PR #$PR WITHOUT a"
-  echo "## Tripwire verdict on $SHA. Nothing below checked it."
+  echo "## --no-snare: the OWNER chose to merge PR #$PR WITHOUT a"
+  echo "## Snare verdict on $SHA. Nothing below checked it."
   echo "################################################################"
 else
-  tripwire_gate
+  snare_gate
 fi
 
 # STRIX. Strix posts its security review as the GitHub user strix-security[bot]
@@ -340,11 +340,11 @@ case "$DL" in
   *) echo "production ledgerDeadLetter: $DL" ;;
 esac
 
-# Tripwire's block is read and judged again: one posted for this SHA during
-# the Strix wait decides now (see TRIPWIRE above).
-if [ "$NO_TRIPWIRE" != "1" ]; then
-  echo "re-reading Tripwire's block for $SHA before merging"
-  tripwire_gate
+# Snare's block is read and judged again: one posted for this SHA during
+# the Strix wait decides now (see SNARE above).
+if [ "$NO_SNARE" != "1" ]; then
+  echo "re-reading Snare's block for $SHA before merging"
+  snare_gate
 fi
 
 # Pinned to the tested SHA: if the branch moved since, gh refuses and we stop.
