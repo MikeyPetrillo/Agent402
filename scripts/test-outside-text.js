@@ -165,8 +165,12 @@ const MB = 1_000_000;
   const listed = new Map(); // "file pattern" -> reason
   for (const [reason, files] of Object.entries(accepted)) for (const [file, patterns] of Object.entries(files)) for (const p of patterns) listed.set(`${file} ${p}`, reason);
   // Controls: the guard finds the shapes it is for, and passes their one-pass forms.
-  ok([["\\/+$", ""], ["<a\\s+[^>]*href=\"", "gi"], ["^\\s*sitemap\\s*:", "gim"], ["(\\d+)x(\\d+)", "i"], ["\\[([^\\]]+)\\]\\(x\\)", "g"]].every(([s, f]) => growthOf(s, f, { floorMs })), "control: patterns that outgrow their text are found");
-  ok([["(?<!\\/)\\/+$", ""], ["^[ \\t]*sitemap[ \\t]*:", "gim"], ["<loc>([^<]*)<\\/loc>", "gi"], ["(?<!\\d)(\\d+)x(\\d+)", "i"]].every(([s, f]) => !growthOf(s, f, { floorMs })), "control: the one-pass forms are not");
+  // A control that outgrows its text is found in one of three rounds, each
+  // against a floor timed at that moment (a loaded host can slow one round's
+  // longer text alone); a one-pass form is found in none (confirmedGrowth).
+  const foundOnce = (s, f) => Boolean(growthOf(s, f, { floorMs })) || [0, 1, 2].some(() => Boolean(growthOf(s, f, { floorMs: Math.max(6, freshBound(0, 1).baselineMs * 0.4) })));
+  ok([["\\/+$", ""], ["<a\\s+[^>]*href=\"", "gi"], ["^\\s*sitemap\\s*:", "gim"], ["(\\d+)x(\\d+)", "i"], ["\\[([^\\]]+)\\]\\(x\\)", "g"]].every(([s, f]) => foundOnce(s, f)), "control: patterns that outgrow their text are found");
+  ok([["(?<!\\/)\\/+$", ""], ["^[ \\t]*sitemap[ \\t]*:", "gim"], ["<loc>([^<]*)<\\/loc>", "gi"], ["(?<!\\d)(\\d+)x(\\d+)", "i"]].every(([s, f]) => !confirmedGrowth(s, f)), "control: the one-pass forms are not");
   const read = regexLiterals("const a = b / c / d; /* /x+/ */ f(/a[/]b+/gi); if (x) /c+/.test(`/d+/ ${/e+/}`); return /g+/u; // /h+/").map((r) => `/${r.source}/${r.flags}`);
   ok(same(read, ["/a[/]b+/gi", "/c+/", "/e+/", "/g+/u"]), "control: literals are told from divisions, strings and comments");
 

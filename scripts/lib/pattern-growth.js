@@ -167,8 +167,11 @@ export function growthOf(source, flags = "", { chars = 6000, floorMs = 6 } = {})
   if (list.length > 600) { const every = Math.ceil(list.length / 600); list = list.filter((_, i) => i % every === 0); }
   for (const s of list) {
     if (timeOf(re, text(s, chars), 400) < floorMs / 6) continue;
-    const least = (n) => Math.min(timeOf(re, text(s, n), 400), timeOf(re, text(s, n), 400), timeOf(re, text(s, n), 400));
-    const big = least(chars * 2), small = least(chars / 2);
+    // The least of three runs at each length, the two lengths taken in turn:
+    // a host that moves the thread to a slower core between them slows both
+    // alike, so the ratio reads the pattern, not the moment.
+    let big = Infinity, small = Infinity;
+    for (let k = 0; k < 3; k++) { big = Math.min(big, timeOf(re, text(s, chars * 2), 400)); small = Math.min(small, timeOf(re, text(s, chars / 2), 400)); }
     if (big > floorMs && big / Math.max(small, 0.05) > 9) return { ms: big, ratio: big / Math.max(small, 0.05), lead: s[0], unit: s[1], tail: s[2] };
   }
   return null;
