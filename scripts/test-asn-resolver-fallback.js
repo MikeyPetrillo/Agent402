@@ -197,6 +197,95 @@ for (const code of ["ENOTFOUND", "ENODATA"]) {
     ok(slow.owner === null && slow.ownerUnavailable === true && !asked.some(([w]) => w === "second"), "control: with a per-server wait as long as the deadline, the second server is never asked and the owner is unavailable");
   } finally { setCymruLookups(null); silent.close(); second.close(); }
 }
+// Issue #2083: on a CI runner whose host resolver never answers the Cymru
+// zone, a public server that answered after its turn was given up on, and the
+// owner came back unavailable. The walk keeps every asked server's lookup:
+// the next is asked after CYMRU_PUBLIC_SERVER_MS, and the first answer wins,
+// late or not. Real DNS sockets on loopback: the first server never answers,
+// the second answers 700 ms after it is asked (a cold cache), the third never
+// answers.
+{
+  const OWNER_TXT = "36459 | US | arin | 2012-03-23 | GITHUB, US";
+  const listen = (onQuery) => new Promise((resolve) => { const s = createSocket("udp4"); s.on("message", (msg, from) => onQuery(s, msg, from)); s.bind(0, "127.0.0.1", () => resolve(s)); });
+  const answer = (msg, text) => {
+    let end = 12; while (msg[end] !== 0) end += msg[end] + 1; end += 5;
+    const head = Buffer.from(msg.subarray(0, end));
+    head[2] = 0x81; head[3] = 0x80; head.writeUInt16BE(1, 6); head.writeUInt16BE(0, 8); head.writeUInt16BE(0, 10);
+    const txt = Buffer.from(text);
+    const rr = Buffer.concat([Buffer.from([0xc0, 0x0c, 0, 16, 0, 1, 0, 0, 0, 60]), Buffer.from([(txt.length + 1) >> 8, (txt.length + 1) & 255, txt.length]), txt]);
+    return Buffer.concat([head, rr]);
+  };
+  const timers = new Set();
+  const later = (ms, fn) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); };
+  const asked = [];
+  let t0 = Date.now();
+  const silentA = await listen(() => { asked.push(["a", Date.now() - t0]); });
+  const slowB = await listen((s, msg, from) => { asked.push(["b", Date.now() - t0]); later(700, () => s.send(answer(msg, OWNER_TXT), from.port, from.address)); });
+  const silentC = await listen(() => { asked.push(["c", Date.now() - t0]); });
+  const servers = [silentA, slowB, silentC].map((s) => `127.0.0.1:${s.address().port}`);
+  const asnTool = NETWORK_TOOLS2.find((d) => d.slug === "asn-info");
+  try {
+    t0 = Date.now();
+    const r = await serialResolveTxt(servers)("AS36459.asn.cymru.com").catch((e) => [[`error ${e.code}`]]);
+    const ms = Date.now() - t0;
+    const firstB = asked.find(([w]) => w === "b")?.[1];
+    ok((r[0] || []).join("") === OWNER_TXT && firstB >= CYMRU_PUBLIC_SERVER_MS - 50 && firstB < CYMRU_PUBLIC_SERVER_MS * 2 && ms < CYMRU_PUBLIC_SERVER_MS + 700 + 400, `the second server is asked after ${CYMRU_PUBLIC_SERVER_MS} ms and its late answer is served (${firstB} ms, answered at ${ms} ms)`);
+    // The handler, with the default deadline and hedge: the host resolver
+    // answers the origin record and never the owner query.
+    asked.length = 0;
+    setCymruLookups({ primary: (n) => (n.endsWith(".origin.asn.cymru.com") ? Promise.resolve(REC) : new Promise(() => {})), fallback: serialResolveTxt(servers) });
+    t0 = Date.now();
+    const out = await asnTool.handler({ ip: "8.8.8.8" });
+    const took = Date.now() - t0;
+    ok(out.owner === "GITHUB, US" && !("ownerUnavailable" in out) && took < ASN_OWNER_LOOKUP_MS, `a public server that answers 700 ms after it is asked serves the owner inside the deadline (${JSON.stringify(out.owner)}, ${took} ms of ${ASN_OWNER_LOOKUP_MS})`);
+    // Every server is asked once its turn comes, in list order, while none has answered.
+    asked.length = 0;
+    const allSilent = [silentA, silentC].map((s) => `127.0.0.1:${s.address().port}`);
+    t0 = Date.now();
+    const ac = new AbortController();
+    const p = serialResolveTxt(allSilent)("AS1.asn.cymru.com", ac.signal);
+    await new Promise((r) => setTimeout(r, CYMRU_PUBLIC_SERVER_MS + 200));
+    ac.abort();
+    let code = null;
+    try { await p; } catch (e) { code = e.code; }
+    const order = asked.map(([w]) => w);
+    ok(code === "ECANCELLED" && order[0] === "a" && order.includes("c") && order.indexOf("c") > 0, `servers are asked in list order, the next while the one before is still unanswered (${order.join(",")})`);
+  } finally { setCymruLookups(null); for (const t of timers) clearTimeout(t); silentA.close(); slowB.close(); silentC.close(); }
+}
+// A host resolver that left the origin lookup to the public fallback is not
+// waited on again for the owner: the owner's fallback starts at once. A host
+// resolver that answered the origin still gets the hedge on the owner.
+{
+  const OWNER = [["36459 | US | arin | 2012-03-23 | GITHUB, US"]];
+  const asnTool = NETWORK_TOOLS2.find((d) => d.slug === "asn-info");
+  const ownerFallbackAt = [];
+  let t0 = Date.now();
+  setCymruLookups({
+    primary: () => new Promise(() => {}),
+    fallback: (n) => {
+      if (n.endsWith(".origin.asn.cymru.com")) return Promise.resolve(REC);
+      ownerFallbackAt.push(Date.now() - t0);
+      return new Promise((r) => setTimeout(r, 150, OWNER));
+    },
+    hedgeMs: 200, ownerMs: 300,
+  });
+  try {
+    t0 = Date.now();
+    const r = await asnTool.handler({ ip: "8.8.8.8" });
+    ok(r.owner === "GITHUB, US" && !("ownerUnavailable" in r), `a host resolver that did not answer the origin: the owner's fallback starts at once and answers inside the deadline (${JSON.stringify(r.owner)}, owner fallback asked at ${ownerFallbackAt.join(",")} ms)`);
+  } finally { setCymruLookups(null); }
+  let ownerFallbacks = 0;
+  setCymruLookups({
+    primary: (n) => (n.endsWith(".origin.asn.cymru.com") ? Promise.resolve(REC) : new Promise((r) => setTimeout(r, 50, OWNER))),
+    fallback: async (n) => { if (!n.endsWith(".origin.asn.cymru.com")) ownerFallbacks++; return OWNER; },
+    hedgeMs: 200, ownerMs: 300,
+  });
+  try {
+    const r = await asnTool.handler({ ip: "8.8.8.8" });
+    await new Promise((res) => setTimeout(res, 250));
+    ok(r.owner === "GITHUB, US" && ownerFallbacks === 0, `control: a host resolver that answered the origin keeps the hedge, and the owner's fallback is never asked (${ownerFallbacks})`);
+  } finally { setCymruLookups(null); }
+}
 // An owner that could not be read names the query it could not read, so the
 // corpus runner asks that same query again (and nothing else) to confirm.
 {
