@@ -570,6 +570,8 @@ import { createManageLinkHandler, createManageOpenHandler, createFreshLinkHandle
 import { insiderPage, fundPage, dossierPage, hubPage, loadTeaser, normalizeTicker, normalizeManagerSlug, isSeededTicker, seededManager, programmaticThinReady } from "./programmatic-pages.js";
 import { createMonitorScheduler } from "./monitor-scheduler.js";
 import { createCredits, sellablePacks } from "./credits.js";
+import { callsLeft as creditsCallsLeft, offeredPackCoverage, setCoverageReadiness } from "./credits-coverage.js";
+import { openAiRoutes } from "./tools/openai-upstream.js";
 import { creditsPage, creditsThanksPage } from "./credits-page.js";
 import { createCreditsAccount, mountCreditsAccount, accountSecretFrom, readCookie as readCreditsCookie, REVEAL_COOKIE } from "./credits-account.js";
 import { mailboxKey } from "./mailbox-key.js";
@@ -3789,7 +3791,10 @@ const creditsRevokeLimiter = createRateLimiter("credits-revoke", { perMin: 6, pe
 // parser, so those requests never reached the in-route check at all - which is
 // why the scanner's 170 requests only produced 43 refusals in telemetry. Half of
 // them were never counted against anything.
-const CHECKOUT_RATE_PATHS = ["/api/buy", "/api/subscribe", "/api/credits/checkout", "/api/mpp/monitors/subscribe"];
+// The credits pack and top-up checkouts (/credits/account/buy and /top-up)
+// share the same per-client bucket, so a client trying cards across products
+// meets one count; a buyer's successful purchases are never capped by number.
+const CHECKOUT_RATE_PATHS = ["/api/buy", "/api/subscribe", "/api/credits/checkout", "/api/mpp/monitors/subscribe", "/credits/account/buy", "/credits/account/top-up"];
 // Per-IP limiter for the unauthenticated Stripe-READING routes (/api/r/:id poll,
 // /api/monitors/confirm, /monitors/manage): an unknown id costs a Stripe
 // retrieve (and manage a portal write), so a scanner could push our key into
@@ -6133,7 +6138,18 @@ registerEntityPages(app, { BASE_URL, _mppSubs, clientIp });
 // host that never sets the variable sells none). Redemption is deliberately
 // untouched: existing keys keep spending their balance, so nobody's balance is
 // stranded by this switch.
-app.get("/credits", (_req, res) => res.set("Cache-Control", "public, max-age=120").type("html").send(creditsPage(BASE_URL, creditsSalesEnabled(), CATALOG)));
+// What a credits pack covers names only tools this server can serve: the
+// model-backed representatives need their provider (src/credits-coverage.js).
+// image-gen renders on its tier's model through OpenAI's routes; transcribe
+// runs through the speech gateway (OPENROUTER_API_KEY, src/tools/stt-kit.js).
+setCoverageReadiness((slug) => {
+  if (slug === "image-gen") return openAiRoutes(IMAGE_GEN_TIERS["image-gen"]?.model).length > 0;
+  if (slug === "transcribe") return Boolean(String(process.env.OPENROUTER_API_KEY || "").trim());
+  return true;
+});
+// A picker answer (?jobs=&pace=) is drawn on the page, so a browser with no
+// script gets it too (src/credits-coverage.js); only its known ids are read.
+app.get("/credits", (req, res) => res.set("Cache-Control", "public, max-age=120").type("html").send(creditsPage(BASE_URL, creditsSalesEnabled(), CATALOG, { query: req.query })));
 app.get("/credits/thanks", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(creditsThanksPage(String(req.query.session || ""), BASE_URL)));
 if (_credits) {
   app.post("/api/credits/checkout", async (req, res) => {
@@ -6218,6 +6234,7 @@ if (_credits) {
     writeLimiter: creditsRefundLimiter,
     packs: () => (creditsSalesEnabled() ? Object.entries(sellablePacks()).map(([id, p]) => ({ id, usd: p.cents / 100 })) : []),
     capUsd: () => creditsBalanceMaxCents() / 100,
+    callsLeftOf: (usd, used) => creditsCallsLeft(CATALOG, usd, used),
   });
   // @inline src/server/operator-credits.js
 registerOperatorCredits(app, { _credits, operatorAuthed, operatorNotFound });
@@ -10174,7 +10191,9 @@ app.get("/api/pricing", (_req, res) => {
       credits: creditsSalesEnabled() ? { onSale: true, how: `buy a pack by ${creditsPayPhrase()} at /credits, then Authorization: Bearer a402_<key> on any paid route except the wallet-identity-bound ones and the routes that buy from an outside seller; the list price is held before the call and debited only on a 200`, buy: `${BASE_URL}/credits`, paymentMethods: creditsCryptoOn() ? ["card", "crypto"] : ["card"], packsUsd: Object.values(sellablePacks()).map((p) => p.cents / 100),
         // The IDS, not just the dollar amounts: the checkout takes
         // {"pack":"credits-20"} and an agent cannot guess that from a bare 20.
-        packs: Object.entries(sellablePacks()).map(([id, p]) => ({ pack: id, label: p.label, priceUsd: p.cents / 100 })),
+        // What each pack covers, counted from this catalog's list prices (src/credits-coverage.js).
+        packs: ((cov) => Object.entries(sellablePacks()).map(([id, p]) => ({ pack: id, label: p.label, priceUsd: p.cents / 100, ...((c) => (c?.covers ? { covers: c.covers, coversCalls: c.calls } : {}))(cov.find((c) => c.pack === id)) })))(offeredPackCoverage(CATALOG)),
+        coversRule: "each line counts whole calls of one representative tool per job at its list price (the job's lead tool that credits pay, at a fixed price), rounded down to two significant figures from 100 up",
         checkout: { method: "POST", url: `${BASE_URL}/credits/account/buy`, body: { pack: Object.keys(sellablePacks())[0] }, signIn: `${BASE_URL}/credits/account`, note: "a purchase is made signed in to the balance page with the email the credits go to; card authentication may be asked at checkout" },
         revoke: { method: "POST", url: `${BASE_URL}/api/credits/revoke`, auth: "Authorization: Bearer a402_<key>", returns: "the same answer for every key; a live key stops working and its unspent balance stays refundable" },
         keyFormat: "a402_ck_ followed by 43 base64url characters (keys issued earlier: a402_ and 32 characters); sent only in the Authorization header",

@@ -383,7 +383,8 @@ app.use(express.json());
 const pageOf = (name) => (...a) => `<html>${name}:${a.join("|")}</html>`;
 mountCreditsAccount(app, { express, account: acct, credits: cr, baseUrl: "https://agent402.tools", salesOn: () => /^on$/.test(process.env.CREDITS_SALES || ""), clientIp: (req) => req.ip,
   page: { account: pageOf("account"), verify: pageOf("verify"), notice: pageOf("notice"), noticeOff: pageOf("noticeOff") }, writeLimiter: createLimiter("t-w", { perMin: 1000, perHour: 1000 }),
-  packs: () => Object.entries(CREDIT_PACKS).map(([id, p]) => ({ id, usd: p.cents / 100 })), capUsd: () => 100 });
+  packs: () => Object.entries(CREDIT_PACKS).map(([id, p]) => ({ id, usd: p.cents / 100 })), capUsd: () => 100,
+  callsLeftOf: (usd, used) => ({ basis: "seen", text: `calls for ${usd} over ${used.map((u) => `${u.tool}x${u.calls}`).join("+") || "none"}` }) });
 app.use((_req, res) => res.status(404).send("absent"));
 const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
 const B = `http://127.0.0.1:${server.address().port}`;
@@ -427,6 +428,13 @@ ok((await req("/credits/account/session.json")).status === 401, "without the coo
   ok(/id="acct-request-tool">Missing a tool\? Your agent can ask for it with the free <span[^>]*>demand\.request<\/span> tool on the connector at <span[^>]*>https:\/\/agent402\.tools\/mcp<\/span>\.<\/p>/.test(page), "the balance page says an agent can ask for a missing tool with demand.request on /mcp");
   const acctJs = readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
   ok(/"Questions or feedback\? ", h\("a", \{ href: b\.feedback\.href, text: b\.feedback\.email \}\)/.test(acctJs), "each balance card shows the server's feedback mailto");
+  // A balance as calls left (src/credits-coverage.js callsLeft, scripts/test-credits-coverage.js):
+  // the route hands the reading the balance and the key's most-used tools, and
+  // the list of tools itself stays off the answer.
+  const b0 = sess.balances[0];
+  ok(b0.callsLeft?.text === `calls for ${b0.balanceUsd} over ${(await cr.historyFor(K.keyId, "k@x.com")).byTool.sort((x, y) => y.calls - x.calls || x.tool.localeCompare(y.tool)).slice(0, 5).map((t) => `${t.tool}x${t.calls}`).join("+") || "none"}` && !("usedMost" in b0), `each balance reads in calls left from its own most-used tools (${b0.callsLeft?.text})`);
+  ok(sess.balancePage === "https://agent402.tools/credits/account", "the session names the balance page");
+  ok(/if \(b\.callsLeft && b\.callsLeft\.text\) card\.appendChild\(h\("p", \{ class: "acct-calls", text: b\.callsLeft\.text \+ "\." \}\)\)/.test(acctJs), "each balance card shows its calls left under the amount");
 }
 const csvR = await req(`/credits/account/history.csv?key=${K.keyId}`, { headers: C });
 ok(csvR.status === 200 && /text\/csv/.test(csvR.headers.get("content-type")) && /attachment; filename="agent402-credits-[0-9a-f]{12}\.csv"/.test(csvR.headers.get("content-disposition")) && (await csvR.text()).includes(",charge,whois,"), "the CSV downloads by key id");
@@ -538,6 +546,7 @@ ok(/receipt/.test(rc.subject) && /Amount paid: \$20\.00/.test(rc.textbody) && /B
   ok(F.status === "minted" && href === `mailto:help@agent402.tools?subject=${encodeURIComponent(`Credits feedback, key ${F.keyId}`)}`, `the key email links feedback with the key id in the subject (${href})`);
   ok(!href.includes(F.key) && !href.includes("a402_") && !href.includes(hashKey(F.key)), "the key email's mailto never carries the key or its hash");
   ok(String(km.textbody || "").includes(`Questions or feedback? Write to help@agent402.tools with the subject "Credits feedback, key ${F.keyId}".`), "the plain-text key email names the address and the subject");
+  ok(String(km.textbody || "").includes("Check your balance any time at https://agent402.tools/credits/account\nQuestions or feedback?") && /<strong>Check your balance any time at <a href="https:\/\/agent402\.tools\/credits\/account">https:\/\/agent402\.tools\/credits\/account<\/a><\/strong><\/p><p[^>]*>Questions or feedback\?/.test(String(km.htmlbody || "")), "the key email says where to check the balance any time, beside the feedback line");
 }
 ok(!/—/.test(JSON.stringify(sent)) && !/—/.test(buildLowBalanceEmail({ balanceUsd: 1, keyId: "x", accountUrl: "u", unsubscribeUrl: "v" }).text), "no em dash in our emails");
 

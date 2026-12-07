@@ -151,6 +151,7 @@ export function withCreditsCharge(out, line, { envelope = false } = {}) {
  *  receipt's address under (GET answers the signed receipt). */
 export const MCP_RECEIPT_URL_META = "tools.agent402/receipt-url";
 import { exactUsd, mediaOf } from "./credits-jobs.js";
+import { packCoverageLines } from "./credits-coverage.js";
 import { mppMethodsSummary, mppOfferGateClauseIfOffered } from "./mpp-offers.js";
 import { decideUpgradeOffer } from "./tools/decide-kit.js";
 import { networkFloorUsd, ROBINHOOD_CAIP2 } from "./network-floors.js";
@@ -2258,6 +2259,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...((ac) => (ac ? { answerContracts: ac } : {}))(paidAnswerContractsSummary(catalog, { baseUrl })),
             connector: grant ? `signed in to credits: call a paid tool and it is paid from this account's balance, under a daily cap, with no wallet. A tool that takes minutes answers with a link to its result. Balance and caps: ${baseUrl}/credits/account` : "hosted free tier - no wallet is held on this connector (authless)",
             credits: { onSale: creditsSalesEnabled(), how: `${creditsSalesEnabled() ? `packs are sold by ${creditsPayPhrase()} at ${baseUrl}/credits` : "new credits are not on sale; a key already issued keeps working"}: Authorization: Bearer a402_<key> on any paid HTTP route except the wallet-identity-bound ones and the routes that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which take a wallet payment, or AGENT402_CREDITS_KEY on the agent402-mcp npm server; the list price is held before the call and debited only on success`, balance: `${baseUrl}/api/credits/balance`,
+              // What each pack on offer covers, counted from the catalog's list
+              // prices (src/credits-coverage.js), so an agent can advise its owner.
+              ...(creditsSalesEnabled() ? { packsCover: packCoverageLines(catalog), balancePage: `${baseUrl}/credits/account` } : {}),
               // Named only while credits are on sale and the connector sign-in is on.
               ...(creditsConnectorOn() ? { connector: `${baseUrl}${CREDITS_CONNECTOR_PATH}`, connectorHow: "add this address as the connector instead of /mcp: the app asks you to sign in with your email and pays for paid tool calls from your credits balance under a daily cap you set, with no key or wallet" } : {}) },
             // DERIVED, never typed. This block quoted the pre-2026-08-23 ladder

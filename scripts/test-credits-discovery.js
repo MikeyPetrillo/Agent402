@@ -104,9 +104,9 @@ try {
       const lede = (r.credits.match(/<p class="lede">([^<]*)<\/p>/) || [])[1] || "";
       ok(/^Buy credits once by card and get a key, for business and builder use: /.test(lede), `${tag}: the /credits lede says credits are for business and builder use (${lede.slice(0, 90)})`);
       const meta = (r.credits.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
-      const want = cap === "50" ? "$5, $10, $15, $20 or $50" : "$5, $10, $15, $20, $50 or $100";
-      ok(meta.startsWith(`Buy ${want} by card,`) && meta.length <= 155 && /\.$/.test(meta), `${tag}: the /credits description lists the packs on offer, whole, in ${meta.length} characters ("${meta}")`);
-      const sells100 = /\$100/.test(meta) || r.credits.includes('data-pack-buy="credits-100"') || r.credits.includes("Buy $100 of credits");
+      const want = cap === "50" ? "$2 to $50" : "$2 to $100";
+      ok(meta.startsWith(`Buy ${want} of credits by card,`) && meta.length <= 155 && /\.$/.test(meta), `${tag}: the /credits description names the range of packs on offer, whole, in ${meta.length} characters ("${meta}")`);
+      const sells100 = /\$100/.test(meta) || r.credits.includes('data-pack-buy="credits-100"') || r.credits.includes(">Buy $100<");
       ok(sells100 === (cap === "100"), `${tag}: the $100 pack is ${cap === "100" ? "offered" : "absent from the description and the page"}`);
     } else {
       ok(!/hm-card-path|href="\/credits"/.test(hero), `${tag}: the home hero has no credits link`);

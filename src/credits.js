@@ -104,15 +104,19 @@ export const holdRefreshMaxMs = () => { const n = Number(process.env.CREDITS_HOL
 
 // The packs, smallest first. Every surface that names a pack or its price
 // reads this table (the /credits cards, /api/pricing, the share card, the
-// checkout's product name), so a pack is added or repriced here alone. `note`
-// is the line under the price on /credits.
+// checkout's product name), so a pack is added or repriced here alone. What a
+// pack covers is counted from the catalog (src/credits-coverage.js). A pack
+// above the balance cap (CREDITS_BALANCE_MAX_USD) or the daily purchase limit
+// is neither listed nor sold (sellablePacks below): the $100 pack is offered
+// only while the cap is 100 or more.
 export const CREDIT_PACKS = {
-  "credits-5": { label: "Try", cents: 500, note: "a first key: try the tools before you commit" },
-  "credits-10": { label: "Starter", cents: 1000, note: "wire one agent to the catalog and run it end to end" },
-  "credits-15": { label: "Plus", cents: 1500, note: "more room for an agent you run every day" },
-  "credits-20": { label: "Regular", cents: 2000, note: "everyday calls across the catalog" },
-  "credits-50": { label: "Builder", cents: 5000, note: "try the whole catalog; research, dossiers, audits included" },
-  "credits-100": { label: "Pro", cents: 10000, note: "for a team or an agent fleet" },
+  "credits-2": { label: "Try", cents: 200 },
+  "credits-5": { label: "Starter", cents: 500 },
+  "credits-10": { label: "Basic", cents: 1000 },
+  "credits-15": { label: "Plus", cents: 1500 },
+  "credits-20": { label: "Regular", cents: 2000 },
+  "credits-50": { label: "Builder", cents: 5000 },
+  "credits-100": { label: "Pro", cents: 10000 },
 };
 // What Stripe records a pack or a top-up as: Nontaxable. The pack is a
 // prepayment for our own services, taxed (where a call is taxable) when it is
@@ -1668,8 +1672,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     await warnedAfterIssue(paymentIntent);
     if (email) {
       sendEmail({ to: email, subject: "Your Agent402 credits key",
-        text: `Your prepaid credits are ready: $${(p.cents / 100).toFixed(2)} loaded.\n\nYour key (keep it secret, it is shown only here and on the thanks page):\n\n${key}\n\nUse it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):\ncurl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com\n\nBalance: GET ${baseUrl}/api/credits/balance with the same header.\nRefund the unspent balance to the payment method that paid: POST ${baseUrl}/api/credits/refund with the same header (the key is then disabled). ${PROMO_REFUND_SENTENCE}\nAnother key: ${baseUrl}/credits${creditsSalesEnabled() ? `\nYour balance, its history, top-ups and a new key if you lose this one: sign in with this email at ${baseUrl}/credits/account` : ""}\n\nQuestions or feedback? Write to ${CREDITS_HELP_EMAIL} with the subject "${creditsFeedbackSubject(keyId)}".\n\nAgent402`,
-        html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;color:#111315"><h2 style="font-weight:700">Your Agent402 credits key</h2><p>$${(p.cents / 100).toFixed(2)} loaded. Keep the key secret - it is shown only here and on the thanks page.</p><pre style="background:#0c0d0f;color:#e9eaec;padding:14px 16px;border-radius:4px;font-size:13px;overflow:auto">${key}</pre><p>Use it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):</p><pre style="background:#f3f4f5;padding:12px 14px;border-radius:4px;font-size:13px;overflow:auto">curl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com</pre><p style="color:#626970;font-size:13px">Balance: <code>GET ${baseUrl}/api/credits/balance</code> with the same header · Refund the unspent balance: <code>POST ${baseUrl}/api/credits/refund</code> with the same header (disables the key). ${PROMO_REFUND_SENTENCE} · Another key at <a href="${baseUrl}/credits">${baseUrl}/credits</a></p><p style="color:#626970;font-size:13px">Questions or feedback? <a href="${creditsFeedbackHref(keyId)}">${CREDITS_HELP_EMAIL}</a></p></div>` }).catch(() => {}); // design-tokens: literal (email body)
+        text: `Your prepaid credits are ready: $${(p.cents / 100).toFixed(2)} loaded.\n\nYour key (keep it secret, it is shown only here and on the thanks page):\n\n${key}\n\nUse it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):\ncurl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com\n\nBalance: GET ${baseUrl}/api/credits/balance with the same header.\nRefund the unspent balance to the payment method that paid: POST ${baseUrl}/api/credits/refund with the same header (the key is then disabled). ${PROMO_REFUND_SENTENCE}\nAnother key: ${baseUrl}/credits${creditsSalesEnabled() ? `\nYour balance, its history, top-ups and a new key if you lose this one: sign in with this email at ${baseUrl}/credits/account` : ""}\n\n${creditsSalesEnabled() ? `Check your balance any time at ${baseUrl}/credits/account\n` : ""}Questions or feedback? Write to ${CREDITS_HELP_EMAIL} with the subject "${creditsFeedbackSubject(keyId)}".\n\nAgent402`,
+        html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:0 auto;color:#111315"><h2 style="font-weight:700">Your Agent402 credits key</h2><p>$${(p.cents / 100).toFixed(2)} loaded. Keep the key secret - it is shown only here and on the thanks page.</p><pre style="background:#0c0d0f;color:#e9eaec;padding:14px 16px;border-radius:4px;font-size:13px;overflow:auto">${key}</pre><p>Use it on our paid tools (the wallet-scoped routes and the routes that buy from an outside seller take a wallet):</p><pre style="background:#f3f4f5;padding:12px 14px;border-radius:4px;font-size:13px;overflow:auto">curl -H "Authorization: Bearer ${key}" ${baseUrl}/api/whois?domain=example.com</pre><p style="color:#626970;font-size:13px">Balance: <code>GET ${baseUrl}/api/credits/balance</code> with the same header · Refund the unspent balance: <code>POST ${baseUrl}/api/credits/refund</code> with the same header (disables the key). ${PROMO_REFUND_SENTENCE} · Another key at <a href="${baseUrl}/credits">${baseUrl}/credits</a></p>${creditsSalesEnabled() ? `<p style="font-size:15px"><strong>Check your balance any time at <a href="${baseUrl}/credits/account">${baseUrl}/credits/account</a></strong></p>` : ""}<p style="color:#626970;font-size:13px">Questions or feedback? <a href="${creditsFeedbackHref(keyId)}">${CREDITS_HELP_EMAIL}</a></p></div>` }).catch(() => {}); // design-tokens: literal (email body)
     }
     receipt({ kind: "purchase", email, keyId, cents: paidCents, balanceMicro: rec.balanceMicro, paymentIntent, sessionId });
     log(`[credits] minted key ${keyId} ($${(p.cents / 100).toFixed(2)}) for session ${sessionId}`);
@@ -3330,11 +3334,14 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // Every balance bought with this email: what the page lists. Never the key
   // or its hash; the key id is the handle the page acts on.
   const capRoomUsd = (rec) => Math.max(0, creditsBalanceMaxCents() - Math.ceil(((Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0)) / 10_000)) / 100;
+  // The tools a key paid for most often (up to five, by call count), for the
+  // balance page's calls-left line (src/credits-coverage.js callsLeft).
+  const usedMostOf = (rec) => Object.entries(rec?.byTool || {}).map(([tool, v]) => ({ tool, calls: Number(v?.n) || 0 })).filter((t) => t.calls > 0).sort((a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool)).slice(0, 5);
   async function balancesForEmail(email) {
     const e = emailKeyOf(email);
     if (!e) return [];
     return (await keysByEmail(e))
-      .map(({ rec }) => ({ ...balanceOf(rec), roomUsd: rec.disabled || rec.refundRequest ? 0 : capRoomUsd(rec), lowNotice: !rec.lowNoticeOff, disabledReason: rec.disabled ? rec.disabledReason || "operator" : null }))
+      .map(({ rec }) => ({ ...balanceOf(rec), usedMost: usedMostOf(rec), roomUsd: rec.disabled || rec.refundRequest ? 0 : capRoomUsd(rec), lowNotice: !rec.lowNoticeOff, disabledReason: rec.disabled ? rec.disabledReason || "operator" : null }))
       .sort((a, b) => String(b.lastUsedAt || b.createdAt).localeCompare(String(a.lastUsedAt || a.createdAt)));
   }
   // ---- the holder's controls and the freezes ------------------------------------

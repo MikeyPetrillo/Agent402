@@ -155,6 +155,23 @@ looseCreditsChecks();
 }
 looseCreditsChecks();
 
+// ---- the smallest pack bought again and again --------------------------------------------
+// The $2 pack is bought on the same terms as every pack: no count of its own.
+// The same buyer, the same card, buying it several times in a row is issued a
+// key each time (inside the table's per-buyer counts, which every pack shares).
+{
+  const P = guardsTable().purchase;
+  const times = Math.min(5, P.buyerPerHour);
+  const keys = [];
+  for (let i = 0; i < times; i++) {
+    paid(`cs_two${i}`, "credits-2", `pi_two${i}`, "two-again@x.com", { fp: "fp_two_again" });
+    keys.push(await cr.claim(`cs_two${i}`));
+  }
+  ok(times >= 3 && keys.every((k) => k.status === "minted" && !k.refunded) && new Set(keys.map((k) => k.keyId)).size === times, `one buyer buys the $2 pack ${times} times in a row, each issued its own key`);
+  const bal = await Promise.all(keys.map((k) => cr.balance(k.key)));
+  ok(bal.every((b) => b.balanceUsd === 2), "each holds $2");
+}
+
 // ---- a flagged charge issues nothing ---------------------------------------------------
 const F = guardsTable().flagged;
 ok(chargeFlagged({ outcome: { type: F.outcomeTypes[0] } }) && chargeFlagged({ outcome: { risk_level: F.riskLevels[0] } }) && !chargeFlagged({ outcome: { type: "authorized", risk_level: "normal" } }) && !chargeFlagged(null), "a charge whose review outcome the table lists is flagged; others are not");

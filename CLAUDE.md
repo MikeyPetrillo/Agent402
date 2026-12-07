@@ -46,6 +46,8 @@ LLC: credit the entity, never a personal name.
   `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final 200;
   `.claude/rules/payments.md`).
 - `src/credits.js`: prepaid card credits (hold at authorize, debit on a final 200).
+- `src/credits-coverage.js`: what a credits pack covers, the /credits picker and a balance as calls left,
+  counted from listed, credits-paid, fixed-price tools (`.claude/rules/payments.md`).
 - `src/human-checkout.js`, `src/stripe-subscriptions.js`, `src/monitor-scheduler.js`: card
   report products and recurring monitors.
 - `src/seller-reputation.js` (`/api/reputation`): outside sellers' reputation from our own crawl

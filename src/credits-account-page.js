@@ -17,6 +17,7 @@ export const ACCOUNT_CSS = `
   .acct-amt{font-family:var(--font-mono);font-size:var(--fs-3xl);color:var(--ink);letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:6px 0 2px}
   .acct-meta{display:flex;flex-wrap:wrap;gap:4px 18px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);font-variant-numeric:tabular-nums}
   .acct-meta>span{white-space:nowrap}
+  .acct-calls{font-size:var(--fs-md);line-height:1.5;color:var(--muted);margin:2px 0 8px;max-width:72ch}
   .acct-state{font-size:var(--fs-sm);font-weight:500;white-space:nowrap}.acct-state.ok{color:var(--ok)}.acct-state.warn{color:var(--warn)}.acct-state.off{color:var(--faint)}
   .acct-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;margin-top:18px}
   .acct-row input{min-height:40px;width:9em;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:0 10px}

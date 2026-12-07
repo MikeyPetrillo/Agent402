@@ -337,7 +337,7 @@ ok(stripe._last.metadata.terms === creditsTermsVersion(), `the checkout records 
   const S5 = await cr.claim("cs_s5"), S10 = await cr.claim("cs_s10");
   ok(S5.status === "minted" && S5.balanceUsd === 5 && S10.status === "minted" && S10.balanceUsd === 10 && S5.key !== S10.key, "each starter pack mints its own key holding exactly the pack");
   ok((await cr.claim("cs_s5")).key === undefined, "a starter pack's key is shown once");
-  ok(Object.values(CREDIT_PACKS).every((p) => p.cents <= creditsBalanceMaxCents() && typeof p.note === "string" && p.note.length > 10), "every pack fits the $100 cap and carries its own card note");
+  ok(Object.values(CREDIT_PACKS).every((p) => p.cents <= creditsBalanceMaxCents() && typeof p.label === "string" && p.label.length > 2), "every pack fits the $100 cap and carries its own name (what it covers is counted from the catalog, scripts/test-credits-coverage.js)");
 }
 
 // ---- /terms and /privacy: switch-on text matches the code, switch-off unchanged ---
