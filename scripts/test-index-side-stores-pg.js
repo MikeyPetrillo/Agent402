@@ -49,6 +49,28 @@ try {
   await A.pullIndexChanges();
   ok(A.isRouteGone(X, "GET", "/c") && !A.isRouteGone(X, "GET", "/a"), "a later mark on B reaches A, and A's clear stays cleared");
 
+  // ---- withdrawn marks (a path the seller's manifest took back) ------------------
+  {
+    const W = "https://side-w.example";
+    A.markRouteGone(W, "*", "/w", { kind: "withdrawn" });
+    A.markRouteGone(W, "GET", "/v", { kind: "410" });
+    await settle();
+    await B.pullIndexChanges();
+    ok(B.withdrawnMark(W, "/w")?.kind === "withdrawn", "a withdrawn mark A wrote reaches B after a pull");
+    A.clearGoneMarks(W);
+    await settle();
+    await B.pullIndexChanges();
+    ok(B.withdrawnMark(W, "/w")?.kind === "withdrawn" && !B.isRouteGone(W, "GET", "/v"), "a re-registration on A clears the 410 mark on B and keeps the withdrawn one");
+    const C = await import("../src/x402-index.js?container=c");
+    await C.loadGoneRoutes();
+    ok(C.withdrawnMark(W, "/w")?.kind === "withdrawn", "a container started after the write reads the withdrawn mark from the state database");
+    // The manifest lists the path again on A: the mark is lifted everywhere.
+    for (const _ of A.manifestWithdrawalSteps(W, null, [{ route: "/w" }])) { /* run the steps */ }
+    await settle();
+    await B.pullIndexChanges();
+    ok(A.withdrawnMark(W, "/w") == null && B.withdrawnMark(W, "/w") == null, "a lift on A reaches B after its pull");
+  }
+
   // ---- successions -------------------------------------------------------------
   ok(A.recordSuccession("https://old-1.example", "https://new-1.example"), "A records a succession");
   ok(B.recordSuccession("https://old-2.example", "https://new-2.example"), "B records another");
