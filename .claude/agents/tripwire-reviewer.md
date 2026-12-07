@@ -157,7 +157,7 @@ from a throwaway key generated in the script, never a funded one.
 - **low**: the same shapes with a narrow blast radius or a precondition (another replica only,
   a default-off proxy, one email channel locked, one report's markdown, an internal name
   learned, a referrer leak).
-To fix before merging = every critical, high and medium finding.
+To fix before merging = every finding, whatever its severity (findings are fixed, never dismissed).
 
 ## Report (one format)
 1. **Findings**, most severe first. Each: `[SEVERITY] title`, `file:line` on the branch, class
