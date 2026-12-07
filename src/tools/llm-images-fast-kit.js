@@ -647,6 +647,10 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
       return {
         created: Math.floor(Date.now() / 1000),
         model: link.model,
+        // The model that answered, and whether it is a later link than the
+        // tier's first (a failover), at the top of every image answer.
+        servedBy: link.model,
+        failover: link.model !== tier.chain[0].model,
         data: [{ b64_json: first.b64_json, ...(first.media_type ? { media_type: first.media_type } : {}) }],
         ...(usage ? { usage } : {}),
       };
@@ -1152,7 +1156,10 @@ const imageInputSchema = {
 // The judge preview's 300x300 PNG (a red square on white): small enough to ride
 // in the 402's discovery block, and above the provider's 256 px minimum.
 const EDIT_EXAMPLE_IMAGE = `data:image/png;base64,${examplePngBase64()}`;
-const imageOutputExample = (model) => ({ created: 1750000000, model, data: [{ b64_json: "/9j/4AAQSkZJRgABAQAAAQABAAD…", media_type: "image/jpeg" }], usage: { prompt_tokens: 11, completion_tokens: 4096, total_tokens: 4107 } });
+// `usage` is passed through only when the provider sends it; the edit route's
+// example leaves it out, so its 402 keeps the whole sample with servedBy and
+// failover inside the challenge's byte budget (src/payments.js fitChallenge).
+const imageOutputExample = (model, { usage = true } = {}) => ({ created: 1750000000, model, servedBy: model, failover: false, data: [{ b64_json: "/9j/4AAQSkZJRgABAQAAAQABAAD…", media_type: "image/jpeg" }], ...(usage ? { usage: { prompt_tokens: 11, completion_tokens: 4096, total_tokens: 4107 } } : {}) });
 
 // The two video routes' length and sound inputs, price and quote, one copy.
 const usdLabel = (usd) => `$${usd.toFixed(4).replace(/0{1,2}$/, "")}`;
@@ -1183,7 +1190,7 @@ export const IMAGES_FAST_TOOLS = [
     category: "llm",
     price: "$0.020",
     description:
-      "Budget text-to-image over x402 - OpenAI images wire (prompt in, inline base64 out) at $0.02 per picture, a quarter of the flagship /v1/images/generations price. Served by FLUX.2 Klein 4B (about 2 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein, then Recraft V4.1 Flash (WebP), as the failover. n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/fast.",
+      "Budget text-to-image over x402 - OpenAI images wire (prompt in, inline base64 out) at $0.02 per picture, a quarter of the flagship /v1/images/generations price. Served by FLUX.2 Klein 4B (about 2 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein, then Recraft V4.1 Flash (WebP), as the failover. The answer names the model that served it in servedBy and sets failover to true when a failover link drew it. n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/fast.",
     tags: ["image-generation", "images", "text-to-image", "generate", "generate-image", "create-image", "picture", "cheap", "flux", "budget", "fast", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -1200,7 +1207,7 @@ export const IMAGES_FAST_TOOLS = [
     category: "llm",
     price: "$0.050",
     description:
-      "Higher-fidelity text-to-image over x402 - OpenAI images wire (prompt in, inline base64 out) at $0.05 per picture. Served by FLUX.2 Pro (about 9 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein as the failover. n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/pro.",
+      "Higher-fidelity text-to-image over x402 - OpenAI images wire (prompt in, inline base64 out) at $0.05 per picture. Served by FLUX.2 Pro (about 9 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein as the failover. The answer names the model that served it in servedBy and sets failover to true when a failover link drew it. n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/pro.",
     tags: ["image-generation", "images", "text-to-image", "generate", "generate-image", "create-image", "picture", "flux", "pro", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -1232,7 +1239,7 @@ export const IMAGES_FAST_TOOLS = [
         },
         required: ["prompt", "image"],
       },
-      output: { example: imageOutputExample(IMAGE_TIERS["v1-images-edit"].chain[0].model) },
+      output: { example: imageOutputExample(IMAGE_TIERS["v1-images-edit"].chain[0].model, { usage: false }) },
     },
     handler: (input, req) => imageTierHandler("v1-images-edit", editInputFromMultipart(req) || input, req),
   },

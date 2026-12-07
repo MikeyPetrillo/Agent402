@@ -21,7 +21,7 @@ process.env.POSTHOG_TEST_CAPTURE = "1";
 process.env.VIDEOS_POLL_MS = "5";
 process.env.VIDEOS_MAX_WAIT_MS = "1000";
 const {
-  IMAGES_FAST_TOOLS, IMAGE_TIERS, IMAGES_FAST_PATH, IMAGES_PRO_PATH, IMAGES_EDIT_PATH, VIDEOS_PATH,
+  IMAGES_FAST_TOOLS, IMAGE_TIERS, tierLinks, IMAGES_FAST_PATH, IMAGES_PRO_PATH, IMAGES_EDIT_PATH, VIDEOS_PATH,
   IMAGE_EDIT_MAX_REFS, IMAGE_EDIT_MAX_REF_BYTES, editInputFromMultipart,
   OPENROUTER_IMAGES_URL, OPENROUTER_VIDEOS_URL,
   validateImageTierRequest, validateVideosRequest, linkRepriced, mediaMarginTable, withinMargin,
@@ -68,6 +68,12 @@ for (const [tier, t] of Object.entries(IMAGE_TIERS)) {
   // v1-images is the flagship /v1/images/generations route, whose tool lives in the gateway kit.
   const tool = bySlug(tier) || LLM_GATEWAY_TOOLS.find((x) => x.slug === tier);
   ok(Math.abs(Number(t.price) - Number(String(tool.price).replace(/^\$/, ""))) < 1e-9, `${tier}: tool price matches the tier price`);
+  // Every image answer carries servedBy and failover at the top, so the
+  // published example declares both (the first link, no failover).
+  const ex = tool.discovery?.output?.example;
+  ok(ex?.servedBy === t.chain[0].model && ex?.failover === false && ex?.model === t.chain[0].model, `${tier}: the output example declares servedBy (the first link) and failover false`);
+  // A tier with a failover chain says in its description that the answer names the serving model and marks a failover.
+  if (tierLinks(t).length > 1) ok(/names the model that served it in servedBy and sets failover to true when a failover link drew it/.test(tool.description), `${tier}: the description says the answer names the serving model and marks a failover`);
 }
 ok(IMAGE_TIERS["v1-images"].chain[0].model === IMAGES_MODEL && IMAGE_TIERS["v1-images"].path === "/v1/images/generations", "the /v1/images/generations links: first link is the model /v1/models advertises");
 ok(IMAGE_TIERS["v1-images"].chain.every((l) => l.model !== "google/gemini-2.5-flash-image" && (l.params.output_format === "png" || l.model === MAI)), "the route keeps its documented PNG output on every link (MAI-Image-2.6 Flash answers PNG natively)");
@@ -166,6 +172,7 @@ process.env.OPENROUTER_API_KEY = "test-key";
   const ev = lastGatewayEvent();
   ok(ev?.properties.tier === "v1-images-fast" && ev?.properties.upstreamUsd === KB.worstCaseUsd && ev?.properties.priceUsd === 0.02 && ev?.properties.model === "black-forest-labs/flux.2-klein-4b", "gateway_usage telemetry: tier/price/upstream/model");
   ok(calls.length === 1, "exactly one upstream call on the happy path");
+  ok(out.servedBy === "black-forest-labs/flux.2-klein-4b" && out.failover === false && out.model === out.servedBy, "the answer names the serving model in servedBy and failover is false on the first link");
 }
 
 // pro tier happy path: pro primary + locked params
@@ -173,6 +180,7 @@ process.env.OPENROUTER_API_KEY = "test-key";
   calls = []; perModel = { "black-forest-labs/flux.2-pro": () => ({ status: 200, json: { data: [{ b64_json: JPEG_B64, media_type: "image/jpeg" }], usage: { cost: PB.worstCaseUsd } } }) };
   const out = await bySlug("v1-images-pro").handler({ prompt: "a desk" });
   ok(calls[0].body.model === "black-forest-labs/flux.2-pro" && calls[0].body.provider.only[0] === "black-forest-labs" && out.model === "black-forest-labs/flux.2-pro" && out.usage.cost === undefined, "pro tier serves flux.2-pro first, cost stripped");
+  ok(out.servedBy === "black-forest-labs/flux.2-pro" && out.failover === false, "pro tier: servedBy names the first link, failover false");
 }
 
 // failover: primary 502 -> failover link with its locked params; 400 does NOT walk
@@ -180,9 +188,11 @@ process.env.OPENROUTER_API_KEY = "test-key";
   calls = []; perModel = { "black-forest-labs/flux.2-klein-4b": () => ({ status: 502, json: { error: { message: "provider down" } } }) };
   const out = await bySlug("v1-images-fast").handler({ prompt: "a fox" });
   ok(calls.length === 2 && calls[1].body.model === KLEIN3 && calls[1].body.resolution === "1K" && calls[1].body.aspect_ratio === "1:1" && calls[1].body.provider.only[0] === "black-forest-labs" && calls[1].body.input_references === undefined && out.model === KLEIN3, "primary 502 walks to FLUX 3 Image Klein at 1K square on its provider");
+  ok(out.servedBy === KLEIN3 && out.failover === true && out.model === KLEIN3, "a failover link's answer names it in servedBy and sets failover true");
   calls = []; perModel = { "black-forest-labs/flux.2-klein-4b": () => ({ status: 502, json: {} }), [KLEIN3]: () => ({ status: 502, json: {} }) };
   const outMini = await bySlug("v1-images-fast").handler({ prompt: "a fox" });
   ok(calls.length === 3 && calls[2].body.model === RECRAFT && calls[2].body.aspect_ratio === "1:1" && calls[2].body.quality === undefined && calls[2].body.provider.only[0] === "recraft" && outMini.model === RECRAFT, "both Klein links down -> Recraft V4.1 Flash, square, provider-pinned");
+  ok(outMini.servedBy === RECRAFT && outMini.failover === true, "the third link is a failover too");
   calls = []; perModel = { "black-forest-labs/flux.2-klein-4b": () => ({ status: 429, json: { error: { message: "slow down" } } }) };
   const out2 = await bySlug("v1-images-fast").handler({ prompt: "a fox" });
   ok(calls.length === 2 && out2.model === KLEIN3, "upstream 429 (-> 503) walks the chain too");
@@ -245,6 +255,7 @@ process.env.OPENROUTER_API_KEY = "test-key";
   calls = []; perModel = { "black-forest-labs/flux.2-pro": () => ({ status: 503, json: {} }) };
   const out3 = await bySlug("v1-images-pro").handler({ prompt: "a desk" });
   ok(calls.length === 2 && calls[1].body.model === KLEIN3 && calls[1].body.resolution === "1K" && calls[1].body.aspect_ratio === "1:1" && calls[1].body.provider.only[0] === "black-forest-labs" && out3.model === KLEIN3, "pro failover pins FLUX 3 Image Klein at 1K square on its provider");
+  ok(out3.servedBy === KLEIN3 && out3.failover === true, "pro failover: servedBy names FLUX 3 Image Klein, failover true");
 }
 
 // A product that resizes the picture in Jimp walks only the links Jimp decodes.
@@ -321,6 +332,7 @@ process.env.OPENROUTER_API_KEY = "test-key";
     : { data: { endpoints: [{ provider_tag: "recraft", pricing: [{ billable: "output_image", unit: "image", cost_usd: MB.listedMaxUsd }] }] } };
   const out = await bySlug("v1-images-fast").handler({ prompt: "a fox" });
   ok(calls.length === 1 && calls[0].body.model === KLEIN3 && out.model === KLEIN3, "a primary repriced ABOVE its bound on the live listing is skipped before any spend; the failover serves");
+  ok(out.failover === true && out.servedBy === KLEIN3, "a primary skipped before any call still marks the answer a failover");
   listingReply = () => ({ data: { endpoints: [{ provider_tag: "black-forest-labs", pricing: [{ billable: "output_image", unit: "megapixel", cost_usd: KB.listedMaxUsd * 1.4 }, { billable: "output_image", unit: "image", variant: "1k", cost_usd: QB.listedMaxUsd * 1.25 }] }, { provider_tag: "recraft", pricing: [{ billable: "output_image", unit: "image", cost_usd: MB.listedMaxUsd * 1.25 }] }] } });
   _resetListingCacheForTest(); calls = [];
   const e = await throws(() => bySlug("v1-images-fast").handler({ prompt: "a fox" }), "repriced", "chain repriced end to end -> 503, nothing spent");
@@ -628,6 +640,7 @@ for (const [label, opts] of [["a non-transient poll status", { pollHttp: [401] }
   ok(calls.length === 1 && c.body.model === KLEIN3 && c.body.n === 1 && c.body.resolution === "1K" && c.body.aspect_ratio === undefined && c.body.provider.only[0] === "black-forest-labs", "edit call: Klein at 1K, aspect left to the reference, provider pinned");
   ok(Array.isArray(c.body.input_references) && c.body.input_references.length === 2 && c.body.input_references.every((r) => r.type === "image_url" && r.image_url.url.startsWith("data:image/")) && c.body.image === undefined && c.body.size === undefined, "references ride as input_references data URLs; buyer fields do not ride upstream");
   ok(out.model === KLEIN3 && out.data[0].b64_json === JPEG_B64 && out.usage.cost === undefined, "edit answers the OpenAI images shape, cost stripped");
+  ok(out.servedBy === KLEIN3 && out.failover === false, "edit: its one link is the first link, failover false");
   ok(lastGatewayEvent()?.properties.tier === "v1-images-edit" && lastGatewayEvent()?.properties.priceUsd === 0.02, "edit telemetry names its tier and price");
 
   calls = []; perModel = { [KLEIN3]: () => ({ status: 502, json: {} }) };
