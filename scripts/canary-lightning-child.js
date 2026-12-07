@@ -1,18 +1,30 @@
-// The paid canary's Lightning leg, run in a process of its own
-// (runLightningLegInChild, scripts/canary-lightning-leg.js). Its environment
-// holds only the canary's Lightning seed and network, the target and the
-// heartbeat tokens; it prints one result line for the parent.
-import { runLightningLeg, canaryLightningWallet, canaryRateUsd, printLightningChildResult } from "./canary-lightning-leg.js";
+// The paid canary's Lightning leg, run in a workflow step of its own
+// (.github/workflows/paid-canary.yml, "Pay one call over Lightning"), never in
+// the canary's process. The step's environment holds only the canary's
+// Lightning seed and network, the target and where the heartbeat tokens and
+// the result live; it writes one result line to LIGHTNING_LEG_RESULT_FILE,
+// which the canary's main step reads (scripts/canary-lightning-result.js).
+//
+//   LIGHTNING_LEG_TARGET (or TARGET_URL)  the server to call
+//   LIGHTNING_LEG_HEARTBEAT_FILE          the tokens an earlier step made
+//   LIGHTNING_LEG_RESULT_FILE             where the result line goes
+import { existsSync, readFileSync } from "node:fs";
+import { runLightningLeg, canaryLightningWallet, canaryRateUsd } from "./canary-lightning-leg.js";
+import { writeLightningLegResult } from "./canary-lightning-result.js";
+import { assertOwnPaidTarget } from "./lib/buyer-guard.js";
 
 const env = { ...process.env };
-if (env.LIGHTNING_LEG_REPORT_ENV === "1") {
-  await printLightningChildResult({ kind: "skip", detail: "environment report", envKeys: Object.keys(env).sort(), argv: process.argv.slice(1), heartbeatTokens: Object.keys(JSON.parse(env.LIGHTNING_LEG_HEARTBEAT_TOKENS || "{}")).length });
-  process.exit(0);
-}
+const resultFile = env.LIGHTNING_LEG_RESULT_FILE;
+const finish = (res, code) => {
+  if (resultFile) writeLightningLegResult(resultFile, res);
+  console.log(`lightning leg: ${res.kind || "error"}: ${res.detail || res.error || ""}`);
+  process.exit(code);
+};
+if (env.LIGHTNING_LEG_REPORT_ENV === "1") finish({ kind: "skip", detail: "environment report", envKeys: Object.keys(env).sort(), argv: process.argv.slice(1) }, 0);
 // The seed is read once from the copy; the SDK never finds it in process.env.
 delete process.env.LIGHTNING_CANARY_MNEMONIC;
 let tokens = {};
-try { tokens = JSON.parse(env.LIGHTNING_LEG_HEARTBEAT_TOKENS || "{}") || {}; } catch { tokens = {}; }
+try { tokens = env.LIGHTNING_LEG_HEARTBEAT_FILE && existsSync(env.LIGHTNING_LEG_HEARTBEAT_FILE) ? JSON.parse(readFileSync(env.LIGHTNING_LEG_HEARTBEAT_FILE, "utf8")) || {} : {}; } catch { tokens = {}; }
 const fetchImpl = (input, init) => {
   const token = tokens[Math.floor(Date.now() / 60_000)];
   if (!token) return fetch(input, init);
@@ -21,10 +33,10 @@ const fetchImpl = (input, init) => {
   return fetch(req);
 };
 try {
-  const out = await runLightningLeg({ target: env.LIGHTNING_LEG_TARGET, fetchImpl, walletOf: () => canaryLightningWallet(env), rateUsd: canaryRateUsd });
-  await printLightningChildResult(out);
-  process.exit(0);
+  // The same refusal the canary makes of a target that is not our service.
+  const target = assertOwnPaidTarget(env.LIGHTNING_LEG_TARGET || env.TARGET_URL || "https://agent402.tools", "canary-lightning-leg", { env, throwOnRefuse: true });
+  const out = await runLightningLeg({ target, fetchImpl, walletOf: () => canaryLightningWallet(env), rateUsd: canaryRateUsd });
+  finish(out, 0);
 } catch (e) {
-  await printLightningChildResult({ error: String(e?.message || e).slice(0, 300) });
-  process.exit(1);
+  finish({ error: String(e?.message || e).slice(0, 300) }, 1);
 }

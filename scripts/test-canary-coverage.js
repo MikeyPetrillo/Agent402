@@ -436,10 +436,42 @@ if (sd) {
   // the leg skips on every run and /status's Lightning row is never measured.
   {
     const job = wf.slice(wf.indexOf("\n  canary:"));
-    const install = job.slice(job.indexOf("- name: Install x402 client"), job.indexOf("- name: Buy one tool from production"));
+    const from = job.indexOf("- name: Install x402 client");
+    const install = job.slice(from, job.indexOf("- name:", from + 1));
     ok(/cd services\/lightning-wallet && npm ci --ignore-scripts/.test(install),
       "the canary's install step installs the Lightning wallet SDK from the wallet service's lock, lifecycle scripts off");
     ok(!/secrets\./.test(install), "the install step holds no secret");
+  }
+  // The Lightning leg runs in a step of its own whose environment holds its
+  // own seed and network, the target and a boolean, and no other secret; the
+  // buy step, which holds every other canary key, never holds the leg's seed
+  // and only reads the result the leg's step wrote. Parsed, not pattern-read.
+  {
+    const { load } = await import("js-yaml");
+    const job = load(wf).jobs.canary;
+    const steps = job.steps;
+    const at = (re) => steps.findIndex((st) => re.test(st.run || ""));
+    const tokensAt = at(/canary-lightning-result\.js tokens/), legAt = at(/canary-lightning-child\.js/), buyAt = steps.findIndex((st) => st.id === "canary");
+    const leg = steps[legAt] || {}, buy = steps[buyAt] || {}, tokensStep = steps[tokensAt] || {};
+    const secretsIn = (v) => [...String(v).matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1]);
+    const LEG_ENV = { LIGHTNING_CANARY_MNEMONIC: ["LIGHTNING_CANARY_MNEMONIC"], LIGHTNING_CANARY_NETWORK: [], LIGHTNING_LEG_TARGET: [], CANARY_CONFIGURED: ["BURNER_KEY"] };
+    const legEnv = leg.env || {};
+    ok(legAt >= 0 && Object.keys(legEnv).every((k) => k in LEG_ENV) && Object.entries(legEnv).every(([k, v]) => secretsIn(v).every((s) => LEG_ENV[k].includes(s))),
+      `the Lightning step's env holds only the leg's own variables (${Object.keys(legEnv).join(",")})`);
+    ok(/^\$\{\{\s*secrets\.BURNER_KEY\s*!=\s*''\s*\}\}$/.test(String(legEnv.CANARY_CONFIGURED || "")) && /^\$\{\{\s*secrets\.LIGHTNING_CANARY_MNEMONIC\s*\}\}$/.test(String(legEnv.LIGHTNING_CANARY_MNEMONIC || "")),
+      "the step's only secret value is the leg's own seed; BURNER_KEY reaches it as a boolean, never its value");
+    ok(!/secrets\.|\$\{\{/.test(leg.run || "") && !leg.uses, "the Lightning step's script names no secret and no expression");
+    const jobEnv = job.env || {};
+    ok(Object.values(jobEnv).every((v) => secretsIn(v).length === 0 && !/github\.token/.test(String(v))) && !("GH_TOKEN" in jobEnv),
+      `the canary job's env (in every step's environment) holds no secret and no token (${Object.keys(jobEnv).join(",")})`);
+    ok(tokensAt >= 0 && Object.keys(tokensStep.env || {}).join(",") === "POW_SECRET", "the heartbeat tokens are made in a step whose env holds POW_SECRET alone");
+    ok(tokensAt < legAt && legAt < buyAt, `the tokens step runs before the Lightning step, and the Lightning step before the buy step that reads its result (${tokensAt} < ${legAt} < ${buyAt})`);
+    const buyEnv = buy.env || {};
+    ok(!("LIGHTNING_CANARY_MNEMONIC" in buyEnv) && !/LIGHTNING_CANARY_MNEMONIC/.test(buy.run || "") && /^\$\{\{\s*runner\.temp\s*\}\}\/lightning-leg-result\.txt$/.test(String(buyEnv.LIGHTNING_LEG_RESULT_FILE || "")),
+      "the buy step never holds the Lightning seed and reads the leg's result from the runner's temp directory");
+    ok(/\$RUNNER_TEMP\/lightning-leg-result\.txt/.test(leg.run || ""), "the Lightning step writes its result where the buy step reads it");
+    const issuesAt = steps.findIndex((st) => /^Alert on failure/.test(st.name || ""));
+    ok(issuesAt > buyAt && /github\.token/.test(String((steps[issuesAt].env || {}).GH_TOKEN || "")), "GH_TOKEN is on the step that files issues");
   }
 
   // A human asking for a buy - usually right after a deploy - must never be

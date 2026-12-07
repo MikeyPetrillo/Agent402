@@ -147,10 +147,10 @@ jobs:
     # Wallet/pow secrets are NOT at job scope (audit R-07): job-scope env is in
     # the environment of EVERY step, including the dependency install, where a
     # malicious package lifecycle script could read them. They are scoped to the
-    # buy step only. GH_TOKEN (github.token, issue management) and the
-    # non-secret TARGET_URL stay job-wide.
+    # buy step only. Only the non-secret TARGET_URL is job-wide; GH_TOKEN
+    # (github.token, issue management) is on the steps that file issues, so
+    # the Lightning leg's step holds no token it does not need.
     env:
-      GH_TOKEN: ${{ github.token }}
       TARGET_URL: https://agent402.tools
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -188,15 +188,57 @@ jobs:
           # Without it the leg skips on every run ("the wallet SDK package is
           # not installed") and /status's Lightning row is never measured.
           (cd services/lightning-wallet && npm ci --ignore-scripts --no-audit --no-fund)
+      # The Lightning leg runs in a step of its own, before the buy step, so
+      # the wallet SDK it loads (outside code) never shares a process, or a
+      # parent process, with the other canary keys: this step's environment
+      # holds the canary's Lightning seed and network, the target and the
+      # heartbeat tokens' file, nothing else secret. The tokens are made in the
+      # step before it from POW_SECRET by a script that loads node built-ins
+      # only (each token names a minute, not the secret). The leg writes one
+      # result line under $RUNNER_TEMP; the buy step reads it
+      # (scripts/canary-lightning-result.js) and records the rail.
+      - name: Heartbeat tokens for the Lightning leg
+        continue-on-error: true
+        env:
+          POW_SECRET: ${{ secrets.POW_SECRET }}
+        run: node scripts/canary-lightning-result.js tokens "$RUNNER_TEMP/lightning-heartbeat.json"
+      - name: Pay one call over Lightning (the canary's own wallet)
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          # The leg's own payer wallet (scripts/canary-lightning-leg.js); unset
+          # skips the leg. Never printed.
+          LIGHTNING_CANARY_MNEMONIC: ${{ secrets.LIGHTNING_CANARY_MNEMONIC }}
+          LIGHTNING_CANARY_NETWORK: ${{ vars.LIGHTNING_CANARY_NETWORK }}
+          LIGHTNING_LEG_TARGET: https://agent402.tools
+          # Whether the buy step will run at all (a boolean, never the key): a
+          # run with no BURNER_KEY records nothing, so the leg does not pay.
+          CANARY_CONFIGURED: ${{ secrets.BURNER_KEY != '' }}
+        run: |
+          if [ "$CANARY_CONFIGURED" != "true" ]; then echo "no BURNER_KEY: this run records nothing, so the Lightning leg does not pay"; exit 0; fi
+          [ -n "$LIGHTNING_CANARY_MNEMONIC" ] && echo "::add-mask::$LIGHTNING_CANARY_MNEMONIC"
+          OUT="$RUNNER_TEMP/lightning-leg-result.txt"
+          HB="$RUNNER_TEMP/lightning-heartbeat.json"
+          rm -f "$OUT"
+          CODE=0
+          LIGHTNING_LEG_HEARTBEAT_FILE="$HB" LIGHTNING_LEG_RESULT_FILE="$OUT" timeout -s KILL 150 node scripts/canary-lightning-child.js || CODE=$?
+          rm -f "$HB"
+          # A leg stopped at its deadline is a warn, as before: whether an
+          # invoice was paid is not known. Any other end with no result line is
+          # read by the buy step as an errored leg.
+          if [ "$CODE" = "137" ] && ! grep -q '^LIGHTNING_LEG_RESULT ' "$OUT" 2>/dev/null; then
+            printf 'LIGHTNING_LEG_RESULT {"kind":"warn","detail":"the leg did not finish within 150s and was stopped (whether an invoice was paid is not known)"}\n' > "$OUT"
+          fi
+          exit 0
       - name: Buy one tool from production (real USDC)
         id: canary
         # Wallet/pow secrets scoped to THIS step only (audit R-07).
         env:
           BURNER_KEY: ${{ secrets.BURNER_KEY }}
           SOLANA_BURNER_KEY: ${{ secrets.SOLANA_BURNER_KEY }}
-          # The Lightning leg's own payer wallet (scripts/canary-lightning-leg.js);
-          # unset skips the leg. Never printed.
-          LIGHTNING_CANARY_MNEMONIC: ${{ secrets.LIGHTNING_CANARY_MNEMONIC }}
+          # The Lightning leg's result, written by its own step above (this
+          # step never holds the leg's seed or loads its wallet SDK).
+          LIGHTNING_LEG_RESULT_FILE: ${{ runner.temp }}/lightning-leg-result.txt
           # The MPP session leg's own Tempo key (scripts/canary-session-leg.js);
           # unset skips the leg. Never printed.
           TEMPO_SESSION_CANARY_KEY: ${{ secrets.TEMPO_SESSION_CANARY_KEY }}
@@ -229,7 +271,6 @@ jobs:
           # pure-CPU, no upstream cost). Informational (warns, never pages);
           # silently skipped when the SOLANA_BURNER_KEY secret is unset.
           [ -n "$SOLANA_BURNER_KEY" ] && echo "::add-mask::$SOLANA_BURNER_KEY"
-          [ -n "$LIGHTNING_CANARY_MNEMONIC" ] && echo "::add-mask::$LIGHTNING_CANARY_MNEMONIC"
           [ -n "$TEMPO_SESSION_CANARY_KEY" ] && echo "::add-mask::$TEMPO_SESSION_CANARY_KEY"
           if node scripts/paid-canary.js; then echo "result=ok" >> "$GITHUB_OUTPUT"
           else
@@ -324,6 +365,7 @@ jobs:
 
       - name: Alert on failure / clear on recovery
         env:
+          GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.canary.outputs.result }}
           RAILS: ${{ steps.canary.outputs.rails }}
         run: |
