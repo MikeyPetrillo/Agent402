@@ -476,7 +476,7 @@ ${ledgerFooterCompact()}`;
   const summary = legalSummaryBox([
     AGE_SENTENCE,
     "Model-backed answers come from third-party AI models and may be inaccurate.",
-    `An x402 payment on our own routes settles only after a successful response.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""} Payments and Refunds list when a charge is owed back to the paying wallet.`,
+    `An x402 payment on our own routes settles only after a successful response.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""} Payments and Refunds list when a charge is owed to the payer.`,
     "Monitors renew automatically until canceled.",
     "Liability is capped at the greater of what you paid for the call at issue or one U.S. dollar; it does not reduce any refund or repayment these terms say we owe you.",
     "A dispute unresolved informally after 30 days goes to the state and federal courts in North Carolina, or small-claims court; where the law allows, claims are brought individually and not as a class.",
