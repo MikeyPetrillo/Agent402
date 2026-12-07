@@ -1,5 +1,7 @@
 # Files Codex leaves out of the installed plugin. The plugin is the MCP
-# server config (.codex-plugin/mcp.json) and its manifest; the server itself
+# server config (mcp.json at the plugin root, the file the manifest's
+# mcpServers names; only plugin.json sits in .codex-plugin/) and its
+# manifest; the server itself
 # installs from npm (agent402-mcp), so the service source, tests and CI are
 # not shipped. The root .mcp.json is the contributors' agent402-dev entry,
 # not the plugin's.
