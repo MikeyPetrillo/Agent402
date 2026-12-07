@@ -145,6 +145,7 @@ const ENTRIES = [
       "Site: Credits paid in stablecoins are screened against the sanctions list and the wallet blocklist before a key is issued.",
       "Site: A checkout whose payment is still processing shows 'Payment processing' and is delivered when the payment lands.",
       "Packages: Image tools run on jimp 2.3.0.",
+      "Packages: agent402-client and agent402-tollbooth 0.14.1 carry the updated READMEs.",
       "Gateway: On the auto and grounded tiers, a deepseek-chat call whose upstream fails is served by deepseek-v4.1-flash, in the same family, before the tier fallback.",
     ],
   },

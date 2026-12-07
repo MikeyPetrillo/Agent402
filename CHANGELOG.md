@@ -93,6 +93,7 @@ Site:
   is delivered when the payment lands.
 Packages:
 - Image tools run on jimp 2.3.0.
+- agent402-client and agent402-tollbooth 0.14.1 carry the updated READMEs.
 Gateway:
 - On the auto and grounded tiers, a deepseek-chat call whose upstream fails is
   served by deepseek-v4.1-flash, in the same family, before the tier fallback.
