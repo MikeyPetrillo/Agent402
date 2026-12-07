@@ -2909,6 +2909,82 @@
       }
     },
     {
+      "slug": "csv-schema-map",
+      "name": "semicolon file, fields list, aliases and typed records",
+      "input": {
+        "csv": "Lieferant;Postleitzahl;Menge;Aktiv\nAcme;27601;3;ja\nBolt;2760;x;nein\n",
+        "delimiter": "semicolon",
+        "schema": [
+          {
+            "name": "vendor",
+            "type": "string",
+            "required": true,
+            "aliases": [
+              "Lieferant"
+            ]
+          },
+          {
+            "name": "zip",
+            "type": "string",
+            "minLength": 5,
+            "aliases": [
+              "Postleitzahl"
+            ]
+          },
+          {
+            "name": "quantity",
+            "type": "integer",
+            "required": true,
+            "aliases": [
+              "Menge"
+            ]
+          },
+          {
+            "name": "active",
+            "type": "boolean"
+          }
+        ],
+        "records": true
+      },
+      "expect": {
+        "equals": {
+          "rows": 2,
+          "mapped": 3,
+          "mapping.0.match": "alias",
+          "mapping.0.header": "Lieferant",
+          "errorCount": 2,
+          "invalidRows": 1,
+          "errors.0.row": 3,
+          "errors.0.error": "minLength",
+          "errors.1.error": "type",
+          "records.0.quantity": 3,
+          "unmatchedFields.0.field": "active",
+          "unmatchedHeaders.0.header": "Aktiv",
+          "valid": false
+        },
+        "populated": [
+          "records",
+          "errorsByField"
+        ]
+      }
+    },
+    {
+      "slug": "csv-schema-map",
+      "name": "a pinned header the CSV lacks is a 400",
+      "input": {
+        "csv": "a,b\n1,2\n",
+        "schema": [
+          "a"
+        ],
+        "map": {
+          "a": "zz"
+        }
+      },
+      "expect": {
+        "status": 400
+      }
+    },
+    {
       "slug": "json-lint",
       "name": "valid JSON with a duplicate key",
       "input": {
