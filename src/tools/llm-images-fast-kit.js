@@ -1159,7 +1159,7 @@ const EDIT_EXAMPLE_IMAGE = `data:image/png;base64,${examplePngBase64()}`;
 // `usage` is passed through only when the provider sends it; the edit route's
 // example leaves it out, so its 402 keeps the whole sample with servedBy and
 // failover inside the challenge's byte budget (src/payments.js fitChallenge).
-const imageOutputExample = (model, { usage = true } = {}) => ({ created: 1750000000, model, servedBy: model, failover: false, data: [{ b64_json: "/9j/4AAQSkZJRgABAQAAAQABAAD…", media_type: "image/jpeg" }], ...(usage ? { usage: { prompt_tokens: 11, completion_tokens: 4096, total_tokens: 4107 } } : {}) });
+const imageOutputExample = (model, { usage = true } = {}) => ({ created: 1750000000, model, servedBy: model, failover: false, data: [{ b64_json: "/9j/4AAQ…", media_type: "image/jpeg" }], ...(usage ? { usage: { prompt_tokens: 11, completion_tokens: 4096, total_tokens: 4107 } } : {}) });
 
 // The two video routes' length and sound inputs, price and quote, one copy.
 const usdLabel = (usd) => `$${usd.toFixed(4).replace(/0{1,2}$/, "")}`;
@@ -1211,7 +1211,7 @@ export const IMAGES_FAST_TOOLS = [
     tags: ["image-generation", "images", "text-to-image", "generate", "generate-image", "create-image", "picture", "flux", "pro", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
-      input: { prompt: "A photorealistic still life of a brass astrolabe on a walnut desk, soft window light" },
+      input: { prompt: "A photorealistic still life of a brass astrolabe on a walnut desk" },
       inputSchema: imageInputSchema,
       output: { example: imageOutputExample(IMAGE_TIERS["v1-images-pro"].chain[0].model) },
     },
@@ -1239,7 +1239,7 @@ export const IMAGES_FAST_TOOLS = [
         },
         required: ["prompt", "image"],
       },
-      output: { example: imageOutputExample(IMAGE_TIERS["v1-images-edit"].chain[0].model, { usage: false }) },
+      output: { example: imageOutputExample(IMAGE_TIERS["v1-images-edit"].chain[0].model) },
     },
     handler: (input, req) => imageTierHandler("v1-images-edit", editInputFromMultipart(req) || input, req),
   },

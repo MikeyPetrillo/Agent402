@@ -69,7 +69,12 @@ for (const [tier, t] of Object.entries(IMAGE_TIERS)) {
   const tool = bySlug(tier) || LLM_GATEWAY_TOOLS.find((x) => x.slug === tier);
   ok(Math.abs(Number(t.price) - Number(String(tool.price).replace(/^\$/, ""))) < 1e-9, `${tier}: tool price matches the tier price`);
   // Every image answer carries servedBy and failover at the top, so the
-  // published example declares both (the first link, no failover).
+  // published example of each tier this kit lists declares both (the first
+  // link, no failover). The flagship /v1/images/generations listing (the
+  // gateway kit) has no room left in its 402 for them without cutting its
+  // description and input bounds (scripts/test-bazaar-listing-parity.js);
+  // its answers carry them all the same (the handler test below).
+  if (!bySlug(tier)) continue;
   const ex = tool.discovery?.output?.example;
   ok(ex?.servedBy === t.chain[0].model && ex?.failover === false && ex?.model === t.chain[0].model, `${tier}: the output example declares servedBy (the first link) and failover false`);
   // A tier with a failover chain says in its description that the answer names the serving model and marks a failover.
