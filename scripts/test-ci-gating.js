@@ -83,6 +83,24 @@ for (const [name, j] of Object.entries(jobs)) {
   if (installs) ok(usesBrowser, `job "${name}" installs Chromium but runs no browser-driven script - pure wasted minutes`);
 }
 
+// The nightly correctness corpus boots its own server and drives the browser
+// tools' cases (page-images, and the room-types pack that reads its text):
+// without Chromium they answer 503 "Browser unavailable" and the pack had no
+// rows to check (issue #2083). Read from the corpus files, never a name list
+// of jobs: while any case drives a browser tool, the job installs Chromium.
+{
+  const BROWSER_TOOLS = new Set(["page-images", "render", "screenshot"]);
+  const corpusDir = new URL("../scripts/corpus/", import.meta.url);
+  const browserCases = readdirSync(corpusDir).filter((n) => n.endsWith(".json"))
+    .flatMap((n) => (JSON.parse(readFileSync(new URL(n, corpusDir), "utf8")).cases || []).map((c) => c.slug))
+    .filter((slug) => BROWSER_TOOLS.has(slug));
+  const nightly = load(readFileSync(new URL("../.github/workflows/corpus-nightly.yml", import.meta.url), "utf8"));
+  const nSteps = nightly?.jobs?.corpus?.steps || [];
+  const installAt = nSteps.findIndex((s) => /ci-apt-install\.sh --playwright-chromium/.test(String(s.run || "")));
+  const runAt = nSteps.findIndex((s) => /scripts\/test-corpus\.js/.test(String(s.run || "")));
+  if (browserCases.length) ok(installAt >= 0 && runAt > installAt, `corpus-nightly.yml: the corpus drives browser tools (${[...new Set(browserCases)].join(", ")}) and installs Chromium before it runs (install step ${installAt}, corpus step ${runAt})`);
+}
+
 // --- a job that runs our scripts must be able to run them ------------------
 // tree-gate shipped without an install step and its first real run died on a
 // missing dependency. It failed closed so nothing was released untested, but a
