@@ -84,12 +84,14 @@ const cache = idx._cacheForTests();
 const stats = () => idx.crawlDerivationStats();
 const read = (o, opts = {}) => idx.__crawlSellerForTest(o, { scheduled: true, ...opts });
 // What the router and /api/index read of a seller: its served rows and labels,
-// without the read's own record (its time, its history and the paywall probe's
-// time, which every read writes).
+// without the read's own record (its time, its history, and the paywall
+// probe's time and measured duration, which every read writes: `ms` is how
+// long the probe's answer took, 0 on one read and 1 on the next on a loaded
+// host).
 const view = (o) => {
   const d = idx.sellerDetail(o);
   if (!Array.isArray(d?.tools) || !d.tools.length) return `no rows for ${o}`;
-  return JSON.stringify(d, (k, v) => (/^(fetchedAt|lastCrawled|lastCrawledAt|crawledAt|lastSeen|lastSeenAt|ageSeconds|checkedAt|history|at)$/.test(k) ? undefined : v));
+  return JSON.stringify(d, (k, v) => (/^(fetchedAt|lastCrawled|lastCrawledAt|crawledAt|lastSeen|lastSeenAt|ageSeconds|checkedAt|history|at)$/.test(k) || (k === "ms" && typeof v === "number") ? undefined : v));
 };
 // Reads until the entry stands on a derivation it may reuse (a probe's
 // first write is followed by one more full derivation).

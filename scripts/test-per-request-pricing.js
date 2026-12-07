@@ -98,7 +98,10 @@ const controls = {
   flatPlain: fRow(B, "/v1/plain"),
 };
 // Time and run-specific values are not the subject: blanked on both sides.
-const normalized = (v) => JSON.stringify(v, (k, x) => (typeof x === "number" && x > 1e12 && x < 1e14 ? "<ms>" : x))
+// That is the clock's readings (epoch ms, ISO dates) and a measured duration
+// (`ms`, how long the paywall probe's answer took): a loaded host reads 1 ms
+// where an idle one reads 0, so a duration is masked to its type, a number.
+const normalized = (v) => JSON.stringify(v, (k, x) => (k === "ms" && typeof x === "number" ? "<duration>" : typeof x === "number" && x > 1e12 && x < 1e14 ? "<ms>" : x))
   .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, "<iso>");
 if (CHILD) { process.stdout.write(`CONTROLS ${normalized(controls)}\n`); rmSync(TMP, { recursive: true, force: true }); process.exit(0); }
 

@@ -65,7 +65,8 @@
    "/!\\[[^\\]]*\\]\\([^)]*\\)/g",
    "/\\[([^\\]]+)\\]\\([^)]*\\)/g",
    "/\\?.*$/",
-   "/AGENT_KEY(?:=|\"?\\s*:\\s*\")0x(?:[A-Z_]{3,}|\\.\\.\\.|<[^>]*>)/"
+   "/AGENT_KEY(?:=|\"?\\s*:\\s*\")0x(?:[A-Z_]{3,}|\\.\\.\\.|<[^>]*>)/",
+   "/<!-- aws-presence -->[\\s\\S]*?<!-- \\/aws-presence -->\\n*/g"
   ],
   "src/egress-meter.js": [
    "/\\/src\\/([A-Za-z0-9._/-]+\\.js)/"
@@ -155,7 +156,8 @@
    "/[\\s,;:\\-(.]+$/g",
    "/(?:\\s*Query params?:)?\\s*\\?[A-Za-z_][\\w-]*=\\S*(?:\\s+\\(optional\\))?\\.?$/",
    "/\\s*\\([^()]*\\)\\s*$/",
-   "/<(pre|table|figure|nav|script|style|button)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi"
+   "/<(pre|table|figure|nav|script|style|button)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi",
+   "/<p class=\"tp-sub tp-about\">[\\s\\S]*?<\\/p\\s*>/i"
   ],
   "src/paid-price.js": [
    "/0+$/"
@@ -238,7 +240,10 @@
    "/ The fee returns as a [^.]*`POST \\/api\\/decide\\/execute`, which runs the plan [^.]*\\./",
    "/flagship-first remote MCP \\([^)]*\\)\\. Install one-liners:/",
    "/Every host, verified config blocks \\([^)]*\\): /",
-   "/ Proportional tiers: .* naming the tier that fits/"
+   "/ Proportional tiers: .* naming the tier that fits/",
+   "/ Per-call prices from .*$/",
+   "/(\\(https:\\/\\/www\\.npmjs\\.com\\/package\\/agent402-mcp\\)[^\\n]*\\)\\.) Claude Code: `[^`\\n]*`/",
+   "/; third-party steps at [^)]*\\)\\.$/"
   ],
   "src/skills.js": [
    "/0+$/"

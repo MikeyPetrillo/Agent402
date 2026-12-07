@@ -16,7 +16,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { baselineMs, bound, leastOurs, OURS_READING } from "./lib/ours-clock.js";
+import { baselineMs, bound, freshBound, leastOurs, OURS_READING } from "./lib/ours-clock.js";
 import { growthOf, regexLiterals } from "./lib/pattern-growth.js";
 import { sitemapBlocks, sitemapTexts, sitemapsDeclared } from "../src/tools/sitemap-scan.js";
 import { extractLinks, parseSitemap, sitemapDeclarations } from "../src/tools/crawl-kit.js";
@@ -69,7 +69,26 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 }
 
 // --- 2. readers of outside text -----------------------------------------------
-const BOUND = bound(Number(process.env.OUTSIDE_TEXT_BOUND_MS) || 250, 12);
+const FLOOR_MS = Number(process.env.OUTSIDE_TEXT_BOUND_MS) || 250, K = 12;
+const BOUND = bound(FLOOR_MS, K);
+// A reading over the bound is judged again beside a baseline timed at that
+// moment (freshBound), three times: where the ours clock is thread CPU, the
+// same work costs more on the slower core a loaded host moves the thread to,
+// and the process's own baseline was timed on whatever core it had then. A
+// reader whose time outgrows its text is over the bound beside every
+// baseline; one the host slowed is inside it beside the baseline the host
+// slowed alike. The fastest ratio of reading to bound decides.
+function slowReading(fn, first) {
+  if (first <= BOUND.ms) return null;
+  let best = { ms: first, bound: BOUND.ms };
+  for (let round = 0; round < 3; round++) {
+    const b = freshBound(FLOOR_MS, K);
+    const { ms } = leastOurs(fn, { attempts: 1 });
+    if (ms <= b.ms) return null;
+    if (ms / b.ms < best.ms / best.bound) best = { ms, bound: b.ms };
+  }
+  return best;
+}
 const MB = 1_000_000;
 {
   const U = "https://a.example/", noThrow = (fn) => (t) => { try { fn(t); } catch { /* a refusal is an answer */ } };
@@ -101,14 +120,16 @@ const MB = 1_000_000;
       const { ms } = leastOurs(() => read(text), { enough: BOUND.ms, giveUp: BOUND.ms * 6 });
       const label = `${name} on ${JSON.stringify(lead + unit)} x ${Math.round(cap / 1000)} KB: ${Math.round(ms)} ms`;
       if (ms > worst.ms) worst = { ms, label };
-      if (ms > BOUND.ms) { slow.push(label); break; }
+      const over = slowReading(() => read(text), ms);
+      if (over) { slow.push(`${label}; ${Math.round(over.ms)} ms against a bound of ${over.bound} ms beside a fresh baseline`); break; }
     }
   }
   for (const s of slow) console.error(`  slow: ${s}`);
   ok(slow.length === 0, `${Object.keys(READERS).length} readers take ${SHAPES.length} shapes of text at the most they are given inside ${BOUND.ms} ms (${OURS_READING}; longest: ${worst.label})`);
   const accepts = Array.from({ length: 60_000 }, (_, i) => ({ network: `n${i}` }));
   const { ms } = leastOurs(() => paymentFieldsFromAccepts(accepts), { enough: BOUND.ms });
-  ok(ms <= BOUND.ms, `a payment list of 60,000 networks is read in ${Math.round(ms)} ms`);
+  const overList = slowReading(() => paymentFieldsFromAccepts(accepts), ms);
+  ok(!overList, `a payment list of 60,000 networks is read in ${Math.round(ms)} ms${overList ? ` (${Math.round(overList.ms)} ms against ${overList.bound} ms beside a fresh baseline)` : ""}`);
 
   // A seller writes every field of its documents: each in turn is a long text.
   const readings = sellerFieldReadings(), late = [];
@@ -118,7 +139,8 @@ const MB = 1_000_000;
       const text = unit.repeat(Math.floor(200_000 / unit.length)) + "!";
       const t = leastOurs(() => run(text), { enough: BOUND.ms, giveUp: BOUND.ms * 6 }).ms;
       runs++;
-      if (t > BOUND.ms) { late.push(`${label} of ${JSON.stringify(unit)}: ${Math.round(t)} ms`); break; }
+      const over = slowReading(() => run(text), t);
+      if (over) { late.push(`${label} of ${JSON.stringify(unit)}: ${Math.round(over.ms)} ms against ${over.bound} ms beside a fresh baseline`); break; }
     }
   }
   for (const s of late) console.error(`  slow: ${s}`);
@@ -129,11 +151,26 @@ const MB = 1_000_000;
 {
   const accepted = JSON.parse(readFileSync(new URL("./lib/accepted-patterns.json", import.meta.url), "utf8"));
   const floorMs = Math.max(6, baselineMs() * 0.4); // the same work on a slower machine
+  // A pattern found to outgrow its text is timed again, three times, each
+  // against a floor from a baseline timed at that moment: where the clock is
+  // thread CPU, a loaded host moves the thread to a slower core, so the
+  // process's first baseline no longer says what this host's "slow" is. A
+  // pattern that outgrows its text grows on every core; one the host slowed
+  // reads under the floor beside the baseline it slowed alike.
+  const confirmedGrowth = (source, flags) => {
+    let g = growthOf(source, flags, { floorMs });
+    for (let round = 0; g && round < 3; round++) g = growthOf(source, flags, { floorMs: Math.max(6, freshBound(0, 1).baselineMs * 0.4) });
+    return g;
+  };
   const listed = new Map(); // "file pattern" -> reason
   for (const [reason, files] of Object.entries(accepted)) for (const [file, patterns] of Object.entries(files)) for (const p of patterns) listed.set(`${file} ${p}`, reason);
   // Controls: the guard finds the shapes it is for, and passes their one-pass forms.
-  ok([["\\/+$", ""], ["<a\\s+[^>]*href=\"", "gi"], ["^\\s*sitemap\\s*:", "gim"], ["(\\d+)x(\\d+)", "i"], ["\\[([^\\]]+)\\]\\(x\\)", "g"]].every(([s, f]) => growthOf(s, f, { floorMs })), "control: patterns that outgrow their text are found");
-  ok([["(?<!\\/)\\/+$", ""], ["^[ \\t]*sitemap[ \\t]*:", "gim"], ["<loc>([^<]*)<\\/loc>", "gi"], ["(?<!\\d)(\\d+)x(\\d+)", "i"]].every(([s, f]) => !growthOf(s, f, { floorMs })), "control: the one-pass forms are not");
+  // A control that outgrows its text is found in one of three rounds, each
+  // against a floor timed at that moment (a loaded host can slow one round's
+  // longer text alone); a one-pass form is found in none (confirmedGrowth).
+  const foundOnce = (s, f) => Boolean(growthOf(s, f, { floorMs })) || [0, 1, 2].some(() => Boolean(growthOf(s, f, { floorMs: Math.max(6, freshBound(0, 1).baselineMs * 0.4) })));
+  ok([["\\/+$", ""], ["<a\\s+[^>]*href=\"", "gi"], ["^\\s*sitemap\\s*:", "gim"], ["(\\d+)x(\\d+)", "i"], ["\\[([^\\]]+)\\]\\(x\\)", "g"]].every(([s, f]) => foundOnce(s, f)), "control: patterns that outgrow their text are found");
+  ok([["(?<!\\/)\\/+$", ""], ["^[ \\t]*sitemap[ \\t]*:", "gim"], ["<loc>([^<]*)<\\/loc>", "gi"], ["(?<!\\d)(\\d+)x(\\d+)", "i"]].every(([s, f]) => !confirmedGrowth(s, f)), "control: the one-pass forms are not");
   const read = regexLiterals("const a = b / c / d; /* /x+/ */ f(/a[/]b+/gi); if (x) /c+/.test(`/d+/ ${/e+/}`); return /g+/u; // /h+/").map((r) => `/${r.source}/${r.flags}`);
   ok(same(read, ["/a[/]b+/gi", "/c+/", "/e+/", "/g+/u"]), "control: literals are told from divisions, strings and comments");
 
@@ -147,7 +184,7 @@ const MB = 1_000_000;
       patterns++;
       const p = `/${source}/${flags}`;
       if (listed.has(`${file} ${p}`)) { found.add(`${file} ${p}`); continue; }
-      if (!grown.has(p)) grown.set(p, growthOf(source, flags, { floorMs }));
+      if (!grown.has(p)) grown.set(p, confirmedGrowth(source, flags));
       const g = grown.get(p);
       if (g) slow.push(`${file}:${line} ${p.slice(0, 120)} on ${JSON.stringify(g.lead + g.unit)} repeated, then ${JSON.stringify(g.tail)}`);
     }

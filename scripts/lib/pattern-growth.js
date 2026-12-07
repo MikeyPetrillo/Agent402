@@ -124,13 +124,27 @@ function repeats(alts, flags, before, out) {
 
 const context = vm.createContext({});
 const REPLACE = new vm.Script("s.replace(re, '')"), TEST = new vm.Script("re.test(s)");
+// The thread CPU one run of the pattern takes, at most `limitMs`. The vm's
+// timeout is a wall-clock watchdog, so on a loaded host it can end a run that
+// has had only part of `limitMs` of CPU: such a run is given four times the
+// wall time again (twice), and one that still ends early is read as the CPU it
+// had, a lower bound of its cost. A pattern that outgrows its text spends its
+// whole `limitMs` of CPU on any host and reads `limitMs`.
 function timeOf(re, s, limitMs) {
   context.re = re; context.s = s;
-  const t = process.threadCpuUsage();
-  try { (re.global ? REPLACE : TEST).runInContext(context, { timeout: limitMs }); }
-  catch (e) { if (!/timed out/.test(e.message)) throw e; return limitMs; }
-  const u = process.threadCpuUsage(t);
-  return (u.user + u.system) / 1000;
+  const cpuSince = (t) => { const u = process.threadCpuUsage(t); return (u.user + u.system) / 1000; };
+  for (let wall = limitMs, tries = 0; ; wall *= 4, tries++) {
+    const t = process.threadCpuUsage();
+    try { (re.global ? REPLACE : TEST).runInContext(context, { timeout: wall }); }
+    catch (e) {
+      if (!/timed out/.test(e.message)) throw e;
+      const had = cpuSince(t);
+      if (had >= limitMs) return limitMs;
+      if (tries >= 2) return had;
+      continue;
+    }
+    return cpuSince(t);
+  }
 }
 
 /** The worst shape of a pattern whose time outgrows its text, or null:
@@ -153,8 +167,11 @@ export function growthOf(source, flags = "", { chars = 6000, floorMs = 6 } = {})
   if (list.length > 600) { const every = Math.ceil(list.length / 600); list = list.filter((_, i) => i % every === 0); }
   for (const s of list) {
     if (timeOf(re, text(s, chars), 400) < floorMs / 6) continue;
-    const least = (n) => Math.min(timeOf(re, text(s, n), 400), timeOf(re, text(s, n), 400), timeOf(re, text(s, n), 400));
-    const big = least(chars * 2), small = least(chars / 2);
+    // The least of three runs at each length, the two lengths taken in turn:
+    // a host that moves the thread to a slower core between them slows both
+    // alike, so the ratio reads the pattern, not the moment.
+    let big = Infinity, small = Infinity;
+    for (let k = 0; k < 3; k++) { big = Math.min(big, timeOf(re, text(s, chars * 2), 400)); small = Math.min(small, timeOf(re, text(s, chars / 2), 400)); }
     if (big > floorMs && big / Math.max(small, 0.05) > 9) return { ms: big, ratio: big / Math.max(small, 0.05), lead: s[0], unit: s[1], tail: s[2] };
   }
   return null;

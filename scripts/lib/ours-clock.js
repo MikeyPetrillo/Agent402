@@ -14,6 +14,7 @@
 // job timed on this clock, so a runner several times slower gets a bound
 // several times wider while a hold that is a multiple of the work still fails.
 import { readFileSync } from "node:fs";
+import { PerformanceObserver } from "node:perf_hooks";
 
 export const threadCpuMs = () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; };
 const SCHEDSTAT = (() => { const p = `/proc/self/task/${process.pid}/schedstat`; try { return /^\d+ \d+ \d+/.test(readFileSync(p, "utf8")) ? p : null; } catch { return null; } })();
@@ -30,16 +31,16 @@ if (schedstatRequired() && !SCHEDSTAT) throw new Error("ours-clock: under CI the
 
 // Objects built, serialized, parsed, sorted: the fastest of three runs, so one
 // collector pause does not decide it. About 16 ms on a laptop.
+const baselineJob = () => {
+  const t0 = oursMs();
+  const rows = []; for (let i = 0; i < 36_000; i++) rows.push({ i, s: "k" + (i % 977), v: i * 1.5, t: [i, i + 1] });
+  JSON.parse(JSON.stringify(rows)).sort((a, b) => (a.s < b.s ? -1 : a.s > b.s ? 1 : a.i - b.i));
+  return oursMs() - t0;
+};
 let baseline = null;
 export function baselineMs() {
   if (baseline != null) return baseline;
-  const once = () => {
-    const t0 = oursMs();
-    const rows = []; for (let i = 0; i < 36_000; i++) rows.push({ i, s: "k" + (i % 977), v: i * 1.5, t: [i, i + 1] });
-    JSON.parse(JSON.stringify(rows)).sort((a, b) => (a.s < b.s ? -1 : a.s > b.s ? 1 : a.i - b.i));
-    return oursMs() - t0;
-  };
-  baseline = Math.min(once(), once(), once());
+  baseline = Math.min(baselineJob(), baselineJob(), baselineJob());
   return baseline;
 }
 
@@ -47,6 +48,21 @@ export function bound(floor, k) {
   const b = baselineMs();
   const ms = Math.max(floor, Math.round(k * b));
   return { ms, note: `bound ${ms} ms: ${floor} ms or ${k}x the ${b.toFixed(1)} ms baseline, read as ${OURS_READING}` };
+}
+
+// The same bound on a baseline timed NOW, not once per process. Where the
+// ours clock reads thread CPU (no schedstat: macOS), one piece of work costs
+// more CPU time on a slower core, or beside work that shares the core's
+// caches, and a loaded host moves the thread between them during a run: a
+// reading taken minutes after the process's baseline is judged against a
+// different machine. Timed beside the reading, the baseline is the same host
+// at the same moment, so the bound reads how much more work the reading was,
+// whatever the host did to both. The fastest of three runs, as above; the
+// floor moves with it too, by how much slower the job runs now than it did
+// when the process first timed it.
+export function freshBound(floor, k) {
+  const b = Math.min(baselineJob(), baselineJob(), baselineJob());
+  return { ms: Math.max(Math.round(floor * Math.max(1, b / baselineMs())), Math.round(k * b)), baselineMs: b };
 }
 
 // The time fn() held this thread, on the ours clock.
@@ -59,15 +75,45 @@ export function timeOurs(fn) {
 // The longest event-loop gap while it runs, each gap read as the smaller of its
 // wall length and the ours-clock advance inside it: a gap stretched by the
 // scheduler is not a hold, a gap our code filled is.
-export function gapMeter(everyMs = 2) {
+//
+// With `lessCollector`, each gap is also read less the collector's pauses
+// inside it (`worstLessCollector`): the main thread's collector runs on this
+// clock too, and how long it pauses depends on the heap's state and on what
+// else the host does to memory, not on the turn's own work (sixteen spinning
+// processes beside this one read a 576 ms pause on a turn whose own work was
+// a few tens of ms). A pause's wall length is subtracted, never more than the
+// gap's reading; the pauses themselves are the caller's to report.
+export function gapMeter(everyMs = 2, { lessCollector = false } = {}) {
   let worst = 0, worstWall = 0, last = performance.now(), lastOurs = oursMs();
+  const long = []; // [start, end, reading] of each gap of LONG_GAP_MS or more
+  const pauses = []; // [start, end] of each collector pause
+  const LONG_GAP_MS = 5;
+  const observer = lessCollector ? new PerformanceObserver((list) => { for (const e of list.getEntries()) pauses.push([e.startTime, e.startTime + e.duration]); }) : null;
+  observer?.observe({ entryTypes: ["gc"] });
   const iv = setInterval(() => {
     const now = performance.now(), c = oursMs();
     worstWall = Math.max(worstWall, now - last);
-    worst = Math.max(worst, Math.min(now - last, c - lastOurs));
+    const reading = Math.min(now - last, c - lastOurs);
+    worst = Math.max(worst, reading);
+    if (lessCollector && reading >= LONG_GAP_MS) long.push([last, now, reading]);
     last = now; lastOurs = c;
   }, everyMs);
-  return { stop() { clearInterval(iv); return { worst, worstWall }; } };
+  return {
+    stop() {
+      clearInterval(iv);
+      if (!observer) return { worst, worstWall };
+      for (const e of observer.takeRecords()) pauses.push([e.startTime, e.startTime + e.duration]);
+      observer.disconnect();
+      let worstLessCollector = 0, collectorInWorst = 0;
+      for (const [a, b, reading] of long) {
+        let inGap = 0;
+        for (const [p, q] of pauses) if (q > a && p < b) inGap += Math.min(b, q) - Math.max(a, p);
+        const own = Math.max(0, reading - inGap);
+        if (own > worstLessCollector) { worstLessCollector = own; collectorInWorst = inGap; }
+      }
+      return { worst, worstWall, worstLessCollector, collectorInWorst };
+    },
+  };
 }
 
 // The least of `attempts` ours-clock timings of a synchronous fn(): what the
