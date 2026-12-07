@@ -141,7 +141,7 @@ from a throwaway key generated in the script, never a funded one.
     in a cacheable response, a bearer URL leaving in a referrer, a reversible unkeyed hash of a
     buyer id sent upstream, every buyer-supplied URL through `src/tools/fetch-guard.js`.
 15. **Identifier normalization.** Any limit keyed on an email or account name: `a+x@d`,
-    `a.b@gmail.com` vs `ab@gmail.com`, case, Unicode lookalikes; any limit keyed on an address
+    `a.b@example.com` vs `ab@example.com`, case, Unicode lookalikes; any limit keyed on an address
     behind the CDN.
 
 ## Severity (calibrated to the outside reviewer's scale on this repo)

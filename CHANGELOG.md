@@ -9,19 +9,19 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.27.2 - 2026-12-07
 
-### 2026-12-07 (Credits screening and two tool fixes)
+### 2026-12-07 (Credits screening, tool fixes and a decide-execute starting input)
 Payments:
 - The wallet screen for credits purchases reads every address format the
   sanctions list publishes, not only EVM addresses.
 
 Tools:
 - `skill-room-types` answers an error, uncharged, when its page read fails,
-  instead of rows with empty fields.
+  instead of an answer with no rows.
 - `asn-info` keeps a slow answer from the public DNS resolvers, so a lookup
   returns the network's owner.
 - `decide-execute` publishes a starting input, a two-step plan of our own
-  tools quoted at its list price, and its list price is that quote; a paid
-  decision whose credit covers its run is still quoted from the floor.
+  tools, and its list price rises to that input's quote; a paid decision
+  whose credit covers its run is still quoted at the floor.
 
 ## v2.27.1 - 2026-12-06
 

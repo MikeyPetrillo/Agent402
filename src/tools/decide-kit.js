@@ -1225,7 +1225,7 @@ export function buildDecideTools({ getCatalog, ledger = openDecideLedger(), now 
       quoteMaxUsd: decideConfig().execute.perCallMaxUsd,
       quoteMinUsd: EXECUTE_QUOTE_FLOOR_USD,
       // A free sketch of two first-party pure-CPU steps, quoted at the list
-      // price; the keep-alive and presence buys send it, under the cleanup
+      // price; only the Bazaar presence buy sends it, under the cleanup
       // rule in scripts/lib/keepalive-plan.js (CLEANUP_BUYS).
       fromInput: EXECUTE_FROM_INPUT,
       description:
