@@ -5,7 +5,7 @@
 // the catalog entry the HTML page reads (the price the 402 quotes, the
 // description with its credits and markings, the published example), never
 // typed here, and the copy is bounded (TOOL_MD_BUDGET_BYTES).
-import { CATEGORIES, curlExample, displayPrice, exampleQueryString, priceWords, toolLine, toolList } from "./pages.js";
+import { CATEGORIES, curlExample, displayPrice, exampleQueryString, priceWords, toolLine, toolList, toolMarkdownPath } from "./pages.js";
 import { binaryTypesOf } from "./tool-media-type.js";
 import { railsOrFor, x402EvmOnly } from "./rails.js";
 import { trimToBudget } from "./tool-output-examples.js";
@@ -118,7 +118,7 @@ export function toolMarkdown(baseUrl, tool, { computePayable = false, mpp = true
     "",
     `- Route: \`${tool.method} ${tool.path}\``,
     `- Price: ${pw.long}${computePayable ? ", or free with proof-of-work" : ""}`,
-    ...(cat ? [`- Category: [${inline(cat.label)}](${baseUrl}/tools/category/${tool.category}.md)`] : []),
+    ...(cat ? [`- Category: [${inline(cat.label)}](${baseUrl}/tools/${tool.category}.md)`] : []),
     `- Page: ${page}`,
     "",
     // The whole description: it carries the tool's source credits and its
@@ -161,11 +161,10 @@ export function toolMarkdown(baseUrl, tool, { computePayable = false, mpp = true
 const TOOL_MD_MEMO_MAX = 4000;
 export function toolMarkdownServer({ BASE_URL, CATALOG, POW_SLUGS, retiredPage }) {
   const memo = new Map();
-  return function serveToolMarkdown(req, res, slug, { negotiated = false, liveOnly = false } = {}) {
+  return function serveToolMarkdown(req, res, slug, { negotiated = false } = {}) {
     let row = null;
     for (const [route, def] of Object.entries(CATALOG)) if (def && def.slug === slug) { row = toolList({ [route]: def })[0]; break; }
     if (!row) {
-      if (liveOnly) return false;
       const gone = retiredEntryForSlug(slug);
       if (gone) { retiredPage(res, gone, { markdown: true, negotiated }); return true; }
       return false;
@@ -180,7 +179,7 @@ export function toolMarkdownServer({ BASE_URL, CATALOG, POW_SLUGS, retiredPage }
       if (!memo.has(slug) && memo.size >= TOOL_MD_MEMO_MAX) memo.delete(memo.keys().next().value);
       memo.set(slug, hit);
     }
-    sendMarkdown(req, res, hit.md, { negotiated, pagePath: `/tools/${slug}`, canonical: `${BASE_URL}/tools/${slug}`, etag: hit.etag });
+    sendMarkdown(req, res, hit.md, { negotiated, mdPath: toolMarkdownPath(slug), canonical: `${BASE_URL}/tools/${slug}`, etag: hit.etag });
     return true;
   };
 }

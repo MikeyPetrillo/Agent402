@@ -36,7 +36,7 @@ t node scripts/test-guide-tool-links.js
 t node scripts/test-crypto-history-stats-page.js
 # Buyer-question pages (no-signup payment, signed receipts, seller reliability, pay-per-crawl, model gateway, x402 vs MPP, SEC filings in Claude): 200, canonical, sitemap, llms.txt, short answer, catalog prices only, switch-true receipt copy, no market-price route (boots FREE_MODE)
 t node scripts/test-aeo-pages-2026-12.js
-# Machine catalogs in parts: /openapi.json?category= and ?tag= subsets, /tools/category/<category>.md within its size budget
+# Machine catalogs in parts: /openapi.json?category= and ?tag= subsets, /tools/<category>.md within its size budget
 t node scripts/test-agent-catalogs.js
 # Agent-readable pages: every live tool's markdown copy (/tools/<slug>.md, Accept: text/markdown) within its budget, catalog prices, Vary and private negotiated caching, retired 410, guides and docs copies (boots FREE_MODE)
 t node scripts/test-tool-markdown.js

@@ -36,9 +36,9 @@ export const markdownPathOf = (pagePath) => `${String(pagePath).replace(/\/$/, "
 export const markdownAlternate = (baseUrl, pagePath) => [{ type: "text/markdown", href: `${baseUrl}${markdownPathOf(pagePath)}` }];
 
 /** On the HTML answer: it varies on Accept, and names its markdown copy. */
-export function markHtmlWithMarkdown(res, pagePath) {
+export function markHtmlWithMarkdown(res, pagePath, mdPath = markdownPathOf(pagePath)) {
   res.vary("Accept");
-  res.append("Link", `<${markdownPathOf(pagePath)}>; rel="alternate"; type="text/markdown"`);
+  res.append("Link", `<${mdPath}>; rel="alternate"; type="text/markdown"`);
   return res;
 }
 
@@ -53,12 +53,12 @@ export const markdownEtag = (md) => `"md-${createHash("sha256").update(md).diges
  * URL, named as the copy's canonical in a Link header. `status`: 200, or a
  * 410 for a retired page.
  */
-export function sendMarkdown(req, res, md, { negotiated = false, pagePath = null, canonical = null, status = 200, etag = null } = {}) {
+export function sendMarkdown(req, res, md, { negotiated = false, pagePath = null, mdPath = null, canonical = null, status = 200, etag = null } = {}) {
   const tag = etag || markdownEtag(md);
   res.vary("Accept");
   if (negotiated) {
     res.set("Cache-Control", `private, max-age=${MARKDOWN_MAX_AGE}`);
-    if (pagePath) res.set("Content-Location", markdownPathOf(pagePath));
+    if (mdPath || pagePath) res.set("Content-Location", mdPath || markdownPathOf(pagePath));
   } else {
     res.set("Cache-Control", `public, max-age=${MARKDOWN_MAX_AGE}, stale-while-revalidate=${MARKDOWN_SWR}`);
   }

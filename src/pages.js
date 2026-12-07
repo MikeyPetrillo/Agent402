@@ -106,6 +106,12 @@ export const CATEGORIES = {
 };
 
 /** Flatten the catalog into renderable tool descriptors. */
+/** The path of a tool page's markdown copy: the page path plus .md, except
+ *  for a slug that is also a category key, whose /tools/<key>.md has always
+ *  been that category's markdown catalog (src/category-markdown.js): that
+ *  tool's copy is /tools/<slug>/index.md (every tool answers there too). */
+export const toolMarkdownPath = (slug) => (Object.hasOwn(CATEGORIES, slug) ? `/tools/${slug}/index.md` : `/tools/${slug}.md`);
+
 export function toolList(catalog) {
   return Object.entries(catalog).map(([route, def]) => {
     const [method, path] = route.split(" ");
@@ -935,7 +941,7 @@ ${TOOL_RUN_SCRIPT()}`;
     body,
     mpp,
     // The page's markdown copy (src/tool-markdown.js, src/markdown-negotiation.js).
-    alternates: [{ type: "text/markdown", href: `${canonical}.md` }],
+    alternates: [{ type: "text/markdown", href: `${baseUrl}${toolMarkdownPath(tool.slug)}` }],
   });
 }
 
@@ -1007,7 +1013,7 @@ ${ledgerFooterCompact()}`;
     extraCss: CAT_CSS,
     body,
     // The category's markdown catalog (src/category-markdown.js).
-    alternates: [{ type: "text/markdown", href: `${canonical}.md` }],
+    alternates: [{ type: "text/markdown", href: `${baseUrl}/tools/${catKey}.md` }],
   });
 }
 

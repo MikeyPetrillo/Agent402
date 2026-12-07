@@ -9697,19 +9697,18 @@ app.get("/tools", (req, res) => {
   markHtmlWithMarkdown(res, "/tools");
   htmlCache(res, 300, 900).send(ledgerCatalogPage(BASE_URL, CATALOG, SKILL_PACKS, { pay: typeof req.query.pay === "string" ? req.query.pay : undefined, phone: typeof req.query.phone === "string" ? req.query.phone : undefined }));
 });
-// One markdown catalog per category (/tools/category/<category>.md, served
-// beside the category page; the earlier /tools/<category>.md below): each tool's route,
+// One markdown catalog per category (/tools/<category>.md, also at
+// /tools/category/<category>.md beside the category page): each tool's route,
 // price, description and page, small enough to load whole. /tools.md is the
 // index of them. Registered before /tools/:slug so the .md name is never read
 // as a tool slug.
 app.get("/tools.md", (_req, res) => res.type("text/markdown").set("Cache-Control", "public, max-age=3600").send(categoriesMarkdownIndex(BASE_URL, CATALOG)));
-// /tools/<name>.md is a tool page's markdown copy (src/tool-markdown.js): a
-// live tool first, so a slug that is also a category key (time, llm,
-// research) reads its tool; then a category's catalog at the path it was
-// first published under; then a retired tool's 410.
+// /tools/<name>.md is a category's catalog as first published, else a tool
+// page's markdown copy (src/tool-markdown.js), a retired tool's 410 included.
+// A slug that is also a category key (time, llm, research) keeps the
+// category here; its tool's copy is /tools/<slug>/index.md (toolMarkdownPath).
 const serveToolMarkdown = toolMarkdownServer({ BASE_URL, CATALOG, POW_SLUGS, retiredPage });
 app.get(/^\/tools\/([a-z0-9-]+)\.md$/, (req, res) => {
-  if (serveToolMarkdown(req, res, req.params[0], { liveOnly: true })) return;
   const md = categoryMarkdown(BASE_URL, CATALOG, req.params[0]);
   if (!md && serveToolMarkdown(req, res, req.params[0])) return;
   // The 404 names no part of the request: a caller-chosen value is never echoed.

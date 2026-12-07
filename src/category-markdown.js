@@ -1,6 +1,5 @@
 // Markdown catalogs an agent can load whole: /tools.md lists the categories and
-// /tools/category/<category>.md (the category page's path plus .md, like
-// every page's markdown copy) lists that category's tools, one line each (route,
+// /tools/<category>.md lists that category's tools, one line each (route,
 // price, a one-sentence description, its page). The full machine surfaces
 // (/openapi.json, /api/pricing, /llms-full.txt) are too large for one context
 // window; these are the split. Prices come from the catalog entry itself, the
@@ -50,7 +49,7 @@ ${lines.join("\n")}
 
 export function categoriesMarkdownIndex(baseUrl, catalog) {
   const all = toolList(catalog);
-  const rows = usedCategories(catalog).map((k) => `- [${mdText(CATEGORIES[k].label)}](${baseUrl}/tools/category/${k}.md): ${all.filter((t) => t.category === k).length} tools`);
+  const rows = usedCategories(catalog).map((k) => `- [${mdText(CATEGORIES[k].label)}](${baseUrl}/tools/${k}.md): ${all.filter((t) => t.category === k).length} tools`);
   return `# Agent402 tool catalog, by category
 
 One markdown file per category, each small enough to load whole. Every route and price: ${baseUrl}/api/pricing ; input schemas per category: ${baseUrl}/openapi.json?category=<key>

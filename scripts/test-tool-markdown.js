@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Agent-readable pages: the markdown copy of a tool page, the catalog, a
 // category, a guide and a doc (src/tool-markdown.js, src/markdown-negotiation.js).
-//   - every live tool answers /tools/<slug>.md: 200 text/markdown within
+//   - every live tool answers its copy (/tools/<slug>.md, toolMarkdownPath): 200 text/markdown within
 //     TOOL_MD_BUDGET_BYTES, with its name, route, the catalog price (the one
 //     /api/pricing lists, never typed), its input fields, the published
 //     example request and a link to its OpenAPI operation
@@ -12,7 +12,9 @@
 //   - an ETag answers a repeat read 304
 //   - a retired tool answers 410 on the page, on the .md path and by Accept,
 //     with its retirement headers; an unknown slug is a 404 that echoes nothing
-//   - no live slug is a category key (the two share /tools/<name>.md)
+//   - a slug that is also a category key (time, llm, research): /tools/<slug>.md
+//     still returns the category list; the tool's copy is /tools/<slug>/index.md,
+//     which its page's alternate, Link header and negotiation name
 //   - /tools, the category pages, every guide and every doc negotiate the same way
 //   - /llms.txt and /llms-full.txt name the copies
 // Boots FREE_MODE on port 0.
@@ -23,7 +25,7 @@ import { readdirSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import { TOOL_MD_BUDGET_BYTES } from "../src/tool-markdown.js";
 import { RETIRED_TOOLS } from "../src/retired-tools.js";
-import { CATEGORIES, displayPrice } from "../src/pages.js";
+import { CATEGORIES, displayPrice, toolMarkdownPath } from "../src/pages.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -50,7 +52,7 @@ try {
   const bad = { status: [], size: [], name: [], route: [], price: [], example: [], openapi: [] };
   let largest = 0, largestSlug = "";
   for (const row of rows) {
-    const r = await get(`/tools/${row.slug}.md`);
+    const r = await get(toolMarkdownPath(row.slug));
     const t = await r.text();
     if (r.status !== 200 || !isMd(r)) { bad.status.push(`${row.slug} ${r.status}`); continue; }
     const bytes = Buffer.byteLength(t);
@@ -126,20 +128,34 @@ try {
   }
 
   // --- the shared .md namespace -----------------------------------------------------
-  // A slug that is also a category key: /tools/<slug>.md is the tool's copy
-  // (the page path plus .md), and the category's catalog is at its own page's path.
+  // A slug that is also a category key: /tools/<slug>.md keeps answering the
+  // category's catalog exactly as first published; the tool's copy is
+  // /tools/<slug>/index.md, which its page names and negotiation reports.
   {
     const clash = rows.filter((x) => Object.hasOwn(CATEGORIES, x.slug));
-    ok(clash.length > 0, `some slugs are category keys too (${clash.map((x) => x.slug).join(", ")})`);
+    ok(clash.length >= 3 && ["time", "llm", "research"].every((k) => clash.some((x) => x.slug === k)), `the slugs that are category keys (${clash.map((x) => x.slug).join(", ")})`);
     const wrong = [];
     for (const x of clash) {
-      const t = await (await get(`/tools/${x.slug}.md`)).text();
-      const c = await get(`/tools/category/${x.slug}.md`);
-      const ct = await c.text();
-      if (!t.includes(`\`${x.method} ${x.path}\``) || !t.includes(`openapi.json?tool=${x.slug}`)) wrong.push(`${x.slug} tool`);
-      if (c.status === 200 && !ct.includes("openapi.json?category=")) wrong.push(`${x.slug} category`);
+      const legacy = await get(`/tools/${x.slug}.md`);
+      const lt = await legacy.text();
+      const alias = await (await get(`/tools/category/${x.slug}.md`)).text();
+      if (legacy.status !== 200 || !lt.includes(`openapi.json?category=${x.slug}`) || lt !== alias || lt.includes(`openapi.json?tool=${x.slug}`)) wrong.push(`${x.slug}: /tools/${x.slug}.md is not the category list`);
+      const path = toolMarkdownPath(x.slug);
+      if (path !== `/tools/${x.slug}/index.md`) wrong.push(`${x.slug}: path ${path}`);
+      const copy = await get(path);
+      const ct = await copy.text();
+      if (copy.status !== 200 || !isMd(copy) || !ct.includes(`\`${x.method} ${x.path}\``) || !ct.includes(`openapi.json?tool=${x.slug}`)) wrong.push(`${x.slug}: ${path} is not the tool copy`);
+      const h = await get(`/tools/${x.slug}`, BROWSER);
+      const ht = await h.text();
+      if (!ht.includes(`<link rel="alternate" type="text/markdown" href="${SITE}${path}">`) || !(h.headers.get("link") || "").includes(`<${path}>; rel="alternate"; type="text/markdown"`) || ht.includes(`href="${SITE}/tools/${x.slug}.md"`)) wrong.push(`${x.slug}: page alternate`);
+      const n = await get(`/tools/${x.slug}`, MD);
+      if (!isMd(n) || (await n.text()) !== ct || n.headers.get("content-location") !== path) wrong.push(`${x.slug}: negotiated`);
     }
-    ok(wrong.length === 0, `each one's .md path is its tool's copy, and its category is at /tools/category/<key>.md (${wrong.join(", ") || "all"})`);
+    ok(wrong.length === 0, `each collision path still returns the category list, and the tool's page, Link header and negotiation name /tools/<slug>/index.md, which returns the tool copy (${wrong.join("; ") || "all"})`);
+    const plain = rows.find((x) => !Object.hasOwn(CATEGORIES, x.slug));
+    ok((await (await get(`/tools/${plain.slug}/index.md`)).text()) === (await (await get(`/tools/${plain.slug}.md`)).text()), "every tool answers at /tools/<slug>/index.md too");
+    const u = await get("/tools/zz-script-alert-1/index.md");
+    ok(u.status === 404 && !(await u.text()).includes("zz-script"), "an unknown index.md is a 404 that echoes nothing");
   }
 
   // --- the catalog and the categories -------------------------------------------------
@@ -151,13 +167,13 @@ try {
     const h = await get("/tools", BROWSER);
     ok(isHtml(h) && varies(h) && (await h.text()).includes(`<link rel="alternate" type="text/markdown" href="${SITE}/tools.md">`), "/tools in a browser names it");
     const cat = rows[0].category;
+    const cft = await (await get(`/tools/${cat}.md`)).text();
     const cf = await get(`/tools/category/${cat}.md`);
-    const cft = await cf.text();
-    ok(cf.status === 200 && isMd(cf) && /public/.test(cf.headers.get("cache-control") || "") && idxText.includes(`(${SITE}/tools/category/${cat}.md)`), `a category's catalog is at /tools/category/<key>.md, linked from /tools.md (${cat})`);
+    ok(cf.status === 200 && isMd(cf) && (await cf.text()) === cft && idxText.includes(`(${SITE}/tools/${cat}.md)`), `/tools.md still links /tools/<key>.md, and /tools/category/<key>.md is the same catalog (${cat})`);
     const c = await get(`/tools/category/${cat}`, MD);
-    ok(c.status === 200 && isMd(c) && (await c.text()) === cft && c.headers.get("content-location") === `/tools/category/${cat}.md`, "a category page asked for markdown answers it");
+    ok(c.status === 200 && isMd(c) && (await c.text()) === cft && c.headers.get("content-location") === `/tools/${cat}.md`, "a category page asked for markdown answers it");
     const ch = await get(`/tools/category/${cat}`, BROWSER);
-    ok(isHtml(ch) && varies(ch) && (await ch.text()).includes(`<link rel="alternate" type="text/markdown" href="${SITE}/tools/category/${cat}.md">`), "and in a browser names it");
+    ok(isHtml(ch) && varies(ch) && (await ch.text()).includes(`<link rel="alternate" type="text/markdown" href="${SITE}/tools/${cat}.md">`), "and in a browser names it");
     const hostile = await get("/tools/category/zz-script-alert-1.md");
     ok(hostile.status === 404 && !(await hostile.text()).includes("zz-script"), "an unknown category catalog is a 404 that echoes nothing");
   }
