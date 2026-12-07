@@ -90,7 +90,7 @@ const ENTRIES = [
       "Tools: `decide-execute` publishes a starting input, a two-step plan of our own tools, and its list price rises to that input's quote; a paid decision whose credit covers its run is still quoted at the floor.",
       "Gateway: The image routes (`v1-images`, `v1-images-fast`, `v1-images-pro` and `v1-images-edit`) name the model that drew each picture in `servedBy` and set `failover` to true when a failover link drew it.",
       "Packages: agent402-mcp 0.21.2 refuses a call missing a field its tool requires before anything is paid, naming the missing fields, so nothing is signed, sent or held against the session budget.",
-      "Packages: agent402-mcp 0.21.2 `server.describe` and `payment.info` name the package version, each spending cap with where its value came from, and the folder media answers are written to with why it was chosen.",
+      "Packages: agent402-mcp 0.21.2 `server.describe` and `payment.info` name the package version, each spending cap with where its value came from, and the folder media answers are written to with why it was chosen, without making that folder; agent402 in the OS temp folder is used only when it is this user's own private folder, and otherwise a new private folder is made beside it.",
       "Packages: The repository's own `.mcp.json` names its server `agent402-dev`, with low spending caps, so in a clone it runs beside a user's own `agent402` server instead of in its place; CONTRIBUTING.md gives its Windows form.",
       "Site: /status shows a Lightning row while the Lightning rail is on, and rows for the MPP wire on Base and on Celo and for MPP sessions while each is offered, each proven by the paid canary.",
     ],

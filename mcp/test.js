@@ -547,6 +547,103 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
     check(c.dir === join(root, "own") && c.source === "AGENT402_OUTPUT_DIR", "AGENT402_OUTPUT_DIR wins, named as the reason");
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
+// A media folder another local user could have made first, or can write, is
+// never used: agent402 in a shared temp folder is judged by owner, kind and
+// mode, and a new private folder (agent402-<random>, 0700) is made beside it.
+// The read-only report (plannedOutputDir) writes nothing.
+{
+  const { chooseOutputDir, plannedOutputDir, writableOutputDir, folderProblem, saveMedia } = await import("./media-output.js");
+  const { mkdtempSync, mkdirSync, chmodSync, rmSync, symlinkSync, statSync, existsSync, readdirSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const check = (c, m) => { if (!c) fail(m); console.log(`${m} ✓`); };
+  const posix = process.platform !== "win32";
+  const root = mkdtempSync(join(tmpdir(), "agent402-mcp-shared-"));
+  try {
+    const bare = join(root, "bare"); mkdirSync(bare);
+    const fresh = (name) => { const t = join(root, name); mkdirSync(t); return t; };
+    // Control: a temp folder with no agent402 in it gets agent402, made 0700.
+    let tmp = fresh("t-new");
+    let c = chooseOutputDir({ env: {}, home: bare, tmp });
+    check(c.dir === join(tmp, "agent402") && c.source === "temp" && (!posix || (statSync(c.dir).mode & 0o777) === 0o700), `control: a new temp media folder is agent402, private (${c.reason})`);
+    check(chooseOutputDir({ env: {}, home: bare, tmp }).dir === c.dir, "control: our own agent402 folder is chosen again on the next run");
+    if (posix) {
+      for (const [label, plant] of [
+        ["mode 0777", (d) => { mkdirSync(d); chmodSync(d, 0o777); }],
+        ["mode 0775 (group write)", (d) => { mkdirSync(d); chmodSync(d, 0o775); }],
+        ["a symbolic link to a folder", (d) => { const real = join(root, `real-${Math.random().toString(36).slice(2)}`); mkdirSync(real, { mode: 0o700 }); symlinkSync(real, d); }],
+      ]) {
+        tmp = fresh(`t-${label.replace(/[^a-z0-9]+/gi, "-")}`);
+        const planted = join(tmp, "agent402"); plant(planted);
+        const plan = plannedOutputDir({ env: {}, home: bare, tmp });
+        check(plan.dir === null && plan.source === "temp" && /not a private folder of this user/.test(plan.reason) && /will be made/.test(plan.reason) && readdirSync(tmp).length === 1, `${label}: the read-only report names the shared folder as refused and makes nothing (${plan.reason})`);
+        c = chooseOutputDir({ env: {}, home: bare, tmp });
+        check(c.dir && c.dir !== planted && c.dir.startsWith(join(tmp, "agent402-")) && c.source === "temp" && !folderProblem(c.dir, { strict: true }) && (statSync(c.dir).mode & 0o777) === 0o700 && /not a private folder of this user/.test(c.reason) && /a new private folder was made/.test(c.reason), `${label}: a pre-made agent402 in the temp folder is not used; a new private folder is (${c.reason})`);
+        if (label === "mode 0777") check(writableOutputDir([planted]) === null, `${label}: writableOutputDir refuses a folder every user can write`);
+        const f = saveMedia(Buffer.from("x"), { dir: c.dir, slug: "s", contentType: "image/png" });
+        check(f.path.startsWith(c.dir), `${label}: the answer is saved in the private folder`);
+      }
+      // A user's own Downloads/agent402 (made by us 0700, or kept 0755) is chosen;
+      // one every user can write is not.
+      const home = fresh("home"); mkdirSync(join(home, "Downloads"));
+      tmp = fresh("t-dl");
+      c = chooseOutputDir({ env: {}, home, tmp });
+      check(c.dir === join(home, "Downloads", "agent402") && c.source === "downloads" && (statSync(c.dir).mode & 0o777) === 0o700, `control: ~/Downloads/agent402 is made 0700 and chosen (${c.reason})`);
+      chmodSync(c.dir, 0o755);
+      check(chooseOutputDir({ env: {}, home, tmp }).source === "downloads", "control: the user's own ~/Downloads/agent402 at 0755 is still chosen");
+      chmodSync(c.dir, 0o777);
+      c = chooseOutputDir({ env: {}, home, tmp });
+      check(c.source === "temp" && /every user can write to it/.test(c.reason), `~/Downloads/agent402 that every user can write is not used (${c.reason})`);
+      // AGENT402_OUTPUT_DIR is the user's own choice and is used as set (mcp/README.md).
+      const team = fresh("team"); chmodSync(team, 0o775);
+      c = chooseOutputDir({ env: { AGENT402_OUTPUT_DIR: team }, home, tmp });
+      check(c.dir === team && c.source === "AGENT402_OUTPUT_DIR", "AGENT402_OUTPUT_DIR is used as set, a group-writable folder included");
+      // The read-only report never makes a folder.
+      const home2 = fresh("home2"); mkdirSync(join(home2, "Downloads"));
+      const tmp2 = fresh("t-plan");
+      const plan = plannedOutputDir({ env: {}, home: home2, tmp: tmp2 });
+      check(plan.dir === join(home2, "Downloads", "agent402") && plan.source === "downloads" && !existsSync(plan.dir) && readdirSync(tmp2).length === 0, `the read-only report names ~/Downloads/agent402 without making it (${plan.reason})`);
+      const own = join(fresh("own-parent"), "deep", "out");
+      const p2 = plannedOutputDir({ env: { AGENT402_OUTPUT_DIR: own }, home: home2, tmp: tmp2 });
+      check(p2.dir === own && !existsSync(join(own, "..")), "the read-only report names AGENT402_OUTPUT_DIR without making it");
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+// server.describe and payment.info are read-only: with a HOME that has a
+// Downloads folder they name ~/Downloads/agent402 without making it; the
+// first media answer saved makes it.
+{
+  const { createServer } = await import("node:http");
+  const { mkdtempSync, mkdirSync, rmSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const check = (c, m) => { if (!c) fail(m); console.log(`${m} ✓`); };
+  const CREDITS = `a402_${"m".repeat(40)}`;
+  const IMG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(9000, 7)]).toString("base64");
+  const stub = createServer((req, res) => {
+    req.resume();
+    const u = new URL(req.url, "http://stub");
+    const send = (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+    if (u.pathname === "/api/pricing") return send(200, { endpoints: [{ slug: "img-probe", method: "POST", path: "/v1/img-probe", price: "$0.001", description: "image", category: "llm", computePayable: false }] });
+    if (u.pathname === "/openapi.json") return send(200, { paths: { "/v1/img-probe": { post: { requestBody: { content: { "application/json": { schema: { type: "object", properties: { prompt: { type: "string" } }, required: ["prompt"] } } } } } } } });
+    if (u.pathname === "/api/skill-packs.json") return send(200, { packs: [] });
+    if (req.headers.authorization === `Bearer ${CREDITS}`) return send(200, { created: 1, data: [{ b64_json: IMG, media_type: "image/png" }] });
+    return send(404, {});
+  });
+  await new Promise((r) => stub.listen(0, "127.0.0.1", r));
+  const home = mkdtempSync(join(tmpdir(), "agent402-mcp-ro-home-")); mkdirSync(join(home, "Downloads"));
+  const folder = join(home, "Downloads", "agent402");
+  const env = { ...process.env, HOME: home, USERPROFILE: home, AGENT402_URL: `http://127.0.0.1:${stub.address().port}`, AGENT402_CREDITS_KEY: CREDITS };
+  for (const k of ["AGENT_KEY", "SOLANA_AGENT_KEY", "AGENT402_OUTPUT_DIR", "AGENT402_MEDIA_INLINE", "AGENT402_TOOLS"]) delete env[k];
+  const c = new Client({ name: "agent402-mcp-media-ro-test", version: "0.0.0" });
+  try {
+    await c.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "mcp", "index.js")], env, stderr: "ignore" }));
+    const d = JSON.parse(text(await c.callTool({ name: "server.describe", arguments: {} })));
+    const info = JSON.parse(text(await c.callTool({ name: "payment.info", arguments: {} })));
+    check(d.mediaFolder?.folder === folder && d.mediaFolder.mode === "files" && d.mediaFolder.source === "downloads" && JSON.stringify(info.mediaFolder) === JSON.stringify(d.mediaFolder) && !existsSync(folder), `server.describe and payment.info name ${folder} and do not make it (${JSON.stringify(d.mediaFolder)})`);
+    const img = await c.callTool({ name: "catalog.call", arguments: { slug: "img-probe", params: { prompt: "a fox" } } });
+    const saved = JSON.parse(img.content.find((b) => b.type === "text").text).data?.[0]?.b64_json?.savedTo;
+    check(!img.isError && typeof saved === "string" && saved.startsWith(folder) && existsSync(saved), `control: a saved media answer makes the folder (${saved})`);
+  } finally { await c.close().catch(() => {}); stub.close(); rmSync(home, { recursive: true, force: true }); }
+}
 
 // 0e) No configured secret ever leaves the process in text. Recognizable fake
 // keys (malformed, so parsers fail on them, and valid, so a seller echo is

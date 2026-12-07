@@ -34,7 +34,9 @@ Packages:
   held against the session budget.
 - agent402-mcp 0.21.2 `server.describe` and `payment.info` name the package
   version, each spending cap with where its value came from, and the folder
-  media answers are written to with why it was chosen.
+  media answers are written to with why it was chosen, without making that
+  folder; agent402 in the OS temp folder is used only when it is this user's
+  own private folder, and otherwise a new private folder is made beside it.
 - The repository's own `.mcp.json` names its server `agent402-dev`, with low
   spending caps, so in a clone it runs beside a user's own `agent402` server
   instead of in its place; CONTRIBUTING.md gives its Windows form.
