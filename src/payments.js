@@ -1183,6 +1183,20 @@ function withoutPropertyDescriptions(schema) {
   }
   return out;
 }
+/** A discovery block without the optional inputs its tool names in
+ *  `listingOmitsInputs`: options the 402 has no room for (the image tiers'
+ *  failover and format), kept in /openapi.json, the MCP listings and the tool
+ *  page, which read the tool's full inputSchema. A required input is never
+ *  left out, and a name the schema does not carry changes nothing. */
+export function withoutListingOmittedInputs(discovery, omit) {
+  const props = discovery?.inputSchema?.properties;
+  if (!Array.isArray(omit) || !omit.length || !props || typeof props !== "object") return discovery;
+  const required = new Set(Array.isArray(discovery.inputSchema.required) ? discovery.inputSchema.required : []);
+  const drop = omit.filter((k) => typeof k === "string" && !required.has(k) && Object.hasOwn(props, k));
+  if (!drop.length) return discovery;
+  const kept = Object.fromEntries(Object.entries(props).filter(([k]) => !drop.includes(k)));
+  return { ...discovery, inputSchema: { ...discovery.inputSchema, properties: kept } };
+}
 /** Fit one route's discovery block and listing description into the budget.
  *  `declare` turns a slim discovery block into the extension the 402 carries. */
 /** `keepListing`: the route's description and sample output are part of what it
@@ -3327,7 +3341,8 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     Object.entries(catalog).map(([route, item]) => {
       const ext = {};
       const path = route.slice(route.indexOf(" ") + 1);
-      const { keepListing, descriptionFirst, ...discovery } = item.discovery || {};
+      const { keepListing, descriptionFirst, listingOmitsInputs, ...listed } = item.discovery || {};
+      const discovery = withoutListingOmittedInputs(listed, listingOmitsInputs);
       const slimmed = item.bazaar !== false && item.discovery ? slimDiscovery(discovery, path, item) : null;
       const listingText = capDesc(BAZAAR_DESCRIPTIONS[item.slug] || item.description);
       const fitOpts = { keepListing: keepListing === true, descriptionFirst: descriptionFirst === true };
