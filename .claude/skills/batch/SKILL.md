@@ -1,6 +1,6 @@
 ---
 name: batch
-description: Run an Agent402 batch end to end - one worktree per independent piece, briefed agents, one merge onto the dev branch, the reviewer gate (money-security, copy-rules, perf-ops, batch-reviewer), the full suite mirroring every CI lane, a draft PR merged only by merge-on-green, production verification, and a findings log. Use when the user says /batch, "start a batch", "batch these", or asks to fan work out across agents and ship it as one PR.
+description: Run an Agent402 batch end to end - one worktree per independent piece, briefed agents, one merge onto the dev branch, the reviewer gate (money-security, copy-rules, perf-ops, batch-reviewer, tripwire), the full suite mirroring every CI lane, a draft PR merged only by merge-on-green, production verification, and a findings log. Use when the user says /batch, "start a batch", "batch these", or asks to fan work out across agents and ship it as one PR.
 argument-hint: "<batch name> <work items>"
 ---
 
@@ -87,7 +87,9 @@ On the merged diff (`git diff main...HEAD`), in parallel, each in its own fresh 
 - `money-security-reviewer` (money paths, security, 8/10-confidence findings),
 - `copy-rules-reviewer` (claims against code, repo rules),
 - `perf-ops-reviewer` (hot paths against main, alarms, rollback),
-- `batch-reviewer` (merge integrity, whole-diff correctness).
+- `batch-reviewer` (merge integrity, whole-diff correctness),
+- `tripwire-reviewer` (proven exploits only, walked class by class over every changed file; its
+  summary block names the head it read, and any finding in it is fixed before the PR is merged).
 
 Alongside them:
 - The full suite mirroring every `deploy.yml` lane, job by job and shard by shard:
