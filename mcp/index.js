@@ -49,8 +49,8 @@ import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
 import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
-import { missingRequired, inputAliasesOf, inputSchemaOf } from "./required-fields.js";
-import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
+import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf } from "./required-fields.js";
+import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, FOLDER_CHANGED, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
 // through 2025-11-25 revisions it did under SDK v1, and the SDK lifts every
@@ -378,6 +378,9 @@ async function loadCatalog() {
   ]);
   if (!Array.isArray(pricing?.endpoints)) throw new Error(`catalog load failed: ${BASE}/api/pricing carried no endpoints list`);
   skillPacks = Array.isArray(packs?.packs) ? packs.packs : [];
+  // The pre-payment required-field check runs only against a document that
+  // publishes every accepted other name (./required-fields.js).
+  const checkRequired = requiredCheckOf(openapi);
   for (const e of pricing.endpoints) {
     const slug = e.slug ?? e.docs?.split("/tools/").pop();
     if (!slug) continue;
@@ -398,6 +401,7 @@ async function loadCatalog() {
       inputSchema,
       // The other names the service fills a required field from (./required-fields.js).
       inputAliases: inputAliasesOf(op),
+      checkRequired,
     });
   }
   return pricing;
@@ -940,12 +944,21 @@ function mediaOutputReport() {
   const c = mediaChoice ?? plannedOutputDir();
   return { mode: c.source === "none" ? "inline" : "files", folder: c.dir, source: c.source, reason: c.reason };
 }
-/** Save `buf` for `tool`, or null when inline is asked for or no folder can be written. */
+/** Save `buf` for `tool`, or null when inline is asked for or no folder can be written.
+ *  The folder is judged again before each write (saveMedia's `check`); one
+ *  that no longer passes is chosen again, once, before the answer goes inline. */
 function trySave(tool, buf, { field = "", contentType } = {}) {
   if (MEDIA_INLINE) return null;
-  const dir = mediaFolder();
-  if (!dir) return null;
-  try { return saveMedia(buf, { dir, slug: tool.slug, field, contentType }); } catch (e) { log(`could not write a media answer to ${dir}: ${e.message}`); return null; }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const dir = mediaFolder();
+    if (!dir) return null;
+    try { return saveMedia(buf, { dir, slug: tool.slug, field, contentType, check: mediaChoice.check }); } catch (e) {
+      log(`could not write a media answer to ${dir}: ${e.message}`);
+      if (e?.code !== FOLDER_CHANGED) return null;
+      mediaChoice = undefined;
+    }
+  }
+  return null;
 }
 /** The tool result for a bytes answer: a file, or inline when asked (or unwritable). */
 function bytesResult(tool, buf, contentType) {

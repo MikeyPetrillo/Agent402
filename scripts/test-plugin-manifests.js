@@ -66,10 +66,23 @@ for (const entry of market.plugins ?? []) {
   ok(e.command === "npx" && JSON.stringify(e.args) === JSON.stringify(["-y", `agent402-mcp@${mcpVersion}`]), `agent402-dev runs agent402-mcp@${mcpVersion} (${JSON.stringify(e.args)})`);
   const perCall = Number(e.env?.AGENT402_MAX_PER_CALL), budget = Number(e.env?.AGENT402_BUDGET);
   ok(perCall > 0 && perCall <= 0.1 && budget > 0 && budget <= 1, `agent402-dev sets conservative caps (AGENT402_MAX_PER_CALL ${e.env?.AGENT402_MAX_PER_CALL}, AGENT402_BUDGET ${e.env?.AGENT402_BUDGET})`);
+  // Codex reads a manifest path only when it starts with ./ (relative to the
+  // plugin root, no ..), keeps only plugin.json inside .codex-plugin/ with
+  // every resource it names at the plugin root, and with no path falls back
+  // to the root .mcp.json, which here is the contributors' entry.
   const codexPath = read(".codex-plugin/plugin.json").mcpServers;
-  ok(typeof codexPath === "string" && codexPath.replace(/^\.\//, "") !== ".mcp.json", `the Codex plugin reads its own MCP config, not the contributors' .mcp.json (${codexPath})`);
-  const codex = read(String(codexPath).replace(/^\.\//, "")).mcpServers || {};
-  ok(codex.agent402?.command === "npx" && JSON.stringify(codex.agent402?.args) === JSON.stringify(["-y", `agent402-mcp@${mcpVersion}`]) && !codex.agent402?.env, "the Codex plugin's config keeps the agent402 entry users install, with no contributors' caps");
+  const codexRel = typeof codexPath === "string" && codexPath.startsWith("./") ? codexPath.slice(2) : null;
+  ok(!!codexRel && !codexRel.split("/").includes("..") && codexRel !== ".mcp.json", `the Codex plugin names its own MCP config, not the contributors' .mcp.json (${codexPath})`);
+  ok(!!codexRel && !codexRel.startsWith(".codex-plugin/"), `the Codex plugin's MCP config sits at the plugin root, outside .codex-plugin/ (${codexPath})`);
+  const codexDir = execFileSync("git", ["ls-files", "--", ".codex-plugin"], { encoding: "utf8", cwd: new URL("..", import.meta.url) }).split("\n").filter(Boolean);
+  ok(codexDir.join() === ".codex-plugin/plugin.json", `.codex-plugin/ holds only plugin.json (${codexDir.join(", ")})`);
+  const codexDoc = codexRel ? read(codexRel) : {};
+  const codex = codexDoc.mcpServers || {};
+  ok(Object.keys(codex).join() === "agent402" && codex.agent402?.command === "npx" && JSON.stringify(codex.agent402?.args) === JSON.stringify(["-y", `agent402-mcp@${mcpVersion}`]) && !codex.agent402?.env, `the Codex plugin's config registers only the agent402 entry users install, with no contributors' caps (${Object.keys(codex).join(", ")})`);
+  // The portable MCP format (agent-plugins.org mcp schema) names each
+  // server's transport, and takes no other keys.
+  const allowed = new Set(["type", "command", "args", "env"]);
+  ok(codex.agent402?.type === "stdio" && Object.keys(codex.agent402 || {}).every((k) => allowed.has(k)) && Object.keys(codexDoc).every((k) => k === "$schema" || k === "mcpServers"), `the Codex plugin's config is in the portable MCP format (${JSON.stringify(codex.agent402)})`);
   const contributing = readFileSync(new URL("../CONTRIBUTING.md", import.meta.url), "utf8");
   ok(contributing.includes('"agent402-dev"') && /"command": "cmd",\s*"args": \["\/c", "npx", "-y", "agent402-mcp@/.test(contributing), "CONTRIBUTING.md gives the agent402-dev entry's Windows form (cmd /c npx)");
 }

@@ -125,7 +125,13 @@ for any. Since 0.21.2 `payment.info` and `server.describe` also name the
 package version, each cap's value with where it came from (its environment
 variable or the package default) and the media folder in use with why it was
 chosen, and a call missing a field its tool's inputSchema requires is refused
-before anything is signed, sent or held. With no wallet key and no credits key,
+before anything is signed, sent or held. A field counts as sent under any
+other name the server accepts for it (`x-agent402-input-aliases` on the
+tool's `/openapi.json` operation) and, in a POST body, inside a `params`,
+`input` or `args` object, as the server reads it. The check runs only
+against a server whose `/openapi.json` carries the top-level mark
+`x-agent402-input-aliases-version`; against one without it (an older
+self-hosted server) every call is sent and the server answers. With no wallet key and no credits key,
 the server runs in proof-of-work mode (pure-CPU tools stay free). Use dedicated
 low-value wallets for `AGENT_KEY` / `SOLANA_AGENT_KEY`, funded only with what
 you intend to spend. Most tools cost $0.001 to $0.02. The routing tiers top out

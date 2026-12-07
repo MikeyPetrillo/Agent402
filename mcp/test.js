@@ -445,6 +445,8 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
   const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
   const CREDITS = `a402_${"r".repeat(40)}`;
   const hits = { route: [], sigs: 0, bearer: 0, pow: 0 };
+  // An older server publishes no x-agent402-input-aliases-version mark.
+  let legacyDoc = false;
   // A PNG-headed body long enough (over 8 KB as base64) to be written to a file.
   const IMG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(9000, 7)]).toString("base64");
   const stub = createServer((req, res) => {
@@ -456,7 +458,7 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
       { slug: "weather-current", method: "GET", path: "/api/weather-current", price: "$0.001", description: "weather", category: "util", computePayable: true },
       { slug: "img-probe", method: "POST", path: "/v1/img-probe", price: "$0.001", description: "image", category: "llm", computePayable: false },
     ] });
-    if (u.pathname === "/openapi.json") return send(200, { paths: {
+    if (u.pathname === "/openapi.json") return send(200, { ...(legacyDoc ? {} : { "x-agent402-input-aliases-version": 1 }), paths: {
       "/api/addr-probe": { get: { parameters: [{ name: "address", in: "query", required: true, schema: { type: "string" } }, { name: "chain", in: "query", schema: { type: "string" } }], "x-agent402-input-aliases": { address: ["wallet"] } } },
       "/api/weather-current": { get: { parameters: [{ name: "lat", in: "query", required: true, schema: { type: "number" } }, { name: "lon", in: "query", required: true, schema: { type: "number" } }] } },
       "/v1/img-probe": { post: { requestBody: { content: { "application/json": { schema: { type: "object", properties: { prompt: { type: "string" } }, required: ["prompt"] } } } } } },
@@ -522,7 +524,32 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
           const img = await c.callTool({ name: "catalog.call", arguments: { slug: "img-probe", params: { prompt: "a fox" } } });
           const first = JSON.parse(img.content.find((b) => b.type === "text").text);
           check(!img.isError && first.servedBy === "m/second" && first.failover === true && typeof first.data?.[0]?.b64_json?.savedTo === "string" && img.structuredContent?.result?.servedBy === "m/second", `${mode}: an image answer saved to a file keeps servedBy and failover in the text the agent sees (${JSON.stringify(first).slice(0, 200)})`);
+          // The service reads fields wrapped in params, input or args on a
+          // POST (src/handler-input.js): catalog.call { slug, input: {...} }
+          // and a params object that wraps them again are sent and paid.
+          const n = paid();
+          const wrapped = await c.callTool({ name: "catalog.call", arguments: { slug: "img-probe", input: { prompt: "a fox" } } });
+          check(!wrapped.isError && paid() === n + 1, `${mode}: a POST field wrapped in input beside the slug is not refused (${text(wrapped).slice(0, 160)})`);
+          const twice = await c.callTool({ name: "catalog.call", arguments: { slug: "img-probe", params: { args: { prompt: "a fox" } } } });
+          check(!twice.isError && paid() === n + 2, `${mode}: a POST field wrapped in args inside params is not refused (${text(twice).slice(0, 160)})`);
+          const hollow = await c.callTool({ name: "catalog.call", arguments: { slug: "img-probe", input: { size: "1x1" } } });
+          check(hollow.isError && /requires "prompt"/.test(text(hollow)) && paid() === n + 2, `${mode}: a wrapper without the required field is still refused (${text(hollow).slice(0, 160)})`);
         }
+      } finally { await c.close().catch(() => {}); }
+    }
+    // Against a server whose /openapi.json carries no
+    // x-agent402-input-aliases-version mark, the package cannot see every name
+    // the server accepts, so it checks nothing and the server answers.
+    legacyDoc = true;
+    {
+      const c = new Client({ name: "agent402-mcp-required-legacy", version: "0.0.0" });
+      await c.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "mcp", "index.js")], env: base, stderr: "ignore" }));
+      try {
+        hits.route.length = 0;
+        const viaOther = await c.callTool({ name: "catalog.call", arguments: { slug: "addr-probe", params: { someOtherName: "0xabc" } } });
+        check(!viaOther.isError && hits.route.includes("/api/addr-probe"), `older server: a call naming a field the package cannot see is sent (${text(viaOther).slice(0, 160)})`);
+        const empty = await c.callTool({ name: "weather.current", arguments: {} });
+        check(!/Refused without paying/.test(text(empty)) && hits.route.includes("/api/weather-current"), `older server: no call is refused before the server answers (${text(empty).slice(0, 160)})`);
       } finally { await c.close().catch(() => {}); }
     }
   } finally {
@@ -649,6 +676,70 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
     const saved = JSON.parse(img.content.find((b) => b.type === "text").text).data?.[0]?.b64_json?.savedTo;
     check(!img.isError && typeof saved === "string" && saved.startsWith(folder) && existsSync(saved), `control: a saved media answer makes the folder (${saved})`);
   } finally { await c.close().catch(() => {}); stub.close(); rmSync(home, { recursive: true, force: true }); }
+}
+// The media folder is judged again before every write: an agent402 temp
+// folder removed after it was chosen and replaced by a symbolic link (a
+// shared /tmp and a temp cleaner) is never written through; a new private
+// folder is chosen instead. A filesystem root as the folder is inside itself.
+if (process.platform !== "win32") {
+  const { createServer } = await import("node:http");
+  const { mkdtempSync, mkdirSync, rmSync, existsSync, readdirSync, symlinkSync, statSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { saveMedia, landsInside, chooseOutputDir, FOLDER_CHANGED } = await import("./media-output.js");
+  const check = (c, m) => { if (!c) fail(m); console.log(`${m} ✓`); };
+  const root = mkdtempSync(join(tmpdir(), "agent402-mcp-recheck-"));
+  // Unit: the reading the folder was chosen by is applied again at the write.
+  {
+    const tmp = join(root, "unit-tmp"); mkdirSync(tmp);
+    const bare = join(root, "unit-home"); mkdirSync(bare);
+    const c = chooseOutputDir({ env: {}, home: bare, tmp });
+    check(c.source === "temp" && c.check?.strict === true, `the temp folder carries the strict reading it was chosen by (${JSON.stringify(c.check)})`);
+    const other = join(root, "unit-other"); mkdirSync(other, { mode: 0o700 });
+    rmSync(c.dir, { recursive: true }); symlinkSync(other, c.dir);
+    let err = null;
+    try { saveMedia(Buffer.from("x"), { dir: c.dir, slug: "s", contentType: "image/png", check: c.check }); } catch (e) { err = e; }
+    check(err?.code === FOLDER_CHANGED && /symbolic link/.test(err.message) && readdirSync(other).length === 0, `a replaced folder is refused at the write (${err?.message})`);
+    const ctl = saveMedia(Buffer.from("x"), { dir: c.dir, slug: "s", contentType: "image/png" });
+    check(readdirSync(other).length === 1 && existsSync(ctl.path), "control: without the reading, the write follows the link");
+  }
+  check(landsInside("/", "/a.png") && landsInside("D:\\", "D:\\a.png", "\\") && landsInside("/x", "/x/a.png") && !landsInside("/x", "/xy/a.png") && !landsInside("/x", "/x") && !landsInside("/", "/"), "a file in a filesystem root lands inside it; a sibling prefix does not");
+  if (process.getuid?.() !== 0) {
+    let err = null;
+    try { saveMedia(Buffer.from("x"), { dir: "/", slug: "s", contentType: "image/png" }); } catch (e) { err = e; }
+    check(err && !/outside the output folder/.test(err.message), `a save into / fails only for its permissions, never as outside the folder (${err?.code || err?.message})`);
+  }
+  // End to end through the package: the first answer makes agent402 in the
+  // temp folder; it is replaced by a link; the next answer is not written
+  // through the link and lands in a new private folder.
+  const CREDITS = `a402_${"k".repeat(40)}`;
+  const IMG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(9000, 7)]).toString("base64");
+  const stub = createServer((req, res) => {
+    req.resume();
+    const u = new URL(req.url, "http://stub");
+    const send = (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+    if (u.pathname === "/api/pricing") return send(200, { endpoints: [{ slug: "img-probe", method: "POST", path: "/v1/img-probe", price: "$0.001", description: "image", category: "llm", computePayable: false }] });
+    if (u.pathname === "/openapi.json") return send(200, { paths: {} });
+    if (u.pathname === "/api/skill-packs.json") return send(200, { packs: [] });
+    if (req.headers.authorization === `Bearer ${CREDITS}`) return send(200, { created: 1, data: [{ b64_json: IMG, media_type: "image/png" }] });
+    return send(404, {});
+  });
+  await new Promise((r) => stub.listen(0, "127.0.0.1", r));
+  const home = join(root, "home"); mkdirSync(home);
+  const tmp = join(root, "tmp"); mkdirSync(tmp);
+  const other = join(root, "other"); mkdirSync(other, { mode: 0o700 });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, TMPDIR: tmp, AGENT402_URL: `http://127.0.0.1:${stub.address().port}`, AGENT402_CREDITS_KEY: CREDITS };
+  for (const k of ["AGENT_KEY", "SOLANA_AGENT_KEY", "AGENT402_OUTPUT_DIR", "AGENT402_MEDIA_INLINE", "AGENT402_TOOLS"]) delete env[k];
+  const c = new Client({ name: "agent402-mcp-media-recheck-test", version: "0.0.0" });
+  const savedOf = (r) => JSON.parse(r.content.find((b) => b.type === "text").text).data?.[0]?.b64_json?.savedTo;
+  try {
+    await c.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "mcp", "index.js")], env, stderr: "ignore" }));
+    const first = savedOf(await c.callTool({ name: "catalog.call", arguments: { slug: "img-probe", params: { prompt: "a fox" } } }));
+    const folder = join(tmp, "agent402");
+    check(typeof first === "string" && first.startsWith(folder + "/") && existsSync(first), `control: the first answer is saved in the temp agent402 folder (${first})`);
+    rmSync(folder, { recursive: true }); symlinkSync(other, folder);
+    const second = savedOf(await c.callTool({ name: "catalog.call", arguments: { slug: "img-probe", params: { prompt: "a fox" } } }));
+    check(readdirSync(other).length === 0 && typeof second === "string" && second.startsWith(join(tmp, "agent402-")) && !second.startsWith(folder + "/") && (statSync(join(second, "..")).mode & 0o777) === 0o700, `a folder replaced by a link is not written through; the answer lands in a new private folder (${second})`);
+  } finally { await c.close().catch(() => {}); stub.close(); rmSync(root, { recursive: true, force: true }); }
 }
 
 // 0e) No configured secret ever leaves the process in text. Recognizable fake

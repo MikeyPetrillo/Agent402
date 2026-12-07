@@ -166,11 +166,11 @@ function outputDirChoice({ env, home, tmp, create }) {
   let why = first ? null : `no Downloads folder was found at ${downloads}`;
   if (first) {
     const j = judgeFolder(first.dir, { create, check: first.check });
-    if (j.ok) return { dir: first.dir, source: first.source, reason: first.reason };
+    if (j.ok) return { dir: first.dir, source: first.source, reason: first.reason, check: first.check };
     why = j.why;
   }
   const t = judgeFolder(temp, { create, check: { strict: true } });
-  if (t.ok) return { dir: temp, source: "temp", reason: `the OS temp folder, because ${why}` };
+  if (t.ok) return { dir: temp, source: "temp", reason: `the OS temp folder, because ${why}`, check: { strict: true } };
   if (t.shared) {
     // Another user's folder (or one others can write) is never used: a new
     // private folder is made beside it, with a random name, mode 0700.
@@ -179,7 +179,7 @@ function outputDirChoice({ env, home, tmp, create }) {
       : { dir: null, source: "none", reason: `no folder could be written (${because}, and ${tmp} could not be written either), so media is returned inline` };
     try {
       const made = mkdtempSync(join(tmp, "agent402-"));
-      if (!folderProblem(made, { strict: true }) && writable(made)) return { dir: made, source: "temp", reason: `${because}, so a new private folder was made` };
+      if (!folderProblem(made, { strict: true }) && writable(made)) return { dir: made, source: "temp", reason: `${because}, so a new private folder was made`, check: { strict: true } };
     } catch { /* below */ }
     return { dir: null, source: "none", reason: `no folder could be written (${because}, and no private folder could be made in ${tmp}), so media is returned inline` };
   }
@@ -193,7 +193,9 @@ function outputDirChoice({ env, home, tmp, create }) {
  * temp folder when it is a private folder of this user, else a new private
  * folder made there (agent402-<random>). `source` is "AGENT402_OUTPUT_DIR",
  * "downloads", "temp" or "none" (no folder could be written, so media is
- * returned inline); `reason` says it in words.
+ * returned inline); `reason` says it in words. `check` is the folderProblem
+ * reading the folder was judged by (null for AGENT402_OUTPUT_DIR, used as
+ * set), which saveMedia judges it by again before each write.
  */
 export function chooseOutputDir({ env = process.env, home = homedir(), tmp = tmpdir() } = {}) {
   return outputDirChoice({ env, home, tmp, create: true });
@@ -217,12 +219,31 @@ export function mediaFileName({ slug, field, contentType, now = new Date() }) {
   return `${base}.${ext}`;
 }
 
-/** Write `buf` into `dir` under a made name; returns { path, bytes, contentType }. */
-export function saveMedia(buf, { dir, slug, field = "", contentType }) {
+/** True when `path` names an entry inside the folder `root` (both resolved).
+ *  A filesystem root ("/", "D:\\") already ends with the separator. */
+export function landsInside(root, path, separator = sep) {
+  const prefix = root.endsWith(separator) ? root : root + separator;
+  return path.length > prefix.length && path.startsWith(prefix);
+}
+
+/** Thrown by saveMedia when the folder no longer passes the reading it was
+ *  chosen by: the caller chooses again. */
+export const FOLDER_CHANGED = "AGENT402_FOLDER_CHANGED";
+
+/** Write `buf` into `dir` under a made name; returns { path, bytes, contentType }.
+ *  With `check` (the folderProblem reading the folder was chosen by), the
+ *  folder is judged again right before the write: a folder in the shared
+ *  temp folder that was removed and replaced (a symbolic link, another
+ *  user's folder, one others can write) is never written to. */
+export function saveMedia(buf, { dir, slug, field = "", contentType, check = null }) {
   const type = bareType(contentType) || sniffType(buf) || "application/octet-stream";
   const root = resolve(dir);
+  if (check) {
+    const problem = folderProblem(root, check);
+    if (problem) throw Object.assign(new Error(`the output folder ${root} is no longer a private folder of this user (${problem})`), { code: FOLDER_CHANGED });
+  }
   const path = resolve(root, mediaFileName({ slug, field, contentType: type }));
-  if (!path.startsWith(root + sep)) throw new Error("refused a media file name outside the output folder");
+  if (!landsInside(root, path)) throw new Error("refused a media file name outside the output folder");
   writeFileSync(path, buf, { mode: 0o600, flag: "wx" });
   return { path, bytes: buf.length, contentType: type };
 }

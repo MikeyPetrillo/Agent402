@@ -43,6 +43,6 @@
       "./docs/screenshots/sample-report.jpg"
     ]
   },
-  "mcpServers": "./.codex-plugin/mcp.json",
+  "mcpServers": "./mcp.json",
   "skills": "./plugins/agent402/skills/"
 }

@@ -38,8 +38,8 @@ const ALLOW = new Map([]);
 // markdown trees, and every plugin manifest is scanned whole like a source file.
 // The modules moved out of src/server.js are scanned with it.
 const SOURCE_FILES = ["src/mcp-flagship.js", "src/mcp-http.js", "src/server.js", ...inlinedModules(), "mcp/index.js"];
-const PLUGIN_MANIFEST = /(^|\/)\.(claude|codex|cursor)-plugin\/[^/]+\.json$|\.plugin\.json$/;
-const PATHS = ["CLAUDE.md", "README.md", ".claude", "wiki", "docs", "mcp/README.md", "client/README.md", "openclaw/README.md", "tollbooth/README.md", "adapters", "plugins", ".claude-plugin", ".codex-plugin", ".cursor-plugin", "openclaw/openclaw.plugin.json", ...SOURCE_FILES];
+const PLUGIN_MANIFEST = /(^|\/)\.(claude|codex|cursor)-plugin\/[^/]+\.json$|\.plugin\.json$|^mcp\.json$/;
+const PATHS = ["CLAUDE.md", "README.md", ".claude", "wiki", "docs", "mcp/README.md", "client/README.md", "openclaw/README.md", "tollbooth/README.md", "adapters", "plugins", ".claude-plugin", ".codex-plugin", ".cursor-plugin", "openclaw/openclaw.plugin.json", "mcp.json", ...SOURCE_FILES];
 const tracked = execFileSync("git", ["ls-files", "-z", "--", ...PATHS], { cwd: ROOT, encoding: "utf8" })
   .split("\0").filter(Boolean)
   .filter((f) => /\.md$/i.test(f) || SOURCE_FILES.includes(f) || PLUGIN_MANIFEST.test(f))
@@ -51,8 +51,8 @@ ok(["mcp/README.md", "client/README.md", "openclaw/README.md", "tollbooth/README
   "every published package README and the adapter READMEs are in the set");
 // A coding-agent plugin's skill is a brief its host runs, and its manifests'
 // descriptions are what the host shows: both are instructions.
-ok(tracked.includes("plugins/agent402/skills/agent402/SKILL.md") && tracked.includes("plugins/agent402/README.md") && [".claude-plugin/marketplace.json", "plugins/agent402/.claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "openclaw/openclaw.plugin.json"].every((f) => tracked.includes(f)),
-  "the coding-agent plugins are in the set: the skill, the README and every plugin manifest");
+ok(tracked.includes("plugins/agent402/skills/agent402/SKILL.md") && tracked.includes("plugins/agent402/README.md") && [".claude-plugin/marketplace.json", "plugins/agent402/.claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "openclaw/openclaw.plugin.json", "mcp.json"].every((f) => tracked.includes(f)),
+  "the coding-agent plugins are in the set: the skill, the README, every plugin manifest and the Codex plugin's MCP config");
 
 // The path-scoped rules, the project skills and the committed agents are
 // instructions too: a session loads a rules file whenever it reads a matching
@@ -101,6 +101,8 @@ ok(stale.length === 0, stale.length ? `ALLOW names a file outside the set: ${sta
     "openclaw/README.md": "the package READMEs", "tollbooth/README.md": "the package READMEs", adapters: "the adapter READMEs",
     plugins: "`plugins/`", ".claude-plugin": "the plugin manifests", ".codex-plugin": "the plugin manifests",
     ".cursor-plugin": "the plugin manifests", "openclaw/openclaw.plugin.json": "the plugin manifests",
+    // The Codex plugin's MCP config, at the plugin root beside its manifest.
+    "mcp.json": "the plugin manifests",
     // A module moved out of src/server.js is named by the file it was moved from.
     ...Object.fromEntries(SOURCE_FILES.map((f) => [f, inlinedModules().includes(f) ? "`src/server.js`" : `\`${f}\``])),
   };
