@@ -60,8 +60,8 @@ from a throwaway key generated in the script, never a funded one.
    past every length cap (so a cut lands mid-phrase), the phrase split across two fields (name +
    category, name + homepage), a field value equal to a word the screen drops ("other"), and a
    value naming our own payTo. Then call every OTHER surface that serves the same field
-   (`/api/index`, `?seller=`, `/api/route`, `/api/leaderboard`, `sellers.list` on both
-   connectors, paid dossier and trending tools) and check each one screens or marks it.
+   (the seller index and its `?seller=` view, `/api/route`, the seller board, `sellers.list` on
+   both connectors, paid dossier and trending tools) and check each one screens or marks it.
 2. **Off-site text into prompts, markdown and answers.** For every new field sourced from a
    seller, filer, minter, page or upstream: does it reach a synthesis prompt outside a quoted
    block, a markdown heading or link label unescaped (try `]`, `](javascript:`, `#`, a newline,
