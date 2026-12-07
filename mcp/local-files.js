@@ -161,7 +161,7 @@ const within = (roots, p, key) => roots.some((r) => landsInside(r[key], p, sep))
  * Read the image at absolute path `p` when it lies inside `roots`: returns
  * { dataUrl, bytes, contentType }. Throws a LocalFileRefusal otherwise.
  */
-export function readLocalImage(p, roots, { maxBytes = DEFAULT_MAX_FILE_BYTES } = {}) {
+export function readLocalImage(p, roots, { maxBytes = DEFAULT_MAX_FILE_BYTES, overText = null } = {}) {
   if (!roots.length) refuse("no folder is allowed for local files (server.describe says why under localFiles)");
   // Judged as written first, so a path outside every folder is refused before
   // anything is read from the disk (not even whether it exists).
@@ -173,7 +173,8 @@ export function readLocalImage(p, roots, { maxBytes = DEFAULT_MAX_FILE_BYTES } =
   try { st = lstatSync(real); } catch { refuse("the file could not be read"); }
   if (!st.isFile()) refuse("it is not a regular file");
   const cap = Math.min(maxBytes, HARD_MAX_FILE_BYTES);
-  if (st.size > cap) refuse(`the file is ${st.size.toLocaleString("en-US")} bytes, over the ${cap.toLocaleString("en-US")} bytes this route takes`);
+  const over = (size) => `the file is ${size.toLocaleString("en-US")} bytes, ${overText ? overText(cap) : `over the ${cap.toLocaleString("en-US")} bytes a file may be here`}`;
+  if (st.size > cap) refuse(over(st.size));
   let fd;
   // O_NOFOLLOW: a last part swapped for a link since realpath is not opened.
   // O_NONBLOCK: a special file swapped in is never waited on.
@@ -182,16 +183,23 @@ export function readLocalImage(p, roots, { maxBytes = DEFAULT_MAX_FILE_BYTES } =
   try {
     const f = fstatSync(fd);
     if (!f.isFile() || f.ino !== st.ino || f.dev !== st.dev) refuse("the file changed while it was read");
-    if (f.size > cap) refuse(`the file is ${f.size.toLocaleString("en-US")} bytes, over the ${cap.toLocaleString("en-US")} bytes this route takes`);
+    if (f.size > cap) refuse(over(f.size));
     const buf = Buffer.alloc(Math.min(f.size, cap) + 1);
     let n = 0;
     for (;;) {
-      const got = readSync(fd, buf, n, buf.length - n, null);
+      let got;
+      try { got = readSync(fd, buf, n, buf.length - n, null); } catch { refuse("the file could not be read"); }
       if (got === 0) break;
       n += got;
-      if (n > cap) refuse(`the file is over the ${cap.toLocaleString("en-US")} bytes this route takes`);
+      if (n > cap) refuse(over(n));
       if (n === buf.length) break;
     }
+    // Judged again after the read: the path still resolves inside a folder,
+    // to the file that was read (a folder on the way swapped for a link
+    // while it was read is refused).
+    let again, now;
+    try { again = realpathSync(p); now = lstatSync(again); } catch { refuse("the file changed while it was read"); }
+    if (!within(roots, again, "real") || now.ino !== f.ino || now.dev !== f.dev) refuse("the file changed while it was read");
     const data = buf.subarray(0, n);
     const contentType = sniffImage(data);
     if (!contentType) refuse("the file is not a PNG, JPEG, WebP or GIF image (judged by its first bytes)");
@@ -210,13 +218,22 @@ export function resolveLocalFiles(tool, args, { roots, maxBodyBytes = null, plat
   const fields = imageFieldsOf(tool);
   if (!fields.size || !args || typeof args !== "object" || Array.isArray(args)) return { args, files: [] };
   const files = [];
-  const perFile = Number.isInteger(maxBodyBytes) && maxBodyBytes > 0 ? Math.floor(maxBodyBytes * 3 / 4) : DEFAULT_MAX_FILE_BYTES;
+  const limited = Number.isInteger(maxBodyBytes) && maxBodyBytes > 0;
+  // A file's base64 is 4/3 its size, so a route's body limit holds files of
+  // at most 3/4 of it, all together: each file read is held to what is left.
+  let leftBytes = limited ? Math.floor(maxBodyBytes * 3 / 4) : Infinity;
   const one = (field, v) => {
     let p;
     try { p = localFileRef(v, { platform }); } catch (e) { if (e instanceof LocalFileRefusal) throw Object.assign(e, { field }); throw e; }
     if (p === null) return v;
     try {
-      const f = readLocalImage(p, roots, { maxBytes: perFile });
+      const body = limited ? maxBodyBytes.toLocaleString("en-US") : "";
+      const overText = !limited ? null : files.length
+        ? () => `and with the files before it the request is over the ${body} bytes this route takes`
+        : (cap) => `over the ${cap.toLocaleString("en-US")} bytes a file may be on this route (it takes a ${body}-byte request, and base64 adds a third)`;
+      if (limited && leftBytes <= 0) refuse(`with the files before it the request is over the ${body} bytes this route takes`);
+      const f = readLocalImage(p, roots, { maxBytes: limited ? leftBytes : DEFAULT_MAX_FILE_BYTES, overText });
+      leftBytes -= f.bytes;
       files.push({ field, bytes: f.bytes, contentType: f.contentType });
       return f.dataUrl;
     } catch (e) { if (e instanceof LocalFileRefusal) throw Object.assign(e, { field }); throw e; }

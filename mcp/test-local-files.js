@@ -94,7 +94,7 @@ try {
   ok(/no such file/.test(refusal(() => readLocalImage(join(root, "nothing.png"), roots)) || ""), "a missing file inside a folder is named missing");
   ok(/not a PNG, JPEG, WebP or GIF/.test(refusal(() => readLocalImage(join(root, "text.png"), roots)) || ""), "a file whose first bytes are not an image is refused, whatever its name");
   const big = refusal(() => readLocalImage(join(root, "big.png"), roots, { maxBytes: 1024 }));
-  ok(big && /over the 1,024 bytes/.test(big), `an oversized file is refused before it is read (${big})`);
+  ok(big && /the file is 4,704 bytes, over the 1,024 bytes a file may be here/.test(big), `an oversized file is refused before it is read (${big})`);
   ok(/not a regular file/.test(refusal(() => readLocalImage(join(root, "sub dir"), roots)) || ""), "a folder is refused");
   if (process.platform !== "win32") {
     const t0 = Date.now();
@@ -187,11 +187,11 @@ try {
       [{ prompt: "x", image: join(outside, "secret.png") }, /not inside a folder this server may read/],
       [{ prompt: "x", image: "/dev/zero" }, /not inside a folder this server may read/],
       [{ prompt: "x", image: fifo }, /not a regular file/],
-      [{ prompt: "x", image: join(root, "big.png") }, /over the [\d,]+ bytes this route takes/],
+      [{ prompt: "x", image: join(root, "big.png") }, /over the [\d,]+ bytes a file may be on this route/],
       [{ prompt: "x", image: join(root, "text.png") }, /not a PNG, JPEG, WebP or GIF/],
       [{ prompt: "x", image: "C:\\Users\\me\\a.png" }, /Windows path/],
       [{ prompt: "x", image: "file://evil.example/a.png" }, /another host/],
-      [{ prompt: "x", image: [join(root, "a.png"), join(root, "a.png"), join(root, "a.png"), join(root, "a.png"), join(root, "a.png"), join(root, "a.png"), join(root, "a.png"), join(root, "a.png")] }, /over the 6,000 bytes this route takes/],
+      [{ prompt: "x", image: [join(root, "a.png"), join(root, "a.png"), join(root, "a.png"), join(root, "a.png"), join(root, "a.png"), join(root, "a.png"), join(root, "a.png"), join(root, "a.png")] }, /with the files before it the request is over the 6,000 bytes this route takes/],
     ];
     if (process.platform === "win32") refusedCalls.splice(3, 2);
     for (const [params, why] of refusedCalls) {
