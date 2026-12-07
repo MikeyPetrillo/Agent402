@@ -64,11 +64,40 @@ export function exemptKind(row) {
  *  body to answerClean. Every other lasting-effect route stays exempt.
  *    browser-session: the published example is a goto with "close": true and
  *    no sessionId, so the one paid step opens a session and ends it; the
- *    answer says session.closed. */
+ *    answer says session.closed.
+ *    decide-execute: the route can buy from outside sellers with our wallet,
+ *    but its fromInput is a free plan sketch whose every step is one of our
+ *    own pure-CPU tools (DECIDE_EXECUTE_CLEANUP_SLUGS). The body is refused
+ *    unless it holds only "steps" (each on that list, by slug) and "params"
+ *    keyed by step number, step 1's among them: no decisionId, creditToken, replan, budget, run
+ *    key or seller id. The answer must say status complete, with every step
+ *    ok, first-party and on the list, and nothing paid to an outside seller. */
+export const DECIDE_EXECUTE_CLEANUP_SLUGS = Object.freeze(["markdown-to-html", "html-strip"]);
+const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const onDecideList = (slug) => typeof slug === "string" && DECIDE_EXECUTE_CLEANUP_SLUGS.includes(slug);
+function decideExecuteRequestClean(body) {
+  if (!isPlainObject(body)) return false;
+  if (!Object.keys(body).every((k) => k === "steps" || k === "params")) return false;
+  const { steps, params } = body;
+  if (!Array.isArray(steps) || steps.length < 2 || steps.length > 5 || !steps.every(onDecideList)) return false;
+  // Step 1's params are required: without them the run skips it and is not complete.
+  if (!isPlainObject(params) || !isPlainObject(params["1"])) return false;
+  return Object.entries(params).every(([k, v]) => /^[1-5]$/.test(k) && Number(k) <= steps.length && isPlainObject(v));
+}
+function decideExecuteAnswerClean(json) {
+  if (!isPlainObject(json) || json.status !== "complete" || !Array.isArray(json.steps) || json.steps.length < 2) return false;
+  if (!json.steps.every((s) => s?.status === "ok" && s.tool?.firstParty === true && onDecideList(s.tool?.slug))) return false;
+  const c = json.charges;
+  return isPlainObject(c) && c.passThroughUsd === 0 && c.resaleMarginUsd === 0 && (c.uncertainUsd === undefined || c.uncertainUsd === 0);
+}
 export const CLEANUP_BUYS = Object.freeze({
   "browser-session": Object.freeze({
     requestClean: (body) => Boolean(body) && typeof body === "object" && !Array.isArray(body) && body.action === "goto" && body.close === true && (body.sessionId === undefined || body.sessionId === null || body.sessionId === ""),
     answerClean: (json) => json?.session?.closed === true,
+  }),
+  "decide-execute": Object.freeze({
+    requestClean: decideExecuteRequestClean,
+    answerClean: decideExecuteAnswerClean,
   }),
 });
 /** The cleanup rule for a slug, or null when it has none. */
