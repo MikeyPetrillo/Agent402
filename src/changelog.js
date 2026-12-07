@@ -81,6 +81,15 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the same item to a server that sets the switch).
 const ENTRIES = [
   {
+    date: "2026-12-07",
+    title: "Credits screening and two tool fixes",
+    items: [
+      "Payments: The wallet screen for credits purchases reads every address format the sanctions list publishes, not only EVM addresses.",
+      "Tools: `skill-room-types` answers an error, uncharged, when its page read fails, instead of rows with empty fields.",
+      "Tools: `asn-info` keeps a slow answer from the public DNS resolvers, so a host name lookup returns its owner.",
+    ],
+  },
+  {
     date: "2026-12-06",
     title: "AWS Marketplace on the site",
     shownWhen: awsListingNamed,

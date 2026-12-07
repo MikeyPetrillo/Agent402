@@ -7,6 +7,19 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.27.2 - 2026-12-07
+
+### 2026-12-07 (Credits screening and two tool fixes)
+Payments:
+- The wallet screen for credits purchases reads every address format the
+  sanctions list publishes, not only EVM addresses.
+
+Tools:
+- `skill-room-types` answers an error, uncharged, when its page read fails,
+  instead of rows with empty fields.
+- `asn-info` keeps a slow answer from the public DNS resolvers, so a host
+  name lookup returns its owner.
+
 ## v2.27.1 - 2026-12-06
 
 ### 2026-12-06 (AWS Marketplace on the site)
