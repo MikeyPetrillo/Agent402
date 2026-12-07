@@ -5,7 +5,8 @@
 // integration is broken, not one upstream).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { stubGuardResolver, offlineGuardAnswer } from "./lib/guard-resolver-stub.js";
-import { MACRO_TOOLS, retryTransient, withStaleFallback, parseTreasuryYieldCsv, treasuryYieldCsvUrl, TREASURY_YIELD_SOURCE, _resetTreasuryYieldCacheForTest, _ageTreasuryYieldCacheForTest, refreshTreasuryYields, startTreasuryYieldRefresh, stopTreasuryYieldRefresh, TREASURY_YIELD_MAX_AGE_MS } from "../src/tools/macro-kit.js";
+import { waitUntil } from "./lib/wait-until.js";
+import { MACRO_TOOLS, retryTransient, withStaleFallback, parseTreasuryYieldCsv, treasuryYieldCsvUrl, TREASURY_YIELD_SOURCE, _resetTreasuryYieldCacheForTest, _treasuryYieldReadsSettledForTest, _ageTreasuryYieldCacheForTest, refreshTreasuryYields, startTreasuryYieldRefresh, stopTreasuryYieldRefresh, TREASURY_YIELD_MAX_AGE_MS } from "../src/tools/macro-kit.js";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runAsRouteCall } from "../src/not-charged.js";
@@ -95,42 +96,60 @@ const ok = (c, m) => { if (c) console.log(`ok - ${m}`); else { assertFail++; con
     const spread = await h("yield-curve-spread")({});
     ok(spread.spread2s10sBps === 30 && spread.spread3m10yBps === 80 && spread.inverted2s10s === false && spread.asOf === TREASURY_YIELD_SOURCE, `spread: computed from the latest row (${JSON.stringify(spread)})`);
 
-    // A slow upstream: every file answers after `delay` ms, under a short
-    // budget (TREASURY_YIELD_BUDGET_MS) so the bound is measured, not waited out.
+    // A slow upstream: every file answers after `delay` ms, or, while a gate is
+    // held (hold()), only once the test releases it, so "still reading" is a
+    // state the test controls rather than a race against the clock on a loaded
+    // host. A short budget (TREASURY_YIELD_BUDGET_MS) keeps the bound quick.
+    // settled() is the module's own signal that every read in flight has ended
+    // and filled (or marked) the cache.
     const fullYear = (y, n) => [header, ...Array.from({ length: n }, (_, k) => {
       const d = new Date(Date.UTC(y, 0, 2 + k)); return line(`${String(d.getUTCMonth() + 1).padStart(2, "0")}/${String(d.getUTCDate()).padStart(2, "0")}`, y, "4.50");
     }).reverse()].join("\n");
     const big = { [Y]: fullYear(Y, 230), [Y - 1]: fullYear(Y - 1, 250) };
-    let delay = 0, failWith = 0;
-    const slowReads = [];
+    let delay = 0, failWith = 0, gate = null;
+    const slowReads = [], doneReads = [];
+    const hold = () => { let release; const promise = new Promise((r) => { release = r; }); gate = { promise }; return () => { gate = null; release(); }; };
+    const settled = () => _treasuryYieldReadsSettledForTest();
     globalThis.fetch = async (url) => {
       const u = new URL(String(url?.url || url));
       const y = Number(/-(\d{4})\.csv$/.exec(u.pathname)?.[1]);
       slowReads.push(y);
-      await new Promise((r) => setTimeout(r, delay));
+      if (gate) await gate.promise; else await new Promise((r) => setTimeout(r, delay));
+      doneReads.push(y);
       if (failWith) return new Response("down", { status: failWith, headers: { "content-type": "text/plain" } });
       return new Response(big[y] ?? header, { status: 200, headers: { "content-type": "text/csv" } });
     };
     const realBudget = process.env.TREASURY_YIELD_BUDGET_MS;
     process.env.TREASURY_YIELD_BUDGET_MS = "700";
     try {
-      // 1. Cold, two years needed: read together, so 2 x 400 ms fits a 700 ms bound.
-      _resetTreasuryYieldCacheForTest(); delay = 400;
-      let t0 = Date.now(), r = null, err = null;
-      try { r = await h("treasury-yield-history")({ days: 250 }); } catch (x) { err = x; }
-      const coldMs = Date.now() - t0;
-      ok(r?.count === 250 && coldMs < 700 && slowReads.slice(-2).sort().join() === [Y - 1, Y].sort().join(), `cold multi-year history reads both years at once and answers inside the bound (${coldMs} ms, ${r?.count ?? err?.message})`);
+      // 1. Cold, two years needed: both reads start before either answers (so
+      //    two slow reads cost one read's time), and the call answers, not 503.
+      //    The gate holds both reads until both have started; a reader that
+      //    took the years one after the other never starts the second.
+      _resetTreasuryYieldCacheForTest(); delay = 0;
+      let r = null, err = null, release = hold();
+      const coldFrom = slowReads.length;
+      const cold = h("treasury-yield-history")({ days: 250 }).then((v) => { r = v; }, (x) => { err = x; });
+      const together = await waitUntil(() => slowReads.length - coldFrom >= 2, { deadlineMs: 10_000 });
+      const startedTogether = slowReads.slice(coldFrom).sort().join() === [Y - 1, Y].sort().join() && doneReads.length === coldFrom;
+      release(); await cold;
+      ok(together && startedTogether && r?.count === 250 && slowReads.length === coldFrom + 2, `cold multi-year history starts both years' reads before either answers, and answers inside the bound (${r?.count ?? err?.message}, reads ${slowReads.slice(coldFrom).join(", ")})`);
       // 2. Past the bound: 503 with Retry-After, before any answer (so nothing is
-      //    settled); the read runs on and fills the cache for the next call.
-      _resetTreasuryYieldCacheForTest(); delay = 1_200;
-      t0 = Date.now(); err = null; r = null;
-      try { r = await h("treasury-yield-curve")({}); } catch (x) { err = x; }
-      const capMs = Date.now() - t0;
-      ok(!r && err?.statusCode === 503 && err.retryAfter > 0 && / Nothing was charged\. Retry in \d+ s\.$/.test(err.message) && capMs < 1_000, `a slow upstream past the bound answers 503 with Retry-After at the bound (${capMs} ms, ${err?.statusCode} retryAfter=${err?.retryAfter})`);
-      await new Promise((res) => setTimeout(res, 800));
-      t0 = Date.now(); r = await h("treasury-yield-curve")({});
-      const warmMs = Date.now() - t0;
-      ok(r.recordDate && warmMs < 50 && !r.stale, `the read it started filled the cache: the next call answers warm (${warmMs} ms)`);
+      //    settled), while its read is still held at the gate; the read runs on
+      //    and fills the cache for the next call.
+      _resetTreasuryYieldCacheForTest(); release = hold();
+      err = null; r = null;
+      const capFrom = doneReads.length;
+      let capEnded = false;
+      h("treasury-yield-curve")({}).then((v) => { r = v; }, (x) => { err = x; }).finally(() => { capEnded = true; });
+      // The bound ends the call; a call with no bound would wait on the gate for good.
+      await waitUntil(() => capEnded, { deadlineMs: 30_000 });
+      const stillReading = doneReads.length === capFrom;
+      ok(!r && err?.statusCode === 503 && err.retryAfter > 0 && / Nothing was charged\. Retry in \d+ s\.$/.test(err.message) && stillReading, `a slow upstream past the bound answers 503 with Retry-After at the bound, its read still running (${err?.statusCode} retryAfter=${err?.retryAfter}, still reading=${stillReading})`);
+      release(); await settled();
+      const warmFrom = slowReads.length;
+      r = await h("treasury-yield-curve")({});
+      ok(r.recordDate && !r.stale && slowReads.length === warmFrom, `the read it started filled the cache: the next call answers from memory with no read of its own (${slowReads.length - warmFrom} reads)`);
       // 3. A refresh that fails: the held rows are served, marked stale.
       delay = 0; failWith = 502;
       const pass = await refreshTreasuryYields(Date.now() + 31 * 60_000);
@@ -146,7 +165,8 @@ const ok = (c, m) => { if (c) console.log(`ok - ${m}`); else { assertFail++; con
       for (let i = 0; i < 20; i++) await h(["treasury-yield-curve", "yield-curve-spread"][i % 2])({});
       ok(slowReads.length === mark, `warm calls read (and parse) no file (${slowReads.length - mark} reads in 20 calls)`);
       _ageTreasuryYieldCacheForTest(31 * 60_000); failWith = 502;
-      const tick = () => new Promise((res) => setTimeout(res, 20));
+      // A request-started read runs in the background: wait for it to end.
+      const tick = settled;
       const answers = [];
       for (let i = 0; i < 6; i++) { answers.push(await h("treasury-yield-curve")({})); await tick(); }
       ok(slowReads.length === mark + 1, `a failed request-started refresh is not retried per request (${slowReads.length - mark} reads in 6 calls)`);
@@ -163,30 +183,35 @@ const ok = (c, m) => { if (c) console.log(`ok - ${m}`); else { assertFail++; con
       const before = slowReads.length;
       startTreasuryYieldRefresh({ firstDelayMs: 0 });
       ok(startTreasuryYieldRefresh() === false, "starting the refresh twice keeps one timer");
-      await new Promise((res) => setTimeout(res, 300));
+      await waitUntil(() => slowReads.length >= before + 2, { deadlineMs: 10_000 });
+      await settled();
       stopTreasuryYieldRefresh();
       const bg = slowReads.slice(before).sort();
       ok(bg.join() === [Y - 1, Y].sort().join(), `the boot pass reads this year and last year once each, with no request (${bg.join(", ")})`);
-      t0 = Date.now(); r = await h("treasury-yield-history")({ days: 250 });
-      ok(r.count === 250 && Date.now() - t0 < 50 && slowReads.length === before + 2, "after the boot pass a 250-day window is served from memory");
+      r = await h("treasury-yield-history")({ days: 250 });
+      ok(r.count === 250 && slowReads.length === before + 2, "after the boot pass a 250-day window is served from memory, with no read of its own");
       // 4b. A buyer who arrives while the boot pass is still reading (a new
       //     container, a slow source) waits on that same read and is served
       //     from it: no second read of a year, no 503, and the next call is
       //     served from memory.
-      _resetTreasuryYieldCacheForTest(); failWith = 0; delay = 250;
+      _resetTreasuryYieldCacheForTest(); failWith = 0; delay = 0;
       {
         const from = slowReads.length;
+        const releasePass = hold();
         startTreasuryYieldRefresh({ firstDelayMs: 0 });
-        await new Promise((res) => setTimeout(res, 60)); // the pass has started, nothing is held yet
+        // The pass has started both reads; the gate holds them, so nothing is held yet.
+        await waitUntil(() => slowReads.length >= from + 2, { deadlineMs: 10_000 });
         const started = slowReads.slice(from).sort().join();
         let first = null, firstErr = null;
-        t0 = Date.now();
-        try { first = await h("treasury-yield-curve")({}); } catch (x) { firstErr = x; }
-        const waited = Date.now() - t0;
+        const call = h("treasury-yield-curve")({}).then((v) => { first = v; }, (x) => { firstErr = x; });
+        // A few event-loop turns for the call to reach the read it joins (turns, not a clock).
+        for (let i = 0; i < 5; i++) await new Promise((res) => setImmediate(res));
+        const ownRead = slowReads.length - from - 2;
+        releasePass(); await call;
         stopTreasuryYieldRefresh();
-        ok(started === [Y - 1, Y].sort().join() && !firstErr && first?.recordDate && !first.stale && slowReads.length === from + 2 && waited < 600, `a call during the boot pass is served from that pass's read, with no read of its own (${firstErr?.statusCode ?? first?.recordDate}, ${slowReads.length - from} reads, ${waited} ms)`);
-        t0 = Date.now(); r = await h("yield-curve-spread")({});
-        ok(r?.asOf === TREASURY_YIELD_SOURCE && Date.now() - t0 < 50 && slowReads.length === from + 2, "the next call after it is served from the warm copy");
+        ok(started === [Y - 1, Y].sort().join() && ownRead === 0 && !firstErr && first?.recordDate && !first.stale && slowReads.length === from + 2, `a call during the boot pass is served from that pass's read, with no read of its own (${firstErr?.statusCode ?? first?.recordDate}, ${slowReads.length - from} reads)`);
+        r = await h("yield-curve-spread")({});
+        ok(r?.asOf === TREASURY_YIELD_SOURCE && slowReads.length === from + 2, "the next call after it is served from the warm copy, with no read of its own");
       }
       // 5. Stale has an age limit: held rows whose last good read is older than
       //    TREASURY_YIELD_MAX_AGE_MS are not served (503, nothing charged), and
