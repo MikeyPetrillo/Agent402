@@ -57,7 +57,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const BASE = "https://agent402.tools";
-const pack = Object.keys(CREDIT_PACKS)[0];
+// A $5 balance: room for every paid call this suite makes (the smallest pack is smaller).
+const pack = "credits-5";
 const stripe = {
   checkout: { sessions: { retrieve: async (id) => ({ id, mode: "payment", payment_status: "paid", payment_intent: `pi_${id}`, customer_details: { email: "a@x.com" }, metadata: { credits_pack: pack } }) } },
   paymentIntents: { retrieve: async (pi) => ({ id: pi, latest_charge: { amount: CREDIT_PACKS[pack].cents, amount_refunded: 0, payment_method_details: { card: { fingerprint: `fp_${pi}` } } } }) },
