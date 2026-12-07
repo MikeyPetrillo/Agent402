@@ -506,9 +506,9 @@ const L = await import("../src/lightning-rail.js");
     const noneHand = handOver();
     ok(noneHand.status && noneHand.value === "" && throwsWith(noneHand.file, /without a result/), "no result line: the job output is empty, the buy job writes no file, and the canary records the leg as errored");
     LR.writeLightningLegResult(join(dir, "lightning-leg-result.txt"), { kind: "ok", detail: "paid 50 sats", paymentHash: "ab" });
-    writeFileSync(join(dir, "lightning-leg-result.txt"), "a log line\n" + readFileSync(join(dir, "lightning-leg-result.txt"), "utf8"), { flag: "w" });
+    writeFileSync(join(dir, "lightning-leg-result.txt"), "a log line\nLIGHTNING_LEG_RESULT {\"kind\":\"warn\",\"detail\":\"an earlier line\"}\n" + readFileSync(join(dir, "lightning-leg-result.txt"), "utf8"), { flag: "w" });
     const okHand = handOver();
-    ok(okHand.status && readOrNull(okHand.file)?.paymentHash === "ab", "an ok result reaches the canary through the hand-over, whole");
+    ok(okHand.status && readOrNull(okHand.file)?.paymentHash === "ab", "the last result line reaches the canary through the hand-over, whole, as the canary reads a file");
   } else ok(!process.env.CI && !!legStep && !!handStep && !!resStep, `the leg's steps are found and the runner has coreutils timeout (skipped only off CI: step ${!!legStep}, timeout ${hasTimeout})`);
 
   // The paid canary never runs the leg itself: it reads the result and
