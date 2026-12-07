@@ -129,7 +129,7 @@ const boundLiterals = (text) => {
   for (const m of src.matchAll(new RegExp(`${PORT_ID}:\\s*(?:String\\()?["'\`]?(\\d{4,5})\\b`, "g"))) add(m[1]);
   // A local helper whose first parameter is the port: stub(3971), boot(3970, {...}).
   const takers = [...src.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(\s*port\b|\b([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(\s*port\b/g)].map((m) => m[1] || m[2]);
-  for (const name of new Set(takers)) for (const m of src.matchAll(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}\\(\\s*(\\d{4,5})\\b`, "g"))) add(m[1]);
+  for (const name of new Set(takers)) for (const m of src.matchAll(new RegExp(`(?<![\\w$.])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\(\\s*(\\d{4,5})\\b`, "g"))) add(m[1]);
   return out;
 };
 {

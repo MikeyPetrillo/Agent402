@@ -120,7 +120,7 @@ async function boot(label, env) {
   try {
     const s = await surfaces(srv);
     for (const [k, f] of Object.entries(MARKS)) ok(f(s), `on: ${k} names the AWS bill and links the guide`);
-    ok(/"pay":\{[^]*"aws":\{/.test(s.mcp.text.replace(/\\"/g, '"')) && s.mcp.text.includes(LISTING), "on: payment.info carries pay.aws with the guide and the listing");
+    ok(/"pay":\{[^]*"aws":\{/.test(s.mcp.text.replace(/\\"/g, '"')) && (s.mcp.text.replace(/\\"/g, '"').match(/https:\/\/[^"\s\\]+/g) || []).some((u) => u === LISTING), "on: payment.info carries pay.aws with the guide and the listing");
     const origin = new URL(/<link rel="canonical" href="([^"]+)"/.exec(s.start.text)[1]).origin;
     ok(s.start.status === 200 && /^index, follow$/.test(s.start.headers.get("x-robots-tag") || "") && /<meta name="robots" content="index, follow">/.test(s.start.text), "on: /aws/start is indexed (header and meta)");
     ok(s.start.text.includes(`<link rel="canonical" href="${origin}/aws/start">`), "on: /aws/start names its canonical address");
