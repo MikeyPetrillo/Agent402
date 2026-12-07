@@ -677,6 +677,70 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
     check(!img.isError && typeof saved === "string" && saved.startsWith(folder) && existsSync(saved), `control: a saved media answer makes the folder (${saved})`);
   } finally { await c.close().catch(() => {}); stub.close(); rmSync(home, { recursive: true, force: true }); }
 }
+// The media folder is judged again before every write: an agent402 temp
+// folder removed after it was chosen and replaced by a symbolic link (a
+// shared /tmp and a temp cleaner) is never written through; a new private
+// folder is chosen instead. A filesystem root as the folder is inside itself.
+if (process.platform !== "win32") {
+  const { createServer } = await import("node:http");
+  const { mkdtempSync, mkdirSync, rmSync, existsSync, readdirSync, symlinkSync, statSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { saveMedia, landsInside, chooseOutputDir, FOLDER_CHANGED } = await import("./media-output.js");
+  const check = (c, m) => { if (!c) fail(m); console.log(`${m} ✓`); };
+  const root = mkdtempSync(join(tmpdir(), "agent402-mcp-recheck-"));
+  // Unit: the reading the folder was chosen by is applied again at the write.
+  {
+    const tmp = join(root, "unit-tmp"); mkdirSync(tmp);
+    const bare = join(root, "unit-home"); mkdirSync(bare);
+    const c = chooseOutputDir({ env: {}, home: bare, tmp });
+    check(c.source === "temp" && c.check?.strict === true, `the temp folder carries the strict reading it was chosen by (${JSON.stringify(c.check)})`);
+    const other = join(root, "unit-other"); mkdirSync(other, { mode: 0o700 });
+    rmSync(c.dir, { recursive: true }); symlinkSync(other, c.dir);
+    let err = null;
+    try { saveMedia(Buffer.from("x"), { dir: c.dir, slug: "s", contentType: "image/png", check: c.check }); } catch (e) { err = e; }
+    check(err?.code === FOLDER_CHANGED && /symbolic link/.test(err.message) && readdirSync(other).length === 0, `a replaced folder is refused at the write (${err?.message})`);
+    const ctl = saveMedia(Buffer.from("x"), { dir: c.dir, slug: "s", contentType: "image/png" });
+    check(readdirSync(other).length === 1 && existsSync(ctl.path), "control: without the reading, the write follows the link");
+  }
+  check(landsInside("/", "/a.png") && landsInside("D:\\", "D:\\a.png", "\\") && landsInside("/x", "/x/a.png") && !landsInside("/x", "/xy/a.png") && !landsInside("/x", "/x") && !landsInside("/", "/"), "a file in a filesystem root lands inside it; a sibling prefix does not");
+  if (process.getuid?.() !== 0) {
+    let err = null;
+    try { saveMedia(Buffer.from("x"), { dir: "/", slug: "s", contentType: "image/png" }); } catch (e) { err = e; }
+    check(err && !/outside the output folder/.test(err.message), `a save into / fails only for its permissions, never as outside the folder (${err?.code || err?.message})`);
+  }
+  // End to end through the package: the first answer makes agent402 in the
+  // temp folder; it is replaced by a link; the next answer is not written
+  // through the link and lands in a new private folder.
+  const CREDITS = `a402_${"k".repeat(40)}`;
+  const IMG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(9000, 7)]).toString("base64");
+  const stub = createServer((req, res) => {
+    req.resume();
+    const u = new URL(req.url, "http://stub");
+    const send = (status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+    if (u.pathname === "/api/pricing") return send(200, { endpoints: [{ slug: "img-probe", method: "POST", path: "/v1/img-probe", price: "$0.001", description: "image", category: "llm", computePayable: false }] });
+    if (u.pathname === "/openapi.json") return send(200, { paths: {} });
+    if (u.pathname === "/api/skill-packs.json") return send(200, { packs: [] });
+    if (req.headers.authorization === `Bearer ${CREDITS}`) return send(200, { created: 1, data: [{ b64_json: IMG, media_type: "image/png" }] });
+    return send(404, {});
+  });
+  await new Promise((r) => stub.listen(0, "127.0.0.1", r));
+  const home = join(root, "home"); mkdirSync(home);
+  const tmp = join(root, "tmp"); mkdirSync(tmp);
+  const other = join(root, "other"); mkdirSync(other, { mode: 0o700 });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, TMPDIR: tmp, AGENT402_URL: `http://127.0.0.1:${stub.address().port}`, AGENT402_CREDITS_KEY: CREDITS };
+  for (const k of ["AGENT_KEY", "SOLANA_AGENT_KEY", "AGENT402_OUTPUT_DIR", "AGENT402_MEDIA_INLINE", "AGENT402_TOOLS"]) delete env[k];
+  const c = new Client({ name: "agent402-mcp-media-recheck-test", version: "0.0.0" });
+  const savedOf = (r) => JSON.parse(r.content.find((b) => b.type === "text").text).data?.[0]?.b64_json?.savedTo;
+  try {
+    await c.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "mcp", "index.js")], env, stderr: "ignore" }));
+    const first = savedOf(await c.callTool({ name: "catalog.call", arguments: { slug: "img-probe", params: { prompt: "a fox" } } }));
+    const folder = join(tmp, "agent402");
+    check(typeof first === "string" && first.startsWith(folder + "/") && existsSync(first), `control: the first answer is saved in the temp agent402 folder (${first})`);
+    rmSync(folder, { recursive: true }); symlinkSync(other, folder);
+    const second = savedOf(await c.callTool({ name: "catalog.call", arguments: { slug: "img-probe", params: { prompt: "a fox" } } }));
+    check(readdirSync(other).length === 0 && typeof second === "string" && second.startsWith(join(tmp, "agent402-")) && !second.startsWith(folder + "/") && (statSync(join(second, "..")).mode & 0o777) === 0o700, `a folder replaced by a link is not written through; the answer lands in a new private folder (${second})`);
+  } finally { await c.close().catch(() => {}); stub.close(); rmSync(root, { recursive: true, force: true }); }
+}
 
 // 0e) No configured secret ever leaves the process in text. Recognizable fake
 // keys (malformed, so parsers fail on them, and valid, so a seller echo is
