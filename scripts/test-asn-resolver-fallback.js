@@ -4,7 +4,8 @@
 // "no such name" (ENOTFOUND, ENODATA) is an answer and is never retried.
 import "./lib/offline-stores.js";
 import { createSocket } from "node:dgram";
-const { cymruTxt, setCymruLookups, serialResolveTxt, CYMRU_FALLBACK, NETWORK_TOOLS2, ASN_OWNER_LOOKUP_MS, CYMRU_HEDGE_MS, CYMRU_PUBLIC_SERVER_MS } = await import("../src/tools/network-kit2.js");
+import { promises as dnsPromises } from "node:dns";
+const { cymruTxt, setCymruLookups, serialResolveTxt, CYMRU_FALLBACK, NETWORK_TOOLS2, ASN_OWNER_LOOKUP_MS, ASN_ORIGIN_FALLBACK_MS, CYMRU_HEDGE_MS, CYMRU_PUBLIC_SERVER_MS } = await import("../src/tools/network-kit2.js");
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok - " + m); } else { fail++; console.error("FAIL - " + m); } };
 const err = (code) => Object.assign(new Error(`query ${code}`), { code });
@@ -251,6 +252,72 @@ for (const code of ["ENOTFOUND", "ENODATA"]) {
     const order = asked.map(([w]) => w);
     ok(code === "ECANCELLED" && order[0] === "a" && order.includes("c") && order.indexOf("c") > 0, `servers are asked in list order, the next while the one before is still unanswered (${order.join(",")})`);
   } finally { setCymruLookups(null); for (const t of timers) clearTimeout(t); silentA.close(); slowB.close(); silentC.close(); }
+}
+// The origin lookup has a deadline of its own, from the moment its public
+// fallback starts: a host resolver that fails at once and public servers that
+// never answer end in a 502 after ASN_ORIGIN_FALLBACK_MS (no later than the
+// single-resolver walk this replaced, about 2.4 s), and a host resolver that
+// never answers ends at the hedge plus that deadline, not at its own timeout.
+// A hung host resolver with a public server that answers in 1.5 s is still
+// served. Real DNS sockets on loopback for every resolver, the host's included.
+{
+  ok(Number.isFinite(ASN_ORIGIN_FALLBACK_MS) && ASN_ORIGIN_FALLBACK_MS >= 1500 + 200 && ASN_ORIGIN_FALLBACK_MS <= 2400, `the origin lookup's fallback deadline fits a 1.5 s public answer and is no longer than the old walk (${ASN_ORIGIN_FALLBACK_MS} ms)`);
+  const ORIGIN_TXT = "15169 | 8.8.8.0/24 | US | arin | 2023-12-28";
+  const OWNER_TXT = "15169 | US | arin | 2000-03-30 | GOOGLE, US";
+  const listen = (onQuery) => new Promise((resolve) => { const s = createSocket("udp4"); s.on("message", (msg, from) => onQuery(s, msg, from)); s.bind(0, "127.0.0.1", () => resolve(s)); });
+  const qname = (msg) => { const parts = []; let i = 12; while (msg[i] !== 0) { parts.push(msg.subarray(i + 1, i + 1 + msg[i]).toString()); i += msg[i] + 1; } return parts.join("."); };
+  const reply = (msg, text, rcode = 0) => {
+    let end = 12; while (msg[end] !== 0) end += msg[end] + 1; end += 5;
+    const head = Buffer.from(msg.subarray(0, end));
+    head[2] = 0x81; head[3] = 0x80 | rcode; head.writeUInt16BE(text == null ? 0 : 1, 6); head.writeUInt16BE(0, 8); head.writeUInt16BE(0, 10);
+    if (text == null) return head;
+    const txt = Buffer.from(text);
+    const rr = Buffer.concat([Buffer.from([0xc0, 0x0c, 0, 16, 0, 1, 0, 0, 0, 60]), Buffer.from([(txt.length + 1) >> 8, (txt.length + 1) & 255, txt.length]), txt]);
+    return Buffer.concat([head, rr]);
+  };
+  const timers = new Set();
+  const later = (ms, fn) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); };
+  // The host resolver: the system's own settings (default timeout and tries), pointed at a stub.
+  const hostAt = (sock) => (name, signal) => {
+    const r = new dnsPromises.Resolver();
+    r.setServers([`127.0.0.1:${sock.address().port}`]);
+    const cancel = () => { try { r.cancel(); } catch { /* ignore */ } };
+    signal?.addEventListener("abort", cancel, { once: true });
+    return r.resolveTxt(name).finally(() => { signal?.removeEventListener("abort", cancel); cancel(); });
+  };
+  const servfail = await listen((s, msg, from) => s.send(reply(msg, null, 2), from.port, from.address));
+  const hostSilent = await listen(() => {});
+  const pubSilent = await Promise.all([listen(() => {}), listen(() => {}), listen(() => {})]);
+  const pubSlow = await listen((s, msg, from) => later(1500, () => s.send(reply(msg, qname(msg).endsWith(".origin.asn.cymru.com") ? ORIGIN_TXT : OWNER_TXT), from.port, from.address)));
+  const addr = (s) => `127.0.0.1:${s.address().port}`;
+  const asnTool = NETWORK_TOOLS2.find((d) => d.slug === "asn-info");
+  const run = async () => {
+    let guardTimer;
+    const guard = new Promise((resolve) => { guardTimer = setTimeout(resolve, 8000, { held: true }); });
+    const t0 = Date.now();
+    const out = await Promise.race([asnTool.handler({ ip: "8.8.8.8" }).then((r) => ({ r }), (e) => ({ e })), guard]);
+    clearTimeout(guardTimer);
+    return { ...out, ms: Date.now() - t0 };
+  };
+  try {
+    // A host resolver that answers SERVFAIL at once, and three silent public servers.
+    setCymruLookups({ primary: hostAt(servfail), fallback: serialResolveTxt(pubSilent.map(addr)) });
+    const a = await run();
+    ok(!a.held && a.e?.statusCode === 502 && a.ms >= ASN_ORIGIN_FALLBACK_MS - 100 && a.ms <= ASN_ORIGIN_FALLBACK_MS + 400 && a.ms <= 2600, `a host resolver that fails at once and silent public servers: 502 at the origin deadline, no slower than the old walk (${a.e?.statusCode}, ${a.ms} ms of ${ASN_ORIGIN_FALLBACK_MS})`);
+    // A host resolver that never answers, and silent public servers: bounded at hedge + deadline.
+    setCymruLookups({ primary: hostAt(hostSilent), fallback: serialResolveTxt(pubSilent.map(addr)) });
+    const b = await run();
+    const bound = CYMRU_HEDGE_MS + ASN_ORIGIN_FALLBACK_MS;
+    ok(!b.held && b.e?.statusCode === 502 && b.ms >= bound - 100 && b.ms <= bound + 400, `a host resolver that never answers and silent public servers: 502 at the hedge plus the origin deadline, not the host's own timeout (${b.held ? "held" : b.e?.statusCode}, ${b.ms} ms of ${bound})`);
+    // Control: a hung host resolver and a public server that answers in 1.5 s is served.
+    setCymruLookups({ primary: hostAt(hostSilent), fallback: serialResolveTxt([addr(pubSlow), ...pubSilent.map(addr)]) });
+    const c = await run();
+    ok(!c.held && c.r?.asn === "AS15169" && c.r?.prefix === "8.8.8.0/24" && c.ms >= 1500 && c.ms <= 4000 + ASN_OWNER_LOOKUP_MS, `control: a hung host resolver with a public server that answers in 1.5 s is served (${c.r?.asn ?? c.e?.message}, ${c.ms} ms)`);
+  } finally {
+    setCymruLookups(null);
+    for (const t of timers) clearTimeout(t);
+    for (const s of [servfail, hostSilent, pubSlow, ...pubSilent]) s.close();
+  }
 }
 // A host resolver that left the origin lookup to the public fallback is not
 // waited on again for the owner: the owner's fallback starts at once. A host

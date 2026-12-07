@@ -203,6 +203,26 @@ for (const file of ["spend.yml", "algorand-rail-canary.yml"]) {
   ok(iSweep > iInstall && tokenSteps.length >= 1 && tokenSteps.length <= 2 && tokenSteps.every((i) => i > iSweep && issueStep(steps[i])) && tokenSteps.some((i) => /gh issue/.test(String(steps[i].run || ""))), `algorand-rail-canary.yml: the workflow token is on the issue steps alone, after the sweep (steps ${tokenSteps.join(", ")})`);
 }
 
+// The nightly corpus holds the workflow token (issues: write) for its issue
+// steps. Its installs (npm ci and rebuild, the apt and Chromium installs, the
+// OCR data fetch) run outside code, so the token is never at workflow or job
+// scope and is on the issue steps alone, after the corpus run.
+{
+  const wf = load(readFileSync(new URL("../.github/workflows/corpus-nightly.yml", import.meta.url), "utf8"));
+  const job = wf.jobs?.corpus || {};
+  const steps = job.steps || [];
+  const hasToken = (env) => Object.entries(env || {}).some(([k, v]) => k === "GH_TOKEN" || k === "GITHUB_TOKEN" || /github\.token|secrets\.GITHUB_TOKEN/.test(String(v)));
+  ok(!hasToken(wf.env) && !hasToken(job.env), `corpus-nightly.yml: the workflow token is not at workflow or job scope (workflow ${Object.keys(wf.env || {}).join(",") || "none"}; job ${Object.keys(job.env || {}).join(",") || "none"})`);
+  const isInstall = (st) => INSTALL_RUN.test(String(st.run || "")) || /ci-apt-install\.sh|fetch-tessdata\.js|playwright/i.test(`${st.run || ""} ${st.name || ""}`) || /actions\/(setup-node|cache)@/.test(String(st.uses || ""));
+  const installs = steps.filter(isInstall);
+  const exposed = installs.filter((st) => hasToken({ ...(wf.env || {}), ...(job.env || {}), ...(st.env || {}) }));
+  ok(installs.length >= 4 && exposed.length === 0, `corpus-nightly.yml: no install step sees GH_TOKEN (${installs.length} install steps; exposed: ${exposed.map((st) => st.name || st.uses).join(", ") || "none"})`);
+  const iRun = steps.findIndex((st) => /^Run the corpus/.test(String(st.name || "")));
+  const tokenSteps = steps.map((st, i) => [i, st]).filter(([, st]) => hasToken(st.env)).map(([i]) => i);
+  const issueStep = (st) => /gh issue|check-issue\.js/.test(String(st.run || "")) || String(st.run || "").trim() === "node scripts/adopt-issue-titles.js";
+  ok(iRun >= 0 && tokenSteps.length >= 1 && tokenSteps.length <= 2 && tokenSteps.every((i) => i > iRun && issueStep(steps[i])) && tokenSteps.some((i) => /gh issue/.test(String(steps[i].run || ""))), `corpus-nightly.yml: the workflow token is on the issue steps alone, after the corpus run (steps ${tokenSteps.join(", ")})`);
+}
+
 // The other direction: a suite that needs the private cost table
 // (scripts/lib/require-upstream-costs.js) fails under CI without it, so every
 // deploy.yml step that runs one must hand it the table: the secret, or a
