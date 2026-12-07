@@ -4,10 +4,11 @@
 // absolute path, the size and the content type instead of carrying the bytes
 // inline, where they would fill the model's context.
 //
-//   AGENT402_OUTPUT_DIR    the folder (default ~/Downloads/agent402 when
-//                          ~/Downloads exists, else agent402 in the OS temp
-//                          folder; the temp folder too when the first cannot
-//                          be written)
+//   AGENT402_OUTPUT_DIR    the folder, used as set (default ~/Downloads/agent402
+//                          when ~/Downloads exists and that folder is this
+//                          user's, else agent402 in the OS temp folder when it
+//                          is a private folder of this user, else a new
+//                          private agent402-<random> folder made there)
 //   AGENT402_MEDIA_INLINE  "1" (or true/on) returns media inline as before
 //   AGENT402_MEDIA_INLINE_MAX_BYTES
 //                          an image answer up to this size (default 1 MB; 0 = none)
@@ -19,8 +20,8 @@
 // table), bounded in length, and checked to land inside the folder, so
 // nothing a seller sends can choose where a file is written.
 import { homedir, tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
-import { mkdirSync, accessSync, existsSync, writeFileSync, constants } from "node:fs";
+import { join, resolve, sep, dirname } from "node:path";
+import { mkdirSync, mkdtempSync, accessSync, existsSync, writeFileSync, lstatSync, statSync, constants } from "node:fs";
 import { randomBytes } from "node:crypto";
 
 export const OUTPUT_DIR_ENV = "AGENT402_OUTPUT_DIR";
@@ -97,31 +98,113 @@ export function outputDirCandidates({ env = process.env, home = homedir(), tmp =
   return out;
 }
 
-/** The first candidate folder that can be made and written, or null. */
-export function writableOutputDir(candidates) {
-  for (const dir of candidates) {
-    try { mkdirSync(dir, { recursive: true, mode: 0o700 }); accessSync(dir, constants.W_OK); return dir; } catch { /* the next one */ }
-  }
+const IS_WINDOWS = process.platform === "win32";
+const ownUid = () => (typeof process.getuid === "function" ? process.getuid() : null);
+
+/**
+ * Why `dir` is not a folder this user alone controls, or null when it is.
+ * Both readings require a folder owned by this user (where the platform has
+ * user ids). `strict` (a folder in the shared temp folder, where another user
+ * may have made it first) reads the entry itself, so a symbolic link is
+ * refused, and refuses a group or other write bit; otherwise (a folder in the
+ * user's own home) the link is followed and only a write bit for every user
+ * is refused. Windows has neither user ids nor mode bits here, so there only
+ * "a folder" is required. "missing" when nothing is there.
+ */
+export function folderProblem(dir, { strict = false } = {}) {
+  let st;
+  try { st = strict ? lstatSync(dir) : statSync(dir); } catch (e) { return e?.code === "ENOENT" ? "missing" : `it could not be read (${e?.code || e?.message})`; }
+  if (st.isSymbolicLink()) return "it is a symbolic link";
+  if (!st.isDirectory()) return "it is not a folder";
+  const uid = ownUid();
+  if (uid != null && st.uid !== uid) return "it belongs to another user";
+  if (!IS_WINDOWS && (st.mode & (strict ? 0o022 : 0o002))) return strict ? "other users can write to it" : "every user can write to it";
   return null;
 }
 
+const writable = (dir) => { try { accessSync(dir, constants.W_OK); return true; } catch { return false; } };
+/** True when `dir` could be made: its nearest existing parent can be written. */
+function makeable(dir) {
+  for (let at = dirname(dir), prev = dir; at !== prev; prev = at, at = dirname(at)) {
+    if (existsSync(at)) return statSync(at).isDirectory() && writable(at);
+  }
+  return false;
+}
 /**
- * The folder media answers are written to, and why it was chosen: the same
- * order as outputDirCandidates and writableOutputDir. `source` is
- * "AGENT402_OUTPUT_DIR", "downloads", "temp" or "none" (no folder could be
- * written, so media is returned inline); `reason` says it in words.
+ * Whether `dir` serves as the folder: { ok } or { why }. With `create` the
+ * folder is made (mode 0700) when missing and judged after; without it
+ * nothing is written, and a missing folder serves when it could be made.
+ * `check` is folderProblem's reading, or null for none (a folder the user
+ * named in AGENT402_OUTPUT_DIR is used as set).
  */
-export function chooseOutputDir({ env = process.env, home = homedir(), tmp = tmpdir() } = {}) {
+function judgeFolder(dir, { create, check }) {
+  let problem = check ? folderProblem(dir, check) : (existsSync(dir) ? null : "missing");
+  if (problem === "missing") {
+    if (!create) return makeable(dir) ? { ok: true } : { why: `${dir} could not be written` };
+    try { mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch { return { why: `${dir} could not be written` }; }
+    problem = check ? folderProblem(dir, check) : null;
+  }
+  if (problem) return { why: `${dir} is not a private folder of this user (${problem})`, shared: true };
+  if (!statSync(dir).isDirectory() || !writable(dir)) return { why: `${dir} could not be written` };
+  return { ok: true };
+}
+
+/** The first candidate folder that can be made and written and that this
+ *  user controls (folderProblem, the home reading), or null. */
+export function writableOutputDir(candidates) {
+  for (const dir of candidates) if (judgeFolder(dir, { create: true, check: {} }).ok) return dir;
+  return null;
+}
+
+function outputDirChoice({ env, home, tmp, create }) {
   const own = String(env[OUTPUT_DIR_ENV] || "").trim();
   const downloads = join(home, "Downloads");
   const temp = join(tmp, "agent402");
-  const first = own ? { dir: resolve(own), source: OUTPUT_DIR_ENV, reason: `${OUTPUT_DIR_ENV} is set` }
-    : existsSync(downloads) ? { dir: join(downloads, "agent402"), source: "downloads", reason: `the Downloads folder (${downloads}) exists` }
+  const first = own ? { dir: resolve(own), source: OUTPUT_DIR_ENV, reason: `${OUTPUT_DIR_ENV} is set`, check: null }
+    : existsSync(downloads) ? { dir: join(downloads, "agent402"), source: "downloads", reason: `the Downloads folder (${downloads}) exists`, check: {} }
     : null;
-  if (first && writableOutputDir([first.dir])) return first;
-  const why = first ? `${first.dir} could not be written` : `no Downloads folder was found at ${downloads}`;
-  if (writableOutputDir([temp])) return { dir: temp, source: "temp", reason: `the OS temp folder, because ${why}` };
+  let why = first ? null : `no Downloads folder was found at ${downloads}`;
+  if (first) {
+    const j = judgeFolder(first.dir, { create, check: first.check });
+    if (j.ok) return { dir: first.dir, source: first.source, reason: first.reason };
+    why = j.why;
+  }
+  const t = judgeFolder(temp, { create, check: { strict: true } });
+  if (t.ok) return { dir: temp, source: "temp", reason: `the OS temp folder, because ${why}` };
+  if (t.shared) {
+    // Another user's folder (or one others can write) is never used: a new
+    // private folder is made beside it, with a random name, mode 0700.
+    const because = `the OS temp folder, because ${why}, and ${t.why}`;
+    if (!create) return makeable(join(tmp, "agent402-x")) ? { dir: null, source: "temp", reason: `${because}, so a new private folder (agent402-...) will be made in ${tmp} for the first media answer` }
+      : { dir: null, source: "none", reason: `no folder could be written (${because}, and ${tmp} could not be written either), so media is returned inline` };
+    try {
+      const made = mkdtempSync(join(tmp, "agent402-"));
+      if (!folderProblem(made, { strict: true }) && writable(made)) return { dir: made, source: "temp", reason: `${because}, so a new private folder was made` };
+    } catch { /* below */ }
+    return { dir: null, source: "none", reason: `no folder could be written (${because}, and no private folder could be made in ${tmp}), so media is returned inline` };
+  }
   return { dir: null, source: "none", reason: `no folder could be written (${why}, and ${temp} could not be written either), so media is returned inline` };
+}
+
+/**
+ * The folder media answers are written to, and why it was chosen, made when
+ * missing: AGENT402_OUTPUT_DIR as set, else ~/Downloads/agent402 when
+ * ~/Downloads exists and the folder is this user's, else agent402 in the OS
+ * temp folder when it is a private folder of this user, else a new private
+ * folder made there (agent402-<random>). `source` is "AGENT402_OUTPUT_DIR",
+ * "downloads", "temp" or "none" (no folder could be written, so media is
+ * returned inline); `reason` says it in words.
+ */
+export function chooseOutputDir({ env = process.env, home = homedir(), tmp = tmpdir() } = {}) {
+  return outputDirChoice({ env, home, tmp, create: true });
+}
+/**
+ * The same choice read without writing anything (for a read-only report):
+ * which folder would be used and why. `dir` is null with source "temp" when a
+ * new private folder would be made, since its name is chosen when it is.
+ */
+export function plannedOutputDir({ env = process.env, home = homedir(), tmp = tmpdir() } = {}) {
+  return outputDirChoice({ env, home, tmp, create: false });
 }
 
 const part = (s, max) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, max);

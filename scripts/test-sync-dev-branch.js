@@ -183,7 +183,7 @@ if (a[0] === "api" && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) {
   const seq = path.join(D, "reviews." + n + ".json"); out(fs.existsSync(seq) ? fs.readFileSync(seq, "utf8") : file("reviews.json"));
 }
 if (a[0] === "api" && /\\/pulls\\/\\d+\\/comments$/.test(a[1])) out(draft ? "[]" : file("review-comments.json"));
-if (a[0] === "api" && /\\/issues\\/\\d+\\/comments$/.test(a[1])) {
+if (a[0] === "api" && /\\/issues\\/\\d+\\/comments(?:\\?per_page=100)?$/.test(a[1])) {
   if (draft) out("[]");
   const n = file("polls") === "[]" ? 0 : Number(file("polls")); const seq = path.join(D, "issue-comments." + n + ".json");
   out(fs.existsSync(seq) ? fs.readFileSync(seq, "utf8") : file("issue-comments.json"));

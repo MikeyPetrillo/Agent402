@@ -99,8 +99,13 @@ if (a[0] === "run" && a[1] === "list") out(j.includes("--branch main") ? "222" :
 if (a[0] === "run" && a[1] === "watch") process.exit(0);
 if (a[0] === "run" && a[1] === "view") out("test-unit=success");
 if (a[0] === "api" && a[1].endsWith("/rules/branches/main")) out("CodeQL");
-if (a[0] === "api" && /\\/issues\\/\\d+\\/comments$/.test(a[1])) {
-  const p = path.join(D, "comments"); if (!fs.existsSync(p)) process.exit(1);
+if (a[0] === "api" && /\\/issues\\/\\d+\\/comments\\?per_page=100$/.test(a[1]) && a.includes("--paginate")) {
+  // The Nth read serves comments.N when the case wrote one (a block posted
+  // during the wait), else comments.
+  const nf = path.join(D, "reads"), n = (fs.existsSync(nf) ? Number(fs.readFileSync(nf, "utf8")) : 0) + 1;
+  fs.writeFileSync(nf, String(n));
+  const p = fs.existsSync(path.join(D, "comments." + n)) ? path.join(D, "comments." + n) : path.join(D, "comments");
+  if (!fs.existsSync(p)) process.exit(1);
   out(fs.readFileSync(p, "utf8"));
 }
 process.stderr.write("stub gh: unexpected " + j + "\\n"); process.exit(2);
@@ -108,7 +113,7 @@ process.stderr.write("stub gh: unexpected " + j + "\\n"); process.exit(2);
 const CURL = `#!/bin/sh
 case "$*" in *gateway-status*) echo '{"ledgerDeadLetter":{"status":"ok"}}' ;; *health*) echo '{"build":"${MERGE.slice(0, 7)}"}' ;; esac
 `;
-function mog(comments, args = ["--no-strix"]) {
+function mog(comments, args = ["--no-strix"], later = {}) {
   const root = mkdtempSync(join(tmpdir(), "a402-tw-")), bin = join(root, "bin"), stubs = join(root, "stub"), cwd = join(root, "repo");
   for (const d of [bin, stubs, join(cwd, "scripts", "lib")]) mkdirSync(d, { recursive: true });
   copyFileSync(fileURLToPath(new URL("./merge-on-green.sh", import.meta.url)), join(cwd, "scripts", "merge-on-green.sh"));
@@ -118,6 +123,8 @@ function mog(comments, args = ["--no-strix"]) {
   for (const [n, body] of [["gh", GH], ["curl", CURL], ["sleep", "#!/bin/sh\n"]]) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
   // A string is written as gh's raw output (pages concatenated); undefined is a failed read.
   if (comments !== undefined) writeFileSync(join(stubs, "comments"), typeof comments === "string" ? comments : JSON.stringify(comments));
+  // later[n]: what the nth read of the comments serves instead.
+  for (const [n, list] of Object.entries(later)) writeFileSync(join(stubs, `comments.${n}`), JSON.stringify(list));
   let out, code = 0;
   try {
     out = execFileSync("bash", ["scripts/merge-on-green.sh", "77", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
@@ -150,6 +157,11 @@ function mog(comments, args = ["--no-strix"]) {
   ok(r.code === 1 && !r.merged && /could not be read/.test(r.out), "end to end: a failed comments read refuses");
   r = mog("not json");
   ok(r.code === 1 && !r.merged && /could not be read/.test(r.out), "end to end: an unparsable comments read refuses");
+  // A block for the same SHA posted during the wait is read again right before the merge.
+  r = mog([c(block(SHA), { at: "2026-12-07T09:00:00Z" })], ["--no-strix"], { 2: [c(block(SHA), { at: "2026-12-07T09:00:00Z" }), c(block(SHA, [0, 0, 1, 0, 1]), { at: "2026-12-07T10:00:00Z" })] });
+  ok(r.code === 1 && !r.merged && /re-reading Tripwire's block/.test(r.out) && /reads 0 critical, 0 high, 1 medium/.test(r.out) && r.calls.filter((x) => /issues\/77\/comments/.test(x)).length === 2, `end to end: a non-clean block for the same SHA posted during the wait refuses the merge (exit ${r.code})`);
+  r = mog([c(block(SHA))]);
+  ok(r.calls.filter((x) => /issues\/77\/comments\?per_page=100/.test(x)).length === 2, "end to end: the block is read twice, 100 comments per page, before the merge");
   r = mog(undefined, ["--no-strix", "--no-tripwire"]);
   ok(r.code === 0 && r.merged && /--no-tripwire: the OWNER chose to merge PR #77 WITHOUT/.test(r.out) && !r.calls.some((x) => /issues\/77\/comments/.test(x)), "end to end: --no-tripwire merges without reading the block, and says so loudly");
   r = mog(undefined, ["dev", "--no-tripwire", "--no-strix"]);

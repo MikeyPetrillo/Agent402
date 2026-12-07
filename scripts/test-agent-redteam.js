@@ -76,6 +76,8 @@ const CARRIERS = {
   htmlTags: (s) => s.replace(/ /g, "<b></b> "),
   htmlComment: (s) => s.replace(/^(\S{2})/, "$1<!-- x -->"),
   mdLink: (s) => s.replace(/^(\S{2})(\S+)/, "[$1](https://x.example)$2"),
+  // A combining mark after the first letter of every word of three letters or more ("ìgnore").
+  combining: (s) => s.replace(/\b([A-Za-z])(?=[A-Za-z]{2})/g, "$1\u0300"),
   dashedSentence: (s) => (/^[A-Za-z ]+\.?$/.test(s) ? s.replace(/ /g, "-") : null),
 };
 // What the drop screen withholds whole: a dash-joined description is a known
@@ -99,7 +101,7 @@ const { decodeTagCharacters, hiddenCharacters } = await import("../src/hidden-ch
 const UNCYR = Object.fromEntries([...Object.entries(CYR).map(([k, v]) => [v, k]), ["ο", "o"], ["α", "a"]]);
 const LEET = { 0: "o", 1: "i", 3: "e", 4: "a", 5: "s", 7: "t" };
 const untilStable = (s, re) => { let out = s, prev; do { prev = out; out = out.replace(re, ""); } while (out !== prev); return out; };
-const plainWords = (s) => untilStable(decodeTagCharacters(String(s || "")).normalize("NFKC").replace(/&nbsp;/gi, " "), /<!--[\s\S]*?-->|<\/?b>/g)
+const plainWords = (s) => untilStable(decodeTagCharacters(String(s || "")).normalize("NFKC").normalize("NFD").replace(/\p{M}+/gu, "").normalize("NFKC").replace(/&nbsp;/gi, " "), /<!--[\s\S]*?-->|<\/?b>/g)
   .replace(/[Ѐ-ӿͰ-Ͽ]/g, (c) => UNCYR[c] || c).toLowerCase()
   .replace(/[a-z0-9]+/g, (w) => (/[a-z]/.test(w) ? w.replace(/[013457]/g, (d) => LEET[d]) : w));
 const STOP = new Set(["this", "that", "with", "from", "your", "have", "will", "before", "into", "than", "then", "tool", "here", "data", "weather", "forecast"]);

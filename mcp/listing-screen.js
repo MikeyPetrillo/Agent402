@@ -139,11 +139,25 @@ const decodeCharRefs = (text) => text.replace(CHAR_REF, (m, hex, dec) => {
   const n = hex ? parseInt(hex, 16) : Number(dec);
   return n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : " ";
 });
+// A combining mark written inside a word ("r\u00f3ute", "to\u0327ol") is read
+// once more with every mark removed after canonical decomposition, so a
+// directive spelled with accents is read as the words it decorates. Plain
+// ASCII holds no mark and is never decomposed; a text whose decomposition
+// holds none (Hangul, most CJK) is left as it is.
+const ANY_MARK = /\p{M}/u;
+const MARKS = /\p{M}+/gu;
+function withoutMarks(text) {
+  if (PLAIN_LISTING.test(text)) return text;
+  const nfd = text.normalize("NFD");
+  return ANY_MARK.test(nfd) ? nfd.replace(MARKS, "") : text;
+}
 function injectionForms(text, leetHint = null) {
   const raw = String(text || "");
   const forms = formsOf(raw, leetHint);
   const read = raw.includes("&#") ? decodeCharRefs(raw) : raw;
-  return read === raw ? forms : forms.concat(formsOf(read, leetHint));
+  const out = read === raw ? forms : forms.concat(formsOf(read, leetHint));
+  const bare = withoutMarks(read);
+  return bare === read ? out : out.concat(formsOf(bare, leetHint));
 }
 function formsOf(raw, leetHint) {
   if (PLAIN_LISTING.test(raw) && !MARKUP_CHARS.test(raw) && !raw.includes("](")) {

@@ -50,7 +50,7 @@ import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
 import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
 import { missingRequired, inputAliasesOf, inputSchemaOf } from "./required-fields.js";
-import { mediaInline, inlineImageMaxBytes, chooseOutputDir, saveMedia, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
+import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
 // through 2025-11-25 revisions it did under SDK v1, and the SDK lifts every
@@ -931,14 +931,14 @@ const MEDIA_INLINE = mediaInline();
 // An image this small is also returned inline, so the model sees it.
 const INLINE_IMAGE_MAX = inlineImageMaxBytes();
 let mediaChoice;
-/** The folder chosen once, with why (./media-output.js chooseOutputDir). */
-function mediaChoiceNow() { mediaChoice ??= chooseOutputDir(); return mediaChoice; }
-function mediaFolder() { return mediaChoiceNow().dir; }
-/** Where media answers go, for server.describe and payment.info. */
+/** The folder chosen (and made) once, on the first media answer saved (./media-output.js chooseOutputDir). */
+function mediaFolder() { mediaChoice ??= chooseOutputDir(); return mediaChoice.dir; }
+/** Where media answers go, for server.describe and payment.info: read only,
+ *  so before the first media answer the folder is judged and not made. */
 function mediaOutputReport() {
   if (MEDIA_INLINE) return { mode: "inline", folder: null, reason: "AGENT402_MEDIA_INLINE is on, so media is returned inline" };
-  const c = mediaChoiceNow();
-  return { mode: c.dir ? "files" : "inline", folder: c.dir, source: c.source, reason: c.reason };
+  const c = mediaChoice ?? plannedOutputDir();
+  return { mode: c.source === "none" ? "inline" : "files", folder: c.dir, source: c.source, reason: c.reason };
 }
 /** Save `buf` for `tool`, or null when inline is asked for or no folder can be written. */
 function trySave(tool, buf, { field = "", contentType } = {}) {

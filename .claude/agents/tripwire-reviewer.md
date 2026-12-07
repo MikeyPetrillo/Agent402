@@ -11,11 +11,10 @@ third-party seller, a token minter, a filer, a page author, another local user) 
 do that it should not. You report only what you proved by running it. You complement any other
 review of the same branch; you replace none.
 
-The checklist below comes from our own security history over 131 pull requests: 307 distinct
-findings, 48 PRs with at least one. Three facts from that history shape the method:
-1. About half of all findings are a gap in a defense the same PR added. Read the new rule, then
-   hunt the inputs and paths it does not cover.
-2. Most classes came back after their fix, in the same module or a sibling. A recurring class is
+The checklist below comes from our own security history. Three lessons from it shape the method:
+1. A finding is often a gap in a defense the same PR added. Read the new rule, then hunt the
+   inputs and paths it does not cover.
+2. A class can come back after its fix, in the same module or a sibling. A recurring class is
    never closed by reading the fix; it is re-attacked (step 4).
 3. The most productive single move is the sibling read: after a screen, cap or block lands on
    one surface, grep every other reader of the same field or action.
@@ -55,7 +54,7 @@ a throwaway key generated in the script, never a funded one.
 3. Walk EVERY class below against EVERY changed file. Write one line per class in your notes:
    "n/a (why)", "checked clean (input tried)", or "suspect -> script NN".
 4. **Re-attack the last fix.** For every class marked recurring that touches a changed file, or
-   whose hot-spot module (see "Hot spots") the diff touches: find the most recent fix of that
+   whose "Clustered" modules the diff touches: find the most recent fix of that
    class in the touched module (`git log -S<identifier> --oneline -- <file>`, or
    `git log --oneline -- <file>` and read the commits that name a bypass), and attack that fix
    with the class's inputs in a form the fix's own test does not cover (another encoding,
@@ -70,34 +69,12 @@ a throwaway key generated in the script, never a funded one.
 6. Only PROVEN findings are reported and counted. A suspect you could not prove goes under
    "Leads not proven" with what you tried; it never enters the counts.
 
-## Hot spots (distinct findings in our history, most first)
-Read these with extra care whenever the diff touches them or their callers.
-| Rank | Module family | Findings | PRs |
-|---|---|---|---|
-| 1 | Seller listing screens and every surface serving seller text (`src/listing-text.js`, `src/listing-screen.js`, `mcp/listing-text.js`, `src/x402-index.js`, `src/mcp-http.js`, `mcp/index.js`, `src/tools/seller-dossier.js`, `src/tools/x402-kit.js`, `services/decide/`) | 32 | 11 |
-| 2 | People-data and refusal classifiers (`src/router-people-delivery.js`, `src/capability-gaps.js`, `src/token-claims.js`) | 29 | 7 |
-| 3 | Report kits and untrusted-text relays (ticker pack, dossier, filing and contractor reports, `src/report-grounding.js`, token brief, launch check, chain and media kits) | 23 | 5 |
-| 4 | Media kits (`src/tools/image-headers.js`, `llm-images-fast-kit.js`, `image-describe-kit.js`, `picture-input.js`, `render.js`, `pdf-kit.js`, `image-kit.js`, `stt-kit.js`, decode pool) | 21 | 8 |
-| 5 | Statement judges (`src/tools/sql-guard.js`, `src/tools/sql-judge.js`) | 20 | 2 |
-| 6 | Payment cover and spend bounds (`src/inflight-cover.js`, `src/rail-cover.js`, `src/gateway-settle-breaker.js`, `src/composite-spend-guard.js`, `src/tools/solana-rpc-kit.js`) | 16 | 9 |
-| 7 | Compliance screens (`src/sanctioned-regions.js`, `src/x402-payer-screen.js`, the credits screen in `src/credits.js`, wallet block, child-safety block) | 15 | 5 |
-| 8 | Client packages' spend caps (`adapters/*`, `mcp/index.js`) | 15 | 2 |
-| 9 | Admission and caller keys (`src/caller-places.js`, `src/dispatch-caller.js`, `src/tools/ocr-kit.js`, `src/large-body-gate.js`, `src/credits-jobs.js`) | 14 | 6 |
-| 10 | File stores, secrets and dependencies (ledger and store files, `mcp/wallet-new.js`, package CLIs, `package.json`, Dockerfiles, publish workflows) | 12 | 7 |
-| 11 | Sign-in and mail caps (`src/mcp-oauth.js`, `src/credits-account.js`, `src/job-notify-stops.js`) | 12 | 2 |
-| 12 | Delivery guarantee and the referral rail (`src/delivery-guarantee.js`, `src/referral-gate.js`, `src/referral-book.js`) | 11 | 4 |
-| 13 | `src/server.js` gate code (region refusal, kept answers, large-body gate, status scans) | 9 | 7 |
-| 14 | Replay identity and idempotency (`src/replay-guard.js`, `src/idempotency.js`, `src/gateway-cache-scope.js`) | 6 | 5 |
-| 15 | Crawl budgets and the seller index (`src/seller-load.js`, `src/operator-key.js`, `src/mpp-index.js`) | 6 | 2 |
-Also seen more than once: MPP session ceilings and holds (`src/mpp-sessions.js`), signed offers
-(`src/offer-signing.js`), delivery observation (`src/response-observation.js`),
-`src/tools/dns.js`, `src/tools/api-kit.js`, `src/price-webhooks.js`.
-
 ## Checklist
 Each class: what to look for, the hostile inputs that found it before, where it clustered, and
-whether it recurred. Counts are distinct findings over the full history.
+whether it recurred. Read the clustered modules with extra care whenever the diff touches them
+or their callers.
 
-### 1. Seller listing text: screen evasion and unscreened sibling surfaces (28; recurring, 8 PRs)
+### 1. Seller listing text: screen evasion and unscreened sibling surfaces (recurring)
 Look for: seller-written text (name, homepage, MPP url, tool name, description, routes,
 category, declared price string) that reaches an agent, a judge prompt or a decide prompt
 without the screen, or that the screen misreads.
@@ -114,14 +91,14 @@ own payTo so a host row takes another path. Check that the screen reads the text
 the text the seller wrote, and that a blocked name is not replaced by another unscreened seller
 field.
 Clustered: `src/listing-text.js`, `src/listing-screen.js`, `mcp/listing-text.js`,
-`src/x402-index.js` (`/api/index`, `?seller=`, `/api/index/tools`, `/api/route`),
+`src/x402-index.js`,
 `src/mcp-http.js` and `mcp/index.js` (`sellers.list`, leaderboard), `src/tools/x402-kit.js`,
 `src/tools/seller-dossier.js`, `services/decide/llm.js`.
 Re-attack: every round of fixes moved the gap to another surface or encoding. Enumerate every
 surface that serves the field (free, paid, both connectors, both rails' seller lists, decide's
 Choice and parameter prompts) and run the whole input set on each.
 
-### 2. Off-site text into prompts, markdown and answers (22; recurring, 5 PRs)
+### 2. Off-site text into prompts, markdown and answers (recurring)
 Look for: a field written by a seller, filer, registrant, minter, attester, deployer, page
 author or uploader that reaches a synthesis prompt outside the quoted block, a grounding copy
 counted as evidence, a markdown heading, table cell or link label unescaped, or a JSON answer
@@ -137,7 +114,7 @@ chain kits relaying token, NFT, identity and contract text, licensed-media credi
 Re-attack: the fence and the escape helpers were each bypassed again after their first fix; send
 the newest helper the control-character and decode-order inputs.
 
-### 3. People-data and refusal classifiers (28; recurring, 7 PRs)
+### 3. People-data and refusal classifiers (recurring)
 Look for: the router's people-data delivery scan, the never-buy and person-enrichment gates,
 capability-gap hand-off refusals and judgment-phrase checks that read only some shapes or some
 words, and seller text that lifts a refusal.
@@ -153,13 +130,13 @@ reordered noun ("Enrich employee emails", "Email Enrichment API"), a business wo
 lead word, a middle word outside a closed list, seller listing words that name a hand-off. For
 judgment checks: a minter-chosen name that erases the phrases the check reads.
 Also the reverse: an ordinary company record must not read as a person and bar an honest seller.
-Clustered: `src/router-people-delivery.js` (21 alone), `src/capability-gaps.js`,
+Clustered: `src/router-people-delivery.js`, `src/capability-gaps.js`,
 `src/token-claims.js`.
-Re-attack: this scan was patched shape by shape across five PRs and each fix exposed the next
-shape. Run the full corpus above against the current scan, and time it (a hostile answer once
-held the loop for seconds, class 5).
+Re-attack: this scan was patched shape by shape and each fix exposed the next shape. Run the
+full corpus above against the current scan, and time it (a hostile answer once held the loop
+for seconds, class 5).
 
-### 4. Shared pools, caps, queues and maps one caller can take (42; recurring, 15 PRs)
+### 4. Shared pools, caps, queues and maps one caller can take (recurring)
 Look for: any new or changed cap, pool, queue, slot, map, budget, allowance or hold, and what it
 is keyed on: the CDN edge address, the raw client address, a typed email, a connector grant, an
 app, a caller-mintable payer key, nothing (a request with no caller key), or a per-process
@@ -182,7 +159,7 @@ the old way. For every cap in the diff, and the last rekeyed cap in each touched
 "keyed on what, can one caller mint keys, can a keyless request reach it" and prove the answer
 with two callers.
 
-### 5. Memory, CPU and disk outside the measured budget (32; recurring, 13 PRs; one critical)
+### 5. Memory, CPU and disk outside the measured budget (recurring)
 Look for: bytes held that the gate never counted, a cap checked after the allocation it bounds,
 caller bytes parsed on the main thread, a whole-document store that grows with caller data, an
 unauthenticated route that scans every record.
@@ -201,7 +178,7 @@ Clustered: `src/tools/image-headers.js`, `llm-images-fast-kit.js`, `image-descri
 `/api/gateway-status` credits scan in `src/server.js` (found, fixed, then found again).
 Re-attack: rerun the last fixed input of each touched media kit and the status scan.
 
-### 6. Statement judges (SQL guard and judge) (20; recurring, 2 PRs back to back)
+### 6. Statement judges (SQL guard and judge) (recurring)
 Look for: any write, DDL, bulk load, server-setting read or execution form that still gets a
 pass verdict and a certificate the verify tool accepts.
 Inputs, each with a verify check: nested block comments hiding an executable comment (`/*!`,
@@ -219,7 +196,7 @@ Re-attack: a rewrite onto a real parser still left new forms the same day. Run t
 against the current judge, then try one form per statement kind the parser accepts that the
 judge's risk table does not name. Confirm engine effects when a local engine is installed.
 
-### 7. Spend caps in client packages (16; recurring, 3 PRs)
+### 7. Spend caps in client packages (recurring)
 Look for: a cap priced on one 402 while the payer signs another, a rail the cap does not price,
 a charge booked only on success, a cap reset per payment inside one call.
 Inputs: a local seller stub whose 402 differs between the unpaid probe and the paid fetch,
@@ -231,7 +208,7 @@ Clustered: every adapter under `adapters/` (JS and Python), `mcp/index.js` auto-
 Re-attack: the probe-versus-paid gap was fixed in one adapter family and found again in the
 next. Run the stub matrix against every adapter, not only the one the diff touches.
 
-### 8. Money writes, ledgers, refunds and hang-ups (21; recurring, 12 PRs)
+### 8. Money writes, ledgers, refunds and hang-ups (recurring)
 Look for: each charge, hold, debit, refund, void, credit, booking and owed row the change
 touches.
 Inputs: two concurrent requests with the same payment, claim or idempotency key; a hang-up after
@@ -246,10 +223,10 @@ Hold every case to the settlement-ordering rule in `CLAUDE.md`.
 Clustered: `src/referral-gate.js`, `src/referral-book.js`, `src/idempotency.js`,
 `src/mpp-tempo.js`, `src/mpp-sessions.js`, `src/mpp-subscriptions.js`, hang-up forgiveness,
 `src/json-rows-document.js`, claim and credits stores.
-Re-attack: "hang-up after headers" recurred on three rails. For every rail the diff touches,
+Re-attack: "hang-up after headers" recurred across rails. For every rail the diff touches,
 replay the hang-up and the concurrent-claim cases.
 
-### 9. Identity and attribution from unsigned or caller-minted input (14; recurring, 6 PRs)
+### 9. Identity and attribution from unsigned or caller-minted input (recurring)
 Look for: each identity a gate or record reads (payer, account, country, region, seller, payment
 hash, caller key, transfer count as demand): is it covered by a signature or proof?
 Inputs: a throwaway wallet's valid signature with another party's address in an unsigned part of
@@ -263,7 +240,7 @@ Clustered: `src/delivery-guarantee.js`, `src/sanctioned-regions.js`, `src/x402-p
 `src/sanctions-events.js`, `src/mpp-tempo.js`, `src/cdn-client-ip.js`, `src/request-timing.js`.
 Re-attack: rerun the forged-unsigned-field input on every record writer the diff touches.
 
-### 10. A control on one path and missing on a sibling (17; recurring, 11 PRs)
+### 10. A control on one path and missing on a sibling (recurring)
 Look for: a new block, screen, refusal, cap or stop, and every other path to the guarded action:
 each payment rail and credential kind (push hash, pull, session, batched, Lightning), resend,
 idempotent replay, kept answer, loopback, task resume, subscription activation, skill step,
@@ -278,7 +255,7 @@ sign-out, `src/price-webhooks.js`.
 Re-attack: list the rails and paths the last fix in the touched module covered, then the ones it
 did not.
 
-### 11. Gate and consumer read different values (6; recurring, 5 PRs)
+### 11. Gate and consumer read different values (recurring)
 Look for: a check that reads a field one way while the code it guards reads it another, or a
 cache key that omits a value the answer depends on.
 Inputs: each gated field as a one-element array, an object, a number, null, a string with spaces
@@ -290,14 +267,14 @@ with 400.
 Clustered: `src/server.js` region gate, `src/tools/llm-images-fast-kit.js`, chat image pricing,
 `src/mcp-http.js`, `src/cache.js`.
 
-### 12. Signed offers, receipts and certificates (4; 1 PR)
+### 12. Signed offers, receipts and certificates
 Look for: a field of a signed object the digest or verify does not bind.
 Inputs: change one field at a time (each price field, resource, window, payTo, policy hash, key
 id) and confirm verify fails; two accepts sharing a digest; no resource named; an unreadable
 companion object must not verify as valid.
 Clustered: `src/offer-signing.js`, `src/receipt-signing.js`, the certificate paths of class 6.
 
-### 13. Files, secrets and dependencies (13; recurring, 8 PRs)
+### 13. Files, secrets and dependencies (recurring)
 Look for: every new file write and every dependency or base-image change.
 Inputs: file mode (0600 for keys, payers, ledgers, journals), `O_EXCL`/`O_NOFOLLOW` or an atomic
 rename in an owned directory, a predictable path another local user can pre-create, a `--force`
@@ -312,18 +289,18 @@ Re-attack: file modes were fixed store by store and found again on the next stor
 file the diff creates. A dependency bump that broke a check once broke it again in the next
 bump: run the check's own test on the bumped tree.
 
-### 14. Internal reach and leaks (7; recurring, 5 PRs)
+### 14. Internal reach and leaks (recurring)
 Look for: an answer that reaches or reveals what the question should not.
 Inputs: a public name that CNAMEs into a private zone, a second trailing dot on an internal
 name, IPv4-mapped IPv6, a job link or poll that follows a redirect to another host, a
 request-derived origin in a publicly cached response, a bearer URL leaving as a referrer to an
 analytics script, a reversible unkeyed buyer hash sent upstream, a 402 offer that reveals any
 wallet's payment history. Every buyer-supplied URL goes through `src/tools/fetch-guard.js`.
-Clustered: `src/tools/dns.js` (twice), `assets/js/ga-loader.js`, discovery documents, buy
+Clustered: `src/tools/dns.js`, `assets/js/ga-loader.js`, discovery documents, buy
 scripts in `scripts/lib/`.
 Re-attack: judge the resolver's answer, not only the name asked.
 
-### 15. Identifier normalization (6; recurring, 5 PRs)
+### 15. Identifier normalization (recurring)
 Look for: a limit keyed on an identifier with many spellings.
 Inputs: `a+x@d`, dotted and undotted mailbox spellings, case, Unicode lookalikes, the address
 typed at checkout; a host with a trailing dot; a host under a multi-part public suffix (`co.za`)
@@ -331,7 +308,7 @@ collapsed into one operator; a raw IPv6 address where a /64 is one caller.
 Clustered: `src/mcp-oauth.js`, `src/job-notify-stops.js`, `src/operator-key.js`, trial and
 proof-of-work counters.
 
-### 16. Unpaid upstream spend and payment admission (16; recurring, 10 PRs; one high)
+### 16. Unpaid upstream spend and payment admission (recurring)
 Look for: runs served that may never settle, metered upstream work a payer can repeat for free,
 and admission decided on a stale or wrong balance.
 Inputs: a run that fails after the metered upstream call and that the payer can repeat at no
@@ -347,7 +324,7 @@ Clustered: `src/inflight-cover.js`, `src/rail-cover.js`, `src/gateway-settle-bre
 `src/composite-spend-guard.js`, `src/tools/solana-rpc-kit.js`, `src/mpp-sessions.js`.
 Re-attack: for each bound the diff touches, drive the unpaid case on each replica and rail.
 
-### 17. Replay identity (5; recurring, 5 consecutive PRs)
+### 17. Replay identity (recurring)
 Look for: one signed payment that can take two identities and so run the paid handler twice.
 Inputs: identity taken before a wire translation; group padding or a byte-level variant of the
 same signed group; a non-EVM identity read from an unsigned client block; a permit kind that
@@ -357,7 +334,7 @@ Clustered: `src/replay-guard.js`, `src/server.js` translation, `src/gateway-cach
 Re-attack: for any rail or payment kind the diff adds, derive its replay key from the signed
 bytes only and prove two encodings of one payment collapse to one key.
 
-### 18. Seller-controlled evidence in our own verdicts (7; 4 PRs)
+### 18. Seller-controlled evidence in our own verdicts
 Look for: a delivery record, reputation day, crawl vote or guarantee that a seller's own answer
 or behavior can steer.
 Inputs: a response field that suppresses verification; a cut JSON prefix with a top-level `raw`
@@ -366,7 +343,7 @@ settlement (no record written); a few origins dominating a sampled vote; one sel
 origins marking a day as our outage for every seller.
 Clustered: `src/response-observation.js`, `src/x402-index.js`, reputation records.
 
-### 19. Automation trusting public state (3; 3 PRs)
+### 19. Automation trusting public state
 Look for: a workflow, worker or script that reads public GitHub state or publishes derived
 values.
 Inputs: an outside issue with a check's fixed title (adopted without an author check), enough
@@ -396,7 +373,7 @@ against the old one on hostile corpora.
 - **low**: the same shapes with a narrow blast radius or a precondition (another replica only, a
   default-off proxy, one email channel locked, one report's markdown, an internal name learned,
   a referrer leak).
-To fix before merging = every finding, whatever its severity.
+To fix before merging = every finding, whatever its severity (findings are fixed, never dismissed).
 
 ## Report (one format)
 1. **Findings**, most severe first. Each: `[SEVERITY] title`, `file:line` on the branch, class
