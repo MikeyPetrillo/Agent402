@@ -90,6 +90,7 @@ On the merged diff (`git diff main...HEAD`), in parallel, each in its own fresh 
 - `batch-reviewer` (merge integrity, whole-diff correctness),
 - `tripwire-reviewer` (proven exploits only, walked class by class over every changed file; its
   summary block names the head it read, and any finding in it is fixed before the PR is merged).
+  Run it again on the final head; step 6 posts its counts.
 
 Alongside them:
 - The full suite mirroring every `deploy.yml` lane, job by job and shard by shard:
@@ -122,10 +123,17 @@ Push only on the owner's word. Open a draft PR from the batch branch. Watch the 
 marking the PR ready, read its code-scanning alerts
 (`gh api "repos/{owner}/{repo}/code-scanning/alerts?ref=refs/pull/<pr>/merge&state=open"`) and fix
 every alert the batch introduced, test scripts included, with the same test-first rule as step 5.
-Merge only with `scripts/merge-on-green.sh <pr>`.
+Run Tripwire on the final head, then post only the counts part of its summary block as a PR
+comment (the `TRIPWIRE-SUMMARY-BEGIN` line, the `Head:` line, the `Tripwire:` counts line and
+the `TRIPWIRE-SUMMARY-END` line; never the findings list, so no unfixed finding is published).
+Merge only with `scripts/merge-on-green.sh <pr>`: it refuses unless the newest block for the
+exact SHA it merges, posted by the owner, a member or a collaborator, parses exactly and reads 0
+for every count and "To fix before merging: 0" (`scripts/lib/tripwire-verdict.js`);
+`--no-tripwire` is the owner's explicit override.
 
-Result: the PR has no open code-scanning alert from the batch and is merged by the helper,
-pinned to the tested SHA, every required check green.
+Result: the PR has no open code-scanning alert from the batch, carries a clean Tripwire counts
+block for its head, and is merged by the helper, pinned to the tested SHA, every required check
+green.
 
 ## 7. Production verification
 - `GET /health`: `meta.build` equals the merge commit.
