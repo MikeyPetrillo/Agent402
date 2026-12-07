@@ -100,6 +100,16 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   ok(JSON.stringify(DECIDE_EXECUTE_CLEANUP_SLUGS) === JSON.stringify([...EXECUTE_FROM_INPUT.steps]) && Object.isFrozen(DECIDE_EXECUTE_CLEANUP_SLUGS), `the cleanup allowlist is exactly the fromInput's steps, frozen (${DECIDE_EXECUTE_CLEANUP_SLUGS.join(", ")})`);
   ok(DECIDE_EXECUTE_CLEANUP_SLUGS.every((x) => FREE_TIER_SLUGS.has(x) && !WALLET_ONLY_SLUGS.has(x)), "every allowlisted step is a proof-of-work tool (src/free-tier.js) that WALLET_ONLY_SLUGS does not override: pure CPU, no egress");
   ok(CLEANUP_BUYS["decide-execute"].requestClean(JSON.parse(JSON.stringify(EXECUTE_FROM_INPUT))) && !CLEANUP_BUYS["decide-execute"].requestClean({ steps: ["ens-resolve", "wallet-balance"], params: { 1: { name: "vitalik.eth" } } }), "the rule passes the fromInput and refuses the published example (its steps reach the network)");
+  {
+    const rc = CLEANUP_BUYS["decide-execute"].requestClean;
+    const base = JSON.parse(JSON.stringify(EXECUTE_FROM_INPUT));
+    for (const extra of [{ decisionId: "dec_1" }, { creditToken: "t" }, { replan: true }, { maxBudgetUsd: 0.002 }, { runKey: "k" }, { seller: "example.com" }]) {
+      ok(!rc({ ...base, ...extra }), `the rule refuses the fromInput with ${Object.keys(extra)[0]} added`);
+    }
+    ok(!rc({ ...base, params: { ...base.params, __proto__x: {} } }) && !rc({ ...base, params: JSON.parse('{"1":{"markdown":"x"},"__proto__":{}}') }), "the rule refuses a params key that is not a step number");
+    ok(!rc({ ...base, steps: [...base.steps, "wallet-balance"] }) && !rc({ ...base, steps: [{ slug: "markdown-to-html" }, "html-strip"] }), "the rule refuses a step off the list or a step object");
+    ok(rc(base), "control: the plain fromInput still passes");
+  }
 }
 
 // --- changed-price detection -----------------------------------------------
