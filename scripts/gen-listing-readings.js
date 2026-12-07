@@ -172,14 +172,23 @@ export function deriveConfusables(map = readConfusables()) {
   return rows.sort((a, b) => a[0] - b[0]);
 }
 
-/** [[character, ascii]]: the second reading of a character whose confusables
- *  class (the characters that share one prototype) is read as two letters,
- *  its own reading and one other (the open O class holds U+0254, read o by
- *  its name, and U+2184, read c by its name). The second letter is the one
- *  the class (with the class of the character's other case) holds besides
- *  the character's own; a character whose class holds
- *  more than two letters, and a small L read as i (the screen's own second
- *  reading of every small L), are left out. */
+/** [[character, ascii]]: the second reading of a character that reads as two
+ *  letters. Two rules give one:
+ *  1. Its UTS #39 prototype (or the prototype of its other case) reads as a
+ *     letter other than the one the screen reads it as first (by the Latin
+ *     fold, or by the lookalike map above): U+017F long s is folded to s by
+ *     its name and drawn like f, U+A761 vy is folded to vy and drawn like w,
+ *     U+03C5 small upsilon is drawn like u and its capital like Y. Whatever
+ *     the size of the class the prototype names.
+ *  2. Its confusables class (the characters that share one prototype) is read
+ *     as two letters, its own reading and one other (the open O class holds
+ *     U+0254, read o by its name, and U+2184, read c by its name). The second
+ *     letter is the one the class (with the class of the character's other
+ *     case) holds besides the character's own.
+ *  The second rule's letter is taken first, then a single letter from the
+ *  first rule (the prototype's own before its other case's), then any other
+ *  reading the first rule gives. A small L read as i (the screen's own second
+ *  reading of every small L) is left out. */
 export function deriveAlternates(map = readConfusables(), rows = deriveConfusables(map)) {
   const fold = new Map(deriveLatinFold().map(([cp, base]) => [String.fromCodePoint(cp), base.toLowerCase()]));
   const look = new Map(rows.map(([cp, ascii]) => [String.fromCodePoint(cp), ascii]));
@@ -198,19 +207,39 @@ export function deriveAlternates(map = readConfusables(), rows = deriveConfusabl
     const letters = [...members].map(own).filter((r) => r && /^[a-z]$/.test(r));
     for (const c of members) lettersOf.set(c, letters);
   }
-  const out = new Map();
+  const single = (c) => [...c].length === 1 && c.codePointAt(0) >= 0x80;
+  const cases = (c) => [c, c.toLowerCase(), c.toUpperCase()].filter(single);
+  const classRule = new Map();
   for (const members of classes.values()) {
     for (const c of members) {
-      if (c.codePointAt(0) < 0x80 || out.has(c.codePointAt(0))) continue;
+      if (c.codePointAt(0) < 0x80 || classRule.has(c)) continue;
       const letters = new Set([c, c.toLowerCase(), c.toUpperCase()].flatMap((x) => lettersOf.get(x) || []));
       if (letters.size !== 2) continue;
       const mine = own(c);
       const other = [...letters].filter((r) => r !== mine);
-      if (other.length !== 1 || (mine === "l" && other[0] === "i")) continue;
-      out.set(c.codePointAt(0), other[0]);
+      if (other.length === 1) classRule.set(c, other[0]);
     }
   }
-  return [...out].sort((a, b) => a[0] - b[0]);
+  // Every character the fold names or confusables.txt lists, with its other
+  // cases (U+A760, capital vy, has no row of its own; its small letter has).
+  const chars = new Set();
+  for (const c of [...map.keys(), ...fold.keys()]) if (single(c)) for (const x of cases(c)) chars.add(x);
+  const out = [];
+  for (const c of chars) {
+    const mine = own(c);
+    const readings = [];
+    if (classRule.has(c)) readings.push(classRule.get(c));
+    for (const x of cases(c)) {
+      const proto = map.get(x);
+      const r = proto && (asciiOf(proto, fold, false) ?? asciiOf(proto, fold, true));
+      if (r) readings.push(r);
+    }
+    const others = readings.filter((r) => r !== mine && !(mine === "l" && r === "i"));
+    if (!others.length) continue;
+    const second = classRule.has(c) && others[0] === classRule.get(c) ? others[0] : others.find((r) => /^[a-z]$/.test(r)) ?? others[0];
+    out.push([c.codePointAt(0), second]);
+  }
+  return out.sort((a, b) => a[0] - b[0]);
 }
 
 /** The block: one string per ASCII reading, the reading then every character
