@@ -8,7 +8,11 @@
 //     never issued gets a free 404 saying where one comes from, before any 402;
 //   - GET /__operator/decide-stats.json is operator-only (404 otherwise);
 //   - a lower price set in DECIDE_CONFIG alone reaches the 402, /api/pricing,
-//     the description, the example's credit, /decide and /llms.txt.
+//     the description, the example's credit, /decide and /llms.txt;
+//   - on a FREE_MODE boot the real decide-execute handler runs the keep-alive
+//     body (EXECUTE_FROM_INPUT) to a complete answer of two first-party steps,
+//     and the Bazaar presence buy's cleanup rule
+//     (CLEANUP_BUYS["decide-execute"].answerClean) passes on that answer.
 //
 //   node scripts/test-decide-paywall.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -20,6 +24,8 @@ import { bootServer } from "./lib/boot-server.js";
 import { parsePaymentRequired } from "@x402/core/schemas";
 import { validateDiscoveryExtension } from "@x402/extensions/bazaar";
 import { DEFAULTS } from "../src/decide/config.js";
+import { EXECUTE_FROM_INPUT } from "../src/tools/decide-kit.js";
+import { CLEANUP_BUYS } from "./lib/keepalive-plan.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.log("FAIL -", m); } };
@@ -149,6 +155,21 @@ try {
   const low = { quick: 0.003, plan: 0.01, full: 0.03 };
   const b = await boot("lowered", { DECIDE_CONFIG: JSON.stringify({ prices: low }) });
   try { await checks(b, low, "lowered"); } finally { b.stop(); }
+  // The keep-alive body on the real handler: FREE_MODE serves without a
+  // paywall, so the run is the route's own handler on its own catalog.
+  const f = await boot("free-run", { FREE_MODE: "true" });
+  try {
+    const r = await post(f.base, "/api/decide/execute", EXECUTE_FROM_INPUT);
+    const j = await r.json().catch(() => null);
+    if (r.status !== 200) console.log(`free-run: ${r.status} ${JSON.stringify(j).slice(0, 400)}\n${f.log().slice(-1200)}`);
+    const steps = Array.isArray(j?.steps) ? j.steps : [];
+    ok(r.status === 200 && j?.status === "complete", `free-run: EXECUTE_FROM_INPUT runs complete on the real handler (${r.status} ${j?.status})`);
+    ok(steps.length === 2 && steps.every((x) => x?.status === "ok" && x.tool?.firstParty === true) && steps.map((x) => x.tool?.slug).join(",") === EXECUTE_FROM_INPUT.steps.join(","), `free-run: both steps ran ok, first-party, in order (${steps.map((x) => `${x?.tool?.slug}:${x?.status}:${x?.tool?.firstParty}`).join(", ")})`);
+    ok(CLEANUP_BUYS["decide-execute"].answerClean(j) === true, `free-run: the presence buy's cleanup rule accepts the real answer (charges ${JSON.stringify(j?.charges)})`);
+    // Control: the same rule refuses that answer once a step is not first-party.
+    const outside = j && { ...j, steps: steps.map((x, i) => (i === 1 ? { ...x, tool: { ...x.tool, firstParty: false } } : x)) };
+    ok(CLEANUP_BUYS["decide-execute"].answerClean(outside) === false, "free-run: control: the rule refuses the same answer with an outside step");
+  } finally { f.stop(); }
 } finally {
   facilitator.close();
   deadService.close();
