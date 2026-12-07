@@ -93,6 +93,10 @@ export function cacheEnabled() {
 //   fallbackTtl / fallbackSource: optional. An answer whose `source` starts
 //               with fallbackSource came from a backup provider and is kept
 //               for fallbackTtl seconds instead of ttl (cacheTtlFor).
+//   maxAgeSeconds: optional. The oldest a kept answer's data may be when it is
+//               served: an answer is kept only for what is left of that age
+//               after its own `fetchedAt` (at least one second), so a read
+//               the kit already kept does not stay longer here (cacheTtlFor).
 //
 // Add new entries here, NOT in the kit files — keeps cache policy in one place.
 //
@@ -115,7 +119,10 @@ export const CACHEABLE_ROUTES = {
   // minutes, the probability and planning answers for the same (the models
   // run a few times a day). The key carries every input field, so lat/lon,
   // place, units and limits each get their own entry.
-  "/api/weather-current":     { ttl: 600, keyFields: ["lat", "lon", "place", "units"] },
+  // Current conditions are kept for a minute, counted from when their data
+  // was read (the kit's own read cache keeps it no longer), so an answer is
+  // never much more than a minute old.
+  "/api/weather-current":     { ttl: 60, maxAgeSeconds: 60, keyFields: ["lat", "lon", "place", "units"] },
   // Daily and hourly series start today or this hour at the place, and the
   // probability's date defaults to tomorrow (UTC), so those keys carry the
   // clock slot.
@@ -189,10 +196,15 @@ export function cacheKeyFor(path, input, keyFields, { clockSlotSeconds, now = Da
 
 // Seconds to keep one answer: the policy's ttl, or fallbackTtl when the
 // answer came from the policy's backup provider.
-export function cacheTtlFor(policy, body) {
+export function cacheTtlFor(policy, body, now = Date.now()) {
   const src = body && typeof body === "object" && typeof body.source === "string" ? body.source : "";
-  if (policy?.fallbackSource && policy.fallbackTtl && src.startsWith(policy.fallbackSource)) return policy.fallbackTtl;
-  return policy?.ttl;
+  const ttl = policy?.fallbackSource && policy.fallbackTtl && src.startsWith(policy.fallbackSource) ? policy.fallbackTtl : policy?.ttl;
+  // maxAgeSeconds: what is left of the age after the answer's own read time.
+  const max = Number(policy?.maxAgeSeconds);
+  if (!(max > 0) || !Number.isFinite(Number(ttl))) return ttl;
+  const at = body && typeof body === "object" && !Array.isArray(body) ? readTimeMs(body[READ_TIME_FIELD]) : null;
+  const age = at == null ? 0 : Math.max(0, Math.floor((now - at) / 1000));
+  return Math.max(1, Math.min(Number(ttl), max - age));
 }
 
 // Hard read timeout so a stalled Redis can never hang a request. The cache is
