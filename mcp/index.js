@@ -44,6 +44,7 @@ import { solvePowAsync } from "./pow-solver.js";
 import { serveSellerRow, sellerRowMarker, joinSellerNamesForServe } from "./listing-text.js";
 // The hosted connector's tool fingerprint, a byte-identical copy of src/tool-fingerprint.js.
 import { withFingerprints } from "./tool-fingerprint.js";
+import { callPriceLabel, quotedFields } from "./quoted-from.js";
 import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
@@ -394,6 +395,8 @@ async function loadCatalog() {
       category: e.category,
       computePayable: !!e.computePayable,
       quoted: e.quoted === true || Boolean(e.pricedByModel), // priced from each request
+      // A route quoted per request publishes its range; listings print its floor as "from".
+      quoteRange: e.quoted === true && e.quoteRange && typeof e.quoteRange === "object" ? { minUsd: Number(e.quoteRange.minUsd), maxUsd: Number(e.quoteRange.maxUsd) } : null,
       async: e.async && typeof e.async === "object" ? e.async : null,
       inputSchema,
     });
@@ -503,7 +506,7 @@ function solanaSigner() {
 
 function walletRequiredText(tool) {
   return [
-    `"${tool.slug}" costs ${tool.price}/call and requires a USDC wallet (it is not eligible for the proof-of-work tier).`,
+    `"${tool.slug}" costs ${callPriceLabel(tool)}/call and requires a USDC wallet (it is not eligible for the proof-of-work tier).`,
     `To enable it: run \`npx agent402-mcp setup\` once to store the key of an EVM wallet funded with USDC on Base`,
     `(a Base payment needs no ETH) in your OS keychain, or set AGENT_KEY on this MCP server to that hex private key;`,
     `and/or set SOLANA_AGENT_KEY to the base58 secret key of a Solana wallet funded with USDC on Solana.`,
@@ -1075,6 +1078,7 @@ function searchTools(query, limit = 10) {
     method: t.method,
     path: t.path,
     price: t.price,
+    ...quotedFields(t),
     payment: t.computePayable ? "USDC or free via proof-of-work" : "USDC (wallet required)",
     description: t.description.length > 220 ? `${t.description.slice(0, 220)}…` : t.description,
     inputSchema: t.inputSchema,
@@ -1234,7 +1238,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       name,
       title: t.slug,
       annotations: { title: t.slug, ...ann },
-      description: clipToolDescription(`${t.computePayable ? `Paid (${t.price}/call), or free via proof-of-work:` : `Paid (${t.price}/call):`} ${t.description}`),
+      description: clipToolDescription(`${t.computePayable ? `Paid (${callPriceLabel(t)}/call), or free via proof-of-work:` : `Paid (${callPriceLabel(t)}/call):`} ${t.description}`),
       inputSchema: t.inputSchema,
       outputSchema: FLAGSHIP_OUTPUT_SCHEMAS[t.slug] || outputSchemaFromExample(null),
     };
@@ -1412,6 +1416,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         slug: t.slug,
         name: t.name,
         price: t.price,
+        ...(t.quoted === true ? { quoted: true, fromUsd: t.fromUsd } : {}),
         description: t.description,
         example: t.example,
         required: t.required,

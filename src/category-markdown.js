@@ -6,14 +6,14 @@
 // same value the 402 quotes, and a route quoted per request says "from".
 import { toolList, CATEGORIES } from "./pages.js";
 import { isComputePayable } from "./pow.js";
-import { fromPriceLabel } from "./quoted-from.js";
+import { callPriceLabel } from "./quoted-from.js";
 import { mppOffered } from "./site-org.js";
 
 /** Bytes one category catalog may take (scripts/test-agent-catalogs.js). */
 export const CATEGORY_MD_BUDGET_BYTES = 64 * 1024;
 const DESC_MAX = 200;
 
-const priceOf = (t) => (t.quoteRange && t.quoteRange.maxUsd > t.quoteRange.minUsd ? `from ${fromPriceLabel(t)}` : String(t.price ?? ""));
+const priceOf = callPriceLabel;
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 /** The first sentence, or the text cut at a word within DESC_MAX. */
 function shortDesc(text) {

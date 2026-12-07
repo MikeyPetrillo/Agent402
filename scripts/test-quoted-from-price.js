@@ -200,6 +200,49 @@ try {
   const serverSrc = serverSource();
   const tiersSrc = serverSrc.slice(serverSrc.indexOf("tiers: Object.entries(CATALOG)"), serverSrc.indexOf('.filter((t) => t.path.startsWith("/v1/"))'));
   ok(tiersSrc.length > 0 && /typeof def\.quote === "function" \? \{ quoted: true, fromUsd: fromUsdOf\(def\) \}/.test(tiersSrc), "the gateway tier rows take fromUsd from fromUsdOf(def), the range's floor, never the list price");
+
+  // The connector and /api/find say the same floor. Every quoted row is read on
+  // /api/find and on catalog.search and catalog.find (quoted: true, fromUsd the
+  // range's floor, `price` kept); a listed flagship that is quoted reads "Paid
+  // (from $X/call)" in tools/list. A fixed-price flagship is the control: flat,
+  // with no quoted mark anywhere.
+  {
+    const rpc = async (method, params = {}) => {
+      const t = await (await fetch(`${B}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).text();
+      return JSON.parse(t.replace(/^[^{]*/, "").replace(/\n[\s\S]*$/, ""));
+    };
+    const callMeta = async (name, args) => (await rpc("tools/call", { name, arguments: args })).result?.structuredContent || {};
+    const listed = (await rpc("tools/list")).result?.tools || [];
+    const fixed = pricing.endpoints.find((e) => e.slug === "weather-current");
+    ok(fixed && !fixed.quoted, "control: weather-current is a fixed-price row");
+    const pick = (rows, slug) => (rows || []).find((r) => r.slug === slug);
+    for (const row of [...quoted, fixed]) {
+      if (!row) continue;
+      const label = row.quoted ? `from ${fromPriceLabel(row)}` : row.price;
+      const wide = row.quoted ? row.quoteRange.maxUsd > row.quoteRange.minUsd : false;
+      const want = (hit) => hit && hit.price === row.price && (row.quoted ? hit.quoted === true && hit.fromUsd === row.fromUsd : hit.quoted === undefined && hit.fromUsd === undefined);
+      const found = await (await fetch(`${B}/api/find?q=${encodeURIComponent(row.slug)}&k=25`)).json();
+      const f = pick(found.results, row.slug);
+      ok(want(f), `${row.slug}: /api/find carries ${row.quoted ? `quoted and fromUsd ${row.fromUsd}` : "no quoted mark"} beside price ${row.price} (${JSON.stringify(f && { price: f.price, quoted: f.quoted, fromUsd: f.fromUsd })})`);
+      const s = pick((await callMeta("catalog.search", { query: row.slug, limit: 25 })).results, row.slug);
+      ok(want(s), `${row.slug}: catalog.search carries the same (${JSON.stringify(s && { price: s.price, quoted: s.quoted, fromUsd: s.fromUsd })})`);
+      const c = pick((await callMeta("catalog.find", { task: row.slug, limit: 25 })).results, row.slug);
+      ok(want(c), `${row.slug}: catalog.find carries the same (${JSON.stringify(c && { price: c.price, quoted: c.quoted, fromUsd: c.fromUsd })})`);
+      const tool = listed.find((t) => t.title === row.name && /^Paid \(/.test(t.description || ""));
+      if (tool) {
+        const shown = /^Paid \(([^)]*)\/call\)/.exec(tool.description)?.[1];
+        ok(shown === (wide ? label : row.price) && (!row.quoted || !wide || shown.startsWith("from ")), `${row.slug}: tools/list ${tool.name} reads Paid (${wide ? label : row.price}/call) (${shown})`);
+      } else ok(row.slug !== "decide" && row.slug !== "decide-execute" && row.slug !== "weather-current", `${row.slug}: not a listed paid flagship here`);
+    }
+    // Credits are not offered on a route the credits gate refuses (decide-execute
+    // buys from outside sellers); the control still offers them.
+    const de = pick((await callMeta("catalog.search", { query: "decide-execute", limit: 25 })).results, "decide-execute");
+    const wc = pick((await callMeta("catalog.search", { query: "weather-current", limit: 25 })).results, "weather-current");
+    ok(de && /^paid /.test(de.access) && !/AGENT402_CREDITS_KEY|prepaid credits key/.test(de.access), `catalog.search: decide-execute's access offers no credits key (${de?.access})`);
+    ok(wc && /prepaid credits key/.test(wc.access) && /AGENT402_CREDITS_KEY/.test(wc.access), `control: catalog.search still offers a credits key for weather-current (${wc?.access})`);
+  }
+  // The stdio package prints the same labels from a byte-identical copy.
+  ok(readFileSync(new URL("../mcp/quoted-from.js", import.meta.url), "utf8") === readFileSync(new URL("../src/quoted-from.js", import.meta.url), "utf8"), "mcp/quoted-from.js is a byte-identical copy of src/quoted-from.js");
 } catch (e) {
   ok(false, `unexpected: ${e?.stack || e}`);
 } finally {

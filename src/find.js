@@ -20,6 +20,7 @@ const ADVICE_NOTICE_RE = /\b(?:information, )?not (?:investment|financial|tradin
 export function withoutAdviceNotices(text) { return String(text ?? "").replace(ADVICE_NOTICE_RE, " "); }
 import { rankSkillPacks } from "./skills.js";
 import { findOutputFields } from "./find-output.js";
+import { quotedFields } from "./quoted-from.js";
 import { UNIT_CATEGORIES } from "./tools/convert-gen.js";
 import { UNIT_ALIASES } from "./tools/kit2.js";
 
@@ -673,6 +674,9 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
       // These three surfaces disagreed on the spelling, and a missing key is
       // indistinguishable from a missing value.
       priceUsd: (() => { const n = Number(String(t.price ?? "").replace(/[^0-9.]/g, "")); return Number.isFinite(n) && String(t.price ?? "") !== "" ? n : null; })(),
+      // A route quoted per request: `price` is its list price and fromUsd the
+      // least its 402 can ask (the /api/pricing mark, src/quoted-from.js).
+      ...quotedFields(t),
       // Discovery up top: the answer to "how do I call this" should be visible
       // before the verbose description/schema/score fields.
       callExample,

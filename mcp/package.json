@@ -37,7 +37,8 @@
     "listing-screen.js",
     "hidden-chars.js",
     "seller-text.js",
-    "tool-fingerprint.js"
+    "tool-fingerprint.js",
+    "quoted-from.js"
   ],
   "engines": {
     "node": ">=22"

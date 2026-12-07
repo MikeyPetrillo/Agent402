@@ -57,7 +57,7 @@ import { upstreamKeyLine, upstreamKeyBrief, upstreamKeyAnyTool } from "./upstrea
 import { slowRouteMarker } from "./slow-routes.js";
 import { creditsSalesEnabled, creditsKeyQualifier, noSignupSentence } from "./credits-sales.js";
 import { paysThirdParty } from "./third-party-routes.js";
-import { fromPriceLabel } from "./quoted-from.js";
+import { callPriceLabel } from "./quoted-from.js";
 import { frontDoorMarkdown, AGENTS_MD_PATH, LATE_SETTLE_EXCEPTION, UNCONFIRMED_RECEIPT_EXCEPTION } from "./front-door.js";
 import { connectorPayShort, connectorWires } from "./connector-pay.js";
 import { publicIndexChains, PUBLIC_INDEX_ANCHOR } from "./facilitator-public-index.js";
@@ -65,7 +65,7 @@ import { BASE_NO_GAS_SHORT } from "./base-no-gas.js";
 import { stockDataEnabled, stockQuoteEnabled } from "./tools/stock-provider.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 // A catalog line's price: a route quoted per request lists its floor as "from".
-const priceOfLine = (t) => (t.quoteRange && t.quoteRange.maxUsd > t.quoteRange.minUsd ? `from ${fromPriceLabel(t)}` : t.price);
+const priceOfLine = callPriceLabel;
 // The registration id the registration file publishes (same setting), or null.
 /** The llms.txt "finished reports" paragraph, DERIVED from the live catalog
  *  (route + price per slug) and the product tables (card + monitor prices),
