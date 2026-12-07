@@ -5,8 +5,10 @@
 //   - /openapi.json?category=<key> and ?tag=<word> answer a valid OpenAPI
 //     document holding only the matching operations; an unknown value is a 404
 //     that lists the categories
-//   - /tools.md lists one markdown catalog per category, /tools/<key>.md
-//     lists every tool of that category with its route and catalog price
+//   - /tools.md lists one markdown catalog per category, /tools/category/<key>.md
+//     lists every tool of that category with its route and catalog price, and
+//     the earlier path /tools/<key>.md still answers it where no tool has the
+//     key as its slug (there it is the tool's own copy: scripts/test-tool-markdown.js)
 //   - size budgets: every category file within CATEGORY_MD_BUDGET_BYTES and
 //     every category subset of the OpenAPI document well under the whole
 // Boots FREE_MODE on a free port.
@@ -130,20 +132,25 @@ try {
   const idx = await fetch(`${BASE}/tools.md`);
   const idxText = await idx.text();
   ok(idx.status === 200 && /markdown/.test(idx.headers.get("content-type") || ""), "/tools.md answers markdown");
-  const listed = [...idxText.matchAll(/\/tools\/([a-z0-9-]+)\.md\)/g)].map((m) => m[1]);
+  const listed = [...idxText.matchAll(/\/tools\/category\/([a-z0-9-]+)\.md\)/g)].map((m) => m[1]);
   ok(listed.length > 5 && listed.every((c) => cats.includes(c)), `/tools.md links one file per category (${listed.length})`);
   let worst = 0;
+  const slugs = new Set(rows.map((x) => x.slug));
   for (const c of listed) {
-    const r = await fetch(`${BASE}/tools/${c}.md`);
+    const r = await fetch(`${BASE}/tools/category/${c}.md`);
     const text = await r.text();
+    if (!slugs.has(c)) {
+      const legacy = await fetch(`${BASE}/tools/${c}.md`);
+      if (legacy.status !== 200 || (await legacy.text()) !== text) ok(false, `the earlier path /tools/${c}.md answers the same catalog`);
+    }
     worst = Math.max(worst, Buffer.byteLength(text));
     const want = rows.filter((x) => x.category === c);
     const missing = want.filter((x) => !text.includes(`(${SITE}/tools/${x.slug})`));
     const priced = want.filter((x) => typeof x.price === "string" && !x.quoteRange).every((x) => text.includes(`${x.price}`));
-    if (!(r.status === 200 && missing.length === 0 && priced)) ok(false, `/tools/${c}.md lists every tool of the category with its price (${want.length}; missing ${missing.slice(0, 3).map((x) => x.slug).join(", ")})`);
+    if (!(r.status === 200 && missing.length === 0 && priced)) ok(false, `/tools/category/${c}.md lists every tool of the category with its price (${want.length}; missing ${missing.slice(0, 3).map((x) => x.slug).join(", ")})`);
   }
   ok(worst > 0 && worst <= CATEGORY_MD_BUDGET_BYTES, `every category file is within its ${CATEGORY_MD_BUDGET_BYTES}-byte budget (largest ${worst})`);
-  ok((await fetch(`${BASE}/tools/no-such-category.md`)).status === 404, "an unknown category file is a 404");
+  ok((await fetch(`${BASE}/tools/no-such-category.md`)).status === 404 && (await fetch(`${BASE}/tools/category/no-such-category.md`)).status === 404, "an unknown category file is a 404");
   {
     // A hostile name in the slug alphabet is answered as plain text that echoes no part of it.
     const hostile = "zz-script-alert-1-onerror";

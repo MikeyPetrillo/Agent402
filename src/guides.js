@@ -3643,6 +3643,19 @@ ${ledgerFooterCompact()}`;
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_INDEX_CSS, body });
 }
 
+/** A guide's markdown copy (/guides/<slug>.md, or /guides/<slug> with an
+ *  Accept that prefers text/markdown): the same text the page renders, tokens
+ *  resolved, with its site-relative links made absolute. Null when the guide is not shown. */
+export function guideMarkdown(baseUrl, slug, catalog = null) {
+  const found = visibleGuides().find((x) => x.slug === slug);
+  if (!found) return null;
+  const md = typeof found.md === "function" ? found.md() : found.md;
+  const title = resolveRailCountTokens(found.title);
+  const description = resolveGuideTokens(found.description, catalog);
+  const body = String(resolveGuideTokens(md, catalog)).replace(/\]\(\/(?!\/)/g, `](${baseUrl}/`).trim();
+  return `# ${title}\n\n${description}\n\n${body}\n\nPage: ${baseUrl}/guides/${found.slug}\n`;
+}
+
 export function guidePage(baseUrl, slug, catalog = null) {
   const found = visibleGuides().find((x) => x.slug === slug);
   if (!found) return null;
@@ -3677,7 +3690,7 @@ export function guidePage(baseUrl, slug, catalog = null) {
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description: firstFit([g.metaDescription, g.description]) || g.description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_PAGE_CSS, body, article: articleDates(`/guides/${g.slug}`) });
+  return ledgerShell({ title, description: firstFit([g.metaDescription, g.description]) || g.description, canonical, baseUrl, activePath: "__none__", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_PAGE_CSS, body, article: articleDates(`/guides/${g.slug}`), alternates: [{ type: "text/markdown", href: `${canonical}.md` }] });
 }
 
 export const guideSlugs = () => visibleGuides().map((g) => g.slug);

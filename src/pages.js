@@ -409,7 +409,8 @@ const TOOL_RUN_CSS = `
   .tp-run .ml-code pre.err { color:var(--on-panel-bad); }
   `;
 
-function curlExample(baseUrl, tool) {
+/** The page's curl example (the markdown copy prints the same request: src/tool-markdown.js). */
+export function curlExample(baseUrl, tool) {
   const input = tool.discovery?.input ?? {};
   if (tool.method === "GET") {
     return `curl -i "${baseUrl}${tool.path}${exampleQueryString(tool)}"`;
@@ -933,6 +934,8 @@ ${TOOL_RUN_SCRIPT()}`;
     extraCss: TOOL_PAGE_CSS + PAID_CALL_CSS + TOOL_RUN_CSS,
     body,
     mpp,
+    // The page's markdown copy (src/tool-markdown.js, src/markdown-negotiation.js).
+    alternates: [{ type: "text/markdown", href: `${canonical}.md` }],
   });
 }
 
@@ -1003,6 +1006,8 @@ ${ledgerFooterCompact()}`;
     jsonLd: [jsonLd, crumbs.ld],
     extraCss: CAT_CSS,
     body,
+    // The category's markdown catalog (src/category-markdown.js).
+    alternates: [{ type: "text/markdown", href: `${canonical}.md` }],
   });
 }
 
