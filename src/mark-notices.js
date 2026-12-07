@@ -3,8 +3,9 @@
 //
 // AWS's trademark guidelines ask for this notice beside the first or most
 // prominent use of its marks: every page that names AWS or AgentCore in its
-// title prints it under the H1.
-export const AWS_MARK_NOTICE = "Amazon Web Services, AWS and Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its affiliates. Agent402 is not affiliated with or endorsed by AWS.";
+// title prints it under the H1, and while the site names the AWS Marketplace
+// listing (src/aws-presence.js) the shared footer prints it on every page.
+export const AWS_MARK_NOTICE = "Amazon Web Services, AWS, AWS Marketplace and Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its affiliates. Agent402 is not affiliated with or endorsed by AWS.";
 // EDGAR is the SEC's registered mark: the SEC filing tool pages and the report
 // pages built from filings print this under their title or in their note.
 export const EDGAR_MARK_NOTICE = "EDGAR is a registered trademark of the U.S. Securities and Exchange Commission. Agent402 is not affiliated with or approved by the SEC.";

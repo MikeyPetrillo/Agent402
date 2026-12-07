@@ -281,8 +281,25 @@ process.env.CREDITS_SALES = "on";
 stripe._last = null;
 await cr.createCheckout("credits-20");
 const msg = stripe._last.custom_text.submit.message, desc = stripe._last.line_items[0].price_data.product_data.description;
-ok(/refunded to this card on request/.test(msg) && /no fees/.test(msg) && /never expire/.test(msg) && /only on Agent402's own services/.test(msg) && !/not refundable/.test(msg), "the pay button's text states refund on request, no fees, no expiry, own services only");
-ok(/refunded to this card on request/.test(desc) && /no fees/.test(desc) && /never expire/.test(desc), "the product description says the same");
+ok(/refunded on request to the payment method that paid/.test(msg) && /no fees/.test(msg) && /never expire/.test(msg) && /only on Agent402's own services/.test(msg) && !/not refundable/.test(msg), "the pay button's text states refund on request, no fees, no expiry, own services only");
+ok(/refunded on request to the payment method that paid/.test(desc) && /no fees/.test(desc) && /never expire/.test(desc), "the product description says the same");
+// A credits purchase may be paid in stablecoins where the checkout offers
+// them, and Stripe refunds such a payment to the paying wallet: no credits
+// surface says a balance goes back to "the card" that paid. The rule is a
+// narrow list with controls: a card report's copy keeps its card refund, and
+// the old sentence is still caught.
+{
+  const CARD_ONLY_CREDITS_REFUND = /refund(?:ed|able)(?: on request)? to (?:the|this|your|its) card(?: that (?:paid|bought))?(?! automatically)|balance to your card|to the cards that paid|a card prepayment for Agent402/;
+  ok(CARD_ONLY_CREDITS_REFUND.test("the unspent balance on the key is refunded to this card on request") && CARD_ONLY_CREDITS_REFUND.test("is refunded to the card that bought the key") && CARD_ONLY_CREDITS_REFUND.test("refunded to the cards that paid, newest payment first") && CARD_ONLY_CREDITS_REFUND.test("Refund the unspent balance to your card: POST"), "control: the card-only refund sentences are caught");
+  ok(!CARD_ONLY_CREDITS_REFUND.test("if the report fails to generate, the charge is refunded to the card automatically"), "control: a card report keeps its refund to the card");
+  ok(!CARD_ONLY_CREDITS_REFUND.test(msg) && !CARD_ONLY_CREDITS_REFUND.test(desc), "the checkout's pay text and product description name no card as where the refund goes");
+  const SURFACES = ["credits.js", "credits-account.js", "credits-page.js", "wind-down.js", "refund-terms-doc.js", "terms.js", "conformance.js", "server.js", "pages.js"];
+  for (const name of SURFACES) {
+    const src = readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
+    const hit = src.match(CARD_ONLY_CREDITS_REFUND);
+    ok(!hit, `src/${name} says no credits refund goes only to a card${hit ? ` (found: ${hit[0]})` : ""}`);
+  }
+}
 ok(stripe._last.metadata.terms === creditsTermsVersion(), `the checkout records the terms version (${stripe._last.metadata.terms})`);
 // Stripe records every pack and top-up as Nontaxable (tax falls on the call it
 // is spent on, src/nc-sales-tax.js), never under the gift-card code, and no
@@ -339,14 +356,14 @@ ok(tOffText.includes("non-refundable except where required by law, with one exce
 // A fraud warning (src/credits.js fraudWarning, approveFraudRefund): the key
 // is frozen; the refund is automatic only to the warned payment's own card
 // and only when that payment can take the whole balance back; otherwise a
-// person approves the ordinary refund, which goes to the cards that paid,
+// person approves the ordinary refund, which goes to the payment methods that paid,
 // newest first (scripts/test-credits-purchase-checks.js drives both). Both
 // branches say so; with sales off the freezes are stated beside the sentence
 // issued keys were sold under.
-const FRAUD_RULE = /possibly fraudulent[^.]*frozen, and its unspent balance is refunded to that payment's card when that payment can take all of it back \(automatically while our automatic refunds are on and within their daily limit, otherwise after our review\), or else after our review to the cards that paid for the key, newest payment first/;
+const FRAUD_RULE = /possibly fraudulent[^.]*frozen, and its unspent balance is refunded to that payment's card when that payment can take all of it back \(automatically while our automatic refunds are on and within their daily limit, otherwise after our review\), or else after our review to the payment methods that paid for the key, newest payment first/;
 ok(FRAUD_RULE.test(tOnText) && !/refunded to that payment's card, automatically or after our review/.test(tOnText), "/terms (on) states where a fraud-warning refund goes on each path the code takes");
-ok(/A disputed purchase or top-up freezes the key it loaded until the dispute's outcome/.test(tOnText) && /a fraud warning on one freezes the key, and its unspent balance is refunded to that payment's card when that payment can take all of it back \(automatically while our automatic refunds are on and within their daily limit, otherwise after our review\), or else after our review to the cards that paid for the key, newest payment first/.test(tOnText), "/terms (on) refund paragraph states the same rule");
-ok(FRAUD_RULE.test(tOffText) && /A disputed purchase freezes the key it loaded until the dispute's outcome, decided by the card network and reported by Stripe/.test(tOffText) && tOffText.includes("A refunded or disputed purchase disables the key that purchase issued"), "/terms (off) states the dispute and fraud-warning freezes beside the sentence keys were sold under");
+ok(/A disputed card purchase or top-up freezes the key it loaded until the dispute's outcome/.test(tOnText) && /a fraud warning on one freezes the key, and its unspent balance is refunded to that payment's card when that payment can take all of it back \(automatically while our automatic refunds are on and within their daily limit, otherwise after our review\), or else after our review to the payment methods that paid for the key, newest payment first/.test(tOnText), "/terms (on) refund paragraph states the same rule");
+ok(FRAUD_RULE.test(tOffText) && /A disputed card purchase freezes the key it loaded until the dispute's outcome, decided by the card network and reported by Stripe/.test(tOffText) && tOffText.includes("A refunded or disputed purchase disables the key that purchase issued"), "/terms (off) states the dispute and fraud-warning freezes beside the sentence keys were sold under");
 // Each page has a date of its own (/terms is TERMS_VERSION; /privacy the date
 // its source prints), and the on-sale date moves either only when it is later.
 const PRIVACY_OWN = (readFileSync(new URL("../src/privacy.js", import.meta.url), "utf8").match(/last updated (\d{4}-\d{2}-\d{2})\./) || [])[1];
@@ -372,7 +389,7 @@ ok(/the key's record also keeps the amount refunded, when you asked, and Stripe'
   // The on-sale lines that name where a key pays name the routes that refuse one.
   const learnSrc = readFileSync(new URL("../src/learn.js", import.meta.url), "utf8"), pagesSrc = readFileSync(new URL("../src/pages.js", import.meta.url), "utf8");
   ok(/creditsSalesEnabled\(\) \? "For most of the rest, a prepaid card-credits key works on any paid tool except the wallet-scoped ones \(memory, usage\) and the routes that buy from an outside seller/.test(learnSrc), "/learn (on) names the routes a key does not pay");
-  ok(/creditsOnSale \? ' Prepaid credits at <a href="\/credits">\/credits<\/a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller[^']*refunded to your card on request\.'/.test(pagesSrc), "/faq (on) names the routes a key does not pay and the refund on request");
+  ok(/creditsOnSale \? ' Prepaid credits at <a href="\/credits">\/credits<\/a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller[^']*refunded on request to the payment method that paid\.'/.test(pagesSrc), "/faq (on) names the routes a key does not pay and the refund on request");
 }
 
 rmSync(DIR, { recursive: true, force: true });

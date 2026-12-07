@@ -405,6 +405,67 @@ try {
     ok(JSON.stringify(r.internal) === "[1]" && r.again.matched.length === 0, `a fresh process reads the row internal from the table (${JSON.stringify(r)})`);
   }
 
+  // ---- the operator's AWS sales record (awsSalesPage) in database mode ----
+  {
+    // Another process books an AWS sale and a card sale; this process's
+    // timer never pulls (its interval is set past the run), so the record
+    // reads them only through its own fresh pull.
+    const src = `
+      const sl = await import(${JSON.stringify(join(ROOT, "src/sales-ledger.js"))});
+      const sdb = await import(${JSON.stringify(join(ROOT, "src/state-db.js"))});
+      await sl.salesLedgerReady();
+      const a = await sl.recordSale({ slug: "redact", priceUsd: 0.005, quoteUsd: 0.005, rail: "aws", network: "aws:base", payer: null, tx: "awspay-pg-other", wire: "aws" });
+      const c = await sl.recordSale({ slug: "brief", priceUsd: 2, rail: "card", network: "stripe", payer: null, tx: "pi_pg_record_ctl", wire: "stripe-checkout" });
+      await sl.salesLedgerFlush();
+      console.log(JSON.stringify({ a, c }));
+      await sdb.closeStateDb(); process.exit(0);
+    `;
+    const w = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: join(DIR, "absent-awsrec", "agent402-sales.db") }, cwd: ROOT, encoding: "utf8" }));
+    const page = await sl.awsSalesPage();
+    const ids = page.rows.map((r) => r.paymentId);
+    const dbIds = (await q(`SELECT tx FROM ${S}.sales WHERE rail = 'aws' ORDER BY ts DESC, id DESC`)).map((r) => r.tx);
+    ok(w.a === true && w.c === true && ids[0] === "awspay-pg-other" && JSON.stringify(ids) === JSON.stringify(dbIds), `the record is the table's aws rows, newest first, another process's included (${ids.join(",")})`);
+    ok(!JSON.stringify(page).includes("pi_pg_record_ctl") && page.rows.every((r) => !/^0x|^pi_|^sol/.test(String(r.paymentId))), "no other rail's row appears in it");
+    const own = page.rows.find((r) => r.paymentId === "awspay-pg-own-1");
+    ok(own?.internal === true && page.rows.find((r) => r.paymentId === "awspay-pg-other")?.internal === false && page.allTime.sales === dbIds.length && page.allTime.outside.sales === dbIds.length - 1, `the internal flag and the totals read the table (${JSON.stringify(page.allTime)})`);
+    const p1 = await sl.awsSalesPage({ limit: 1 });
+    const p2 = await sl.awsSalesPage({ limit: 1, cursor: p1.nextCursor });
+    ok(p1.rows[0]?.paymentId === dbIds[0] && p2.rows[0]?.paymentId === dbIds[1], "the cursor pages the record in database mode too");
+  }
+
+  // ---- our own credits key and card email (src/own-sales.js): booked internal, and the backfill ----
+  {
+    const own = await import("../src/own-sales.js");
+    const KEY = "dddddddddddd", OTHER = "eeeeeeeeeeee";
+    ok((await sl.recordSale({ slug: "echo", priceUsd: 0.2, rail: "credits", network: "stripe", payer: KEY, tx: null, wire: "credits", creditsKey: KEY })) === true, "a credits call on a key not yet listed lands");
+    ok((await sl.recordSale({ slug: "brief", priceUsd: 2, rail: "card", network: "stripe", payer: null, tx: "pi_pgown1", wire: "stripe-checkout" })) === true, "a card checkout lands");
+    await sl.salesLedgerFlush();
+    process.env.OWN_CREDITS_KEY_IDS = KEY;
+    own._resetOwnSales();
+    ok((await sl.recordSale({ slug: "echo", priceUsd: 0.3, rail: "credits", network: "stripe", payer: KEY, tx: null, wire: "credits", creditsKey: KEY })) === true && (await sl.recordSale({ slug: "echo", priceUsd: 0.4, rail: "credits", network: "stripe", payer: OTHER, tx: null, wire: "credits", creditsKey: OTHER })) === true, "a listed and an unlisted key's calls land");
+    await sl.salesLedgerFlush();
+    const live = await q(`SELECT credits_key, price_usd, internal FROM ${S}.sales WHERE credits_key = ANY($1::text[]) ORDER BY id`, [[KEY, OTHER]]);
+    ok(JSON.stringify(live.map((r) => [r.credits_key, Number(r.price_usd), Number(r.internal)])) === JSON.stringify([[KEY, 0.2, 0], [KEY, 0.3, 1], [OTHER, 0.4, 0]]), `in the table: the listed key's new call internal, the older one and the unlisted key outside (${JSON.stringify(live)})`);
+    const c0 = sl.cardSales({ days: 30 });
+    const prev = await sl.markOwnSalesInternal({ paymentIds: ["pi_pgown1"] });
+    const done = await sl.markOwnSalesInternal({ paymentIds: ["pi_pgown1"], confirm: true });
+    const c1 = sl.cardSales({ days: 30 });
+    ok(prev.matched.length === 2 && prev.changed === 0 && done.changed === 2 && c1.allTimeCount === c0.allTimeCount - 2, `preview then confirm marks the older own call and the named checkout (${JSON.stringify({ prev: prev.matched.length, done: done.changed })})`);
+    const src = `
+      const sl = await import(${JSON.stringify(join(ROOT, "src/sales-ledger.js"))});
+      const sdb = await import(${JSON.stringify(join(ROOT, "src/state-db.js"))});
+      await sl.salesLedgerReady();
+      const again = await sl.markOwnSalesInternal({ paymentIds: ["pi_pgown1"], confirm: true });
+      const r = await sdb.stateQuery("SELECT COALESCE(credits_key, tx) AS k, internal FROM " + sdb.stateDbSchema() + ".sales WHERE credits_key = ANY($1::text[]) OR tx = $2 ORDER BY id", [[${JSON.stringify(KEY)}, ${JSON.stringify(OTHER)}], "pi_pgown1"]);
+      console.log(JSON.stringify({ again: again.changed, matched: again.matched.length, rows: r.rows.map((x) => [x.k, Number(x.internal)]) }));
+      await sdb.closeStateDb(); process.exit(0);
+    `;
+    const r = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: join(DIR, "absent7", "agent402-sales.db") }, cwd: ROOT, encoding: "utf8" }));
+    ok(r.again === 0 && r.matched === 0 && JSON.stringify(r.rows) === JSON.stringify([[KEY, 1], ["pi_pgown1", 1], [KEY, 1], [OTHER, 0]]), `a fresh process reads the marks from the table, the unlisted key outside, and a re-run is a no-op (${JSON.stringify(r)})`);
+    delete process.env.OWN_CREDITS_KEY_IDS;
+    own._resetOwnSales();
+  }
+
   // ---- the buyer's country and region for tax records (src/buyer-location.js) ----
   {
     ok((await sl.recordSale({ slug: "tts", priceUsd: 0.05, rail: "usdc", network: "base", payer: BUYER, tx: "0xloc1", wire: "x402", buyerCountry: "US", buyerRegion: "US-NC" })) === true, "a located sale lands");

@@ -39,7 +39,8 @@ LLC: credit the entity, never a personal name.
   (off unless `SVM_STRUCTURE_CHECK` is `observe` or `refuse`; `.claude/rules/payments.md`).
 - `src/offer-signing.js`: signed offers (a JWS in the `signedOffer` body field of a 402 that carries
   PAYMENT-REQUIRED, one digest per accept; keys as a JWK Set and a did:web document; off unless
-  `OFFER_SIGNING_KEY`; `.claude/rules/payments.md`).
+  `OFFER_SIGNING_KEY`; a second ML-DSA-65 signature in `signedOfferPostQuantum`, body only, off unless
+  `OFFER_PQ_SIGNING_KEY`; `.claude/rules/payments.md`).
 - `src/mpp-sessions.js`, `src/mpp-session-store.js`: MPP session payments (`tempo` `session`: a
   deposit in a channel, a signed voucher per call, settled in aggregate; off unless
   `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final 200;
@@ -90,6 +91,10 @@ LLC: credit the entity, never a personal name.
   `X-Agent402-Wallet` and proves in `X-Agent402-Wallet-Proof`, off unless `RETURNING_WALLET_PRICE=on`;
   an unproven hint is never read; the price is decided again from the payment's signer;
   `.claude/rules/payments.md`).
+- `src/link-identity.js` (Link agent identity as a perk, off unless `LINK_IDENTITY_PERK=on`: a verified
+  Link agent attestation token in `Authorization: PrivateToken` claims the first-call allowance under its
+  own per-address count, `LINK_IDENTITY_IP_PER_DAY` (default 10); taken off the request before any payment gate, used
+  once by its SHA-256 digest; a caller without one is served as before).
 - `src/upstream-key.js` (bring your own key, off unless `UPSTREAM_KEY=on`: a listed tool takes the
   buyer's own provider key in `X-Agent402-Upstream-Key` and is priced at the own-key price, decided per
   request and again at settlement, x402 only; the header is stripped at intake in either state and
@@ -145,6 +150,11 @@ LLC: credit the entity, never a personal name.
   for it; `.claude/rules/index-router.md`), `src/tools/sec-rate.js` (one pace for every request
   this process starts to the SEC's hosts), `src/tools/lookback-stats.js` (the statistics the
   price-history tools answer in place of a source's series).
+- `src/paid-answer-contract.js` (a named list of tools whose answer fields are stated in the 402 and the
+  connector and checked on a route call: one that misses them answers 502 before settlement; off unless
+  `PAID_ANSWER_CONTRACT=on`), `src/spend-statement.js` (`/api/spend-statement`: a buyer's own paid calls,
+  signed with the receipt key, for a credits key, a wallet session or a one-time EVM wallet signature; reads only),
+  and catalog fingerprints in `src/mcp-fingerprints.js` (`/api/tool-fingerprints`, beside the connector's).
 - `src/status.js`, `src/status-store.js`: `/status`, measured from outside production.
 - `src/solana-history-rpc.js` (Solana transaction reads: public lane first, keyed lane behind it),
   `src/solana-activity-store.js` (the activity scans' state across restarts),
@@ -184,6 +194,10 @@ LLC: credit the entity, never a personal name.
   route: a slug whose published example names this host, or that the public route gives for less
   (proof of work, the trial parameter, the first-call allowance), is refused at boot with the
   reason, and a listed slug that is not served reads attention on the status word.
+- A module that acts on a response's end registers with `responseOn`, `responseOnce` and `responseOff`
+  (`src/response-events.js`), never `res.on("finish")` or `res.on("close")`: the response carries one
+  shared listener per event, so a paid call stays under Node's listener bound, which is never raised
+  (`scripts/test-response-listeners.js` scans src/ and counts a paid call's listeners).
 - A tool is `{ route, name, slug, category, price, description, tags, discovery:{inputSchema,
   input/example}, handler }`. `handler(input)` returns JSON or throws an `Error` with
   `.statusCode`.
@@ -236,10 +250,15 @@ LLC: credit the entity, never a personal name.
 - **Identity-bound routes** (memory, my-usage, attest, feedback) are keyed on the signed
   EIP-3009 `authorization.from` (`src/payer.js` `identityPayerOf`: null in FREE_MODE, where no
   header is verified); they are EVM-exact only and refused on Tempo/credits gates. A wallet session (`src/wallet-sign-in.js`, off by default) names the wallet only where no signed payer does, and never for attribution. Never weaken payer attribution. Never case-fold base58/Stellar addresses.
-- Catalog floor: 400 entries, CI-checked by `node scripts/sync-count.js --check`. Marketing leads
-  with the payment and trust layer; catalog size appears only as a supporting line, as "500+ tools",
-  never an exact number. The lead sentence lives in `src/positioning.js` (its signed-receipt clause
-  reads `receiptsServed()`); runtime surfaces derive exact counts.
+- Catalog floor: 400 entries, CI-checked by `node scripts/sync-count.js --check`. The home page,
+  /start, /pricing, the tool pages and the agent front door (`src/front-door-copy.js`: /llms.txt,
+  /openapi.json, the connector's server.describe and payment.info) lead with the owner-approved lead
+  in `src/positioning.js` (`LEAD_*`, `LEAD_SENTENCES`, word for word; never reworded in a brief); the
+  payment-and-trust sentence stays as `leadSentence()` for the surfaces that use it (the MCP
+  instructions, page descriptions, /press, the README and the packages; its signed-receipt clause
+  reads `receiptsServed()`).
+  Catalog size appears only as a supporting line, as "500+ tools", never an exact number; runtime
+  surfaces derive exact counts.
 - Retired routes answer 410 with a replacement: add every retirement to `src/retired-tools.js`.
   `scripts/published-slugs.json` records every route ever published; after adding a tool or
   pack run `node scripts/published-slugs.js --write` (`test-retired-routes.js` fails otherwise,
@@ -303,6 +322,7 @@ LLC: credit the entity, never a personal name.
 ## Key machine-readable surfaces (free)
 `/health`, `/api/pricing`, `/openapi.json`, `/llms.txt`, `/.well-known/x402`,
 `/api/reliability`, `/api/find?q=<task>`, `/.well-known/search`, `/api/route`, `/api/index`, `/api/reputation?seller=<host>`, `/api/stats`,
+`/api/tool-fingerprints`, `/api/spend-statement` (the caller's own account only),
 `/api/status`, `/api/gateway-status` (bucketed status words only, never numbers), `/robots.txt`,
 `/sitemap.xml`, `/.well-known/glama.json`, `/x402-test` (payment-refusal diagnostics).
 Operator-only surfaces live under `/__operator/*` (token-authed); the operator view of a public
@@ -372,8 +392,8 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   renamed check adds its old title there.
 - Keep-alive knobs (repo variables): `BAZAAR_PRICE_CHANGE_MAX_USD` caps the deploy job's one buy
   of each route whose fixed price changed (default 5), and
-  `BAZAAR_PRICE_CHANGE_MAX_ROUTES` its route count (default 25; raised for one repricing
-  deploy, then unset). `CANARY_BURNER_LOW_USD` (default 1) is now a floor: the heartbeat's burner low-water
+  `BAZAAR_PRICE_CHANGE_MAX_ROUTES` its route count (default 100, sized to the step's time
+  bound, so a repricing deploy buys its own changes and no hand pass is needed). `CANARY_BURNER_LOW_USD` (default 1) is now a floor: the heartbeat's burner low-water
   mark is one above-ceiling keep-alive pass plus the most one presence check may sign (its three
   buys at their caps, read from the same repo variables) plus a margin, read from the live catalog
   (`scripts/keepalive-plan.js low-water`), never under it, and the variable alone when the
@@ -569,12 +589,19 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 (`src/contractor-report-switch.js`) offers the federal contractor report; unset, it is unlisted, unsold and answers 503. `HEIC_DECODE=on`
 (`src/heic-switch.js`) decodes HEIC photos for the image tools when the optional decoder package is installed; unset, no HEVC decoder runs, a HEIC photo
 answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `CREDITS_PERSONAL_US=on` (`src/credits-sales.js`)
-sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `UPSTREAM_KEY=on`
-(`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `COINGECKO_API_TIER` (`demo`, the default, or `pro`) picks the CoinGecko
+sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `CREDITS_PERSONAL_ALL=on` (with it)
+offers personal use everywhere outside sanctioned regions, with Stripe Tax computing the tax inside the price at checkout; unset, personal use stays US only. `LINK_IDENTITY_PERK=on`
+(`src/link-identity.js`) lets a verified Link agent attestation token claim the first-call allowance under its own per-address count; unset, the header is not read or moved and no surface mentions it. `CREDITS_PROMO_CODES=on`
+(`src/credits-sales.js`) lets the credits checkouts take a Stripe promotion code (made in the dashboard) while credits are on sale; money figures follow the amount paid. `AWS_MARKETPLACE_LISTING_URL`
+(`src/aws-presence.js`; an https address on aws.amazon.com under `/marketplace/`) names the public AWS Marketplace listing: set, while the /aws gate is on, `/aws/start` is indexed and links it, and the pay surfaces link `/aws/start`; unset or unusable, none of them names it. `UPSTREAM_KEY=on`
+(`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `PAID_ANSWER_CONTRACT=on`
+(`src/paid-answer-contract.js`) states and enforces the listed tools' answer contracts; unset, no 402, connector answer or handler changes. `COINGECKO_API_TIER` (`demo`, the default, or `pro`) picks the CoinGecko
 host and key header for `COINGECKO_API_KEY` (`src/tools/coingecko-endpoint.js`, the only file
 that names them): a paid key needs `pro`, and a keyless call uses the public host whatever the
 tier. `OPEN_METEO_API_KEY` present = the weather tools read Open-Meteo's keyed
-hosts; unset = its public hosts. Per-variable notes and thresholds live in `CLAUDE.local.md`. The backup
+hosts; unset = its public hosts. `RESEARCH_SUBQUESTION_RERANK` (a runtime switch, `src/feature-flags.js`; off by
+default) ranks research-pro's and research-max's sources per sub-question and takes turns across them;
+off, every source is ranked against the question. Per-variable notes and thresholds live in `CLAUDE.local.md`. The backup
 bucket credentials (`BACKUP_S3_*`) live on Railway only, shown by `railway bucket credentials` and pasted by the operator
 into the service variables, never in Actions: the deploy job's variable upsert must not name a
 variable whose source of truth is Railway (`scripts/test-ci-secretless-install.js`).
@@ -585,8 +612,20 @@ unset prints nothing (never a placeholder) and the operator view of `/api/gatewa
 The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_ALERT_USD`
 (Railway; `0` or `off` turns it off; `src/direct-upstream-spend.js`): an alarm only, it never
 refuses, caps or reroutes a call.
+`OWN_CREDITS_KEY_IDS` (credits key ids, never keys) and `OWN_CARD_EMAILS_SHA256` (digests of trimmed,
+lower-cased checkout emails) book our own credits and card purchases internal at record time,
+in the sales ledger and, for credits calls, `/api/stats` (`src/own-sales.js`; unset = every buyer
+outside); ledger rows booked before a listing are marked by `POST /__operator/sales/mark-own`
+(preview unless `confirm: true`; card rows by `paymentIds`). The stats store keeps aggregates with
+no key, so earlier calls stay counted there.
 `FUNDING_RUNWAY_DAYS` (default 3; `src/funding-runway.js`) is how far ahead the operator view's
 `fundingRunway` word looks: `low-soon` when a wallet's fitted spend reaches its low-water line in that time.
 `FUNDING_WATCH_ADDRESSES` (Railway; unset = off; `src/funding-watch.js`) adds wallets the server does not
 spend from (the scheduled paid checks' wallets) to that runway, read by public address only: a comma list
 of `label:chain:address:lineUsd` (chain `base` or `tempo`). No key for a watched wallet is ever set on the server.
+`ANSWER_PRICE_FLOOR_USD` (unset = the list price; `src/tools/search.js`) is the web answer route's price floor,
+read at boot: a floor above the list price raises the catalog price to it (then regenerate the pack prices,
+`scripts/pack-prices.js`, for packs that call it); unset, at or under the list price, or malformed, the list
+price stands. The route's per-call usage record (`src/answer-usage.js`: counts only, never buyer content) is
+read on `/__operator/stats` (`upstreamCalls.brave.answerFloor`); it lives in the state store, or in
+`ANSWER_USAGE_FILE` on a build with no state database.

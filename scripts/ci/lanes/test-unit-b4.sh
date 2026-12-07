@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (56 scripts, one process each)
+# @step 1: Offline suites (59 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
@@ -34,6 +34,8 @@ t node scripts/test-index-probe-redirect.js
 # A failed paywall verdict expires and is re-probed; a registration probes at once (offline, loopback)
 t node scripts/test-index-paywall-recheck.js
 t node scripts/test-paywall-probe-examples.js
+# A seller below its paywall minimum is read daily from its own budget (offline, fake clock, loopback)
+t node scripts/test-paywall-scoring-reads.js
 # re-registration re-check: per-origin window + hourly route allowance
 t node scripts/test-register-recheck-cooldown.js
 # A registration answers by its deadline (202 pending) and stops starting probes past it.
@@ -53,6 +55,7 @@ t node scripts/test-revenue-live-refresh.js
 t node scripts/test-revenue-mpp-last.js
 # Lightning sales (x402 lnbtc, L402, MPP) counted once on /revenue, /api/sales and the all-time figures (fixture ledgers, jsdom, offline)
 t node scripts/test-revenue-lightning.js
+t node scripts/test-revenue-aws.js
 # Prices quoted in PROSE match real prices (meta + og descriptions, which docs-truth cannot see - offline)
 t node scripts/test-price-prose.js
 # "Live 402 quote (a priceless row learns its price from the challenge; unpriceable never becomes $0; PUT/PATCH/DELETE never probed — offline)"
@@ -73,6 +76,8 @@ t node scripts/test-quote-retired-on-free.js
 t node scripts/test-quote-probe-free-routes.js
 # Per-request pricing: a seller's empty-accepts route is listed with its latest live quote and its time; fixed routes unchanged (offline)
 t node scripts/test-per-request-pricing.js
+# A per-request route is quoted again on the crawl cadence and on re-registration, ahead of the cap; fixed and free routes are asked exactly as before (offline)
+t node scripts/test-per-request-requote.js
 # A route the seller answers 410 Gone leaves the index and stays out across the Bazaar merge (offline)
 t node scripts/test-gone-routes.js
 # Request/response contracts read through local OpenAPI $refs (FastAPI shape); external, dangling and cyclic refs stay partial (offline)
@@ -141,7 +146,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (163 scripts, one process each)
+# @step 3: Offline suites (169 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -218,6 +223,10 @@ t node scripts/test-crawl-own-limits.js
 t node scripts/test-quote-weekly.js
 # One route gets one unpaid price read per interval whatever makes it due, one retry after no answer, one passing paywall check; a week of crawls on a fake clock (offline)
 t node scripts/test-route-probe-interval.js
+# The crawl cycle with its persist and the hourly registry discovery take turns and never overlap; cadences unchanged, three days on a fake clock (offline)
+t node scripts/test-index-work-turns.js
+# A stored seller's rows hold each repeated short text once; every reader answers the same and the rows take at least a tenth less heap (offline)
+t node scripts/test-index-row-intern.js
 # An origin whose documents moved to another seller is counted on its own day; the seller they land on keeps its day and its crawl (offline)
 t node scripts/test-crawl-redirect-budget.js
 # 300 origins behind one landing host are read in turn, oldest read first, one after another; a held crawl casts no tally vote and its turn reads landing (offline)
@@ -248,6 +257,8 @@ t node scripts/test-crawl-cycle-heap-turns.js
 t node scripts/test-crawl-parse-off-loop.js
 # No document under the crawl's byte caps ends the server through its parser: shapes searched for heap per character, run at the caps under the image's NODE_OPTIONS (offline)
 t node scripts/test-crawl-parse-contained.js
+# The image's V8 old-generation ceiling leaves a full collection's trigger room above the live heap, read from the runtime under the image's NODE_OPTIONS (offline)
+t node scripts/test-heap-headroom.js
 # A document too long to parse in place is not parsed in place when the parser cannot start, times out, is paused or stopped; CRAWL_PARSE_WORKER=off still parses it (offline)
 t node scripts/test-crawl-parse-large-fallback.js
 # An origin whose document the crawl did not parse waits out the parser's memory of it: scheduled turns make no request, explicit crawls still read, the entry is kept (offline)
@@ -344,6 +355,11 @@ t node scripts/test-dossier-inputs.js
 t node scripts/test-report-inputs.js
 # The research plan must never collapse silently into a one-search report.
 t node scripts/test-research-planner-guard.js
+t node scripts/test-research-subquestion-rerank.js
+# github-repo on the Software Heritage archive: fields, nulls with reasons, no personal data, the pace (offline, stubbed)
+t node scripts/test-github-repo-swh.js
+# No catalog tool reads GitHub's API (scan, declared hosts, the rebuilt tools run with fetch recorded)
+t node scripts/test-no-github-api-tools.js
 t node scripts/test-linkedin-article-kit.js
 # Stellar marketplace page tests (offline, fixture snapshot)
 t node scripts/test-stellar-page.js

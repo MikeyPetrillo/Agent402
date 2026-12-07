@@ -1,6 +1,6 @@
 {
   "name": "agent402",
-  "version": "2.27.0",
+  "version": "2.27.1",
   "private": true,
   "description": "Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. Agent402.Tools is the open-source, self-hostable x402 + MCP server: 500+ ready tools and 80+ skill packs on the same rails, a crawled index and router for outside x402 sellers, plus a pay-per-crawl tollbooth. Run free, or charge per call over x402 (USDC on Base, Solana, Polygon, Arbitrum, Monad, Celo, Avalanche, Sei, OP Mainnet, Arc, Ink, Stellar & Algorand - plus USDG on Robinhood Chain). 14 chains supported.",
   "main": "src/server.js",
@@ -59,7 +59,7 @@
   "type": "module",
   "dependencies": {
     "@aws/fiat-extension-for-x402": "1.0.2",
-    "@jimp/core": "^2.2.1",
+    "@jimp/core": "^2.3.0",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
     "@mozilla/readability": "^0.6.0",
@@ -67,6 +67,7 @@
     "@solana-program/compute-budget": "0.19.0",
     "@solana-program/token": "0.17.0",
     "@solana/kit": "8.6.0",
+    "@stripe/agent-identity": "0.3.1",
     "@x402/avm": "^2.32.0",
     "@x402/core": "^2.32.0",
     "@x402/evm": "^2.32.0",
@@ -82,7 +83,7 @@
     "docx": "9.16.2",
     "express": "^5.3.0",
     "gpt-tokenizer": "^4.1.2",
-    "jimp": "^2.2.1",
+    "jimp": "^2.3.0",
     "jpeg-js": "^0.4.4",
     "js-sha3": "^0.16.0",
     "js-yaml": "^5.5.0",
@@ -128,6 +129,9 @@
     "@hono/node-server": "2.1.6",
     "pptxgenjs": {
       "image-size": "2.0.4"
+    },
+    "@stripe/agent-identity": {
+      "jose": "6.2.18"
     },
     "ip-address": "10.7.4",
     "@solana-program/token": "0.17.0",

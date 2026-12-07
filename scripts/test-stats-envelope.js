@@ -35,24 +35,23 @@
 //
 //   node scripts/test-stats-envelope.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = 3092;
-const BASE = `http://127.0.0.1:${PORT}`;
+const OP_TOKEN = "stats-envelope-operator-token-0123456789";
 
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); try { proc.kill("SIGKILL"); } catch {} process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
 
-const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
-  cwd: ROOT,
-  env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_SYNC_ON_START: "false" },
-  stdio: "ignore",
-});
+// Port 0, read back (scripts/lib/boot-server.js): a fixed port collides with
+// another suite's when lanes run side by side (scripts/test-port-hygiene.js).
+const srv = await bootServer({ env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", AGENT402_OPERATOR_TOKEN: OP_TOKEN } });
+const proc = srv.child;
+const BASE = srv.url;
 
 try {
   await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
@@ -65,6 +64,15 @@ try {
   for (const k of ["service", "summary", "tools", "payment", "walletName", "onchainRevenueProof", "onchainNote", "toolCallsServed", "chargedButFailed", "topTools", "estimatedRevenueUsd", "recentCalls", "servingSince", "processUptimeSeconds"]) {
     ok(k in body, `envelope key '${k}' present (got: ${Object.keys(body).join(",")})`);
   }
+  // Credits calls on our own keys are the operator's figure only: the public
+  // answer leaves the field out, the operator view (X-Operator-Token) has it,
+  // and both answers vary on that header.
+  ok(!("viaCreditsInternal" in (body.toolCallsServed || {})) && /x-operator-token/i.test(res.headers.get("vary") || ""), "viaCreditsInternal is NOT in the public envelope, and the answer varies on the operator header");
+  const opRes = await fetch(`${BASE}/api/stats`, { headers: { "X-Operator-Token": OP_TOKEN } });
+  const opBody = await opRes.json();
+  ok(typeof opBody.toolCallsServed?.viaCreditsInternal === "number" && /no-store/.test(opRes.headers.get("cache-control") || ""), `the operator view carries viaCreditsInternal, private and uncached (${opBody.toolCallsServed?.viaCreditsInternal}, ${opRes.headers.get("cache-control")})`);
+  const badRes = await fetch(`${BASE}/api/stats`, { headers: { "X-Operator-Token": "wrong-token" } });
+  ok(!("viaCreditsInternal" in ((await badRes.json()).toolCallsServed || {})), "control: a wrong operator token gets the public answer");
   ok(!("topPaidTools" in body), `topPaidTools is NOT in the public envelope (purchase-count bestsellers ranking - reconstructs exact revenue via public /api/pricing, stays operator-only)`);
   ok(body.service === "Agent402.Tools", `service='Agent402.Tools' (got ${body.service})`);
   ok(typeof body.summary === "string" && body.summary.length > 0, `summary is non-empty (got len ${body.summary?.length})`);

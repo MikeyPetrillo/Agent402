@@ -33,7 +33,7 @@ const ORIGIN = "https://agent402.tools";
 const EM_DASH = "—";
 
 // ---- offline renders ----------------------------------------------------------
-const PAID = { answer: { price: "$0.08", modelBacked: true }, summarize: { price: "$0.030", modelBacked: true }, "image-ocr": { price: "$0.006" }, "image-gen": { price: "$0.030", modelBacked: true } };
+const PAID = { answer: { price: "$0.08", modelBacked: true }, summarize: { price: "$0.030", modelBacked: true }, "treasury-yield-curve": { price: "$0.006" }, "image-gen": { price: "$0.030", modelBacked: true } };
 const catalogOf = (over = {}) => Object.fromEntries(RECIPES.map((r) => {
   const def = { slug: r.slug, name: `Tool ${r.slug}`, price: "$0.001", ...(PAID[r.slug] || {}), ...(over[r.slug] || {}) };
   return [`POST /api/${r.slug}`, def];

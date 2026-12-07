@@ -448,6 +448,15 @@ const run = (mw, r) => new Promise((resolve) => {
   const real = await ev.pruneSanctionsEvents({ now: Date.UTC(2026, 10, 24), apply: true });
   ok(real.removed === 1 && (await ev.pruneSanctionsEvents({ now: Date.UTC(2026, 10, 24) })).due === 0, "applied, it removes only events past ten years");
   ok(ev.sanctionsRetentionYears({ SANCTIONS_EVENTS_RETENTION_YEARS: "3" }) === 10, "retention never drops below ten years");
+  // Held payments: two payments are two rows (each its own amount for the
+  // blocked-property report); the same payment again is one row's repeat.
+  {
+    const t0 = Date.UTC(2026, 11, 7, 15);
+    const p1 = await ev.recordSanctionsEvent({ kind: "blocked-payment", country: "CU", amountUsd: 5, route: "credits purchase", paymentRef: "pi_held_1" }, { now: t0 });
+    const p2 = await ev.recordSanctionsEvent({ kind: "blocked-payment", country: "CU", amountUsd: 10, route: "credits purchase", paymentRef: "pi_held_2" }, { now: t0 + 1000 });
+    const p1b = await ev.recordSanctionsEvent({ kind: "blocked-payment", country: "CU", amountUsd: 5, route: "credits purchase", paymentRef: "pi_held_1" }, { now: t0 + 2000 });
+    ok(p1 && p2 && p1.id !== p2.id && p2.amountUsd === 10 && p1b.id === p1.id && p1b.attempts === 2 && p1.report === "blocked", "two held payments from one country are two blocked-property rows; the same payment again is a repeat");
+  }
   let bad = null;
   try { bad = await ev.recordSanctionsEvent({ kind: "nope" }); } catch { bad = "threw"; }
   ok(bad === null, "an unknown kind is refused without throwing into the caller");

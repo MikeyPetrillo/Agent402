@@ -13,9 +13,10 @@
 //   node scripts/gateway-withdraw.js --from arc --to base  # move the Arc-domain balance to Base
 //   node scripts/gateway-withdraw.js --from base --amount 12.5 --recipient 0x... --execute
 //
-// Flags: --from arc|base (source domain; default: every domain with a balance,
-// one transfer each), --to arc|base (destination chain; default: the source
-// chain), --amount <usd> (requires --from: an amount names one source domain,
+// Flags: --from <network> (source domain, a name GATEWAY_NETWORK_NAMES lists:
+// arc, base, polygon, arbitrum, optimism, avalanche, sei; default: every
+// domain with a balance, one transfer each), --to <network> (destination
+// chain, the same names; default: the source chain), --amount <usd> (requires --from: an amount names one source domain,
 // never every domain at once; default: the whole available balance of the
 // source domain), --recipient <0x address> (default: the seller address
 // itself; any other address must be one of our own wallets, src/own-wallets.js,
@@ -60,14 +61,17 @@ import { createPublicClient, createWalletClient, http, pad, parseUnits, formatUn
 import { randomBytes } from "node:crypto";
 import { GATEWAY_API_BASE, GATEWAY_DOMAINS, GATEWAY_NETWORK_NAMES, GatewayNanopaymentsClient, DEFAULT_WITHDRAW_ALERT_USD } from "../src/gateway-nanopayments.js";
 import { evmRpcFor } from "../src/evm-rpcs.js";
+import { USDC_DOMAIN_BY_NETWORK } from "../src/evm-usdc-domain.js";
 import { ownWalletMatch } from "../src/own-wallets.js";
 
 // Mainnet Gateway contracts (Circle's published addresses; the same on every
 // EVM chain Gateway serves) and the USDC each of our chains settles.
 const GATEWAY_WALLET = "0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE";
 const GATEWAY_MINTER = "0x2222222d7164433c4C09B0b0D809a9b52C04C205";
-const USDC = { "eip155:5042": "0x3600000000000000000000000000000000000000", "eip155:8453": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" };
-const CHAIN_ID = { "eip155:5042": 5042, "eip155:8453": 8453 };
+// Derived from the Gateway networks and the chain-checked USDC table, so a
+// network added there is withdrawn from and minted on with its own USDC.
+export const USDC = Object.freeze(Object.fromEntries(Object.values(GATEWAY_NETWORK_NAMES).map((n) => [n, USDC_DOMAIN_BY_NETWORK[n]?.asset])));
+const CHAIN_ID = Object.freeze(Object.fromEntries(Object.values(GATEWAY_NETWORK_NAMES).map((n) => [n, Number(n.split(":")[1])])));
 
 export const DEFAULT_EXPIRY_BLOCKS = 10_000n;
 /** The --max-fee default: 1% of the default withdraw alert (see Fee above). */

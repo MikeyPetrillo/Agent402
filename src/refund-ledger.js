@@ -57,6 +57,7 @@ import { retryingLoad } from "./store-retry.js";
 import { registerSqliteStore } from "./memory-stores.js";
 import { enableWal } from "./sqlite-wal.js";
 import { dormancyStart, forgetUnclaimedReportWord } from "./refund-dormancy.js";
+import { LARGE_CRAWL_UNREAD, CRAWL_LARGE_SLUG, CRAWL_REMAINDER_SUFFIX, CRAWL_UNREAD_SUFFIX, crawlRemainderBaseOf, crawlUnreadBaseOf } from "./tools/crawl-large-price.js";
 
 const HAS_DATA_DIR = existsSync("/data");
 const DATA_DIR = process.env.REFUND_DB_DIR || dataRoot();
@@ -115,6 +116,26 @@ const insertOwed = db.prepare(`
   VALUES (@evidence, @slug, @network, @payer, @priceUsd, @httpStatus, @synthetic, @createdAt, @wire, @hangupReason, @note)
 `);
 const selectByEvidence = db.prepare("SELECT * FROM refunds WHERE evidence = ?");
+// THE LARGE CRAWL'S ONE ROW A SETTLEMENT (site-crawl-large). Its unread pages
+// are booked at settlement; a later debt for the same transaction (the answer
+// was lost after it settled) is a larger amount owed for the same payment, so
+// it RAISES that owed row to the larger amount instead of being dropped as a
+// duplicate, never adds to it. Owed rows only; see recordOwed.
+const raiseCrawlOwed = db.prepare(`
+  UPDATE refunds SET priceUsd = @priceUsd, httpStatus = @httpStatus, note = @note
+  WHERE evidence = @evidence AND status = 'owed' AND slug = '${CRAWL_LARGE_SLUG}' AND priceUsd < @priceUsd
+`);
+// A settlement's whole-charge row, lowered by its unread-pages row's amount
+// when that row lands after it (guarded on the amount read, so it lowers once),
+// or voided when nothing is left of it. See landCrawlUnread.
+const lowerCrawlBase = db.prepare(`
+  UPDATE refunds SET priceUsd = @priceUsd
+  WHERE evidence = @evidence AND status = 'owed' AND slug = '${CRAWL_LARGE_SLUG}' AND priceUsd = @from
+`);
+const voidCrawlBase = db.prepare(`
+  UPDATE refunds SET status = 'void', note = CASE WHEN note IS NULL OR note = '' THEN @note ELSE note || '; ' || @note END, resolvedAt = @resolvedAt
+  WHERE evidence = @evidence AND status = 'owed' AND slug = '${CRAWL_LARGE_SLUG}' AND priceUsd = @from
+`);
 // EVM TRANSACTION HASHES ARE HEX, so two spellings of one hash are one
 // payment. Such a key (and a referral payment's `<tx>#<nonce>`) is written in
 // lowercase; a row an earlier build wrote in another case keeps its spelling
@@ -316,6 +337,17 @@ const OWED_CHANGES = {
          WHERE evidence = $1 AND status = 'owed' AND note = $2 RETURNING *`,
   restate: () => `UPDATE ${T("refunds")} SET http_status = $3, note = ${NOTE_CASE("$4")}, updated_at = ${PG_NOW_MS}
          WHERE evidence = $1 AND status = 'owed' AND note = $2 RETURNING *`,
+  // The large crawl's one row a settlement, raised to a larger debt for the
+  // same transaction (raiseCrawlOwed above, the file mode's twin).
+  raise: () => `UPDATE ${T("refunds")} SET price_usd = $2, http_status = $3, note = $4, updated_at = ${PG_NOW_MS}
+         WHERE evidence = $1 AND status = 'owed' AND slug = '${CRAWL_LARGE_SLUG}' AND price_usd < $2 RETURNING *`,
+  // The whole-charge row lowered by the unread-pages row that landed after it
+  // ($3: the amount read, so it lowers once), or voided when nothing is left
+  // (lowerCrawlBase / voidCrawlBase above, the file mode's twins).
+  lowerCrawl: () => `UPDATE ${T("refunds")} SET price_usd = $2, updated_at = ${PG_NOW_MS}
+         WHERE evidence = $1 AND status = 'owed' AND slug = '${CRAWL_LARGE_SLUG}' AND price_usd = $3 RETURNING *`,
+  voidCrawl: () => `UPDATE ${T("refunds")} SET status = 'void', note = ${NOTE_CASE("$2")}, resolved_at = $4, updated_at = ${PG_NOW_MS}
+         WHERE evidence = $1 AND status = 'owed' AND slug = '${CRAWL_LARGE_SLUG}' AND price_usd = $3 RETURNING *`,
   // The void a claim takes BEFORE it is served (voidOwedForServe). The same
   // guarded UPDATE as "void" but without the evidence mark: the row lock it
   // takes serializes it with a refund send's claim (that UPDATE is guarded on
@@ -390,6 +422,14 @@ async function replayDeadLetters() {
     landed = await deadLetter.drain(async (e) => {
       const v = e.payload;
       const isDebt = e.kind === "refund" && v?.evidence;
+      // A large-crawl debt lands by the live path's own rule (one row a
+      // settlement: insert, else raise, else the remainder), never a bare insert.
+      if (isDebt && v.slug === CRAWL_LARGE_SLUG) {
+        let landedCrawl;
+        try { landedCrawl = await landCrawlDebtPg(v); writer.answered(); }
+        catch (err) { if (isRowError(err)) { warnOnce("dead-letter row", err); return "keep"; } writer.failed(err); throw err; }
+        return landedCrawl ? "landed" : "drop";
+      }
       const isChange = e.kind === "refund-change" && OWED_CHANGES[v?.op] && Array.isArray(v.params) && v.params[0];
       if (!isDebt && !isChange) return "drop";
       let r;
@@ -647,10 +687,14 @@ export function recordRefundOwedVerdict(args = {}) {
   const v = recordOwed(args, FAILED);
   return v && typeof v.then === "function" ? v.then(name) : name(v);
 }
-function recordOwed({ slug, network, payer, priceUsd, tx, httpStatus, synthetic, wire, hangupReason, note = null, requestId = null } = {}, failed) {
+function recordOwed({ slug, network, payer, priceUsd, tx, httpStatus, synthetic, wire, hangupReason, note = null, requestId = null, crawlPart = null } = {}, failed) {
   try {
-    const evidence = (typeof tx === "string" && tx.trim())
-      ? evidenceKey(tx)
+    const hasTx = typeof tx === "string" && !!tx.trim();
+    // The large crawl's unread pages (crawlPart "unread") are keyed apart
+    // from the settlement's whole-charge debt: `<tx>#unread`.
+    const unreadPart = hasTx && slug === CRAWL_LARGE_SLUG && crawlPart === "unread";
+    const evidence = hasTx
+      ? `${evidenceKey(tx)}${unreadPart ? CRAWL_UNREAD_SUFFIX : ""}`
       : fallbackEvidence({ payer, slug, requestId });
     const row = cleanRow({
       evidence,
@@ -665,7 +709,13 @@ function recordOwed({ slug, network, payer, priceUsd, tx, httpStatus, synthetic,
       hangupReason: hangupReason ? String(hangupReason).slice(0, 40) : null,
       note: typeof note === "string" && note.trim() ? note.trim().slice(0, 200) : null,
     });
+    // A large-crawl debt is always in its refund class (scripts/refund-run.js
+    // CLASS_CAPS), whatever path booked it: a lost answer after settlement is
+    // the whole charge less the pages delivered (none), owed back under it.
+    const crawl = row.slug === CRAWL_LARGE_SLUG;
+    if (crawl && !(row.note || "").startsWith(`${LARGE_CRAWL_UNREAD}: `)) row.note = `${LARGE_CRAWL_UNREAD}: undelivered (HTTP ${row.httpStatus ?? "?"})${row.note ? `; ${row.note}` : ""}`.slice(0, 200);
     if (USE_PG) {
+      if (crawl) return writer.write("record", () => landCrawlDebtPg(row), { kind: "refund", payload: row, onError: failed });
       // On local disk BEFORE it is queued, removed once it lands: a debt that
       // is refused, times out, or whose process is killed first is replayed
       // insert-if-absent by evidence, so it is never dropped.
@@ -674,12 +724,99 @@ function recordOwed({ slug, network, payer, priceUsd, tx, httpStatus, synthetic,
         return applyOrRefresh(r, "evidence = $1", [row.evidence]);
       }, { kind: "refund", payload: row, onError: failed });
     }
-    const info = insertOwed.run(row);
-    return info.changes > 0;
+    if (crawl) return landCrawlDebtFile(row);
+    return insertOwed.run(row).changes > 0;
   } catch {
     // recording a debt must never break the serving path
     return USE_PG ? Promise.resolve(failed) : failed;
   }
+}
+
+// THE LARGE CRAWL'S TWO DEBTS A SETTLEMENT. Its unread pages are one row,
+// `<tx>#unread` (at most one a settlement, never raised, and never voided by a
+// resend: the stored answer it was promised in still promises it). Every other
+// debt of the settlement (the answer was lost or left unread after it settled)
+// is the whole charge and is keyed on the transaction itself, booked LESS the
+// unread-pages row already on the books, so the two together never exceed the
+// charge and a resend that serves the stored answer voids only the part it
+// delivers. An unread-pages row that lands after the whole-charge row lowers
+// that row by its amount instead; one whose whole-charge row was already sent
+// or paid books nothing (the charge went back whole).
+const CRAWL_GONE = ["sending", "paid", "remitted"];
+const usd6 = (n) => Math.round(n * 1e6) / 1e6;
+const CRAWL_BASE_COVERED = "the unread pages are owed under their own row";
+function landCrawlDebtFile(row) {
+  const base = crawlUnreadBaseOf(row);
+  if (base) {
+    const prior = selectByEvidence.get(base);
+    if (prior && CRAWL_GONE.includes(prior.status)) return false;
+    if (insertOwed.run(row).changes === 0) return false;
+    if (prior && prior.status === "owed") {
+      const rest = usd6((Number(prior.priceUsd) || 0) - row.priceUsd);
+      if (rest >= 0.000001) lowerCrawlBase.run({ evidence: base, priceUsd: rest, from: prior.priceUsd });
+      else voidCrawlBase.run({ evidence: base, note: CRAWL_BASE_COVERED, resolvedAt: Date.now(), from: prior.priceUsd });
+    }
+    return true;
+  }
+  const unread = selectByEvidence.get(`${row.evidence}${CRAWL_UNREAD_SUFFIX}`);
+  if (unread && unread.status !== "void") row.priceUsd = usd6(row.priceUsd - (Number(unread.priceUsd) || 0));
+  if (!(row.priceUsd >= 0.000001)) return false;
+  if (insertOwed.run(row).changes > 0) return true;
+  if (raiseCrawlOwed.run(row).changes > 0) return true;
+  return crawlDifferenceRow(row);
+}
+// A large-crawl debt in database mode, live or replayed from the dead-letter,
+// by the same rule: the unread-pages row inserts (and lowers the whole-charge
+// row), any other inserts less it, else raises the owed row, else the
+// remainder. True when it changed the books.
+const SELECT_ROW_SQL = () => `SELECT * FROM ${T("refunds")} WHERE evidence = $1`;
+async function landCrawlDebtPg(debt) {
+  // A copy: the dead-letter keeps the debt as written, so a replay after a
+  // write that failed part way subtracts from the original amount, never twice.
+  const row = { ...debt };
+  const base = crawlUnreadBaseOf(row);
+  if (base) {
+    const baseKey = await pgEvidenceKey(base);
+    row.evidence = `${baseKey}${CRAWL_UNREAD_SUFFIX}`;
+    const prior = (await stateQuery(SELECT_ROW_SQL(), [baseKey])).rows[0] || null;
+    if (prior && CRAWL_GONE.includes(prior.status)) return false;
+    const r = await insertOwedPg(row);
+    if (!r.rows[0]) { await refreshWhere("evidence = $1", [row.evidence]).catch(() => {}); return false; }
+    await applyOrRefresh(r, "evidence = $1", [row.evidence]);
+    if (prior && prior.status === "owed") {
+      const from = Number(prior.price_usd) || 0;
+      const rest = usd6(from - row.priceUsd);
+      const ch = rest >= 0.000001
+        ? await runOwedChange("lowerCrawl", [baseKey, rest, from])
+        : await runOwedChange("voidCrawl", [baseKey, CRAWL_BASE_COVERED, from, Date.now()]);
+      await applyOrRefresh(ch, "evidence = $1", [baseKey]);
+    }
+    return true;
+  }
+  row.evidence = await pgEvidenceKey(row.evidence);
+  const unread = (await stateQuery(SELECT_ROW_SQL(), [`${row.evidence}${CRAWL_UNREAD_SUFFIX}`])).rows[0] || null;
+  if (unread && unread.status !== "void") row.priceUsd = usd6(row.priceUsd - (Number(unread.price_usd) || 0));
+  if (!(row.priceUsd >= 0.000001)) return false;
+  const r = await insertOwedPg(row);
+  if (r.rows[0]) return applyOrRefresh(r, "evidence = $1", [row.evidence]);
+  const up = await runOwedChange("raise", [row.evidence, row.priceUsd, row.httpStatus, row.note]);
+  if (up.rows[0]) return applyOrRefresh(up, "evidence = $1", [row.evidence]);
+  await refreshWhere("evidence = $1", [row.evidence]).catch(() => {});
+  return crawlDifferenceRow(row);
+}
+// The large crawl's row for this transaction could not be raised because it is
+// no longer owed (a refund run already claimed or paid it): the rest of the
+// larger debt, and only the rest, is booked once under a key derived from the
+// transaction, so the buyer is owed the larger amount in all and never twice.
+// A void row (a reviewer's decision) is left as it is.
+function crawlDifferenceRow(row) {
+  const prior = selectByEvidence.get(row.evidence);
+  if (!prior || !["sending", "paid", "remitted"].includes(prior.status)) return false;
+  const rest = Math.round((row.priceUsd - (Number(prior.priceUsd) || 0)) * 1e6) / 1e6;
+  if (!(rest >= 0.000001)) return false;
+  const diff = { ...row, evidence: `${row.evidence}${CRAWL_REMAINDER_SUFFIX}`, priceUsd: rest };
+  if (USE_PG) return insertOwedPg(diff).then((r) => applyOrRefresh(r, "evidence = $1", [diff.evidence]));
+  return insertOwed.run(diff).changes > 0;
 }
 
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
@@ -883,6 +1020,14 @@ export async function refundRowFresh(id) {
 /** The row recorded under this evidence (a settle tx or push hash), or null.
  *  Database mode: from the mirror (this process's landed writes, plus other
  *  containers' writes as of the last refresh). */
+/** A crawl remainder row's base settlement row status ("paid", "owed", ...), or
+ *  null for any other row or a base not on the books. refund-run pays a
+ *  remainder only after its base is paid. */
+export function crawlRemainderBaseStatus(row) {
+  const base = crawlRemainderBaseOf(row);
+  if (!base) return null;
+  try { return selectByEvidence.get(evidenceKey(base))?.status || null; } catch { return null; }
+}
 export function refundByEvidence(evidence) {
   try { return (typeof evidence === "string" && evidence.trim() && selectByEvidence.get(evidenceKey(evidence))) || null; } catch { return null; }
 }

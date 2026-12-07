@@ -13,6 +13,7 @@
 // data-kit and gov-kit by covering every location worldwide.
 // Source: Open-Meteo (CC BY 4.0); air quality from Copernicus CAMS and the
 // archive from Copernicus C3S reanalysis, each credited (src/data-attribution.js).
+import { noteSourceRead } from "../read-time.js";
 import { safeFetch, retryTransient } from "./fetch-guard.js";
 import { markEndsAtCeiling } from "../run-ceiling.js";
 import { OPEN_METEO_ATTRIBUTION, ATTRIBUTIONS, CAMS_CREDIT, C3S_CREDIT, GEONAMES_ATTRIBUTION, openMeteoLicensed } from "../data-attribution.js";
@@ -222,12 +223,14 @@ function readCacheGet(key) {
   const hit = readCache.get(key);
   if (!hit) return null;
   if (Date.now() - hit.at >= hit.ttl) { readCacheDrop(key); return null; }
+  // The answer built from it says when Open-Meteo was read (src/read-time.js).
+  noteSourceRead(hit.at);
   return hit.html;
 }
-function readCachePut(key, html, ttl) {
+function readCachePut(key, html, ttl, at = Date.now()) {
   if (html.length > OPEN_METEO_CACHE_MAX_BYTES / 8) return; // one body never takes most of the room
   readCacheDrop(key);
-  readCache.set(key, { at: Date.now(), ttl, html });
+  readCache.set(key, { at, ttl, html });
   readCacheBytes += html.length;
   while (readCache.size > OPEN_METEO_CACHE_MAX || readCacheBytes > OPEN_METEO_CACHE_MAX_BYTES) readCacheDrop(readCache.keys().next().value);
 }
@@ -261,7 +264,10 @@ export async function openMeteoJson(api, path, params, env = process.env) {
   // to anything else (null, a string, a number) is an upstream failure.
   if (data === null || typeof data !== "object") throw bad("Upstream returned an unexpected body", 502);
   // Only a readable answer is kept; an Open-Meteo error body ({ error: true }) is not.
-  if (cacheKey && data.error !== true) readCachePut(cacheKey, html, ttl);
+  // The read time a kept copy will answer with is this read's (src/read-time.js).
+  const readAt = Date.now();
+  noteSourceRead(readAt);
+  if (cacheKey && data.error !== true) readCachePut(cacheKey, html, ttl, readAt);
   return data;
 }
 
@@ -611,7 +617,7 @@ export const WEATHER_TOOLS = [
     price: "$0.002",
     description:
       `Hourly weather forecast for any location, 48 hours by default and up to 168: temperature, precipitation probability and amount, wind, cloud cover, humidity. Global coverage by coordinates or place name; no account needed. ${cacheNote("forecast")} ?lat=-33.87&lon=151.21 or ?place=Sydney. ${OPEN_METEO_ATTRIBUTION}`,
-    tags: ["weather", "forecast", "hourly", "global"],
+    tags: ["weather-forecast", "weather", "forecast", "hourly", "global"],
     discovery: {
       input: { lat: -33.8688, lon: 151.2093 },
       inputSchema: {

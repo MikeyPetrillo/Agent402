@@ -127,19 +127,30 @@ export function withCurrentCredits(text) {
   return s;
 }
 
+// Routes whose source was replaced on terms grounds, by slug: the listing
+// description may be shorter than the base's (it described facts the old
+// source gave and the route no longer answers), and every other check still
+// holds. github-repo (2026-12-05): GitHub's API terms bar resale, so it reads
+// the Software Heritage archive (scripts/test-no-github-api-tools.js); stars,
+// forks and the rest are null with a reason, and its 402 keeps that sample
+// and its input field descriptions inside the byte budget.
+export const RESOURCED_DESCRIPTIONS = Object.freeze({
+  "github-repo": "2026-12-05",
+});
+
 /** What `now` lost against `then` for one route ([] when nothing). A
  *  sample field named for the route's slug in `withdrawn` (a source figure a
  *  tool stopped answering, src/resale-terms.js WITHDRAWN_SOURCE_FIELDS) may
  *  leave the sample; one still in the sample is a loss of its own (the
  *  withdrawal did not happen). */
-export function listingLosses(then, now, withdrawn = WITHDRAWN_SOURCE_FIELDS) {
+export function listingLosses(then, now, withdrawn = WITHDRAWN_SOURCE_FIELDS, resourced = RESOURCED_DESCRIPTIONS) {
   const lost = [];
   if (!then?.pr) return lost;
   if (!now?.pr) return [`no 402 listing (status ${now?.status ?? now?.err})`];
   // A source's credit is the source's wording (it may change with its terms):
   // the base is read with each reworded credit in its current wording.
   const da = withCurrentCredits(then.pr.resource?.description), db = String(now.pr.resource?.description || "");
-  if (db.length < da.length) lost.push(`description ${da.length} -> ${db.length} chars`);
+  if (db.length < da.length && !Object.hasOwn(resourced, then.slug ?? "")) lost.push(`description ${da.length} -> ${db.length} chars`);
   const ea = exampleOf(then.pr), eb = exampleOf(now.pr);
   if (ea !== undefined && eb === undefined) lost.push("sample output dropped");
   else if (ea !== undefined && !isPointer(ea) && isPointer(eb)) lost.push("sample output became the /openapi.json pointer");
@@ -179,6 +190,7 @@ export function listingLosses(then, now, withdrawn = WITHDRAWN_SOURCE_FIELDS) {
   ok(listingLosses({ slug: "token-safety", ...pr("a", { verdict: "x", flags: [] }) }, pr("a", { flags: [] })).length === 0 && /lost verdict/.test(listingLosses({ slug: "other", ...pr("a", { verdict: "x" }) }, pr("a", {}))[0] || ""), "control: a field an owner decision removed is excused for its slug only");
   const slugged = (d, ex) => ({ slug: "z-tool", ...pr(d, ex) });
   ok(listingLosses(slugged("a", { a: 1, rawUsd: 2 }), slugged("a", { a: 1, rawShare: 3 }), { "z-tool": ["rawUsd"] }).length === 0, "control: a withdrawn source field may leave the sample");
+  ok(listingLosses(slugged("abcdef", { a: 1 }), slugged("abc", { a: 1 }), {}, { "z-tool": "2026-12-05" }).length === 0 && /description/.test(listingLosses(slugged("abcdef", { a: 1 }), slugged("abc", { a: 1 }), {}, { "other-tool": "2026-12-05" })[0] || "") && /lost a/.test(listingLosses(slugged("abc", { a: 1 }), slugged("a", {}), {}, { "z-tool": "2026-12-05" }).join()), "control: a re-sourced route may list a shorter description, for its slug only, and loses nothing else");
   ok(/lost rawUsd/.test(listingLosses(slugged("a", { a: 1, rawUsd: 2 }), slugged("a", { a: 1 }), { "other-tool": ["rawUsd"] })[0] || ""), "control: a field withdrawn for another slug is still a loss");
   ok(/still carries withdrawn source field rawUsd/.test(listingLosses(slugged("a", { a: 1, rawUsd: 2 }), slugged("a", { a: 1, rawUsd: 2 }), { "z-tool": ["rawUsd"] }).join() || ""), "control: a withdrawn field left in the sample is a loss");
   const [was, now] = REWORDED_ATTRIBUTIONS[0];

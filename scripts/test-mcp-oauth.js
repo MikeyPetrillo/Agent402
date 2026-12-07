@@ -446,6 +446,10 @@ async function inParallel(jobs, pool = 48) { await Promise.all(Array.from({ leng
     const html = await (await h.post(s, { action: "code", code: h.sent.at(-1).code })).text();
     const a = await h.post({ ...s, csrf: (/name="csrf" value="([^"]+)"/.exec(html) || [])[1] }, { action: "approve", keyId: "abcdef123456", capUsd: "1" });
     ok(a.status === 303 && new URL(a.headers.get("location")).searchParams.get("code"), "setup: one app completes a sign-in");
+    // The grant names its owner by a keyed digest, never the address (/privacy).
+    const stored = Object.values(h.stores.grants.body.grants || {});
+    ok(stored.length === 1 && typeof stored[0].emailMac === "string" && stored[0].emailMac.length >= 40 && !("email" in stored[0]) && !JSON.stringify(h.stores.grants.body).includes("user@example.com"), "a new grant keeps a keyed digest of its owner's email, never the email");
+    ok((await h.oa.grantsForEmail("user@example.com")).length === 1 && (await h.oa.grantsForEmail("other@example.com")).length === 0, "and the balance page finds it for that email alone");
     h.clock.t += Math.max(L.unusedClientIdleMs, 3_600_000) + 60_000;
     await h.register("198.18.40.3");
     ok((await h.authorize("198.18.40.1", idle)).status === 400, "an app that never signed anyone in is gone after the idle period");
@@ -755,6 +759,10 @@ try {
   const NEXT = { off: connectorNextStep(SITE, { connector: false }), on: connectorNextStep(SITE, { connector: true, creditsPay: true }) };
   const timesIn = (t, sentence) => t.split(sentence).length - 1;
   const withoutNext = (t, sentence) => t.split(sentence).join("<next step>");
+  // The initialize instructions' card line (src/mcp-flagship.js cardConnector),
+  // on only with the sign-in: set aside by its exact text as it rides in the
+  // JSON body, asserted present once with the switch on and absent with it off.
+  const CARD_LINE = JSON.stringify(`\nNo wallet? Pay by card: connect ${SITE}/mcp/credits instead and sign in with your email; paid calls spend prepaid credits bought by card.`).slice(1, -1);
   const onAnswers = [];
   for (let i = 0; i < UNAUTH_PROBES.length; i++) {
     const r = await mcp(B, UNAUTH_PROBES[i]);
@@ -766,7 +774,9 @@ try {
     const refusal = UNAUTH_PROBES[i].params?.arguments?.slug === "sql-guard";
     ok(refusal ? nOff >= 1 && nOn === nOff && timesIn(onText, NEXT.off) === 0 && timesIn(offText, NEXT.on) === 0 : nOff + nOn + timesIn(onText, NEXT.off) + timesIn(offText, NEXT.on) === 0,
       `${label}: ${refusal ? `the next step names the credits connector with the switch on and the wallet with it off (${nOn}/${nOff})` : "carries no next-step sentence"}`);
-    ok(r.status === offAnswers[i].status && withoutNext(onText, NEXT.on) === withoutNext(offText, NEXT.off) && headerSet(r.headers) === headerSet(offAnswers[i].headers), `${label} answers as with the switch off (status, headers, body${refusal ? " but its next step" : ""})`);
+    const init = UNAUTH_PROBES[i].method === "initialize";
+    ok(init ? timesIn(onText, CARD_LINE) === 1 && timesIn(offText, CARD_LINE) === 0 : timesIn(onText, CARD_LINE) + timesIn(offText, CARD_LINE) === 0, `${label}: ${init ? "the instructions name the card sign-in with the switch on, not with it off" : "carries no card line"}`);
+    ok(r.status === offAnswers[i].status && withoutNext(onText.split(CARD_LINE).join(""), NEXT.on) === withoutNext(offText, NEXT.off) && headerSet(r.headers) === headerSet(offAnswers[i].headers), `${label} answers as with the switch off (status, headers, body${refusal ? " but its next step" : ""})`);
   }
   ok((await (await fetch(`${B}/privacy`)).text()).includes('id="connected-apps"'), "switch on: the privacy page says what a connected app keeps");
   const otherBearer = await mcp(B, UNAUTH_PROBES[2], { token: "sk-something-else" });
@@ -783,6 +793,17 @@ try {
   // ---- /mcp/credits asks for sign-in ----
   const ask = await fetch(`${B}/mcp/credits`, { method: "POST", headers: MCP_H, body: JSON.stringify(UNAUTH_PROBES[1]) });
   ok(ask.status === 401 && /resource_metadata="https:\/\/agent402\.tools\/\.well-known\/oauth-protected-resource\/mcp\/credits"/.test(ask.headers.get("www-authenticate") || ""), "/mcp/credits without a token answers 401 naming the metadata");
+  {
+    // A person who opens the published address in a browser is sent to the
+    // steps that add it; a client's GET, and a browser GET carrying a token,
+    // keep the sign-in answer.
+    const HTML = "text/html,application/xhtml+xml";
+    const browser = await fetch(`${B}/mcp/credits`, { headers: { accept: HTML }, redirect: "manual" });
+    ok(browser.status === 302 && browser.headers.get("location") === "/start#apps", `a browser opening /mcp/credits is sent to /start#apps (${browser.status} ${browser.headers.get("location")})`);
+    const client = await fetch(`${B}/mcp/credits`, { headers: { accept: "application/json, text/event-stream" }, redirect: "manual" });
+    const tokened = await fetch(`${B}/mcp/credits`, { headers: { accept: HTML, authorization: "Bearer a402oat_not-a-token" }, redirect: "manual" });
+    ok(client.status === 401 && /resource_metadata=/.test(client.headers.get("www-authenticate") || "") && tokened.status === 401, `control: a client's GET and a browser GET with a token keep the 401 (${client.status}, ${tokened.status})`);
+  }
 
   // ---- registration ----
   const reg = async (body) => fetch(`${B}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

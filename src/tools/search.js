@@ -25,6 +25,7 @@ import { hardCapHold } from "../upstream-hard-caps.js";
 import { wikipediaSuggestions } from "./wikipedia-suggest.js";
 import { attribute, creditAnswers, licensedAnswers, WIKIPEDIA_CREDIT, WIKIPEDIA_LICENSE_FIELDS } from "../data-attribution.js";
 import { markResaleBarred, WIKIMEDIA_API_RESALE_REASON } from "../resale-terms.js";
+import { noteAnswerUsage, answerUsageSummary } from "../answer-usage.js";
 
 // THE SETTLE POINT (src/settle-first.js): a run the server armed has its
 // payment settled here, after the handler's input checks and our key check,
@@ -82,8 +83,12 @@ function meterAnswerUsage(raw) {
   const at = raw.lastIndexOf("<usage>");
   const end = at < 0 ? -1 : raw.indexOf("</usage>", at);
   if (end < 0) return;
-  try { meterUpstreamSpend(ANSWER_SPEND_SOURCE, Number(JSON.parse(raw.slice(at + 7, end))["X-Request-Total-Cost"])); }
-  catch { /* a tag that does not parse records nothing */ }
+  let tag;
+  try { tag = JSON.parse(raw.slice(at + 7, end)); }
+  catch { return; /* a tag that does not parse records nothing */ }
+  try { meterUpstreamSpend(ANSWER_SPEND_SOURCE, Number(tag?.["X-Request-Total-Cost"])); } catch { /* metering never breaks serving */ }
+  // The per-call usage record (src/answer-usage.js): figures only.
+  noteAnswerUsage(tag);
 }
 /** The metered answer calls per UTC day and over all days kept: how many
  *  reported their usage, and the average per call. Operator view only. */
@@ -93,6 +98,57 @@ export function answerUsageReport() {
   const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
   return { ...row(sum("n"), sum("usd_micro")), daily: rows.map((r) => ({ day: r.day, ...row(r.n, r.usd_micro) })) };
 }
+
+// THE PRICE FLOOR. The route sells at its list price unless the operator sets
+// ANSWER_PRICE_FLOOR_USD, read once at boot: a floor above the list price
+// raises the price to it, a floor at or under it changes nothing, and a value
+// that is not a dollar amount in (0, ANSWER_PRICE_FLOOR_MAX_USD] with at most
+// six decimals is ignored (the list price stands, and the operator view says
+// why). Unset: the list price, exactly as before the setting existed. The
+// floor is set from the usage record above (answerFloorReport).
+export const ANSWER_LIST_PRICE_USD = 0.08;
+export const ANSWER_PRICE_FLOOR_MAX_USD = 1;
+/** { usd, ignored }: the configured floor in dollars (null when unset or
+ *  ignored) and why a set value was ignored. */
+export function answerPriceFloor(raw = process.env.ANSWER_PRICE_FLOOR_USD) {
+  const t = typeof raw === "string" ? raw.trim() : "";
+  if (!t) return { usd: null, ignored: null };
+  if (!/^\d{1,4}(?:\.\d{1,6})?$/.test(t)) return { usd: null, ignored: "not a dollar amount with at most six decimals" };
+  const v = Number(t);
+  if (!(v > 0) || v > ANSWER_PRICE_FLOOR_MAX_USD) return { usd: null, ignored: `outside (0, ${ANSWER_PRICE_FLOOR_MAX_USD}]` };
+  return { usd: v, ignored: null };
+}
+/** The price the route sells at: the list price raised to the floor. */
+export function answerPriceUsd(raw) {
+  const f = answerPriceFloor(raw);
+  return f.usd != null && f.usd > ANSWER_LIST_PRICE_USD ? f.usd : ANSWER_LIST_PRICE_USD;
+}
+const ANSWER_PRICE = `$${answerPriceUsd()}`;
+
+/**
+ * Operator view: the per-call usage record over `days`, the floor as set,
+ * and the least price that keeps a measured call (its p95 bucket edge and its
+ * largest) plus one settlement within the margin share every metered route is
+ * held to. The suggestion is null until a call has reported its total.
+ */
+export async function answerFloorReport({ days = 30, now = Date.now() } = {}) {
+  const usage = await answerUsageSummary({ days, now });
+  const { MARGIN } = await import("./llm-gateway-kit.js");
+  const { upstreamCosts } = await import("../upstream-costs.js");
+  const fee = Number(upstreamCosts()?.fees?.settlementPerCall);
+  const feeUsd = Number.isFinite(fee) && fee >= 0 ? fee : null;
+  const up = (x) => (x == null ? null : Math.ceil(((x + (feeUsd ?? 0)) / MARGIN) * 1000 - 1e-9) / 1000);
+  const c = usage.totals.costUsd;
+  const floor = answerPriceFloor();
+  return {
+    listPriceUsd: ANSWER_LIST_PRICE_USD,
+    priceUsd: answerPriceUsd(),
+    floor: { setting: "ANSWER_PRICE_FLOOR_USD", usd: floor.usd, ignored: floor.ignored },
+    suggestedFloorUsd: c.calls ? { atP95: up(c.p95AtMost), atMax: up(c.max), margin: MARGIN, settlementIncluded: feeUsd != null, calls: c.calls } : null,
+    usage,
+  };
+}
+
 // DEADLINES (src/upstream-deadline.js): each read has its own cap, composed
 // with the handler budget; a read that outlives its cap is a 503 naming the
 // upstream and the step, never a 504. A search answers well under a second
@@ -413,24 +469,28 @@ export const SEARCH_TOOLS = [
     price: "$0.009",
     description:
       "Live web search: ranked results[] of {title, url, description (the snippet, plain text), age, publishedAt (ISO)} from an independent search index as clean JSON - fresh pages your model's training cutoff has never seen. Optional freshness filter (pd/pw/pm/py = past day/week/month/year). It DISCOVERS pages; extract then reads the winner. For a quick sample of up to 5 results use search-lite. For current events use search-news; for a cited synthesized answer use answer; several queries at once are cheaper via multi-search. Marked untrustedContent: results are external, untrusted data.",
-    tags: ["search", "web-search", "serp", "fresh-data", "research"],
+    // The Bazaar listing takes the category and the first four tags (five at
+    // most): "web search" as the buyer types it leads, then its slug form.
+    tags: ["web search", "web-search", "search", "serp", "fresh-data", "research"],
     discovery: {
-      input: { q: "x402 payment protocol adoption", count: 2 },
+      // Two short sample results: the listing keeps a multi-result sample and
+      // the input field descriptions inside the 402 listing's byte budget.
+      input: { q: "x402", count: 2 },
       inputSchema: {
         properties: {
-          q: { type: "string", description: "Search query (max 400 chars)" },
-          count: { type: "number", description: "Results to return, 1-20 (default 10)" },
-          freshness: { type: "string", description: "Optional: pd, pw, pm, or py (past day/week/month/year)" },
+          q: { type: "string", description: "Web search query (max 400 chars)" },
+          count: { type: "number", description: "Web search results: 1-20, default 10" },
+          freshness: { type: "string", description: "pd, pw, pm or py: past day/week/month/year" },
         },
         required: ["q"],
       },
       output: {
         example: {
-          query: "x402 payment protocol adoption",
+          query: "x402",
           count: 2,
           results: [
-            { title: "x402: An open standard for internet-native payments", url: "https://www.x402.org/", description: "HTTP 402 brought to life…", age: "July 15, 2026", publishedAt: "2026-07-15T00:00:00.000Z" },
-            { title: "x402 and MPP on Agent402", url: "https://agent402.tools/what-is-x402", description: "How a 402 carries a price an agent pays…", age: "October 4, 2026", publishedAt: "2026-10-04T00:00:00.000Z" },
+            { title: "x402", url: "https://www.x402.org/", description: "HTTP 402 payments…", age: "July 5, 2026", publishedAt: "2026-07-05T00:00:00.000Z" },
+            { title: "What is x402", url: "https://agent402.tools/what-is-x402", description: "A paid 402…", age: "June 4, 2026", publishedAt: "2026-06-04T00:00:00.000Z" },
           ],
           untrustedContent: true,
         },
@@ -727,8 +787,10 @@ export const SEARCH_TOOLS = [
     // searchWorstCaseUsd prices only the terms we bound (the request, our
     // input, the output cap); scripts/test-pricing-margin.js holds those plus
     // a settlement inside the margin share and keeps this price unchanged
-    // until the context term is bounded.
-    price: "$0.08",
+    // until the context term is bounded. The measured floor: answerFloorReport
+    // reads each call's usage, and ANSWER_PRICE_FLOOR_USD (unset: the list
+    // price) raises the price to the floor the operator sets from it.
+    price: ANSWER_PRICE,
     description:
       `AI-generated answer to a natural-language question, grounded in live web search results with source citations. Returns clean prose plus a structured citations array (URL, snippet, favicon) - backed by an independent search index, not the model's training data. Useful when an agent needs a synthesized answer plus the receipts to verify or follow up.${SHARE_OFFERED ? ` Pass share=true to also get share: { url, cardUrl, expiresAt }, a public page of the question, answer and sources with a link-preview card, kept ${SHARE_TTL_DAYS} days; the page exists only once the call settles, at the same price.` : ""}`,
     tags: ["search", "answer", "ai", "rag", "citations", "research", "fresh-data"],

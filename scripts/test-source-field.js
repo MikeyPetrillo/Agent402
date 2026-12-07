@@ -37,7 +37,7 @@ const HELD = [
   "wallet-balance", "token-metadata", "token-price", "wallet-transactions", "nft-holdings", "nft-metadata", "gas-snapshot",
   "asset-transfers", "token-balances", "token-allowance", "l2-gas-comparison", "nft-collection", "captcha-verify",
   "whois", "github-repo", "lei-lookup", "wikidata-entity", "selector-lookup", "ens-bulk-resolve", "eas-attestations",
-  "crypto-trending", "crypto-history", "coin-search", "rwa-markets", "rwa-asset", "rwa-issuer", "perp-dex-limits",
+  "crypto-trending", "crypto-history", "coin-search", "rwa-markets", "rwa-asset", "rwa-perps", "rwa-issuer", "perp-dex-limits",
   "sol-token-pairs", "sol-trending", "barcode-lookup", "flood-outlook",
 ];
 // What each source sends when nothing matched, read from the live source, and
@@ -56,7 +56,7 @@ const EMPTY = [
 ];
 // Tools that answer 200 when their source sends `{}`, and why that is right.
 const ANSWERS_ANYWAY = {
-  "the body is the subject": ["fetch-json", "http-check", "http-headers", "tech-stack", "page-change", "robots-check", "x402-quote", "x402-audit", "seller-payability", "a2a-card-fetch", "favicon-grab", "launch-check", "unshorten-url", "site-map", "site-crawl", "page-speed", "html-frames", "archive-snapshot"],
+  "the body is the subject": ["fetch-json", "http-check", "http-headers", "tech-stack", "page-change", "robots-check", "x402-quote", "x402-audit", "seller-payability", "a2a-card-fetch", "favicon-grab", "launch-check", "unshorten-url", "site-map", "site-crawl", "site-crawl-large", "page-speed", "html-frames", "archive-snapshot"],
   "answered from DNS, TLS or this process": ["ip-info", "email-validate", "tls-cert", "dns", "dns-lookup", "dns-propagation", "dmarc-check", "dkim-lookup", "spf-check", "asn-info", "email-deliverability", "transfer-authorization", "x402-trending", "demand-radar", "bestsellers", "onchain-sql-schema", "action-gate", "loop-gate", "sql-guard", "seller-dossier", "seller-reputation"],
   "the source leaves its field out when nothing matched": ["place-lookup", "coin-price-by-contract", "sol-token-search", "search-suggest", "licensed-media-search", "name-records"],
   "each read has a state of its own in the answer": ["nft-floor", "b20-token-info", "calldata-decode"],

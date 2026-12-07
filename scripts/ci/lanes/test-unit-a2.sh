@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (19 scripts, one process each)
+# @step 1: Offline suites (21 scripts, one process each)
 # /.well-known/x402 manifest contract (envelope + payment + capabilities + discovery)
 t node scripts/test-x402-manifest.js
 # MPP subscription rail-canary gate (canary product is never advertised and is mintable only for a heartbeat-token caller; boots a real server, spends nothing)
@@ -28,6 +28,10 @@ t node scripts/test-security-header-surfaces.js
 t node scripts/test-algorand-page-deadline.js
 # crawl kit (offline)
 t node scripts/test-crawl-kit.js
+# large site crawl (offline stub site: per-page quote, robots.txt on every hop, one origin, page/byte/time caps, one crawl at a time)
+t node scripts/test-crawl-large.js
+# AI-visibility operator script (stub site on port 0: robots per AI agent, llms.txt shape, discovery documents, sitemap coverage)
+t node scripts/test-ai-visibility.js
 # page-change kit (fixture server on port 0; a DNS lookup is the only network touch)
 t node scripts/test-page-change-kit.js
 # robots.txt gate for caller-named URLs: the rule, its cache, every gated route against a stubbed robots.txt, and no kept page content (boots free mode on port 0, offline)
@@ -79,6 +83,8 @@ t node scripts/test-tool-judge.js
 t node scripts/test-settle-onchain-proof.js
 # The CoinGecko minute and day caps are one budget across two servers on one Redis
 t node scripts/test-coingecko-shared.js
+# A response-cache hit carries the original read time (fetchedAt), cached: true and an Age header (REAL redis)
+t node scripts/test-live-read-time-redis.js
 # The hard daily upstream ceilings are one count across two containers on one Redis: A spends the ceiling, B refuses after its sync.
 t node scripts/test-upstream-hard-caps-redis.js
 # The upstream call budgets read the day's count across a deploy: a new process's word comes from the shared day, not its own count.
@@ -157,6 +163,8 @@ t node scripts/test-x402-index-pg.js
 t node scripts/test-index-replicas-pg.js
 # Two copies of one revision written in either order converge on one copy in both containers and the row.
 t node scripts/test-index-equal-rev-pg.js
+# The persist rebuilds only the origins written since their row (quotes in place, a re-price, a gone route, a removal, a new tool, a quote landing during a persist); a full persist then changes nothing (REAL postgres)
+t node scripts/test-index-persist-changed-pg.js
 # The index's save and pull yield on time at production scale (5,800 origins, 198k tools).
 t node scripts/test-index-persist-slices-pg.js
 # A row of tens of megabytes is written and warm-started under a statement limit it outlasts (the one-row fallback)
@@ -230,6 +238,8 @@ t node scripts/test-hangup-forgiveness-redis.js
 t node scripts/test-first-call-allowance.js
 # The allowance's settle skip is keyed by the payment (network, payer, nonce), never by finding the request: a moved adapter path still skips a granted 200 (REAL redis, in-process).
 t node scripts/test-first-call-allowance-hook.js
+# Link agent identity as an allowance perk: intake takes only a PrivateToken Authorization while the switch is on; real-crypto tokens verified; a verified unspent token claims its own per-address count on REAL redis, everything else falls back (in-process).
+t node scripts/test-link-identity.js
 # First-call allowance log lines: a salted payer hash and the list price on a grant, refusal counts per day (offline)
 t node scripts/test-first-call-allowance-log.js
 # The grant's record on Postgres keeps the claim time, so a paid call booked while a slow free call ran reads as a return (REAL redis + postgres, in-process).
@@ -321,7 +331,7 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (51 scripts, one process each)
+# @step 6: Offline suites (54 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
@@ -364,6 +374,7 @@ t node scripts/test-seller-succession.js
 t node scripts/test-seller-remove.js
 t node scripts/test-third-party-routes.js
 t node scripts/test-nc-sales-tax.js
+t node scripts/test-us-zip-state.js
 # A sale's buyer country and region: the CDN's headers only on a proven request, the billing address on card and credits sales, no public reader
 t node scripts/test-buyer-location.js
 # The operator's EU and UK VAT report: card and wallet sales by buyer country and quarter, the tax inside the gross, what is left out
@@ -416,3 +427,7 @@ t node scripts/test-hidden-content.js
 t node scripts/test-html-pool.js
 # Worker pool queues shared fairly by caller (Office, image, HTML, PDF: own excess refused, a newcomer admitted over the bound - offline, stand-in worker)
 t node scripts/test-pool-fairness.js
+# Live data carries the time it was read: every listed live tool publishes and answers fetchedAt, kept data keeps its original read time with an Age header, a deterministic tool answers none
+t node scripts/test-live-read-time.js
+# A kit that keeps reads under a TTL reports them with noteSourceRead (or is exempt with the reason its cache holds no answer data)
+t node scripts/test-read-time-kit-caches.js

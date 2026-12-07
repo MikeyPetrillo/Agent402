@@ -188,6 +188,15 @@ const DAY = 86_400_000;
   ok(!/@example|emailKey|"email"/.test(JSON.stringify(r)) && c.listed.map((x) => x.keyId).join() === "ck_1,ck_2" && c.listed.every((x) => Object.keys(x).join() === "keyId,balanceUsd,lastActivity,aggregate"), `the credits block lists each key id and balance for the remit, and no email (${JSON.stringify(c.listed)})`);
   ok(JSON.stringify(recs) === before, "the report changes no balance");
   ok(!("credits" in D.dormancyReport([], NOW)), "without the credits store the report has no credits block");
+  // A promotion code: only the paid share of a balance is owed (and reported);
+  // credits loaded free have no cash value.
+  const old = recs[0];
+  const half = { ...old, keyId: "ck_h", emailKey: "h@example.com", balanceMicro: 20_000_000, payments: [{ at: Date.parse(old.createdAt), cents: 1000, creditCents: 2000 }] };
+  const free = { ...old, keyId: "ck_f", emailKey: "g@example.com", balanceMicro: 20_000_000, payments: [{ at: Date.parse(old.createdAt), cents: 0, creditCents: 2000 }] };
+  const promo = D.dormancyReport([], NOW, { credits: [half, free] }).credits;
+  ok(promo.keys === 1 && promo.totalUsd === 10 && promo.listed.map((x) => `${x.keyId}:${x.balanceUsd}`).join() === "ck_h:10", `a key bought at half price is reported at the amount paid for its balance, and a free one not at all (${JSON.stringify(promo.listed)})`);
+  ok(!D.creditDormantBy(free, Date.parse("2030-01-01T00:00:00Z")) && D.creditDormantBy(half, Date.parse("2030-01-01T00:00:00Z")), "a balance loaded free is never presumed abandoned property; a paid one is");
+  ok(D.dormancyReport([], NOW, { credits: [old] }).credits.totalUsd === old.balanceMicro / 1e6, "CONTROL: a key with no promotion code is reported at its whole balance");
   ok(D.creditActivityAt(rec({ lastUsedAt: "2026-01-01T00:00:00.000Z", payments: [{ at: at("2025-01-01T00:00:00Z") }] })) === at("2026-01-01T00:00:00Z"), "a key's last activity is its latest purchase, top-up or charge");
 }
 
@@ -247,6 +256,16 @@ const DAY = 86_400_000;
   // The shared read behind the public word is one walk per window.
   const cr3 = createCredits({ stripe: null, baseUrl: "http://x", storeDir: dir, now: () => clock });
   ok(typeof cr3.balanceRecordsShared === "function" && (await cr3.balanceRecordsShared()) === (await cr3.balanceRecordsShared()), "the public word's read is shared inside its window");
+  // A key bought with a promotion code remits only the paid share; a key
+  // loaded free is never listed, so never remitted.
+  const KEY_H = "a402_" + "H".repeat(40), KEY_F = "a402_" + "F".repeat(40);
+  put(KEY_H, { keyId: "hhhhhhhhhhh6", balanceMicro: 20_000_000, lastUsedAt: "2024-03-01T00:00:00.000Z", email: "h@example.com", emailKey: "h@example.com", payments: [{ at: at("2024-01-10T00:00:00Z"), cents: 1000, creditCents: 2000 }] });
+  put(KEY_F, { keyId: "fffffffffff7", balanceMicro: 20_000_000, lastUsedAt: "2024-03-01T00:00:00.000Z", email: "f@example.com", emailKey: "f@example.com", payments: [{ at: at("2024-01-10T00:00:00Z"), cents: 0, creditCents: 2000 }] });
+  const cr4 = createCredits({ stripe: null, baseUrl: "http://x", storeDir: dir, now: () => clock });
+  const h = await cr4.remitDormant("hhhhhhhhhhh6", { reference: "NC-2027-7", note: "filed" });
+  const [hAfter] = (await cr4.balanceRecords()).filter((r) => r.keyId === "hhhhhhhhhhh6");
+  ok(h.status === "remitted" && h.amountUsd === 10 && hAfter.balanceMicro === 0 && hAfter.remitted?.[0]?.micro === 10_000_000 && hAfter.remitted[0].creditMicro === 20_000_000, `a half-price key remits the amount paid for its balance, never the credits' face value (${JSON.stringify(h)})`);
+  ok((await cr4.remitDormant("fffffffffff7", { reference: "NC-2027-7", note: "filed" })).status === "not_listed", "a key loaded free under a code is never listed, so never remitted");
 }
 
 // ---- the public word is computed once per window, and afresh after a remit ----------

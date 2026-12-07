@@ -98,7 +98,7 @@ export const monitorSalesEnabled = () => !windDownOn();
 /** What a refused monitor subscription answers while winding down. */
 export const MONITORS_CLOSED = "New monitor subscriptions are closed: the service is winding down. A subscription already running is not renewed, and the unused part of a paid period is refunded.";
 /** What a refused credits purchase answers while winding down. */
-export const CREDITS_CLOSED = "Prepaid credits are closed: the service is winding down. A key already issued keeps paying for calls, and its unspent balance is refunded to the card that bought it.";
+export const CREDITS_CLOSED = "Prepaid credits are closed: the service is winding down. A key already issued keeps paying for calls, and its unspent balance is refunded to the payment method that bought it.";
 
 /** Test hook: forget the cached state and the document. */
 export function __resetWindDownForTests() { state = { on: false, at: null, note: null, loaded: false }; doc = null; if (timer) { clearInterval(timer); timer = null; } }

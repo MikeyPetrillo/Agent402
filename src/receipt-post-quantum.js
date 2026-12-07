@@ -101,13 +101,16 @@ export function resetPostQuantumKeys(env) { LOADED = env ? loadPostQuantumKeys(e
 /** True while this server publishes a post-quantum receipt key. */
 export function postQuantumPublished() { return postQuantumKeys().keys.length > 0; }
 
-/** The part of the receipt key document that names these keys, or null. */
-export function postQuantumKeyDocument() {
-  const { signer, keys } = postQuantumKeys();
+const RECEIPT_PQ_FORMAT = `A second signature (${RECEIPT_PQ_ALG}) on receipts this server keeps: a compact JWS with a detached payload, <header>..<signature>, over <header>.<the receipt's payload part>. The verify address answers it for a kept receipt; no response header carries it.`;
+/** The part of the receipt key document that names these keys, or null. The
+ *  signed offers (src/offer-signing.js) publish their own keys through the
+ *  same shape: `loaded` is their settings and `format` their sentence. */
+export function postQuantumKeyDocument({ loaded = postQuantumKeys(), format = RECEIPT_PQ_FORMAT } = {}) {
+  const { signer, keys } = loaded;
   if (!keys.length) return null;
   return {
     signing: !!signer,
-    format: `A second signature (${RECEIPT_PQ_ALG}) on receipts this server keeps: a compact JWS with a detached payload, <header>..<signature>, over <header>.<the receipt's payload part>. The verify address answers it for a kept receipt; no response header carries it.`,
+    format,
     keys: keys.map((k) => ({ kid: k.kid, kty: "AKP", alg: RECEIPT_PQ_ALG, use: "sig", pub: k.pub, status: k.status, validFrom: k.validFrom, validUntil: k.validUntil })),
   };
 }
@@ -117,21 +120,60 @@ const payloadPartOf = (receipt) => {
   return parts.length === 3 && parts.every((p) => /^[A-Za-z0-9_-]+$/.test(p)) ? parts[1] : null;
 };
 
-/** The second signature over a receipt this server issued, or null (off, or it could not sign). Never throws. */
-export function signPostQuantum(receipt, signer = postQuantumKeys().signer) {
+// What signing did in this process: counts and whether the last attempt
+// failed, for the status word below. Never a receipt or a key. Only receipt
+// signatures count (a signed offer's second signature uses its own typ).
+const signCounts = { signed: 0, failed: 0, lastFailed: false };
+
+/** The second signature over a receipt this server issued, or null (off, or
+ *  it could not sign). Never throws. `typ` and `tag` let a signed offer
+ *  (src/offer-signing.js) use the same signer under its own typ and log tag. */
+export function signPostQuantum(receipt, signer = postQuantumKeys().signer, { typ = RECEIPT_PQ_TYP, tag = "receipts" } = {}) {
+  const counted = typ === RECEIPT_PQ_TYP;
   try {
     const payload = signer ? payloadPartOf(receipt) : null;
     if (!payload) return null;
-    const head = b64u(JSON.stringify({ alg: RECEIPT_PQ_ALG, kid: signer.kid, typ: RECEIPT_PQ_TYP }));
-    return `${head}..${b64u(sign(null, Buffer.from(`${head}.${payload}`), signer.privateKey))}`;
+    const head = b64u(JSON.stringify({ alg: RECEIPT_PQ_ALG, kid: signer.kid, typ }));
+    const out = `${head}..${b64u(sign(null, Buffer.from(`${head}.${payload}`), signer.privateKey))}`;
+    if (counted) { signCounts.signed++; signCounts.lastFailed = false; }
+    return out;
   } catch (e) {
-    console.warn(`[receipts] second signature not made: ${String(e?.message || e).slice(0, 120)}`);
+    if (counted) { signCounts.failed++; signCounts.lastFailed = true; }
+    console.warn(`[${tag}] second signature not made: ${String(e?.message || e).slice(0, 120)}`);
     return null;
   }
 }
 
-/** Check a detached second signature against the receipt it came with: { valid, reason, alg, kid }. Never throws. */
-export function verifyPostQuantum(receipt, signature, { keys = postQuantumKeys().keys } = {}) {
+/**
+ * The `receiptPostQuantum` word on /api/gateway-status:
+ *   off          RECEIPT_PQ_SIGNING_KEY unset, no key published
+ *   verify-only  no signing key, earlier keys still published (a rollback)
+ *   on           signing, and the last attempt signed
+ *   attention    a setting was refused at boot (the second signature is
+ *                off), the key is set while receipts themselves are not
+ *                signed (so it has nothing to sign over), or the last
+ *                attempt to sign failed
+ * `receiptSigning` is whether the Ed25519 receipt is signed
+ * (src/receipt-signing.js reads this module, so the caller passes it in).
+ * The operator also gets the key id and the counts; never a key.
+ */
+export function postQuantumStatus({ receiptSigning, full = false, env = process.env } = {}) {
+  const { signer, keys, error } = postQuantumKeys();
+  const set = typeof env.RECEIPT_PQ_SIGNING_KEY === "string" && env.RECEIPT_PQ_SIGNING_KEY.trim() !== "";
+  const status = error || (signer && (receiptSigning === false || signCounts.lastFailed)) ? "attention"
+    : signer ? "on"
+      : keys.length ? "verify-only"
+        : set ? "attention" : "off";
+  if (!full) return { status };
+  return { status, kid: signer?.kid ?? null, published: keys.map((k) => k.kid), reason: error || null, receiptSigning: receiptSigning !== false, signed: signCounts.signed, failed: signCounts.failed };
+}
+
+// A receipt's iat is an ISO time; an offer's is unix seconds (its own issuedAtMs).
+const receiptIssuedAtMs = (record) => Date.parse(record?.iat);
+/** Check a detached second signature against the receipt it came with: {
+ *  valid, reason, alg, kid }. Never throws. `typ` and `issuedAtMs` (the
+ *  record's issue time in ms) let a signed offer be checked the same way. */
+export function verifyPostQuantum(receipt, signature, { keys = postQuantumKeys().keys, typ = RECEIPT_PQ_TYP, issuedAtMs = receiptIssuedAtMs } = {}) {
   let kid = null;
   const out = (valid, reason) => ({ valid, reason, alg: RECEIPT_PQ_ALG, kid });
   const payload = payloadPartOf(receipt);
@@ -139,7 +181,7 @@ export function verifyPostQuantum(receipt, signature, { keys = postQuantumKeys()
   if (!payload || !m) return out(false, "not_a_detached_jws");
   let head, record;
   try { head = JSON.parse(Buffer.from(m[1], "base64url").toString("utf8")); record = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")); } catch { return out(false, "unreadable"); }
-  if (!head || head.alg !== RECEIPT_PQ_ALG || head.typ !== RECEIPT_PQ_TYP || typeof head.kid !== "string" || !KID_RE.test(head.kid)) return out(false, "unexpected_header");
+  if (!head || head.alg !== RECEIPT_PQ_ALG || head.typ !== typ || typeof head.kid !== "string" || !KID_RE.test(head.kid)) return out(false, "unexpected_header");
   kid = head.kid;
   const key = keys.find((k) => k.kid === kid);
   if (!key) return out(false, "unknown_kid");
@@ -147,7 +189,8 @@ export function verifyPostQuantum(receipt, signature, { keys = postQuantumKeys()
   let good = false;
   try { good = sig.length === SIG_BYTES && verify(null, Buffer.from(`${m[1]}.${payload}`), key.publicKey, sig); } catch { good = false; }
   if (!good) return out(false, "bad_signature");
-  const iat = Date.parse(record?.iat);
+  let iat = NaN;
+  try { iat = issuedAtMs(record); } catch { iat = NaN; }
   const inWindow = Number.isFinite(iat) && (!key.validFrom || iat >= Date.parse(key.validFrom)) && (!key.validUntil || iat < Date.parse(key.validUntil));
   return inWindow ? out(true, null) : out(false, "key_not_valid_at_issue");
 }

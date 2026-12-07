@@ -268,12 +268,13 @@ async function readBody(response, maxBytes, partial) {
  *   { ok: false, kind: "binary",  status, finalUrl, contentType }
  *   { ok: false, kind: "offsite", finalUrl }               a redirect left the site
  *   { ok: false, kind: "unsafe" }                          guard refused a hop
+ *   { ok: false, kind: "robots" | "offsite", finalUrl }     hopAllowed refused a hop
  *   { ok: false, kind: "timeout" | "error" | "toolarge" | "budget" }
  * Never throws for upstream conditions; never relays upstream bodies in errors.
  * With `partial`, a body past maxBytes is cut there and served, and a gzipped
  * one is read from its first 64 KB.
  */
-async function budgetedFetch(startUrl, budget, { hostPolicy, maxBytes, partial = false, accept = "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5", textualOnly = true }) {
+async function budgetedFetch(startUrl, budget, { hostPolicy, hopAllowed = null, onRequest = null, maxBytes, partial = false, accept = "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5", textualOnly = true }) {
   if (!budget.canFetch()) return { ok: false, kind: "budget" };
   budget.takeFetch();
   let url = startUrl;
@@ -286,6 +287,11 @@ async function budgetedFetch(startUrl, budget, { hostPolicy, maxBytes, partial =
       return { ok: false, kind: classifyError(err) === "unsafe" ? "unsafe" : "error" };
     }
     if (hostPolicy && !hostPolicy(parsed.hostname)) return { ok: false, kind: "offsite", finalUrl: parsed.href };
+    // A caller that judges every hop (the large crawl's robots.txt rules, read
+    // again for each redirect target) refuses one before it is requested.
+    // It answers true, or the kind to refuse with ("robots", "offsite").
+    const verdict = hopAllowed ? hopAllowed(parsed.href) : true;
+    if (verdict !== true) return { ok: false, kind: typeof verdict === "string" ? verdict : "robots", finalUrl: parsed.href };
     const timeoutMs = Math.max(1, Math.min(budget.fetchMs, budget.remainingMs()));
     if (timeoutMs <= 50) return { ok: false, kind: "budget" };
     // A ref'd timer + AbortController (not AbortSignal.timeout, whose timer is
@@ -306,6 +312,9 @@ async function budgetedFetch(startUrl, budget, { hostPolicy, maxBytes, partial =
     let res;
     try {
       noteHostRequest(parsed.href, "site-crawl");
+      // Called as each request goes out (the large crawl counts a page as
+      // charged once any request for it was sent).
+      if (onRequest) onRequest(parsed.href);
       res = await fetch(parsed.href, {
         method: "GET",
         redirect: "manual",
@@ -562,12 +571,15 @@ async function siteCrawlHandler(input) {
 // Page URLs from the site's sitemaps, in document order: the ones robots.txt
 // names, else /sitemap.xml, an index expanded as it is met. `allowed` decides
 // each sitemap URL. The reads are charged to the crawl's own budget.
-async function* sitemapPages({ origin, robotsText, budget, hostPolicy, allowed, read }) {
+// `limits` ({ fetches, ms, bytes }) widens the sitemap share for a larger crawl,
+// and `hopAllowed` (budgetedFetch's) judges every hop of every sitemap read.
+async function* sitemapPages({ origin, robotsText, budget, hostPolicy, allowed, read, limits = null, hopAllowed = null }) {
+  const L = { fetches: CONFIG.CRAWL_SITEMAP_FETCHES, ms: CONFIG.CRAWL_SITEMAP_MS, bytes: CONFIG.CRAWL_SITEMAP_BYTES, ...(limits || {}) };
   const own = new Budget({
-    totalMs: Math.min(CONFIG.CRAWL_SITEMAP_MS, budget.remainingMs()),
-    fetchMs: CONFIG.CRAWL_SITEMAP_MS,
+    totalMs: Math.min(L.ms, budget.remainingMs()),
+    fetchMs: L.ms,
     totalBytes: budget.bytesLeft,
-    maxFetches: CONFIG.CRAWL_SITEMAP_FETCHES,
+    maxFetches: L.fetches,
   });
   const queue = [];
   const seen = new Set();
@@ -582,13 +594,13 @@ async function* sitemapPages({ origin, robotsText, budget, hostPolicy, allowed, 
   if (!queue.length) add(`${origin}/sitemap.xml`);
   while (queue.length && own.canFetch()) {
     const left = own.bytesLeft;
-    const r = await budgetedFetch(queue.shift(), own, { hostPolicy, maxBytes: CONFIG.CRAWL_SITEMAP_BYTES, partial: true });
+    const r = await budgetedFetch(queue.shift(), own, { hostPolicy, hopAllowed, maxBytes: L.bytes, partial: true });
     budget.fetches++;
     budget.bytesLeft -= left - own.bytesLeft;
     if (!r.ok) continue; // many sites have none
     read.count++;
     const doc = parseSitemap(r.text);
-    if (doc.index) for (const u of doc.locs.slice(0, CONFIG.CRAWL_SITEMAP_FETCHES)) add(u);
+    if (doc.index) for (const u of doc.locs.slice(0, L.fetches)) add(u);
     else yield* doc.locs;
   }
 }
@@ -911,6 +923,9 @@ export const CRAWL_TOOLS = [
 
 // Test seam: pure helpers + constants (never the handlers' network path).
 export const __test = { Budget, budgetedFetch, CONFIG };
+// The large crawl (src/tools/crawl-large-kit.js) runs on the same fetch path:
+// the guard, the budgets, the manual redirects and the sitemap reader.
+export { Budget, budgetedFetch, sitemapPages, isPrivateLiteral, robotsStartRefusal, takeStartUrl, takeInt, takeBool, takePatterns, HTML_TYPES, CONFIG as CRAWL_CONFIG, ROBOTS_UA_PRODUCT };
 
 // Free text in these results is written by third parties (headlines, posts,
 // casts, token names and descriptions, page titles). Anyone can mint a token or

@@ -25,6 +25,7 @@ import { withheldUserAgentPrefixes, OFFER_REQUEST_HEADER } from "./mpp-offer-gat
 import { tempoEnabled, tempoCurrencyPhrase } from "./mpp-tempo.js";
 import { PLATFORM_INTEGRATIONS } from "./platform-integrations.js";
 import { articleDates } from "./page-dates.js";
+import { awsPresence } from "./aws-presence.js";
 
 const PLATFORM = PLATFORM_INTEGRATIONS.find((p) => p.slug === "agentcore");
 export const AGENTCORE_SLUG = PLATFORM.slug;
@@ -58,6 +59,7 @@ const pre = (text) => codeBlock(`<code>${esc(text)}</code>`, { html: true, style
  * this boot's own switches; a test passes them to render each variant.
  */
 export function agentcorePage(baseUrl, catalog = {}, { tempo = tempoEnabled(), env = process.env } = {}) {
+  const aws = awsPresence(env);
   const canonical = `${baseUrl}/integrations/${AGENTCORE_SLUG}`;
   const title = `Agent402 with ${AGENTCORE_NAME}`;
   const description = "Use Agent402 tools from an Amazon Bedrock AgentCore agent: add a Gateway target from openapi.json or the MCP connector, and pay per call over x402.";
@@ -115,6 +117,7 @@ export function agentcorePage(baseUrl, catalog = {}, { tempo = tempoEnabled(), e
       <h2 ${H2}>Pay for calls</h2>
       <p ${P}>This server answers an unpaid call to a paid route with 402, whether it arrives directly or through a Gateway target. In the sample on this page the agent pays. <a href="${esc(AWS_PAYMENTS_DOC)}" rel="noopener" ${A}>AWS's documentation</a> says AgentCore Payments handles the agent's side of a payment, from receiving the seller's payment request, through signing with the configured wallet provider, to returning the payment proof the agent sends back, and that each Payment Session has a budget limit and an expiry and denies further payment requests once either is reached.</p>
       <p ${P}>${x402Para}</p>
+      ${aws ? `<p ${P} id="aws-bill">To pay on your AWS bill instead of from a wallet, subscribe to Agent402 in AWS Marketplace and use the AWS Billing connector: the <a href="${esc(aws.guidePath)}" ${A}>AWS Marketplace setup guide</a> lists the tools sold there, their prices and a first call.</p>` : ""}
       ${mppPara}
       <p ${P}>${esc(failedCallFootnote())}</p>
     </section>

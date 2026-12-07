@@ -11,10 +11,12 @@
 //   2. The payments that cannot settle, each with the control beside it.
 //   3. The switch on a paid server: unset registers nothing; observe serves
 //      every payment and counts; refuse answers the mismatch before verify
-//      and still serves the rest.
+//      and still serves the rest. The svmStructure word on
+//      /api/gateway-status names the mode, and its alert reads disagreed once
+//      a payment the check named verified (the pagers read it).
 import "./lib/offline-stores.js";
 import { createServer } from "node:http";
-import { svmStructureProblem, svmStructureMode, svmStructureHint, registerSvmStructureCheck, svmStructureStatus, SVM_STRUCTURE_REASON } from "../src/svm-structure-check.js";
+import { svmStructureProblem, svmStructureMode, svmStructureHint, registerSvmStructureCheck, svmStructureStatus, svmStructureWord, SVM_STRUCTURE_REASON, SVM_DISAGREE_WINDOW_MS } from "../src/svm-structure-check.js";
 import { REJECTION_REASONS } from "../src/payment-reject.js";
 import { bootPaidWires, SOL } from "./lib/paid-wires-rig.js";
 import { ExactSvmScheme as Client } from "@x402/svm/exact/client";
@@ -164,11 +166,31 @@ for (const [want, name, ixs, opt] of bad) {
   const lines = [], watch = server();
   registerSvmStructureCheck(watch, { mode: "observe", log: { warn: (l) => lines.push(l) } });
   const was = svmStructureStatus().disagreed;
+  ok(was === 0 && svmStructureWord().alert === "ok" && Object.keys(svmStructureWord()).join() === "status,alert", "before any disagreement the alert word reads ok; two words publicly");
   ok((await watch.before[0]({ paymentPayload, requirements: accept })) === undefined, "observe: a named payment goes on to verify");
   await watch.after[0]({ paymentPayload, requirements: accept, result: { isValid: false } });
   ok(svmStructureStatus().disagreed === was, "observe: a refusal agrees with it");
   await watch.after[0]({ paymentPayload, requirements: accept, result: { isValid: true } });
   ok(svmStructureStatus().disagreed === was + 1 && /keep SVM_STRUCTURE_CHECK at observe/.test(lines[0]) && !lines[0].includes(buyer.address), "observe: a payment it named that verifies is counted and logged, with no wallet");
+  ok(svmStructureWord().alert === "disagreed" && svmStructureWord({ full: true }).disagreed === was + 1, "and the alert word reads disagreed, the count for the operator");
+}
+{ // The alert is a rolling window: it clears after a quiet SVM_DISAGREE_WINDOW_MS with no restart.
+  let t = Date.now() + 30 * SVM_DISAGREE_WINDOW_MS; // past anything counted above
+  const clock = () => t;
+  ok(svmStructureWord({ now: t }).alert === "ok", "window: with no disagreement inside it the alert reads ok");
+  const server = { before: [], after: [], onBeforeVerify: (f) => server.before.push(f), onAfterVerify: (f) => server.after.push(f) };
+  registerSvmStructureCheck(server, { mode: "observe", log: { warn() {} }, now: clock });
+  const pp = { payload: { transaction: await wire([limit, price, memo]) } };
+  await server.before[0]({ paymentPayload: pp, requirements: accept });
+  const total = svmStructureStatus().disagreed;
+  await server.after[0]({ paymentPayload: pp, requirements: accept, result: { isValid: true } });
+  ok(svmStructureWord({ now: t }).alert === "disagreed" && svmStructureWord({ full: true, now: t }).disagreedInWindow === 1, "window: a disagreement fires the alert");
+  t += SVM_DISAGREE_WINDOW_MS - 1000;
+  ok(svmStructureWord({ now: t }).alert === "disagreed", "window: it stays while the disagreement is inside the window");
+  t += 2000;
+  const after = svmStructureWord({ full: true, now: t });
+  ok(after.alert === "ok" && after.disagreedInWindow === 0, "window: a quiet window returns it to ok without a restart");
+  ok(after.disagreed === total + 1 && after.windowHours === 24, "window: the operator keeps the process total and the window's length");
 }
 
 // ---- 3. a paid server ----
@@ -182,6 +204,8 @@ for (const mode of ["", "observe", "refuse"]) {
       const res = await rig.pay(w, HASH);
       ok(res.status === 200, `${mode || "off"}: a ${wireName} payment is served (${res.status})`);
     }
+    const before = await (await fetch(`${rig.url}/api/gateway-status`)).json();
+    ok(before.svmStructure?.alert === "ok" && before.svmStructure.status === (mode || "off"), `${mode || "off"}: payments the check passes leave the alert ok`);
     const w = await rig.wallet("svm");
     rig.fund(w, 10n ** 12n);
     const good = await rig.credentialFor(w, HASH);
@@ -193,6 +217,13 @@ for (const mode of ["", "observe", "refuse"]) {
       const body = JSON.parse(res.text);
       ok(res.status === 402 && error === SVM_STRUCTURE_REASON && body.reason === "wrong-recipient" && /does not go to the token account/.test(body.hint), `refuse: a payment to another wallet is a 402 that says why (${error}; ${body.reason})`);
     } else ok(error !== SVM_STRUCTURE_REASON, `${mode || "off"}: the same payment is answered by the facilitator's verdict (${res.status})`);
+    // The rig's facilitator verifies whatever it is sent (its settle then
+    // refuses this one), so in observe mode the payment the check named is
+    // verified: the disagreement the pagers read. In refuse mode it never
+    // reaches verify, and off reads nothing.
+    const gs = await (await fetch(`${rig.url}/api/gateway-status`)).json();
+    const expectAlert = mode === "observe" ? "disagreed" : "ok";
+    ok(JSON.stringify(gs.svmStructure) === JSON.stringify({ status: mode || "off", alert: expectAlert }), `${mode || "off"}: /api/gateway-status names the mode and the alert, words only (${JSON.stringify(gs.svmStructure)}, the named payment answered ${res.status})`);
     const perf = await (await fetch(`${rig.url}/__operator/perf.json`, { headers: { "X-Operator-Token": "paid-wires-operator-token-0123456789abcdef" } })).json();
     const s = perf.svmStructure;
     ok(s.mode === (mode || "off") && (mode ? s.read >= 2 && s.named.not_paid_here === 1 : s.read === 0) && s.refused === (mode === "refuse" ? 1 : 0), `${mode || "off"}: the operator view counts it (${JSON.stringify(s)})`);

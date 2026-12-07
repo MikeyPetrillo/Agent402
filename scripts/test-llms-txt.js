@@ -26,24 +26,22 @@
 //
 //   node scripts/test-llms-txt.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = 3087;
-const BASE = `http://127.0.0.1:${PORT}`;
 
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); try { proc.kill("SIGKILL"); } catch {} process.exit(1); };
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m); };
 
-const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
-  cwd: ROOT,
-  env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_SYNC_ON_START: "false" },
-  stdio: "ignore",
-});
+// Port 0, read back (scripts/lib/boot-server.js): a fixed port collides with
+// another suite's when lanes run side by side (scripts/test-port-hygiene.js).
+const srv = await bootServer({ env: { FREE_MODE: "true", X402_SYNC_ON_START: "false" } });
+const proc = srv.child;
+const BASE = srv.url;
 
 try {
   await waitUntil(async () => { try { return (await fetch(`${BASE}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
@@ -66,18 +64,27 @@ try {
     ok(txt.slice(after, after + 2) === "\n\n" && txt[after + 2] !== "\n", "the compact MPP block is followed by exactly one blank line");
   }
   ok(txt.startsWith("# Agent402"), `body opens with '# Agent402' (got '${txt.slice(0, 30)}…')`);
-  // The capability list leads with web search, cited answers, page rendering
-  // and the model tiers, after the payment-and-trust lead sentence, and only
-  // then names company filings; the cited answer and the models say model-backed.
+  // The summary opens with the front door's lead (src/front-door-copy.js):
+  // this FREE_MODE boot sells no credits, so no card is offered; then the
+  // featured tools, a live page first, images and voice marked model-backed,
+  // and neither company-financials nor image-ocr featured.
   {
+    const { frontDoorLead, NOT_FEATURED } = await import("../src/front-door-copy.js");
     const summary = txt.split("\n").find((l) => l.startsWith("> ")) || "";
     const at = (s) => summary.indexOf(s);
-    ok(at("payment and trust layer") >= 0 && at("payment and trust layer") < at("live web search (`/api/search`)")
-      && at("live web search") < at("answers with citations (`/api/answer`, model-backed)")
-      && at("answers with citations") < at("page rendering (`/api/render`)")
-      && at("page rendering") < at("metered model tiers on four wires")
-      && at("metered model tiers") < at("/api/edgar-filings") && /model tiers on four wires \([^)]*model-backed\)/.test(summary),
-      `the summary leads with search, cited answers, render and the model tiers, then filings (${summary.slice(0, 160)}...)`);
+    ok(/^> Your AI can read about the world\. Agent402 lets it act on it: /.test(summary) && (summary.startsWith(`> ${frontDoorLead({ card: false, mpp: true })}`) || summary.startsWith(`> ${frontDoorLead({ card: false, mpp: false })}`)) && !/by card/i.test(summary), `the summary opens with the front door's lead, no card while credits are off (${summary.slice(0, 160)}...)`);
+    ok(at("**Start with** a live page (`/api/render`") > 0 && at("a live page") < at("market data (`/api/perp-funding`") && at("market data") < at("barcodes (`/api/barcode-decode`)"), "the featured tools lead with a live page, then market data, then barcodes");
+    ok(NOT_FEATURED.every((x) => !summary.includes(x)), `the summary features neither ${NOT_FEATURED.join(" nor ")}`);
+  }
+  // While the lead offers card, a featured tool credits cannot pay (one that
+  // buys from an outside seller with our wallet) is not featured after it;
+  // with card off it stays (control).
+  {
+    const { leadCapabilities } = await import("../src/seo.js");
+    const cat = { "GET /api/render": { slug: "render" }, "POST /api/seller-payability": { slug: "seller-payability", spendsOwnWallet: true } };
+    const withCard = leadCapabilities(cat, { cards: true }), noCard = leadCapabilities(cat, { cards: false });
+    ok(!withCard.includes("seller-payability") && withCard.includes("/api/render"), `with card offered, the featured list leaves out a tool credits cannot pay (${withCard.slice(0, 120)})`);
+    ok(noCard.includes("/api/seller-payability"), "control: with card off, the seller check is featured");
   }
 
   // Tool count claim must match the live catalog. We get the live count from

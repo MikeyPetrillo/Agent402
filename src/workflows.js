@@ -26,11 +26,11 @@ export function workflowCost(steps, catalog) {
 export const WORKFLOWS = [
   {
     title: "Research a company",
-    description: "Search the web for a company, read its homepage as clean markdown, pull its key reported financials, and retrieve its recent SEC filings - all in one chain.",
+    description: "Search the web for a company, read its homepage as clean markdown, pull its reported XBRL facts, and retrieve its recent SEC filings - all in one chain.",
     steps: [
       { slug: "search", label: "Search the web for the company" },
       { slug: "extract", label: "Read the homepage as markdown" },
-      { slug: "company-financials", label: "Pull key reported financials" },
+      { slug: "edgar-company-facts", label: "Pull its reported XBRL facts" },
       { slug: "edgar-filings", label: "Retrieve SEC filings from EDGAR" },
     ],
   },

@@ -423,8 +423,8 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     const session = await createWithConsent(stripe, {
       mode: "subscription",
       custom_fields: [autoRenewField(p.price), START_NOW_FIELD],
-      // Billing address, tax ID, and the computed tax only while
-      // STRIPE_AUTOMATIC_TAX=true (src/checkout-tax.js).
+      // The least billing location, a tax ID field, and the computed tax only
+      // while STRIPE_AUTOMATIC_TAX=true (src/checkout-tax.js).
       ...checkoutTaxFields({ mode: "subscription" }),
       line_items: [{
         quantity: 1,
@@ -505,7 +505,9 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
       ...(live ? { statusEventAt: Math.max(Number(cur?.statusEventAt) || 0, readAt) } : {}),
       product: cur?.product || session.metadata?.product || null,
       target: cur?.target || session.metadata?.target || null,
-      email: session.customer_details?.email || session.customer_email || cur?.email || null,
+      // A canceled subscription keeps no email (/privacy: for the life of
+      // the subscription); a late read of its checkout never puts it back.
+      email: cur?.status === "canceled" ? null : session.customer_details?.email || session.customer_email || cur?.email || null,
       createdAt: cur?.createdAt || new Date().toISOString(),
     }));
     const rec = store.get(subId) || {};
@@ -607,10 +609,27 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
               consent: cur?.consent || consentRecordOf(s, { priceCents: MONITOR_PRODUCTS_ALL[s.metadata?.product]?.price ?? null }),
               customer: s.customer || cur?.customer || null, status: cur?.status || "active",
               product: s.metadata?.product || cur?.product || null, target: s.metadata?.target || cur?.target || null,
-              email: s.customer_details?.email || s.customer_email || cur?.email || null,
+              email: cur?.status === "canceled" ? null : s.customer_details?.email || s.customer_email || cur?.email || null,
               createdAt: cur?.createdAt || new Date().toISOString(),
             }));
           }
+          break;
+        }
+        // A delayed payment method (a bank debit, a stablecoin) completes the
+        // checkout unpaid (payment_status "unpaid"), so the claim above issued
+        // nothing; this event says the payment landed. The payment session takes
+        // the same claim (it reads the session again and issues once, under the
+        // same checks and booking). A subscription's first payment is booked by
+        // its invoice.paid, so only payment sessions are handed on here.
+        case "checkout.session.async_payment_succeeded": {
+          const s = event.data.object;
+          if (s?.mode === "payment" && typeof onPaymentSession === "function") { try { await onPaymentSession(s); } catch (e) { if (e?.retryEvent) stored = false; /* decided on a later delivery; any other failure never fails the webhook */ } }
+          break;
+        }
+        // The delayed payment failed: nothing was issued and nothing is.
+        case "checkout.session.async_payment_failed": {
+          const s = event.data.object;
+          console.warn(`[stripe] delayed checkout payment failed (${String(s?.mode || "unknown").slice(0, 16)}); nothing issued`);
           break;
         }
         case "customer.subscription.created":
@@ -628,6 +647,8 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
             if (statusStale(cur, evAt)) return ids;
             return {
               ...ids, status: sub.status, currentPeriodEnd: periodEndOf(sub), cancelAtPeriodEnd: !!sub.cancel_at_period_end,
+              // Canceled by any path: the email goes, as on the deleted event.
+              ...(sub.status === "canceled" ? { email: null } : {}),
               ...(Number.isFinite(evAt) ? { statusEventAt: Math.max(Number(cur?.statusEventAt) || 0, evAt) } : {}),
             };
           });
@@ -636,8 +657,10 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
         case "customer.subscription.deleted": {
           const sub = event.data.object;
           const evAt = Number(event.created);
+          // The email was kept to send the monitor's reports and notices; a
+          // canceled subscription is sent neither, so it is deleted here.
           stored = stored && await upsert(sub.id, (cur) => ({
-            status: "canceled",
+            status: "canceled", email: null,
             ...(Number.isFinite(evAt) ? { statusEventAt: Math.max(Number(cur?.statusEventAt) || 0, evAt) } : {}),
           }));
           break;
@@ -676,7 +699,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
             // The claim could not be read: not acknowledged, so Stripe delivers
             // the event again and the claim decides then.
             if (first === null) { stored = false; break; }
-            if (first) { try { onInvoicePaid({ invoiceId: inv.id, subId, product: (subId && store.get(subId)?.product) || null, amountUsd: inv.amount_paid / 100, customer: inv.customer, source: cleanSaleSource((inv.parent?.subscription_details?.metadata || inv.subscription_details?.metadata || {}).source), billing: inv.customer_address || null }); } catch { /* accounting never breaks the webhook */ } }
+            if (first) { try { onInvoicePaid({ invoiceId: inv.id, subId, product: (subId && store.get(subId)?.product) || null, amountUsd: inv.amount_paid / 100, customer: inv.customer, source: cleanSaleSource((inv.parent?.subscription_details?.metadata || inv.subscription_details?.metadata || {}).source), billing: inv.customer_address || null, email: inv.customer_email || null }); } catch { /* accounting never breaks the webhook */ } }
           }
           break;
         }
@@ -796,7 +819,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
     if (!subId) return null;
     try {
       const sub = await stripe.subscriptions.retrieve(subId);
-      if (sub?.status) { const at = liveReadAt(); await upsert(subId, (cur) => ({ status: sub.status, currentPeriodEnd: periodEndOf(sub), cancelAtPeriodEnd: !!sub.cancel_at_period_end, statusEventAt: Math.max(Number(cur?.statusEventAt) || 0, at) })); return sub.status; }
+      if (sub?.status) { const at = liveReadAt(); await upsert(subId, (cur) => ({ status: sub.status, currentPeriodEnd: periodEndOf(sub), cancelAtPeriodEnd: !!sub.cancel_at_period_end, statusEventAt: Math.max(Number(cur?.statusEventAt) || 0, at), ...(sub.status === "canceled" ? { email: null } : {}) })); return sub.status; }
     } catch { /* unreadable */ }
     return null;
   }

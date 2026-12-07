@@ -1,12 +1,13 @@
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
-import { upstreamKeyEnabled } from "./upstream-key.js";
+import { upstreamKeyEnabled, upstreamKeyAnyTool } from "./upstream-key.js";
 import { stockToolServed } from "./tools/stock-provider.js";
 import { OFFER_SWEEP_FIRST_MS, OFFER_SWEEP_INTERVAL_MS } from "./mpp-subscription-retention.js";
 import { READBACK_FIRST_MS, READBACK_INTERVAL_MS, READBACK_PENDING_INTERVAL_MS } from "./card-refund-readback.js";
 import { DEFAULT_WITHHELD_USER_AGENT_PREFIXES, mppOfferGateEnabled } from "./mpp-offer-gate.js";
 import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
-import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn, creditsPromoCodesOn, creditsPersonalAllOn } from "./credits-sales.js";
+import { awsListingNamed } from "./aws-presence.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
 import { mppSessionsConfigured } from "./mpp-sessions.js";
@@ -79,6 +80,166 @@ const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 // the feed show it only while that function reads true (CHANGELOG.md scopes
 // the same item to a server that sets the switch).
 const ENTRIES = [
+  {
+    date: "2026-12-06",
+    title: "AWS Marketplace on the site",
+    shownWhen: awsListingNamed,
+    items: [
+      "Site: A server that sets `AWS_MARKETPLACE_LISTING_URL` (with its /aws gate on) indexes the /aws/start setup guide, opens it with a link to the AWS Marketplace listing, and links it from /how-to-pay, /pricing, /integrations, the homepage, the Docs menu, /llms.txt, /openapi.json and payment.info.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Personal use beyond the US",
+    shownWhen: creditsPersonalAllOn,
+    items: [
+      "Payments: On a server that sets `CREDITS_PERSONAL_ALL=on` beside `CREDITS_PERSONAL_US=on`, buyers anywhere outside sanctioned regions can buy credits for personal use, with the sales tax, VAT or GST Stripe calculates where we are registered included in the price at checkout.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Personal use paid without a card",
+    shownWhen: creditsPersonalUsOn,
+    items: [
+      "Payments: On a server that sets `CREDITS_PERSONAL_US=on`, a personal-use buyer in the US is identified by a US billing country and a US location at checkout, so a stablecoin or fully discounted purchase is never refused for having no card.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Less data, kept for less time",
+    items: [
+      "Site: Card checkouts ask only for your billing country and, where tax needs it, your postal code, never a street address; report failure counts are deleted after 24 hours, and a canceled monitor's email is deleted.",
+      "Site: Purchase records follow the retention /privacy states: credits key records are reduced three years after last use and deleted at seven, card report records are deleted at seven years, and card values and lookup keys are keyed hashes; the email is kept for receipts, sign-in and unclaimed-property reports.",
+      "Site: The transactions page counts AWS Marketplace sales in its headline payment count and revenue total, and names their share once there is one.",
+      "Payments: A Solana payment refused for the layout of its transaction gets a 402 with the `svm-transaction-layout` reason, naming the instruction to change and the layout the exact scheme takes.",
+      "Payments: A stablecoin credits payment from a wallet on the sanctions list is held as blocked property instead of being refunded, a card report is never made again once its record is deleted or its payment refunded, and a credits balance that mixes taxed and untaxed payments has each credit's tax counted once.",
+      "Operations: A Solana board batch waits for every transaction read in it, so a read that keeps failing is skipped at its limit even when another read fails the same scan.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "The sign-in connector in a browser",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "MCP: On a server that sets `MCP_OAUTH=on`, a browser that opens `/mcp/credits` is sent to the steps that add it; an MCP client still gets the sign-in answer.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Promotion codes on credits",
+    shownWhen: creditsPromoCodesOn,
+    items: [
+      "Site: A server that sets `CREDITS_PROMO_CODES=on` (with credits on sale) accepts a promotion code at a credits checkout or top-up: the full credits are loaded, and the sale, tax figures and any refund follow the amount actually paid.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "The time live data was read",
+    items: [
+      "Site: Prepaid credits copy, the checkout text, the receipt email and /terms say the unspent balance is refunded to the payment method that paid.",
+      "API: Live answers carry `fetchedAt`, the time their data was read from the source; an answer built from data read earlier keeps that original time, says `cached: true` and sends an `Age` header.",
+      "Site: /pricing names MPP only while it is offered, and a free tool's page gives the free /mcp address.",
+      "Tools: The stock token daily bars tool's published example matches what the tool answers, with block numbers inside their dates.",
+      "Site: Credit packs and reports paid with a payment method that settles after checkout are delivered once that payment completes.",
+      "Site: A key bought with a promotion code is refunded in proportion to what was paid, and only the paid share of an inactive balance is ever reported as unclaimed property.",
+      "Site: Credits paid in stablecoins are screened against the sanctions list and the wallet blocklist before a key is issued.",
+      "Site: A checkout whose payment is still processing shows 'Payment processing' and is delivered when the payment lands.",
+      "Packages: Image tools run on jimp 2.3.0.",
+      "Packages: agent402-client and agent402-tollbooth 0.14.1 carry the updated READMEs.",
+      "Gateway: On the auto and grounded tiers, a deepseek-chat call whose upstream fails is served by deepseek-v4.1-flash, in the same family, before the tier fallback.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "A front door for paying by card",
+    shownWhen: creditsSalesEnabled,
+    items: [
+      "Site: The home page opens with what your AI can do with Agent402 and two ways to pay, by card or from a wallet; tool pages, /start and /pricing offer card credits while they are on sale.",
+      "Surfaces: llms.txt, /openapi.json and the connector's server description open the same way, and payment.info names the card path first while credits are on sale.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Our own test purchases",
+    items: [
+      "Site: Sales paid from credits keys or card checkouts the operator lists as its own are booked as internal from then on, and revenue figures leave them out; the revenue page reads \"card and credits payments\".",
+      "Surfaces: `GET /api/spend-statement` takes its wallet proof in `X-Agent402-Statement-Wallet` and `X-Agent402-Statement-Proof`, and /openapi.json describes the answers of the spend statement and the tool fingerprints.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Adapter client floor",
+    items: [
+      "Packages: The seven adapters built on agent402-client require agent402-client 0.13.0 or later, the oldest release not deprecated on npm.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Large site crawls as a job",
+    items: [
+      "Tools: New: `POST /api/site-crawl-large` crawls up to 500 pages of one website as a job, stopping before its answer outgrows what a job can keep, its sitemap first, with robots.txt read before the first page and checked on every page and redirect. It is priced per page and the 402 quotes the `maxPages` you send; an `upto` or credits payment settles for the pages requested, and with an x402 `exact` payment the pages never requested are booked as a refund owed (the answer names `pagesRequested`, `chargedUsd`, `owedUsd` and `refundStatusUrl`).",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Repository facts from the open archive",
+    items: [
+      "Tools: `github-repo` reads public repository facts from the Software Heritage archive: default branch, last commit, license, keywords, homepage and version, with `asOf` and an archive link. Stars, forks, watchers, open issues and the language mix come back null, each with its reason in `unavailable`.",
+      "Tools: `mcp-package-check` reports a package's declared repository as declared and reads nothing more about it.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Tokenized assets",
+    items: [
+      "Tools: `rwa-asset` compares an asset's perpetual futures with its tokenized market and lists each token's issuer, contracts and share of perpetual volume; new `rwa-perps` lists the perpetual venues for one asset with open-interest shares, basis, funding sign and the 24-hour move band. Every figure is computed; neither returns a price feed.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Signed statements and tool fingerprints",
+    items: [
+      "Surfaces: New: `GET /api/spend-statement` answers a buyer's own paid calls over a window, signed with the receipt key and checkable offline; a credits key, a one-time EVM wallet signature or (where wallet sign-in is on) a wallet session names the buyer, and it never answers for anyone else.",
+      "Surfaces: New: `GET /api/tool-fingerprints` publishes a fingerprint per route (its method, path, price rule, schemas and description), signed while a receipt key is loaded, so an agent can tell when a tool changed; `?slug=` narrows it to one tool.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Seller index quotes",
+    items: [
+      "Seller index: Listed prices and paywall checks for newly indexed sellers stay current sooner; /crawler describes every request the crawler sends.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "More networks for the batched option",
+    items: [
+      "Payments: On a server that sets `GATEWAY_NANOPAYMENTS=on`, `GATEWAY_NANOPAYMENT_NETWORKS` can also name Polygon, Arbitrum, Optimism, Avalanche and Sei for the Circle Gateway batched option; unset, it stays on Arc and Base.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Status words",
+    items: [
+      "Surfaces: `/api/gateway-status` names `receiptPostQuantum` (the second receipt signature) and `svmStructure` (the Solana payment check's mode and whether it disagreed with the settlement).",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Privacy",
+    items: [
+      "Site: /privacy says that for a payment header that could not be read, the refusal record keeps a one-word description of its format and a band for its length, never the header or any part of it.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Lightning listed with the other payment options",
+    shownWhen: lightningAnyEnabled,
+    items: [
+      "Site: On a server that sets `MPP_LIGHTNING=on` (or another Lightning wire), the homepage and /pricing list Lightning beside the chains: the wires that are on, the price floor, the routes it is not offered on and that it is paid before the run, with a link to the wiki's Lightning page.",
+      "Surfaces: On such a server, `GET /api/rails` adds a `lightning` object (`wires`, `minPriceUsd`, `notOffered`, `note`, `docs`); `rails` and its counts are unchanged.",
+    ],
+  },
   {
     date: "2026-12-05",
     title: "Longer video clips with sound",
@@ -799,7 +960,7 @@ const ENTRIES = [
   {
     date: "2026-11-26",
     title: "Bring your own key",
-    shownWhen: upstreamKeyEnabled,
+    shownWhen: upstreamKeyAnyTool,
     items: [
       "API: On a server that sets `UPSTREAM_KEY=on`, github-repo takes your own GitHub token in the `X-Agent402-Upstream-Key` header with an x402 payment and sells the call at the own-key price, the catalog's lowest flat price. The key is sent only to GitHub, used for that one call and never stored. A key GitHub refuses answers 401 or 403 with `charged: false`, a key that arrives over plain HTTP answers 400 and is not used, and after 5 refused keys in 15 minutes the header answers 429 with Retry-After while the same call without it stays on sale.",
       "Site: On a server that sets `UPSTREAM_KEY=on`, /terms and /privacy each carry an item about a key you send for another service, dated 2026-11-26.",

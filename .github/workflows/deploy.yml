@@ -1269,7 +1269,7 @@ jobs:
       - name: Offline suites (26 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
-      - name: Offline suites (46 scripts, one process each)
+      - name: Offline suites (47 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 2
 
   test-unit-a2:
@@ -1374,7 +1374,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (19 scripts, one process each)
+      - name: Offline suites (21 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 1
 
       # The live-catalog guard (scripts/test-gateway-model-ids.js) runs every 6
@@ -1472,7 +1472,7 @@ jobs:
         if: matrix.shard == 1
         run: node scripts/test-payment-guide.js
 
-      - name: Offline suites (51 scripts, one process each)
+      - name: Offline suites (54 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 6
 
   test-unit-a4:
@@ -1609,14 +1609,14 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (33 scripts, one process each)
+      - name: Offline suites (34 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 1
 
       - name: x402 Bazaar discovery shape (POST→bodyType, GET→queryParams, example types match schema)
         if: matrix.shard == 1
         run: node scripts/check-bazaar.mjs
 
-      - name: Offline suites (109 scripts, one process each)
+      - name: Offline suites (110 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 2
 
       - name: Crawl backoff (stop re-probing an origin that keeps saying no)
@@ -1625,7 +1625,7 @@ jobs:
 
       - name: OCR language data for the OCR suites (pinned, hash-checked; the server never downloads it)
         run: node scripts/fetch-tessdata.js tessdata eng spa fra deu
-      - name: Offline suites (45 scripts, one process each)
+      - name: Offline suites (46 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 3
 
       - name: Socket supply-chain scan (dependency behaviour, not just versions)
@@ -1634,7 +1634,10 @@ jobs:
           SOCKET_API_TOKEN: ${{ secrets.SOCKET_API_TOKEN }}
         run: node scripts/socket-check.js
 
-      - name: Offline suites (49 scripts, one process each)
+      - name: Offline suites (50 scripts, one process each)
+        env:
+          # scripts/test-package-registry-sync.js: an npm version this run publishes is pending, not owed.
+          AGENT402_PUBLISH_RUN: ${{ needs.markers.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') }}
         run: bash scripts/ci/run-step.sh test-unit-a4 4
 
   test-unit-b:
@@ -2117,7 +2120,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (56 scripts, one process each)
+      - name: Offline suites (59 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 1
 
       - name: "Redis integration (the REAL client against a REAL server — cap-of-1, refund, cache round trip; the gap that made a redis major bump undecidable)"
@@ -2140,7 +2143,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (163 scripts, one process each)
+      - name: Offline suites (169 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -2225,7 +2228,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (272 scripts, one process each)
+      - name: Offline suites (275 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -2234,7 +2237,7 @@ jobs:
         env:
           BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
 
-      - name: Offline suites (49 scripts, one process each)
+      - name: Offline suites (50 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 2
 
       - name: Crawl revalidates instead of re-downloading (ETag/If-None-Match, 304 is success not an upstream error - offline)
@@ -2855,7 +2858,7 @@ jobs:
           node mcp/test.js
 
 
-      - name: Offline suites (42 scripts, one process each)
+      - name: Offline suites (46 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid2 1
 
 
@@ -5640,7 +5643,8 @@ jobs:
       # (scripts/lib/keepalive-plan.js). Same buyer as the keep-alive
       # (scripts/refresh-bazaar.js, the burner, Base), the whole set capped by
       # BAZAAR_PRICE_CHANGE_MAX_USD and by BAZAAR_PRICE_CHANGE_MAX_ROUTES routes
-      # (default 25; a repricing raises it for one deploy): over either,
+      # (default 100, sized to this step's time bound, so a repricing deploy buys
+      # its own changes; scripts/lib/keepalive-plan.js): over either,
       # nothing is bought and the warning names the hand pass. Never fails the
       # deploy, which has already shipped (continue-on-error, its own timeout);
       # a refusal or a failed buy is a warning on the run. The logs carry route
@@ -5662,7 +5666,7 @@ jobs:
           WALLET_ADDRESS: ""
           TARGET_URL: https://agent402.tools
           MAX_SPEND_USD: ${{ vars.BAZAAR_PRICE_CHANGE_MAX_USD || '5' }}
-          MAX_ROUTES: ${{ vars.BAZAAR_PRICE_CHANGE_MAX_ROUTES || '25' }}
+          MAX_ROUTES: ${{ vars.BAZAAR_PRICE_CHANGE_MAX_ROUTES || '100' }}
           BURNER_KEY: ${{ secrets.BURNER_KEY }}
           POW_SECRET: ${{ secrets.POW_SECRET }}
         run: |

@@ -270,7 +270,7 @@ try {
   }
   const tOn = await termsCredits();
   ok(tOn.status === 200 && tOn.clause.length > 100, "/terms renders its credits clause when sales are on");
-  ok(/\bsold by card\b/i.test(tOn.clause) && /href="\/credits"/.test(tOn.clause) && !NOT_SOLD.test(tOn.clause), "/terms offers credits by card at /credits, and does not say they are not sold, when sales are on");
+  ok(/\bsold in fixed packs\b[^.]*\bby card\b/i.test(tOn.clause) && /href="\/credits"/.test(tOn.clause) && !NOT_SOLD.test(tOn.clause), "/terms offers credits by card at /credits, and does not say they are not sold, when sales are on");
   ok(/Stripe Checkout, for reports and monitors, and for prepaid credits\)/.test(tOn.access), "/terms access line names card for prepaid credits when sales are on");
   ok(/POST \/api\/credits\/refund/.test(pageOn) && /No fees/.test(pageOn) && /refunded on request/.test(pageOn), "/credits states the refund route and no fees when sales are on");
   ok(!/api\/credits\/refund/.test(pageOff) && !/No fees/.test(pageOff), "/credits offers neither while sales are off");

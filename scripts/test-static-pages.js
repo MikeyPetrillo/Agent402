@@ -413,10 +413,12 @@ try {
   // no count when none is offered (a free-mode boot configures no rail).
   const offered = Number((await (await fetch(`${BASE}/api/rails`)).json().catch(() => ({}))).offered) || 0;
   ok(offered > 0 ? new RegExp(`>${offered} chains( \\+ Tempo)? live<`).test(home.replace(/<span class="ml-dot"><\/span>/g, "")) : !/\d+ chains( \+ Tempo)? live/.test(home), `control: the hero states the offered chain count (${offered}) and no other`);
-  // The hero is the agent story: no report button, no card, one primary pill.
+  // The hero, credits not on sale (this boot): no report button, no card door,
+  // one primary pill in the wallet door (scripts/test-front-door-card-path.js
+  // holds the card door while credits are on sale).
   const hero = (home.match(/<header[\s\S]*?<\/header>/) || [""])[0];
   ok(hero.includes('href="/start"') && /btn-primary" href="\/start">Add to your agent</.test(hero), "hero primary is Add to your agent, to /start");
-  ok((hero.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary",class="btn btn-secondary"' && /btn-secondary" id="hm-new-here" href="\/start#new-here">New here\?</.test(hero), "the hero carries one primary action and one secondary, New here (the nav links /tools)");
+  ok((hero.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary"' && /<a id="hm-new-here" href="\/start#new-here"[^>]*>New here\?</.test(hero) && !/id="hm-pay-card"/.test(hero), "the hero carries one primary action, the wallet door's, and New here as a text link (the nav links /tools)");
   // "Add to your agent" lands on /docs#add, which leads with the no-terminal
   // path (a custom connector in the Claude app), then the terminal lines.
   {

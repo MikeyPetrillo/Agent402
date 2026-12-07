@@ -16,6 +16,7 @@
 // stripMcpMarker is the same read as a middleware, mounted before the routes.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { viaPlaceHeaders } from "./provider-regions.js";
+import { responseOnce } from "./response-events.js";
 
 export const MCP_VIA_HEADER = "x-agent402-via";
 const SECRET_RE = /^[0-9a-f]{48}$/;
@@ -274,8 +275,8 @@ export function watchLoopbackOutcome(req, res, { settled, onSettledCut }) {
     e.routeEnded = true;
     e.onSettledCut = book ? onSettledCut : null;
   };
-  res.once("finish", () => { let book = false; try { book = Boolean(settled(res)); } catch { book = false; } end(book); });
-  res.once("close", () => end(false));
+  responseOnce(res, "finish", () => { let book = false; try { book = Boolean(settled(res)); } catch { book = false; } end(book); });
+  responseOnce(res, "close", () => end(false));
   return true;
 }
 /** Test seam: the open entries. */

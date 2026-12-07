@@ -13,11 +13,11 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1248 variables in 123 groups.
+1267 variables in 124 groups.
 
 ## Contents
 
-[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BAZAAR](#bazaar) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EDGAR](#edgar) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LIGHTNING](#lightning) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MONITOR](#monitor) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [OFFER](#offer) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENAI](#openai) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [PAYAI](#payai) · [PAYMENT](#payment) · [PDF](#pdf) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
+[AGENT402](#agent402) · [ALERT](#alert) · [ALGORAND](#algorand) · [ANALYTICS](#analytics) · [ANSWER](#answer) · [ARC](#arc) · [ATTEST](#attest) · [AVM](#avm) · [AWS](#aws) · [BACKUP](#backup) · [BASE](#base) · [BAZAAR](#bazaar) · [BROKEN](#broken) · [BUDGET](#budget) · [CDN](#cdn) · [CDP](#cdp) · [CELO](#celo) · [CIRCLE](#circle) · [COINGECKO](#coingecko) · [COMPOSITE](#composite) · [CRAWL](#crawl) · [CREDITS](#credits) · [DATABENTO](#databento) · [DECIDE](#decide) · [DECISION](#decision) · [DIRECT](#direct) · [DISCOVERY](#discovery) · [EDGAR](#edgar) · [EMAIL](#email) · [EMBEDDINGS](#embeddings) · [EVM](#evm) · [EXTERNAL](#external) · [FACILITATOR](#facilitator) · [FIRST](#first) · [FLOOR](#floor) · [FREE](#free) · [FUNDING](#funding) · [FUNNEL](#funnel) · [GATEWAY](#gateway) · [HANGUP](#hangup) · [HARDCAP](#hardcap) · [HTML](#html) · [HTTP](#http) · [HUMAN](#human) · [INDEX](#index) · [INFLIGHT](#inflight) · [INK](#ink) · [JUDGE](#judge) · [LATE](#late) · [LAZY](#lazy) · [LEADERBOARD](#leaderboard) · [LEDGER](#ledger) · [LIGHTNING](#lightning) · [LOOP](#loop) · [MCP](#mcp) · [MEMORY](#memory) · [MONAD](#monad) · [MONITOR](#monitor) · [MPP](#mpp) · [MTA](#mta) · [NETWORK](#network) · [OCR](#ocr) · [OFFER](#offer) · [ONCHAIN](#onchain) · [OPEN](#open) · [OPENAI](#openai) · [OPENROUTER](#openrouter) · [OUR](#our) · [OUTBOUND](#outbound) · [PAID](#paid) · [PAYAI](#payai) · [PAYMENT](#payment) · [PDF](#pdf) · [PENDING](#pending) · [POSTHOG](#posthog) · [POW](#pow) · [PRICE](#price) · [PROGRAMMATIC](#programmatic) · [RAILWAY](#railway) · [READY](#ready) · [RECEIPT](#receipt) · [REDIS](#redis) · [REFERRAL](#referral) · [REFUND](#refund) · [RENDER](#render) · [RERANK](#rerank) · [RETURNING](#returning) · [REVENUE](#revenue) · [ROBINHOOD](#robinhood) · [ROUTE](#route) · [ROUTER](#router) · [RUGCHECK](#rugcheck) · [SANCTIONS](#sanctions) · [SEARCH](#search) · [SELLER](#seller) · [SETTLE](#settle) · [SHARED](#shared) · [SHED](#shed) · [SIWE](#siwe) · [SOLANA](#solana) · [SOLVADOR](#solvador) · [SOR](#sor) · [SQL](#sql) · [STALL](#stall) · [STATE](#state) · [STATUS](#status) · [STELLAR](#stellar) · [STOCK](#stock) · [STRIPE](#stripe) · [SVM](#svm) · [TEMPO](#tempo) · [TOOL](#tool) · [TOP](#top) · [TRAFFIC](#traffic) · [TRIAL](#trial) · [TWEET](#tweet) · [TWITTER](#twitter) · [TYPESAFE](#typesafe) · [UPSTREAM](#upstream) · [WALLET](#wallet) · [WISH](#wish) · [X](#x) · [X402](#x402) · [Other](#other)
 
 ## AGENT402
 
@@ -96,10 +96,12 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
+| `ANSWER_PRICE_FLOOR_USD` | The web answer route's price floor in dollars, read at boot: a floor above the list price raises the route's price to it; unset, at or under the list price, or malformed, the list price stands. |  | `src/tools/search.js` |
 | `ANSWER_SHARE` | Answer share. |  | `src/answer-share.js` |
 | `ANSWER_SHARE_DIR` | Answer share directory. |  | `src/answer-share.js` |
 | `ANSWER_SHARE_PER_HOUR` | Answer share per hour. | `60` | `src/answer-share.js` |
 | `ANSWER_SHARE_TTL_DAYS` | Answer share lifetime, in days. | `30` | `src/answer-share.js` |
+| `ANSWER_USAGE_FILE` | File holding the web answer's per-call usage record without a state database (default /data/answer-usage.json, the temp directory without a volume). |  | `src/answer-usage.js` |
 
 ## ARC
 
@@ -132,6 +134,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `AWS_MARKETPLACE_JWKS_EXTRA` | JSON public key (or list) published beside the quote key, for a key rotation. |  | `src/aws-marketplace-gate.js` |
+| `AWS_MARKETPLACE_LISTING_URL` | The public https address of the Agent402 listing in AWS Marketplace (on aws.amazon.com, under /marketplace/). Set, while the /aws gate is on, it indexes /aws/start, links the listing from it and links that guide from /how-to-pay, /pricing, /integrations, the homepage, the Docs menu, /llms.txt, /llms-full.txt, /openapi.json and payment.info; unset or unusable names the listing nowhere. |  | `src/aws-presence.js`, `src/changelog.js` |
 | `AWS_MARKETPLACE_OWN_BUYERS` | Comma list of our own AWS Marketplace buyer ids (the verified payment token's sub claim). A sale from one is booked internal, like any other payment of ours, so no public figure counts it; unset treats every buyer as outside. Exact strings, never printed. |  | `src/aws-marketplace-gate.js` |
 | `AWS_MARKETPLACE_PAID_PER_MIN` | Paid requests with a payment not yet accepted for a run, per AWS buyer and per client address, per minute under /aws before a 429 that leaves the payment usable (1 to 100000); an accepted payment is never refused. |  | `src/aws-marketplace-gate.js` |
 | `AWS_MARKETPLACE_PAYMENT_JWKS_URL` | Base URL of the payment service's signing keys (an https AWS host, or loopback for a local test); unset reads AWS's own. |  | `src/aws-marketplace-gate.js` |
@@ -174,7 +177,7 @@ holds it.
 | `BASE_NOTIFICATIONS_API_KEY` | Base notifications API key (a credential, set on the host); /health reports only whether it is set. |  | `src/server.js` |
 | `BASE_RPCS` | Base RPC endpoints. |  | `src/leaderboard.js` |
 | `BASE_SEPOLIA_DENIM_ACTIVATION_TIMESTAMP` | Base sepolia denim activation timestamp. |  | `src/chain-block-time.js` |
-| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/early-listener.js` and 7 more |
+| `BASE_URL` | Public origin of this deployment, used in links, examples, the canonical host and operator Origin checks. | `https://agent402.tools` | `src/answer-share.js`, `src/data-attribution.js`, `src/early-listener.js` and 9 more |
 
 ## BAZAAR
 
@@ -302,7 +305,9 @@ holds it.
 | `CREDITS_HOLD_REFRESH_MAX_MS` | Credits hold refresh maximum, in milliseconds. |  | `src/credits.js` |
 | `CREDITS_INDEXES` | Prepaid credits table indexes built in the background; off leaves them to an operator. | `on` | `src/credits.js` |
 | `CREDITS_INDEX_DELAY_MS` | Delay before the prepaid credits index build starts after the store's first load, in milliseconds. | `60000` | `src/credits.js` |
-| `CREDITS_PERSONAL_US` | on opens personal-use credits keys to people in the US with a card issued there, while CREDITS_SALES is on; unset keeps keys to business and builder use. |  | `src/credits-sales.js` |
+| `CREDITS_PERSONAL_ALL` | on, together with CREDITS_PERSONAL_US, offers personal-use credits keys to buyers everywhere outside the regions under comprehensive US sanctions, with Stripe Tax computing any sales tax, VAT or GST inside the price at checkout; unset keeps personal use to the US. |  | `src/credits-sales.js` |
+| `CREDITS_PERSONAL_US` | on opens personal-use credits keys to people in the US (US billing, a checkout started from the US, and a card issued there when a card pays), while CREDITS_SALES is on; unset keeps keys to business and builder use. |  | `src/credits-sales.js` |
+| `CREDITS_PROMO_CODES` | on lets a credits checkout or top-up checkout take a promotion code made in the Stripe dashboard, while CREDITS_SALES is on; the credits loaded are unchanged and the sale, tax figures and any refund follow the amount paid. Unset, no checkout takes a code. |  | `src/credits-sales.js` |
 | `CREDITS_SALES` | 1, true, on or yes turns prepaid credit sales on; unset keeps them off. |  | `src/credits-sales.js` |
 
 ## DATABENTO
@@ -519,7 +524,7 @@ holds it.
 | `GATEWAY_METERED_MAX_QUOTE_USD` | Gateway metered maximum quote, in USD. | `2` | `src/tools/llm-gateway-kit.js` |
 | `GATEWAY_METER_MIN_SETTLE_USD` | Gateway meter minimum settle, in USD. | `0.001` | `src/gateway-meter.js` |
 | `GATEWAY_NANOPAYMENTS` | Gateway nanopayments. |  | `src/gateway-nanopayments.js` |
-| `GATEWAY_NANOPAYMENT_NETWORKS` | Gateway nanopayment networks. |  | `src/gateway-nanopayments.js` |
+| `GATEWAY_NANOPAYMENT_NETWORKS` | Gateway nanopayment networks. |  | `src/changelog.js`, `src/gateway-nanopayments.js` |
 | `GATEWAY_PENDING_FILE` | Gateway pending file path. | `/data/gateway-pending.json` | `src/gateway-nanopayments.js` |
 | `GATEWAY_PENDING_RESOLVE_MS` | Gateway pending resolve, in milliseconds. |  | `src/gateway-nanopayments.js` |
 | `GATEWAY_PENDING_UNRESOLVED_HOURS` | Gateway pending unresolved, in hours. |  | `src/gateway-nanopayments.js` |
@@ -612,6 +617,7 @@ holds it.
 | `INDEX_RELEASE_AFTER_DAYS` | Index release after, in days. | `30` | `src/x402-index.js` |
 | `INDEX_REPRICE_COOLDOWN_MS` | Index reprice cooldown, in milliseconds. | `600000` | `src/x402-index.js` |
 | `INDEX_REPRICE_MAX_PER_ORIGIN_HOUR` | Index reprice maximum per origin hour. | `240` | `src/x402-index.js` |
+| `INDEX_ROW_INTERN` | off stores each crawled row as parsed; unset, a stored seller's rows hold each repeated short text (origin, method, networks, payTo addresses, tags) once. |  | `src/x402-index.js` |
 | `INDEX_SELLER_TOOL_CAP` | Index seller tool cap. |  | `src/seller-tool-cap.js` |
 | `INDEX_SETTLED_RELEASE_AFTER_DAYS` | Index settled release after, in days. | `90` | `src/x402-index.js` |
 | `INDEX_TUNNEL_RELEASE_AFTER_DAYS` | Index tunnel release after, in days. | `3` | `src/x402-index.js` |
@@ -850,6 +856,10 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
+| `OFFER_PQ_RETIRED_KEYS` | Optional JSON array of earlier ML-DSA-65 offer public keys still published: [{"kid","pub","validFrom","validUntil"}], pub the raw 1952-byte public key in base64url. |  | `src/offer-signing.js` |
+| `OFFER_PQ_SIGNING_KEY` | Adds a second, post-quantum signature to signed offers: an ML-DSA-65 private key (base64 of a PKCS8 PEM), a separate key from the receipt one; unset leaves it off. Read only while OFFER_SIGNING_KEY signs; the 402 body carries it as signedOfferPostQuantum, response headers never do. |  | `src/offer-signing.js` |
+| `OFFER_PQ_SIGNING_KEY_ID` | Key id published with the post-quantum offer key (1-32 of A-Z a-z 0-9 . _ -); required with OFFER_PQ_SIGNING_KEY and different from every offer Ed25519 kid. |  | `src/offer-signing.js` |
+| `OFFER_PQ_SIGNING_KEY_VALID_FROM` | Optional ISO date the post-quantum offer key signs from (published as validFrom). |  | `src/offer-signing.js` |
 | `OFFER_RETIRED_KEYS` | Earlier offer public keys kept published after a rotation: JSON [{kid, x, validFrom, validUntil}], x the raw public key in base64url. |  | `src/offer-signing.js` |
 | `OFFER_SIGNING_KEY` | Turns signed offers on: a PKCS8 Ed25519 private key in PEM, the whole PEM base64-encoded as one line (the receipt key's format, a separate key). A 402 that carries PAYMENT-REQUIRED then also carries the signed offer in its JSON body (`signedOffer`). Unset turns it off. Never printed. |  | `src/changelog.js`, `src/offer-signing.js` |
 | `OFFER_SIGNING_KEY_ID` | Key id the offer signature names (1-32 of A-Z a-z 0-9 . _ -); required with OFFER_SIGNING_KEY. |  | `src/offer-signing.js` |
@@ -912,6 +922,14 @@ holds it.
 | `OUTBOUND_LEDGER_FILE` | Outbound ledger file path. | `/data/outbound-spend.ndjson` | `src/outbound-destinations.js`, `src/outbound-ledger.js` |
 | `OUTBOUND_NEW_DEST_BURST` | Outbound new dest burst. |  | `src/outbound-destinations.js` |
 | `OUTBOUND_NEW_DEST_WINDOW_H` | Outbound new dest window, in hours. |  | `src/outbound-destinations.js` |
+
+## PAID
+
+| Variable | Purpose | Default | Read in |
+| --- | --- | --- | --- |
+| `PAID_ANSWER_CONTRACT` | The paid answer contract (src/paid-answer-contract.js): on (exactly) states each listed tool's required answer fields in its 402 and the connector, and answers 502 instead of an answer that misses one; off by default. |  | `src/paid-answer-contract.js` |
+| `PAID_TIMING_LOG` | Paid timing log. |  | `src/paid-phase-timing.js` |
+| `PAID_TIMING_WINDOW` | Paid timing window. |  | `src/paid-phase-timing.js` |
 
 ## PAYAI
 
@@ -1655,6 +1673,8 @@ holds it.
 | `UPSTREAM_FAIL_RATE` | Upstream fail rate. |  | `src/tool-failure-monitor.js` |
 | `UPSTREAM_HANDLER_BUDGET_MS` | Upstream handler budget, in milliseconds. |  | `src/upstream-deadline.js` |
 | `UPSTREAM_KEY` | Set to on to let a buyer send their own key for a listed tool's provider in the X-Agent402-Upstream-Key header and pay the own-key price on that call (off by default; while off the header is removed from every request unread and no surface mentions it). |  | `src/upstream-key.js` |
+| `UPSTREAM_KEY_FIXTURE_OWN_KEY` | Test seam (never honored on a production boot): the stand-in server key the bring-your-own-key fixture tool sends when a call carries no buyer key. |  | `src/tools/upstream-key-fixture-kit.js` |
+| `UPSTREAM_KEY_TEST_FIXTURE` | Test seam (never honored on a production boot): set to 1 to register the bring-your-own-key test fixture tool the suites drive. |  | `src/tools/upstream-key-fixture-kit.js`, `src/upstream-key.js` |
 | `UPSTREAM_UNANSWERED_ALL_HELD_MIN` | Upstream unanswered all held minimum. |  | `src/unanswered-rule.js` |
 | `UPSTREAM_UNANSWERED_MIN` | Upstream unanswered minimum. |  | `src/unanswered-rule.js` |
 | `UPSTREAM_UNANSWERED_MIN_CALLERS` | Upstream unanswered minimum callers. |  | `src/unanswered-rule.js` |
@@ -1718,6 +1738,7 @@ holds it.
 | `X402_PAYWALL_FAILED_RECHECK_HOURS` | X402 paywall failed recheck, in hours. |  | `src/x402-index.js` |
 | `X402_PAYWALL_PROBES_PER_CYCLE` | X402 paywall probes per cycle. | `25` | `src/x402-index.js` |
 | `X402_PAYWALL_RECHECKS_PER_CYCLE` | X402 paywall rechecks per cycle. |  | `src/x402-index.js` |
+| `X402_PAYWALL_SCORING_PER_CYCLE` | Paywall reads per crawl cycle for sellers whose reputation record holds fewer paywall readings than it scores (each read at most once a day; 0 stops them). |  | `src/crawl-cadence.js` |
 | `X402_RAIL_RECHECK_MAX_MS` | X402 rail recheck maximum, in milliseconds. |  | `src/rail-recheck.js` |
 | `X402_RAIL_RECHECK_MS` | X402 rail recheck, in milliseconds. |  | `src/rail-recheck.js` |
 | `X402_SUPPORTED_BOOT_MS` | X402 supported boot, in milliseconds. |  | `src/boot-supported-read.js` |
@@ -1777,7 +1798,6 @@ holds it.
 | `FRONT_DOOR_402` | Adds the front-door block to a first-contact 402 body; off unless set to on. |  | `src/server.js` |
 | `GATED_RAIL_HISTORY_FILE` | Gated rail history file path. | `/data/gated-rail-history.json` | `src/gated-rail-history.js` |
 | `GA_MEASUREMENT_ID` | Analytics measurement id. |  | `src/ledger-chrome.js` |
-| `GITHUB_TOKEN` | GitHub token (a credential, set on the host); the github-repo tool sends it to lift the keyless rate limit. |  | `src/tools/enrich-kit.js` |
 | `GITHUB_TRAFFIC_TOKEN` | Github traffic token (a credential, set on the host). |  | `src/transparency.js` |
 | `GIT_COMMIT_SHA` | Build id for /health, the MCP version and asset URLs when the host platform does not provide one. | `dev` | `src/ledger-chrome.js`, `src/mcp-http.js`, `src/posthog.js` and 2 more |
 | `GLAMA_MAINTAINER_EMAIL` | Maintainer address published in /.well-known/glama.json (a fork sets its own). | `help@agent402.tools` | `src/server.js` |
@@ -1801,6 +1821,8 @@ holds it.
 | `L402` | on offers L402 (an invoice and a macaroon in WWW-Authenticate) on the routes Lightning pays, over the same wallet and invoice table; anything else: off. |  | `src/lightning-config.js` |
 | `LARGE_BODY_INFLIGHT_MAX_MB` | Large body inflight maximum MB. |  | `src/large-body-gate.js` |
 | `LEASE_RELEASE_RETRY_MS` | Lease release retry, in milliseconds. |  | `src/state-db.js` |
+| `LINK_IDENTITY_IP_PER_DAY` | First-call allowance grants per client address per UTC day for claims that carry a verified Link agent attestation token. | `10` | `src/link-identity.js` |
+| `LINK_IDENTITY_PERK` | Set to on to let a verified Link agent attestation token (Authorization: PrivateToken) claim the first-call allowance under its own per-address daily count, each token used once (off by default; while off the header is not read or moved and no surface mentions it). |  | `src/link-identity.js` |
 | `LIVE_QUOTE_PROBES_PER_CRAWL` | Unpriced seller routes read for their 402 price, per seller per crawl. | `15` | `src/x402-index.js` |
 | `LIVE_QUOTE_PROBES_PER_CYCLE` | Unpriced seller routes read for their 402 price, across all sellers per crawl cycle. | `10000` | `src/x402-index.js` |
 | `LLM_ATTEMPT_MAX_MS` | Model attempt maximum, in milliseconds. |  | `src/tools/llm-gateway-kit.js` |
@@ -1825,10 +1847,11 @@ holds it.
 | `OPERATOR_AUTH_FAIL_ALERT` | Failed operator-token attempts per hour before the guessing alarm pages. | `100` | `src/server/operator-auth.js` |
 | `OPERATOR_SESSION_IDLE_SECONDS` | Idle lifetime of a browser operator session, in seconds. |  | `src/operator-session-limits.js` |
 | `OWED_ESCALATE_DAYS` | Owed escalate, in days. |  | `src/tempo-push-debts.js` |
-| `PAID_TIMING_LOG` | Paid timing log. |  | `src/paid-phase-timing.js` |
-| `PAID_TIMING_WINDOW` | Paid timing window. |  | `src/paid-phase-timing.js` |
+| `OWN_CARD_EMAILS_SHA256` | Comma list of sha256 hex digests of our own card checkout emails (trimmed and lower-cased before hashing; the email itself is never configured or stored). A card checkout or subscription invoice whose buyer email matches is booked internal; unset treats every buyer as outside. Never printed. |  | `src/own-sales.js` |
+| `OWN_CREDITS_KEY_IDS` | Comma list of our own prepaid credits key ids (the 12-character id on a purchase receipt and the balance page, not the key itself). A credits call or pack load on one is booked internal, so no public figure counts it; unset treats every key as outside. Never printed. |  | `src/own-sales.js` |
 | `PAYEE_TOTALS_FILE` | Where the spending wallets' yearly totals per recipient keep their progress without a state database. |  | `src/payee-totals.js` |
 | `PAYEE_TOTALS_MARK_USD` | The yearly total at which the operator's recipient list marks an address (default 2000). |  | `src/server.js` |
+| `PERSIST_ONLY_CHANGED` | off rebuilds every seller origin on each index persist; unset, a persist with the state database and no cache file rebuilds only the origins written since their row. |  | `src/x402-index.js` |
 | `PORT` | TCP port the server listens on (0 asks the kernel for a free one; the bound port is printed in the listening line). | `3000` | `src/early-listener.js`, `src/server.js` |
 | `PRIVACY_EU_REPRESENTATIVE` | Our EU data protection representative, JSON (raw or base64) with name, address, email and an optional since date (YYYY-MM-DD); /privacy and /dpa print it only while set, and the operator view of /api/gateway-status reads privacyRepresentatives attention while it or the UK one is unset (src/privacy-representatives.js). |  | `src/privacy-representatives.js` |
 | `PRIVACY_UK_REPRESENTATIVE` | Our UK data protection representative, in the same JSON form as PRIVACY_EU_REPRESENTATIVE (src/privacy-representatives.js). |  | `src/privacy-representatives.js` |
@@ -1848,6 +1871,7 @@ holds it.
 | `REPUTATION_RECHECK_PER_IP_HOUR` | Seller reputation re-check requests one caller may send per hour. | `10` | `src/server.js` |
 | `RESALE_CLEARED_FOR_TEST` | Test suites only, never read in production: slugs a test boot treats as cleared for resale through a third party (comma list). |  | `src/resale-terms.js` |
 | `RESEARCH_DEBUG` | Research debug. |  | `src/tools/domain-audit-kit.js`, `src/tools/dossier-kit.js`, `src/tools/fund-report-kit.js` and 4 more |
+| `RESEARCH_SUBQUESTION_RERANK` | Runtime switch for per-sub-question source ranking in the research reports that plan many sub-questions (off: every source is ranked against the question). |  | `src/tools/research-deep-kit.js` |
 | `RESEND_API_KEY` | Resend API key (a credential, set on the host). |  | `src/email.js` |
 | `ROUTABLE_SUMMARY_TTL_MS` | Routable summary lifetime, in milliseconds. |  | `src/x402-index.js` |
 | `SALES_LEDGER_DB` | Sales ledger database. |  | `src/sales-ledger.js` |

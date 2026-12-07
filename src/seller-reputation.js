@@ -713,6 +713,24 @@ export function sellerReputation(origin, { now = Date.now() } = {}) {
     recheck: state.meta?.rechecks?.[origin] ? { requestedAt: state.meta.rechecks[origin].at } : null,
   });
 }
+// The our-side days as a Set, kept per loaded state and day, so a crawl that
+// asks the question below of every origin it visits builds it once.
+let skipMemo = { version: -1, day: -1, skip: null };
+/** Does this seller's paywallUptime hold fewer readings in the window than
+ *  its minimum sample (the sampleSize sellerReputation would serve, our-side
+ *  days left out)? False while this process is not recording reputation or
+ *  has not loaded it: the crawl's scoring reads (src/x402-index.js
+ *  paywallScoringTurn) spend nothing on a record nobody folds. */
+export function paywallBelowMinimum(origin, { now = Date.now() } = {}) {
+  if (!enabled || !state.loaded) return false;
+  const day = dayOf(now);
+  if (skipMemo.version !== state.version || skipMemo.day !== day) {
+    const days = ourSideDaysIn(confirmedOurSideDays(state.meta), now);
+    skipMemo = { version: state.version, day, skip: days.length ? new Set(days) : null };
+  }
+  const rec = state.body?.sellers?.[origin];
+  return seriesTotals(rec?.p, now, skipMemo.skip).n < MIN_SAMPLES.paywallUptime;
+}
 /** This process's loaded records, for a reader that aggregates over every
  *  seller (src/router-benchmarks.js): the two maps as they are held (read
  *  only; never mutate them), the confirmed our-side days, and the state word

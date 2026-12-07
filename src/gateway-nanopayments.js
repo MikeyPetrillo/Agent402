@@ -2,9 +2,12 @@
 // accept beside the plain one on the networks the switch names.
 //
 // Switch: GATEWAY_NANOPAYMENTS=on (default off). Networks:
-// GATEWAY_NANOPAYMENT_NETWORKS (default "arc,base"); a network is offered only
-// when it is itself in the plain offer and Gateway's /v1/x402/supported lists
-// its GatewayWalletBatched kind at boot. An unreadable or malformed /supported
+// GATEWAY_NANOPAYMENT_NETWORKS (default "arc,base"; also nameable: polygon,
+// arbitrum, optimism, avalanche, sei, the other chains of the plain offer that
+// Gateway settles batched); a network is offered only when it is itself in
+// the plain offer, Gateway's /v1/x402/supported lists its
+// GatewayWalletBatched kind at boot, and the USDC that kind names is the USDC
+// our plain accept names there (gatewayKindAssetMatches). An unreadable or malformed /supported
 // drops the option everywhere and nothing else (fail closed, like Arc).
 //
 // Wire: the buyer signs an EIP-3009 TransferWithAuthorization under the
@@ -72,17 +75,58 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { cdnSyncLeftMs } from "./cdn-sync-window.js";
 import { x402McpEntryOf, MCP_X402_SALE_PATH } from "./mcp-x402-routes.js";
+import { USDC_DOMAIN_BY_NETWORK } from "./evm-usdc-domain.js";
 import { GATEWAY_KIND_NAME, GATEWAY_PENDING_BOOKED, GATEWAY_WIRE, SETTLEMENT_FAILED_REASON, SETTLEMENT_PENDING_REASON, isGatewayBatchedPayment } from "./gateway-wire.js";
+import { responseOnce } from "./response-events.js";
 
 export { GATEWAY_KIND_NAME, GATEWAY_WIRE, SETTLEMENT_PENDING_REASON, isGatewayBatchedPayment, isGatewayBatchedHeader, isGatewayBatchedRequest, settlementKindOf } from "./gateway-wire.js";
 
 export const GATEWAY_API_BASE = "https://gateway-api.circle.com";
 export const GATEWAY_LABEL = "Circle Gateway (batched)";
-/** The networks the switch may name, by the short name the env var takes. */
-export const GATEWAY_NETWORK_NAMES = Object.freeze({ arc: "eip155:5042", base: "eip155:8453" });
-/** Circle's Gateway domain ids for those networks (the balance and transfer APIs key on them). */
-export const GATEWAY_DOMAINS = Object.freeze({ "eip155:5042": 26, "eip155:8453": 6 });
+/** The networks the switch may name, by the short name the env var takes:
+ *  the chains of our plain offer (src/rails.js) whose batched kind Gateway's
+ *  /v1/x402/supported listed on 2026-12-05. Only the default ones are offered
+ *  unless the variable names more. */
+export const GATEWAY_NETWORK_NAMES = Object.freeze({
+  arc: "eip155:5042", base: "eip155:8453",
+  polygon: "eip155:137", arbitrum: "eip155:42161", optimism: "eip155:10", avalanche: "eip155:43114", sei: "eip155:1329",
+});
+/** Circle's Gateway domain ids for those networks (the balance and transfer
+ *  APIs key on them), as Gateway's /v1/info listed them on 2026-12-05. */
+export const GATEWAY_DOMAINS = Object.freeze({
+  "eip155:5042": 26, "eip155:8453": 6,
+  "eip155:137": 7, "eip155:42161": 3, "eip155:10": 2, "eip155:43114": 1, "eip155:1329": 16,
+});
 export const DEFAULT_NETWORKS = "arc,base";
+/** The default networks' CAIP-2 ids. Their batched accepts ride on every
+ *  route as before; one on any other network is charged to the route's 402
+ *  budget (src/payments.js) and offered only where it fits beside the
+ *  listing, so naming more networks never grows a 402 past what a stock
+ *  client reads. */
+export const GATEWAY_BUDGET_FREE_CAIP2 = Object.freeze(new Set(DEFAULT_NETWORKS.split(",").map((n) => GATEWAY_NETWORK_NAMES[n])));
+/** Room a route's budget keeps free past the batched accepts beyond the
+ *  default networks: a 402 near the budget carries the MPP session challenge,
+ *  which src/mpp-sessions.js leaves out first when the headers would pass
+ *  SESSION_402_HEADER_BUDGET_BYTES, so an accept judged without this room
+ *  would push that offer out (measured with every rail on,
+ *  scripts/test-402-header-budget.js). */
+export const GATEWAY_EXTRA_RESERVE_BYTES = 700;
+/** The JSON one batched accept adds to a 402 (its comma and a 21-digit amount
+ *  included), as gatewayAcceptFields builds it beside the plain accept. */
+export function gatewayAcceptJsonBytes(kind) {
+  const address = `0x${"0".repeat(40)}`;
+  return 1 + JSON.stringify({ scheme: "exact", network: kind.network, amount: "9".repeat(21), asset: address, payTo: address, ...gatewayAcceptFields(kind) }).length;
+}
+
+/** True when the USDC a batched kind names is the USDC our plain accept names
+ *  on that network (src/evm-usdc-domain.js, the chain-checked table). The
+ *  preflight refuses a payment whose requirement names another asset, so a
+ *  kind that differs would be an accept nobody can pay: it is not offered.
+ *  A network the table does not know is not offered either. */
+export function gatewayKindAssetMatches(network, kind) {
+  const ours = USDC_DOMAIN_BY_NETWORK[network]?.asset;
+  return Boolean(ours && kind && typeof kind.asset === "string" && kind.asset.toLowerCase() === ours.toLowerCase());
+}
 /** Dollars in our Gateway balance past which the status word reads "withdraw". */
 export const DEFAULT_WITHDRAW_ALERT_USD = 25;
 /** Seconds added above the kind's minValiditySeconds, as Circle's own scheme does.
@@ -783,8 +827,8 @@ export function installGatewayRouting(server, client, networks, { pendingBook = 
     const res = req?.res;
     if (res && typeof res.once === "function") {
       byReq.set(req, resume);
-      res.once("finish", () => { void finish(res.statusCode === 200); });
-      res.once("close", () => { if (!res.writableFinished) void finish(false); });
+      responseOnce(res, "finish", () => { void finish(res.statusCode === 200); });
+      responseOnce(res, "close", () => { if (!res.writableFinished) void finish(false); });
     } else {
       byKey.set(key, resume);
     }

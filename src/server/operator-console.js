@@ -11,7 +11,7 @@
 // scripts/lib/server-source.js.
 import { WISH_SERVED_MIN_SCORE, annotateServedAsync, getWishesAggregate } from "../wish.js";
 import { allPayToOriginsAsync, routableSellerSummaries } from "../x402-index.js";
-import { answerUsageReport, braveCallMeter } from "../tools/search.js";
+import { answerUsageReport, answerFloorReport, braveCallMeter } from "../tools/search.js";
 import { classifyWishes, wishClassifyEnabled } from "../wish-classify.js";
 import { createLimiter as createRateLimiter, limitedWithRetryAfter } from "../rate-limit.js";
 import { enabledNetworks } from "../payments.js";
@@ -79,7 +79,7 @@ app.get("/__operator", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.type("html").send(operatorPage(BASE_URL, getOperatorBreakdown({ prices: TOOL_PRICES, walletOnlySet: PAID_SLUGS, offeredNetworks: enabledNetworks(NETWORK) })));
 });
-app.get("/__operator/stats", (req, res) => {
+app.get("/__operator/stats", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   // upstreamCalls: outbound PAID-upstream spend counted where it actually
   // leaves the process. The Brave reconciliation (2026-07-28) could not be
@@ -89,7 +89,10 @@ app.get("/__operator/stats", (req, res) => {
   // to sum over a billing month; the in-memory fields reset on every redeploy.
   // mcpClientsSeenSinceBoot: the client names MCP sessions announce at
   // initialize (caller-chosen strings, so operator-only).
-  res.json({ ...getOperatorBreakdown({ prices: TOOL_PRICES, walletOnlySet: PAID_SLUGS, offeredNetworks: enabledNetworks(NETWORK) }), mcpClientsSeenSinceBoot: mcpClientsSeenSinceBoot(), upstreamCalls: { brave: { ...braveCallMeter(), daily: getDailyUpstreamCalls("brave"), answerUsage: answerUsageReport() } } });
+  // answerFloor: the web answer's per-call usage record and its price floor
+  // (src/answer-usage.js, answerFloorReport); null when it cannot be read.
+  const answerFloor = await answerFloorReport().catch(() => null);
+  res.json({ ...getOperatorBreakdown({ prices: TOOL_PRICES, walletOnlySet: PAID_SLUGS, offeredNetworks: enabledNetworks(NETWORK) }), mcpClientsSeenSinceBoot: mcpClientsSeenSinceBoot(), upstreamCalls: { brave: { ...braveCallMeter(), daily: getDailyUpstreamCalls("brave"), answerUsage: answerUsageReport(), answerFloor } } });
 });
 // The intent pass is OPT-IN (?intent=1) and never runs on a default load.
 // It is a PAID third-party call per uncached row, on a request path, and the

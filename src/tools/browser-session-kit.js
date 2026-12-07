@@ -16,6 +16,7 @@ import { identityPayerOf, freeModeOn } from "../payer.js";
 import { workerEnabled, runOnWorker } from "../worker-client.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { browserSessionCall, BROWSER_SESSION_LIMITS as L } from "./browser-session.js";
+import { responseOn, responseOnce } from "../response-events.js";
 
 export const BROWSER_SESSION_PRICE = "$0.005";
 export const BROWSER_SESSION_ACTIONS = Object.freeze(["goto", "click", "type", "wait", "extract", "screenshot"]);
@@ -102,7 +103,7 @@ export const ownerKeyOf = (owner) => createHash("sha256").update(`browser-sessio
 function hangupSignal(req) {
   const ac = new AbortController();
   const res = req?.res;
-  if (res && typeof res.on === "function") res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+  if (res && typeof res.on === "function") responseOn(res, "close", () => { if (!res.writableEnded) ac.abort(); });
   if (req?.signal && typeof req.signal.addEventListener === "function") {
     if (req.signal.aborted) ac.abort(); else req.signal.addEventListener("abort", () => ac.abort(), { once: true });
   }
@@ -137,8 +138,8 @@ export function makeBrowserSessionHandler(deps = {}) {
         done = true;
         if (!delivered) Promise.resolve(call({ op: "end", ownerKey, sessionId: openedId, reason: "not-delivered" }, {})).catch(() => {});
       };
-      res.once("finish", () => cleanup(res.statusCode === 200));
-      res.once("close", () => cleanup(res.writableEnded && res.statusCode === 200));
+      responseOnce(res, "finish", () => cleanup(res.statusCode === 200));
+      responseOnce(res, "close", () => cleanup(res.writableEnded && res.statusCode === 200));
       // The connection closed before the listeners were attached (a hang-up
       // while the page opened): no event will come, so it is closed now.
       if (signal.aborted || res.destroyed === true || req?.socket?.destroyed === true) cleanup(false);

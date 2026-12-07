@@ -28,6 +28,7 @@
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SUPPORTED_CLIENT_MIN, rangeFloor, compareVersions } from "./lib/client-floor.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let passed = 0, failed = 0;
@@ -91,15 +92,12 @@ function rangeAdmits(range, version) {
   return null; // unparsed
 }
 
-// Packages whose agent402-client floor is above the shared 0.8.21, each with
-// the client export that needs it. agent402-worker-functions imports
-// evmKeyOrNull, first shipped in agent402-client 0.12.0; it starts at 0.12.2,
-// the release that also carries the entity's license and author fields
-// (0.12.1 and 0.12.2 changed only README and package metadata), the client
-// current when this package was written and tested.
-const CLIENT_FLOORS = {
-  "agent402-worker-functions": { needs: "evmKeyOrNull", from: "0.12.2", before: "0.12.1" },
-};
+// Packages whose agent402-client floor is above the supported client
+// (SUPPORTED_CLIENT_MIN, scripts/lib/client-floor.js), each with the client
+// export that needs it and the first release that ships it. None today:
+// agent402-worker-functions imports evmKeyOrNull, first shipped in 0.12.0,
+// which the supported client already carries.
+const CLIENT_FLOORS = {};
 
 /** Direct `./relative` imports (static or dynamic) out of a single file's source. */
 function directImports(filePath) {
@@ -155,22 +153,21 @@ for (const d of dirs) {
     }
   }
 
-  // --- a package that hands the client a userAgent needs a client that reads
-  // it: agent402-client takes the option from 0.8.21, so the range's floor
-  // must exclude every earlier client (one would silently drop the token).
-  // A package that needs a newer client API starts at that API's release
-  // instead, listed in CLIENT_FLOORS with the export it imports.
+  // --- every agent402-client range starts at the supported client: every
+  // release below it is deprecated on npm, and an earlier one also drops the
+  // userAgent token (it is read from 0.8.21). A package that needs a newer
+  // client API starts at that API's release instead, listed in CLIENT_FLOORS
+  // with the export it imports.
   const clientRange = pkg.dependencies?.["agent402-client"];
   const mainSrc = existsSync(join(ROOT, d, main)) ? readFileSync(join(ROOT, d, main), "utf8") : "";
-  const passesUserAgent = /\buserAgent\s*:/.test(mainSrc);
   const floor = CLIENT_FLOORS[name];
   if (clientRange && floor) {
     const importsIt = new RegExp(`import\\s*\\{[^}]*\\b${floor.needs}\\b[^}]*\\}\\s*from\\s*["']agent402-client["']`).test(mainSrc);
-    ok(importsIt && rangeAdmits(clientRange, floor.before) === false && rangeAdmits(clientRange, floor.from) === true,
+    ok(importsIt && rangeFloor(clientRange) === floor.from && compareVersions(floor.from, SUPPORTED_CLIENT_MIN) > 0,
       `${name}: imports ${floor.needs} from agent402-client, so its range "${clientRange}" starts at ${floor.from}${importsIt ? "" : " (it no longer imports it: drop the CLIENT_FLOORS entry and use the shared floor)"}`);
-  } else if (clientRange && passesUserAgent) {
-    ok(rangeAdmits(clientRange, "0.8.20") === false && rangeAdmits(clientRange, "0.8.21") === true,
-      `${name}: passes userAgent, so its agent402-client range "${clientRange}" starts at 0.8.21`);
+  } else if (clientRange) {
+    ok(rangeFloor(clientRange) === SUPPORTED_CLIENT_MIN,
+      `${name}: its agent402-client range "${clientRange}" starts at the supported client ${SUPPORTED_CLIENT_MIN}`);
   }
 }
 

@@ -21,6 +21,7 @@
 import { createHash } from "node:crypto";
 import { loadRedis } from "./lazy-redis.js";
 import { withLoopDeadline } from "./loop-deadline.js";
+import { READ_TIME_FIELD, CACHED_FIELD, readTimeMs } from "./read-time.js";
 
 // Mirror src/db-ssl.js for Redis: a plaintext redis:// URL is only acceptable
 // on Railway's private mesh; a public host must use rediss:// or the password,
@@ -250,4 +251,49 @@ export async function cacheSet(key, value, ttlSec) {
     noteCacheOutcome("error");
     // Swallow — caching is best-effort, never block the response path.
   }
+}
+
+// A kept ANSWER (the route cache in src/server.js) is stored with the time its
+// data was read, so a hit can say so: { v: 2, at: <ms>, body }. An entry
+// written before this shape carries no read time and is read as a miss, so no
+// hit is ever served without one.
+const ANSWER_SHAPE = 2;
+
+/** The read time an answer carries: its own `fetchedAt`, else `fallbackMs`. */
+export function answerReadMs(body, fallbackMs = Date.now()) {
+  const own = body && typeof body === "object" && !Array.isArray(body) ? readTimeMs(body[READ_TIME_FIELD]) : null;
+  return own ?? fallbackMs;
+}
+
+/** What is stored for an answer whose data was read at `readAtMs`. */
+export function answerEntry(body, readAtMs) {
+  return { v: ANSWER_SHAPE, at: answerReadMs(body, readAtMs), body };
+}
+
+/**
+ * A stored entry as the hit it answers: { body, ageSeconds, readAtMs }, or null
+ * for an entry that is not a kept answer (older shape, unreadable time). With
+ * `stamp` (a tool's answer) a JSON object body carries the ORIGINAL read time
+ * in `fetchedAt` and `cached: true`; the time it is served is never written.
+ */
+export function keptAnswerOf(entry, { now = Date.now(), stamp = true } = {}) {
+  if (!entry || typeof entry !== "object" || entry.v !== ANSWER_SHAPE || !("body" in entry)) return null;
+  const at = readTimeMs(entry.at);
+  if (at == null) return null;
+  let body = entry.body;
+  if (stamp && body && typeof body === "object" && !Array.isArray(body)) {
+    const own = readTimeMs(body[READ_TIME_FIELD]);
+    body = { ...body, [READ_TIME_FIELD]: new Date(own ?? at).toISOString(), [CACHED_FIELD]: true };
+  }
+  return { body, readAtMs: at, ageSeconds: Math.max(0, Math.floor((now - at) / 1000)) };
+}
+
+/** Read a kept answer (see keptAnswerOf); null on a miss. */
+export async function cacheGetAnswer(key, opts) {
+  return keptAnswerOf(await cacheGet(key), opts);
+}
+
+/** Keep an answer whose data was read at `readAtMs` for `ttlSec`. */
+export function cacheSetAnswer(key, body, ttlSec, readAtMs) {
+  return cacheSet(key, answerEntry(body, readAtMs), ttlSec);
 }

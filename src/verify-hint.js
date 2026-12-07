@@ -27,6 +27,7 @@ import { createHash } from "node:crypto";
 import { encodeFunctionData, decodeFunctionResult } from "viem";
 import { classifyPaymentRejection, classifySettlementRefusal, complianceSettleRefusal, settledRefundOwedRefusal, unclassifiedPaymentShape, unclassifiedPaymentHint, notCheckedRefusal, RETRY_SAME_PAYMENT } from "./payment-reject.js";
 import { classifySvmFundingRefusal, fundingHint, fundingPayerOf, POW_SENTENCE } from "./svm-funding-refusal.js";
+import { classifySvmLayoutRefusal } from "./svm-layout-refusal.js";
 import { classifySettlementPending, isGatewayBatchedPayment, isGatewayBatchedRequest, PENDING_RETRY_AFTER_SECONDS, SETTLEMENT_FAILED_DETAIL, SETTLEMENT_PENDING_DETAIL } from "./gateway-wire.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { nextStepForRefusal } from "./next-step.js";
@@ -256,7 +257,7 @@ export function svmStaleBlockhashHint() {
 }
 
 /** The readable hint. Pure; exported for tests. */
-export function hintFor({ reason, balanceUsd, priceUsd, network, payer, gateway = false, detail = "", svmPayer = null, payTo = null }) {
+export function hintFor({ reason, balanceUsd, priceUsd, network, payer, gateway = false, detail = "", svmPayer = null, payTo = null, amount = null }) {
   const r = typeof reason === "string" ? reason : "";
   const net = typeof network === "string" ? network : "";
   // Stellar and Algorand facilitators answer a failed simulation with one
@@ -276,6 +277,10 @@ export function hintFor({ reason, balanceUsd, priceUsd, network, payer, gateway 
   const svmFunding = classifySvmFundingRefusal({ network: net, reason: `${r} ${typeof detail === "string" ? detail : ""}` });
   if (svmFunding) return { ...fundingHint({ kind: svmFunding, payer: svmPayer, priceUsd }), svmFunding };
   if (isSvmStaleBlockhash(net, `${r} ${typeof detail === "string" ? detail : ""}`)) return svmStaleBlockhashHint();
+  // A Solana transaction refused for its layout (src/svm-layout-refusal.js):
+  // which instruction to change, and the layout the scheme takes.
+  const svmLayout = classifySvmLayoutRefusal({ network: net, text: `${r} ${typeof detail === "string" ? detail : ""}`, amount });
+  if (svmLayout) return svmLayout;
   // A Circle Gateway batched payment resent while Gateway is still settling
   // it (src/gateway-nanopayments.js): the same payment, later; never a new
   // signature. Read before every other word.
@@ -394,7 +399,7 @@ export async function noteVerifyFailure({ paymentPayload, payer, network, reason
   const isBase = !gateway && network === "eip155:8453" && !/^settlement_(pending|failed)$/.test(reason) && !notCheckedRefusal(reason);
   const balanceUsd = isBase && from ? await balanceReader(from) : null;
   const svmPayer = /^solana:/.test(network) ? fundingPayerOf(paymentPayload, { feePayer }) : null;
-  const h = hintFor({ reason, balanceUsd, priceUsd, network, payer: from, gateway, detail, svmPayer, payTo: requirements?.payTo });
+  const h = hintFor({ reason, balanceUsd, priceUsd, network, payer: from, gateway, detail, svmPayer, payTo: requirements?.payTo, amount: requirements?.amount ?? null });
   // A funding refusal says what the call needs, in fields (a Gateway
   // batched payment is paid from a deposit, not from the wallet's asset).
   const needs = !gateway && FUNDING_CLASSES.has(h.reason) ? needsOf(requirements) : null;

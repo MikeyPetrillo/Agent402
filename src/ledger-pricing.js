@@ -9,6 +9,8 @@ import { isComputePayable, powCostPhrase } from "./pow.js";
 import { isIdentityBoundRoute } from "./payments.js";
 import { RAILS_OR, RAILS_SHORT, RAILS_COUNT } from "./rails.js";
 import { tempoEnabled } from "./mpp-tempo.js";
+import { mppMethodsSummary } from "./mpp-offers.js";
+import { lightningListing } from "./lightning-pay-copy.js";
 // Monitors cost what MONITOR_PRODUCTS says they cost. This page said "$3 a
 // month" for three weeks after the 2026-08-23 repricing made it $5, while
 // /monitors, the homepage FAQ and /company all said $5 - the guard written for
@@ -17,6 +19,8 @@ import { reportLadderProse } from "./report-tiers.js";
 import { meteredTimeoutSentence } from "./metered-lead.js";
 import { creditsKeyQualifier, creditsSalesEnabled } from "./credits-sales.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
+import { leadForSurface, FOLD_MARKER } from "./positioning.js";
+import { awsPresence } from "./aws-presence.js";
 const MONITOR_MONTHLY = reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "see /monitors";
 
 const priceNum = (t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, ""));
@@ -34,7 +38,7 @@ function priceLabel(tools, pred) {
   return lo === hi ? fmtUsd(lo) : `from ${fmtUsd(lo)}`;
 }
 
-export function ledgerPricingPage(baseUrl, catalog) {
+export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnabled(), mpp = mppMethodsSummary().enabled } = {}) {
   const tools = toolList(catalog);
   const totalCount = tools.length;
   // The paid plan's floor, read from the catalog like every row below.
@@ -44,9 +48,19 @@ export function ledgerPricingPage(baseUrl, catalog) {
   // Tools keyed on the signed payer are sold on the EVM rails alone (src/payments.js).
   const identityCount = tools.filter(isIdentityBoundRoute).length;
 
+  // Lightning (src/lightning-pay-copy.js) beside the chains while any of its
+  // wires is on; null, and the page names no Lightning option, while all are off.
+  const lightning = lightningListing();
+
+  // The lead's third sentence (src/positioning.js): card only while credits are
+  // on sale, "by card" linked to /credits; MPP named only while this instance
+  // sends MPP challenges (the home page reads the same switch).
+  const wires = mpp ? "x402 or MPP" : "x402";
+  const payHtml = esc(leadForSurface({ cards: credits, mpp }).pay).replace("by card", '<a id="pricing-card-path" href="/credits" style="color:var(--ink);">by card</a>');
+
   const canonical = baseUrl + "/pricing";
   const title = `Pricing - x402 pay-per-call, ${fmtNum(totalCount)} tools | Agent402`;
-  const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over x402 or MPP. No signup${creditsSalesEnabled() ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, all ${fmtNum(totalCount)} tools from ${floor}.`;
+  const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, all ${fmtNum(totalCount)} tools from ${floor}.`;
 
   // -- feature-list helpers --------------------------------------------------
   const check = (text) =>
@@ -108,8 +122,10 @@ export function ledgerPricingPage(baseUrl, catalog) {
   <section style="max-width:1180px;margin:0 auto;padding:56px 30px 30px;">
     <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:14px;">$ GET /pricing</div>
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;">Pricing</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;">Pay in compute with a proof-of-work puzzle, or settle micro-amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>. No minimum; card welcome at <a href="/reports" style="color:var(--ink);">/reports</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}. The wallet is the identity.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;">${payHtml} A wallet settles micro-amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>, and the free tools take a proof-of-work puzzle instead. No minimum; ${credits ? "" : "card welcome at "}<a href="/reports" style="color:var(--ink);">${credits ? "finished reports by card" : "/reports"}</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}.</p>${awsPresence() ? `
+    <p id="pricing-aws" style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:76ch;margin:14px 0 0;">Agent402 tools are also sold in AWS Marketplace at the same per-call prices, paid on your AWS bill through Amazon Bedrock AgentCore Payments: <a href="${esc(awsPresence().guidePath)}" style="color:var(--ink);">setup guide</a>.</p>` : ""}
   </section>
+  ${FOLD_MARKER}
 
   <!-- TWO PLANS -->
   <section data-reveal-eager style="max-width:1180px;margin:0 auto;padding:0 30px;">
@@ -132,15 +148,16 @@ export function ledgerPricingPage(baseUrl, catalog) {
       <!-- USDC -->
       <div style="padding:30px;background:var(--panel);position:relative;">
         <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-bottom:12px;">
-          <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-dim);letter-spacing:.08em;white-space:nowrap;">PAID \u00b7 STABLECOIN OVER x402 OR MPP</div>
+          <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-dim);letter-spacing:.08em;white-space:nowrap;">PAID \u00b7 STABLECOIN OVER ${mpp ? "x402 OR MPP" : "x402"}</div>
           <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;color:var(--accent-lit);border:1.5px solid var(--accent-lit);padding:3px 8px;">x402</div>
         </div>
         <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:6px;">
           <span style="font-family:var(--font-body);font-weight:900;font-size:var(--fs-5xl);letter-spacing:-.03em;color:var(--on-panel);">${esc(floor)}</span>
           <span style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--on-panel-dim);white-space:nowrap;">/ call &amp; up</span>
         </div>
-        <p style="font-size:var(--fs-base);line-height:1.5;color:var(--on-panel-muted);margin:0 0 12px;">An x402 or MPP client signs the stablecoin payment from the agent's own wallet and retries, settling in seconds.</p>
-        <p id="chains" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">x402 takes ${esc(RAILS_OR)}${tempoEnabled() ? "; MPP also settles natively on Tempo" : ""}.</p>
+        <p style="font-size:var(--fs-base);line-height:1.5;color:var(--on-panel-muted);margin:0 0 12px;">An ${esc(wires)} client signs the stablecoin payment from the agent's own wallet and retries, settling in seconds.</p>
+        <p id="chains" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">x402 takes ${esc(RAILS_OR)}${tempoEnabled() ? "; MPP also settles natively on Tempo" : ""}.</p>${lightning ? `
+        <p id="lightning" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">${lightning.pricing('style="color:var(--on-panel);"')}</p>` : ""}
         <div style="display:flex;flex-direction:column;gap:10px;font-size:var(--fs-md);color:var(--on-panel);border-top:1px solid var(--panel-rule-2);padding-top:18px;">
           ${check(`All ${fmtNum(totalCount)} tools on an EVM chain, including browser & memory`)}
           ${identityCount ? check(`${fmtNum(identityCount)} wallet-identity ${identityCount === 1 ? "tool takes" : "tools (memory among them) take"} an EVM payment only`) : ""}
@@ -169,7 +186,7 @@ export function ledgerPricingPage(baseUrl, catalog) {
       ${gatewayRows.map((r, i) => receiptRow(r[0], r[1], i === gatewayRows.length - 1)).join("\n      ")}
     </div>
     <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:12px;">full wire format: <a href="/docs#gateway" style="color:var(--faint);">/docs</a></div>
-    <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:8px 0 0;">A credits key${creditsKeyQualifier()} also works as the API key.${creditsSalesEnabled() ? ' <a id="pricing-credits" href="/credits" style="color:var(--ink);">Prepaid credits, bought by card</a> pay this gateway and most paid tools with no wallet.' : ""}</p>
+    <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:8px 0 0;">A credits key${creditsKeyQualifier()} also works as the API key.${credits ? ' <a id="pricing-credits" href="/credits" style="color:var(--ink);">Prepaid credits, bought by card</a> pay this gateway and most paid tools with no wallet.' : ""}</p>
   </section>
 
   <!-- The volume path: an x402 exact payment is one authorization signed and

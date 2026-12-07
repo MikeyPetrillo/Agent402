@@ -27,7 +27,7 @@ import { REFUND_TERMS_PATH } from "./refund-terms-path.js";
 import { conformanceRails, repaymentFamilyOf, CONFORMANCE_PATH } from "./conformance.js";
 import { refundClauses, REPAYMENT_FAMILIES, OUTBOUND_PROOF_FAMILIES, LATE_LANDING_FAMILIES } from "./refund-terms.js";
 import { hangupForgivenessConfig, LASTING_EFFECT_SLUG_LIST } from "./hangup-forgiveness.js";
-import { creditsSalesEnabled, creditsHoldersServed, TERMS_VERSION } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsHoldersServed, TERMS_VERSION, PROMO_REFUND_SENTENCE } from "./credits-sales.js";
 import { humanCheckoutEnabled } from "./human-checkout.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { OWED_REPAID } from "./tempo-push-debts.js";
@@ -97,7 +97,7 @@ export function refundTermsFullDocument(baseUrl = "", { freeMode = false, rails 
         neverForgivenAlso: "any route that spends this server's own wallet or buys from an outside seller: its effect outlives the answer, so it is settled and, when the answer was not delivered, reviewed before any repayment",
       },
       refundLedger: {
-        recordsOwedOn: ["charged-but-failed", "connection-closed-after-settlement", "late-landing", "final-before-call"],
+        recordsOwedOn: ["charged-but-failed", "connection-closed-after-settlement", "late-landing", "final-before-call", "unused-quote"],
         repaidTo: "paying-wallet",
         repaidOn: "the-chain-it-paid-on",
         repaymentFamilies: REPAYMENT_FAMILIES.map(([f]) => f),
@@ -117,7 +117,7 @@ export function refundTermsFullDocument(baseUrl = "", { freeMode = false, rails 
         debitedOnlyOnFinal200: true,
         holdReleasedOtherwise: true,
         refundOnRequest: served
-          ? { method: "POST", url: `${baseUrl}/api/credits/refund`, auth: "Authorization: Bearer a402_<key>", returns: "the whole unspent balance to the card that bought the key; the key is disabled" }
+          ? { method: "POST", url: `${baseUrl}/api/credits/refund`, auth: "Authorization: Bearer a402_<key>", returns: "the unspent balance to the payment method that bought the key; the key is disabled", promotionCode: PROMO_REFUND_SENTENCE }
           : null,
         ...(served ? {} : { note: "Credits are not on sale, so the refund-on-request route is not served; a key already issued is still debited only on a final 200." }),
       },

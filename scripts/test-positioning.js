@@ -12,9 +12,9 @@ import { fileURLToPath } from "node:url";
 import { LEAD_SENTENCE, CATEGORY_LINE, SUPPORT_LINE, leadSentence, categoryLine } from "../src/positioning.js";
 import { receiptsServed } from "../src/receipt-signing.js";
 import { ledgerHomePage } from "../src/ledger-home.js";
-import { llmsTxt } from "../src/seo.js";
+import { llmsTxt, llmsFullTxt } from "../src/seo.js";
 import { mppMethodsSummary } from "../src/mpp-offers.js";
-import { MCP_SERVER_DESCRIPTION as HOSTED_DESC, mcpInitializeInstructions as hostedInstructions, mcpServerDescription } from "../src/mcp-flagship.js";
+import { MCP_SERVER_DESCRIPTION as HOSTED_DESC, mcpInitializeInstructions as hostedInstructions, mcpServerDescription, mcpShortDescription } from "../src/mcp-flagship.js";
 import { MCP_SERVER_DESCRIPTION as STDIO_DESC, mcpInitializeInstructions as stdioInstructions } from "../mcp/output-schemas.js";
 import { pageText, stripInlineTags } from "./lib/html-text.js";
 import { serverSource } from "./lib/server-source.js";
@@ -49,65 +49,77 @@ ok(receiptsServed() === false, "control: this offline process loads no signing k
 ok(/^[A-Z][^.]*\.$/.test(CATEGORY_LINE) && !/Agentic Finance|AIFI/.test(CATEGORY_LINE), "the category line is one plain sentence, not the category acronym");
 ok(/\bx402 and MPP\b/.test(CATEGORY_LINE) && categoryLine({ mpp: false }) === "Payments and trust for AI agents, over x402." , "the category line names the wires (x402, and MPP only while it is offered)");
 
-// --- home page: h1 is the category line, the lede is the sentence ----------------
+// --- home page: the h1 and lede are the owner's three-sentence lead -------------------
+// (src/positioning.js LEAD_SENTENCES): the h1 is the first sentence's opening,
+// the lede its actions and the fresh-read sentence, and the supporting line the
+// pay sentence, card only while credits are on sale, then the catalog's size.
 {
-  const html = ledgerHomePage("https://agent402.tools", {}, {}, {}, []);
+  const { LEAD_H1, LEAD_ACTIONS_LINE, LEAD_FRESH, LEAD_TITLE, payLine } = await import("../src/positioning.js");
+  const html = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { credits: false });
   const h1 = (html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1] || "";
-  ok(pageText(h1).trim() === CATEGORY_LINE, `home h1 is the category line (got "${pageText(h1).trim()}")`);
-  const noMpp = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { mpp: false });
-  const h1NoMpp = pageText((noMpp.match(/<h1[^>]*>([\s\S]*?)<\/h1>/) || [])[1] || "").trim();
-  ok(h1NoMpp === categoryLine({ mpp: false }) && !/MPP/.test(h1NoMpp), `with MPP off the home h1 offers x402 alone ("${h1NoMpp}")`);
-  const lede = (html.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "";
-  ok(pageText(stripInlineTags(lede)).trim() === leadSentence({ receipts: false }), "home hero lede is the lead sentence, word for word (no signing key: no receipt clause)");
-  const signed = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { receipts: true });
-  const signedLede = pageText(stripInlineTags((signed.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).trim();
-  ok(signedLede === LEAD_SENTENCE, `with receipts signed the home lede is the full approved line ("${signedLede}")`);
-  ok(/signed receipts on successful direct calls/.test((signed.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "") && !/signed receipt/.test((html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || ""), "the home meta description names the signed receipt only while receipts are signed");
-  const support = pageText(stripInlineTags((html.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || ""));
-  ok(support.includes(SUPPORT_LINE.replace(/\.$/, "")) && html.indexOf('class="hm-support"') > html.indexOf('class="hm-lede"'), "the catalog's size is a supporting line under the lede");
+  ok(pageText(h1).trim() === LEAD_H1, `home h1 is the lead's opening (got "${pageText(h1).trim()}")`);
+  const lede = pageText(stripInlineTags((html.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).replace(/\s+/g, " ").trim();
+  ok(lede === `${LEAD_ACTIONS_LINE} ${LEAD_FRESH}`, `home hero lede is the rest of the lead, word for word ("${lede}")`);
+  const support = pageText(stripInlineTags((html.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).replace(/\s+/g, " ").trim();
+  ok(support === `${payLine({ cards: false, mpp: true })} ${SUPPORT_LINE}` && html.indexOf('class="hm-support"') > html.indexOf('class="hm-lede"'), `credits off: the pay sentence names the wallet alone, then the catalog's size ("${support}")`);
+  const card = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { credits: true, connector: false });
+  const cardSupport = pageText(stripInlineTags((card.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).replace(/\s+/g, " ").trim();
+  ok(cardSupport === `${payLine({ cards: true, mpp: true })} ${SUPPORT_LINE}`, `credits on sale: the approved pay sentence ("${cardSupport}")`);
+  const noMpp = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { mpp: false, credits: false });
+  const noMppSupport = pageText(stripInlineTags((noMpp.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).trim();
+  ok(!/MPP/.test(noMppSupport) && /href="\/what-is-x402"/.test((noMpp.match(/<p class="hm-support"[^>]*>[\s\S]*?<\/p>/) || [""])[0]), `with MPP off the pay sentence offers x402 alone, linked ("${noMppSupport}")`);
   ok(!/\d+\+? (ready )?tools/.test(pageText(h1)) && !/\d+\+? (ready )?tools/.test((html.match(/<title>([^<]*)<\/title>/) || [])[1] || ""), "neither the h1 nor the title leads with a tool count");
+  ok(((html.match(/<title>([^<]*)<\/title>/) || [])[1] || "") === LEAD_TITLE, "the home title is the lead's");
   ok((html.match(/<h1\b/g) || []).length === 1, "the home page has one h1");
-  // The wires follow the MPP switch the "/" route passes.
-  const off = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { mpp: false });
-  const offLede = pageText(stripInlineTags((off.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).trim();
-  ok(offLede === leadSentence({ mpp: false, receipts: false }) && !/MPP/.test(offLede), `with MPP off the home lede offers x402 alone ("${offLede}")`);
-  ok(/href="\/what-is-x402"/.test((off.match(/<p class="hm-lede"[^>]*>[\s\S]*?<\/p>/) || [""])[0]), "with MPP off the x402 wire name stays linked");
   ok(/ledgerHomePage\([^;]*mpp: mppMethodsSummary\(\)\.enabled \}\)/.test(serverSource()), "the \"/\" route passes the MPP switch to the hero");
-  ok(/export function ledgerHomePage\([^\n]*\{[^\n]*\breceipts = receiptsServed\(\)(?:,[^\n]*)? \} = \{\}\) \{/.test(read("src/ledger-home.js")), "the hero's receipt clause defaults to the served switch (receiptsServed)");
+  ok(/export function ledgerHomePage\([^\n]*\{[^\n]*\bcredits = creditsSalesEnabled\(\), connector = creditsConnectorOn\(\)(?:,[^\n]*)? \} = \{\}\) \{/.test(read("src/ledger-home.js")), "the hero's card wording defaults to the switches that sell it (creditsSalesEnabled, creditsConnectorOn)");
 }
 
 // --- machine surfaces ----------------------------------------------------------------
 {
+  // The short index opens with the front door's lead (src/front-door-copy.js);
+  // /llms-full.txt's summary keeps the lead sentence right after it.
+  const { frontDoorLead } = await import("../src/front-door-copy.js");
   const llms = llmsTxt("https://example.test", {});
   const summary = (llms.match(/^> (.*)$/m) || [])[1] || "";
-  ok(summary.startsWith(leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })), "/llms.txt's summary line opens with the lead sentence (wires and receipts from their switches)");
+  ok(summary.startsWith(frontDoorLead({ mpp: mppMethodsSummary().enabled })), "/llms.txt's summary line opens with the front door's lead (wires from their switch)");
   ok(summary.includes(SUPPORT_LINE), "/llms.txt's summary carries the supporting line");
+  const full = (llmsFullTxt("https://example.test", {}).match(/^> (.*)$/m) || [])[1] || "";
+  ok(full.startsWith(frontDoorLead({ mpp: mppMethodsSummary().enabled })) && full.includes(` ${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })} ${SUPPORT_LINE}`), "/llms-full.txt's summary carries the front door's lead, then the lead sentence (wires and receipts from their switches) and the supporting line");
 }
-ok(HOSTED_DESC.startsWith(`${LEAD_SENTENCE} ${SUPPORT_LINE}`) && STDIO_DESC.startsWith(`${LEAD_SENTENCE} ${SUPPORT_LINE}`), "MCP serverInfo description (hosted and stdio) opens with the lead sentence, then the supporting line");
+// The MCP copies open with the front door's lead (src/front-door-copy.js; the
+// published copies name the card), then the lead sentence and the supporting line.
+const { frontDoorLead: FDL } = await import("../src/front-door-copy.js");
+const OPEN = `${FDL({ card: true })} ${LEAD_SENTENCE} ${SUPPORT_LINE}`;
+ok(HOSTED_DESC.startsWith(OPEN) && STDIO_DESC.startsWith(OPEN), "MCP serverInfo description (hosted and stdio) opens with the front door's lead, then the lead sentence and the supporting line");
 for (const [name, fn] of [["hosted", hostedInstructions], ["stdio", stdioInstructions]]) {
-  ok(fn("https://example.test").split("\n")[0].startsWith(LEAD_SENTENCE), `MCP initialize instructions (${name}) open with the lead sentence`);
+  ok(fn("https://example.test").split("\n")[0].startsWith(OPEN), `MCP initialize instructions (${name}) open with the front door's lead, then the lead sentence`);
+}
+for (const card of [true, false]) {
+  const d = mcpServerDescription({ card }), first = hostedInstructions("https://example.test", { card }).split("\n")[0];
+  ok(d.startsWith(FDL({ card })) && first.startsWith(FDL({ card })) && /by card/.test(d + first) === card, `hosted description and instructions name the card only with card ${card ? "on" : "off"} (the credits switch on the hosted connector)`);
 }
 // The hosted connector's copies follow the MPP switch; the published (stdio)
 // copies keep both wires.
 for (const mpp of [true, false]) {
   for (const receipts of [true, false]) {
     const d = mcpServerDescription({ mpp, receipts });
-    ok(d.startsWith(leadSentence({ mpp, receipts })) && (mpp ? /x402 and MPP/.test(d) : !/MPP/.test(d)) && /signed receipt/.test(d) === receipts, `hosted serverInfo description with MPP ${mpp ? "on" : "off"}, receipts ${receipts ? "on" : "off"}: ${mpp ? "both wires" : "x402 alone"}, receipt clause ${receipts ? "present" : "absent"}`);
+    ok(d.startsWith(`${FDL({ card: true, mpp })} ${leadSentence({ mpp, receipts })}`) && (mpp ? /x402 and MPP/.test(d) : !/MPP/.test(d)) && /signed receipt/.test(d) === receipts, `hosted serverInfo description with MPP ${mpp ? "on" : "off"}, receipts ${receipts ? "on" : "off"}: ${mpp ? "both wires" : "x402 alone"}, receipt clause ${receipts ? "present" : "absent"}`);
     const first = hostedInstructions("https://example.test", { mppOffered: mpp, receipts }).split("\n")[0];
-    ok(first.startsWith(leadSentence({ mpp, receipts })) && (mpp || !/MPP/.test(first)) && /signed receipt/.test(first) === receipts, `hosted initialize instructions with MPP ${mpp ? "on" : "off"}, receipts ${receipts ? "on" : "off"} open with that lead sentence`);
+    ok(first.startsWith(`${FDL({ card: true, mpp })} ${leadSentence({ mpp, receipts })}`) && (mpp || !/MPP/.test(first)) && /signed receipt/.test(first) === receipts, `hosted initialize instructions with MPP ${mpp ? "on" : "off"}, receipts ${receipts ? "on" : "off"} open with that lead sentence`);
   }
 }
 ok(mcpServerDescription() === HOSTED_DESC && HOSTED_DESC === STDIO_DESC, "the default description is the published one, identical to the stdio package's");
 {
   const src = read("src/mcp-http.js");
-  ok(/description: (?:plainText\()?mcpServerDescription\(\{ mpp: payWires \? Boolean\(payWires\.mpp\) : mppMethodsSummary\(\)\.enabled, receipts: receiptsServed\(\), stock: stockQuoteEnabled\(\) \}\)/.test(src), "the hosted connector's description reads the mount's pay wires (the MPP switch without them) and the receipt switch");
+  ok(/description: (?:plainText\()?mcpServerDescription\(\{ mpp: payWires \? Boolean\(payWires\.mpp\) : mppMethodsSummary\(\)\.enabled, receipts: receiptsServed\(\), stock: stockQuoteEnabled\(\), card: creditsSalesEnabled\(\) \}\)/.test(src), "the hosted connector's description reads the mount's pay wires (the MPP switch without them), the receipt switch and the credits switch");
   // The initialize lead names MPP from the mount's own pay wires (the boot's
   // account, src/connector-pay.js), and from the MPP switch on a mount given none.
   ok(/mppOffered: payWires \? Boolean\(payWires\.mpp\) : mppMethodsSummary\(\)\.enabled, receipts: receiptsServed\(\) \}/.test(src), "the hosted connector's initialize lead reads the mount's pay wires (the MPP switch without them) and the receipt switch");
   ok(/import \{ leadSentence, SUPPORT_LINE \} from "\.\/positioning\.js";/.test(src) && /positioning: `\$\{leadSentence\(\{ mpp: mppMethodsSummary\(\)\.enabled, receipts: receiptsServed\(\) \}\)\} \$\{SUPPORT_LINE\} /.test(src), "hosted server.describe positioning opens with the lead sentence for the MPP and receipt switches, then the supporting line, read from the module");
   const stdio = read("mcp/index.js");
   const lines = stdio.match(/positioning: `[^`]*`/g) || [];
-  ok(lines.length >= 2 && lines.every((l) => l.startsWith(`positioning: \`${LEAD_SENTENCE} ${SUPPORT_LINE} `)), `stdio server.describe positioning (both aliases) opens with the lead sentence and the supporting line (${lines.length} payloads)`);
+  ok(lines.length >= 2 && lines.every((l) => l.startsWith(`positioning: \`${OPEN} `)), `stdio server.describe positioning (both aliases) opens with the front door's lead, the lead sentence and the supporting line (${lines.length} payloads)`);
 }
 
 // --- READMEs and package descriptions ------------------------------------------------
@@ -116,10 +128,26 @@ for (const p of ["README.md", "mcp/README.md", "client/README.md", "tollbooth/RE
   ok(top.includes(LEAD_SENTENCE), `${p} carries the lead sentence near the top`);
   ok(!/catalog of 500\+/.test(top) && /500\+ ready tools/.test(top) && top.indexOf("500+ ready tools") > top.indexOf(LEAD_SENTENCE), `${p}: the catalog's size follows the lead sentence as a supporting line`);
 }
+// The front door's lead (src/front-door-copy.js) opens the first screen of the
+// README, the wiki home and the buyer package READMEs, word for word, ahead of
+// the lead sentence. A markdown file cannot read the credits switch: its pay
+// sentence names the card, which an MPP card payment and the card reports
+// offer whatever that switch says.
+{
+  const { frontDoorLead } = await import("../src/front-door-copy.js");
+  const want = frontDoorLead({ card: true, mpp: true });
+  for (const p of ["README.md", "wiki/Home.md", "mcp/README.md", "client/README.md"]) {
+    const top = mdText(read(p).slice(0, 3000));
+    ok(top.includes(want) && top.indexOf(want) < top.indexOf(LEAD_SENTENCE), `${p} opens with the front door's lead, ahead of the lead sentence`);
+  }
+}
 ok(!/\d/.test(read("README.md").split("\n")[0].replace(/Agent402/g, "")), "the README H1 names no count");
 for (const p of ["package.json", "mcp/package.json"]) {
   const d = JSON.parse(read(p)).description || "";
-  ok(d.includes(LEAD_SENTENCE) && d.indexOf(LEAD_SENTENCE) < 40, `${p} description leads with the lead sentence`);
+  // agent402-mcp's npm description opens with the front door's lead in short
+  // form (npm cuts at 255 characters), then the lead sentence.
+  const short = p === "mcp/package.json" ? "Agentic Finance MCP server: your AI acts on live pages, market data, barcodes, images and voice, paid per call by card or over x402 and MPP. " : "";
+  ok(d.includes(LEAD_SENTENCE) && d.startsWith(short) && d.indexOf(LEAD_SENTENCE) < short.length + 40, `${p} description leads with ${short ? "the front door's short lead, then " : ""}the lead sentence`);
 }
 
 // The changelog says where the sentence is: the package READMEs in this
@@ -133,7 +161,7 @@ for (const file of ["CHANGELOG.md", "src/changelog.js"]) {
 // The registry entry and package descriptions lead with the layer, not the count.
 {
   const reg = JSON.parse(read("mcp/server.json")).description;
-  ok(/^Payment and trust layer for agentic commerce/.test(reg) && reg.length <= 100 && !/\d+\+? (agent |ready )?tools/.test(reg), `mcp/server.json description leads with the layer, no tool count, 100 characters at most (${reg.length})`);
+  ok(reg === mcpShortDescription() && /^Agentic Finance: your AI acts on live pages/.test(reg) && reg.length <= 100 && !/\d+\+? (agent |ready )?tools/.test(reg), `mcp/server.json description is the front door's short lead, no tool count, 100 characters at most (${reg.length})`);
 }
 
 // /company names the product it operates in its title and h1, and the wires in its description.

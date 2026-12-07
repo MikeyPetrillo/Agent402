@@ -89,6 +89,7 @@ import { ALGORAND_MAINNET_CAIP2, canonicalAvmNetwork } from "../src/avm-network.
 import { withoutUrls, rpc as verifyRpc, evmTransferredInReceipt } from "../src/payment-verify.js";
 import { installPublicLog, isPublicLog } from "./lib/public-log.js";
 import { listedForReport } from "../src/refund-dormancy.js";
+import { isLargeCrawlUnreadRefund, CRAWL_LARGE_MAX_QUOTE_USD, LARGE_CRAWL_UNREAD, crawlRemainderBaseOf, crawlProofBaseOf } from "../src/tools/crawl-large-price.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
 
@@ -146,6 +147,37 @@ const MAX_PER_PAYER = capUsd(process.env.REFUND_MAX_PER_PAYER_USD, "0.5", "REFUN
 // silently is exactly what this pipeline exists to prevent. Set it only when
 // gas genuinely outweighs the debt, and the held rows say so out loud.
 const MIN_REFUND = capUsd(process.env.REFUND_MIN_USD, "0", "REFUND_MIN_USD");
+// PER-CLASS CAPS (owner decision 2026-12-05). A narrow named list: a row of a
+// listed class meets its own per-refund cap instead of MAX_EACH, and one such
+// row per payer per run may pass the per-payer cap up to its own amount (the
+// per-payer allowance for that row is the larger of MAX_PER_PAYER and the row);
+// a second row of the class for the same payer waits for the next run. The
+// run total (MAX_TOTAL) binds every row. Every other row is capped exactly as
+// before.
+//   site-crawl-large-unread: the pages an exact payment paid for that the large
+//   crawl never requested, at most the crawl's largest quote (its page cap times
+//   its page price, read from the tool's own module).
+export const CLASS_CAPS = Object.freeze([
+  Object.freeze({ name: LARGE_CRAWL_UNREAD, matches: isLargeCrawlUnreadRefund, maxEachUsd: CRAWL_LARGE_MAX_QUOTE_USD, onePerPayerPerRun: true }),
+]);
+// A crawl remainder row (`<tx>#undelivered`) is the rest of a debt whose base
+// row (keyed on the settlement itself) was already paid out: it is paid only
+// once that base row reads paid (baseStatus, from refunds.json), and is held by
+// name otherwise, so the two are never paid in the wrong order or twice.
+export const CRAWL_REMAINDER_BASE_HOLD = "crawl remainder: its settlement's first refund is not paid yet - repaid once it is";
+/** The transaction a row's on-chain proof reads: a crawl remainder or
+ *  unread-pages row (`<tx>#undelivered`, `<tx>#unread`) proves the settlement
+ *  it names; every other row its own evidence. An unread-pages row is its own
+ *  debt beside the settlement's whole-charge row (which the ledger books less
+ *  it), so it waits on no other row. */
+export const proofTxOf = (row) => crawlProofBaseOf(row) ?? row?.evidence;
+// The key one payment's refund is planned under: an EVM hash in any spelling,
+// and a crawl remainder or unread-pages row under its settlement's key plus the suffix.
+const planKeyOf = (row) => {
+  const base = crawlProofBaseOf(row);
+  return base ? `${evmEvidenceKey(base) || base}${String(row.evidence).slice(base.length)}` : evmEvidenceKey(row.evidence);
+};
+export const ONE_CLASS_ROW_PER_PAYER_HOLD = "one refund of this class per wallet a run - repaid on the next run";
 const ONLY_CHAIN = (process.env.REFUND_ONLY_CHAIN || "").trim(); // optional CAIP-2 filter
 // When this process started: the time budget below is counted from here.
 const STARTED_AT = Date.now();
@@ -357,6 +389,7 @@ export function planRefunds(rawRows, {
   lightningClaimed = null,   // Set of payment hashes a buyer has claimed (null: not read, every Lightning row is planned)
   lightningHeld = null,      // Set of payment hashes the server holds (a proof the region check refused): never planned
   now = Date.now(),          // the unclaimed-property hold reads the last cutoff at this time
+  classCaps = CLASS_CAPS,    // the per-class caps above
 } = {}) {
   // Normalized ONCE at intake so familyOf, the accepts lookup and the row the
   // sender receives all agree on the CAIP-2 form.
@@ -368,6 +401,7 @@ export function planRefunds(rawRows, {
   const hold = (reason, row) => { (held[reason] ||= []).push(row); };
   let total = 0;
   const perPayer = new Map();   // payer -> usd already planned this run
+  const classRowFor = new Set(); // "<class>|<payer>" with a row of a one-per-payer class planned this run
   // ONE REFUND A PAYMENT. Owed rows whose evidence is one EVM hash in two
   // spellings (written before the ledger keyed such hashes in lowercase) are
   // one payment: the earliest row (lowest id, else first listed) is planned,
@@ -375,17 +409,18 @@ export function planRefunds(rawRows, {
   const firstOfKey = new Map(); // lowercased EVM key -> the row planned for it
   for (const row of rows) {
     if (row.status && row.status !== "owed") continue;
-    const key = evmEvidenceKey(row.evidence);
+    const key = planKeyOf(row);
     if (!key) continue;
     const have = firstOfKey.get(key);
     if (!have || (Number.isFinite(Number(row.id)) && Number.isFinite(Number(have.id)) && Number(row.id) < Number(have.id))) firstOfKey.set(key, row);
   }
   for (const row of rows) {
     if (row.status && row.status !== "owed") continue;
-    const evmKey = evmEvidenceKey(row.evidence);
+    const evmKey = planKeyOf(row);
     if (evmKey && firstOfKey.get(evmKey) !== row) { hold(DUPLICATE_EVIDENCE_HOLD, row); continue; }
     if (onlyChain && row.network !== onlyChain) { hold("filtered by chain", row); continue; }
     if (onlyRows && !rowFilterMatches(onlyRows, row)) { hold("filtered by row", row); continue; }
+    if (crawlRemainderBaseOf(row) && row.baseStatus !== "paid") { hold(CRAWL_REMAINDER_BASE_HOLD, row); continue; }
     if (row.synthetic && !includeSynthetic) { hold("synthetic (our own canary - opt in to refund it)", row); continue; }
     // A debt the unclaimed-property report for the last June 30 cutoff lists
     // (src/refund-dormancy.js listedForReport): from July 1 it is reported and
@@ -416,7 +451,9 @@ export function planRefunds(rawRows, {
     if (lightningRow && lightningClaimed && !lightningClaimed.has(String(row.evidence || "").toLowerCase())) { hold(LIGHTNING_UNCLAIMED_HOLD, row); continue; }
     const usd = Number(row.priceUsd) || 0;
     if (usd <= 0) { hold("zero amount - void with a note", row); continue; }
-    if (!(usd <= maxEachUsd)) { hold(`over per-refund cap $${maxEachUsd}`, row); continue; }
+    const cls = classCaps.find((c) => c.matches(row)) || null;
+    const eachCap = cls ? cls.maxEachUsd : maxEachUsd;
+    if (!(usd <= eachCap)) { hold(`over per-refund cap $${eachCap}`, row); continue; }
     const family = familyOf(row.network);
     if (family === "unknown") { hold(`unsupported network ${row.network}`, row); continue; }
     // A Circle Gateway batched debt is proven by Gateway's transfer record,
@@ -436,9 +473,13 @@ export function planRefunds(rawRows, {
     // burner one sponsored call at a time.
     const payerKey = row.payer || `lightning:${row.evidence}`;
     const already = perPayer.get(payerKey) || 0;
-    if (!(already + usd <= maxPerPayerUsd)) { hold(`per-payer cap $${maxPerPayerUsd} reached for this wallet - review before repaying more`, row); continue; }
+    const classKey = cls?.onePerPayerPerRun ? `${cls.name}|${payerKey}` : null;
+    if (classKey && classRowFor.has(classKey)) { hold(ONE_CLASS_ROW_PER_PAYER_HOLD, row); continue; }
+    const payerCap = classKey ? Math.max(maxPerPayerUsd, usd) : maxPerPayerUsd;
+    if (!(already + usd <= payerCap)) { hold(`per-payer cap $${payerCap} reached for this wallet - review before repaying more`, row); continue; }
     if (!(total + usd <= maxTotalUsd)) { hold(`deferred - run total would exceed $${maxTotalUsd}`, row); continue; }
     perPayer.set(payerKey, already + usd);
+    if (classKey) classRowFor.add(classKey);
     total += usd;
     send.push(row);
   }
@@ -543,7 +584,7 @@ export function ourPayToSet(accepts, env = process.env) {
 // when the row holds a real transaction hash (public on chain already).
 export function refundMemo(row) {
   // A per-payment key (`<tx>#<authorization nonce>`) names its transaction.
-  const ev = String(row?.evidence || "").trim().replace(/^(0x[0-9a-fA-F]{64})#0x[0-9a-fA-F]{64}$/, "$1");
+  const ev = String(row?.evidence || "").trim().replace(/^(0x[0-9a-fA-F]{64})#(?:0x[0-9a-fA-F]{64}|unread|undelivered)$/, "$1");
   return /^0x[0-9a-fA-F]{64}$/.test(ev) ? `agent402 refund for ${ev}` : "agent402 refund";
 }
 export function refundMemoHex(row) {
@@ -1258,7 +1299,7 @@ async function main() {
       verifyInbound: async (row) => {
         const inbound = (over = {}) => verifyInboundPayment({
         network: row.network, payer: row.payer, amountUsd: row.priceUsd,
-        tx: row.evidence, createdAt: row.createdAt,
+        tx: proofTxOf(row), createdAt: row.createdAt,
         // gateway-batched rows are proven by Gateway's transfer record.
         wire: row.wire,
         acceptsFor: (n) => accepts[n],

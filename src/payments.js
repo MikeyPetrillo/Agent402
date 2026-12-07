@@ -1,3 +1,4 @@
+import { withoutReadTimeOutput } from "./read-time.js";
 import { usdToBaseUnits } from "./base-units.js";
 import { stashVerifiedPayment, verifiedPaymentOf } from "./verified-payment.js";
 import { defaultSolanaRpcs } from "./rpc-terms.js";
@@ -73,8 +74,8 @@ import { createRobinhoodOrder, stateDbOrderStore, withRobinhoodGasOrder, ownFirs
 import { toolFailureMonitor, setDemotedReader } from "./tool-failure-monitor.js";
 import { isPaymentVerdictReason, isUsedAuthorizationReason } from "./settle-verdict.js";
 import { setPublicIndexBootFacilitator, setPublicIndexOfferedChains, publicIndexUnofferedWarnings } from "./facilitator-public-index.js";
-import { isGatewayBatchedPayment } from "./gateway-wire.js";
-import { GatewayNanopaymentsClient, createGatewayPendingBook, gatewayAcceptFields, gatewayNanopaymentNetworks, gatewayNanopaymentsEnabled, gatewayPendingFile, installGatewayRouting, setGatewayOffer, startGatewayBalanceWatch, startGatewayPendingResolver, byTransferIdAnyCase, gatewayTransferId, GATEWAY_DOMAINS } from "./gateway-nanopayments.js";
+import { isGatewayBatchedPayment, GATEWAY_KIND_NAME } from "./gateway-wire.js";
+import { GatewayNanopaymentsClient, createGatewayPendingBook, gatewayAcceptFields, gatewayKindAssetMatches, gatewayAcceptJsonBytes, GATEWAY_BUDGET_FREE_CAIP2, GATEWAY_EXTRA_RESERVE_BYTES, gatewayNanopaymentNetworks, gatewayNanopaymentsEnabled, gatewayPendingFile, installGatewayRouting, setGatewayOffer, startGatewayBalanceWatch, startGatewayPendingResolver, byTransferIdAnyCase, gatewayTransferId, GATEWAY_DOMAINS } from "./gateway-nanopayments.js";
 import { existsSync } from "node:fs";
 import { refusingHook, passingHook, HOOK_NAMES, ARC_CONTRACT_WALLET_CHECK_FAILED, WALLET_CHECK_FAILED } from "./x402-hook-guard.js";
 import { verifyFailureLine, payerNamedBy } from "./verify-failure-log.js";
@@ -1220,6 +1221,15 @@ export function fitChallenge(slim, description, declare, max = CHALLENGE_VARIABL
     if (fit >= tail.length + 1 + ATTRIBUTION_MIN_LEAD) { d = bazaarCapDescription(d, fit); trimmed.push("description-lead"); }
   }
   toPointer();
+  // The input cuts above were made to room the sample output held. Once it is
+  // the pointer that room is back, so the listing is fitted again from the
+  // route's full input and description with the pointer in place: the input
+  // gives way only as far as the pointer still needs (as for a sample that
+  // was over the size cap from the start), never further.
+  if (trimmed.includes("output-example") && slim?.output && !isExamplePointer(slim.output.example)) {
+    const again = fitChallenge({ ...slim, output: b.output }, description, declare, max, { keepListing, descriptionFirst });
+    return { ...again, trimmed: [...again.trimmed, "output-example"] };
+  }
   // The cuts above are made before the sample output gives way, and the fixed
   // cut to CHALLENGE_SHORT_DESCRIPTION_MAX can take far more than the overage:
   // a cut description takes back, from its full text, all the room the
@@ -1537,6 +1547,9 @@ export function bazaarTagsFor(item) {
  *  /api/find) is untouched. scripts/test-bazaar-descriptions.js pins every
  *  key to a real slug and the cap. */
 export const BAZAAR_DESCRIPTIONS = Object.freeze({
+  // Short so the 402 keeps the sample output (with its unavailable list) and the
+  // input field descriptions inside the byte budget.
+  "github-repo": "A GitHub repo's default branch, last commit, license, keywords and version (Software Heritage). Use it to vet a dependency.",
   // The catalog text's lead is cut to fit the four-source data credit, which
   // left the listing without the score and the ranking it sells.
   "weather-risk-brief": `Ranked 7-day weather risk for up to 50 sites in one call: each site gets a 0-100 risk score from frost, heat, gust, heavy rain, snow and air-quality checks. Use it to triage many sites at once. ${ATTRIBUTIONS["open-meteo-copernicus-geonames"]}`,
@@ -1580,8 +1593,12 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   // and "weather forecast" but none of our routes came back; these carry
   // the words a buyer types. The search copy keeps its "one call returns" lead
   // and stays short enough to ride the 402 header whole (scripts/test-front-door.js).
-  "search": "Web search: one call returns up to 20 ranked live web results as clean JSON (title, URL, snippet, age, publish date) from an independent search index, with an optional freshness filter. Use it as a web search API for AI agents that need current pages on a topic. Results are marked as untrusted external content.",
-  "weather-daily": `Weather forecast API for AI agents: the daily forecast for any place on Earth by coordinates or place name, 7 days by default and up to 16: high and low temperature, precipitation sum and probability, max wind, UV index, sunrise and sunset. Use it to plan a trip, an event or outdoor work. ${ATTRIBUTIONS["open-meteo"]}`,
+  "search": "Web search: one call returns up to 20 ranked web search results as clean JSON (title, URL, snippet, age, publish date) from an independent search index, with an optional freshness filter. Use it as the web search step of an agent that needs current pages on a topic. Results are marked untrusted external content.",
+  "weather-daily": `Weather forecast API for AI agents: the daily weather forecast for any place on Earth by coordinates or place name, 7 days by default and up to 16: high and low temperature, precipitation sum and probability, max wind, UV index, sunrise and sunset. Use it to plan a trip, an event or outdoor work. ${ATTRIBUTIONS["open-meteo"]}`,
+  // The Bazaar search reads the query's words in the listing text: these two
+  // forecast routes lead with "weather forecast" as a buyer types it.
+  "weather-hourly": `Hourly weather forecast API for AI agents: the weather forecast hour by hour for any place on Earth by coordinates or place name, 48 hours by default and up to 168: temperature, precipitation chance and amount, wind, cloud cover, humidity. Use it to time outdoor work, travel or an event. ${ATTRIBUTIONS["open-meteo"]}`,
+  "weather-forecast": "Weather forecast for a US location from the National Weather Service (api.weather.gov, public domain): give latitude and longitude and get the place plus the upcoming forecast periods with temperature, wind and conditions. Use it when an agent needs a US weather forecast by coordinates; US coverage only.",
   "search-lite": "A quick, low-cost web search sample as clean JSON: up to five ranked results with title, URL and snippet from an independent search index. Use it when an agent wants a first look at what a query returns, to check a topic has coverage or to pick one page to read, before paying for a full result page with freshness filtering. Each answer marks its results as untrusted external content.",
   "answer": "One call returns a direct answer to a natural-language question, written by a model from a live web search, with numbered source citations (URL, snippet) and a citation count. Use it when an agent needs a current answer plus the receipts to verify or follow up, instead of searching and reading several pages itself.",
   "search-news": "One call returns up to 50 recent news articles as clean JSON (title, URL, snippet, age, publish date, publisher, breaking flag). Use it for current events and headlines where a general web index lags.",
@@ -2672,9 +2689,16 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     if (wanted.length && gatewayRead) {
       const r = await gatewayRead;
       if (r.supported) {
-        gatewayKinds = new Map([...gatewayClient.kinds()].filter(([c]) => wanted.includes(c)));
-        const unlisted = wanted.filter((c) => !gatewayKinds.has(c));
-        why = unlisted.length ? `Gateway's /supported does not list the batched kind on ${unlisted.join(", ")}` : "";
+        const listed = new Map([...gatewayClient.kinds()].filter(([c]) => wanted.includes(c)));
+        // A kind naming another USDC than our plain accept would be refused at
+        // preflight on every payment: not offered, and read as not advertised.
+        const otherAsset = [...listed].filter(([c, k]) => !gatewayKindAssetMatches(c, k)).map(([c]) => c);
+        gatewayKinds = new Map([...listed].filter(([c]) => !otherAsset.includes(c)));
+        const unlisted = wanted.filter((c) => !listed.has(c));
+        why = [
+          unlisted.length ? `Gateway's /supported does not list the batched kind on ${unlisted.join(", ")}` : "",
+          otherAsset.length ? `Gateway's batched kind names another USDC than our accept on ${otherAsset.join(", ")}` : "",
+        ].filter(Boolean).join("; ");
         word = "not-advertised";
       } else {
         // Only our own reason code is printed (src/gateway-nanopayments.js).
@@ -3183,8 +3207,17 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   const cashcatWithheld = new WeakSet();
   // Routes whose 402 leaves no room for the BNB Chain accept beside their listing.
   const bnbWithheld = new WeakSet();
+  // The Gateway batched networks past the default ones (GATEWAY_BUDGET_FREE_CAIP2)
+  // that fit each route's budget beside its listing. A route with no entry
+  // (not judged) offers none of them: fail closed.
+  const gatewayExtraFit = new WeakMap();
+  const GATEWAY_JUDGING = Symbol("judging");
   const acceptsFor = (item) => {
     let rails = railsNow();
+    if (rails.gatewayKinds instanceof Map && rails.gatewayKinds.size && gatewayExtraFit.get(item) !== GATEWAY_JUDGING && [...rails.gatewayKinds.keys()].some((c) => !GATEWAY_BUDGET_FREE_CAIP2.has(c))) {
+      const fit = gatewayExtraFit.get(item);
+      rails = { ...rails, gatewayKinds: new Map([...rails.gatewayKinds].filter(([c]) => GATEWAY_BUDGET_FREE_CAIP2.has(c) || (fit instanceof Set && fit.has(c)))) };
+    }
     if (batchWithheld.has(item)) { const { batchCaip2: _withheld, ...rest } = rails; rails = rest; }
     if (bnbWithheld.has(item)) rails = { ...rails, evmCaip2: rails.evmCaip2.filter((c) => c !== BNB_CAIP2) };
     if (cashcatWithheld.has(item)) rails = { ...rails, cashcatWithheld: true };
@@ -3252,7 +3285,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         slim.output = { example: binaryOutputExample(item), schema: binaryOutputSchema(item) };
         return boundDiscoveryBlock(slim, BAZAAR_DISCOVERY_MAX_BYTES);
       }
-      // The licence fields every answer of the Open-Meteo tools carries
+      // The license fields every answer of the Open-Meteo tools carries
       // (src/data-attribution.js) are the same on every answer and stay in
       // /openapi.json's example; the 402 sample is read without them, so they
       // never take room from the listing's description or its sample.
@@ -3260,7 +3293,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       // (withoutAnswerOnlyFields).
       const example = withoutAnswerOnlyFields(withoutLicenseFields(slim.output.example));
       const oversized = example !== undefined && JSON.stringify(example).length > 2048;
-      const schema = oversized ? null : boundedResponseSchemaFor(path, example, BAZAAR_SCHEMA_MAX_BYTES, slim.output.optional);
+      // The read-time fields every live answer carries (src/read-time.js) are
+      // listed in /openapi.json and left out here, like the license fields.
+      const schema = oversized ? null : boundedResponseSchemaFor(path, example, BAZAAR_SCHEMA_MAX_BYTES, withoutReadTimeOutput(slim.output.optional));
       slim.output = {
         type: slim.output.type || "json",
         ...(example !== undefined
@@ -3325,6 +3360,24 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         const extra = acceptsFor(item).some(isCashcatOption) ? CASHCAT_ACCEPT_JSON_BYTES : 0;
         const spent = fitted.bytes + extra + (uptoWithheld.has(item) ? 0 : uptoBytes) + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0);
         if (spent + bnbAcceptJsonBytes(bnbToken()) > CHALLENGE_VARIABLE_MAX_BYTES) bnbWithheld.add(item);
+      }
+      // The Gateway batched accepts past the default networks the same way,
+      // after every other accept's room, network by network in offer order:
+      // each one that still fits is offered on this route, the rest are not.
+      if (gatewayKinds.size && [...gatewayKinds.keys()].some((c) => !GATEWAY_BUDGET_FREE_CAIP2.has(c))) {
+        gatewayExtraFit.set(item, GATEWAY_JUDGING);
+        const all = acceptsFor(item);
+        const extras = all.filter((a) => a.extra?.name === GATEWAY_KIND_NAME && !GATEWAY_BUDGET_FREE_CAIP2.has(a.network));
+        let spent = fitted.bytes + (uptoWithheld.has(item) ? 0 : uptoBytes)
+          + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0)
+          + (all.some(isCashcatOption) && !cashcatWithheld.has(item) ? CASHCAT_ACCEPT_JSON_BYTES : 0)
+          + (configuredRails.evm.includes(BNB_CAIP2) && !bnbWithheld.has(item) ? bnbAcceptJsonBytes(bnbToken()) : 0);
+        const fit = new Set();
+        for (const a of extras) {
+          const bytes = gatewayAcceptJsonBytes(gatewayKinds.get(a.network));
+          if (spent + bytes + GATEWAY_EXTRA_RESERVE_BYTES <= CHALLENGE_VARIABLE_MAX_BYTES) { fit.add(a.network); spent += bytes; }
+        }
+        gatewayExtraFit.set(item, fit);
       }
       if (fitted.slim) Object.assign(ext, declareFor(fitted.slim));
       if (ext.bazaar) LISTED_BAZAAR.set(route, ext.bazaar);

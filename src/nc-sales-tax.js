@@ -15,8 +15,10 @@
 // settled, so those routes are taxed, conservatively. A pack itself is not
 // taxed at sale; the tax falls on the call it is spent on.
 //
-// A card-funded sale has a billing address: a credits key keeps the one its
-// pack was bought with, and a per-call card payment carries its own. Prices
+// A card-funded sale has a billing location (the country and ZIP code; the
+// checkout collects no street address, and a US ZIP code places the sale in
+// its state, src/us-zip-state.js): a credits key keeps the one its pack was
+// bought with, and a per-call card payment carries its own. Prices
 // are tax-included and the same everywhere (G.S. 105-164.7(2) allows this
 // when a statement says the price includes the tax; the terms, the checkout
 // and each taxable tool's page say so).
@@ -29,7 +31,9 @@
 // sales ledger's buyer_region, src/buyer-location.js) is US-NC is treated as
 // sourced to North Carolina and its tax is remitted from our net: the
 // report's walletSalesFromNc line. A wallet sale with no proven region stays
-// unsourced and is counted (walletSalesWithoutRegion), never dropped.
+// unsourced and is counted (walletSalesWithoutRegion), never dropped. So is
+// a card-funded US sale whose payment carries no state or ZIP code
+// (usCardFundedSalesWithoutState).
 //
 // The report is built from the sales ledger, which every server shares, so
 // it holds every replica's sales and survives restarts: per calendar month
@@ -38,6 +42,8 @@
 // a tax-included amount is gross x r / (1 + r) at the combined state and
 // county rate r of the buyer's county, applied from the ZIP breakdown when
 // filing.
+
+import { billingStateOf } from "./us-zip-state.js";
 
 // Routes whose answer is a digital audio or audiovisual work, or an edit of
 // the buyer's own image or audio file.
@@ -61,9 +67,9 @@ export const NC_TAXABLE_SLUGS = Object.freeze({
 });
 
 export const ncTaxableKind = (slug) => (Object.hasOwn(NC_TAXABLE_SLUGS, String(slug)) ? NC_TAXABLE_SLUGS[slug] : null);
-/** A billing address in North Carolina. */
+/** A billing location in North Carolina: its state, or, with none given, its US ZIP code's (src/us-zip-state.js). */
 export function isNcBilling(billing) {
-  return !!billing && String(billing.country || "").toUpperCase() === "US" && String(billing.state || "").toUpperCase() === "NC";
+  return !!billing && String(billing.country || "").toUpperCase() === "US" && billingStateOf({ ...billing, country: "US" }) === "NC";
 }
 /** The tax contained in a tax-included amount at the combined rate `rate`. */
 export const taxIncludedPortion = (gross, rate) => (Number(gross) > 0 && rate > 0 ? Number(gross) * rate / (1 + rate) : 0);
@@ -130,7 +136,7 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
     const z = (m.byZip[zip] ||= { grossReceiptsUsd: 0, calls: 0 });
     z.grossReceiptsUsd += gross; z.calls += 1;
   };
-  let unknownAddress = 0, walletWithoutRegion = 0, keyedFromHistory = 0;
+  let unknownAddress = 0, walletWithoutRegion = 0, keyedFromHistory = 0, usWithoutState = 0;
   const walletNc = {};
   // Credits sales that name no key (booked before the ledger kept it, with
   // no proven link to one): listed by month, since no address can source them.
@@ -166,6 +172,15 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
       continue;
     }
     if (!billing) { unknownAddress++; continue; }
+    // A call paid from credits whose tax was collected at sale is not taxed
+    // again: the row says so (taxStatus "collected", booked per call by the
+    // taxed share of its key, src/credits.js drawTaxed). A row read without a
+    // tax status field falls back to the key's taxAtSale (billingByKeyId).
+    if (source === "credits" && (r.taxStatus === "collected" || (!Object.hasOwn(r, "taxStatus") && billing.taxAtSale === true))) continue;
+    // A US payment with no state and no ZIP code (the checkout collects the
+    // least location; a payment by bank or stablecoin may carry neither)
+    // cannot be sourced: counted, like a wallet sale with no region, never dropped.
+    if (String(billing.country || "").toUpperCase() === "US" && !billingStateOf({ ...billing, country: "US" })) { usWithoutState++; continue; }
     if (!isNcBilling(billing)) continue;
     add(monthOf(r.ts), zip5(billing.postal), Number(r.priceUsd), source);
   }
@@ -176,5 +191,5 @@ export async function ncTaxReport(rows, { billingForKey, billingForPayment }) {
   }
   for (const w of Object.values(walletNc)) w.grossReceiptsUsd = round(w.grossReceiptsUsd);
   for (const k of Object.values(noKey)) k.grossReceiptsUsd = round(k.grossReceiptsUsd);
-  return { months, cardFundedSalesWithoutAddress: unknownAddress, creditsSalesWithoutKey: noKey, creditsSalesKeyedFromHistory: keyedFromHistory, walletSalesFromNc: walletNc, walletSalesWithoutRegion: walletWithoutRegion };
+  return { months, cardFundedSalesWithoutAddress: unknownAddress, creditsSalesWithoutKey: noKey, creditsSalesKeyedFromHistory: keyedFromHistory, walletSalesFromNc: walletNc, walletSalesWithoutRegion: walletWithoutRegion, usCardFundedSalesWithoutState: usWithoutState };
 }

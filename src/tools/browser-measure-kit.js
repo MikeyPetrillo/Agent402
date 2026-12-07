@@ -27,6 +27,7 @@ import { PAGE_IMAGES_TOOL } from "./page-images.js";
 import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { assertPngWithin, compareStills, decodePng, FRAME_DIFF } from "./frame-diff.js";
+import { responseOn } from "../response-events.js";
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -38,7 +39,7 @@ function abortSignalOf(ctx) {
   const res = ctx?.res;
   if (!res || typeof res.on !== "function") return undefined;
   const ac = new AbortController();
-  res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+  responseOn(res, "close", () => { if (!res.writableEnded) ac.abort(); });
   return ac.signal;
 }
 

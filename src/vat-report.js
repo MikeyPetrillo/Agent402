@@ -63,7 +63,7 @@ export function vatReport(rows) {
     const cc = typeof r?.buyerCountry === "string" ? r.buyerCountry.toUpperCase() : "";
     const rate = Object.hasOwn(VAT_STANDARD_RATES, cc) ? VAT_STANDARD_RATES[cc] : null;
     const gross = Number(r?.priceUsd);
-    const kind = r?.rail === "card" ? "card" : r?.rail === "usdc" ? "wallet" : r?.rail === "credits" && r?.taxStatus !== "reverse-charge" ? "credits" : null;
+    const kind = r?.rail === "card" ? "card" : r?.rail === "usdc" ? "wallet" : r?.rail === "credits" && r?.taxStatus !== "reverse-charge" && r?.taxStatus !== "collected" ? "credits" : null;
     if (rate === null || !kind || !(gross > 0)) continue;
     const q = (quarters[quarterOf(r.ts)] ||= { eu: {}, uk: null });
     const blank = () => ({ grossUsd: 0, taxUsd: 0, calls: 0, rate, card: { grossUsd: 0, calls: 0 }, wallet: { grossUsd: 0, calls: 0 }, credits: { grossUsd: 0, calls: 0 } });

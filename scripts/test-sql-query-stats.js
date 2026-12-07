@@ -30,7 +30,7 @@ const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
 process.env.CDP_API_KEY_ID = "organizations/test/apiKeys/test";
 process.env.CDP_API_KEY_SECRET = privateKey.export({ type: "pkcs8", format: "pem" });
 
-const { CDP_TOOLS, SQL_QUERY_BUDGET, QUERY_HEALTH_SQL, _setQueryHealthForTest } = await import("../src/tools/cdp-kit.js");
+const { CDP_TOOLS, SQL_QUERY_BUDGET, QUERY_HEALTH_SQL, _setQueryHealthForTest, ownSqlQuery } = await import("../src/tools/cdp-kit.js");
 const { requestTimingMiddleware, currentRequestScope } = await import("../src/request-timing.js");
 const stats = await import("../src/sql-query-stats.js");
 
@@ -94,6 +94,12 @@ app.post("/api/onchain-sql", async (req, res) => {
   try { res.json(await tool.handler(req.body)); }
   catch (e) { res.status(e.statusCode || 502).json({ error: e.message }); }
 });
+// A public page whose build runs this server's own read (the marketplace
+// page refreshes the economy snapshot inside its own request).
+app.get("/page", async (req, res) => {
+  try { await ownSqlQuery({ sql: "SELECT 1 AS n FROM base.blocks" }); res.json({ ok: true }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
 const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
 const base = `http://127.0.0.1:${server.address().port}`;
 const settle = () => new Promise((res) => setTimeout(res, 20)); // the finish hook runs after the body is sent
@@ -150,10 +156,19 @@ try {
   // A call outside any request (the economy panel's refresh) is not counted.
   answer = ONE; sent = 0;
   await tool.handler({ sql: "SELECT 1 AS n FROM base.blocks" });
+  // This server's own read made inside a request (a page that refreshes the
+  // economy snapshot) is not a buyer's call either: it sends its query and
+  // adds nothing, whatever the page's final status.
+  {
+    answer = ONE; sent = 0;
+    const r = await realFetch(`${base}/page`);
+    await r.text(); await settle();
+    ok(r.status === 200 && sent === 1, `the page's own read sent its query (${r.status}, ${sent})`);
+  }
 
   rep = await stats.sqlQueryStatsReport();
   const t = rep.totals;
-  ok(H(t.outside.charged) === "0/1/0/1" && H(t.outside.free) === "0/1/0/0" && H(t.outside.uncharged) === "1/3/0/1", `outside lane: charged 1 and 3, free 1, uncharged 0, 1 x3 (the hang-up included), 3; the out-of-request call adds nothing (${JSON.stringify(t.outside)})`);
+  ok(H(t.outside.charged) === "0/1/0/1" && H(t.outside.free) === "0/1/0/0" && H(t.outside.uncharged) === "1/3/0/1", `outside lane: charged 1 and 3, free 1, uncharged 0, 1 x3 (the hang-up included), 3; the out-of-request call and the page's own read add nothing (${JSON.stringify(t.outside)})`);
   ok(H(t.synthetic.charged) === "0/1/0/0" && H(t.synthetic.uncharged) === "0/0/0/0", `synthetic lane counted apart (${JSON.stringify(t.synthetic)})`);
   ok(rep.days.length === 1 && rep.days[0].day === today, "counts sit under today's UTC day");
   const sum = rep.summary.outside;

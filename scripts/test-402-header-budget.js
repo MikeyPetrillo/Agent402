@@ -12,8 +12,9 @@
 //
 // This boots THIS tree in paid mode with every rail in RAILS, both Tempo
 // currencies, card, upto, the Circle Gateway option, the builder code, MPP
-// sessions, signed offers and the three Lightning wires (MPP `lightning`,
-// x402 `lnbtc`, L402) on a test wallet, against local stubs, and:
+// sessions, signed offers with their second (ML-DSA-65) signature and the
+// three Lightning wires (MPP `lightning`, x402 `lnbtc`, L402) on a test
+// wallet, against local stubs, and:
 //   - proves each of those offers is really on the 402s it reads (controls);
 //   - reads every catalog route's unpaid 402 over a raw socket and counts the
 //     bytes up to the end of the header block, and fails any route over
@@ -23,7 +24,11 @@
 //     402 through a relay that adds production's bytes, and (the control) fail
 //     to read it once the relay pushes the block past the limit;
 //   - has the hosted connector's loopback read a 402 whose header block is
-//     past Node's limit, which Node's own fetch refuses.
+//     past Node's limit, which Node's own fetch refuses;
+//   - holds the signed offer and its second signature to the body: no 402
+//     header names or carries either (the largest route has about a hundred
+//     bytes of room, and the smallest offer is several hundred; on 2026-12-04
+//     an offer header took production's block to 16.0 KB).
 //
 //   node scripts/test-402-header-budget.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -34,7 +39,7 @@ import { generatePrivateKey } from "viem/accounts";
 import { Challenge } from "mppx";
 import { bootPaidWires } from "./lib/paid-wires-rig.js";
 import { RAILS } from "../src/rails.js";
-import { OFFER_BODY_FIELD } from "../src/offer-signing.js";
+import { OFFER_BODY_FIELD, OFFER_PQ_BODY_FIELD, verifyOffer, verifyOfferPostQuantum } from "../src/offer-signing.js";
 import { createMcpMppLoopback } from "../src/mcp-mpp.js";
 
 // Node's fetch reads at most this many bytes of response headers.
@@ -110,6 +115,7 @@ const rig = await bootPaidWires({ label: "402-header-budget", env: {
   // that sets one cannot narrow the routes measured).
   TEMPO_SESSION_OPERATOR_KEY: generatePrivateKey(), MPP_SESSION_STORE: "memory", MPP_SESSION_SLUGS: "",
   OFFER_SIGNING_KEY: pem(generateKeyPairSync("ed25519").privateKey), OFFER_SIGNING_KEY_ID: "o1-header-budget",
+  OFFER_PQ_SIGNING_KEY: pem(generateKeyPairSync("ml-dsa-65").privateKey), OFFER_PQ_SIGNING_KEY_ID: "opq1-header-budget",
   // The three Lightning wires on a test wallet held in memory; the sweep below
   // asks for one invoice per GET route, so the per-address mint pace is raised.
   MPP_LIGHTNING: "on", X402_LNBTC: "on", L402: "on", LIGHTNING_NETWORK: "mainnet", LIGHTNING_WALLET_MNEMONIC: `test-fake:${randomBytes(6).toString("hex")}`,
@@ -133,7 +139,7 @@ const rawRead = (path, method) => new Promise((resolve, reject) => {
     const [statusLine, ...lines] = head.slice(0, -4).split("\r\n");
     const headers = {};
     for (const l of lines) { const i = l.indexOf(":"); headers[l.slice(0, i).toLowerCase()] = l.slice(i + 1).trim(); }
-    done({ status: Number(statusLine.split(" ")[1]), bytes: end + 4, headers });
+    done({ status: Number(statusLine.split(" ")[1]), bytes: end + 4, headers, head });
   });
   const body = method === "POST" ? "{}" : "";
   s.write(`${method} ${path} HTTP/1.1\r\nHost: ${HOST}:${PORT}\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
@@ -170,7 +176,7 @@ try {
       const e = queue.shift();
       const r = await rawRead(e.path, e.method).catch(() => null);
       if (!r || r.status !== 402 || !r.headers["payment-required"]) continue;
-      const row = { slug: e.slug, path: e.path, method: e.method, bytes: r.bytes, session: false, lightning: 0 };
+      const row = { slug: e.slug, path: e.path, method: e.method, bytes: r.bytes, session: false, lightning: 0, offerHeaders: Object.keys(r.headers).filter((n) => /offer/i.test(n) && n !== "x-payment-offers"), head: r.head };
       rows.push(row);
       let pr = null;
       try { pr = JSON.parse(Buffer.from(r.headers["payment-required"], "base64").toString("utf8")); } catch { /* counted as missing below */ }
@@ -208,8 +214,21 @@ try {
   // all three Lightning wires on it.
   ok(rows.filter((r) => r.session).length > 100, `MPP sessions are offered with no allowlist (${rows.filter((r) => r.session).length} of ${rows.length} routes)`);
   ok(largest.session && largest.lightning >= 3, `the largest 402 (${largest.slug}) carries a session challenge and every Lightning wire (session ${largest.session}, Lightning ${largest.lightning})`);
-  const body = await (await fetch(`${rig.url}${largest.path}`, { method: largest.method, headers: { "content-type": "application/json" }, ...(largest.method === "POST" ? { body: "{}" } : {}) })).json().catch(() => ({}));
-  ok(Boolean(body[OFFER_BODY_FIELD]), "the 402 body carries the signed offer");
+  const bodyRes = await fetch(`${rig.url}${largest.path}`, { method: largest.method, headers: { "content-type": "application/json" }, ...(largest.method === "POST" ? { body: "{}" } : {}) });
+  const largestPr = JSON.parse(Buffer.from(bodyRes.headers.get("payment-required") || "", "base64").toString("utf8") || "null");
+  const body = await bodyRes.json().catch(() => ({}));
+  const keysDoc = await (await fetch(`${rig.url}/.well-known/agent402-offer-jwks.json`)).json().catch(() => ({}));
+  const offerV = verifyOffer(body[OFFER_BODY_FIELD], { keys: keysDoc.keys, paymentRequired: largestPr, method: largest.method });
+  ok(offerV.valid && offerV.record.accepts.length === largestPr?.accepts?.length, `the largest 402's body carries the signed offer over every accept it quotes (${offerV.reason || `${offerV.record.accepts.length} digests`})`);
+  const pqV = verifyOfferPostQuantum(body[OFFER_BODY_FIELD], body[OFFER_PQ_BODY_FIELD], { keys: keysDoc.postQuantum?.keys || [] });
+  ok(pqV.valid, `and its second (ML-DSA-65) signature, which verifies (${pqV.reason || pqV.kid})`);
+  // Body only: no 402 names an offer header, and the largest one's header
+  // block carries neither signature (nor any part of either).
+  const offerHeaderRoutes = rows.filter((r) => r.offerHeaders.length);
+  ok(offerHeaderRoutes.length === 0, `no 402 carries an offer header${offerHeaderRoutes.length ? `: ${offerHeaderRoutes.slice(0, 3).map((r) => `${r.slug} ${r.offerHeaders.join(",")}`).join("; ")}` : ""}`);
+  const sigParts = [body[OFFER_BODY_FIELD], body[OFFER_PQ_BODY_FIELD]].filter((v) => typeof v === "string").flatMap((v) => v.split(".")).filter((p) => p.length > 40);
+  const leaked = rows.filter((r) => sigParts.some((p) => r.head.includes(p)));
+  ok(sigParts.length >= 4 && leaked.length === 0, `no 402 header block carries either signature or its record${leaked.length ? `: ${leaked.slice(0, 3).map((r) => r.slug).join(", ")}` : ""}`);
 
   // The bound, on every route.
   console.log(`   largest 402 header blocks: ${rows.slice(0, 5).map((r) => `${r.slug} ${r.bytes}`).join(", ")}`);

@@ -24,6 +24,7 @@ import { isComputePayable } from "./pow.js";
 import { noSignupSentence } from "./credits-sales.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { firstCallAllowanceConfig, allowanceRouteRefusal } from "./first-call-allowance.js";
+import { linkIdentityPerkEnabled } from "./link-identity.js";
 import { connectorWires, connectorPayText } from "./connector-pay.js";
 import { mppOfferGateSentence } from "./mpp-offer-gate.js";
 
@@ -106,7 +107,7 @@ export function paidWiresPhrase() {
 /** Everything outside the catalog that the rendered copy reads: the memo key. */
 function switchKey() {
   const cfg = firstCallAllowanceConfig();
-  const allowance = cfg.enabled ? `on:${cfg.maxMicro}:${[...cfg.slugs].join(",")}` : "off";
+  const allowance = cfg.enabled ? `on:${cfg.maxMicro}:${[...cfg.slugs].join(",")}:${linkIdentityPerkEnabled() ? "link" : ""}` : "off";
   return `${allowance}|${paidWiresPhrase()}|${mppOfferShortProse()}|${connectorWires().phrase}|${mppOfferGateSentence()}`;
 }
 
@@ -148,7 +149,7 @@ export function frontDoor(catalog, baseUrl, { code = (s) => s, link = (text) => 
     : "read it directly";
   const allowance = firstCallAllowanceOffer(catalog);
   const allowanceClause = allowance
-    ? `; a wallet's first EVM x402 call to ${orList(allowance.tools)} (at or under ${allowance.maxPrice}) is free while the daily allowance lasts`
+    ? `; a wallet's first EVM x402 call to ${orList(allowance.tools)} (at or under ${allowance.maxPrice}) is free while the daily allowance lasts${linkIdentityPerkEnabled() ? `, with a separate per-address count for a call that carries a Link agent attestation token (${code("Authorization: PrivateToken")})` : ""}`
     : "";
   return {
     firstCall: {

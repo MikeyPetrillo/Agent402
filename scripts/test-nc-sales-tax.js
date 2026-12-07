@@ -49,6 +49,23 @@ ok(r.months["2026-11"].byZip["27601"]?.calls === 2 && r.months["2026-11"].byZip[
 ok(r.months["2026-12"].byZip.unknown?.calls === 1, "an NC sale without a ZIP is kept as unknown, not dropped");
 ok(r.cardFundedSalesWithoutAddress === 1, "a card-funded sale with no address on file is counted, not silently dropped");
 ok(!lookups.includes("0xdeadbeef") && lookups.includes("pi_nc"), "wallet payments are not looked up; card payments are");
+// A US payment with no state and no ZIP (a bank or stablecoin payment under
+// the least-location checkout) is counted as unsourced, never dropped.
+{
+  const usOnly = new Map([["k_us", { country: "US", state: null, postal: null }], ["k_de", { country: "DE", state: null, postal: null }], ["k_zip", { country: "US", state: null, postal: "27601" }]]);
+  const rows2 = [
+    { ts: nov, slug: "tts", priceUsd: 0.05, rail: "credits", creditsKey: "k_us" },
+    { ts: nov, slug: "tts", priceUsd: 0.05, rail: "card", tx: "pi_usonly" },
+    { ts: nov, slug: "tts", priceUsd: 0.05, rail: "credits", creditsKey: "k_de" },
+    { ts: nov, slug: "tts", priceUsd: 0.05, rail: "credits", creditsKey: "k_zip" },
+  ];
+  const u = await ncTaxReport(rows2, { billingForKey: (id) => usOnly.get(id) || null, billingForPayment: async () => ({ country: "US", state: null, postal: null }) });
+  ok(u.usCardFundedSalesWithoutState === 2, `US card-funded sales with no state or ZIP are counted as unsourced (${u.usCardFundedSalesWithoutState})`);
+  ok(u.months["2026-11"]?.calls === 1 && u.months["2026-11"].byZip["27601"]?.calls === 1, "control: a US sale with only a ZIP is sourced by it, and a sale billed abroad is neither");
+  ok(r.usCardFundedSalesWithoutState === 0, "control: the main fixture has none");
+  const op = readFileSync(new URL("../src/server/operator-money.js", import.meta.url), "utf8");
+  ok(/usCardFundedSalesWithoutState: report\.usCardFundedSalesWithoutState/.test(op), "the operator report answers the unsourced US count");
+}
 // A credits row as the server records it: rail credits, payer NULL (the
 // payer column holds wallet addresses only), the key in creditsKey.
 {
@@ -142,7 +159,10 @@ for (const slug of Object.keys(NC_TAXABLE_SLUGS)) ok(toolsSrc.includes(`slug: "$
 
 // Checkout collects what the report and the rules need, and adds no tax of its own.
 const credits = src("credits.js");
-ok(/billing_address_collection: "required"/.test(credits) && /tax_id_collection: \{ enabled: true \}/.test(credits), "credits checkout requires a billing address and offers a tax ID field");
+// The least location (country and ZIP code, no street address) is all the
+// report needs: a US ZIP code places a sale in its state (src/us-zip-state.js).
+// "required" was pinned here while the report read the state the buyer typed.
+ok(!/billing_address_collection: "required"/.test(credits) && /billing_address_collection: "auto"/.test(credits) && /tax_id_collection: \{ enabled: true \}/.test(credits), "credits checkout collects the least billing location (never a street address) and offers a tax ID field");
 ok(/key: "terms"[\s\S]{0,200}optional: false/.test(credits) && /key: "use"[\s\S]{0,200}optional: false/.test(credits), "checkout requires the business-use and terms answers");
 ok(!/automatic_tax/.test(credits.slice(credits.indexOf("async function createCheckout"), credits.indexOf("const claimedAnswer"))), "credits checkout adds no Stripe tax on top of a tax-included price");
 ok(/metadata: \{ credits_pack: packKey, terms: creditsTermsVersion\(\)[ ,}]/.test(credits), "checkout records the terms version");

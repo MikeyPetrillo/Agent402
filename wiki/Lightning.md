@@ -20,6 +20,7 @@ Whether a server offers the MPP method is in [`/.well-known/x402`](https://agent
 - Never an identity-bound route (Lightning names no payer, and those routes are keyed on one), a route that buys from an outside seller, a route whose effect outlives the answer, a long-running route or a metered route.
 - x402 `lnbtc` only on a GET with no body: the scheme's `http:1` profile binds the method, the URL (query string included) and the body hash into the invoice, and the 402's `resource.url` is that exact URL. A POST's 402 offers the MPP method and L402.
 - When the server cannot make an invoice in time (its wallet or its BTC/USD rate is unavailable, or the per-minute invoice budget is spent), the 402 goes out without the Lightning option. Every other way to pay on that 402 is unchanged.
+- `GET /api/rails` carries a `lightning` object while any Lightning wire is on: the wires that are on, the floor (`minPriceUsd`), the route kinds it is never offered on and the paid-before-the-run note.
 
 ## One invoice, paid before the run
 

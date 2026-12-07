@@ -9,9 +9,11 @@
 // (what the daily budgets read) or the hard ceilings, and a call to another
 // host inside the same run still is.
 //
-// Part 2, a paid boot against a stub facilitator and a GitHub stub on port 0
-// (scripts/lib/github-stub-preload.js) that records the key and host of every
-// read: the 402 quotes the own-key price with the header and the list price
+// Part 2, a paid boot against a stub facilitator and a stub of the fixture
+// tool's upstream on port 0 (scripts/lib/byok-fixture-stub-preload.js; the
+// fixture tool, src/tools/upstream-key-fixture-kit.js, exists only under the
+// UPSTREAM_KEY_TEST_FIXTURE seam, since no served tool takes a key) that
+// records the key and host of every read: the 402 quotes the own-key price with the header and the list price
 // without it; a payment at the own-key price on a request without the header is
 // answered 402 and the facilitator is never asked; with the header the call
 // is served, the stub receives the buyer's key and never ours (ours is live:
@@ -26,7 +28,7 @@
 //
 // Part 3, the same paid boot with the switch off (the default): a request
 // carrying the header is quoted and charged the list price, the upstream
-// receives the server's own token, no surface mentions the feature (llms.txt,
+// receives the server's own key (the fixture's stand-in), no surface mentions the feature (llms.txt,
 // llms-full.txt, openapi.json, /privacy, /terms, /changelog, the tool page,
 // /api/pricing), an oversized or plain-HTTP header draws no refusal of its
 // own, and the key is in no log, answer or store.
@@ -46,17 +48,18 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const RUN = randomBytes(6).toString("hex");
-const token = (tag) => `ghp_${createHash("sha256").update(`${RUN}:${tag}`).digest("hex").slice(0, 36)}`;
-const BUYER = token("buyer"), REFUSED = token("refused"), OURS = token("ours"), LONG = "ghp_" + "a".repeat(400);
+const token = (tag) => `fxk_${createHash("sha256").update(`${RUN}:${tag}`).digest("hex").slice(0, 36)}`;
+const BUYER = token("buyer"), REFUSED = token("refused"), OURS = token("ours"), LONG = "fxk_" + "a".repeat(400);
 const H = "x-agent402-upstream-key";
 
 process.env.UPSTREAM_KEY = "on"; // Parts 1 and 2; Part 3 boots with it off
+process.env.UPSTREAM_KEY_TEST_FIXTURE = "1"; // the fixture provider and tool (read at import)
 const uk = await import("../src/upstream-key.js");
 
 // ---------------- the switch ----------------
 {
   ok(uk.upstreamKeyEnabled({}) === false && uk.upstreamKeyEnabled({ UPSTREAM_KEY: "" }) === false && uk.upstreamKeyEnabled({ UPSTREAM_KEY: "off" }) === false && uk.upstreamKeyEnabled({ UPSTREAM_KEY: "maybe" }) === false && uk.upstreamKeyEnabled({ UPSTREAM_KEY: "on" }) === true && uk.upstreamKeyEnabled({ UPSTREAM_KEY: "TRUE" }) === true, "switch: off unless UPSTREAM_KEY reads on");
-  const def = { slug: "github-repo", price: "$0.005" };
+  const def = { slug: "key-fixture", price: "$0.005" };
   uk.configureUpstreamKeys({ catalog: { a: def, b: { slug: "cheap", price: "$0.001" } } });
   process.env.UPSTREAM_KEY = "";
   try {
@@ -68,18 +71,31 @@ const uk = await import("../src/upstream-key.js");
     uk.upstreamKeyTransport({ hops: 0 })(req, {}, () => { t = t && true; });
     uk.upstreamKeyBound()(req, {}, () => { b = true; });
     uk.upstreamKeyGate(() => def)(req, {}, () => { g = true; });
-    ok(t && b && g && uk.upstreamKeyFor(req, "github-repo") === null && uk.upstreamKeyQuoteOf(req, def) === null && uk.upstreamKeyPriceUsd(req, def) === 0 && !uk.upstreamKeyApplies(req, def), "off: nothing is kept, no gate refuses, no key is applied and the price is the list price");
+    ok(t && b && g && uk.upstreamKeyFor(req, "key-fixture") === null && uk.upstreamKeyQuoteOf(req, def) === null && uk.upstreamKeyPriceUsd(req, def) === 0 && !uk.upstreamKeyApplies(req, def), "off: nothing is kept, no gate refuses, no key is applied and the price is the list price");
     const long = { headers: { [H]: LONG }, rawHeaders: [], socket: { remoteAddress: "203.0.113.5" } };
     uk.takeUpstreamKey(long);
     let lt = false, lb = false;
     uk.upstreamKeyTransport({ hops: 0 })(long, {}, () => { lt = true; });
     uk.upstreamKeyBound()(long, {}, () => { lb = true; });
     ok(lt && lb, "off: an oversized header over plain HTTP draws no refusal");
-    ok(uk.upstreamKeyOffered(def) === false && uk.upstreamKeyListed(def) === false && uk.upstreamKeySentence("github-repo") === "" && uk.upstreamKeyBrief({ a: def }) === "" && uk.upstreamKeyLine({ a: def }) === "" && uk.upstreamKeyHeaderParams(def).length === 0 && uk.upstreamKeyPrivacyItem({ a: def }) === "" && uk.upstreamKeyTermsItem() === "", "off: no route takes a key and every copy surface is empty");
+    ok(uk.upstreamKeyOffered(def) === false && uk.upstreamKeyListed(def) === false && uk.upstreamKeySentence("key-fixture") === "" && uk.upstreamKeyBrief({ a: def }) === "" && uk.upstreamKeyLine({ a: def }) === "" && uk.upstreamKeyHeaderParams(def).length === 0 && uk.upstreamKeyPrivacyItem({ a: def }) === "" && uk.upstreamKeyTermsItem() === "", "off: no route takes a key and every copy surface is empty");
     ok(uk.withUpstreamKeyDate("x last updated 2026-11-25. y") === "x last updated 2026-11-25. y" && uk.upstreamKeyStatus().enabled === false && uk.upstreamKeyStatus().counts.removedWhileOff === 2, "off: a legal page keeps its own date, and the operator view says off and counts the removals");
   } finally { process.env.UPSTREAM_KEY = "on"; }
-  ok(uk.upstreamKeyOffered(def) && uk.upstreamKeyListed(def) && /Bring your own/.test(uk.upstreamKeySentence("github-repo")) && uk.upstreamKeyTermsItem().includes("you confirm that the key is yours to use") && uk.upstreamKeyStatus().enabled === true, "on: the route takes a key and the copy is written");
+  ok(uk.upstreamKeyOffered(def) && uk.upstreamKeyListed(def) && /Bring your own/.test(uk.upstreamKeySentence("key-fixture")) && uk.upstreamKeyTermsItem().includes("you confirm that the key is yours to use") && uk.upstreamKeyStatus().enabled === true, "on: the route takes a key and the copy is written");
   ok(uk.withUpstreamKeyDate("x last updated 2026-11-25. y", { today: "2026-11-26" }) === `x last updated ${uk.UPSTREAM_KEY_TERMS_DATE}. y` && uk.withUpstreamKeyDate("x last updated 2026-11-25. y", { today: "2026-11-25" }) === "x last updated 2026-11-25. y" && uk.withUpstreamKeyDate("x last updated 2027-01-01. y", { today: "2027-01-02" }) === "x last updated 2027-01-01. y", "on: a legal page prints the later of its own date and the clause's, never a date after today");
+}
+
+// ---------------- switch on, no tool takes a key: /terms says nothing ----------------
+// Outside the fixture seam no served tool takes a key, so with UPSTREAM_KEY=on
+// the /terms item and its date stay off (upstreamKeyAnyTool), as the changelog does.
+{
+  const { execFileSync } = await import("node:child_process");
+  const { childJson } = await import("./lib/child-json.js");
+  const env = { ...process.env, UPSTREAM_KEY: "on" };
+  delete env.UPSTREAM_KEY_TEST_FIXTURE;
+  const src = `const uk = await import(${JSON.stringify(new URL("../src/upstream-key.js", import.meta.url).href)}); console.log(JSON.stringify({ enabled: uk.upstreamKeyEnabled(), any: uk.upstreamKeyAnyTool(), item: uk.upstreamKeyTermsItem(), date: uk.withUpstreamKeyDate("x last updated 2026-11-25. y", { today: "2026-11-27" }) }));`;
+  const r = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env, encoding: "utf8" }));
+  ok(r.enabled === true && r.any === false && r.item === "" && r.date === "x last updated 2026-11-25. y", `switch on, no tool takes a key: no /terms item and the page keeps its own date (${JSON.stringify(r)})`);
 }
 
 // ---------------- the intake's place in the middleware order ----------------
@@ -108,27 +124,27 @@ const uk = await import("../src/upstream-key.js");
   ok(!(H in req.headers) && !req.rawHeaders.some((v) => String(v).includes(BUYER)) && req.rawHeaders.length === 2, "intake: the header leaves req.headers and req.rawHeaders");
 }
 {
-  const catalog = { a: { slug: "github-repo", price: "$0.005" }, b: { slug: "cheap", price: "$0.001" }, c: { slug: "dear", price: "$0.05" }, q: { slug: "quoted", price: "$0.0001", quote: () => 1 } };
+  const catalog = { a: { slug: "key-fixture", price: "$0.005" }, b: { slug: "cheap", price: "$0.001" }, c: { slug: "dear", price: "$0.05" }, q: { slug: "quoted", price: "$0.0001", quote: () => 1 } };
   uk.configureUpstreamKeys({ catalog });
   ok(uk.upstreamKeyPriceOf(catalog.a) === "$0.001", `price: the lowest flat catalog price, a quoted route left out (${uk.upstreamKeyPriceOf(catalog.a)})`);
-  uk.configureUpstreamKeys({ catalog: { a: { slug: "github-repo", price: "$0.0005" }, c: { slug: "dear", price: "$0.05" } } });
-  ok(uk.upstreamKeyPriceOf({ slug: "github-repo", price: "$0.0005" }) === "$0.0005", "price: never above the tool's own list price");
-  ok(!uk.upstreamKeyOffered({ slug: "github-repo", price: "$0.005" }, { UPSTREAM_KEY: "on", REFERRAL_SLUGS: "x,github-repo" }) && uk.upstreamKeyOffered({ slug: "github-repo", price: "$0.005" }, { UPSTREAM_KEY: "on" }) && !uk.upstreamKeyOffered({ slug: "hash", price: "$0.001" }, { UPSTREAM_KEY: "on" }), "a tool sold on the referral routes, or not listed, takes no key");
+  uk.configureUpstreamKeys({ catalog: { a: { slug: "key-fixture", price: "$0.0005" }, c: { slug: "dear", price: "$0.05" } } });
+  ok(uk.upstreamKeyPriceOf({ slug: "key-fixture", price: "$0.0005" }) === "$0.0005", "price: never above the tool's own list price");
+  ok(!uk.upstreamKeyOffered({ slug: "key-fixture", price: "$0.005" }, { UPSTREAM_KEY: "on", REFERRAL_SLUGS: "x,key-fixture" }) && uk.upstreamKeyOffered({ slug: "key-fixture", price: "$0.005" }, { UPSTREAM_KEY: "on" }) && !uk.upstreamKeyOffered({ slug: "hash", price: "$0.001" }, { UPSTREAM_KEY: "on" }), "a tool sold on the referral routes, or not listed, takes no key");
   uk.configureUpstreamKeys({ catalog });
 }
 {
-  const def = { slug: "github-repo", price: "$0.005" };
+  const def = { slug: "key-fixture", price: "$0.005" };
   const run = (req) => { let nexted = false, status = null, body = null; const res = { status(s) { status = s; return this; }, json(b) { body = b; return this; } }; uk.upstreamKeyGate(() => def)(req, res, () => { nexted = true; }); return { nexted, status, body }; };
   const mk = (v, extra = {}) => { const r = { headers: { [H]: v }, rawHeaders: [], ...extra }; uk.takeUpstreamKey(r); return r; };
   const good = mk(BUYER);
   const g = run(good);
-  ok(g.nexted && uk.upstreamKeyFor(good, "github-repo") === BUYER && uk.upstreamKeyQuoteOf(good, def) === "$0.001" && uk.upstreamKeyFor(good, "other") === null, "gate: a well-formed key is applied for its own tool only");
+  ok(g.nexted && uk.upstreamKeyFor(good, "key-fixture") === BUYER && uk.upstreamKeyQuoteOf(good, def) === "$0.001" && uk.upstreamKeyFor(good, "other") === null, "gate: a well-formed key is applied for its own tool only");
   const bad = run(mk("not-a-token"));
   ok(!bad.nexted && bad.status === 400 && bad.body?.reason === "upstream_key_malformed" && !JSON.stringify(bad.body).includes("not-a-token"), "gate: a malformed key is 400 before any work, and the body does not echo it");
   for (const flag of ["tempoSettled", "tempoSettling", "mppTempoCredential", "stripeSettled", "stripeSettling", "mppStripeCredential", "creditsSettling", "creditsSettled"]) {
     const r = mk(BUYER, { [flag]: true });
     const o = run(r);
-    ok(!o.nexted && o.status === 400 && o.body?.reason === "upstream_key_rail_unsupported" && uk.upstreamKeyFor(r, "github-repo") === null, `gate: a ${flag} request with the header is refused 400`);
+    ok(!o.nexted && o.status === 400 && o.body?.reason === "upstream_key_rail_unsupported" && uk.upstreamKeyFor(r, "key-fixture") === null, `gate: a ${flag} request with the header is refused 400`);
   }
   const other = mk(BUYER);
   let nexted = false;
@@ -155,15 +171,15 @@ const uk = await import("../src/upstream-key.js");
   let status = null, body = null, nexted = false;
   uk.upstreamKeyTransport({ hops: 0 })(r, { status(s) { status = s; return this; }, json(b) { body = b; return this; } }, () => { nexted = true; });
   let gateNext = false;
-  uk.upstreamKeyGate(() => ({ slug: "github-repo", price: "$0.005" }))(r, {}, () => { gateNext = true; });
-  ok(!nexted && status === 400 && body?.reason === "upstream_key_sent_in_clear" && body?.charged === false && /revoke/i.test(body?.error || "") && !JSON.stringify(body).includes(BUYER) && gateNext && uk.upstreamKeyFor(r, "github-repo") === null, "transport: a key sent in clear is 400 upstream_key_sent_in_clear, charged false, told to revoke, and never applied");
+  uk.upstreamKeyGate(() => ({ slug: "key-fixture", price: "$0.005" }))(r, {}, () => { gateNext = true; });
+  ok(!nexted && status === 400 && body?.reason === "upstream_key_sent_in_clear" && body?.charged === false && /revoke/i.test(body?.error || "") && !JSON.stringify(body).includes(BUYER) && gateNext && uk.upstreamKeyFor(r, "key-fixture") === null, "transport: a key sent in clear is 400 upstream_key_sent_in_clear, charged false, told to revoke, and never applied");
   const plain = rq(); let through = false;
   uk.upstreamKeyTransport({ hops: 0 })(plain, {}, () => { through = true; });
   ok(through, "transport: a request without the header is never refused for its scheme");
 }
 {
   // The cool-down after refused keys, on a clock the test moves.
-  const def = { slug: "github-repo", price: "$0.005" };
+  const def = { slug: "key-fixture", price: "$0.005" };
   let now = 1_000_000_000_000;
   uk.__setUpstreamKeyClockForTest(() => now);
   uk.__resetUpstreamKeyCooldownForTest();
@@ -180,7 +196,7 @@ const uk = await import("../src/upstream-key.js");
   const refuse = async (ip, payer = null) => {
     const req = { ip };
     if (payer) stashVerifiedPayment(req, { payer });
-    await uk.runWithUpstreamKey("github-repo", async () => { throw uk.upstreamKeyRefusedError(401, "GitHub"); }, req).catch(() => {});
+    await uk.runWithUpstreamKey("key-fixture", async () => { throw uk.upstreamKeyRefusedError(401, "GitHub"); }, req).catch(() => {});
   };
   const A = "203.0.113.21", B2 = "203.0.113.22", P = "0x00000000000000000000000000000000000000B7", SOLP = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
   for (let i = 0; i < MAX - 1; i++) { await refuse(A, P); now += 1000; }
@@ -194,7 +210,7 @@ const uk = await import("../src/upstream-key.js");
   // Without the header nothing is held: the gate passes the request on.
   { let through = false; uk.upstreamKeyGate(() => def, { claimedPayerOf: () => P })({ headers: {}, ip: A }, {}, () => { through = true; }); ok(through, "cool-down: the same payer and address without the header pass the gate (the list price is still sold)"); }
   // A served call does not shorten it.
-  await uk.runWithUpstreamKey("github-repo", async () => "served", { ip: A });
+  await uk.runWithUpstreamKey("key-fixture", async () => "served", { ip: A });
   ok(gate(A, P).status === 429, "cool-down: a served call in between does not end it early");
   // A base58 payer is kept exactly: its lower-cased spelling is another key.
   for (let i = 0; i < MAX; i++) await refuse("203.0.113.30", SOLP);
@@ -214,7 +230,7 @@ const uk = await import("../src/upstream-key.js");
   for (let i = 0; i < uk.UPSTREAM_KEY_COOLDOWN_KEYS_MAX + 500; i++) await refuse(`198.18.${i >> 8}.${i & 255}`);
   const st = uk.upstreamKeyStatus();
   ok(st.cooldown.tracked === uk.UPSTREAM_KEY_COOLDOWN_KEYS_MAX && st.cooldown.trackedMax === uk.UPSTREAM_KEY_COOLDOWN_KEYS_MAX, `cool-down: the record is bounded (${st.cooldown.tracked} of ${st.cooldown.trackedMax})`);
-  ok(st.byTool["github-repo"].refusedByUpstream >= MAX && st.byTool["github-repo"].cooldown >= 1 && st.counts.cooldown >= 1 && !/0x0{10}|203\.0\.113|198\.18\.|ghp_/.test(JSON.stringify(st)), "status: outcomes per tool, with no key, payer or address");
+  ok(st.byTool["key-fixture"].refusedByUpstream >= MAX && st.byTool["key-fixture"].cooldown >= 1 && st.counts.cooldown >= 1 && !/0x0{10}|203\.0\.113|198\.18\.|fxk_/.test(JSON.stringify(st)), "status: outcomes per tool, with no key, payer or address");
   uk.__resetUpstreamKeyCooldownForTest();
   uk.__setUpstreamKeyClockForTest(null);
 }
@@ -233,13 +249,13 @@ const uk = await import("../src/upstream-key.js");
   meter.installEgressMeter();
   const count = (host) => meter.egressReport({ top: 2000 }).hosts.find((h) => h.host === host)?.calls || 0;
   const capCalls = () => JSON.stringify(caps.hardCapStatus());
-  const before = { gh: count("api.github.com"), oa: count("api.openai.com"), cap: capCalls() };
-  await uk.runWithUpstreamKey("github-repo", async () => { await fetch("https://api.github.com/repos/a/b"); await fetch("https://api.github.com/repos/a/b/languages"); });
-  ok(count("api.github.com") === before.gh && capCalls() === before.cap && seen.length === 2, `meter: calls made with the buyer's key are not counted (${count("api.github.com")} of ${before.gh}) and no ceiling moves`);
-  await uk.runWithUpstreamKey("github-repo", () => fetch("https://api.openai.com/v1/x"));
+  const before = { gh: count("byok-fixture.invalid"), oa: count("api.openai.com"), cap: capCalls() };
+  await uk.runWithUpstreamKey("key-fixture", async () => { await fetch("https://byok-fixture.invalid/repos/a/b"); await fetch("https://byok-fixture.invalid/repos/a/b/languages"); });
+  ok(count("byok-fixture.invalid") === before.gh && capCalls() === before.cap && seen.length === 2, `meter: calls made with the buyer's key are not counted (${count("byok-fixture.invalid")} of ${before.gh}) and no ceiling moves`);
+  await uk.runWithUpstreamKey("key-fixture", () => fetch("https://api.openai.com/v1/x"));
   ok(count("api.openai.com") === before.oa + 1 && capCalls() !== before.cap, "meter: a call to another host inside the same run is counted, and its ceiling moves");
-  await fetch("https://api.github.com/repos/a/b");
-  ok(count("api.github.com") === before.gh + 1, "meter: the same host outside a buyer-key run is counted");
+  await fetch("https://byok-fixture.invalid/repos/a/b");
+  ok(count("byok-fixture.invalid") === before.gh + 1, "meter: the same host outside a buyer-key run is counted");
   globalThis.fetch = realFetch;
 }
 
@@ -250,8 +266,7 @@ const github = createServer((req, res) => {
   ghSeen.push({ host: req.headers["x-stub-host"] || null, auth, path: req.url });
   if (auth === `Bearer ${REFUSED}`) { res.writeHead(401, { "content-type": "application/json" }); return res.end(JSON.stringify({ message: "Bad credentials" })); }
   res.writeHead(200, { "content-type": "application/json" });
-  if (req.url.endsWith("/languages")) return res.end(JSON.stringify({ JavaScript: 900, HTML: 100 }));
-  res.end(JSON.stringify({ full_name: "expressjs/express", description: "web framework", stargazers_count: 10, forks_count: 2, subscribers_count: 1, open_issues_count: 0, license: { spdx_id: "MIT" }, topics: [], language: "JavaScript", private: false, html_url: "https://github.com/expressjs/express" }));
+  res.end(JSON.stringify({ value: 1 }));
 });
 const verifies = [], settles = [];
 const facilitator = createServer((req, res) => {
@@ -293,9 +308,9 @@ const bootEnv = (st, state) => ({
       REDIS_URL: "", STATE_DATABASE_URL: "", TARGET_URL: "", REFERRAL_SLUGS: "",
       STATS_ALLOW_EPHEMERAL: "true", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", REVENUE_WARMUP: "off", REVENUE_LEDGER: "off",
       FIRST_CALL_ALLOWANCE: "", LEADERBOARD_FIRST_REFRESH_DELAY_MS: "600000",
-      AGENT402_OPERATOR_TOKEN: OP, GITHUB_TOKEN: OURS, GITHUB_STUB_URL: urlOf(github),
+      AGENT402_OPERATOR_TOKEN: OP, UPSTREAM_KEY_TEST_FIXTURE: "1", UPSTREAM_KEY_FIXTURE_OWN_KEY: OURS, BYOK_FIXTURE_STUB_URL: urlOf(github),
 });
-const boot = (st, state) => bootServer({ stores: false, readyPath: "/health", args: ["--import", "./scripts/lib/github-stub-preload.js"], env: bootEnv(st, state) });
+const boot = (st, state) => bootServer({ stores: false, readyPath: "/health", args: ["--import", "./scripts/lib/byok-fixture-stub-preload.js"], env: bootEnv(st, state) });
 try {
   srv = await boot(stores, "on");
   const B = srv.url;
@@ -303,11 +318,11 @@ try {
   const pricing = await fetch(`${B}/api/pricing`).then((r) => r.json());
   const rows = Array.isArray(pricing.endpoints) ? pricing.endpoints : [];
   const micro = (p) => String(Math.round(Number(String(p).replace(/^\$/, "")) * 1e6));
-  const row = rows.find((t) => t.slug === "github-repo");
+  const row = rows.find((t) => t.slug === "key-fixture");
   const flat = rows.filter((t) => typeof t.price === "string" && /^\$\d+(\.\d+)?$/.test(t.price) && !t.quoted && !t.pricedByModel);
   const LIST = micro(row?.price), FEE = micro(flat.map((t) => t.price).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))[0]);
-  ok(!!row && Number(FEE) > 0 && Number(FEE) < Number(LIST), `the own-key price (${FEE}) is the catalog's lowest flat price, under github-repo's list (${LIST})`);
-  const BODY = JSON.stringify({ owner: "expressjs", repo: "express" });
+  ok(!!row && Number(FEE) > 0 && Number(FEE) < Number(LIST), `the own-key price (${FEE}) is the catalog's lowest flat price, under key-fixture's list (${LIST})`);
+  const BODY = JSON.stringify({ item: "alpha" });
   const call = async (path, headers = {}, body = BODY) => {
     const r = await fetch(`${B}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
     const text = await r.text();
@@ -321,35 +336,35 @@ try {
     payload: { signature: "0x" + "11".repeat(65), authorization: { from, to: accept.payTo, value: accept.amount, validAfter: "0", validBefore: "9999999999", nonce: "0x" + randomBytes(32).toString("hex") } },
   })).toString("base64");
 
-  const plain = await call("/api/github-repo");
-  const keyed = await call("/api/github-repo", { [H]: BUYER });
+  const plain = await call("/api/key-fixture");
+  const keyed = await call("/api/key-fixture", { [H]: BUYER });
   ok(plain.status === 402 && (plain.offer?.accepts || []).every((a) => a.amount === LIST), `402 without the header quotes the list price on every accept (${(plain.offer?.accepts || []).map((a) => a.amount)})`);
   ok(keyed.status === 402 && keyed.offer?.accepts?.length > 0 && keyed.offer.accepts.every((a) => a.amount === FEE), `402 with the header quotes the own-key price on every accept (${(keyed.offer?.accepts || []).map((a) => a.amount)})`);
   const feeAccept = keyed.offer.accepts.find((a) => a.scheme === "exact");
 
   // Ours is live: a paid call without the header carries the server's token.
   let n0 = ghSeen.length;
-  const control = await call("/api/github-repo", { "payment-signature": credential(plain.offer.accepts.find((a) => a.scheme === "exact")) });
+  const control = await call("/api/key-fixture", { "payment-signature": credential(plain.offer.accepts.find((a) => a.scheme === "exact")) });
   ok(control.status === 200 && ghSeen.slice(n0).length > 0 && ghSeen.slice(n0).every((s) => s.auth === `Bearer ${OURS}`), `control: without the header the read carries the server's own token (${control.status})`);
 
   // A cheap quote never buys the full call.
   const v0 = verifies.length, s0 = settles.length; n0 = ghSeen.length;
-  const cheap = await call("/api/github-repo", { "payment-signature": credential(feeAccept) });
+  const cheap = await call("/api/key-fixture", { "payment-signature": credential(feeAccept) });
   ok(cheap.status === 402 && verifies.length === v0 && settles.length === s0 && ghSeen.length === n0, `a payment at the own-key price without the header is answered 402, nothing verified, settled or read (${cheap.status})`);
 
   // With the header: served, the buyer's key and only it reaches the upstream's host.
   n0 = ghSeen.length;
-  const paid = await call("/api/github-repo", { [H]: BUYER, "payment-signature": credential(feeAccept), "idempotency-key": `uk-${RUN}` });
+  const paid = await call("/api/key-fixture", { [H]: BUYER, "payment-signature": credential(feeAccept), "idempotency-key": `uk-${RUN}` });
   const reads = ghSeen.slice(n0);
-  ok(paid.status === 200 && paid.json?.fullName === "expressjs/express" && settles.at(-1) === FEE, `with the header the call is served and settles the own-key price (${paid.status}, ${settles.at(-1)})`);
-  ok(reads.length >= 1 && reads.every((s) => s.auth === `Bearer ${BUYER}` && s.host === "api.github.com"), `the upstream received the buyer's key at its own host on every read (${reads.length})`);
-  ok(!ghSeen.some((s) => s.auth.includes(BUYER) && s.host !== "api.github.com") && !reads.some((s) => s.auth.includes(OURS)), "our key is never sent with the buyer's call, and the buyer's key goes nowhere else");
-  const replay = await call("/api/github-repo", { [H]: BUYER, "payment-signature": credential(feeAccept), "idempotency-key": `uk-${RUN}` });
+  ok(paid.status === 200 && paid.json?.value === 1 && settles.at(-1) === FEE, `with the header the call is served and settles the own-key price (${paid.status}, ${settles.at(-1)})`);
+  ok(reads.length >= 1 && reads.every((s) => s.auth === `Bearer ${BUYER}` && s.host === "byok-fixture.invalid"), `the upstream received the buyer's key at its own host on every read (${reads.length})`);
+  ok(!ghSeen.some((s) => s.auth.includes(BUYER) && s.host !== "byok-fixture.invalid") && !reads.some((s) => s.auth.includes(OURS)), "our key is never sent with the buyer's call, and the buyer's key goes nowhere else");
+  const replay = await call("/api/key-fixture", { [H]: BUYER, "payment-signature": credential(feeAccept), "idempotency-key": `uk-${RUN}` });
   ok(replay.status === 200 || replay.status === 402, `a keyed resend answers without exposing the key (${replay.status})`);
 
   // A refused key: 401, its reason, not charged, no second try with ours.
   const s1 = settles.length; n0 = ghSeen.length;
-  const refused = await call("/api/github-repo", { [H]: REFUSED, "payment-signature": credential(feeAccept) });
+  const refused = await call("/api/key-fixture", { [H]: REFUSED, "payment-signature": credential(feeAccept) });
   ok(refused.status === 401 && refused.json?.reason === "upstream_key_refused" && refused.json?.charged === false, `a key the upstream refuses answers 401 upstream_key_refused, charged false (${refused.status}, ${refused.json?.reason})`);
   ok(settles.length === s1 && !refused.headers.get("payment-response"), "and nothing settled");
   ok(ghSeen.slice(n0).length === 1 && ghSeen.slice(n0)[0].auth === `Bearer ${REFUSED}`, `no fallback: one read, with the buyer's key only (${ghSeen.slice(n0).map((s) => s.auth === `Bearer ${OURS}` ? "ours" : "theirs")})`);
@@ -359,16 +374,16 @@ try {
   {
     const v3 = verifies.length, s3 = settles.length; n0 = ghSeen.length;
     const REMOTE_XFF = "203.0.113.9";
-    const inClear = await call("/api/github-repo", { [H]: BUYER, "x-forwarded-for": REMOTE_XFF, "x-forwarded-proto": "http", "payment-signature": credential(feeAccept) });
+    const inClear = await call("/api/key-fixture", { [H]: BUYER, "x-forwarded-for": REMOTE_XFF, "x-forwarded-proto": "http", "payment-signature": credential(feeAccept) });
     ok(inClear.status === 400 && inClear.json?.reason === "upstream_key_sent_in_clear" && inClear.json?.charged === false && /revoke/i.test(inClear.json?.error || "") && inClear.headers.get("x-content-type-options") === "nosniff", `a key that arrived over plain HTTP is 400 upstream_key_sent_in_clear, charged false (${inClear.status}, ${inClear.json?.reason})`);
     ok(verifies.length === v3 && settles.length === s3 && ghSeen.length === n0, "and nothing was verified, settled or read upstream");
-    const spoof = await call("/api/github-repo", { [H]: BUYER, "x-forwarded-for": REMOTE_XFF, "x-forwarded-proto": "https, http", "cf-visitor": '{"scheme":"https"}', "payment-signature": credential(feeAccept) });
+    const spoof = await call("/api/key-fixture", { [H]: BUYER, "x-forwarded-for": REMOTE_XFF, "x-forwarded-proto": "https, http", "cf-visitor": '{"scheme":"https"}', "payment-signature": credential(feeAccept) });
     ok(spoof.status === 400 && spoof.json?.reason === "upstream_key_sent_in_clear" && verifies.length === v3 && ghSeen.length === n0, `a client's https claim beside the proxy's http entry does not clear it (${spoof.status})`);
     const other = await call("/api/hash", { [H]: BUYER, "x-forwarded-for": REMOTE_XFF, "x-forwarded-proto": "http" }, JSON.stringify({ text: "hi" }));
     ok(other.status === 400 && other.json?.reason === "upstream_key_sent_in_clear", `on a route that takes no key the exposed key is still reported (${other.status})`);
-    const noKey = await call("/api/github-repo", { "x-forwarded-for": REMOTE_XFF, "x-forwarded-proto": "http" });
+    const noKey = await call("/api/key-fixture", { "x-forwarded-for": REMOTE_XFF, "x-forwarded-proto": "http" });
     ok(noKey.status === 402, `a plain-HTTP request without the header is answered as usual (${noKey.status})`);
-    const local = await call("/api/github-repo", { [H]: BUYER, "x-forwarded-proto": "http" });
+    const local = await call("/api/key-fixture", { [H]: BUYER, "x-forwarded-proto": "http" });
     ok(local.status === 402 && (local.offer?.accepts || []).every((a) => a.amount === FEE), `loopback over http keeps working: the own-key price is quoted (${local.status})`);
   }
 
@@ -381,10 +396,10 @@ try {
 
   // Over the bound: 400 before any work.
   const v2 = verifies.length; n0 = ghSeen.length;
-  const long = await call("/api/github-repo", { [H]: LONG, "payment-signature": credential(feeAccept) });
+  const long = await call("/api/key-fixture", { [H]: LONG, "payment-signature": credential(feeAccept) });
   ok(long.status === 400 && long.json?.reason === "upstream_key_too_long" && verifies.length === v2 && ghSeen.length === n0 && long.headers.get("x-content-type-options") === "nosniff", `a header over ${uk.UPSTREAM_KEY_MAX_CHARS} characters is 400 before any work, with the security headers (${long.status})`);
-  const malformed = await call("/api/github-repo", { [H]: "sk-not-github" });
-  ok(malformed.status === 400 && malformed.json?.reason === "upstream_key_malformed", "a value that is not a GitHub token is 400");
+  const malformed = await call("/api/key-fixture", { [H]: "sk-not-github" });
+  ok(malformed.status === 400 && malformed.json?.reason === "upstream_key_malformed", "a value that is not a fixture key is 400");
 
   // The cool-down: refused keys from one payer and address, then the header
   // is answered 429 with no read upstream; the call without it still sells.
@@ -392,40 +407,40 @@ try {
     const IP = "203.0.113.77", PAYER = "0x00000000000000000000000000000000000000c7";
     const at = (extra = {}) => ({ "x-forwarded-for": IP, ...extra });
     let last = null;
-    for (let i = 0; i < uk.UPSTREAM_KEY_REFUSED_MAX; i++) last = await call("/api/github-repo", at({ [H]: REFUSED, "payment-signature": credential(feeAccept, PAYER) }));
+    for (let i = 0; i < uk.UPSTREAM_KEY_REFUSED_MAX; i++) last = await call("/api/key-fixture", at({ [H]: REFUSED, "payment-signature": credential(feeAccept, PAYER) }));
     ok(last.status === 401 && last.json?.reason === "upstream_key_refused", `the ${uk.UPSTREAM_KEY_REFUSED_MAX}th refused key is still answered by the upstream's refusal (${last.status})`);
     const v4 = verifies.length, s4 = settles.length; n0 = ghSeen.length;
-    const cold = await call("/api/github-repo", at({ [H]: BUYER, "payment-signature": credential(feeAccept, PAYER) }));
+    const cold = await call("/api/key-fixture", at({ [H]: BUYER, "payment-signature": credential(feeAccept, PAYER) }));
     const ra = cold.headers.get("retry-after");
     ok(cold.status === 429 && cold.json?.reason === "upstream_key_cooldown" && cold.json?.charged === false && /^\d+$/.test(ra || "") && Number(ra) > 0 && Number(ra) <= uk.UPSTREAM_KEY_COOLDOWN_MS / 1000, `the next keyed request is 429 upstream_key_cooldown with Retry-After in whole seconds (${cold.status}, ${ra})`);
     ok(ghSeen.length === n0 && verifies.length === v4 && settles.length === s4, "with no read upstream and nothing verified or settled");
-    const elsewhere = await call("/api/github-repo", { "x-forwarded-for": "203.0.113.78", [H]: BUYER, "payment-signature": credential(feeAccept, PAYER) });
+    const elsewhere = await call("/api/key-fixture", { "x-forwarded-for": "203.0.113.78", [H]: BUYER, "payment-signature": credential(feeAccept, PAYER) });
     ok(elsewhere.status === 429 && elsewhere.json?.reason === "upstream_key_cooldown", `the same payer from another address is held too (${elsewhere.status})`);
     n0 = ghSeen.length;
-    const listPaid = await call("/api/github-repo", at({ "payment-signature": credential(plain.offer.accepts.find((a) => a.scheme === "exact"), PAYER) }));
+    const listPaid = await call("/api/key-fixture", at({ "payment-signature": credential(plain.offer.accepts.find((a) => a.scheme === "exact"), PAYER) }));
     ok(listPaid.status === 200 && ghSeen.slice(n0).length > 0 && ghSeen.slice(n0).every((x) => x.auth === `Bearer ${OURS}`) && settles.at(-1) === LIST, `the same payer and address without the header are served at the list price (${listPaid.status})`);
-    const other = await call("/api/github-repo", { "x-forwarded-for": "203.0.113.79", [H]: BUYER });
+    const other = await call("/api/key-fixture", { "x-forwarded-for": "203.0.113.79", [H]: BUYER });
     ok(other.status === 402 && (other.offer?.accepts || []).every((a) => a.amount === FEE), `another address with another payer is quoted the own-key price as before (${other.status})`);
     const view = await fetch(`${B}/__operator/upstream-key.json`, { headers: { "X-Operator-Token": OP } }).then((r) => r.json());
-    const t = view.byTool?.["github-repo"] || {};
-    ok(t.refusedByUpstream === uk.UPSTREAM_KEY_REFUSED_MAX + 1 && t.cooldown === 2 && t.applied >= 3 && t.malformed === 1 && view.counts?.inClear === 3 && view.counts?.tooLong === 1 && view.cooldown?.coolingDown >= 2 && !/ghp_|0x0{20}|203\.0\.113/.test(JSON.stringify(view)), `the operator view counts each outcome per tool, with no key, payer or address (${JSON.stringify(t)})`);
+    const t = view.byTool?.["key-fixture"] || {};
+    ok(t.refusedByUpstream === uk.UPSTREAM_KEY_REFUSED_MAX + 1 && t.cooldown === 2 && t.applied >= 3 && t.malformed === 1 && view.counts?.inClear === 3 && view.counts?.tooLong === 1 && view.cooldown?.coolingDown >= 2 && !/fxk_|0x0{20}|203\.0\.113/.test(JSON.stringify(view)), `the operator view counts each outcome per tool, with no key, payer or address (${JSON.stringify(t)})`);
     const anon = await fetch(`${B}/__operator/upstream-key.json`);
     ok(anon.status === 404, `without the operator token the view is a 404 (${anon.status})`);
   }
 
   // Surfaces.
   const api = await fetch(`${B}/openapi.json`).then((r) => r.json());
-  const op = api.paths?.["/api/github-repo"]?.post;
-  ok((op?.parameters || []).some((p) => p.in === "header" && p.name === "X-Agent402-Upstream-Key") && !(api.paths?.["/api/hash"]?.post?.parameters || []).some((p) => p.name === "X-Agent402-Upstream-Key"), "openapi: the header parameter is on github-repo only");
+  const op = api.paths?.["/api/key-fixture"]?.post;
+  ok((op?.parameters || []).some((p) => p.in === "header" && p.name === "X-Agent402-Upstream-Key") && !(api.paths?.["/api/hash"]?.post?.parameters || []).some((p) => p.name === "X-Agent402-Upstream-Key"), "openapi: the header parameter is on key-fixture only");
   const llms = await fetch(`${B}/llms.txt`).then((r) => r.text());
   const full = await fetch(`${B}/llms-full.txt`).then((r) => r.text());
   ok(llms.includes("X-Agent402-Upstream-Key") && full.includes("X-Agent402-Upstream-Key") && full.includes("upstream_key_refused"), `llms.txt names the header and llms-full.txt states the rule (${Buffer.byteLength(llms)} bytes)`);
   const param = (op?.parameters || []).find((p) => p.name === "X-Agent402-Upstream-Key")?.description || "";
-  const advice = /fine-grained token with no permissions/;
-  ok(advice.test(param) && /HTTPS only/.test(param) && /short expiry/.test(param) && param.includes("upstream_key_sent_in_clear"), "openapi: the header parameter recommends a no-permission, short-lived token over HTTPS only");
+  const advice = /a key scoped to read only, with a short expiry/;
+  ok(advice.test(param) && /HTTPS only/.test(param) && /short expiry/.test(param) && param.includes("upstream_key_sent_in_clear"), "openapi: the header parameter recommends the narrowest, short-lived key over HTTPS only");
   ok(param.includes("429 with reason upstream_key_cooldown and Retry-After"), "openapi: the header parameter names the cool-down answer");
   ok(advice.test(full) && /HTTPS only/.test(full) && full.includes("upstream_key_sent_in_clear") && /loopback/.test(full), "llms-full.txt: the same advice, the plain-HTTP refusal and its loopback exemption");
-  ok(advice.test(row?.description || "") && /HTTPS only/.test(row?.description || ""), "the github-repo description carries the advice");
+  ok(advice.test(row?.description || "") && /HTTPS only/.test(row?.description || ""), "the key-fixture description carries the advice");
   const privacy = await fetch(`${B}/privacy`).then((r) => r.text());
   const termsOn = (await fetch(`${B}/terms`).then((r) => r.text())).replace(/\s+/g, " ");
   // The page prints the later of its own date and the clause's (withUpstreamKeyDate).
@@ -435,10 +450,10 @@ try {
   ok(changelogOn.includes("X-Agent402-Upstream-Key"), "/changelog carries the entry while the switch is on");
   const viewOn = await fetch(`${B}/__operator/upstream-key.json`, { headers: { "X-Operator-Token": OP } }).then((r) => r.json());
   ok(viewOn.enabled === true, "the operator view says the switch is on");
-  ok(/X-Agent402-Upstream-Key/.test(privacy) && /provider \(GitHub, for <code>github-repo<\/code>\)/.test(privacy.replace(/\s+/g, " ")), "/privacy says what is done with the key and names the provider it is sent to");
+  ok(/X-Agent402-Upstream-Key/.test(privacy) && /provider \(Fixture upstream, for <code>key-fixture<\/code>\)/.test(privacy.replace(/\s+/g, " ")), "/privacy says what is done with the key and names the provider it is sent to");
   const egress = await fetch(`${B}/__operator/egress.json?top=200`, { headers: { "X-Operator-Token": OP } }).then((r) => r.json());
-  const ghCalls = (egress.hosts || []).find((h) => h.host === "api.github.com")?.calls || 0;
-  ok(ghCalls === 4, `the egress count (what the budgets read) holds the two list-price calls' reads only, two each (${ghCalls})`);
+  const ghCalls = (egress.hosts || []).find((h) => h.host === "byok-fixture.invalid")?.calls || 0;
+  ok(ghCalls === 2, `the egress count (what the budgets read) holds the two list-price calls' reads only, one each (${ghCalls})`);
   // The analytics client sends its batch on its 10 s interval.
   await waitUntil(() => analytics.length > 0, { stepMs: 500 });
 } finally {
@@ -466,7 +481,7 @@ ok(files.length > 0 && leaks(stored).length === 0, `no stored record carries it 
     off = await boot(offStores, "");
     const B = off.url;
     await waitUntil(async () => (await fetch(`${B}/api/hash`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => null))?.status === 402, { stepMs: 250 });
-    const BODY = JSON.stringify({ owner: "expressjs", repo: "express" });
+    const BODY = JSON.stringify({ item: "alpha" });
     const call = async (path, headers = {}, body = BODY) => {
       const r = await fetch(`${B}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
       const text = await r.text();
@@ -477,34 +492,34 @@ ok(files.length > 0 && leaks(stored).length === 0, `no stored record carries it 
     const offerOf = (c) => { try { return JSON.parse(Buffer.from(c.pr, "base64").toString("utf8")); } catch { return null; } };
     const credential = (accept) => Buffer.from(JSON.stringify({ x402Version: 2, resource: accept.resource, accepted: accept, payload: { signature: "0x" + "11".repeat(65), authorization: { from: "0x00000000000000000000000000000000000000d1", to: accept.payTo, value: accept.amount, validAfter: "0", validBefore: "9999999999", nonce: "0x" + randomBytes(32).toString("hex") } } })).toString("base64");
     const pricing = await fetch(`${B}/api/pricing`).then((r) => r.json());
-    const row = (pricing.endpoints || []).find((t) => t.slug === "github-repo");
+    const row = (pricing.endpoints || []).find((t) => t.slug === "key-fixture");
     const LIST = String(Math.round(Number(String(row?.price).replace(/^\$/, "")) * 1e6));
-    const plain = await call("/api/github-repo");
-    const keyed = await call("/api/github-repo", { [H]: BUYER });
+    const plain = await call("/api/key-fixture");
+    const keyed = await call("/api/key-fixture", { [H]: BUYER });
     // The quote: the same offer, byte for byte, with the header and without.
     ok(plain.status === 402 && keyed.status === 402 && plain.pr.length > 0 && keyed.pr === plain.pr && keyed.text === plain.text && (offerOf(keyed)?.accepts || []).every((a) => a.amount === LIST), `off: the 402 with the header is the list-price 402, byte for byte (${(offerOf(keyed)?.accepts || []).map((a) => a.amount)})`);
     const accept = offerOf(plain).accepts.find((a) => a.scheme === "exact");
     const s0 = settles.length; let n0 = ghSeen.length;
-    const paid = await call("/api/github-repo", { [H]: BUYER, "payment-signature": credential(accept) });
+    const paid = await call("/api/key-fixture", { [H]: BUYER, "payment-signature": credential(accept) });
     const reads = ghSeen.slice(n0);
     ok(paid.status === 200 && settles.length === s0 + 1 && settles.at(-1) === LIST, `off: a paid call carrying the header is served and settles the list price (${paid.status}, ${settles.at(-1)})`);
     ok(reads.length > 0 && reads.every((x) => x.auth === `Bearer ${OURS}`), `off: the upstream receives the server's own token, never the header's (${reads.length} reads)`);
     n0 = ghSeen.length;
-    const control = await call("/api/github-repo", { "payment-signature": credential(accept) });
+    const control = await call("/api/key-fixture", { "payment-signature": credential(accept) });
     ok(control.status === 200 && JSON.stringify(Object.keys(control.json || {}).sort()) === JSON.stringify(Object.keys(paid.json || {}).sort()) && ghSeen.slice(n0).every((x) => x.auth === `Bearer ${OURS}`), "off control: the same call without the header answers the same shape with the same token");
     // No refusal of the feature's own: an oversized header, a malformed one, one over plain HTTP.
-    const long = await call("/api/github-repo", { [H]: LONG });
-    const bad = await call("/api/github-repo", { [H]: "sk-not-github" });
-    const clear = await call("/api/github-repo", { [H]: BUYER, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "http" });
+    const long = await call("/api/key-fixture", { [H]: LONG });
+    const bad = await call("/api/key-fixture", { [H]: "sk-not-github" });
+    const clear = await call("/api/key-fixture", { [H]: BUYER, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "http" });
     ok(long.status === 402 && bad.status === 402 && clear.status === 402 && long.pr === plain.pr && bad.pr === plain.pr, `off: an oversized, a malformed and a plain-HTTP header are each answered the ordinary 402 (${long.status}, ${bad.status}, ${clear.status})`);
     // No surface mentions it.
     const surfaces = {};
-    for (const p of ["/llms.txt", "/llms-full.txt", "/openapi.json", "/privacy", "/terms", ...CHANGELOG_PATHS, "/api/pricing", "/tools/github-repo", "/api/github-repo/docs", "/.well-known/x402"]) { const r = await fetch(`${B}${p}`); surfaces[p] = r.status === 200 ? await r.text() : ""; }
+    for (const p of ["/llms.txt", "/llms-full.txt", "/openapi.json", "/privacy", "/terms", ...CHANGELOG_PATHS, "/api/pricing", "/tools/key-fixture", "/api/key-fixture/docs", "/.well-known/x402"]) { const r = await fetch(`${B}${p}`); surfaces[p] = r.status === 200 ? await r.text() : ""; }
     // (An older changelog item's "bring your own upstream key" is about self-hosting, not this header.)
-    const WORDS = /Upstream-Key|upstream_key|Bring your own (?:key\b|GitHub)|your own (?:GitHub token|key for another service)|own-key price/i;
+    const WORDS = /Upstream-Key|upstream_key|Bring your own (?:key\b|fixture)|your own (?:fixture key|key for another service)|own-key price/i;
     const named = Object.entries(surfaces).filter(([, t]) => WORDS.test(t)).map(([p]) => p);
-    ok(surfaces["/llms.txt"].length > 500 && surfaces["/openapi.json"].length > 500 && surfaces["/terms"].length > 500 && CHANGELOG_PATHS.every((p) => surfaces[p].length > 500) && surfaces["/tools/github-repo"].length > 500 && named.length === 0, `off: no surface mentions the feature (${named.map((p) => `${p}: ${(surfaces[p].match(WORDS) || [])[0]} @ ${surfaces[p].slice(Math.max(0, surfaces[p].search(WORDS) - 70), surfaces[p].search(WORDS) + 50).replace(/\s+/g, " ")}`).join(" || ") || "none"})`);
-    ok(!WORDS.test(row?.description || "x") && /Unknown repos return 404\.$/.test(row?.description || ""), "off: the github-repo description ends where it did before the feature");
+    ok(surfaces["/llms.txt"].length > 500 && surfaces["/openapi.json"].length > 500 && surfaces["/terms"].length > 500 && CHANGELOG_PATHS.every((p) => surfaces[p].length > 500) && surfaces["/tools/key-fixture"].length > 500 && named.length === 0, `off: no surface mentions the feature (${named.map((p) => `${p}: ${(surfaces[p].match(WORDS) || [])[0]} @ ${surfaces[p].slice(Math.max(0, surfaces[p].search(WORDS) - 70), surfaces[p].search(WORDS) + 50).replace(/\s+/g, " ")}`).join(" || ") || "none"})`);
+    ok(!WORDS.test(row?.description || "x") && /Unknown items return 404\.$/.test(row?.description || ""), "off: the key-fixture description ends where it did before the feature");
     const { TERMS_VERSION } = await import("../src/credits-sales.js");
     ok(surfaces["/terms"].includes(`last updated ${TERMS_VERSION}.`), `off: /terms keeps its own date (${TERMS_VERSION})`);
     const view = await fetch(`${B}/__operator/upstream-key.json`, { headers: { "X-Operator-Token": OP } }).then((r) => r.json());

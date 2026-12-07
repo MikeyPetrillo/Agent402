@@ -7,7 +7,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { stripTags } from "./lib/html-text.js";
 import { ledgerHomePage, cardPayClause, homeDescription, socialCardText } from "../src/ledger-home.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
-import { CATEGORY_LINE, SUPPORT_LINE, leadSentence, FOR_YOU_LINE, FOR_YOU_SHORT, NEW_HERE_HREF } from "../src/positioning.js";
+import { SUPPORT_LINE, FOR_YOU_LINE, FOR_YOU_SHORT, NEW_HERE_HREF, LEAD_H1, LEAD_ACTIONS_LINE, LEAD_FRESH, LEAD_TITLE, payLine, PAY_BY_CARD_DOOR, PAY_FROM_WALLET_DOOR } from "../src/positioning.js";
 import { homeProofFigures } from "../src/home-proof.js";
 import { serverSource } from "./lib/server-source.js";
 
@@ -44,8 +44,8 @@ const catalog = {
   const html = ledgerHomePage(BASE_URL, catalog, stats, leaderboardSnapshot, Array.from({ length: 42 }));
   for (const receipts of [true, false]) {
     const h = ledgerHomePage(BASE_URL, catalog, stats, leaderboardSnapshot, [], { receipts });
-    // The lead says "verify paid calls" with receipts on or off (src/positioning.js).
-    ok(/<a href="\/trust#verify"[^>]*>verify<\/a> paid calls/.test(h), `the lead links "verify" to /trust#verify (receipts ${receipts ? "on" : "off"})`);
+    // The pay sentence links each wire name (src/positioning.js payLine).
+    ok(/over <a href="\/what-is-x402"[^>]*>x402<\/a> and <a href="\/what-is-mpp"[^>]*>MPP<\/a>\./.test(h), `the pay sentence links x402 and MPP to their pages (receipts ${receipts ? "on" : "off"})`);
   }
 
   // The hero's paid figure is external payments only (src/home-proof.js); the
@@ -158,20 +158,29 @@ const catalog = {
   // stronger invariant now is its absence.
   ok(!/<script src="https?:\/\//.test(html), "homepage loads no third-party script (no CDN tags)");
   ok(html.includes('<script src="/js/home-hero.js">'), "homepage behavior script is first-party");
-  const heroText = stripTags(html.slice(html.indexOf("<header"), html.indexOf("</header>")), "").replace(/\s+/g, " ");
-  const lead = leadSentence({ receipts: false });
-  ok(heroText.includes(CATEGORY_LINE) && heroText.includes(lead) && heroText.indexOf("An x402 payment settles after a successful answer") > heroText.indexOf(lead) && heroText.indexOf(SUPPORT_LINE.replace(/\.$/, "")) > heroText.indexOf(lead) && !/plus [\d,]+ utilities/.test(html), "the hero states the category, then the lead sentence (payment and trust), then how a call is paid, with the catalog's size as the supporting line");
-  // A newcomer reads what it does for them first, with no wire, coin, chain or
-  // protocol name, and a link to the New here path on /start.
+  const heroText = stripTags(html.slice(html.indexOf("<header"), html.indexOf("</header>")), "").replace(/&#39;/g, "'").replace(/\s+/g, " ");
+  // The hero is the lead (src/positioning.js): the h1, the actions it names,
+  // the fresh-read sentence, then how a call is paid, with the catalog's size
+  // as the supporting line; the wallet door keeps the rail-scoped settle line.
+  const pay = payLine({ cards: false, mpp: true });
+  ok(heroText.trim().startsWith(LEAD_H1) && heroText.includes(LEAD_ACTIONS_LINE) && heroText.includes(LEAD_FRESH) && heroText.indexOf(pay) > heroText.indexOf(LEAD_FRESH) && heroText.indexOf(SUPPORT_LINE.replace(/\.$/, "")) > heroText.indexOf(pay) && heroText.indexOf("An x402 payment settles after a successful answer") > heroText.indexOf(pay) && !/plus [\d,]+ utilities/.test(html), "the hero states the lead, then how a call is paid, with the catalog's size as the supporting line and the rail-scoped settle line in the wallet door");
+  // A newcomer reads what it does for them first; the for-you lines on /start
+  // still name no wire, coin, chain or protocol.
   const PAY_WORDS = /\b(x402|mpp|usdc|base|wallet|crypto|chain|on-?chain|stablecoins?|proof-of-work|mcp|tokens?)\b/i;
-  ok(heroText.trim().startsWith(FOR_YOU_SHORT) && heroText.indexOf(FOR_YOU_SHORT) < heroText.indexOf(CATEGORY_LINE), "the hero opens with what Agent402 does for you, before the category line");
+  ok(!PAY_WORDS.test(LEAD_H1) && !PAY_WORDS.test(LEAD_ACTIONS_LINE) && !heroText.includes(FOR_YOU_SHORT), "the hero opens with what the AI can do, before any payment word");
   ok([FOR_YOU_LINE, FOR_YOU_SHORT].every((l) => !PAY_WORDS.test(l) && !l.includes("\u2014")), `the for-you lines name no payment or protocol word (${((FOR_YOU_LINE + FOR_YOU_SHORT).match(PAY_WORDS) || ["none"])[0]})`);
   ok(/aria-label="Open the live view full screen"[^>]*>↗<\/a>/.test(html), "the live panel's full-screen link keeps its name for a screen reader");
-  ok(new RegExp(`<a class="btn btn-secondary" id="hm-new-here" href="${NEW_HERE_HREF}">New here\\?</a>`).test(html) && !/class="hm-foryou"[^>]*>[^<]*<a\b/.test(html), "New here is the hero's secondary button to the /start path; the line above the headline holds no link");
-  // Short answers first: one primary action in the hero, and a first call the
-  // reader can copy in the agents card (the same origin the page is served from).
+  ok(new RegExp(`<a id="hm-new-here" href="${NEW_HERE_HREF}"[^>]*>New here\\?</a>`).test(html), "New here is a text link to the /start path");
+  // One primary action in the hero: the wallet door's Add to your agent while
+  // credits are not on sale; with credits on, Buy credits in the card door and
+  // Add to your agent secondary.
   const heroHtml = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
-  ok((heroHtml.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary",class="btn btn-secondary"' && /class="btn btn-primary" href="\/start">Add to your agent</.test(heroHtml), "the hero carries its primary action, Add to your agent, and one secondary, New here");
+  ok((heroHtml.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary"' && /class="btn btn-primary" href="\/start">Add to your agent</.test(heroHtml) && !heroHtml.includes(PAY_BY_CARD_DOOR) && heroHtml.includes(PAY_FROM_WALLET_DOOR), "credits off: the hero's one action is Add to your agent, in the wallet door");
+  {
+    const c = ledgerHomePage(BASE_URL, catalog, {}, {}, [], { credits: true, connector: false });
+    const ch = c.slice(c.indexOf("<header"), c.indexOf("</header>"));
+    ok((ch.match(/class="btn btn-[a-z]+"/g) || []).join() === 'class="btn btn-primary",class="btn btn-secondary"' && /class="btn btn-primary" id="hm-card-path" href="\/credits">Buy credits</.test(ch) && /class="btn btn-secondary" href="\/start">Add to your agent</.test(ch) && ch.indexOf(PAY_BY_CARD_DOOR) < ch.indexOf(PAY_FROM_WALLET_DOOR), "credits on: the card door's Buy credits is the primary action, the wallet door's Add to your agent secondary");
+  }
   const agents = html.slice(html.indexOf('class="hm-obsidian hm-door hm-door-agents'), html.indexOf('class="hm-milled hm-door hm-door-people'));
   ok(/data-name="the first call"[\s\S]*?<pre>[\s\S]*?curl (?:"|&quot;)https:\/\/agent402\.tools\/api\/find\?q=whois\+lookup(?:"|&quot;)[\s\S]*?https:\/\/agent402\.tools\/mcp<\/pre>/.test(agents), "the agents card shows a first call: the free find request and the MCP address");
   const proof = homeProofFigures({ external: { value: { count: 40000 }, at: Date.UTC(2026, 10, 11) } });
@@ -320,24 +329,21 @@ const catalog = {
   ok(claimsLink.includes(`all ${countWord(WHY_POINTS.length)} claims`), `the /docs#why link counts WHY_POINTS (${claimsLink})`);
 }
 
-// --- the title and meta description: payments and trust first, scoped -----
-// The snippet a search result shows leads with payments and trust, the
-// catalog as the supporting clause; the
-// receipt clause follows receiptsServed() and is scoped as the lead sentence
-// scopes it. It offers nothing by card, so no card switch can make it untrue.
+// --- the title and meta description: the lead, in fewer words -------------
+// The snippet a search result shows says what the lead says and offers
+// nothing by card, so no card switch can make a cached snippet untrue.
 {
   ok(cardPayClause({ credits: true, storefront: true }) === "or by card" && cardPayClause({ credits: false, storefront: true }) === "reports and monitors also by card" && cardPayClause({ credits: false, storefront: false }) === "", "the card clause reads the switches that sell card (the social card uses it)");
   for (const credits of [true, false]) for (const storefront of [true, false]) for (const receipts of [true, false]) {
     const d = homeDescription({ credits, storefront, receipts });
-    ok(!/card/i.test(d) && /^Payments and trust: agents find, pay for and verify paid calls over x402 and MPP[;,] /.test(d) && /\. 500\+ tools on the same rails\.$/.test(d), `the description leads with payments and trust, the catalog supporting, and offers nothing by card (credits ${credits}, storefront ${storefront}, receipts ${receipts})`);
-    ok(/signed receipts on successful direct calls/.test(d) === receipts && d.length >= 120 && d.length <= 155, `the description names signed receipts, scoped, only while receipts are signed, in 120 to 155 characters (${receipts ? "on" : "off"}, ${d.length} chars)`);
+    ok(!/card/i.test(d) && /^Let your AI act on the world: /.test(d) && /Paid per call over x402 and MPP\.$/.test(d) && !/'/.test(d), `the description says what the lead says and offers nothing by card (credits ${credits}, storefront ${storefront}, receipts ${receipts})`);
+    ok(d.length >= 120 && d.length <= 155, `the description is 120 to 155 characters (${d.length} chars)`);
   }
-  ok(homeDescription({ receipts: true }) === "Payments and trust: agents find, pay for and verify paid calls over x402 and MPP; signed receipts on successful direct calls. 500+ tools on the same rails.", "the meta description, word for word (receipts signed)");
-  ok(homeDescription({ receipts: false }) === "Payments and trust: agents find, pay for and verify paid calls over x402 and MPP, with no API key or account. 500+ tools on the same rails.", "the meta description, word for word (no signing key)");
+  ok(homeDescription({ receipts: true }) === "Let your AI act on the world: open a live page, pull current rates, decode a barcode, make an image or a voice clip. Paid per call over x402 and MPP." && homeDescription({ receipts: false }) === homeDescription({ receipts: true }), "the meta description, word for word");
   // A boot that offers no MPP names x402 alone, in the snippet as in the lead.
   for (const receipts of [true, false]) {
     const d = homeDescription({ receipts, mpp: false });
-    ok(!/MPP/.test(d) && /paid calls over x402[;,] /.test(d) && d.length >= 120 && d.length <= 155, `with MPP off the description names x402 alone, in 120 to 155 characters (receipts ${receipts ? "on" : "off"}, ${d.length} chars)`);
+    ok(!/MPP/.test(d) && /Paid per call over x402\.$/.test(d) && d.length >= 120 && d.length <= 155, `with MPP off the description names x402 alone, in 120 to 155 characters (receipts ${receipts ? "on" : "off"}, ${d.length} chars)`);
     const off = ledgerHomePage(BASE_URL, catalog, {}, {}, [], { receipts, mpp: false });
     const m = (off.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
     ok(m === d && !/MPP/.test(m), `the home page rendered with MPP off carries that description (${m.slice(0, 80)}...)`);
@@ -348,7 +354,7 @@ const catalog = {
   const meta = (page.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
   const title = (page.match(/<title>([^<]*)<\/title>/) || [])[1] || "";
   ok(meta === homeDescription({ receipts: true }) && !/card/i.test(meta), `the rendered home description is the scoped one, with no card offer (${meta})`);
-  ok(title === "Agent402: payments and trust for AI agents on x402 and MPP" && title.length <= 60, `the home title leads with payments and trust, in 60 characters or fewer (${title.length}: ${title})`);
+  ok(title === LEAD_TITLE && title.length <= 60, `the home title is the lead's, in 60 characters or fewer (${title.length}: ${title})`);
   for (const [tag, want] of [['property="og:title"', title], ['name="twitter:title"', title], ['property="og:description"', meta], ['name="twitter:description"', meta]]) {
     const got = (page.match(new RegExp(`<meta ${tag} content="([^"]*)"`)) || [])[1];
     ok(got === want, `${tag} matches the page's own title or description (${got})`);

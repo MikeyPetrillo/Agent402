@@ -19,7 +19,8 @@
 //
 // Counted on /__operator/perf.json (svmStructure): what was read, what was
 // named and why, and `disagreed`, the payments this check named that the
-// facilitator then verified. That figure must read 0 over real traffic before
+// facilitator then verified (the public alert word reads it over the last
+// SVM_DISAGREE_WINDOW_MS, 24 hours). That figure must read 0 over real traffic before
 // `refuse` is set; in `refuse` mode a named payment never reaches the
 // facilitator, so nothing can disagree there.
 import { svmStructureOf } from "./svm-payer.js";
@@ -109,11 +110,39 @@ export function svmStructureHint(problem) {
 }
 
 const counts = { read: 0, named: {}, disagreed: 0, refused: 0 };
+/**
+ * How long one disagreement keeps the alert word at `disagreed`: 24 hours.
+ * A quiet window returns it to ok without a restart, and a deploy that fixes
+ * nothing does not clear it any sooner than the window would.
+ */
+export const SVM_DISAGREE_WINDOW_MS = 24 * 60 * 60 * 1000;
+const DISAGREE_KEEP = 1000;
+const disagreedAt = []; // times of recent disagreements, oldest first
+const recentDisagreements = (now) => {
+  while (disagreedAt.length && disagreedAt[0] <= now - SVM_DISAGREE_WINDOW_MS) disagreedAt.shift();
+  return disagreedAt.length;
+};
 /** The mode and its counts for the operator view (never a wallet or a transaction). */
-export function svmStructureStatus() { return { mode: svmStructureMode(), ...counts, named: { ...counts.named } }; }
+export function svmStructureStatus({ now = Date.now() } = {}) {
+  return { mode: svmStructureMode(), ...counts, named: { ...counts.named }, disagreedInWindow: recentDisagreements(now), windowHours: SVM_DISAGREE_WINDOW_MS / 3_600_000 };
+}
+
+/**
+ * The `svmStructure` word on /api/gateway-status: status is the mode (off,
+ * observe, refuse); alert reads `disagreed` while this process has counted,
+ * within the last SVM_DISAGREE_WINDOW_MS, a payment the check named that the
+ * facilitator then verified (the check is wrong about a shape that settles:
+ * never set `refuse` on that reading), else ok. The counts are this process's
+ * own, so a deploy starts them again. The operator also gets the counts: the
+ * process's totals and the disagreements inside the window.
+ */
+export function svmStructureWord({ full = false, now = Date.now() } = {}) {
+  const word = { status: svmStructureMode(), alert: recentDisagreements(now) > 0 ? "disagreed" : "ok" };
+  return full ? { ...word, ...svmStructureStatus({ now }) } : word;
+}
 
 /** The before-verify read on an x402 resource server; registers nothing while off. */
-export function registerSvmStructureCheck(server, { mode = svmStructureMode(), remember = () => {}, log = console } = {}) {
+export function registerSvmStructureCheck(server, { mode = svmStructureMode(), remember = () => {}, log = console, now = () => Date.now() } = {}) {
   if (mode !== "observe" && mode !== "refuse") return server;
   const named = new WeakMap();
   server.onBeforeVerify(async (ctx) => {
@@ -131,6 +160,8 @@ export function registerSvmStructureCheck(server, { mode = svmStructureMode(), r
     const problem = ctx?.result?.isValid === true && ctx.paymentPayload && typeof ctx.paymentPayload === "object" ? named.get(ctx.paymentPayload) : null;
     if (!problem) return;
     counts.disagreed++;
+    disagreedAt.push(now());
+    if (disagreedAt.length > DISAGREE_KEEP) disagreedAt.shift();
     log.warn(`[svm-structure] a payment read as ${problem} verified; the check is wrong about it, keep SVM_STRUCTURE_CHECK at observe`);
   });
   return server;

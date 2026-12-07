@@ -1,4 +1,5 @@
 import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
+import { awsPresence } from "./aws-presence.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { readOnLargePath } from "./mcp-large-body.js";
 import { frontDoorJson } from "./front-door.js";
@@ -83,6 +84,7 @@ import { meteredFromPrice, meteredQuoteSentence, flatTiersLine } from "./metered
 import { leadSentence, SUPPORT_LINE } from "./positioning.js";
 import { receiptsServed, RECEIPT_HEADER, RECEIPT_URL_HEADER } from "./receipt-signing.js";
 import { withFingerprints, fingerprintsDocument, FINGERPRINTS_SUBPATH } from "./mcp-fingerprints.js";
+import { paidAnswerContractField, paidAnswerContractsSummary } from "./paid-answer-contract.js";
 import { stockQuoteEnabled } from "./tools/stock-provider.js";
 
 /** The `_meta` key a paid tools/call result carries the route's signed
@@ -158,6 +160,7 @@ import { publicPremiumClause as premiumClause } from "./public-networks.js";
 import { paidPriceUsd } from "./paid-price.js";
 import { creditsSalesEnabled, creditsKeyQualifier, creditsConnectorOn, CREDITS_CONNECTOR_PATH, noSignupSentence } from "./credits-sales.js";
 import { connectorNextStep, waitInWords, freeModeServer } from "./next-step-copy.js";
+import { frontDoorLead, cardPaySentence, FEATURED_TOOLS } from "./front-door-copy.js";
 import { attributionOf, notCallersInput, faultAdvice } from "./tool-error-fields.js";
 import { redactSecrets } from "./tools/redact.js";
 import { STOCK_SLUGS, stockNotOffered } from "./tools/stock-provider.js";
@@ -213,6 +216,7 @@ import { decodesAsMppCredential, decodesAsX402Payment } from "./payment-attempt.
 import { IDEM_MAX_BODY_BYTES } from "./idempotency-limits.js";
 import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, openGrantHandle, noteDelivered, onceCallerDone } from "./mcp-loopback.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
+import { responseOn } from "./response-events.js";
 // The global parser's limit: a free tool's input through the connector
 // stays under it unless the tool declares largeInput.
 const MCP_FREE_BODY_MAX_KB = 100;
@@ -1150,7 +1154,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         name: profile?.serverName || "agent402",
         version: VERSION,
         title: "Agent402",
-        description: plainText(mcpServerDescription({ mpp: payWires ? Boolean(payWires.mpp) : mppMethodsSummary().enabled, receipts: receiptsServed(), stock: stockQuoteEnabled() })),
+        description: plainText(mcpServerDescription({ mpp: payWires ? Boolean(payWires.mpp) : mppMethodsSummary().enabled, receipts: receiptsServed(), stock: stockQuoteEnabled(), card: creditsSalesEnabled() })),
         websiteUrl: baseUrl || MCP_SERVER_WEBSITE,
       },
       {
@@ -1173,7 +1177,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // paid call here cannot be settled at all.
           ...(mppLoopback ? { experimental: { payment: { methods: mcpPaymentMethods() } } } : {}),
         },
-        instructions: plainText(grant && !profile?.instructions ? signedInInstructions(baseUrl, { has: (slug) => tools.has(slug), balanceTool: balanceListed() }) : profile?.instructions ? `${profile.instructions}\n${mcpTermsLine(baseUrl)}` : mcpInitializeInstructions(baseUrl, { decide: !!catalog["POST /api/decide"], stock: flagshipSet.has("stock-quote"), mpp: payMpp, x402: payX402, mppOffered: payWires ? Boolean(payWires.mpp) : mppMethodsSummary().enabled, receipts: receiptsServed() })),
+        instructions: plainText(grant && !profile?.instructions ? signedInInstructions(baseUrl, { has: (slug) => tools.has(slug), balanceTool: balanceListed() }) : profile?.instructions ? `${profile.instructions}\n${mcpTermsLine(baseUrl)}` : mcpInitializeInstructions(baseUrl, { decide: !!catalog["POST /api/decide"], stock: flagshipSet.has("stock-quote"), mpp: payMpp, x402: payX402, cardConnector: creditsConnectorOn(), card: creditsSalesEnabled(), mppOffered: payWires ? Boolean(payWires.mpp) : mppMethodsSummary().enabled, receipts: receiptsServed() })),
       },
     );
     // A plain-names listing (?tool_names=underscore) names every tool in its
@@ -1978,6 +1982,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             inputSchema: t.inputSchema,
             description: t.description.length > 200 ? `${t.description.slice(0, 200)}…` : t.description,
             ...(t.reversed ? { reversed: true } : {}),
+            // What a successful answer holds (src/paid-answer-contract.js; on a listed tool while its switch is on).
+            ...paidAnswerContractField(tools.get(t.slug)?.def, { baseUrl }),
           }));
           // Weak/empty match: this IS a task-intent signal (unlike
           // search_tools' looser lexical search), so capture it as a
@@ -2071,6 +2077,12 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           capturePostHogDiscovery({ surface: "mcp:about" });
           const install = mcpInstallHints(baseUrl);
           const frontDoor = frontDoorJson(catalog, baseUrl);
+          // The featured tools (src/front-door-copy.js), each by its MCP name
+          // or slug, a group with none in this catalog left out.
+          const catalogSlugs = new Set(Object.values(catalog).map((d) => d && d.slug));
+          const featured = FEATURED_TOOLS.map(([label, slugs]) => [label, slugs.filter((x) => catalogSlugs.has(x))]).filter(([, slugs]) => slugs.length)
+            .map(([label, slugs]) => `${label} (${slugs.map((x) => (flagshipSet.has(x) ? mcpNameOf(x) : `slug ${x}`)).join(", ")}${slugs.some((x) => Object.values(catalog).some((d) => d && d.slug === x && d.modelBacked === true)) ? ", model-backed" : ""})`);
+          const featuredLine = featured.length ? `Start with ${featured.length > 1 ? `${featured.slice(0, -1).join(", ")} and ${featured[featured.length - 1]}` : featured[0]}.` : "";
           return mcpJsonResult({
             // The front door leads (src/front-door.js): the same block
             // /llms.txt and /agents.md open with (the unpaid 402 body carries
@@ -2081,11 +2093,15 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             service: baseUrl,
             connector: grant ? `signed in to credits: paid tools are paid from this account's balance, under a daily cap (${baseUrl}/credits/account)` : "hosted free tier (authless)",
             maintainer: "Havok Holdings LLC",
+            // The front door's lead (src/front-door-copy.js): the card only
+            // while credits are on sale; the connector sign-in named first.
+            lead: frontDoorLead({ mpp: mppMethodsSummary().enabled }),
+            ...(!grant && cardPaySentence(baseUrl) ? { payByCard: cardPaySentence(baseUrl) } : {}),
             positioning: `${leadSentence({ mpp: mppMethodsSummary().enabled, receipts: receiptsServed() })} ${SUPPORT_LINE} It is the applied layer of Agentic Finance: software agents that pay and get paid on their own, per request, ${mppMethodsSummary().enabled ? "over the two open wires - x402 and MPP (Machine Payments Protocol) - both answered on the same 402" : "over x402"}. Definition + glossary: ${baseUrl}/agentic-finance, ${baseUrl}/glossary.`,
             // Flagship-first positioning: the front door's first call,
             // evergreen 500+ catalog, models and reports named beside the tools.
             startHere: {
-              firstJob: `${frontDoor.firstCall}${catalog["POST /api/decide"] ? " A job with more than one step: call decide.plan, then decide.execute (the plan fee is credited toward the run)." : ""} Otherwise catalog.find with your task. The catalog leads with live web search (slug search), answers with citations (slug answer, model-backed), page rendering in a headless browser (slug render) and the model tiers: a metered model gateway on four wires (OpenAI chat, OpenAI Responses, Anthropic Messages, Gemini; /v1/metered, model-backed). Then deterministic utilities (no model in that serving path) and finished report products (model-backed). Flagship tools first, 500+ long-tail tools via catalog.find / catalog.search / catalog.call.`,
+              firstJob: `${frontDoor.firstCall}${catalog["POST /api/decide"] ? " A job with more than one step: call decide.plan, then decide.execute (the plan fee is credited toward the run)." : ""} Otherwise catalog.find with your task. ${featuredLine} Then the metered model gateway on four wires (OpenAI chat, OpenAI Responses, Anthropic Messages, Gemini; /v1/metered, model-backed), deterministic utilities (no model in that serving path) and finished report products (model-backed). Flagship tools first, 500+ long-tail tools via catalog.find / catalog.search / catalog.call.`,
               flagships: [...flagshipSet].map((slug) => ({
                 mcpName: mcpNameOf(slug),
                 slug,
@@ -2113,7 +2129,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
                 tagline: p.tagline,
               })),
             },
-            paidAccess: `Every tool, no rate limit: pay per call in ${RAILS_PAREN} via the x402 protocol - npx agent402-mcp with AGENT_KEY (EVM) and/or SOLANA_AGENT_KEY (Solana), or a prepaid credits key${creditsKeyQualifier()} (AGENT402_CREDITS_KEY), or any x402 HTTP client - or over MPP (Machine Payments Protocol) with an mppx client, settling USDC on Base/Celo or ${tempoCurrencyPhrase()} natively on Tempo. Paying from a wallet needs no signup and no API key; most tools ${TYPICAL_PRICE_RANGE.text} per call${gatewayRange ? `, LLM gateway tiers ${gatewayRange}` : ""}, multi-tool skill packs ${PACK_PRICE_RANGE.text}.${creditsSalesEnabled() ? ` No wallet? Prepaid credits are sold by card at ${baseUrl}/credits.` : ""}`,
+            paidAccess: `${cardPaySentence(baseUrl) ? `${cardPaySentence(baseUrl)} From a wallet: every` : "Every"} tool, no rate limit: pay per call in ${RAILS_PAREN} via the x402 protocol - npx agent402-mcp with AGENT_KEY (EVM) and/or SOLANA_AGENT_KEY (Solana), or a prepaid credits key${creditsKeyQualifier()} (AGENT402_CREDITS_KEY), or any x402 HTTP client - or over MPP (Machine Payments Protocol) with an mppx client, settling USDC on Base/Celo or ${tempoCurrencyPhrase()} natively on Tempo. Paying from a wallet needs no signup and no API key; most tools ${TYPICAL_PRICE_RANGE.text} per call${gatewayRange ? `, LLM gateway tiers ${gatewayRange}` : ""}, multi-tool skill packs ${PACK_PRICE_RANGE.text}.${creditsSalesEnabled() ? ` Prepaid credits are sold by card at ${baseUrl}/credits.` : ""}`,
             ...(sellersListed ? { ecosystem: "Call sellers.list to see which x402 sellers (any wallet, not just this host) are settling the most USDC (primarily on Base) in the last 24h, or sellers.list with wire=mpp for MPP sellers ranked by on-chain USDC.e transfers on Tempo - discovers the live economy beyond this catalog." } : {}),
             missingATool: "Call demand.request (or POST /api/wish) with what you needed. We cluster and track demand - repeated requests get built.",
             docs: `${baseUrl}/llms.txt`,
@@ -2227,6 +2243,13 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // call_tool but use `name` as the slug and `args` as params directly.
         if (name === "payment.info") {
           return mcpJsonResult({
+            // How a client with no wallet pays by card, first, while credits
+            // are on sale (src/front-door-copy.js: the connector sign-in named
+            // first while it is on); absent otherwise, and on an app already
+            // signed in to credits.
+            ...(!grant && cardPaySentence(baseUrl) ? { payByCard: cardPaySentence(baseUrl) } : {}),
+            // Every tool's answer contract and its rule (src/paid-answer-contract.js; absent while its switch is off).
+            ...((ac) => (ac ? { answerContracts: ac } : {}))(paidAnswerContractsSummary(catalog, { baseUrl })),
             connector: grant ? `signed in to credits: call a paid tool and it is paid from this account's balance, under a daily cap, with no wallet. A tool that takes minutes answers with a link to its result. Balance and caps: ${baseUrl}/credits/account` : "hosted free tier - no wallet is held on this connector (authless)",
             credits: { onSale: creditsSalesEnabled(), how: `${creditsSalesEnabled() ? `packs are sold by card at ${baseUrl}/credits` : "new credits are not on sale; a key already issued keeps working"}: Authorization: Bearer a402_<key> on any paid HTTP route except the wallet-identity-bound ones and the routes that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which take a wallet payment, or AGENT402_CREDITS_KEY on the agent402-mcp npm server; the list price is held before the call and debited only on success`, balance: `${baseUrl}/api/credits/balance`,
               // Named only while credits are on sale and the connector sign-in is on.
@@ -2267,6 +2290,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               retries: "an Idempotency-Key header (or the x402 payment-identifier extension) replays a served paid call instead of charging again; a request re-sent with the same signed EVM payment and no key is answered from its first answer too (X-Replayed-Answer: 1), except on identity-bound routes, routes with a lasting effect and streamed calls",
               // The Circle Gateway batched option, read from the live offer
               // (src/gateway-nanopayments.js); absent while it is off.
+              // The AWS Marketplace listing, only while its public address is named (src/aws-presence.js).
+              ...((aws) => (aws ? { aws: { what: "Agent402 tools sold in AWS Marketplace: an agent on Amazon Bedrock AgentCore pays per call in US dollars through AgentCore Payments with the AWS Billing connector, billed on the AWS invoice", guide: `${baseUrl}${aws.guidePath}`, listing: aws.listingUrl } } : {}))(awsPresence()),
               ...(gatewayOfferPublic() ? { batched: `on ${gatewayOfferNetworkNames().join(" and ")} the 402 also carries a Circle Gateway batched accept (extra.name ${gatewayOfferPublic().kind}) at the same price: after a USDC deposit into Circle Gateway, each payment is a signature against that balance with no gas per call, settled off chain in batches. agent402-mcp and agent402-client pay the plain accept; a client that signs under the Gateway domain can choose the batched one` } : {}),
             },
             ...(mppStartHere.length ? { mppStartHere: { what: `fast, low-priced routes that ${mppFlagshipOffersPhrase()}: a good first call for a new MPP client (call by slug with catalog.call, or pay the HTTP route with mppx)`, routes: mppStartHere, more: `${baseUrl}/what-is-mpp#start-here` } } : {}),
@@ -2673,7 +2698,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     };
     if (modern && ((tasks && isTaskMethod(req.body?.method)) || (skillSet && isSkillMethod(req.body?.method))) && claimsModern()) {
       const lac = new AbortController();
-      res.on("close", () => lac.abort());
+      responseOn(res, "close", () => lac.abort());
       const refusal = await modernLadderRefusal(req, lac.signal);
       if (refusal) return writeWebResponse(res, refusal, lac.signal);
     }
@@ -2743,7 +2768,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // (F14) — not just close the transport while the handler keeps running.
       // An answer that began to arrive was delivered, as on an HTTP route: a
       // caller who reads it and hangs up is owed nothing.
-      res.on("close", () => { if (res.headersSent) noteDelivered(ac.signal); ac.abort(); try { transport?.close(); } catch { /* already closing */ } });
+      responseOn(res, "close", () => { if (res.headersSent) noteDelivered(ac.signal); ac.abort(); try { transport?.close(); } catch { /* already closing */ } });
       if (modern) {
         // 2026-07-28: the SDK's handler validates the envelope and the
         // standard headers, answers server/discover, and builds this

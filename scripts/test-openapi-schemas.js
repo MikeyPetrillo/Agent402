@@ -125,6 +125,16 @@ try {
   ok(examples.length === 0, `every published example matches its schema (${list(examples) || "all"})`);
   // A control: the check catches what it is for.
   ok(!saysSomething({ type: "object" }, spec) && saysSomething({ type: "object", properties: { a: { type: "string" } } }, spec) && !saysSomething(undefined, spec), "control: a bare object schema is caught, a described one passes");
+  // The spend statement's wallet proof travels in two headers: each is a
+  // declared header parameter, not only named in the description.
+  {
+    const { STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } = await import("../src/spend-statement-names.js");
+    const params = spec.paths?.["/api/spend-statement"]?.get?.parameters || [];
+    const header = (n) => params.find((p) => p.in === "header" && p.name === n);
+    const w = header(STATEMENT_WALLET_HEADER), pr = header(STATEMENT_PROOF_HEADER);
+    ok(w && pr && new RegExp(w.schema.pattern).test("0x" + "ab".repeat(20)) && new RegExp(pr.schema.pattern).test("1765000000.0x" + "cd".repeat(65)) && !new RegExp(pr.schema.pattern).test("0x" + "cd".repeat(65)),
+      "/openapi.json declares the spend statement's wallet and proof headers as header parameters with their shapes");
+  }
 } finally { await srv.stop(); }
 
 console.log(`\n${pass} passed, ${failed} failed`);

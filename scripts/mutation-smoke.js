@@ -44,7 +44,7 @@ export const MUTATIONS = [
   { id: "terms-caller-url-clause", origin: "batch 7, survived five suites; now caught", file: "src/terms.js",
     find: "${modelOutputsSection}${callerUrlSection}", replace: "${modelOutputsSection}", suite: "test-robots-gate.js" },
   { id: "receipt-kept-before-finish", origin: "batch 7 N4, survived test-receipt-streams", file: "src/receipt-store.js",
-    find: 'res.once("finish", () => { try { if (res.statusCode === 200) keep(key, jws, record); } catch { /* bookkeeping only */ } });', replace: "keep(key, jws, record);", suite: "test-receipt-streams.js" },
+    find: 'responseOnce(res, "finish", () => { try { if (res.statusCode === 200) keep(key, jws, record); } catch { /* bookkeeping only */ } });', replace: "keep(key, jws, record);", suite: "test-receipt-streams.js" },
   { id: "token-diligence-answers-market", origin: "batch 7 M5 (then a /ref trim; batch 8 answers no source figure anywhere)", file: "src/tools/bundle-kit.js",
     find: "    supply: { circulatingShare: round(circulatingShare, 4) },", replace: "    market: { price: m.price ?? null }, supply: { circulatingShare: round(circulatingShare, 4) },", suite: "test-bundle-products.js" },
   { id: "stablecoin-peg-sells-price", origin: "batch 7 (/aws skipped the /ref trim; batch 8 answers no source figure anywhere)", file: "src/tools/crypto-kit.js",

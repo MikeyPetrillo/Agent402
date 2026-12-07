@@ -875,6 +875,45 @@
    "pace": 5000
   },
   {
+   "slug": "rwa-perps",
+   "name": "nvidia perpetual venues",
+   "input": {
+    "id": "nvidia",
+    "limit": 5
+   },
+   "expect": {
+    "equals": {
+     "id": "nvidia"
+    },
+    "populated": [
+     "summary",
+     "venues",
+     "summary.hhi"
+    ],
+    "gt": {
+     "summary.venues": 0,
+     "matched": 0
+    },
+    "matches": {
+     "venues.0.tracks": "^(underlying|token)$"
+    }
+   },
+   "paceKey": "coingecko",
+   "pace": 5000
+  },
+  {
+   "slug": "rwa-perps",
+   "name": "unknown id is a self-explaining 422",
+   "input": {
+    "id": "zzq-not-an-asset"
+   },
+   "expect": {
+    "status": 422
+   },
+   "paceKey": "coingecko",
+   "pace": 5000
+  },
+  {
    "slug": "rwa-issuer",
    "name": "unknown issuer is a self-explaining 422",
    "input": {

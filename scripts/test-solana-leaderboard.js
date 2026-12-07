@@ -269,6 +269,51 @@ const idx = await import("../src/x402-index.js");
   ok(lb.getSolanaLeaderboardSnapshot().rows.length === 0, "reset is empty");
   ok(lb.loadPersistedSolanaLeaderboard() === true && lb.getSolanaLeaderboardSnapshot().rows.length === 2 && lb.getSolanaLeaderboardSnapshot().warmStarted === true && lb._stateForTest()[A]?.lastSig === "s1", "the persisted board AND its per-payTo cursors warm-start the next boot");
 }
+// A read that fails scan after scan is skipped once it reaches its limit,
+// even when another read of the same batch fails that scan: the limit's mark
+// is kept until the skip is counted. Two reads that fail in alternate scans
+// were each reset the scan the other one failed, so neither was ever skipped
+// and the cursor never moved.
+{
+  const sigs = ["stuckA", "stuckB"];
+  let scan = 0;
+  const fn = async (m, p) => {
+    if (m === "getTokenAccountsByOwner") return { value: [{ pubkey: "ATA-stuck", account: {} }] };
+    if (m === "getSignaturesForAddress") return sigs.map((signature, i) => ({ signature, blockTime: now - 60 * (i + 1), err: null }));
+    if (m === "getTransaction") {
+      // stuckA fails every scan; stuckB answers in the first scan only.
+      if (p[0] === "stuckA" || scan > 1) throw new Error("internal");
+      return { blockTime: now - 120, meta: { err: null, preTokenBalances: [], postTokenBalances: [] }, transaction: { message: { accountKeys: [] } } };
+    }
+    throw new Error(`unexpected ${m}`);
+  };
+  const st = {};
+  let lastErr = null;
+  for (scan = 1; scan <= 4 && !(st.skipped > 0); scan++) {
+    try { await lb.readPayToIncremental(A, st, { rpc: fn, creditFromTx: buyer.creditFromTx, scanId: `stuck${scan}`, stuckScans: 2, txConcurrency: 2, budget: { left: 100 }, backfillDays: 1 }); lastErr = null; } catch (e) { lastErr = e; }
+  }
+  ok(st.skipped === 2 && !lastErr && Object.keys(st.stuck || {}).length === 0, `two reads failing in alternate scans are both skipped at their limit (skipped ${st.skipped} by scan ${scan - 1}; marks left ${JSON.stringify(st.stuck || {})})`);
+}
+// Every read of a batch ends before the batch is judged: a read still running
+// after its batch failed would mark the state during the next scan.
+{
+  let releaseSlow;
+  const slowGate = new Promise((r) => { releaseSlow = r; });
+  const fn = async (m, p) => {
+    if (m === "getTokenAccountsByOwner") return { value: [{ pubkey: "ATA-slow", account: {} }] };
+    if (m === "getSignaturesForAddress") return ["fast", "slow"].map((signature, i) => ({ signature, blockTime: now - 60 * (i + 1), err: null }));
+    if (m === "getTransaction") {
+      if (p[0] === "slow") { await slowGate; throw new Error("internal"); }
+      setImmediate(releaseSlow);   // the slow read ends only after the fast one has failed
+      throw new Error("internal");
+    }
+    throw new Error(`unexpected ${m}`);
+  };
+  const st = {};
+  let failed = false;
+  try { await lb.readPayToIncremental(A, st, { rpc: fn, creditFromTx: buyer.creditFromTx, scanId: "slow1", stuckScans: 3, txConcurrency: 2, budget: { left: 100 }, backfillDays: 1 }); } catch { failed = true; }
+  ok(failed && st.stuck?.fast?.n === 1 && st.stuck?.slow?.n === 1, `a failed batch returns only once every read in it has ended and marked (${JSON.stringify(st.stuck || {})})`);
+}
 rpc.close();
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

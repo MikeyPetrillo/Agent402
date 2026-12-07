@@ -216,7 +216,9 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
     for (let off = 0; off < live.length; off += txConcurrency) {
       if (cut()) return false;
       const chunk = live.slice(off, off + txConcurrency);
-      const got = await Promise.all(chunk.map(async (s) => {
+      // Every read of the chunk ends before the batch is judged: a read still
+      // running after its batch failed would mark `st` during the next scan.
+      const settled = await Promise.allSettled(chunk.map(async (s) => {
         const args = [s.signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1 }];
         let tx;
         try { tx = await call("getTransaction", args); }
@@ -237,18 +239,25 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
             stuck[s.signature] = rec;
             for (const k of Object.keys(stuck)) { if (Object.keys(stuck).length <= STUCK_MAX) break; delete stuck[k]; }
             if (rec.n < stuckScans) throw e;
-            delete stuck[s.signature];
+            // The mark is kept until the skip is counted below: when another
+            // read fails this batch, the next scan finds it still at its limit.
             return STUCK;
           }
         }
         if (st.stuck?.[s.signature]) delete st.stuck[s.signature];
         return tx;
       }));
+      // A read held for the spent share decides how the batch failed (held,
+      // not failed), whichever read ended first.
+      const failed = settled.find((r) => r.status === "rejected" && r.reason?.backgroundBudgetSpent) || settled.find((r) => r.status === "rejected");
+      if (failed) throw failed.reason;
+      const got = settled.map((r) => r.value);
       txReads += chunk.length;
       got.forEach((tx, i) => {
         // A transaction the RPC answers null for (pruned or not yet indexed) is
         // counted as skipped, visibly, rather than blocking the cursor forever.
         // So is one that failed on every lane in scan after scan (above).
+        if (tx === STUCK) delete st.stuck?.[chunk[i].signature];
         if (!tx || tx === STUCK) { st.skipped++; return; }
         const v = creditFromTx(tx.meta, payTo);
         if (v?.credited) addTo(into, chunk[i].blockTime || tx.blockTime, v.amount, v.funder);

@@ -420,7 +420,7 @@ app.get("/__operator/nc-sales-tax.json", async (req, res) => {
       },
     });
     res.set("Cache-Control", "no-store").json({
-      note: "gross receipts are tax-included: card-funded sales (credits keys and per-call card payments) of the taxable routes, billed to a North Carolina address. Tax in a tax-included amount = gross x r / (1 + r) at the combined state and county rate r for each billing ZIP's county. Wallet payments carry no address: walletSalesFromNc counts wallet sales of the taxable routes whose proven network region is US-NC (treated as NC-sourced, tax remitted from net); walletSalesWithoutRegion counts those with no proven region (unsourced). creditsSalesWithoutKey lists, by month, credits sales the ledger booked without their key and with no proven link to one (no address can source them; they are also inside cardFundedSalesWithoutAddress); creditsSalesKeyedFromHistory counts the ones given their key from that key's own charge record.",
+      note: "gross receipts are tax-included: card-funded sales (credits keys and per-call card payments) of the taxable routes, billed to a North Carolina address. Tax in a tax-included amount = gross x r / (1 + r) at the combined state and county rate r for each billing ZIP's county. Wallet payments carry no address: walletSalesFromNc counts wallet sales of the taxable routes whose proven network region is US-NC (treated as NC-sourced, tax remitted from net); walletSalesWithoutRegion counts those with no proven region (unsourced). usCardFundedSalesWithoutState counts card-funded sales billed in the US whose payment carries no state or ZIP code (a payment by bank or stablecoin may carry only the country): unsourced, never dropped. creditsSalesWithoutKey lists, by month, credits sales the ledger booked without their key and with no proven link to one (no address can source them; they are also inside cardFundedSalesWithoutAddress); creditsSalesKeyedFromHistory counts the ones given their key from that key's own charge record.",
       taxableRoutes: NC_TAXABLE_SLUGS,
       months: report.months,
       cardFundedSalesWithoutAddress: report.cardFundedSalesWithoutAddress,
@@ -428,6 +428,7 @@ app.get("/__operator/nc-sales-tax.json", async (req, res) => {
       creditsSalesKeyedFromHistory: report.creditsSalesKeyedFromHistory,
       walletSalesFromNc: report.walletSalesFromNc,
       walletSalesWithoutRegion: report.walletSalesWithoutRegion,
+      usCardFundedSalesWithoutState: report.usCardFundedSalesWithoutState,
     });
   } catch (e) {
     res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) });

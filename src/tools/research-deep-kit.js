@@ -18,6 +18,8 @@ import { stepProgress } from "../job-progress.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
+import { flagEnabled } from "../feature-flags.js";
+import { upstreamCosts } from "../upstream-costs.js";
 
 // Per-buyer OpenRouter `user` id, so one abusive buyer can't get our whole
 // account provider-blocked (matches every gateway tier). Never throws.
@@ -54,8 +56,8 @@ const M = {
 // (searches/sources/length), not model.
 export const RESEARCH_TIERS = {
   "research": { price: "$0.60", maxUpstreamUsd: 0.35, subQ: 3, searches: 3, topK: 15, bodies: 5, synthMaxTokens: 6000, words: "~1,500" },
-  "research-pro": { price: "$0.85", maxUpstreamUsd: 0.5, subQ: 6, searches: 8, topK: 30, bodies: 8, synthMaxTokens: 8800, words: "~2,200" },
-  "research-max": { price: "$1.10", maxUpstreamUsd: 0.65, subQ: 12, searches: 12, topK: 40, bodies: 10, synthMaxTokens: 11200, words: "~2,800" },
+  "research-pro": { price: "$0.85", maxUpstreamUsd: 0.5, subQ: 6, searches: 8, topK: 30, bodies: 8, synthMaxTokens: 8800, words: "~2,200", perSubRerank: true },
+  "research-max": { price: "$1.10", maxUpstreamUsd: 0.65, subQ: 12, searches: 12, topK: 40, bodies: 10, synthMaxTokens: 11200, words: "~2,800", perSubRerank: true },
   // Market / competitor brief: the research pipeline with a competitive-
   // intelligence PLAN frame and a fixed brief structure (thesis product #3).
   "market-brief": { price: "$0.85", maxUpstreamUsd: 0.5, subQ: 6, searches: 8, topK: 30, bodies: 8, synthMaxTokens: 8800, words: "~2,200",
@@ -132,6 +134,58 @@ async function rerankCall(query, documents, topN, user) {
   const res = await fetchOpenRouter({ model: RERANK_MODEL, query, documents, top_n: topN, ...(user ? { user } : {}) }, { url: RERANK_URL, timeoutMs: 30_000 });
   if (!res.ok) await throwUpstreamError(res);
   return res.json();
+}
+/** What one rerank call cost: the upstream's own figure, else the cost table's unit. */
+function rerankSpendOf(rr) {
+  const own = Number(rr?.usage?.cost);
+  if (own > 0) return own;
+  let unit = NaN;
+  try { unit = Number(upstreamCosts()?.fees?.rerankPerUnit); } catch { unit = NaN; }
+  return Number.isFinite(unit) && unit > 0 ? unit : 0.002;
+}
+const rerankDoc = (s) => `${s.title}\n${s.snippet}`.slice(0, 1500);
+
+/**
+ * Per-sub-question ranking (tiers with `perSubRerank`, while the runtime
+ * switch RESEARCH_SUBQUESTION_RERANK is on). Ranking every pooled source
+ * against the top-level question keeps the sources that answer the question
+ * as a whole and drops those that answer one narrow sub-question, so on the
+ * tiers that plan six or more sub-questions a whole sub-question could reach
+ * the report with no source. Here each search's own sources (deduplicated by
+ * URL, first search wins, as the pool is) are ranked against ITS sub-question,
+ * and the list is built by turns: every sub-question's best source, then
+ * every one's second, and so on, up to `topK`. A sub-question whose rerank
+ * failed takes its turns in search order. Answers null when no rerank call
+ * succeeded (the caller then ranks against the question as before), else
+ * { sources, spent, calls }. Every call goes through fetchOpenRouter, so it
+ * sits behind the route's settle point like the rest of the run.
+ */
+export async function rankBySubQuestion(groups, topK, user, rerank = rerankCall) {
+  const seen = new Set();
+  const lists = groups.map((g) => {
+    const own = [];
+    for (const s of g.sources) if (s && s.url && !seen.has(s.url)) { seen.add(s.url); own.push(s); }
+    return { q: g.q, own };
+  }).filter((g) => g.own.length);
+  let spent = 0, ok = 0;
+  const ranked = await Promise.all(lists.map(async (g) => {
+    if (g.own.length < 2) return g.own;
+    try {
+      const rr = await rerank(g.q, g.own.map(rerankDoc), g.own.length, user);
+      spent += rerankSpendOf(rr);
+      const out = (rr?.results || []).map((x) => (g.own[x.index] ? { ...g.own[x.index], rank: Number(x.relevance_score) || null } : null)).filter(Boolean);
+      if (!out.length) return g.own;
+      ok++;
+      const got = new Set(out.map((s) => s.url));
+      return [...out, ...g.own.filter((s) => !got.has(s.url))];
+    } catch { return g.own; }
+  }));
+  if (!ok) return null;
+  const sources = [];
+  for (let turn = 0; sources.length < topK && ranked.some((l) => l.length > turn); turn++) {
+    for (const l of ranked) { if (l[turn] && sources.length < topK) sources.push(l[turn]); }
+  }
+  return { sources, spent, calls: lists.filter((g) => g.own.length >= 2).length };
 }
 
 
@@ -217,15 +271,22 @@ function makeResearchHandlerInner(tierSlug) {
     if (good.length < need || byUrl.size < Math.min(3, toRun.length)) throw bad(`Only ${good.length} of ${toRun.length} grounded searches returned cited evidence (${byUrl.size} distinct sources) - not enough for this report.${notChargedHere()} Please retry.`, 502);
     let sources = [...byUrl.values()];
 
-    // 3) RERANK the pooled sources against the ORIGINAL question, keep top-K.
+    // 3) RERANK the pooled sources and keep top-K: per sub-question by turns
+    // on the tiers that plan many (rankBySubQuestion, behind its switch),
+    // else against the ORIGINAL question.
     steps.next("ranking sources");
-    if (sources.length > 3) {
+    let ranking = "question";
+    if (sources.length > 3 && t.perSubRerank && good.length > 1 && flagEnabled("RESEARCH_SUBQUESTION_RERANK")) {
+      const bySub = await rankBySubQuestion(good.map((r) => ({ q: r.q, sources: r.sources })), t.topK, user, deps.rerank || rerankCall);
+      if (bySub) { sources = bySub.sources; spent += bySub.spent; ranking = "sub-question"; }
+    }
+    if (ranking === "question" && sources.length > 3) {
       try {
-        const docs = sources.map((s) => `${s.title}\n${s.snippet}`.slice(0, 1500));
-        const rr = await rerankCall(query, docs, Math.min(t.topK, sources.length), user);
+        const docs = sources.map(rerankDoc);
+        const rr = await (deps.rerank || rerankCall)(query, docs, Math.min(t.topK, sources.length), user);
         const ranked = (rr?.results || []).map((x) => ({ ...sources[x.index], rank: Number(x.relevance_score) || null })).filter((x) => x.url);
         if (ranked.length) sources = ranked;
-        spent += Number(rr?.usage?.cost) || 0.002;
+        spent += rerankSpendOf(rr);
       } catch { /* rerank is best-effort; keep the unranked pooled sources */ }
     }
     sources = sources.slice(0, t.topK).map((s, i) => ({ n: i + 1, ...s }));
@@ -284,7 +345,7 @@ ${t.synthFrame ? `${t.synthFrame}\n\n` : ""}Write a thorough, well-structured, w
     const sourceList = sources.map((s) => sourceLine(s, s.body ? "" : " (excerpt only)")).join("\n");
     const report = sourceList ? `${prose}\n\n## Sources\n${sourceList}` : prose;
 
-    const meta = { disclaimer: "Research assembled from public sources and summarized by a model. Not investment, legal or professional advice. Check the cited sources before relying on any figure.", tier: tierSlug, searches_run: good.length, sources_consulted: byUrl.size, sources_listed: sources.length, sources_cited: audit.cited.length, sources_with_full_text: sources.filter((s) => s.body).length,
+    const meta = { disclaimer: "Research assembled from public sources and summarized by a model. Not investment, legal or professional advice. Check the cited sources before relying on any figure.", tier: tierSlug, searches_run: good.length, sources_consulted: byUrl.size, sources_listed: sources.length, sources_cited: audit.cited.length, sources_with_full_text: sources.filter((s) => s.body).length, source_ranking: ranking,
       citations_stripped: audit.stripped, unverified_numeric_claims: audit.unverified.length, ...(audit.unverified.length ? { unverified_numeric_claims_detail: audit.unverified } : {}), synthesis_model: synthModel };
     // Cost is NEVER returned to the buyer (same rule as the gateway).
     const pubSources = sources.map(({ body, bodyTruncated, bodyChars, ...rest }) => ({ ...rest, fullText: !!body, ...(bodyChars ? { bodyChars } : {}) }));

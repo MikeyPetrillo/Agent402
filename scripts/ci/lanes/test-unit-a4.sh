@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (33 scripts, one process each)
+# @step 1: Offline suites (34 scripts, one process each)
 # CLAUDE.md's repository map: every src path or glob it names exists, and every Lightning wire module (the rail, L402, x402 lnbtc, MPP lightning) is named there, pointing to the payments rules (offline)
 t node scripts/test-claude-md-map.js
 # Offsite backup (stub S3 — consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, retention prunes date prefixes — offline)
@@ -55,12 +55,14 @@ t node scripts/test-lightning-surfaces.js
 t node scripts/test-lightning-phase2.js
 # What a buyer reads about Lightning: absent from /how-to-pay, /llms-full.txt and the /docs landing with every wire off; with each wire on, its row, client and offerProof follow its switch, and the printed clients and refund claim run as printed against a booted server (offline, test wallet)
 t node scripts/test-lightning-pay-copy.js
+# Lightning beside the other ways to pay: the homepage, /pricing and /api/rails name it only while a wire is on, with the wires, the floor read from the setting, the shared paid-before-the-run note and /docs/Lightning; rails and its counts unchanged; with every wire off each page is the on render less its Lightning fragments, byte for byte (offline, test wallet)
+t node scripts/test-lightning-listed.js
 # Lightning wallet service (services/lightning-wallet): unsigned, forged, tampered, stale and replayed requests refused 401 before the wallet, answers signed to their request (a changed or replayed answer is not read), bounded JSON bodies, no CORS, send ceilings, the entry never prints the seed or secret; driven by the main server's own client (offline, port 0)
 t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (109 scripts, one process each)
+# @step 2: Offline suites (110 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Image to video: inputs, SSRF and pixel-bomb refusals, filter 422, parked resend (offline); video lengths, sound, shapes, quotes and failover (offline)
@@ -207,6 +209,8 @@ t node scripts/test-referral-legs.js
 t node scripts/test-aws-marketplace-gate.js
 # The AWS Marketplace listing's own surfaces: the 73 default tools served, /aws/start links nowhere past the listing and lists each tool at its catalog price, /aws/openapi.json lists exactly the served tools with examples that validate, no /aws description names a tool or path outside the served set, /terms names AWS purchases (keys made in the test).
 t node scripts/test-aws-start-page.js
+# Where the site names the AWS Marketplace listing (AWS_MARKETPLACE_LISTING_URL): only an https listing address on aws.amazon.com is taken; with the gate on and the listing named, /aws/start is indexed, canonical, in the sitemaps and links the listing, and every pay surface links it; unset, or the gate off, no surface names it (three paid boots, keys made in the test).
+t node scripts/test-aws-presence.js
 # Every address this server publishes (sitemap, llms files, OpenAPI GET paths, /.well-known documents and what they name, the AWS endpoint and its listing, referral copies, /mcp, the seed pages' links) answers as documented when opened as a browser or an agent would, on a paid boot with every gate on (stub keys); a browser opening /mcp lands on the connector page; the reader fails on a stub that breaks four (offline).
 t node scripts/test-published-addresses.js
 # The daily AWS listing check (unpaid): passes on a paid boot with the gate on its listed tools, fails on a stub with a bad quote signature, a missing tool, two offers, another network or issuer, or /aws answering a browser 405; paced against production (offline).
@@ -266,7 +270,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (45 scripts, one process each)
+# @step 3: Offline suites (46 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -283,6 +287,7 @@ t node scripts/test-status-probe-token-scope.js
 t node scripts/test-revenue-no-payers.js
 # Revenue by payment source: exact lines, AWS counted, no AWS row public, credits once
 t node scripts/test-revenue-sources.js
+t node scripts/test-aws-sales-record.js
 # /api/revenue publishes no wallet balance; the operator view keeps them
 t node scripts/test-revenue-no-balances.js
 t node scripts/test-revenue-memo-chain.js
@@ -356,7 +361,7 @@ t node scripts/test-tempo-gas-sponsorship.js
 # Tempo buyer: a minted credential must move exactly the capped quote to the checked recipient, refused before it is sent; our paying scripts sign tempo/charge under the per-call
 t node scripts/test-tempo-credential-check.js
 
-# @step 4: Offline suites (49 scripts, one process each)
+# @step 4: Offline suites (50 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -427,6 +432,8 @@ t node scripts/test-meta-adapter-caps.js
 t node scripts/test-package-types.js
 # Package renames: each new name at its version, each earlier name's forwarding release exports the same names and warns once, no published name carries another party's mark, the publish job orders them (offline)
 t node scripts/test-package-renames.js
+# Published packages against their registries: a repo version the registry lacks fails on main without its release tag or a publish run (warns elsewhere); every agent402-client floor is at the supported client (bounded reads; an unread registry is not measured)
+t node scripts/test-package-registry-sync.js
 t node scripts/test-pack-copy-retired.js
 # Retired hosted tollbooth: no surface offers it; retired URLs 301, the intake 410s; the operator leads page is gone (boots a server)
 t node scripts/test-tollbooth-cloud-retired.js

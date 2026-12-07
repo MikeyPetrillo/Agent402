@@ -142,7 +142,7 @@ ok(/payerBalanceBucket/.test(posthog) && /coarse balance bucket/.test(privacy), 
       // The credits item's own sentence (#credits-inactive, owner-approved
       // wording for every surface that says credits never expire) is the one
       // place /terms says "where the owner can claim it".
-      && !/where the owner can claim it\./.test(terms.replace(/A balance with no activity for several years may have to be paid to a state\S{1,6}s unclaimed property program, where the owner can claim it\./, "")), "/terms: an owed amount is presumed abandoned after the dormancy rule's years, remitted as the law requires, and claimed from the program");
+      && !/where the owner can claim it\./.test(terms.replace(/The paid share of a balance with no activity for several years may have to be paid to a state\S{1,6}s unclaimed property program, where the owner can claim it\./, "")), "/terms: an owed amount is presumed abandoned after the dormancy rule's years, remitted as the law requires, and claimed from the program");
     const note = publicRefundView("0x" + "6a".repeat(32), { status: "remitted", priceUsd: 0.01, network: "eip155:8453", evidence: "0x" + "6a".repeat(32) }).note;
     ok(/write to us at help@agent402\.tools for the report reference/.test(note), "the lookup's remitted note says the owner can write to us for the report reference");
   }

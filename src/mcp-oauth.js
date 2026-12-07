@@ -61,6 +61,7 @@ import { limiterKey, wideNetworkKey, retryAfterSecondsOf } from "./rate-limit.js
 import { sellablePacks } from "./credits.js";
 import { normEmail, validEmail, sameOriginWrite, readCookie, ACCOUNT_PATH, ACCOUNT_COOKIE } from "./credits-account.js";
 import { consentPage, consentErrorPage, OAUTH_CONSENT_PATH } from "./mcp-oauth-page.js";
+import { START_APPS_PATH } from "./next-step-copy.js";
 
 export const ACCESS_PREFIX = "a402m_";
 export const REFRESH_PREFIX = "a402r_";
@@ -249,6 +250,13 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   // Its own key, derived from the one handed in, so no other surface's token verifies here.
   const own = secret ? createHmac("sha256", secret).update("mcp-oauth").digest() : null;
   const mac = (purpose, body) => createHmac("sha256", own).update(`${purpose}|${body}`).digest("base64url");
+  // A grant names its owner by a keyed digest of the email (`emailMac`), never
+  // the address: the balance page only compares it with the signed-in email.
+  // A grant an older build wrote with `email` is rewritten on the next write
+  // of the grants document (the prune below), and matched by either form
+  // until then.
+  const emailMacOf = (e) => (own && e ? mac("grant-email", String(e)) : null);
+  const grantOwnedBy = (g, e) => Boolean(g && e) && ((typeof g.emailMac === "string" && g.emailMac === emailMacOf(e)) || (typeof g.email === "string" && g.email === e));
   const resources = new Set([`${baseUrl}/mcp`, `${baseUrl}${AUTH_MCP_PATH}`]);
   // The plain-names listing (/mcp?tool_names=underscore, src/mcp-flagship.js)
   // is the same connector: a host that registered that URL names it as the
@@ -337,13 +345,23 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     for (const [k, r] of Object.entries(b.reqs)) if (!(r?.exp > t)) delete b.reqs[k];
     return b;
   });
+  // Set (never stored: a symbol is not serialized) on a document the prune rewrote.
+  const REWROTE = Symbol("rewrote");
   const grantsKind = kind(store, ["codes", "grants", "tokens"], (b, t) => {
     for (const [k, c] of Object.entries(b.codes)) if (!(c.exp > t - 600_000)) delete b.codes[k];
     for (const [k, x] of Object.entries(b.tokens)) if (!(x.exp > t) || !b.grants[x.g] || b.grants[x.g].revokedAt) delete b.tokens[k];
     for (const [k, g] of Object.entries(b.grants)) if (g.revokedAt && t - Date.parse(g.revokedAt) > REVOKED_KEEP_MS) delete b.grants[k];
+    for (const g of Object.values(b.grants)) {
+      if (g && typeof g.email === "string" && own) { if (!g.emailMac) g.emailMac = emailMacOf(g.email); delete g.email; b[REWROTE] = true; }
+    }
     return b;
   });
   const change = (fn, opts) => grantsKind.change(fn, opts);
+  // The balance page's first read in this process writes the document once
+  // when a grant still holds an email, so the prune rewrites it at once (a
+  // failed write is tried again by the next page read, never on the token path).
+  let digestsWritten = null;
+  const writeDigestsOnce = () => (digestsWritten ||= change((b) => (b[REWROTE] ? true : SKIP_UPDATE)).catch(() => { digestsWritten = null; }));
   const view = () => grantsKind.view();
   // An app's last use, written at most once per TOUCH_MS (`done`: it completed a sign-in).
   const touchClient = (clientId, { done = false } = {}) => clients.change((b) => {
@@ -436,10 +454,11 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   // ---- grants for the balance page --------------------------------------------
   async function grantsForEmail(email) {
     const e = normEmail(email);
+    await writeDigestsOnce();
     const b = await view();
     const out = [];
     for (const [id, g] of Object.entries(b.grants)) {
-      if (g.email !== e || g.revokedAt) continue;
+      if (!grantOwnedBy(g, e) || g.revokedAt) continue;
       out.push({ id, app: g.clientName, keyId: g.keyId, capUsd: g.capUsd, createdAt: g.createdAt, lastUsedAt: g.lastUsedAt || null, lastNetwork: g.lastNetwork || null, spentTodayUsd: await credits.grantSpentToday(g.keyId, id).catch(() => null) });
     }
     return out.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
@@ -461,7 +480,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   async function revokeForEmail(email, id) {
     const e = normEmail(email);
     if (!ID_RE.test(String(id || ""))) return false;
-    const ok = await change((b) => (ownRow(b.grants, id)?.email === e ? revokeIn(b, id, "owner") : false));
+    const ok = await change((b) => (grantOwnedBy(ownRow(b.grants, id), e) ? revokeIn(b, id, "owner") : false));
     if (ok) forgetGrant(id);
     return Boolean(ok);
   }
@@ -474,7 +493,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     const e = normEmail(email);
     const cap = capOf(capRaw);
     if (cap == null || !ID_RE.test(String(id || ""))) return { ok: false, status: 400 };
-    const ok = await change((b) => { const g = ownRow(b.grants, id); if (!g || g.email !== e || g.revokedAt) return false; g.capUsd = cap; return true; });
+    const ok = await change((b) => { const g = ownRow(b.grants, id); if (!g || !grantOwnedBy(g, e) || g.revokedAt) return false; g.capUsd = cap; return true; });
     if (ok) forgetGrant(id);
     return ok ? { ok: true, capUsd: cap } : { ok: false, status: 404 };
   }
@@ -797,7 +816,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         } else if (owner) {
           message = "That purchase was made with another email. Sign in with it to use the balance.";
         } else {
-          message = c?.status === "unpaid" || c?.status === "error" ? "The purchase is not confirmed yet. Reload this page in a moment." : c?.reason === "personal_us_only" ? `${c.error} ${c.refunded ? "Your payment was refunded in full." : "Your payment will be refunded in full."}` : "The purchase did not load a balance. Check your email for the receipt or refund.";
+          message = c?.status === "unpaid" || c?.status === "error" ? "The purchase is not confirmed yet. Reload this page in a moment." : c?.reason === "personal_us_only" || c?.reason === "personal_region" ? `${c.error} ${c.refunded ? "Your payment was refunded in full." : "Your payment will be refunded in full."}` : "The purchase did not load a balance. Check your email for the receipt or refund.";
         }
       }
       try { p = await pending(req, rid); } catch { return errPage(res, 503, "Sign-in is unavailable", "Try again in a moment."); }
@@ -896,7 +915,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
         const code = b64url(randomBytes(32));
         const gid = hex(16);
         const t = now();
-        const activeFor = (b) => Object.values(b.grants).filter((g) => g.email === r.email && !g.revokedAt).length;
+        const activeFor = (b) => Object.values(b.grants).filter((g) => grantOwnedBy(g, r.email) && !g.revokedAt).length;
         const fullText = `This email already has ${GRANTS_PER_EMAIL} connected apps. Disconnect one on your balance page first.`;
         let rr = null, ok = false, full = false;
         try {
@@ -912,7 +931,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
           if (rr) {
             await change((b) => {
               if (activeFor(b) >= GRANTS_PER_EMAIL) { full = true; return SKIP_UPDATE; }
-              b.grants[gid] = { clientId: rr.clientId, clientName: rr.clientName || "An app", email: r.email, keyId, capUsd: cap, scope: SCOPE, resource: rr.resource, createdAt: new Date(t).toISOString(), lastUsedAt: null, lastNetwork: coarseNetwork(ip) };
+              b.grants[gid] = { clientId: rr.clientId, clientName: rr.clientName || "An app", emailMac: emailMacOf(r.email), keyId, capUsd: cap, scope: SCOPE, resource: rr.resource, createdAt: new Date(t).toISOString(), lastUsedAt: null, lastNetwork: coarseNetwork(ip) };
               b.codes[digest(code)] = { grantId: gid, clientId: rr.clientId, redirectUri: rr.redirectUri, challenge: rr.challenge, resource: rr.resource, exp: t + cfg.codeTtlMs(), used: false };
               ok = true;
               return true;
@@ -1021,6 +1040,12 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     app.all(AUTH_MCP_PATH, async (req, res, next) => {
       if (!enabled()) return next();
       const rest = req.url.slice(AUTH_MCP_PATH.length);
+      // A person who opens the connector address in a browser (a GET with an
+      // HTML Accept, no token, no MCP session) is sent to the steps that add
+      // it, as /mcp sends one to its setup page; a client keeps the 401.
+      if (req.method === "GET" && /^\/?(\?|$)/.test(rest) && /text\/html/i.test(String(req.get("accept") || "")) && !req.get("authorization") && !req.get("mcp-session-id")) {
+        return noStore(res).redirect(302, START_APPS_PATH);
+      }
       if (req.method !== "OPTIONS") {
         const r = await resolveBearer(req);
         if (!r || r.invalid) return unauthorized(res, AUTH_MCP_PATH, Boolean(r?.invalid), Boolean(r?.slowed));

@@ -27,6 +27,7 @@ import { settleBeforeUpstream } from "../settle-first.js";
 import { CAP_NAMES } from "../upstream-cap-refusals.js";
 import { SUGGEST_UA } from "../user-agents.js";
 import { noteHostRequest } from "../seller-load.js"; // the request log /crawler describes
+import { noteSourceRead } from "../read-time.js";
 
 export const WIKIPEDIA_OPENSEARCH_URL = "https://en.wikipedia.org/w/api.php";
 /** The listed string (src/user-agents.js; /crawler renders it). */
@@ -57,11 +58,13 @@ function cacheGet(key) {
   if (!e) return null;
   if (now() - e.at > SUGGEST_CACHE_TTL_MS) { cache.delete(key); return null; }
   cache.delete(key); cache.set(key, e); // most recently used last
-  return e.titles;
+  return e;
 }
 function cachePut(key, titles) {
-  cache.set(key, { at: now(), titles });
+  const e = { at: now(), titles };
+  cache.set(key, e);
   while (cache.size > SUGGEST_CACHE_MAX) cache.delete(cache.keys().next().value);
+  return e;
 }
 /** Counts of the prefix cache (tests and the operator view). */
 export function suggestCacheStats() { return { size: cache.size, hits: cacheHits, misses: cacheMisses }; }
@@ -146,10 +149,11 @@ async function inTurn(read) {
 export async function wikipediaSuggestions(q, count) {
   const key = suggestPrefixKey(q);
   const kept = cacheGet(key);
-  if (kept) { cacheHits++; return kept.slice(0, count); }
+  // The answer's read time is the prefix's read, kept or fresh (src/read-time.js).
+  if (kept) { cacheHits++; noteSourceRead(kept.at); return kept.titles.slice(0, count); }
   cacheMisses++;
   const titles = await readSuggestions(q);
-  cachePut(key, titles);
+  noteSourceRead(cachePut(key, titles).at);
   return titles.slice(0, count);
 }
 

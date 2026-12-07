@@ -631,7 +631,7 @@ try {
   }
   ok(!/id="aws-marketplace"/.test(await (await fetch(`${off.url}/terms`)).text()), "switch off: /terms has no AWS Marketplace section");
   const offOp = await (await fetch(`${off.url}/__operator/aws.json`, { headers: { "x-operator-token": OP } })).json();
-  ok(offOp.enabled === false, "switch off: the operator view says so");
+  ok(offOp.enabled === false && Array.isArray(offOp.sales?.rows) && offOp.sales.rows.length === 0 && offOp.sales.allTime?.sales === 0, "switch off: the operator view says so, and still reads the (empty) sales record");
   const snapOff = await snapshot(off.url);
   const snapOff2 = await snapshot(off.url);
   ok(JSON.stringify(snapOff) === JSON.stringify(snapOff2), "control: the direct routes' 402s are stable between two reads");
@@ -674,6 +674,12 @@ try {
   ok(/holiday/.test(notServed.get("public-holidays") || ""), "boot: a resale-barred tool is refused with its terms reason");
   ok(JSON.stringify(opv.routes) === JSON.stringify(["redact", "sql-guard"]), "boot: only the eligible listed tools are served");
   ok(opv.enabled === true && opv.sinceBoot.booked === 2 && opv.sinceBoot.served === 2 && opv.sinceBoot.replayed === 1, "booked once per served call, the replay counted");
+  ok(JSON.stringify((opv.sales?.rows || []).map((r) => r.slug)) === JSON.stringify(["sql-guard", "redact"]) && opv.sales.rows.every((r) => typeof r.paymentId === "string" && r.paymentId && r.internal === false && !Number.isNaN(Date.parse(r.at))) && opv.sales.allTime.sales === 2 && opv.sales.recent.sales === 2 && opv.sales.nextCursor === null, `the durable sales record lists both served sales, newest first (${JSON.stringify(opv.sales?.rows?.map((r) => r.slug))})`);
+  const opPage = await fetch(`${on.url}/__operator/aws.json?limit=1`, { headers: { "x-operator-token": OP } });
+  const opPageBody = await opPage.json();
+  ok(opPage.status === 200 && /private/.test(opPage.headers.get("cache-control") || "") && /no-store/.test(opPage.headers.get("cache-control") || "") && opPageBody.sales.rows.length === 1 && typeof opPageBody.sales.nextCursor === "string", "?limit=1 pages the record, never cached");
+  const opBad = await fetch(`${on.url}/__operator/aws.json?limit=0`, { headers: { "x-operator-token": OP } });
+  ok(opBad.status === 400 && /no-store/.test(opBad.headers.get("cache-control") || ""), "an unusable limit is a 400");
   ok(opv.unanswered && opv.unanswered.status === "none" && opv.unanswered.owed === 0 && Array.isArray(opv.chargedWithoutAnswer), `the operator view counts the unanswered record (${JSON.stringify(opv.unanswered)})`);
   const gs = await (await fetch(`${on.url}/api/gateway-status`)).json();
   ok(gs.refundsOwed?.aws === "none", `refundsOwed names the AWS record's word (${JSON.stringify(gs.refundsOwed)})`);
@@ -688,7 +694,10 @@ try {
   const termsHtml = await (await fetch(`${on.url}/terms`)).text();
   ok(startHtml.includes(SENT) && termsHtml.includes(SENT), "the rendered /aws/start and /terms carry the same sentence");
   const opNo = await fetch(`${on.url}/__operator/aws.json`);
-  ok(opNo.status === 404, "the operator view without the token: 404");
+  const opNoText = await opNo.text();
+  ok(opNo.status === 404 && !/awspay|"sales"|paymentId/.test(opNoText), "the operator view without the token: 404, no sales record");
+  const opWrong = await fetch(`${on.url}/__operator/aws.json?limit=1`, { headers: { "x-operator-token": "wrong-token" } });
+  ok(opWrong.status === 404, "the operator view with a wrong token: 404");
   const pricing = await (await fetch(`${on.url}/api/pricing`)).text();
   ok(!pricing.includes("aws:base") && !pricing.includes("/aws/redact"), "the public pricing names no AWS route or network");
 } finally {

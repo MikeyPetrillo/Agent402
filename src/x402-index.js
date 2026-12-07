@@ -24,7 +24,7 @@
 //   • The router uses the same lexical scoring shape as /api/find so rankings
 //     are consistent whether a buyer searches local-only or cross-seller.
 import { resolveLocalRefs } from "./openapi-deref.js";
-import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES } from "./probe-example.js";
+import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES, boundedProbeExample } from "./probe-example.js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -195,7 +195,7 @@ import { parseRobots, robotsAllows } from "./tools/kit.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { responseContractOf, packResponseContract, responseContractProjection } from "./response-contract.js";
 import { deliveryProjection } from "./response-observation.js";
-import { sellerReputation, sellerDeliveryRoutes, reputationSummaryOf, toolReputationSummaryOf, TOOL_REPUTATION_SUMMARY_LEGEND } from "./seller-reputation.js";
+import { sellerReputation, sellerDeliveryRoutes, paywallBelowMinimum, reputationSummaryOf, toolReputationSummaryOf, TOOL_REPUTATION_SUMMARY_LEGEND } from "./seller-reputation.js";
 import { capabilityGap, gapNamedBy } from "./capability-gaps.js";
 import { requestContractOf, requestContractFromInputSchema, packRequestContract, unpackRequestContract, requestContractProjection, requestContractStrength } from "./request-contract.js";
 import { toolList } from "./pages.js";
@@ -306,7 +306,7 @@ export function isSelfSeller(origin, { baseUrl = "", redirectedTo = null } = {})
 // this is the multiplier.
 // 30 min crawl, 1 hr discovery: defined in src/crawl-cadence.js so the pages
 // that quote the cadence read the same constants without importing this file.
-import { CRAWL_INTERVAL_MS, DISCOVERY_INTERVAL_MS, isSlowOrigin, SLOW_ORIGINS, LIVE_QUOTE_MAX_AGE_MS, NETWORKS_VERIFY_AGE_MS, QUOTE_REFUSED_BACKOFF_MS, QUOTE_REFUSED_BACKOFF_MAX_MS, ROUTE_PROBE_MIN_INTERVAL_MS, PAYWALL_PROBE_MORE_ROUTES } from "./crawl-cadence.js";
+import { CRAWL_INTERVAL_MS, DISCOVERY_INTERVAL_MS, isSlowOrigin, SLOW_ORIGINS, LIVE_QUOTE_MAX_AGE_MS, NETWORKS_VERIFY_AGE_MS, QUOTE_REFUSED_BACKOFF_MS, QUOTE_REFUSED_BACKOFF_MAX_MS, ROUTE_PROBE_MIN_INTERVAL_MS, PAYWALL_PROBE_MORE_ROUTES, PAYWALL_SCORING_PER_CYCLE, PAYWALL_SCORING_MIN_GAP_MS } from "./crawl-cadence.js";
 import { operatorKey } from "./operator-key.js";
 import { CRAWLER_UA, CRAWLER_TOKEN } from "./user-agents.js";
 import { sellerLoad, bodyHash, landingGate, RequestHeld, runAsRegistrant, revisitHintMsOf } from "./seller-load.js";
@@ -327,6 +327,7 @@ import { timSortSteps } from "./timsort-steps.js";
 import { registerMemoryStore, approxBytes } from "./memory-stores.js";
 import { contained } from "./contained-turn.js";
 import { noteTurn, timeSpan, runAsJob } from "./active-jobs.js";
+import { createTurns, scheduleIndexWork, TURN_MAX_MS } from "./index-work-turns.js";
 import { parsesOffLoop, parseOffLoop, inPlaceRefusal, crawlParseRecallMs, KEEP_PREVIOUS } from "./crawl-parse.js";
 import { sellerText, firstSellerText, resourceUrlText, malformedRoute } from "./seller-text.js";
 // A seller's host for a span name (bounded; the origin itself when it does not parse).
@@ -800,6 +801,86 @@ function cleanSellerTool(t) {
   }
   return out || t;
 }
+// REPEATED TEXT, HELD ONCE. A seller's rows repeat the same short texts on
+// every row (its origin, method, source, network ids, payTo addresses, tags,
+// the EIP-712 domain), and JSON.parse makes a fresh copy of each: about a
+// third of a large seller's row heap (measured 2026-12-05: 1432 B a row on
+// production-shaped rows, 1001 B with each repeated text held once; a warm
+// start of 6,000 sellers, 367 MB of index heap against 294 MB). After a store
+// each row's equal texts point at one copy (values are equal, so every
+// reader, answer and persisted line is the same). Texts up to INTERN_MAX_CHARS
+// characters, plain objects and arrays down to INTERN_DEPTH levels; a frozen
+// object is left as it is. The table of texts lives for one list only.
+const INTERN_MAX_CHARS = 256;
+// INDEX_ROW_INTERN=off stores rows as parsed (no text sharing).
+const INTERN_ROW_TEXTS = String(process.env.INDEX_ROW_INTERN || "").trim().toLowerCase() !== "off";
+const INTERN_DEPTH = 3;
+function internRowTexts(x, pool, depth) {
+  if (Array.isArray(x)) {
+    if (Object.isFrozen(x)) return;
+    for (let i = 0; i < x.length; i++) {
+      const v = x[i];
+      if (typeof v === "string") { if (v.length <= INTERN_MAX_CHARS) { const c = pool.get(v); if (c === undefined) pool.set(v, v); else x[i] = c; } }
+      else if (v && typeof v === "object" && depth < INTERN_DEPTH) internRowTexts(v, pool, depth + 1);
+    }
+    return;
+  }
+  if (!x || typeof x !== "object" || Object.isFrozen(x) || Object.getPrototypeOf(x) !== Object.prototype) return;
+  for (const k in x) {
+    if (!Object.hasOwn(x, k)) continue;
+    const v = x[k];
+    if (typeof v === "string") { if (v.length <= INTERN_MAX_CHARS) { const c = pool.get(v); if (c === undefined) pool.set(v, v); else x[k] = c; } }
+    else if (v && typeof v === "object" && depth < INTERN_DEPTH) internRowTexts(v, pool, depth + 1);
+  }
+}
+// The sharing runs after the store, a slice of rows per event-loop turn
+// (INTERN_SLICE_MS): a store of a seller with tens of thousands of rows, or a
+// pull folding many, never pays for it in its own turn. A row whose field
+// cannot be read (a getter that throws) is left as it is. A list the cache no
+// longer holds when its turn comes is dropped.
+const INTERN_SLICE_MS = 4;
+const internQueue = []; // { origin, tools, i, pool }
+let internPumping = false, internIdle = null;
+function internPump() {
+  const until = performance.now() + INTERN_SLICE_MS;
+  while (internQueue.length && performance.now() < until) {
+    const job = internQueue[0];
+    if (cache.get(job.origin)?.tools !== job.tools) { internQueue.shift(); continue; }
+    const end = Math.min(job.tools.length, job.i + 64);
+    for (; job.i < end; job.i++) {
+      const t = job.tools[job.i];
+      if (t && typeof t === "object") { try { internRowTexts(t, job.pool, 1); } catch { /* a field that cannot be read: left as is */ } }
+    }
+    if (job.i >= job.tools.length) internQueue.shift();
+  }
+  if (internQueue.length) { setImmediate(internPumpTurn); return; }
+  internPumping = false;
+  if (internIdle) { const r = internIdle; internIdle = null; r.resolve(); }
+}
+// Each turn runs contained (src/contained-turn.js): rows are seller data.
+const internPumpTurn = contained("index-row-intern", () => {
+  try { internPump(); }
+  catch (e) { internQueue.shift(); if (internQueue.length) setImmediate(internPumpTurn); else { internPumping = false; if (internIdle) { const r = internIdle; internIdle = null; r.resolve(); } } throw e; }
+});
+/** Queue the stored rows of `origin` for the sharing (internRowTexts). */
+function internToolTexts(origin, tools) {
+  if (!Array.isArray(tools) || tools.length < 2) return;
+  internQueue.push({ origin, tools, i: 0, pool: new Map() });
+  if (!internPumping) { internPumping = true; setImmediate(internPumpTurn); }
+}
+/** Test hook: resolves once every queued list has been shared. */
+export function _internSettledForTests() {
+  if (!internPumping) return Promise.resolve();
+  if (!internIdle) { let resolve; const promise = new Promise((r) => { resolve = r; }); internIdle = { promise, resolve }; }
+  return internIdle.promise;
+}
+/** Test hook: the sharing applied to a list at once (no queue). */
+export function _internToolTextsForTests(tools) {
+  const pool = new Map();
+  for (const t of tools) if (t && typeof t === "object") { try { internRowTexts(t, pool, 1); } catch { /* left as is */ } }
+  return tools;
+}
+
 /** The entry with every seller field as its readers take it; the same object when nothing needed it. */
 function cleanSellerEntry(v) {
   if (!v || typeof v !== "object") return v;
@@ -825,6 +906,20 @@ function cleanSellerEntry(v) {
 }
 /** Test hook: the cleaning every stored entry gets. */
 export function _cleanSellerEntryForTests(v) { return cleanSellerEntry(v); }
+// PERSIST DIRTY MARKS. The persist rebuilds and hashes only the origins whose
+// stored entry may differ from the row it last wrote (persistIndexCacheAsync):
+// an origin is marked by every write that can change a persisted field. A
+// store or a delete through the cache marks it here; a write made in place on
+// rows the cache already holds (the quote probes of a re-price, which land on
+// the stored rows and drop gone routes from the stored list) marks it where
+// it writes (enrichLiveQuotes). A removed origin needs no mark: the persist
+// deletes every row whose origin the cache no longer holds. A mark is taken
+// by the persist that starts after it and put back when that persist does not
+// record the row.
+const persistDirty = { origins: new Set(), all: true };
+/** Mark an origin's stored entry as changed since its row was written. */
+export function markIndexDirty(origin) { if (typeof origin === "string") persistDirty.origins.add(origin); }
+
 class IndexCache extends Map {
   set(origin, v) {
     if (isRemovedOrigin(origin)) { this.delete(origin); return this; }
@@ -837,8 +932,10 @@ class IndexCache extends Map {
     // (see keepUnchangedRows): what readers built from it is kept with it.
     v = keepUnchangedRows(prev, v);
     cacheVersion++;
+    markIndexDirty(origin);
     routeIndexNoteSet(origin, prev, v);
     super.set(origin, v);
+    if (INTERN_ROW_TEXTS) internToolTexts(origin, v?.tools);
     if (listings) listingsChanged(origin);
     if (replicaObserver) replicaObserver("cache", "set", origin, v);
     return this;
@@ -5271,11 +5368,22 @@ export function paywallShapeRefusalHeld(pw, now = Date.now()) {
   if (!(at > 0) || now - at >= ROUTE_PROBE_MIN_INTERVAL_MS) return false;
   return pw.unknown === true && Number(pw.status) > 0 && !paywallVerdictOnTemplate(pw);
 }
+/** Was this seller's last paywall reading a POST that carried its own
+ *  example body and did not read a 402, inside the per-route interval
+ *  (ROUTE_PROBE_MIN_INTERVAL_MS)? With the paywall down, that body may have
+ *  run the seller's operation unpaid; it is not sent again sooner than the
+ *  live-402 quote probe would send it (one unpaid read per route per
+ *  interval). A registration still probes at once. */
+export function paywallExampleRunHeld(pw, now = Date.now()) {
+  if (!(ROUTE_PROBE_MIN_INTERVAL_MS > 0) || !pw || typeof pw !== "object" || pw.probeBody !== "example" || pw.ok === true) return false;
+  const at = Number(pw.at);
+  return at > 0 && now - at < ROUTE_PROBE_MIN_INTERVAL_MS;
+}
 /** Does THIS crawl of the origin probe its paywall? `force` is an explicit
  *  re-registration (bounded upstream by the per-origin forced-crawl window);
  *  an expired failure spends the per-cycle re-check budget; otherwise the
  *  rotation decides. */
-function paywallProbeTurn(prev, { force = false, now = Date.now(), tools = null } = {}) {
+function paywallProbeTurn(prev, { force = false, now = Date.now(), tools = null, origin = null } = {}) {
   if (PAYWALL_PROBES_PER_CYCLE === 0) return false;
   if (force) return true;
   // Read once a week, like its price reads, whatever the rotation or an
@@ -5284,14 +5392,45 @@ function paywallProbeTurn(prev, { force = false, now = Date.now(), tools = null 
   // A check the route refused for the shape of our request is not repeated
   // inside the per-route interval, though the re-check window comes round.
   if (paywallShapeRefusalHeld(prev?.paywall, now)) return false;
+  if (paywallExampleRunHeld(prev?.paywall, now)) return false;
   if (paywallRecheckBudget > 0 && paywallVerdictExpired(prev?.paywall, now)) { paywallRecheckBudget--; return true; }
-  return paywallProbeDue();
+  // The rotation first, so its cursor moves exactly as it would without the
+  // scoring reads below and every other seller keeps its turn.
+  if (paywallProbeDue()) return true;
+  if (paywallScoringBudget > 0 && paywallScoringTurn(prev, origin, now)) { paywallScoringBudget--; return PAYWALL_SCORING_TURN; }
+  return false;
 }
-/** Test seam: the rotation cursor and the re-check budget. */
-export function __resetPaywallProbeForTest({ cursor = 0, recheckBudget = PAYWALL_RECHECKS_PER_CYCLE } = {}) {
+// A SELLER BELOW ITS PAYWALL MINIMUM IS READ DAILY. The reputation record
+// scores paywallUptime only past MIN_SAMPLES.paywallUptime readings in its
+// window (src/seller-reputation.js), and the rotation reads a seller days
+// apart, so a seller with a working paywall and one reading waited about a
+// month to score. A seller that holds a reading and has fewer than the
+// minimum is read again once PAYWALL_SCORING_MIN_GAP_MS has passed since its
+// last reading (whatever it read), from PAYWALL_SCORING_PER_CYCLE reads per
+// cycle (src/crawl-cadence.js), refilled with the re-check budget; the
+// visiting order rotates, so the budget reaches every such seller. At the
+// minimum it is the rotation's again. A seller with no reading at all is the
+// rotation's (and a registration's) to read first. The holds above still
+// apply, and X402_PAYWALL_PROBES_PER_CYCLE=0 still stops every probe.
+const PAYWALL_SCORING_TURN = "scoring";
+let paywallScoringBudget = PAYWALL_SCORING_PER_CYCLE;
+/** Is this seller due a scoring read now? Pure apart from the reputation
+ *  lookup, which reads this process's loaded record. */
+export function paywallScoringTurn(prev, origin, now = Date.now()) {
+  const at = Number(prev?.paywall?.at);
+  if (!(at > 0) || now - at < PAYWALL_SCORING_MIN_GAP_MS) return false;
+  return typeof origin === "string" && paywallBelowMinimum(origin, { now });
+}
+/** Test seam: the rotation cursor and the re-check and scoring budgets. */
+export function __resetPaywallProbeForTest({ cursor = 0, recheckBudget = PAYWALL_RECHECKS_PER_CYCLE, scoringBudget = PAYWALL_SCORING_PER_CYCLE } = {}) {
   paywallProbeCursor = cursor;
   paywallRecheckBudget = recheckBudget;
+  paywallScoringBudget = scoringBudget;
 }
+/** Test seam: one crawl's paywall decision for `prev` at `now`, as the crawl
+ *  takes it (true, "scoring" or false), and the budgets left. */
+export function __paywallProbeTurnForTest(prev, opts) { return paywallProbeTurn(prev, opts); }
+export function __paywallBudgetsForTest() { return { recheck: paywallRecheckBudget, scoring: paywallScoringBudget, cursor: paywallProbeCursor }; }
 
 // How many priceless routes we will quote-probe per seller per crawl. The
 // crawl runs every 30 minutes across ~2,200 origins, so this is the difference
@@ -5675,6 +5814,12 @@ const QUOTE_DRIFT_FACTOR = Number(process.env.QUOTE_DRIFT_FACTOR) || 2;
  *  quote counts as stale once, so pre-existing rows get one refresh. Budgeted
  *  and backed-off like every other probe. */
 const QUOTE_MAX_AGE_MS = LIVE_QUOTE_MAX_AGE_MS; // src/crawl-cadence.js (QUOTE_MAX_AGE_MS)
+/** Is a per-request row's quote due for a read: stale or missing, or asked
+ *  for now (a re-registration)? False for every other row. */
+export function perRequestQuoteDue(t, askedNow = false, now = Date.now()) {
+  if (!isPricedPerRequest(t)) return false;
+  return askedNow || !isPricedAboveZero(t.price) || quoteIsStale(t, now);
+}
 export function quoteIsStale(t, now = Date.now()) {
   if (t?.quoteSource !== "live-402") return false;
   if (!isPricedAboveZero(t?.price)) return false;
@@ -6037,6 +6182,17 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
   // recorded one; every key, mark and log line below stays on the stored key.
   const probeOrigin = probeOriginOf(originUrl, redirectedTo);
   if (!Array.isArray(tools) || !tools.length) return tools;
+  // Rows handed in may be the stored ones (a re-price writes them in place,
+  // quotes and the gone-route drop included): the origin is marked once the
+  // last write has landed, so a persist that ran while the probes were out
+  // is followed by one that saves them.
+  if (!copyOnWrite) {
+    try { return await enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudget, maxProbes, onProbed, deadlineAt, redirectedTo, probeExamples, candidatePass, gated, x402Listed, laneTurn, copyOnWrite }); }
+    finally { markIndexDirty(originUrl); }
+  }
+  return enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudget, maxProbes, onProbed, deadlineAt, redirectedTo, probeExamples, candidatePass, gated, x402Listed, laneTurn, copyOnWrite });
+}
+async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudget, maxProbes, onProbed, deadlineAt, redirectedTo, probeExamples, candidatePass, gated, x402Listed, laneTurn, copyOnWrite }) {
   // copyOnWrite: `tools` are rows a stored entry holds (a read that keeps its
   // rows). The list is a new array, and a row a pass or probe would write is
   // replaced by a copy first, so the stored entry is never written.
@@ -6169,7 +6325,12 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
   // own read. Ranked level with the snapshot rows, a cap's worth of those
   // ahead in array order took every crawl's probes and that read never came.
   // Rows with an age still go last, as before.
-  const readRank = (t) => (t.quoteObservedAt ? 2 : stampIsOwn(t) ? 1 : 0);
+  // A route the seller prices per request (PRICING_PER_REQUEST) has no price
+  // but its latest quote, which always carries a stamp: ranked with the stamp
+  // rows it waited behind every unread row on its seller and was cut by the
+  // cap or the registration's deadline, so its quote aged for good. A due one
+  // (its quote stale or missing, or a re-registration) goes with the unread rows.
+  const readRank = (t) => (perRequestQuoteDue(t, ignoreBudget) ? 0 : t.quoteObservedAt ? 2 : stampIsOwn(t) ? 1 : 0);
   const repriceCap = Number(process.env.REPRICE_MAX_PER_CALL || "120");
   let cap = ignoreBudget ? repriceCap : Math.min(quoteProbeCapFor(tools), liveQuoteBudget);
   // A caller-supplied ceiling (the re-registration's per-origin hourly
@@ -6458,6 +6619,15 @@ export async function enrichLiveQuotes(tools, originUrl, { ignoreBudget = false,
       // sibling's own.
       sibling.networksVerifiedAt = Date.now();
       sibling.networksVerifiedMethod = answered;
+      // A route priced per request: the read is the route's latest quote, so
+      // it is stamped as one on the sibling, and on the stated row of the same
+      // route (whose price is that route's quote too). Without the stamp the
+      // per-request rows kept the time of a quote read weeks before.
+      for (const row of [sibling, tool]) {
+        if (!isPricedPerRequest(row)) continue;
+        if (row === tool) adoptLivePrice(tool, learned.price, originUrl);
+        if (priceToMicroUsd(row.price) === priceToMicroUsd(learned.price)) { row.quoteSource = "live-402"; row.quoteObservedAt = Date.now(); }
+      }
       if (statedRefused) {
         dropped.add(tool);
         console.log(`[x402-index] live-402: ${originUrl}${tool.route} refuses ${own} and answers ${answered}; the seller declares both, dropping the ${own} row (sibling kept; ${own} answered ${answersByMethod[own].join(",")})`);
@@ -6629,9 +6799,25 @@ export function paywallProbeRequest(tool, routeUrl, probeExamples = null) {
     }
     return { method, target: routeUrl, routeUrl, body: null, shape: "bare" };
   }
-  // A POST carries no example: with the paywall down, a working input would
-  // run the seller's operation.
-  return { method, target: routeUrl, routeUrl, body: "{}", shape: "bare" };
+  // A POST carries the body the seller publishes for this route, when it
+  // publishes one: a seller that checks its input before it asks for payment
+  // answers `{}` with a 400, which read as our malformed probe and never as its
+  // paywall. The same example the live-402 quote probe sends first
+  // (src/x402-live-quote.js probeAttemptsFor), re-checked here against the same
+  // bounds (src/probe-example.js MAX_EXAMPLE_BYTES and boundedProbeExample),
+  // and never a body we fill in ourselves: anything else, or an example
+  // outside the bounds, sends `{}` as before and the verdict says which.
+  const own = paywallProbeBody(text);
+  if (own) return { method, target: routeUrl, routeUrl, body: own, shape: "example" };
+  return { method, target: routeUrl, routeUrl, body: "{}", shape: "bare", ...(text ? { exampleRefused: true } : {}) };
+}
+/** The seller's own example as a paywall probe body: bounded JSON text of an
+ *  object, or null (no example, an empty one, or one outside the bounds). */
+export function paywallProbeBody(text) {
+  if (typeof text !== "string" || !text || Buffer.byteLength(text, "utf8") > MAX_PROBE_EXAMPLE_BYTES) return null;
+  let own = null;
+  try { own = boundedProbeExample(JSON.parse(text)); } catch { return null; }
+  return own && own !== "{}" ? own : null;
 }
 /** The answering URL as a verdict records it: the route's own query, never
  *  the one an example added (the sample is never stored or projected). */
@@ -6707,14 +6893,18 @@ async function probePaywall(tools, { redirectedTo = null, gated = false, probeEx
     // No verdict from this route; the next cheapest is asked, within the bound.
     if (PAYWALL_PROBE_SHAPE_STATUSES.has(res.status)) {
       await res.body?.cancel?.().catch?.(() => {});
-      const sent = req.shape === "example" ? "the route's own declared example" : method === "GET" ? "a request without parameters" : "an empty JSON body";
+      const sent = req.shape === "example" ? "the route's own declared example" : method === "GET" ? "a request without parameters"
+        : req.exampleRefused ? "an empty JSON body, the route's published example being outside our size bounds" : "an empty JSON body";
       lastNoVerdict = paywallUnknown(url, `our unpaid probe was not a well-formed request for this route (HTTP ${res.status} to ${sent}); no paywall verdict`, res.status, "probe_malformed");
       continue;
     }
     // `url` is the URL that answered, which is the upgraded one after a 301/308.
     const ms = probeAnswerMs.get(res);
     const reason = res.status === 402 ? null : paywallFailureReason(res.status);
-    return { ok: res.status === 402, status: res.status, url, at: Date.now(), mpp, ...(reason ? { reason } : {}), ...(Number.isFinite(ms) ? { ms } : {}) };
+    // probeBody: the request carried the seller's own example body (never
+    // the body itself), so a verdict other than a 402 is not asked again
+    // inside the per-route interval (paywallExampleRunHeld).
+    return { ok: res.status === 402, status: res.status, url, at: Date.now(), mpp, ...(reason ? { reason } : {}), ...(Number.isFinite(ms) ? { ms } : {}), ...(req.shape === "example" && method !== "GET" ? { probeBody: "example" } : {}) };
   }
   return lastNoVerdict;
 }
@@ -6759,9 +6949,14 @@ export function paywallWithReason(p) {
 const PAYWALL_NOT_SENT = Symbol("paywall-not-sent");
 /** The paywall verdict a crawl stores: a fresh probe on this seller's turn,
  *  else (or when the probe was held back) the last reading carried forward. */
-async function paywallForCrawl(prev, tools, { redirectedTo, force, pastDeadline, gated, probeExamples = null }) {
-  if (pastDeadline() || !paywallProbeTurn(prev, { force, tools })) return prev?.paywall ?? null;
+async function paywallForCrawl(prev, tools, { origin = null, redirectedTo, force, pastDeadline, gated, probeExamples = null }) {
+  if (pastDeadline()) return prev?.paywall ?? null;
+  const turn = paywallProbeTurn(prev, { force, tools, origin });
+  if (!turn) return prev?.paywall ?? null;
   const v = await probePaywall(tools, { redirectedTo, gated, probeExamples });
+  // A scoring read that sent nothing (no paid route to ask, or the host's
+  // load controls held it back) gives its place back to the next seller.
+  if (turn === PAYWALL_SCORING_TURN && (v === PAYWALL_NOT_SENT || v == null)) paywallScoringBudget++;
   return v === PAYWALL_NOT_SENT ? (prev?.paywall ?? null) : v;
 }
 // The answers to our own malformed probe request, read as no verdict.
@@ -7796,7 +7991,7 @@ async function crawlReadUnchanged({ originUrl, prev, reuse, manifestRes, manifes
   let tools = await enrichLiveQuotes(was, originUrl, { deadlineAt, redirectedTo, probeExamples: probeExampleMemo.merged(originUrl), gated: scheduled, x402Listed: reuse.x402Listed, candidatePass, laneTurn: crawlLaneTurn, copyOnWrite: true });
   const changed = tools.length !== was.length || tools.some((t, i) => t !== was[i]);
   if (!changed) tools = was;
-  const paywall = await paywallForCrawl(prev, tools, { redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples: probeExampleMemo.merged(originUrl) });
+  const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples: probeExampleMemo.merged(originUrl) });
   // The packed manifest for a later 304: the one held (the same bytes), or
   // packed now when the origin has just started sending a validator.
   const manifestBody = manifestRes.notModified
@@ -7867,7 +8062,7 @@ async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, force
   let tools = await enrichLiveQuotes(was, originUrl, { deadlineAt, redirectedTo: prev?.redirectedTo ?? null, probeExamples: probeExampleMemo.get(originUrl, "openapi"), gated: scheduled, laneTurn: crawlLaneTurn, candidatePass, copyOnWrite: true });
   const changed = tools.length !== was.length || tools.some((t, i) => t !== was[i]);
   if (!changed) tools = was;
-  const paywall = await paywallForCrawl(prev, tools, { redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples: probeExampleMemo.get(originUrl, "openapi") });
+  const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples: probeExampleMemo.get(originUrl, "openapi") });
   await crawlLaneTurn();
   const listBase = freshListBase(prev); // the stored list is not capped (reusableFallback)
   cache.set(originUrl, {
@@ -8100,7 +8295,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     tools = await enrichLiveQuotes(tools, originUrl, { deadlineAt, redirectedTo, probeExamples, gated: scheduled, x402Listed, candidatePass, laneTurn: crawlLaneTurn });
     // Not this seller's turn: carry the last reading forward rather than
     // dropping it — null must mean "never probed", not "not probed today".
-    const paywall = await paywallForCrawl(prev, tools, { redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
+    const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
     // The store (the cap, the cleaning, the route index's queue) in a lane
     // turn of its own, like the passes above.
     const openapiPathCount = await manifestPass(() => (openapiTools && openapi ? Object.keys(openapi.paths || {}).length : 0));
@@ -8430,7 +8625,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       if (passTurn) await passTurn();
       // Registry rows alone, and a read of ours did not complete: no verdict.
       if (!openapiTools.length && holdOnOurs()) return;
-      const paywall = await paywallForCrawl(prev, tools, { redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
+      const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
       // The store in a crawl-lane turn of its own (see the manifest path).
       await crawlLaneTurn();
       cache.set(originUrl, {
@@ -9118,6 +9313,7 @@ async function runCrawl() {
     const seeds = seedList();
     liveQuoteBudget = LIVE_QUOTE_PROBES_PER_CYCLE;   // fresh allowance each cycle
     paywallRecheckBudget = PAYWALL_RECHECKS_PER_CYCLE; // expired failed paywall verdicts, per cycle
+    paywallScoringBudget = PAYWALL_SCORING_PER_CYCLE; // sellers below the paywall minimum, per cycle
     // ROTATE the visiting order each cycle. The per-cycle quote budget is spent
     // first-come, so a fixed order hands every probe to whichever sellers sit at
     // the front of the list and starves the tail FOREVER - the sellers at the
@@ -9676,11 +9872,21 @@ async function writeJoinedInPieces(path, head, lines, sep, tail) {
 /** persistedEntries, projected across turns: the origins are taken in one
  *  pass (the same set and order the synchronous walk reads), then each is
  *  projected with a yield whenever a slice is spent. */
-async function persistedEntriesSliced() {
+// An origin the persist does not rebuild: its row stands as written.
+const KEPT_ROW = Symbol("kept-row");
+// PERSIST_ONLY_CHANGED=off rebuilds every origin on each persist, as before
+// (read on each persist).
+const persistOnlyChanged = () => String(process.env.PERSIST_ONLY_CHANGED || "").trim().toLowerCase() !== "off";
+function giveBackMarks(taken) {
+  for (const o of taken.origins) persistDirty.origins.add(o);
+  if (taken.all) persistDirty.all = true;
+}
+async function persistedEntriesSliced(rebuild = null) {
   const held = [...cache.entries()];
   const tick = sliceClock();
   const out = [];
   for (const [origin, v] of held) {
+    if (rebuild && !rebuild(origin)) { out.push([origin, KEPT_ROW]); continue; }
     const e = await persistedEntryOfSliced(v, tick);
     if (e) out.push([origin, e]);
     await tick();
@@ -9944,6 +10150,7 @@ export async function persistOriginToStateDb(origin) {
  *  synchronous block (~220 ms for 52 MB locally, seconds on the production
  *  container). Overlapping cycles never write twice. */
 let persistInFlight = false;
+let marksHeld = false;
 export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
   if (persistInFlight) return false;
   persistInFlight = true;
@@ -9951,38 +10158,52 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
     // The other container's removals and newer entries first (no-op without a database).
     await pullIndexChanges();
     if (cache.size === 0) return false;
-    const entries = await persistedEntriesSliced();
+    const ndFile = file === INDEX_CACHE_FILE ? INDEX_CACHE_NDJSON_FILE : file.replace(/\.json$/, "") + ".ndjson";
+    // With the state database and no file to write through, only the origins
+    // marked since their row was written are rebuilt (persistDirty); every
+    // other origin keeps the row it has, under the hash it was written with.
+    // The files need every line, so a persist that writes them rebuilds all.
+    const onlyChanged = stateDbEnabled() && !existsSync(dirname(ndFile)) && persistOnlyChanged();
+    const taken = { origins: persistDirty.origins, all: persistDirty.all };
+    if (onlyChanged) { persistDirty.origins = new Set(); persistDirty.all = false; }
+    const rebuild = (origin) => !onlyChanged || taken.all || taken.origins.has(origin) || !pgOriginHashes.has(origin);
+    // Until the save has said which rows it recorded, the marks taken are
+    // given back on any way out (finally below).
+    marksHeld = onlyChanged ? taken : false;
+    const entries = await persistedEntriesSliced(rebuild);
     if (!entries.length) return false;
     const savedAt = Date.now();
     const t0 = performance.now();
     const lines = new Array(entries.length);
     // A large entry is serialised and hashed in pieces (its hash is kept for
-    // the database step); the rest are one call each.
+    // the database step); the rest are one call each. An origin not rebuilt
+    // carries the hash of the row it has and no line.
     const hashes = new Array(entries.length);
     const tick = sliceClock();
+    let built = 0, bytes = 0;
     for (let i = 0; i < entries.length; i++) {
       const [origin, e] = entries[i];
+      if (e === KEPT_ROW) { hashes[i] = pgOriginHashes.get(origin); lines[i] = null; continue; }
       if (Array.isArray(e?.tools) && e.tools.length >= SLICE_ARRAY_MIN) {
         const pieces = await linePieces(origin, e, tick);
         hashes[i] = await hashPieces(pieces, tick);
         lines[i] = pieces.join("");
       } else lines[i] = JSON.stringify(entries[i]);
+      built++; bytes += lines[i].length + 1;
       await tick();
     }
     const ms = Math.round(performance.now() - t0);
-    const bytes = lines.reduce((n, l) => n + l.length + 1, 0);
     // Always say how big it is, and which origins carry it: the file was 91 MB
     // before the slim projection and 48 MB after, and what remains is tool
     // arrays. Naming the five largest origins each cycle is how the next cut
     // gets sized from data instead of a guess.
-    const top = entries.map(([o], i) => [o, lines[i].length]).sort((a, b) => b[1] - a[1]).slice(0, 5);
-    console.log(`[x402-index] persisted ${(bytes / 1_048_576).toFixed(1)} MB for ${entries.length} origins in ${ms}ms; largest: ` +
+    const top = entries.map(([o], i) => [o, lines[i] ? lines[i].length : 0]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    console.log(`[x402-index] persisted ${(bytes / 1_048_576).toFixed(1)} MB for ${built} of ${entries.length} origins (${onlyChanged ? "changed only" : "all"}) in ${ms}ms; largest: ` +
       top.map(([o, n]) => `${o} ${(n / 1024).toFixed(0)}KB/${(cache.get(o)?.tools || []).length} tools`).join(", "));
     const { rename } = await import("node:fs/promises");
     // NDJSON for the incremental loader: header line, then one [origin, entry]
     // per line. Written to a temp path and renamed so a crash mid-write can
     // never leave a half file for the next boot to read.
-    const ndFile = file === INDEX_CACHE_FILE ? INDEX_CACHE_NDJSON_FILE : file.replace(/\.json$/, "") + ".ndjson";
     const header = JSON.stringify({ savedAt, format: "ndjson-v1", origins: entries.length });
     const writeFiles = async () => {
       await writeJoinedInPieces(`${ndFile}.tmp`, header + "\n", lines, "\n", "\n");
@@ -9998,13 +10219,25 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
       // build that reads files alone warm-starts from a current one. A file
       // error is logged, never the verdict.
       const stored = await persistIndexCacheToStateDb(entries, lines, hashes);
+      // A save that failed gives back every mark it took (an origin whose row
+      // it was to delete is in no entry, so only the taken set names it); a
+      // save that finished keeps marked each rebuilt origin whose row it did
+      // not record (a parted save that failed).
+      if (onlyChanged) {
+        marksHeld = false;
+        if (!stored) giveBackMarks(taken);
+        for (let i = 0; i < entries.length; i++) if (lines[i] !== null && pgOriginHashes.get(entries[i][0]) !== hashes[i]) persistDirty.origins.add(entries[i][0]);
+      }
       if (existsSync(dirname(ndFile))) await writeFiles().catch((e) => console.warn(`[x402-index] cache write-through failed: ${String(e?.message || e).slice(0, 120)}`));
       return stored;
     }
     await writeFiles();
     return true;
   } catch { return false; }
-  finally { persistInFlight = false; }
+  finally {
+    if (marksHeld) { giveBackMarks(marksHeld); marksHeld = false; }
+    persistInFlight = false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -10508,7 +10741,9 @@ async function persistIndexCacheToStateDb(entries, lines, hashes = []) {
       const origin = entries[i][0];
       held.add(origin);
       indexOf.set(origin, i);
-      const h = hashes[i] ?? lineHash(lines[i]);
+      // A row the persist kept (KEPT_ROW) is never rewritten here.
+      if (entries[i][1] === KEPT_ROW) { await tick(); continue; }
+      const h = hashes[i] ?? (hashes[i] = lineHash(lines[i]));
       if (pgOriginHashes.get(origin) !== h) changed.set(origin, h);
       await tick();
     }
@@ -10555,12 +10790,17 @@ async function persistIndexCacheToStateDb(entries, lines, hashes = []) {
           { timeoutMs: largeRowTimeoutMs((bytes || bodies[0]).length) },
         );
       } else {
+        // The bodies travel as ONE JSON array text, not a jsonb[]: inside an
+        // array literal the driver escapes every quote of every body, about
+        // ten bytes allocated per byte written (measured 388 MB for 39 MB of
+        // rows, 2026-12-05). The rows stored are the same.
         await stateQuery(
           `INSERT INTO ${recordsTable()} AS r (collection, id, body)
-           SELECT $1, u.id, u.body FROM unnest($2::text[], $3::jsonb[]) AS u(id, body)
+           SELECT $1, u.id, b.body FROM unnest($2::text[]) WITH ORDINALITY AS u(id, n)
+           JOIN jsonb_array_elements($3::jsonb) WITH ORDINALITY AS b(body, n) USING (n)
            ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, updated_at = now()
            WHERE ${NEWER_OR_SAME_SQL("r.body", "EXCLUDED.body")}`,
-          [INDEX_RECORDS, ids, bodies],
+          [INDEX_RECORDS, ids, `[${bodies.join(",")}]`],
         );
       }
       for (const id of ids) { pgOriginHashes.set(id, changed.get(id)); pgRowHashes.set(id, changed.get(id)); }
@@ -10852,6 +11092,9 @@ function _loadPersistedIndexCache(file = INDEX_CACHE_FILE) {
 // The cycle's save runs after the crawl's lease is released, so a stall in it
 // named no job: it is a job of its own on the [loop-lag] line.
 const persistCacheAsJob = () => runAsJob("x402-index-persist", () => persistIndexCacheAsync());
+// One turn queue for the crawl cycle and the registry discovery (startCrawler).
+const indexWorkTurns = createTurns();
+let indexWorkSchedule = null;
 const ROUTE_INDEX_WARM_DELAY_MS = Number(process.env.ROUTE_INDEX_WARM_DELAY_MS || 30_000);
 export function startCrawler(opts = {}) {
   if (crawlerTimer) return;
@@ -10909,32 +11152,38 @@ export function startCrawler(opts = {}) {
   const firstDelayMs = Number.isFinite(opts.firstDelayMs) ? opts.firstDelayMs : Number(process.env.INDEX_FIRST_CRAWL_DELAY_MS ?? 30_000);
   // Every scheduled turn here reads other sellers' listings, so each runs
   // contained (src/contained-turn.js): a throw is counted, never fatal.
+  // The crawl cycle (with its persist) and the registry discovery take turns
+  // (src/index-work-turns.js): the two never run at once, and discovery's
+  // ticks sit half a crawl interval after the crawl's.
+  const turns = indexWorkTurns;
   firstCrawlTimer = setTimeout(contained("index-first-crawl", () => {
     firstCrawlTimer = null;
-    runDiscoveryLeased(selfOrigin).then(() => runCrawlLeased()).then(() => persistCacheAsJob()).catch(() => {});
+    turns.run("first-crawl", () => runDiscoveryLeased(selfOrigin).then(() => runCrawlLeased()).then(() => persistCacheAsJob()), TURN_MAX_MS["first-crawl"]).catch(() => {});
   }), Math.max(0, firstDelayMs));
   if (typeof firstCrawlTimer.unref === "function") firstCrawlTimer.unref();
-  crawlerTimer = setInterval(contained("index-crawl-cycle", () => {
+  indexWorkSchedule = scheduleIndexWork({
+    crawlIntervalMs: CRAWL_INTERVAL_MS,
+    discoveryIntervalMs: DISCOVERY_INTERVAL_MS,
+    wrap: contained,
+    turns,
     // Re-check a few recorded successions each cycle. A retirement is a claim
     // about NOW, and the marker that justified it can be taken down; without
     // this the hiding outlives the proof and the seller has no undo.
-    runCrawlLeased()
+    crawl: () => runCrawlLeased()
       .then(() => reverifySuccessions().catch(() => {}))
       // ...and look for a few nobody registered. A seller who migrated before
       // `replaces` recorded anything is invisible to reverify, which only ever
       // re-checks what is already in the map.
       .then(() => discoverSuccessions().catch(() => {}))
-      .then(() => persistCacheAsJob())
-      .catch(() => {});
-  }), CRAWL_INTERVAL_MS);
-  discoveryTimer = setInterval(contained("index-discovery", () => runDiscoveryLeased(selfOrigin)), DISCOVERY_INTERVAL_MS);
+      .then(() => persistCacheAsJob()),
+    discovery: () => runDiscoveryLeased(selfOrigin),
+  });
+  crawlerTimer = indexWorkSchedule;
+  discoveryTimer = indexWorkSchedule;
   if (stateDbEnabled()) {
     pullTimer = setInterval(contained("index-pull", () => { pullIndexChanges().catch(() => {}); }), INDEX_PULL_MS);
     if (typeof pullTimer.unref === "function") pullTimer.unref();
   }
-  // Don't keep the event loop alive on shutdown.
-  if (typeof crawlerTimer.unref === "function") crawlerTimer.unref();
-  if (typeof discoveryTimer.unref === "function") discoveryTimer.unref();
 }
 
 /** Stop the crawler (used by tests to keep the process exitable). */
@@ -10943,12 +11192,9 @@ export function stopCrawler() {
     clearTimeout(firstCrawlTimer);
     firstCrawlTimer = null;
   }
-  if (crawlerTimer) {
-    clearInterval(crawlerTimer);
-    crawlerTimer = null;
-  }
+  if (indexWorkSchedule) { indexWorkSchedule.stop(); indexWorkSchedule = null; }
+  crawlerTimer = null;
   if (discoveryTimer) {
-    clearInterval(discoveryTimer);
     if (pullTimer) { clearInterval(pullTimer); pullTimer = null; }
     discoveryTimer = null;
   }
@@ -14030,7 +14276,7 @@ export async function* routableRemoteEntriesSliced({ baseUrl = "", sliceMs = DIR
     let pool = remotePoolMemo.get(v);
     while (!pool) {
       pool = decorateRemoteToolsStep(v, performance.now() + sliceMs, origin);
-      if (!pool) await yieldTurn();
+      if (!pool) await yieldToLoop();
     }
     yield [origin, pool];
   }
@@ -14187,7 +14433,7 @@ function startIndexRowsBuild(ourTools, excludeOrigin, key) {
   indexRowsRebuild = (async () => {
     try {
       const flat = await flattenedThirdPartyToolsAsync(excludeOrigin);
-      await yieldTurn();
+      await yieldToLoop();
       const rows = await runSlicedAsync(interleaveSteps([...ourTools, ...flat]));
       rows.oursCount = rows.filter((t) => t.ours).length;
       await runSlicedAsync(directoryHaySteps(rows));
@@ -14239,7 +14485,6 @@ export async function indexRowsReady({ ourTools = [], excludeOrigin = "" } = {})
     if (indexRowsMemo === before) return; // the build failed: the caller builds in line
   }
 }
-const yieldTurn = () => new Promise((r) => setImmediate(r));
 // A step generator run to completion in one turn, or across turns at most
 // DIRECTORY_SLICE_MS each. One generator per computation, so the two runs
 // cannot drift apart.
@@ -14248,7 +14493,7 @@ async function runSlicedAsync(gen, sliceMs = DIRECTORY_SLICE_MS) {
   let until = performance.now() + sliceMs;
   let r = gen.next();
   while (!r.done) {
-    if (performance.now() >= until) { await yieldTurn(); until = performance.now() + sliceMs; }
+    if (performance.now() >= until) { await yieldToLoop(); until = performance.now() + sliceMs; }
     r = gen.next();
   }
   return r.value;
@@ -14505,9 +14750,9 @@ function flattenedThirdPartyToolsAsync(excludeOrigin = "") {
       let until = performance.now() + 8;
       for (const [origin, v] of [...cache.entries()]) {
         flatRowsForEntry(origin, v, self, seen, out, next);
-        if (performance.now() >= until) { await yieldTurn(); until = performance.now() + 8; }
+        if (performance.now() >= until) { await yieldToLoop(); until = performance.now() + 8; }
       }
-      await yieldTurn();
+      await yieldToLoop();
       return finishFlat(out, self, next);
     } finally { flatRebuild = null; }
   })();

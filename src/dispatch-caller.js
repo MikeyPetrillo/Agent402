@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { identityPayerOf, paymentHeaderOf, freeModeOn } from "./payer.js";
 import { limiterKey } from "./rate-limit.js";
 import { chargeCancelledForClientGone, clientGoneBeforeFirstByte, clientGoneError } from "./hangup-settlement.js";
+import { responseOnce } from "./response-events.js";
 
 const scope = new AsyncLocalStorage();
 /** The key every request-less call with no caller of its own shares, so its
@@ -175,7 +176,7 @@ export function runAsCallerOf(req, fn) {
       try { gone = chargeCancelledForClientGone(req) || (freeModeOn() && clientGoneBeforeFirstByte(req)); } catch { gone = false; }
       if (gone) leftCtl.abort(clientGoneError());
     };
-    res.once("close", check);
+    responseOnce(res, "close", check);
     check();
     return leftCtl.signal;
   };

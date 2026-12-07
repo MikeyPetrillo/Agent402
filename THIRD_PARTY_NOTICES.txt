@@ -9,7 +9,7 @@ package manifest). Copyright and licensing of Agent402 itself: see NOTICE.
 Server image (Dockerfile, Dockerfile.worker)
 ============================================
 Installed by npm ci --omit=dev from package-lock.json.
-Packages: 517. Licenses: MIT 390, Apache-2.0 80, ISC 21, BSD-2-Clause 7, BSD-3-Clause 6, (MIT AND Zlib) 2, 0BSD 2, BlueOak-1.0.0 2, (MIT OR GPL-3.0-or-later) 1, (Unlicense OR Apache-2.0) 1, BSD-3-Clause AND Apache-2.0 AND IJG 1, LGPL-3.0 1, MIT (from its license file; the manifest names none) 1, PSF-2.0 1, Unlicense 1.
+Packages: 518. Licenses: MIT 391, Apache-2.0 80, ISC 21, BSD-2-Clause 7, BSD-3-Clause 6, (MIT AND Zlib) 2, 0BSD 2, BlueOak-1.0.0 2, (MIT OR GPL-3.0-or-later) 1, (Unlicense OR Apache-2.0) 1, BSD-3-Clause AND Apache-2.0 AND IJG 1, LGPL-3.0 1, MIT (from its license file; the manifest names none) 1, PSF-2.0 1, Unlicense 1.
 
   @adraffy/ens-normalize@1.11.1  MIT
   @algorandfoundation/algokit-utils@10.0.0-alpha.46  MIT
@@ -35,41 +35,41 @@ Packages: 517. Licenses: MIT 390, Apache-2.0 80, ISC 21, BSD-2-Clause 7, BSD-3-C
   @exodus/bytes@1.16.0  MIT
   @graphql-typed-document-node/core@3.2.0  MIT
   @hono/node-server@2.1.6  MIT
-  @jimp/core@2.2.1  MIT
-  @jimp/diff@2.2.1  MIT
-  @jimp/file-ops@2.2.1  MIT
-  @jimp/jpeg-js@2.2.1  BSD-3-Clause AND Apache-2.0 AND IJG
-  @jimp/js-bmp@2.2.1  MIT
-  @jimp/js-gif@2.2.1  MIT
-  @jimp/js-ico@2.2.1  MIT
-  @jimp/js-jpeg@2.2.1  MIT
-  @jimp/js-png@2.2.1  MIT
-  @jimp/js-tiff@2.2.1  MIT
-  @jimp/plugin-blit@2.2.1  MIT
-  @jimp/plugin-blur@2.2.1  MIT
-  @jimp/plugin-border@2.2.1  MIT
-  @jimp/plugin-circle@2.2.1  MIT
-  @jimp/plugin-color@2.2.1  MIT
-  @jimp/plugin-contain@2.2.1  MIT
-  @jimp/plugin-cover@2.2.1  MIT
-  @jimp/plugin-crop@2.2.1  MIT
-  @jimp/plugin-displace@2.2.1  MIT
-  @jimp/plugin-dither@2.2.1  MIT
-  @jimp/plugin-draw@2.2.1  MIT
-  @jimp/plugin-fisheye@2.2.1  MIT
-  @jimp/plugin-flip@2.2.1  MIT
-  @jimp/plugin-hash@2.2.1  MIT
-  @jimp/plugin-lut@2.2.1  MIT
-  @jimp/plugin-mask@2.2.1  MIT
-  @jimp/plugin-morphology@2.2.1  MIT
-  @jimp/plugin-print@2.2.1  MIT
-  @jimp/plugin-quantize@2.2.1  MIT
-  @jimp/plugin-resize@2.2.1  MIT
-  @jimp/plugin-rotate@2.2.1  MIT
-  @jimp/plugin-threshold@2.2.1  MIT
-  @jimp/pngjs@2.2.1  MIT
-  @jimp/types@2.2.1  MIT
-  @jimp/utils@2.2.1  MIT
+  @jimp/core@2.3.0  MIT
+  @jimp/diff@2.3.0  MIT
+  @jimp/file-ops@2.3.0  MIT
+  @jimp/jpeg-js@2.3.0  BSD-3-Clause AND Apache-2.0 AND IJG
+  @jimp/js-bmp@2.3.0  MIT
+  @jimp/js-gif@2.3.0  MIT
+  @jimp/js-ico@2.3.0  MIT
+  @jimp/js-jpeg@2.3.0  MIT
+  @jimp/js-png@2.3.0  MIT
+  @jimp/js-tiff@2.3.0  MIT
+  @jimp/plugin-blit@2.3.0  MIT
+  @jimp/plugin-blur@2.3.0  MIT
+  @jimp/plugin-border@2.3.0  MIT
+  @jimp/plugin-circle@2.3.0  MIT
+  @jimp/plugin-color@2.3.0  MIT
+  @jimp/plugin-contain@2.3.0  MIT
+  @jimp/plugin-cover@2.3.0  MIT
+  @jimp/plugin-crop@2.3.0  MIT
+  @jimp/plugin-displace@2.3.0  MIT
+  @jimp/plugin-dither@2.3.0  MIT
+  @jimp/plugin-draw@2.3.0  MIT
+  @jimp/plugin-fisheye@2.3.0  MIT
+  @jimp/plugin-flip@2.3.0  MIT
+  @jimp/plugin-hash@2.3.0  MIT
+  @jimp/plugin-lut@2.3.0  MIT
+  @jimp/plugin-mask@2.3.0  MIT
+  @jimp/plugin-morphology@2.3.0  MIT
+  @jimp/plugin-print@2.3.0  MIT
+  @jimp/plugin-quantize@2.3.0  MIT
+  @jimp/plugin-resize@2.3.0  MIT
+  @jimp/plugin-rotate@2.3.0  MIT
+  @jimp/plugin-threshold@2.3.0  MIT
+  @jimp/pngjs@2.3.0  MIT
+  @jimp/types@2.3.0  MIT
+  @jimp/utils@2.3.0  MIT
   @mixmark-io/domino@2.2.0  BSD-2-Clause
   @modelcontextprotocol/core@2.4.0  Apache-2.0
   @modelcontextprotocol/node@2.1.2  Apache-2.0
@@ -183,6 +183,7 @@ Packages: 517. Licenses: MIT 390, Apache-2.0 80, ISC 21, BSD-2-Clause 7, BSD-3-C
   @solana/transactions@8.6.0  MIT
   @stellar/js-xdr@5.0.0  Apache-2.0
   @stellar/stellar-sdk@17.4.0  Apache-2.0
+  @stripe/agent-identity@0.3.1  MIT
   @tokenizer/inflate@0.6.1  MIT
   @tokenizer/token@0.3.0  MIT
   @types/json-schema@7.0.15  MIT
@@ -347,9 +348,9 @@ Packages: 517. Licenses: MIT 390, Apache-2.0 80, ISC 21, BSD-2-Clause 7, BSD-3-C
   isarray@1.0.0  MIT
   isexe@2.0.0  ISC  (optional)
   isows@1.0.7  MIT
-  jimp@2.2.1  MIT
+  jimp@2.3.0  MIT
   jose@5.10.0  MIT
-  jose@6.2.3  MIT  (optional)
+  jose@6.2.18  MIT
   jpeg-js@0.4.4  BSD-3-Clause
   js-sha256@0.9.0  MIT
   js-sha3@0.16.0  MIT
@@ -835,7 +836,7 @@ Libraries under the GNU LGPL
 
 Independent JPEG Group
 ======================
-  @jimp/jpeg-js@2.2.1: this software is based in part on the work of the
+  @jimp/jpeg-js@2.3.0: this software is based in part on the work of the
   Independent JPEG Group. The license text ships in
   node_modules/@jimp/jpeg-js/README.ijg.
 
@@ -996,16 +997,16 @@ Other published npm packages
 These bundle no third-party code. Their dependencies are installed by the user's own package manager under each dependency's own license.
 
   agent402-action-provider (MIT)
-    dependencies: agent402-client >=0.8.21 <1.0.0
+    dependencies: agent402-client >=0.13.0 <1.0.0
     peer dependencies: @coinbase/agentkit >=0.10.0 <1, @x402/evm >=2.0.0 <3, @x402/fetch >=2.0.0 <3, zod >=3.23.0 <5
   agent402-stream-tools (MIT)
     dependencies: none
     peer dependencies: ai >=3 <8, zod >=3 <5
   agent402-messages-tools (MIT)
-    dependencies: agent402-client >=0.8.21 <1.0.0
+    dependencies: agent402-client >=0.13.0 <1.0.0
     peer dependencies: none
   agent402-actions-plugin (MIT)
-    dependencies: agent402-client >=0.8.21 <1.0.0
+    dependencies: agent402-client >=0.13.0 <1.0.0
     peer dependencies: @x402/evm >=2.0.0 <3, @x402/fetch >=2.0.0 <3, viem >=2.0.0 <3
   agent402-dev-kit-tools (MIT)
     dependencies: none
@@ -1014,19 +1015,19 @@ These bundle no third-party code. Their dependencies are installed by the user's
     dependencies: none
     peer dependencies: @langchain/core >=0.3 <2, zod >=3 <5
   agent402-function-tools (MIT)
-    dependencies: agent402-client >=0.8.21 <1.0.0
+    dependencies: agent402-client >=0.13.0 <1.0.0
     peer dependencies: llamaindex >=0.12.0 <1
   agent402-runner-tools (MIT)
     dependencies: none
     peer dependencies: @openai/agents >=0.0.1 <1
   agent402-function-calling (MIT)
-    dependencies: agent402-client >=0.8.21 <1.0.0
+    dependencies: agent402-client >=0.13.0 <1.0.0
     peer dependencies: none
   agent402-agent-loop-tools (MIT)
-    dependencies: agent402-client >=0.8.21 <1.0.0
+    dependencies: agent402-client >=0.13.0 <1.0.0
     peer dependencies: @strands-agents/sdk >=1 <2, zod >=3 <5
   agent402-worker-functions (MIT)
-    dependencies: agent402-client >=0.12.2 <1.0.0
+    dependencies: agent402-client >=0.13.0 <1.0.0
     peer dependencies: @virtuals-protocol/game >=0.1.14 <0.2, @x402/evm >=2.0.0 <3, @x402/fetch >=2.0.0 <3, viem >=2.0.0 <3
   agent402-client (MIT)
     dependencies: none

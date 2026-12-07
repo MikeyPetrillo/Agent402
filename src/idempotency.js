@@ -15,6 +15,7 @@ import { MAX_SETTLED_VALIDITY_HOLD_MS, paymentReplayKey } from "./replay-guard.j
 import { decodePaymentHeader } from "./payment-header.js";
 import { base64BytesOf } from "./base64-bytes.js";
 import { SETTLE_FIRST_MAX_RESENDS } from "./settle-first.js";
+import { responseOn, responseOnce } from "./response-events.js";
 
 // A stored answer is the body as served, or, when it was charged but never
 // delivered (the buyer left while the payment settled), the body under this
@@ -444,8 +445,8 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = cr
       if (!bytes || bytes > IDEM_MAX_BODY_BYTES) return;
       store.set(uKey, rec, bytes, { ttlMs: unconfirmedReplayMs(a.validBefore) }).catch(() => {});
     };
-    res.once("finish", keep);
-    res.once("close", keep);
+    responseOnce(res, "finish", keep);
+    responseOnce(res, "close", keep);
   };
   // Keep a credit for this request's payment when its run settled first and
   // then failed or was not delivered (settledFirstCredit says so).
@@ -640,7 +641,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = cr
     // a client that left once headers were out was answered in part, its
     // 200 is charged as one, and it is committed as one (endedGone).
     let goneBeforeHeaders = false;
-    res.once("close", () => { if (!res.headersSent) goneBeforeHeaders = true; });
+    responseOnce(res, "close", () => { if (!res.headersSent) goneBeforeHeaders = true; });
     // A 200 whose "finish" will not come (the socket closed after headers):
     // the gates decided its charge on the same final status, so the answer is
     // committed here, before the claim is let go, and a retry with the same
@@ -670,7 +671,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = cr
     // The socket closed after the response was ended (its "finish" may never
     // come): the run is over, and its 200 is committed as above. A close
     // before the end leaves the claim held.
-    res.once("close", () => { if (ended) endedGone(); });
+    responseOnce(res, "close", () => { if (ended) endedGone(); });
     // Settlement-aware caching (FR4-01). @x402/express (v2.16) runs the handler
     // FIRST, then settles, and ONLY on a <400 response; on settlement FAILURE it
     // replaces the buffered 200 with a 402. So committing to the cache at
@@ -740,7 +741,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = cr
       pendingSet = Promise.resolve(pendingSet).catch(() => {}).then(() => store.set(key, wrapped, bytes)).catch(() => {});
       return true;
     });
-    res.on("finish", () => { commit(); releaseClaim(); });
+    responseOn(res, "finish", () => { commit(); releaseClaim(); });
     // CHARGED BUT NEVER DELIVERED. A buyer that leaves before the first byte
     // while its payment settles is charged (no ticket, or the close landed
     // inside the settle call) and Node emits no "finish" for the response the

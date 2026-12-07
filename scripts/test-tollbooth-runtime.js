@@ -21,8 +21,10 @@ import { dirname, join } from "node:path";
 import { waitUntil } from "./lib/wait-until.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = 4099;
-const BASE = `http://127.0.0.1:${PORT}`;
+// PORT=0, the bound port read back from the CLI's listening line: a fixed port
+// collides with another suite's when lanes run side by side (scripts/test-port-hygiene.js).
+let PORT = 0;
+let BASE = "";
 
 let pass = 0;
 const fail = (m) => { console.error("FAIL:", m); try { proc.kill("SIGKILL"); } catch {} process.exit(1); };
@@ -35,14 +37,18 @@ const proc = spawn(process.execPath, [join(ROOT, "tollbooth", "index.js")], {
   cwd: join(ROOT, "tollbooth"),
   env: {
     ...process.env,
-    PORT: String(PORT),
+    PORT: "0",
     TOLLBOOTH_UPSTREAM: "http://127.0.0.1:1",
     TOLLBOOTH_SECRET: "test-secret-runtime-smoke",
   },
-  stdio: "ignore",
+  stdio: ["ignore", "pipe", "ignore"],
 });
+let out = "";
+proc.stdout.on("data", (c) => { out += c; });
 
 try {
+  await waitUntil(() => { const m = /listening on :(\d+)/.exec(out); if (m) { PORT = Number(m[1]); BASE = `http://127.0.0.1:${PORT}`; } return PORT > 0; }, { deadlineMs: 120_000, stepMs: 100 });
+  ok(PORT > 0, "tollbooth prints the port it bound inside the 120 s deadline");
   // Wait for the listener — the dashboard route is the cheapest readiness probe.
   const up = await waitUntil(async () => {
     try { return (await fetch(`${BASE}/__tollbooth`)).ok; } catch { return false; }

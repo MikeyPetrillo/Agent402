@@ -17,8 +17,9 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import assert from "node:assert/strict";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { maxUint256, parseUnits } from "viem";
-import { runWithdraw, DEFAULT_EXPIRY_BLOCKS, MAX_EXPIRY_BLOCKS, DEFAULT_MAX_FEE_USD } from "./gateway-withdraw.js";
-import { GATEWAY_API_BASE, DEFAULT_WITHDRAW_ALERT_USD } from "../src/gateway-nanopayments.js";
+import { runWithdraw, DEFAULT_EXPIRY_BLOCKS, MAX_EXPIRY_BLOCKS, DEFAULT_MAX_FEE_USD, USDC as WITHDRAW_USDC } from "./gateway-withdraw.js";
+import { GATEWAY_API_BASE, DEFAULT_WITHDRAW_ALERT_USD, GATEWAY_NETWORK_NAMES, GATEWAY_DOMAINS } from "../src/gateway-nanopayments.js";
+import { USDC_DOMAIN_BY_NETWORK } from "../src/evm-usdc-domain.js";
 
 let pass = 0;
 const check = async (name, fn) => {
@@ -32,6 +33,15 @@ const RPC_BASE = "https://rpc-base.example.invalid/";
 const RPC_ARC = "https://rpc-arc.example.invalid/";
 const HEAD = { [RPC_BASE]: 0x1234567n, [RPC_ARC]: 0x89abcn };
 const env = { GATEWAY_SELLER_KEY: KEY, EVM_RPC_8453: RPC_BASE, EVM_RPC_5042: RPC_ARC };
+// Every other Gateway network gets a stub RPC of its own, so a whole-balance
+// run plans one transfer per domain without reaching a network.
+for (const [i, net] of Object.values(GATEWAY_NETWORK_NAMES).entries()) {
+  const id = net.split(":")[1];
+  if (env[`EVM_RPC_${id}`]) continue;
+  const rpc = `https://rpc-${id}.example.invalid/`;
+  env[`EVM_RPC_${id}`] = rpc;
+  HEAD[rpc] = 0x1000n + BigInt(i);
+}
 
 function stub({ rpcDown = false } = {}) {
   const calls = [];
@@ -41,7 +51,7 @@ function stub({ rpcDown = false } = {}) {
     const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ url: u, body });
     if (u === `${GATEWAY_API_BASE}/v1/balances`) return json(200, { token: "USDC", balances: body.sources.map((s) => ({ domain: s.domain, depositor: s.depositor, balance: "12.5" })) });
-    if (u === RPC_BASE || u === RPC_ARC) {
+    if (Object.hasOwn(HEAD, u)) {
       if (rpcDown) return json(503, { error: "down" });
       return json(200, { jsonrpc: "2.0", id: 1, result: `0x${HEAD[u].toString(16)}` });
     }
@@ -285,6 +295,22 @@ await check("an RPC password whose % is not valid URL encoding is withheld and e
   assert.equal(r.thrown, null, "the run answers with a code");
   assert.match(r.out, /seller 0x[0-9a-fA-F]{40}/, "the run's lines are printed");
   assert.ok(!`${r.out}\n${r.err}`.includes("zzSecretPw9") && !`${r.out}\n${r.err}`.includes("pct-keyed"), `no part of the password or host is printed (${r.out.slice(-200)} | ${r.err})`);
+});
+
+await check("every Gateway network is withdrawn from with its own USDC, domain and block", async () => {
+  for (const [name, net] of Object.entries(GATEWAY_NETWORK_NAMES)) {
+    const usdc = USDC_DOMAIN_BY_NETWORK[net]?.asset;
+    assert.ok(/^0x[0-9a-f]{40}$/.test(String(usdc)), `${name}: the chain-checked table names its USDC`);
+    assert.equal(WITHDRAW_USDC[net], usdc, `${name}: the withdraw script burns and mints that USDC`);
+    assert.ok(Number.isInteger(GATEWAY_DOMAINS[net]), `${name}: a Gateway domain id`);
+    const r = await run(["--from", name]);
+    assert.equal(r.code, 0, `${name}: ${r.err}`);
+    const head = HEAD[env[`EVM_RPC_${net.split(":")[1]}`]];
+    assert.match(r.out, new RegExp(`plan: [0-9.]+ USDC from the ${net} domain to 0x[0-9a-fA-F]{40} on ${net} .*${net} block ${head + DEFAULT_EXPIRY_BLOCKS}, `), `${name}: planned from its own chain's block`);
+    const asked = r.calls.find((c) => c.url.endsWith("/v1/balances"));
+    assert.deepEqual(asked.body.sources.map((x) => x.domain), [GATEWAY_DOMAINS[net]], `${name}: only its own domain's balance is read`);
+  }
+  assert.equal(new Set(Object.values(GATEWAY_DOMAINS)).size, Object.keys(GATEWAY_DOMAINS).length, "no two networks share a Gateway domain id");
 });
 
 console.log(process.exitCode ? `FAILED (${pass} passed)` : `${pass} passed`);

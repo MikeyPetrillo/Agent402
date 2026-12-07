@@ -290,8 +290,14 @@ try {
     let settled = 0n;
     await waitUntil(() => { settled = chain.channel(channelId).settled; return settled !== 0n; }, { stepMs: 500 });
     assert.ok(settled > 0n, "the sweep settled the channel");
-    const after = await (await fetch(`${on.url}/api/mpp/session/${channelId}`)).json();
-    assert.equal(BigInt(Math.round(Number(after.settledOnChain) * 1e6)), settled);
+    // The chain counts the settle when the transaction arrives; the store
+    // records it only after the server has read the receipt back (mppx's
+    // settle waits for it), so the statement is read once it has caught up.
+    let after = null;
+    const onStatement = (doc) => BigInt(Math.round(Number(doc?.settledOnChain || 0) * 1e6));
+    await waitUntil(async () => { after = await (await fetch(`${on.url}/api/mpp/session/${channelId}`)).json(); return onStatement(after) === chain.channel(channelId).settled; }, { stepMs: 250 });
+    settled = chain.channel(channelId).settled;
+    assert.equal(onStatement(after), settled);
     // One sweep settles every open channel, the other tests' included.
     assert.ok(chain.paidTo(TREASURY) >= settled, "what settled went to the payTo");
     assert.equal(chain.sent().filter((t) => t.fn === "settle").every((t) => t.from === operator.address.toLowerCase()), true);

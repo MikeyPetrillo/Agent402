@@ -49,6 +49,81 @@ export function staleHighRows(owned, { tolerance = STALE_HIGH_TOLERANCE } = {}) 
   return out.sort((a, b) => a.key.localeCompare(b.key) || a.unit.localeCompare(b.unit));
 }
 
+// ---- the dearest price seen over a window ----------------------------------
+// A model's endpoint list is not fixed: a provider leaves it for days and
+// comes back (deepseek-v3.2, deepseek-chat-v3-0324 and deepseek-r1, 2026-11-25
+// to 2026-12-06). Graded against one read, a row then has no stable value: set
+// to cover the dear provider, it reads stale high while that provider is
+// away; set to today's dearest, it reads under the day the provider returns,
+// and #2080 opened and closed ten times. So rule 4b grades a row against the
+// dearest price its owned models listed in any read of the last
+// STALE_HIGH_WINDOW_DAYS (each run keeps its per-row maxima in the Actions
+// cache, beside the paging state). A row is stale high only when it has sat
+// above every price seen in that window. Rule 4 (a row under the live price)
+// still reads the current list alone and pages at once.
+//
+// The history holds row keys and public list prices only, never a row's own
+// rate. A history that is missing or malformed grades against this read
+// alone, the stricter reading.
+
+/** How long a listed price keeps a row from reading stale high. */
+export const STALE_HIGH_WINDOW_DAYS = 14;
+/** Reads kept per row key (four a day over the window, with slack). */
+export const OWNED_HISTORY_MAX_READS = 64;
+
+const finiteNonNeg = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0;
+
+/** The usable reads of one row key from a saved history: [{ at, p, c }] inside the window, oldest first. */
+function readsIn(history, key, { now, windowMs }) {
+  const list = history && typeof history === "object" && history.rows && typeof history.rows === "object" && Object.hasOwn(history.rows, key) ? history.rows[key] : null;
+  if (!Array.isArray(list)) return [];
+  return list.filter((r) => r && typeof r === "object" && Number.isFinite(r.at) && r.at <= now + 60_000 && now - r.at <= windowMs
+    && (finiteNonNeg(r.p) || finiteNonNeg(r.c))).sort((a, b) => a.at - b.at);
+}
+
+/**
+ * Grade over the window: returns { graded, history, held, earlierReads }.
+ * `graded` is `owned` with each row's maxima raised to the dearest price
+ * seen in the window (for staleHighRows); `history` is the saved state with
+ * this read added and anything outside the window dropped; `held` lists
+ * [{ key, unit }] that this read alone would call stale high and the window
+ * does not; `earlierReads` counts the earlier reads the window used.
+ */
+export function gradeOverWindow(previous, owned, { now = Date.now(), windowDays = STALE_HIGH_WINDOW_DAYS, tolerance = STALE_HIGH_TOLERANCE, maxReads = OWNED_HISTORY_MAX_READS } = {}) {
+  const windowMs = windowDays * 86_400_000;
+  const graded = new Map();
+  const rows = {};
+  let earlierReads = 0;
+  for (const [key, e] of owned) {
+    const earlier = readsIn(previous, key, { now, windowMs });
+    earlierReads += earlier.length;
+    const pastP = Math.max(-Infinity, ...earlier.map((r) => r.p).filter(finiteNonNeg));
+    const pastC = Math.max(-Infinity, ...earlier.map((r) => r.c).filter(finiteNonNeg));
+    graded.set(key, { ...e, maxPrompt: Math.max(e.maxPrompt, pastP), maxCompletion: Math.max(e.maxCompletion, pastC) });
+    const mine = { at: now };
+    if (finiteNonNeg(e.maxPrompt)) mine.p = e.maxPrompt;
+    if (finiteNonNeg(e.maxCompletion)) mine.c = e.maxCompletion;
+    rows[key] = [...earlier, ...(mine.p !== undefined || mine.c !== undefined ? [mine] : [])].slice(-maxReads);
+  }
+  // A row key this read did not grade keeps its reads until they age out.
+  if (previous && typeof previous === "object" && previous.rows && typeof previous.rows === "object") {
+    for (const key of Object.keys(previous.rows)) {
+      if (owned.has(key)) continue;
+      const earlier = readsIn(previous, key, { now, windowMs });
+      if (earlier.length) rows[key] = earlier.slice(-maxReads);
+    }
+  }
+  const now1 = new Set(staleHighRows(owned, { tolerance }).map((f) => `${f.key}|${f.unit}`));
+  const win = new Set(staleHighRows(graded, { tolerance }).map((f) => `${f.key}|${f.unit}`));
+  const held = [...now1].filter((k) => !win.has(k)).sort().map((k) => { const i = k.lastIndexOf("|"); return { key: k.slice(0, i), unit: k.slice(i + 1) }; });
+  return { graded, history: { v: 1, rows }, held, earlierReads };
+}
+
+/** One public line per held finding: row key, unit and direction, no rate, percent or date. */
+export function describeHeld(f) {
+  return `${f.key} ${f.unit}: above this read's dearest endpoint, inside the dearest seen in the last ${STALE_HIGH_WINDOW_DAYS} days (held)`;
+}
+
 /** One public line per finding: key, unit and direction, no rate or percent. */
 export function describeStaleHigh(f) {
   return `${f.key} ${f.unit}: stale high, above the dearest live endpoint of every servable model it owns (${f.models} model(s))`;

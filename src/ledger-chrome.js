@@ -9,6 +9,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { brandMarkSvg, FAVICON_VERSION } from "./brand-mark.js";
 import { WELL_KNOWN_SEARCH_PATH, SEARCH_ADVERTISED_METHODS } from "./well-known-search-path.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
+import { awsPresence } from "./aws-presence.js";
+import { AWS_MARK_NOTICE } from "./mark-notices.js";
 // The path of the request a page is being rendered for. A page's canonical is
 // its SECTION (/reports for a paid report at /r/<id>), so analytics decisions
 // that depend on the URL being a bearer link read this instead (server.js runs
@@ -883,7 +885,7 @@ function docsPanelNav() {
                 <a href="/docs" class="mlnav-row"><span style="font-weight:700;">docs</span><span class="mlnav-faint">API, MCP, SDKs</span></a>
                 <a href="/quickstart" class="mlnav-row"><span style="font-weight:700;">quickstart</span><span class="mlnav-faint">first paid call</span></a>
                 <a href="/how-to-pay" class="mlnav-row"><span style="font-weight:700;">how to pay</span><span class="mlnav-faint">every rail, step by step</span></a>
-                <a href="/guides" class="mlnav-row"><span style="font-weight:700;">guides</span><span class="mlnav-faint">hosts, router, selling</span></a>
+${awsPresence() ? `                <a href="${esc(awsPresence().guidePath)}" class="mlnav-row"><span style="font-weight:700;">AWS Marketplace</span><span class="mlnav-faint">pay on your AWS bill</span></a>\n` : ""}                <a href="/guides" class="mlnav-row"><span style="font-weight:700;">guides</span><span class="mlnav-faint">hosts, router, selling</span></a>
                 <a href="/integrations" class="mlnav-row mlnav-row--sep"><span style="font-weight:700;">integrations</span><span class="mlnav-faint">frameworks</span></a>
                 <a href="/x402-test" class="mlnav-row"><span style="font-weight:700;">test your client</span><span class="mlnav-faint">refusal diagnostics</span></a>
                 <a href="/llms.txt" class="mlnav-row mlnav-row--sep"><span style="font-weight:700;">llms.txt</span><span class="mlnav-faint">for agents</span></a>
@@ -914,11 +916,11 @@ function ourToolsPanelNav() {
                 <span class="mlnav-label">OUR 500+ TOOLS</span>
                 <a href="/tools" class="mlnav-row"><span style="font-weight:700;">all tools</span><span class="mlnav-faint">browse by category</span></a>
                 <a href="/skills" class="mlnav-row"><span style="font-weight:700;">skill packs</span><span class="mlnav-faint">one payment, several tools</span></a>
-                <a href="/tools/category/crypto" class="mlnav-row"><span style="font-weight:700;">crypto, DeFi &amp; Solana</span><span class="mlnav-faint">perps · yields · token risk</span></a>
                 <a href="/tools/category/llm" class="mlnav-row"><span style="font-weight:700;">LLM gateway</span><span class="mlnav-faint">chat · messages · metered · images</span></a>
                 <a href="/weather" class="mlnav-row"><span style="font-weight:700;">weather</span><span class="mlnav-faint">forecasts · history · site risk</span></a>
                 <a href="/speech" class="mlnav-row"><span style="font-weight:700;">speech &amp; transcription</span><span class="mlnav-faint">text-to-speech · audio to text</span></a>
                 <a href="/markets" class="mlnav-row"><span style="font-weight:700;">market data</span><span class="mlnav-faint">quotes · funding · on-chain</span></a>
+                <a href="/tools/category/crypto" class="mlnav-row"><span style="font-weight:700;">crypto, DeFi &amp; Solana</span><span class="mlnav-faint">perps · yields · token risk</span></a>
                 <a href="/playground" class="mlnav-row"><span style="font-weight:700;">playground</span><span class="mlnav-faint">try free · PoW</span></a>
                 <a href="/pricing" style="display:flex;justify-content:space-between;gap:12px;padding:11px 16px;text-decoration:none;background:var(--panel);color:var(--on-panel);"><span style="font-weight:700;">pricing →</span><span style="color:var(--on-panel-dim);">/pricing</span></a>
               </span>
@@ -998,10 +1000,10 @@ function mobileMenuHtml(chainInfo, activePath, credits = true) {
     <div class="ml-mm-group">
       ${mmLink("/tools", "all tools · 500+", activePath === "/tools")}
       ${mmLink("/skills", "skill packs", activePath === "/skills")}
-      ${mmLink("/tools/category/crypto", "crypto, DeFi & Solana", activePath === "/tools/category/crypto")}
       ${mmLink("/tools/category/llm", "images, video & LLM gateway", activePath === "/tools/category/llm")}
       ${mmLink("/weather", "weather", activePath === "/weather")}
       ${mmLink("/speech", "speech & transcription", activePath === "/speech")}
+      ${mmLink("/tools/category/crypto", "crypto, DeFi & Solana", activePath === "/tools/category/crypto")}
       ${mmLink("/playground", "playground · free", activePath === "/playground")}
     </div>
     <div class="ml-mm-h">Marketplaces</div>
@@ -1118,6 +1120,9 @@ export function ledgerFooterCompact({ credits = true } = {}) {
   // that matters. `transparency` is the exception and stays: it is NOT in the
   // sitemap, so removing its only link would orphan the page outright.
   //
+  // While the site names the AWS Marketplace listing (the Docs menu row on
+  // every page), the footer carries AWS's mark notice on every page too.
+  //
   // The agent row is untouched on purpose. Those are machine surfaces, and
   // test-mcp-self-consistency reads our published text to check an agent can
   // find what we say exists.
@@ -1134,7 +1139,8 @@ export function ledgerFooterCompact({ credits = true } = {}) {
     <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:10px;">
       <span style="letter-spacing:.1em;text-transform:uppercase;">for agents</span>
       <span class="ml-foot-links"><a href="/llms.txt" style="color:var(--muted);text-decoration:none;">llms.txt</a><a href="/openapi.json" style="color:var(--muted);text-decoration:none;">openapi.json</a><a href="/.well-known/x402" style="color:var(--muted);text-decoration:none;">.well-known/x402</a><a href="/api/pricing" style="color:var(--muted);text-decoration:none;">/api/pricing</a><a href="/api/stats" style="color:var(--muted);text-decoration:none;">/api/stats</a><a href="/api/status" style="color:var(--muted);text-decoration:none;">/api/status</a><a href="/x402-test" style="color:var(--muted);text-decoration:none;">test your client</a><a href="/crawler" style="color:var(--muted);text-decoration:none;">our crawler</a><a href="/SKILL.md" style="color:var(--muted);text-decoration:none;">SKILL.md</a><a href="/docs/webhooks" style="color:var(--muted);text-decoration:none;">webhooks</a></span>
-    </div>
+    </div>${awsPresence() ? `
+    <p class="ml-foot-marks" style="margin:12px 0 0;padding-top:12px;border-top:1px solid var(--hairline);font-family:var(--font-body);line-height:1.5;">${AWS_MARK_NOTICE}</p>` : ""}
   </div>
 </footer>`;
 }

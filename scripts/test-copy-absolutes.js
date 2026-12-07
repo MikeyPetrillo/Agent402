@@ -998,6 +998,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/push-refusal-body.js", [3, "the push gate's matchers for the claim"]],
     ["src/async-jobs.js", [2, "the job notice scoped to x402 with the settle-first sentence, and the unfinished-run summary, which says a paid and settled call is recorded as owed and only otherwise that nothing was charged"]],
     ["src/cdn-sync-window.js", [1, "a refusal before every gate that carries the push exception itself"]],
+    ["src/paid-answer-contract.js", [1, `${POLICY}: the answer contract's rule names each rail (x402 scoped to a stablecoin), the Tempo push exception (and Lightning's while it is on) and the settle-first sentence`]],
     ["src/challenge-life.js", [1, "a card or Tempo pull challenge refused before the run: nothing ran"]],
     ["src/avm-validity.js", [1, "an Algorand payment refused before the run for its validity window"]],
     ["src/evm-validity.js", [1, "an EVM authorization refused before the run for its validity window"]],
@@ -1016,11 +1017,12 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/mpp-stripe.js", [6, "the card gate before any capture (card only), and log lines"]],
     ["src/mpp-subscriptions.js", [2, "a subscription's first pull payment that did not settle, and a log line"]],
     ["src/mpp-tempo.js", [15, "the Tempo gate's own refusals before the credential is checked, each with a push form the gate substitutes (TEMPO_PUSH_NOT_CHECKED), the pull-signature refusals (a retired original key among them: pull only, refused before any broadcast), and log lines"]],
-    ["src/payment-reject.js", [10, X402]],
+    ["src/payment-reject.js", [11, X402]],
     ["src/payments.js", [6, X402]],
     ["src/settle-compliance.js", [2, "a settlement refused by the compliance check or our own screen: nothing was submitted, and the 402 says charged: false"]],
     ["src/svm-facilitator-split.js", [2, X402]],
     ["src/svm-funding-refusal.js", [1, X402]],
+    ["src/svm-layout-refusal.js", [1, X402]],
     ["src/verify-hint.js", [4, X402]],
     ["src/x402-payer-screen.js", [3, X402]],
     ["src/returning-wallet.js", [1, "the returning-wallet rule: a payment at the lower amount from another wallet is refused 402 before the run"]],
@@ -1058,6 +1060,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/async-jobs.js": "9d56634172b6",
     "src/avm-validity.js": "edaedc34a4d5",
     "src/cdn-sync-window.js": "3a140c7b17d4",
+    "src/paid-answer-contract.js": "b764004046f0",
     "src/challenge-life.js": "49662e5b39dd",
     "src/conformance.js": "16f4212b1d19",
     "src/credits-account.js": "6d9e5be31612",
@@ -1081,7 +1084,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/mpp-tempo.js": "797013141e0e",
     "src/not-charged.js": "fc818bcb71aa",
     "src/og-cards.js": "46909f1e756d",
-    "src/payment-reject.js": "c121513e5fd1",
+    "src/payment-reject.js": "1477786cf175",
     "src/payment-verify.js": "1b38526bfbd6",
     "src/payments.js": "b6d08afcb90e",
     "src/plan-sketch.js": "4cadea04b304",
@@ -1098,6 +1101,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/stripe-unconfirmed-readback.js": "0d1626729a57",
     "src/svm-facilitator-split.js": "3afac15f3c3a",
     "src/svm-funding-refusal.js": "c00679c3beff",
+    "src/svm-layout-refusal.js": "3b7cebfee586",
     "src/tempo-buyer.js": "1407c610e202",
     "src/tools/attest-kit.js": "243d4273ba49",
     "src/tools/cdp-kit.js": "a081d5aac2f7",
@@ -1277,7 +1281,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   // Served copy outside COPY_SURFACES' names: the /tools ledger, the discovery
   // manifest, the 202 job message, the MCP task notices and /what-is-mpp.
   const EXTRA = new Set(["src/settlement-footnote.js", "src/refund-terms.js", "src/refund-terms-doc.js", "src/conformance.js", "src/mcp-http.js", "mcp/index.js", "src/agentcore-page.js",
-    "src/ledger-catalog.js", "src/discovery.js", "src/async-jobs.js", "src/mcp-tasks.js", "src/what-is-mpp.js",
+    "src/ledger-catalog.js", "src/ledger-home.js", "src/discovery.js", "src/async-jobs.js", "src/mcp-tasks.js", "src/what-is-mpp.js",
     // The job advice a slow route's 402, description and sync-window refusals carry.
     "src/slow-routes.js", "src/evm-validity.js", "src/cdn-sync-window.js", "src/slow-sync-window.js"]);
   // A per-route sentence carries it through settleFirstClause(def): the

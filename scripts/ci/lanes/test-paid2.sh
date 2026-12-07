@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (42 scripts, one process each)
+# @step 1: Offline suites (46 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -21,6 +21,8 @@ t node scripts/test-gateway-nanopayments.js
 t node scripts/test-gateway-withdraw.js
 # Per-phase timing of paid calls: verify, handler and settle measured against injected stub delays, filed under the right rail (x402 vs mpp-evm), a hang-up marked gone, summary
 t node scripts/test-paid-phase-timing.js
+# A paid call holds one shared finish and close listener per response, no module listens on one directly, and no MaxListenersExceededWarning is logged (paid boot, stub facilitator - offline)
+t node scripts/test-response-listeners.js
 # Stock-data switch on real boots: off hides the tools and packs from every surface and their routes answer 503 with no payment challenge (paid boot, stub facilitator); on (stubbed upstream) restores them and their published examples answer - offline
 t node scripts/test-stock-switch.js
 # Kalshi switch: off hides the Kalshi tools from every surface, the kit reads no upstream and the routes answer 503 with no payment challenge (paid boot, stub facilitator); on lists them again and a call reaches the handler - offline
@@ -59,6 +61,10 @@ t node scripts/test-mpp-sessions-server.js
 t node scripts/test-challenge-size-sessions.js
 # Every paid route's unpaid 402 with every rail and payment switch on (the three Lightning wires, card, sessions, signed offers, Gateway, upto) fits a Node client's 16,384-byte header read, measured on the wire with production's own bytes and a margin counted in; Node's fetch reads the largest one and the connector's loopback reads past the limit (boots a paid server - offline)
 t node scripts/test-402-header-budget.js
+# Naming Gateway batched networks past arc and base, with every rail on: no offer leaves any route, every other accept is unchanged, every 402 stays in budget (boots two paid servers - offline)
+t node scripts/test-gateway-extra-networks-402.js
+# The bring-your-own-key test fixture is never served in production and no served tool takes a key (a production boot and a test boot, paid mode - offline)
+t node scripts/test-upstream-key-fixture-off.js
 # Signed offers: the key format and its refusals, sign and verify with tamper on every field and every part of an accept, expiry, rotation, the JWK Set and did:web document, the cache and its cost; with a key every 402 body carries signedOffer and no header changes, without one no field and no route (boots paid servers - offline)
 t node scripts/test-offer-signing.js
 # Signed receipts beyond a one-piece answer: a settled stream ends with an agent402-receipt comment line no event parser dispatches (and a trailer with TE: trailers) over every byte streamed, on every wire; a credits call is debited before its answer ends and its receipt names the key id and the debit; a card-bought report's receipt covers the checkout and the report text on its page and email; tamper fails (boots paid servers - offline)
@@ -87,5 +93,7 @@ t node scripts/test-mcp-protocol-input-bound.js
 t node scripts/test-mcp-protocol-versions.js
 # MCP tool-definition fingerprints: tools/list _meta and /mcp/fingerprints.json agree, stay put across a restart, move on any covered edit, and sign with the receipt key (boots two free servers)
 t node scripts/test-mcp-fingerprints.js
+# Buyer-trust surfaces: the paid answer contract (402 field on and off, 502 on a route call that misses it, unlisted tools unchanged), catalog fingerprints at /api/tool-fingerprints, and the signed spend statement (boots two paid servers)
+t node scripts/test-trust-surfaces.js
 # Prepared Railway IaC file carries the facilitator and worker service settings as a named partial with unmanaged variables
 t node scripts/test-railway-iac.js

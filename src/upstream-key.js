@@ -10,7 +10,9 @@
 // (the tool description, /llms.txt, /llms-full.txt, the OpenAPI parameter,
 // the /privacy item, the /terms item, the changelog entry).
 //
-// WHICH TOOLS. Only the tools in UPSTREAM_KEY_TOOLS, each naming a provider in PROVIDERS.
+// WHICH TOOLS. Only the tools in UPSTREAM_KEY_TOOLS, each naming a provider in
+// PROVIDERS. None is served today (the list is empty outside the test fixture
+// seam, UPSTREAM_KEY_TEST_FIXTURE), so the switch changes nothing a buyer sees.
 // A tool named for the referral routes (REFERRAL_SLUGS, read as written)
 // is left out: a referral copy is sold at the public route's price, so the
 // public route never undercuts it. The referral gate holds the same rule from
@@ -71,15 +73,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { verifiedPayerOf } from "./verified-payment.js";
 import { parseSwitch } from "./feature-flags.js";
 import { limiterKey } from "./rate-limit.js";
+import { testSeamOn } from "./test-seams.js";
 
 /** Is bring-your-own-key on for this server? Off unless UPSTREAM_KEY=on. */
 export const upstreamKeyEnabled = (env = process.env) => parseSwitch(env?.UPSTREAM_KEY) === true;
 /** The date of the /terms and /privacy text shown while the switch is on. */
 export const UPSTREAM_KEY_TERMS_DATE = "2026-11-26";
 const LEGAL_DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
-/** A rendered legal page: while the switch is on, its "last updated" date is the later of its own and UPSTREAM_KEY_TERMS_DATE (never a date after today). */
+/** A rendered legal page: while a tool takes a key (upstreamKeyAnyTool), its "last updated" date is the later of its own and UPSTREAM_KEY_TERMS_DATE (never a date after today). */
 export function withUpstreamKeyDate(html, { env = process.env, today = new Date().toISOString().slice(0, 10) } = {}) {
-  if (!upstreamKeyEnabled(env)) return String(html);
+  if (!upstreamKeyAnyTool(env)) return String(html);
   return String(html).replace(LEGAL_DATE_LINE, (m, own) => `last updated ${UPSTREAM_KEY_TERMS_DATE > own && UPSTREAM_KEY_TERMS_DATE <= today ? UPSTREAM_KEY_TERMS_DATE : own}.`);
 }
 export const UPSTREAM_KEY_HEADER = "X-Agent402-Upstream-Key";
@@ -88,21 +91,33 @@ const HEADER = UPSTREAM_KEY_HEADER.toLowerCase();
 export const UPSTREAM_KEY_MAX_CHARS = 256;
 export const UPSTREAM_KEY_REFUSED = "upstream_key_refused";
 
-/** The providers a listed tool can name: hosts, key shape, advice. */
-export const PROVIDERS = Object.freeze({
-  github: Object.freeze({
-    name: "GitHub",
-    keyWord: "GitHub token",
-    hosts: Object.freeze(["api.github.com"]),
-    // The narrowest key that works, in the copy's own words.
-    advice: "a fine-grained token with no permissions (a public repository read needs none) and a short expiry",
-    // A personal access token (classic or fine-grained), an OAuth, user,
-    // server or refresh token: the formats GitHub documents.
-    shape: /^(?:gh[pousr]_[A-Za-z0-9]{20,251}|github_pat_[A-Za-z0-9_]{20,245})$/,
+/** The test fixture's provider and tool (src/tools/upstream-key-fixture-kit.js):
+ *  registered only when the UPSTREAM_KEY_TEST_FIXTURE seam is on, which is
+ *  never honored on a production boot (src/test-seams.js), so the suites can
+ *  drive this module's paid path while no served tool takes a key. */
+export const UPSTREAM_KEY_FIXTURE_SLUG = "key-fixture";
+export const UPSTREAM_KEY_FIXTURE_HOST = "byok-fixture.invalid";
+const FIXTURE_ON = testSeamOn("UPSTREAM_KEY_TEST_FIXTURE");
+/** The providers a listed tool can name: hosts, key shape, advice. None is
+ *  served today: the one tool that took a key (github-repo, with a GitHub
+ *  token) now reads an archive that takes none. */
+export const PROVIDERS = Object.freeze(FIXTURE_ON ? {
+  fixture: Object.freeze({
+    name: "Fixture upstream",
+    keyWord: "fixture key",
+    hosts: Object.freeze([UPSTREAM_KEY_FIXTURE_HOST]),
+    advice: "a key scoped to read only, with a short expiry",
+    shape: /^fxk_[A-Za-z0-9]{20,251}$/,
   }),
-});
-/** Tool slug -> provider id. */
-export const UPSTREAM_KEY_TOOLS = Object.freeze({ "github-repo": "github" });
+} : {});
+/** Tool slug -> provider id. Empty outside the fixture seam. */
+export const UPSTREAM_KEY_TOOLS = Object.freeze(FIXTURE_ON ? { [UPSTREAM_KEY_FIXTURE_SLUG]: "fixture" } : {});
+/** Whether any route takes a key now: the switch is on AND a listed tool
+ *  exists. Copy that offers the feature (the changelog entry) reads this, so
+ *  a server with the switch on and no tool advertises nothing. */
+export function upstreamKeyAnyTool(env = process.env) {
+  return upstreamKeyEnabled(env) && Object.keys(UPSTREAM_KEY_TOOLS).length > 0;
+}
 
 const referralSlugs = (env = process.env) => new Set(String(env.REFERRAL_SLUGS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
 
@@ -548,9 +563,9 @@ export function upstreamKeyPrivacyItem(catalog = catalogOf()) {
 `;
 }
 
-/** The /terms acceptable-use item ("" while the switch is off). */
+/** The /terms acceptable-use item ("" while the switch is off or no tool takes a key). */
 export function upstreamKeyTermsItem(env = process.env) {
-  if (!upstreamKeyEnabled(env)) return "";
+  if (!upstreamKeyAnyTool(env)) return "";
   return `  <li><b>Your own keys for other services:</b> If you send your own key for another service with a call, you confirm that the key is yours to use, that the other service's terms allow this use, and that you are responsible for the key and for the calls made with it. A key you send is one of the inputs you send; <a href="/privacy">/privacy</a> says what we do with it.</li>
 `;
 }

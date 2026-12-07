@@ -211,7 +211,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   // node otherwise) - egress, so never free-tier.
   "chain-nonce", "chain-storage", "chain-pending", "chain-total-supply", "chain-erc1155-balance",
   "coin-price-by-contract", "coin-profile", "coin-history", "coin-ohlc", "coin-market-chart-range", "coin-categories", "global-defi", "exchanges", "exchange-tickers", "exchange-rates", "coin-search",
-  "rwa-markets", "rwa-asset", "rwa-issuer",  // crypto-markets-kit.js (egress)
+  "rwa-markets", "rwa-asset", "rwa-perps", "rwa-issuer",  // crypto-markets-kit.js (egress)
   "attest",  // attest-kit.js (writes an EAS attestation on Base from the spending wallet: gas, never free)
   // sanctions-kit.js. Not upstream COST - the lists are free - but a free tier
   // here is a free bulk-screening service against a copy of a government list
@@ -224,7 +224,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "funding-screener", "stablecoin-depeg-watch", "exchange-spread", "defi-screener", "chain-board", "dex-volume-board", "dex-pool-health",  // crypto-screens-kit.js (egress, keyed plan budget)
   "lending-rates",  // lending-rates-kit.js (egress: contract reads through chain-kit's transport)
   "crypto-indicators", "crypto-market-pulse",  // crypto-signals-kit.js (egress)
-  "site-map", "site-crawl",  // crawl-kit.js (egress)
+  "site-map", "site-crawl", "site-crawl-large",  // crawl-kit.js, crawl-large-kit.js (egress)
   "page-change",  // page-change-kit.js (one fetch of a caller URL: egress)
   // derivatives-kit (Hyperliquid egress), x-data-kit (X API), b2b-enrich-kit (Hunter/Apollo) - 2026-08-22
   "perp-markets", "perp-funding", "perp-funding-screener", "perp-open-interest", "perp-klines", "perp-orderbook", "perp-basis",
@@ -355,8 +355,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   // (tx-simulate — same per-IP quota as evm-rpc). solidity-scan and
   // address-label are pure CPU and stay PoW-eligible.
   "contract-source", "contract-abi", "calldata-decode", "selector-lookup", "tx-simulate",
-  // Enrich-kit: GLEIF (lei-lookup), Wikidata (wikidata-entity), api.github.com
-  // (github-repo — shared 60/hr per-IP keyless quota PoW must not farm), and
+  // Enrich-kit: GLEIF (lei-lookup), Wikidata (wikidata-entity), the Software
+  // Heritage archive (github-repo — a shared hourly keyless quota PoW must not farm), and
   // arbitrary caller sites (favicon-grab). All egress → wallet-only.
   "lei-lookup", "wikidata-entity", "github-repo", "favicon-grab", "name-records",
   // Licensed media kit: a Wikimedia Commons search.

@@ -75,6 +75,8 @@ export const CORS_EXPOSE_HEADERS = [
   // A receipt this server signs (src/receipt-signing.js).
   "Agent402-Receipt",
   "X-Cache",
+  // How old a kept answer's data is, in seconds (src/read-time.js).
+  "Age",
   "X-Credits-Balance",
   "X-Metered-Usd",
   "X-Idempotent-Replay",

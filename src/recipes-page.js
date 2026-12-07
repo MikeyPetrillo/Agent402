@@ -28,7 +28,7 @@ export const RECIPES_TITLE = "Things you can do";
 export const RECIPES = [
   { id: "research", task: "Research a topic", slug: "answer", prompt: () => "Use Agent402 web answer to research how solar panels are recycled today, and list the sources it cites." },
   { id: "summarize", task: "Summarize a link", slug: "summarize", prompt: () => "Use Agent402 to summarize this page in five bullet points: https://en.wikipedia.org/wiki/Honey_bee" },
-  { id: "photo-text", task: "Read the text in an image", slug: "image-ocr", prompt: (site) => `Use Agent402 image OCR to read the text in the image at ${site}/card.png`, input: "It reads an image from a public link or from base64 data. A photo attached to the chat does not reach it, so give it a link." },
+  { id: "rates", task: "Pull today's rates", slug: "treasury-yield-curve", prompt: () => "Use Agent402 to get today's US Treasury yield curve, and tell me the 2-year and 10-year yields." },
   { id: "image", task: "Make an image", slug: "image-gen", prompt: () => "Use Agent402 to generate an image of a lighthouse at sunrise, painted in watercolor." },
   { id: "qr", task: "Make a QR code", slug: "qr", prompt: () => "Use Agent402 to make a QR code for https://example.com" },
   { id: "time-zones", task: "Convert a meeting time", slug: "timezone-convert", prompt: () => "Use Agent402 to convert 2:00 PM on June 23, 2026 in New York to Tokyo time." },
@@ -66,7 +66,7 @@ const MONO = 'style="font-family:var(--font-mono);font-size:var(--fs-sm);color:v
 export function recipesPage(baseUrl, catalog = {}, { connector = creditsConnectorOn() } = {}) {
   const canonical = `${baseUrl}${RECIPES_PATH}`;
   const title = "Things you can do with Agent402";
-  const description = "Prompts to copy into Claude or any app with Agent402 added: research a topic, summarize a link, read text in an image, make an image or a QR code.";
+  const description = "Prompts to copy into Claude or any app with Agent402 added: research a topic, summarize a link, pull today's rates, make an image or a QR code.";
   const recipes = servedRecipes(baseUrl, catalog);
   const paidLine = connector
     ? `paid ones are paid from prepaid credits after an email sign-in (<a href="${START_APPS_PATH}" ${A}>connect your app</a>).`

@@ -571,7 +571,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     // ticket: its price is held on a channel, not settled on chain.
     const early = /\n {4}if \(\(req\.tempoSettled && !mppSessionCallOf\(req\)\)((?: \|\| [A-Za-z]+\(req\))*)\) return next\(\);/.exec(ticketMw);
     const tempoAt = early ? mwStart + early.index : -1;
-    const closeAt = server.indexOf("res.once(\"close\", () => {\n      closed = true;\n      if (!reserved) return;", tempoAt);
+    const closeAt = server.indexOf("responseOnce(res, \"close\", () => {\n      closed = true;\n      if (!reserved) return;", tempoAt);
     const outcomeAt = server.indexOf("onResponseEnd(req, res, () => { decided = true; if (late) { clearTimeout(late); late = null; } if (reserved) settle(); });", tempoAt);
     ok(early !== null && !/\n {2}\}\);\n/.test(ticketMw) && /\bawait\b/.test(server.slice(awaitAt, awaitAt + 40)), "a request already settled before its handler (Tempo push) takes no ticket: the reservation's own middleware returns before it, at its top level (the reservation is awaited: a promise with a shared store)");
     ok(early !== null && /settledFirstResendOf\(req\)/.test(early[1] || ""), "the same payment sent again after a settle-first run takes no ticket either (its debt is held, not forgiven)");
@@ -632,7 +632,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   ok(/priceFor: \(method, path, req\) => \{[\s\S]{0,700}longRunning: isLongRunningSlug\(def\.slug\), runSeconds: routeRunSeconds\(def\.slug\) \} : null;\s*\n\s*\},\s*\n\s*\/\/ Input check before the relay round trip/.test(server), "the Tempo GATE's priceFor carries longRunning and the route's run seconds (not only the challenge appender)");
   // The composite's client-gone signal aborts only when the charge is cancelled.
   ok(/\? await runInAbortableScope\(\(\) => runAsCallerOf\(req, \(\) => runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)\), \{ signal: clientGoneCtl\.signal \}\)/.test(server), "the dispatcher runs a composite with the client-gone signal ({ signal })");
-  ok(/res\.once\("close", \(\) => \{ if \(chargeCancelledForClientGone\(req\)\) ctl\.abort\(clientGoneError\(\)\); \}\);/.test(server), "the dispatcher aborts the composite's signal only when the charge is cancelled");
+  ok(/responseOnce\(res, "close", \(\) => \{ if \(chargeCancelledForClientGone\(req\)\) ctl\.abort\(clientGoneError\(\)\); \}\);/.test(server), "the dispatcher aborts the composite's signal only when the charge is cancelled");
   const gatewayKit = readFileSync(new URL("../src/tools/llm-gateway-kit.js", import.meta.url), "utf8");
   const imagesKit = readFileSync(new URL("../src/tools/llm-images-fast-kit.js", import.meta.url), "utf8");
   const fnBody = (src, sig) => { const i = src.indexOf(sig); if (i < 0) return ""; const j = src.indexOf("\n}\n", i); return src.slice(i, j); };

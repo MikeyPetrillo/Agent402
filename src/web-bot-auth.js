@@ -72,6 +72,7 @@ import { createHash, createPublicKey, verify as cryptoVerify } from "node:crypto
 import { safeFetch } from "./tools/fetch-guard.js";
 import { noteWebBotAuth } from "./posthog-observability.js";
 import { shared } from "./shared-limits.js";
+import { responseOnce } from "./response-events.js";
 
 export const WELL_KNOWN = "/.well-known/http-message-signatures-directory";
 export const DIRECTORY_MEDIA_TYPE = "application/http-message-signatures-directory+json";
@@ -535,8 +536,8 @@ export function createWebBotAuth({ fetchDirectory = defaultFetchDirectory, now =
       return emit.apply(this, [ev, ...args]);
     };
     const unread = () => end(null, "body-unread");
-    res?.once?.("finish", unread);
-    res?.once?.("close", unread);
+    responseOnce(res, "finish", unread);
+    responseOnce(res, "close", unread);
   }
 
   function schedule(fetchUrl) {

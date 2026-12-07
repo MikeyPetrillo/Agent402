@@ -14,6 +14,8 @@
 // Exactly 8 catalog flagships so hosted tools/list stays ~15 with meta tools
 // (Glama's well-scoped band is 3–15).
 
+import { CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { frontDoorLead } from "./front-door-copy.js";
 import { leadSentence, SUPPORT_LINE } from "./positioning.js";
 import { stockQuoteEnabled } from "./tools/stock-provider.js";
 
@@ -245,13 +247,16 @@ export const FLAGSHIP_WRITERS = new Set(["memory-write", "decide-execute"]);
  *  `receipts` is receiptsServed() (the signed-receipt clause), `stock` is the
  *  stock switch (market.quote is listed only with a stock provider). The
  *  published default names no quote flagship. */
-export function mcpServerDescription({ mpp = true, receipts = true, stock = false } = {}) {
-  return `${leadSentence({ mpp, receipts })} ${SUPPORT_LINE} Flagships: PDF to markdown, US economic series, current weather, browser render, ${stock ? "market data, " : ""}speech-to-text and wallet-keyed memory; the rest via catalog.find. Settle in USDC via ${mpp ? "x402 or MPP (Machine Payments Protocol) on the same 402" : "x402"}, or free via proof-of-work. The applied layer of Agentic Finance. Maintained by Havok Holdings LLC.`;
+// `card`: the pay sentence names the card (src/front-door-copy.js); the
+// published copy names it (the stdio package pays from a credits key, and
+// MPP takes a card), and the hosted connector passes creditsSalesEnabled().
+export function mcpServerDescription({ mpp = true, receipts = true, stock = false, card = true } = {}) {
+  return `${frontDoorLead({ card, mpp })} ${leadSentence({ mpp, receipts })} ${SUPPORT_LINE} Flagships: PDF to markdown, US economic series, current weather, browser render, ${stock ? "market data, " : ""}speech-to-text and wallet-keyed memory; the rest via catalog.find. Settle in USDC via ${mpp ? "x402 or MPP (Machine Payments Protocol) on the same 402" : "x402"}, or free via proof-of-work. The applied layer of Agentic Finance. Maintained by Havok Holdings LLC.`;
 }
 /** The short description (100 characters at most) the MCP Registry entry
  *  (mcp/server.json) and the server card carry. */
 export function mcpShortDescription({ mpp = true } = {}) {
-  return `Payment and trust layer for agentic commerce (Agentic Finance): pay and verify over ${mpp ? "x402 and MPP" : "x402"}`;
+  return `Agentic Finance: your AI acts on live pages, market data, images and voice, paid over ${mpp ? "x402 and MPP" : "x402"}`;
 }
 /** The published description (both wires), identical to the stdio package's. */
 export const MCP_SERVER_DESCRIPTION = mcpServerDescription();
@@ -658,7 +663,7 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj, null, 2)) {
  * Hosted URL is parameterized; npm / Claude Code / Cursor notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.21.0";
+export const AGENT402_MCP_VERSION = "0.21.1";
 
 /** A listed MCP tool description, at most `max` characters. Hosts truncate or
  *  skip long descriptions, so the listing keeps the first whole sentences; the
@@ -690,12 +695,12 @@ export function mcpInstallHints(baseUrl) {
       mcpServers: {
         agent402: {
           command: "npx",
-          args: ["-y", "agent402-mcp@0.21.0"],
+          args: ["-y", "agent402-mcp@0.21.1"],
           env: { AGENT_KEY: "0xYOUR_PRIVATE_KEY" },
         },
       },
     },
-    npm: "npx -y agent402-mcp@0.21.0",
+    npm: "npx -y agent402-mcp@0.21.1",
     // One command: the client configs, a wallet only when asked, a free proof call.
     init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
     codexHosted: `codex mcp add agent402 --url ${hosted}`,
@@ -736,11 +741,14 @@ export function signedInInstructions(baseUrl, { has = () => true, balanceTool = 
   ].join("\n");
 }
 
-export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false, x402 = false, mppOffered = true, receipts = true, demand = true, stock = stockQuoteEnabled() } = {}) {
+// `cardConnector`: the hosted connector passes creditsConnectorOn() (credits on
+// sale and the connector sign-in on), and the instructions then name the card
+// path beside the wallet; the stdio package passes nothing.
+export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false, x402 = false, mppOffered = true, receipts = true, demand = true, stock = stockQuoteEnabled(), cardConnector = false, card = true } = {}) {
   const install = mcpInstallHints(baseUrl);
   const hosted = install.hostedUrl;
   return [
-    `${leadSentence({ mpp: mppOffered, receipts })} ${SUPPORT_LINE} Per-call tools and metered models, paid in USDC, or free through proof-of-work for the pure-CPU tools; the applied layer of Agentic Finance.`,
+    `${frontDoorLead({ card, mpp: mppOffered })} ${leadSentence({ mpp: mppOffered, receipts })} ${SUPPORT_LINE} Per-call tools and metered models, paid in USDC, or free through proof-of-work for the pure-CPU tools; the applied layer of Agentic Finance.`,
     // market.quote only while a stock provider is active (it is listed then).
     `Flagship tools: pdf.markdown (PDF to markdown), macro.series (US economic series), weather.current (current weather anywhere), browser.render, ${stock ? "market.quote, " : ""}audio.transcribe, memory.read, memory.write.`,
     "Long tail: catalog.search lists tools by keyword, catalog.find returns the best match with its input schema and price, catalog.call runs a tool by slug.",
@@ -751,6 +759,7 @@ export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false
     `Also: server.describe (connector details), payment.info (wallet and payment setup)${demand ? ", demand.request (report a missing tool)" : ""}.`,
     `Install (npm package, pinned): ${install.claudeCodeNpm}`,
     `Hosted connector (proof-of-work tools free; ${x402 || mpp ? `other tools paid in the call over ${[x402 && "x402", mpp && "MPP"].filter(Boolean).join(" or ")} from a wallet` : "others need a wallet on the npm package"}): ${install.claudeCodeHosted}`,
+    ...(cardConnector ? [`No wallet? Pay by card: connect ${String(baseUrl).replace(/\/$/, "")}${CREDITS_CONNECTOR_PATH} instead and sign in with your email; paid calls spend prepaid credits bought by card.`] : []),
     `Cursor mcp.json: { "mcpServers": { "agent402": { "url": "${hosted}" } } }`,
     `Docs: ${baseUrl}/llms.txt · status ${baseUrl}/status`,
     mcpTermsLine(baseUrl),

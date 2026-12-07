@@ -11,6 +11,7 @@
 import { mppLightningEnabled, x402LnbtcEnabled, l402Enabled, lightningAnyEnabled, lightningMinPriceUsd, lightningInvoiceExpirySeconds } from "./lightning-config.js";
 import { LNBTC_MAINNET } from "./x402-lnbtc.js";
 import { OFFER_PROOF } from "./lightning-refunds.js";
+import { LIGHTNING_CHARGE_NOTE } from "./lightning-rail.js";
 
 export const LIGHTNING_REFUND_CLAIM_PATH = "/api/lightning/refund-claim";
 /** The GET route the snippets pay (priced at the floor; served by this server's own code). */
@@ -44,12 +45,38 @@ export function lightningFacts() {
     floor: usdText(lightningMinPriceUsd()),
     minutes: minutes(),
     offer: `One 402 carries one BOLT11 invoice for the route's price in whole sats at the current BTC/USD rate, rounded up, payable for ${minutes()} minutes; each Lightning option on that 402 offers the same invoice. Your wallet pays it and learns the preimage, and the retry presents the preimage as the proof.`,
-    where: `Lightning pays this server's own tools priced ${usdText(lightningMinPriceUsd())} or more. It is not offered on identity-bound routes, routes that buy from an outside seller, routes whose effect outlives the answer, or long-running or metered routes.`,
+    where: `Lightning pays this server's own tools priced ${usdText(lightningMinPriceUsd())} or more. It is not offered on identity-bound routes, routes that buy from an outside seller, routes whose effect outlives the answer, routes that spend before their payment settles, long-running or metered routes, or marketplace copies.`,
     missing: "When an invoice cannot be made in time (the wallet or the BTC/USD rate is unavailable, or the per-minute invoice budget is spent), the 402 goes out without the Lightning option and every other way to pay is unchanged.",
     final: "A Lightning payment is final before the tool runs: each invoice pays for one run, and a proof sent again is refused.",
     payer: "Lightning names no payer: the receipt names the payment hash and nothing else.",
     owed: `A run that answers 400 or more, or whose buyer left before its first byte, is recorded as owed under the payment hash, and its failure body says \`charged: true\`, \`refundOwed: true\`, the \`paymentHash\` and the \`refundClaim\` URL. An invoice paid and never presented, or presented after it expired, is owed the same way.`,
     claim: `Claim it with \`POST ${LIGHTNING_REFUND_CLAIM_PATH}\` and JSON \`{ preimage, offerProof, invoice }\`: \`offerProof\` is ${listOr(wires.map((w) => `${OFFER_PROOF[w.key]} (${w.name})`))}, so the preimage alone claims nothing; \`invoice\` is a BOLT11 invoice for exactly the sats paid (or no amount), on this server's network, payable for at least 24 hours. Refunds are sent by hand, in sats, to that invoice. \`GET ${LIGHTNING_REFUND_CLAIM_PATH}?paymentHash=<hex>\` reads the refund's status.`,
+  };
+}
+
+/** The wiki page every listing links. */
+export const LIGHTNING_DOCS_PATH = "/docs/Lightning";
+/** The route kinds the rail never offers Lightning on (lightningOfferRefusal
+ *  in src/lightning-rail.js and the price read in server.js), as keys. */
+export const LIGHTNING_NOT_OFFERED = Object.freeze(["identity-bound", "buys-from-outside-seller", "effect-outlives-answer", "spends-before-settlement", "long-running", "metered", "marketplace-copy", "under-floor"]);
+const plainWire = (w) => w.name.replace(/`/g, "");
+
+/** Lightning beside the other ways to pay (/, /pricing, /api/rails). Null
+ *  while every wire is off, so those surfaces answer as they did before it.
+ *  `home` and `pricing` give each page's sentences as HTML, escaped, with
+ *  the link to the wiki page. */
+export function lightningListing(baseUrl = "") {
+  const f = lightningFacts();
+  if (!f) return null;
+  const wiresText = listAnd(f.wires.map(plainWire));
+  const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  // `attrs`: the page's own link attributes (its style), written by the page.
+  const link = (attrs = "") => `<a href="${LIGHTNING_DOCS_PATH}"${attrs ? ` ${attrs}` : ""}>Lightning</a>`;
+  return {
+    api: { offered: true, wires: f.wires.map((w) => w.key), minPriceUsd: lightningMinPriceUsd(), notOffered: [...LIGHTNING_NOT_OFFERED], note: LIGHTNING_CHARGE_NOTE, docs: `${baseUrl}${LIGHTNING_DOCS_PATH}` },
+    chipTitle: `Sats over Lightning: ${wiresText}. ${f.where}`,
+    home: (attrs) => `Sats over ${link(attrs)} pay most of our own tools priced ${esc(f.floor)} or more. ${esc(LIGHTNING_CHARGE_NOTE)}`,
+    pricing: (attrs) => `Sats pay over ${link(attrs)} by ${esc(wiresText)}. ${esc(f.where)} ${esc(LIGHTNING_CHARGE_NOTE)}`,
   };
 }
 

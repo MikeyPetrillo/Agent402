@@ -148,15 +148,17 @@ function assertAccess(label, text, powCount, wires) {
   ok(offAgents.includes("the x402 offer (`PAYMENT-REQUIRED`)") && !offAgents.includes("both offers"), "unit: MPP off, /agents.md Connect names the x402 offer only");
   const { llmsTxt } = await import("../src/seo.js");
   const llmsSummary = () => llmsTxt(B, c).split("\n").find((l) => l.startsWith("> ")) || "";
-  const { leadSentence } = await import("../src/positioning.js");
-  { const s = llmsSummary(); ok(s.startsWith(`> ${leadSentence({ mpp: false, receipts: false })}`) && !/MPP/.test(s), "unit: MPP off, the llms.txt summary (the lead sentence, no signing key) names x402 only"); }
+  const { frontDoorLead } = await import("../src/front-door-copy.js");
+  // The short index opens with the front door's lead (src/front-door-copy.js);
+  // this process sells no credits, so its pay sentence offers no card.
+  { const s = llmsSummary(); ok(s.startsWith(`> ${frontDoorLead({ mpp: false, card: false })}`) && !/MPP|by card/.test(s), "unit: MPP off, the llms.txt summary (the front door's lead, no card while credits are off) names x402 only"); }
   process.env.MPP_SECRET_KEY = "unit";
   ok(paidWiresPhrase() === `${coins} over x402 or MPP`, `unit: MPP on, the access line adds MPP (${paidWiresPhrase()})`);
   ok(frontDoorJson(c, B).access.includes(`in ${coins} over x402 or MPP,`), "unit: MPP on, the memoized JSON follows the switch");
   const onAgents = agentsMd(B, c);
   ok(onAgents.includes("both offers (x402 `PAYMENT-REQUIRED` and MPP `WWW-Authenticate: Payment`)"), "unit: MPP on, /agents.md Connect names both offers (the memo follows the switch)");
   ok(!/Tempo push payment/.test(onAgents), "unit: MPP on without Tempo, no Tempo push sentence");
-  { const s = llmsSummary(); ok(s.startsWith(`> ${leadSentence({ mpp: true, receipts: false })}`) && /both offers/.test(s) && /MPP on Base[^)]*\(USDC\)/.test(s) && !/Tempo/.test(s), "unit: MPP on (EVM), the llms.txt summary names MPP and its EVM rails, not Tempo"); }
+  { const s = llmsSummary(); ok(s.startsWith(`> ${frontDoorLead({ mpp: true, card: false })}`) && /both offers/.test(s) && /MPP on Base[^)]*\(USDC\)/.test(s) && !/Tempo/.test(s), "unit: MPP on (EVM), the llms.txt summary names MPP and its EVM rails, not Tempo"); }
   process.env.TEMPO_API_KEY = "unit"; process.env.TEMPO_RECIPIENT_ADDRESS = "0x000000000000000000000000000000000000dEaD";
   const tempoAgents = agentsMd(B, c);
   ok(paidWiresPhrase().includes("Tempo"), "unit: a relay key and a recipient turn Tempo on");
@@ -288,11 +290,11 @@ async function boot(extraEnv, args = []) {
 
 const decode = (r) => { const h = r.headers.get("payment-required"); return h ? JSON.parse(Buffer.from(h, "base64").toString("utf8")) : null; };
 
-async function describeOf(B) {
+async function describeOf(B, name = "server.describe") {
   const mcpRes = await fetch(`${B}/mcp`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "server.describe", arguments: {} } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } }),
   });
   const mcpText = await mcpRes.text();
   const rpc = (mcpRes.headers.get("content-type") || "").startsWith("text/event-stream")
@@ -333,11 +335,22 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   // These boots load no receipt signing key, so the line carries no
   // signed-receipt clause (scripts/test-receipt-signing.js boots with one).
   {
-    const { leadSentence } = await import("../src/positioning.js");
+    const { LEAD_ACTIONS_LINE, LEAD_FRESH, leadSentence } = await import("../src/positioning.js");
     const lead = leadSentence({ mpp, receipts: false });
     const home = await (await fetch(`${B}/`)).text();
-    const lede = stripTags((home.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "", "");
-    ok(lede === lead, `${tag} GET /: the hero lede is the lead sentence for MPP ${mpp ? "on" : "off"} ("${lede}")`);
+    const lede = stripTags((home.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "", "").replace(/&#39;/g, "'");
+    ok(lede.startsWith(LEAD_ACTIONS_LINE) && lede.includes(LEAD_FRESH), `${tag} GET /: the hero lede is the approved lead (actions line and live-data sentence) for MPP ${mpp ? "on" : "off"} ("${lede.slice(0, 120)}")`);
+    // /pricing's lead reads the same switch as the home page: with MPP off it
+    // names x402 alone (it once said "x402 and MPP" whatever the switch read).
+    {
+      const { payLine } = await import("../src/positioning.js");
+      const page = await (await fetch(`${B}/pricing`)).text();
+      const leadP = stripTags((page.match(/<p[^>]*>([^<]*<a id="pricing-card-path"[\s\S]*?|Pay per call[\s\S]*?)<\/p>/) || [])[1] || "", "").replace(/&#39;/g, "'");
+      const want = payLine({ cards: false, mpp });
+      ok(leadP.startsWith(want) && (mpp ? /x402 and MPP/.test(leadP) : !/MPP/.test(leadP)), `${tag} GET /pricing: the lead's pay sentence is "${want}" for MPP ${mpp ? "on" : "off"} ("${leadP.slice(0, 120)}")`);
+      const meta = (page.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
+      ok(mpp ? /over x402 or MPP\./.test(meta) : (/over x402\./.test(meta) && !/MPP/.test(meta)), `${tag} GET /pricing: the meta description names MPP only while it is on ("${meta.slice(0, 140)}")`);
+    }
     const init = await fetch(`${B}/mcp`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
@@ -346,8 +359,11 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
     const t = await init.text();
     const r = (init.headers.get("content-type") || "").startsWith("text/event-stream") ? JSON.parse(t.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("")) : JSON.parse(t);
     const desc = r.result?.serverInfo?.description || "", instr = r.result?.instructions || "";
-    ok(desc.startsWith(lead) && (mpp || !/MPP/.test(desc)), `${tag} MCP initialize: serverInfo.description opens with that lead sentence${mpp ? "" : " and names no MPP"}`);
-    ok(instr.split("\n")[0].startsWith(lead), `${tag} MCP initialize: the instructions open with that lead sentence`);
+    // The front door's lead first (src/front-door-copy.js; these boots sell no credits, so no card), then the lead sentence.
+    const { frontDoorLead: fdl } = await import("../src/front-door-copy.js");
+    const opens = `${fdl({ card: false, mpp })} ${lead}`;
+    ok(desc.startsWith(opens) && (mpp || !/MPP/.test(desc)), `${tag} MCP initialize: serverInfo.description opens with the front door's lead (no card) and that lead sentence${mpp ? "" : " and names no MPP"}`);
+    ok(instr.split("\n")[0].startsWith(opens), `${tag} MCP initialize: the instructions open with the front door's lead (no card) and that lead sentence`);
     const pos = (await describeOf(B)).positioning || "";
     ok(pos.startsWith(lead) && (mpp || !/MPP/.test(pos)), `${tag} server.describe: positioning opens with that lead sentence${mpp ? "" : " and names no MPP"}`);
   }
@@ -394,6 +410,16 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   ok(fd.firstCall === strip(L.lines["First call"]) && fd.access === strip(L.lines.Access) && fd.use === strip(L.lines["Use when"]), `${tag} server.describe: the three sentences are the /llms.txt sentences`);
   ok(fd.guide === `${BASE_URL}${AGENTS_MD_PATH}`, `${tag} server.describe: the guide points at ${AGENTS_MD_PATH}`);
   ok(!RECOVERY_WORDS.test(JSON.stringify(fd)) && !EM_DASH.test(JSON.stringify(fd)), `${tag} server.describe: no recovery line and no em or en dash in frontDoor`);
+  // The front door's lead (src/front-door-copy.js) on server.describe and
+  // payment.info: these boots sell no credits, so no card is offered (the
+  // control for the production boot below, which sells them).
+  {
+    const { frontDoorLead, NOT_FEATURED } = await import("../src/front-door-copy.js");
+    ok(about.lead === frontDoorLead({ mpp, card: false }) && !/by card/.test(about.lead), `${tag} server.describe: lead is the front door's lead, no card while credits are off`);
+    const payInfo = await describeOf(B, "payment.info");
+    ok(!("payByCard" in about) && !("payByCard" in payInfo) && !/Pay by card/.test(JSON.stringify(about) + JSON.stringify(payInfo)), `${tag} server.describe and payment.info: no card path while credits are off`);
+    ok(/Start with a live page \(browser\.render, slug extract, slug fetch-json\)/.test(about.startHere?.firstJob || "") && NOT_FEATURED.every((x) => !(about.startHere?.firstJob || "").includes(x)), `${tag} server.describe: firstJob features a live page first and neither ${NOT_FEATURED.join(" nor ")}`);
+  }
 
   // The unpaid 402: the access line and the guide lead the body; the header carries none of it.
   const r = await fetch(`${B}${row.path}?q=test`);
@@ -452,7 +478,10 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
 
   // Origin-level descriptions lead with the first call.
   const openapi = await (await fetch(`${B}/openapi.json`)).json();
-  ok(String(openapi.info?.description || "").startsWith(`First call: ${s.ROUTE}?${FRONT_DOOR_QUERY}`) && openapi.info.description.includes(`${s.PRICE} a call`), "openapi info.description leads with the first call at the catalog price");
+  // openapi opens with the front door's lead (src/front-door-copy.js; these
+  // boots sell no credits, so no card), then the first call.
+  const { frontDoorLead: lead402 } = await import("../src/front-door-copy.js");
+  ok(String(openapi.info?.description || "").startsWith(`${lead402({ mpp: false, card: false })} First call: ${s.ROUTE}?${FRONT_DOOR_QUERY}`) && openapi.info.description.includes(`${s.PRICE} a call`) && !/by card/.test(openapi.info.description.slice(0, 400)), "openapi info.description leads with the front door's lead (no card while credits are off), then the first call at the catalog price");
   const manifest = await (await fetch(`${B}/.well-known/x402`)).json();
   ok(String(manifest.summary || "").startsWith(`First call: ${s.ROUTE}?${FRONT_DOOR_QUERY}`) && manifest.summary.includes(`${s.PRICE} a call`), "/.well-known/x402 summary leads with the first call at the catalog price");
   ok(!EM_DASH.test(openapi.info.description.slice(0, 300)) && !EM_DASH.test(manifest.summary.slice(0, 300)), "no em or en dash in either lead sentence");
@@ -529,15 +558,49 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   }, ["--import", "./scripts/lib/loopback-only-preload.js"]);
   const llms = await (await fetch(`${B}/llms.txt`)).text();
   const { leadSentence } = await import("../src/positioning.js");
-  ok(llms.includes(`> ${leadSentence({ mpp: true, receipts: true })}`), "prod: /llms.txt carries the lead sentence with both wires and the receipt clause (the key is loaded)");
+  const { frontDoorLead, cardPaySentence } = await import("../src/front-door-copy.js");
+  const llmsFull = await (await fetch(`${B}/llms-full.txt`)).text();
+  ok(llms.includes(`> ${frontDoorLead({ mpp: true, card: true })} ${cardPaySentence(BASE_URL, { card: true, connector: true, short: true })} `), "prod: /llms.txt opens with the front door's lead, the card first while credits are on sale, and the connector sign-in");
+  ok(llmsFull.includes(`> ${frontDoorLead({ mpp: true, card: true })} ${cardPaySentence(BASE_URL, { card: true, connector: true })} ${leadSentence({ mpp: true, receipts: true })}`), "prod: /llms-full.txt carries the lead, the card sentence and the lead sentence with both wires and the receipt clause (the key is loaded)");
   ok(/or Tempo \(USDC\.e or PathUSD, native\)/.test(llms) && /`stripe` charge/.test(llms) && /\*\*MPP: start here\.\*\*/.test(llms), "prod: /llms.txt carries Tempo with both currencies, the card method and the MPP start-here block");
   ok(FIRST_CALL_FREE_COPY.test(llms) && /Prices by chain: /.test(llms) && /publishes each settlement on its public index/.test(llms) && /Ink/.test(llms), "prod: /llms.txt carries the allowance clause, the chain premium and the public index lines");
   ok(/- \[\/api\/decide\]\(/.test(llms), "prod: the key-gated decide route is in the catalog and on /llms.txt");
   // Live controls: each switch this boot turns on renders its line, so the
   // bound below is read with every one of them in the text.
   ok(/\*\*MPP sessions, one deposit for many calls/.test(llms) && /\/guides\/mpp-sessions/.test(llms) && /\*\*Signed offers\.\*\*/.test(llms), "prod: /llms.txt carries the MPP sessions and signed offers lines");
-  ok(/`lightning` charge/.test(llms) && /- Regions: /.test(llms) && /\*\*Bring your own key:\*\*/.test(llms) && /listed on the hosted connector/.test(llms), "prod: /llms.txt carries the Lightning method, the regions line, bring your own key and the hosted sellers.list");
+  ok(/`lightning` charge/.test(llms) && /- Regions: /.test(llms) && /listed on the hosted connector/.test(llms), "prod: /llms.txt carries the Lightning method, the regions line and the hosted sellers.list");
+  // Bring your own key: the switch is on in this boot, but the line renders
+  // only while a tool takes a key (upstreamKeyAnyTool, src/upstream-key.js).
+  // This tree lists none, so neither index says anything about own keys; the
+  // control is a process with the key fixture, where a tool takes one.
+  {
+    const { upstreamKeyAnyTool } = await import("../src/upstream-key.js");
+    const anyTool = upstreamKeyAnyTool({ ...process.env, UPSTREAM_KEY: "on" });
+    const ownKey = /Bring your own key|own key in the|X-Agent402-Upstream-Key|own-key price/i;
+    const full = await (await fetch(`${B}/llms-full.txt`)).text();
+    ok(anyTool ? /\*\*Bring your own key:\*\*/.test(llms) : !ownKey.test(llms) && !ownKey.test(full), `prod: /llms.txt and /llms-full.txt ${anyTool ? "offer" : "say nothing about"} own keys (a tool takes one: ${anyTool})`);
+    const { execFileSync } = await import("node:child_process");
+    const fixture = execFileSync(process.execPath, ["--input-type=module", "-e", "const m = await import('./src/upstream-key.js'); process.stdout.write(String(m.upstreamKeyAnyTool({ UPSTREAM_KEY: 'on' })));"], { cwd: ROOT, env: { ...process.env, NODE_ENV: "test", UPSTREAM_KEY: "on", UPSTREAM_KEY_TEST_FIXTURE: "1" }, encoding: "utf8" });
+    ok(fixture === "true", `control: with the key fixture a tool takes a key, so the line's switch can turn on (${fixture})`);
+  }
   ok(/`AGENT402_CREDITS_KEY` for a prepaid credits key\)/.test(llms), "prod: with credits on sale, the npm server line offers a credits key (not only one already issued)");
+  // Credits on sale with the connector sign-in: every agent surface names the
+  // card, the connector sign-in first (src/front-door-copy.js).
+  {
+    const card = cardPaySentence(BASE_URL, { card: true, connector: true });
+    ok(card.startsWith(`No wallet? Pay by card: add ${BASE_URL}/mcp/credits as the connector`), "prod: the card sentence names the connector sign-in first");
+    const about = await describeOf(B);
+    ok(about.lead === frontDoorLead({ mpp: true, card: true }) && about.payByCard === card, "prod: server.describe carries the lead with the card and the connector sign-in");
+    ok(String(about.paidAccess || "").startsWith(`${card} From a wallet: every tool`), "prod: server.describe paidAccess names the card path before the wallet");
+    const payInfo = await describeOf(B, "payment.info");
+    ok(Object.keys(payInfo)[0] === "payByCard" && payInfo.payByCard === card, "prod: payment.info opens with the card path, the connector sign-in first");
+    const init = await fetch(`${B}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "front-door-test", version: "0" } } }) });
+    const it = await init.text();
+    const ir = (init.headers.get("content-type") || "").startsWith("text/event-stream") ? JSON.parse(it.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("")) : JSON.parse(it);
+    ok(/\nNo wallet\? Pay by card: connect [^\n]*\/mcp\/credits instead/.test(ir.result?.instructions || ""), "prod: the hosted initialize instructions name the card sign-in");
+    const openapi = await (await fetch(`${B}/openapi.json`)).json();
+    ok(String(openapi.info?.description || "").startsWith(`${frontDoorLead({ mpp: true, card: true })} ${card} First call:`), "prod: openapi info.description opens with the lead and the card sentence");
+  }
   stopProc();
   // The two offers a stub cannot stand in for: each block's own bytes.
   const { llmsTxt } = await import("../src/seo.js");

@@ -571,7 +571,7 @@ if (ONLY_PART !== "2") {
     // The raw pass-throughs. This list may only shrink (a tool leaves it when its answer becomes a computation).
     const RAW = ["crypto-price", "price-coingecko", "coin-price-by-contract"];
     ok(cgTools.size >= 28 && undecided.length === 0, `every tool that serves the market-data source declares resale "barred" (with a reason) or "computed" (${cgTools.size} tools from ${naming.length} modules; undecided: ${undecided.map((t) => t.slug).join(",") || "none"})`);
-    ok(RAW.every((x) => cgTools.get(x)?.resale === RESALE_BARRED) && ["stablecoin-peg", "token-diligence", "funding-screener", "crypto-market", "crypto-trending", "crypto-global", "global-defi", "coin-profile", "coin-categories", "coin-search", "exchanges", "exchange-tickers", "exchange-rates", "rwa-markets", "rwa-asset", "rwa-issuer"].every((x) => cgTools.get(x)?.resale === RESALE_COMPUTED), "each tool of the market-data source that still answers a price is barred, and the computed reads (the rebuilt boards among them) are not");
+    ok(RAW.every((x) => cgTools.get(x)?.resale === RESALE_BARRED) && ["stablecoin-peg", "token-diligence", "funding-screener", "crypto-market", "crypto-trending", "crypto-global", "global-defi", "coin-profile", "coin-categories", "coin-search", "exchanges", "exchange-tickers", "exchange-rates", "rwa-markets", "rwa-asset", "rwa-perps", "rwa-issuer"].every((x) => cgTools.get(x)?.resale === RESALE_COMPUTED), "each tool of the market-data source that still answers a price is barred, and the computed reads (the rebuilt boards among them) are not");
     const barredNow = [...cgTools.values()].filter((t) => t.resale === RESALE_BARRED).map((t) => t.slug);
     ok(RAW.length === 3 && barredNow.every((x) => RAW.includes(x)), `no tool of the market-data source is a raw pass-through outside the list (${barredNow.filter((x) => !RAW.includes(x)).join(",") || "none"})`);
     ok(["crypto-history", "coin-ohlc", "coin-market-chart-range", "coin-history"].every((x) => cgTools.get(x)?.resale === RESALE_COMPUTED), "the history tools answer statistics computed from a series and are marked computed");
@@ -5494,15 +5494,16 @@ const BLANK = { REFERRAL_PAY_TO: "", REFERRAL_FACILITATOR_URL: "", REFERRAL_SIGN
 {
   const w = await bootPaidServer({
     label: "referral-wiring",
-    env: { ...REF_ENV, ...COSTS, REFERRAL_SLUGS: "hash,v1-chat-metered,onchain-sql,github-repo", RESALE_CLEARED_FOR_TEST: `${CLEARED_FOR_TEST},github-repo`, UPSTREAM_KEY: "on", TRUST_PROXY_HOPS: "1", UNPAID_QUOTE_BUDGET_PER_HOUR: "5", SHED_INFLIGHT: "1" },
+    env: { ...REF_ENV, ...COSTS, REFERRAL_SLUGS: "hash,v1-chat-metered,onchain-sql,key-fixture", RESALE_CLEARED_FOR_TEST: `${CLEARED_FOR_TEST},key-fixture`, UPSTREAM_KEY: "on", UPSTREAM_KEY_TEST_FIXTURE: "1", TRUST_PROXY_HOPS: "1", UNPAID_QUOTE_BUDGET_PER_HOUR: "5", SHED_INFLIGHT: "1" },
   });
   const at = (ip, extra = {}) => ({ "x-forwarded-for": ip, ...extra });
   try {
     ok(/Referral gate enabled for 3 route\(s\): hash, v1-chat-metered, onchain-sql/.test(w.log()), "the wiring boot serves hash, the metered chat tier and onchain-sql");
-    // Price parity with a buyer's own upstream key (src/upstream-key.js): a
-    // tool that takes one on the public route is refused under /ref at boot,
+    // Price parity with a buyer's own upstream key (src/upstream-key.js; the
+    // test fixture tool, as no served tool takes one): a tool that takes one
+    // on the public route is refused under /ref at boot,
     // its resale terms cleared or not (the boot above still serves three).
-    ok(w.log().split("\n").some((l) => l.endsWith("[referral] github-repo is not served under /ref: the public route can be had for less than the listed price (a buyer's own upstream key prices it at the own-key price)")), "a tool that takes a buyer's own upstream key is refused under /ref at boot, with the reason");
+    ok(w.log().split("\n").some((l) => l.endsWith("[referral] key-fixture is not served under /ref: the public route can be had for less than the listed price (a buyer's own upstream key prices it at the own-key price)")), "a tool that takes a buyer's own upstream key is refused under /ref at boot, with the reason");
     // Load shed: with the in-flight ceiling at 1 a free route is shed, a /ref copy is not.
     const free = await call(`${w.url}/api/find?q=hash`, { method: "GET", headers: at("198.51.100.1") });
     const ref = await call(`${w.url}/ref/hash`, { method: "GET", headers: at("198.51.100.1") });

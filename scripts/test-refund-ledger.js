@@ -643,6 +643,183 @@ const SENDERS = { evm: true, stellar: true, algorand: true, solana: false };
   ok(renoteVoidRefund(H, refundByEvidence(h)?.note, "served") === true && refundByEvidence(h)?.note === "served", "renote of a void row reaches it under another spelling");
 }
 
+// ---- the large crawl's one row a settlement (src/refund-ledger.js raiseCrawlOwed) ----
+{
+  const { unreadNote } = await import("../src/tools/crawl-large-kit.js");
+  const { isLargeCrawlUnreadRefund } = await import("../src/tools/crawl-large-price.js");
+  const { refundsByTransaction } = await import("../src/refund-ledger.js");
+  const tx = (n) => `0x${String(n).padStart(64, "c")}`;
+  const crawlRows = (t) => refundsByTransaction(t);
+  const unread = (t, usd) => recordRefundOwed({ slug: "site-crawl-large", network: "eip155:8453", payer: "0xP1", priceUsd: usd, tx: t, httpStatus: 200, note: unreadNote("https://site.example", 30, 100) });
+  const lost = (t, usd) => recordRefundOwed({ slug: "site-crawl-large", network: "eip155:8453", payer: "0xP1", priceUsd: usd, tx: t, httpStatus: 500 });
+  {
+    // The unread pages at settlement, then the answer lost: one row, raised to the whole charge.
+    const t = tx(1);
+    ok(unread(t, 0.14) === true, "the unread pages are booked at settlement");
+    ok(lost(t, 0.2) === true, "the answer lost after settlement raises that row");
+    const rows = crawlRows(t);
+    ok(rows.length === 1 && rows[0].priceUsd === 0.2 && rows[0].httpStatus === 500 && isLargeCrawlUnreadRefund(rows[0]), `one row, owed the whole charge, in the crawl class (${JSON.stringify(rows.map((r) => [r.priceUsd, r.note]))})`);
+    ok(lost(t, 0.2) === false && unread(t, 0.14) === false && crawlRows(t).length === 1 && crawlRows(t)[0].priceUsd === 0.2, "a resend of either books nothing more and never lowers it");
+  }
+  {
+    // The other order: the loss first, the unread pages after: one row at the whole charge.
+    const t = tx(2);
+    ok(lost(t, 0.2) === true && unread(t, 0.14) === false, "the loss first, then the unread pages: the second books nothing");
+    const rows = crawlRows(t);
+    ok(rows.length === 1 && rows[0].priceUsd === 0.2 && isLargeCrawlUnreadRefund(rows[0]) && /undelivered \(HTTP 500\)/.test(rows[0].note), `a charged failure alone is booked in the crawl class (${rows[0]?.note})`);
+  }
+  {
+    // The unread row already paid out by a refund run: only the rest is owed, once.
+    const t = tx(3);
+    unread(t, 0.14);
+    const row = crawlRows(t)[0];
+    markRefundPaid(row.id, "0xpaidout");
+    ok(lost(t, 0.2) === true, "a loss after the unread row was paid books the rest");
+    const rows = crawlRows(t).filter((r) => r.status === "owed");
+    ok(rows.length === 1 && Math.abs(rows[0].priceUsd - 0.06) < 1e-9 && rows[0].evidence.endsWith("#undelivered") && isLargeCrawlUnreadRefund(rows[0]), `only the rest ($0.06) is owed (${JSON.stringify(rows.map((r) => [r.evidence, r.priceUsd]))})`);
+    ok(lost(t, 0.2) === false && crawlRows(t).filter((r) => r.status === "owed").length === 1, "and a resend books nothing more");
+    const { crawlRemainderBaseStatus } = await import("../src/refund-ledger.js");
+    const rem = crawlRows(t).find((r) => r.status === "owed");
+    ok(crawlRemainderBaseStatus(rem) === "paid" && crawlRemainderBaseStatus(crawlRows(t).find((r) => r.status === "paid")) === null, "the remainder row reads its base row's status; the base row is no remainder");
+  }
+  {
+    // Control: another tool's duplicate transaction is still dropped, never raised.
+    const t = tx(4);
+    recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0xP2", priceUsd: 0.01, tx: t, httpStatus: 502 });
+    ok(recordRefundOwed({ slug: "hash", network: "eip155:8453", payer: "0xP2", priceUsd: 0.05, tx: t, httpStatus: 500 }) === false && crawlRows(t).length === 1 && crawlRows(t)[0].priceUsd === 0.01, "control: another tool's second debt for one transaction stays dropped");
+  }
+}
+
+// ---- the large crawl's unread pages apart from its whole-charge debt (`<tx>#unread`) ----
+// A resend that serves a stored crawl answer voids the settlement's own row
+// (a hang-up or lost-answer debt); the unread pages that answer promised are
+// keyed apart and survive it. The two together never exceed the charge.
+{
+  const { unreadNote } = await import("../src/tools/crawl-large-kit.js");
+  const { refundsByTransaction, voidOwedOnResend, refundByEvidence } = await import("../src/refund-ledger.js");
+  const { RESEND_SERVED_NOTE } = await import("../src/idempotency.js");
+  const { proofTxOf } = await import("./refund-run.js");
+  const { refundLookup, evidenceTx } = await import("../src/refund-lookup.js");
+  const tx = (n) => `0x${String(n).padStart(64, "e")}`;
+  const unread = (t, usd) => recordRefundOwed({ slug: "site-crawl-large", network: "eip155:8453", payer: "0xP1", priceUsd: usd, tx: t, httpStatus: 200, note: unreadNote("https://site.example", 100, 500), crawlPart: "unread" });
+  const hangup = (t, usd) => recordRefundOwed({ slug: "site-crawl-large", network: "eip155:8453", payer: "0xP1", priceUsd: usd, tx: t, httpStatus: 499, hangupReason: "client gone" });
+  const owedOf = (t) => Math.round(refundsByTransaction(t).filter((r) => r.status === "owed").reduce((a, r) => a + r.priceUsd, 0) * 1e6) / 1e6;
+  for (const [label, first, second, n] of [["unread, then hang-up", unread, hangup, 11], ["hang-up, then unread", hangup, unread, 12]]) {
+    const t = tx(n);
+    ok(first(t, first === unread ? 0.8 : 1) === true && second(t, second === unread ? 0.8 : 1) === true, `${label}: both debts book`);
+    ok(owedOf(t) === 1 && refundByEvidence(`${t}#unread`)?.priceUsd === 0.8 && refundByEvidence(t)?.priceUsd === 0.2, `${label}: $0.80 unread under #unread and $0.20 under the transaction, $1.00 in all (${JSON.stringify(refundsByTransaction(t).map((r) => [r.evidence.slice(-7), r.priceUsd, r.status]))})`);
+    ok(voidOwedOnResend(t, RESEND_SERVED_NOTE) === true, `${label}: the resend that serves the stored answer voids the settlement's own row`);
+    ok(owedOf(t) === 0.8 && refundByEvidence(`${t}#unread`)?.status === "owed", `${label}: the $0.80 the answer promised is still owed after the resend (${owedOf(t)})`);
+    ok(hangup(t, 1) === false && unread(t, 0.8) === false && owedOf(t) === 0.8, `${label}: a second booking of either changes nothing`);
+  }
+  {
+    // A plain resend of a delivered crawl: only the unread row; the resend voids nothing.
+    const t = tx(1);
+    ok(unread(t, 0.3) === true && voidOwedOnResend(t, RESEND_SERVED_NOTE) === false && owedOf(t) === 0.3, "a resend of a delivered crawl voids nothing: its unread pages stay owed");
+    // At most one unread row a settlement, whatever amount a second booking names.
+    ok(unread(t, 0.5) === false && unread(t.toUpperCase().replace("0X", "0x"), 0.3) === false && refundsByTransaction(t).length === 1 && owedOf(t) === 0.3, "at most one unread row a settlement, under any spelling of it");
+    // Proven by its settlement; looked up by it; the public view names the transaction.
+    const row = refundByEvidence(`${t}#unread`);
+    ok(proofTxOf(row) === t && evidenceTx(row.evidence) === t && refundLookup(t).refunds?.length === 1, `the unread row is proven by and found under its settlement (${proofTxOf(row)})`);
+    // Control: another tool's `#unread`-looking key is its own evidence.
+    ok(proofTxOf({ slug: "hash", evidence: `${t}#unread` }) === `${t}#unread`, "control: another tool's row with that suffix is proven by its own evidence");
+  }
+  {
+    // The whole charge already paid back: an unread row after it books nothing.
+    const t = tx(2);
+    hangup(t, 1);
+    markRefundPaid(refundByEvidence(t).id, "0xpaidwhole");
+    ok(unread(t, 0.8) === false && owedOf(t) === 0, "the whole charge already repaid: the unread pages book nothing more");
+  }
+  {
+    // Every page slot unread and the answer lost: the unread row is the whole charge; nothing more under the transaction.
+    const t = tx(3);
+    ok(unread(t, 1) === true && hangup(t, 1) === false && owedOf(t) === 1 && !refundByEvidence(t), "an unread row worth the whole charge leaves nothing to book under the transaction");
+    const u = tx(4);
+    ok(hangup(u, 1) === true && unread(u, 1) === true && owedOf(u) === 1 && refundByEvidence(u)?.status === "void", "the other order: the transaction's row is voided, covered by the unread row");
+  }
+}
+
+// ---- a crawl remainder row: proven by its settlement, paid only after its base, once ----
+{
+  const { proofTxOf, CRAWL_REMAINDER_BASE_HOLD } = await import("./refund-run.js");
+  const base = "0x" + "ab".repeat(32);
+  const rem = (over) => mk({ id: 40, slug: "site-crawl-large", evidence: `${base}#undelivered`, note: "site-crawl-large-unread: undelivered (HTTP 500)", priceUsd: 0.06, payer: "0xJ", ...over });
+  const heldBy = (p, row) => Object.entries(p.held).find(([, rs]) => rs.some((x) => x.id === row.id))?.[0] || null;
+  ok(proofTxOf(rem()) === base, "the proof reads the settlement a remainder names");
+  ok(proofTxOf(mk({ evidence: base })) === base && proofTxOf(mk({ slug: "hash", evidence: `${base}#undelivered` })) === `${base}#undelivered`, "control: every other row, another tool's suffix included, is proven by its own evidence");
+  {
+    const r = rem({ baseStatus: "paid" });
+    const p = planRefunds([r], { senders: SENDERS });
+    ok(p.send.length === 1 && p.send[0].id === r.id, `a remainder whose base is paid is planned in a dry run (${JSON.stringify(p.held)})`);
+  }
+  for (const st of ["owed", "sending", undefined]) {
+    const r = rem(st ? { baseStatus: st } : {});
+    const p = planRefunds([r], { senders: SENDERS });
+    ok(p.send.length === 0 && heldBy(p, r) === CRAWL_REMAINDER_BASE_HOLD, `a remainder whose base is ${st || "not named"} is held (${heldBy(p, r)})`);
+  }
+  {
+    const a = rem({ id: 41, baseStatus: "paid" }), b = rem({ id: 42, baseStatus: "paid", payer: "0xK", evidence: `${base.toUpperCase().replace("0X", "0x")}#undelivered` }); // another payer, so the one-per-wallet rule is not what holds it
+    const p = planRefunds([a, b], { senders: SENDERS });
+    ok(p.send.length === 1 && p.send[0].id === 41, `one remainder per settlement is paid, whatever the spelling (${p.send.length} planned)`);
+  }
+  {
+    // The live run proves the row by proofTxOf.
+    const src = (await import("node:fs")).readFileSync(new URL("./refund-run.js", import.meta.url), "utf8");
+    ok(/tx: proofTxOf\(row\), createdAt: row\.createdAt/.test(src) && !/tx: row\.evidence, createdAt/.test(src), "refund-run's on-chain proof reads proofTxOf(row)");
+  }
+}
+
+// ---- per-class caps: the large crawl's unread pages (scripts/refund-run.js CLASS_CAPS) ----
+{
+  const { CLASS_CAPS, ONE_CLASS_ROW_PER_PAYER_HOLD } = await import("./refund-run.js");
+  const { CRAWL_LARGE_MAX_QUOTE_USD, MAX_PAGES, PER_PAGE_USD, LARGE_CRAWL_UNREAD } = await import("../src/tools/crawl-large-price.js");
+  const { unreadNote } = await import("../src/tools/crawl-large-kit.js");
+  const crawl = (over) => mk({ slug: "site-crawl-large", note: unreadNote("https://site.example", 1, 500), ...over });
+  const heldBy = (p, row) => Object.entries(p.held).find(([, rs]) => rs.some((x) => x.id === row.id))?.[0] || null;
+  const sent = (p, row) => p.send.some((x) => x.id === row.id); // the planner plans copies of the rows
+  ok(CLASS_CAPS.length === 1 && CLASS_CAPS[0].name === LARGE_CRAWL_UNREAD && CRAWL_LARGE_MAX_QUOTE_USD === Math.round(MAX_PAGES * PER_PAGE_USD * 1e6) / 1e6 && CLASS_CAPS[0].maxEachUsd === CRAWL_LARGE_MAX_QUOTE_USD, `one named class, capped at the crawl's largest quote ($${CRAWL_LARGE_MAX_QUOTE_USD})`);
+  {
+    const a = crawl({ id: 1, priceUsd: 0.998, payer: "0xC1" });
+    const p = planRefunds([a], { senders: SENDERS });
+    ok(sent(p, a) && p.totalUsd === 0.998, `a $0.998 crawl-unread row is planned at the default caps (${JSON.stringify(p.held)})`);
+  }
+  {
+    const a = crawl({ id: 1, priceUsd: 0.998, payer: "0xC2" }), b = crawl({ id: 2, priceUsd: 0.4, payer: "0xC2" });
+    const p = planRefunds([a, b], { senders: SENDERS });
+    ok(sent(p, a) && !sent(p, b) && heldBy(p, b) === ONE_CLASS_ROW_PER_PAYER_HOLD, `a payer with two crawl rows gets one this run and one waits (${heldBy(p, b)})`);
+  }
+  {
+    // Controls: any other class keeps $0.25 a refund and $0.50 a payer.
+    const other = mk({ id: 3, slug: "hash", priceUsd: 0.3, payer: "0xD" });
+    const p = planRefunds([other], { senders: SENDERS });
+    ok(!sent(p, other) && /over per-refund cap \$0\.25/.test(heldBy(p, other)), `a $0.30 row of another class is still held at $0.25 (${heldBy(p, other)})`);
+    const o1 = mk({ id: 4, priceUsd: 0.25, payer: "0xE" }), o2 = mk({ id: 5, priceUsd: 0.25, payer: "0xE" }), o3 = mk({ id: 6, priceUsd: 0.01, payer: "0xE" });
+    const q = planRefunds([o1, o2, o3], { senders: SENDERS });
+    ok(q.send.length === 2 && /per-payer cap \$0\.5 /.test(heldBy(q, o3)), `another class still meets $0.50 a payer (${heldBy(q, o3)})`);
+    // A crawl-class note on another slug is not the class.
+    const fake = mk({ id: 7, slug: "hash", note: `${LARGE_CRAWL_UNREAD}: forged`, priceUsd: 0.9, payer: "0xF" });
+    const f = planRefunds([fake], { senders: SENDERS });
+    ok(!sent(f, fake) && /over per-refund cap \$0\.25/.test(heldBy(f, fake)), "the class note on another slug gets no class cap");
+    // A crawl row over the crawl's largest quote is held.
+    // A row of the crawl tool in another class (a charged failure) keeps $0.25.
+    const failure = mk({ id: 11, slug: "site-crawl-large", note: "charged failure: answered 502", priceUsd: 0.3, payer: "0xI" });
+    ok(/over per-refund cap \$0\.25/.test(heldBy(planRefunds([failure], { senders: SENDERS }), failure) || ""), "a crawl-tool row of another class (a charged failure) keeps the $0.25 cap");
+    const over = crawl({ id: 8, priceUsd: CRAWL_LARGE_MAX_QUOTE_USD + 0.001, payer: "0xG" });
+    ok(/over per-refund cap/.test(heldBy(planRefunds([over], { senders: SENDERS }), over) || ""), "a crawl row above the largest quote is held");
+    // The crawl row's allowance does not widen the payer's other rows.
+    const c1 = crawl({ id: 9, priceUsd: 0.6, payer: "0xH" }), h2 = mk({ id: 10, priceUsd: 0.01, payer: "0xH" });
+    const r = planRefunds([c1, h2], { senders: SENDERS });
+    ok(sent(r, c1) && !sent(r, h2), "after a crawl row, the payer's other rows still meet $0.50");
+  }
+  {
+    // Control: the run total caps crawl rows too.
+    const rows = [1, 2, 3].map((i) => crawl({ id: 20 + i, priceUsd: 0.9, payer: `0xR${i}` }));
+    const p = planRefunds(rows, { senders: SENDERS });
+    ok(p.send.length === 2 && p.totalUsd <= 2 && /run total would exceed \$2/.test(heldBy(p, rows[2])), `the $2 run total still binds crawl rows (${p.send.length} sent, ${heldBy(p, rows[2])})`);
+  }
+}
+
 __resetRefunds();
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

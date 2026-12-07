@@ -30,10 +30,16 @@ import { loadReceiptKeys, buildReceiptRecord, signReceipt, verifyReceipt, reques
 import { verifyReceipt as clientVerify, receiptRequestDigest } from "../client/receipt.js";
 import { paidToOf } from "../src/paid-price.js";
 import { CONFORMANCE_PATH } from "../src/conformance.js";
-import { LEAD_SENTENCE } from "../src/positioning.js";
+import { LEAD_SENTENCE, leadSentence, LEAD_ACTIONS_LINE, LEAD_FRESH } from "../src/positioning.js";
 // Page text for the copy checks (not a sanitizer): drop tags to a fixed point.
 const textOf = (html) => { let s = String(html), prev; do { prev = s; s = s.replace(/<[^<>]*>/g, ""); } while (s !== prev); return s; };
-const ledeOf = (html) => textOf((html.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "").replace(/\s+/g, " ").trim();
+const ledeOf = (html) => textOf((html.match(/<p class="hm-lede"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "").replace(/\s+/g, " ").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").trim();
+// The home lede is the owner's lead (src/positioning.js), the same with or
+// without a key; the home page carries the receipt as the paid-call figure's
+// step, and the payment-and-trust sentence (with its receipt clause) is in the
+// llms summary, after the front door's lead.
+const OWNER_LEDE = `${LEAD_ACTIONS_LINE} ${LEAD_FRESH}`;
+const receiptStepOf = (html) => (html.match(/<div class="pc-step"[^>]*data-pc-step="receipt"[^>]*>([\s\S]*?)<\/div>/) || [])[1] || "";
 
 let pass = 0, rig = null;
 const fail = async (m) => { console.error(`FAIL - ${m}`); for (const l of (rig?.log() || "").split("\n").filter(Boolean).slice(-20)) console.error("  server:", l.slice(0, 300)); await rig?.stop().catch(() => {}); process.exit(1); };
@@ -220,9 +226,11 @@ try {
   const scoped = [["/trust", textOf(trust)], ["llms-full.txt", llms], ["the conformance cell", row("x402:exact:eip155:8453").features.signedReceipt.detail], ["README.md", readme.split("\n").find((l) => l.includes("`Agent402-Receipt`")) || ""], ["client/README.md", readFileSync(new URL("../client/README.md", import.meta.url), "utf8").replace(/\s+/g, " ")]];
   for (const [where, text] of scoped) await ok(/: agent402-receipt &lt;receipt&gt;|: agent402-receipt <receipt>/.test(text) && /comment/.test(text) && !/event: agent402-receipt/.test(text) && !/non-streamed|not streamed/.test(text), `${where}: a streamed answer's receipt comment line is described, no receipt event is, and no answer is scoped out`);
   {
-    const lede = ledeOf(await (await fetch(`${rig.url}/`)).text());
+    const home = await (await fetch(`${rig.url}/`)).text();
+    const lede = ledeOf(home);
     const summary = (llms.match(/^> (.*)$/m) || [])[1] || "";
-    await ok(lede === LEAD_SENTENCE && summary.startsWith(LEAD_SENTENCE), `with a key: the home lede and the llms summary carry the full lead sentence, signed receipt clause included ("${lede}")`);
+    await ok(summary.includes(LEAD_SENTENCE), `with a key: the llms summary carries the full lead sentence, signed receipt clause included`);
+    await ok(lede === OWNER_LEDE && receiptStepOf(home).includes(RECEIPT_HEADER), `with a key: the home lede is the owner's lead and the home paid-call figure shows the signed receipt step ("${lede}")`);
   }
   const WIRE_ROW = { evm: "x402:exact:eip155:8453", svm: "x402:exact:solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", avm: doc.rails.find((r) => /^x402:exact:algorand/.test(r.id)).id, stellar: "x402:exact:stellar:pubnet", "mpp-evm": "mpp:evm:eip155:8453", tempo: "mpp:tempo:pull" };
   for (const id of [...Object.values(WIRE_ROW), "mpp:tempo:push", "mpp:stripe"]) await ok(row(id).features.signedReceipt.supported === true && /Agent402-Receipt/.test(row(id).features.signedReceipt.detail), `${id}: with a key the cell reads signed`);
@@ -343,9 +351,11 @@ try {
   const llms = await (await fetch(`${rig.url}/llms-full.txt`)).text();
   await ok(!trust.includes(RECEIPT_HEADER) && trust.includes("no signature added by this server") && !llms.includes(RECEIPT_HEADER), "no key: /trust and llms-full.txt do not offer a signed receipt");
   {
-    const lede = ledeOf(await (await fetch(`${rig.url}/`)).text());
+    const home = await (await fetch(`${rig.url}/`)).text();
+    const lede = ledeOf(home);
     const summary = (llms.match(/^> (.*)$/m) || [])[1] || "";
-    await ok(lede.startsWith("Agent402 is the payment and trust layer for agentic commerce") && !/signed receipt/.test(lede + summary.slice(0, 300)), `no key: the home lede and the llms summary drop the signed receipt clause ("${lede}")`);
+    await ok(summary.includes(leadSentence({ mpp: true, receipts: false })) && !/signed receipt/i.test(summary), "no key: the llms summary carries the lead sentence without the signed receipt clause");
+    await ok(lede === OWNER_LEDE && !/receipt/i.test(lede) && !/data-pc-step="receipt"/.test(home) && home.includes('data-pc-step="answer"'), `no key: the home lede is the owner's lead and the paid-call figure shows no receipt step ("${lede}")`);
   }
   const w = await rig.wallet("evm");
   rig.fund(w, 10n ** 12n);

@@ -40,6 +40,11 @@
 //     text above it, no card ends on more than a line of empty space, and no
 //     card note breaks raggedly (a short last line, or an inner line cut short).
 //
+// The server's switches decide which variant each check expects (MPP from
+// /api/stats, the credits connector from /start's and /tools's
+// data-credits-connector marker), so a run with CREDITS_SALES=on MCP_OAUTH=on
+// is held to the connector variant as strictly as a run with them off.
+//
 //   FREE_MODE=true PORT=3000 node src/server.js
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/test-phone-ux.js
 import { chromium } from "playwright";
@@ -52,19 +57,31 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const overlap = (a, b) => a && b && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
+// The switches this server runs with, read from the server itself: MPP from
+// /api/stats (payment.mpp.enabled), and the credits connector (credits on sale
+// and the connector sign-in on) from the marker /start and /tools both carry.
+// Every check below is strict in either state: it expects the variant the
+// switch names.
+const MPP_ON = (await (await fetch(`${BASE}/api/stats`)).json())?.payment?.mpp?.enabled === true;
+const markerOf = (html) => (html.match(/data-credits-connector="(on|off)"/) || [])[1] || null;
+const startMarker = markerOf(await (await fetch(`${BASE}/start`)).text());
+const toolsMarker = markerOf(await (await fetch(`${BASE}/tools`)).text());
+const CONNECTOR_ON = startMarker === "on";
+
 const browser = await chromium.launch();
 const open = async (path, width = 375) => { const p = await browser.newPage({ viewport: { width, height: 900 }, hasTouch: true }); await p.goto(`${BASE}${path}`, { waitUntil: "load" }); return p; };
 try {
+  ok(startMarker !== null && startMarker === toolsMarker, `/start and /tools name one credits connector state (${startMarker}, ${toolsMarker}); MPP ${MPP_ON ? "on" : "off"}`);
   {
     const p = await open("/pricing");
-    const r = await p.evaluate(() => {
-      const label = [...document.querySelectorAll("div")].find((d) => /^PAID · STABLECOIN OVER x402 OR MPP$/.test(d.textContent.trim()));
+    const r = await p.evaluate((paidLabel) => {
+      const label = [...document.querySelectorAll("div")].find((d) => d.textContent.trim() === paidLabel);
       const badge = label && [...label.parentElement.children].find((d) => d.textContent.trim() === "x402");
       const box = (e) => { if (!e) return null; const b = e.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; };
       // The label's text, not its box: a range over the words.
       const rng = label && document.createRange(); if (rng) rng.selectNodeContents(label);
       return { label: rng ? [...rng.getClientRects()].map((b) => ({ left: b.left, right: b.right, top: b.top, bottom: b.bottom })) : [], badge: box(badge) };
-    });
+    }, `PAID \u00b7 STABLECOIN OVER ${MPP_ON ? "x402 OR MPP" : "x402"}`);
     ok(r.badge && r.label.length > 0 && !r.label.some((l) => overlap(l, r.badge)), "/pricing at 375 px: the x402 badge does not overlap the paid card's label");
     ok(new Set(r.label.map((l) => Math.round(l.top))).size === 1, `/pricing at 375 px: the paid card's label sits on one line (${r.label.length} box(es))`);
     await p.close();
@@ -467,7 +484,7 @@ document.addEventListener('DOMContentLoaded',function(){
       const card = document.getElementById("phone");
       return el && { after: card.nextElementSibling?.id, preload: el.getAttribute("preload"), autoplay: el.hasAttribute("autoplay"), muted: el.hasAttribute("muted"), inline: el.hasAttribute("playsinline"), controls: el.hasAttribute("controls"), w: el.getAttribute("width"), h: el.getAttribute("height"), poster: el.getAttribute("poster"), paused: el.paused, track: t && { kind: t.kind, def: t.default, lang: t.srclang, src: t.getAttribute("src") }, sources: [...el.querySelectorAll("source")].map((x) => x.type), box: Math.round(el.getBoundingClientRect().height), sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
-    ok(v && v.after === "phone-video" && v.preload === "none" && !v.autoplay && v.muted && v.inline && v.controls && v.paused && v.w === "390" && v.h === "844" && /^\/media\/phone-walkthrough\.jpg\?v=/.test(v.poster) && v.sources.join() === "video/webm,video/mp4", `/start: the walkthrough video sits under the phone card, preload none, no autoplay, muted, inline, with a poster (${JSON.stringify(v && { preload: v.preload, autoplay: v.autoplay, paused: v.paused })})`);
+    ok(v && v.after === "phone-video" && v.preload === "none" && !v.autoplay && v.muted && v.inline && v.controls && v.paused && v.w === "390" && v.h === "844" && new RegExp(`^/media/${CONNECTOR_ON ? "phone-credits" : "phone-walkthrough"}\\.jpg\\?v=`).test(v.poster) && v.sources.join() === "video/webm,video/mp4", `/start: the walkthrough video (${CONNECTOR_ON ? "the credits steps" : "the free steps"}) sits under the phone card, preload none, no autoplay, muted, inline, with a poster (${JSON.stringify(v && { preload: v.preload, autoplay: v.autoplay, paused: v.paused })})`);
     ok(v && v.track && v.track.kind === "captions" && !v.track.def && v.track.lang === "en" && /\.vtt\?v=/.test(v.track.src), "/start: the video has an English captions track (not default, so it does not load with the page)");
     ok(v && v.box > 400 && v.sideways <= 0, `/start at 375 px: the video's box is reserved and nothing scrolls sideways (${v && v.box} px)`);
     ok(media.length === 0, `/start: no video or caption bytes load before a tap (${media.join(", ") || 0})`);
@@ -498,7 +515,7 @@ document.addEventListener('DOMContentLoaded',function(){
     await btn.tap();
     await p.waitForFunction(() => document.querySelector("#phone .st-copy")?.textContent === "Copied", null, { timeout: 4000 }).catch(() => {});
     const got = await p.evaluate(async () => ({ label: document.querySelector("#phone .st-copy").textContent, clip: await navigator.clipboard.readText().catch(() => null), addr: document.getElementById("st-connector-url").textContent.trim(), said: document.getElementById("st-copy-say").textContent }));
-    ok(got.label === "Copied" && got.clip === got.addr && /\/mcp$/.test(got.addr) && got.said === "Address copied" && dialogs === 0, `/start: Copy address puts ${got.addr} on the clipboard and reads Copied, with no dialog (${got.label}, ${got.clip})`);
+    ok(got.label === "Copied" && got.clip === got.addr && (CONNECTOR_ON ? /\/mcp\/credits$/ : /\/mcp$/).test(got.addr) && got.said === "Address copied" && dialogs === 0, `/start: Copy address puts ${got.addr} on the clipboard and reads Copied, with no dialog (${got.label}, ${got.clip})`);
     await ctx.close();
   }
   {
@@ -517,15 +534,20 @@ document.addEventListener('DOMContentLoaded',function(){
   {
     // The free path names no payment word before the one step where a person pays.
     const p = await open("/start");
+    // With the credits connector on, the phone card's pay step is the card:
+    // it has no wallet step, so the whole path through the phone card names
+    // no crypto payment word, and the card's own text says a card pays.
     const r = await p.evaluate(() => {
-      const pay = document.querySelector("#phone [data-pay-step]"), main = document.querySelector("main");
-      if (!pay || !main) return null;
-      const rng = document.createRange(); rng.setStart(main, 0); rng.setEndBefore(pay);
-      return { before: rng.toString(), pay: pay.textContent };
+      const pay = document.querySelector("#phone [data-pay-step]"), card = document.getElementById("phone"), main = document.querySelector("main");
+      if (!card || !main) return null;
+      const rng = document.createRange(); rng.setStart(main, 0);
+      if (pay) rng.setEndBefore(pay); else rng.setEndAfter(card);
+      return { before: rng.toString(), pay: pay ? pay.textContent : null, card: card.textContent };
     });
     const WORDS = /\b(wallet|usdc|x402|mpp|crypto|stablecoins?|blockchain|on-?chain|tokens?|gas|base network)\b/i;
-    ok(r && !WORDS.test(r.before) && r.before.includes("Add to Claude") && r.before.includes("free tools"), `/start: the free path reads with no payment word before the pay step (${r && (r.before.match(WORDS) || ["none"])[0]})`);
-    ok(r && /crypto wallet/.test(r.pay) && /USDC/.test(r.pay), "/start: the pay step introduces the wallet and USDC");
+    ok(r && !WORDS.test(r.before) && r.before.includes("Add to Claude") && r.before.includes("free tools"), `/start: the free path reads with no payment word ${CONNECTOR_ON ? "through the phone card (credits connector on)" : "before the pay step"} (${r && (r.before.match(WORDS) || ["none"])[0]})`);
+    if (CONNECTOR_ON) ok(r && r.pay === null && /A card pays for most paid tools from your credits balance/.test(r.card) && /sign in with your email/.test(r.card), "/start: with the credits connector on, the phone card's pay step is the card after an email sign-in, with no wallet step");
+    else ok(r && /crypto wallet/.test(r.pay) && /USDC/.test(r.pay), "/start: the pay step introduces the wallet and USDC");
     await p.close();
   }
   {
@@ -577,11 +599,15 @@ document.addEventListener('DOMContentLoaded',function(){
       const n = (v) => Number(document.querySelector(`.tl-filter input[value="${v}"]`).closest("label").querySelector(".tl-n").textContent.replace(/,/g, ""));
       const rows = [...document.querySelectorAll(".tl-row")];
       const shown = rows.filter((x) => !x.hidden && x.offsetParent);
-      return { counts: { all: n("all"), free: n("free"), paid: n("paid"), phone: n("1") }, rows: rows.length, freeRows: rows.filter((x) => x.dataset.pay === "free").length, phoneRows: rows.filter((x) => x.dataset.phone === "1"), shown: shown.length, shownOk: shown.every((x) => x.dataset.pay === "free" && x.dataset.phone === "1"), phoneFree: rows.filter((x) => x.dataset.phone === "1").every((x) => x.dataset.pay === "free"), count: document.getElementById("tl-count").textContent, checked: [...document.querySelectorAll(".tl-filter input:checked")].map((i) => i.value).join() , submit: Boolean(document.querySelector("[data-tl-submit]").offsetParent) };
+      return { counts: { all: n("all"), free: n("free"), paid: n("paid"), phone: n("1") }, rows: rows.length, freeRows: rows.filter((x) => x.dataset.pay === "free").length, phoneRows: rows.filter((x) => x.dataset.phone === "1"), shown: shown.length, shownOk: shown.every((x) => x.dataset.pay === "free" && x.dataset.phone === "1"), phoneFree: rows.filter((x) => x.dataset.phone === "1").every((x) => x.dataset.pay === "free"), phoneFreeN: rows.filter((x) => x.dataset.phone === "1" && x.dataset.pay === "free").length, phonePaid: rows.filter((x) => x.dataset.phone === "1" && x.dataset.pay === "paid").length, count: document.getElementById("tl-count").textContent, checked: [...document.querySelectorAll(".tl-filter input:checked")].map((i) => i.value).join() , submit: Boolean(document.querySelector("[data-tl-submit]").offsetParent) };
     });
     ok(r.counts.all === all && r.counts.free === free && r.counts.paid === all - free && r.rows === all && r.freeRows === free, `/tools: All, Free and Paid count the catalog and its proof-of-work set (${JSON.stringify(r.counts)}; pricing ${all}/${free})`);
-    ok(r.counts.phone === r.phoneRows.length && r.phoneFree && r.counts.phone > 0 && r.counts.phone < free, `/tools: Works on phone counts its rows, all of them free (${r.counts.phone})`);
-    ok(r.shown === r.counts.phone && r.shownOk && r.count === `${r.counts.phone} tools` && r.checked === "free,1" && r.submit, `/tools?pay=free&phone=1 with no script: the list shows the ${r.shown} phone tools and the form a Show tools button`);
+    // Works on phone: the free tools a phone can run, plus, while the credits
+    // connector is on, the paid tools a credits balance pays there.
+    const fmt = (n) => (n ? `${n.toLocaleString("en-US")} ${n === 1 ? "tool" : "tools"}` : "No tool matches these filters.");
+    if (CONNECTOR_ON) ok(r.counts.phone === r.phoneRows.length && r.counts.phone > 0 && r.phonePaid > 0 && r.phoneFreeN > 0 && r.phoneFreeN < free, `/tools: Works on phone counts its rows, free tools and the paid tools the credits connector pays (${r.counts.phone}: ${r.phoneFreeN} free, ${r.phonePaid} paid)`);
+    else ok(r.counts.phone === r.phoneRows.length && r.phoneFree && r.counts.phone > 0 && r.counts.phone < free, `/tools: Works on phone counts its rows, all of them free (${r.counts.phone})`);
+    ok(r.shown === r.phoneFreeN && r.shownOk && r.count === fmt(r.phoneFreeN) && r.checked === "free,1" && r.submit, `/tools?pay=free&phone=1 with no script: the list shows the ${r.shown} free phone tools and the form a Show tools button`);
     // With no script, the address's copy button (which needs one) is not shown.
     const st = await noJs.newPage();
     await st.goto(`${BASE}/start`, { waitUntil: "load" });
@@ -594,7 +620,8 @@ document.addEventListener('DOMContentLoaded',function(){
     await p.locator('.tl-filter input[name="phone"]').check();
     const none = await p.evaluate(() => ({ shown: [...document.querySelectorAll(".tl-row")].filter((x) => !x.hidden).length, count: document.getElementById("tl-count").textContent, same: window.__same }));
     ok(paid.shown === all - free && paid.count === `${(all - free).toLocaleString("en-US")} tools` && paid.url === "?pay=paid" && paid.same === 1 && paid.submit, `/tools with script: Paid filters in place with no reload (${paid.shown}, ${paid.url})`);
-    ok(none.shown === 0 && none.count === "No tool matches these filters." && none.same === 1, "/tools with script: Paid and Works on phone together say no tool matches");
+    if (CONNECTOR_ON) ok(none.shown === r.phonePaid && none.shown > 0 && none.count === fmt(r.phonePaid) && none.same === 1, `/tools with script: Paid and Works on phone together list the ${r.phonePaid} paid tools the credits connector pays (${none.shown}, ${none.count})`);
+    else ok(none.shown === 0 && none.count === "No tool matches these filters." && none.same === 1, "/tools with script: Paid and Works on phone together say no tool matches");
     const tap = await p.evaluate(() => [...document.querySelectorAll(".tl-chip")].map((c) => Math.round(c.getBoundingClientRect().height)));
     ok(tap.every((h) => h >= 44), `/tools at 375 px: every filter is a 44 px target (${tap.join(",")})`);
     await p.close();

@@ -116,6 +116,48 @@ const THIRD_PARTY = {
   "@virtuals-protocol/game": ["GameAgent", "GameWorker", "GameFunction"],
 };
 
+// ---- agent402-function-calling examples use agent402Toolkit -------------------
+// The package names its function agent402Toolkit (agent402Tools stays exported
+// as the earlier name). Every example that imports from it, on a rendered page
+// (checked per block below) and in the markdown a reader copies from (the
+// READMEs, the wiki, docs/ and examples/), imports and calls agent402Toolkit.
+// The other adapters export only agent402Tools, so their examples keep it.
+const TOOLKIT_PKG = "agent402-function-calling";
+ok(OURS.get(TOOLKIT_PKG)?.exports.has("agent402Toolkit") && OURS.get(TOOLKIT_PKG).exports.has("agent402Tools"), `control: ${TOOLKIT_PKG} exports agent402Toolkit and the earlier name`);
+ok([...OURS].filter(([n, i]) => n !== TOOLKIT_PKG && i.exports.has("agent402Toolkit")).length === 0, "control: no other package exports agent402Toolkit, so its examples keep agent402Tools");
+/** Each `import { ... } from "agent402-function-calling"` in a text that names agent402Tools, and each agent402Tools( call in a text that imports the package. */
+function oldToolkitNames(text) {
+  const out = [];
+  const imp = [...text.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']agent402-function-calling["']/g)];
+  for (const m of imp) if (/\bagent402Tools\b/.test(m[1])) out.push(`import { ${m[1].trim()} }`);
+  if (imp.length && !/from\s*["']agent402-(?!function-calling)[a-z-]+["']/.test(text)) for (const m of text.matchAll(/\bagent402Tools\s*\(/g)) out.push(`call at ${m.index}`);
+  return out;
+}
+ok(oldToolkitNames('import { agent402Tools } from "agent402-function-calling";').length === 1 && oldToolkitNames('import { agent402Toolkit } from "agent402-function-calling";\nawait agent402Toolkit({});').length === 0
+  && oldToolkitNames('import { agent402Toolkit } from "agent402-function-calling";\nawait agent402Tools({});').length === 1, "control: the reader finds the earlier name in an import and in a call, and passes the toolkit form");
+{
+  const md = [];
+  const walk = (dir) => {
+    if (!existsSync(join(ROOT, dir))) return;
+    for (const e of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+      if (e.name === "node_modules" || e.name.startsWith(".")) continue;
+      const rel = join(dir, e.name);
+      if (e.isDirectory()) walk(rel); else if (e.name.endsWith(".md")) md.push(rel);
+    }
+  };
+  for (const d of ["wiki", "docs", "examples", "adapters", "client", "mcp", "tollbooth", "openclaw"]) walk(d);
+  md.push("README.md");
+  let named = 0;
+  for (const f of md) {
+    const text = readFileSync(join(ROOT, f), "utf8");
+    if (!text.includes(TOOLKIT_PKG)) continue;
+    named++;
+    const bad = oldToolkitNames(text);
+    ok(bad.length === 0, `${f}: ${TOOLKIT_PKG} examples use agent402Toolkit${bad.length ? ` (earlier name: ${bad.join("; ")})` : ""}`);
+  }
+  ok(md.length > 30 && named >= 4, `the markdown sweep read the trees (${md.length} files, ${named} name ${TOOLKIT_PKG})`);
+}
+
 // ---- pages -------------------------------------------------------------------
 // Strip tags until none remain (a single pass can leave a tag formed by what
 // it removed), then decode entities, &amp; last.
@@ -192,6 +234,7 @@ for (const page of pages) {
       if (OURS.has(pkg)) {
         const { exports } = OURS.get(pkg);
         for (const n of names) ok(exports.has(n), `${page}: ${pkg} exports ${n}`);
+        if (pkg === TOOLKIT_PKG) ok(!names.includes("agent402Tools"), `${page}: ${TOOLKIT_PKG} examples import agent402Toolkit, not the earlier name agent402Tools`);
       } else {
         const allowed = THIRD_PARTY[pkg];
         ok(!!allowed, `${page}: import from "${pkg}" is a verified package (add it to THIRD_PARTY after checking the published package)`);

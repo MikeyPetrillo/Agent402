@@ -94,15 +94,18 @@ ok(stripe._last.allow_promotion_codes === true, "one-shot Checkout accepts promo
 {
   const { REPORT_TAX_CODE } = await import("../src/checkout-tax.js");
   const a = stripe._last, line = a.line_items[0].price_data;
-  ok(a.billing_address_collection === "required" && a.tax_id_collection?.enabled === true && a.customer_creation === "always", "the report checkout collects the billing address and a tax ID and saves a Customer");
+  ok(a.billing_address_collection === "auto" && a.tax_id_collection?.enabled === true, "the report checkout collects the least billing location (no street address) and offers a tax ID");
+  ok((process.env.STRIPE_AUTOMATIC_TAX === "true") === (a.customer_creation === "always") && ["always", "if_required"].includes(a.customer_creation), "...and saves a Customer only while the computed tax is on");
   ok(line.tax_behavior === "inclusive" && line.product_data.tax_code === REPORT_TAX_CODE && /^txcd_\d{8}$/.test(REPORT_TAX_CODE), "the report line carries a tax code and a tax-included price");
   const prevTax = process.env.STRIPE_AUTOMATIC_TAX;
   delete process.env.STRIPE_AUTOMATIC_TAX;
   await hc.createSession("dossier", "AAPL");
   ok(stripe._last.automatic_tax === undefined, "STRIPE_AUTOMATIC_TAX unset: no computed tax (as before)");
+  ok(stripe._last.customer_creation === "if_required", "STRIPE_AUTOMATIC_TAX unset: no Customer is saved (no verification result is read)");
   process.env.STRIPE_AUTOMATIC_TAX = "true";
   await hc.createSession("dossier", "AAPL");
   ok(stripe._last.automatic_tax?.enabled === true, "STRIPE_AUTOMATIC_TAX=true: the tax is computed");
+  ok(stripe._last.customer_creation === "always" && stripe._last.billing_address_collection === "auto", "STRIPE_AUTOMATIC_TAX=true: a Customer is saved (a VAT number's verification is reported only for one) and the location stays the least the tax needs");
   if (prevTax === undefined) delete process.env.STRIPE_AUTOMATIC_TAX; else process.env.STRIPE_AUTOMATIC_TAX = prevTax;
   await hc.createSession("research", "Q".repeat(1200));
 }
@@ -700,7 +703,7 @@ ok(hc.peek("cs_old") == null && !existsSync(join(DIR, "cs_old.json")) && readFil
   if (prevSecret === undefined) delete process.env.STRIPE_WEBHOOK_SECRET; else process.env.STRIPE_WEBHOOK_SECRET = prevSecret;
   try { rmSync(subsStore); } catch { /* ignore */ }
   const serverSrc = serverSource();
-  ok(/onPaymentSession: \(session\) => \([\s\S]{0,200}session\?\.metadata\?\.product && _humanCheckout \? _humanCheckout\.fulfill\(session\.id\)/.test(serverSrc),
+  ok(/onPaymentSession: \(session\) => \([\s\S]{0,200}session\?\.metadata\?\.product && _humanCheckout \? _humanCheckout\.fulfill\(session\.id(, \{ fresh: true \})?\)/.test(serverSrc),
     "server.js wires the webhook's payment-session hook to the report store's fulfill");
   // The dispute-closed hook hands every outcome to the credits store, which
   // lifts a key only on a win and takes a lost payment off the balance
@@ -712,6 +715,55 @@ ok(hc.peek("cs_old") == null && !existsSync(join(DIR, "cs_old.json")) && readFil
   // Offline here, so a run without Postgres checks it too.
   const serverCode = serverSrc.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
   ok(/^\s*_humanCheckout\.start\(\);/m.test(serverCode), "src/server.js starts the owed card refund read-back (_humanCheckout.start())");
+}
+
+// --- a delayed payment (bank debit, stablecoin): the checkout completes with
+// the payment still processing, then checkout.session.async_payment_succeeded
+// arrives seconds later. The first answer is "processing" (never cached as
+// unpaid), the page keeps polling, and the success event generates the
+// report at once, through the same wiring server.js uses ({ fresh: true }).
+{
+  const { createStripeSubscriptions } = await import("../src/stripe-subscriptions.js");
+  sessions.cs_async = { id: "cs_async", object: "checkout.session", mode: "payment", status: "complete", payment_status: "unpaid", payment_intent: "pi_async", customer_details: { email: "async@example.com" }, metadata: { product: "dossier", input: "AMD" } };
+  const hookStripe = { ...stripe, webhooks: { constructEvent: (body, sig, secret) => { if (sig !== "goodsig" || secret !== "whsec_test") throw new Error("bad signature"); return JSON.parse(body.toString()); } } };
+  const subsStore = join(ROOT, "subscriptions-async.json");
+  const serverSrc = serverSource();
+  const wired = /_humanCheckout\.fulfill\(session\.id, \{ fresh: true \}\)/.test(serverSrc);
+  ok(wired, "server.js hands the webhook's payment session to fulfill with fresh: true");
+  const subs = createStripeSubscriptions({ stripe: hookStripe, baseUrl: "https://agent402.tools", storePath: subsStore,
+    onPaymentSession: (session) => (session?.metadata?.product && hc ? hc.fulfill(session.id, wired ? { fresh: true } : {}) : null) });
+  const prevSecret = process.env.STRIPE_WEBHOOK_SECRET;
+  process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
+  const before = genCalls;
+  const send = (id, type) => subs.handleWebhook(Buffer.from(JSON.stringify({ id, type, created: 1, data: { object: { ...sessions.cs_async } } })), "goodsig");
+  const first = await send("evt_async_1", "checkout.session.completed");
+  const poll1 = await hc.fulfill("cs_async");
+  ok(first.received === true && poll1.status === "processing" && genCalls === before, `a completed checkout whose payment is processing answers processing, not unpaid, and generates nothing (${poll1.status})`);
+  sessions.cs_async.payment_status = "paid";
+  clock += 3000; // inside the 10 s an "unpaid" answer would have been kept
+  const second = await send("evt_async_2", "checkout.session.async_payment_succeeded");
+  const done = await settle("cs_async", 5_000).catch(() => hc.peek("cs_async"));
+  ok(second.received === true && done?.status === "done" && genCalls === before + 1, `the async_payment_succeeded event generates the report at once, never swallowed by a kept answer (${done?.status}, generated ${genCalls - before})`);
+  // An "unpaid" answer a poll left in the 10 s cache never swallows the
+  // webhook: the webhook's call reads the session again (fresh: true).
+  sessions.cs_async2 = { id: "cs_async2", object: "checkout.session", mode: "payment", payment_status: "unpaid", payment_intent: "pi_async2", customer_details: { email: "async2@example.com" }, metadata: { product: "dossier", input: "INTC" } };
+  ok((await hc.fulfill("cs_async2")).status === "unpaid", "a poll of a session not yet paid reads unpaid (and keeps that answer briefly)");
+  sessions.cs_async2.payment_status = "paid";
+  clock += 2000;
+  const before2 = genCalls;
+  await subs.handleWebhook(Buffer.from(JSON.stringify({ id: "evt_async2", type: "checkout.session.async_payment_succeeded", created: 1, data: { object: { ...sessions.cs_async2 } } })), "goodsig");
+  const done2 = await settle("cs_async2", 5_000).catch(() => hc.peek("cs_async2"));
+  ok(done2?.status === "done" && genCalls === before2 + 1, `the payment webhook reads the session again over a kept unpaid answer and generates the report (${done2?.status})`);
+  // Control: an open, unpaid session (no payment made) still reads unpaid.
+  sessions.cs_open = { id: "cs_open", mode: "payment", status: "open", payment_status: "unpaid", metadata: { product: "dossier", input: "AMD" } };
+  ok((await hc.fulfill("cs_open")).status === "unpaid", "control: a session with no payment made still reads unpaid");
+  // The /r/ page: "processing" says so and keeps polling (render answers
+  // false), never the unpaid "Start over".
+  const view = readFileSync(new URL("../assets/js/report-view.js", import.meta.url), "utf8");
+  const procLine = view.split("\n").find((l) => /s\.status === "processing"/.test(l)) || "";
+  ok(/Payment processing/.test(procLine) && /return false;/.test(procLine) && !/Start over/.test(procLine), "the report page shows Payment processing and keeps polling");
+  if (prevSecret === undefined) delete process.env.STRIPE_WEBHOOK_SECRET; else process.env.STRIPE_WEBHOOK_SECRET = prevSecret;
+  try { rmSync(subsStore); } catch { /* ignore */ }
 }
 
 // --- failure breaker: after three failed reports from one address, the next paid session is refunded with NO generation attempt
@@ -733,5 +785,25 @@ ok(hc.peek("cs_old") == null && !existsSync(join(DIR, "cs_old.json")) && readFil
 }
 
 try { rmSync(ROOT, { recursive: true, force: true }); } catch { /* ignore */ }
+// ---- failure counts are deleted after their window, not only ignored ----------
+// /privacy: a failed report is counted against a hash of the buyer's email for
+// 24 hours. The count of a buyer with no newer failure is removed, every
+// timestamp older than the window is trimmed, and the prune runs on the next
+// failure and on each read-back pass.
+{
+  const FDIR = mkdtempSync(join(tmpdir(), "hc-fail-prune-"));
+  let t = Date.parse("2026-12-06T12:00:00Z");
+  const DAY = 24 * 60 * 60 * 1000;
+  writeFileSync(join(FDIR, "_failures.json"), JSON.stringify({ old: [t - 3 * DAY, t - 2 * DAY], mixed: [t - 2 * DAY, t - 60_000], fresh: [t - 1000], junk: "x" }));
+  const h = createHumanCheckout({ stripe, generate, baseUrl: "https://agent402.tools", storeDir: FDIR, onSale: () => {}, now: () => t, log: () => {} });
+  const out = await h.pruneFailures();
+  const onDisk = JSON.parse(readFileSync(join(FDIR, "_failures.json"), "utf8"));
+  ok(JSON.stringify(onDisk) === JSON.stringify({ mixed: [t - 60_000], fresh: [t - 1000] }) && JSON.stringify(out) === JSON.stringify(onDisk), `a buyer's failure count is deleted once its window ends and stale timestamps are trimmed (${JSON.stringify(onDisk)})`);
+  t += DAY;
+  await h.pruneFailures();
+  ok(JSON.stringify(JSON.parse(readFileSync(join(FDIR, "_failures.json"), "utf8"))) === "{}", "...and a day later nothing is left");
+  rmSync(FDIR, { recursive: true, force: true });
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

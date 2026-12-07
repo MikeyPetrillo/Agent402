@@ -35,6 +35,8 @@ import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { smallHeaderLimitText } from "./payment-required-compact.js";
 import { listAnd, mono, eyebrow, h2, h3, p, link, code, pre, section, th, thead, td, row, table as sharedTable } from "./page-html.js";
 import { getWalletHtml } from "./get-a-wallet.js";
+import { awsPresence, AWS_BILL_HEADING } from "./aws-presence.js";
+import { AWS_MARK_NOTICE } from "./mark-notices.js";
 import { lightningFacts, lightningWireRows, lightningSnippets, lightningClaimSnippet } from "./lightning-pay-copy.js";
 
 const NUM_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"];
@@ -47,6 +49,7 @@ const TOC = [
   ["#x402", "x402: a stablecoin from a wallet"],
   ["#mpp", "MPP: Tempo, EVM and card"],
   ["#lightning", "Lightning: sats, paid first"],
+  ["#aws", "On your AWS bill"],
   ["#free", "Free with proof-of-work"],
   ["#mcp", "From an MCP host"],
   ["#failed", "When a call fails"],
@@ -134,7 +137,9 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
 @media (max-width:900px){.hp-2col{grid-template-columns:minmax(0,1fr)!important}}
 `;
 
-  const tocHtml = TOC.filter(([href]) => href !== "#lightning" || ln).map(([href, label]) =>
+  // AWS Marketplace: null until the public listing is named (src/aws-presence.js).
+  const aws = awsPresence();
+  const tocHtml = TOC.filter(([href]) => (href !== "#lightning" || ln) && (href !== "#aws" || aws)).map(([href, label]) =>
     `<a href="${href}" style="padding:11px 18px;border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
   ).join("");
 
@@ -190,7 +195,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
     <div class="hp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
       <div>
         <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.94;margin:0 0 24px;color:var(--ink);text-wrap:balance;">How to pay for <span style="color:var(--accent);">one call</span></h1>
-        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every paid route answers an unpaid request with a 402 that names the price and every way to pay it.</strong> Pay with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}${ln ? `, in sats over ${link("#lightning", "Lightning")}` : ""}, with a card where the price allows it, with a prepaid key, or with a solved puzzle on the pure-CPU tools. Same URL, same answer, same receipt.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every paid route answers an unpaid request with a 402 that names the price and every way to pay it.</strong> Pay with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}${ln ? `, in sats over ${link("#lightning", "Lightning")}` : ""}, with a card where the price allows it, with a prepaid key${aws ? `, on your ${link("#aws", "AWS bill")} through AWS Marketplace` : ""}, or with a solved puzzle on the pure-CPU tools. Same URL, same answer, same receipt.</p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">New to x402 or MPP? ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)} explains both.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);">
@@ -290,6 +295,15 @@ curl -H "Authorization: Bearer a402_YOUR_KEY" ${baseUrl}/api/credits/balance`)}
   ${p(`Credits are refused on the identity-bound routes (memory, usage, attest, feedback), where the signed payer address is the identity; those take a wallet. The buyer SDK sends the key for you: pass it as ${code("creditsKey")} to ${code("new Agent402()")} and every wallet-only call carries the header.`)}
 `)}
 
+${aws ? section("aws", `
+  ${eyebrow(`${num()} / AWS MARKETPLACE`)}
+  ${h2(`${AWS_BILL_HEADING}.`)}
+  ${p(`Agent402 tools are also sold in AWS Marketplace. An agent on Amazon Bedrock AgentCore pays per call in US dollars through AgentCore Payments with the AWS Billing connector, and the charges arrive on your AWS invoice beside your other AWS charges. No wallet and no stablecoin.`)}
+  ${p(`Subscribe to the listing, connect the AWS Billing connector in AgentCore Payments, and call the tools under ${code("/aws/<tool>")}: the first answer is a 402 with one offer in US dollars, AgentCore Payments pays it, and the same request sent again gets the answer. The ${link(aws.guidePath, "setup guide")} lists every tool sold there with its price, a first call, billing and refunds.`)}
+  <div style="display:flex;gap:11px;flex-wrap:wrap;margin:0 0 18px;"><a class="btn btn-primary" id="hp-aws-guide" href="${esc(aws.guidePath)}">Setup guide</a><a class="btn btn-secondary" id="hp-aws-listing" href="${esc(aws.listingUrl)}" rel="noopener">View on AWS Marketplace</a></div>
+  <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--faint);max-width:820px;margin:0;">${esc(AWS_MARK_NOTICE)}</p>
+`) : ""}
+
 ${section("free", `
   ${eyebrow(`${num()} / FREE TIER`)}
   ${h2("No wallet: pay the pure-CPU tools with proof-of-work.")}
@@ -326,11 +340,11 @@ claude mcp add --transport http -s user agent402 ${baseUrl}/mcp
 # npm server with a funded EVM key: every paid tool over x402
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.21.0 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.0
+npx -y agent402-mcp@0.21.1 setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@0.21.1
 
 # a credits key${creditsKeyQualifier()} works there too
-claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.21.0`)}
+claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.21.1`)}
   ${p(`Every host's verified config block is in the ${link("/guides/agent-hosts", "agent-hosts guide")}; ${link("/quickstart", "/quickstart")} has the same first call for curl, JavaScript and the model gateway.`)}
 `)}
 
@@ -345,6 +359,7 @@ ${section("failed", `
     row([tdMono("Tempo push"), td("The transfer was already on chain: the amount is booked as owed to you."), td("Booked as owed."), td("Booked as owed.")]),
     row([tdMono("card"), td("Nothing captured."), td("Nothing captured."), td("Same budget rule as x402.")]),
     row([tdMono("credits"), td("The hold is released; the balance is unchanged."), td("Not debited."), td("The hold is released while the budget holds; past it, the debit is booked as owed.")]),
+    ...(aws ? [row([tdMono("AWS bill"), td(`An input refused before the run leaves the payment usable for a corrected request; a run that fails gives the payment back for another attempt while it is valid.`), td("Not applicable: AWS Marketplace takes the payment before the call."), td(`Reviewed, and an approved correction is a billing adjustment on your AWS invoice (${link(`${aws.guidePath}#refunds`, "details")}).`)])] : []),
     ...(ln ? [row([tdMono("Lightning"), td("Paid before the run: recorded as owed and repaid in sats on your claim."), td("Not applicable: the payment is final before the run."), td("Recorded as owed when you left before the first byte.")])] : []),
     row([tdMono("proof-of-work"), td("The solution is spent; fetch a new challenge."), td("Not applicable: nothing settles."), td("Fetch a new challenge.")]),
   ].join(""))}

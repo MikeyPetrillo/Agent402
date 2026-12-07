@@ -79,6 +79,8 @@ const BODIES = {
   "decide-execute": ["example"],
   "html-frames": ["example"],
   "image-describe": ["example", { question: "x", imageUrls: ["https://a.example/1.png", "https://a.example/2.png"] }],
+  // site-crawl-large: maxPages times the page price; the example is the floor.
+  "site-crawl-large": ["example", { url: "https://a.example", maxPages: 250 }, { url: "https://a.example", maxPages: 500 }],
   "tts": [{ text: "" }, { text: "a" }, "example"],
   "tts-hd": [{ text: "" }, { text: "a" }, "example"],
   "dub": ["example", { tier: "hd" }],

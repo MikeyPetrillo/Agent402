@@ -1,12 +1,16 @@
 // Server-rendered catalogue pages and the OpenAPI spec — all generated from
 // the tool catalog so they never drift from what the API actually serves.
+import { awsPresence, awsBillSentence } from "./aws-presence.js";
+import { frontDoorLead, cardPaySentence } from "./front-door-copy.js";
 import { EDGAR_MARK_NOTICE, namesEdgar } from "./mark-notices.js";
 import { SERVER_VERSION } from "./server-version.js";
 import { siteOrgRef } from "./site-org.js";
 import { usdToBaseUnits } from "./base-units.js";
 import { frontDoorOneLine } from "./front-door.js";
-import { leadSentence, SUPPORT_LINE } from "./positioning.js";
+import { leadSentence, SUPPORT_LINE, FOLD_MARKER } from "./positioning.js";
 import { receiptsServed, RECEIPT_FETCH_PATH, RECEIPT_URL_HEADER, RECEIPT_HEADER } from "./receipt-signing.js";
+import { STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement-names.js";
+import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { RECEIPT_FETCH_DAYS } from "./receipt-store.js";
 import { gatewayProductSentence } from "./gateway-product-copy.js";
 import { PAYMENT_RETRY_VERBS_NOTE } from "./tool-error-fields.js";
@@ -42,7 +46,7 @@ import { mppOffersFor, mppRailsPhrase, mppOfferShortProse, mppOfferGateClauseIfO
 import { mppSessionRouteOffers, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
 import { tempoOfferedFor, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { WALLET_ONLY_POLICY_REASON, powCostPhrase } from "./pow.js";
-import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
 import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxableKind } from "./nc-sales-tax.js";
 import { crawlIntervalLabel, discoveryIntervalLabel } from "./crawl-cadence.js";
@@ -706,7 +710,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   if (isMeteredChatSlug(tool.slug)) facts.push(e(meteredTimeoutSentence()));
   // The tier rule in one line (the whole note is on /api/pricing and /openapi.json).
   if (typeof tool.tierQuote === "function") facts.push(`A body naming another flat tier's model is quoted and served at that tier's price; the answer names it in <code>agent402_tier</code>.`);
-  if (cacheTtl) facts.push(`Cached: an identical request within ${e(fmtTtl(cacheTtl))} is answered from cache with <code>X-Cache: hit</code>.`);
+  if (cacheTtl) facts.push(`Cached: an identical request within ${e(fmtTtl(cacheTtl))} is answered from cache with <code>X-Cache: hit</code> and an <code>Age</code> header (seconds since the data was read); a JSON answer keeps its original <code>fetchedAt</code> and adds <code>cached: true</code>.`);
   // The method alias (server.js) runs only when no catalog route of the other
   // method shares this path: /api/memory has both, so neither page says it.
   if (!otherMethodRouted) {
@@ -722,8 +726,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
   const mcpNote = computePayable
-    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.21.0</code>.`
-    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.21.0</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
+    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.21.1</code>.`
+    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.21.1</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
 
   const aliases = (Array.isArray(tool.aliases) ? tool.aliases : []).filter((a) => a && a !== tool.slug);
   const tagsLine = (tool.tags || []).length ? (tool.tags || []).slice(0, 8).map((t) => `<code>${e(t)}</code>`).join(" ") : "";
@@ -795,17 +799,33 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   .tp-tags > * { white-space:nowrap; }
   `;
 
+  // The price line names card credits only while they are on sale and pay
+  // this route (creditsPay); a wallet pays every route.
+  const byCard = creditsPay && creditsSalesEnabled();
+  const cardLink = `<a class="tp-card-path" href="/credits" style="color:var(--on-panel);">card</a>`;
   const badgeHtml = `<div class="tp-badge"><div class="tp-badge-row">${
     computePayable
-      ? `<span><span class="tp-free">FREE</span> <span style="color:var(--on-panel-dim);">with proof-of-work</span></span><span style="color:var(--on-panel-muted);">or ${e(pw.short)} in USDC</span>`
-      : `<span style="color:var(--on-panel);">${e(pw.long)}</span><span style="color:var(--on-panel-dim);">USDC via x402</span>`
+      ? `<span><span class="tp-free">FREE</span> <span style="color:var(--on-panel-dim);">with proof-of-work</span></span><span style="color:var(--on-panel-muted);">or ${e(pw.short)} ${byCard ? `by ${cardLink} or USDC` : "in USDC"}</span>`
+      : `<span style="color:var(--on-panel);">${e(pw.long)}</span><span style="color:var(--on-panel-dim);">${byCard ? `${cardLink} or x402` : "USDC via x402"}</span>`
   }<span><code style="color:${methodColor};background:transparent;font-size:var(--fs-sm);">${e(tool.method)}</code> <code style="color:var(--on-panel-muted);background:transparent;font-size:var(--fs-sm);">${e(tool.path)}</code></span>${
     cacheTtl ? `<span style="color:var(--on-panel-dim);" title="Server caches identical responses for ${e(fmtTtl(cacheTtl))}.">Cached ${e(fmtTtl(cacheTtl))}</span>` : ""
   }</div></div>`;
   const metaHtml = `<div class="tp-meta"><span>Category: <a href="${e(catHref)}" style="color:var(--accent);">${e(catLabel)}</a></span>${tagsLine ? `<span class="tp-tags"><span>Tags:</span> ${tagsLine}</span>` : ""}${aliases.length ? `<span class="tp-tags"><span>Also found as:</span> ${aliases.slice(0, 6).map((a) => `<code>${e(a)}</code>`).join(" ")}</span>` : ""}${isPack ? `<span><a href="/skills/${e(packSlug)}" style="color:var(--accent);">Pack overview</a></span>` : ""}</div>
   <p style="margin:16px 0 0;"><a class="btn btn-secondary btn-sm ml-cta" href="/playground?slug=${e(tool.slug)}" rel="nofollow" style="display:inline-block;">Try in playground →</a></p>`;
+  // The address to paste into an AI app: the credits connector while the
+  // connector sign-in is on and credits pay this route (it signs in by email
+  // and pays from card credits), else the hosted connector. A proof-of-work
+  // tool is free on the hosted connector (the note below says so), so its
+  // page never sends the reader to the paid sign-in.
+  const connectUrl = `${baseUrl}${!computePayable && creditsPay && creditsConnectorOn() ? CREDITS_CONNECTOR_PATH : "/mcp"}`;
+  // It opens the first section, the MCP client's call to this tool under it.
+  const connectHtml = `<h2 class="tp-h2 tp-connect">In your AI app</h2>
+  ${codeBlock(connectUrl, { name: "the connector address", style: "max-width:560px" })}
+  ${codeBlock(`catalog.call ${mcpArgs}`, { name: "the MCP call" })}
+  <p class="tp-sub">${mcpNote}</p>`;
   // The lead is the first sentence, cut to the words the badge and the meta
-  // row leave; a cut sentence is given whole under Details.
+  // row leave; a cut sentence is given whole under Details. The connector
+  // address is the first section, so it counts in the body, not the lead.
   const leadRoom = Math.max(8, TOOL_LEAD_MAX_WORDS - proseWordCount(badgeHtml) - proseWordCount(metaHtml));
   const leadShown = cutWords(leadFull, leadRoom);
   const leadCut = leadShown !== leadFull.trim().split(/\s+/).join(" ");
@@ -822,6 +842,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   ${badgeHtml}
   <p class="tp-lead">${e(leadShown)}</p>
   ${metaHtml}
+  ${connectHtml}
+  ${FOLD_MARKER}
 
   ${aboutHtml}
 
@@ -855,10 +877,6 @@ await fetch("${powSnippetRequest(baseUrl, tool).url}", { method: "${tool.method}
     ? `<p class="tp-sub">A 200 carries ${binaryPhrase}: the file itself.</p>`
     : `${codeBlock(JSON.stringify(example ?? {}, null, 2), { name: "the response" })}${captured ? `\n  <p class="tp-sub tp-captured">${e(captureNote(captured))}</p>` : ""}`}
   ${respRows ? `<div class="tp-tw"><table class="tp-table"><tr><th>Field</th><th>Type</th><th>Always present</th><th>In the example</th></tr>${respRows}</table></div>` : ""}
-
-  <h2 class="tp-h2">From an MCP client</h2>
-  ${codeBlock(`catalog.call ${mcpArgs}`, { name: "the MCP call" })}
-  <p class="tp-sub">${mcpNote}</p>
 
   <h2 class="tp-h2">Errors and behavior</h2>
   <ul class="tp-facts">${facts.map((f) => `<li>${f}</li>`).join("\n")}</ul>
@@ -1028,7 +1046,7 @@ export function faqItems({ creditsOnSale = creditsSalesEnabled(), connector = cr
     // before paying, and the same email opens the balance (and connects an app).
     ? `Not to call a tool: payment - USDC, proof-of-work, or a prepaid card-credits key you bought at <a href="/credits">/credits</a> - is the only credential, charged per call. Credits are the one sign-in: you sign in with your email to buy them${connector ? ", to open your balance and to connect an MCP app to it" : " and to open your balance"}.`
     : `No. Nothing here has a signup. Payment - USDC, proof-of-work, or a prepaid card-credits key you already hold - is the only credential, charged per call.` },
-  { g: "paying", q: "Can I pay by card instead of crypto?", a: `Yes: buy a finished report at <a href="/reports">/reports</a> (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per report"} by card, refunded if it fails)${monitorSalesEnabled() ? ` or subscribe to a monitor at <a href="/monitors">/monitors</a> (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "priced per month"} a month, cancel anytime)` : ""}.${creditsOnSale ? ' Prepaid credits at <a href="/credits">/credits</a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds; the unspent balance is refunded to your card on request.' : " Prepaid card credits are not on sale; a credits key bought earlier still pays any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds."}` },
+  { g: "paying", q: "Can I pay by card instead of crypto?", a: `Yes: buy a finished report at <a href="/reports">/reports</a> (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per report"} by card, refunded if it fails)${monitorSalesEnabled() ? ` or subscribe to a monitor at <a href="/monitors">/monitors</a> (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "priced per month"} a month, cancel anytime)` : ""}.${creditsOnSale ? ' Prepaid credits at <a href="/credits">/credits</a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds; the unspent balance is refunded on request to the payment method that paid.' : " Prepaid card credits are not on sale; a credits key bought earlier still pays any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds."}` },
   // DERIVED. Every figure in this answer was typed once and then outlived two
   // repricings: the pack ceiling was over ten times the real one and the card
   // range was quoted below its own floor, which a reader meets at checkout.
@@ -1446,6 +1464,109 @@ export function openapiSpec(baseUrl, catalog) {
       429: { description: "Too many lookups from this address; retry after Retry-After seconds." },
     },
   });
+  // The buyer's own signed statement of paid calls, and each route's fingerprint.
+  paths["/api/spend-statement"] = {
+    get: {
+      operationId: "getSpendStatement",
+      security: [],
+      summary: "Your own paid calls over a window, signed with the receipt key",
+      description: `Free. Names the buyer by a credits key (Bearer), a wallet session where wallet sign-in is on, or a one-time EVM wallet signature in ${STATEMENT_WALLET_HEADER} and ${STATEMENT_PROOF_HEADER}, and answers only that buyer's calls. The statement is signed with the receipt key and checkable offline against /.well-known/agent402-receipt-key.json; it answers 503 while no receipt key is loaded. A wallet statement can answer its rows as CSV (format=csv; the summary receipt rides in a header); a credits statement is JSON only. Rate limited per client address.`,
+      parameters: [
+        { name: "from", in: "query", required: false, schema: { type: "string", maxLength: 256 }, description: "ISO date or timestamp, inclusive." },
+        { name: "to", in: "query", required: false, schema: { type: "string", maxLength: 256 }, description: "ISO date or timestamp, inclusive. Default now." },
+        { name: "limit", in: "query", required: false, schema: { type: "string", pattern: "^[0-9]{1,6}$" }, description: "Rows per page (wallet statement)." },
+        { name: "cursor", in: "query", required: false, schema: { type: "string", maxLength: 256 }, description: "The nextCursor of the previous page (wallet statement)." },
+        { name: "format", in: "query", required: false, schema: { type: "string", enum: ["json", "csv"] }, description: "json (default) or csv (wallet statement only)." },
+        { name: STATEMENT_WALLET_HEADER, in: "header", required: false, schema: { type: "string", pattern: "^0x[0-9a-fA-F]{40}$" }, description: `The EVM wallet the statement is for, sent with ${STATEMENT_PROOF_HEADER} (a wallet statement).` },
+        { name: STATEMENT_PROOF_HEADER, in: "header", required: false, schema: { type: "string", pattern: "^[0-9]{9,11}\\.0x[0-9a-fA-F]{130}$" }, description: `<unix seconds>.<signature>: the wallet's personal_sign signature over the statement message, sent with ${STATEMENT_WALLET_HEADER}.` },
+      ],
+      responses: {
+        200: {
+          description: "The statement: the report, its SHA-256 and a summary receipt signed over it; or, with format=csv, the rows as a CSV file.",
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["report", "reportSha256", "summaryReceipt", "verification"],
+                properties: {
+                  report: {
+                    type: "object",
+                    required: ["document", "version", "window", "currency", "totals", "byTool", "byDay", "rows"],
+                    properties: {
+                      document: { type: "string", const: "agent402-spend-statement" },
+                      version: { type: "integer" },
+                      issuer: { type: ["string", "null"] },
+                      wallet: { type: "string", description: "The proven wallet (wallet statement)." },
+                      account: { type: "object", description: "The credits key's id (credits statement).", properties: { kind: { type: "string" }, keyId: { type: "string" } } },
+                      generatedAt: { type: "string", format: "date-time" },
+                      window: { type: "object", properties: { from: { type: "string", format: "date-time" }, to: { type: "string", format: "date-time" } } },
+                      currency: { type: "string" },
+                      totals: { type: "object", additionalProperties: true },
+                      byTool: { type: "array", items: { type: "object" } },
+                      byDay: { type: "array", items: { type: "object" } },
+                      rows: { type: "array", items: { type: "object", properties: { at: { type: "string" }, slug: { type: ["string", "null"] }, route: { type: ["string", "null"] }, priceUsd: {} } } },
+                      receipts: { type: "object" },
+                      refunds: { type: "object" },
+                    },
+                  },
+                  reportSha256: { type: "string", pattern: "^[0-9a-f]{64}$" },
+                  summaryReceipt: { type: ["string", "null"], description: "A compact JWS over reportSha256, signed with the receipt key." },
+                  verification: { type: "object", properties: { keys: { type: "string" }, verify: { type: "string" }, summary: { type: "string" } } },
+                },
+              },
+            },
+            "text/csv": { schema: { type: "string" } },
+          },
+        },
+        400: { description: "A malformed window or proof." }, 401: { description: "No buyer named or proven." }, 429: { description: "Rate limited." }, 503: { description: "No receipt key loaded." },
+      },
+    },
+  };
+  paths["/api/tool-fingerprints"] = {
+    get: {
+      operationId: "getToolFingerprints",
+      security: [],
+      summary: "A fingerprint per route, so an agent can tell when a tool changed",
+      description: "Free. A sha256 per route over its method, path, price rule, input schema, published output schema and description; ?slug= narrows to one tool. The document is signed with the receipt key while one is loaded.",
+      parameters: [{ name: "slug", in: "query", required: false, schema: { type: "string", maxLength: 120 } }],
+      responses: {
+        200: {
+          description: "The fingerprints.",
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["document", "version", "algorithm", "listFingerprint", "routes", "tools"],
+                properties: {
+                  document: { type: "string", const: "agent402-catalog-fingerprints" },
+                  version: { type: "integer" },
+                  url: { type: "string" },
+                  algorithm: { type: "string", const: "sha256" },
+                  canonicalization: { type: "string" },
+                  covers: { type: "array", items: { type: "string" } },
+                  use: { type: "string" },
+                  connector: { type: "string" },
+                  listFingerprint: { type: "string", pattern: "^sha256:[0-9a-f]{64}$", description: "sha256 over every route's method, path and fingerprint." },
+                  routes: { type: "integer", description: "Routes in the catalog." },
+                  slug: { type: "string" },
+                  tools: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["method", "path", "fingerprint"],
+                      properties: { slug: { type: ["string", "null"] }, method: { type: "string" }, path: { type: "string" }, fingerprint: { type: "string", pattern: "^sha256:[0-9a-f]{64}$" } },
+                    },
+                  },
+                  signature: { type: "object", description: "Present while a receipt key is loaded.", properties: { jws: { type: "string" }, typ: { type: "string" }, keys: { type: "string" }, covers: { type: "string" } } },
+                },
+              },
+            },
+          },
+        },
+        404: { description: "No tool with that slug." },
+      },
+    },
+  };
   // A streamed paid answer's signed receipt, kept where its head said.
   if (receiptsServed()) paths[`${RECEIPT_FETCH_PATH}/{key}`] = {
     get: {
@@ -1456,7 +1577,7 @@ export function openapiSpec(baseUrl, catalog) {
       tags: ["receipts"],
       parameters: [{ name: "key", in: "path", required: true, description: "The settlement or token the answer's head named.", schema: { type: "string", pattern: "^[A-Za-z0-9_.:-]{16,200}$" } }],
       responses: {
-        200: { description: "The receipt.", content: { "application/json": { schema: { type: "object", properties: { receipt: { type: "string" }, header: { type: "string" }, keys: { type: "string" }, verify: { type: "string" } }, required: ["receipt"] } } } },
+        200: { description: "The receipt.", content: { "application/json": { schema: { type: "object", properties: { receipt: { type: "string" }, header: { type: "string" }, keys: { type: "string" }, verify: { type: "string" }, ...(postQuantumPublished() ? { postQuantumSignature: { type: "string", description: "The receipt's second signature (ML-DSA-65), a compact JWS with a detached payload, when one was made; POST /api/receipts/verify checks it as postQuantumSignature." } } : {}) }, required: ["receipt"] } } } },
         400: { description: "key is not a settlement or token." },
         404: { description: "No receipt is kept under that key." },
         429: { description: "Too many reads from this address; retry after Retry-After seconds." },
@@ -1589,7 +1710,9 @@ export function openapiSpec(baseUrl, catalog) {
         // Template literal, not a plain string: this is the spec description
         // every crawler and directory reads, and as a quoted string it shipped
         // a literal ${RAILS_OR} to production.
-        `${frontDoorOneLine(catalog)} ${leadSentence({ mpp: Boolean(mppShort), receipts: receiptsServed() })} ${SUPPORT_LINE} The open-source, self-hostable applied layer of Agentic Finance - agents paying and getting paid over x402 and MPP: machine-payable web tools for AI agents in one place (browser, search, PDFs, images, live data, payment helpers) - the whole catalog is open and runnable yourself. Each priced operation is paid per call over x402 (${RAILS_OR}; identity-bound and long-running operations take EVM chains only, and each operation's description names its own rails)${mppShort ? `, or over MPP (Machine Payments Protocol: ${mppShort})` : ""} - no signup, no API keys - the first request returns HTTP 402 carrying ${mppShort ? "both offers, an x402 or mppx client pays" : "the offer, an x402 client pays"} and retries - or free with proof-of-work. Also the open x402 index, Smart Order Router and MPP marketplace. Free discovery: GET /api/pricing, GET /llms.txt. Multi-tool workflows: GET /api/skill-packs.json.`,
+        // The front door's lead first (src/front-door-copy.js: the card only
+        // while credits are on sale), then the first call.
+        `${frontDoorLead({ mpp: Boolean(mppShort) })}${cardPaySentence(baseUrl) ? ` ${cardPaySentence(baseUrl)}` : ""} ${frontDoorOneLine(catalog)} ${leadSentence({ mpp: Boolean(mppShort), receipts: receiptsServed() })} ${SUPPORT_LINE} The open-source, self-hostable applied layer of Agentic Finance - agents paying and getting paid over x402 and MPP: machine-payable web tools for AI agents in one place (browser, search, PDFs, images, live data, payment helpers) - the whole catalog is open and runnable yourself. Each priced operation is paid per call over x402 (${RAILS_OR}; identity-bound and long-running operations take EVM chains only, and each operation's description names its own rails)${mppShort ? `, or over MPP (Machine Payments Protocol: ${mppShort})` : ""} - no signup, no API keys - the first request returns HTTP 402 carrying ${mppShort ? "both offers, an x402 or mppx client pays" : "the offer, an x402 client pays"} and retries - or free with proof-of-work. Also the open x402 index, Smart Order Router and MPP marketplace. Free discovery: GET /api/pricing, GET /llms.txt. Multi-tool workflows: GET /api/skill-packs.json.${awsPresence() ? ` ${awsBillSentence(`${baseUrl}${awsPresence().guidePath}`)}` : ""}`,
       // Email doubles as x402scan's ownership-verification signal; it is the
       // same public maintainer contact the /.well-known/x402 manifest names.
       contact: { name: "Havok Holdings LLC", email: "help@agent402.tools", url: baseUrl },

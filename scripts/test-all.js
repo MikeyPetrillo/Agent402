@@ -72,7 +72,7 @@ const NETWORK = new Set([
   "/api/token-top-traders",  // token-traders-kit.js (keyed lane only; 503 without ALCHEMY_API_KEY)
    // farcaster-social-kit.js
   "/api/coin-price-by-contract", "/api/coin-profile", "/api/coin-history", "/api/coin-ohlc", "/api/coin-market-chart-range", "/api/coin-categories", "/api/global-defi", "/api/exchanges", "/api/exchange-tickers", "/api/exchange-rates", "/api/coin-search",
-  "/api/rwa-markets", "/api/rwa-asset", "/api/rwa-issuer",  // crypto-markets-kit.js
+  "/api/rwa-markets", "/api/rwa-asset", "/api/rwa-perps", "/api/rwa-issuer",  // crypto-markets-kit.js
   "/api/attest",  // attest-kit.js (needs the spending wallet + Base gas; keyless CI answers 503)
   // sanctions-kit.js: both routes read a cached copy of the OFAC SDN export,
   // which the boot warmer downloads. In CI that download may not have landed
@@ -87,7 +87,7 @@ const NETWORK = new Set([
   "/api/funding-screener", "/api/stablecoin-depeg-watch", "/api/exchange-spread", "/api/defi-screener", "/api/chain-board", "/api/dex-volume-board", "/api/dex-pool-health",
   "/api/lending-rates",  // lending-rates-kit.js (contract reads over keyless public nodes)
   "/api/crypto-indicators", "/api/crypto-market-pulse",  // crypto-signals-kit.js
-  "/api/site-map", "/api/site-crawl",  // crawl-kit.js
+  "/api/site-map", "/api/site-crawl", "/api/site-crawl-large",  // crawl-kit.js, crawl-large-kit.js
   "/api/perp-markets", "/api/perp-funding", "/api/perp-funding-screener", "/api/perp-open-interest", "/api/perp-klines", "/api/perp-orderbook", "/api/perp-basis",
   "/api/perp-dexs", "/api/perp-dex-markets", "/api/perp-dex-limits",
   
@@ -391,7 +391,10 @@ const MEMORY_NS = `smoke-all-${process.pid}-${Date.now().toString(36)}`;
 // Wallet-keyed tools (payment = identity): in free mode there is no payment,
 // so their documented "pay to unlock" 4xx is the CORRECT answer, not a bug —
 // same leniency class as the memory tools.
-const isWalletIdentity = (p) => isMemory(p) || p === "/api/my-usage" || p === "/api/receipts" || p === "/api/audit-report" || p === "/api/feedback";
+const isWalletIdentity = (p) => isMemory(p) || p === "/api/my-usage" || p === "/api/receipts" || p === "/api/audit-report" || p === "/api/feedback" || p === "/api/spend-statement";
+// The spend statement is signed with the receipt key; a boot without one (keyless CI)
+// answers 503 reason "signing-off", the honest answer, and only that 503 is excused.
+const signingOff = (p, status, body) => p === "/api/spend-statement" && status === 503 && body?.reason === "signing-off";
 
 // The seller index must have loaded before the strict sweep: seller-dossier
 // (and every tool that answers about a third-party seller) refuses with a 503
@@ -622,7 +625,7 @@ for (const r of results) {
       if (status >= 500 && ![502, 503, 504].includes(status)) { serverErr++; failures.push(`${method} ${path} → server ${status}`); }
     } else if (isWalletIdentity(path)) {
       lenient++;
-      if (threw || (status >= 500)) { serverErr++; failures.push(`${method} ${path} → ${threw || status}`); }
+      if (threw || (status >= 500 && !signingOff(path, status, body))) { serverErr++; failures.push(`${method} ${path} → ${threw || status}`); }
     } else {
       if (okStrict) { strictPass++; cats[cat].pass++; }
       else { strictFail++; failures.push(`${method} ${path} → ${threw || `HTTP ${status}`}${r.stillShed ? ` (still shed at the bound of ${SHED_MAX_ASKS} asks)` : ""}${body && body.error ? " " + JSON.stringify(body.error).slice(0, 60) : ""}`); }

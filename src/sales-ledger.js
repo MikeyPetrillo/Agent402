@@ -66,6 +66,7 @@ import { isOneSaleSettlement, oneSaleScopeSql, repeatRowsSql } from "./sale-repe
 import { x402SalesSql } from "./payer-origin.js";
 import { buildSourceBreakdown, PACK_RAIL, MPP_WIRES } from "./revenue-sources.js";
 import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
+import { isOwnCreditsKey, isOwnCardEmail, ownCreditsKeyIds } from "./own-sales.js";
 
 const HAS_DATA_DIR = existsSync("/data");
 const DB_PATH = process.env.SALES_LEDGER_DB || join(dataRoot(), "agent402-sales.db");
@@ -238,7 +239,9 @@ for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUM
 for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN credits_key TEXT"); } catch { /* exists */ } }
 /** A credits key id safe to store (12 lower-case hex), else null. */
 export const cleanCreditsKey = (v) => (typeof v === "string" && /^[0-9a-f]{12}$/.test(v) ? v : null);
-const TAX_STATUSES = new Set(["consumer", "consumer-unverified", "reverse-charge"]);
+// "collected": the tax was computed and collected at sale (Stripe Tax, a
+// credits key bought while CREDITS_PERSONAL_ALL is on), so no report taxes the row again.
+const TAX_STATUSES = new Set(["consumer", "consumer-unverified", "reverse-charge", "collected"]);
 /** A tax status safe to store, else null. */
 export const cleanTaxStatus = (v) => (typeof v === "string" && TAX_STATUSES.has(v) ? v : null);
 const ASSET_RE = /^[A-Za-z0-9:_\-]{1,128}$/;
@@ -661,6 +664,16 @@ export function txFromPaymentResponse(headerValue) {
   }
 }
 
+// Our own card-side purchases (src/own-sales.js): a credits call or pack load
+// on one of our credits keys, or a card checkout whose buyer email is ours.
+// `buyerEmail` is only compared here (by digest), never stored.
+const OWN_KEY_RAILS = new Set(["credits", "card-prepaid"]);
+function isOwnCardSideSale({ rail, creditsKey, buyerEmail }) {
+  if (OWN_KEY_RAILS.has(rail)) return isOwnCreditsKey(creditsKey);
+  if (rail === "card") return isOwnCardEmail(buyerEmail);
+  return false;
+}
+
 /**
  * Record one served catalog call. Fire-and-forget from the serving path:
  * never throws, and a broken disk only costs the row, not the response.
@@ -668,10 +681,10 @@ export function txFromPaymentResponse(headerValue) {
  * when the write failed), queued behind earlier writes so rows land in call
  * order; the serving path does not wait on it.
  */
-export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic, wire, quoteUsd, responseSha256, via, runKey = null, source = null, asset = null, tokenAmount = null, buyerCountry = null, buyerRegion = null, taxStatus = null, creditsKey = null }) {
+export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic, wire, quoteUsd, responseSha256, via, runKey = null, source = null, asset = null, tokenAmount = null, buyerCountry = null, buyerRegion = null, taxStatus = null, creditsKey = null, buyerEmail = null }) {
   try {
     const p = normalizePayerAddress(payer); // lowercases EVM only — base58/Stellar stay case-exact
-    const internal = Boolean(synthetic) || rail === "heartbeat" || (p !== null && BURNERS.has(p));
+    const internal = Boolean(synthetic) || rail === "heartbeat" || (p !== null && BURNERS.has(p)) || isOwnCardSideSale({ rail, creditsKey, buyerEmail });
     const q = Number(quoteUsd);
     const vals = [
       Date.now(),
@@ -892,6 +905,117 @@ export function awsMarkRequestOf(body) {
   const b = body && typeof body === "object" ? body : {};
   const at = (v) => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : Date.parse(String(v)));
   return { paymentId: b.paymentId ?? null, fromMs: at(b.from), toMs: at(b.to), apply: b.apply === true };
+}
+
+// The AWS Marketplace sales record the operator reads (GET /__operator/aws.json
+// `sales`): every row on the private rail "aws", newest first, a page at a
+// time, with counts and dollars for all time and a recent window. Operator
+// only: it returns each row's payment id, which no public reader does.
+export const AWS_SALES_PAGE_DEFAULT = 100;
+export const AWS_SALES_PAGE_MAX = 500;
+const selectAwsSalesPage = db.prepare(`SELECT id, ts, slug, price_usd, tx, internal FROM sales /* private-rail */ WHERE rail = 'aws' AND (@cts IS NULL OR ts < @cts OR (ts = @cts AND id < @cid)) ORDER BY ts DESC, id DESC LIMIT @lim`);
+const selectAwsSalesTotals = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(price_usd), 0) AS usd, COALESCE(SUM(CASE WHEN internal = 0 THEN 1 ELSE 0 END), 0) AS xn, COALESCE(SUM(CASE WHEN internal = 0 THEN price_usd ELSE 0 END), 0) AS xusd FROM sales /* private-rail */ WHERE rail = 'aws' AND ts >= @from`);
+/** The cursor a page hands back: the last row's time and id, opaque to callers. */
+function awsSalesCursorOf(r) { return Buffer.from(`${Number(r.ts)}:${Number(r.id)}`).toString("base64url"); }
+function awsSalesCursorParse(c) {
+  if (c == null || c === "") return null;
+  const m = /^(\d{1,16}):(\d{1,16})$/.exec(Buffer.from(String(c).slice(0, 64), "base64url").toString("latin1"));
+  if (!m) throw Object.assign(new Error("cursor must be the nextCursor of an earlier page"), { statusCode: 400 });
+  return { ts: Number(m[1]), id: Number(m[2]) };
+}
+/**
+ * One page of AWS Marketplace sales, newest first: { rows: [{ at, slug,
+ * priceUsd, paymentId, internal }], limit, nextCursor (null on the last page),
+ * allTime and recent: { sales, usd, outside: { sales, usd } } (outside leaves
+ * out rows marked internal; `recent` also names its `days`) }. `limit` is
+ * 1..AWS_SALES_PAGE_MAX (default 100). Database mode waits for the first load
+ * and one fresh pull of other containers' writes, then reads the mirror, as
+ * every other reader does. Throws a 400 error on an unusable cursor or limit.
+ */
+export async function awsSalesPage({ limit = AWS_SALES_PAGE_DEFAULT, cursor = null, days = 30, now = Date.now() } = {}) {
+  const lim = limit == null || limit === "" ? AWS_SALES_PAGE_DEFAULT : Number(limit);
+  if (!Number.isInteger(lim) || lim < 1 || lim > AWS_SALES_PAGE_MAX) throw Object.assign(new Error(`limit must be a whole number from 1 to ${AWS_SALES_PAGE_MAX}`), { statusCode: 400 });
+  const after = awsSalesCursorParse(cursor);
+  if (USE_PG) { try { await readyP(); await puller.fresh(); } catch { /* the database is unreachable: answer from the mirror */ } }
+  const found = selectAwsSalesPage.all({ cts: after ? after.ts : null, cid: after ? after.id : null, lim: lim + 1 });
+  const rows = found.slice(0, lim);
+  const money = (v) => +(Number(v) || 0).toFixed(6);
+  const totals = (from) => {
+    const t = selectAwsSalesTotals.get({ from });
+    return { sales: Number(t.n) || 0, usd: money(t.usd), outside: { sales: Number(t.xn) || 0, usd: money(t.xusd) } };
+  };
+  const d = Number.isFinite(Number(days)) && Number(days) > 0 ? Number(days) : 30;
+  return {
+    rows: rows.map((r) => ({ at: new Date(Number(r.ts)).toISOString(), slug: r.slug, priceUsd: Number(r.price_usd) || 0, paymentId: r.tx ?? null, internal: Number(r.internal) === 1 })),
+    limit: lim,
+    nextCursor: found.length > lim ? awsSalesCursorOf(rows[rows.length - 1]) : null,
+    allTime: totals(0),
+    recent: { days: d, ...totals(Number(now) - d * 86_400_000) },
+  };
+}
+
+// Our own card-side sales booked as outside sales before their key or email
+// was listed (src/own-sales.js), marked internal by the operator (POST
+// /__operator/sales/mark-own). Credits rows (calls and pack loads) are matched
+// by the configured OWN_CREDITS_KEY_IDS against the row's credits_key (a row
+// booked before the ledger kept the key names none and is not matched: its
+// payer column is empty, a key id not being a wallet). A card row keeps no email, so card
+// checkouts and subscription invoices are named one by one: `paymentIds`, the
+// PaymentIntent or invoice id the row carries. A preview unless `confirm` is
+// the JSON true; nothing but the matched rows' internal flag is written, and a
+// second run finds nothing left to mark.
+export const OWN_SALE_MAX_ROWS = 200;
+export const OWN_SALE_MAX_PAYMENT_IDS = 50;
+const ownSaleSelectSql = (nKeys, nIds) => {
+  const parts = [];
+  if (nKeys) { const h = Array(nKeys).fill("?").join(","); parts.push(`(rail IN ('credits', 'card-prepaid') AND credits_key IN (${h}))`); }
+  if (nIds) parts.push(`(rail = 'card' AND tx IN (${Array(nIds).fill("?").join(",")}))`);
+  return `SELECT id, ts, slug, price_usd, rail, tx, credits_key FROM sales /* private-rail */ WHERE internal = 0 AND (${parts.join(" OR ")}) ORDER BY ts LIMIT ${OWN_SALE_MAX_ROWS + 1}`;
+};
+const markOwnInternal = db.prepare("UPDATE sales /* private-rail */ SET internal = 1 WHERE internal = 0 AND rail IN ('credits', 'card-prepaid', 'card') AND id = ?");
+/**
+ * Mark our own credits and card sales internal. Returns { confirm, keys,
+ * paymentIds, matched: [{ ts, slug, rail, priceUsd, idTail }], changed, limit,
+ * more }: at most `limit` rows per call, `more: true` when others match (call
+ * again). Throws a 400 error on an unusable selector. Database mode writes
+ * Postgres and the mirror; file mode the file.
+ */
+export async function markOwnSalesInternal({ paymentIds = [], confirm = false, keyIds = ownCreditsKeyIds() } = {}) {
+  const bad = (m) => Object.assign(new Error(m), { statusCode: 400 });
+  if (paymentIds != null && !Array.isArray(paymentIds)) throw bad("paymentIds must be a list of PaymentIntent or invoice ids");
+  const ids = [...new Set((paymentIds || []).map((v) => (typeof v === "string" ? v.trim() : v)))];
+  if (ids.length > OWN_SALE_MAX_PAYMENT_IDS) throw bad(`name at most ${OWN_SALE_MAX_PAYMENT_IDS} paymentIds per call`);
+  if (ids.some((v) => typeof v !== "string" || !/^(pi|in)_[A-Za-z0-9]{1,200}$/.test(v))) throw bad("each paymentId is a PaymentIntent (pi_...) or invoice (in_...) id");
+  const keys = [...new Set(keyIds || [])].filter((k) => /^[0-9a-f]{12}$/.test(k));
+  const page = { limit: OWN_SALE_MAX_ROWS, keys: keys.length, paymentIds: ids.length };
+  if (!keys.length && !ids.length) return { confirm: false, matched: [], changed: 0, more: false, ...page, note: "nothing to match: set OWN_CREDITS_KEY_IDS or pass paymentIds" };
+  if (USE_PG) await readyP();
+  const found = db.prepare(ownSaleSelectSql(keys.length, ids.length)).all(...keys, ...ids);
+  const more = found.length > OWN_SALE_MAX_ROWS;
+  const rows = found.slice(0, OWN_SALE_MAX_ROWS);
+  const matched = rows.map((r) => ({ ts: new Date(Number(r.ts)).toISOString(), slug: r.slug, rail: r.rail, priceUsd: Number(r.price_usd) || 0, idTail: String(r.rail === "card" ? r.tx || "" : r.credits_key || "").slice(-4) }));
+  if (confirm !== true || !rows.length) return { confirm: confirm === true, matched, changed: 0, more, ...page };
+  const rowIds = rows.map((r) => Number(r.id));
+  if (USE_PG) {
+    const changed = await pgWrite("mark-own-internal", async () => {
+      const r = await stateQuery(`UPDATE ${T("sales")} SET internal = 1, updated_at = ${PG_NOW_MS} WHERE internal = 0 AND rail IN ('credits', 'card-prepaid', 'card') AND id = ANY($1::bigint[]) RETURNING *`, [rowIds]);
+      for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
+      return r.rows.length;
+    }, 0);
+    return { confirm: true, matched, changed, more, ...page };
+  }
+  let changed = 0;
+  for (const i of rowIds) changed += markOwnInternal.run(i).changes;
+  return { confirm: true, matched, changed, more, ...page };
+}
+
+/** The mark-own request body as markOwnSalesInternal reads it: `paymentIds`
+ *  a list, and `confirm` only when it is the JSON `true` (any other value, the
+ *  string "true" included, is a preview). The key ids come from the
+ *  environment, never the body. */
+export function ownMarkRequestOf(body) {
+  const b = body && typeof body === "object" ? body : {};
+  return { paymentIds: b.paymentIds ?? [], confirm: b.confirm === true };
 }
 
 /** The newest sale settled by this transaction (hash or signature, as the
@@ -1505,7 +1629,7 @@ export function externalSalesForSlugs(slugs, sinceMs, untilMs) {
   const holes = list.map(() => "?").join(",");
   try {
     return db.prepare(
-      `SELECT ts, slug, price_usd AS priceUsd, network, payer, tx, rail, buyer_country AS buyerCountry, buyer_region AS buyerRegion, credits_key AS creditsKey
+      `SELECT ts, slug, price_usd AS priceUsd, network, payer, tx, rail, buyer_country AS buyerCountry, buyer_region AS buyerRegion, credits_key AS creditsKey, tax_status AS taxStatus
          FROM sales
         WHERE internal = 0 AND ${PUBLIC_RAIL_SQL} AND ${ONCE_SQL} AND ts >= ? AND ts < ? AND slug IN (${holes})
         ORDER BY ts ASC`
@@ -2754,6 +2878,28 @@ export function gatewayBatchedPayments() {
       if (!r.internal) { out.externalCount += n; out.externalUsd += usd; }
     }
   } catch { /* an unreadable ledger reads as no batched sales */ }
+  out.usd = +out.usd.toFixed(6); out.externalUsd = +out.externalUsd.toFixed(6);
+  return out;
+}
+
+// AWS Marketplace sales (src/aws-marketplace-gate.js): paid on the buyer's AWS
+// bill, booked on the private rail "aws" with no payer and the payment id as
+// the tx. No chain carries them, so the revenue ledger's chain scan never sees
+// one: the /revenue headline adds them from here, once each. Aggregates only
+// (a count and dollars, ours and others' apart); no row leaves this reader.
+const qAwsMarketplace = db.prepare(`
+  SELECT internal, COUNT(*) AS n, SUM(price_usd) AS usd FROM sales /* private-rail */
+  WHERE rail = 'aws' AND ${ONCE_SQL} GROUP BY internal`);
+/** { count, usd, externalCount, externalUsd } of every AWS Marketplace sale; zeros on an unreadable ledger. */
+export function awsMarketplaceSales() {
+  const out = { count: 0, usd: 0, externalCount: 0, externalUsd: 0 };
+  try {
+    for (const r of qAwsMarketplace.all()) {
+      const n = Number(r.n) || 0, usd = Number(r.usd) || 0;
+      out.count += n; out.usd += usd;
+      if (!r.internal) { out.externalCount += n; out.externalUsd += usd; }
+    }
+  } catch { /* an unreadable ledger reads as no AWS sales */ }
   out.usd = +out.usd.toFixed(6); out.externalUsd = +out.externalUsd.toFixed(6);
   return out;
 }

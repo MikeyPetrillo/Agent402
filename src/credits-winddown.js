@@ -4,7 +4,7 @@
 // (GET /__operator/wind-down/refunds.json, POST /__operator/wind-down/refunds)
 // that scripts/credits-winddown-refund.js drives, dry run first.
 //
-//   - Prepaid credits: each unspent balance is refunded to the card payments
+//   - Prepaid credits: each unspent balance is refunded to the payments
 //     that loaded it, newest first, never more than a payment has left, under
 //     one Stripe idempotency key per part and after reading what the charge
 //     already shows (src/credits.js windDownRefund, the same send a holder's

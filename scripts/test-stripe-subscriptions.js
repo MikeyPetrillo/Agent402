@@ -55,7 +55,7 @@ ok(stripe._lastCreate.subscription_data.metadata.target === "example.com", "targ
 {
   const { REPORT_TAX_CODE } = await import("../src/checkout-tax.js");
   const a = stripe._lastCreate, line = a.line_items[0].price_data;
-  ok(a.billing_address_collection === "required" && a.tax_id_collection?.enabled === true && a.customer_creation === undefined, "the monitor checkout collects the billing address and a tax ID (subscription mode saves a Customer itself)");
+  ok(a.billing_address_collection === "auto" && a.tax_id_collection?.enabled === true && a.customer_creation === undefined, "the monitor checkout collects the least billing location (no street address) and a tax ID (subscription mode saves a Customer itself)");
   ok(line.tax_behavior === "inclusive" && line.product_data.tax_code === REPORT_TAX_CODE, "the monitor line carries a tax code and a tax-included price");
   ok((String(process.env.STRIPE_AUTOMATIC_TAX || "") === "true") === (a.automatic_tax?.enabled === true), "the computed tax follows STRIPE_AUTOMATIC_TAX");
 }
@@ -132,6 +132,7 @@ ok(subs.listActive("domain").some((x) => x.subId === "sub_1"), "listActive('doma
 const evDeleted = JSON.stringify({ type: "customer.subscription.deleted", data: { object: { id: "sub_1", customer: "cus_1" } } });
 await subs.handleWebhook(Buffer.from(evDeleted), "goodsig");
 ok(subs.get("sub_1")?.status === "canceled", "webhook marks a deleted subscription canceled");
+ok(subs.get("sub_1")?.email === null && subs.get("sub_1")?.target === "example.com", "...and deletes its email (kept for the life of the subscription only); the rest of the record stays");
 ok(!subs.listActive("domain").some((x) => x.subId === "sub_1"), "a canceled sub is no longer active");
 
 // SECURITY: the thanks page (recordFromSession) must not re-activate a canceled
@@ -143,6 +144,11 @@ ok(again.status === "canceled" && subs.get("sub_1")?.status === "canceled" && !s
 const evCompleted = JSON.stringify({ type: "checkout.session.completed", data: { object: { id: "cs_paid", mode: "subscription", subscription: "sub_1", customer: "cus_1", metadata: { product: "domain-monitor", target: "example.com" } } } });
 await subs.handleWebhook(Buffer.from(evCompleted), "goodsig");
 ok(subs.get("sub_1")?.status === "canceled", "SECURITY: a replayed checkout.session.completed does not overwrite a terminal status");
+{
+  const evMail = JSON.stringify({ type: "checkout.session.completed", data: { object: { id: "cs_paid", mode: "subscription", subscription: "sub_1", customer: "cus_1", customer_details: { email: "back@x.com" }, metadata: { product: "domain-monitor", target: "example.com" } } } });
+  await subs.handleWebhook(Buffer.from(evMail), "goodsig");
+  ok(subs.get("sub_1")?.email === null, "...nor puts the email of a canceled subscription back");
+}
 // When the live status read FAILS, an existing record keeps its status; a first
 // provisioning still assumes active (the session itself is verified paid).
 stripe.subscriptions.retrieve = async () => { throw new Error("stripe down"); };
@@ -281,6 +287,20 @@ ok(invoices.length === 1 && invoices[0].amountUsd === 9 && invoices[0].product =
   await send("evt_o3", "customer.subscription.updated", { id: "sub_old", customer: "cus_old", status: "past_due", metadata: {} }, 2_000_000_300);
   await send("evt_o4", "customer.subscription.updated", { id: "sub_old", customer: "cus_old", status: "active", metadata: {} }, 2_000_000_400);
   ok(lb.get("sub_old")?.status === "active", "a newer status event applies");
+  // Canceled by an update event or a live read (not the deleted event): the email goes too.
+  await send("evt_c0", "checkout.session.completed", { mode: "subscription", subscription: "sub_cu", customer: "cus_cu", customer_details: { email: "cu@x.com" }, metadata: { product: "domain-monitor", target: "cu.com" } });
+  await send("evt_c1", "checkout.session.completed", { mode: "subscription", subscription: "sub_cr", customer: "cus_cr", customer_details: { email: "cr@x.com" }, metadata: { product: "domain-monitor", target: "cr.com" } });
+  ok(lb.get("sub_cu")?.email === "cu@x.com" && lb.get("sub_cr")?.email === "cr@x.com", "setup: both subscriptions keep their email while live");
+  await send("evt_c2", "customer.subscription.updated", { id: "sub_cu", customer: "cus_cu", status: "past_due", metadata: {} }, 2_000_000_500);
+  ok(lb.get("sub_cu")?.email === "cu@x.com", "control: a non-canceled update keeps the email");
+  await send("evt_c3", "customer.subscription.updated", { id: "sub_cu", customer: "cus_cu", status: "canceled", metadata: {} }, 2_000_000_600);
+  ok(lb.get("sub_cu")?.status === "canceled" && lb.get("sub_cu")?.email === null, "an update that cancels the subscription deletes its email");
+  {
+    const rb = stripe.subscriptions.retrieve;
+    stripe.subscriptions.retrieve = async (id) => ({ id, status: "canceled", items: { data: [] } });
+    ok((await lb.refreshStatus("sub_cr")) === "canceled" && lb.get("sub_cr")?.email === null, "a live read that finds it canceled deletes its email");
+    stripe.subscriptions.retrieve = rb;
+  }
 
   // A live read, then a status update whose created time (Stripe's clock)
   // is 30 s behind ours: the update applies, so the paid run stops.

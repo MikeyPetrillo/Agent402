@@ -30,6 +30,7 @@
 import { keepAnswerCharges } from "../answer-charges.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createTtlCache } from "./ttl-dedupe.js";
+import { noteSourceRead } from "../read-time.js";
 
 export const HL_LIVE_TTL_MS = 5_000;
 export const HL_LISTING_TTL_MS = 60_000;
@@ -89,6 +90,7 @@ async function readOnceMore(payload, fetchInfo) {
 }
 
 function noteStale(at) {
+  noteSourceRead(at);
   const scope = freshness.getStore();
   if (scope && (scope.oldestAt == null || at < scope.oldestAt)) scope.oldestAt = at;
 }
@@ -110,8 +112,12 @@ export async function hlSharedInfo(payload, fetchInfo, { cacheKey, ttlMs } = {})
     return held.value;
   }
   try {
-    const { value, cached } = await cache.get(key, ttl, () => readOnceMore(payload, fetchInfo));
-    if (!cached) remember(key, value);
+    const { value, cached, ageMs } = await cache.get(key, ttl, () => readOnceMore(payload, fetchInfo));
+    // A fresh read is the answer's read time, not the end of the call; a
+    // kept market read is the answer's read time (src/read-time.js); a kept
+    // listing (names, decimals) is not market data and moves nothing.
+    if (!cached) { remember(key, value); if (ttl !== HL_LISTING_TTL_MS) noteSourceRead(nowFn()); }
+    else if (ageMs > 0 && ttl !== HL_LISTING_TTL_MS) noteSourceRead(nowFn() - ageMs);
     return value;
   } catch (err) {
     const copy = err?.rateLimited ? lastGood.get(key) : null;

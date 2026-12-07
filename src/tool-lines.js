@@ -245,7 +245,6 @@ export const TOOL_LINES = Object.freeze({
   "tx-simulate": "Simulate a transaction before sending it: a dry run with a gas estimate.",
   "address-label": "Label a known EVM address from a curated, committed dataset.",
   "name-records": "What public sources record for a name, such as a brand, character or work.",
-  "github-repo": "Enrich a public GitHub repository: stars, forks, license, topics and languages.",
   "favicon-grab": "Fetch a site's favicon or logo from the icons its page declares.",
   "archive-snapshot": "Build the Wayback Machine link for a URL, closest to an optional timestamp.",
   "feed-parse": "Fetch an RSS or Atom feed and parse it into normalized JSON.",
@@ -397,6 +396,7 @@ export const TOOL_LINES = Object.freeze({
   // sites
   "site-map": "Discover a website's URLs in one call, from robots.txt and its sitemaps.",
   "site-crawl": "Crawl a website breadth-first and return each page as clean markdown.",
+  "site-crawl-large": "Crawl many pages of one website as a job, each page as clean markdown.",
   // computed crypto
   "crypto-indicators": "Technical indicators for one perpetual, computed from Hyperliquid candles.",
   "crypto-market-pulse": "One-call market breadth snapshot across every perpetual listed on Hyperliquid.",
@@ -416,6 +416,8 @@ export const TOOL_LINES = Object.freeze({
   "coin-categories": "Coin categories ranked by market cap, with 24h change and top coins.",
   "global-defi": "Global DeFi snapshot: market cap, volume, dominance and the top DeFi coin.",
   "rwa-markets": "Live market rows for tokenized real-world assets, ranked by market cap or volume.",
+  "rwa-asset": "One tokenized real-world asset: turnover, issuance, tracking, perpetuals and its tokens.",
+  "rwa-perps": "Perpetual futures on one tokenized asset, venue by venue, with basis and funding sign.",
   "asset-transfers": "Recent token transfers for a wallet on EVM chains, newest first.",
   "token-balances": "ERC-20 balances of one wallet for a named list of token contracts.",
   "token-allowance": "How much of an ERC-20 token a spender may move for an owner.",

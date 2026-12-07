@@ -2,6 +2,7 @@
 paths:
   - "src/x402-index.js"
   - "src/index-parts.js"
+  - "src/index-work-turns.js"
   - "src/seller-tool-cap.js"
   - "src/seller-docs-url.js"
   - "src/router-*.js"
@@ -131,6 +132,30 @@ Loaded when an index, discovery, router or buyer file is read.
   row the store kept, under the same decoration context, keeps its decorated copy with no copy built to
   compare (`decoratesSame`; a row written in place is decorated again). Counts: `crawlDerivations` in the
   `index` block of `/__operator/heap.json` (`scripts/test-crawl-unchanged-reuse.js`).
+- **Heavy runs take turns (`src/index-work-turns.js`):** the crawl cycle (with its persist) and the
+  hourly registry discovery run through one turn queue, so they never overlap (the cycle windows held
+  most of the loop's blocked time and the overlap with discovery was the worst of it), and
+  discovery's ticks sit half a crawl interval after the crawl's; every tick still runs once, and a tick
+  that lands while its own run waits is that run. A run holds the turn at most its lease length
+  (`TURN_MAX_MS`: crawl 60 minutes, discovery 20), so one that never settles cannot stop the other kind
+  (`scripts/test-index-work-turns.js`, a fake clock).
+- **Persist only what changed:** with the state database and no cache file to write through, a persist
+  rebuilds and hashes only the origins marked since their row was written (`persistDirty`): a store
+  through `IndexCache.set` marks the origin, and so does `enrichLiveQuotes` after its last write (its
+  quotes and gone-route drop land on the stored rows in a re-price); a removed origin needs no mark
+  (the persist deletes rows the cache no longer holds). A save that fails gives back every mark it took (an origin whose row it was to delete included); one that finishes keeps marked each origin whose row it did not record. A
+  new path that writes a stored entry's persisted field in place calls `markIndexDirty(origin)`
+  (`scripts/test-index-persist-changed-pg.js`: the table equals what a full persist leaves).
+  `PERSIST_ONLY_CHANGED=off` rebuilds every origin as before. The upsert sends a batch's bodies as one
+  JSON array text (`jsonb_array_elements`), not a `jsonb[]`, whose literal the driver escapes at about
+  ten bytes allocated per byte written.
+- **Repeated row texts held once:** after a store, `IndexCache.set` queues the stored rows so each one's
+  equal short texts (up to 256 characters, three levels down) point at one copy per list
+  (`internRowTexts`), a slice of rows per event-loop turn (`INTERN_SLICE_MS`), never in the store's own
+  turn; a frozen or non-plain object and a field that cannot be read are left alone, and a list the
+  cache no longer holds is dropped. Values are unchanged, so every reader, answer and persisted line is
+  the same (`scripts/test-index-row-intern.js`); a large warm start holds
+  about a fifth less index heap. `INDEX_ROW_INTERN=off` stores rows as parsed.
 - **Our User-Agents:** `src/user-agents.js` is the one list of what each component sends to a
   seller, rendered on /crawler: `Agent402-Crawler` (document and registry reads; robots.txt is
   matched on it, and an `Agent402` group still applies), `Agent402-Probe` (paywall, quote and
@@ -250,9 +275,15 @@ Loaded when an index, discovery, router or buyer file is read.
   to its cheapest paid route whatever the verb (a GET first at the same price; `paywallProbeOrder`),
   built from the route's own declared example when the crawl recorded one (`paywallProbeRequest`:
   a GET's query from the manifest entry's example or discovery-extension `queryParams`, or the
-  OpenAPI parameters' examples; a POST's JSON body; flat, bounded, no credential-named key, only the
-  declared query names when the route declares them; src/probe-example.js), else the bare request;
-  the verdict records the route URL without the example's query. A 400, 415 or 422 asks the next
+  OpenAPI parameters' examples; a POST's body from the same sources, the request envelope's body
+  included: a JSON object within `MAX_EXAMPLE_BYTES` and the other bounds, never a body we fill in;
+  flat, bounded, no credential-named key, only the
+  declared query names when the route declares them; src/probe-example.js), else the bare request
+  (`{}` for a POST; `exampleRefused` and the verdict's text say when an example was out of bounds);
+  the verdict records the route URL without the example's query, and `probeBody: "example"` (never
+  the body) when a POST carried it. A POST verdict other than a 402 taken with the example is not
+  asked again inside `ROUTE_PROBE_MIN_INTERVAL_MS` (`paywallExampleRunHeld`), since a down paywall
+  may have run the operation; a registration still probes at once. A 400, 415 or 422 asks the next
   cheapest route, at most `PAYWALL_PROBE_MORE_ROUTES` (2, src/crawl-cadence.js) more per check, each
   through `probeSellerRoute` and the seller's probe budget (`scripts/test-paywall-probe-examples.js`);
   on a rotation capped at `X402_PAYWALL_PROBES_PER_CYCLE` sellers per crawl cycle (default 25; 0 turns
@@ -263,7 +294,15 @@ Loaded when an index, discovery, router or buyer file is read.
   `X402_PAYWALL_RECHECKS_PER_CYCLE` (default 25, refilled at the start of each crawl cycle; 0 stops
   re-checks). A seller that keeps failing is stamped again and waits a whole window; a passing verdict
   stays on the rotation; an explicit re-registration probes whenever probes are on (`paywallVerdictExpired` in
-  `src/x402-index.js`, `scripts/test-index-paywall-recheck.js`).
+  `src/x402-index.js`, `scripts/test-index-paywall-recheck.js`). A seller that holds a reading and has
+  fewer than `MIN_SAMPLES.paywallUptime` paywall readings in the reputation window (`paywallBelowMinimum`,
+  `src/seller-reputation.js`, false while this process records no reputation) is read again once
+  `PAYWALL_SCORING_MIN_GAP_MS` (24 hours) has passed since its last reading, from
+  `X402_PAYWALL_SCORING_PER_CYCLE` reads per cycle (default 25, refilled with the re-check budget; 0
+  stops them; `src/crawl-cadence.js`, printed on /crawler), until it reaches the minimum
+  (`paywallScoringTurn`). The rotation is asked first, so its cursor moves as it would without these
+  reads; the holds above still apply; a read that sent nothing gives its place back
+  (`scripts/test-paywall-scoring-reads.js`, a fake clock over a stub fleet).
 - **Our read is not the seller's answer:** a crawl read that failed on our side (our time limit, our
   resolver, our byte cap: `crawlReadFailureIsOurs` in `src/x402-index.js`) counts toward a path's
   backoff only once per `CRAWL_OURS_PER_STEP` (3) in a row; a connection the seller's host refused,

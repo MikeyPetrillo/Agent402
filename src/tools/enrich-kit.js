@@ -1,11 +1,10 @@
 // Entity/enrichment kit — who-is-this-company/person/site lookups for agents:
-// GLEIF legal-entity records (LEI), Wikidata entity facts, GitHub repository
-// enrichment, and site favicon capture.
+// GLEIF legal-entity records (LEI), Wikidata entity facts, public repository
+// facts from the Software Heritage archive (github-repo, src/tools/swh-repo.js),
+// and site favicon capture.
 //
-// Every upstream is KEYLESS — no new required env vars. github-repo optionally
-// sends `Authorization: Bearer ${GITHUB_TOKEN}` when that env var is set (lifts
-// the shared 60 req/hr/IP ceiling to 5k/hr); env-gated no-op if unset, never
-// required. All four tools reach the network and live in WALLET_ONLY_SLUGS.
+// Every upstream is KEYLESS — no new required env vars. All four tools reach
+// the network and live in WALLET_ONLY_SLUGS.
 //
 // SSRF: favicon-grab takes a caller URL and rides safeFetch/assertPublicUrl
 // end-to-end (page fetch AND the icon fetch derived from the page's HTML).
@@ -13,8 +12,7 @@
 // convention. github-repo path segments are validated before interpolation:
 // owner gets GitHub's real username charset (no dots at all), repo keeps dots
 // (.github, repo.js are legit) but "."/".." and any ".." substring are
-// rejected — otherwise owner=".." would URL-normalize /repos/../user into an
-// arbitrary single-segment GitHub API endpoint spent on OUR token budget.
+// rejected, so no input can build a path outside the repository's origin.
 //
 // Covered by scripts/test-enrich-kit.js (offline validation; live upstream
 // checks opt-in via ENRICH_LIVE_TEST=1).
@@ -24,7 +22,7 @@ import { sourceField } from "./source-field.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
-import { upstreamKeyFor, runWithUpstreamKey, upstreamKeyRefusedError, upstreamKeySentence } from "../upstream-key.js";
+import { swhRepoFacts, SWH_HOST, SWH_SOURCE, SWH_ATTRIBUTION, UNAVAILABLE } from "./swh-repo.js";
 import { partialFields, clampFields } from "../partial-answer.js";
 import { withoutNestedTags } from "../linear-text.js";
 import { createHash } from "node:crypto";
@@ -49,8 +47,8 @@ function bad(message, statusCode = 400) {
 export async function getJson(url, upstream, headers = {}, step = "lookup", opts = {}) {
   const host = new URL(url).host;
   // `opts.pace(read)`: a caller's own pacing, run while its read holds the line.
-  const turn = () => (opts.pace ? opts.pace(() => readJson(url, upstream, headers, step, opts)) : readJson(url, upstream, headers, step, opts));
-  return WIKIMEDIA_HOSTS.has(host) ? oneReadPerHost(host, upstream, turn) : readJson(url, upstream, headers, step, opts);
+  const turn = () => (opts.pace ? opts.pace(() => readJson(url, upstream, headers, step)) : readJson(url, upstream, headers, step));
+  return WIKIMEDIA_HOSTS.has(host) ? oneReadPerHost(host, upstream, turn) : readJson(url, upstream, headers, step);
 }
 
 // ONE READ PER WIKIMEDIA HOST, across the server (the Wikimedia robot
@@ -111,19 +109,16 @@ export function wikimediaLaneState() {
   return Object.fromEntries([...WIKIMEDIA_HOSTS].map((h) => { const st = wikimediaRoom.state(h); return [h, { busy: st.busy, waiting: st.waiting }]; }));
 }
 
-async function readJson(url, upstream, headers = {}, step = "lookup", { buyerKey = false } = {}) {
+async function readJson(url, upstream, headers = {}, step = "lookup") {
   const ctx = { label: upstream, step, timeoutMs: TIMEOUT_MS, tag: "[enrich]" };
   const res = await upstreamFetch(url, {
     headers: { Accept: "application/json", "User-Agent": "Agent402/1.0 (+https://agent402.tools)", ...headers },
     dispatcher: ssrfDispatcher,
   }, ctx);
   if (res.status === 429) throw bad(`${upstream} rate limit reached - retry shortly`, 503);
-  // A buyer's own key the upstream refuses (src/upstream-key.js): 401 or 403,
-  // uncharged, never retried with ours. A spent quota stays the 503 below.
-  if (buyerKey && (res.status === 401 || (res.status === 403 && res.headers.get("x-ratelimit-remaining") !== "0"))) throw upstreamKeyRefusedError(res.status, upstream);
   if (res.status === 403) {
-    // GitHub reports an exhausted per-IP quota as 403 with a zeroed remaining
-    // header — that's capacity, not authorization; surface as retryable 503.
+    // An upstream that reports an exhausted quota as 403 with a zeroed
+    // remaining header: that is capacity, not authorization (retryable 503).
     if (res.headers.get("x-ratelimit-remaining") === "0") {
       throw bad(`${upstream} rate limit reached - retry shortly`, 503);
     }
@@ -562,75 +557,19 @@ async function nameRecords(input = {}) {
 }
 
 // ============================================================================
-// github-repo — GitHub REST v3, keyless (optional GITHUB_TOKEN lifts limits).
+// github-repo — a public repository's facts from the Software Heritage
+// archive (src/tools/swh-repo.js: source terms, the pace, the fields it does
+// not hold). The hosting site's own API is not read
+// (scripts/test-no-github-api-tools.js).
 // ============================================================================
 // Owner follows GitHub's actual username/org rule: alphanumeric + hyphens,
 // can't start with a hyphen, max 39 chars — critically, NO dots, so "." / ".."
-// can never build a path-traversing /repos/../<x> URL.
+// can never build a path-traversing URL.
 const GH_OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 // Repo names legitimately contain dots (e.g. ".github", "repo.js"), so dots
 // stay in the charset — dot-only and ".."-bearing names are rejected in the
 // handler instead.
 const GH_REPO_RE = /^[A-Za-z0-9._-]+$/;
-
-// The github-repo read, with the buyer's token or our optional one.
-async function githubRepoRead(owner, repo, buyerToken) {
-  const base = `https://api.github.com/repos/${owner}/${repo}`;
-  const opts = { buyerKey: !!buyerToken };
-  const { status, data } = await getJson(base, "GitHub", ghHeaders(buyerToken), "lookup", opts);
-  // A private repository a configured token can read answers exactly like
-  // one that does not exist: nothing about it leaves through this tool.
-  if (status === 404 || !data || typeof data !== "object" || data.private === true) {
-    throw bad(`Repository ${owner}/${repo} not found (or private)`, 404);
-  }
-  sourceField(data, "full_name", "text", "GitHub");
-  // Language byte mix — best-effort second call; the core record stands alone.
-  let languages = null;
-  try {
-    const { status: ls, data: langs } = await getJson(`${base}/languages`, "GitHub", ghHeaders(buyerToken), "lookup", opts);
-    if (ls === 200 && langs && typeof langs === "object") {
-      const total = Object.values(langs).reduce((s, n) => s + n, 0) || 1;
-      languages = Object.entries(langs)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 20)
-        .map(([language, bytes]) => ({ language, bytes, percent: Math.round((bytes / total) * 1000) / 10 }));
-    }
-  } catch { /* per-IP quota may not stretch to the second call — mix stays null */ }
-  return {
-    fullName: data.full_name ?? `${owner}/${repo}`,
-    description: data.description ?? null,
-    stars: data.stargazers_count ?? 0,
-    forks: data.forks_count ?? 0,
-    watchers: data.subscribers_count ?? data.watchers_count ?? 0,
-    openIssues: data.open_issues_count ?? 0,
-    license: data.license?.spdx_id && data.license.spdx_id !== "NOASSERTION" ? data.license.spdx_id : data.license?.name ?? null,
-    topics: Array.isArray(data.topics) ? data.topics.slice(0, 20) : [],
-    language: data.language ?? null,
-    languages,
-    pushedAt: data.pushed_at ?? null,
-    createdAt: data.created_at ?? null,
-    defaultBranch: data.default_branch ?? null,
-    archived: Boolean(data.archived),
-    fork: Boolean(data.fork),
-    homepage: data.homepage || null,
-    url: data.html_url ?? `https://github.com/${owner}/${repo}`,
-    source: "api.github.com",
-  };
-}
-
-export function ghHeaders(buyerToken = null) {
-  const h = {
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2026-03-10",
-  };
-  // A buyer's own token (X-Agent402-Upstream-Key, src/upstream-key.js) is the
-  // only credential its call carries: ours is never sent beside or after it.
-  if (buyerToken) { h.Authorization = `Bearer ${buyerToken}`; return h; }
-  // Optional env-gated enhancement: 60 req/hr/IP keyless → 5k/hr with a token.
-  // Never required; absence changes nothing but the rate limit.
-  if (process.env.GITHUB_TOKEN) h.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-  return h;
-}
 
 // ============================================================================
 // favicon-grab — declared-icon discovery + SSRF-guarded fetch.
@@ -924,51 +863,54 @@ export const ENRICH_TOOLS = [
   },
 
   // ===========================================================================
-  // github-repo — public repository enrichment via GitHub REST.
+  // github-repo — a public repository's facts from the Software Heritage archive.
   // ===========================================================================
   {
     route: "POST /api/github-repo",
-    name: "GitHub repository enrichment",
+    name: "Public repository facts (from Software Heritage)",
     slug: "github-repo",
     category: "data",
     price: "$0.005",
+    upstreamHosts: [SWH_HOST],
     description:
-      "Enrich a public GitHub repository: stars, forks, watchers, open issues, license, topics, primary language plus the full language byte mix with percentages, created/last-push timestamps, default branch, archived/fork flags, and homepage. Keyless (shared per-IP rate limit; the server optionally uses a GITHUB_TOKEN env var for a higher ceiling). Unknown repos return 404." + (upstreamKeySentence("github-repo") ? ` ${upstreamKeySentence("github-repo")}` : ""),
-    tags: ["data", "github", "repository", "oss", "enrichment", "dev", "stars"],
+      "Facts about a public GitHub-hosted repository, read from the Software Heritage archive (archive.softwareheritage.org). Gives the default branch, the last commit time on it, and from the repository's own metadata files its description, homepage, declared license, keywords, language and version. asOf is when the archive last visited the repository, and archiveUrl links its archive page. Stars, forks, watchers, open issues, the language byte mix, creation time and the archived and fork flags are not held by the archive: each is null and listed in unavailable with the reason. No person's name or email is returned. A repository the archive has not visited returns 404. Reads are paced under the archive's hourly quota; past it a call answers 503 with Retry-After.",
+    tags: ["data", "github", "repository", "oss", "enrichment", "dev", "license", "software-heritage"],
     discovery: {
       bodyType: "json",
       input: { owner: "expressjs", repo: "express" },
       inputSchema: {
         properties: {
-          owner: { type: "string", maxLength: 39, description: "Repository owner (user or org)." },
-          repo: { type: "string", maxLength: 128, description: "Repository name." },
+          owner: { type: "string", maxLength: 39, description: "User or org." },
+          repo: { type: "string", maxLength: 128, description: "Repo name." },
         },
         required: ["owner", "repo"],
       },
       output: {
         example: {
           fullName: "expressjs/express",
-          description: "Fast, unopinionated, minimalist web framework for node.",
-          stars: 69000, forks: 25000, watchers: 1700, openIssues: 230,
-          license: "MIT", topics: ["express", "javascript", "nodejs", "server"],
-          language: "JavaScript",
-          languages: [{ language: "JavaScript", bytes: 1000000, percent: 99.9 }],
-          pushedAt: "2026-07-12T20:11:04Z", createdAt: "2009-06-26T18:56:01Z",
-          defaultBranch: "master", archived: false, fork: false,
-          homepage: "https://expressjs.com",
+          description: "Fast, unopinionated, minimalist web framework",
+          stars: null, forks: null, watchers: null, openIssues: null,
+          license: "MIT", topics: ["api", "app", "router", "restful", "rest", "http", "web", "sinatra", "framework", "express"],
+          language: null, languages: null,
+          pushedAt: "2026-11-02T20:15:26.000Z", createdAt: null,
+          defaultBranch: "master", archived: null, fork: null,
+          homepage: "https://expressjs.com/",
+          version: "5.3.0",
           url: "https://github.com/expressjs/express",
-          source: "api.github.com",
+          archiveUrl: "https://archive.softwareheritage.org/browse/origin/?origin_url=https%3A%2F%2Fgithub.com%2Fexpressjs%2Fexpress",
+          asOf: "2026-11-29T15:35:14.351Z",
+          unavailable: { fields: [...UNAVAILABLE.fields], reason: UNAVAILABLE.reason },
+          source: SWH_SOURCE,
+          attribution: SWH_ATTRIBUTION,
         },
       },
     },
-    handler: async (i, req) => {
+    handler: async (i) => {
       const owner = typeof i.owner === "string" ? i.owner.trim() : "";
       const repo = typeof i.repo === "string" ? i.repo.trim() : "";
       if (!GH_OWNER_RE.test(owner)) throw bad(`"owner" must be a GitHub user/org name (letters, digits, hyphens; max 39 chars)`);
       if (!GH_REPO_RE.test(repo) || repo.length > 128 || repo === "." || repo.includes("..")) throw bad(`"repo" must be a GitHub repository name (letters, digits, . _ -; no ".." segments)`);
-      // The buyer's own token, when its request carried one this route took.
-      const buyerToken = upstreamKeyFor(req, "github-repo");
-      return runWithUpstreamKey(buyerToken ? "github-repo" : null, () => githubRepoRead(owner, repo, buyerToken), req);
+      return swhRepoFacts(owner, repo);
     },
   },
 

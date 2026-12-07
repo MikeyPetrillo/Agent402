@@ -91,3 +91,19 @@ export function spanLabel(ms) {
 // at most 1 + this many unpaid requests per seller per check
 // (src/x402-index.js probePaywall), each counted in the seller's probe budget.
 export const PAYWALL_PROBE_MORE_ROUTES = 2;
+
+// SCORING READS. The rotation reaches a seller about once every (sellers /
+// X402_PAYWALL_PROBES_PER_CYCLE) cycles, days apart across the index, so a
+// seller whose reputation record holds fewer paywall readings than its
+// paywallUptime minimum (src/seller-reputation.js MIN_SAMPLES) waited weeks
+// to score. Such a seller that already holds a reading is read again once
+// PAYWALL_SCORING_MIN_GAP_MS has passed since its last one, from a budget of
+// its own per crawl cycle, until it reaches the minimum; then the rotation
+// alone reads it (src/x402-index.js paywallScoringTurn).
+// X402_PAYWALL_SCORING_PER_CYCLE: default 25; 0 stops scoring reads; a value
+// that is not a number at or above zero reads as the default.
+export const PAYWALL_SCORING_PER_CYCLE = (() => {
+  const n = Number(process.env.X402_PAYWALL_SCORING_PER_CYCLE);
+  return process.env.X402_PAYWALL_SCORING_PER_CYCLE != null && String(process.env.X402_PAYWALL_SCORING_PER_CYCLE).trim() !== "" && Number.isFinite(n) && n >= 0 ? Math.floor(n) : 25;
+})();
+export const PAYWALL_SCORING_MIN_GAP_MS = 24 * 60 * 60 * 1000;

@@ -160,7 +160,9 @@ try {
   // are deliberately not cached, so the ordering is pinned from source instead.
   const src = serverSource();
   const body = src.slice(src.indexOf("async function serveCachedDiscovery("), src.indexOf('app.get("/api/find"'));
-  ok(body.indexOf("cacheGet(cacheKey)") < body.indexOf("discoveryCpuBudget.over()") && body.indexOf("discoveryCpuBudget.over()") < body.indexOf("computeFn("), "the CPU budget is checked after the cache lookup and before the compute, so a cache hit is never refused");
+  // The lookup is cacheGet or cacheGetAnswer (src/cache.js); it must be found.
+  const lookup = body.search(/cacheGet(?:Answer)?\(cacheKey\b/);
+  ok(lookup > 0 && lookup < body.indexOf("discoveryCpuBudget.over()") && body.indexOf("discoveryCpuBudget.over()") < body.indexOf("computeFn("), "the CPU budget is checked after the cache lookup and before the compute, so a cache hit is never refused");
   // The in-flight ceiling: sliced router queries can overlap, and a burst
   // passes the CPU budget before any of it is charged, so a count of computes
   // in progress bounds them. Checked after the cache, before the compute; the
@@ -169,7 +171,7 @@ try {
   // stops refusing anyone once it is that old (scripts/test-discovery-deadline.js
   // pins the deadline itself).
   const inflightCheck = body.indexOf("discoveryInFlight.live() >= DISCOVERY_MAX_INFLIGHT");
-  ok(inflightCheck > body.indexOf("cacheGet(cacheKey)") && inflightCheck < body.indexOf("computeFn("), "the in-flight ceiling is checked after the cache lookup and before the compute");
+  ok(lookup > 0 && inflightCheck > lookup && inflightCheck < body.indexOf("computeFn("), "the in-flight ceiling is checked after the cache lookup and before the compute");
   ok(/const releaseSlot = discoveryInFlight\.enter\(\{ slug: analyticsSlug \}\);\s*let result, syncMs, pastDeadline = false;\s*try \{[\s\S]*?\} finally \{\s*releaseSlot\(\);/.test(body), "...and the in-flight slot is released in a finally");
   ok(/const meter = \(ms\) => \{[^}]*discoveryCpuBudget\.record\(ms\)/.test(body), "each router slice is charged to the CPU budget as it runs");
 } finally { srv2?.child.kill("SIGKILL"); }

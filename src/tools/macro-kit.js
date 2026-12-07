@@ -20,6 +20,7 @@
 // Covers the cluster of macro/financial routes that show up across the x402
 // ecosystem (yield curves, FX time series, GDP/inflation indicators, CPI YoY,
 // fed funds, recession signals). Pure HTTP wrappers, deterministic.
+import { noteSourceRead } from "../read-time.js";
 import { safeFetch, retryTransient } from "./fetch-guard.js";
 import { markEndsAtCeiling, ceilingLeftMs } from "../run-ceiling.js";
 import { attribute, creditAnswers, ECB_ATTRIBUTION, US_AGENCIES_ATTRIBUTION, BLS_ATTRIBUTION, NYFED_ATTRIBUTION, WORLD_BANK_LICENSE, WORLD_BANK_LICENSE_URL, worldBankCredit } from "../data-attribution.js";
@@ -356,6 +357,9 @@ async function fetchTreasuryYields(count = 1) {
     // started above, or the timer's, brings them back).
     if (now - e.at >= TREASURY_YIELD_MAX_AGE_MS) throw treasuryYieldUnavailable(new Error(`held ${y} yields are ${Math.round((now - e.at) / 3_600_000)} h old, past the ${TREASURY_YIELD_MAX_AGE_MS / 3_600_000} h limit`));
     rows = e.rows.concat(rows);
+    // The answer is built from this year's file as read at e.at (the
+    // background refresh keeps it): that read time is the answer's.
+    noteSourceRead(e.at);
     const stale = e.failedAt > e.at || now - e.at >= (y === year ? TREASURY_YIELD_STALE_MS : TREASURY_YIELD_PAST_TTL_MS + TREASURY_YIELD_STALE_MS);
     if (stale) staleAt = staleAt ? Math.min(staleAt, e.at) : e.at;
   }
@@ -606,7 +610,7 @@ export const MACRO_TOOLS = [
       // same-day snapshot is simply the answer, and a stale one (marked)
       // beats an error for a dashboard read.
       const fresh = fxDashCache && Date.now() - fxDashCache.at < FX_DASH_TTL_MS;
-      if (fresh) return fxDashCache.value;
+      if (fresh) { noteSourceRead(fxDashCache.at); return fxDashCache.value; }
       let j = null, failure = null;
       try {
         j = latestShape(await getJson(ratesUrl({ base: "USD", quotes: G10 }), FX_PRIMARY), "USD");
@@ -618,6 +622,7 @@ export const MACRO_TOOLS = [
       if (!j) {
         // A marked same-day-ish snapshot beats an error.
         if (fxDashCache && Date.now() - fxDashCache.at < FX_DASH_STALE_MS) {
+          noteSourceRead(fxDashCache.at);
           return { ...fxDashCache.value, stale: true, asOf: new Date(fxDashCache.at).toISOString() };
         }
         throw fxSourceUnavailable(failure);

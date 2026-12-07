@@ -12,11 +12,14 @@
 // A header that arrived twice, joined or malformed proves nothing and is not
 // kept. No city, postal code, coordinate or IP is ever read here.
 //
-// A card or credits sale: the billing address the checkout collected
-// (country and state), which is the better evidence for those rails.
+// A card or credits sale: the billing location the checkout collected (the
+// country, and the state its US ZIP code is in, src/us-zip-state.js), which
+// is the better evidence for those rails.
 //
 // Private: no public reader selects the columns; the operator's tax reports
 // read them (src/nc-sales-tax.js).
+
+import { billingStateOf } from "./us-zip-state.js";
 
 const COUNTRY_RE = /^[A-Z]{2}$/;
 const REGION_PART_RE = /^[A-Z0-9]{1,3}$/;
@@ -59,9 +62,8 @@ export function saleLocationOf(req, { trusted = req?.viaCdn === true } = {}) {
   return { buyerCountry, buyerRegion: regionOf(buyerCountry, oneValue(req, "cf-region-code")) };
 }
 
-/** { buyerCountry, buyerRegion } from a billing address ({ country, state }). */
+/** { buyerCountry, buyerRegion } from a billing location ({ country, state, postal } or a Stripe address). */
 export function billingLocationOf(billing) {
   const buyerCountry = cleanBuyerCountry(billing?.country);
-  const state = typeof billing?.state === "string" ? billing.state.trim().toUpperCase() : "";
-  return { buyerCountry, buyerRegion: regionOf(buyerCountry, state || null) };
+  return { buyerCountry, buyerRegion: regionOf(buyerCountry, buyerCountry ? billingStateOf({ ...billing, country: buyerCountry }) : null) };
 }

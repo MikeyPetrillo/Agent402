@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (272 scripts, one process each)
+# @step 1: Offline suites (275 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -121,6 +121,7 @@ t node scripts/test-credits.js
 t node scripts/test-credits-terms.js
 # Personal-use credits (off by default): offered in the US only, billed elsewhere refunded, the use kept on the key, Gemini models through Google Cloud only.
 t node scripts/test-credits-personal.js
+t node scripts/test-credits-promo.js
 # A refund retry racing its own refund.failed never records the older refund over a newer one; a success settles once.
 t node scripts/test-credits-refund-race.js
 # Claim-once on the file store: racing claims (two buyers, a refusal, a top-up, two processes sharing the directory) keep every index entry; one session mints one key.
@@ -260,6 +261,7 @@ t node scripts/test-refund-ledger.js
 t node scripts/test-refund-dormancy.js
 # Money records past retention (sales and resolved refunds 7 years, sanctions 10; dry run unless LEDGER_RETENTION=apply; owed and blocked refunds never removed - offline)
 t node scripts/test-ledger-retention.js
+t node scripts/test-purchase-record-retention.js
 # Every local money journal file is private: created 0600, an existing one made 0600, a link or FIFO at the path refused (target untouched), the compaction temp 0600; rows unchanged (offline)
 t node scripts/test-journal-file-mode.js
 # Every local state file is private: src/ writes a ledger, store, journal or book only through src/private-file.js (a raw fs write outside it and its exact list fails); the helper creates 0600, refuses a link, FIFO or another user's file, rewrites through a private temp; the outbound, MPP and sanctions stores through their modules (offline)
@@ -403,6 +405,8 @@ t node scripts/test-safe-regex.js
 t node scripts/test-regex-budget.js
 # Sales ledger unit tests (named sales, internal/external classification, revenue math — offline)
 t node scripts/test-sales-ledger.js
+# Our own credits keys and card emails are booked internal (an unlisted one stays outside); the operator backfill previews, marks only matching rows on confirm and is a no-op the second time; the route refuses without the token (offline)
+t node scripts/test-own-sales.js
 # x402 sales split into our own wallets and outside wallets per UTC day: provenance only, counts only, read-only on a seeded ledger, refused when the wallet lists cannot be read; the CLI refused under CI; operator-only route (offline)
 t node scripts/test-sales-by-payer-origin.js
 # One settlement, one sale: the writer does not write a second sale for a Solana signature, every counting reader reads a file with repeat rows as the file without them, the operator script's dry run changes nothing (offline)
@@ -537,7 +541,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (49 scripts, one process each)
+# @step 2: Offline suites (50 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -584,6 +588,8 @@ t node scripts/test-ci-key-exposure.js
 t node scripts/test-upstream-budgets.js
 # Per-caller call counts by UTC day for the on-chain data provider: labels, a deploy adds to the stored day, seven days of history
 t node scripts/test-upstream-call-days.js
+# Web answer usage record (figures only, kept across a restart) and its boot-time price floor (offline)
+t node scripts/test-answer-usage.js
 t node scripts/test-upstream-hard-caps.js
 # /api/gateway-status is public: verdicts only, never limits or balances
 t node scripts/test-gateway-status-privacy.js

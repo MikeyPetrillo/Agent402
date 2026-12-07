@@ -316,7 +316,7 @@ function creditsRow(L) {
       replayGuard: NA("A credits key is reusable by design; each call holds its own price."),
       refundOnChargedFailure: NA("A call that fails is not debited, so nothing is owed."),
       hangupForgiveness: hangupCell(L, "The hold is released when the abandoned answer ends."),
-      sanctionsScreening: screenCell(false, NO_PAYER_ADDRESS("a prepaid key bought by card"), "credits"),
+      sanctionsScreening: screenCell(false, "No payer address exists on this rail (a prepaid credits key), so this server runs no screen of its own; the payment processor screens the buyer at checkout.", "credits"),
       receipt: cell(false, "The answer carries X-Credits-Balance, the key's balance; there is no per-call receipt header.", "src/credits.js"),
       signedReceipt: L.receiptSigner && SIGNED_RAILS.includes("credits")
         ? cell(true, `${RECEIPT_HEADER}: a compact JWS (EdDSA, Ed25519) this server signs over the route, the request digest, the answer's digest, the amount debited, the key's id (never the key) and the debit's id, on a final 200 whose debit landed before the answer ended. ${STREAM_DELIVERY} Keys at ${RECEIPT_KEYS_PATH}.`, "src/credits.js")

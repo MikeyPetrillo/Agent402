@@ -1,5 +1,5 @@
 // Unclaimed refunds: when an owed debt is presumed abandoned, and the annual
-// report that lists it. No imports, and no state but the public word's
+// report that lists it. One leaf import (the paid share), and no state but the public word's
 // short memo (unclaimedReportWordShared): the refund ledger
 // (src/refund-ledger.js) reads dormancyStart for the operator's "remit"
 // action, and /__operator/refunds/dormant.json builds the report from the
@@ -36,6 +36,7 @@
 // A sanctions-blocked row is listed, labeled as blocked property that is never
 // remitted to the state (OFAC rules govern it), outside the state report's
 // totals, and never paid by refund-run.
+import { cashValueMicroOf } from "./credits-paid-share.js";
 
 export const DORMANCY_YEARS = 3;
 const ISO_DAY = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -279,7 +280,8 @@ const RETURNED_CAUSES = new Set(["refunded", "disputed", "fraud-warning"]);
  *  (ms, a cutoff's listedBy): a balance, nothing in flight, no activity since,
  *  not a key whose payment went back to the buyer. */
 export function creditDormantBy(rec, by) {
-  if (!rec || !(Number(rec.balanceMicro) > 0)) return false;
+  // Only a balance with a paid share is owed to anyone (src/credits-paid-share.js).
+  if (!rec || !(cashValueMicroOf(rec) > 0)) return false;
   if (rec.disabled && RETURNED_CAUSES.has(rec.disabledReason)) return false;
   const at = creditActivityAt(rec);
   return at > 0 && at <= by;
@@ -300,14 +302,18 @@ export function dormantCreditBalances(recs, cut, threshold) {
   let keys = 0, total = 0, undated = 0, returnedExcluded = 0;
   const listed = [];
   for (const rec of recs || []) {
-    const bal = Number(rec?.balanceMicro) || 0;
+    // The balance's cash value: credits loaded free under a promotion code
+    // are not owed to anyone and are never reported.
+    const bal = cashValueMicroOf(rec);
     if (!(bal > 0)) continue;
     if (rec.disabled && RETURNED_CAUSES.has(rec.disabledReason)) { returnedExcluded++; continue; }
     const at = creditActivityAt(rec);
     if (!at) { undated++; continue; }
     if (at > listedBy) continue;
     const usdBal = bal / 1e6;
-    const k = (typeof rec.emailKey === "string" && rec.emailKey) || (typeof rec.email === "string" && rec.email.trim().toLowerCase()) || `key:${keys}`;
+    // One owner per email: the email as given (kept on a record with a
+    // balance), else its keyed digest, else the older normalized form.
+    const k = (typeof rec.email === "string" && rec.email.trim().normalize("NFC").toLowerCase()) || (typeof rec.emailDigest === "string" && rec.emailDigest) || (typeof rec.emailKey === "string" && rec.emailKey) || `key:${keys}`;
     byOwner.set(k, usd((byOwner.get(k) || 0) + usdBal));
     keys++; total = usd(total + usdBal);
     listed.push({ keyId: typeof rec.keyId === "string" ? rec.keyId : null, balanceUsd: usd(usdBal), lastActivity: ISO_DAY(at), owner: k });

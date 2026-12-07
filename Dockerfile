@@ -166,7 +166,17 @@ EXPOSE 3000
 # that allocation burst is hundreds of scavenges. A bigger nursery is a few tens
 # of MB of RSS for a shorter, quieter boot; it is a launch flag, not a Railway
 # variable, so it cannot trigger the variable-write redeploy race.
-ENV NODE_OPTIONS="--max-semi-space-size=64"
+# Old generation ceiling 6 GB (V8's default here is 4 GB). The server's live
+# heap is 2.2-3.0 GB, and near its ceiling V8 sets the next collection's
+# trigger only halfway between the live size and the ceiling: under 1 GB of
+# room, so the index passes that build a new copy of their rows before
+# swapping it in (hourly discovery, the half-hourly MPP crawl) ran back-to-back
+# full collections, each marking a multi-gigabyte heap on this thread. That was
+# the run of 1.0-1.5 s event-loop stalls the serving-health check counted at
+# :25-:35 and :55-:59 each hour. 6 GB gives about twice the room at a few
+# hundred MB more peak heap; the container's memory limit is far above it
+# (scripts/test-heap-headroom.js).
+ENV NODE_OPTIONS="--max-semi-space-size=64 --max-old-space-size=6144"
 # glibc gives each thread that calls malloc at once its own arena, sized from
 # the host's core count, and freed arena pages are rarely returned to the OS.
 # Two arenas keep native allocations (libvips, zlib, the browser bridge) in a

@@ -12,7 +12,7 @@
 //   node scripts/keepalive-plan.js changed <file>
 //       Compares the live catalog with a snapshot: the routes whose fixed price
 //       changed, exempt kinds left out. Refuses (exit 3) over MAX_SPEND_USD or
-//       over MAX_ROUTES routes (default 25). Writes slugs= and max_price= to
+//       over MAX_ROUTES routes (default 100). Writes slugs= and max_price= to
 //       $GITHUB_OUTPUT.
 //   node scripts/keepalive-plan.js mcp
 //       The MCP tool listings pass (scripts/lib/mcp-listings.js): the

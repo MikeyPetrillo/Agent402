@@ -1,6 +1,8 @@
 # Agent402.Tools Wiki
 
-**Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls.** One server settles x402 across chains with facilitator fallbacks, MPP with Tempo and card, and proof of work for the pure-CPU tools. An x402 payment settles after a successful answer, a hang-up before the answer can be forgiven, a charged failure is booked and repaid against the chain record, and a crawled index of outside x402 sellers feeds a router that buys from the proven ones. 500+ ready tools sit on the same rails.
+Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP.
+
+**Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls.** One server settles x402 across chains with facilitator fallbacks, MPP with Tempo and card, and proof of work for the pure-CPU tools. An x402 payment settles after a successful answer, a hang-up before the answer can be forgiven, a charged failure is booked and repaid against the chain record, and a crawled index of outside x402 sellers feeds a router that buys from the proven ones. Some calls are paid before they run; a failed one can be retried free with the same payment, or is refunded. 500+ ready tools sit on the same rails.
 
 ![A paid call on Agent402: the request, the 402 with its price, the signature, the settlement, the answer and the signed receipt](https://raw.githubusercontent.com/MikeyPetrillo/Agent402/main/docs/media/agent402-call.gif)
 
@@ -39,7 +41,7 @@ It's also **the open x402 index**: a single integration gives a buyer three prim
 | [[MCP Connector]] | Hosted connector (dotted tools: `catalog.find`, `catalog.call`, `pdf.markdown`, …, payable in the call over x402 or MPP) + the `agent402-mcp` npm server (wallet or prepaid credits) |
 | [[Adapters]] | Drop-in tools for OpenAI / Anthropic / AI SDK / LangChain / LlamaIndex |
 | [[agent402-client]] | The buyer SDK: find a tool, call it, payment handled (proof-of-work, wallet, credits key or a Circle Gateway deposit) |
-| [[Amazon Bedrock AgentCore|AWS-Bedrock-AgentCore]] | Call Agent402 from an AgentCore-hosted agent through AgentCore Payments and the Gateway |
+| [[Amazon Bedrock AgentCore|AWS-Bedrock-AgentCore]] | Call Agent402 from an AgentCore-hosted agent through AgentCore Payments and the Gateway, from a wallet or on your AWS bill through AWS Marketplace |
 | [[Buying at Volume|Buying-at-Volume]] | Buying hundreds or thousands of calls: a price checked before paying, retries that never pay twice, a spend ceiling and the limits to plan around |
 | [[Circle Gateway (batched USDC)|Circle-Gateway]] | Pay from a Circle Gateway deposit: batched settlement, no gas per call |
 | [[Decide]] | Describe a job; get a call-ready plan over this catalog and outside x402 sellers, run it yourself or through Agent402 |

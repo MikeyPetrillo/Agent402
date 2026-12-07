@@ -1,12 +1,24 @@
 # Agent402 with Amazon Bedrock AgentCore
 
-Amazon Web Services, AWS and Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its affiliates. Agent402 is not affiliated with or endorsed by AWS.
+Amazon Web Services, AWS, AWS Marketplace and Amazon Bedrock AgentCore are trademarks of Amazon.com, Inc. or its affiliates. Agent402 is not affiliated with or endorsed by AWS.
 
 > **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 [Amazon Bedrock AgentCore Payments](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/payments.html) is a fully-managed orchestrator for **x402** - the same protocol [Agent402](https://agent402.tools) speaks natively. Because both speak x402, an AgentCore agent can call Agent402 tools with **no protocol bridging code**: AgentCore handles the wallet and the signing, Agent402 supplies the catalog and serves the 402 challenges.
 
 This page is a 5-minute recipe to wire the two together - buy side (let an AgentCore agent call Agent402 tools) and sell side (charge AgentCore agents that crawl *your* site, using `agent402-tollbooth`).
+
+<!-- aws-presence -->
+## Pay on your AWS bill: Agent402 in AWS Marketplace
+
+Agent402 tools are also sold in AWS Marketplace. An agent on Amazon Bedrock AgentCore pays per call in US dollars through AgentCore Payments with the AWS Billing connector, and the charges arrive on your AWS invoice: no wallet and no stablecoin.
+
+1. Subscribe to the [Agent402 listing in AWS Marketplace](https://aws.amazon.com/marketplace/pp/prodview-77f44jq2e4kki).
+2. In AgentCore Payments, give your agent a payment connection that uses the AWS Billing connector, and set the most its payment session may spend.
+3. Call a tool at `https://agent402.tools/aws/<tool>`: the first answer is a `402` with one x402 `exact` offer in US dollars, AgentCore Payments pays it, and the same request sent again gets the tool's JSON.
+
+The setup guide at [agent402.tools/aws/start](https://agent402.tools/aws/start) lists every tool sold there with its price, a first call, billing, and how a failed call is handled. The wallet path below works for every tool in the catalog.
+<!-- /aws-presence -->
 
 ## The live-proven path: AgentCore Payments plugin
 
