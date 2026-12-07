@@ -118,6 +118,23 @@ export interface SpendControls {
 export interface SpendCapStatus { capUsd: number; spentUsd: number; leftUsd: number; resetsAt: string; setting: string }
 /** A media answer written to a file. */
 export interface SavedMedia { savedTo: string; bytes: number; contentType: string }
+/** A cap's value and where it came from: "environment variable <name>" or "package default". */
+export interface CapReport { usd: number | "unlimited"; source: string; setting: string }
+export interface CapsReport {
+  maxPerCall: CapReport;
+  sessionBudget: CapReport;
+  /** Present while AGENT402_MAX_USD_PER_DAY is set. */
+  daily?: CapReport;
+  /** Present while AGENT402_MAX_USD_PER_MONTH is set. */
+  monthly?: CapReport;
+}
+/** The folder media answers are written to, and why it was chosen (null and mode "inline" when none). */
+export interface MediaFolderReport {
+  mode: "files" | "inline";
+  folder: string | null;
+  source?: "AGENT402_OUTPUT_DIR" | "downloads" | "temp" | "none";
+  reason: string;
+}
 export interface PaymentInfoResult {
   service: string;
   mode: "usdc" | "credits" | "proof-of-work";
@@ -125,6 +142,10 @@ export interface PaymentInfoResult {
   /** "AGENT_KEY", the stored key, or null without an EVM key. */
   walletKeySource: string | null;
   mediaOutput: string;
+  mediaFolder: MediaFolderReport;
+  /** This package's version. */
+  packageVersion: string;
+  caps: CapsReport;
   solanaWallet: string | null;
   network: string;
   networks?: unknown;

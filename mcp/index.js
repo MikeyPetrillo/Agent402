@@ -49,7 +49,7 @@ import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
 import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
-import { mediaInline, inlineImageMaxBytes, outputDirCandidates, writableOutputDir, saveMedia, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
+import { mediaInline, inlineImageMaxBytes, chooseOutputDir, saveMedia, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
 // through 2025-11-25 revisions it did under SDK v1, and the SDK lifts every
@@ -268,19 +268,31 @@ const VERSION = JSON.parse(readFileSync(new URL("./package.json", import.meta.ur
 // the per-call ceiling. A call a cap refuses names the setting to raise.
 const DEFAULT_MAX_PER_CALL_USD = 5;
 const DEFAULT_BUDGET_USD = Infinity;
+// Each cap keeps where its value came from (the environment variable, or the
+// package default), which server.describe and payment.info report.
 const capFromEnv = (name, def, { zeroIsOff = false } = {}) => {
-  if (!Object.prototype.hasOwnProperty.call(process.env, name)) return def;
+  const fromDefault = (why = "") => ({ usd: def, source: `package default${why}`, setting: name });
+  if (!Object.prototype.hasOwnProperty.call(process.env, name)) return fromDefault();
   const original = String(process.env[name]);
   const raw = original.trim().toLowerCase();
-  if (raw === "" && !zeroIsOff) return def;
-  if (raw === "off") return Infinity;
+  if (raw === "" && !zeroIsOff) return fromDefault(` (${name} is set but empty)`);
+  const fromEnv = (usd) => ({ usd, source: `environment variable ${name}`, setting: name });
+  if (raw === "off") return fromEnv(Infinity);
   const n = raw === "" ? NaN : Number(raw);
-  if (Number.isFinite(n) && n >= 0) return n === 0 && zeroIsOff ? Infinity : n;
+  if (Number.isFinite(n) && n >= 0) return fromEnv(n === 0 && zeroIsOff ? Infinity : n);
   console.error(`[agent402-mcp] ${name}=${original.length <= 16 ? JSON.stringify(original) : "(a long value, not shown)"} is not a USD amount${zeroIsOff ? ", 0" : ""} or "off"; keeping the default (${def === Infinity ? "no cap" : `$${def} per call`})`);
-  return def;
+  return fromDefault(` (${name} is set but is not a USD amount)`);
 };
-const MAX_PER_CALL = capFromEnv("AGENT402_MAX_PER_CALL", DEFAULT_MAX_PER_CALL_USD, { zeroIsOff: true });
-const BUDGET = capFromEnv("AGENT402_BUDGET", DEFAULT_BUDGET_USD);
+const MAX_PER_CALL_CAP = capFromEnv("AGENT402_MAX_PER_CALL", DEFAULT_MAX_PER_CALL_USD, { zeroIsOff: true });
+const BUDGET_CAP = capFromEnv("AGENT402_BUDGET", DEFAULT_BUDGET_USD);
+const MAX_PER_CALL = MAX_PER_CALL_CAP.usd;
+const BUDGET = BUDGET_CAP.usd;
+/** Each cap's value and where it came from, for server.describe and payment.info. */
+function capsReport() {
+  const one = (c) => ({ usd: c.usd === Infinity ? "unlimited" : c.usd, source: c.source, setting: c.setting });
+  const ledgerCap = (usd, setting) => (Number.isFinite(usd) ? { [setting === "AGENT402_MAX_USD_PER_DAY" ? "daily" : "monthly"]: { usd, source: `environment variable ${setting}`, setting } } : {});
+  return { maxPerCall: one(MAX_PER_CALL_CAP), sessionBudget: one(BUDGET_CAP), ...ledgerCap(LEDGER.dayCap, "AGENT402_MAX_USD_PER_DAY"), ...ledgerCap(LEDGER.monthCap, "AGENT402_MAX_USD_PER_MONTH") };
+}
 let spentUsd = 0;
 // Daily and monthly caps that hold across restarts (./spend-ledger.js): what
 // this process confirms as spent is also written to the ledger file while
@@ -705,7 +717,33 @@ async function estimateCalls(calls) {
   return { totalUsd, calls: rows, withinBudget: left === null || totalUsd <= left, note: "Nothing was run or paid. A chain with a settlement premium adds it to each call paid there." };
 }
 
+/** The fields `tool`'s inputSchema lists as required that `args` does not
+ *  carry: absent or undefined, or null on a GET (which sends no null). Only the
+ *  schema's own `required` list is read, so no call the service would serve is
+ *  refused here. */
+function missingRequired(tool, args) {
+  const required = Array.isArray(tool?.inputSchema?.required) ? tool.inputSchema.required : [];
+  const a = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+  return required.filter((k) => typeof k === "string"
+    && (!Object.prototype.hasOwnProperty.call(a, k) || a[k] === undefined || (a[k] === null && tool.method === "GET")));
+}
+/** The tool result for a call missing a required field: nothing was sent. */
+function missingFieldsResult(tool, missing) {
+  const names = missing.map((k) => `"${k}"`);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  return {
+    content: [{ type: "text", text: `Refused without paying: "${tool.slug}" requires ${list}, missing from this call. Nothing was sent, signed, charged or held. Add ${missing.length > 1 ? "them" : "it"} and call again (catalog.find shows each tool's inputSchema).` }],
+    isError: true,
+  };
+}
+
 async function sendCall(tool, args = {}, { onProgress = null } = {}) {
+  // A call missing a field the tool requires is answered here, before any
+  // payment is signed, a credits key is sent or proof of work is solved: the
+  // service would answer it 400, and a payment sent with it stays held
+  // against the session budget until it expires.
+  const missing = missingRequired(tool, args);
+  if (missing.length) return missingFieldsResult(tool, missing);
   const { url, init } = requestOf(tool, args);
   // A slow route runs as a job (./async-job.js): the paid call asks for one,
   // and the job link is polled (free) until the answer is ready.
@@ -914,8 +952,16 @@ function firstCallGrant(res, url) {
 const MEDIA_INLINE = mediaInline();
 // An image this small is also returned inline, so the model sees it.
 const INLINE_IMAGE_MAX = inlineImageMaxBytes();
-let mediaDir;
-function mediaFolder() { mediaDir ??= writableOutputDir(outputDirCandidates()); return mediaDir; }
+let mediaChoice;
+/** The folder chosen once, with why (./media-output.js chooseOutputDir). */
+function mediaChoiceNow() { mediaChoice ??= chooseOutputDir(); return mediaChoice; }
+function mediaFolder() { return mediaChoiceNow().dir; }
+/** Where media answers go, for server.describe and payment.info. */
+function mediaOutputReport() {
+  if (MEDIA_INLINE) return { mode: "inline", folder: null, reason: "AGENT402_MEDIA_INLINE is on, so media is returned inline" };
+  const c = mediaChoiceNow();
+  return { mode: c.dir ? "files" : "inline", folder: c.dir, source: c.source, reason: c.reason };
+}
 /** Save `buf` for `tool`, or null when inline is asked for or no folder can be written. */
 function trySave(tool, buf, { field = "", contentType } = {}) {
   if (MEDIA_INLINE) return null;
@@ -1451,6 +1497,9 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         wallet: address,
         walletKeySource: AGENT_KEY ? (STORED_KEY ? "stored key (npx agent402-mcp setup)" : "AGENT_KEY") : null,
         mediaOutput: MEDIA_INLINE ? "inline (AGENT402_MEDIA_INLINE)" : "files in AGENT402_OUTPUT_DIR (default ~/Downloads/agent402, else the OS temp folder)",
+        mediaFolder: mediaOutputReport(),
+        packageVersion: AGENT402_MCP_VERSION,
+        caps: capsReport(),
         solanaWallet: solanaAddress,
         network: pricingInfo?.payment?.network ?? "base",
         networks: pricingInfo?.payment?.networks ?? undefined,
@@ -1494,7 +1543,10 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       return mcpJsonResult({
         service: BASE,
         connector: "stdio npm package (agent402-mcp)",
+        packageVersion: AGENT402_MCP_VERSION,
         maintainer: "Havok Holdings LLC",
+        caps: capsReport(),
+        mediaFolder: mediaOutputReport(),
         positioning: `Your AI can read about the world. Agent402 lets it act on it: open a live page, pull today's rates and market data, decode a barcode, or make an image or a voice clip, one call at a time. Live data comes straight from its source, with the time it was read. Pay per call by card, or from a wallet over x402 and MPP. Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. 500+ ready tools on the same rails. It is the applied layer of Agentic Finance: software agents that pay and get paid on their own, per request, over x402 or MPP (Machine Payments Protocol) - both answered on the same 402. ${BASE}/agentic-finance, ${BASE}/glossary.`,
         startHere: {
           firstJob: "Call a flagship tool directly (pdf.markdown, macro.series, weather.current, browser.render), or catalog.find with your task and catalog.call to run any catalog tool by slug.",

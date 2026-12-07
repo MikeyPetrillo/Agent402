@@ -105,6 +105,25 @@ export function writableOutputDir(candidates) {
   return null;
 }
 
+/**
+ * The folder media answers are written to, and why it was chosen: the same
+ * order as outputDirCandidates and writableOutputDir. `source` is
+ * "AGENT402_OUTPUT_DIR", "downloads", "temp" or "none" (no folder could be
+ * written, so media is returned inline); `reason` says it in words.
+ */
+export function chooseOutputDir({ env = process.env, home = homedir(), tmp = tmpdir() } = {}) {
+  const own = String(env[OUTPUT_DIR_ENV] || "").trim();
+  const downloads = join(home, "Downloads");
+  const temp = join(tmp, "agent402");
+  const first = own ? { dir: resolve(own), source: OUTPUT_DIR_ENV, reason: `${OUTPUT_DIR_ENV} is set` }
+    : existsSync(downloads) ? { dir: join(downloads, "agent402"), source: "downloads", reason: `the Downloads folder (${downloads}) exists` }
+    : null;
+  if (first && writableOutputDir([first.dir])) return first;
+  const why = first ? `${first.dir} could not be written` : `no Downloads folder was found at ${downloads}`;
+  if (writableOutputDir([temp])) return { dir: temp, source: "temp", reason: `the OS temp folder, because ${why}` };
+  return { dir: null, source: "none", reason: `no folder could be written (${why}, and ${temp} could not be written either), so media is returned inline` };
+}
+
 const part = (s, max) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, max);
 
 /** A file name made only from [a-z0-9-.], at most 100 characters. */

@@ -432,6 +432,122 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
   console.log("signing guard ✓ (split amount fields not priced; a payload that signs more than its accept is not sent)");
 }
 
+// 0d2) A call missing a field the tool's inputSchema requires is answered
+// before any payment: nothing signed, no credits key sent, no proof of work
+// solved, nothing held. A complete call still pays (the control), on each of
+// the three payment paths. server.describe and payment.info name the package
+// version, each cap's value and source, and the media folder with its reason;
+// an image answer saved to a file keeps servedBy and failover in its text.
+{
+  const { createServer } = await import("node:http");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  const CREDITS = `a402_${"r".repeat(40)}`;
+  const hits = { route: [], sigs: 0, bearer: 0, pow: 0 };
+  // A PNG-headed body long enough (over 8 KB as base64) to be written to a file.
+  const IMG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(9000, 7)]).toString("base64");
+  const stub = createServer((req, res) => {
+    req.resume();
+    const u = new URL(req.url, "http://stub");
+    const send = (status, body, headers = {}) => { res.writeHead(status, { "content-type": "application/json", ...headers }); res.end(JSON.stringify(body)); };
+    if (u.pathname === "/api/pricing") return send(200, { endpoints: [
+      { slug: "addr-probe", method: "GET", path: "/api/addr-probe", price: "$0.001", description: "probe", category: "util", computePayable: true },
+      { slug: "weather-current", method: "GET", path: "/api/weather-current", price: "$0.001", description: "weather", category: "util", computePayable: true },
+      { slug: "img-probe", method: "POST", path: "/v1/img-probe", price: "$0.001", description: "image", category: "llm", computePayable: false },
+    ] });
+    if (u.pathname === "/openapi.json") return send(200, { paths: {
+      "/api/addr-probe": { get: { parameters: [{ name: "address", in: "query", required: true, schema: { type: "string" } }, { name: "chain", in: "query", schema: { type: "string" } }] } },
+      "/api/weather-current": { get: { parameters: [{ name: "lat", in: "query", required: true, schema: { type: "number" } }, { name: "lon", in: "query", required: true, schema: { type: "number" } }] } },
+      "/v1/img-probe": { post: { requestBody: { content: { "application/json": { schema: { type: "object", properties: { prompt: { type: "string" } }, required: ["prompt"] } } } } } },
+    } });
+    if (u.pathname === "/api/skill-packs.json") return send(200, { packs: [] });
+    if (u.pathname === "/api/pow/challenge") { hits.pow++; return send(200, { challenge: "c", difficulty: 0, token: "t" }); }
+    hits.route.push(u.pathname);
+    const answer = u.pathname === "/v1/img-probe"
+      ? { created: 1, model: "m/second", servedBy: "m/second", failover: true, data: [{ b64_json: IMG, media_type: "image/png" }] }
+      : { ok: true, path: u.pathname };
+    if (req.headers["x-pow-solution"]) return send(200, answer);
+    if (req.headers.authorization === `Bearer ${CREDITS}`) { hits.bearer++; return send(200, answer); }
+    if (req.headers["payment-signature"] || req.headers["x-payment"]) { hits.sigs++; return send(200, answer); }
+    const doc = { x402Version: 2, resource: { url: `http://127.0.0.1${u.pathname}` }, accepts: [{ scheme: "exact", network: "eip155:8453", asset: BASE_USDC, amount: "1000", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] };
+    return send(402, {}, { "PAYMENT-REQUIRED": Buffer.from(JSON.stringify(doc)).toString("base64") });
+  });
+  await new Promise((r) => stub.listen(0, "127.0.0.1", r));
+  const outDir = mkdtempSync(join(tmpdir(), "agent402-mcp-req-out-"));
+  const base = { ...process.env, AGENT402_URL: `http://127.0.0.1:${stub.address().port}`, AGENT402_OUTPUT_DIR: outDir };
+  for (const k of ["AGENT_KEY", "SOLANA_AGENT_KEY", "AGENT402_CREDITS_KEY", "AGENT402_BUDGET", "AGENT402_MAX_PER_CALL", "AGENT402_NETWORKS", "AGENT402_TOOLS", "AGENT402_MEDIA_INLINE"]) delete base[k];
+  const modes = [
+    ["wallet", { AGENT_KEY: "0x" + "44".repeat(32), AGENT402_MAX_PER_CALL: "0.01" }, () => hits.sigs],
+    ["credits", { AGENT402_CREDITS_KEY: CREDITS }, () => hits.bearer],
+    ["proof-of-work", {}, () => hits.pow],
+  ];
+  const check = (c, m) => { if (!c) fail(m); console.log(`${m} ✓`); };
+  const version = JSON.parse((await import("node:fs")).readFileSync(join(ROOT, "mcp", "package.json"), "utf8")).version;
+  try {
+    for (const [mode, env, paid] of modes) {
+      const c = new Client({ name: "agent402-mcp-required-test", version: "0.0.0" });
+      await c.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "mcp", "index.js")], env: { ...base, ...env }, stderr: "ignore" }));
+      try {
+        hits.route.length = 0; const before = paid(); const powBefore = hits.pow;
+        const empty = await c.callTool({ name: "catalog.call", arguments: { slug: "addr-probe", params: {} } });
+        check(empty.isError && /Refused without paying: "addr-probe" requires "address", missing from this call/.test(text(empty)) && /Nothing was sent, signed, charged or held/.test(text(empty)) && !/"chain"/.test(text(empty)), `${mode}: catalog.call missing a required field is refused naming it (${text(empty).slice(0, 160)})`);
+        const flag = await c.callTool({ name: "weather.current", arguments: {} });
+        check(flag.isError && /requires "lat" and "lon"/.test(text(flag)), `${mode}: a flagship tool missing its required fields names both (${text(flag).slice(0, 160)})`);
+        const nullGet = await c.callTool({ name: "catalog.call", arguments: { slug: "addr-probe", params: { address: null } } });
+        check(nullGet.isError && /requires "address"/.test(text(nullGet)), `${mode}: a null on a GET (never sent) counts as missing`);
+        check(hits.route.length === 0 && paid() === before && hits.pow === powBefore, `${mode}: nothing reached the route, nothing was paid or solved (${JSON.stringify(hits)})`);
+        if (mode === "wallet") {
+          const info = JSON.parse(text(await c.callTool({ name: "payment.info", arguments: {} })));
+          check(info.spendControls?.heldThisSessionUsd === 0 && info.spendControls?.spentThisSessionUsd === 0, `wallet: a refused call holds nothing against the session budget (${JSON.stringify(info.spendControls)})`);
+          check(info.packageVersion === version && info.caps?.maxPerCall?.usd === 0.01 && info.caps.maxPerCall.source === "environment variable AGENT402_MAX_PER_CALL" && info.caps.sessionBudget?.usd === "unlimited" && info.caps.sessionBudget.source === "package default", `payment.info names the package version and each cap's value and source (${JSON.stringify(info.caps)})`);
+          check(info.mediaFolder?.mode === "files" && info.mediaFolder.folder === outDir && info.mediaFolder.source === "AGENT402_OUTPUT_DIR" && /AGENT402_OUTPUT_DIR is set/.test(info.mediaFolder.reason), `payment.info names the media folder chosen and why (${JSON.stringify(info.mediaFolder)})`);
+          const d = JSON.parse(text(await c.callTool({ name: "server.describe", arguments: {} })));
+          check(d.packageVersion === version && JSON.stringify(d.caps) === JSON.stringify(info.caps) && JSON.stringify(d.mediaFolder) === JSON.stringify(info.mediaFolder), "server.describe names the same version, caps and media folder");
+        }
+        // Controls: a complete call pays, on this path; so does the form with the inputs beside the slug.
+        const full = await c.callTool({ name: "catalog.call", arguments: { slug: "addr-probe", params: { address: "0xabc" } } });
+        check(!full.isError && /"ok":\s*true/.test(text(full)) && paid() === before + 1 && hits.route.length >= 1, `${mode}: control: a complete call is sent and paid (${text(full).slice(0, 120)})`);
+        const beside = await c.callTool({ name: "catalog.call", arguments: { slug: "addr-probe", address: "0xabc" } });
+        check(!beside.isError && paid() === before + 2, `${mode}: control: inputs beside the slug count as present`);
+        const fl = await c.callTool({ name: "weather.current", arguments: { lat: 1, lon: 2 } });
+        check(!fl.isError && paid() === before + 3, `${mode}: control: a complete flagship call is paid`);
+        if (mode !== "proof-of-work") {
+          const img = await c.callTool({ name: "catalog.call", arguments: { slug: "img-probe", params: { prompt: "a fox" } } });
+          const first = JSON.parse(img.content.find((b) => b.type === "text").text);
+          check(!img.isError && first.servedBy === "m/second" && first.failover === true && typeof first.data?.[0]?.b64_json?.savedTo === "string" && img.structuredContent?.result?.servedBy === "m/second", `${mode}: an image answer saved to a file keeps servedBy and failover in the text the agent sees (${JSON.stringify(first).slice(0, 200)})`);
+        }
+      } finally { await c.close().catch(() => {}); }
+    }
+  } finally {
+    stub.close();
+    rmSync(outDir, { recursive: true, force: true });
+  }
+}
+// The media folder choice and its reason (./media-output.js chooseOutputDir).
+{
+  const { chooseOutputDir } = await import("./media-output.js");
+  const { mkdtempSync, mkdirSync, chmodSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const check = (c, m) => { if (!c) fail(m); console.log(`${m} ✓`); };
+  const root = mkdtempSync(join(tmpdir(), "agent402-mcp-choose-"));
+  try {
+    const tmp = join(root, "tmp"); mkdirSync(tmp);
+    const bare = join(root, "bare"); mkdirSync(bare);
+    let c = chooseOutputDir({ env: {}, home: bare, tmp });
+    check(c.dir === join(tmp, "agent402") && c.source === "temp" && /no Downloads folder was found/.test(c.reason), `no Downloads folder: the temp folder, saying why (${c.reason})`);
+    const home = join(root, "home"); mkdirSync(join(home, "Downloads"), { recursive: true });
+    c = chooseOutputDir({ env: {}, home, tmp });
+    check(c.dir === join(home, "Downloads", "agent402") && c.source === "downloads" && /Downloads folder .* exists/.test(c.reason), `a Downloads folder: ~/Downloads/agent402 (${c.reason})`);
+    const locked = join(root, "locked"); mkdirSync(join(locked, "Downloads"), { recursive: true }); chmodSync(join(locked, "Downloads"), 0o500);
+    c = chooseOutputDir({ env: {}, home: locked, tmp });
+    if (process.getuid?.() !== 0) check(c.source === "temp" && /could not be written/.test(c.reason), `an unwritable Downloads folder: the temp folder, saying why (${c.reason})`);
+    chmodSync(join(locked, "Downloads"), 0o700);
+    c = chooseOutputDir({ env: { AGENT402_OUTPUT_DIR: join(root, "own") }, home, tmp });
+    check(c.dir === join(root, "own") && c.source === "AGENT402_OUTPUT_DIR", "AGENT402_OUTPUT_DIR wins, named as the reason");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
 // 0e) No configured secret ever leaves the process in text. Recognizable fake
 // keys (malformed, so parsers fail on them, and valid, so a seller echo is
 // the only way in) are set, and every output channel is read: each tool
