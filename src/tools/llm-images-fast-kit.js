@@ -1156,9 +1156,8 @@ const imageInputSchema = {
 // The judge preview's 300x300 PNG (a red square on white): small enough to ride
 // in the 402's discovery block, and above the provider's 256 px minimum.
 const EDIT_EXAMPLE_IMAGE = `data:image/png;base64,${examplePngBase64()}`;
-// `usage` is passed through only when the provider sends it; the edit route's
-// example leaves it out, so its 402 keeps the whole sample with servedBy and
-// failover inside the challenge's byte budget (src/payments.js fitChallenge).
+// `usage` is passed through only when the provider sends it; `{ usage: false }`
+// leaves it out of an example whose 402 needs the room (src/payments.js fitChallenge).
 const imageOutputExample = (model, { usage = true } = {}) => ({ created: 1750000000, model, servedBy: model, failover: false, data: [{ b64_json: "/9j/4AAQ…", media_type: "image/jpeg" }], ...(usage ? { usage: { prompt_tokens: 11, completion_tokens: 4096, total_tokens: 4107 } } : {}) });
 
 // The two video routes' length and sound inputs, price and quote, one copy.
@@ -1224,7 +1223,7 @@ export const IMAGES_FAST_TOOLS = [
     category: "llm",
     price: "$0.020",
     description:
-      `Edit an image with a prompt (model-backed) over x402 - OpenAI images.edit wire (reference images and a prompt in, inline base64 out) at $0.02 per picture. Send one to ${IMAGE_EDIT_MAX_REFS} PNG or JPEG reference images (${IMAGE_EDIT_MIN_SIDE} px a side or more, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each) as https URLs, base64 or data: URLs in JSON, or one as a multipart "image" file. Send each picture at its original size, or its https URL: a shrunken copy comes back soft. The output is one JPEG of about one megapixel that follows the first reference's aspect ratio. Served by FLUX 3 Image Klein in about 10 seconds. No mask: describe the change in the prompt. n locked to 1; a failed generation is not charged on x402. ${SETTLE_FIRST_SENTENCE} Point any OpenAI SDK's images.edit() at base_url https://agent402.tools/v1.`,
+      `Edit an image with a prompt (model-backed) over x402 - OpenAI images.edit wire (reference images and a prompt in, inline base64 out) at $0.02 per picture. Send one to ${IMAGE_EDIT_MAX_REFS} PNG or JPEG reference images (${IMAGE_EDIT_MIN_SIDE} px a side or more, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each) as https URLs, base64 or data: URLs in JSON, or one as a multipart "image" file. Send each picture at its original size, or its https URL: a shrunken copy comes back soft. The output is one JPEG of about one megapixel that follows the first reference's aspect ratio. Served by FLUX 3 Image Klein in about 10 seconds; the answer names it in servedBy. No mask: describe the change in the prompt. n locked to 1; a failed generation is not charged on x402. ${SETTLE_FIRST_SENTENCE} Point any OpenAI SDK's images.edit() at base_url https://agent402.tools/v1.`,
     tags: ["image-edit", "edit-image", "images", "image-to-image", "inpainting", "retouch", "photo-edit", "flux", "klein", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",

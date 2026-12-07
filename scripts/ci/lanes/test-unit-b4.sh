@@ -308,7 +308,7 @@ t node scripts/test-public-issue-figures.js
 t node scripts/test-public-log-figures.js
 # Dev-branch sync moves the branch only when merging it would change nothing on main (throwaway git repos - offline)
 t node scripts/test-sync-dev-branch.js
-# merge-on-green.sh merges only on a clean Tripwire block posted by a member for the exact SHA it merges (stubbed gh - offline)
+# merge-on-green.sh merges only on a clean Tripwire block posted by the owner, a member or a collaborator for the exact SHA it merges (stubbed gh - offline)
 t node scripts/test-tripwire-verdict.js
 # Free tier is an allowlist: a tool on no list is wallet-only by default (offline)
 t node scripts/test-free-tier-allowlist.js
