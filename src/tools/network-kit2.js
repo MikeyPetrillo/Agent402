@@ -646,7 +646,15 @@ export const CYMRU_PUBLIC_SERVER_MS = 600;
 // How long one public server's own lookup waits for its answer (the resolver
 // timeout; the caller's deadline ends it sooner).
 export const CYMRU_PUBLIC_ANSWER_MS = 2_000;
-const CYMRU_DEFAULT_LOOKUPS = Object.freeze({ primary: hostResolveTxt, fallback: publicResolveTxt, ownerMs: ASN_OWNER_LOOKUP_MS, hedgeMs: CYMRU_HEDGE_MS });
+// The origin lookup (the first query) has a deadline too: once its public
+// fallback starts (at once when the host resolver fails, else at
+// CYMRU_HEDGE_MS), the whole lookup gets this long to answer, whatever the
+// host resolver is still doing. A host resolver that fails at once and public
+// servers that never answer end in a 502 after this long, never later; a
+// hung host resolver ends at CYMRU_HEDGE_MS plus this. Long enough for a
+// public server that answers in about 1.5 s, and for the second one asked.
+export const ASN_ORIGIN_FALLBACK_MS = 2_200;
+const CYMRU_DEFAULT_LOOKUPS = Object.freeze({ primary: hostResolveTxt, fallback: publicResolveTxt, ownerMs: ASN_OWNER_LOOKUP_MS, hedgeMs: CYMRU_HEDGE_MS, originFallbackMs: ASN_ORIGIN_FALLBACK_MS });
 let cymruLookups = CYMRU_DEFAULT_LOOKUPS;
 export function setCymruLookups(next) { cymruLookups = next ? { ...CYMRU_DEFAULT_LOOKUPS, ...next } : CYMRU_DEFAULT_LOOKUPS; }
 export const CYMRU_FALLBACK = CYMRU_FALLBACK_SERVERS;
@@ -654,15 +662,18 @@ export const CYMRU_FALLBACK = CYMRU_FALLBACK_SERVERS;
  *  resolvers (see above). Resolves with the first answer; rejects with the
  *  first authoritative "no such name", or, when both sides fail, with the
  *  fallback's error. `signal` cancels both lookups. `onAnswer` is told which
- *  side answered ("primary" or "fallback"). */
-export function cymruTxt(name, { primary = cymruLookups.primary, fallback = cymruLookups.fallback, hedgeMs = cymruLookups.hedgeMs, signal, onAnswer } = {}) {
+ *  side answered ("primary" or "fallback"). `fallbackMs`, when set, is a
+ *  deadline that starts with the fallback: past it the lookup rejects with
+ *  ETIMEOUT and both lookups are canceled. */
+export function cymruTxt(name, { primary = cymruLookups.primary, fallback = cymruLookups.fallback, hedgeMs = cymruLookups.hedgeMs, fallbackMs, signal, onAnswer } = {}) {
   return new Promise((resolve, reject) => {
     const legs = [];
-    let done = false, hedge = null, primaryFailed = false, fallbackErr = null;
+    let done = false, hedge = null, deadline = null, primaryFailed = false, fallbackErr = null;
     const finish = (fn, v) => {
       if (done) return;
       done = true;
       clearTimeout(hedge);
+      clearTimeout(deadline);
       signal?.removeEventListener("abort", onAbort);
       for (const c of legs) c.abort();
       fn(v);
@@ -679,6 +690,9 @@ export function cymruTxt(name, { primary = cymruLookups.primary, fallback = cymr
     const startFallback = () => {
       clearTimeout(hedge);
       if (done || legs.length > 1) return;
+      if (Number.isFinite(fallbackMs) && fallbackMs >= 0) {
+        deadline = setTimeout(() => finish(reject, Object.assign(new Error(`queryTxt ETIMEOUT ${name}`), { code: "ETIMEOUT" })), fallbackMs);
+      }
       run(fallback, "fallback", (e) => {
         fallbackErr = e;
         // A resolver failure here waits for the host resolver, unless it failed too.
@@ -716,7 +730,7 @@ async function asnInfoHandler(body) {
   const originHost = `${reverseIpv4(ip)}.origin.asn.cymru.com`;
   let originTxt, originFrom = null;
   try {
-    const records = await cymruTxt(originHost, { onAnswer: (leg) => { originFrom = leg; } });
+    const records = await cymruTxt(originHost, { fallbackMs: cymruLookups.originFallbackMs, onAnswer: (leg) => { originFrom = leg; } });
     originTxt = (records[0] || []).join("");
   } catch (err) {
     if (err.code === "ENOTFOUND" || err.code === "ENODATA") {
