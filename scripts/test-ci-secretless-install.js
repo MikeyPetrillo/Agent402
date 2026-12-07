@@ -223,6 +223,51 @@ for (const file of ["spend.yml", "algorand-rail-canary.yml"]) {
   ok(iRun >= 0 && tokenSteps.length >= 1 && tokenSteps.length <= 2 && tokenSteps.every((i) => i > iRun && issueStep(steps[i])) && tokenSteps.some((i) => /gh issue/.test(String(steps[i].run || ""))), `corpus-nightly.yml: the workflow token is on the issue steps alone, after the corpus run (steps ${tokenSteps.join(", ")})`);
 }
 
+// A checkout leaves the workflow token in .git/config unless it is told not
+// to, where every later step (an install's lifecycle scripts, an apt or
+// browser install, the suite itself) can read it. So a job whose token can
+// write anything (issues, contents, pull requests, actions, ...; a job with no
+// permissions block gets the repository default, read as write here) checks
+// out with persist-credentials: false. id-token is not a scope of the token
+// that checkout persists, so it does not count. A job that really runs a git
+// command needing the token after its checkout goes on the list below with
+// its reason. None does today: wiki.yml clones the public wiki anonymously
+// and sets its own scoped header for the one push.
+const NEEDS_GIT_CREDENTIALS = new Map([
+  // ["file.yml#job", "the git command after checkout that needs the token"],
+]);
+function persistedTokenJobs(wf, file) {
+  const out = [];
+  for (const [jn, job] of Object.entries(wf?.jobs || {})) {
+    const p = job.permissions ?? wf.permissions;
+    const writes = p === undefined ? ["(repository default)"]
+      : typeof p === "string" ? (/write/.test(p) ? [p] : [])
+      : Object.entries(p || {}).filter(([k, v]) => v === "write" && k !== "id-token").map(([k]) => k);
+    if (!writes.length) continue;
+    const persisted = (job.steps || []).filter((st) => /^actions\/checkout@/.test(String(st.uses || "")) && st.with?.["persist-credentials"] !== false);
+    if (persisted.length) out.push({ key: `${file}#${jn}`, writes });
+  }
+  return out;
+}
+{
+  const { readdirSync } = await import("node:fs");
+  const dir = new URL("../.github/workflows/", import.meta.url);
+  const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
+  const found = files.flatMap((f) => persistedTokenJobs(load(readFileSync(new URL(f, dir), "utf8")), f));
+  const bad = found.filter((j) => !NEEDS_GIT_CREDENTIALS.has(j.key));
+  ok(bad.length === 0, `every job whose token can write checks out with persist-credentials: false (${bad.map((j) => `${j.key} [${j.writes.join(",")}]`).join("; ") || "none"})`);
+  const stale = [...NEEDS_GIT_CREDENTIALS.keys()].filter((k) => !found.some((j) => j.key === k));
+  ok(stale.length === 0, `every git-credentials exception still names a write-scoped job that persists its token (${stale.join(", ") || "none stale"})`);
+  // Controls: the scan finds a persisted token in each shape, and passes the safe ones.
+  const co = (w) => ({ uses: "actions/checkout@abc", ...(w ? { with: w } : {}) });
+  const wfOf = (permissions, jobPerms, step) => ({ ...(permissions ? { permissions } : {}), jobs: { j: { ...(jobPerms ? { permissions: jobPerms } : {}), steps: [step] } } });
+  ok(persistedTokenJobs(wfOf({ contents: "read", issues: "write" }, null, co()), "x").length === 1, "control: issues: write at workflow scope with a plain checkout is found");
+  ok(persistedTokenJobs(wfOf({ contents: "read" }, { "pull-requests": "write" }, co({ "fetch-depth": 0 })), "x").length === 1, "control: a job-scope write with a checkout that sets other inputs is found");
+  ok(persistedTokenJobs(wfOf(null, null, co()), "x").length === 1 && persistedTokenJobs(wfOf("write-all", null, co()), "x").length === 1, "control: no permissions block and write-all are found");
+  ok(persistedTokenJobs(wfOf({ contents: "read", issues: "write" }, null, co({ "persist-credentials": false })), "x").length === 0, "control: persist-credentials: false passes");
+  ok(persistedTokenJobs(wfOf({ contents: "read", "id-token": "write" }, null, co()), "x").length === 0 && persistedTokenJobs(wfOf({ contents: "read", issues: "write" }, { contents: "read" }, co()), "x").length === 0, "control: read-only tokens (id-token aside, or a job narrowing the workflow's) pass");
+}
+
 // The other direction: a suite that needs the private cost table
 // (scripts/lib/require-upstream-costs.js) fails under CI without it, so every
 // deploy.yml step that runs one must hand it the table: the secret, or a

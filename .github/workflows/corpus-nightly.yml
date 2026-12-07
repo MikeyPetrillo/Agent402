@@ -34,9 +34,13 @@ jobs:
     timeout-minutes: 40
     # The workflow token (issues: write) is on the two issue steps alone, never
     # at job scope: the installs below run outside code (npm ci, apt, the
-    # Chromium install), and none of them may read it.
+    # Chromium install), and none of them may read it. The checkout does not
+    # persist it in .git/config either (persist-credentials: false), where
+    # every later step could read it (scripts/test-ci-secretless-install.js).
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
