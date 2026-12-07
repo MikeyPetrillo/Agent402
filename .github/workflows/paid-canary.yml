@@ -147,10 +147,9 @@ jobs:
     # Wallet/pow secrets are NOT at job scope (audit R-07): job-scope env is in
     # the environment of EVERY step, including the dependency install, where a
     # malicious package lifecycle script could read them. They are scoped to the
-    # buy step only. GH_TOKEN (github.token, issue management) and the
-    # non-secret TARGET_URL stay job-wide.
+    # buy step only. GH_TOKEN (github.token, issue management) is on the two
+    # issue steps alone; the non-secret TARGET_URL stays job-wide.
     env:
-      GH_TOKEN: ${{ github.token }}
       TARGET_URL: https://agent402.tools
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -324,6 +323,7 @@ jobs:
 
       - name: Alert on failure / clear on recovery
         env:
+          GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.canary.outputs.result }}
           RAILS: ${{ steps.canary.outputs.rails }}
         run: |

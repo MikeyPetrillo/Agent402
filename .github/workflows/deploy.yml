@@ -3614,7 +3614,8 @@ jobs:
       # Splitting a lane only pays until the next-slowest lane becomes the
       # floor: unit-a's 287s saving moved the bottleneck to unit-b, and this
       # moves it to `test`. Measure before splitting again.
-      - name: Gate agent402-facilitator (real signed Stellar testnet payments; boots its own servers on 4099-4101)
+      - name: Gate agent402-facilitator scope (did this push touch facilitator/**?)
+        id: facilitator-scope
         # Had ZERO CI coverage until 2026-08-15, unlike every other package in
         # this repo - found only after a real production incident (unbounded
         # /settle hang, then a broken Docker deploy shipped right past every
@@ -3633,11 +3634,9 @@ jobs:
         # A dev-branch push diffs the whole batch against main (main...SHA), not
         # the previous push: a push whose run a newer one cancelled would
         # otherwise hide a facilitator change from every later run (2026-11-01).
+        # The scope read is its own step: the workflow token reads the diff
+        # here and is never in the step that installs and runs the package.
         run: |
-          if [ -z "$TEST_PAYER_STELLAR_SECRET" ]; then
-            echo "TEST_PAYER_STELLAR_SECRET unset - skipping facilitator/test.js (see facilitator/README.md)"
-            exit 0
-          fi
           RUN_GATE=yes
           if [ -n "$DIFF_BASE" ] && ! echo "$DIFF_BASE" | grep -qE '^0+$'; then
             if CHANGED=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DIFF_BASE...$GITHUB_SHA" --paginate --jq '.files[].filename' 2>/dev/null); then
@@ -3653,17 +3652,29 @@ jobs:
           else
             echo "no diff base for this event - running the gate (fail-open)"
           fi
-          [ "$RUN_GATE" = "yes" ] || exit 0
-          cd facilitator
-          npm ci --ignore-scripts
-          node test.js
+          echo "run=$RUN_GATE" >> "$GITHUB_OUTPUT"
         env:
-          TEST_PAYER_STELLAR_SECRET: ${{ secrets.TEST_PAYER_STELLAR_SECRET }}
           GH_TOKEN: ${{ github.token }}
           # PR: its base. Push to main: the previous head. Push to any other
           # branch: main (the whole batch). Anything else (workflow_dispatch,
           # a main push with no before): empty, so the gate runs (fail-open).
           DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && (github.ref == 'refs/heads/main' && github.event.before || github.ref != 'refs/heads/main' && 'main')) || '' }}
+
+      - name: Gate agent402-facilitator (real signed Stellar testnet payments; boots its own servers on 4099-4101)
+        # Runs unless the scope step read a diff with no facilitator change
+        # (fail-open: a scope step that wrote nothing runs it).
+        run: |
+          if [ -z "$TEST_PAYER_STELLAR_SECRET" ]; then
+            echo "TEST_PAYER_STELLAR_SECRET unset - skipping facilitator/test.js (see facilitator/README.md)"
+            exit 0
+          fi
+          [ "$FACILITATOR_SCOPE" != "no" ] || exit 0
+          cd facilitator
+          npm ci --ignore-scripts
+          node test.js
+        env:
+          TEST_PAYER_STELLAR_SECRET: ${{ secrets.TEST_PAYER_STELLAR_SECRET }}
+          FACILITATOR_SCOPE: ${{ steps.facilitator-scope.outputs.run }}
 
       - name: Offline suites (7 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c 1

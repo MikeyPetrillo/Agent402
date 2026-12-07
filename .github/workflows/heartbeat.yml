@@ -48,8 +48,6 @@ jobs:
     # Raised for the freshness loop in the final step (4 x 12 min of extra
     # observations). Everything that can page has already run by then.
     timeout-minutes: 75
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -138,6 +136,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
+          GH_TOKEN: ${{ github.token }}
           PAYWALL_UNKNOWN: ${{ steps.probe.outputs.paywall_unknown }}
         run: |
           TITLE="Scheduled check needs review: paywall-read"
@@ -173,6 +172,8 @@ jobs:
       - name: Rail check (alarm on a configured rail that is not being offered)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           RAILS=$(curl -s --max-time 15 "$PROD/api/rails" || echo '{}')
           DEGRADED=$(echo "$RAILS" | jq -r '.degraded // empty' 2>/dev/null || echo "")
@@ -206,6 +207,8 @@ jobs:
       - name: Gateway credits check (alarm on low OpenRouter balance)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           BODY=$(curl -s --max-time 15 "$PROD/api/gateway-status" || echo '{}')
           STATUS=$(echo "$BODY" | jq -r '.status // "unknown"' 2>/dev/null || echo unknown)
@@ -267,6 +270,8 @@ jobs:
         id: bazaar_validate
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set +e
           OUT=$(TARGET_URL="$PROD" node scripts/bazaar-validate.js 2>&1); CODE=$?
@@ -300,6 +305,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
+          GH_TOKEN: ${{ github.token }}
           CODE: ${{ steps.bazaar_validate.outputs.code }}
           STREAK_FILE: .bazaar-validate-streak/state.json
         run: |
@@ -358,6 +364,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
+          GH_TOKEN: ${{ github.token }}
           ADVISORY_READ_TOKEN: ${{ secrets.ADVISORY_READ_TOKEN }}
           ADVISORY_TRIAGE_ACK: ${{ vars.ADVISORY_TRIAGE_ACK }}
           ADVISORY_TRIAGE_MAX_HOURS: ${{ vars.ADVISORY_TRIAGE_MAX_HOURS }}
@@ -561,6 +568,8 @@ jobs:
       - name: Upstream buyer wallet check (alarm on low x402 spending balance)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           STATUS=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.upstreamBuyer.status // "unknown"' 2>/dev/null || echo unknown)
           echo "upstream buyer wallet: $STATUS"
@@ -1170,6 +1179,8 @@ jobs:
       - name: Algorand upstream buyer wallet check (alarm on low AVM spending balance)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           STATUS=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.upstreamBuyerAvm.status // "unknown"' 2>/dev/null || echo unknown)
           echo "algorand upstream buyer wallet: $STATUS"
@@ -1191,6 +1202,8 @@ jobs:
       - name: Solana upstream buyer wallet check (alarm on low SVM spending balance)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           STATUS=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.upstreamBuyerSvm.status // "unknown"' 2>/dev/null || echo unknown)
           echo "solana upstream buyer wallet: $STATUS"
@@ -1216,6 +1229,8 @@ jobs:
       - name: EVM chains upstream buyer wallet check (alarm on low balance on an enabled chain)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           BODY=$(curl -s --max-time 15 "$PROD/api/gateway-status" || echo '{}')
           STATUS=$(echo "$BODY" | jq -r '.upstreamBuyerEvm.status // "unknown"' 2>/dev/null || echo unknown)
@@ -1255,6 +1270,8 @@ jobs:
       - name: Tempo upstream buyer wallet check (alarm on low MPP spending balance)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           STATUS=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.upstreamBuyerTempo.status // "unknown"' 2>/dev/null || echo unknown)
           echo "tempo upstream buyer wallet: $STATUS"
@@ -1282,6 +1299,8 @@ jobs:
       - name: State database check (alarm on a degraded Postgres)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           read_sdb() { curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.stateDb.status // "unknown"' 2>/dev/null || echo unknown; }
           STATUS=$(read_sdb)
@@ -1312,6 +1331,8 @@ jobs:
       - name: Offsite backup check (alarm on a held, failed, stale, unencrypted or unconfigured backup)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           read_bk() { curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.backup.status // "unknown"' 2>/dev/null || echo unknown; }
           WORD=$(read_bk)
@@ -1344,6 +1365,8 @@ jobs:
       - name: Stellar facilitator fee account check (alarm on low XLM)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           STATUS=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.stellarFacilitator.status // "unknown"' 2>/dev/null || echo unknown)
           echo "stellar facilitator fee account: $STATUS"
@@ -1367,6 +1390,8 @@ jobs:
       - name: Sanctions list check (alarm on stale or unloaded)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           STATUS=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.sanctions.status // "unknown"' 2>/dev/null || echo unknown)
           echo "sanctions lists: $STATUS"
@@ -1394,6 +1419,8 @@ jobs:
       - name: Payment-party screen check (alarm on stale or missing)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           STATUS=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.sanctionsScreen.status // "absent"' 2>/dev/null || echo unknown)
           echo "payment-party screen: $STATUS"
@@ -1420,6 +1447,8 @@ jobs:
       - name: Subscription gas sponsor check (alarm on low PathUSD)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           STATUS=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.subscriptionFeePayer.status // "unknown"' 2>/dev/null || echo unknown)
           echo "subscription gas sponsor: $STATUS"
@@ -1441,6 +1470,8 @@ jobs:
       - name: Subscription gas sponsor ceiling check (alarm while reached)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.subscriptionFeePayer.ceiling // "unknown"' 2>/dev/null || echo unknown)
           echo "subscription gas sponsor ceiling: $WORD"
@@ -1465,6 +1496,8 @@ jobs:
       - name: Operator token guessing check (alarm when wrong-credential rate is elevated)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           STATUS=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.operatorAuth.status // "unknown"' 2>/dev/null || echo unknown)
           echo "operator auth: $STATUS"
@@ -1487,6 +1520,8 @@ jobs:
       - name: Tweet queue check (alarm when the server poster needs attention)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.tweetQueue.status // "unknown"' 2>/dev/null || echo unknown)
           echo "tweet queue: $WORD"
@@ -1516,6 +1551,8 @@ jobs:
       - name: Sanctions report check (alarm while a report is due)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.sanctionsReport.status // "unknown"' 2>/dev/null || echo unknown)
           echo "sanctions report: $WORD"
@@ -1546,6 +1583,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
+          GH_TOKEN: ${{ github.token }}
           OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.childSafetyReport.status // "unknown"' 2>/dev/null || echo unknown)
@@ -1579,6 +1617,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
+          GH_TOKEN: ${{ github.token }}
           OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.unclaimedReport.status // "unknown"' 2>/dev/null || echo unknown)
@@ -1608,6 +1647,8 @@ jobs:
       - name: Upstream caps check (alarm when a cap refused a call)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.upstreamCaps // "unknown"' 2>/dev/null || echo unknown)
           echo "upstream caps: $WORD"
@@ -1636,6 +1677,8 @@ jobs:
       - name: MPP sessions check (alarm when session channels need a look)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r 'if has("mppSessions") then (.mppSessions.status // "unknown") elif has("tweetQueue") then "off" else "unknown" end' 2>/dev/null || echo unknown)
           echo "mpp sessions: $WORD"
@@ -1662,6 +1705,8 @@ jobs:
       - name: Arc pending settlements check (alarm when one needs an operator)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.circlePending.status // "unknown"' 2>/dev/null || echo unknown)
           echo "circle pending: $WORD"
@@ -1690,6 +1735,8 @@ jobs:
       - name: Gateway pending settlements check (alarm when one needs an operator)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.gatewayPending.status // "unknown"' 2>/dev/null || echo unknown)
           echo "gateway pending: $WORD"
@@ -1717,6 +1764,8 @@ jobs:
       - name: Late settlements check (alarm when one needs an operator)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.lateSettlements.status // "unknown"' 2>/dev/null || echo unknown)
           echo "late settlements: $WORD"
@@ -1744,6 +1793,8 @@ jobs:
       - name: Live revenue read check (alarm when the snapshot is stale)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.revenueLive.status // "unknown"' 2>/dev/null || echo unknown)
           echo "revenue live: $WORD"
@@ -1769,6 +1820,8 @@ jobs:
       - name: Stock token swap reader check (alarm when the reader is stalled)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.stockTokenHistory.status // "unknown"' 2>/dev/null || echo unknown)
           case "$WORD" in off|ok|behind|stalled|unknown) ;; *) WORD=unknown ;; esac
@@ -1798,6 +1851,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
+          GH_TOKEN: ${{ github.token }}
           OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           GW=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" || echo '{}')
@@ -1841,6 +1895,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
+          GH_TOKEN: ${{ github.token }}
           OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           GW=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" || echo '{}')
@@ -1871,6 +1926,8 @@ jobs:
       - name: CDN origin secret check (alarm when edge traffic reaches the origin unauthenticated)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           GW=$(curl -s --max-time 15 "$PROD/api/gateway-status" || echo '{}')
           WORD=$(printf '%s' "$GW" | jq -r '.cdnOrigin.status // "unknown"' 2>/dev/null || echo unknown)
@@ -1904,6 +1961,8 @@ jobs:
       - name: Outbound destinations check (alarm on a burst of first-time recipients)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           read_od() { curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.outboundDestinations.status // "unknown"' 2>/dev/null || echo unknown; }
           WORD=$(read_od)
@@ -1942,6 +2001,8 @@ jobs:
       - name: Tool, upstream and facilitator failure checks (alarm on a failing tool or upstream)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           GS=$(curl -s --max-time 15 "$PROD/api/gateway-status" || echo '{}')
           # TITLE is set before each call (the Worker test reads it as written).
@@ -2066,6 +2127,8 @@ jobs:
       - name: Contained turn check (alarm on a scheduled turn throwing every minute)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Two words, one issue: a scheduled turn that keeps throwing
           # (containedTurns=repeating) and a seller board whose rebuild is not
@@ -2131,6 +2194,8 @@ jobs:
       - name: Broken listings check (alarm on listings failing across many origins)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.brokenListings.status // "unknown"' 2>/dev/null || echo unknown)
           echo "brokenListings: $WORD"
@@ -2178,6 +2243,8 @@ jobs:
       - name: Tool answer shape check (alarm on empty or error-shaped 200s)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.toolAnswers.status // "unknown"' 2>/dev/null || echo unknown)
           echo "toolAnswers: $WORD"
@@ -2212,6 +2279,8 @@ jobs:
       - name: Ledger dead-letter check (alarm when money writes wait on local disk)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           read_dl() { curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.ledgerDeadLetter.status // "unknown"' 2>/dev/null || echo unknown; }
           WORD=$(read_dl)
@@ -2245,6 +2314,8 @@ jobs:
       - name: Redis persistence check (alarm when append-only is off or degraded)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           read_rp() { curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.redisPersistence.status // "unknown"' 2>/dev/null || echo unknown; }
           WORD=$(read_rp)
@@ -2275,6 +2346,8 @@ jobs:
       - name: Email send check (alarm when transactional email is refused)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           WORD=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.email.status // "unknown"' 2>/dev/null || echo unknown)
           echo "email: $WORD"
@@ -2304,6 +2377,8 @@ jobs:
       - name: MCP install pin check (alarm when the served agent402-mcp version is not on npm)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           OUT=$(TARGET_URL="$PROD" node scripts/mcp-pin-on-npm.js 2>/dev/null | tail -1)
           WORD=$(echo "$OUT" | jq -r '.word // "unknown"' 2>/dev/null || echo unknown)
@@ -2336,6 +2411,8 @@ jobs:
       - name: Credits guards table check (alarm when a switch asks for it and it is not complete)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           read_cg() { curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.creditsGuards.status // "unknown"' 2>/dev/null || echo unknown; }
           WORD=$(read_cg)
@@ -2366,6 +2443,8 @@ jobs:
       - name: Receipt second signature check (alarm when its key is set and it is not made)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           read_pq() { curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.receiptPostQuantum.status // "unknown"' 2>/dev/null || echo unknown; }
           WORD=$(read_pq)
@@ -2396,6 +2475,8 @@ jobs:
       - name: Solana structure check (alarm when it named a payment that verified)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           read_ss() { curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.svmStructure.alert // "unknown"' 2>/dev/null || echo unknown; }
           WORD=$(read_ss)
@@ -2428,6 +2509,8 @@ jobs:
       - name: Upstream cost table check (alarm when production runs without it)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           read_uc() { curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.upstreamCosts.status // "unknown"' 2>/dev/null || echo unknown; }
           WORD=$(read_uc)
@@ -2467,6 +2550,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
+          GH_TOKEN: ${{ github.token }}
           OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           if [ -z "$OP_TOKEN" ]; then echo "no operator token; skipping"; exit 0; fi
@@ -2516,6 +2600,8 @@ jobs:
       - name: Postgres reachability check (alarm when a database is unreachable)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # SINGLE-RETRY, like every other probe in this file. This leg shipped
           # without one and paged on 2026-08-29 during our own deploy: a reading
@@ -2563,6 +2649,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
+          GH_TOKEN: ${{ github.token }}
           OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           read_rec() { curl -s --max-time 20 "$PROD/api/gateway-status" 2>/dev/null | jq -r '.mppReconcile.status // "unknown"' 2>/dev/null || echo unknown; }
@@ -2602,6 +2689,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
+          GH_TOKEN: ${{ github.token }}
           OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           read_win() { curl -s --max-time 20 "$PROD/api/gateway-status" 2>/dev/null | jq -r '"\(.mppReconcile.window7d // "unknown") \(.mppReconcile.status // "unknown") \(.mppReconcile.day // "?")"' 2>/dev/null || true; }
@@ -2633,6 +2721,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
+          GH_TOKEN: ${{ github.token }}
           OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           read_cf() { curl -s --max-time 20 "$PROD/api/gateway-status" 2>/dev/null | jq -r '.mppReconcile.chargedFailedStatus // "unknown"' 2>/dev/null || echo unknown; }
@@ -2671,6 +2760,8 @@ jobs:
       - name: Upstream buyer wallet trend (a self-funding wallet that FALLS is unexplained)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           TREND=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.upstreamBuyer.trend // "unknown"' 2>/dev/null || echo unknown)
           echo "upstream buyer trend: $TREND"
@@ -2730,6 +2821,8 @@ jobs:
       - name: Settlement freshness (the daily canary must actually BUY, not just conclude green)
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           SNAP=$(curl -s --max-time 20 "$PROD/api/status" || true)
           STATE=$(printf '%s' "$SNAP" | jq -r '(.components[]? | select(.key=="settlement") | .current.state) // "unreadable"' 2>/dev/null || echo unreadable)
@@ -2754,6 +2847,8 @@ jobs:
           fi
 
       - name: Alert (open issue) or clear (close issue)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           OPEN=$(ISSUE_TITLE='Scheduled check needs review: availability' ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search 'in:title "Scheduled check needs review: availability"' --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty')
           if [ "${{ steps.probe.outputs.status }}" = "down" ]; then

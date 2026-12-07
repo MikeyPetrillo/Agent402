@@ -35,11 +35,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      GH_TOKEN: ${{ github.token }}
       OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
     steps:
       - name: Poll the operator stats for charged failures
         id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # The itemised charged-failure log lives on the OPERATOR endpoint, not
           # public /api/stats (which only carries the lifetime counter). This
@@ -122,6 +123,8 @@ jobs:
 
       - name: Open, comment, or close the alert issue
         if: steps.check.outputs.status != 'skip'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           TITLE="Scheduled check needs review: charged-failure"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty')
