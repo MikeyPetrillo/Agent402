@@ -109,4 +109,46 @@ ok(/if \(!shed\) recordToolCall\(/.test(body), "a shed refusal is not recorded a
     srv2?.child.kill("SIGKILL");
   }
 }
+// --- 6. the per-client share is burst-friendly (2026-12-07). A client asking
+// one search a second, each answer reading the seller index (about 200 ms), was
+// refused on 3 of 10 by the rolling 1.5 s per 10 s window. The share now refills
+// at the same rate and saves up to twice that for a burst: the same client is
+// answered every time, a client that keeps that pace up is still refused, and a
+// refusal names a wait no longer than the window.
+{
+  const { createComputeBudget, createTokenBudget } = await import("../src/load-shed.js");
+  const ls = readFileSync(new URL("../src/load-shed.js", import.meta.url), "utf8");
+  ok(/export function createTokenBudget\(/.test(ls), "load-shed.js exports the refilling share");
+  const at = src.indexOf("function discoveryClientBudget(");
+  const share = at > 0 ? src.slice(at, at + 900) : "";
+  ok(/createTokenBudget\(\{/.test(share) && /burstMs: DISCOVERY_CLIENT_BURST_MS/.test(share) && /debtMs: DISCOVERY_CLIENT_CPU_MS/.test(share), "each client's share is the refilling budget, with its burst and a debt of one window");
+  ok(/clientBudget\.retryAfterSeconds\(\)/.test(body), "a client-compute refusal names the wait its share computes");
+  const T0 = 1_000_000;
+  const run = (b, { every, cost, count }) => {
+    let refused = 0;
+    for (let i = 0; i < count; i++) { const now = T0 + i * every; if (b.over(now)) { refused++; continue; } b.record(cost, now); }
+    return refused;
+  };
+  const newShare = () => createTokenBudget({ ratePerSecMs: 150, burstMs: 3000, debtMs: 1500, maxRetrySeconds: 10 });
+  const oldShare = () => createComputeBudget({ budgetMs: 1500, windowMs: 10_000 });
+  const oldRefused = run(oldShare(), { every: 1000, cost: 200, count: 10 });
+  ok(oldRefused >= 2, `control: the rolling window refuses a one-a-second client (${oldRefused} of 10)`);
+  ok(run(newShare(), { every: 1000, cost: 200, count: 10 }) === 0, "the refilling share answers ten one-a-second searches");
+  ok(run(newShare(), { every: 1000, cost: 200, count: 30 }) === 0, "and thirty: 200 ms a second drains a 3 s burst only after it refills 150 ms a second for longer than that");
+  const sustained = run(newShare(), { every: 250, cost: 200, count: 240 });
+  ok(sustained >= 120, `a client spending 800 ms a second for a minute is still refused most of the time (${sustained} of 240)`);
+  {
+    const b = newShare();
+    b.record(60_000, T0);
+    ok(b.over(T0) && b.retryAfterSeconds(T0) === 10, `one huge compute leaves a debt of one window at most: refused, retry in ${b.retryAfterSeconds(T0)} s`);
+    ok(!b.over(T0 + 10_100), "and the client is answered again once the window has passed");
+  }
+  {
+    const b = newShare();
+    b.record(3100, T0);
+    const r = b.retryAfterSeconds(T0);
+    ok(b.over(T0) && r >= 1 && r <= 2, `a small deficit names a short wait (${r} s)`);
+    ok(b.over(T0 + 500) && !b.over(T0 + r * 1000), "refused before that wait, answered after it");
+  }
+}
 console.log(`test-discovery-compute-limit: ${n} passed`);
