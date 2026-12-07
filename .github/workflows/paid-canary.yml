@@ -101,8 +101,11 @@ jobs:
           # three-attempt design into one attempt to fail per day.
           # A rail this run measures that is not operational (Celo is bought
           # only on the 13:17 run, so a skipped 13:17 run lets it go stale)
-          # means the run is not redundant: buy.
-          STALE_RAILS=$(printf '%s' "$SNAP" | jq -r '[.railComponents[]? | select(.current.state != "operational") | .key] | join(",")' 2>/dev/null || echo none)
+          # means the run is not redundant: buy. A rail never observed is left
+          # out: its leg has not recorded a reading yet (a row whose switch just
+          # turned on, a leg that skips), and buying again every four hours
+          # would not give it one.
+          STALE_RAILS=$(printf '%s' "$SNAP" | jq -r '[.railComponents[]? | select(.current.state != "operational" and .current.reason != "never observed") | .key] | join(",")' 2>/dev/null || echo none)
           if [ -n "$STALE_RAILS" ] && [ "$STALE_RAILS" != "none" ]; then
             echo "rails not operational: $STALE_RAILS - this attempt will buy"
             case ",$STALE_RAILS," in *,rail_celo,*) echo "celo_stale=true" >> "$GITHUB_OUTPUT" ;; esac
@@ -166,6 +169,11 @@ jobs:
           echo "lock-pinned: viem@$VIEM @stellar/stellar-sdk@$STELLAR @solana/kit@$SOLKIT"
           npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 @x402/svm@2.32.0 @x402/stellar@2.32.0 "@stellar/stellar-sdk@$STELLAR" "@solana/kit@$SOLKIT" "viem@$VIEM"
           echo "installed viem: $(node -p "require('viem/package.json').version") mppx: $(node -p "require('./node_modules/mppx/package.json').version")"
+          # The Lightning leg's wallet SDK resolves from the wallet service's own
+          # install (services/lightning-wallet/spark-adapter.js), from its lock.
+          # Without it the leg skips on every run ("the wallet SDK package is
+          # not installed") and /status's Lightning row is never measured.
+          (cd services/lightning-wallet && npm ci --ignore-scripts --no-audit --no-fund)
       - name: Buy one tool from production (real USDC)
         id: canary
         # Wallet/pow secrets scoped to THIS step only (audit R-07).

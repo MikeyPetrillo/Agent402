@@ -92,6 +92,7 @@ const ENTRIES = [
       "Packages: agent402-mcp 0.21.2 refuses a call missing a field its tool requires before anything is paid, naming the missing fields, so nothing is signed, sent or held against the session budget.",
       "Packages: agent402-mcp 0.21.2 `server.describe` and `payment.info` name the package version, each spending cap with where its value came from, and the folder media answers are written to with why it was chosen.",
       "Packages: The repository's own `.mcp.json` names its server `agent402-dev`, with low spending caps, so in a clone it runs beside a user's own `agent402` server instead of in its place; CONTRIBUTING.md gives its Windows form.",
+      "Site: /status shows a Lightning row while the Lightning rail is on, and rows for the MPP wire on Base and on Celo and for MPP sessions while each is offered, each proven by the paid canary.",
     ],
   },
   {

@@ -39,6 +39,11 @@ Packages:
   spending caps, so in a clone it runs beside a user's own `agent402` server
   instead of in its place; CONTRIBUTING.md gives its Windows form.
 
+Site:
+- /status shows a Lightning row while the Lightning rail is on, and rows for
+  the MPP wire on Base and on Celo and for MPP sessions while each is offered,
+  each proven by the paid canary.
+
 ## v2.27.1 - 2026-12-06
 
 ### 2026-12-06 (AWS Marketplace on the site)

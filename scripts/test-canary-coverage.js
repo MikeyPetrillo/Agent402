@@ -351,6 +351,39 @@ if (sd) {
   ok(jqReads.length > 0 && jqReads.every((l) => /\|\|\s*echo\s+none/.test(l)),
     `every jq read in the gate falls back instead of failing the step (jq exits non-zero on a non-JSON body) (${jqReads.length} read${jqReads.length === 1 ? "" : "s"})`);
 
+  // A rail row never observed (a switched /status row whose leg has not
+  // recorded yet, a leg that skips) must not make every attempt buy: the
+  // gate's stale-rail read leaves it out, and a rail observed and not
+  // operational still buys. Run against the gate's own jq expression.
+  {
+    const line = gateJob.split("\n").find((l) => l.includes("STALE_RAILS=$(")) || "";
+    const expr = (/jq -r '([^']+)'/.exec(line) || [])[1];
+    ok(!!expr && /never observed/.test(expr), "the gate's stale-rail read leaves never-observed rails out");
+    const { spawnSync } = await import("node:child_process");
+    const jq = spawnSync("jq", ["--version"], { encoding: "utf8" });
+    if (jq.status === 0 && expr) {
+      const run = (rails) => spawnSync("jq", ["-r", expr], { input: JSON.stringify({ railComponents: rails }), encoding: "utf8" }).stdout.trim();
+      const never = { key: "rail_lightning", current: { state: "unknown", reason: "never observed" } };
+      const stale = { key: "rail_celo", current: { state: "unknown", reason: "no recent observation" } };
+      const behind = { key: "rail_celo", current: { state: "unknown", reason: "behind its peers" } };
+      const down = { key: "rail_stellar", current: { state: "outage" } };
+      const up = { key: "rail_base", current: { state: "operational" } };
+      ok(run([never, up]) === "", "a never-observed rail alone does not make the attempt buy");
+      ok(run([never, stale, up]) === "rail_celo" && run([behind, up]) === "rail_celo" && run([down, up]) === "rail_stellar",
+        "control: a stale, behind-its-peers or failed rail still makes the attempt buy");
+    } else ok(!process.env.CI, "jq is on the runner to drive the gate's expression (skipped only off CI)");
+  }
+  // The Lightning leg's wallet SDK resolves from the wallet service's own
+  // install (services/lightning-wallet/spark-adapter.js); without that install
+  // the leg skips on every run and /status's Lightning row is never measured.
+  {
+    const job = wf.slice(wf.indexOf("\n  canary:"));
+    const install = job.slice(job.indexOf("- name: Install x402 client"), job.indexOf("- name: Buy one tool from production"));
+    ok(/cd services\/lightning-wallet && npm ci --ignore-scripts/.test(install),
+      "the canary's install step installs the Lightning wallet SDK from the wallet service's lock, lifecycle scripts off");
+    ok(!/secrets\./.test(install), "the install step holds no secret");
+  }
+
   // A human asking for a buy - usually right after a deploy - must never be
   // suppressed by the freshness window.
   ok(/if:\s*github\.event_name\s*==\s*'schedule'/.test(wf),
