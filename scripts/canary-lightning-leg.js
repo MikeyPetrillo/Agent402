@@ -18,7 +18,9 @@
 //      payment was final, so a refused proof is a charged failure.
 // The canary's wallet is its own; it never holds the receive wallet's seed.
 import { Challenge, Credential, Receipt } from "mppx";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { decodeBolt11 } from "../src/bolt11.js";
 
 export const LIGHTNING_LEG_PATH = "/api/x402-trending";
@@ -84,4 +86,73 @@ export async function canaryRateUsd() {
   const { createBtcUsdRate } = await import("../src/btc-usd-rate.js");
   const r = createBtcUsdRate({ log: () => {} });
   return (await r.refresh())?.usd ?? null;
+}
+
+// The leg runs in a child process of its own. The paid canary's environment
+// holds every canary wallet key and service secret; the wallet SDK this leg
+// loads is outside code, so it never runs where it could read them. The child's
+// environment is built from nothing: the canary's own Lightning seed and
+// network, the target, the heartbeat tokens for the minutes the leg may run
+// (each one names a minute, not the secret it is made from), and what node
+// needs to start. The seed travels in that environment, never on argv.
+export const LIGHTNING_LEG_TIMEOUT_MS = 150_000;
+export const LIGHTNING_CHILD_SCRIPT = new URL("./canary-lightning-child.js", import.meta.url);
+const CHILD_RESULT = "LIGHTNING_LEG_RESULT ";
+const NODE_ENV_KEYS = ["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "SYSTEMROOT"];
+
+/** The child's whole environment: only what the leg needs. */
+export function lightningChildEnv(parentEnv = process.env, { target, heartbeatTokens = {}, reportEnv = false } = {}) {
+  const env = {};
+  for (const k of NODE_ENV_KEYS) if (parentEnv[k] !== undefined) env[k] = String(parentEnv[k]);
+  for (const k of ["LIGHTNING_CANARY_MNEMONIC", "LIGHTNING_CANARY_NETWORK"]) if (parentEnv[k] !== undefined) env[k] = String(parentEnv[k]);
+  env.LIGHTNING_LEG_TARGET = String(target || "");
+  env.LIGHTNING_LEG_HEARTBEAT_TOKENS = JSON.stringify(heartbeatTokens || {});
+  if (reportEnv) env.LIGHTNING_LEG_REPORT_ENV = "1";
+  return env;
+}
+
+/** The heartbeat marker (src/pow.js) for each minute from now to the leg's deadline. */
+export function heartbeatTokensFor(secret, timeoutMs = LIGHTNING_LEG_TIMEOUT_MS, now = Date.now()) {
+  const out = {};
+  if (!secret) return out;
+  const first = Math.floor(now / 60_000);
+  for (let m = first; m <= first + Math.ceil(timeoutMs / 60_000) + 1; m++) out[m] = createHmac("sha256", secret).update(`heartbeat:${m}`).digest("base64url").slice(0, 32);
+  return out;
+}
+
+/**
+ * Run the leg in its child and return its result ({ kind, detail, ... }).
+ * A child that does not finish in `timeoutMs` is stopped and read as a warn;
+ * one that fails or prints no result throws, as the leg's own errors do.
+ */
+export function runLightningLegInChild({ target, env = process.env, timeoutMs = LIGHTNING_LEG_TIMEOUT_MS, heartbeatTokens, reportEnv = false, script = LIGHTNING_CHILD_SCRIPT, onLog = (l) => process.stderr.write(l) } = {}) {
+  const childEnv = lightningChildEnv(env, { target, heartbeatTokens: heartbeatTokens ?? heartbeatTokensFor(String(env.POW_SECRET || "").trim(), timeoutMs), reportEnv });
+  return new Promise((resolve, reject) => {
+    const scriptPath = script instanceof URL ? fileURLToPath(script) : String(script);
+    const child = spawn(process.execPath, [scriptPath], { env: childEnv, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs);
+    child.stdout.on("data", (d) => { out += d; if (out.length > 1_000_000) out = out.slice(-500_000); });
+    child.stderr.on("data", (d) => onLog(String(d)));
+    child.on("error", (e) => { clearTimeout(timer); reject(e); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (timedOut) return resolve({ kind: "warn", detail: `the leg did not finish within ${Math.round(timeoutMs / 1000)}s and was stopped (whether an invoice was paid is not known)` });
+      const lines = out.split("\n");
+      for (const l of lines) if (l && !l.startsWith(CHILD_RESULT)) onLog(`${l}\n`);
+      const line = lines.filter((l) => l.startsWith(CHILD_RESULT)).pop();
+      let res = null;
+      try { res = line ? JSON.parse(line.slice(CHILD_RESULT.length)) : null; } catch { res = null; }
+      if (res?.error) return reject(new Error(String(res.error)));
+      if (!res || typeof res.kind !== "string") return reject(new Error(`the lightning leg's child ended (code ${code}) without a result`));
+      resolve(res);
+    });
+  });
+}
+
+/** The child's own end of the line: prints its result for the parent and
+ *  resolves once it is written (a pipe write can be asynchronous, and the
+ *  child exits right after, whatever handles the wallet SDK left open). */
+export function printLightningChildResult(res) {
+  return new Promise((resolve) => process.stdout.write(`${CHILD_RESULT}${JSON.stringify(res)}\n`, () => resolve()));
 }

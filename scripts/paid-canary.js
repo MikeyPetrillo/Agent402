@@ -28,7 +28,7 @@ import { BNB_CAIP2, bnbToken } from "../src/bnb-rail.js";
 import { PUBLICNODE_RPCS } from "../src/rpc-terms.js";
 import { subcentAcceptVerdict } from "./avm-canary-classify.js";
 import { runCashcatLeg, cashcatFundingLow, CASHCAT_LEG_PATH } from "./canary-cashcat-leg.js";
-import { runLightningLeg, canaryLightningWallet, canaryRateUsd, LIGHTNING_LEG_PATH } from "./canary-lightning-leg.js";
+import { runLightningLegInChild, LIGHTNING_LEG_PATH } from "./canary-lightning-leg.js";
 import { runSessionLeg, SESSION_LEG_PATH } from "./canary-session-leg.js";
 import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -1256,10 +1256,13 @@ async function main() {
   // Lightning (scripts/canary-lightning-leg.js): the canary's own Lightning
   // wallet (LIGHTNING_CANARY_MNEMONIC) pays one call over the MPP lightning
   // method, only while production's 402 offers it. A skip records nothing; a
-  // paid proof the server refuses pages (the payment was final).
+  // paid proof the server refuses pages (the payment was final). The leg runs
+  // in a child process whose environment holds its own seed and nothing else
+  // of this one's (runLightningLegInChild): the wallet SDK never sees the
+  // other canary keys.
   await (async () => {
     try {
-      const out = await runLightningLeg({ target: TARGET, fetchImpl: synthFetch, walletOf: () => canaryLightningWallet(), rateUsd: canaryRateUsd });
+      const out = await runLightningLegInChild({ target: TARGET });
       if (out.kind === "skip") console.log(`\nSKIP  lightning  ${LIGHTNING_LEG_PATH}  (skipped: ${out.detail})`);
       else if (out.kind === "ok") { console.log(`\nOK    lightning  ${LIGHTNING_LEG_PATH}  → ${out.detail}`); noteRail("lightning", true); }
       else if (out.kind === "page") railFail("lightning", out.detail);

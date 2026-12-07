@@ -375,6 +375,65 @@ const L = await import("../src/lightning-rail.js");
   ok((await runLightningLeg({ target: "http://t", fetchImpl: async () => new Response("{}", { status: 402, headers: { "www-authenticate": 'Payment id="e", realm="x", method="evm", intent="charge", request="e30"' } }), walletOf: async () => payer, rateUsd: async () => rate })).kind === "skip", "no lightning challenge: the leg skips");
 }
 
+// ---- The Lightning leg runs in a child whose environment holds no other secret.
+{
+  const L = await import("./canary-lightning-leg.js");
+  const { createServer } = await import("node:http");
+  const { createHmac } = await import("node:crypto");
+  const { writeFileSync, mkdtempSync, readFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { lightningChallengeFor } = await import("../src/mpp-lightning.js");
+  const seed = `decoy-seed-${randomBytes(6).toString("hex")}`;
+  const decoys = { BURNER_KEY: "0xdecoy1", SOLANA_BURNER_KEY: "decoy2", STELLAR_BURNER_SECRET: "decoy3", ALGORAND_BURNER_MNEMONIC: "decoy4", TEMPO_SESSION_CANARY_KEY: "0xdecoy5", POW_SECRET: `pow-${randomBytes(6).toString("hex")}`, UPSTREAM_COSTS_JSON: "{\"decoy\":6}", ALCHEMY_API_KEY: "decoy7", GH_TOKEN: "decoy8", GITHUB_TOKEN: "decoy9", NODE_OPTIONS: "--require=/decoy.js", AWS_SECRET_ACCESS_KEY: "decoy10" };
+  const parentEnv = { ...process.env, ...decoys, LIGHTNING_CANARY_MNEMONIC: seed, LIGHTNING_CANARY_NETWORK: "regtest" };
+  const ALLOWED = new Set(["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "SYSTEMROOT", "LIGHTNING_CANARY_MNEMONIC", "LIGHTNING_CANARY_NETWORK", "LIGHTNING_LEG_TARGET", "LIGHTNING_LEG_HEARTBEAT_TOKENS", "LIGHTNING_LEG_REPORT_ENV",
+    // macOS adds this one to every process it starts; it holds a text encoding.
+    "__CF_USER_TEXT_ENCODING"]);
+  const rep = await L.runLightningLegInChild({ target: "http://127.0.0.1:9", env: parentEnv, reportEnv: true, timeoutMs: 20_000, onLog: () => {} });
+  const keys = rep.envKeys || [];
+  ok(keys.length > 0 && keys.every((k) => ALLOWED.has(k)) && Object.keys(decoys).every((k) => !keys.includes(k)), `the leg's child holds only the leg's own variables and what node needs (${keys.join(",")})`);
+  ok(keys.includes("LIGHTNING_CANARY_MNEMONIC") && keys.includes("LIGHTNING_CANARY_NETWORK"), "the child holds the canary's own seed and network");
+  ok(Array.isArray(rep.argv) && rep.argv.length === 1 && !rep.argv.some((a) => a.includes(seed)), `the seed is never on the child's argv (${(rep.argv || []).length} argument)`);
+  const childEnv = L.lightningChildEnv(parentEnv, { target: "http://t", heartbeatTokens: L.heartbeatTokensFor(decoys.POW_SECRET) });
+  const envText = JSON.stringify(childEnv);
+  ok(Object.values(decoys).every((v) => !envText.includes(v)), "no decoy secret's value is anywhere in the child's environment");
+  ok(rep.heartbeatTokens >= 3, `the child gets a heartbeat token for each minute it may run (${rep.heartbeatTokens})`);
+
+  // A target whose 402 carries a lightning challenge, recording the heartbeat token it is sent.
+  const W2 = W.createFakeLightningWallet({ seed: "child-srv", network: "regtest" });
+  const inv = await W2.createInvoice({ amountSats: 50, memo: "c", expirySeconds: 600 });
+  const chal = lightningChallengeFor({ ...inv, sats: inv.amountSats, expiresAt: Date.now() + 600_000 }, { realm: "x", secretKey: "k", network: "regtest" });
+  const seen = [];
+  const srv = createServer((req, res) => { seen.push(req.headers["x-heartbeat-token"] || null); res.writeHead(402, { "www-authenticate": `Payment id="e", realm="x", method="evm", intent="charge", request="e30", ${chal.header}` }); res.end("{}"); });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const target = `http://127.0.0.1:${srv.address().port}`;
+  const { LIGHTNING_CANARY_MNEMONIC: _drop, ...noSeed } = parentEnv;
+  const skipped = await L.runLightningLegInChild({ target, env: noSeed, timeoutMs: 20_000, onLog: () => {} });
+  ok(skipped.kind === "skip" && /no canary Lightning wallet/.test(skipped.detail), `no seed: the child's leg skips with the same reason (${skipped.kind}: ${skipped.detail})`);
+  const minute = Math.floor(Date.now() / 60_000);
+  const want = [minute, minute - 1].map((m) => createHmac("sha256", decoys.POW_SECRET).update(`heartbeat:${m}`).digest("base64url").slice(0, 32));
+  ok(seen.length === 1 && want.includes(seen[0]), "the child's call carries the heartbeat marker made in the parent, not the secret");
+  srv.close();
+
+  // A child that does not finish is stopped and read as a warn.
+  const dir = mkdtempSync(join(tmpdir(), "ln-child-"));
+  const hang = join(dir, "hang.mjs");
+  writeFileSync(hang, "setInterval(() => {}, 1000);\n");
+  const t0 = Date.now();
+  const timed = await L.runLightningLegInChild({ target, env: parentEnv, timeoutMs: 700, script: hang, onLog: () => {} });
+  ok(timed.kind === "warn" && /did not finish/.test(timed.detail) && Date.now() - t0 < 10_000, `a child past its timeout is stopped and read as a warn (${timed.detail})`);
+  let threw = null;
+  const bad = join(dir, "bad.mjs");
+  writeFileSync(bad, "process.exit(2);\n");
+  try { await L.runLightningLegInChild({ target, env: parentEnv, timeoutMs: 5_000, script: bad, onLog: () => {} }); } catch (e) { threw = e; }
+  ok(threw && /without a result/.test(threw.message), "a child that ends with no result throws (the canary records it as errored)");
+
+  // The paid canary runs the leg only through the child.
+  const pc = readFileSync(new URL("./paid-canary.js", import.meta.url), "utf8");
+  ok(/runLightningLegInChild\(/.test(pc) && !/\b(runLightningLeg|canaryLightningWallet|canaryRateUsd)\s*\(/.test(pc) && !/spark-adapter|lightning-wallet\//.test(pc.replace(/^\s*\/\/.*$/gm, "")), "paid-canary.js runs the Lightning leg only in its child and never loads the wallet SDK itself");
+}
+
 // ---- The read-back of unspent invoices.
 {
   const store = S.createLightningInvoiceStore({ memory: true });
