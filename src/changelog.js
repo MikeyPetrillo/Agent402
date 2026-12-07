@@ -87,6 +87,7 @@ const ENTRIES = [
       "Payments: The wallet screen for credits purchases reads every address format the sanctions list publishes, not only EVM addresses.",
       "Tools: `skill-room-types` answers an error, uncharged, when its page read fails, instead of rows with empty fields.",
       "Tools: `asn-info` keeps a slow answer from the public DNS resolvers, so a host name lookup returns its owner.",
+      "Tools: `decide-execute` publishes a starting input, a two-step plan of our own tools quoted at its list price, and its list price is that quote; a paid decision whose credit covers its run is still quoted from the floor.",
     ],
   },
   {
