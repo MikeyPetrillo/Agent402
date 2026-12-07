@@ -18,7 +18,7 @@ import { join } from "node:path";
 
 const TMP = mkdtempSync(join(tmpdir(), "credits-promo-"));
 process.on("exit", () => rmSync(TMP, { recursive: true, force: true }));
-Object.assign(process.env, { CREDITS_SALES: "on", SALES_LEDGER_DB: join(TMP, "sales.db"), EMAIL_STATUS_FILE: join(TMP, "mail.json") });
+Object.assign(process.env, { CREDITS_SALES: "on", SALES_LEDGER_DB: join(TMP, "sales.db"), EMAIL_STATUS_FILE: join(TMP, "mail.json"), SANCTIONS_PAYOUT_FILE: join(TMP, "payout.json") });
 for (const k of ["CREDITS_PROMO_CODES", "CREDITS_PERSONAL_US", "RESEND_API_KEY", "ZEPTOMAIL_TOKEN"]) delete process.env[k];
 costsOrStandIn("test-credits-promo");
 
@@ -238,9 +238,18 @@ delete process.env.CREDITS_PERSONAL_US;
   const S = await import("../src/sanctions-screen.js");
   const { readFileSync } = await import("node:fs");
   process.env.SANCTIONS_SCREEN_FILE = join(TMP, "screen.json");
-  const sdn = readFileSync(new URL("./fixtures/ofac-sdn-sample.xml", import.meta.url), "utf8");
+  const K = await import("../src/tools/sanctions-kit.js");
+  const { waitUntil } = await import("./lib/wait-until.js");
+  // The shared fixture, plus one Stellar address listed under XLM.
+  const STELLAR = "GFIXTURESTELLARADDRESSNOTEVM2222222222222222222222222222";
+  const sdn = readFileSync(new URL("./fixtures/ofac-sdn-sample.xml", import.meta.url), "utf8")
+    .replace("</idList>", `<id><uid>990099</uid><idType>Digital Currency Address - XLM</idType><idNumber>${STELLAR}</idNumber></id></idList>`);
+  ok(sdn.includes(STELLAR), "the fixture carries a listed Stellar address");
+  ok(K.sanctionsAddressListed("FixtureSo1anaAddressNotEvm11111111111111111").reason === "unavailable", "no address map held yet: the full screen answers unavailable (no hit, as the EVM screen)");
   const loaded = await S.refreshSanctionsScreen({ fetchImpl: async () => new Response(sdn, { status: 200, headers: { "content-type": "application/xml" } }), log: () => {} });
   ok(loaded.ok === true, "the sanctions list fixture loads");
+  // The same download feeds the payout map (src/ofac-sdn.js SHARED LOAD).
+  ok(await waitUntil(() => K.sanctionsStatus().payoutScreen.loaded), "the full address map is adopted from the same download");
   const LISTED = "0xBAD0000000000000000000000000000000000001", BLOCKED = "0x00000000000000000000000000000000000000b1";
   const refundsBeforeListed = refunds.length, eventsBefore = sanctionsEvents.length;
   const listed = await cr.claim(session("cs_sdn", { charge: crypto(LISTED), email: "sdn@x.com" }));
@@ -268,8 +277,30 @@ delete process.env.CREDITS_PERSONAL_US;
   const topListed = await cr.claim(session("cs_sdnt", { charge: crypto(LISTED), email: "cln@x.com", meta: { credits_topup: cleanRec.keyId, credits_account: "cln@x.com" } }));
   ok(topListed.status === "not_completed" && topListed.refunded === false && refunds.length === rBefore && (await recOf(clean.key)).balanceMicro === cleanRec.balanceMicro && sanctionsEvents.at(-1).kind === "blocked-payment" && /top-up/.test(sanctionsEvents.at(-1).route), `stablecoins: a top-up paid from a listed wallet adds nothing, is held (not refunded) and records the event (${topListed.status})`);
   ok(!JSON.stringify(await cr.balanceRecords()).toLowerCase().includes(BLOCKED.slice(2, 30)) && !JSON.stringify(await cr.balanceRecords()).toLowerCase().includes("bad000000"), "the screened addresses are never stored");
+  // Every address format is screened, not only EVM: a listed Solana or
+  // Stellar wallet is held as blocked property the same way (nothing issued,
+  // no refund, a blocked-payment event with the address as given). A base58
+  // address matches only exactly: the listed one in another letter case is
+  // another wallet and issues.
+  const SOL = "FixtureSo1anaAddressNotEvm11111111111111111";
+  for (const [id, addr, label] of [["cs_sdn_sol", SOL, "Solana"], ["cs_sdn_xlm", STELLAR, "Stellar"]]) {
+    const r0 = refunds.length, e0 = sanctionsEvents.length, k0 = (await cr.balanceRecords()).length;
+    const r = await cr.claim(session(id, { charge: { type: "crypto", crypto: { buyer_address: addr, network: label.toLowerCase(), token_currency: "usdc" } }, email: `${id}@x.com` }));
+    const e = sanctionsEvents[e0];
+    ok(r.status === "not_completed" && !r.key && r.refunded === false && refunds.length === r0 && (await cr.balanceRecords()).length === k0, `stablecoins: a listed ${label} wallet buys nothing and is NOT refunded (${r.status}, refunded ${r.refunded})`);
+    ok(sanctionsEvents.length === e0 + 1 && e?.kind === "blocked-payment" && e.address === addr && e.network === label.toLowerCase(), `...its blocked-payment event records the ${label} address exactly as given (${JSON.stringify(e)})`);
+    ok(!(await cr.refusalsToRefund()).some((x) => String(x?.sessionId || x) === id), `...and the held ${label} payment is never listed as a refund owed`);
+  }
+  const evmAgain = await cr.claim(session("cs_sdn_evm2", { charge: crypto("0xbad0000000000000000000000000000000000003"), email: "evm2@x.com" }));
+  ok(evmAgain.status === "not_completed" && evmAgain.refunded === false && sanctionsEvents.at(-1).address === "0xbad0000000000000000000000000000000000003", "control: a listed EVM address in another letter case is still held");
+  const solClean = await cr.claim(session("cs_sol_ok", { charge: { type: "crypto", crypto: { buyer_address: "So1anaUnlistedWa11et1111111111111111111111", network: "solana", token_currency: "usdc" } }, email: "solok@x.com" }));
+  ok(solClean.status === "minted", `control: an unlisted Solana wallet issues the pack (${solClean.status})`);
+  const e1 = sanctionsEvents.length;
+  const solCase = await cr.claim(session("cs_sol_case", { charge: { type: "crypto", crypto: { buyer_address: SOL.toLowerCase(), network: "solana", token_currency: "usdc" } }, email: "solcase@x.com" }));
+  ok(solCase.status === "minted" && sanctionsEvents.length === e1, `control: the listed Solana address in another letter case is not matched (base58 is never case-folded) (${solCase.status})`);
   W.__resetRuntimeBlockedWallets();
   S.__resetSanctionsScreenForTests();
+  K.__resetSanctionsForTests();
 }
 // A delayed payment still processing (the checkout completed, the payment has
 // not landed): the claim answers processing and issues nothing; once the
