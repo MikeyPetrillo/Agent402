@@ -1152,7 +1152,28 @@ const SUCCESSIONS_ADAPTER = {
 export const GONE_ROUTES_FILE = "/data/x402-gone-routes.json";
 export const GONE_ROUTE_TTL_MS = 30 * 24 * 3600 * 1000;
 const GONE_ROUTES_MAX = 20_000;
-const goneRoutes = new Map(); // "origin METHOD /route" -> { at, kind: "410" | "miss" | "pending" | "withdrawn" }
+// The marks, keyed "origin METHOD /route" -> { at, kind: "410" | "miss" | "pending" | "withdrawn" }.
+// Every add, replace and delete goes through the map, so it also keeps two
+// side views right: how many withdrawn marks each origin holds (a row of an
+// origin that holds none skips the withdrawn lookup), and the marks that
+// expire, oldest first (the cap evicts those before any withdrawn mark).
+const originOfGoneKey = (k) => { const i = k.indexOf(" "); return i < 0 ? k : k.slice(0, i); };
+class GoneMarks extends Map {
+  constructor() { super(); this.withdrawnByOrigin = new Map(); this.expiring = new Set(); }
+  #count(k, m, d) {
+    if (!m) return;
+    if (m.kind !== "withdrawn") { if (d > 0) this.expiring.add(k); else this.expiring.delete(k); return; }
+    const o = originOfGoneKey(k);
+    const n = (this.withdrawnByOrigin.get(o) || 0) + d;
+    if (n > 0) this.withdrawnByOrigin.set(o, n); else this.withdrawnByOrigin.delete(o);
+  }
+  set(k, v) { this.#count(k, super.get(k), -1); super.set(k, v); this.#count(k, v, 1); return this; }
+  delete(k) { const m = super.get(k); if (!super.delete(k)) return false; this.#count(k, m, -1); return true; }
+  clear() { super.clear(); this.withdrawnByOrigin.clear(); this.expiring.clear(); }
+  /** The key the cap evicts next: the oldest mark that expires, else the oldest withdrawn one. */
+  evictionKey() { for (const k of this.expiring) return k; return this.keys().next().value; }
+}
+const goneRoutes = new GoneMarks();
 const GONE_KINDS = ["410", "miss", "pending", "withdrawn"];
 const goneKindOf = (kind) => (GONE_KINDS.includes(kind) ? kind : "miss");
 // The verb a withdrawn mark is keyed under: the path, every verb.
@@ -1194,7 +1215,7 @@ function persistGoneRoutes() {
 function setGoneMark(origin, method, route, at, kind) {
   const k = goneKey(origin, method, route);
   goneRoutes.delete(k);
-  while (goneRoutes.size >= GONE_ROUTES_MAX) goneRoutes.delete(goneRoutes.keys().next().value);
+  while (goneRoutes.size >= GONE_ROUTES_MAX) goneRoutes.delete(goneRoutes.evictionKey());
   goneRoutes.set(k, { at, kind: goneKindOf(kind) });
 }
 export function markRouteGone(origin, method, route, { at = Date.now(), kind = "410" } = {}) {
@@ -1227,8 +1248,16 @@ export function goneMark(origin, method, route, now = Date.now()) {
   if (m.kind !== "withdrawn" && now - m.at > GONE_ROUTE_TTL_MS) { goneRoutes.delete(k); return null; }
   return m;
 }
-/** The withdrawn mark on a route's path, or null. */
+let withdrawnLookups = 0;
+/** Test seam: how many times a path was looked up for a withdrawn mark. */
+export function _withdrawnLookups() { return withdrawnLookups; }
+/** Test seam: the count of withdrawn marks an origin holds. */
+export function _withdrawnCount(origin) { return goneRoutes.withdrawnByOrigin.get(`${origin}`) || 0; }
+/** The withdrawn mark on a route's path, or null. An origin that holds no
+ *  withdrawn mark answers null with no lookup. */
 export function withdrawnMark(origin, route) {
+  if (!goneRoutes.withdrawnByOrigin.has(`${origin}`)) return null;
+  withdrawnLookups++;
   const m = goneRoutes.get(goneKey(origin, WITHDRAWN_VERB, pathOf(route)));
   return m && m.kind === "withdrawn" ? m : null;
 }
@@ -1504,6 +1533,10 @@ export function needsLiveProof(t, now = Date.now()) {
 }
 
 export function _resetGoneRoutes() { goneRoutes.clear(); }
+/** Test seam: set a mark as markRouteGone does, without the save (a test that fills the cap). */
+export function _setGoneMarkForTest(origin, method, route, at, kind) { setGoneMark(origin, method, route, at, kind); }
+/** Test seam: how many marks are held, and the cap. */
+export function _goneMarksSize() { return { size: goneRoutes.size, max: GONE_ROUTES_MAX }; }
 
 /**
  * Record a VERIFIED succession. Refuses the two shapes that would hide a
