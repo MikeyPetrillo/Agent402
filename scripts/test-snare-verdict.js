@@ -1,9 +1,10 @@
 // merge-on-green.sh merges only on a clean Snare block posted for the exact
 // SHA it merges (scripts/lib/snare-verdict.js). Offline: the verdict unit is
 // called directly, then the real merge-on-green.sh runs end to end against
-// stubbed gh, curl and sleep in a temp dir (no network, no GitHub). Strix's
-// own wait is covered by scripts/test-sync-dev-branch.js; here it is skipped
-// with --no-strix so each case reads the Snare gate alone.
+// stubbed gh, curl and sleep in a temp dir (no network, no GitHub). The
+// reviews gate and the outside review (on request only, --outside-review) are
+// covered by scripts/test-sync-dev-branch.js; here no review requests changes
+// and no outside review is asked for, so each case reads the Snare gate alone.
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, mkdirSync, copyFileSync, existsSync, chmodSync } from "node:fs";
@@ -99,9 +100,10 @@ if (a[0] === "run" && a[1] === "list") out(j.includes("--branch main") ? "222" :
 if (a[0] === "run" && a[1] === "watch") process.exit(0);
 if (a[0] === "run" && a[1] === "view") out("test-unit=success");
 if (a[0] === "api" && a[1].endsWith("/rules/branches/main")) out("CodeQL");
+if (a[0] === "api" && /\\/pulls\\/\\d+\\/reviews\\?per_page=100$/.test(a[1]) && a.includes("--paginate")) out("[]");
 if (a[0] === "api" && /\\/issues\\/\\d+\\/comments\\?per_page=100$/.test(a[1]) && a.includes("--paginate")) {
   // The Nth read serves comments.N when the case wrote one (a block posted
-  // during the wait), else comments.
+  // after the first read), else comments.
   const nf = path.join(D, "reads"), n = (fs.existsSync(nf) ? Number(fs.readFileSync(nf, "utf8")) : 0) + 1;
   fs.writeFileSync(nf, String(n));
   const p = fs.existsSync(path.join(D, "comments." + n)) ? path.join(D, "comments." + n) : path.join(D, "comments");
@@ -113,7 +115,7 @@ process.stderr.write("stub gh: unexpected " + j + "\\n"); process.exit(2);
 const CURL = `#!/bin/sh
 case "$*" in *gateway-status*) echo '{"ledgerDeadLetter":{"status":"ok"}}' ;; *health*) echo '{"build":"${MERGE.slice(0, 7)}"}' ;; esac
 `;
-function mog(comments, args = ["--no-strix"], later = {}) {
+function mog(comments, args = [], later = {}) {
   const root = mkdtempSync(join(tmpdir(), "a402-snare-")), bin = join(root, "bin"), stubs = join(root, "stub"), cwd = join(root, "repo");
   for (const d of [bin, stubs, join(cwd, "scripts", "lib")]) mkdirSync(d, { recursive: true });
   copyFileSync(fileURLToPath(new URL("./merge-on-green.sh", import.meta.url)), join(cwd, "scripts", "merge-on-green.sh"));
@@ -157,16 +159,16 @@ function mog(comments, args = ["--no-strix"], later = {}) {
   ok(r.code === 1 && !r.merged && /could not be read/.test(r.out), "end to end: a failed comments read refuses");
   r = mog("not json");
   ok(r.code === 1 && !r.merged && /could not be read/.test(r.out), "end to end: an unparsable comments read refuses");
-  // A block for the same SHA posted during the wait is read again right before the merge.
-  r = mog([c(block(SHA), { at: "2026-12-07T09:00:00Z" })], ["--no-strix"], { 2: [c(block(SHA), { at: "2026-12-07T09:00:00Z" }), c(block(SHA, [0, 0, 1, 0, 1]), { at: "2026-12-07T10:00:00Z" })] });
-  ok(r.code === 1 && !r.merged && /re-reading Snare's block/.test(r.out) && /reads 0 critical, 0 high, 1 medium/.test(r.out) && r.calls.filter((x) => /issues\/77\/comments/.test(x)).length === 2, `end to end: a non-clean block for the same SHA posted during the wait refuses the merge (exit ${r.code})`);
+  // A block for the same SHA posted after the first read is read again right before the merge.
+  r = mog([c(block(SHA), { at: "2026-12-07T09:00:00Z" })], [], { 2: [c(block(SHA), { at: "2026-12-07T09:00:00Z" }), c(block(SHA, [0, 0, 1, 0, 1]), { at: "2026-12-07T10:00:00Z" })] });
+  ok(r.code === 1 && !r.merged && /re-reading Snare's block/.test(r.out) && /reads 0 critical, 0 high, 1 medium/.test(r.out) && r.calls.filter((x) => /issues\/77\/comments/.test(x)).length === 2, `end to end: a non-clean block for the same SHA posted after the first read refuses the merge (exit ${r.code})`);
   r = mog([c(block(SHA))]);
   ok(r.calls.filter((x) => /issues\/77\/comments\?per_page=100/.test(x)).length === 2, "end to end: the block is read twice, 100 comments per page, before the merge");
-  r = mog(undefined, ["--no-strix", "--no-snare"]);
+  r = mog(undefined, ["--no-snare"]);
   ok(r.code === 0 && r.merged && /--no-snare: the OWNER chose to merge PR #77 WITHOUT/.test(r.out) && !r.calls.some((x) => /issues\/77\/comments/.test(x)), "end to end: --no-snare merges without reading the block, and says so loudly");
-  r = mog(undefined, ["dev", "--no-snare", "--no-strix"]);
+  r = mog(undefined, ["dev", "--no-snare"]);
   ok(r.code === 0 && r.merged, "end to end: --no-snare also works after the branch argument");
-  r = mog([c(block(OLD))], ["--no-snare", "--no-strix"]);
+  r = mog([c(block(OLD))], ["--no-snare"]);
   ok(r.code === 0 && r.merged, "end to end: --no-snare merges past a block for another SHA");
 }
 
