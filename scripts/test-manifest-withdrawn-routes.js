@@ -364,11 +364,25 @@ ok(idx.manifestReadComplete({ resources: [] }) && !idx.manifestReadComplete(null
   ok(idx._goneMarksSize().size === max, `evict: the cap holds (${idx._goneMarksSize().size})`);
   // With only withdrawn marks held, the oldest withdrawn mark is what the cap evicts.
   idx._resetGoneRoutes();
-  const per = idx.GONE_WITHDRAWN_PER_ORIGIN_MAX;
-  const originsToFill = Math.ceil(max / per);
-  for (let o = 0; o < originsToFill; o++) for (let i = 0; i < per && idx._goneMarksSize().size < max; i++) idx._setGoneMarkForTest(`https://w${o}.example`, "*", `/w${i}`, t0, "withdrawn");
-  idx._setGoneMarkForTest("https://wlast.example", "*", "/wlast", t0, "withdrawn");
-  ok(idx.withdrawnMark("https://w0.example", "/w0") == null && idx.withdrawnMark("https://w0.example", "/w1") != null && idx.withdrawnMark("https://wlast.example", "/wlast") != null && idx._withdrawnCount("https://w0.example") === per - 1 && idx._goneMarksSize().size === max, "evict: with only withdrawn marks held, the oldest one leaves and the counts stay right");
+  const per = idx.GONE_WITHDRAWN_PER_ORIGIN_MAX, total = idx.GONE_WITHDRAWN_TOTAL_MAX;
+  ok(total === Math.floor(max / 2), `withdrawn marks across every origin stop at half the store (${total} of ${max})`);
+  // Two parties: one runs many origins, each flooding its own withdrawn
+  // marks to the per-origin bound; another seller holds 50 expiring 410 marks.
+  const V2 = "https://victim2.example";
+  for (let i = 0; i < 50; i++) idx._setGoneMarkForTest(V2, "GET", `/v${i}`, t0, "410");
+  const attackers = Math.ceil(max / per) + 2;
+  for (let o = 0; o < attackers; o++) for (let i = 0; i < per; i++) idx._setGoneMarkForTest(`https://a${o}.example`, "*", `/w${i}`, t0, "withdrawn");
+  let held = 0;
+  for (let o = 0; o < attackers; o++) held += idx._withdrawnCount(`https://a${o}.example`);
+  let alive = 0;
+  for (let i = 0; i < 50; i++) if (idx.goneMark(V2, "GET", `/v${i}`, t0 + 1)) alive++;
+  ok(held === total && alive === 50 && idx._goneMarksSize().size === total + 50, `${attackers} origins of one party hold ${held} withdrawn marks at most; the other seller's 50 marks all survive (${alive})`);
+  // The other half is the expiring marks': filling it evicts expiring marks
+  // oldest first, never a withdrawn one.
+  for (let i = 0; i < max - total; i++) idx._setGoneMarkForTest("https://busy.example", "GET", `/m${i}`, t0, "410");
+  let kept = 0;
+  for (let o = 0; o < attackers; o++) kept += idx._withdrawnCount(`https://a${o}.example`);
+  ok(idx._goneMarksSize().size === max && kept === total && idx.goneMark(V2, "GET", "/v0", t0 + 1) == null, "evict: with the store full the oldest expiring marks leave first and the withdrawn half stays");
   idx._resetGoneRoutes();
   // One origin holds at most GONE_WITHDRAWN_PER_ORIGIN_MAX withdrawn marks
   // (never past its listable rows, and a tenth of the store): its manifest

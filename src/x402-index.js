@@ -1158,6 +1158,10 @@ const GONE_ROUTES_MAX = 20_000;
 // other origins' expiring 410 and miss marks. A path past it is not marked
 // (its row stays listed until a later read marks it).
 export const GONE_WITHDRAWN_PER_ORIGIN_MAX = Math.min(SELLER_TOOL_CAP, Math.floor(GONE_ROUTES_MAX / 10));
+// The most withdrawn marks the store holds across every origin: half of it,
+// so however many origins one party runs, the expiring 410 and miss marks of
+// every other seller always have the other half.
+export const GONE_WITHDRAWN_TOTAL_MAX = Math.floor(GONE_ROUTES_MAX / 2);
 // The marks, keyed "origin METHOD /route" -> { at, kind: "410" | "miss" | "pending" | "withdrawn" }.
 // Every add, replace and delete goes through the map, so it also keeps two
 // side views right: how many withdrawn marks each origin holds (a row of an
@@ -1165,17 +1169,18 @@ export const GONE_WITHDRAWN_PER_ORIGIN_MAX = Math.min(SELLER_TOOL_CAP, Math.floo
 // expire, oldest first (the cap evicts those before any withdrawn mark).
 const originOfGoneKey = (k) => { const i = k.indexOf(" "); return i < 0 ? k : k.slice(0, i); };
 class GoneMarks extends Map {
-  constructor() { super(); this.withdrawnByOrigin = new Map(); this.expiring = new Set(); }
+  constructor() { super(); this.withdrawnByOrigin = new Map(); this.expiring = new Set(); this.withdrawnTotal = 0; }
   #count(k, m, d) {
     if (!m) return;
     if (m.kind !== "withdrawn") { if (d > 0) this.expiring.add(k); else this.expiring.delete(k); return; }
     const o = originOfGoneKey(k);
+    this.withdrawnTotal += d;
     const n = (this.withdrawnByOrigin.get(o) || 0) + d;
     if (n > 0) this.withdrawnByOrigin.set(o, n); else this.withdrawnByOrigin.delete(o);
   }
   set(k, v) { this.#count(k, super.get(k), -1); super.set(k, v); this.#count(k, v, 1); return this; }
   delete(k) { const m = super.get(k); if (!super.delete(k)) return false; this.#count(k, m, -1); return true; }
-  clear() { super.clear(); this.withdrawnByOrigin.clear(); this.expiring.clear(); }
+  clear() { super.clear(); this.withdrawnByOrigin.clear(); this.expiring.clear(); this.withdrawnTotal = 0; }
   /** The key the cap evicts next: the oldest mark that expires, else the oldest withdrawn one. */
   evictionKey() { for (const k of this.expiring) return k; return this.keys().next().value; }
 }
@@ -1220,9 +1225,10 @@ function persistGoneRoutes() {
   } catch { /* best-effort - no volume in local/dev */ }
 }
 
-const withdrawnFull = (origin) => (goneRoutes.withdrawnByOrigin.get(`${origin}`) || 0) >= GONE_WITHDRAWN_PER_ORIGIN_MAX;
+const withdrawnFull = (origin) => goneRoutes.withdrawnTotal >= GONE_WITHDRAWN_TOTAL_MAX || (goneRoutes.withdrawnByOrigin.get(`${origin}`) || 0) >= GONE_WITHDRAWN_PER_ORIGIN_MAX;
 /** Set a mark; false (nothing set) for a new withdrawn mark on an origin
- *  that holds GONE_WITHDRAWN_PER_ORIGIN_MAX already. */
+ *  that holds GONE_WITHDRAWN_PER_ORIGIN_MAX already, or when the store holds
+ *  GONE_WITHDRAWN_TOTAL_MAX. */
 function setGoneMark(origin, method, route, at, kind) {
   const k = goneKey(origin, method, route);
   if (goneKindOf(kind) === "withdrawn" && goneRoutes.get(k)?.kind !== "withdrawn" && withdrawnFull(origin)) return false;
