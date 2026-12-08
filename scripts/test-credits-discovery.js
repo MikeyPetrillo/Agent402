@@ -94,7 +94,7 @@ try {
       ok(link === "Buy credits", `${tag}: the home hero's card door links /credits as its primary action (${link})`);
       ok((hero.match(/class="btn/g) || []).length === 2 && /class="btn btn-secondary" href="\/start">Add to your agent</.test(hero) && hero.indexOf('id="hm-pay-card"') < hero.indexOf('id="hm-pay-wallet"'), `${tag}: the hero's buttons are Buy credits in the card door, then Add to your agent in the wallet door`);
       ok(/<a id="pricing-credits" href="\/credits"[^>]*>Prepaid credits, bought by card<\/a>/.test(r.pricing), `${tag}: /pricing links /credits from its credits line`);
-      ok(/pay per call over x402, MPP or <a id="docs-credits" href="\/credits"[^>]*>card credits<\/a>\./.test(r.docs), `${tag}: the /docs lead names card credits, linking /credits`);
+      ok(/pay per call over x402, MPP or <a id="docs-credits" href="\/credits"[^>]*>prepaid credits<\/a>\./.test(r.docs), `${tag}: the /docs lead names prepaid credits, linking /credits`);
       const card = r.unpaid.body.cardCredits;
       ok(card === CREDITS_URL,`${tag}: an unpaid 402 names the card path (${JSON.stringify(card)})`);
       ok(!("cardCredits" in r.scoped.body), `${tag}: an identity-bound route's 402 does not (a credits key cannot pay it)`);
