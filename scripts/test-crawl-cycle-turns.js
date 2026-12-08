@@ -20,7 +20,13 @@
 // read again with changed documents), and an MPP crawl over dual-stack
 // origins (src/mpp-index.js runMppCrawl), all over stub reads that answer in
 // batches. The longest turn is read on the ours clock
-// (scripts/lib/ours-clock.js gapMeter), so a busy host does not fail it.
+// (scripts/lib/ours-clock.js gapMeter), less the collector's pauses inside it,
+// and judged against the larger of the process's bound and the same bound on a
+// baseline timed as the run ends (freshBound), so a busy host does not fail
+// it: a loaded host moves the thread to slower cores and stretches the
+// collector's pauses (sixteen spinning processes beside this one read a 177 ms
+// turn holding a 576 ms collector pause), neither of which is the crawl's own
+// work. The collector's pauses are reported beside each run.
 // Mutation-checked: the passes or the store off the lane fails it. Offline.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/loopback-only-preload.js"; // nothing here reaches a real host
@@ -32,7 +38,7 @@ import { join } from "node:path";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { PerformanceObserver } from "node:perf_hooks";
 import { ownStoreEnv } from "./lib/own-stores.js";
-import { bound, gapMeter, OURS_READING } from "./lib/ours-clock.js";
+import { bound, freshBound, gapMeter, OURS_READING } from "./lib/ours-clock.js";
 import { buildRoutePerfFixture } from "./lib/route-perf-fixture.js";
 import { indexSource } from "./lib/server-source.js";
 
@@ -151,15 +157,17 @@ const gcPauses = [];
 new PerformanceObserver((list) => { for (const e of list.getEntries()) gcPauses.push(e.duration); }).observe({ entryTypes: ["gc"] });
 async function measured(label, fn) {
   _resetTurnsForTest();
-  const meter = gapMeter(2);
+  const meter = gapMeter(2, { lessCollector: true });
   const t0 = Date.now(), g0 = gcPauses.length;
   const value = await fn();
-  const { worst, worstWall } = meter.stop();
+  const { worst: withCollector, worstWall, worstLessCollector: worst, collectorInWorst } = meter.stop();
+  // The bound beside this run: the host as it was when the run ended.
+  const limitMs = Math.max(LIMIT.ms, freshBound(Number(process.env.CRAWL_TURN_MS || 150), 6).ms);
   // The turns the [loop-lag] line would name for this run's window.
   const named = turnsDuring(t0, Date.now(), 3);
-  results.push({ label, worst });
+  results.push({ label, worst, limitMs });
   const pauses = gcPauses.slice(g0);
-  console.log(`# ${label}: longest turn ${worst.toFixed(0)} ms (${OURS_READING}; wall ${worstWall.toFixed(0)} ms); longest named: ${named.join(", ") || "none over 20 ms"}; longest collector pause ${pauses.reduce((m, d) => Math.max(m, d), 0).toFixed(0)} ms (${pauses.filter((d) => d >= 80).length} of 80 ms or more)`);
+  console.log(`# ${label}: longest turn ${worst.toFixed(0)} ms (${OURS_READING} less the collector's pauses, ${collectorInWorst.toFixed(0)} ms in it; ${withCollector.toFixed(0)} ms with them; wall ${worstWall.toFixed(0)} ms; bound ${limitMs} ms); longest named: ${named.join(", ") || "none over 20 ms"}; longest collector pause ${pauses.reduce((m, d) => Math.max(m, d), 0).toFixed(0)} ms (${pauses.filter((d) => d >= 80).length} of 80 ms or more)`);
   return value;
 }
 // One crawl's store per loop iteration: an iteration counter (a setImmediate
@@ -217,7 +225,7 @@ ok(mppSeeds >= 300, `control: the MPP crawl had the dual-stack origins to probe 
 await measured("index save", () => idx.persistIndexCacheAsync());
 clearInterval(lander);
 
-for (const r of results.filter((x) => x.label !== "index save")) ok(r.worst <= LIMIT.ms, `${r.label}: no turn held the loop past ${LIMIT.ms} ms (longest ${r.worst.toFixed(0)} ms)`);
+for (const r of results.filter((x) => x.label !== "index save")) ok(r.worst <= r.limitMs, `${r.label}: no turn held the loop past ${r.limitMs} ms of its own work (longest ${r.worst.toFixed(0)} ms)`);
 
 // A long document is hashed a slice per lane turn, to the digest one hash
 // gives: a surrogate pair across a slice edge, a long Buffer, a short body.

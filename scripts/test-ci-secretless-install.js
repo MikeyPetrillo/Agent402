@@ -5,7 +5,8 @@
 // The spending workflows that install packages (spend.yml, every job of it,
 // and algorand-rail-canary.yml) keep every secret and the workflow token at
 // step scope, never on an install step (npm rebuild runs install scripts too)
-// or at job or workflow scope.
+// or at job or workflow scope. In every workflow, a GitHub token is never at
+// workflow or job scope and never on an install step.
 // Offline: reads the workflow text only.
 import { readFileSync } from "node:fs";
 import { load } from "js-yaml";
@@ -201,6 +202,149 @@ for (const file of ["spend.yml", "algorand-rail-canary.yml"]) {
   // before it that gives an issue under a previous title the current one.
   const issueStep = (st) => /gh issue/.test(String(st.run || "")) || String(st.run || "").trim() === "node scripts/adopt-issue-titles.js";
   ok(iSweep > iInstall && tokenSteps.length >= 1 && tokenSteps.length <= 2 && tokenSteps.every((i) => i > iSweep && issueStep(steps[i])) && tokenSteps.some((i) => /gh issue/.test(String(steps[i].run || ""))), `algorand-rail-canary.yml: the workflow token is on the issue steps alone, after the sweep (steps ${tokenSteps.join(", ")})`);
+}
+
+// The nightly corpus holds the workflow token (issues: write) for its issue
+// steps. Its installs (npm ci and rebuild, the apt and Chromium installs, the
+// OCR data fetch) run outside code, so the token is never at workflow or job
+// scope and is on the issue steps alone, after the corpus run.
+{
+  const wf = load(readFileSync(new URL("../.github/workflows/corpus-nightly.yml", import.meta.url), "utf8"));
+  const job = wf.jobs?.corpus || {};
+  const steps = job.steps || [];
+  const hasToken = (env) => Object.entries(env || {}).some(([k, v]) => k === "GH_TOKEN" || k === "GITHUB_TOKEN" || /github\.token|secrets\.GITHUB_TOKEN/.test(String(v)));
+  ok(!hasToken(wf.env) && !hasToken(job.env), `corpus-nightly.yml: the workflow token is not at workflow or job scope (workflow ${Object.keys(wf.env || {}).join(",") || "none"}; job ${Object.keys(job.env || {}).join(",") || "none"})`);
+  const isInstall = (st) => INSTALL_RUN.test(String(st.run || "")) || /ci-apt-install\.sh|fetch-tessdata\.js|playwright/i.test(`${st.run || ""} ${st.name || ""}`) || /actions\/(setup-node|cache)@/.test(String(st.uses || ""));
+  const installs = steps.filter(isInstall);
+  const exposed = installs.filter((st) => hasToken({ ...(wf.env || {}), ...(job.env || {}), ...(st.env || {}) }));
+  ok(installs.length >= 4 && exposed.length === 0, `corpus-nightly.yml: no install step sees GH_TOKEN (${installs.length} install steps; exposed: ${exposed.map((st) => st.name || st.uses).join(", ") || "none"})`);
+  const iRun = steps.findIndex((st) => /^Run the corpus/.test(String(st.name || "")));
+  const tokenSteps = steps.map((st, i) => [i, st]).filter(([, st]) => hasToken(st.env)).map(([i]) => i);
+  const issueStep = (st) => /gh issue|check-issue\.js/.test(String(st.run || "")) || String(st.run || "").trim() === "node scripts/adopt-issue-titles.js";
+  ok(iRun >= 0 && tokenSteps.length >= 1 && tokenSteps.length <= 2 && tokenSteps.every((i) => i > iRun && issueStep(steps[i])) && tokenSteps.some((i) => /gh issue/.test(String(steps[i].run || ""))), `corpus-nightly.yml: the workflow token is on the issue steps alone, after the corpus run (steps ${tokenSteps.join(", ")})`);
+}
+
+// THE WORKFLOW TOKEN, every workflow. A GitHub token (GH_TOKEN or
+// GITHUB_TOKEN by name, or github.token or secrets.GITHUB_TOKEN under any
+// name) is never set at workflow or job scope, where every step reads it, and
+// no install step holds it: setup-node or setup-python, an actions cache, npm
+// ci, install or rebuild, npx, yarn, pnpm, pip install, an apt install, a
+// Playwright browser install or a script piped from curl or wget to a shell
+// all run code the repository did not write. The token goes on the steps that
+// call gh or the GitHub API, the way corpus-nightly.yml carries it. A job that
+// truly needs it on every step goes on the list below with its reason.
+const TOKEN_JOB_WIDE = new Map([
+  // ["file.yml#job", "why every step of this job needs the workflow token"],
+]);
+const TOKEN_KEY = /^(GH_TOKEN|GITHUB_TOKEN)$/;
+const TOKEN_VALUE = /\bgithub\s*\.\s*token\b|\bsecrets\s*(?:\.\s*GITHUB_TOKEN\b|\[\s*['"]GITHUB_TOKEN['"]\s*\])/i;
+const tokenNames = (env) => (env && typeof env === "object" ? Object.entries(env) : []).filter(([k, v]) => TOKEN_KEY.test(k) || TOKEN_VALUE.test(String(v))).map(([k]) => k);
+const INSTALL_STEP_RUN = /\bnpm\s+(ci|install|i|rebuild|exec)\b|\bnpx\b|\byarn\b|\bpnpm\b|\bpip3?\s+install\b|\bapt(-get)?\s+(-\S+\s+)*install\b|ci-apt-install\.sh|playwright\s+install|\b(curl|wget)\b[^\n]*\|\s*(sudo\s+)?(ba|z)?sh\b/;
+const INSTALL_STEP_USES = /^actions\/(setup-node|setup-python|cache)(\/\w+)?@/;
+const isInstallStep = (st) => INSTALL_STEP_RUN.test(String(st?.run || "")) || INSTALL_STEP_USES.test(String(st?.uses || ""));
+function tokenScopeFindings(wf, file) {
+  const out = [];
+  const wfTok = tokenNames(wf?.env);
+  if (wfTok.length) out.push({ key: `${file}`, where: "workflow env", names: wfTok });
+  for (const [jn, job] of Object.entries(wf?.jobs || {})) {
+    const jobTok = tokenNames(job?.env);
+    if (jobTok.length) out.push({ key: `${file}#${jn}`, where: "job env", names: jobTok });
+    for (const st of job?.steps || []) {
+      if (!isInstallStep(st)) continue;
+      const stTok = [...tokenNames(st.env), ...tokenNames(st.with)];
+      if (stTok.length) out.push({ key: `${file}#${jn}`, where: `install step "${String(st.name || st.uses || st.run).slice(0, 60)}"`, names: stTok });
+    }
+  }
+  return out;
+}
+{
+  const { readdirSync } = await import("node:fs");
+  const dir = new URL("../.github/workflows/", import.meta.url);
+  const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
+  // deploy.yml is read with its lane lists in place, so a lane's install line is seen.
+  const wfOfFile = (f) => load(f === "deploy.yml" ? text : readFileSync(new URL(f, dir), "utf8"));
+  let jobsRead = 0, installStepsRead = 0, tokenStepsRead = 0;
+  const found = [];
+  for (const f of files) {
+    const wf = wfOfFile(f);
+    for (const job of Object.values(wf?.jobs || {})) {
+      jobsRead++;
+      for (const st of job?.steps || []) {
+        if (isInstallStep(st)) installStepsRead++;
+        if (tokenNames(st.env).length) tokenStepsRead++;
+      }
+    }
+    found.push(...tokenScopeFindings(wf, f));
+  }
+  const bad = found.filter((x) => !(x.where === "job env" && TOKEN_JOB_WIDE.has(x.key)));
+  ok(bad.length === 0, `no workflow sets a GitHub token at workflow or job scope or on an install step (${bad.map((x) => `${x.key} ${x.where} [${x.names.join(",")}]`).join("; ") || "none"})`);
+  const stale = [...TOKEN_JOB_WIDE.keys()].filter((k) => !found.some((x) => x.key === k && x.where === "job env"));
+  ok(stale.length === 0, `every job-wide token exception still names a job that sets it (${stale.join(", ") || "none stale"})`);
+  ok(files.length >= 50 && jobsRead >= 100 && installStepsRead >= 150 && tokenStepsRead >= 120, `the token scan read every workflow (${files.length} files, ${jobsRead} jobs, ${installStepsRead} install steps, ${tokenStepsRead} steps holding the token) - low counts would mean it is blind`);
+  // Controls: each shape is found, and the safe ones pass.
+  const wfJ = (jobEnv, steps, wfEnv) => ({ ...(wfEnv ? { env: wfEnv } : {}), jobs: { j: { ...(jobEnv ? { env: jobEnv } : {}), steps } } });
+  const ghStep = (env) => ({ name: "Page", run: "gh issue list", ...(env ? { env } : {}) });
+  const tok = { GH_TOKEN: "${{ github.token }}" };
+  const n = (wf) => tokenScopeFindings(wf, "x").length;
+  ok(n(wfJ(null, [ghStep()], tok)) === 1, "control: GH_TOKEN at workflow scope is found");
+  ok(n(wfJ(tok, [ghStep()])) === 1, "control: GH_TOKEN at job scope is found");
+  ok(n(wfJ({ GITHUB_TOKEN: "x" }, [])) === 1 && n(wfJ({ API: "${{ secrets.GITHUB_TOKEN }}" }, [])) === 1 && n(wfJ({ T: "${{ secrets['GITHUB_TOKEN'] }}" }, [])) === 1 && n(wfJ({ T: "${{github.token}}" }, [])) === 1, "control: GITHUB_TOKEN by name, and secrets.GITHUB_TOKEN (dot or index) or github.token under any name, at job scope are found");
+  const installs = [
+    { run: "npm ci" }, { run: "npm ci --ignore-scripts && npm rebuild better-sqlite3" }, { run: "npx --yes wrangler@4 deploy" },
+    { run: "python3 -m pip install requests" }, { run: "sudo apt-get install -y poppler-utils" }, { run: "sudo apt-get -qq install -y jq" },
+    { run: "bash scripts/ci-apt-install.sh x" }, { run: "npx playwright install chromium" }, { run: "curl -fsSL https://example.test/i.sh | sh" },
+    { run: "wget -qO- https://example.test/i.sh | sudo bash" }, { uses: "actions/setup-node@abc" }, { uses: "actions/cache/restore@abc" }, { uses: "actions/setup-python@abc" },
+  ];
+  const missed = installs.filter((st) => n(wfJ(null, [{ ...st, env: tok }])) !== 1);
+  ok(missed.length === 0, `control: every install shape holding the token is found (${missed.map((st) => st.run || st.uses).join("; ") || "none missed"})`);
+  ok(n(wfJ(null, [{ uses: "actions/setup-node@abc", with: { token: "${{ github.token }}" } }])) === 1, "control: the token handed to an install action as an input is found");
+  ok(n(wfJ({ TARGET_URL: "https://agent402.tools" }, [{ run: "npm ci" }, ghStep(tok), { run: "node scripts/check-issue.js", env: tok }], { PROD: "x" })) === 0, "control: the token on the gh steps alone, beside a clean install, passes");
+  ok(n(wfJ(null, [{ run: "node scripts/heartbeat.js", env: { OP_TOKEN: "${{ secrets.AGENT402_OPERATOR_TOKEN }}" } }])) === 0 && n(wfJ(null, [{ run: "echo $GITHUB_REPOSITORY" }])) === 0, "control: other secrets and the repository name are not read as the workflow token");
+}
+
+// A checkout leaves the workflow token in .git/config unless it is told not
+// to, where every later step (an install's lifecycle scripts, an apt or
+// browser install, the suite itself) can read it. So a job whose token can
+// write anything (issues, contents, pull requests, actions, ...; a job with no
+// permissions block gets the repository default, read as write here) checks
+// out with persist-credentials: false. id-token is not a scope of the token
+// that checkout persists, so it does not count. A job that really runs a git
+// command needing the token after its checkout goes on the list below with
+// its reason. None does today: wiki.yml clones the public wiki anonymously
+// and sets its own scoped header for the one push.
+const NEEDS_GIT_CREDENTIALS = new Map([
+  // ["file.yml#job", "the git command after checkout that needs the token"],
+]);
+function persistedTokenJobs(wf, file) {
+  const out = [];
+  for (const [jn, job] of Object.entries(wf?.jobs || {})) {
+    const p = job.permissions ?? wf.permissions;
+    const writes = p === undefined ? ["(repository default)"]
+      : typeof p === "string" ? (/write/.test(p) ? [p] : [])
+      : Object.entries(p || {}).filter(([k, v]) => v === "write" && k !== "id-token").map(([k]) => k);
+    if (!writes.length) continue;
+    const persisted = (job.steps || []).filter((st) => /^actions\/checkout@/.test(String(st.uses || "")) && st.with?.["persist-credentials"] !== false);
+    if (persisted.length) out.push({ key: `${file}#${jn}`, writes });
+  }
+  return out;
+}
+{
+  const { readdirSync } = await import("node:fs");
+  const dir = new URL("../.github/workflows/", import.meta.url);
+  const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
+  const found = files.flatMap((f) => persistedTokenJobs(load(readFileSync(new URL(f, dir), "utf8")), f));
+  const bad = found.filter((j) => !NEEDS_GIT_CREDENTIALS.has(j.key));
+  ok(bad.length === 0, `every job whose token can write checks out with persist-credentials: false (${bad.map((j) => `${j.key} [${j.writes.join(",")}]`).join("; ") || "none"})`);
+  const stale = [...NEEDS_GIT_CREDENTIALS.keys()].filter((k) => !found.some((j) => j.key === k));
+  ok(stale.length === 0, `every git-credentials exception still names a write-scoped job that persists its token (${stale.join(", ") || "none stale"})`);
+  // Controls: the scan finds a persisted token in each shape, and passes the safe ones.
+  const co = (w) => ({ uses: "actions/checkout@abc", ...(w ? { with: w } : {}) });
+  const wfOf = (permissions, jobPerms, step) => ({ ...(permissions ? { permissions } : {}), jobs: { j: { ...(jobPerms ? { permissions: jobPerms } : {}), steps: [step] } } });
+  ok(persistedTokenJobs(wfOf({ contents: "read", issues: "write" }, null, co()), "x").length === 1, "control: issues: write at workflow scope with a plain checkout is found");
+  ok(persistedTokenJobs(wfOf({ contents: "read" }, { "pull-requests": "write" }, co({ "fetch-depth": 0 })), "x").length === 1, "control: a job-scope write with a checkout that sets other inputs is found");
+  ok(persistedTokenJobs(wfOf(null, null, co()), "x").length === 1 && persistedTokenJobs(wfOf("write-all", null, co()), "x").length === 1, "control: no permissions block and write-all are found");
+  ok(persistedTokenJobs(wfOf({ contents: "read", issues: "write" }, null, co({ "persist-credentials": false })), "x").length === 0, "control: persist-credentials: false passes");
+  ok(persistedTokenJobs(wfOf({ contents: "read", "id-token": "write" }, null, co()), "x").length === 0 && persistedTokenJobs(wfOf({ contents: "read", issues: "write" }, { contents: "read" }, co()), "x").length === 0, "control: read-only tokens (id-token aside, or a job narrowing the workflow's) pass");
 }
 
 // The other direction: a suite that needs the private cost table

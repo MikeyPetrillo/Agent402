@@ -30,7 +30,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // pace's longest wait (ten seconds).
 const BURST = 13;
 let cikSeq = 1000;
-const route = () => ({ method: "GET", path: `/api/edgar-filings?cik=${++cikSeq}&limit=1` });
+const route = () => { const cik = ++cikSeq; return { method: "GET", path: `/api/edgar-filings?cik=${cik}&limit=1`, cik }; };
 const SUBMISSIONS = { name: "Example Co", tickers: ["EXM"], exchanges: ["NYSE"], filings: { recent: { form: ["10-K"], filingDate: ["2026-01-02"], reportDate: ["2025-12-31"], accessionNumber: ["0000000000-26-000001"], primaryDocument: ["a.htm"], primaryDocDescription: ["10-K"] } } };
 
 try {
@@ -88,19 +88,23 @@ try {
   await sleep(400);
   // The line is now full of this wallet's reads. One more from it is an
   // unpaid read: answered 503 at once, or (a place having opened meanwhile)
-  // admitted behind the wallet's own waiting reads, seconds away. A paid read
-  // would start at the next place, about a second away. Read on a socket of
-  // its own, then on the socket the served push request used.
-  const UNPAID_WAIT_MS = 5_000;
-  const timed = async (go) => { const t = Date.now(); const r = await go(); return { ...r, ms: Date.now() - t }; };
-  const unpaid = (r) => busy(r) || (r.status === 200 && r.ms >= UNPAID_WAIT_MS);
+  // admitted behind the wallet's own waiting reads. A paid read joins the
+  // paid line and takes the next place that opens, ahead of every read still
+  // waiting. Read on a socket of its own, then on the socket the served push
+  // request used.
+  //
+  // Which line a served read stood in is read from the order the source saw
+  // the reads (each request reads its own CIK), never from how long it took:
+  // a loaded host stretches every wait, so a wall-clock threshold could not
+  // tell an unpaid read admitted early from a paid one. An unpaid read starts
+  // after every served read the same wallet sent before it; a paid read
+  // starts ahead of the ones still waiting, so at least one served read of
+  // the line starts after it.
+  const readOrder = () => rig.st.events.filter((e) => e.t === "upstream" && e.path.startsWith("data.sec.gov/")).map((e) => Number(/CIK0*(\d+)/.exec(e.path)?.[1]));
   const [own, sameSocket] = await Promise.all([
-    timed(() => rig.send(pullCreds[BURST].r, pullCreds[BURST].h)),
-    sleep(50).then(() => timed(() => onSocket(pullCreds[BURST + 1].r, pullCreds[BURST + 1].h))),
+    rig.send(pullCreds[BURST].r, pullCreds[BURST].h),
+    sleep(50).then(() => onSocket(pullCreds[BURST + 1].r, pullCreds[BURST + 1].h)),
   ]);
-  ok(unpaid(own), `CONTROL: with the line full, one more pull request from the same wallet is an unpaid read (${own.status} after ${own.ms} ms)`);
-  ok(sameSocket.reused === true && unpaid(sameSocket), `a pull request on the keep-alive socket that carried the served push request reads unpaid: the mark is not kept by the socket (reused ${sameSocket.reused}, ${sameSocket.status} after ${sameSocket.ms} ms)`);
-
   // Every pull request has its answer before any push is sent. A push is a
   // paid read, so it takes each place that opens ahead of the waiting pull
   // reads: sent while they wait, the push burst would hold the pace past
@@ -108,11 +112,21 @@ try {
   // control above was answered at once or after its wait.
   const pulls = await Promise.all(sat);
   const served = pulls.filter((r) => r.status === 200).length, refused = pulls.filter(busy).length;
+  // Where each served read of the line started, and where the two reads in question did.
+  const order = readOrder();
+  const placeOf = (cik) => order.indexOf(cik);
+  const lineAt = pullCreds.slice(0, BURST).filter((_, i) => pulls[i].status === 200).map(({ r }) => placeOf(r.cik));
+  const behindLine = (x) => { const at = placeOf(x.cik); return at >= 0 && lineAt.every((p) => p >= 0 && p < at); };
+  const unpaid = (r, cik) => busy(r) || (r.status === 200 && behindLine({ cik }));
+  const how = (r, cik) => busy(r) ? "503" : `${r.status}, read ${placeOf(cik) + 1} of ${order.length}, the line's served reads at ${lineAt.map((p) => p + 1).join(",")}`;
+  ok(lineAt.length >= 1 && lineAt.every((p) => p >= 0), `control: every served read of the line reached the source (${lineAt.length})`);
+  ok(unpaid(own, pullCreds[BURST].r.cik), `CONTROL: with the line full, one more pull request from the same wallet is an unpaid read: refused, or started behind the wallet's served reads (${how(own, pullCreds[BURST].r.cik)})`);
+  ok(sameSocket.reused === true && unpaid(sameSocket, pullCreds[BURST + 1].r.cik), `a pull request on the keep-alive socket that carried the served push request reads unpaid: the mark is not kept by the socket (reused ${sameSocket.reused}, ${how(sameSocket, pullCreds[BURST + 1].r.cik)})`);
   const paidFor = served + [own, sameSocket].filter((r) => r.status === 200).length;
   // A settle call follows its answer: read the count once it has reached what
   // was served, or at the deadline, then once more after a pause, so a settle
   // call arriving late is counted too.
-  for (const end = Date.now() + 10_000; rig.outcomesOf(w).settled < paidFor && Date.now() < end;) await sleep(50);
+  for (const end = Date.now() + 30_000; rig.outcomesOf(w).settled < paidFor && Date.now() < end;) await sleep(50);
   await sleep(500);
   const out = rig.outcomesOf(w);
   ok(refused >= 1 && served + refused === BURST && served >= 1, `the same number of pull requests sent together are not all served: the ones the pace could not start in time are answered 503 (${say(pulls)})`);

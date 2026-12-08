@@ -66,6 +66,7 @@ import { cleanSaleSource } from "./sale-source.js";
 import { creditListedForReport, forgetUnclaimedReportWord, creditActivityAt } from "./refund-dormancy.js";
 import { creditCentsOf, paidShareOf, cashValueMicroOf } from "./credits-paid-share.js";
 import { screenAddresses } from "./sanctions-screen.js";
+import { sanctionsAddressListed } from "./tools/sanctions-kit.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
 import { recordSanctionsEvent } from "./sanctions-events.js";
 import { NON_PROGRAM_COUNTRIES } from "./sanctioned-regions.js";
@@ -347,15 +348,19 @@ const walletOfCharge = (details) => {
   return /^0x[0-9a-fA-F]{40}$/.test(a) ? a.toLowerCase() : a;
 };
 // Whether the wallet a stablecoin payment came from is one we refuse on every
-// other rail, by cause. On the U.S. sanctions list we screen against
-// (src/sanctions-screen.js): the payment is blocked property, held (never
+// other rail, by cause. On the U.S. sanctions list we screen against (every
+// SDN digital currency address in any format: the EVM payment-party set,
+// src/sanctions-screen.js, and the full address map the payout screen reads,
+// src/tools/sanctions-kit.js sanctionsAddressListed, where a base58 or
+// Stellar address matches only exactly): the payment is blocked property, held (never
 // refunded to that wallet) and recorded as a sanctions event for the
 // blocked-property report, as the refund run holds a refund owed to a listed
 // payee. Blocked by this server only (WALLET_BLOCKLIST and the runtime list,
 // src/wallet-blocklist-extra.js): refused and refunded. Read from the raw
 // address at the claim; only a listed one reaches the sanctions event, and
-// none is stored on a key. A list not yet loaded is no hit.
-export const walletListed = (wallet) => typeof wallet === "string" && wallet !== "" && screenAddresses([wallet]).reason === "listed";
+// none is stored on a key. A list not yet loaded is no hit (on both sets).
+export const walletListed = (wallet) => typeof wallet === "string" && wallet !== ""
+  && (screenAddresses([wallet]).reason === "listed" || sanctionsAddressListed(wallet).reason === "listed");
 export const walletBlockedHere = (wallet) => typeof wallet === "string" && wallet !== "" && blockedWalletAmong([wallet]) != null;
 export const walletRefused = (wallet) => walletListed(wallet) || walletBlockedHere(wallet);
 

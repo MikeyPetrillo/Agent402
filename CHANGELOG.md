@@ -7,6 +7,76 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.27.2 - 2026-12-07
+
+### 2026-12-07 (Credits screening, tool fixes and a decide-execute starting input)
+Payments:
+- The wallet screen for credits purchases reads every address format the
+  sanctions list publishes.
+
+Tools:
+- `skill-room-types` answers an error, uncharged, when its page read fails,
+  instead of an answer with no rows.
+- `asn-info` keeps a slow answer from the public DNS resolvers, so a lookup
+  returns the network's owner.
+- `decide-execute` publishes a starting input, a two-step plan of our own
+  tools, and its list price rises to that input's quote; a paid decision
+  whose credit covers its run is still quoted at the floor.
+- `time-convert` lists `value` as optional, since a call without one is read
+  as now; the other names it accepts for `value` still fill it.
+- A skill pack run as a chain stops at its first failed required step and runs
+  none of the steps after it; `skill-room-types` is the one pack with a
+  required step.
+- `decide-execute` runs a paid request within the price read when it was
+  paid; a run whose price could not be read then answers 503, uncharged, with
+  Retry-After.
+
+Gateway:
+- The image routes (`v1-images`, `v1-images-fast`, `v1-images-pro` and
+  `v1-images-edit`) name the model that drew each picture in `servedBy` and
+  set `failover` to true when a failover link drew it.
+
+Surfaces:
+- `/api/find` rows, and the `catalog.search`, `catalog.find` and
+  `server.describe` flagship rows on the hosted connector, carry
+  `quoted: true` and `fromUsd`, the least the tool's 402 can ask, for a tool
+  quoted per request.
+
+MCP:
+- The hosted connector's tool list and its payment notices price a tool whose
+  quote spans more than one price as "from" its floor, as agent402-mcp 0.21.2,
+  the category pages and /llms-full.txt do.
+- `catalog.search` offers a prepaid credits key only for a tool credits pay
+  for; any other paid tool reads as paid from a wallet.
+
+Packages:
+- agent402-mcp 0.21.2 refuses a call missing a field its tool requires before
+  anything is paid, naming the missing fields, so nothing is signed, sent or
+  held against the session budget; a field sent under another name the service
+  accepts for it (`x-agent402-input-aliases` on each operation in
+  /openapi.json), or inside a `params`, `input` or `args` object of a POST
+  body, counts as present. The check runs against a server whose
+  /openapi.json carries the new top-level mark
+  `x-agent402-input-aliases-version`; with any other server the call is sent
+  and that server answers.
+- agent402-mcp 0.21.2 `server.describe` and `payment.info` name the package
+  version, each spending cap with where its value came from, and the folder
+  media answers are written to with why it was chosen, without making that
+  folder; agent402 in the OS temp folder is used only when it is this user's
+  own private folder, and otherwise a new private folder is made beside it.
+  The folder is judged again before each file is written, and a filesystem
+  root set as `AGENT402_OUTPUT_DIR` holds the files.
+- The Codex plugin reads its MCP server from `mcp.json` at the plugin root,
+  in the portable MCP format, with only `plugin.json` inside `.codex-plugin/`.
+- The repository's own `.mcp.json` names its server `agent402-dev`, with low
+  spending caps, so in a clone it runs beside a user's own `agent402` server
+  instead of in its place; CONTRIBUTING.md gives its Windows form.
+
+Site:
+- /status shows a Lightning row while the Lightning rail is on, and rows for
+  the MPP wire on Base and on Celo and for MPP sessions while each is offered,
+  each proven by the paid canary.
+
 ## v2.27.1 - 2026-12-06
 
 ### 2026-12-06 (AWS Marketplace on the site)

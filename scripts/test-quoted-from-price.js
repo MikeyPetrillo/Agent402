@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { DEPTHS, priceForDepth } from "../src/decide/config.js";
+import { EXECUTE_QUOTE_FLOOR_USD } from "../src/tools/decide-kit.js";
 import { fromPriceLabel, fromUsdOf } from "../src/quoted-from.js";
 import { exemptKind } from "./lib/keepalive-plan.js";
 import { serverSource } from "./lib/server-source.js";
@@ -131,15 +132,15 @@ try {
       else ok(false, `${row.slug}: ${JSON.stringify(b).slice(0, 60)} was not quoted (status ${q.status})`);
     }
     const least = Math.min(...quotes);
-    if (FLOOR_NEEDS_A_DECISION.has(row.slug)) ok(quotes.length > 0 && least >= row.fromUsd && row.fromUsd === Number(row.price.slice(1)), `${row.slug}: no 402 quotes under the from price, which is its list price (${quotes.join(", ")} vs ${row.fromUsd})`);
+    if (FLOOR_NEEDS_A_DECISION.has(row.slug)) ok(quotes.length > 0 && least >= row.fromUsd && row.fromUsd === EXECUTE_QUOTE_FLOOR_USD && row.fromUsd < Number(row.price.slice(1)), `${row.slug}: no 402 quotes under the from price, which is its quote floor, under its list price (${quotes.join(", ")} vs ${row.fromUsd}, list ${row.price})`);
     else ok(quotes.length > 0 && least === row.fromUsd, `${row.slug}: the 402's smallest quote is the from price (${quotes.join(", ")} vs ${row.fromUsd})`);
     ok(quotes.every((q) => q <= row.quoteRange.maxUsd + 1e-9), `${row.slug}: no quote passes the published ceiling`);
   }
 
   // fromInput: every published one is quoted inside the list price.
   // tts: any text quotes over its floor (the floor is the empty text, which is
-  // refused); decide-execute reaches its floor only with a paid decision.
-  const NO_FROM_INPUT = new Set(["tts", "tts-hd", "decide-execute"]);
+  // refused).
+  const NO_FROM_INPUT = new Set(["tts", "tts-hd"]);
   for (const row of quoted) {
     const list = Number(String(row.price).replace(/[^0-9.]/g, ""));
     if (NO_FROM_INPUT.has(row.slug)) { ok(row.fromInput === undefined && exemptKind(row) !== null, `${row.slug}: no fromInput, so no keep-alive pass buys it`); continue; }
@@ -148,6 +149,16 @@ try {
     const q = await quote402(row.path, row.fromInput);
     ok(q.status === 402 && q.usd !== null && q.usd <= list + 1e-9, `${row.slug}: its fromInput is quoted at or under the list price (${q.usd} vs ${list})`);
     ok(exemptKind(row) === null || exemptKind(row) === "lasting-effect", `${row.slug}: with a fromInput the keep-alive passes may buy it (${exemptKind(row)})`);
+  }
+  // decide-execute: its fromInput (a sketch of two of our own pure-CPU tools)
+  // is quoted at exactly its list price, each step a proof-of-work tool.
+  {
+    const de = quoted.find((e) => e.slug === "decide-execute");
+    const list = Number(String(de?.price).replace(/[^0-9.]/g, ""));
+    const q = de?.fromInput ? await quote402(de.path, de.fromInput) : { usd: null };
+    ok(q.status === 402 && Math.abs(q.usd - list) < 1e-9, `decide-execute: its fromInput is quoted at its list price (${q.usd} vs ${de?.price})`);
+    const steps = (de?.fromInput?.steps || []).map((x) => pricing.endpoints.find((e) => e.slug === x));
+    ok(steps.length === 2 && steps.every((e) => e && e.computePayable === true && e.price === "$0.001" && !e.quoted), `decide-execute: its fromInput's steps are $0.001 proof-of-work tools (${steps.map((e) => `${e?.slug}:${e?.price}:${e?.computePayable}`).join(", ")})`);
   }
   // The case that failed: each bundle's published example quotes over its list price.
   for (const slug of ["weather-risk-brief", "filings-brief", "token-diligence"]) {
@@ -189,6 +200,49 @@ try {
   const serverSrc = serverSource();
   const tiersSrc = serverSrc.slice(serverSrc.indexOf("tiers: Object.entries(CATALOG)"), serverSrc.indexOf('.filter((t) => t.path.startsWith("/v1/"))'));
   ok(tiersSrc.length > 0 && /typeof def\.quote === "function" \? \{ quoted: true, fromUsd: fromUsdOf\(def\) \}/.test(tiersSrc), "the gateway tier rows take fromUsd from fromUsdOf(def), the range's floor, never the list price");
+
+  // The connector and /api/find say the same floor. Every quoted row is read on
+  // /api/find and on catalog.search and catalog.find (quoted: true, fromUsd the
+  // range's floor, `price` kept); a listed flagship that is quoted reads "Paid
+  // (from $X/call)" in tools/list. A fixed-price flagship is the control: flat,
+  // with no quoted mark anywhere.
+  {
+    const rpc = async (method, params = {}) => {
+      const t = await (await fetch(`${B}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).text();
+      return JSON.parse(t.replace(/^[^{]*/, "").replace(/\n[\s\S]*$/, ""));
+    };
+    const callMeta = async (name, args) => (await rpc("tools/call", { name, arguments: args })).result?.structuredContent || {};
+    const listed = (await rpc("tools/list")).result?.tools || [];
+    const fixed = pricing.endpoints.find((e) => e.slug === "weather-current");
+    ok(fixed && !fixed.quoted, "control: weather-current is a fixed-price row");
+    const pick = (rows, slug) => (rows || []).find((r) => r.slug === slug);
+    for (const row of [...quoted, fixed]) {
+      if (!row) continue;
+      const label = row.quoted ? `from ${fromPriceLabel(row)}` : row.price;
+      const wide = row.quoted ? row.quoteRange.maxUsd > row.quoteRange.minUsd : false;
+      const want = (hit) => hit && hit.price === row.price && (row.quoted ? hit.quoted === true && hit.fromUsd === row.fromUsd : hit.quoted === undefined && hit.fromUsd === undefined);
+      const found = await (await fetch(`${B}/api/find?q=${encodeURIComponent(row.slug)}&k=25`)).json();
+      const f = pick(found.results, row.slug);
+      ok(want(f), `${row.slug}: /api/find carries ${row.quoted ? `quoted and fromUsd ${row.fromUsd}` : "no quoted mark"} beside price ${row.price} (${JSON.stringify(f && { price: f.price, quoted: f.quoted, fromUsd: f.fromUsd })})`);
+      const s = pick((await callMeta("catalog.search", { query: row.slug, limit: 25 })).results, row.slug);
+      ok(want(s), `${row.slug}: catalog.search carries the same (${JSON.stringify(s && { price: s.price, quoted: s.quoted, fromUsd: s.fromUsd })})`);
+      const c = pick((await callMeta("catalog.find", { task: row.slug, limit: 25 })).results, row.slug);
+      ok(want(c), `${row.slug}: catalog.find carries the same (${JSON.stringify(c && { price: c.price, quoted: c.quoted, fromUsd: c.fromUsd })})`);
+      const tool = listed.find((t) => t.title === row.name && /^Paid \(/.test(t.description || ""));
+      if (tool) {
+        const shown = /^Paid \(([^)]*)\/call\)/.exec(tool.description)?.[1];
+        ok(shown === (wide ? label : row.price) && (!row.quoted || !wide || shown.startsWith("from ")), `${row.slug}: tools/list ${tool.name} reads Paid (${wide ? label : row.price}/call) (${shown})`);
+      } else ok(row.slug !== "decide" && row.slug !== "decide-execute" && row.slug !== "weather-current", `${row.slug}: not a listed paid flagship here`);
+    }
+    // Credits are not offered on a route the credits gate refuses (decide-execute
+    // buys from outside sellers); the control still offers them.
+    const de = pick((await callMeta("catalog.search", { query: "decide-execute", limit: 25 })).results, "decide-execute");
+    const wc = pick((await callMeta("catalog.search", { query: "weather-current", limit: 25 })).results, "weather-current");
+    ok(de && /^paid /.test(de.access) && !/AGENT402_CREDITS_KEY|prepaid credits key/.test(de.access), `catalog.search: decide-execute's access offers no credits key (${de?.access})`);
+    ok(wc && /prepaid credits key/.test(wc.access) && /AGENT402_CREDITS_KEY/.test(wc.access), `control: catalog.search still offers a credits key for weather-current (${wc?.access})`);
+  }
+  // The stdio package prints the same labels from a byte-identical copy.
+  ok(readFileSync(new URL("../mcp/quoted-from.js", import.meta.url), "utf8") === readFileSync(new URL("../src/quoted-from.js", import.meta.url), "utf8"), "mcp/quoted-from.js is a byte-identical copy of src/quoted-from.js");
 } catch (e) {
   ok(false, `unexpected: ${e?.stack || e}`);
 } finally {

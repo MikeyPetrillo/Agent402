@@ -32,10 +32,15 @@ jobs:
   corpus:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    env:
-      GH_TOKEN: ${{ github.token }}
+    # The workflow token (issues: write) is on the two issue steps alone, never
+    # at job scope: the installs below run outside code (npm ci, apt, the
+    # Chromium install), and none of them may read it. The checkout does not
+    # persist it in .git/config either (persist-credentials: false), where
+    # every later step could read it (scripts/test-ci-secretless-install.js).
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -50,6 +55,20 @@ jobs:
         # server needs, rebuilt explicitly (the first run booted nothing:
         # "Could not locate the bindings file", issue #1233).
         run: npm ci --ignore-scripts && npm rebuild better-sqlite3
+      # The browser tools (page-images, render, the packs that read them)
+      # answer 503 "Browser unavailable" without Chromium, and a pack whose
+      # rows come from them has nothing to check (issue #2083). The same cache
+      # and bounded install as deploy.yml's sweeps lane.
+      - name: Cache Playwright Chromium
+        id: pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('node_modules/playwright-core/package.json') }}
+      - name: Install Playwright Chromium (+ system deps)
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: bash scripts/ci-apt-install.sh --playwright-chromium
 
       - name: Run the corpus (self-booted FREE_MODE server; only the free CoinGecko Demo key)
         id: corpus
@@ -114,6 +133,7 @@ jobs:
       - name: Page (open / update / close the issue)
         if: always()
         env:
+          GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.corpus.outputs.exit }}
         run: |
           TITLE="Scheduled check needs review: corpus"

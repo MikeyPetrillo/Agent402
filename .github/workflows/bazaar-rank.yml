@@ -37,13 +37,13 @@ jobs:
     # script, pinned under this by scripts/test-bazaar-rank-monitor.js).
     timeout-minutes: 15
     env:
-      GH_TOKEN: ${{ github.token }}
       TITLE: "Scheduled check needs review: listing-rank"
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       BAZAAR_RANK_ACK: ${{ vars.BAZAAR_RANK_ACK }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: main
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -58,6 +58,8 @@ jobs:
         run: node scripts/adopt-issue-titles.js
 
       - name: Check and update the one issue
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Only an open issue with exactly this title, opened by the workflow
           # bot, is ours; an issue anyone else opens under it is ignored.

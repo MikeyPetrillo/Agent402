@@ -14,8 +14,9 @@
 # still missing then. A route is bought once per absence, never again while it
 # stays missing. Never bought here: quoted and model-priced routes, the
 # route-execute tiers and every route whose effect outlives the answer
-# (scripts/lib/keepalive-plan.js exemptKind), but for one CLEANUP_BUYS lists
-# (its one paid call ends the effect it starts); any other such route is
+# (scripts/lib/keepalive-plan.js exemptKind), but for those CLEANUP_BUYS lists
+# (browser-session and decide-execute: each one's paid call ends the effect it
+# starts, held to a request and answer rule); any other such route is
 # logged as not buyable here and never pages. The routes at or under the
 # weekly ceiling are one buy, refused whole over MAX_ROUTES routes or over the
 # per-run cap (repo variable BAZAAR_PRESENCE_MAX_USD). The routes priced above
@@ -116,9 +117,10 @@ jobs:
       MCP_TITLE: "Scheduled check needs review: mcp-listing-presence"
       # Whether the scheduled MCP listings pass runs (the log says so).
       BAZAAR_MCP_KEEPALIVE: ${{ vars.BAZAAR_MCP_KEEPALIVE }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
@@ -140,6 +142,8 @@ jobs:
       - name: Check the listing (reads only, pays nothing)
         id: check
         timeout-minutes: 25
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p .bazaar-presence
           # Only an open issue with exactly this title, opened by the workflow
@@ -237,6 +241,7 @@ jobs:
       - name: Open, update or close the one issue
         if: always() && steps.check.outcome == 'success'
         env:
+          GH_TOKEN: ${{ github.token }}
           ACTION: ${{ steps.check.outputs.action }}
           OPEN: ${{ steps.check.outputs.open }}
         run: |
@@ -248,6 +253,7 @@ jobs:
       - name: Open or close the one MCP listing issue
         if: always() && steps.check.outcome == 'success'
         env:
+          GH_TOKEN: ${{ github.token }}
           MCP_ACTION: ${{ steps.check.outputs.mcp_action }}
           MCP_OPEN: ${{ steps.check.outputs.mcp_open }}
         run: |

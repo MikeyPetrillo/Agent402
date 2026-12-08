@@ -62,6 +62,7 @@ import { registerProgressSink, throttledProgressWriter, progressView } from "./j
 import { tempoEnabled, pushHashOf, tempoOfferedFor, tempoCurrencyPhrase } from "./mpp-tempo.js";
 import { isIdentityBoundRoute } from "./payments.js";
 import { paysThirdParty } from "./third-party-routes.js";
+import { callPriceLabel, quotedFields } from "./quoted-from.js";
 import { mppFlagshipRows, mppFlagshipOffersPhrase } from "./mpp-flagship.js";
 import { stripeEnabled } from "./mpp-stripe.js";
 import { findTools, findRelatedSellers, applyFrontDoorTerms } from "./find.js";
@@ -818,7 +819,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     const rows = scored.slice(0, Math.min(Math.max(Math.trunc(Number(limit)) || 10, 1), SEARCH_LIMIT_MAX)).map(([, def, free]) => ({
       slug: def.slug,
       price: def.price,
-      access: free ? "free here (rate-limited)" : `paid (USDC via x402 / MPP - agent402-mcp with AGENT_KEY, or a prepaid credits key${creditsKeyQualifier()} as AGENT402_CREDITS_KEY)`,
+      ...quotedFields(def),
+      // Credits are offered only where the credits gate would pay: a wallet-identity
+      // route or one that buys from an outside seller is a wallet payment only.
+      access: free ? "free here (rate-limited)" : creditsConnectorPays(def) ? `paid (USDC via x402 / MPP - agent402-mcp with AGENT_KEY, or a prepaid credits key${creditsKeyQualifier()} as AGENT402_CREDITS_KEY)` : "paid (USDC via x402 / MPP from a wallet - agent402-mcp with AGENT_KEY; credits do not pay for this tool)",
       description: def.description.length > 200 ? `${def.description.slice(0, 200)}…` : def.description,
       inputSchema: schemaOf(def),
     }));
@@ -831,7 +835,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // paid here over MPP as a task, or on its HTTP route as a job.
   function walletRequiredText(def, { x402 = false, mpp = payMpp } = {}) {
     // The lead, then what to do next from a phone or a computer (src/next-step-copy.js).
-    const lead = `This tool requires payment; see payment.info. "${def.slug}" (${def.price}/call) is not part of this hosted free tier. ${connectorNextStep(baseUrl, { creditsPay: creditsConnectorPays(def) })}`;
+    const lead = `This tool requires payment; see payment.info. "${def.slug}" (${callPriceLabel(def)}/call) is not part of this hosted free tier. ${connectorNextStep(baseUrl, { creditsPay: creditsConnectorPays(def) })}`;
     if (isLongCall(def)) {
       const asTask = mpp && Boolean(tasks);
       return [
@@ -980,11 +984,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         const ann = flagshipHints(slug);
         const access = free
           ? "[free, no wallet]"
-          : `Paid (${def.price}/call):`;
+          : `Paid (${callPriceLabel(def)}/call):`;
         const walletNote = free
           ? ""
           : signedIn && creditsConnectorPays(def) ? " Paid from this account's credits."
-          : ` This hosted connector holds no wallet: ${inCallWires ? `pay it here, in the call, over ${inCallWires}, or ` : ""}run npx agent402-mcp with a funded wallet (AGENT_KEY) or a prepaid credits key${creditsKeyQualifier()} (AGENT402_CREDITS_KEY), or any x402 client.`;
+          : ` This hosted connector holds no wallet: ${inCallWires ? `pay it here, in the call, over ${inCallWires}, or ` : ""}run npx agent402-mcp with a funded wallet (AGENT_KEY)${creditsConnectorPays(def) ? ` or a prepaid credits key${creditsKeyQualifier()} (AGENT402_CREDITS_KEY)` : ""}, or any x402 client.`;
         const outSchema = flagshipOutputSchemaOf(def);
         return {
           name: mcpNameOf(slug),
@@ -1971,6 +1975,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           const results = r.results.map((t) => ({
             slug: t.slug,
             price: t.price,
+            ...(t.quoted === true ? { quoted: true, fromUsd: t.fromUsd } : {}),
             access: t.computePayable ? "free here (rate-limited)" : grant && creditsConnectorPays(tools.get(t.slug)?.def) ? "paid from credits: catalog.call runs it" : "wallet required (USDC via x402 - use the agent402-mcp npm server)",
             // Discovery up top: same ordering as /api/find — the answer to
             // "how do I call this" (callWith / example / required) should be
@@ -2106,6 +2111,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
                 mcpName: mcpNameOf(slug),
                 slug,
                 price: tools.get(slug).def.price,
+                ...quotedFields(tools.get(slug).def),
                 access: tools.get(slug).free ? "free here" : grant && creditsConnectorPays(tools.get(slug).def) ? "paid from credits" : inCallWires ? `paid: payable here over ${inCallWires}, or with a wallet on the npm server` : "wallet required on this hosted connector",
               })),
               llmGateway: `Call a model at ${baseUrl}/v1/metered/chat/completions, the default (also /v1/metered/messages and /v1/metered/responses; model-backed, from ${meteredFromPrice()} a call). ${meteredQuoteSentence().replace(/`/g, "")} No API key: a funded wallet IS the account. ${flatTiersLine().replace(/`/g, "")} Reach the gateway via catalog.call (slugs v1-chat-metered, v1-chat-nano, v1-chat-auto, v1-embeddings) on the npm server.`,

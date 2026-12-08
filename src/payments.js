@@ -1050,6 +1050,14 @@ export function boundDiscoveryBlock(block, maxBytes = BAZAAR_DISCOVERY_MAX_BYTES
   if (bytes(block) <= maxBytes) return block;
   let out = { ...block };
   if (out.output?.schema) { const { schema: _dropped, ...rest } = out.output; out = { ...out, output: rest }; }
+  // Long strings in the input example (an inline image, say) give way before
+  // the sample output does: the challenge fit shortens them anyway once the
+  // listing is over its budget (fitChallenge), so a sample output that fits
+  // beside the shortened input is kept. /openapi.json keeps both whole.
+  if (bytes(out) > maxBytes && out.input !== undefined && out.output?.example !== undefined && !isExamplePointer(out.output.example)) {
+    const shortened = { ...out, input: shortExampleStrings(out.input) };
+    if (bytes(shortened) <= maxBytes) return shortened;
+  }
   if (bytes(out) > maxBytes && out.output?.example !== undefined && !isExamplePointer(out.output.example)) {
     out = { ...out, output: { ...out.output, example: examplePointer() } };
   }

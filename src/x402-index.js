@@ -9824,10 +9824,14 @@ function persistedEntries() {
 // fifty small ones). They yield on elapsed time instead: at most
 // PERSIST_SLICE_MS of work per turn, whatever the origins weigh.
 const PERSIST_SLICE_MS = 20;
+let sliceYields = 0; // turns given up by the persist and pull slices, for the yield pin
+/** Test hook: event-loop turns the persist and pull slices have given up. */
+export function _persistSliceYieldsForTest() { return sliceYields; }
 function sliceClock(ms = PERSIST_SLICE_MS) {
   let start = performance.now();
   return async () => {
     if (performance.now() - start < ms) return;
+    sliceYields++;
     await new Promise((r) => setImmediate(r));
     start = performance.now();
   };

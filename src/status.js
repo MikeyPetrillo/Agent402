@@ -29,6 +29,9 @@ import {
 } from "./status-store.js";
 import { RAILS, GATED_RAILS, liveRails, railKey } from "./rails.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
+import { mppLightningEnabled } from "./lightning-config.js";
+import { mppSessionsConfigured, mppSessionCurrencyLabels } from "./mpp-sessions.js";
+import { mppShimEnabled, challengeEnabledForChain } from "./mpp-shim.js";
 
 import { REPO_URL } from "./repo-link.js";
 const REPO = REPO_URL;
@@ -115,11 +118,78 @@ export const CASHCAT_RAIL_COMPONENT = Object.freeze({
   asset: "CASHCAT",
   staleAfterMs: DAILY,
 });
-/** The rail rows shown now: every rail, plus CASHCAT while its accept is on
- *  and each gated rail (src/gated-rails.js) while the 402 offers it. */
-export function railComponentsNow(cashcatOn = cashcatAcceptOn()) {
+// The paid canary's legs that pay over a way to pay a buyer picks which is not
+// a chain in RAILS: the MPP charge wire on Base and on Celo, Lightning (the
+// leg pays over the MPP `lightning` method, scripts/canary-lightning-leg.js)
+// and MPP sessions on Tempo (scripts/canary-session-leg.js). Each row is keyed
+// to its leg ("rail_" + the leg's noteRail key) and shown, with the same daily
+// bound and behind-its-peers rule as every rail row, only while the switch
+// that offers it reads on (`on`), so a row never stands for a way to pay the
+// server does not offer. Lightning's row reads the MPP `lightning` switch, the
+// wire its leg proves: a row on any other Lightning wire's switch alone would
+// read not measured for a rail the canary never pays over.
+export const SWITCHED_RAIL_COMPONENTS = Object.freeze([
+  Object.freeze({
+    key: "rail_mpp",
+    label: "Base (MPP)",
+    blurb: "Real USDC settlement on Base over the MPP wire, proven daily by the paid canary.",
+    asset: "USDC",
+    staleAfterMs: DAILY,
+    on: () => mppShimEnabled() && challengeEnabledForChain(8453),
+  }),
+  Object.freeze({
+    key: "rail_mpp-celo",
+    label: "Celo (MPP)",
+    blurb: "Real USDC settlement on Celo over the MPP wire, proven daily by the paid canary.",
+    asset: "USDC",
+    staleAfterMs: DAILY,
+    on: () => mppShimEnabled() && challengeEnabledForChain(42220),
+  }),
+  Object.freeze({
+    key: "rail_lightning",
+    label: "Lightning",
+    blurb: "Real bitcoin settlement over Lightning, proven daily by the paid canary.",
+    asset: "BTC",
+    staleAfterMs: DAILY,
+    on: () => mppLightningEnabled(),
+  }),
+  Object.freeze({
+    key: "rail_mpp-session",
+    label: "Tempo (MPP sessions)",
+    blurb: "Real settlement on Tempo from an MPP session channel, proven daily by the paid canary.",
+    // The currencies the session offer names (PathUSD by default), read at render.
+    get asset() { return mppSessionCurrencyLabels().join(", "); },
+    staleAfterMs: DAILY,
+    on: () => mppSessionsConfigured(),
+  }),
+]);
+/** Keys of the switched rows whose switch reads on now. */
+export function switchedRailKeysOn() {
+  return SWITCHED_RAIL_COMPONENTS.filter((c) => c.on()).map((c) => c.key);
+}
+
+// Legs the paid canary records that are deliberately not a rail row, each
+// with the reason. A leg here proves a payment scheme or a route on a rail
+// that already has a row, not a way to pay a buyer picks.
+// scripts/test-status-store.js fails a canary leg that has neither a row nor
+// an entry here, so a new leg's observation can never be posted to nowhere.
+export const CANARY_LEGS_NOT_ROWS = Object.freeze({
+  "metered-upto": "the upto scheme on the metered model route, paid in USDC on Base: a scheme check on the rail the Base row already proves",
+});
+
+/** Every rail row /status can show, whatever its switch reads now. */
+export function allRailComponents() {
+  return [...RAIL_COMPONENTS, ...GATED_RAILS.map(railComponentOf), CASHCAT_RAIL_COMPONENT, ...SWITCHED_RAIL_COMPONENTS];
+}
+
+/** The rail rows shown now: every rail, plus CASHCAT while its accept is on,
+ *  each gated rail (src/gated-rails.js) while the 402 offers it, and each
+ *  switched row (SWITCHED_RAIL_COMPONENTS) while its switch reads on. */
+export function railComponentsNow(cashcatOn = cashcatAcceptOn(), switchedOn = switchedRailKeysOn()) {
   const gated = liveRails().filter((r) => !RAILS.includes(r)).map(railComponentOf);
-  return cashcatOn || gated.length ? [...RAIL_COMPONENTS, ...gated, ...(cashcatOn ? [CASHCAT_RAIL_COMPONENT] : [])] : RAIL_COMPONENTS;
+  const on = new Set(switchedOn);
+  const switched = SWITCHED_RAIL_COMPONENTS.filter((c) => on.has(c.key));
+  return cashcatOn || gated.length || switched.length ? [...RAIL_COMPONENTS, ...gated, ...(cashcatOn ? [CASHCAT_RAIL_COMPONENT] : []), ...switched] : RAIL_COMPONENTS;
 }
 
 // A rail the latest paid canary run did not reach. One run proves every rail
@@ -230,7 +300,7 @@ export const STRIP_DAYS = 30;
 // same page from a reference implementation of the reads and compare the two
 // (scripts/test-status-store-scale.js); production always uses the store.
 const STORE_READS = Object.freeze({ probeRows, probeCounts, latestByComponent, latestBySource, earliestObservation, totalObservations, statusPersistent });
-export function statusSnapshot({ baseUrl = "", nowMs = Date.now(), historyDays = STRIP_DAYS, live = {}, store = STORE_READS, cashcatOn = cashcatAcceptOn() } = {}) {
+export function statusSnapshot({ baseUrl = "", nowMs = Date.now(), historyDays = STRIP_DAYS, live = {}, store = STORE_READS, cashcatOn = cashcatAcceptOn(), switchedOn = switchedRailKeysOn() } = {}) {
   const latest = new Map(store.latestByComponent().map((r) => [r.component, r]));
   const since = nowMs - historyDays * DAY;
   // Rows read once per component and render; the incidents below reuse api's.
@@ -272,7 +342,7 @@ export function statusSnapshot({ baseUrl = "", nowMs = Date.now(), historyDays =
   // overall to "outage" (same doctrine as the existing aggregate "rails"
   // component and CORE_STATUS_KEYS below). They DO still feed overallState()
   // so a real per-chain outage is visible as "degraded", not silently absorbed.
-  const railComponents = markRailsBehindPeers(railComponentsNow(cashcatOn).map(toComponent));
+  const railComponents = markRailsBehindPeers(railComponentsNow(cashcatOn, switchedOn).map(toComponent));
 
   // Incidents come from the availability component: the one with full history.
   const incidents = incidentsFrom(rowsByKey.get("api") ?? store.probeRows("api", since)).slice(0, 25);
@@ -400,10 +470,11 @@ function componentRow(c) {
 // The rails read as one table: each chain's word, asset, daily strip and
 // window figure, the same values its card carried. A rail's blurb is the one
 // sentence the section lead says for all of them.
-const RAIL_ASSET = new Map([...RAIL_COMPONENTS, ...GATED_RAILS.map(railComponentOf), CASHCAT_RAIL_COMPONENT].map((c) => [c.key, c.asset]));
+// Read at render: a switched row's asset can follow its offer.
+const railAssetOf = (key) => allRailComponents().find((c) => c.key === key)?.asset;
 function railRow(c) {
   const w = c.windows[`${STRIP_DAYS}d`];
-  const asset = RAIL_ASSET.get(c.key);
+  const asset = railAssetOf(c.key);
   const note = `${observerLines(c)}${staleLine(c)}`;
   return `<tr>
   <td data-l="Rail"><span class="dot ${DOT[c.current.state]}" aria-hidden="true"></span> <span class="comp-n">${esc(c.label)}</span> <span class="comp-s ${DOT[c.current.state]}">${esc(WORD[c.current.state])}</span>${note ? `\n  ${note}` : ""}</td>
@@ -648,7 +719,7 @@ ${windowList}
 ${snap.components.map(componentRow).join("\n")}
 
 <h2 id="rails">Payment rails</h2>
-<p class="lead">Real settlement in each chain's asset, proven daily by the paid canary. Each rail is graded on its own: one failing never counts as a service outage above.</p>
+<p class="lead">Real settlement in each rail's asset, proven daily by the paid canary. Each rail is graded on its own: one failing never counts as a service outage above.</p>
 ${railTable(snap.railComponents)}
 </section>
 

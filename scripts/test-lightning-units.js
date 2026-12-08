@@ -375,6 +375,157 @@ const L = await import("../src/lightning-rail.js");
   ok((await runLightningLeg({ target: "http://t", fetchImpl: async () => new Response("{}", { status: 402, headers: { "www-authenticate": 'Payment id="e", realm="x", method="evm", intent="charge", request="e30"' } }), walletOf: async () => payer, rateUsd: async () => rate })).kind === "skip", "no lightning challenge: the leg skips");
 }
 
+// ---- The Lightning leg runs in a workflow job of its own; the canary reads its result.
+// The leg's job holds the leg's own seed and network, the target and the
+// sealed heartbeat tokens (.github/workflows/paid-canary.yml, checked in
+// scripts/test-canary-coverage.js); the buy job, which holds every other
+// canary key, only reads the result line the leg's job handed over.
+{
+  const LR = await import("./canary-lightning-result.js");
+  const { createServer } = await import("node:http");
+  const { createHmac } = await import("node:crypto");
+  const { spawnSync, spawn } = await import("node:child_process");
+  const { writeFileSync, mkdtempSync, readFileSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const { load } = await import("js-yaml");
+  const { lightningChallengeFor } = await import("../src/mpp-lightning.js");
+  const dir = mkdtempSync(join(tmpdir(), "ln-step-"));
+  const CHILD = fileURLToPath(new URL("./canary-lightning-child.js", import.meta.url));
+  const RESULT = fileURLToPath(new URL("./canary-lightning-result.js", import.meta.url));
+  const runChild = (env) => new Promise((resolve) => {
+    const c = spawn(process.execPath, [CHILD], { env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    c.stdout.on("data", (d) => { out += d; });
+    c.stderr.on("data", () => {});
+    c.on("close", (code) => resolve({ code, out }));
+  });
+
+  // The tokens job: POW_SECRET in, one marker per minute of the leg out,
+  // sealed under the leg's seed; the job output (and so the run's log) never
+  // carries the secret or a usable token. The leg's job opens the seal.
+  const pow = `pow-${randomBytes(6).toString("hex")}`;
+  const legSeed = `leg seed ${randomBytes(6).toString("hex")}`;
+  const ghOut = join(dir, "gh-output.txt");
+  const tok = spawnSync(process.execPath, [RESULT, "seal", ghOut], { env: { PATH: process.env.PATH, POW_SECRET: pow, LIGHTNING_CANARY_MNEMONIC: legSeed }, encoding: "utf8" });
+  const outText = existsSync(ghOut) ? readFileSync(ghOut, "utf8") : "";
+  const sealed = (outText.match(/^sealed=(.*)$/m) || [])[1] || "";
+  const plain = LR.heartbeatTokensFor(pow);
+  ok(tok.status === 0 && /^[A-Za-z0-9_-]{40,}$/.test(sealed) && !outText.includes(pow) && !outText.includes(legSeed) && !Object.values(plain).some((t) => outText.includes(t)) && !Object.values(plain).some((t) => tok.stdout.includes(t)),
+    "the tokens job hands over one sealed value: never the secret, the seed or a usable token, in its output or its log");
+  const hb = join(dir, "hb.json");
+  const un = spawnSync(process.execPath, [RESULT, "unseal", hb], { env: { PATH: process.env.PATH, LIGHTNING_CANARY_MNEMONIC: `  ${legSeed.replace(/ /g, "  ")} `, LIGHTNING_HEARTBEAT_SEALED: sealed }, encoding: "utf8" });
+  const tokens = existsSync(hb) ? JSON.parse(readFileSync(hb, "utf8")) : {};
+  ok(un.status === 0 && Object.keys(tokens).length >= 3 && Object.entries(plain).every(([m, t]) => tokens[m] === t) && !readFileSync(hb, "utf8").includes(pow),
+    `the leg's job opens the seal with its own seed: a heartbeat marker for each minute the leg may run, never the secret (${Object.keys(tokens).length})`);
+  ok(Object.keys(LR.unsealHeartbeatTokens(sealed, "another seed")).length === 0 && Object.keys(LR.unsealHeartbeatTokens(sealed.slice(0, -2) + (sealed.endsWith("AA") ? "BB" : "AA"), legSeed)).length === 0 && Object.keys(LR.unsealHeartbeatTokens("", legSeed)).length === 0,
+    "a seal opened with another seed, altered, or empty yields no tokens (the leg then runs without them)");
+  const noSeed = join(dir, "gh-output-noseed.txt");
+  spawnSync(process.execPath, [RESULT, "seal", noSeed], { env: { PATH: process.env.PATH, POW_SECRET: pow }, encoding: "utf8" });
+  ok(readFileSync(noSeed, "utf8") === "sealed=\n", "with no Lightning seed nothing is sealed (the leg skips anyway)");
+
+  // A target whose 402 carries a lightning challenge, recording the heartbeat token it is sent.
+  const W2 = W.createFakeLightningWallet({ seed: "child-srv", network: "regtest" });
+  const inv = await W2.createInvoice({ amountSats: 50, memo: "c", expirySeconds: 600 });
+  const chal = lightningChallengeFor({ ...inv, sats: inv.amountSats, expiresAt: Date.now() + 600_000 }, { realm: "x", secretKey: "k", network: "regtest" });
+  const seen = [];
+  const srv = createServer((req, res) => { seen.push(req.headers["x-heartbeat-token"] || null); res.writeHead(402, { "www-authenticate": `Payment id="e", realm="x", method="evm", intent="charge", request="e30", ${chal.header}` }); res.end("{}"); });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const target = `http://127.0.0.1:${srv.address().port}`;
+  const out1 = join(dir, "r1.txt");
+  const base = { PATH: process.env.PATH, HOME: process.env.HOME || "", LIGHTNING_LEG_TARGET: target, LIGHTNING_LEG_HEARTBEAT_FILE: hb, LIGHTNING_LEG_RESULT_FILE: out1 };
+  const r1 = await runChild(base);
+  const skipped = LR.readLightningLegResult(out1);
+  ok(r1.code === 0 && skipped.kind === "skip" && /no canary Lightning wallet/.test(skipped.detail), `no seed: the leg's step writes a skip with the same reason, and the canary reads it (${skipped.kind}: ${skipped.detail})`);
+  const minute = Math.floor(Date.now() / 60_000);
+  const want = [minute, minute - 1].map((m) => createHmac("sha256", pow).update(`heartbeat:${m}`).digest("base64url").slice(0, 32));
+  ok(seen.length === 1 && want.includes(seen[0]), "the leg's call carries the heartbeat marker the tokens job made");
+  srv.close();
+
+  // The environment report: the step's process sees only what it was given.
+  const seed = `decoy-seed-${randomBytes(6).toString("hex")}`;
+  const out2 = join(dir, "r2.txt");
+  await runChild({ ...base, LIGHTNING_CANARY_MNEMONIC: seed, LIGHTNING_LEG_RESULT_FILE: out2, LIGHTNING_LEG_REPORT_ENV: "1" });
+  const rep = LR.readLightningLegResult(out2);
+  ok(Array.isArray(rep.argv) && rep.argv.length === 1 && !rep.argv.some((a) => a.includes(seed)) && !readFileSync(out2, "utf8").includes(seed), "the seed is never on the leg's argv or in its result line");
+
+  // The canary's reading of the result: the same shapes the leg returns, and
+  // a missing or empty result is an error the canary records as errored.
+  ok(LR.readLightningLegResult(undefined).kind === "skip", "with no result file named (a run outside the workflow) the leg is a skip");
+  const throwsWith = (file, re) => { try { LR.readLightningLegResult(file); return false; } catch (e) { return re.test(e.message); } };
+  ok(throwsWith(join(dir, "missing.txt"), /without a result/), "a named result file that is missing throws (no result), as the child's missing result did");
+  writeFileSync(join(dir, "empty.txt"), "some log line\n");
+  ok(throwsWith(join(dir, "empty.txt"), /without a result/), "a result file with no result line throws");
+  LR.writeLightningLegResult(join(dir, "err.txt"), { error: "the wallet SDK package is not installed" });
+  ok(throwsWith(join(dir, "err.txt"), /wallet SDK package is not installed/), "the leg's own error is thrown with its message");
+  LR.writeLightningLegResult(join(dir, "ok.txt"), { kind: "ok", detail: "paid 50 sats", paymentHash: "ab" });
+  const okRead = LR.readLightningLegResult(join(dir, "ok.txt"));
+  ok(okRead.kind === "ok" && okRead.paymentHash === "ab", "an ok result is read back whole");
+
+  // The step's own shell: a leg stopped at its deadline is read as a warn, a
+  // leg that ends with no result as errored (driven where coreutils timeout exists).
+  const wf = load(readFileSync(new URL("../.github/workflows/paid-canary.yml", import.meta.url), "utf8"));
+  const legJob = wf.jobs["lightning-leg"] || {};
+  const legStep = (legJob.steps || []).find((st) => /canary-lightning-child\.js/.test(st.run || ""));
+  const handStep = (legJob.steps || []).find((st) => st.id === "result");
+  const resStep = (wf.jobs.canary.steps || []).find((st) => "LIGHTNING_LEG_RESULT" in (st.env || {}));
+  const REPO = fileURLToPath(new URL("..", import.meta.url));
+  const secs = LR.LIGHTNING_LEG_TIMEOUT_MS / 1000;
+  ok(Number(legJob["timeout-minutes"]) > 0 && Number(legJob["timeout-minutes"]) * 60_000 <= LR.LIGHTNING_TOKENS_HORIZON_MS && Object.keys(tokens).length >= LR.LIGHTNING_TOKENS_HORIZON_MS / 60_000,
+    `the sealed tokens, made before the leg's job starts, cover that whole job (${legJob["timeout-minutes"]} min of ${LR.LIGHTNING_TOKENS_HORIZON_MS / 60_000}; ${Object.keys(tokens).length} tokens)`);
+  ok(legStep && legStep.run.includes(`timeout -s KILL ${secs} `) && legStep.run.includes(`within ${secs}s`), `the step stops the leg at the deadline its heartbeat tokens cover (${secs}s)`);
+  const hasTimeout = spawnSync("bash", ["-c", "command -v timeout"], { encoding: "utf8" }).status === 0;
+  if (legStep && handStep && resStep && hasTimeout) {
+    const hang = join(dir, "hang.mjs"), bad = join(dir, "bad.mjs");
+    writeFileSync(hang, "setInterval(() => {}, 1000);\n");
+    writeFileSync(bad, "process.exit(2);\n");
+    const drive = (script) => {
+      const run = legStep.run.replace("timeout -s KILL 150", "timeout -s KILL 1").replace("node scripts/canary-lightning-child.js", "\"$LEG_NODE\" \"$LEG_SCRIPT\"");
+      // The node binary and the stand-in script reach the shell as variables,
+      // never spliced into the command text.
+      const r = spawnSync("bash", ["-e", "-c", run], { cwd: REPO, env: { PATH: process.env.PATH, RUNNER_TEMP: dir, CANARY_CONFIGURED: "true", LEG_NODE: process.execPath, LEG_SCRIPT: script }, encoding: "utf8" });
+      return r.status;
+    };
+    // The hand-over: the leg's job puts its last result line in a job output,
+    // and the buy job writes that output to the file the canary reads.
+    const handOver = () => {
+      const out = join(dir, "hand-output.txt");
+      writeFileSync(out, "");
+      const r = spawnSync("bash", ["-e", "-c", handStep.run], { env: { PATH: process.env.PATH, RUNNER_TEMP: dir, GITHUB_OUTPUT: out }, encoding: "utf8" });
+      const value = (readFileSync(out, "utf8").match(/^result=(.*)$/m) || [])[1];
+      const buyTemp = mkdtempSync(join(tmpdir(), "ln-buy-"));
+      const w = spawnSync("bash", ["-e", "-c", resStep.run], { env: { PATH: process.env.PATH, RUNNER_TEMP: buyTemp, LIGHTNING_LEG_RESULT: value || "" }, encoding: "utf8" });
+      return { status: r.status === 0 && w.status === 0, value, file: join(buyTemp, "lightning-leg-result.txt") };
+    };
+    const readOrNull = (file) => { try { return LR.readLightningLegResult(file); } catch { return null; } };
+    const t0 = Date.now();
+    const stopped = drive(hang) === 0 ? readOrNull(join(dir, "lightning-leg-result.txt")) : null;
+    ok(stopped?.kind === "warn" && /did not finish/.test(stopped.detail) && Date.now() - t0 < 10_000, `a leg past its deadline is stopped and read as a warn, and the step still ends green (${JSON.stringify(stopped)})`);
+    const warnHand = handOver();
+    ok(warnHand.status && readOrNull(warnHand.file)?.kind === "warn", "the warn reaches the buy job through the job output, whole");
+    ok(drive(bad) === 0 && throwsWith(join(dir, "lightning-leg-result.txt"), /without a result/), "a leg that ends with no result leaves none, and the canary reads it as errored");
+    const noneHand = handOver();
+    ok(noneHand.status && noneHand.value === "" && throwsWith(noneHand.file, /without a result/), "no result line: the job output is empty, the buy job writes no file, and the canary records the leg as errored");
+    LR.writeLightningLegResult(join(dir, "lightning-leg-result.txt"), { kind: "ok", detail: "paid 50 sats", paymentHash: "ab" });
+    writeFileSync(join(dir, "lightning-leg-result.txt"), "a log line\nLIGHTNING_LEG_RESULT {\"kind\":\"warn\",\"detail\":\"an earlier line\"}\n" + readFileSync(join(dir, "lightning-leg-result.txt"), "utf8"), { flag: "w" });
+    const okHand = handOver();
+    ok(okHand.status && readOrNull(okHand.file)?.paymentHash === "ab", "the last result line reaches the canary through the hand-over, whole, as the canary reads a file");
+  } else ok(!process.env.CI && !!legStep && !!handStep && !!resStep, `the leg's steps are found and the runner has coreutils timeout (skipped only off CI: step ${!!legStep}, timeout ${hasTimeout})`);
+
+  // The paid canary never runs the leg itself: it reads the result and
+  // neither starts a process nor loads the wallet SDK or the leg's module.
+  const pc = readFileSync(new URL("./paid-canary.js", import.meta.url), "utf8");
+  const code = pc.replace(/^\s*\/\/.*$/gm, "");
+  const imports = [...code.matchAll(/\bimport\s*(?:[^"'()]*?from\s*)?["']([^"']+)["']|\bimport\(\s*["'`]([^"'`]+)["'`]\s*\)/g)].map((m) => m[1] || m[2]);
+  ok(/readLightningLegResult\(process\.env\.LIGHTNING_LEG_RESULT_FILE\)/.test(code) && imports.includes("./canary-lightning-result.js"), "paid-canary.js reads the Lightning leg's result from the file its step wrote");
+  ok(!imports.some((i) => /child_process|canary-lightning-leg|canary-lightning-child|spark-adapter|lightning-wallet|@buildonspark/.test(i)), `paid-canary.js imports no process launcher, no wallet SDK and not the leg itself (${imports.filter((i) => /lightning/.test(i)).join(",")})`);
+  ok(!/\b(spawn|spawnSync|fork|exec|execSync|execFile|execFileSync)\s*\(|\b(runLightningLeg|canaryLightningWallet|canaryRateUsd)\s*\(|spark-adapter|lightning-wallet\//.test(code), "paid-canary.js starts no process and never calls the leg or its wallet");
+  const lr = readFileSync(new URL("./canary-lightning-result.js", import.meta.url), "utf8");
+  const lrImports = [...lr.matchAll(/^\s*import\s[^"']*["']([^"']+)["']/gm)].map((m) => m[1]);
+  ok(lrImports.length > 0 && lrImports.every((i) => i.startsWith("node:")) && !/import\(/.test(lr), `the result reader (and the tokens job's sealing) loads node built-ins only (${lrImports.join(",")})`);
+}
+
 // ---- The read-back of unspent invoices.
 {
   const store = S.createLightningInvoiceStore({ memory: true });

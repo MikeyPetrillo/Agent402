@@ -598,7 +598,8 @@ function jsonBodyOf(init) {
  *  fail, errors, bought, failedPaths). A lasting-effect route with a cleanup
  *  rule (keepalive-plan.js CLEANUP_BUYS) is sent only when the rule passes
  *  its body, before anything is signed, and its 200 counts as bought but the
- *  run fails unless the answer confirms the effect ended (a session closed).
+ *  run fails unless the answer confirms the effect ended (a session closed;
+ *  a plan run complete on our own tools alone).
  *  Pure over the fetches and the clock it is given, so a test runs it with a
  *  stub payer. */
 export async function buyMissingRoute(t, { payFetch, examples, budget, results, headers = {}, progress = null, buy = buyOnce, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log, warn = console.warn } = {}) {
@@ -607,7 +608,7 @@ export async function buyMissingRoute(t, { payFetch, examples, budget, results, 
   const failed = (why) => { warn(`  FAIL ${key} → ${why}`); results.fail++; results.errors.push(`${t.path}: ${why}`); results.failedPaths.push(t.path); };
   if (cleanup) {
     const { init } = await sweepRequest(t, examples, { headers });
-    if (!cleanup.requestClean(jsonBodyOf(init))) { failed("not bought: its request would not end the effect it starts"); return; }
+    if (!cleanup.requestClean(jsonBodyOf(init))) { failed("not bought: its request is outside the route's cleanup rule (it could leave an effect behind)"); return; }
   }
   for (let attempt = 0; attempt < 3; attempt++) {
     budget.refused = null;
@@ -620,8 +621,8 @@ export async function buyMissingRoute(t, { payFetch, examples, budget, results, 
         if (cleanup) {
           let answer = null;
           try { answer = res.job ? (res.job.result?.body ?? null) : await res.res?.json(); } catch { answer = null; }
-          if (!cleanup.answerClean(answer)) { failed("bought, but the answer did not confirm the effect ended"); return; }
-          log(`  OK ${key}: bought and closed in the same paid call`);
+          if (!cleanup.answerClean(answer)) { failed("bought, but the answer did not confirm the cleanup rule (an effect may outlive it)"); return; }
+          log(`  OK ${key}: bought, and the answer confirmed its cleanup rule`);
           return;
         }
         if (progress !== null || res.job) log(`  ${progress || ""}OK ${key}${res.job ? " as a job" : ""}`);

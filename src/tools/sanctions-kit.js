@@ -362,6 +362,19 @@ export async function screenAddressForPayment(address) {
   return payout.addresses.get(key) || null;
 }
 
+/** A paying wallet read against the same map, synchronously, for every
+ *  address format: an EVM address folded to lowercase, any other (base58,
+ *  Stellar, bech32) exactly as given, never case-folded. "unavailable" while
+ *  no map is held; the map held screens until a newer one replaces it, under
+ *  the same empty and half-drop guards. The credits wallet screen
+ *  (src/credits.js walletListed) reads it beside the EVM payment-party set. */
+export function sanctionsAddressListed(address) {
+  if (!payout.fetchedAt) return { ok: false, reason: "unavailable" };
+  const key = normalizeAddress(address);
+  const hit = key ? payout.addresses.get(key) : null;
+  return hit ? { ok: false, reason: "listed", asset: hit.asset, sdnId: hit.sdnId } : { ok: true };
+}
+
 /** The message a payout refused for want of a list carries to the buyer. */
 export const PAYOUT_SCREEN_UNAVAILABLE = "Payout screening is temporarily unavailable (the sanctions list is not loaded), so no outside seller is paid. Nothing was signed.";
 

@@ -21,7 +21,8 @@ import {
   DEFAULT_ABOVE_MAX_ROUTES, DEFAULT_ABOVE_MAX_SPEND_USD, mcpCatalogRows, mcpCapUsd, mcpBuyableSlugs,
 } from "./bazaar-presence.js";
 import { validateOne } from "./bazaar-validate.js";
-import { aboveCeilingRoutes, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, PRESENCE_MAX_SPEND_USD, CLEANUP_BUYS, cleanupBuyOf } from "./lib/keepalive-plan.js";
+import { aboveCeilingRoutes, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, PRESENCE_MAX_SPEND_USD, CLEANUP_BUYS, cleanupBuyOf, DECIDE_EXECUTE_CLEANUP_SLUGS, exemptKind } from "./lib/keepalive-plan.js";
+import { LASTING_EFFECT_SLUG_LIST } from "../src/lasting-effect-slugs.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -223,7 +224,7 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
   const paths = le.endpoints.map((r) => r.path);
   const minus = (...s) => paths.filter((p) => !s.some((x) => p === `/api/${x}`));
   const rd = (...s) => reading([minus(...s), minus(...s)], le);
-  ok(Object.keys(CLEANUP_BUYS).join() === "browser-session" && cleanupBuyOf("browser-session") && !cleanupBuyOf("memory-write"), "the cleanup allowlist is explicit: browser-session alone");
+  ok(Object.keys(CLEANUP_BUYS).sort().join() === "browser-session,decide-execute" && cleanupBuyOf("browser-session") && cleanupBuyOf("decide-execute") && !cleanupBuyOf("memory-write") && !cleanupBuyOf("toString") && !cleanupBuyOf("__proto__"), "the cleanup allowlist is explicit: browser-session and decide-execute alone");
   const first = decide({ reading: rd("browser-session", "memory-write"), prev: null });
   ok(slugsOf(first.buy).join() === "browser-session", `browser-session (a session opened and closed in one paid call) is bought (${slugsOf(first.buy).join()})`);
   ok(first.exempt.some((e) => e.slug === "memory-write" && e.why === "lasting-effect") && first.state.missing["POST /api/memory-write"] === "lasting-effect", "a lasting-effect route with no cleanup rule stays exempt and remembered");
@@ -287,6 +288,112 @@ const slugsOf = (list) => list.map((r) => r.slug).sort();
   const r4 = results();
   await buyMissingRoute({ ...t, slug: "cheap-a", path: "/api/cheap-a" }, { payFetch: other.payFetch, examples: new Map([["POST /api/cheap-a", { a: 1 }]]), budget, results: r4, ...quietLog });
   ok(other.calls.length === 1 && r4.ok === 1 && r4.fail === 0, "control: a route with no cleanup rule is bought as before");
+}
+
+// --- decide-execute: planned as buyable only with its fromInput, every other lasting-effect route still refused ---
+{
+  const { EXECUTE_FROM_INPUT } = await import("../src/tools/decide-kit.js");
+  const de = (extra = {}) => row("decide-execute", "$0.002", { path: "/api/decide/execute", quoted: true, fromInput: EXECUTE_FROM_INPUT, spendsOwnWallet: true, paysThirdPartySeller: true, ...extra });
+  const pricing = { endpoints: [de(), row("memory-write", "$0.001"), row("keep", "$0.001")] };
+  const paths = pricing.endpoints.map((r) => r.path);
+  const minus = (...s) => paths.filter((p) => !s.includes(p));
+  const rd = (...s) => reading([minus(...s), minus(...s)], pricing);
+  const entry = (r) => catalogRows({ endpoints: [r] })[0];
+  ok(exemptKind(de()) === "lasting-effect" && presenceExemption(entry(de())) === null, "decide-execute with its fromInput is a lasting-effect kind the presence check may buy (its cleanup rule)");
+  ok(presenceExemption(entry(de({ fromInput: undefined }))) === "quoted", "control: without a fromInput it stays quoted, never bought");
+  const first = decide({ reading: rd("/api/decide/execute", "/api/memory-write"), prev: null });
+  ok(slugsOf(first.buy).join() === "decide-execute" && first.state.missing["POST /api/decide/execute"] === "bought", `decide-execute missing from every pass is bought (${slugsOf(first.buy).join()})`);
+  ok(first.exempt.some((e) => e.slug === "memory-write" && e.why === "lasting-effect"), "control: memory-write in the same check stays exempt");
+  const legacy = decide({ reading: rd("/api/decide/execute"), prev: { missing: { "POST /api/decide/execute": "quoted" }, unreadable: 0 }, openIssue: true });
+  ok(slugsOf(legacy.buy).join() === "decide-execute" && legacy.action === "update" && legacy.state.missing["POST /api/decide/execute"] === "bought", "left unbought as quoted by an older check (the open issue's case), it is bought once now and still pages");
+  ok(decide({ reading: rd("/api/decide/execute"), prev: legacy.state, openIssue: true }).buy.length === 0, "and not again on the check after");
+  const stillQuoted = { endpoints: [de({ fromInput: undefined }), row("keep", "$0.001")] };
+  const sq = decide({ reading: reading([["/api/keep"], ["/api/keep"]], stillQuoted), prev: { missing: { "POST /api/decide/execute": "quoted" }, unreadable: 0 }, openIssue: true });
+  ok(sq.buy.length === 0 && sq.state.missing["POST /api/decide/execute"] === "quoted", "control: a route remembered as quoted that still has no fromInput is not bought");
+  const others = LASTING_EFFECT_SLUG_LIST.filter((x) => !Object.hasOwn(CLEANUP_BUYS, x));
+  ok(others.length >= 10 && others.every((x) => presenceExemption(entry(row(x, "$0.001"))) !== null), `every other lasting-effect route is still refused by the presence check (${others.length})`);
+  const oldNote = { endpoints: [row("memory-write", "$0.001"), row("keep", "$0.001")] };
+  const mw = decide({ reading: reading([["/api/keep"], ["/api/keep"]], oldNote), prev: { missing: { "POST /api/memory-write": "lasting-effect" }, unreadable: 0 } });
+  ok(mw.buy.length === 0 && mw.unbuyable.map((m) => m.slug).join() === "memory-write", "control: a remembered lasting-effect route with no cleanup rule is never bought");
+}
+
+// --- the buy itself: decide-execute runs only our own allowlisted tools ---
+{
+  const { buyMissingRoute } = await import("./refresh-bazaar.js");
+  const { EXECUTE_FROM_INPUT } = await import("../src/tools/decide-kit.js");
+  const rule = CLEANUP_BUYS["decide-execute"];
+  const t = { slug: "decide-execute", method: "POST", path: "/api/decide/execute", priceUsd: 0.002, asyncMaxSeconds: null, quoted: true, fromInput: EXECUTE_FROM_INPUT };
+  const key = "POST /api/decide/execute";
+  const examples = new Map([[key, { steps: ["ens-resolve", "wallet-balance"], params: { 1: { name: "vitalik.eth" } } }]]);
+  examples.multipart = new Map();
+  const results = () => ({ ok: 0, fail: 0, errors: [], bought: new Set(), failedPaths: [] });
+  const budget = { refused: null };
+  const quietLog = { log: () => {}, warn: () => {} };
+  const stub = (answer) => {
+    const calls = [];
+    const payFetch = async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json" } }); };
+    return { calls, payFetch };
+  };
+  const step = (n, slug, extra = {}) => ({ step: n, status: "ok", tool: { id: `id${n}`, slug, seller: "agent402", firstParty: true }, costUsd: 0.001, result: {}, ...extra });
+  const clean = { status: "complete", steps: [step(1, "markdown-to-html"), step(2, "html-strip")], charges: { firstPartyUsd: 0.002, passThroughUsd: 0, resaleMarginUsd: 0, routingFeesUsd: 0, uncertainUsd: 0 } };
+  ok(JSON.stringify(EXECUTE_FROM_INPUT.steps) === JSON.stringify(DECIDE_EXECUTE_CLEANUP_SLUGS) && rule.requestClean(JSON.parse(JSON.stringify(EXECUTE_FROM_INPUT))), `the route's fromInput passes the request rule (${JSON.stringify(EXECUTE_FROM_INPUT)})`);
+  const good = stub(clean);
+  const r1 = results();
+  await buyMissingRoute(t, { payFetch: good.payFetch, examples, budget, results: r1, ...quietLog });
+  ok(good.calls.length === 1 && JSON.stringify(good.calls[0].body) === JSON.stringify(EXECUTE_FROM_INPUT), "one paid call is sent, with the fromInput body (never the published example)");
+  ok(r1.ok === 1 && r1.fail === 0 && r1.bought.has(t.path), "a complete run on our own allowlisted tools is bought");
+  // Answers that fail the rule: bought (never sent again), and the run fails.
+  const badAnswers = {
+    "partial": { ...clean, status: "partial" },
+    "a step not ok": { ...clean, steps: [step(1, "markdown-to-html"), step(2, "html-strip", { status: "skipped" })] },
+    "an outside seller's step": { ...clean, steps: [step(1, "markdown-to-html"), step(2, "html-strip", { tool: { id: "x", slug: null, seller: "seller.example", firstParty: false } })] },
+    "a first-party step off the list": { ...clean, steps: [step(1, "markdown-to-html"), step(2, "ens-resolve")] },
+    "money paid out": { ...clean, charges: { ...clean.charges, passThroughUsd: 0.001 } },
+    "a resale margin": { ...clean, charges: { ...clean.charges, resaleMarginUsd: 0.0001 } },
+    "an uncertain outside payment": { ...clean, charges: { ...clean.charges, uncertainUsd: 0.001 } },
+    "no charges block": { status: "complete", steps: clean.steps },
+    "one step": { ...clean, steps: [step(1, "markdown-to-html")] },
+    "no body": null,
+  };
+  for (const [why, answer] of Object.entries(badAnswers)) {
+    const s1 = stub(answer);
+    const r = results();
+    await buyMissingRoute(t, { payFetch: s1.payFetch, examples, budget, results: r, ...quietLog });
+    ok(s1.calls.length === 1 && r.bought.has(t.path) && r.fail === 1 && /did not confirm/.test(r.errors.join()), `an answer with ${why} fails the run`);
+  }
+  // Bodies the rule refuses before anything is signed.
+  const badBodies = {
+    "a decisionId": { ...EXECUTE_FROM_INPUT, decisionId: "dec_x" },
+    "a creditToken": { ...EXECUTE_FROM_INPUT, creditToken: "dc_x" },
+    "replan": { ...EXECUTE_FROM_INPUT, replan: true },
+    "a budget": { ...EXECUTE_FROM_INPUT, maxBudgetUsd: 0.002 },
+    "a run key": { ...EXECUTE_FROM_INPUT, runKey: "k" },
+    "a step off the list": { steps: ["markdown-to-html", "ens-resolve"], params: EXECUTE_FROM_INPUT.params },
+    "a third-party tool id": { steps: ["markdown-to-html", "ext_0123456789abcdef"], params: EXECUTE_FROM_INPUT.params },
+    "a step given as an object": { steps: ["markdown-to-html", { slug: "html-strip", seller: "seller.example" }], params: EXECUTE_FROM_INPUT.params },
+    "one step": { steps: ["markdown-to-html"], params: EXECUTE_FROM_INPUT.params },
+    "six steps": { steps: Array(6).fill("html-strip") },
+    "params for a step not in the plan": { steps: EXECUTE_FROM_INPUT.steps, params: { 3: { a: 1 } } },
+    "params that are not an object": { steps: EXECUTE_FROM_INPUT.steps, params: [1] },
+    "the published example": examples.get(key),
+    "an empty body": {},
+  };
+  for (const [why, body] of Object.entries(badBodies)) {
+    ok(!rule.requestClean(body), `the request rule refuses a body with ${why}`);
+    const s1 = stub(clean);
+    const r = results();
+    await buyMissingRoute({ ...t, fromInput: body }, { payFetch: s1.payFetch, examples, budget, results: r, ...quietLog });
+    ok(s1.calls.length === 0 && r.fail === 1 && r.ok === 0 && /cleanup rule/.test(r.errors.join()), `a fromInput with ${why} is refused before anything is signed`);
+  }
+  ok([null, undefined, "x", 5, []].every((b) => !rule.requestClean(b)) && [undefined, null, "x", []].every((a) => !rule.answerClean(a)), "anything that is not an object fails both rules");
+  ok(!rule.requestClean({ steps: EXECUTE_FROM_INPUT.steps }) && !rule.requestClean({ steps: EXECUTE_FROM_INPUT.steps, params: { 2: { html: "<p>x</p>" } } }), "a body with no params for step 1 is refused (the run would skip it)");
+  ok(rule.requestClean({ steps: ["html-strip", "markdown-to-html"], params: { 1: { html: "<p>x</p>" } } }), "control: other params over allowlisted steps pass the request rule");
+  // The server's quoted route with no fromInput is sent its example with the ceiling; the rule refuses that too.
+  const legacy = stub(clean);
+  const r9 = results();
+  examples.ceilings = new Map([[key, "maxBudgetUsd"]]);
+  await buyMissingRoute({ ...t, fromInput: null }, { payFetch: legacy.payFetch, examples, budget, results: r9, ...quietLog });
+  ok(legacy.calls.length === 0 && r9.fail === 1, "a catalog row with no fromInput (a server before this change) is refused before anything is signed");
 }
 
 // --- routes above the ceiling: bought once per absence under caps of their own ---

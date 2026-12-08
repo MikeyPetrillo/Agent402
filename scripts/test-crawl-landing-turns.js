@@ -218,11 +218,31 @@ ok(idx.groupTurnGoesOn(0, 2, 0, 25) && !idx.groupTurnGoesOn(1, 2, 0, 25), "a sha
   for (const d of DOCS) docs.set(`${FARHUB}${d}`, docs.get(`${HUB}${d}`).replaceAll(HUB, FARHUB));
   for (const o of near) docs.set(`${o}/.well-known/x402`, docs.get(`${HUB}/.well-known/x402`).replaceAll(HUB, o));
   let outage = false;   // while true, every read of ours times out after its wait
+  // Once the far origins share a turn, each far read outlasts the rest of the
+  // cycle: it stays open until every other origin of the cycle has been read
+  // (its entry stored at the cycle's date). How long the cycle runs is then a
+  // count of reads, not a reading of the clock: a loaded host stretches every
+  // read alike, so a bound in milliseconds measured the host. The shared turn
+  // closes inside the cycle when it reads no more members past the rest of
+  // the cycle than the pool would spend side by side, ceil(FAR / slots) reads.
+  let outlast = false;
+  const farAsked = new Set();   // far origins whose documents were asked this cycle
+  let outlastGaveUp = 0;        // far reads that stopped waiting at the hang guard (a failure)
+  const othersRead = () => entry(FARHUB)?.fetchedAt === today && near.every((o) => entry(o)?.fetchedAt === today);
+  const outlastOthers = async () => {
+    // The guard only keeps a broken run from hanging; reaching it fails the suite below.
+    for (const end = performance.now() + 60_000; !othersRead();) {
+      if (performance.now() > end) { outlastGaveUp++; return; }
+      await new Promise((r) => setTimeout(r, 2));
+    }
+  };
   crawlStub = async (url, opts) => {
     const h = hostOf(url), path = new URL(url).pathname;
     let at = url;
     if (farSet.has(h) && DOCS.includes(path)) {
+      farAsked.add(h);
       await new Promise((r) => setTimeout(r, STALL));
+      if (outlast) await outlastOthers();
       if (outage) throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
       at = `${FARHUB}${path}`;
       await opts?.beforeRedirect?.(at, url);
@@ -235,7 +255,9 @@ ok(idx.groupTurnGoesOn(0, 2, 0, 25) && !idx.groupTurnGoesOn(1, 2, 0, 25), "a sha
   today += 2 * DAY;
   sellerLoad.setClock(() => today);
   Date.now = () => today;
-  const timed = async () => { const t0 = performance.now(); const s = await cycle(); return { s, ms: performance.now() - t0 }; };
+  const timed = async () => { farAsked.clear(); const t0 = performance.now(); const s = await cycle(); return { s, ms: performance.now() - t0, asked: farAsked.size }; };
+  // What a side-by-side pool spends on the group, and the one read the rule allows past it.
+  const share = Math.ceil(FAR / 25), most = share + 1;
   const readAt = (o) => entry(o)?.fetchedAt;
   try {
     await idx.__crawlSellerForTest(FARHUB);
@@ -249,12 +271,14 @@ ok(idx.groupTurnGoesOn(0, 2, 0, 25) && !idx.groupTurnGoesOn(1, 2, 0, 25), "a sha
     today += DAY;
     const at1 = today - DAY;
     const serialMs = FAR * STALL;
+    outlast = true;
     const turn = await timed();
     const reached = far.filter((o) => readAt(o) === today), waiting = far.filter((o) => readAt(o) === at1);
-    console.log(`# ${NEAR + 1} origins and ${FAR} behind one host at ${STALL} ms a read: side by side ${side.ms.toFixed(0)} ms, shared turn ${turn.ms.toFixed(0)} ms (${reached.length} reached), all ${FAR} in turn ${serialMs} ms`);
-    ok(turn.ms <= side.ms + 3 * STALL + 250 && turn.ms < serialMs / 2,
-      `the shared turn ends inside the cycle: it closes within a few reads of side by side (${turn.ms.toFixed(0)} ms against ${side.ms.toFixed(0)} ms; ${serialMs} ms had it read all ${FAR})`);
-    ok(reached.length >= Math.ceil(FAR / 25) && waiting.length > 0 && reached.length + waiting.length === FAR,
+    console.log(`# ${NEAR + 1} origins and ${FAR} behind one host, each far read outlasting the rest of the cycle: side by side ${side.ms.toFixed(0)} ms, shared turn ${turn.ms.toFixed(0)} ms (${reached.length} reached), all ${FAR} in turn at least ${serialMs} ms (wall times for reading only)`);
+    ok(outlastGaveUp === 0 && othersRead(), `control: every far read of the shared turn outlasted the rest of the cycle (${outlastGaveUp} gave up)`);
+    ok(turn.asked >= share && turn.asked <= most && reached.length === turn.asked,
+      `the shared turn ends inside the cycle: past the rest of the cycle it reads ${share} members, what side by side spends on them, and at most one more (${turn.asked} asked of ${FAR}; reading all of them would hold the cycle ${FAR} reads)`);
+    ok(reached.length >= share && waiting.length > 0 && reached.length + waiting.length === FAR,
       `it reads at least its share of the slots, and the rest wait (${reached.length} reached, ${waiting.length} waiting)`);
     ok(turn.s.skipped.turn === waiting.length && turn.s.crawled === turn.s.due - waiting.length,
       `a member not reached is counted as waiting, not as a read, and casts no vote (${turn.s.skipped.turn} turn, ${turn.s.crawled} read of ${turn.s.due})`);
@@ -266,7 +290,7 @@ ok(idx.groupTurnGoesOn(0, 2, 0, 25) && !idx.groupTurnGoesOn(1, 2, 0, 25), "a sha
     const nowRead = far.filter((o) => readAt(o) === today);
     ok(nowRead.length > 0 && nowRead.every((o) => waiting.includes(o)),
       `the members left waiting go first next cycle (${nowRead.length} read, all of them from the ${waiting.length} waiting)`);
-    ok(next.ms <= side.ms + 3 * STALL + 250, `and that cycle too ends inside its bound (${next.ms.toFixed(0)} ms)`);
+    ok(next.asked >= share && next.asked <= most, `and that cycle too ends inside its bound (${next.asked} asked of ${FAR}; ${next.ms.toFixed(0)} ms)`);
 
     // An outage of ours: every far read waits, then times out on our side.
     // The cycle still closes inside its bound, the listings are kept, and
@@ -275,7 +299,7 @@ ok(idx.groupTurnGoesOn(0, 2, 0, 25) && !idx.groupTurnGoesOn(1, 2, 0, 25), "a sha
     today += DAY;
     const dark = await timed();
     outage = false;
-    ok(dark.ms <= side.ms + 3 * STALL + 250 && dark.ms < serialMs / 2, `in an outage of ours the shared turn ends inside the cycle too (${dark.ms.toFixed(0)} ms)`);
+    ok(dark.asked >= share && dark.asked <= most && outlastGaveUp === 0, `in an outage of ours the shared turn ends inside the cycle too (${dark.asked} asked of ${FAR}; ${dark.ms.toFixed(0)} ms)`);
     ok(far.every((o) => entry(o)?.tools?.length === ROUTES.length && entry(o).redirectedTo === FARHUB), "every far origin stays listed through the outage");
     ok(!dark.s.released, `and the outage releases nothing (${dark.s.released || 0} released: ${dark.s.reason || "none"})`);
 
@@ -293,7 +317,7 @@ ok(idx.groupTurnGoesOn(0, 2, 0, 25) && !idx.groupTurnGoesOn(1, 2, 0, 25), "a sha
     ok(thrown && !readAfter.includes(thrown) && readAfter.length >= Math.ceil(FAR / 25) - 1,
       `a member whose turn throws is passed over and the group's turn goes on (${readAfter.length} of the group read after it)`);
     ok(after.s && after.s.due === turn.s.due, "and the cycle closes as usual");
-  } finally { Date.now = realNow; crawlStub = null; }
+  } finally { Date.now = realNow; crawlStub = null; outlast = false; }
 }
 
 console.log(`\n${fail ? "FAILED" : "PASSED"}: ${pass} passed, ${fail} failed`);

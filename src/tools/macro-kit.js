@@ -211,6 +211,8 @@ const treasuryYieldTimer = { interval: null, boot: null };
 // us-macro-series' Treasury constant maturities read the years held here.
 useHeldTreasuryYields((year) => treasuryYieldYears.get(year) || null);
 export function _resetTreasuryYieldCacheForTest() { stopTreasuryYieldRefresh(); treasuryYieldYears.clear(); treasuryYieldReads.clear(); }
+// Settles once every read in flight now has ended and filled (or marked) the cache.
+export function _treasuryYieldReadsSettledForTest() { return Promise.allSettled([...treasuryYieldReads.values()]); }
 // Moves every held year's read and failure times `ms` into the past.
 export function _ageTreasuryYieldCacheForTest(ms) {
   for (const e of treasuryYieldYears.values()) { e.at -= ms; if (e.failedAt) e.failedAt -= ms; }

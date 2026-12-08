@@ -338,6 +338,42 @@ console.log("model-backed pack derivation checked");
   ok(roomTypesAnswer({}, {}).untrustedContent === true, "room-types: the answer with no page read is marked the same");
   const pack = SKILL_PACKS.find((p) => p.slug === "room-types");
   ok(pack?.answerExample?.untrustedContent === true, "room-types: the published answer example shows the mark");
+  // Issue #2083: page-images failed (no browser) while html-meta answered,
+  // and the pack answered 200 with no rows. Its rows are read from
+  // page-images, so its failure refuses the call (uncharged), with the pack
+  // and the failed step in fields.
+  const browserGone = async () => { throw Object.assign(new Error("Browser unavailable"), { statusCode: 503 }); };
+  // html-meta's input is the page's HTML, fetched in its mapping: here a
+  // fixed page, so html-meta answers as it did in the nightly run.
+  const metaStep = PACK_STEPS["room-types"].steps.find((st) => st.slug === "html-meta");
+  const fetchHtml = metaStep.mapInput;
+  // Every later step's page fetch (its input mapping) and handler is counted:
+  // a failed required step ends the chain, so none of them runs.
+  const later = { fetch: 0, "html-meta": 0, "image-describe": 0 };
+  metaStep.mapInput = async () => { later.fetch++; return { html: "<html><head><title>Rooms</title></head><body></body></html>" }; };
+  const laterHandlers = {
+    "html-meta": async () => { later["html-meta"]++; return { jsonLd: [] }; },
+    "image-describe": async () => { later["image-describe"]++; return { results: [], overall: null }; },
+  };
+  let refused = null;
+  try { await runPack("room-types", { url: "https://rooms.example.test/x", question: "How many beds?" }, { packIndex, catalog: {}, inlineHandlers: { "page-images": browserGone, ...laterHandlers } }); }
+  catch (e) { refused = e; }
+  ok(refused?.statusCode === 502 && refused.pack === "room-types" && refused.failedSteps?.length === 1 && refused.failedSteps[0].slug === "page-images" && /page-images step/.test(refused.message), `room-types: a failed page-images step refuses the pack instead of a 200 with no rows (${refused ? `${refused.statusCode} ${refused.message.slice(0, 90)}` : "answered"})`);
+  ok(later.fetch === 0 && later["html-meta"] === 0 && later["image-describe"] === 0, `room-types: a failed required step ends the chain, and no later step's fetch or handler runs (${JSON.stringify(later)})`);
+  // Control: with page-images answering, the same counters see the later steps run.
+  await runPack("room-types", { url: "https://rooms.example.test/x", question: "How many beds?" }, { packIndex, catalog: {}, inlineHandlers: { "page-images": async () => structuredClone(page), ...laterHandlers } });
+  ok(later.fetch === 1 && later["html-meta"] === 1, `room-types control: with the required step answering, the later steps run (${JSON.stringify(later)})`);
+  let refused400 = null;
+  try { await runPack("room-types", { url: "https://rooms.example.test/x" }, { packIndex, catalog: {}, inlineHandlers: { "page-images": async () => { throw Object.assign(new Error("Pass a public http(s) url"), { statusCode: 400 }); }, "html-meta": async () => ({ jsonLd: [] }) } }); }
+  catch (e) { refused400 = e; }
+  metaStep.mapInput = fetchHtml;
+  ok(refused400?.statusCode === 400 && /page-images step/.test(refused400.message), `room-types: a caller's bad input to the required step is the caller's 400 (${refused400?.statusCode})`);
+  // Control: html-meta failing alone leaves a delivery (the rows), answered 200.
+  const partial = await runPack("room-types", { url: "https://rooms.example.test/x" }, { packIndex, catalog: {}, inlineHandlers: { "page-images": async () => structuredClone(page), "html-meta": async () => { throw Object.assign(new Error("upstream 503"), { statusCode: 502 }); } } });
+  ok(partial.rows?.length === 1 && partial.steps.some((s) => s.slug === "html-meta" && !s.ok), `room-types control: a failed optional step still answers the rows (${partial.rows?.length} row)`);
+  // Only packs that ask for it: every other pack's step definitions carry no required flag by accident.
+  const flagged = Object.entries(PACK_STEPS).flatMap(([slug, c]) => (c.steps || []).filter((st) => st.required === true).map((st) => `${slug}/${st.slug}`));
+  ok(JSON.stringify(flagged) === JSON.stringify(["room-types/page-images"]), `the required flag is set where a pack's answer is read from one step (${flagged.join(", ")})`);
 }
 
 console.log("finance scenario bounds checked");

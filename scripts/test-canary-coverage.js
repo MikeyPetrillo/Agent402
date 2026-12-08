@@ -351,6 +351,176 @@ if (sd) {
   ok(jqReads.length > 0 && jqReads.every((l) => /\|\|\s*echo\s+none/.test(l)),
     `every jq read in the gate falls back instead of failing the step (jq exits non-zero on a non-JSON body) (${jqReads.length} read${jqReads.length === 1 ? "" : "s"})`);
 
+  // A rail row never observed (a switched /status row whose leg has not
+  // recorded yet, a leg that skips) must not make every attempt buy: the
+  // gate's stale-rail read leaves it out, and a rail observed and not
+  // operational still buys. Run against the gate's own jq expression.
+  {
+    const line = gateJob.split("\n").find((l) => l.includes("STALE_RAILS=$(")) || "";
+    const expr = (/jq -r '([^']+)'/.exec(line) || [])[1];
+    ok(!!expr && /never observed/.test(expr), "the gate's stale-rail read leaves never-observed rails out");
+    const { spawnSync } = await import("node:child_process");
+    const jq = spawnSync("jq", ["--version"], { encoding: "utf8" });
+    if (jq.status === 0 && expr) {
+      const run = (rails) => spawnSync("jq", ["-r", expr], { input: JSON.stringify({ railComponents: rails }), encoding: "utf8" }).stdout.trim();
+      const never = { key: "rail_lightning", current: { state: "unknown", reason: "never observed" } };
+      const stale = { key: "rail_celo", current: { state: "unknown", reason: "no recent observation" } };
+      const behind = { key: "rail_celo", current: { state: "unknown", reason: "behind its peers" } };
+      const down = { key: "rail_stellar", current: { state: "outage" } };
+      const up = { key: "rail_base", current: { state: "operational" } };
+      ok(run([never, up]) === "", "a never-observed rail alone does not make the attempt buy");
+      ok(run([never, stale, up]) === "rail_celo" && run([behind, up]) === "rail_celo" && run([down, up]) === "rail_stellar",
+        "control: a stale, behind-its-peers or failed rail still makes the attempt buy");
+    } else ok(!process.env.CI, "jq is on the runner to drive the gate's expression (skipped only off CI)");
+  }
+  // Rail-driven buys are bounded, driven through the real /status snapshot
+  // (src/status.js statusSnapshot) and the gate's own jq and case lines: a
+  // switched row whose leg skipped (behind its peers, no recent observation)
+  // never makes an attempt buy, a failing rail the last purchase already
+  // measured buys once per window rather than on every attempt, and each row
+  // that does make an attempt buy turns on the leg that measures it (Celo's
+  // two rows turn the Celo legs on).
+  {
+    const { spawnSync } = await import("node:child_process");
+    const { mkdtempSync, readFileSync: rf } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const S = await import("../src/status.js");
+    const lines = gateJob.split("\n");
+    const line = lines.find((l) => l.includes("STALE_RAILS=$(")) || "";
+    const expr = (/jq -r '([^']+)'/.exec(line) || [])[1];
+    const caseLine = (lines.find((l) => /case ",\$STALE_RAILS," in/.test(l)) || "").trim();
+    const switchedKeys = S.SWITCHED_RAIL_COMPONENTS.map((c) => c.key);
+    const named = [...new Set([...(String(expr).matchAll(/"(rail_[a-z0-9-]+)"/g))].map((m) => m[1]))];
+    ok(named.length === switchedKeys.length && switchedKeys.every((k) => named.includes(k)), `the gate's switched-row list is the /status switched rows (${named.join(",")} vs ${switchedKeys.join(",")})`);
+    const jq = spawnSync("jq", ["--version"], { encoding: "utf8" });
+    const bash = spawnSync("bash", ["--version"], { encoding: "utf8" });
+    if (jq.status === 0 && bash.status === 0 && expr && caseLine) {
+      const now = Date.now(), H = 3_600_000;
+      const gate = (extra, { settleH = 1 } = {}) => {
+        const base = ["settlement", "rail_base", "rail_celo"].filter((c) => !extra.some((r) => r.component === c)).map((component) => ({ component, ts: now - settleH * H, ok: true }));
+        const all = [...base, ...extra];
+        const latest = new Map();
+        for (const r of all) if (!latest.has(r.component) || latest.get(r.component).ts < r.ts) latest.set(r.component, r);
+        const store = { probeRows: () => [], probeCounts: () => ({}), latestByComponent: () => [...latest.values()], latestBySource: () => [], earliestObservation: () => null, totalObservations: () => all.length, statusPersistent: () => true };
+        const snap = S.statusSnapshot({ nowMs: now, store, cashcatOn: false, switchedOn: switchedKeys });
+        const stale = spawnSync("jq", ["-r", expr], { input: JSON.stringify(snap), encoding: "utf8" }).stdout.trim();
+        const dir = mkdtempSync(join(tmpdir(), "canary-gate-"));
+        const out = join(dir, "out");
+        spawnSync("bash", ["-c", `: > "$GITHUB_OUTPUT"; ${caseLine}`], { env: { PATH: process.env.PATH, STALE_RAILS: stale, GITHUB_OUTPUT: out }, encoding: "utf8" });
+        return { stale, buys: stale !== "", celo: /celo_stale=true/.test(rf(out, "utf8")) };
+      };
+      const lnMeasured = gate([{ component: "rail_lightning", ts: now - 1 * H, ok: false, detail: "the canary wallet could not pay" }]);
+      ok(!lnMeasured.buys, `a failed Lightning reading the latest purchase made does not make the next attempt buy (${lnMeasured.stale || "no rails"})`);
+      const lnSkipping = gate([{ component: "rail_lightning", ts: now - 10 * H, ok: true }]);
+      ok(!lnSkipping.buys, `a Lightning row behind its peers (its leg skipping) does not make an attempt buy (${lnSkipping.stale || "no rails"})`);
+      const lnGone = gate([{ component: "rail_lightning", ts: now - 30 * H, ok: true }]);
+      ok(!lnGone.buys, `a Lightning row with no recent observation does not make an attempt buy (${lnGone.stale || "no rails"})`);
+      const mppCelo = gate([{ component: "rail_mpp-celo", ts: now - 6 * H, ok: false, detail: "did NOT settle" }]);
+      ok(mppCelo.buys && mppCelo.stale === "rail_mpp-celo" && mppCelo.celo, `a failing MPP Celo row the last purchase did not measure buys with the Celo legs on (${mppCelo.stale}, celo ${mppCelo.celo})`);
+      for (const key of ["rail_lightning", "rail_mpp", "rail_mpp-session"]) {
+        const g = gate([{ component: key, ts: now - 6 * H, ok: false, detail: "failed" }]);
+        ok(g.buys && g.stale === key && !g.celo, `a failing ${key} row the last purchase did not measure buys, and its leg runs on every attempt (Celo legs stay off)`);
+      }
+      const core = gate([{ component: "rail_stellar", ts: now - 6 * H, ok: false, detail: "failed" }]);
+      ok(core.buys && core.stale === "rail_stellar" && !core.celo, `control: a failing core chain rail the last purchase did not measure buys (${core.stale})`);
+      const coreMeasured = gate([{ component: "rail_stellar", ts: now - 1 * H, ok: false, detail: "failed" }]);
+      ok(!coreMeasured.buys, `a failing core chain rail the latest purchase measured waits for the window (${coreMeasured.stale || "no rails"})`);
+      const celoStale = gate([{ component: "rail_celo", ts: now - 30 * H, ok: true }]);
+      ok(celoStale.buys && celoStale.celo, `control: a stale Celo rail buys with the Celo legs on (${celoStale.stale})`);
+      const old = gate([{ component: "rail_lightning", ts: now - 20 * H, ok: false, detail: "failed" }], { settleH: 20 });
+      ok(old.buys && old.stale === "rail_lightning", `past the 18h window a failing rail still names itself (${old.stale})`);
+    } else ok(!process.env.CI, "jq and bash are on the runner to drive the gate (skipped only off CI)");
+  }
+  // The Lightning leg runs in a JOB of its own (lightning-leg), on a runner of
+  // its own: the wallet SDK it loads is outside code, and a step can rewrite
+  // the workspace, node_modules, $GITHUB_ENV or $GITHUB_PATH for every later
+  // step of its job, so no step of that job may hold another secret and the
+  // buy job never installs the SDK or holds the leg's seed. The heartbeat
+  // tokens are made from POW_SECRET in a job that installs nothing
+  // (lightning-tokens) and reach the leg sealed. Parsed, not pattern-read.
+  {
+    const { load } = await import("js-yaml");
+    const jobs = load(wf).jobs || {};
+    const L = jobs["lightning-leg"] || {}, T = jobs["lightning-tokens"] || {}, C = jobs.canary || {};
+    const text = (v) => JSON.stringify(v ?? null);
+    // Every secret a job's definition names: `value` when the job holds the
+    // secret itself, `bool` when only `secrets.X != ''` (a boolean) reaches it.
+    const secretRefs = (job) => {
+      const t = text(job), out = { value: new Set(), bool: new Set() };
+      for (const m of t.matchAll(/secrets\.([A-Za-z0-9_]+)(\s*!=\s*'')?/g)) out[m[2] ? "bool" : "value"].add(m[1]);
+      return out;
+    };
+    const INSTALL = /\b(npm|npx|pnpm|yarn|bun|pip3?|corepack|curl|wget|gh)\b/;
+    const installLines = (job) => (job.steps || []).flatMap((st) => String(st.run || "").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#") && INSTALL.test(l)));
+    const actions = (job) => (job.steps || []).filter((st) => st.uses).map((st) => String(st.uses).split("@")[0]);
+    const checkoutsClean = (job) => (job.steps || []).filter((st) => /^actions\/checkout@/.test(String(st.uses || ""))).every((st) => st.with?.["persist-credentials"] === false);
+    const GATED = /^\$\{\{\s*!cancelled\(\)\s*&&\s*needs\.gate\.outputs\.skip\s*!=\s*'true'\s*\}\}$/;
+    const needsOf = (job) => [].concat(job.needs || []);
+
+    const lRefs = secretRefs(L);
+    ok(Array.isArray(L.steps) && [...lRefs.value].join(",") === "LIGHTNING_CANARY_MNEMONIC" && [...lRefs.bool].join(",") === "BURNER_KEY",
+      `the lightning-leg job holds the leg's seed and no other secret; BURNER_KEY reaches it as a boolean only (value: ${[...lRefs.value].join(",")}; boolean: ${[...lRefs.bool].join(",")})`);
+    ok(!/github\.token|GH_TOKEN|GITHUB_TOKEN/.test(text(L)) && text(L.permissions) === text({ contents: "read" }) && checkoutsClean(L),
+      "the lightning-leg job reads the repo only: no workflow token in scope, contents read, checkout keeps no credentials");
+    const lInstalls = installLines(L);
+    ok(lInstalls.length === 2 && lInstalls[0] === "npm ci --ignore-scripts --no-audit --no-fund" && lInstalls[1] === "(cd services/lightning-wallet && npm ci --ignore-scripts --no-audit --no-fund)"
+      && actions(L).join(",") === "actions/checkout,actions/setup-node",
+      `the lightning-leg job installs from the committed locks alone (the repo's, for the MPP wire, and the wallet service's, for the SDK), lifecycle scripts off, and runs no other action (${lInstalls.join(" | ")})`);
+    const legStep = (L.steps || []).find((st) => /canary-lightning-child\.js/.test(String(st.run || ""))) || {};
+    const legEnv = legStep.env || {};
+    ok(Object.keys(legEnv).sort().join(",") === "CANARY_CONFIGURED,LIGHTNING_CANARY_MNEMONIC,LIGHTNING_CANARY_NETWORK,LIGHTNING_HEARTBEAT_SEALED,LIGHTNING_LEG_TARGET"
+      && /^\$\{\{\s*secrets\.LIGHTNING_CANARY_MNEMONIC\s*\}\}$/.test(String(legEnv.LIGHTNING_CANARY_MNEMONIC || ""))
+      && /^\$\{\{\s*needs\.lightning-tokens\.outputs\.sealed\s*\}\}$/.test(String(legEnv.LIGHTNING_HEARTBEAT_SEALED || "")),
+      `the leg's step env holds the seed, the network, the target, the sealed tokens and a boolean (${Object.keys(legEnv).join(",")})`);
+    ok(!/secrets\.|\$\{\{/.test(String(legStep.run || "")) && /\$RUNNER_TEMP\/lightning-leg-result\.txt/.test(String(legStep.run || "")) && /canary-lightning-result\.js unseal /.test(String(legStep.run || "")),
+      "the leg's script names no secret and no expression, opens the sealed tokens and writes its result under the runner's temp directory");
+    const handStep = (L.steps || []).find((st) => st.id === "result") || {};
+    ok(/^\$\{\{\s*steps\.result\.outputs\.result\s*\}\}$/.test(String(L.outputs?.result || "")) && handStep.if === "always()" && /lightning-leg-result\.txt/.test(String(handStep.run || "")) && !handStep.env,
+      "the lightning-leg job hands its result line to the buy job as a job output, whatever the leg's step did");
+
+    const tRefs = secretRefs(T);
+    ok(Array.isArray(T.steps) && installLines(T).length === 0 && actions(T).join(",") === "actions/checkout,actions/setup-node" && checkoutsClean(T)
+      && (T.steps || []).filter((st) => st.run).every((st) => /^node scripts\/canary-lightning-result\.js seal "\$GITHUB_OUTPUT"$/.test(String(st.run).trim())),
+      "the lightning-tokens job installs nothing and runs only the built-ins-only sealing script");
+    ok([...tRefs.value].sort().join(",") === "LIGHTNING_CANARY_MNEMONIC,POW_SECRET" && tRefs.bool.size === 0 && text(T.permissions) === text({ contents: "read" }) && !/github\.token|GH_TOKEN/.test(text(T))
+      && /^\$\{\{\s*steps\.seal\.outputs\.sealed\s*\}\}$/.test(String(T.outputs?.sealed || "")),
+      `the lightning-tokens job holds POW_SECRET and the seal's key alone, and hands over only the sealed tokens (${[...tRefs.value].join(",")})`);
+
+    // Nothing else holds the seed, installs the SDK or runs the leg.
+    const others = Object.entries(jobs).filter(([id]) => id !== "lightning-leg" && id !== "lightning-tokens");
+    ok(others.every(([, job]) => !/LIGHTNING_CANARY_MNEMONIC|lightning-wallet|canary-lightning-child|canary-lightning-leg|spark-sdk/.test(text(job))),
+      `no other job holds the Lightning seed, installs the wallet SDK or runs the leg (${others.map(([id]) => id).join(",")})`);
+    ok(Object.entries(jobs).every(([id, job]) => id === "lightning-tokens" || !/secrets\.POW_SECRET/.test(text(job)) || id === "canary"),
+      "POW_SECRET is held by the tokens job and the buy job only");
+
+    // The wiring: each new job runs exactly when the buy runs, and a failed or
+    // skipped Lightning job never stops the buy.
+    ok(needsOf(T).join(",") === "gate" && GATED.test(String(T.if || "")) && needsOf(L).sort().join(",") === "gate,lightning-tokens" && GATED.test(String(L.if || "")),
+      "the tokens and Lightning jobs follow the gate exactly as the buy job does, and run when an earlier job failed");
+    ok(needsOf(C).sort().join(",") === "gate,lightning-leg" && GATED.test(String(C.if || "")),
+      `the buy job waits for the Lightning job and runs whatever it concluded (needs ${needsOf(C).join(",")}; if ${C.if})`);
+    ok([T, L, C, jobs.gate].every((job) => Number.isFinite(job?.["timeout-minutes"]) && job["timeout-minutes"] > 0) && Number(legStep["timeout-minutes"]) > 0,
+      "every job, and the leg's step, carries timeout-minutes");
+
+    // The buy job: reads the handed-over line into the file the canary reads.
+    const steps = C.steps || [];
+    const resAt = steps.findIndex((st) => /^\$\{\{\s*needs\.lightning-leg\.outputs\.result\s*\}\}$/.test(String((st.env || {}).LIGHTNING_LEG_RESULT || "")));
+    const buyAt = steps.findIndex((st) => st.id === "canary");
+    const resStep = steps[resAt] || {}, buy = steps[buyAt] || {};
+    ok(resAt >= 0 && resAt < buyAt && Object.keys(resStep.env || {}).join(",") === "LIGHTNING_LEG_RESULT" && /> "\$RUNNER_TEMP\/lightning-leg-result\.txt"/.test(String(resStep.run || "")) && !/\$\{\{/.test(String(resStep.run || "")),
+      "a step of the buy job before the buy writes the Lightning job's result line to the runner's temp directory, through env, never an inline expression");
+    const buyEnv = buy.env || {};
+    ok(/^\$\{\{\s*runner\.temp\s*\}\}\/lightning-leg-result\.txt$/.test(String(buyEnv.LIGHTNING_LEG_RESULT_FILE || "")),
+      "the buy step reads the leg's result from that file");
+    const install = String((steps.find((st) => /^Install x402 client/.test(st.name || "")) || {}).run || "");
+    ok(install && !/lightning-wallet/.test(install.replace(/^\s*#.*$/gm, "")), "the buy job's install never installs the Lightning wallet SDK");
+    const jobEnv = C.env || {};
+    ok(Object.values(jobEnv).every((v) => !/secrets\./.test(String(v)) && !/github\.token/.test(String(v))) && !("GH_TOKEN" in jobEnv),
+      `the canary job's env (in every step's environment) holds no secret and no token (${Object.keys(jobEnv).join(",")})`);
+    const issuesAt = steps.findIndex((st) => /^Alert on failure/.test(st.name || ""));
+    ok(issuesAt > buyAt && /github\.token/.test(String((steps[issuesAt].env || {}).GH_TOKEN || "")), "GH_TOKEN is on the step that files issues");
+  }
+
   // A human asking for a buy - usually right after a deploy - must never be
   // suppressed by the freshness window.
   ok(/if:\s*github\.event_name\s*==\s*'schedule'/.test(wf),

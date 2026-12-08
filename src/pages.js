@@ -55,7 +55,7 @@ import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { mppFlagshipRows } from "./mpp-flagship.js";
 import { PRICED_BY_MODEL_NOTE } from "./tools/llm-gateway-kit.js";
 import { meteredTwinPath, meteredQuoteSentence, meteredRoutesInline, flatTiersLine, isMeteredChatSlug, meteredTimeoutSentence } from "./metered-lead.js";
-import { PARAM_ALIASES } from "./input-aliases.js";
+import { PARAM_ALIASES, requiredFieldAliasesOf } from "./input-aliases.js";
 import { kalshiToolsEnabled } from "./kalshi-switch.js";
 import { UNIT_CATEGORIES } from "./tools/convert-gen.js";
 import { toolJudgeEnabled } from "./tool-judge.js";
@@ -726,8 +726,8 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
   const mcpNote = computePayable
-    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.21.1</code>.`
-    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.21.1</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
+    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.21.2</code>.`
+    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.21.2</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
 
   const aliases = (Array.isArray(tool.aliases) ? tool.aliases : []).filter((a) => a && a !== tool.slug);
   const tagsLine = (tool.tags || []).length ? (tool.tags || []).slice(0, 8).map((t) => `<code>${e(t)}</code>`).join(" ") : "";
@@ -1432,6 +1432,11 @@ export function openapiSpec(baseUrl, catalog) {
     // Machine-readable duration and async advice (src/slow-routes.js): the
     // same block /api/pricing rows and a slow route's 402 body carry.
     if (tool.asyncProfile) op["x-agent402-async"] = asyncAdvice(tool);
+    // The other names this server accepts for a required field
+    // (src/input-aliases.js): a client that checks required fields before it
+    // pays reads them, so it never refuses a call this server serves.
+    const aliases = requiredFieldAliasesOf(tool);
+    if (Object.keys(aliases).length) op["x-agent402-input-aliases"] = aliases;
     paths[path] = paths[path] ?? {};
     paths[path][method.toLowerCase()] = op;
   }
@@ -1773,6 +1778,12 @@ export function openapiSpec(baseUrl, catalog) {
       { name: "transparency", description: "Figures about this service computed from its own ledgers." },
     ],
     paths,
+    // Every operation names its accepted other names for a required field in
+    // `x-agent402-input-aliases` (src/input-aliases.js). A client that checks
+    // required fields before it pays (agent402-mcp) runs that check only
+    // against a document carrying this mark: a server without it may accept
+    // names the client cannot see, so the client leaves the call to it.
+    "x-agent402-input-aliases-version": 1,
     // Top-level extension so OpenAPI consumers can enumerate workflows without
     // scanning paths. Same `promptName == slug` contract as the other surfaces.
     // MPP start here: fast, low-priced routes that offer the tempo challenge,

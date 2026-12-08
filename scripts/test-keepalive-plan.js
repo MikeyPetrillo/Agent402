@@ -18,8 +18,11 @@ import { load } from "js-yaml";
 import {
   KEEPALIVE_CEILING_USD, usdMicros, exemptKind, fromInputOf, aboveCeilingRoutes, passMicros, spendCapVerdict, routeCountVerdict,
   priceSnapshot, changedPriceRoutes, burnerLowWaterUsd, PRICE_CHANGE_MAX_ROUTES,
-  PRESENCE_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD,
+  PRESENCE_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, CLEANUP_BUYS, DECIDE_EXECUTE_CLEANUP_SLUGS,
 } from "./lib/keepalive-plan.js";
+import { FREE_TIER_SLUGS } from "../src/free-tier.js";
+import { WALLET_ONLY_SLUGS } from "../src/pow.js";
+import { EXECUTE_FROM_INPUT } from "../src/tools/decide-kit.js";
 import { LASTING_EFFECT_SLUG_LIST } from "../src/lasting-effect-slugs.js";
 import { LASTING_EFFECT_SLUG_LIST as SERVER_LASTING, defHasLastingEffect } from "../src/hangup-forgiveness.js";
 import { signedSpendBudget } from "./refresh-bazaar.js";
@@ -81,6 +84,32 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   ok(exemptKind(row("q", "$0.50", { quoted: true, fromInput: { a: 1 }, pricedByModel: true })) === "model-priced" && exemptKind(row("decide-execute", "$0.40", { quoted: true, fromInput: { a: 1 } })) === "lasting-effect", "a fromInput lifts only the quoted exemption, never the others");
   const sel = aboveCeilingRoutes({ endpoints: [...CATALOG, floored] }).map((r) => r.slug);
   ok(sel.includes("quoted-floor") && !sel.includes("quoted-one"), `the tail pass takes a quoted route above the ceiling only with its fromInput (${sel.join(", ")})`);
+}
+
+// --- decide-execute: its fromInput lifts only the quoted exemption ----------
+// It stays a lasting-effect kind, so no scheduled tail pass and no deploy's
+// price-change buy takes it; only a buy through its cleanup rule
+// (refresh-bazaar.js buyMissingRoute) may send it, and only its fromInput.
+{
+  const de = row("decide-execute", "$0.002", { path: "/api/decide/execute", quoted: true, fromInput: EXECUTE_FROM_INPUT, spendsOwnWallet: true, paysThirdPartySeller: true });
+  ok(exemptKind(de) === "lasting-effect", `decide-execute with its fromInput is still a lasting-effect kind (${exemptKind(de)})`);
+  const dear = { ...de, price: "$0.40" };
+  ok(!aboveCeilingRoutes({ endpoints: [...CATALOG, dear] }).some((r) => r.slug === "decide-execute"), "the tail pass never takes it, even priced above the ceiling");
+  const ch = changedPriceRoutes(priceSnapshot([{ ...de, price: "$0.001", fromInput: undefined }]), priceSnapshot([de]));
+  ok(ch.length === 0, "the deploy's price-change buy never takes it ($0.001 to $0.002 is not bought)");
+  ok(JSON.stringify(DECIDE_EXECUTE_CLEANUP_SLUGS) === JSON.stringify([...EXECUTE_FROM_INPUT.steps]) && Object.isFrozen(DECIDE_EXECUTE_CLEANUP_SLUGS), `the cleanup allowlist is exactly the fromInput's steps, frozen (${DECIDE_EXECUTE_CLEANUP_SLUGS.join(", ")})`);
+  ok(DECIDE_EXECUTE_CLEANUP_SLUGS.every((x) => FREE_TIER_SLUGS.has(x) && !WALLET_ONLY_SLUGS.has(x)), "every allowlisted step is a proof-of-work tool (src/free-tier.js) that WALLET_ONLY_SLUGS does not override: pure CPU, no egress");
+  ok(CLEANUP_BUYS["decide-execute"].requestClean(JSON.parse(JSON.stringify(EXECUTE_FROM_INPUT))) && !CLEANUP_BUYS["decide-execute"].requestClean({ steps: ["ens-resolve", "wallet-balance"], params: { 1: { name: "vitalik.eth" } } }), "the rule passes the fromInput and refuses the published example (its steps reach the network)");
+  {
+    const rc = CLEANUP_BUYS["decide-execute"].requestClean;
+    const base = JSON.parse(JSON.stringify(EXECUTE_FROM_INPUT));
+    for (const extra of [{ decisionId: "dec_1" }, { creditToken: "t" }, { replan: true }, { maxBudgetUsd: 0.002 }, { runKey: "k" }, { seller: "example.com" }]) {
+      ok(!rc({ ...base, ...extra }), `the rule refuses the fromInput with ${Object.keys(extra)[0]} added`);
+    }
+    ok(!rc({ ...base, params: { ...base.params, __proto__x: {} } }) && !rc({ ...base, params: JSON.parse('{"1":{"markdown":"x"},"__proto__":{}}') }), "the rule refuses a params key that is not a step number");
+    ok(!rc({ ...base, steps: [...base.steps, "wallet-balance"] }) && !rc({ ...base, steps: [{ slug: "markdown-to-html" }, "html-strip"] }), "the rule refuses a step off the list or a step object");
+    ok(rc(base), "control: the plain fromInput still passes");
+  }
 }
 
 // --- changed-price detection -----------------------------------------------

@@ -71,6 +71,7 @@ ok(linkBounds(GATED) && tierLinks(TIER).map((l) => l.model).join(",") === `${PRI
   perModel = {};
   const { out } = await run();
   ok(out?.model === PRIMARY && sent() === PRIMARY, "with the row: a healthy primary still serves alone");
+  ok(out?.servedBy === PRIMARY && out?.failover === false, "the flagship route's answer names its first link in servedBy, failover false");
   perModel = { [PRIMARY]: DOWN };
   const b = await run();
   ok(b.out?.model === FAILOVER && sent() === `${PRIMARY},${FAILOVER}`, "with the row: the documented failover still serves before it");
@@ -78,6 +79,7 @@ ok(linkBounds(GATED) && tierLinks(TIER).map((l) => l.model).join(",") === `${PRI
   const c = await run();
   const last = calls.at(-1)?.body;
   ok(c.out?.model === GATED.model && sent() === `${PRIMARY},${FAILOVER},${GATED.model}`, `with the row: both chain links down, the gated link serves and the answer names it (${sent()})`);
+  ok(b.out?.servedBy === FAILOVER && b.out?.failover === true && c.out?.servedBy === GATED.model && c.out?.failover === true, "the documented failover and a row-gated link both mark the answer a failover and name the model in servedBy");
   ok(last?.provider?.only?.[0] === "azure" && last?.aspect_ratio === "1:1" && last?.n === 1 && calls.at(-1).url === OPENROUTER_IMAGES_URL, "its request carries the provider pin and the square output");
   // The answer as the supervised call read it: PNG, token counts and the
   // upstream's billing fields, which never reach a buyer.

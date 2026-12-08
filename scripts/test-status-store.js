@@ -436,6 +436,90 @@ const NOW = Date.UTC(2026, 6, 25, 12, 0, 0); // 2026-07-25T12:00:00Z
   check("the 90-day pass count excludes the failed probe", c.windows["90d"].down === in90.filter((r) => !r.ok).length);
 }
 
+// ---- every rail leg the paid canary records has a row or a named reason (2026-12-07) ----
+// The canary posts each leg's reading as "rail_" + its noteRail/railFail key,
+// and /status reads only the keys it has a row for: a leg with no row was
+// posted and shown nowhere (the Lightning leg, live since 2.27.0). Every key
+// the canary can record, literal or from a leg table behind noteRail(leg.key),
+// must be a row or sit on CANARY_LEGS_NOT_ROWS with its reason.
+{
+  const { readFileSync } = await import("node:fs");
+  const S = await import("../src/status.js");
+  const canarySrc = readFileSync(new URL("./paid-canary.js", import.meta.url), "utf8");
+  // The keys the canary can record, or a reason it cannot be enumerated.
+  const canaryRailKeys = (src) => {
+    const keys = new Set(), unreadable = [];
+    // Leg tables: every `for (const leg of [ ... ])` block's `key: "..."`.
+    const legKeys = [];
+    for (const m of src.matchAll(/for \(const leg of \[([\s\S]*?)\]\) \{/g)) for (const k of m[1].matchAll(/\{\s*key:\s*"([^"]+)"/g)) legKeys.push(k[1]);
+    for (const m of src.matchAll(/\b(noteRail|railFail)\(\s*([^,)]+)\s*[,)]/g)) {
+      const arg = m[2].trim();
+      const lit = /^["'`]([^"'`$]+)["'`]$/.exec(arg);
+      if (lit) keys.add(lit[1]);
+      else if (arg === "leg.key") { if (!legKeys.length) unreadable.push("noteRail(leg.key) with no leg table"); for (const k of legKeys) keys.add(k); }
+      // The two definitions: function railFail(key, ...) and function noteRail(key, ...), and railFail's own noteRail(key, ...).
+      else if (arg === "key" && /function (noteRail|railFail)\(key|noteRail\(key, false, detail\)/.test(src.slice(Math.max(0, m.index - 200), m.index + m[0].length + 20))) continue;
+      else unreadable.push(`${m[1]}(${arg})`);
+    }
+    return { keys: [...keys], unreadable };
+  };
+  const rowKeys = new Set(S.allRailComponents().map((c) => c.key));
+  const uncovered = (keys) => keys.filter((k) => !rowKeys.has(`rail_${k}`) && !Object.hasOwn(S.CANARY_LEGS_NOT_ROWS, k));
+  const { keys, unreadable } = canaryRailKeys(canarySrc);
+  check(`every noteRail/railFail key in the paid canary is enumerable (${unreadable.join("; ") || "all literal or from a leg table"})`, unreadable.length === 0);
+  check(`the canary's keys are read, the leg tables' included (${keys.length}: ${keys.join(", ")})`,
+    ["base", "solana", "polygon", "stellar", "algorand", "robinhood", "robinhood-cashcat", "mpp-tempo", "lightning", "mpp", "mpp-celo", "mpp-session", "metered-upto", "arbitrum", "arc"].every((k) => keys.includes(k)));
+  check(`every rail leg the paid canary records has a /status row or a named reason (${uncovered(keys).join(", ") || "none missing"})`, uncovered(keys).length === 0);
+  check("every not-a-row entry names its reason and is a key the canary records", Object.entries(S.CANARY_LEGS_NOT_ROWS).every(([k, why]) => keys.includes(k) && String(why).length > 20));
+  check("no key is both a row and a not-a-row entry", Object.keys(S.CANARY_LEGS_NOT_ROWS).every((k) => !rowKeys.has(`rail_${k}`)));
+  // Control: a new leg with no row fails the guard, from a literal call and from a leg table.
+  const fakeLiteral = canaryRailKeys(canarySrc.replace('noteRail("lightning", true);', 'noteRail("lightning", true); noteRail("fake-new-rail", true);'));
+  check("control: a new literal leg with no row fails the guard", JSON.stringify(uncovered(fakeLiteral.keys)) === '["fake-new-rail"]');
+  const fakeTable = canaryRailKeys(canarySrc.replace('{ key: "polygon", caip2:', '{ key: "fake-table-rail", caip2: "eip155:1", sym: "USDC" },\n    { key: "polygon", caip2:'));
+  check("control: a new leg-table entry with no row fails the guard", JSON.stringify(uncovered(fakeTable.keys)) === '["fake-table-rail"]');
+  const fakeDynamic = canaryRailKeys(canarySrc.replace('noteRail("lightning", true);', 'noteRail("lightning", true); noteRail(someKey, true);'));
+  check("control: a leg key the guard cannot read fails it", fakeDynamic.unreadable.includes("noteRail(someKey)"));
+
+  // The switched rows: shown only while their switch reads on, each with its asset.
+  const T = Date.UTC(2026, 11, 7, 12, 0, 0), H = 3600_000;
+  const all = [...S.COMPONENTS, ...S.allRailComponents()];
+  const store = (age) => ({
+    probeRows: (key, since) => (T - age(key) >= since ? [{ ts: T - age(key), ok: 1 }] : []),
+    probeCounts: () => ({ observed: 1, up: 1 }),
+    latestByComponent: () => all.map((c) => ({ component: c.key, ts: T - age(c.key), ok: 1, detail: null })),
+    latestBySource: () => [{ source: "heartbeat", ts: T - 30 * 60_000, ok: 1 }, { source: "cloudflare-cron", ts: T - 4 * 60_000, ok: 1 }],
+    earliestObservation: () => T - 40 * 86400000,
+    totalObservations: () => 1000,
+    statusPersistent: () => true,
+  });
+  const fresh = (key) => (/^rail_|^settlement$/.test(key) ? 23 * H : 4 * 60_000);
+  const view = (switchedOn, age = fresh) => S.statusSnapshot({ baseUrl: "https://example.test", nowMs: T, store: store(age), cashcatOn: false, switchedOn });
+  let snap = view([]);
+  check("switches off: no Lightning, MPP or session row", !snap.railComponents.some((c) => S.SWITCHED_RAIL_COMPONENTS.some((s) => s.key === c.key)));
+  check("switches off: /status names no Lightning", !/Lightning/.test(S.statusPage("https://example.test", {}, snap)));
+  snap = view(S.SWITCHED_RAIL_COMPONENTS.map((c) => c.key));
+  const lightning = snap.railComponents.find((c) => c.key === "rail_lightning");
+  check("Lightning on: the row reads its canary reading like every rail", lightning && lightning.current.state === "operational" && snap.overall === "operational");
+  const html = S.statusPage("https://example.test", {}, snap);
+  check("Lightning on: /status shows the row with its asset", /<span class="comp-n">Lightning<\/span>/.test(html) && /<td data-l="Asset" class="mono">BTC<\/td>/.test(html));
+  check("MPP on: Base (MPP) and Celo (MPP) rows show", /<span class="comp-n">Base \(MPP\)<\/span>/.test(html) && /<span class="comp-n">Celo \(MPP\)<\/span>/.test(html));
+  check("sessions on: the row names the offer's currency", /<span class="comp-n">Tempo \(MPP sessions\)<\/span>/.test(html) && /<td data-l="Asset" class="mono">PathUSD<\/td>/.test(html));
+  check("every switched row follows the rail rows' wording", S.SWITCHED_RAIL_COMPONENTS.every((c) => /^Real .+, proven daily by the paid canary\.$/.test(c.blurb) && c.staleAfterMs === S.RAIL_COMPONENTS[0].staleAfterMs));
+  snap = view(["rail_lightning"], (k) => (k === "rail_lightning" ? 27 * H : fresh(k)));
+  check("Lightning past the daily bound: unknown, and the headline is degraded, as for every rail", snap.railComponents.find((c) => c.key === "rail_lightning").current.state === "unknown" && snap.overall === "degraded");
+  // The switches themselves: Lightning reads the MPP lightning wire the leg pays over.
+  const { mppLightningEnabled } = await import("../src/lightning-config.js");
+  const L = S.SWITCHED_RAIL_COMPONENTS.find((c) => c.key === "rail_lightning");
+  check("the Lightning row's switch is the MPP lightning switch", L.on() === mppLightningEnabled() && /mppLightningEnabled\(\)/.test(L.on.toString()));
+  const saved = process.env.MPP_SECRET_KEY;
+  delete process.env.MPP_SECRET_KEY;
+  check("MPP shim off: no MPP row is on", !S.switchedRailKeysOn().some((k) => k === "rail_mpp" || k === "rail_mpp-celo"));
+  process.env.MPP_SECRET_KEY = "test-only-not-a-secret";
+  check("MPP shim on: the Base and Celo MPP rows are on (the default challenge chains)", ["rail_mpp", "rail_mpp-celo"].every((k) => S.switchedRailKeysOn().includes(k)));
+  if (saved === undefined) delete process.env.MPP_SECRET_KEY; else process.env.MPP_SECRET_KEY = saved;
+  check("sessions off here: no session row", !S.switchedRailKeysOn().includes("rail_mpp-session"));
+}
+
 _resetForTest();
 try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
 check("scratch DB cleaned up", !existsSync(join(dir, "status.db")));

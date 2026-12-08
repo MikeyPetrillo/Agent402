@@ -1266,7 +1266,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (26 scripts, one process each)
+      - name: Offline suites (27 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
       - name: Offline suites (47 scripts, one process each)
@@ -2143,7 +2143,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (169 scripts, one process each)
+      - name: Offline suites (170 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -3241,6 +3241,9 @@ jobs:
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
       - name: Exercise tools against live sites
         run: |
+          # Downloaded images go to a folder of their own, never the checkout
+          # (RUNNER_TEMP on a runner; the system temp folder in a local run).
+          OUT="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/smoke-XXXXXX")"
           echo "=== extract: BBC News article ==="
           curl -s -X POST localhost:3000/api/extract -H 'Content-Type: application/json' \
             -d '{"url":"https://www.bbc.com/news"}' | jq '{title, siteName, wordCount, sample: (.markdown | .[0:400])}'
@@ -3260,8 +3263,8 @@ jobs:
           curl -s -X POST localhost:3000/api/render -H 'Content-Type: application/json' \
             -d '{"url":"https://react.dev"}' | jq '{title, wordCount, rendered, sample: (.markdown | .[0:300])}'
           echo "=== screenshot: example.com ==="
-          curl -s 'localhost:3000/api/screenshot?url=https://example.com' -o shot.png
-          file shot.png && ls -la shot.png
+          curl -s 'localhost:3000/api/screenshot?url=https://example.com' -o "$OUT/shot.png"
+          file "$OUT/shot.png" && ls -la "$OUT/shot.png"
           echo "=== pdf: arXiv 'Attention Is All You Need' ==="
           curl -s -X POST localhost:3000/api/pdf -H 'Content-Type: application/json' \
             -d '{"url":"https://arxiv.org/pdf/1706.03762"}' | jq 'if .error then . else {pages, wordCount, sample: (.text | .[0:150])} end'
@@ -3281,12 +3284,12 @@ jobs:
           curl -s -X POST localhost:3000/api/cron-next -H 'Content-Type: application/json' -d '{"expr":"0 9 * * 1-5","count":2}' | jq -c .
           curl -s -X POST localhost:3000/api/email-validate -H 'Content-Type: application/json' -d '{"email":"test@gmail.com"}' | jq -c '{syntaxValid, deliverableDomain}'
           curl -s 'localhost:3000/api/uuid?version=7&count=2' | jq -c .
-          curl -s 'localhost:3000/api/qr?text=https://agent402.tools' -o qr.png && file qr.png
+          curl -s 'localhost:3000/api/qr?text=https://agent402.tools' -o "$OUT/qr.png" && file "$OUT/qr.png"
           echo "=== brand assets ==="
           curl -s localhost:3000/logo.svg | grep -q '<svg' && echo "logo.svg ✓"
-          curl -sL localhost:3000/logo.png -o logo.png && file logo.png | grep -q 'PNG image' && echo "logo.png ✓"
+          curl -sL localhost:3000/logo.png -o "$OUT/logo.png" && file "$OUT/logo.png" | grep -q 'PNG image' && echo "logo.png ✓"
           curl -s localhost:3000/card.svg | grep -q '<svg' && echo "card.svg ✓"
-          curl -sL localhost:3000/card.png -o card.png && file card.png | grep -q 'PNG image' && echo "card.png (1200x630 social card) ✓"
+          curl -sL localhost:3000/card.png -o "$OUT/card.png" && file "$OUT/card.png" | grep -q 'PNG image' && echo "card.png (1200x630 social card) ✓"
           echo "=== search: live web search (opt-in via BRAVE_LIVE_TEST=1) ==="
           # Every [test] run otherwise burns the Brave subscription with calls the
           # daily paid-canary (scripts/paid-canary.js) already covers post-deploy.
@@ -3611,7 +3614,8 @@ jobs:
       # Splitting a lane only pays until the next-slowest lane becomes the
       # floor: unit-a's 287s saving moved the bottleneck to unit-b, and this
       # moves it to `test`. Measure before splitting again.
-      - name: Gate agent402-facilitator (real signed Stellar testnet payments; boots its own servers on 4099-4101)
+      - name: Gate agent402-facilitator scope (did this push touch facilitator/**?)
+        id: facilitator-scope
         # Had ZERO CI coverage until 2026-08-15, unlike every other package in
         # this repo - found only after a real production incident (unbounded
         # /settle hang, then a broken Docker deploy shipped right past every
@@ -3630,11 +3634,9 @@ jobs:
         # A dev-branch push diffs the whole batch against main (main...SHA), not
         # the previous push: a push whose run a newer one cancelled would
         # otherwise hide a facilitator change from every later run (2026-11-01).
+        # The scope read is its own step: the workflow token reads the diff
+        # here and is never in the step that installs and runs the package.
         run: |
-          if [ -z "$TEST_PAYER_STELLAR_SECRET" ]; then
-            echo "TEST_PAYER_STELLAR_SECRET unset - skipping facilitator/test.js (see facilitator/README.md)"
-            exit 0
-          fi
           RUN_GATE=yes
           if [ -n "$DIFF_BASE" ] && ! echo "$DIFF_BASE" | grep -qE '^0+$'; then
             if CHANGED=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DIFF_BASE...$GITHUB_SHA" --paginate --jq '.files[].filename' 2>/dev/null); then
@@ -3650,17 +3652,29 @@ jobs:
           else
             echo "no diff base for this event - running the gate (fail-open)"
           fi
-          [ "$RUN_GATE" = "yes" ] || exit 0
-          cd facilitator
-          npm ci --ignore-scripts
-          node test.js
+          echo "run=$RUN_GATE" >> "$GITHUB_OUTPUT"
         env:
-          TEST_PAYER_STELLAR_SECRET: ${{ secrets.TEST_PAYER_STELLAR_SECRET }}
           GH_TOKEN: ${{ github.token }}
           # PR: its base. Push to main: the previous head. Push to any other
           # branch: main (the whole batch). Anything else (workflow_dispatch,
           # a main push with no before): empty, so the gate runs (fail-open).
           DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && (github.ref == 'refs/heads/main' && github.event.before || github.ref != 'refs/heads/main' && 'main')) || '' }}
+
+      - name: Gate agent402-facilitator (real signed Stellar testnet payments; boots its own servers on 4099-4101)
+        # Runs unless the scope step read a diff with no facilitator change
+        # (fail-open: a scope step that wrote nothing runs it).
+        run: |
+          if [ -z "$TEST_PAYER_STELLAR_SECRET" ]; then
+            echo "TEST_PAYER_STELLAR_SECRET unset - skipping facilitator/test.js (see facilitator/README.md)"
+            exit 0
+          fi
+          [ "$FACILITATOR_SCOPE" != "no" ] || exit 0
+          cd facilitator
+          npm ci --ignore-scripts
+          node test.js
+        env:
+          TEST_PAYER_STELLAR_SECRET: ${{ secrets.TEST_PAYER_STELLAR_SECRET }}
+          FACILITATOR_SCOPE: ${{ steps.facilitator-scope.outputs.run }}
 
       - name: Offline suites (7 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c 1

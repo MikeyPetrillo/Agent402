@@ -252,6 +252,11 @@ export function isDecideUnspentRefund(row) {
   return typeof row?.note === "string" && row.note.startsWith(DECIDE_UNSPENT);
 }
 
+/** The least an execute call is ever quoted: the settlement floor, which a
+ *  paid decision whose credit covers its run reaches. The route's published
+ *  range starts here (quoteMinUsd), below its list price. */
+export const EXECUTE_QUOTE_FLOOR_USD = 0.001;
+
 /** What an execute call is priced at: its budget less a valid credit, never
  *  under the settlement floor. Sync: reads the ledger's synchronous view
  *  (the file, or the mirror on the state database, which the handler then
@@ -261,7 +266,7 @@ export function isDecideUnspentRefund(row) {
  *  maxBudgetUsd above them (see executeBudgetUsd). Without it, the ceiling an
  *  upto buyer signs. */
 export function executeQuoteUsd(body, { ledger, now = Date.now(), getCatalog = null, fixed = false }) {
-  const floor = 0.001;
+  const floor = EXECUTE_QUOTE_FLOOR_USD;
   const d = body?.decisionId ? (ledger.getDecisionSync ? ledger.getDecisionSync(String(body.decisionId)) : ledger.getDecision(String(body.decisionId))) : null;
   if (!d) {
     // A sketch run (steps, no decision) is quoted at its steps' list prices;
@@ -585,7 +590,15 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
     // WHAT WAS PAID is the quote the payment gate settled against (stashed on
     // the request by every gate), never a recomputation: a credit raced away
     // since the quote would otherwise make an unpaid budget spendable.
-    const quoted = Number.isFinite(req?.__meteredQuoteUsd) && req.__meteredQuoteUsd > 0 ? req.__meteredQuoteUsd : executeQuoteUsd(input, { ledger, now: t, getCatalog, fixed });
+    // A paid request with no quote stashed was priced at the route's list
+    // price (the gate's quote threw, src/payments.js), so a recomputation here
+    // could budget the run above the amount signed: it is refused before any
+    // step runs, and nothing is charged (a >= 400 is never settled).
+    const stashed = Number.isFinite(req?.__meteredQuoteUsd) && req.__meteredQuoteUsd > 0;
+    if (!stashed && (paymentHeaderOf(req) || req?.mppTempoCredential)) {
+      throw Object.assign(bad(`This run's price could not be read when it was paid, so it was not run.${notChargedOn(req)} Retry shortly.`, 503), { retryAfter: 5 });
+    }
+    const quoted = stashed ? req.__meteredQuoteUsd : executeQuoteUsd(input, { ledger, now: t, getCatalog, fixed });
     // A re-plan's price rides on the same payment and is never spent on steps.
     const planCharge = replanPriceUsd(input, d, cfg);
     const runPaid = roundUsd(Math.max(0, quoted - planCharge));
@@ -1128,6 +1141,14 @@ export function decideUpgradeOffer({ next = "decide-execute", cfg = decideConfig
  *  wallet balance, which runs as written (no decisionId is needed). */
 export const EXECUTE_EXAMPLE_INPUT = Object.freeze({ steps: ["ens-resolve", "wallet-balance"], params: { 1: { name: "vitalik.eth" } } });
 
+/** The execute route's fromInput: a free plan sketch of two first-party,
+ *  pure-CPU tools at their list prices (markdown to HTML, then the HTML's
+ *  text, which html-strip takes from step 1's html field), so its 402 quotes
+ *  exactly the route's list price and the run buys from no outside seller.
+ *  The Bazaar presence buy sends this body only while its slugs are on the
+ *  cleanup allowlist (scripts/lib/keepalive-plan.js CLEANUP_BUYS). */
+export const EXECUTE_FROM_INPUT = Object.freeze({ steps: Object.freeze(["markdown-to-html", "html-strip"]), params: Object.freeze({ 1: Object.freeze({ markdown: "# Hello\n\nAgent402 runs this plan." }) }) });
+
 // The decide route's published answer, compact enough to travel whole in the
 // 402's discovery block (a larger one is replaced there by a pointer), so a
 // buyer sees what the fee buys before paying.
@@ -1191,7 +1212,9 @@ export function buildDecideTools({ getCatalog, ledger = openDecideLedger(), now 
       name: "Decide: execute a plan",
       slug: "decide-execute",
       category: "agent",
-      price: "$0.001",
+      // The list price is the fromInput's quote (two $0.001 steps); a paid
+      // decision whose credit covers its run is quoted down to the floor.
+      price: "$0.002",
       spendsOwnWallet: true,
       // Buys from an outside seller with our wallet: sold for a wallet payment only,
       // never for prepaid credits or a card (src/third-party-routes.js).
@@ -1208,6 +1231,11 @@ export function buildDecideTools({ getCatalog, ledger = openDecideLedger(), now 
       uptoQuote: (body) => executeQuoteUsd(body, { ledger, now: now(), getCatalog }),
       // The budget is capped per call (executeBudgetUsd), so that is the ceiling.
       quoteMaxUsd: decideConfig().execute.perCallMaxUsd,
+      quoteMinUsd: EXECUTE_QUOTE_FLOOR_USD,
+      // A free sketch of two first-party pure-CPU steps, quoted at the list
+      // price; only the Bazaar presence buy sends it, under the cleanup
+      // rule in scripts/lib/keepalive-plan.js (CLEANUP_BUYS).
+      fromInput: EXECUTE_FROM_INPUT,
       description:
         "Run a decision's plan (decisionId from POST /api/decide), or a free plan sketch (steps), through Agent402: first-party steps run directly, third-party steps are bought from the seller and resold to you at Agent402's price (paid with a wallet on Base; prepaid credits and cards do not pay this route). Priced at the plan's budget (or your maxBudgetUsd, whichever you set) less a valid execution credit; spend stops at that budget, fallbacks are tried in order, and you pay only for what the run spent. The 402 lists upto first: you sign the budget as a ceiling and are charged what the run spent. Exact follows, priced at the plan's listed step prices (never a larger maxBudgetUsd), and any part a run does not spend is repaid on chain to the paying wallet (the answer's unspent field says which). A run where no step succeeds is not charged on x402. Reusing a saved plan: send its decisionId with replan: true and the saved task is planned again on current prices and reliability before the run, for the POST /api/decide price at that decision's depth added to the quote; the answer's replanned field gives the new decisionId and each step whose tool, seller or price changed (or unchanged: true), and a re-plan that cannot run falls back to the saved plan, its price unspent (never charged on upto, repaid on exact). Also runs a free plan sketch: pass the sketch's tool slugs as steps (no decisionId) with params for step 1, and each later step takes its one required input from the step before, at list price.",
       tags: ["agents", "execute", "planning", "router", "x402"],

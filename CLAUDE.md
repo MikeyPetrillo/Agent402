@@ -357,7 +357,8 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   (`scripts/test-ci-gating.js`).
 - **Flow:** commit to the dev branch with `[test]` only (never `[deploy]` on dev), push, open a
   draft PR, let CI run, merge with `scripts/merge-on-green.sh <pr>` (push-event run, every
-  required check green, pinned to the tested SHA). It then waits `STRIX_WAIT_SECONDS` (default
+  required check green, pinned to the tested SHA, and a clean Snare counts block for that
+  SHA posted as a PR comment by the owner, a member or a collaborator, never the findings; `--no-snare` overrides). It then waits `STRIX_WAIT_SECONDS` (default
   1800) for Strix's pinned summary of that SHA and merges on a clean one (Strix posts no review
   on a clean PR). It refuses on changes requested in any review of that SHA, a Critical or High
   finding, or no current summary by the deadline (Strix may not re-review a push made after the
@@ -403,7 +404,10 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   `refresh-bazaar.js` MODE=missing with an explicit slug list (`REQUIRE_SLUGS=1`); exempt kinds
   are never bought there, except a lasting-effect route on `CLEANUP_BUYS` (`scripts/lib/keepalive-plan.js`:
   browser-session, whose example opens a session and closes it in the same paid call; the buy is
-  refused unless its body closes, and fails unless the answer confirms it). Any other lasting-effect
+  refused unless its body closes, and fails unless the answer confirms it; decide-execute, whose
+  fromInput is a plan sketch of our own pure-CPU tools: the buy is refused unless every step is on
+  `DECIDE_EXECUTE_CLEANUP_SLUGS`, and fails unless the run is complete on those tools alone, with
+  nothing paid to an outside seller). Any other lasting-effect
   route is logged as not buyable here and never pages. A route priced above the ceiling is a second buy in a process of its own,
   refused whole over three routes or over the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD`
   (unset: the default in `scripts/lib/keepalive-plan.js`), which is also the most that process may

@@ -29,6 +29,28 @@ const ok = (c, m) => { if (c) pass++; else { fail++; console.error("FAIL:", m); 
   ok(!/^\s*t\(\) \{/m.test(raw), "deploy.yml defines no inline t helper: a multi-script step runs its list from scripts/ci/lanes through scripts/ci/run-step.sh");
 }
 
+// A download a workflow step saves (curl -o / --output) goes to a temp folder
+// ($RUNNER_TEMP, a mktemp dir, /tmp), never a bare name in the working
+// directory: a file left in the checkout can be read as part of the tree by a
+// later step. /dev/null is fine.
+{
+  const bare = [];
+  for (const f of readdirSync(new URL("../.github/workflows/", import.meta.url)).filter((n) => /\.ya?ml$/.test(n))) {
+    const text = readFileSync(new URL(`../.github/workflows/${f}`, import.meta.url), "utf8");
+    text.split("\n").forEach((line, i) => {
+      // Only the curl command itself: a later `| grep -o` on the line is not a download.
+      const cmd = line.split(/\|(?!\|)|&&|;/).find((seg) => /\bcurl\b/.test(seg));
+      if (!cmd) return;
+      for (const m of cmd.matchAll(/\s(?:-o|--output)\s+("[^"]*"|'[^']*'|\S+)/g)) {
+        const target = m[1].replace(/^["']|["']$/g, "");
+        if (target.startsWith("/") || target.startsWith("$")) continue;
+        bare.push(`${f}:${i + 1} -o ${m[1]}`);
+      }
+    });
+  }
+  ok(bare.length === 0, `no workflow step saves a curl download into the working directory: ${bare.join("; ")}`);
+}
+
 const jobs = wf.jobs || {};
 // A "test lane" is any job whose steps actually run scripts/test-*.js. Derived,
 // never a list: a hand-kept list is the thing that just went wrong one layer up.
@@ -81,6 +103,25 @@ for (const [name, j] of Object.entries(jobs)) {
   const installs = steps.some((s) => /playwright install|ci-apt-install\.sh --playwright-chromium/.test(String(s.run || "")));
   if (usesBrowser) ok(installs, `job "${name}" runs a browser-driven script without installing Chromium`);
   if (installs) ok(usesBrowser, `job "${name}" installs Chromium but runs no browser-driven script - pure wasted minutes`);
+}
+
+// The nightly correctness corpus boots its own server and drives the browser
+// tools' cases (page-images, and the room-types pack that reads its text):
+// without Chromium they answer 503 "Browser unavailable" and the pack had no
+// rows to check (issue #2083). Read from the corpus files, never a name list
+// of jobs: while any case drives a browser tool, the job installs Chromium.
+{
+  const BROWSER_TOOLS = new Set(["page-images", "render", "screenshot", "skill-room-types"]);
+  const corpusDir = new URL("../scripts/corpus/", import.meta.url);
+  const browserCases = readdirSync(corpusDir).filter((n) => n.endsWith(".json"))
+    .flatMap((n) => (JSON.parse(readFileSync(new URL(n, corpusDir), "utf8")).cases || []).map((c) => c.slug))
+    .filter((slug) => BROWSER_TOOLS.has(slug));
+  const nightly = load(readFileSync(new URL("../.github/workflows/corpus-nightly.yml", import.meta.url), "utf8"));
+  const nSteps = nightly?.jobs?.corpus?.steps || [];
+  const installAt = nSteps.findIndex((s) => /ci-apt-install\.sh --playwright-chromium/.test(String(s.run || "")));
+  const runAt = nSteps.findIndex((s) => /scripts\/test-corpus\.js/.test(String(s.run || "")));
+  ok(browserCases.length > 0, `the corpus still drives a browser tool or pack (${BROWSER_TOOLS.size} names read); without one this check reads nothing`);
+  ok(installAt >= 0 && runAt > installAt, `corpus-nightly.yml: the corpus drives browser tools (${[...new Set(browserCases)].join(", ")}) and installs Chromium before it runs (install step ${installAt}, corpus step ${runAt})`);
 }
 
 // --- a job that runs our scripts must be able to run them ------------------

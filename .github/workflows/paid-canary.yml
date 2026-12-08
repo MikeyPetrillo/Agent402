@@ -101,11 +101,26 @@ jobs:
           # three-attempt design into one attempt to fail per day.
           # A rail this run measures that is not operational (Celo is bought
           # only on the 13:17 run, so a skipped 13:17 run lets it go stale)
-          # means the run is not redundant: buy.
-          STALE_RAILS=$(printf '%s' "$SNAP" | jq -r '[.railComponents[]? | select(.current.state != "operational") | .key] | join(",")' 2>/dev/null || echo none)
+          # means the run is not redundant: buy. Three kinds of row are left
+          # out, because buying again would not give them a reading:
+          #   - a rail never observed (a row whose switch just turned on, a leg
+          #     that skips);
+          #   - a switched row (MPP on Base and on Celo, Lightning, MPP
+          #     sessions) that is behind its peers or has no recent
+          #     observation: its leg skipped, and a buy does not fix a skip;
+          #   - while a purchase settled within 18h, a failing rail that
+          #     purchase already measured (its reading is not clearly older
+          #     than settlement's, an hour apart): a lasting failure, such as
+          #     an empty canary wallet, buys once per window, not on every
+          #     attempt. A rail whose reading is older than the last purchase
+          #     still buys.
+          # The settlement reading comes from the same snapshot.
+          STALE_RAILS=$(printf '%s' "$SNAP" | jq -r '((.components[]? | select(.key == "settlement") | .current) // {}) as $s | (if $s.state == "operational" and ($s.ageMs | type) == "number" and $s.ageMs < 64800000 then $s.ageMs else null end) as $fresh | [.railComponents[]? | select(.current.state != "operational" and .current.reason != "never observed") | select(((.key | IN("rail_mpp", "rail_mpp-celo", "rail_lightning", "rail_mpp-session")) and .current.state == "unknown" and (.current.reason == "behind its peers" or .current.reason == "no recent observation")) | not) | select($fresh == null or ((.current.ageMs // 1e15) > $fresh + 3600000)) | .key] | join(",")' 2>/dev/null || echo none)
           if [ -n "$STALE_RAILS" ] && [ "$STALE_RAILS" != "none" ]; then
             echo "rails not operational: $STALE_RAILS - this attempt will buy"
-            case ",$STALE_RAILS," in *,rail_celo,*) echo "celo_stale=true" >> "$GITHUB_OUTPUT" ;; esac
+            # Each row's leg runs on this attempt: Celo's two (rail_celo and the
+            # MPP wire on Celo, rail_mpp-celo) only when the gate turns them on.
+            case ",$STALE_RAILS," in *,rail_celo,*|*,rail_mpp-celo,*) echo "celo_stale=true" >> "$GITHUB_OUTPUT" ;; esac
           elif [ "$STATE" = "operational" ] && [ "$AGE" -lt 64800000 ]; then
             echo "a real purchase settled within 18h - skipping this redundant attempt (not a failure)"
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -113,8 +128,110 @@ jobs:
             echo "no proven purchase in the last 18h - this attempt will buy"
           fi
 
-  canary:
+  # The heartbeat tokens the Lightning leg's call carries (src/pow.js), made
+  # from POW_SECRET in a job that installs nothing and runs node built-ins only
+  # (scripts/canary-lightning-result.js). Each token names a minute; they leave
+  # this job sealed under a key derived from the leg's own seed, so the job
+  # output and the run's log never carry a usable token.
+  lightning-tokens:
     needs: gate
+    if: ${{ !cancelled() && needs.gate.outputs.skip != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      sealed: ${{ steps.seal.outputs.sealed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Seal the heartbeat tokens for the Lightning leg
+        id: seal
+        continue-on-error: true
+        env:
+          POW_SECRET: ${{ secrets.POW_SECRET }}
+          LIGHTNING_CANARY_MNEMONIC: ${{ secrets.LIGHTNING_CANARY_MNEMONIC }}
+        run: node scripts/canary-lightning-result.js seal "$GITHUB_OUTPUT"
+
+  # The Lightning leg, in a job of its own on a fresh runner: the wallet SDK
+  # it loads (outside code) never shares a runner, a workspace or a process
+  # with the other canary keys. This job holds the canary's Lightning seed and
+  # network, the target and the sealed heartbeat tokens, nothing else secret;
+  # what it can change ends with its runner. Its one product is the result
+  # line, handed to the buy job as a job output. A failed, timed-out or
+  # skipped run of this job leaves the output empty and the buy job records
+  # the leg as errored (no result), as before.
+  lightning-leg:
+    needs: [gate, lightning-tokens]
+    if: ${{ !cancelled() && needs.gate.outputs.skip != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.result.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Install the Lightning leg
+        # Both from committed locks, lifecycle scripts off: the repo's (the
+        # leg reads the MPP wire with mppx) and the wallet service's, whose SDK
+        # the leg loads (services/lightning-wallet/spark-adapter.js). Without
+        # the SDK the leg skips on every run and /status's Lightning row is
+        # never measured. No secret is in scope here.
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          (cd services/lightning-wallet && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Pay one call over Lightning (the canary's own wallet)
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          # The leg's own payer wallet (scripts/canary-lightning-leg.js); unset
+          # skips the leg. Never printed.
+          LIGHTNING_CANARY_MNEMONIC: ${{ secrets.LIGHTNING_CANARY_MNEMONIC }}
+          LIGHTNING_CANARY_NETWORK: ${{ vars.LIGHTNING_CANARY_NETWORK }}
+          LIGHTNING_LEG_TARGET: https://agent402.tools
+          # The tokens, sealed under the seed above (lightning-tokens job).
+          LIGHTNING_HEARTBEAT_SEALED: ${{ needs.lightning-tokens.outputs.sealed }}
+          # Whether the buy job will run its buys at all (a boolean, never the
+          # key): a run with no BURNER_KEY records nothing, so the leg does not pay.
+          CANARY_CONFIGURED: ${{ secrets.BURNER_KEY != '' }}
+        run: |
+          if [ "$CANARY_CONFIGURED" != "true" ]; then echo "no BURNER_KEY: this run records nothing, so the Lightning leg does not pay"; exit 0; fi
+          [ -n "$LIGHTNING_CANARY_MNEMONIC" ] && echo "::add-mask::$LIGHTNING_CANARY_MNEMONIC"
+          OUT="$RUNNER_TEMP/lightning-leg-result.txt"
+          HB="$RUNNER_TEMP/lightning-heartbeat.json"
+          rm -f "$OUT"
+          node scripts/canary-lightning-result.js unseal "$HB" || echo '{}' > "$HB"
+          CODE=0
+          LIGHTNING_LEG_HEARTBEAT_FILE="$HB" LIGHTNING_LEG_RESULT_FILE="$OUT" timeout -s KILL 150 node scripts/canary-lightning-child.js || CODE=$?
+          rm -f "$HB"
+          # A leg stopped at its deadline is a warn, as before: whether an
+          # invoice was paid is not known. Any other end with no result line is
+          # read by the buy job as an errored leg.
+          if [ "$CODE" = "137" ] && ! grep -q '^LIGHTNING_LEG_RESULT ' "$OUT" 2>/dev/null; then
+            printf 'LIGHTNING_LEG_RESULT {"kind":"warn","detail":"the leg did not finish within 150s and was stopped (whether an invoice was paid is not known)"}\n' > "$OUT"
+          fi
+          exit 0
+      - name: Hand the result to the buy job
+        id: result
+        if: always()
+        run: |
+          LINE=$(grep '^LIGHTNING_LEG_RESULT ' "$RUNNER_TEMP/lightning-leg-result.txt" 2>/dev/null | tail -n 1 || true)
+          printf 'result=%s\n' "$LINE" >> "$GITHUB_OUTPUT"
+
+  canary:
+    # The lightning-leg job runs first; its result is a job output. Its
+    # failure or skip does not stop this job (`!cancelled()` below).
+    needs: [gate, lightning-leg]
     # Runs unless the gate positively said skip. An errored or skipped gate
     # leaves `skip` empty and the canary RUNS - a monitor that silently stops
     # monitoring because its own guard broke is the failure this whole change
@@ -132,13 +249,14 @@ jobs:
     # Wallet/pow secrets are NOT at job scope (audit R-07): job-scope env is in
     # the environment of EVERY step, including the dependency install, where a
     # malicious package lifecycle script could read them. They are scoped to the
-    # buy step only. GH_TOKEN (github.token, issue management) and the
-    # non-secret TARGET_URL stay job-wide.
+    # buy step only. GH_TOKEN (github.token, issue management) is on the two
+    # issue steps alone; the non-secret TARGET_URL stays job-wide.
     env:
-      GH_TOKEN: ${{ github.token }}
       TARGET_URL: https://agent402.tools
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -166,15 +284,27 @@ jobs:
           echo "lock-pinned: viem@$VIEM @stellar/stellar-sdk@$STELLAR @solana/kit@$SOLKIT"
           npm install --no-save --ignore-scripts @x402/fetch@2.32.0 @x402/core@2.32.0 @x402/evm@2.32.0 @x402/svm@2.32.0 @x402/stellar@2.32.0 "@stellar/stellar-sdk@$STELLAR" "@solana/kit@$SOLKIT" "viem@$VIEM"
           echo "installed viem: $(node -p "require('viem/package.json').version") mppx: $(node -p "require('./node_modules/mppx/package.json').version")"
+          # The Lightning wallet SDK is never installed in this job: the leg
+          # runs in the lightning-leg job on a runner of its own.
+      # The Lightning leg's result line, as the lightning-leg job handed it
+      # over (a job output, never a file or a process of that job). Empty
+      # when that job failed, timed out or was skipped: no file is written,
+      # and the buy step records the leg as errored (no result).
+      - name: Lightning leg's result
+        env:
+          LIGHTNING_LEG_RESULT: ${{ needs.lightning-leg.outputs.result }}
+        run: |
+          rm -f "$RUNNER_TEMP/lightning-leg-result.txt"
+          if [ -n "$LIGHTNING_LEG_RESULT" ]; then printf '%s\n' "$LIGHTNING_LEG_RESULT" > "$RUNNER_TEMP/lightning-leg-result.txt"; fi
       - name: Buy one tool from production (real USDC)
         id: canary
         # Wallet/pow secrets scoped to THIS step only (audit R-07).
         env:
           BURNER_KEY: ${{ secrets.BURNER_KEY }}
           SOLANA_BURNER_KEY: ${{ secrets.SOLANA_BURNER_KEY }}
-          # The Lightning leg's own payer wallet (scripts/canary-lightning-leg.js);
-          # unset skips the leg. Never printed.
-          LIGHTNING_CANARY_MNEMONIC: ${{ secrets.LIGHTNING_CANARY_MNEMONIC }}
+          # The Lightning leg's result, from the lightning-leg job (this job
+          # never holds the leg's seed or installs its wallet SDK).
+          LIGHTNING_LEG_RESULT_FILE: ${{ runner.temp }}/lightning-leg-result.txt
           # The MPP session leg's own Tempo key (scripts/canary-session-leg.js);
           # unset skips the leg. Never printed.
           TEMPO_SESSION_CANARY_KEY: ${{ secrets.TEMPO_SESSION_CANARY_KEY }}
@@ -207,7 +337,6 @@ jobs:
           # pure-CPU, no upstream cost). Informational (warns, never pages);
           # silently skipped when the SOLANA_BURNER_KEY secret is unset.
           [ -n "$SOLANA_BURNER_KEY" ] && echo "::add-mask::$SOLANA_BURNER_KEY"
-          [ -n "$LIGHTNING_CANARY_MNEMONIC" ] && echo "::add-mask::$LIGHTNING_CANARY_MNEMONIC"
           [ -n "$TEMPO_SESSION_CANARY_KEY" ] && echo "::add-mask::$TEMPO_SESSION_CANARY_KEY"
           if node scripts/paid-canary.js; then echo "result=ok" >> "$GITHUB_OUTPUT"
           else
@@ -302,6 +431,7 @@ jobs:
 
       - name: Alert on failure / clear on recovery
         env:
+          GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.canary.outputs.result }}
           RAILS: ${{ steps.canary.outputs.rails }}
         run: |

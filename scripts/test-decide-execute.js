@@ -1194,5 +1194,28 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
   ok(/not charged on x402\./.test(exec?.description || "") && !/Tempo/.test(exec?.description || ""), "the published decide-execute description reads the same");
 }
 
+// ---- a paid run whose quote was not read at the gate is not run ----
+// The gate prices a request whose quote throws at the route's list price and
+// stashes nothing (src/payments.js); a recomputation in the handler could
+// then budget the run above the amount signed. A paid request with no stashed
+// quote is refused 503 before any step runs (a >= 400 is never settled);
+// with the stash, or with no payment at all, the run goes ahead.
+{
+  const sig = Buffer.from(JSON.stringify({ network: "eip155:8453", payload: {} })).toString("base64");
+  const paidReq = (ip, extra = {}) => ({ headers: {}, ip, header: (h) => (h === "payment-signature" ? sig : undefined), ...extra });
+  ledger.saveDecision({ decisionId: "dqs", depth: "plan", priceUsd: 0.02, payer: "0xqs", plan: [{ step: 1, purpose: "one", tool: tool("a"), fallbacks: [], dependsOn: [] }], costViaUsd: 0.01, now: clock });
+  ledger.markDecisionSettled("dqs");
+  failA = false;
+  calls.length = 0;
+  const e = await throwsWith(() => exec({ decisionId: "dqs", maxBudgetUsd: 0.5, params: { 1: { q: "x" } } }, paidReq("0xqs1")), 503, "price could not be read", "a paid run with no quote read at the gate is refused 503");
+  ok(calls.length === 0 && /Nothing was charged|not charged/i.test(String(e?.message)) && e?.retryAfter > 0, `nothing ran, the refusal says nothing was charged, and it names a retry (${calls.length} calls, ${String(e?.message).slice(0, 120)})`);
+  const tempo = await exec({ decisionId: "dqs", params: { 1: { q: "x" } } }, { headers: {}, ip: "0xqs2", mppTempoCredential: {} }).catch((x) => x);
+  ok(tempo?.statusCode === 503 && calls.length === 0, `a Tempo credential with no quote read is refused the same way (${tempo?.statusCode})`);
+  const stashed = await exec({ decisionId: "dqs", params: { 1: { q: "x" } } }, paidReq("0xqs3", { __meteredQuoteUsd: 0.01 }));
+  ok(stashed?.status === "complete" && calls.length === 1 && stashed.budgetUsd <= 0.01, `control: with the quote read at the gate the run goes ahead within it (${stashed?.status}, budget ${stashed?.budgetUsd})`);
+  const unpaid = await exec({ decisionId: "dqs", params: { 1: { q: "x" } } }, mkReq("0xqs4"));
+  ok(unpaid?.status === "complete" && calls.length === 2, `control: a call with no payment is priced in the handler as before (${unpaid?.status})`);
+}
+
 console.log(`\ntest-decide-execute: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -1,8 +1,12 @@
 {
   "mcpServers": {
-    "agent402": {
+    "agent402-dev": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.21.1"]
+      "args": ["-y", "agent402-mcp@0.21.2"],
+      "env": {
+        "AGENT402_MAX_PER_CALL": "0.10",
+        "AGENT402_BUDGET": "1"
+      }
     }
   }
 }
