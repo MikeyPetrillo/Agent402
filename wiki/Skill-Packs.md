@@ -56,7 +56,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**content-grade**](https://agent402.tools/skills/content-grade) | $0.004 | Grade a page's content quality - extract the readable content then analyze keyword density. |
 | [**document-brief**](https://agent402.tools/skills/document-brief) | $0.031 | Metadata, an AI-written summary, and a preview of the opening pages of a PDF - understand what a document says without reading the whole thing. |
 
-## SEO & site audit (4)
+## SEO & site audit (5)
 
 | Pack | Price | What it solves |
 |---|---|---|
@@ -158,12 +158,13 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**marine-weather**](https://agent402.tools/skills/marine-weather) | $0.007 | Marine weather for a point at sea: sea state, sea temperature and sea windows, the land forecast and today's daylight. |
 | [**locale-brief**](https://agent402.tools/skills/locale-brief) | $0.004 | "Can I reach this counterparty this week?" Country facts, this year's public holidays, working days left this week, and the local time right now. |
 
-## Media & accessibility (2)
+## Media & accessibility (3)
 
 | Pack | Price | What it solves |
 |---|---|---|
 | [**media-pipeline**](https://agent402.tools/skills/media-pipeline) | $0.028 | "User uploaded a thing, normalize it before storing." Probe → decode → resize → thumbnail → convert. |
 | [**subtitle-pipeline**](https://agent402.tools/skills/subtitle-pipeline) | $0.028 | Audio URL to finished subtitles: transcribe the audio, emit SRT/WebVTT/JSON cues, and report length, reading time, and word count. |
+| [**character-sheet**](https://agent402.tools/skills/character-sheet) | $0.099 | A character reference sheet for a picture book or any illustrated series, and its first page drawn from it (both model-backed), with the next page's request ready to send. |
 
 ## Search & citations (3)
 
