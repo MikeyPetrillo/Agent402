@@ -33,7 +33,7 @@ import { packAttributions, withAttributions } from "../data-attribution.js";
 import { safeFetch } from "./fetch-guard.js";
 import { photosFor, photoQuestion, rememberPageHtml, roomTypesAnswer } from "./room-rows.js";
 import { politeTurnFor } from "./polite-hosts.js";
-import { roomTypesMultiFields, MULTI } from "./room-types-multi.js";
+import { roomTypesBatchDef, listsPages, ROOM_TYPES_BATCH_SLUG, ROOM_TYPES_BATCH_ROUTE, ROOM_TYPES_BATCH_POINTER } from "./room-types-multi.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { capturePostHogPackStep } from "../posthog.js";
 import { callerInputError } from "../caller-input-errors.js";
@@ -2446,7 +2446,7 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {}, onStepError =
   // sources its tools serve (src/data-attribution.js).
   const toolBySlug = new Map(Object.values(getCatalog() || {}).map((t) => [t?.slug, t]));
 
-  return SKILL_PACKS.map((pack) => withPackExtras(pack, (() => {
+  return SKILL_PACKS.flatMap((pack) => withPackExtras(pack, (() => {
     const slug = pack.slug;
     const price = PACK_PRICES[slug] ?? 0.05;
     const route = `POST /api/skill/${slug}`;
@@ -2529,34 +2529,28 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {}, onStepError =
 // (src/tools/room-types-multi.js). A body without `urls` reaches the pack's
 // own handler unchanged.
 function withPackExtras(pack, def, { getCatalog, inlineHandlers, packIndex, onStepError }) {
-  if (pack.slug !== "room-types") return def;
-  const fields = roomTypesMultiFields({
+  if (pack.slug !== "room-types") return [def];
+  // The pack itself stays a fixed list price with every eligibility it had;
+  // a body that lists several pages is refused toward the batch route.
+  const single = def.handler;
+  const packDef = {
+    ...def,
+    description: `${def.description} ${ROOM_TYPES_BATCH_POINTER}`,
+    handler: async (input, req) => {
+      if (listsPages(input)) throw Object.assign(new Error(`"urls" is taken by ${ROOM_TYPES_BATCH_ROUTE.replace("POST ", "")} (${ROOM_TYPES_BATCH_SLUG}), the multi-page form of this pack; send one page here as "url".${notChargedHere()}`), { statusCode: 400 });
+      return single(input, req);
+    },
+  };
+  const batch = roomTypesBatchDef({
     perPageUsd: PACK_PRICES[pack.slug] ?? 0.05,
-    single: def.handler,
+    packDef: def,
     // One page of the run: the pack's own steps, inside the paying caller's key.
     runOne: (args, req) => runAsCallerOf(req, () => runPack(pack.slug, args, {
       catalog: getCatalog(), inlineHandlers, packIndex,
       onStepError: typeof onStepError === "function" ? (fact) => onStepError(req, fact) : null,
     })),
   });
-  const { multiPageNote, ...rest } = fields;
-  return {
-    ...def,
-    ...rest,
-    // The published example (one page) is the call the "from" price quotes.
-    fromInput: def.discovery.input,
-    description: `${def.description} ${multiPageNote}`,
-    discovery: {
-      ...def.discovery,
-      inputSchema: {
-        ...def.discovery.inputSchema,
-        properties: {
-          ...def.discovery.inputSchema.properties,
-          urls: { type: "array", items: { type: "string" }, minItems: 1, maxItems: MULTI.MAX_PAGES, description: `Several room pages of one site in place of "url" (1 to ${MULTI.MAX_PAGES}, one registrable domain), sent with Prefer: respond-async; quoted per room page` },
-        },
-      },
-    },
-  };
+  return [packDef, batch];
 }
 
 // Catalog slugs ("skill-<pack>") of the packs that run at least one

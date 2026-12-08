@@ -89,7 +89,7 @@ export const PACK_PRICE_TABLE = {
   "brand-protection": 0.013, // 4 tools, parts $0.014
   "competitor-scan": 0.006, // 4 tools, parts $0.006
   "page-audit": 0.007, // 5 tools, parts $0.007
-  "room-types": 0.067, // per room page read, 4 tools, parts $0.074
+  "room-types": 0.067, // per room page, 4 tools, parts $0.074
   "article-digest": 0.089, // 3 tools, parts $0.098
   "pdf-pipeline": 0.007, // 3 tools, parts $0.007
   "url-inspector": 0.003, // 3 tools, parts $0.003
@@ -2087,9 +2087,9 @@ const SKILL_PACKS_ALL = [
     // The photo question is asked of up to PHOTOS_MAX pictures, each one
     // image-describe answer at its per-picture price (scripts/pack-prices.js).
     toolUnits: { "image-describe": PHOTOS_MAX },
-    // Sold per room page read: one page is one call at this price, and a
-    // `urls` call (src/tools/room-types-multi.js) is charged it for each page it reads.
-    priceUnit: "room page read",
+    // Sold per room page: one page is one call at this price, and
+    // room-types-batch (src/tools/room-types-multi.js) charges it for each page it reads.
+    priceUnit: "room page",
     answerExample: {
       rows: [{
         name: "Garden Studio", sleeps: 2, bedrooms: 0, beds: "One queen bed.", bathrooms: "not listed", size: "not listed",

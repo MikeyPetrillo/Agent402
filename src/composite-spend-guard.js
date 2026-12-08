@@ -169,6 +169,9 @@ export const EXPENSIVE_COMPOSITE_SLUGS = new Set([
   "recall-report", "contractor-report", "insider-report", "market-brief", "token-brief",
   // ticker-pack bundles the dossier + insider composites in one run.
   "ticker-pack",
+  // room-types-batch reads up to 25 room pages, each asking a model about its
+  // photos, and is never settled first (upto or credits only).
+  "room-types-batch",
   // filing-report reads up to 3 EDGAR documents then synthesizes; minutes long.
   "filing-report",
   // linkedin-article = the research pipeline + synthesis + image generation.

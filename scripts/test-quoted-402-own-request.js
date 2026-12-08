@@ -40,7 +40,7 @@ const BASE_NET = "eip155:8453";
 facilitator = createServer((req, res) => {
   req.on("data", () => {}); req.on("end", () => {
     const reply = (status, obj) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
-    if (req.url === "/supported") return reply(200, { kinds: [{ x402Version: 2, scheme: "exact", network: BASE_NET }], extensions: [], signers: {} });
+    if (req.url === "/supported") return reply(200, { kinds: [{ x402Version: 2, scheme: "exact", network: BASE_NET }, { x402Version: 2, scheme: "upto", network: BASE_NET }], extensions: [], signers: {} });
     return reply(500, { error: "stub facilitator: nothing is paid in this suite" });
   });
 });
@@ -48,7 +48,7 @@ await new Promise((r) => facilitator.listen(0, "127.0.0.1", r));
 const FAC = `http://127.0.0.1:${facilitator.address().port}`;
 const SERVER_ENV = {
   FREE_MODE: "", NODE_ENV: "test", STATE_DATABASE_URL: "", REDIS_URL: "", DECIDE_CONFIG: "",
-  WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base", PAYMENT_NETWORKS: "base",
+  WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base", PAYMENT_NETWORKS: "base", X402_UPTO_NETWORKS: BASE_NET,
   FACILITATOR_URL: FAC, CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", PAYAI_FACILITATOR_URL: FAC,
   OPENROUTER_API_KEY: "test-key-never-called", MPP_SECRET_KEY: "", TEMPO_API_KEY: "", STRIPE_SECRET_KEY: "", POSTHOG_API_KEY: "",
   DECIDE_SERVICE_URL: "http://127.0.0.1:9", DECIDE_INTERNAL_TOKEN: "quoted-own-request-token-0123456789",
@@ -66,8 +66,7 @@ const OWN = {
   "html-frames": { body: { html: "<p>x</p>", times: [0] }, basis: { renders: 1 } },
   "image-describe": { body: { question: TEXT, imageUrls: ["https://a.example/1.png", "https://a.example/2.png"] }, basis: { images: 2 } },
   "site-crawl-large": { body: { url: "https://a.example", maxPages: 37 }, basis: { pages: 37 } },
-  // room-types: a one-page body (a urls body is offered upto only, src/tools/room-types-multi.js).
-  "skill-room-types": { body: { url: "https://a.example/rooms/", question: TEXT }, basis: { pages: 1 } },
+  "room-types-batch": { body: { urls: ["https://a.example/rooms/1", "https://a.example/rooms/2", "https://a.example/rooms/3"], question: TEXT }, basis: { pages: 3 } },
   "v1-chat-metered": { body: { messages: [{ role: "user", content: TEXT }], max_tokens: 7 }, basis: { maxOutputTokens: 7 } },
   "v1-chat-metered-messages": { body: { messages: [{ role: "user", content: TEXT }], max_tokens: 7 }, basis: { maxOutputTokens: 7 } },
   "v1-chat-metered-responses": { body: { input: TEXT, max_output_tokens: 16 }, basis: { maxOutputTokens: 16 } },
@@ -82,7 +81,9 @@ const ask = async (row, body) => {
   const r = await fetch(`${srv.url}${row.path}`, { method: row.method, headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) });
   const h = r.headers.get("payment-required");
   let pr = null; try { pr = h ? JSON.parse(Buffer.from(h, "base64").toString("utf8")) : null; } catch { /* not a 402 */ }
-  const a = (pr?.accepts || []).find((x) => x.scheme === "exact" && x.network === BASE_NET && !x.extra?.verifyingContract);
+  // The Base exact accept, or the upto accept on a route that offers only upto
+  // for the body (room-types-batch, src/tools/room-types-multi.js).
+  const a = (pr?.accepts || []).find((x) => x.scheme === "exact" && x.network === BASE_NET && !x.extra?.verifyingContract) || (pr?.accepts || []).find((x) => x.scheme === "upto" && x.network === BASE_NET);
   let json = null; try { json = await r.json(); } catch { /* no body */ }
   return { status: r.status, micro: a ? Number(a.amount) : null, pr, json };
 };

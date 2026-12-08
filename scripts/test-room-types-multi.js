@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The room-types pack over several room pages of one site (`urls`,
-// src/tools/room-types-multi.js), offline: every pack step stubbed (no fetch,
+// room-types-batch: the room-types pack over several room pages of one site
+// (src/tools/room-types-multi.js), offline: every pack step stubbed (no fetch,
 // no model), the pages hand-written fixtures on made-up hosts.
 //   1. a list that mixes sites is the caller's 400, naming "urls";
 //   2. the quote is the pages listed times the page price (the def's quote and
@@ -14,9 +14,13 @@
 //      called), while settle first never applies to the call;
 //   5. no page read: an error, and nothing is armed to settle;
 //   6. a photo used on another listed page names that page in photoSharedWith;
-//   7. a one-page call ("url") is answered exactly as the pack answers it;
-//   8. the job path: a paid multi-page call runs as an async job (Prefer:
-//      respond-async) and is refused on its connection without it.
+//   7. the pack's own route is unchanged: a fixed list price with no quote,
+//      every eligibility it had, the pack's answer, and "urls" refused there
+//      with a 400 naming room-types-batch;
+//   8. the job path: a paid batch call runs as an async job (Prefer:
+//      respond-async) and is refused on its connection without it;
+//   9. a wallet holding two unsettled batch runs is refused (429, uncharged)
+//      until one settles; the batch is an expensive composite.
 //
 //   node scripts/test-room-types-multi.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -90,19 +94,30 @@ meta.mapInput = async () => ({ html: "<html></html>" });
 render.mapInput = async (a) => ({ url: a.url, expand: true });
 
 const tools = buildSkillTools({ getCatalog: () => ({}), inlineHandlers });
-const def = tools.find((t) => t.slug === "skill-room-types");
+const pack = tools.find((t) => t.slug === "skill-room-types");
+const def = tools.find((t) => t.slug === "room-types-batch");
 const call = (input, req = null) => runAsRouteCall(() => def.handler(input, req));
+const callPack = (input, req = null) => runAsRouteCall(() => pack.handler(input, req));
 const urls = (...names) => names.map((n) => `${SITE}/${n}/`);
 
-// ---- 7. a one-page call is the pack's own answer ----
+// ---- 7. the pack's own route is unchanged ----
 {
   reads.length = 0;
-  const viaDef = await call({ url: `${SITE}/oceanfront/`, question: "Is there a dishwasher in this kitchen?" });
+  const viaDef = await callPack({ url: `${SITE}/oceanfront/`, question: "Is there a dishwasher in this kitchen?" });
   const packIndex = new Map(ALL_SKILL_PACKS.map((p) => [p.slug, p]));
   const direct = await runPack("room-types", { url: `${SITE}/oceanfront/`, question: "Is there a dishwasher in this kitchen?" }, { packIndex, catalog: {}, inlineHandlers });
   ok(JSON.stringify(viaDef) === JSON.stringify(direct), "a one-page call (url) answers exactly what the pack answers");
   ok(!("pages" in viaDef) && !("pricing" in viaDef) && reads.every((r) => r.polite !== true), "and adds no multi-page field, nor turns polite mode on");
-  ok(def.price === `$${PRICE.toFixed(3).replace(/0+$/, "").replace(/\.$/, "")}` && def.quote({ url: `${SITE}/oceanfront/` }) === PRICE, `its quote is the pack's list price (${def.price}, ${def.quote({ url: "x" })})`);
+  ok(pack.price === `$${PRICE.toFixed(3).replace(/0+$/, "").replace(/\.$/, "")}` && typeof pack.quote !== "function" && !("cardListPrice" in pack) && !("paymentRefusal" in pack) && !("chargesActualSpend" in pack), `the pack is a fixed list price with no per-request quote (${pack.price})`);
+  const { cashcatRouteEligible } = await import("../src/cashcat-accept.js");
+  const { allowanceRouteRefusal } = await import("../src/first-call-allowance.js");
+  const { returningWalletRouteRefusal } = await import("../src/returning-wallet.js");
+  ok(allowanceRouteRefusal(pack, { slugs: new Set([pack.slug]), maxMicro: 1e9 }) === null && allowanceRouteRefusal(def, { slugs: new Set([def.slug]), maxMicro: 1e9 }) !== null, `the pack keeps first-call allowance eligibility; the batch has none (${allowanceRouteRefusal(def, { slugs: new Set([def.slug]), maxMicro: 1e9 })})`);
+  ok(typeof cashcatRouteEligible === "function" && !/priced per request/.test(String(returningWalletRouteRefusal(pack))), "and no per-request-price refusal of the flat-route offers");
+  let err = null;
+  try { await callPack({ urls: urls("oceanfront", "premium") }); } catch (e) { err = e; }
+  ok(err?.statusCode === 400 && /room-types-batch/.test(err.message) && /\/api\/room-types-batch/.test(pack.description), `"urls" on the pack's route is a 400 naming room-types-batch (${err?.message?.slice(0, 90)})`);
+  ok(def.route === "POST /api/room-types-batch" && /multi-page form/.test(def.description) && def.price === pack.price && def.modelBacked === true && def.chargesActualSpend === true && def.cardOffer === false, "the batch is its own route, named the multi-page form, at the same page price");
 }
 
 // ---- 1. one site per call ----
@@ -175,7 +190,7 @@ ok(listRefunds().length === 0, `no owed row anywhere: the refund ledger is empty
     ok(err?.statusCode === 402 && err.code === MULTI_PAGE_PAYMENT_ERROR && reads.length === 0 && !req.__onSettled && req.__actualChargeUsd === undefined, `${label}: refused ${err?.statusCode} ${err?.code} with no page read and nothing armed`);
   }
   const single = mkReq({ scheme: "exact", quote: PRICE, loopback: false });
-  const one = await call({ url: urls("oceanfront")[0] }, single);
+  const one = await callPack({ url: urls("oceanfront")[0] }, single);
   ok(one.rows?.length >= 1, "control: a one-page call takes an exact payment");
 }
 
@@ -204,7 +219,7 @@ ok(listRefunds().length === 0, `no owed row anywhere: the refund ledger is empty
 // ---- 8. the job path ----
 {
   const profile = asyncProfileOf(def);
-  ok(profile && profile.slow === false && profile.maxSeconds === MULTI.ASYNC_MAX_SECONDS, `async-capable, not slow: a one-page call still answers on its connection (${JSON.stringify(profile)})`);
+  ok(profile && profile.slow === true && profile.maxSeconds === 240 && asyncProfileOf(pack) === null, `the batch is a slow route that runs as a job; the pack is not (${JSON.stringify(profile)})`);
   stubs.blocked = new Set(); stubs.failed = new Set();
   let err = null;
   try { await call({ urls: urls("oceanfront", "premium") }, mkReq({ scheme: "upto", quote: 2 * PRICE, loopback: false })); } catch (e) { err = e; }
@@ -216,7 +231,7 @@ ok(listRefunds().length === 0, `no owed row anywhere: the refund ledger is empty
   store.fail = async (id, error, message) => { store.failed.push({ id, error, message }); };
   let replay = null;
   const jobs = createAsyncJobs({
-    port: 1, store, log: () => {}, asyncRouteOf: (r) => (r.path === "/api/skill/room-types" ? def : null),
+    port: 1, store, log: () => {}, asyncRouteOf: (r) => (r.path === "/api/room-types-batch" ? def : null),
     fetchImpl: async (_url, init) => {
       replay = init;
       const headers = { ...init.headers };
@@ -226,7 +241,7 @@ ok(listRefunds().length === 0, `no owed row anywhere: the refund ledger is empty
     },
   });
   const body = { urls: urls("oceanfront", "premium") };
-  const req = { method: "POST", path: "/api/skill/room-types", headers: { prefer: "respond-async", "content-type": "application/json", "payment-signature": payHeader("upto") }, body, ip: "1.2.3.4", originalUrl: "/api/skill/room-types" };
+  const req = { method: "POST", path: "/api/room-types-batch", headers: { prefer: "respond-async", "content-type": "application/json", "payment-signature": payHeader("upto") }, body, ip: "1.2.3.4", originalUrl: "/api/room-types-batch" };
   const res = { statusCode: 0, status(c) { this.statusCode = c; return this; }, set() { return this; }, json(b) { this.body = b; return this; } };
   await jobs.middleware(req, res, () => { throw new Error("served synchronously"); });
   ok(res.statusCode === 202 && /api\/jobs\//.test(res.body?.statusUrl || ""), `Prefer: respond-async answers 202 with a job link (${res.statusCode})`);
@@ -267,8 +282,8 @@ render.mapInput = realRender;
       FACILITATOR_GAS_CHECK: "off", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off",
       SOLANA_LEADERBOARD: "off", LEADERBOARD_FIRST_REFRESH_DELAY_MS: "3600000", STATS_ALLOW_EPHEMERAL: "true",
     } });
-    const post = async (body, headers = {}) => {
-      const r = await fetch(`${srv.url}/api/skill/room-types`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json", ...headers }, body: JSON.stringify(body) });
+    const post = async (body, headers = {}, path = "/api/room-types-batch") => {
+      const r = await fetch(`${srv.url}${path}`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json", ...headers }, body: JSON.stringify(body) });
       const h = r.headers.get("payment-required");
       let pr = null; try { pr = h ? JSON.parse(Buffer.from(h, "base64").toString("utf8")) : null; } catch { pr = null; }
       let json = null; try { json = await r.json(); } catch { json = null; }
@@ -280,7 +295,7 @@ render.mapInput = realRender;
     const refused = await post(multi, { "payment-signature": exactHdr, prefer: "respond-async" });
     const schemes = (refused.pr?.accepts || []).map((a) => a.scheme);
     ok(refused.status === 402 && schemes.length >= 1 && schemes.every((x) => x === "upto") && refused.pr?.error === MULTI_PAGE_PAYMENT_ERROR, `exact on a urls call: the route's 402 offers its upto accepts only (${refused.status}, ${schemes.join(",")}, ${refused.pr?.error})`);
-    ok(refused.json?.error === MULTI_PAGE_PAYMENT_ERROR && refused.json.paymentRefused === true && refused.json.charged === false && /never charged for a blocked page/.test(refused.json.hint || ""), `the body names the error and the one-page call (${refused.json?.error})`);
+    ok(refused.json?.error === MULTI_PAGE_PAYMENT_ERROR && refused.json.paymentRefused === true && refused.json.charged === false && /skill-room-types/.test(refused.json.hint || "") && /exact payment/.test(refused.json.hint || ""), `the body names the error and the one-page call (${refused.json?.error})`);
     ok(calls.verify === before.verify && calls.settle === before.settle, `the exact payment was never verified or settled: the facilitator was not called (${JSON.stringify(calls)})`);
     const upto = Math.round(2 * PRICE * 1e6);
     ok((refused.pr?.accepts || []).every((a) => Number(a.amount) === upto), `the upto ceiling is 2 pages x ${PRICE} (${refused.pr?.accepts?.map((a) => a.amount)})`);
@@ -290,22 +305,56 @@ render.mapInput = realRender;
     ok(mpp.status === 402 && mpp.json?.paymentRefused === true && !/^\s*Payment\s/i.test(mpp.www || ""), "an MPP credential on a urls call is dropped unread and no MPP challenge is offered");
     // Control: the same exact header on a one-page call reaches the paywall's verify.
     const v0 = calls.verify;
-    const single = await post({ url: "https://rooms.coralcrest.example/a/" }, { "payment-signature": exactHdr });
+    const single = await post({ url: "https://rooms.coralcrest.example/a/" }, { "payment-signature": exactHdr }, "/api/skill/room-types");
     const singleSchemes = (single.pr?.accepts || []).map((a) => a.scheme);
-    ok(calls.verify > v0 || (single.status === 402 && singleSchemes.includes("exact")), `control: a one-page call still takes exact (verify called ${calls.verify - v0}x, accepts ${singleSchemes.join(",")})`);
+    ok(calls.verify > v0 || (single.status === 402 && singleSchemes.includes("exact")), `control: the pack's route still takes exact (verify called ${calls.verify - v0}x, accepts ${singleSchemes.join(",")})`);
   } catch (e) { fail++; console.error("FAIL - served section crashed:", e?.stack || e); }
   finally { await srv?.stop().catch(() => {}); facilitator.close(); }
 }
 
-// ---- settle first never applies to a urls call, so option A cannot ask it for exact ----
+// ---- 9. the unsettled-run bound, and the composite guard ----
 {
-  ok(def.settleFirstApplies({ urls: urls("a") }) === false && def.settleFirstApplies({ url: urls("a")[0] }) === true, "settleFirstApplies: false for a urls body, true for a one-page body");
+  const { isExpensiveCompositeSlug, isLongRunningSlug } = await import("../src/composite-spend-guard.js");
+  const { settleFirstSlugs } = await import("../src/settle-first-tools.js");
+  ok(isExpensiveCompositeSlug("room-types-batch") && isLongRunningSlug("room-types-batch") && !isExpensiveCompositeSlug("skill-room-types"), "the batch is an expensive composite (per-buyer block, drain refusal, EVM only); the pack is not");
+  ok(!settleFirstSlugs([]).has("room-types-batch") && def.countsUnsettledRuns === true && def.refusesUnsettledWallet === true, "the batch is never settled first, counts its unsettled runs, and refuses a wallet holding them");
+  // The breaker's own counts, with the server's reader: two batch runs that
+  // did not settle name the wallet, and the batch refuses it until one settles.
+  const { EventEmitter } = await import("node:events");
+  const b = await import("../src/gateway-settle-breaker.js");
+  const { unsettledWalletRefusal } = await import("../src/tools/room-types-multi.js");
+  b.setGatewaySettleBreakerPaidSaleReaderForTest(() => true, { loaded: () => true });
+  const WALLET = "0x00000000000000000000000000000000000000b7";
+  let seq = 0;
+  const breq = (path = "/api/room-types-batch") => {
+    const h = b64({ x402Version: 2, accepted: { scheme: "upto", network: "eip155:8453" }, payload: { permit2Authorization: { from: WALLET, nonce: String(++seq) } } });
+    const res = new EventEmitter(); res.statusCode = 200; res._h = {};
+    res.getHeader = (n) => res._h[String(n).toLowerCase()]; res.setHeader = (n, v) => { res._h[String(n).toLowerCase()] = v; };
+    return { header: (n) => (String(n).toLowerCase() === "payment-signature" ? h : undefined), headers: { "payment-signature": h }, ip: "203.0.113.9", res, method: "POST", path };
+  };
+  const failedRun = (r) => { r.res.statusCode = 402; r.res.setHeader("PAYMENT-RESPONSE", b64({ success: false, errorReason: "insufficient_funds", transaction: "" })); r.res.emit("finish"); };
+  const counted = (req) => req.path === "/api/room-types-batch";
+  const run = async (n, path) => { for (let i = 0; i < n; i++) { const r = breq(path); try { await b.gatewaySettleBreakerCheck(r, { global: false }); } catch { /* refused at its count */ } failedRun(r); } };
+  const warn = console.warn, log = console.log;
+  console.warn = () => {}; console.log = () => {};
+  await b._gatewaySettleBreakerReset(); b.setSettleFirstRouteReader(counted);
+  await run(1);
+  const afterOne = unsettledWalletRefusal(await b.gatewaySettleFirstPlan(breq()));
+  await run(1);
+  const afterTwo = unsettledWalletRefusal(await b.gatewaySettleFirstPlan(breq()));
+  const settledReq = breq(); try { await b.gatewaySettleBreakerCheck(settledReq, { global: false }); } catch { /* counted */ } settledReq.res.statusCode = 200; settledReq.res.emit("finish");
+  const afterSettle = unsettledWalletRefusal(await b.gatewaySettleFirstPlan(breq()));
+  await b._gatewaySettleBreakerReset(); b.setSettleFirstRouteReader(() => false);
+  await run(2, "/api/other");
+  const uncounted = unsettledWalletRefusal(await b.gatewaySettleFirstPlan(breq()));
+  b.setSettleFirstRouteReader(null); await b._gatewaySettleBreakerReset();
+  console.warn = warn; console.log = log;
+  ok(afterOne === null && afterTwo?.statusCode === 429 && afterTwo.code === "unsettled_runs" && /refused before it ran/.test(afterTwo.message), `one unsettled batch run is served; two refuse the wallet's next run, 429 and uncharged (${afterTwo?.statusCode} ${afterTwo?.code})`);
+  ok(afterSettle === null, `once one of its payments settles, the wallet is served again (${afterSettle?.code || "served"})`);
+  ok(uncounted === null, "control: runs on a route the reader does not count name nobody");
   const { serverSource } = await import("./lib/server-source.js");
   const src = serverSource();
-  const at = src.indexOf("async function settleFirstPlanFor");
-  const body = src.slice(at, src.indexOf("\n}\n", at));
-  const guard = body.indexOf("def.settleFirstApplies(handlerInputOf(req, def))"), plan = body.indexOf("gatewaySettleFirstPlan(req)");
-  ok(at > 0 && guard > 0 && plan > guard && /if \(!applies\) return null;/.test(body), "server.js settleFirstPlanFor returns no plan, before it reads the wallet's plan, for a body the route never settles first");
+  ok(/if \(tool\.refusesUnsettledWallet === true\) await refuseUnsettledWallet\(req, tool\);/.test(src) && src.indexOf("await refuseUnsettledWallet(req, tool)") < src.indexOf("req.__a402HandlerStarted = Date.now();", src.indexOf("await refuseUnsettledWallet(req, tool)") - 4000) && src.indexOf("req.__a402HandlerStarted = Date.now();", src.indexOf("await refuseUnsettledWallet(req, tool)")) - src.indexOf("await refuseUnsettledWallet(req, tool)") < 1500 && /d\?\.countsUnsettledRuns === true/.test(src), "server.js counts the batch's unsettled runs and refuses before the handler starts");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -249,7 +249,7 @@ t node scripts/test-summarize-kit.js
 t node scripts/test-image-describe.js
 # Room-types rows as typed fields (hand-written page fixtures, every pack step stubbed): numbers for sleeps and bedrooms, yes, no or not listed per feature with its evidence, shared photos flagged, fees and rate options as posted (offline)
 t node scripts/test-room-rows.js
-# Room-types over several room pages of one site (urls, every pack step stubbed): one site per call, quoted per page, upto and credits charged for pages read, exact owes the pages not read on the settlement, nothing settles when no page is read, photos shared across pages named, a one-page call unchanged, run as a job (offline)
+# room-types-batch, the pack over several room pages of one site (every pack step stubbed, a paid port-0 boot on a stub facilitator): one site per call, quoted per page and charged per page read on upto and credits, exact refused before any gate with an upto-only 402, no owed row, stop on a block, shared photos named, the pack itself a fixed price that refuses urls, a job, two unsettled runs refuse the wallet (offline)
 t node scripts/test-room-types-multi.js
 # Second opinion (several models, one combined answer, on a stubbed upstream): a failed or unserved model left out, fewer than two replies a 502, replies as quoted text (offline)
 t node scripts/test-second-opinion.js

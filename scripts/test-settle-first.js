@@ -392,7 +392,7 @@ if (ONLY.includes("1")) {
     b.setSettleFirstRouteReader(null);
     await ok(counted.has("skill-character-sheet") && counted.has("search") && !counted.has("skill-locale-brief") && pack === "unsettled-runs" && plain === null,
       `an unsettled character-sheet run counts toward settle first like a catalog route's (${pack}); a pack with no settle-first step does not (${plain})`);
-    await ok(/const SETTLE_FIRST_COUNTED_SLUGS = settleFirstCountedSlugs\(GATEWAY_TOOLS_ENABLED\);\s*setSettleFirstRouteReader\(\(req\) => SETTLE_FIRST_COUNTED_SLUGS\.has\(/.test(serverSource()), "server.js counts the runs of exactly those routes");
+    await ok(/const SETTLE_FIRST_COUNTED_SLUGS = settleFirstCountedSlugs\(GATEWAY_TOOLS_ENABLED\);[\s\S]{0,300}?setSettleFirstRouteReader\(\(req\) => \{ const d = CATALOG\[`\$\{req\.method\} \$\{req\.path\}`\]; return SETTLE_FIRST_COUNTED_SLUGS\.has\(d\?\.slug\) \|\| d\?\.countsUnsettledRuns === true; \}\);/.test(serverSource()), "server.js counts the runs of exactly those routes, and of a route that declares countsUnsettledRuns");
     await b._gatewaySettleBreakerReset();
   }
 

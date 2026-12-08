@@ -1370,6 +1370,7 @@
     "research-pro": "src/tools/research-deep-kit.js",
     "robots-check": "src/tools/kit.js",
     "roman": "src/tools/kit2.js",
+    "room-types-batch": "src/tools/room-types-multi.js",
     "rot13": "src/tools/kit2.js",
     "route-execute": "src/tools/route-execute.js",
     "route-execute-max": "src/tools/route-execute.js",

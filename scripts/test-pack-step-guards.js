@@ -44,7 +44,8 @@ for (const file of (await readdir(new URL("../src/tools/", import.meta.url))).fi
 const catalog = Object.fromEntries([...tools.values()].map((t) => [t.route, t]));
 // The flags server.js sets on every catalog definition before it is served.
 const served = (def) => ({ ...def, ...(isLongRunningSlug(def.slug) ? { longRunning: true } : {}), ...(isIdentityBoundRoute(def) ? { identityBound: true } : {}) });
-const packs = new Map(buildSkillTools({ getCatalog: () => catalog }).map((d) => [d.slug, served(d)]));
+// The packs (buildSkillTools also registers room-types-batch, a tool of its own).
+const packs = new Map(buildSkillTools({ getCatalog: () => catalog }).filter((d) => d.slug.startsWith("skill-")).map((d) => [d.slug, served(d)]));
 ok(packs.size >= 60 && [...packs.keys()].every((s) => PACK_STEPS[s.slice(6)]), `every listed pack is built from its steps (${packs.size} listed, ${Object.keys(PACK_STEPS).length} with steps)`);
 
 // Every rail family, upto included, so a narrower offer shows.

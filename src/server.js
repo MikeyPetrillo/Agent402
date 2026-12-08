@@ -256,9 +256,6 @@ function meteredTwinDefOf(slug) {
 const CARD_FEE_RATE = 0.029, CARD_FEE_FIXED_USD = 0.30;
 function cardPriceUsd(def, req) {
   if (def?.cardOffer === false) return 0;
-  // A route whose card offer is its list price (cardListPrice: room-types,
-  // whose per-page call is refused on a card) is priced as a flat route.
-  if (def?.cardListPrice === true) return Number(String(def?.price ?? "").replace(/[^0-9.]/g, "")) || 0;
   const q = quotedPriceUsd(def, req);
   if (typeof def?.quote !== "function" || !(q > 0)) return q;
   return Math.ceil(((q + CARD_FEE_FIXED_USD) / (1 - CARD_FEE_RATE)) * 100) / 100;
@@ -738,6 +735,7 @@ import { settleComplianceView } from "./settle-compliance.js";
 import { isPaymentScheme, sanctionedRegionsMiddleware, sanctionedRegionsView, sanctionsReportWord, geoBlockProvenance, warnGeoBlockProvenance } from "./sanctioned-regions.js";
 import { applyActualCharge } from "./actual-charge.js";
 import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from "@x402/core/http";
+import { unsettledWalletRefusal } from "./tools/room-types-multi.js";
 import { startLedgerRetention, ledgerRetentionStatus } from "./ledger-retention.js";
 import { recordSanctionsEvent, recordSanctionsAggregate, flushSanctionsEvents, startSanctionsJournalReplay, sanctionsReportStatus, sanctionsEventsOperatorView, markSanctionsEventsFiled, refreshSanctionsEvents } from "./sanctions-events.js";
 import { relayPayerScreenView } from "./payer-screen-rails.js";
@@ -13062,7 +13060,9 @@ const SETTLE_FIRST_SLUGS = settleFirstSlugs(GATEWAY_TOOLS_ENABLED);
 // under the pack's route, so the pack's run is the one that counts). Derived
 // from settleFirstSlugs, so a route added to a list is counted too.
 const SETTLE_FIRST_COUNTED_SLUGS = settleFirstCountedSlugs(GATEWAY_TOOLS_ENABLED);
-setSettleFirstRouteReader((req) => SETTLE_FIRST_COUNTED_SLUGS.has(CATALOG[`${req.method} ${req.path}`]?.slug));
+// A route that never settles first but counts its unsettled runs the same way
+// (countsUnsettledRuns: room-types-batch, paid with upto or credits only).
+setSettleFirstRouteReader((req) => { const d = CATALOG[`${req.method} ${req.path}`]; return SETTLE_FIRST_COUNTED_SLUGS.has(d?.slug) || d?.countsUnsettledRuns === true; });
 /**
  * Arm this run to settle its payment before its upstream work, or null (it
  * settles after the handler, as every run does in normal operation). Armed
@@ -13091,10 +13091,6 @@ setSettleFirstRouteReader((req) => SETTLE_FIRST_COUNTED_SLUGS.has(CATALOG[`${req
  */
 async function settleFirstPlanFor(req, res, def) {
   if (FREE_MODE || !def || !SETTLE_FIRST_SLUGS.has(def.slug) || !ownTrue(req, "__a402Dispatched")) return null;
-  // A body the route never settles first (settleFirstApplies: room-types'
-  // multi-page call takes upto and credits only, so option A's exact request
-  // would ask for a payment the route refuses).
-  if (typeof def.settleFirstApplies === "function") { let applies = true; try { applies = def.settleFirstApplies(handlerInputOf(req, def)) !== false; } catch { applies = true; } if (!applies) return null; }
   if (settledFirstResendOf(req)) return null;
   if (allowanceOf(req)?.state === "claimed" || allowanceServed(req)) return null;
   const kind = settleFirstPaymentKindOf(req);
@@ -13127,6 +13123,17 @@ async function settleFirstPlanFor(req, res, def) {
   // own scope (src/request-timing.js), set here for an armed run only.
   if (state) { const scope = currentRequestScope(); if (scope) scope.settleFirstRequest = req; }
   return state;
+}
+/** Refuse a run (429, uncharged) for a wallet whose runs did not settle:
+ *  the settle breaker's per-wallet and per-authorization counts, read as the
+ *  settle-first plan reads them (src/tools/room-types-multi.js
+ *  unsettledWalletRefusal). Free calls and credits never meet it. */
+async function refuseUnsettledWallet(req, def) {
+  if (FREE_MODE || !ownTrue(req, "__a402Dispatched") || req.creditsSettled === true) return;
+  let plan = null;
+  try { plan = await gatewaySettleFirstPlan(req); } catch { plan = null; }
+  const refusal = unsettledWalletRefusal(plan, def.slug);
+  if (refusal) throw refusal;
 }
 /** The body of option A's 402: what to send instead, and that nothing was charged. */
 function exactPaymentRequiredBody(def, kind) {
@@ -13617,6 +13624,10 @@ for (const tool of ALL_KIT) {
       // at its settle point, the moment the handler is about to make its
       // first paid upstream call, after the handler's own checks.
       settleFirst = await settleFirstPlanFor(req, res, tool);
+      // A route that cannot settle first (refusesUnsettledWallet: room-types-batch,
+      // upto or credits only) refuses, uncharged, a wallet holding
+      // SETTLE_FIRST_UNSETTLED_MAX runs that did not settle, until one settles.
+      if (tool.refusesUnsettledWallet === true) await refuseUnsettledWallet(req, tool);
 
       // The buyer's connection is already gone (it closed while the payment
       // was being verified): nothing could be delivered, so nothing runs and

@@ -1,29 +1,30 @@
-// The room-types pack over several room pages of one property in one call.
+// room-types-batch: the room-types pack over several room pages of one
+// property in one call, on its own route so the one-page pack keeps its fixed
+// list price and every eligibility that goes with one.
 //
-//   POST /api/skill/room-types { "urls": ["https://…/oceanfront/", …], "question": "…" }
+//   POST /api/room-types-batch { "urls": ["https://…/oceanfront/", …], "question": "…" }
 //
-// `url` (one page) is served exactly as before. `urls` lists 1 to MULTI.MAX_PAGES
-// room pages of ONE site (one registrable domain, siteOf in src/page-status.js;
-// a list that mixes sites is the caller's 400, naming the field). Each page is
-// read by the same pack steps a one-page call runs (runPack in skill-runner.js),
-// one page at a time, always in polite mode (src/tools/polite-hosts.js: reads
-// of one host a few seconds apart, robots.txt before every read), and once the
-// site refuses a read (401, 403, 429, a bot check) no further page of it is
-// requested: the rest are answered not_reached. The run stops starting pages
-// when less than MULTI.PAGE_RESERVE_MS of its MULTI.TOTAL_MS budget is left.
+// `urls` lists 1 to MULTI.MAX_PAGES room pages of ONE site (one registrable
+// domain, siteOf in src/page-status.js; a list that mixes sites is the
+// caller's 400, naming the field). Each page is read by the same pack steps a
+// one-page call runs (runPack in skill-runner.js), one page at a time, always
+// in polite mode (src/tools/polite-hosts.js: reads of one host a few seconds
+// apart, robots.txt before every read), and once the site refuses a read
+// (401, 403, 429, a bot check) no further page of it is requested: the rest
+// are answered not_reached. The run stops starting pages when less than
+// MULTI.PAGE_RESERVE_MS of its MULTI.TOTAL_MS budget is left. The pack's own
+// route answers a body with `urls` with a 400 naming this route.
 //
-// RUNS AS A JOB. A paid multi-page call is sent with Prefer: respond-async
-// (src/async-jobs.js: 202 and a job link at once, the answer from
-// GET /api/jobs/:id, payment settled only on that final 200); the route is
-// async-capable (src/slow-routes.js), so a one-page call is still answered on
-// its connection as before. A paid multi-page call sent without it is the
-// caller's 400 before any page is read.
+// RUNS AS A JOB: a slow route (src/evm-validity.js run budget), so a paid call
+// sends Prefer: respond-async (src/async-jobs.js) and an x402 upto payment settles only on
+// the job's final 200. It is an expensive composite (src/composite-spend-
+// guard.js): EVM only, the per-buyer composite block, the drain refusal.
 //
-// PRICE: PER ROOM PAGE READ. The catalog's per-request quote (the def's
-// `quote`, read from the body before payment: src/payments.js acceptsForItem,
-// server.js quotedPriceUsd) is the pages listed times the pack's price
-// (PACK_PRICES, scripts/pack-prices.js), a CEILING; the charge is the pages
-// read times that price, so the call never leaves anything owed back:
+// PRICE: PER ROOM PAGE READ. The catalog's per-request quote (`quote`, read
+// from the body before payment: src/payments.js acceptsForItem, server.js
+// quotedPriceUsd) is the pages listed times the pack's price (PACK_PRICES,
+// scripts/pack-prices.js), a CEILING; the charge is the pages read times that
+// price, so the call never leaves anything owed back:
 //   - x402 `upto`: settled for the pages read, capped by the quote (the run
 //     names the amount with setActualCharge, src/actual-charge.js, the path
 //     the metered routes settle actual usage on);
@@ -34,11 +35,12 @@
 //     multiPagePaymentRefusal before every payment gate and the async front,
 //     drops the payment headers unread and answers the route's own 402 with
 //     its `upto` accepts only and the error multi_page_needs_upto_or_credits.
-//     Nothing runs and nothing settles. A one-page call takes every payment.
 //   - no page read: the run answers an error and nothing settles.
-// Settle first (src/settle-first.js) never applies to a multi-page call
-// (settleFirstApplies): an upto payment cannot settle before its run, and the
-// exact payment option A would ask for is the one this route refuses.
+// It is never settled first (not on the settle-first list: an upto payment
+// cannot settle before its run). Its unsettled runs count toward the wallet's
+// settle breaker (countsUnsettledRuns), and a wallet holding
+// SETTLE_FIRST_UNSETTLED_MAX of them is refused further runs, uncharged, until
+// one settles (refusesUnsettledWallet, server.js).
 //
 // SHARED PHOTOS. A row whose photo answer came from an image file that another
 // listed room page also uses names those pages in photoSharedWith (photoKeys,
@@ -56,15 +58,14 @@ import { notChargedHere } from "../not-charged.js";
 export const ROOM_TYPES_MAX_PAGES = 25;
 /** The 402 error a `urls` call answers when its payment does not pay only for pages read. */
 export const MULTI_PAGE_PAYMENT_ERROR = "multi_page_needs_upto_or_credits";
-export const MULTI_PAGE_HINT = 'A call that lists several room pages (urls) is charged only for the pages it reads: sign one of the upto accepts in this 402 (PAYMENT-REQUIRED; its amount is a ceiling, settled for the pages read) or pay with a prepaid credits key. An exact payment, or any payment that is final before the run, is not taken for it. A one-page call ("url") takes an exact payment and is never charged for a blocked page. Nothing was charged.';
+export const MULTI_PAGE_HINT = 'A call that lists several room pages (urls) is paid with x402 upto or a prepaid credits key, for the pages it reads: sign one of the upto accepts in this 402 (PAYMENT-REQUIRED; its amount is a ceiling) or send a credits key. An exact payment, or any payment that is final before the run, is not taken here. The one-page pack (skill-room-types, "url") takes an exact payment, and there a blocked page answers an error that x402 does not settle.';
 
 // Mutable only through the test seam, so the offline suite can drive the
 // budget paths in milliseconds; the run reads it at call time.
 export const MULTI = {
   MAX_PAGES: ROOM_TYPES_MAX_PAGES,
-  TOTAL_MS: 240_000,       // inside the job's run and a stock EVM authorization's 300 s
+  TOTAL_MS: 220_000,       // inside the route's 240 s run budget (src/evm-validity.js)
   PAGE_RESERVE_MS: 30_000, // a page is started only with this much of the budget left
-  ASYNC_MAX_SECONDS: 270,  // the route's async profile (src/slow-routes.js)
 };
 let now = () => Date.now();
 export const __test = { setNow(fn) { now = typeof fn === "function" ? fn : () => Date.now(); } };
@@ -123,8 +124,8 @@ export function multiPaymentKindOf(req) {
  * either as always), else { refused } (refused: a payment was presented and
  * is dropped unread; false: none was, and the 402 still offers upto only).
  */
-export function multiPagePaymentRefusal(req, body) {
-  if (!listsPages(body)) return null;
+export function multiPagePaymentRefusal(req, body, { always = false } = {}) {
+  if (!always && !listsPages(body)) return null;
   if (paymentHeaderOf(req)) return paymentSchemeOf(req) === "upto" ? null : { refused: true };
   if (/^Bearer a402_/.test(String(req?.headers?.authorization || ""))) return null;
   return { refused: carriesPaymentAttempt(req) };
@@ -181,7 +182,7 @@ export async function runRoomTypesMulti(input, req, { runOne, perPageUsd }) {
   // refused here too, before any read, for a caller that reaches the run
   // another way. A 4xx settles nothing.
   if (kind === "final") throw bad(MULTI_PAGE_HINT, 402, { code: MULTI_PAGE_PAYMENT_ERROR });
-  if (kind && req?.asyncJobLoopback !== true) throw bad(`A call that lists several room pages (urls) runs as a job: send it with the header Prefer: respond-async, then collect the answer from the job link (GET /api/jobs/{id}); payment settles only when the result is ready.${notChargedHere()}`);
+  if (kind && req?.asyncJobLoopback !== true) throw bad(`A call that lists several room pages (urls) runs as a job: send it with the header Prefer: respond-async, then collect the answer from the job link (GET /api/jobs/{id}); an x402 upto payment settles only when the result is ready.${notChargedHere()}`);
   const n = urls.length;
   const startedAt = now();
   const { urls: _u, url: _one, ...shared } = input;
@@ -238,32 +239,87 @@ export async function runRoomTypesMulti(input, req, { runOne, perPageUsd }) {
   return read < n ? setActualCharge(answer, readUsd, req, { credits: true }) : answer;
 }
 
-const PRICING_RULE = "Priced per room page read. The 402 quotes the room pages listed in urls times the page price as a ceiling; an x402 upto payment is settled for the pages read and a prepaid credits key is debited the same. A page that was blocked, failed or not reached is not charged, and nothing is owed back. No page read: nothing is charged.";
+const PRICING_RULE = "Priced per room page read. The 402 quotes the room pages listed in urls times the page price as a ceiling; an x402 upto payment settles the pages read times that price, and a prepaid credits key is debited the same. A page that was blocked, failed or not reached adds nothing, and nothing is owed back. With no page read the call answers an error, and an x402 upto payment does not settle.";
 
-/** The pack definition's multi-page fields, added in skill-runner.js
- *  buildSkillTools: the per-request quote and the handler that serves `urls`
- *  (a body without it reaches `single` exactly as before). */
-export function roomTypesMultiFields({ perPageUsd, single, runOne }) {
+/** The refusal (429, uncharged) for a wallet the settle breaker's plan names
+ *  for its runs that did not settle (per wallet or per authorization), or
+ *  null. Read by server.js before the batch's handler starts. */
+export function unsettledWalletRefusal(plan, slug = ROOM_TYPES_BATCH_SLUG) {
+  const reason = plan?.due?.reason;
+  if (reason !== "unsettled-runs" && reason !== "authorization") return null;
+  return Object.assign(new Error(`This wallet has ${slug} runs that did not settle, so no further run starts until one of its payments settles; this call was refused before it ran.`), { statusCode: 429, retryAfter: 60, code: "unsettled_runs" });
+}
+export const ROOM_TYPES_BATCH_SLUG = "room-types-batch";
+export const ROOM_TYPES_BATCH_ROUTE = "POST /api/room-types-batch";
+/** The sentence the one-page pack's description ends with. */
+export const ROOM_TYPES_BATCH_POINTER = `For several room pages of one site in one call, use ${ROOM_TYPES_BATCH_ROUTE.replace("POST ", "")} (${ROOM_TYPES_BATCH_SLUG}).`;
+
+/** The multi-page route's definition (registered beside the pack in
+ *  skill-runner.js buildSkillTools): its own slug, so the pack keeps its fixed
+ *  list price and every eligibility that goes with one. */
+export function roomTypesBatchDef({ perPageUsd, packDef, runOne }) {
   const usd = (pages) => usd6(pages * perPageUsd);
   const label = (n) => `$${n.toFixed(3).replace(/0+$/, "").replace(/\.$/, "")}`;
+  const { url: exampleUrl, question: exampleQuestion } = packDef.discovery.input || {};
+  const example = { urls: [exampleUrl], ...(exampleQuestion ? { question: exampleQuestion } : {}) };
+  const { url: _u, ...packProps } = packDef.discovery.inputSchema.properties || {};
   return {
+    route: ROOM_TYPES_BATCH_ROUTE,
+    name: "Room types, several pages (batch)",
+    slug: ROOM_TYPES_BATCH_SLUG,
+    category: "web",
+    price: label(perPageUsd),
+    modelBacked: true,
+    upstreamHosts: ["openrouter.ai"],
     quote: (body) => usd(pagesQuoted(body)),
     quoteBasis: (body) => ({ pages: pagesQuoted(body) }),
     quoteMinUsd: usd(1),
     quoteMaxUsd: usd(MULTI.MAX_PAGES),
     quoteFormula: `${label(perPageUsd)} per room page read, 1 to ${MULTI.MAX_PAGES} pages listed`,
-    // The card offer stays at the list price (one page): a multi-page call is
-    // never paid by card (multiPagePaymentRefusal).
-    cardListPrice: true,
+    fromInput: example,
+    // Upto accepts are offered on this long-running route (src/payments.js
+    // lists them first for a route that settles what its run spent).
+    chargesActualSpend: true,
+    // No card offer: a card payment is final before the run.
+    cardOffer: false,
     // Read by server.js before every payment gate and the async front.
-    paymentRefusal: (req, body) => multiPagePaymentRefusal(req, body),
+    paymentRefusal: (req, body) => multiPagePaymentRefusal(req, body, { always: true }),
     paymentRefusalError: MULTI_PAGE_PAYMENT_ERROR,
     paymentRefusalHint: MULTI_PAGE_HINT,
-    // Settle first never applies to a multi-page call (see the header).
-    settleFirstApplies: (body) => !listsPages(body),
-    multiPageNote: `Several room pages of one site in one call: send "urls" (1 to ${MULTI.MAX_PAGES} pages, one registrable domain) in place of "url", with Prefer: respond-async. Priced per room page read (${label(perPageUsd)} a page; the 402 quotes the pages listed as a ceiling) and paid with x402 upto or prepaid credits, so a blocked, failed or unreached page is never charged; an exact payment is not taken for it (that 402 offers the upto accepts only). Pages are read one at a time in polite mode with robots.txt honored, and no further page is requested once the site refuses one; each listed page answers its pageStatus; no page read, nothing is charged. photoSharedWith names the other listed pages that use a row's photo.`,
-    handler: async (input, req) => (listsPages(input)
-      ? runRoomTypesMulti(input, req, { runOne: (args) => runOne(args, req), perPageUsd })
-      : single(input, req)),
+    // Its unsettled runs count toward the wallet's settle breaker, and a wallet
+    // holding SETTLE_FIRST_UNSETTLED_MAX of them is refused further runs,
+    // uncharged, until one settles (server.js): settle first, which would ask
+    // for an exact payment, never applies to it.
+    countsUnsettledRuns: true,
+    refusesUnsettledWallet: true,
+    description: `The multi-page form of the room types skill pack (skill-room-types): one row per room or unit type for each of up to ${MULTI.MAX_PAGES} room pages of one property's site (one registrable domain), with each page's pageStatus and a summary; photoSharedWith names the other listed pages that use a row's photo (the photo question is model-backed). Priced per room page read (${label(perPageUsd)} a page; the 402 quotes the pages listed as a ceiling), paid with x402 upto or prepaid credits only, so a blocked, failed or unreached page adds nothing; an exact payment is not taken here (the one-page pack takes one). Runs as a job: send Prefer: respond-async. Pages are read one at a time in polite mode, robots.txt honored, and no further page is requested once the site refuses one; with no page read the call answers an error and an x402 upto payment does not settle.`,
+    tags: ["hotel", "rooms", "rental", "amenities", "units", "batch", "pages"],
+    discovery: {
+      bodyType: "json",
+      input: example,
+      inputSchema: {
+        properties: {
+          urls: { type: "array", items: { type: "string" }, minItems: 1, maxItems: MULTI.MAX_PAGES, description: `Room pages of one site (1 to ${MULTI.MAX_PAGES}, one registrable domain); the 402 quotes each page listed, and only pages read are charged` },
+          ...packProps,
+        },
+        required: ["urls"],
+      },
+      output: {
+        example: {
+          pages: [{ url: exampleUrl, pageStatus: "ok", rows: packDef.discovery.output?.example?.rows || [] }],
+          rows: packDef.discovery.output?.example?.rows || [],
+          pageStatuses: [{ url: exampleUrl, pageStatus: "ok" }],
+          summary: { pagesListed: 1, pagesRead: 1, pagesSkipped: 0, pagesCharged: 1, byStatus: { ok: 1 }, photosSharedAcrossPages: 0 },
+          pricing: { perPageUsd, pagesQuoted: 1, quotedUsd: usd(1), pagesRead: 1, chargedUsd: usd(1), payment: "upto", rule: PRICING_RULE },
+          partial: { returned: 1, matched: 1, complete: true, truncated: false },
+          polite: true,
+          untrustedContent: true,
+        },
+      },
+    },
+    handler: async (input, req) => {
+      if (!listsPages(input)) throw bad(`Send "urls": a list of room pages of one site (one page alone: skill-room-types takes "url").${notChargedHere()}`);
+      return runRoomTypesMulti(input, req, { runOne: (args) => runOne(args, req), perPageUsd });
+    },
   };
 }
