@@ -1170,35 +1170,75 @@ export const GONE_WITHDRAWN_TOTAL_MAX = Math.floor(GONE_ROUTES_MAX / 2);
 // marks oldest first, and the marks that expire, oldest first (the cap evicts
 // those before any withdrawn mark).
 const originOfGoneKey = (k) => { const i = k.indexOf(" "); return i < 0 ? k : k.slice(0, i); };
-const partyOfOrigin = (origin) => { try { return operatorKey(origin); } catch { return String(origin); } };
+// The party of an origin, remembered (one URL parse per origin, not per
+// mark); the memo is bounded and starts over when full.
+const partyMemo = new Map();
+const partyOfOrigin = (origin) => {
+  const o = String(origin);
+  let p = partyMemo.get(o);
+  if (p === undefined) {
+    try { p = operatorKey(o); } catch { p = o; }
+    if (partyMemo.size >= 50_000) partyMemo.clear();
+    partyMemo.set(o, p);
+  }
+  return p;
+};
+// Counts by key with the largest found in O(1) amortized: each key sits in
+// the bucket of its count, and the largest count only moves one step per
+// change (a key's count changes by one at a time).
+class MaxCounter {
+  constructor() { this.counts = new Map(); this.buckets = new Map(); this.max = 0; }
+  get(k) { return this.counts.get(k) || 0; }
+  add(k, d) {
+    const was = this.get(k), now = was + d;
+    if (was) { const b = this.buckets.get(was); b.delete(k); if (!b.size) this.buckets.delete(was); }
+    if (now > 0) { this.counts.set(k, now); let b = this.buckets.get(now); if (!b) this.buckets.set(now, (b = new Set())); b.add(k); if (now > this.max) this.max = now; }
+    else this.counts.delete(k);
+    while (this.max > 0 && !this.buckets.has(this.max)) this.max--;
+  }
+  /** A key holding the largest count, or null. */
+  maxKey() { const b = this.buckets.get(this.max); if (b) for (const k of b) return k; return null; }
+  clear() { this.counts.clear(); this.buckets.clear(); this.max = 0; }
+}
 class GoneMarks extends Map {
-  constructor() { super(); this.withdrawnByOrigin = new Map(); this.withdrawnByParty = new Map(); this.expiring = new Set(); this.withdrawnTotal = 0; }
+  constructor() {
+    super();
+    // origin -> its withdrawn keys, oldest first (its oldest is O(1)).
+    this.withdrawnByOrigin = new Map();
+    // party -> withdrawn count; party -> its origins' counts (the biggest holder in O(1)).
+    this.partyCounts = new MaxCounter();
+    this.originCountsOfParty = new Map();
+    this.expiring = new Set();
+    this.withdrawnTotal = 0;
+  }
   #count(k, m, d) {
     if (!m) return;
     if (m.kind !== "withdrawn") { if (d > 0) this.expiring.add(k); else this.expiring.delete(k); return; }
-    const o = originOfGoneKey(k);
+    const o = originOfGoneKey(k), p = partyOfOrigin(o);
     this.withdrawnTotal += d;
-    const n = (this.withdrawnByOrigin.get(o) || 0) + d;
-    if (n > 0) this.withdrawnByOrigin.set(o, n); else this.withdrawnByOrigin.delete(o);
-    const p = partyOfOrigin(o);
-    let keys = this.withdrawnByParty.get(p);
-    if (d > 0) { if (!keys) this.withdrawnByParty.set(p, (keys = new Set())); keys.add(k); }
-    else if (keys) { keys.delete(k); if (!keys.size) this.withdrawnByParty.delete(p); }
+    let keys = this.withdrawnByOrigin.get(o);
+    if (d > 0) { if (!keys) this.withdrawnByOrigin.set(o, (keys = new Set())); keys.add(k); }
+    else if (keys) { keys.delete(k); if (!keys.size) this.withdrawnByOrigin.delete(o); }
+    this.partyCounts.add(p, d);
+    let oc = this.originCountsOfParty.get(p);
+    if (!oc) this.originCountsOfParty.set(p, (oc = new MaxCounter()));
+    oc.add(o, d);
+    if (!oc.counts.size) this.originCountsOfParty.delete(p);
   }
   set(k, v) { this.#count(k, super.get(k), -1); super.set(k, v); this.#count(k, v, 1); return this; }
   delete(k) { const m = super.get(k); if (!super.delete(k)) return false; this.#count(k, m, -1); return true; }
-  clear() { super.clear(); this.withdrawnByOrigin.clear(); this.withdrawnByParty.clear(); this.expiring.clear(); this.withdrawnTotal = 0; }
+  clear() { super.clear(); this.withdrawnByOrigin.clear(); this.partyCounts.clear(); this.originCountsOfParty.clear(); this.expiring.clear(); this.withdrawnTotal = 0; }
   /** The key the cap evicts next: the oldest mark that expires, else the oldest withdrawn one. */
   evictionKey() { for (const k of this.expiring) return k; return this.keys().next().value; }
-  /** How many withdrawn marks a party holds. */
-  partyCount(p) { return this.withdrawnByParty.get(p)?.size || 0; }
-  /** The oldest withdrawn mark of `p`, or of the party holding the most. */
-  oldestWithdrawnOf(p = null) {
-    let keys = p ? this.withdrawnByParty.get(p) : null;
-    if (!p) { let most = 0; for (const set of this.withdrawnByParty.values()) if (set.size > most) { most = set.size; keys = set; } }
-    if (keys) for (const k of keys) return k;
-    return null;
-  }
+  /** How many withdrawn marks a party, or an origin, holds. */
+  partyCount(p) { return this.partyCounts.get(p); }
+  originCount(o) { return this.withdrawnByOrigin.get(`${o}`)?.size || 0; }
+  /** The oldest withdrawn mark of an origin, or null. */
+  oldestOfOrigin(o) { const keys = this.withdrawnByOrigin.get(`${o}`); if (keys) for (const k of keys) return k; return null; }
+  /** The origin of party `p` holding the most withdrawn marks, or null. */
+  biggestOriginOf(p) { return this.originCountsOfParty.get(p)?.maxKey() ?? null; }
+  /** The party holding the most withdrawn marks, or null. */
+  biggestParty() { return this.partyCounts.maxKey(); }
 }
 const goneRoutes = new GoneMarks();
 const GONE_KINDS = ["410", "miss", "pending", "withdrawn"];
@@ -1249,8 +1289,22 @@ function persistGoneRoutes() {
  *  oldest. */
 function makeWithdrawnRoom(origin) {
   const p = partyOfOrigin(origin);
-  if (goneRoutes.partyCount(p) >= GONE_WITHDRAWN_PER_PARTY_MAX) { const k = goneRoutes.oldestWithdrawnOf(p); if (k) goneRoutes.delete(k); }
-  if (goneRoutes.withdrawnTotal >= GONE_WITHDRAWN_TOTAL_MAX) { const k = goneRoutes.oldestWithdrawnOf(); if (k) goneRoutes.delete(k); }
+  // A party at its bound: the adding origin gives up its own oldest mark;
+  // only an origin that holds none takes room from the party's biggest
+  // holder. The party key is a grouping, so tenants a suffix list does not
+  // name never evict each other's marks while the adding one has its own.
+  if (goneRoutes.partyCount(p) >= GONE_WITHDRAWN_PER_PARTY_MAX) {
+    const from = goneRoutes.originCount(origin) > 0 ? origin : goneRoutes.biggestOriginOf(p);
+    const k = from ? goneRoutes.oldestOfOrigin(from) : null;
+    if (k) goneRoutes.delete(k);
+  }
+  // The store's withdrawn half full: the largest party's largest origin gives up its oldest.
+  if (goneRoutes.withdrawnTotal >= GONE_WITHDRAWN_TOTAL_MAX) {
+    const bp = goneRoutes.biggestParty();
+    const bo = bp ? goneRoutes.biggestOriginOf(bp) : null;
+    const k = bo ? goneRoutes.oldestOfOrigin(bo) : null;
+    if (k) goneRoutes.delete(k);
+  }
 }
 /** Set a mark. A new withdrawn mark is always set: room is made by
  *  makeWithdrawnRoom. Answers true. */
@@ -1296,7 +1350,7 @@ let withdrawnLookups = 0;
 /** Test seam: how many times a path was looked up for a withdrawn mark. */
 export function _withdrawnLookups() { return withdrawnLookups; }
 /** Test seam: the count of withdrawn marks an origin holds. */
-export function _withdrawnCount(origin) { return goneRoutes.withdrawnByOrigin.get(`${origin}`) || 0; }
+export function _withdrawnCount(origin) { return goneRoutes.originCount(origin); }
 /** Test seam: apply stored marks as a load or a merge does. */
 export function _applyGoneRoutesForTest(obj) { applyGoneRoutes(obj); }
 /** Test seam: the count of withdrawn marks the party of an origin holds. */
@@ -1499,7 +1553,14 @@ export function* manifestWithdrawalSteps(originUrl, prev, manifestRows, declared
   }
   const now = Date.now();
   let capped = 0;
-  for (const p of candidates) { if (setGoneMark(originUrl, WITHDRAWN_VERB, p, now, "withdrawn")) withdrawn++; else capped++; }
+  // Each mark may take room from the biggest holder; the lane yields as it
+  // goes so a long withdrawal never holds the loop in one turn.
+  let n = 0;
+  for (const p of candidates) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
+    if (setGoneMark(originUrl, WITHDRAWN_VERB, p, now, "withdrawn")) withdrawn++; else capped++;
+  }
+  if (lifted || withdrawn) yield;
   if (lifted || withdrawn) persistGoneRoutes();
   return { withdrawn, lifted, ...(capped ? { capped } : {}) };
 }

@@ -416,6 +416,64 @@ ok(idx.manifestReadComplete({ resources: [] }) && !idx.manifestReadComplete(null
   idx._applyGoneRoutesForTest({ [`${F} * /turned`]: { at: t0 + 9, kind: "withdrawn" } });
   ok(idx._withdrawnPartyCount(F) === per && idx.withdrawnMark(F, "/turned") != null, `a merged 410 key turned withdrawn keeps the party at its bound (${idx._withdrawnPartyCount(F)} of ${per})`);
   idx._resetGoneRoutes();
+  // Tenants of a shared host the suffix list does not name are one party,
+  // yet one never evicts another's marks: a party at its bound takes room
+  // from the adding origin's own oldest first.
+  for (const host of ["loca.lt", "ngrok.io", "vercel.app"]) {
+    const Hn = `https://honest.${host}`, At = `https://evil.${host}`;
+    for (let i = 0; i < 50; i++) idx._setGoneMarkForTest(Hn, "*", `/h${i}`, t0, "withdrawn");
+    for (let i = 0; i < per; i++) idx._setGoneMarkForTest(At, "*", `/a${i}`, t0, "withdrawn");
+    let kept = 0;
+    for (let i = 0; i < 50; i++) if (idx.withdrawnMark(Hn, `/h${i}`)) kept++;
+    ok(kept === 50, `${host}: one tenant withdrawing ${per} routes leaves another tenant's withdrawn marks alone (${kept} of 50)`);
+    idx._resetGoneRoutes();
+  }
+  {
+    const Hn = "https://honest-shop.example", At = "https://evil-shop.example";
+    for (let i = 0; i < 50; i++) idx._setGoneMarkForTest(Hn, "*", `/h${i}`, t0, "withdrawn");
+    for (let i = 0; i < per; i++) idx._setGoneMarkForTest(At, "*", `/a${i}`, t0, "withdrawn");
+    let kept = 0;
+    for (let i = 0; i < 50; i++) if (idx.withdrawnMark(Hn, `/h${i}`)) kept++;
+    ok(kept === 50, `control: separate domains keep their own marks (${kept} of 50)`);
+    idx._resetGoneRoutes();
+  }
+  // At the store's withdrawn total, the party holding the most gives up its
+  // oldest mark: parties of unequal size, the largest one's oldest leaves.
+  {
+    const sizes = [per, per - 1, per - 2, per - 3, per - 4];
+    sizes.forEach((n, j) => { for (let i = 0; i < n; i++) idx._setGoneMarkForTest(`https://u${j}.example`, "*", `/m${i}`, t0, "withdrawn"); });
+    const filler = total - sizes.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < filler; i++) idx._setGoneMarkForTest(`https://small${i}.example`, "*", "/x", t0, "withdrawn");
+    const before = sizes.map((_, j) => idx._withdrawnPartyCount(`https://u${j}.example`));
+    idx._setGoneMarkForTest("https://newcomer.example", "*", "/n", t0, "withdrawn");
+    const after = sizes.map((_, j) => idx._withdrawnPartyCount(`https://u${j}.example`));
+    ok(after[0] === before[0] - 1 && idx.withdrawnMark("https://u0.example", "/m0") == null && after.slice(1).every((n, j) => n === before[j + 1]) && idx.withdrawnMark("https://newcomer.example", "/n") != null,
+      `with the total full the largest party (${before[0]}) gives up its oldest mark, and no smaller party does (${after.join(", ")})`);
+    idx._resetGoneRoutes();
+  }
+  // The biggest holder is found without a walk over every party: with the
+  // withdrawn half full across one-mark parties, a 5000-route manifest
+  // withdrawal's longest step stays under 50 ms of this thread's time.
+  {
+    const { oursMs, OURS_READING } = await import("./lib/ours-clock.js");
+    for (let i = 0; i < total; i++) idx._setGoneMarkForTest(`https://p${i}.example`, "*", "/r", t0, "withdrawn");
+    const O = "https://big-seller.example";
+    const rows = Array.from({ length: 5000 }, (_, i) => ({ route: `${O}/w${i}`, method: "GET", manifestListed: true }));
+    const gen = idx.manifestWithdrawalSteps(O, { tools: rows }, [{ route: `${O}/keep` }], null, { withdraw: true, current: rows });
+    let longest = 0, all = 0, res;
+    for (;;) { const t = oursMs(); const r = gen.next(); const d = oursMs() - t; all += d; if (d > longest) longest = d; if (r.done) { res = r.value; break; } }
+    ok(res?.withdrawn === 5000 && longest < 50, `a 5000-route withdrawal against ${total} parties: longest step ${longest.toFixed(1)} ms (${OURS_READING}), under 50`);
+    // The whole run costs about what the same withdrawal costs in a store
+    // with nothing to evict: no work grows with the number of parties.
+    idx._resetGoneRoutes();
+    const O2 = "https://big-seller2.example";
+    const rows2 = rows.map((r) => ({ ...r, route: r.route.replace(O, O2) }));
+    const g2 = idx.manifestWithdrawalSteps(O2, { tools: rows2 }, [{ route: `${O2}/keep` }], null, { withdraw: true, current: rows2 });
+    let base = 0;
+    for (;;) { const t = oursMs(); const r = g2.next(); base += oursMs() - t; if (r.done) break; }
+    ok(all < 4 * base + 40, `the full store's withdrawal costs ${all.toFixed(1)} ms against ${base.toFixed(1)} ms with nothing to evict (no walk over the parties)`);
+    idx._resetGoneRoutes();
+  }
 }
 
 Date.now = realNow;
