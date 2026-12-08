@@ -51,7 +51,11 @@ const shell = ({ title, description, body, baseUrl }) => ledgerShell({
   title, description, canonical: `${baseUrl}${ACCOUNT_PATH}`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + ACCOUNT_CSS, body, robots: "noindex, nofollow",
 });
 
-export function creditsAccountPage(baseUrl) {
+/** The balance page. `packs` are the packs on sale now ({ id, usd }) and
+ *  `payPhrase` how they are paid (creditsPayPhrase): a pack link's heading
+ *  names a price only for a pack in that list. */
+export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card" } = {}) {
+  const listed = JSON.stringify((Array.isArray(packs) ? packs : []).filter((p) => p && typeof p.id === "string" && Number.isFinite(p.usd)).map((p) => ({ id: p.id, usd: p.usd })));
   const body = `
 <div class="wrap">
   <section class="hero">
@@ -59,7 +63,7 @@ export function creditsAccountPage(baseUrl) {
     <h1>Your credits <em>balance.</em></h1>
     <p class="lede">Buy credits, see what each balance holds and what it paid for, add to it, set its spending limits, download its history, ask for the unspent balance back, or issue a new key. Sign in by email; no key is needed.</p>
   </section>
-  <div id="app" data-api="${ACCOUNT_PATH}"><div class="status"><h2><span class="spin"></span>Loading your balance</h2><p>One moment.</p></div></div>
+  <div id="app" data-api="${ACCOUNT_PATH}" data-packs="${esc(listed)}" data-pay="${esc(String(payPhrase || "card"))}"><div class="status"><h2><span class="spin"></span>Loading your balance</h2><p>One moment.</p></div></div>
   <template id="acct-signin">
     <section class="acct-signin">
       <div class="pcard">

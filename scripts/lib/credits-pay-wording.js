@@ -7,6 +7,9 @@ export const CREDIT_COPY_MODULES = Object.freeze([
   "src/next-step-copy.js", "src/start-page.js", "src/mcp-flagship.js", "src/og-cards.js", "src/ledger-chrome.js",
   "src/guides.js", "src/integration-pages.js", "src/credits-page.js", "src/mcp-oauth-page.js", "src/seo.js", "src/mcp-http.js",
   "src/ledger-docs.js", "src/phone-ready.js", "src/company.js", "src/discovery.js", "src/pages.js",
+  // The credits pages' browser scripts: what a buyer reads after the page loads.
+  "assets/credits/account.js", "assets/credits/spend.js", "assets/js/credits.js", "assets/js/credits-thanks.js",
+  "src/credits-account-page.js", "src/credits-account.js",
 ]);
 // A typed purchase phrase about credits. Card reports ("Reports by card",
 // "a finished report by card") are a card product of their own and are not read.
@@ -23,6 +26,11 @@ const TYPED = [
   // where the credits pages and the start page lead with it.
   /<h[1-6]\b[^>]*>[^<]*\b(?:pay by card|one card)\b/i,
   /\bprepaid card credits\b/i,
+  // Where a refund goes, typed as a card ("the card that paid", "to your
+  // card"): a balance bought another way goes back to the payment method that paid.
+  /\bthen pay by card\b/i,
+  /\bthe card that paid\b/i,
+  /\brefund[^.`"\n]{0,60}\bto your card\b/i,
 ];
 /** The lines of `source` that type a credits purchase phrase (comments skipped). */
 export function typedCreditPayLines(source) {

@@ -430,7 +430,7 @@ ok((await cr.refundRequestsOwed()).includes(cf.keyId), "...and is listed owed fo
     ok(hits.length === 0, `${rel}: no typed "by card" credits phrase${hits.length ? ` (${hits.map((h) => `${h.line}: ${h.text}`).join(" | ")})` : ""}`);
   }
   // Controls: the rule reads the phrases this batch moved behind the switch, and passes the switch's own words and card reports.
-  for (const typed of ["which pays from prepaid credits bought by card after an email sign-in", "<li><strong>Credits by card.</strong>", "buy <a href=\"/credits\">card credits</a>", "No wallet? Pay by card: connect", "credits · pay by card, no wallet", "It can be paid **by card**, through a prepaid credits key", "## 1. Get a credits key (card, two minutes)"]) {
+  for (const typed of ["which pays from prepaid credits bought by card after an email sign-in", "<li><strong>Credits by card.</strong>", "buy <a href=\"/credits\">card credits</a>", "No wallet? Pay by card: connect", "credits · pay by card, no wallet", "It can be paid **by card**, through a prepaid credits key", "## 1. Get a credits key (card, two minutes)", 'lede.textContent = "Sign in with your email, then pay by card.";', 'h("p", { text: "The whole unspent balance goes back to the card that paid, with no fee." })', 'window.confirm("Refund the unspent balance to your card and close this balance?")']) {
     ok(typedCreditPayLines(typed).length === 1, `control: the rule reads a typed phrase ("${typed.slice(0, 50)}")`);
   }
   // The headings and sentences that typed the card where the switch decides.

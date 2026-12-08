@@ -6242,7 +6242,7 @@ if (_credits) {
     const said = {
       refunded: `The unspent balance was refunded to the payment method that bought this key ($${Number(r.refundedUsd || 0).toFixed(2)}); the key is disabled.`,
       nothing_to_refund: "This key holds no unspent balance; nothing was refunded.",
-      pending: `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the key is disabled, but the card refund has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand.`,
+      pending: `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the key is disabled, but the refund has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand.`,
       in_flight: "A call on this key is still running; send the request again when it ends. Nothing moved.",
       disputed: "The payment that bought this key is under a dispute, so the dispute settles what goes back to the card; no refund can be requested with the key while it is open.",
       unknown: "Unknown credits key.",
@@ -6251,11 +6251,13 @@ if (_credits) {
     res.status(REFUND_HTTP[r.status] || 500).json({ ...r, ...(said ? { message: said } : {}) });
   });
   // The balance page (/credits/account), served only while credits are on sale.
+  // The packs on sale now: the page's pack link and its signed-in buy list.
+  const creditsAccountPacks = () => (creditsSalesEnabled() ? Object.entries(sellablePacks()).map(([id, p]) => ({ id, usd: p.cents / 100 })) : []);
   if (_creditsAccount) mountCreditsAccount(app, {
     express, account: _creditsAccount, credits: _credits, baseUrl: BASE_URL, salesOn: creditsHoldersServed, buyOn: creditsSalesEnabled, clientIp,
-    page: { account: () => creditsAccountPage(BASE_URL), verify: (t) => creditsVerifyPage(BASE_URL, t), notice: (title, html) => creditsNoticePage(BASE_URL, title, html), noticeOff: (id, k) => creditsNoticeOffPage(BASE_URL, id, k) },
+    page: { account: () => creditsAccountPage(BASE_URL, { packs: creditsAccountPacks(), payPhrase: creditsPayPhrase() }), verify: (t) => creditsVerifyPage(BASE_URL, t), notice: (title, html) => creditsNoticePage(BASE_URL, title, html), noticeOff: (id, k) => creditsNoticeOffPage(BASE_URL, id, k) },
     writeLimiter: creditsRefundLimiter,
-    packs: () => (creditsSalesEnabled() ? Object.entries(sellablePacks()).map(([id, p]) => ({ id, usd: p.cents / 100 })) : []),
+    packs: creditsAccountPacks,
     capUsd: () => creditsBalanceMaxCents() / 100,
     callsLeftOf: (usd, used) => creditsCallsLeft(CATALOG, usd, used),
   });

@@ -189,6 +189,7 @@ const typeCode = (cookie, code, ip = "198.51.100.1") => req("/credits/account/si
   const L = pair(cookieNamed(v, ACCOUNT_COOKIE));
   const lj = await (await req("/credits/account/session.json", { headers: { cookie: L } })).json();
   ok(v.status === 303 && lj.continuePack === "credits-20", "signed in by the emailed link, the session names the chosen pack too");
+  ok(typeof lj.payPhrase === "string" && /^card/.test(lj.payPhrase), `the session names how credits are paid (${lj.payPhrase})`);
   const linkMail = c.mail.text.match(/https?:\/\/\S+verify\?t=\S+/)?.[0] || "";
   const claims = acct.readToken(decodeURIComponent(linkMail.split("t=")[1] || ""));
   ok(claims?.p === "credits-50", "the emailed link carries the chosen pack");
@@ -200,7 +201,32 @@ const typeCode = (cookie, code, ip = "198.51.100.1") => req("/credits/account/si
   // The page's script opens that checkout when the session names a pack.
   const js = readFileSync(new URL("../assets/credits/account.js", import.meta.url), "utf8");
   ok(/s\.continuePack/.test(js) && /post\("\/sign-in\/code"/.test(js) && /if \(chosenPack\) b\.pack = chosenPack/.test(js), "the page script sends the pack with the email, types the code and opens the chosen pack's checkout");
-  ok(js.includes('"Buy $" + pack[1] + " of credits."'), "and the sign-in page names the pack being bought");
+  // The sign-in page names the pack being bought, only for a pack on sale now
+  // (the list the server renders on the page), and how it is paid. The page
+  // script is run against the real page's attributes.
+  {
+    const vm = await import("node:vm");
+    const { creditsAccountPage } = await import("../src/credits-account-page.js");
+    const html = creditsAccountPage("https://x.test", { packs: [{ id: "credits-20", usd: 20 }, { id: "credits-50", usd: 50 }], payPhrase: "card or crypto (USDC)" });
+    const unesc = (v) => String(v).replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    const attr = (name) => unesc((html.match(new RegExp(`id="app"[^>]*\\b${name}="([^"]*)"`)) || [])[1] || "");
+    const runAs = async (search) => {
+      const h1 = { textContent: "Your credits balance." }, lede = { textContent: "Buy credits..." };
+      const app = { hasAttribute: (n) => n === "data-api", getAttribute: (n) => ({ "data-api": "/credits/account", "data-packs": attr("data-packs"), "data-pay": attr("data-pay") })[n] ?? null, appendChild() {}, set textContent(_v) {} };
+      const document = { getElementById: (id) => (id === "app" ? app : null), querySelector: (q) => (q === ".hero h1" ? h1 : q === ".hero .lede" ? lede : null), createElement: () => ({ setAttribute() {}, appendChild() {}, addEventListener() {} }), createTextNode: () => ({}) };
+      const ctx = { document, window: {}, location: { search }, URLSearchParams, fetch: async () => ({ status: 401, json: async () => ({}) }), console };
+      vm.runInNewContext(js, ctx);
+      await new Promise((r) => setTimeout(r, 20));
+      return { h1: h1.textContent, lede: lede.textContent };
+    };
+    const listed = await runAs("?pack=credits-20");
+    ok(listed.h1 === "Buy $20 of credits." && listed.lede === "Sign in with your email, then pay by card or crypto (USDC).", `a pack on sale names its price and the pay phrase the server rendered (${listed.h1} ${listed.lede})`);
+    for (const id of ["credits-999", "credits-3", "credits-100"]) {
+      const r = await runAs(`?pack=${id}`);
+      ok(r.h1 === "Your credits balance." && !/Buy \$/.test(r.h1), `a pack id not on sale (${id}) leaves the heading as it is (${r.h1})`);
+    }
+    ok(!/pay by card\b/.test(js) && !/card that paid/.test(js) && !/to your card/.test(js), "the balance page script never says card only");
+  }
 }
 
 // ---- (7) the thanks page reveal, when the webhook claims first ---------------------
