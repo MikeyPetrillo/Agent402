@@ -66,6 +66,7 @@ import { inflateSync, constants as zlibConstants } from "node:zlib";
 import { imageOutputOptions, imageOutputOptionProperties, IMAGE_FORMAT_MEDIA_TYPES, CONVERTED_JPEG_QUALITY, IMAGE_LISTING_OMITS } from "./image-output-options.js";
 import { sniffFormat } from "./image-ops.js";
 import { runImageOffThread, LARGE_JOB_TIMEOUT_MS } from "./image-pool.js";
+import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
 
 export const OPENROUTER_IMAGES_URL = "https://openrouter.ai/api/v1/images";
 export const OPENROUTER_VIDEOS_URL = "https://openrouter.ai/api/v1/videos";
@@ -152,8 +153,10 @@ export const IMAGE_TIERS = {
       { model: "black-forest-labs/flux.2-pro", provider: "black-forest-labs", params: {},
         listed: { unit: "megapixel" }, output: "jpeg", formatParams: FLUX2_PRO_FORMATS },
       // Replaced qwen-image-3 (66 s per image) 2026-10-17: a few seconds, and
-      // the same 1024x1024 JPEG the primary returns.
-      klein3Link({ aspect_ratio: "1:1" }),
+      // the same 1024x1024 JPEG the primary returns. When it serves, a rail
+      // that settles after the answer pays the fast tier's price, the price
+      // this model is sold at on its own (servedLinkPriceUsd).
+      { ...klein3Link({ aspect_ratio: "1:1" }), priceAsTier: "v1-images-fast" },
     ],
   },
   // Image edit: a prompt plus one to four reference images. One link; no other
@@ -201,6 +204,15 @@ export const IMAGE_TIERS = {
     ],
   },
 };
+/** The price a call on `tier` pays when `link` drew the picture, where the
+ *  payment rail can settle less than the list price: the price of the tier
+ *  the link's model is sold at on its own (`priceAsTier`), when that is below
+ *  this tier's. Null when the link serves at the tier's list price. The
+ *  margin table holds the link's bound to that price too. */
+export function servedLinkPriceUsd(tier, link) {
+  const own = link?.priceAsTier ? IMAGE_TIERS[link.priceAsTier]?.price : null;
+  return Number.isFinite(own) && Number.isFinite(tier?.price) && own < tier.price ? own : null;
+}
 /** The links a tier walks on this call: its chain, then each row-gated link
  *  whose bounds are in the table. */
 export function tierLinks(tier) {
@@ -447,7 +459,11 @@ export function cdnLinkTimeoutMs(req, defaultMs, startedLinks, now = Date.now())
 export function mediaMarginTable() {
   const rows = [];
   for (const [tier, t] of Object.entries(IMAGE_TIERS)) {
-    for (const link of tierLinks(t)) rows.push({ tier, price: t.price, model: link.model, worst: linkBounds(link)?.worstCaseUsd ?? null });
+    for (const link of tierLinks(t)) {
+      rows.push({ tier, price: t.price, model: link.model, worst: linkBounds(link)?.worstCaseUsd ?? null });
+      const served = servedLinkPriceUsd(t, link);
+      if (served != null) rows.push({ tier: `${tier} (served by ${link.model})`, price: served, model: link.model, worst: linkBounds(link)?.worstCaseUsd ?? null });
+    }
   }
   rows.push({ tier: "v1-videos", price: VIDEOS_PRICE, model: VIDEOS_MODEL, worst: videosWorstCaseUsd() });
   rows.push({ tier: "image-animate", price: ANIMATE_PRICE, model: ANIMATE_COST_KEY, worst: animateWorstCaseUsd() });
@@ -677,7 +693,8 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
         }
         try {
           const { capturePostHogGatewayUsage } = await import("../posthog.js");
-          capturePostHogGatewayUsage({ tier: tierSlug, model: link.model, priceUsd: tier.price, upstreamUsd, promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens, serviceTier: "default" });
+          const lowered = servedCharge(tier, link, req);
+          capturePostHogGatewayUsage({ tier: tierSlug, model: link.model, priceUsd: lowered?.lowered ? lowered.usd : tier.price, upstreamUsd, promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens, serviceTier: "default" });
         } catch { /* telemetry must never fail a served response */ }
       }
       served = { link, first, usage };
@@ -699,7 +716,8 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
   const { link, first, usage } = served;
   const shaped = format ? await pictureInFormat(first, format, req) : null;
   const picture = shaped ? shaped.picture : { b64_json: first.b64_json, ...(first.media_type ? { media_type: first.media_type } : {}) };
-  return {
+  const charge = servedCharge(tier, link, req);
+  const answer = {
     created: Math.floor(Date.now() / 1000),
     model: link.model,
     // The model that answered, and whether it is a later link than the
@@ -709,9 +727,35 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
     // Only when a format was asked for: whether the picture is in it, and,
     // when not, why (the model's own picture is served, media_type its type).
     ...(shaped ? { formatApplied: shaped.applied, ...(shaped.note ? { formatNote: shaped.note } : {}) } : {}),
+    // Only when the model that drew it is sold for less than this tier
+    // (servedLinkPriceUsd): what this call is charged, and why.
+    ...(charge ? { charge: charge.field } : {}),
     data: [picture],
     ...(usage ? { usage } : {}),
   };
+  // The lower price rides the answer to the route binder
+  // (src/actual-charge.js): an upto payment settles it and a prepaid-credits
+  // call is debited it, both after the answer. A fixed amount signed before
+  // the handler (x402 exact and the other fixed rails) is not changed.
+  return charge?.lowered ? setActualCharge(answer, charge.usd, req, { credits: true }) : answer;
+}
+
+const usdText = (usd) => `$${usd.toFixed(2)}`;
+/** What a call on `tier` that `link` served is charged, or null when the
+ *  link serves at the list price. `lowered`: the rail settles after the
+ *  answer (x402 upto, prepaid credits), so the call pays the served model's
+ *  price; otherwise the amount was fixed when the payment was signed. The
+ *  rail is read exactly as the route binder reads it (applyActualCharge). */
+export function servedCharge(tier, link, req) {
+  const usd = servedLinkPriceUsd(tier, link);
+  if (usd == null) return null;
+  const rail = req?.creditsSettled === true ? "credits" : chargesActualSpend(req) ? "upto" : "fixed";
+  const lowered = rail !== "fixed";
+  const first = tier.chain[0].model;
+  const note = lowered
+    ? `${link.model} drew this picture, so this ${rail === "credits" ? "prepaid credits call" : "x402 upto payment"} is charged ${usdText(usd)}, the price that model is sold at, not the ${usdText(tier.price)} list price.`
+    : `${link.model} drew this picture. A payment of a fixed amount (such as x402 exact) is signed before the model is chosen, so it pays the ${usdText(tier.price)} list price; an x402 upto payment or prepaid credits pay ${usdText(usd)} when this model serves. Send failover:false to serve only ${first}.`;
+  return { usd, lowered, field: { listPriceUsd: tier.price, servedPriceUsd: usd, basis: lowered ? "served-model-price" : "list-price", ...(lowered ? { chargedUsd: usd } : {}), note } };
 }
 
 // The most a conversion waits for its place and its run before the model's
@@ -1297,7 +1341,7 @@ export const IMAGES_FAST_TOOLS = [
     category: "llm",
     price: "$0.050",
     description:
-      "Higher-fidelity text-to-image over x402 - OpenAI images wire (prompt in, inline base64 out) at $0.05 per picture. Served by FLUX.2 Pro (about 9 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein as the failover. The answer names the model that served it in servedBy and sets failover to true when a failover link drew it. Send failover:false to serve only FLUX.2 Pro (the call fails when it cannot answer, so a series keeps one style), and format png for a PNG (FLUX.2 Pro makes it itself; the failover's JPEG is converted on our side at the same size). n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/pro.",
+      `Higher-fidelity text-to-image over x402 - OpenAI images wire (prompt in, inline base64 out) at $0.05 per picture. Served by FLUX.2 Pro (about 9 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein as the failover. The answer names the model that served it in servedBy and sets failover to true when a failover link drew it. When FLUX 3 Image Klein draws it, an x402 upto payment or prepaid credits pay ${usdText(IMAGE_TIERS["v1-images-fast"].price)}, its own price; a fixed amount signed before the model is chosen (x402 exact) stays at the list price, and the answer's charge field says which. Send failover:false to serve only FLUX.2 Pro (the call fails when it cannot answer, so a series keeps one style), and format png for a PNG (FLUX.2 Pro makes it itself; the failover's JPEG is converted on our side at the same size). n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/pro.`,
     tags: ["image-generation", "images", "text-to-image", "generate", "generate-image", "create-image", "picture", "flux", "pro", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",

@@ -336,6 +336,17 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   (WebP). Neither changes a default call's upstream body, the size or the price. The 402 listing leaves both out
   (`listingOmitsInputs`, `withoutListingOmittedInputs` in src/payments.js: no room beside the prompt's bounds); every other
   surface lists them. No size option: a larger output has no cost row or price. Suite: `scripts/test-images-fast-kit.js`.
+- **Failover price** (`servedLinkPriceUsd`, `servedCharge` in `src/tools/llm-images-fast-kit.js`): a link with
+  `priceAsTier` (the pro tier's FLUX 3 Image Klein, sold on its own at the fast tier's price) serves at that tier's
+  price when it is below the list price, and the margin table holds its bound to that price too. What the buyer pays
+  depends on when the rail fixes the amount. x402 `upto` and prepaid credits settle after the answer: the handler
+  names the lower price with `setActualCharge(answer, usd, req, { credits: true })` (`src/actual-charge.js`), the
+  upto settlement override and the credits final-200 debit (`X-Charged-Usd`, read by `meteredUsdOf`) take it, once.
+  x402 `exact` and the other fixed rails signed the list price before the handler ran, and settle-first settles it
+  before the walk: nothing is lowered and no refund is booked (a refund row per failover would be a new owed class
+  repaid on chain for a few cents); the answer's `charge` field says so and names `failover: false`. The answer carries
+  `charge` only on a lowered-price link (`listPriceUsd`, `servedPriceUsd`, `basis`, `chargedUsd` when lowered, `note`),
+  read from the same rail test the binder applies; a step of another answer (no paying request) names no lower charge.
 - **Live speech list** (`src/speech-live-voices.js`): the upstream's speech model list, read hourly in production
   (`speechListWanted`; `OPENROUTER_SPEECH_MODELS_URL` is a test stub), bounded in bytes, entries and voices. A fresh
   read (under 6 hours old) lets `/v1/audio/speech` and the `/api/tts` backups leave out a link whose model or voice it
