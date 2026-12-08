@@ -82,6 +82,8 @@ const BODIES = {
   "image-describe": ["example", { question: "x", imageUrls: ["https://a.example/1.png", "https://a.example/2.png"] }],
   // site-crawl-large: maxPages times the page price; the example is the floor.
   "site-crawl-large": ["example", { url: "https://a.example", maxPages: 250 }, { url: "https://a.example", maxPages: 500 }],
+  // skill-room-types: one page is the floor; a urls body has no exact accept (upto only).
+  "skill-room-types": ["example"],
   "tts": [{ text: "" }, { text: "a" }, "example"],
   "tts-hd": [{ text: "" }, { text: "a" }, "example"],
   "dub": ["example", { tier: "hd" }],

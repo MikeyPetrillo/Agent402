@@ -436,6 +436,49 @@ function sharedFor(row, image, { rows, others, images }) {
 const runHtml = new WeakMap();
 export function rememberPageHtml(args, html) { if (args && typeof args === "object" && typeof html === "string") runHtml.set(args, html); return html; }
 
+// --- What the page keeps behind its own controls (render's expand) --------------------
+// render's expand: true appends each panel a click revealed under "## Revealed
+// content", one "### <control label>" each (src/tools/render-expand.js
+// withExpanded). Read back here as { label, text }.
+const REVEALED_HEAD = "\n## Revealed content\n";
+export const REVEALED_PANELS_MAX = 60;
+export function revealedPanels(markdown) {
+  const m = typeof markdown === "string" ? markdown : "";
+  const at = m.lastIndexOf(REVEALED_HEAD);
+  if (at < 0) return [];
+  const out = [];
+  for (const part of m.slice(at + REVEALED_HEAD.length).split(/^### /m)) {
+    const nl = part.indexOf("\n");
+    const label = (nl < 0 ? part : part.slice(0, nl)).trim().slice(0, 160);
+    const text = (nl < 0 ? "" : part.slice(nl + 1)).trim().slice(0, 20_000);
+    if (label && text) out.push({ label, text });
+    if (out.length >= REVEALED_PANELS_MAX) break;
+  }
+  return out;
+}
+/** Fill what a row's visible text left not listed from the panels revealed for
+ *  it: one room type on the page takes every panel; with several, a panel is a
+ *  row's when its label or its opening names that row. A filled feature is
+ *  listed text (the page's own words) and names the control it was behind. */
+export function fillFromPanels(rows, panels) {
+  let filled = 0;
+  for (const p of panels) {
+    const label = p.label.toLowerCase(), head = p.text.slice(0, 300).toLowerCase();
+    const targets = rows.length === 1 ? rows : rows.filter((r) => { const n = String(r.name || "").toLowerCase(); return n.length >= 3 && (label.includes(n) || head.includes(n)); });
+    for (const row of targets) {
+      const got = rowOf(row.name, p.text, row.sourcePage, "");
+      for (const f of FEATURES) {
+        if (row.features?.[f]?.evidence !== "not_listed" || got.features[f]?.evidence !== "listed") continue;
+        row.features[f] = { ...got.features[f], revealedBy: p.label.slice(0, 80) };
+        if (Object.hasOwn(got, f)) row[f] = got[f];
+        filled++;
+      }
+      for (const f of ROW_FIELDS) if (row[f] === NOT_LISTED && got[f] !== NOT_LISTED) { row[f] = got[f]; filled++; }
+    }
+  }
+  return filled;
+}
+
 const photoValue = (answer) => (/^yes\b/i.test(String(answer || "")) ? "yes" : /^no\b/i.test(String(answer || "")) ? "no" : null);
 /** The yes or no features a photo question asks about. */
 export const questionFeatures = (q) => YES_NO_FEATURES.filter((f) => YES_NO[f].test(String(q || "").slice(0, 500)));
@@ -447,7 +490,11 @@ export function roomTypesAnswer(args, prior) {
   const page = prior["page-images"];
   if (!page) return { rows: [], untrustedContent: true };
   const { rows, matched, others } = roomRows({ text: page.text, title: page.title, sourcePage: page.finalUrl || page.url });
-  const pageStatements = statementsOf(page.text).slice(0, 3_000);
+  // The same page with its closed sections and dialogs opened (the render step).
+  const shown = prior.render;
+  const panels = shown && typeof shown.markdown === "string" ? revealedPanels(shown.markdown) : [];
+  const filled = panels.length ? fillFromPanels(rows, panels) : 0;
+  const pageStatements = statementsOf([page.text, ...panels.map((p) => p.text)].join("\n")).slice(0, 3_000);
   const terms = {
     resortFee: resortFeeOf(pageStatements),
     parking: parkingOf(pageStatements),
@@ -489,6 +536,7 @@ export function roomTypesAnswer(args, prior) {
     ...(structured ? { structuredRooms: structured.rooms, structuredRoomsPartial: structured.partial } : {}),
     ...(args?.question ? { question: String(args.question).slice(0, 500), photosAsked: asked ? asked.results.length : 0 } : {}),
     notReached: page.notReached,
+    ...(shown ? { revealed: { panels: panels.length, featuresFilled: filled, ...(shown.expanded ? { clicks: shown.expanded.clicks ?? 0 } : {}) } } : {}),
     untrustedContent: true,
   };
 }

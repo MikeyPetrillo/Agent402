@@ -52,6 +52,9 @@ const ASYNC_CAPABLE = Object.freeze({
   "route-execute": null, "route-execute-plus": null, "route-execute-mid": null, "route-execute-max": null, "route-execute-pro": null,
   "seller-payability": 55,
   "v1-images-fast": null, "v1-images-pro": null,
+  // room-types' multi-page call (`urls`, src/tools/room-types-multi.js) runs as
+  // a job; a one-page call still answers on its connection.
+  "skill-room-types": 270,
   // v1-images-edit is not here: it takes a multipart upload, and a job replays
   // a JSON body.
 });

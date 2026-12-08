@@ -66,6 +66,8 @@ const OWN = {
   "html-frames": { body: { html: "<p>x</p>", times: [0] }, basis: { renders: 1 } },
   "image-describe": { body: { question: TEXT, imageUrls: ["https://a.example/1.png", "https://a.example/2.png"] }, basis: { images: 2 } },
   "site-crawl-large": { body: { url: "https://a.example", maxPages: 37 }, basis: { pages: 37 } },
+  // room-types: a one-page body (a urls body is offered upto only, src/tools/room-types-multi.js).
+  "skill-room-types": { body: { url: "https://a.example/rooms/", question: TEXT }, basis: { pages: 1 } },
   "v1-chat-metered": { body: { messages: [{ role: "user", content: TEXT }], max_tokens: 7 }, basis: { maxOutputTokens: 7 } },
   "v1-chat-metered-messages": { body: { messages: [{ role: "user", content: TEXT }], max_tokens: 7 }, basis: { maxOutputTokens: 7 } },
   "v1-chat-metered-responses": { body: { input: TEXT, max_output_tokens: 16 }, basis: { maxOutputTokens: 16 } },

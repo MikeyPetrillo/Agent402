@@ -17,7 +17,7 @@ import { erc8004AgentId, ERC8004_IDENTITY_REGISTRY } from "./tools/a2a-card.js";
 import { toolList, CATEGORIES } from "./pages.js";
 import { isComputePayable, POW_DIFFICULTY } from "./pow.js";
 import { guideSlugs } from "./guides.js";
-import { skillSlugs, SKILL_PACKS, PACK_PRICES, PACK_PRICE_RANGE, skillPackOfToolSlug } from "./skills.js";
+import { skillSlugs, SKILL_PACKS, PACK_PRICES, PACK_PRICE_RANGE, skillPackOfToolSlug, packPriceUnit } from "./skills.js";
 import { tierBaseOf } from "./tier-canonical.js";
 import { BLOG_POSTS } from "./blog.js";
 import { integrationSlugs } from "./integration-pages.js";
@@ -669,7 +669,7 @@ function llmsFullBody(baseUrl, catalog) {
   const packItems = SKILL_PACKS
     .map((p) => {
       const price = PACK_PRICES[p.slug] ?? 0.05;
-      return `- [${p.title}](${baseUrl}/skills/${p.slug}): ${p.tagline} (\`${p.slug}\`, ${p.toolSlugs.length} tools in one call: \`POST ${baseUrl}/api/skill/${p.slug}\`, $${fmtExecTierUsd(price)}, one x402 payment)`;
+      return `- [${p.title}](${baseUrl}/skills/${p.slug}): ${p.tagline} (\`${p.slug}\`, ${p.toolSlugs.length} tools in one call: \`POST ${baseUrl}/api/skill/${p.slug}\`, $${fmtExecTierUsd(price)}${p.priceUnit ? ` ${packPriceUnit(p)}` : ""}, one x402 payment)`;
     })
     .join("\n");
 

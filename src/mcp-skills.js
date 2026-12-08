@@ -78,7 +78,9 @@ function skillBody(pack, { freeSlugs, priceOf, toolOf }) {
       "",
       freeSlugs.has(bundled)
         ? `Free on this connector with proof-of-work (no wallet, no payment, rate-limited): one call ${runs}. With a wallet, the same call is ${bundledPrice} in USDC. A step that fails is reported in that answer without losing the others.`
-        : `One payment of ${bundledPrice} ${runs}. A step that fails is reported in that answer without losing the others.`,
+        : pack.priceUnit
+          ? `One payment of ${bundledPrice} per ${pack.priceUnit} ${runs}. A step that fails is reported in that answer without losing the others.`
+          : `One payment of ${bundledPrice} ${runs}. A step that fails is reported in that answer without losing the others.`,
       "",
     );
   }

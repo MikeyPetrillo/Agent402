@@ -167,5 +167,17 @@ const IMG = "https://media.coralcrest.example/rooms/";
   ok(performance.now() - t0 < 500, `hostile text is read in bounded time (${Math.round(performance.now() - t0)} ms)`);
 }
 
+// --- render's expand: what the page keeps behind its controls fills what its visible text leaves not listed ---
+{
+  const page = { url: "u", finalUrl: "https://rooms.harborinn.example/rooms/", title: "Rooms", text: "### King Studio with Whirlpool\nOne king bed.\n### Two Queen Room\nTwo queen beds.", images: [], notReached: [] };
+  const md = "# Rooms\n\n## Revealed content\n\n### View more King Studio with Whirlpool\n\nSleeps 3. Private balcony. Microwave and mini refrigerator.\n\n### Hotel information\n\nSelf-parking: $18 per day. Valet parking: $28 per day. There is no resort fee.\n";
+  const shown = roomTypesAnswer({}, { "page-images": { ...page }, render: { markdown: md, expanded: { clicks: 2 } } });
+  const hidden = roomTypesAnswer({}, { "page-images": { ...page } });
+  const king = shown.rows.find((r) => /King Studio/.test(r.name)), queen = shown.rows.find((r) => /Two Queen/.test(r.name));
+  ok(king.balcony === "yes" && king.features.balcony.evidence === "listed" && /King Studio/.test(king.features.balcony.revealedBy) && king.sleeps === 3 && king.microwave === "yes", `a room dialog's text fills the row it names, as listed words with the control they were behind (${JSON.stringify(king.features.balcony)})`);
+  ok(queen.balcony === NOT_LISTED && queen.sleeps === NOT_LISTED, "a panel naming one room type fills no other row");
+  ok(shown.resortFee.state === "none" && shown.parking.state === "amount" && shown.revealed?.panels === 2 && shown.revealed.featuresFilled > 0, `the hotel information panel answers the resort fee and parking (${JSON.stringify(shown.resortFee)}, ${JSON.stringify(shown.parking)})`);
+  ok(hidden.rows.find((r) => /King Studio/.test(r.name)).balcony === NOT_LISTED && hidden.resortFee.state === "not_posted" && !("revealed" in hidden), "control: without the render step the same page reads not listed and not_posted");
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

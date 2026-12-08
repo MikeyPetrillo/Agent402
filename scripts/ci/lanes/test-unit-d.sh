@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (279 scripts, one process each)
+# @step 1: Offline suites (280 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -249,6 +249,8 @@ t node scripts/test-summarize-kit.js
 t node scripts/test-image-describe.js
 # Room-types rows as typed fields (hand-written page fixtures, every pack step stubbed): numbers for sleeps and bedrooms, yes, no or not listed per feature with its evidence, shared photos flagged, fees and rate options as posted (offline)
 t node scripts/test-room-rows.js
+# Room-types over several room pages of one site (urls, every pack step stubbed): one site per call, quoted per page, upto and credits charged for pages read, exact owes the pages not read on the settlement, nothing settles when no page is read, photos shared across pages named, a one-page call unchanged, run as a job (offline)
+t node scripts/test-room-types-multi.js
 # Second opinion (several models, one combined answer, on a stubbed upstream): a failed or unserved model left out, fewer than two replies a 502, replies as quoted text (offline)
 t node scripts/test-second-opinion.js
 # Stellar late-settle confirmation (a confirmed transfer overrides the facilitator; a payment to anyone else never does — offline)

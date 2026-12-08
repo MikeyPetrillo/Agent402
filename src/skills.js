@@ -89,7 +89,7 @@ export const PACK_PRICE_TABLE = {
   "brand-protection": 0.013, // 4 tools, parts $0.014
   "competitor-scan": 0.006, // 4 tools, parts $0.006
   "page-audit": 0.007, // 5 tools, parts $0.007
-  "room-types": 0.064, // 3 tools, parts $0.071
+  "room-types": 0.067, // per room page read, 4 tools, parts $0.074
   "article-digest": 0.089, // 3 tools, parts $0.098
   "pdf-pipeline": 0.007, // 3 tools, parts $0.007
   "url-inspector": 0.003, // 3 tools, parts $0.003
@@ -135,6 +135,8 @@ export const PACK_PRICES_WITHOUT_STOCK = {
 // (STOCK_SERVED_PACK_SLUGS, below) is back at its full price
 // (src/tools/stock-provider.js).
 export const PACK_PRICES = { ...PACK_PRICE_TABLE, ...PACK_PRICES_WITHOUT_STOCK };
+/** What a pack's price buys: "per call", or "per <unit>" for a pack sold per unit (priceUnit). */
+export const packPriceUnit = (pack) => (pack && typeof pack.priceUnit === "string" && pack.priceUnit ? `per ${pack.priceUnit}` : "per call");
 const fmtPackUsd = (n) => n.toFixed(3).replace(/0+$/, "").replace(/\.$/, ""); // whole milli-dollars, never rounded away
 
 
@@ -2079,11 +2081,15 @@ const SKILL_PACKS_ALL = [
     toolSlugs: [
       "page-images",
       "html-meta",
+      "render",
       "image-describe",
     ],
     // The photo question is asked of up to PHOTOS_MAX pictures, each one
     // image-describe answer at its per-picture price (scripts/pack-prices.js).
     toolUnits: { "image-describe": PHOTOS_MAX },
+    // Sold per room page read: one page is one call at this price, and a
+    // `urls` call (src/tools/room-types-multi.js) is charged it for each page it reads.
+    priceUnit: "room page read",
     answerExample: {
       rows: [{
         name: "Garden Studio", sleeps: 2, bedrooms: 0, beds: "One queen bed.", bathrooms: "not listed", size: "not listed",
@@ -2123,6 +2129,7 @@ const SKILL_PACKS_ALL = [
       "Read one row per room type from the text: sleeps and bedrooms as numbers, the size as { min, max } square feet, each appliance, balcony, whirlpool and view as a value from a fixed set with the page's words in features, \"not listed\" where it states nothing.",
       "Read the resort fee and parking (none, amount or not_posted; self and valet apart), the booking box's rate options and any discount posted with an amount.",
       "Call html-meta on the page's HTML and list the room types its schema.org data publishes (occupancy, beds, size, amenities), as stated.",
+      "Call render with expand: true to open the page's closed sections, tabs, \"View more\" buttons and room dialogs; what they reveal fills a feature or a term the visible text does not state.",
       "When a question is given, call image-describe with it on up to 6 of the page's photos; the answer is yes, no, can't tell or a short phrase, per photo, and a photo used for another room type is flagged photoShared.",
     ],
     claudePrompt:
@@ -3285,7 +3292,7 @@ export function skillPackPage(baseUrl, slug, catalog, { mpp = mppOffered() } = {
   const members = [...new Set(pack.toolSlugs)].map((s) => ix.get(s)).filter(Boolean);
   const partsUsd = members.reduce((a, t) => a + usd(t.price), 0);
   const priceNote = packTool && members.length
-    ? `Bought one at a time, these ${members.length} tools cost $${fmtPackUsd(Math.round(partsUsd * 1000) / 1000)} together; the pack is that sum less a 10% bundle discount, rounded up to the $0.001 settlement floor, which is ${e(packTool.price)}.`
+    ? `Bought one at a time, these ${members.length} tools cost $${fmtPackUsd(Math.round(partsUsd * 1000) / 1000)} together; the pack is that sum less a 10% bundle discount, rounded up to the $0.001 settlement floor, which is ${e(packTool.price)}${pack.priceUnit ? ` ${e(packPriceUnit(pack))}` : ""}.`
     : "";
 
   const cell = (s) => `<td style="border:1px solid var(--hairline);padding:10px 12px;vertical-align:top;">${s}</td>`;
@@ -3322,7 +3329,7 @@ ${packTool ? `
 <div class="sk-buy">
   <div class="sk-buy-head">
     <span class="sk-buy-price">${e(packTool.price)}</span>
-    <span class="sk-buy-unit">per call &middot; one payment for the whole workflow</span>
+    <span class="sk-buy-unit">${e(packPriceUnit(pack))} &middot; one payment for the whole workflow</span>
   </div>
   <div class="sk-buy-route">${e(packTool.route)}</div>
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);margin:8px 0 0;"><a href="/tools/skill-${e(pack.slug)}" style="color:var(--muted);">Sample output + API docs &rarr;</a></div>
@@ -3633,6 +3640,7 @@ export function rankSkillPacks(query, { k = 2, baseUrl = "", minScore = 4, toolP
       route: `/api/skill/${p.slug}`,
       callUrl: baseUrl ? `${baseUrl}/api/skill/${p.slug}` : `/api/skill/${p.slug}`,
       price: priceLabel,
+      ...(p.priceUnit ? { priceUnit: packPriceUnit(p) } : {}),
       // Name the trade-off rather than just the headline: the bundle is one
       // payment, one round trip and partial-success handling, but for almost
       // every pack the same tools cost less bought individually. Stating both

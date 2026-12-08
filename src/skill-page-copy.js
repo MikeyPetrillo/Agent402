@@ -16,6 +16,7 @@ export const PACK_PAGE_COPY = {
       "Write one row per room type, each feature a value with its evidence, naming its source page.",
       "Read the resort fee, parking, rate options and posted discounts from the page.",
       "List the room types the page's own structured data publishes, with html-meta.",
+      "Open its closed sections, tabs and room dialogs with render's expand option.",
       "Ask up to 6 of the photos your question with image-describe (model-backed).",
     ],
   },

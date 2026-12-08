@@ -33,6 +33,7 @@ import { packAttributions, withAttributions } from "../data-attribution.js";
 import { safeFetch } from "./fetch-guard.js";
 import { photosFor, photoQuestion, rememberPageHtml, roomTypesAnswer } from "./room-rows.js";
 import { politeTurnFor } from "./polite-hosts.js";
+import { roomTypesMultiFields, MULTI } from "./room-types-multi.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { capturePostHogPackStep } from "../posthog.js";
 import { callerInputError } from "../caller-input-errors.js";
@@ -1494,6 +1495,15 @@ export const PACK_STEPS = {
           if (a.polite === true || a.polite === "true") await politeTurnFor(a.url);
           return { html: rememberPageHtml(a, await fetchPageHtml(a.url)) };
         } },
+      // The same page in the browser with its closed sections, tabs, "View
+      // more" buttons and room dialogs opened (render's expand: true): what
+      // they reveal fills a row's features and the page's terms that the
+      // visible text does not state. Not required: without it the rows are
+      // read from the visible text alone.
+      { slug: "render", mapInput: async (a) => {
+          if (a.polite === true || a.polite === "true") await politeTurnFor(a.url);
+          return { url: a.url, expand: true };
+        } },
       { slug: "image-describe", when: (a) => !!String(a.question ?? "").trim(), skipReason: "no question was asked of the photos",
         mapInput: (a, p) => {
           const imageUrls = photosFor(p["page-images"]?.images).map((i) => i.url);
@@ -2331,6 +2341,8 @@ async function runPack(packSlug, args, ctx) {
         ...(Number.isInteger(err?.upstreamStatus) ? { upstreamStatus: err.upstreamStatus } : {}),
         // The page a step read: blocked, rate_limited, server_error... (src/page-status.js).
         ...(typeof err?.pageStatus === "string" ? { pageStatus: err.pageStatus } : {}),
+        // A page its robots.txt closes to us (src/tools/robots-gate.js).
+        ...(err?.robotsDisallowed === true ? { robotsDisallowed: true } : {}),
         // Its input was mapped from the output of earlier steps that had
         // failed (`after`). `blocked`: the input could not be built, so the
         // step's handler was never called. `starved`: the handler was called
@@ -2434,7 +2446,7 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {}, onStepError =
   // sources its tools serve (src/data-attribution.js).
   const toolBySlug = new Map(Object.values(getCatalog() || {}).map((t) => [t?.slug, t]));
 
-  return SKILL_PACKS.map((pack) => {
+  return SKILL_PACKS.map((pack) => withPackExtras(pack, (() => {
     const slug = pack.slug;
     const price = PACK_PRICES[slug] ?? 0.05;
     const route = `POST /api/skill/${slug}`;
@@ -2509,7 +2521,42 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {}, onStepError =
           onStepError: typeof onStepError === "function" ? (fact) => onStepError(req, fact) : null,
         })),
     };
+  })(), { getCatalog, inlineHandlers, packIndex, onStepError }));
+}
+
+// A pack whose definition takes more than the shared shape: room-types reads
+// several room pages of one site in one call, priced per page
+// (src/tools/room-types-multi.js). A body without `urls` reaches the pack's
+// own handler unchanged.
+function withPackExtras(pack, def, { getCatalog, inlineHandlers, packIndex, onStepError }) {
+  if (pack.slug !== "room-types") return def;
+  const fields = roomTypesMultiFields({
+    perPageUsd: PACK_PRICES[pack.slug] ?? 0.05,
+    single: def.handler,
+    // One page of the run: the pack's own steps, inside the paying caller's key.
+    runOne: (args, req) => runAsCallerOf(req, () => runPack(pack.slug, args, {
+      catalog: getCatalog(), inlineHandlers, packIndex,
+      onStepError: typeof onStepError === "function" ? (fact) => onStepError(req, fact) : null,
+    })),
   });
+  const { multiPageNote, ...rest } = fields;
+  return {
+    ...def,
+    ...rest,
+    // The published example (one page) is the call the "from" price quotes.
+    fromInput: def.discovery.input,
+    description: `${def.description} ${multiPageNote}`,
+    discovery: {
+      ...def.discovery,
+      inputSchema: {
+        ...def.discovery.inputSchema,
+        properties: {
+          ...def.discovery.inputSchema.properties,
+          urls: { type: "array", items: { type: "string" }, minItems: 1, maxItems: MULTI.MAX_PAGES, description: `Several room pages of one site in place of "url" (1 to ${MULTI.MAX_PAGES}, one registrable domain), sent with Prefer: respond-async; quoted per room page` },
+        },
+      },
+    },
+  };
 }
 
 // Catalog slugs ("skill-<pack>") of the packs that run at least one

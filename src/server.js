@@ -256,6 +256,9 @@ function meteredTwinDefOf(slug) {
 const CARD_FEE_RATE = 0.029, CARD_FEE_FIXED_USD = 0.30;
 function cardPriceUsd(def, req) {
   if (def?.cardOffer === false) return 0;
+  // A route whose card offer is its list price (cardListPrice: room-types,
+  // whose per-page call is refused on a card) is priced as a flat route.
+  if (def?.cardListPrice === true) return Number(String(def?.price ?? "").replace(/[^0-9.]/g, "")) || 0;
   const q = quotedPriceUsd(def, req);
   if (typeof def?.quote !== "function" || !(q > 0)) return q;
   return Math.ceil(((q + CARD_FEE_FIXED_USD) / (1 - CARD_FEE_RATE)) * 100) / 100;
@@ -734,6 +737,7 @@ import { createX402PayerScreen, x402PayerScreenView } from "./x402-payer-screen.
 import { settleComplianceView } from "./settle-compliance.js";
 import { isPaymentScheme, sanctionedRegionsMiddleware, sanctionedRegionsView, sanctionsReportWord, geoBlockProvenance, warnGeoBlockProvenance } from "./sanctioned-regions.js";
 import { applyActualCharge } from "./actual-charge.js";
+import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from "@x402/core/http";
 import { startLedgerRetention, ledgerRetentionStatus } from "./ledger-retention.js";
 import { recordSanctionsEvent, recordSanctionsAggregate, flushSanctionsEvents, startSanctionsJournalReplay, sanctionsReportStatus, sanctionsEventsOperatorView, markSanctionsEventsFiled, refreshSanctionsEvents } from "./sanctions-events.js";
 import { relayPayerScreenView } from "./payer-screen-rails.js";
@@ -10544,6 +10548,60 @@ const regionGate = (skip) => providerRegionGate({
   record: (req, slug, status, message) => recordPrePaymentRefusal(req, slug, status, message),
 });
 app.use(regionGate((req) => isPaymentScheme(req.headers.authorization) || Boolean(lightningProofOf(req)) || (req.method !== "POST" && carriesPaymentAttempt(req))));
+// A route that takes only some payments for some bodies (paymentRefusal on its
+// def: room-types' multi-page call, src/tools/room-types-multi.js, takes x402
+// upto and credits only). Before the async front and every payment gate, so a
+// payment it does not take is never verified, held, claimed or settled: its
+// headers are dropped unread and the request goes on as an unpaid one, whose
+// 402 offers the route's upto accepts only, with the route's error and hint.
+app.use((req, res, next) => {
+  if (req.method !== "POST") return next();
+  const def = CATALOG[`POST ${req.path}`];
+  if (!def || typeof def.paymentRefusal !== "function") return next();
+  let refusal = null;
+  try { refusal = def.paymentRefusal(req, handlerInputOf(req, def)); } catch { refusal = null; }
+  if (!refusal) return next();
+  answerUptoOnly(req, res, def, refusal);
+  next();
+});
+/** Drop this request's payment headers and make its 402 offer upto only. */
+function answerUptoOnly(req, res, def, { refused }) {
+  for (const h of ["payment-signature", "x-payment", "payment-identifier"]) delete req.headers[h];
+  if (/^\s*Payment\s/i.test(String(req.headers.authorization || ""))) delete req.headers.authorization;
+  req.__paymentRefusal = { refused: refused === true, error: def.paymentRefusalError || "payment_not_accepted" };
+  const setHeader = res.setHeader.bind(res);
+  res.setHeader = (name, value) => {
+    const n = String(name).toLowerCase();
+    if (res.statusCode === 402 && n === "payment-required") {
+      try {
+        const offer = decodePaymentRequiredHeader(String(value));
+        const accepts = (Array.isArray(offer?.accepts) ? offer.accepts : []).filter((a) => String(a?.scheme || "").toLowerCase() === "upto");
+        return setHeader(name, encodePaymentRequiredHeader({ ...offer, error: req.__paymentRefusal.error, accepts }));
+      } catch { return setHeader(name, value); }
+    }
+    // MPP challenges name payments that are final before the run: none is offered.
+    if (res.statusCode === 402 && n === "www-authenticate") {
+      const keep = (Array.isArray(value) ? value : [value]).map(String).filter((v) => !/^\s*Payment\s/i.test(v));
+      return keep.length ? setHeader(name, keep) : res;
+    }
+    return setHeader(name, value);
+  };
+  // The 402's JSON body names the error and the hint, however it is written
+  // (a later layer may build it and end the response itself).
+  const end = res.end.bind(res);
+  res.end = (chunk, ...rest) => {
+    if (res.statusCode === 402 && chunk != null && /json/i.test(String(res.getHeader("content-type") || ""))) {
+      try {
+        const body = JSON.parse(Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk));
+        const out = JSON.stringify({ ...(body && typeof body === "object" && !Array.isArray(body) ? body : {}), error: req.__paymentRefusal.error, hint: def.paymentRefusalHint || "", tool: def.slug, charged: false, paymentRefused: req.__paymentRefusal.refused });
+        if (!res.headersSent && res.getHeader("content-length") != null) res.setHeader("content-length", Buffer.byteLength(out));
+        const encoding = typeof rest[0] === "string" ? rest.shift() : undefined;
+        return end(out, ...(encoding ? ["utf8"] : []), ...rest);
+      } catch { /* not JSON: sent as built */ }
+    }
+    return end(chunk, ...rest);
+  };
+}
 // Through the CDN proxy, a paid call to a route that can outlast the proxy's
 // wait runs as a job when the client follows a 202 on its own, and is
 // refused before any gate otherwise (src/cdn-sync-window.js).
@@ -13018,6 +13076,10 @@ setSettleFirstRouteReader((req) => SETTLE_FIRST_COUNTED_SLUGS.has(CATALOG[`${req
  */
 async function settleFirstPlanFor(req, res, def) {
   if (FREE_MODE || !def || !SETTLE_FIRST_SLUGS.has(def.slug) || !ownTrue(req, "__a402Dispatched")) return null;
+  // A body the route never settles first (settleFirstApplies: room-types'
+  // multi-page call takes upto and credits only, so option A's exact request
+  // would ask for a payment the route refuses).
+  if (typeof def.settleFirstApplies === "function") { let applies = true; try { applies = def.settleFirstApplies(handlerInputOf(req, def)) !== false; } catch { applies = true; } if (!applies) return null; }
   if (settledFirstResendOf(req)) return null;
   if (allowanceOf(req)?.state === "claimed" || allowanceServed(req)) return null;
   const kind = settleFirstPaymentKindOf(req);
