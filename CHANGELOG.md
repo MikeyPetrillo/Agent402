@@ -37,6 +37,21 @@ Gateway:
   `formatNote`.
 - `v1-images-edit` publishes `images` as an accepted name for `image`; when
   both are sent, `image` is read and `images` is named in `ignoredParams`.
+- When the `v1-images-pro` failover model draws the picture, an x402 `upto`
+  payment or prepaid credits are charged the fast tier's price, and the
+  answer's `charge` field says what was charged; an x402 `exact` payment,
+  signed before the model is chosen, pays the list price.
+- Every image route takes `upscale` 2, 3 or 4, which resamples the picture on
+  our side, up to 4096 pixels on the long side, at the same price; it adds
+  pixels, not detail.
+- `v1-images-edit-pro` (`POST /v1/pro/images/edits`, model-backed) edits from
+  up to four reference images at a higher fidelity and a 2K setting, on one
+  model with no failover.
+
+Skill packs:
+- `character-sheet` draws a character reference sheet, then the first page
+  from it, and returns the request for each later page; a sheet that fails
+  charges nothing.
 
 Surfaces:
 - `/api/find`, `/.well-known/search` and the hosted connector's
@@ -50,6 +65,9 @@ Surfaces:
 - The discovery endpoints give each caller a share of compute that refills
   steadily and allows a short burst, so a quiet caller is answered at once
   and a busy one waits at most one window.
+- A host or address that matches no indexed seller is answered like any other
+  query, with the miss recorded and `routeAcross` when an outside seller
+  serves it.
 
 Index:
 - A route the seller's own manifest takes back leaves the index and the
@@ -59,6 +77,8 @@ Payments:
 - A call paid before it ran that then fails can be retried free with the same
   payment, or is recorded as owed and refunded; every copy of that sentence
   says so.
+- A credits call on the hosted connector that is cut off after its answer
+  started is recorded as owed.
 
 Site:
 - The home headline and every copy of the lead read "Your AI can read about
@@ -75,6 +95,12 @@ Packages:
   or `AGENT402_INPUT_DIRS`) and sends it inline, refused before any payment
   when the file or the request body would pass its limit; its output schemas
   carry the `seller` field, and its description opens with the new lead.
+- agent402-mcp 0.22.0 also reads the server's own wallet when a balance tool
+  is called with no address, saves media to the Downloads folder where the
+  system keeps it and says in `payment.info` which folder is in use and why,
+  and adds `npx agent402-mcp upgrade`, which moves the Claude config entry to
+  the running version; `init` sets up the Claude desktop app without the
+  `claude` command.
 - agent402-client 0.14.2 says a failed call paid before it ran is owed and
   refunded; agent402-tollbooth 0.14.2 carries the new lead in its README.
 
