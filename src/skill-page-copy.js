@@ -146,7 +146,7 @@ export const PACK_PAGE_COPY = {
     ],
   },
   "character-sheet": {
-    lead: "A character reference sheet and the first page drawn from it, for a picture book or any illustrated series (model-backed).",
+    lead: "A character reference sheet and the first page drawn from it, for a picture book or any illustrated series (model-backed). A sheet or page that fails charges nothing.",
     use: "Illustrating a series that must keep one character: send the sheet as the reference picture with every later page.",
     steps: [
       "Draw the sheet with v1-images-pro on its first model only, as a PNG.",

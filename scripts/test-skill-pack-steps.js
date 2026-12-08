@@ -373,7 +373,7 @@ console.log("model-backed pack derivation checked");
   ok(partial.rows?.length === 1 && partial.steps.some((s) => s.slug === "html-meta" && !s.ok), `room-types control: a failed optional step still answers the rows (${partial.rows?.length} row)`);
   // Only packs that ask for it: every other pack's step definitions carry no required flag by accident.
   const flagged = Object.entries(PACK_STEPS).flatMap(([slug, c]) => (c.steps || []).filter((st) => st.required === true).map((st) => `${slug}/${st.slug}`));
-  ok(JSON.stringify(flagged) === JSON.stringify(["room-types/page-images", "character-sheet/v1-images-pro"]), `the required flag is set where a pack's answer is read from one step (${flagged.join(", ")})`);
+  ok(JSON.stringify(flagged) === JSON.stringify(["room-types/page-images", "character-sheet/v1-images-pro", "character-sheet/v1-images-edit-pro"]), `the required flag is set where a pack's answer is read from one step, and on both of character-sheet's pictures (${flagged.join(", ")})`);
 }
 
 // ---- character-sheet: the sheet, then the first page drawn from it ----------
@@ -398,8 +398,20 @@ console.log("model-backed pack derivation checked");
   let e = null;
   try { await runPack("character-sheet", args, { packIndex, catalog: {}, inlineHandlers: { ...inline, "v1-images-pro": async () => { throw Object.assign(new Error("Upstream error"), { statusCode: 502 }); } } }); } catch (x) { e = x; }
   ok(e?.statusCode === 502 && /v1-images-pro step/.test(e.message) && seen.page === undefined, `no sheet: the pack is refused (uncharged) and the page is never bought (${e?.statusCode})`);
-  const partial = await runPack("character-sheet", args, { packIndex, catalog: {}, inlineHandlers: { ...inline, "v1-images-edit-pro": async () => { throw Object.assign(new Error("Upstream error"), { statusCode: 502 }); } } });
-  ok(partial.summary === "1/2 steps succeeded" && partial.reference?.field && partial.steps[1].ok === false, "control: a failed page leaves the sheet delivered, the page step named as failed");
+  // The pack's price buys both pictures: a page that fails refuses the pack
+  // (a 4xx/5xx is never settled), never the pack's price for the sheet alone.
+  let pe = null, pageOut = null;
+  try { pageOut = await runPack("character-sheet", args, { packIndex, catalog: {}, inlineHandlers: { ...inline, "v1-images-edit-pro": async () => { throw Object.assign(new Error("Upstream error"), { statusCode: 502 }); } } }); } catch (x) { pe = x; }
+  ok(pageOut === null && pe?.statusCode === 502 && /v1-images-edit-pro step/.test(pe.message) && pe.pack === "character-sheet" && pe.failedSteps?.length === 1 && pe.failedSteps[0].slug === "v1-images-edit-pro", `no page: the pack is refused (uncharged), not answered with the sheet alone (${pe?.statusCode ?? pageOut?.summary})`);
+  let fe = null;
+  try { await runPack("character-sheet", args, { packIndex, catalog: {}, inlineHandlers: { ...inline, "v1-images-edit-pro": async () => { throw Object.assign(new Error("The model's content check refused this prompt."), { statusCode: 422 }); } } }); } catch (x) { fe = x; }
+  ok(fe?.statusCode === 400, `a page the content check refuses is the caller's 400, uncharged (${fe?.statusCode})`);
+  {
+    const { buildSkillTools } = await import("../src/tools/skill-runner.js");
+    const def = buildSkillTools({ getCatalog: () => ({}) }).find((t) => t.slug === "skill-character-sheet");
+    const other = buildSkillTools({ getCatalog: () => ({}) }).find((t) => t.slug === "skill-room-types");
+    ok(/every step must succeed: a step that fails refuses the pack, and nothing is charged\./.test(def?.description || "") && !/partial-success/.test(def?.description || "") && /partial-success per step/.test(other?.description || ""), "the pack's description says every step must succeed; a pack with an optional step still says partial-success");
+  }
   for (const [bad, frag] of [[{ ...args, character: "" }, '"character" is required'], [{ ...args, scene: "x".repeat(1501) }, '"scene" is 1501 characters'], [{ ...args, style: "y".repeat(501) }, '"style" is 501 characters']]) {
     let r = null;
     seen.sheet = undefined;

@@ -1920,17 +1920,19 @@ export const PACK_STEPS = {
 
   // Character sheet: one reference sheet on the pro text-to-image tier's first
   // model only (no failover mid-series), then the first page drawn from it on
-  // the pro edit tier. The sheet is required: the page is drawn from it and it
-  // is what the buyer reuses, so without it the pack is refused (uncharged) and
-  // the page is never bought. The page is a step like any other (partial
-  // success). `finish` names where the sheet is and the request for the next page.
+  // the pro edit tier. Both are required: the page is drawn from the sheet and
+  // the sheet is what the buyer reuses, so without it the pack is refused
+  // (uncharged) and the page is never bought; and the pack's price buys both
+  // pictures, so a page that fails refuses the pack too, uncharged, rather
+  // than charging the pack's price for the sheet alone. `finish` names where
+  // the sheet is and the request for the next page.
   "character-sheet": {
     mode: "chain",
     steps: [
       // Every argument is checked here, before the first picture is bought:
       // a bad scene is the caller's 400 with nothing drawn.
       { slug: "v1-images-pro", required: true, mapInput: (a) => { characterPagePrompt(a, a.scene); return { prompt: characterSheetPrompt(a), failover: false, format: "png" }; } },
-      { slug: "v1-images-edit-pro", mapInput: (a, p) => ({ prompt: characterPagePrompt(a, a.scene), image: [sheetDataUrl(p)] }) },
+      { slug: "v1-images-edit-pro", required: true, mapInput: (a, p) => ({ prompt: characterPagePrompt(a, a.scene), image: [sheetDataUrl(p)] }) },
     ],
     finish: characterSheetAnswer,
   },
@@ -2450,7 +2452,11 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {}, onStepError =
       description: withAttributions(
         `${pack.tagline} ${pack.title} skill pack: one x402 payment runs ` +
         `${pack.toolSlugs.length} underlying tools (${pack.toolSlugs.join(", ")}); ` +
-        `partial-success per step.`,
+        // A pack whose every step is required answers all of them or is
+        // refused, uncharged; any other answers each step's own outcome.
+        ((PACK_STEPS[slug]?.steps || []).length && PACK_STEPS[slug].steps.every((st) => st.required === true)
+          ? `every step must succeed: a step that fails refuses the pack, and nothing is charged.`
+          : `partial-success per step.`),
         packAttributions(pack.toolSlugs, (s) => toolBySlug.get(s)),
       ),
       // Optional curated search words (`searchTags`).

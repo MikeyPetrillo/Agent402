@@ -58,17 +58,36 @@ ok(!!packWith({ sheet: async () => SHEET, page: async () => SHEET }), "the chara
   ok(typeof r[0]?.input?.prompt === "string" && r[0].input.prompt.includes("small fox"), "the row keeps the step's prompt");
 }
 
-// 2. A later, non-required step is refused for minors: the pack answers in part, one more row.
+// 2. The page step is refused for minors: the pack is refused, one row, for the page.
 {
   C.__resetChildSafetyForTests();
   rmSync(process.env.CHILD_SAFETY_EVENTS_FILE, { force: true });
   const pack = packWith({ sheet: async () => SHEET, page: async () => { throw MINORS(); } });
-  const out = await pack.handler(ARGS, req);
+  let err = null;
+  try { await pack.handler(ARGS, req); } catch (e) { err = e; }
   await settle();
   const r = await rows();
-  ok(out?.steps?.[0]?.ok === true && out?.steps?.[1]?.ok === false, "the pack answers in part (the sheet drawn, the page refused)");
-  ok(r.length === 1 && r[0].slug === "v1-images-edit-pro" && r[0].category === "sexual_minors", `a partial answer still records exactly one row (${r.length})`);
-  ok(r[0]?.input?.image === "[media not kept]" || !JSON.stringify(r[0]?.input || {}).includes("iVBORw0KGgo"), "the sheet passed as the page's reference is not kept");
+  ok(err?.pack === "character-sheet" && r.length === 1 && r[0].slug === "v1-images-edit-pro" && r[0].category === "sexual_minors", `a page refused for minors refuses the pack and records exactly one row (${r.length})`);
+  ok(!JSON.stringify(r[0]?.input || {}).includes("iVBORw0KGgo"), "the sheet passed as the page's reference is not kept");
+}
+
+// 2b. A pack that answers in part (an optional step refused for minors) still records one row.
+{
+  C.__resetChildSafetyForTests();
+  rmSync(process.env.CHILD_SAFETY_EVENTS_FILE, { force: true });
+  const catalog = {
+    a: { slug: "country-info", handler: async () => ({ country: { code2: "US", timezones: ["America/New_York"] } }) },
+    b: { slug: "public-holidays", handler: async () => { throw MINORS(); } },
+    c: { slug: "business-days", handler: async () => ({ days: 5 }) },
+    d: { slug: "timezone-convert", handler: async () => ({ converted: "x" }) },
+  };
+  const tools = buildSkillTools({ getCatalog: () => catalog, onStepError });
+  const pack = tools.find((t) => t.slug === "skill-locale-brief");
+  const out = await pack.handler({ country: "United States" }, { ...req, path: "/api/skill/locale-brief" });
+  await settle();
+  const r = await rows();
+  ok(out?.steps?.some((st) => st.slug === "public-holidays" && st.ok === false) && out.steps.some((st) => st.ok === true), "the pack answers in part");
+  ok(r.length === 1 && r[0].slug === "public-holidays" && r[0].route === "POST /api/skill/locale-brief", `a partial answer still records exactly one row (${r.length})`);
 }
 
 // 3. Control: an ordinary refusal through the same pack writes nothing.

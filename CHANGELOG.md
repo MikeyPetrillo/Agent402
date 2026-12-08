@@ -51,8 +51,8 @@ Gateway:
 
 Skill packs:
 - `character-sheet` draws a character reference sheet, then the first page
-  from it, and returns the request for each later page; a sheet that fails
-  charges nothing.
+  from it, and returns the request for each later page; a sheet or page that
+  fails charges nothing.
 - A pack carries the payment guards of the tools it runs, so
   `character-sheet` is paid with x402 `exact` on EVM chains, like its two
   image steps, and a hand-built Algorand payment must cover both pictures.
