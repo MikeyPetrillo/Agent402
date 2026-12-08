@@ -52,9 +52,9 @@ const calls = _loopbackCallsForTest();
 }
 
 // ---- the two ends, in every order (a stand-in request and response) ----------
-function fakeEnds(id, { status = 200 } = {}) {
+function fakeEnds(id, { status = 200, headersSent = false } = {}) {
   const ls = { finish: [], close: [] };
-  const res = { statusCode: status, once: (ev, fn) => ls[ev].push(fn) };
+  const res = { statusCode: status, headersSent, once: (ev, fn) => ls[ev].push(fn) };
   const headers = { ...Object.fromEntries(Object.entries(mcpLoopbackHeaders({ callId: id })).map(([k, v]) => [k.toLowerCase(), v])) };
   const req = { headers, socket: { remoteAddress: "127.0.0.1" } };
   let booked = 0;
@@ -77,6 +77,20 @@ function fakeEnds(id, { status = 200 } = {}) {
   id = openLoopbackCall(); e = fakeEnds(id);
   e.closeEarly(); cutLoopbackCall(id);
   ok(e.booked() === 0 && !calls.has(id), "a response closed before it finished is the hang-up recorder's, not booked here");
+  // The connector's fetch is cut mid-body (its caller left): the headers left,
+  // the charge was taken, and only the connector ever read a byte.
+  id = openLoopbackCall(); e = fakeEnds(id, { headersSent: true });
+  cutLoopbackCall(id); e.closeEarly();
+  ok(e.booked() === 1 && !calls.has(id), "the connector stops waiting, then a settled answer is cut off after its headers: booked once");
+  id = openLoopbackCall(); e = fakeEnds(id, { headersSent: true });
+  e.closeEarly(); cutLoopbackCall(id); cutLoopbackCall(id);
+  ok(e.booked() === 1 && !calls.has(id), "a settled answer cut off after its headers, then the connector stops waiting: booked once");
+  id = openLoopbackCall(); e = fakeEnds(id, { headersSent: true, status: 502 });
+  cutLoopbackCall(id); e.closeEarly();
+  ok(e.booked() === 0 && !calls.has(id), "control: a failed answer cut off after its headers books nothing");
+  id = openLoopbackCall(); e = fakeEnds(id, { headersSent: true });
+  e.finish(); closeLoopbackCall(id);
+  ok(e.booked() === 0 && !calls.has(id), "control: a settled answer written in full and received books nothing");
 }
 
 // ---- one outcome per call ------------------------------------------------------
