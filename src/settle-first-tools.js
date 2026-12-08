@@ -12,6 +12,7 @@ import { DUB_TOOLS } from "./tools/dub-kit.js";
 import { REDACT_CHAT_TOOLS } from "./tools/redact-chat-kit.js";
 import { IMAGE_DESCRIBE_TOOLS } from "./tools/image-describe-kit.js";
 import { SEARCH_TOOLS } from "./tools/search.js";
+import { OFFICIAL_SITE_TOOLS } from "./tools/official-site-kit.js";
 import { IMAGE_GEN_TOOLS } from "./tools/image-gen-kit.js";
 import { TTS_TOOLS } from "./tools/tts-kit.js";
 import { STT_TOOLS } from "./tools/stt-kit.js";
@@ -32,8 +33,9 @@ import { LINKEDIN_TOOLS } from "./tools/linkedin-article-kit.js";
 import { EXPENSIVE_COMPOSITE_SLUGS, OWN_GLOBAL_BOUND_SLUGS } from "./composite-spend-guard.js";
 import { packRouteSlugs, packInherits } from "./pack-step-guards.js";
 
-/** Catalog routes with a real upstream cost, each with its own settle point. */
-export const SETTLE_FIRST_CATALOG_TOOLS = [...SEARCH_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...JUDGE_TOOLS, ...SECOND_OPINION_TOOLS];
+/** Catalog routes with a real upstream cost, each with its own settle point
+ *  (official-site settles at search's, before its one web request). */
+export const SETTLE_FIRST_CATALOG_TOOLS = [...SEARCH_TOOLS, ...OFFICIAL_SITE_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...JUDGE_TOOLS, ...SECOND_OPINION_TOOLS];
 /** The report products (EXPENSIVE_COMPOSITE_SLUGS, less a route that bounds
  *  its own spend): every paid model call they make goes through the chat
  *  gateway's settle point (fetchOpenRouter), and an image they draw through the

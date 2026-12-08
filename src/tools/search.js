@@ -197,7 +197,8 @@ export const ANSWER_INPUT_TOKENS_BOUND = QUERY_MAX_CHARS * 2;
  *  scripts/test-pricing-margin.js holds each route's list price against it. */
 export function searchWorstCaseUsd(slug) {
   const rate = (k) => vendorRate("search", k);
-  if (slug === "search" || slug === "search-lite" || slug === "search-news") return rate("webRequest");
+  // official-site makes at most one web request (none when the caller sends candidates).
+  if (slug === "search" || slug === "search-lite" || slug === "search-news" || slug === "official-site") return rate("webRequest");
   if (slug === "answer") {
     const req = rate("answersRequest"), perM = rate("answersPerMTokens");
     return req == null || perM == null ? null : req + ((ANSWER_INPUT_TOKENS_BOUND + ANSWER_MAX_TOKENS) * perM) / 1e6;
@@ -448,6 +449,16 @@ export function publishedAtOf(r) {
   if (typeof raw !== "string" || !raw) return null;
   const t = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(raw) ? raw : raw + "Z");
   return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
+/** One web request for official-site (src/tools/official-site-kit.js): the
+ *  result URLs and titles, in rank order, through braveGet (the same key,
+ *  meter, daily ceiling and settle point as search). */
+export async function siteSearchResults(q, count) {
+  const data = await braveGet("/web/search", { q: String(q).slice(0, QUERY_MAX_CHARS), count }, undefined, "official-site");
+  return (data.web?.results ?? []).slice(0, count)
+    .filter((r) => typeof r?.url === "string")
+    .map((r) => ({ url: r.url, title: cleanSnippet(r.title) }));
 }
 
 export const SEARCH_TOOLS = [
