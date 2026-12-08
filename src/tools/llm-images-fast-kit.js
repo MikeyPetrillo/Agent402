@@ -746,7 +746,7 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
     // caller can branch on (reason content_filtered), not a 502.
     if (filtered != null) throw imageFilteredError(filtered);
     const err = lastErr || bad("No image link available", 503);
-    if (!failover && typeof err.message === "string" && !err.message.includes(NO_FAILOVER_NOTE)) err.message = `${err.message.replace(/\s+$/, "")}${/[.!?]$/.test(err.message.trim()) ? "" : "."}${NO_FAILOVER_NOTE}`;
+    if (!failover && typeof err.message === "string" && !err.message.includes(NO_FAILOVER_NOTE)) err.message = `${err.message.trimEnd()}${/[.!?]$/.test(err.message.trim()) ? "" : "."}${NO_FAILOVER_NOTE}`;
     throw err;
   }
   const { link, first, usage } = served;

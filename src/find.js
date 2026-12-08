@@ -212,9 +212,17 @@ const STATUS_WORDS = new Set(["down", "up", "offline", "online", "unreachable", 
 const STATUS_VERBS = new Set(["is", "are", "was", "were", "isnt", "goes", "went", "gone"]);
 const SITE_WORDS = new Set(["site", "sites", "website", "websites", "webpage", "server", "servers", "api", "endpoint", "url", "domain", "host", "app", "service"]);
 const HOST_RE = /^[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){0,6}\.[a-z]{2,24}$/;
+// `w` cut at its path's first "/" (what /\/.*$/ removed: the first "/" after
+// the last line break), in one pass; the pattern retried from every "/".
+function beforePathSlash(w) {
+  let from = 0;
+  for (let i = w.length - 1; i >= 0; i--) if ("\n\r\u2028\u2029".includes(w[i])) { from = i + 1; break; }
+  const k = w.indexOf("/", from);
+  return k < 0 ? w : w.slice(0, k);
+}
 export function siteStatusAsked(ql) {
   const words = String(ql || "").slice(0, 500).split(/\s+/).slice(0, 64)
-    .map((w) => w.slice(0, 100).replace(/'/g, "").replace(/^[^a-z0-9]+/, "").replace(/[^a-z0-9]+$/, "").replace(/^https?:\/\//, "").replace(/\/.*$/, ""))
+    .map((w) => w.slice(0, 100).replace(/'/g, "").replace(/^[^a-z0-9]+/, "").replace(/[^a-z0-9]+$/, "").replace(/^https?:\/\//, "")).map(beforePathSlash)
     .filter(Boolean);
   for (let j = 1; j < words.length; j++) {
     if (!STATUS_WORDS.has(words[j])) continue;
