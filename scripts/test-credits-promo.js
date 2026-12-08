@@ -410,6 +410,16 @@ delete process.env.CREDITS_PERSONAL_US;
     Date.now = () => realNow() + 24 * 3600 * 1000;
     const owedLater = await cr.refusalsToRefund();
     Date.now = realNow;
+    // Two failed writes then one that lands: the outcome is written (the row
+    // reads blocked, so no local-only hold is needed) and nothing is sent.
+    session("cs_rs8", { charge: crypto(LISTED), email: "rs8@x.com" });
+    cr._internals.failNextRefusalWrites(2);
+    const r8 = refunds.length;
+    const held8 = await refuse("cs_rs8");
+    cr._internals.failNextRefusalWrites(0);
+    const rowOf = async (id) => (await import("node:fs")).readFileSync(join(TMP, "credits", "_sessions.json"), "utf8").match(new RegExp(`"${id}":"([^"]*)"`))?.[1] || "";
+    ok(held8.refunded === false && refunds.length === r8 && /:blocked$/.test(await rowOf("cs_rs8")) && !cr._internals.heldLocally("cs_rs8"), `a write that fails twice and then lands is written blocked, with no local-only hold (${await rowOf("cs_rs8")})`);
+    ok(cr._internals.heldLocally("cs_rs5") && !/:blocked$/.test(await rowOf("cs_rs5")), "three failed writes hold the session locally, its row not written");
     ok(held5.refunded === false && refunds.length === r5 && !owedLater.includes("cs_rs5"), `a held refusal whose blocked outcome cannot be written sends nothing and is never listed owed, even a day later (${owedLater.includes("cs_rs5")})`);
     // Durable: the same, written through the real sanctions-event store, then
     // a restart (a fresh credits instance over the same store, the events
