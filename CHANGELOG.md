@@ -17,13 +17,6 @@ Site:
   in a `<link rel="alternate">` and a Link header. A tool whose slug is also a
   category's name answers at `/tools/<slug>/index.md`, so
   `/tools/<category>.md` keeps listing that category's tools.
-- The home headline and every copy of the lead read "Your AI can read about
-  the world. Agent402 lets it act."
-- The transactions page counts card payments once each: card reports, monitor
-  invoices and credit pack purchases, leaving out a charge that was refunded
-  or is disputed and counting what was kept of a partial refund. A call paid
-  from credits is a paid call, never a second payment, and the public sales
-  totals count those calls, never the pack.
 
 Tools:
 - `bestsellers` ranks by counts only (distinct buyers, sales or the organic
@@ -40,7 +33,8 @@ Gateway:
 - The image routes take `failover: false`, to serve only the tier's first
   model so a series keeps one style, and `format` `png` or `jpeg`, converted
   on our side at the same size. A paid picture whose conversion cannot run in
-  time is served as the model drew it, with `applied: false` and why.
+  time is served as the model drew it, with `formatApplied: false` and the reason in
+  `formatNote`.
 - `v1-images-edit` publishes `images` as an accepted name for `image`; when
   both are sent, `image` is read and `images` is named in `ignoredParams`.
 
@@ -66,17 +60,14 @@ Payments:
   payment, or is recorded as owed and refunded; every copy of that sentence
   says so.
 
-Credits (on a server with credits on sale):
-- The /credits page says what each pack covers, counted from the live
-  catalog's list prices, with a picker for what your agent will do; the
-  balance page reads a balance as calls left; two more pack sizes are on
-  sale, a smaller first pack and one between the middle sizes; a pack above
-  the balance cap is not offered.
-- The balance page and the key email link a feedback email whose subject
-  names the balance by its public key id, never the key, and say how to ask
-  for a tool the catalog lacks.
-- On a server that sets `CREDITS_CRYPTO=on`, the pack and top-up checkouts
-  also take USDC, and every page that says how credits are bought names it.
+Site:
+- The home headline and every copy of the lead read "Your AI can read about
+  the world. Agent402 lets it act."
+- The transactions page counts card payments once each: card reports, monitor
+  invoices and credit pack purchases, leaving out a charge that was refunded
+  or is disputed and counting what was kept of a partial refund. A call paid
+  from credits is a paid call, never a second payment, and the public sales
+  totals count those calls, never the pack.
 
 Packages:
 - agent402-mcp 0.22.0 reads a local image file named in a field that takes an
@@ -90,6 +81,22 @@ Packages:
 Operations:
 - Scheduled checks that install packages hold no token with write access; a
   separate job with no install files their issue.
+
+### 2026-12-07 (Credits packs, what they cover, and feedback; on a server with credits on sale)
+Credits:
+- The /credits page says what each pack covers, counted from the live
+  catalog's list prices, with a picker for what your agent will do; the
+  balance page reads a balance as calls left; two more pack sizes are on
+  sale, a smaller first pack and one between the middle sizes; a pack above
+  the balance cap is not offered.
+- The balance page and the key email link a feedback email whose subject
+  names the balance by its public key id, never the key, and say how to ask
+  for a tool the catalog lacks.
+
+### 2026-12-07 (Credits by card or USDC; on a server that sets `CREDITS_CRYPTO=on`)
+Credits:
+- On a server that sets `CREDITS_CRYPTO=on`, the pack and top-up checkouts
+  also take USDC, and every page that says how credits are bought names it.
 
 ## v2.27.2 - 2026-12-07
 
