@@ -12,7 +12,7 @@ import { getWalletShortHtml } from "./get-a-wallet.js";
 import { siteOrgRef } from "./site-org.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { repoUrl } from "./repo-link.js";
-import { creditsSalesEnabled } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
 import { connectorWires } from "./connector-pay.js";
 import { stockQuoteEnabled } from "./tools/stock-provider.js";
 import { firstFit } from "./seo-meta.js";
@@ -789,7 +789,7 @@ npx agent402-tollbooth   # testnet dry run; for mainnet, drop TOLLBOOTH_NETWORK 
     example: `openclaw plugins install agent402-model-provider
 npx agent402-model-provider setup --write   # no key? it creates a wallet and prints the address to fund
 openclaw gateway restart`,
-    walletExample: `# ${CREDITS_ON ? "pay by card instead: buy a credits pack, then" : "already hold a credits key? use it instead of a wallet"}
+    walletExample: `# ${CREDITS_ON ? `pay by ${creditsPayShort()} instead: buy a credits pack, then` : "already hold a credits key? use it instead of a wallet"}
 AGENT402_CREDITS_KEY=a402_... npx agent402-model-provider setup --write
 
 # no OpenClaw? run the proxy alone and point any OpenAI client at it;

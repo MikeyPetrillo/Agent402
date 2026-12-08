@@ -378,5 +378,29 @@ refundFails = false;
 ok(cfr.status === "pending", "a refund Stripe refuses to send answers pending, not refunded");
 ok((await cr.refundRequestsOwed()).includes(cf.keyId), "...and is listed owed for a person to refund by hand");
 
+// ---- every module that says how credits are bought says it through the switch ----
+{
+  const { readFileSync: rd } = await import("node:fs");
+  const { CREDIT_COPY_MODULES, typedCreditPayLines } = await import("./lib/credits-pay-wording.js");
+  const root = new URL("../", import.meta.url);
+  for (const rel of CREDIT_COPY_MODULES) {
+    const hits = typedCreditPayLines(rd(new URL(rel, root), "utf8"));
+    ok(hits.length === 0, `${rel}: no typed "by card" credits phrase${hits.length ? ` (${hits.map((h) => `${h.line}: ${h.text}`).join(" | ")})` : ""}`);
+  }
+  // Controls: the rule reads the phrases this batch moved behind the switch, and passes the switch's own words and card reports.
+  for (const typed of ["which pays from prepaid credits bought by card after an email sign-in", "<li><strong>Credits by card.</strong>", "buy <a href=\"/credits\">card credits</a>", "No wallet? Pay by card: connect", "credits · pay by card, no wallet", "It can be paid **by card**, through a prepaid credits key", "## 1. Get a credits key (card, two minutes)"]) {
+    ok(typedCreditPayLines(typed).length === 1, `control: the rule reads a typed phrase ("${typed.slice(0, 50)}")`);
+  }
+  for (const fine of ["prepaid credits bought by ${creditsPayPhrase()} after", "<li><strong>Reports by card.</strong>", "buy a finished report by card", "// card credits in a comment"]) {
+    ok(typedCreditPayLines(fine).length === 0, `control: the rule passes "${fine.slice(0, 50)}"`);
+  }
+  // With the switch on, the moved sentences name crypto.
+  process.env.CREDITS_CRYPTO = "on";
+  const { creditsPayPhrase: cp, creditsPayShort: cs } = await import("../src/credits-sales.js");
+  ok(cp() === "card or crypto (USDC)" && cs() === "card or crypto", "crypto switch on: the long and short purchase phrases both name crypto");
+  delete process.env.CREDITS_CRYPTO;
+  ok(cp() === "card" && cs() === "card", "crypto switch off: both phrases say card");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

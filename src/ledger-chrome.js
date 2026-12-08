@@ -8,7 +8,7 @@ import { siteOrgLd, siteOrgId, mppOffered } from "./site-org.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { brandMarkSvg, FAVICON_VERSION } from "./brand-mark.js";
 import { WELL_KNOWN_SEARCH_PATH, SEARCH_ADVERTISED_METHODS } from "./well-known-search-path.js";
-import { creditsSalesEnabled } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
 import { awsPresence } from "./aws-presence.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
 // The path of the request a page is being rendered for. A page's canonical is
@@ -986,7 +986,7 @@ function mobileMenuHtml(chainInfo, activePath, credits = true) {
   return `<div id="ml-mobile-menu" class="ml-mobile-menu">
     ${activePath === "" ? "" : `<div class="ml-mm-cta"><a class="btn btn-primary" href="${esc(NAV_PRIMARY_ACTION.href)}">${esc(NAV_PRIMARY_ACTION.label)}</a></div>`}
     <div class="ml-mm-group">
-      ${credits && creditsSalesEnabled() ? mmLink("/credits", "credits · pay by card, no wallet", activePath === "/credits") : ""}
+      ${credits && creditsSalesEnabled() ? mmLink("/credits", `credits · pay by ${creditsPayShort()}, no wallet`, activePath === "/credits") : ""}
       ${mmLink("/pricing", "pricing", activePath === "/pricing")}
       ${mmLink("/company", "company", activePath === "/company")}
       ${mmLink("/status", "status · uptime", activePath === "/status")}

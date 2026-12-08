@@ -3,7 +3,7 @@
 // shell + REPORTS_CSS; external JS (site CSP drops inline script).
 import { sellablePacks } from "./credits.js";
 import { coverageJobs, packCoverage, coverageSentence, PACES, DEFAULT_PACE, LAST_AT_LEAST_DAYS, readPick, recommendPack } from "./credits-coverage.js";
-import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE, creditsPayPhrase } from "./credits-sales.js";
+import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE, creditsPayPhrase, creditsCryptoOn } from "./credits-sales.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
@@ -110,7 +110,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
 <div class="wrap">
   <section class="hero">
     <div class="eyebrow">Prepaid credits · ${salesEnabled ? "no wallet" : "issued keys"}</div>
-    <h1>${salesEnabled ? "One card, <em>500+ tools.</em>" : "Prepaid credits, <em>for keys already issued.</em>"}</h1>
+    <h1>${salesEnabled ? `One ${creditsCryptoOn() ? "balance" : "card"}, <em>500+ tools.</em>` : "Prepaid credits, <em>for keys already issued.</em>"}</h1>
     <p class="lede">${salesEnabled
       ? `Buy credits once by ${creditsPayPhrase()} and get a key, ${creditsUsePhrase()}: no wallet, no signature per call. Each paid call is debited at list price only when it succeeds, and the unspent balance is refunded on request to the payment method that paid. Wallet-scoped routes (memory, usage) and routes that buy from an outside seller take a wallet.`
       : "This page is for holders of a key already issued. Send the key as a Bearer token on a paid route: it is debited per request at list price, only when the call succeeds. Wallet-scoped routes (memory, usage) need a wallet and refuse a key."}</p>
@@ -135,7 +135,7 @@ ${ex ? `${esc(exCall)}
 ` : ""}
 <span style="color:var(--on-panel-faint);"># a report, the same way</span>
 curl -X POST -H "Authorization: Bearer a402_…" -H "content-type: application/json" \\
-  -d '{"ticker":"AAPL"}' ${esc(baseUrl)}/v1/dossier
+  -d '{"query":"How do agent payment protocols differ?"}' ${esc(baseUrl)}/v1/research
 
 <span style="color:var(--on-panel-faint);"># balance</span>
 curl -H "Authorization: Bearer a402_…" ${esc(baseUrl)}/api/credits/balance${salesEnabled ? `
@@ -158,12 +158,12 @@ ${ledgerFooterCompact()}
     robots: "noindex, follow",
   });
   return ledgerShell({
-    title: "Agent402 Credits: prepaid card credits for 500+ tools",
+    title: "Agent402 Credits: prepaid credits for 500+ tools",
     // Fits the 155-character snippet whole with the packs' range; no claim
     // about accounts (a buyer signs in with an email before paying).
     description: `Buy ${dollarRange(Object.values(packs))} of credits by ${creditsPayPhrase()}, get a key for 500+ paid tools. Debited only on success; unspent balance refunded on request.`,
     canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + CREDITS_CSS, body,
-    jsonLd: { "@context": "https://schema.org", "@type": "Product", "@id": `${baseUrl}/credits#product`, name: "Agent402 prepaid credits", description: "Prepaid card credits for every pay-per-call tool and report, debited per successful call.", image: `${baseUrl}/card.png`, url: `${baseUrl}/credits`, brand: { "@type": "Brand", name: "Agent402" }, offers: Object.entries(packs).map(([key, p]) => ({ "@type": "Offer", name: `${p.label} ($${(p.cents / 100).toFixed(0)})`, price: (p.cents / 100).toFixed(2), priceCurrency: "USD", url: `${baseUrl}/credits`, availability: "https://schema.org/InStock", seller: { "@type": "Organization", name: "Havok Holdings LLC" } })) },
+    jsonLd: { "@context": "https://schema.org", "@type": "Product", "@id": `${baseUrl}/credits#product`, name: "Agent402 prepaid credits", description: "Prepaid credits for every pay-per-call tool and report, debited per successful call.", image: `${baseUrl}/card.png`, url: `${baseUrl}/credits`, brand: { "@type": "Brand", name: "Agent402" }, offers: Object.entries(packs).map(([key, p]) => ({ "@type": "Offer", name: `${p.label} ($${(p.cents / 100).toFixed(0)})`, price: (p.cents / 100).toFixed(2), priceCurrency: "USD", url: `${baseUrl}/credits`, availability: "https://schema.org/InStock", seller: { "@type": "Organization", name: "Havok Holdings LLC" } })) },
   });
 }
 

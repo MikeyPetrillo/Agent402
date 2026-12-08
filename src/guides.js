@@ -24,7 +24,7 @@ import { mppEvmDiscoveryRails } from "./mpp-shim.js";
 import { mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
 import { mppSessionsConfigured, mppSessionConfig, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
 import { FLAGSHIP_SLUGS, FLAGSHIP_MCP_NAMES } from "./mcp-flagship.js";
-import { creditsSalesEnabled, creditsPrepaymentPhrase } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsPrepaymentPhrase, creditsPayPhrase, creditsPayShort } from "./credits-sales.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { meteredRoutesInline, meteredFromPrice, meteredQuoteSentence, meteredTimeoutSentence, meteredDefaultModel, flatTiersLine, meteredCurl } from "./metered-lead.js";
 // The buying-at-volume guide quotes each limit from the code that enforces it.
@@ -2916,7 +2916,7 @@ Agent402 opens two doors to an agent host:
   which pays wallet-only tools from a wallet when \`AGENT_KEY\` is set (an EVM
   key holding USDC; \`SOLANA_AGENT_KEY\` pays on Solana).
 
-${CREDITS_ON ? `A prepaid credits key works too: buy a pack by card at
+${CREDITS_ON ? `A prepaid credits key works too: buy a pack by ${creditsPayPhrase()} at
 [agent402.tools/credits](https://agent402.tools/credits); the key (\`a402_…\`)
 is shown once and emailed, and it goes in \`AGENT402_CREDITS_KEY\` in place of
 \`AGENT_KEY\` in every stdio block below.` : `Already hold a credits key (\`a402_…\`) from before? It keeps working: put it
@@ -3420,20 +3420,20 @@ and the router. Why pay here, with the proof links:
   {
     slug: "openclaw-model-provider",
     metaDescription: "Point OpenClaw at Agent402's OpenAI-compatible gateway and pay per call in USDC from a wallet over x402, with a plugin that sets up the provider.",
-    title: CREDITS_ON ? "Use Agent402 as your OpenClaw model provider - pay by card, no wallet" : "Use Agent402 as your OpenClaw model provider - pay per call",
+    title: CREDITS_ON ? `Use Agent402 as your OpenClaw model provider - pay by ${creditsPayShort()}, no wallet` : "Use Agent402 as your OpenClaw model provider - pay per call",
     seoTitle: "Agent402 as your OpenClaw model provider",
     description:
       CREDITS_ON
-        ? "Point OpenClaw at Agent402's OpenAI-compatible gateway with a prepaid credits key: one config block, auto-routed models at a flat per-call price, paid by card. Or pay per call in USDC from a wallet over x402."
+        ? "Point OpenClaw at Agent402's OpenAI-compatible gateway with a prepaid credits key: one config block, auto-routed models at a flat per-call price, paid by " + creditsPayPhrase() + ". Or pay per call in USDC from a wallet over x402."
         : "Point OpenClaw at Agent402's OpenAI-compatible gateway and pay per call in USDC from a wallet over x402: the agent402-model-provider plugin mints the wallet and writes the provider block. A credits key bought earlier still works in the plain config block.",
     md: `
 [OpenClaw](https://openclaw.ai) talks to any OpenAI-compatible provider through
-one block in \`openclaw.json\`. Agent402's LLM gateway is one of those. ${CREDITS_ON ? `It can be paid **by card**, through a prepaid credits key, so an agent
+one block in \`openclaw.json\`. Agent402's LLM gateway is one of those. ${CREDITS_ON ? `It can be paid **by ${creditsPayPhrase()}**, through a prepaid credits key, so an agent
 runs without a crypto wallet. USDC over x402 works too, if you'd rather.
 
-## 1. Get a credits key (card, two minutes)
+## 1. Get a credits key (${creditsPayShort()}, two minutes)
 
-Buy a pack at [agent402.tools/credits](https://agent402.tools/credits) by card.
+Buy a pack at [agent402.tools/credits](https://agent402.tools/credits) by ${creditsPayPhrase()}.
 The key (\`a402_…\`) is shown once on the thanks page and emailed. It spends on
 any paid route, including every gateway tier below, and
 \`GET /api/credits/balance\` (Bearer) reports what is left.` : `New credits keys are not on sale, so the

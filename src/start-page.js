@@ -20,7 +20,7 @@ import { ledgerShell, ledgerFooterCompact, esc, codeBlock, jsSrc, ASSET_VERSION 
 import { siteOrgRef } from "./site-org.js";
 import { mcpInstallHints } from "./mcp-flagship.js";
 import { isComputePayable } from "./pow.js";
-import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsPayPhrase, creditsPayShort } from "./credits-sales.js";
 import { SPEND_PATH } from "./credits-spend.js";
 import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
 import { cardReportPriceRange } from "./report-tiers.js";
@@ -230,14 +230,14 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   const walletCards = wallet.apps.map((a) => card(a)).join("\n      ");
 
   const appsLead = (viaCredits
-    ? `<p class="ml-measure" ${P}>This address pays for most paid tools from a credits balance you buy by card: the app asks you to sign in with your email, and you set a daily cap. Free tools run there too. To use only the free tools, give the app ${code(hosted)} instead.</p>`
+    ? `<p class="ml-measure" ${P}>This address pays for most paid tools from a credits balance you buy by ${creditsPayPhrase()}: the app asks you to sign in with your email, and you set a daily cap. Free tools run there too. To use only the free tools, give the app ${code(hosted)} instead.</p>`
     : `<p class="ml-measure" ${P}>This connector runs the free tools with no signup.${credits ? " Paid tools take a credits key (below)." : ""}</p>`)
     .replace("</p>", ` ${esc(START_TEAM_NOTE)}</p>`);
 
   const noWallet = [
     powCount ? `<li><strong>Free tools.</strong> ${powCount} tools run free on the connector above, rate-limited, with no wallet and no signup. <a href="/tools" ${A}>Browse the tools</a> or <a href="/recipes" ${A}>things you can do</a>.</li>` : "",
     reportRange ? `<li><strong>Reports by card.</strong> Finished, model-backed reports at <a href="/reports" ${A}>/reports</a>, ${esc(reportRange.text)} by card.</li>` : "",
-    credits ? `<li><strong>Credits by card.</strong> Prepaid credits at <a href="/credits" ${A}>/credits</a>: ${viaCredits ? "the connector above pays from your balance after an email sign-in, and " : ""}a credits key pays for most paid tools with no wallet.</li>` : "",
+    credits ? `<li><strong>Credits by ${creditsPayShort()}.</strong> Prepaid credits at <a href="/credits" ${A}>/credits</a>: ${viaCredits ? "the connector above pays from your balance after an email sign-in, and " : ""}a credits key pays for most paid tools with no wallet.</li>` : "",
   ].filter(Boolean).join("\n        ");
 
   const walletSection = `<section id="fund" style="margin-bottom:24px;">
@@ -271,7 +271,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
       `Try <a href="/recipes" ${A}>things you can do</a>, or <a href="/tools?phone=1#filter" ${A}>tools that work on a phone</a>. Free tools need nothing more.`,
     ],
     after: [
-      credits ? `For paid tools, buy <a href="/credits" ${A}>card credits</a>${viaCredits ? " and sign in to the connector with the same email" : ""}.` : `Paid tools are paid per call: <a href="#fund" ${A}>how to pay</a>.`,
+      credits ? `For paid tools, buy <a href="/credits" ${A}>credits</a> by ${creditsPayShort()}${viaCredits ? " and sign in to the connector with the same email" : ""}.` : `Paid tools are paid per call: <a href="#fund" ${A}>how to pay</a>.`,
       `Questions? Read the <a href="/faq" ${A}>answers</a>.`,
     ],
   };
@@ -300,7 +300,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     </section>
 
     <section id="apps" data-credits-connector="${viaCredits ? "on" : "off"}" style="margin-bottom:56px;">
-      <h2 ${H2}>${viaCredits ? "Add Agent402 and pay by card" : "Add Agent402 to your app"}</h2>
+      <h2 ${H2}>${viaCredits ? `Add Agent402 and pay by ${creditsPayShort()}` : "Add Agent402 to your app"}</h2>
       ${appsLead}
       <div class="st-grid" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;">
       ${appCards}

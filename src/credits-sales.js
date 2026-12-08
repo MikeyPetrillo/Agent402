@@ -78,6 +78,8 @@ export const creditsFeedbackHref = (keyId) => `mailto:${CREDITS_HELP_EMAIL}?subj
 export const creditsCryptoOn = () => creditsSalesEnabled() && String(process.env.CREDITS_CRYPTO || "").trim() === "on";
 /** How credits are bought, as every surface that says it words it. */
 export const creditsPayPhrase = () => (creditsCryptoOn() ? "card or crypto (USDC)" : "card");
+/** The short form, for labels and headings ("card" or "card or crypto"). */
+export const creditsPayShort = () => (creditsCryptoOn() ? "card or crypto" : "card");
 /** What a pack or top-up checkout sends Stripe about payment methods: off,
  *  the stablecoin method is excluded, so no checkout offers what no page says. */
 export const creditsCheckoutMethodFields = () => (creditsCryptoOn() ? {} : { excluded_payment_method_types: ["crypto"] });

@@ -9,7 +9,7 @@
 // is named only while credits are on sale AND the connector sign-in is on
 // (creditsConnectorOn, the pair /start reads); otherwise the sentence names
 // the free tools on a phone and the wallet setup, and nothing about cards.
-import { creditsConnectorOn, creditsSalesEnabled, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
+import { creditsConnectorOn, creditsSalesEnabled, CREDITS_CONNECTOR_PATH, creditsPayPhrase } from "./credits-sales.js";
 
 /** /start's sections a next step links to (src/start-page.js ids). */
 export const START_PHONE_PATH = "/start#phone";
@@ -52,10 +52,10 @@ export function connectorNextStep(baseUrl, { limited = false, connector = credit
   // whole answer.
   if (freeMode && limited) return "";
   if (connector && limited) {
-    return `Free tools on a phone: ${b}${START_PHONE_PATH}; most paid tools also run from a phone through ${b}${CREDITS_CONNECTOR_PATH}, which pays from prepaid credits bought by card after an email sign-in (${b}${START_APPS_PATH}).`;
+    return `Free tools on a phone: ${b}${START_PHONE_PATH}; most paid tools also run from a phone through ${b}${CREDITS_CONNECTOR_PATH}, which pays from prepaid credits bought by ${creditsPayPhrase()} after an email sign-in (${b}${START_APPS_PATH}).`;
   }
   if (connector && creditsPay) {
-    return `To pay from a phone, add ${b}${CREDITS_CONNECTOR_PATH} as your connector and sign in with your email: it pays from prepaid credits bought by card (${b}${START_APPS_PATH}).`;
+    return `To pay from a phone, add ${b}${CREDITS_CONNECTOR_PATH} as your connector and sign in with your email: it pays from prepaid credits bought by ${creditsPayPhrase()} (${b}${START_APPS_PATH}).`;
   }
   return limited
     ? `Free tools on a phone: ${b}${START_PHONE_PATH}; to call past the free limit, run it from a computer with a wallet that pays per call (${b}${START_WALLET_PATH}).`
@@ -71,7 +71,7 @@ export function powLimitMessage(baseUrl, retryAfterSeconds, { credits = creditsS
   const b = String(baseUrl || "").replace(/\/$/, "");
   if (freeMode) return `Free-tier rate limit reached for proof-of-work redemption; it resets in ${waitInWords(retryAfterSeconds)}. Retry then.`;
   const pay = credits
-    ? `pay per call in USDC via x402 (${b}${START_WALLET_PATH}) or with a prepaid credits key bought by card (${b}/credits)`
+    ? `pay per call in USDC via x402 (${b}${START_WALLET_PATH}) or with a prepaid credits key bought by ${creditsPayPhrase()} (${b}/credits)`
     : `pay per call in USDC via x402 (${b}${START_WALLET_PATH})`;
   return `Free-tier rate limit reached for proof-of-work redemption; it resets in ${waitInWords(retryAfterSeconds)}. Retry then, or ${pay}.`;
 }
