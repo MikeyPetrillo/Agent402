@@ -33,6 +33,7 @@ const TYPED = [
   /\bthen pay by card\b/i,
   /\bthe card that paid\b/i,
   /\brefund[^.`"\n]{0,60}\bto your card\b/i,
+  /\bcard refund\b/i,
   /\bsells them by card\b/i,
   /\bprepaid balance by card\b/i,
 ];
