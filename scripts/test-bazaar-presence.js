@@ -770,9 +770,14 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   const save = (job.steps || []).find((s) => /actions\/cache\/save@[0-9a-f]{40}/.test(s.uses || ""));
   ok(restore && save && restore.with?.path === save.with?.path && /run_id/.test(save.with?.key || ""), "the state is restored and saved through the pinned cache action");
   ok(/always\(\)/.test(save?.if || "") && /steps\.check\.outcome == 'success'/.test(save?.if || ""), "the state is saved after a failed buy too, never after a failed check");
-  const issue = (job.steps || []).find((s) => /node scripts\/check-issue\.js --title /.test(s.run || "")) || {};
-  ok(/node scripts\/check-issue\.js --title "\$TITLE" --body-file out\/body\.md/.test(issue.run || "") && !/gh issue create/.test(issue.run || ""), "the issue is the fixed title and the check's body");
-  ok(/always\(\)/.test(issue.if || ""), "the issue step runs after a failed buy too");
+  // The issues are filed by the page job, which installs nothing, from the
+  // check's outputs; the buying job's token only reads.
+  const page = wf.jobs?.page || {};
+  const issue = (page.steps || []).find((s) => /node scripts\/check-issue\.js --title "\$TITLE"/.test(s.run || "")) || {};
+  ok(/node scripts\/check-issue\.js --title "\$TITLE" --body-file out\/body\.md/.test(issue.run || "") && !/gh issue create/.test(issue.run || "") && page.env?.TITLE === ISSUE_TITLE, "the issue is the fixed title and the check's body");
+  ok(/always\(\)/.test(issue.if || "") && page.needs === "presence" && page.if === "always() && needs.presence.outputs.checked == 'success'" && job.outputs?.checked === "${{ steps.check.outcome }}", "the issue step runs after a failed buy too, never after a failed check");
+  ok(job.outputs?.body === "${{ steps.check.outputs.body }}" && /cat out\/body\.md/.test(check.run || "") && /GITHUB_OUTPUT/.test(check.run || "") && /CHECK_BODY: \$\{\{ needs\.presence\.outputs\.body \}\}/.test(src), "the body the check wrote reaches the page job as the check step's own output");
+  ok(!(job.steps || []).some((s) => /gh issue (edit|close|comment)|check-issue\.js|adopt-issue-titles\.js/.test(s.run || "")) && JSON.stringify(job.permissions) === JSON.stringify({ contents: "read", issues: "read", actions: "read" }), "the buying job writes no issue and its token only reads");
   const busy = wf.jobs?.busy;
   ok(job.needs === "busy" && /needs\.busy\.outputs\.busy == 'false'/.test(job.if || ""), "the buying job waits out a running or queued keep-alive pass");
   ok(/bazaar-keepalive\.yml/.test(busy?.steps?.[0]?.run || "") && /bazaar-keepalive-tail\.yml/.test(busy?.steps?.[0]?.run || ""), "the busy check reads both keep-alive workflows");
@@ -780,7 +785,7 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   const runs = jobs.flatMap(([, j]) => (j.steps || []).map((s) => s.run || "")).join("\n");
   ok(!/\$\{\{/.test(runs), "no run block interpolates an expression (values reach the shell through env)");
   ok(!/30 days without|CDP removes|removed after/.test(src), "the workflow states no rule of the listing's");
-  ok(wf.permissions?.issues === "write" && wf.permissions?.contents === "read", "permissions are read plus issues");
+  ok(JSON.stringify(wf.permissions) === JSON.stringify({ contents: "read" }) && page.permissions?.issues === "write" && busy?.permissions?.issues === "write" && Object.entries(wf.jobs).filter(([, j]) => j.permissions?.issues === "write").map(([n]) => n).sort().join() === "busy,page", "the workflow reads the tree; only the busy job (the adoption) and the page job write issues");
   // Only main buys.
   const install = (job.steps || []).find((s) => /npm ci/.test(s.run || "")) || {};
   ok(/steps\.check\.outputs\.slugs != ''/.test(buy.if || "") && /github\.ref == 'refs\/heads\/main'/.test(buy.if || "") && !/\|\|/.test(buy.if || ""), "the buy runs only on refs/heads/main");
@@ -801,7 +806,7 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   ok(Number.isInteger(buyMin) && jobMin >= checkMin + buyMin + 5, `the job's timeout holds the check and the three buys (${jobMin} >= ${checkMin} + ${buyMin} + 5)`);
   ok(PAGE_TIMEOUT_MS * 10 <= DEFAULT_READ_DEADLINE_MS, "one page's wait is a small part of the reading's deadline");
   // The close comment carries no figure.
-  const issueStep = (job.steps || []).find((s) => /gh issue close/.test(s.run || "")) || {};
+  const issueStep = (page.steps || []).find((s) => /gh issue close/.test(s.run || "")) || {};
   const closeText = (issueStep.run || "").match(/--comment "([^"]*)"/)?.[1] || "";
   ok(closeText && !DOLLAR_FIGURE.test(closeText) && !/\d/.test(closeText.replace(/\$RUN_URL/g, "")) && !/\bCDP\b/.test(closeText), `the close comment carries no figure or count (${closeText})`);
   ok(!/came back only after/.test(src) && !/came back only after/.test(read("scripts/bazaar-presence.js")), "the headers do not say a route came back only after our settlement");

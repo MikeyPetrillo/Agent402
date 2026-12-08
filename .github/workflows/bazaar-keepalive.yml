@@ -73,9 +73,10 @@ on:
         description: "PER-BATCH spend cap (hard). A batch signs at most its planned total plus a margin for retries, and never past this."
         default: "5"
 
+# Only the job that files the issue holds issues: write; the jobs that
+# install packages and run their code hold no GitHub token.
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: bazaar-keepalive
@@ -139,6 +140,10 @@ jobs:
     needs: sweep
     if: always()
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

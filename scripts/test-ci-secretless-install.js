@@ -6,11 +6,15 @@
 // and algorand-rail-canary.yml) keep every secret and the workflow token at
 // step scope, never on an install step (npm rebuild runs install scripts too)
 // or at job or workflow scope. In every workflow, a GitHub token is never at
-// workflow or job scope and never on an install step.
+// workflow or job scope and never on an install step; a job that holds the
+// token (or may write) runs no install step at all, so no code an install
+// planted runs beside it, and every step that calls gh, or a script that
+// does, holds the token.
 // Offline: reads the workflow text only.
 import { readFileSync } from "node:fs";
 import { load } from "js-yaml";
 import { expandedDeployWorkflow } from "./lib/ci-workflow.js";
+import { shellCommands, scriptsRun, runsGh, tokenUsersOnPath, installsPackageCode, tokenEntries, writeScopes, stepTokenUse } from "./lib/workflow-token-scan.js";
 
 const text = expandedDeployWorkflow();
 const lines = text.split("\n");
@@ -183,7 +187,9 @@ for (const file of ["spend.yml", "algorand-rail-canary.yml"]) {
       ok(stepLeaks.length === 0, `${file} ${name}: "${String(st.name || st.run).slice(0, 50)}" carries no secret${stepLeaks.length ? ` (${stepLeaks.join(", ")})` : ""}`);
     }
   }
-  ok(installs >= (file === "spend.yml" ? Object.keys(wf.jobs || {}).length - 1 : 1), `${file}: the scan found its install steps (${installs})`);
+  // Every job behind the spending approval installs its client.
+  const spending = Object.values(wf.jobs || {}).filter((j) => j.environment === "spending").length;
+  ok(installs >= (file === "spend.yml" ? spending : 1) && (file !== "spend.yml" || spending >= 8), `${file}: the scan found its install steps (${installs} in ${spending} spending jobs)`);
 }
 
 // The Algorand sweep imports src/payments.js, whose import chain opens a
@@ -197,11 +203,9 @@ for (const file of ["spend.yml", "algorand-rail-canary.yml"]) {
   const install = String(steps[iInstall]?.run || "");
   ok(iInstall >= 0 && /&& npm rebuild better-sqlite3 &&/.test(install) && !/npm (ci|install)(?![^&]*--ignore-scripts)/.test(install), `algorand-rail-canary.yml: the install rebuilds better-sqlite3 and runs every other install with scripts off (${install.slice(0, 120)})`);
   const iSweep = steps.findIndex((st) => /algorand-rail-canary\.js/.test(String(st.run || "")));
-  const tokenSteps = steps.map((st, i) => [i, st]).filter(([, st]) => SECRETISH.test(String(st.env?.GH_TOKEN || ""))).map(([i]) => i);
-  // The issue steps: the one that opens or closes the issue, and the one
-  // before it that gives an issue under a previous title the current one.
-  const issueStep = (st) => /gh issue/.test(String(st.run || "")) || String(st.run || "").trim() === "node scripts/adopt-issue-titles.js";
-  ok(iSweep > iInstall && tokenSteps.length >= 1 && tokenSteps.length <= 2 && tokenSteps.every((i) => i > iSweep && issueStep(steps[i])) && tokenSteps.some((i) => /gh issue/.test(String(steps[i].run || ""))), `algorand-rail-canary.yml: the workflow token is on the issue steps alone, after the sweep (steps ${tokenSteps.join(", ")})`);
+  ok(iSweep > iInstall && !steps.some((st) => tokenEntries(st.env).length), "algorand-rail-canary.yml: the sweep runs after the install, and no step of the canary job holds the workflow token");
+  const page = wf.jobs?.page || {};
+  ok(page.needs === "canary" && /always\(\)/.test(String(page.if || "")) && !(page.steps || []).some(installsPackageCode) && (page.steps || []).some((st) => /gh issue/.test(String(st.run || "")) && tokenEntries(st.env).length), "algorand-rail-canary.yml: the page job, which installs nothing, files the issue after the canary job whatever it did");
 }
 
 // The nightly corpus holds the workflow token (issues: write) for its issue
@@ -219,9 +223,9 @@ for (const file of ["spend.yml", "algorand-rail-canary.yml"]) {
   const exposed = installs.filter((st) => hasToken({ ...(wf.env || {}), ...(job.env || {}), ...(st.env || {}) }));
   ok(installs.length >= 4 && exposed.length === 0, `corpus-nightly.yml: no install step sees GH_TOKEN (${installs.length} install steps; exposed: ${exposed.map((st) => st.name || st.uses).join(", ") || "none"})`);
   const iRun = steps.findIndex((st) => /^Run the corpus/.test(String(st.name || "")));
-  const tokenSteps = steps.map((st, i) => [i, st]).filter(([, st]) => hasToken(st.env)).map(([i]) => i);
-  const issueStep = (st) => /gh issue|check-issue\.js/.test(String(st.run || "")) || String(st.run || "").trim() === "node scripts/adopt-issue-titles.js";
-  ok(iRun >= 0 && tokenSteps.length >= 1 && tokenSteps.length <= 2 && tokenSteps.every((i) => i > iRun && issueStep(steps[i])) && tokenSteps.some((i) => /gh issue/.test(String(steps[i].run || ""))), `corpus-nightly.yml: the workflow token is on the issue steps alone, after the corpus run (steps ${tokenSteps.join(", ")})`);
+  ok(iRun >= 0 && !steps.some((st) => hasToken(st.env)), "corpus-nightly.yml: no step of the corpus job holds the workflow token");
+  const page = wf.jobs?.page || {};
+  ok(page.needs === "corpus" && page.if === "always()" && !(page.steps || []).some(installsPackageCode) && (page.steps || []).some((st) => /gh issue/.test(String(st.run || "")) && hasToken(st.env)) && page.permissions?.issues === "write" && !wf.permissions?.issues, "corpus-nightly.yml: the page job, which installs nothing, alone writes issues and files after the corpus job whatever it did");
 }
 
 // THE WORKFLOW TOKEN, every workflow. A GitHub token (GH_TOKEN or
@@ -300,6 +304,151 @@ function tokenScopeFindings(wf, file) {
   ok(n(wfJ(null, [{ uses: "actions/setup-node@abc", with: { token: "${{ github.token }}" } }])) === 1, "control: the token handed to an install action as an input is found");
   ok(n(wfJ({ TARGET_URL: "https://agent402.tools" }, [{ run: "npm ci" }, ghStep(tok), { run: "node scripts/check-issue.js", env: tok }], { PROD: "x" })) === 0, "control: the token on the gh steps alone, beside a clean install, passes");
   ok(n(wfJ(null, [{ run: "node scripts/heartbeat.js", env: { OP_TOKEN: "${{ secrets.AGENT402_OPERATOR_TOKEN }}" } }])) === 0 && n(wfJ(null, [{ run: "echo $GITHUB_REPOSITORY" }])) === 0, "control: other secrets and the repository name are not read as the workflow token");
+}
+
+// THE TOKEN JOB RUNS NO INSTALL. A job that holds a GitHub token (a step or
+// its job carries GH_TOKEN, GITHUB_TOKEN or github.token, a step calls gh or
+// a script that calls gh or reads the token) or whose token may write (any
+// write scope but id-token; no permissions block is the repository default,
+// read as write) runs no step that installs packages or restores installed
+// package code. An install's code runs as the same user in the same
+// workspace as every later step: it can rewrite scripts/check-issue.js, and
+// the issue step then hands it the token. So a check that installs passes
+// its result to a job of its own (job outputs, read against the values they
+// can take), which checks out afresh without stored credentials, installs
+// nothing, and files. A job listed below holds a token that can only read,
+// and every step that holds or uses it runs before the job's first install;
+// each says why it is that way.
+const READ_TOKEN_BEFORE_INSTALL = new Map([
+  ["bazaar-presence.yml#presence", "the check reads the open issues and the keep-alive runs just before it decides, inside the keep-alive concurrency group that the buy holds; a buy in a job of its own would queue in that group and could take a keep-alive pass's one pending place"],
+  ["spend.yml#listing-pass", "the purchase memory is read after the spending approval, inside the listing-pass concurrency group, so a pass queued behind another reads the purchases that one made; a read in a job of its own would run before both"],
+]);
+const READ_TOKEN_ANYWHERE = new Map([
+  ["deploy.yml#tree-gate", "reads the pushed range and earlier runs (contents: read, actions: read) on a public repository; the release jobs' order rests on its answer"],
+  ["deploy.yml#test-unit-c", "reads the pushed range (contents: read) on a public repository to decide whether the facilitator gate runs"],
+  ["deploy.yml#deploy", "reads the pushed range and earlier runs (contents: read, actions: read) on a public repository to decide which services redeploy"],
+]);
+// A script that calls gh in one mode only, started in the other.
+const TOKEN_FREE_INVOCATIONS = new Map([
+  ["scripts/catalog-buy-examples.js", { when: (args) => args.includes("--file") && !args.includes("--from-run"), why: "--file reads the run's own capture file; only --from-run downloads through gh", source: /arg\("--file"\) \|\| \(arg\("--from-run"\) \? downloadRun\(/ }],
+]);
+const ROOT_DIR = new URL("../", import.meta.url).pathname;
+function stepUsesToken(st) {
+  const why = [];
+  const held = [...tokenEntries(st?.env), ...tokenEntries(st?.with)];
+  if (held.length) why.push(`holds ${held.join(",")}`);
+  const run = String(st?.run || "");
+  if (runsGh(run)) why.push("runs gh");
+  for (const { script, args } of scriptsRun(run)) {
+    const free = TOKEN_FREE_INVOCATIONS.get(script);
+    if (free && free.when(args)) continue;
+    if (tokenUsersOnPath(script, ROOT_DIR).length) why.push(`runs ${script}`);
+  }
+  return why;
+}
+function tokenInstallFindings(wf, file) {
+  const out = [];
+  for (const [jn, job] of Object.entries(wf?.jobs || {})) {
+    const steps = job?.steps || [];
+    const firstInstall = steps.findIndex(installsPackageCode);
+    if (firstInstall < 0) continue;
+    const writes = writeScopes(wf, job);
+    const scoped = [...tokenEntries(wf?.env), ...tokenEntries(job?.env)];
+    const users = steps.map((st, i) => ({ i, why: stepUsesToken(st) })).filter((u) => u.why.length);
+    if (!writes.length && !scoped.length && !users.length) continue;
+    out.push({ key: `${file}#${jn}`, writes, scoped, users, firstInstall, install: String(steps[firstInstall].name || steps[firstInstall].uses || steps[firstInstall].run).slice(0, 50) });
+  }
+  return out;
+}
+const excused = (x) => !x.writes.length && !x.scoped.length && (READ_TOKEN_ANYWHERE.has(x.key) || (READ_TOKEN_BEFORE_INSTALL.has(x.key) && x.users.every((u) => u.i < x.firstInstall)));
+{
+  const { readdirSync } = await import("node:fs");
+  const dir = new URL("../.github/workflows/", import.meta.url);
+  const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
+  const wfOf = (f) => load(f === "deploy.yml" ? text : readFileSync(new URL(f, dir), "utf8"));
+  let installJobs = 0;
+  const found = [];
+  for (const f of files) {
+    const wf = wfOf(f);
+    installJobs += Object.values(wf?.jobs || {}).filter((j) => (j?.steps || []).some(installsPackageCode)).length;
+    found.push(...tokenInstallFindings(wf, f));
+  }
+  const bad = found.filter((x) => !excused(x));
+  ok(bad.length === 0, `no job that holds a GitHub token or may write runs an install step (${bad.map((x) => `${x.key} [${[...x.writes.map((w) => `writes ${w}`), ...x.scoped.map((k) => `${k} at job scope`), ...x.users.map((u) => `step ${u.i + 1} ${u.why.join(", ")}`)].join("; ")}] installs at "${x.install}"`).join(" | ") || "none"})`);
+  const listed = [...READ_TOKEN_BEFORE_INSTALL.keys(), ...READ_TOKEN_ANYWHERE.keys()];
+  const stale = listed.filter((k) => !found.some((x) => x.key === k));
+  ok(stale.length === 0, `every read-token exception still names a job that installs and holds a token (${stale.join(", ") || "none stale"})`);
+  ok([...READ_TOKEN_BEFORE_INSTALL.values(), ...READ_TOKEN_ANYWHERE.values()].every((r) => r.length > 40), "every read-token exception gives its reason");
+  ok(files.length >= 50 && installJobs >= 60, `the install scan read every workflow (${files.length} files, ${installJobs} jobs that install) - low counts would mean it is blind`);
+  for (const [script, t] of TOKEN_FREE_INVOCATIONS) ok(t.source.test(readFileSync(new URL(`../${script}`, import.meta.url), "utf8")) && t.why.length > 20, `${script}: the mode the workflows start reads no token (${t.why})`);
+  // Controls: a planted job of each shape is found, and the safe shapes pass.
+  const co = { uses: "actions/checkout@abc", with: { "persist-credentials": false } };
+  const wfJ = (perms, steps, extra = {}) => ({ permissions: { contents: "read" }, jobs: { j: { ...(perms ? { permissions: perms } : {}), ...extra, steps } } });
+  const n = (wf, key = "x#j") => tokenInstallFindings(wf, "x").filter((x) => !excused({ ...x, key })).length;
+  const tok = { GH_TOKEN: "${{ github.token }}" };
+  const npm = { run: "npm ci --ignore-scripts && npm rebuild better-sqlite3" };
+  const fileIssue = { run: 'node scripts/check-issue.js --title "$TITLE"', env: tok };
+  ok(n(wfJ({ contents: "read", issues: "write" }, [co, npm, fileIssue])) === 1, "control: an install beside the issue step that holds the token, in one job, is found (the shape the review proved)");
+  ok(n(wfJ({ contents: "read", issues: "write" }, [co, npm, { run: "node scripts/adopt-issue-titles.js", env: tok }])) === 1 && n(wfJ(null, [co, { run: "pip install requests" }, { run: "gh issue list", env: tok }])) === 1, "control: the adoption step, and a pip install beside a gh step, are found");
+  ok(n(wfJ({ contents: "read", issues: "write" }, [co, npm, { run: "node scripts/x.js" }])) === 1, "control: a write scope alone, with no token step, beside an install is found");
+  ok(n({ jobs: { j: { steps: [co, npm] } } }) === 1, "control: a job with no permissions block (the repository default) that installs is found");
+  ok(n(wfJ(null, [co, npm, { run: 'X=$(gh run list --json status)' }])) === 1 && n(wfJ(null, [co, npm, { run: "node scripts/check-issue.js --title t" }])) === 1, "control: a gh call, and a script that calls gh, beside an install are found though no token is named");
+  ok(n(wfJ(null, [co, { uses: "actions/cache/restore@abc", with: { path: "node_modules" } }, fileIssue])) === 1 && n(wfJ(null, [co, { run: "npx --yes wrangler@4 deploy" }, fileIssue])) === 1, "control: restored node_modules and npx count as installs");
+  ok(n(wfJ({ contents: "read", issues: "write" }, [co, fileIssue, { run: "gh issue close 1 --comment x", env: tok }])) === 0, "control: a page job that installs nothing passes");
+  ok(n(wfJ(null, [co, npm, { run: "node scripts/mpp-probe.js" }, { uses: "actions/cache/restore@abc", with: { path: ".model-drift-result.json" } }])) === 0, "control: a check job that installs and holds no token passes (a state-file cache is not an install)");
+  ok(n(wfJ(null, [co, npm, { run: "node scripts/catalog-buy-examples.js --file out.json --report r.md" }])) === 0 && n(wfJ(null, [co, npm, { run: "node scripts/catalog-buy-examples.js --from-run 1" }])) === 1, "control: a script started in its token-free mode passes; the same script in its gh mode is found");
+  const ro = { contents: "read", actions: "read" };
+  ok(n(wfJ(ro, [co, { run: "gh run list", env: tok }, npm]), "x#presence") === 1, "control: a read-only token before an install is found unless its job is listed");
+  ok(tokenInstallFindings(wfJ(ro, [co, { run: "gh run list", env: tok }, npm]), "x").every((x) => excused({ ...x, key: "bazaar-presence.yml#presence" })) && !tokenInstallFindings(wfJ(ro, [co, npm, { run: "gh run list", env: tok }]), "x").every((x) => excused({ ...x, key: "bazaar-presence.yml#presence" })) && !tokenInstallFindings(wfJ({ contents: "read", issues: "write" }, [co, { run: "gh issue list", env: tok }, npm]), "x").every((x) => excused({ ...x, key: "bazaar-presence.yml#presence" })), "control: a listed job passes only while its token reads and every token step precedes its first install");
+}
+
+// THE OTHER DIRECTION: every step that calls gh, or starts a repository
+// script that calls gh or reads the token (its own source or its relative
+// imports), holds the token: at step scope, or (where the rule above allows)
+// its job's or the workflow's. A call read at command position, so gh in an
+// echo's quoted text, a comment or a heredoc is not a call, and a script
+// started in a mode that reads no token is not one either.
+function tokenlessGhSteps(wf, file) {
+  const out = [];
+  for (const [jn, job] of Object.entries(wf?.jobs || {})) {
+    for (const st of job?.steps || []) {
+      const why = stepUsesToken({ ...st, env: {}, with: {} });
+      if (!why.length) continue;
+      const held = [...tokenEntries(wf?.env), ...tokenEntries(job?.env), ...tokenEntries(st?.env)];
+      out.push({ key: `${file}#${jn}`, step: String(st.name || st.run).slice(0, 60), why, held: held.length > 0 });
+    }
+  }
+  return out;
+}
+{
+  const { readdirSync } = await import("node:fs");
+  const dir = new URL("../.github/workflows/", import.meta.url);
+  const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
+  const all = files.flatMap((f) => tokenlessGhSteps(load(f === "deploy.yml" ? text : readFileSync(new URL(f, dir), "utf8")), f));
+  const missing = all.filter((x) => !x.held);
+  ok(missing.length === 0, `every step that calls gh or a script that does holds the token (${missing.map((x) => `${x.key} "${x.step}" ${x.why.join(", ")}`).join(" | ") || "none"})`);
+  ok(all.length >= 140, `the gh scan read the steps that call it (${all.length}) - a low count would mean it is blind`);
+  // Controls.
+  const one = (st) => tokenlessGhSteps({ jobs: { j: { steps: [st] } } }, "x");
+  const tok = { GH_TOKEN: "${{ github.token }}" };
+  ok(one({ run: "gh issue list --repo r" })[0]?.held === false && one({ run: 'OPEN=$(gh issue list --json number)' })[0]?.held === false && one({ run: 'if [ -n "$X" ]; then gh issue close 1; fi' })[0]?.held === false, "control: a gh call (bare, in a substitution, after then) without the token is found");
+  ok(one({ run: "node scripts/check-issue.js --title t" })[0]?.held === false && one({ run: "node scripts/adopt-issue-titles.js" })[0]?.held === false && one({ run: "node scripts/listing-pass-memory.js --out bought" })[0]?.held === false, "control: a script that calls gh, started without the token, is found");
+  ok(one({ run: "gh issue list", env: tok })[0]?.held === true && one({ run: "gh api x", env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" } })[0]?.held === true, "control: the same calls holding the token pass");
+  ok(one({ run: 'echo "then: gh secret set CLOUDFLARE_API_TOKEN --repo \\$GITHUB_REPOSITORY"' }).length === 0 && one({ run: "# gh issue list\necho ok" }).length === 0 && one({ run: "cat <<EOF\ngh issue list\nEOF\necho done" }).length === 0, "control: gh in an echo's quoted text, a comment or a heredoc is not a call");
+  ok(one({ run: "node scripts/catalog-buy-examples.js --file catalog-buy-outputs.json --report r.md" }).length === 0 && one({ run: "node scripts/catalog-buy-examples.js --from-run 123 --write" })[0]?.held === false, "control: the examples script reading its file holds no token; its run download does");
+  ok(one({ run: "node scripts/mpp-probe.js" }).length === 0 && one({ run: "echo gh" }).length === 0, "control: a script that never calls gh, and the word gh as an argument, are not calls");
+}
+{
+  // The issue scripts the page jobs run, and the memory read the listing
+  // pass makes before its install, need nothing installed: their whole
+  // relative-import closure imports node built-ins only.
+  const { importClosure } = await import("./lib/workflow-token-scan.js");
+  for (const script of ["scripts/check-issue.js", "scripts/adopt-issue-titles.js", "scripts/listing-pass-memory.js"]) {
+    const closure = importClosure(script, ROOT_DIR);
+    const bareImports = closure.flatMap((f) => [...readFileSync(new URL(`../${f}`, import.meta.url), "utf8").matchAll(/^\s*(?:import|export)\b[^"'`;]*?\bfrom\s*["']([^"'.][^"']*)["']|^\s*import\s*["']([^"'.][^"']*)["']|\bimport\(\s*["']([^"'.][^"']*)["']\s*\)|\brequire\(\s*["']([^"'.][^"']*)["']\s*\)/gm)].map((m) => m[1] || m[2] || m[3] || m[4]));
+    const outside = bareImports.filter((m) => !m.startsWith("node:"));
+    ok(closure[0] === script && bareImports.length >= 2 && outside.length === 0, `${script} and the ${closure.length - 1} file(s) it imports use node built-ins only (${outside.join(", ") || bareImports.join(", ")})`);
+  }
 }
 
 // A checkout leaves the workflow token in .git/config unless it is told not

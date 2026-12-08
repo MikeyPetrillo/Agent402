@@ -20,9 +20,10 @@ on:
         default: "0,1"
         required: false
 
+# The corpus job installs and runs outside code, so it holds no GitHub token;
+# the page job, which installs nothing, holds issues: write and files.
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: corpus-nightly
@@ -32,11 +33,11 @@ jobs:
   corpus:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    # The workflow token (issues: write) is on the two issue steps alone, never
-    # at job scope: the installs below run outside code (npm ci, apt, the
-    # Chromium install), and none of them may read it. The checkout does not
-    # persist it in .git/config either (persist-credentials: false), where
-    # every later step could read it (scripts/test-ci-secretless-install.js).
+    # No GitHub token reaches this job: the installs below run outside code
+    # (npm ci, apt, the Chromium install), so the issue steps are the page
+    # job's, which installs nothing (scripts/test-ci-secretless-install.js).
+    outputs:
+      exit: ${{ steps.corpus.outputs.exit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -121,6 +122,22 @@ jobs:
             server.log
           if-no-files-found: ignore
 
+  # Files the issue. No install and no package code: a fresh checkout without
+  # stored credentials, the runner's own node and gh, and the corpus exit code
+  # from the corpus job's outputs, read as a number or as a failure. The
+  # failing cases are in the corpus job's log and its report artifact.
+  page:
+    needs: corpus
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # An open issue this check filed under a previous title gets the current
       # one, so the lookups below find it (scripts/adopt-issue-titles.js).
       - name: Adopt an open issue filed under a previous title
@@ -134,33 +151,15 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          RESULT: ${{ steps.corpus.outputs.exit }}
+          CORPUS_EXIT: ${{ needs.corpus.outputs.exit }}
         run: |
+          RESULT="$CORPUS_EXIT"
+          case "$RESULT" in ''|*[!0-9]*) RESULT="unread" ;; esac
           TITLE="Scheduled check needs review: corpus"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty')
           RUN="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           if [ "$RESULT" != "0" ]; then
-            FAILS=$(grep -E '^FAIL ' corpus.log | head -30 || true)
-            # A run that produced no FAIL lines and still exited non-zero is the
-            # HARNESS failing (a boot error, an upstream storm, nothing driven):
-            # say so and carry the log tail, never an empty code block.
-            if [ -z "$FAILS" ]; then FAILS="(no per-tool FAIL lines - the harness itself did not complete; log tail follows)
-          $(tail -25 corpus.log)"; fi
-            # Outside hosts ride along, named (the runner's note carries the
-            # host a case targets), so a repeat offender is visible from the
-            # issue and never mistaken for the failure that opened it.
-            UPSTREAM=$(grep -E '^upstream ' corpus.log | head -30 || true)
-            UPSTREAM_SECTION=""
-            if [ -n "$UPSTREAM" ]; then UPSTREAM_SECTION="
-
-          Outside hosts this run (reported, never fatal, listed so a repeat is visible):
-
-          \`\`\`
-          $UPSTREAM
-          \`\`\`"; fi
             if [ -n "$OPEN" ]; then
-              # The comment carries the cases too: a different case failing on
-              # the second night is a second defect, not the first one persisting.
               gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             else
               node scripts/check-issue.js --title "$TITLE" --trust-owner

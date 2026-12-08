@@ -247,10 +247,17 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   titles a check carried before a rename are in one list, `workers/status-probe/src/previous-issue-titles.js`
   (the status Worker bundles it). The Worker reads it when it lists the open issues, and every workflow
   job that looks an issue up first runs `node scripts/adopt-issue-titles.js` (`if: always()`,
-  `continue-on-error`): an open issue under a previous title, filed by the Actions bot or the
+  `continue-on-error`; a job whose token can only read has a job it needs run it): an open issue under a previous title, filed by the Actions bot or the
   repository owner, is retitled to the check's current title, or closed when the current one is open.
   A check renamed again gains its old title there; a new check gets an entry with an empty list
   (`scripts/test-issue-title-adoption.js`).
+- **Issue filing never shares a job with an install:** a check that installs packages (npm, pip, apt,
+  a browser, restored `node_modules`) holds no GitHub token and no write scope; it hands its result to a
+  job of its own through job outputs, and that job (a fresh checkout without stored credentials, the
+  runner's own node and gh, no install) reads each output against the values it can take and files
+  through `scripts/check-issue.js`. Every step that calls gh, or a script that does, holds the token.
+  Both rules and their listed exceptions: `scripts/test-ci-secretless-install.js`
+  (`scripts/lib/workflow-token-scan.js`).
 - **Backups:** `src/backup.js` (encrypted, offsite); restore with `scripts/backup-restore.js`.
   The `backup` word reads `unencrypted` while `BACKUP_ENCRYPTION_KEY` is unset in production
   (`NODE_ENV` or the platform's environment name), and `unconfigured` while the `BACKUP_S3_*`

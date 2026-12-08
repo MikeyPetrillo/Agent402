@@ -180,7 +180,7 @@ check(openerJobs >= 30, `every job that runs the opener was read (found ${opener
 // ---- 6c. the opener takes exactly the issues the step's own lookup takes -------------
 // The opener trusts only the Actions bot unless the call passes --trust-owner.
 // A call passes it exactly when the lookups of its title in the same step (or,
-// with none there, in the same job) keep the owner's issues; otherwise an
+// with none there, in the same job, then in a job it needs) keep the owner's issues; otherwise an
 // owner-filed issue the step never sees would be commented on, edited or
 // reopened by the opener, and never closed by the step.
 let trustCalls = 0;
@@ -199,6 +199,8 @@ for (const f of withIssues) {
         let ls = lookups(run, v);
         if (!ls.length) ls = lookups(run, "1");
         if (!ls.length) ls = runs.flatMap((r) => lookups(r, v));
+        // A page job that installs nothing files what a job it needs looked up.
+        if (!ls.length) ls = [].concat(job?.needs || []).flatMap((n) => (doc.jobs[n]?.steps || []).map((s) => String(s?.run || ""))).flatMap((r) => lookups(r, v));
         const owner = ls.map((l) => /env\.[A-Z_]*OWNER\b/.test(l));
         const flagged = c.words.includes("--trust-owner");
         const at = `${f}:${name} step ${i + 1} (${v})`;

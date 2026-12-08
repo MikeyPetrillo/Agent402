@@ -517,8 +517,12 @@ if (sd) {
     const jobEnv = C.env || {};
     ok(Object.values(jobEnv).every((v) => !/secrets\./.test(String(v)) && !/github\.token/.test(String(v))) && !("GH_TOKEN" in jobEnv),
       `the canary job's env (in every step's environment) holds no secret and no token (${Object.keys(jobEnv).join(",")})`);
-    const issuesAt = steps.findIndex((st) => /^Alert on failure/.test(st.name || ""));
-    ok(issuesAt > buyAt && /github\.token/.test(String((steps[issuesAt].env || {}).GH_TOKEN || "")), "GH_TOKEN is on the step that files issues");
+    // The issues are filed by the page job, which installs nothing: the buy
+    // job never holds the workflow token (scripts/test-ci-secretless-install.js).
+    const P = jobs.page || {};
+    const pageSteps = P.steps || [];
+    const issuesAt = pageSteps.findIndex((st) => /^Alert on failure/.test(st.name || ""));
+    ok(buyAt >= 0 && !steps.some((st) => "GH_TOKEN" in (st.env || {})) && needsOf(P).join(",") === "canary" && issuesAt >= 0 && /github\.token/.test(String((pageSteps[issuesAt].env || {}).GH_TOKEN || "")) && !pageSteps.some((st) => /npm |npx /.test(String(st.run || ""))) && P.permissions?.issues === "write", "GH_TOKEN is on the page job's step that files issues, after the buy job; the buy job holds no token");
   }
 
   // A human asking for a buy - usually right after a deploy - must never be
