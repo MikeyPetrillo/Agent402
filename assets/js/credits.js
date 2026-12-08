@@ -12,8 +12,17 @@
     if (!use.length || !packs.length || !pace) return null;
     var mean = use.reduce(function (a, j) { return a + j.priceUsd; }, 0) / use.length;
     var daily = pace.perDay * mean;
-    var pick = packs.filter(function (k) { return k.usd / daily >= days; })[0] || packs[packs.length - 1];
-    return { pack: pick.id, usd: pick.usd, perDay: pace.perDay, days: pick.usd / daily, lasts: lastsWords(pick.usd / daily) };
+    var fit = packs.filter(function (k) { return k.usd / daily >= days; })[0];
+    var pick = fit || packs[packs.length - 1];
+    return { pack: pick.id, usd: pick.usd, perDay: pace.perDay, days: pick.usd / daily, lasts: lastsWords(pick.usd / daily), fits: !!fit };
+  }
+  // The answer as the text before the pack's link, the link and the text after
+  // it, worded as src/credits-coverage.js recommendParts words it: a pack that
+  // lasts the days fits; otherwise the largest pack is named as the largest.
+  function parts(r) {
+    if (!r) return null;
+    if (r.fits) return { lead: "The ", link: "$" + r.usd + " pack", tail: " fits: at about " + r.perDay + " calls a day it lasts " + r.lasts + "." };
+    return { lead: "The largest pack, ", link: "$" + r.usd, tail: ", lasts " + r.lasts + " at about " + r.perDay + " calls a day; add to the balance from its balance page as it runs low." };
   }
   function lastsWords(d) {
     if (!(d > 0)) return "";
@@ -23,7 +32,7 @@
     if (d < 365) return "about " + Math.floor(d / 30) + " months";
     return "over a year";
   }
-  if (typeof window !== "undefined") window.a402CreditsRecommend = recommend;
+  if (typeof window !== "undefined") { window.a402CreditsRecommend = recommend; window.a402CreditsRecommendParts = parts; }
   if (typeof document === "undefined") return;
 
   var form = document.getElementById("pick-form"), out = document.getElementById("pick-result");
@@ -42,9 +51,10 @@
       });
       out.textContent = "";
       if (!r) return;
-      var a = document.createElement("a"); a.href = "#pack-" + r.pack; a.textContent = "$" + r.usd + " pack";
-      out.appendChild(document.createTextNode("The ")); out.appendChild(a);
-      out.appendChild(document.createTextNode(" fits: at about " + r.perDay + " calls a day it lasts " + r.lasts + "."));
+      var w = parts(r);
+      var a = document.createElement("a"); a.href = "#pack-" + r.pack; a.textContent = w.link;
+      out.appendChild(document.createTextNode(w.lead)); out.appendChild(a);
+      out.appendChild(document.createTextNode(w.tail));
       try { if (window.a402BindWidows) window.a402BindWidows(out); } catch (e) {}
     };
     form.addEventListener("change", draw);

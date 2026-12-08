@@ -91,7 +91,7 @@ const makeCatalog = (over = {}) => {
   const browser = ctx.window.a402CreditsRecommend;
   const jobs = cov.coverageJobs(cat).map((j) => ({ id: j.id, priceUsd: j.priceUsd }));
   const ids = jobs.map((j) => j.id);
-  let diff = [], combos = 0;
+  let diff = [], combos = 0, fitsSeen = 0, shortSeen = 0, shortExample = null;
   for (const cap of [50, 100]) {
     const capped = packs.filter((p) => p.usd <= cap);
     for (let mask = 0; mask < 1 << ids.length; mask++) {
@@ -99,11 +99,27 @@ const makeCatalog = (over = {}) => {
       for (const pace of cov.PACES) {
         combos++;
         const s = cov.recommendPack(cat, capped, { jobs: picked, pace: pace.id }), b = browser(jobs, capped, cov.PACES.map((x) => ({ id: x.id, perDay: x.perDay })), cov.LAST_AT_LEAST_DAYS, picked, pace.id);
-        if (s.pack !== b.pack || s.lasts !== b.lasts || s.perDay !== b.perDay) diff.push(`${cap}:${picked.join("+")}:${pace.id}`);
+        const sw = cov.recommendParts(s), bw = ctx.window.a402CreditsRecommendParts(b);
+        if (s.pack !== b.pack || s.lasts !== b.lasts || s.perDay !== b.perDay || s.fits !== b.fits || JSON.stringify(sw) !== JSON.stringify({ lead: bw.lead, link: bw.link, tail: bw.tail })) diff.push(`${cap}:${picked.join("+")}:${pace.id}`);
+        if (s.fits) fitsSeen++; else { shortSeen++; if (!shortExample && cap === 50) shortExample = s; }
       }
     }
   }
-  ok(diff.length === 0, `the browser's answer equals the server's on all ${combos} picks at caps 50 and 100 (${diff.slice(0, 3).join(", ") || "none differ"})`);
+  ok(diff.length === 0 && fitsSeen > 0 && shortSeen > 0, `the browser's answer and its words equal the server's on all ${combos} picks at caps 50 and 100, both branches met (${fitsSeen} fit, ${shortSeen} short; ${diff.slice(0, 3).join(", ") || "none differ"})`);
+  // When no pack lasts the days, the largest is named as the largest, never as a fit.
+  {
+    const dear = cat;
+    const short = shortExample;
+    const fit = cov.recommendPack(dear, packs, { jobs: [ids[0]], pace: cov.PACES[0].id });
+    ok(fit.fits === true && /^The \$\d+ pack fits: at about \d+ calls a day it lasts /.test(cov.recommendSentence(fit)), `a pack that lasts the days fits (${cov.recommendSentence(fit)})`);
+    ok(short?.fits === false && /^The largest pack, \$50, lasts [^,]+ at about \d+ calls a day; add to the balance from its balance page as it runs low\.$/.test(cov.recommendSentence(short)) && !/fits/.test(cov.recommendSentence(short)), `no pack lasts the days: the largest is named as the largest and top-ups are named (${cov.recommendSentence(short)})`);
+    // Jobs asked for of which none is offered: said, never every job's answer.
+    cov.setCoverageReadiness((slug) => slug !== "transcribe");
+    const gone = cov.recommendPack(makeCatalog(), packs, { jobs: ["speech"], pace: "few" });
+    const html = creditsPage("https://x.test", true, makeCatalog(), { query: { jobs: ["speech"], pace: "few" } });
+    cov.setCoverageReadiness(null);
+    ok(gone?.unoffered === true && /None of the jobs asked for is offered here now, so no pack is suggested\./.test(html) && !/class="cr-pack sel"/.test(html), "jobs asked for that are not offered here are said so in the page, with no pack marked");
+  }
 }
 
 // ---- the page with no script ----------------------------------------------------------

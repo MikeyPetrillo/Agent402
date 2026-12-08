@@ -146,23 +146,37 @@ export function lastsWords(days) {
  * The pack for a pick: the calls a day at the pace are spread evenly over the
  * jobs picked (every job when none is), priced at each job's representative
  * tool; the smallest pack on offer that lasts LAST_AT_LEAST_DAYS is
- * recommended, else the largest. packs: [{ id, label, usd }], smallest first.
+ * recommended (`fits` true), else the largest (`fits` false: worded as the
+ * largest pack, never as a fit). Jobs asked for of which none is offered here
+ * answer `{ unoffered: true }` (said in the page, never every job's answer).
+ * packs: [{ id, label, usd }], smallest first.
  * assets/js/credits.js computes the same in the browser (scripts/test-credits-coverage.js).
  */
 export function recommendPack(catalog, packs, { jobs = [], pace = DEFAULT_PACE } = {}) {
   const all = coverageJobs(catalog);
   const picked = all.filter((j) => jobs.includes(j.id));
+  if (jobs.length && !picked.length) return { unoffered: true };
   const use = picked.length ? picked : all;
   const p = PACES.find((x) => x.id === pace) || PACES.find((x) => x.id === DEFAULT_PACE);
   if (!use.length || !packs.length) return null;
   const meanUsd = use.reduce((a, j) => a + j.priceUsd, 0) / use.length;
   const dailyUsd = p.perDay * meanUsd;
-  const pick = packs.find((k) => k.usd / dailyUsd >= LAST_AT_LEAST_DAYS) || packs[packs.length - 1];
+  const fit = packs.find((k) => k.usd / dailyUsd >= LAST_AT_LEAST_DAYS);
+  const pick = fit || packs[packs.length - 1];
   const days = pick.usd / dailyUsd;
-  return { pack: pick.id, label: pick.label, usd: pick.usd, pace: p.id, perDay: p.perDay, jobs: use.map((j) => j.id), dailyUsd, days, lasts: lastsWords(days) };
+  return { pack: pick.id, label: pick.label, usd: pick.usd, pace: p.id, perDay: p.perDay, jobs: use.map((j) => j.id), dailyUsd, days, lasts: lastsWords(days), fits: !!fit };
+}
+/** The picker's answer as the text before the pack's link, the link's text
+ *  and the text after it (no link: `link` empty). assets/js/credits.js words
+ *  it the same (scripts/test-credits-coverage.js). */
+export function recommendParts(r) {
+  if (!r) return null;
+  if (r.unoffered) return { lead: "None of the jobs asked for is offered here now, so no pack is suggested.", link: "", tail: "" };
+  if (r.fits) return { lead: "The ", link: `$${r.usd} pack`, tail: ` fits: at about ${r.perDay} calls a day it lasts ${r.lasts}.` };
+  return { lead: "The largest pack, ", link: `$${r.usd}`, tail: `, lasts ${r.lasts} at about ${r.perDay} calls a day; add to the balance from its balance page as it runs low.` };
 }
 /** The picker's answer in words. */
-export const recommendSentence = (r) => (r ? `The $${r.usd} pack fits: at about ${r.perDay} calls a day it lasts ${r.lasts}.` : "");
+export const recommendSentence = (r) => { const p = recommendParts(r); return p ? `${p.lead}${p.link}${p.tail}` : ""; };
 
 // ---- a balance as calls left ---------------------------------------------------
 /**

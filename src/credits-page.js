@@ -2,7 +2,7 @@
 // key) and /credits/thanks (claims the key ONCE and shows it). Shared ledger
 // shell + REPORTS_CSS; external JS (site CSP drops inline script).
 import { sellablePacks } from "./credits.js";
-import { coverageJobs, packCoverage, coverageSentence, PACES, DEFAULT_PACE, LAST_AT_LEAST_DAYS, readPick, recommendPack } from "./credits-coverage.js";
+import { coverageJobs, packCoverage, coverageSentence, PACES, DEFAULT_PACE, LAST_AT_LEAST_DAYS, readPick, recommendPack, recommendParts } from "./credits-coverage.js";
 import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE, creditsPayPhrase, creditsCryptoOn } from "./credits-sales.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
@@ -71,6 +71,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
   // script, assets/js/credits.js answers as the boxes change).
   const pick = readPick(query);
   const rec = salesEnabled && pick.asked ? recommendPack(catalog, packList, { jobs: pick.jobs, pace: pick.pace || DEFAULT_PACE }) : null;
+  const recParts = recommendParts(rec);
   const row = (k) => {
     const cov = coverageSentence(packCoverage(catalog, k.usd));
     const on = rec?.pack === k.id;
@@ -96,7 +97,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
       </fieldset>
       <button class="btn btn-secondary" type="submit">Recommend a pack</button>
     </form>
-    <p class="cr-result" id="pick-result" aria-live="polite">${rec ? `The <a href="#pack-${esc(rec.pack)}">$${rec.usd} pack</a> fits: at about ${rec.perDay} calls a day it lasts ${esc(rec.lasts)}.` : ""}</p>
+    <p class="cr-result" id="pick-result" aria-live="polite">${recParts ? `${esc(recParts.lead)}${recParts.link ? `<a href="#pack-${esc(rec.pack)}">${esc(recParts.link)}</a>` : ""}${esc(recParts.tail)}` : ""}</p>
   </section>` : "";
   const closed = `
     <div class="pcard" style="max-width:720px;margin:0 auto;">
