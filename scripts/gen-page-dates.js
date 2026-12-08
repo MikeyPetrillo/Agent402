@@ -45,6 +45,9 @@ const SLUG_RE = /\bslug:\s*(?:"([a-z0-9][a-z0-9-]*)"|'([a-z0-9][a-z0-9-]*)'|`([a
 const SLUG_CONST_RE = /\bslug:\s*([A-Z][A-Z0-9_]*)\s*[,}\n]/g;
 // A constant holding one literal slug, in any module under src/.
 const CONST_RE = /\bconst\s+([A-Z][A-Z0-9_]*)\s*=\s*(?:"([a-z0-9][a-z0-9-]*)"|'([a-z0-9][a-z0-9-]*)')\s*;/g;
+// A pack step's reference to the tool it runs: a `slug:` whose own line also
+// carries its `mapInput`. Not a definition of that tool.
+const STEP_REF_RE = /\bslug:\s*(?:"[a-z0-9-]+"|'[a-z0-9-]+'|[A-Z][A-Z0-9_]*)[^\n]*\bmapInput\b/g;
 // `slug: \`prefix-${x}-suffix\`` with one placeholder: a slug built from a template.
 const SLUG_TEMPLATE_RE = /\bslug:\s*`([a-z0-9-]*)\$\{[^}`]+\}([a-z0-9-]*)`/g;
 // An inline catalog entry in the server module: the route key, then the
@@ -126,7 +129,10 @@ export function scanToolSources(files = kitFiles(), packFile = PACK_FILE, catalo
     if (file === packFile || file === catalogFile) continue;
     const text = readFileSync(join(ROOT, file), "utf8");
     texts.set(file, text);
-    const named = [...literalSlugs(text), ...[...text.matchAll(SLUG_CONST_RE)].map((m) => constants.get(m[1])).filter(Boolean)];
+    // A pack step (`{ slug: "x", ... mapInput ... }` on one line, in the skill
+    // runner) names a tool the pack runs; it never defines one.
+    const defining = text.replace(STEP_REF_RE, "");
+    const named = [...literalSlugs(defining), ...[...defining.matchAll(SLUG_CONST_RE)].map((m) => constants.get(m[1])).filter(Boolean)];
     for (const slug of named) {
       if (!owners.has(slug)) owners.set(slug, new Set());
       owners.get(slug).add(file);

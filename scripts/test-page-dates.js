@@ -52,6 +52,9 @@ if (!isShallow() && stored) {
   ok(toolSources["market-brief"] === "src/tools/research-deep-kit.js", `the tool market-brief maps to its kit (${toolSources["market-brief"]})`);
   ok(packSources && packSources["market-brief"] === "src/skills.js", `the pack market-brief maps to the pack module (${packSources?.["market-brief"]})`);
   ok(!ambiguous.some((a) => a.startsWith("market-brief ")), "a pack of the same name does not make the tool's slug ambiguous");
+  ok(ambiguous.length === 0, `no tool slug is left undated as ambiguous (got: ${ambiguous.join("; ") || "none"})`);
+  ok(toolSources["v1-images-pro"] === "src/tools/llm-images-fast-kit.js" && toolSources["v1-images-edit-pro"] === "src/tools/llm-images-fast-kit.js",
+    "a tool a pack step runs is dated by the kit that defines it, never left out for the step's mention");
   ok(Object.values(toolSources).every((f) => f.startsWith("src/tools/") || f === "src/server.js"), "every tool slug maps to a kit under src/tools/ or the server module, never to the pack module");
   ok(packSources && Object.keys(packSources).length >= 50 && Object.values(packSources).every((f) => f === "src/skills.js"), `pack slugs map to the pack module (${Object.keys(packSources || {}).length})`);
   const shared = Object.keys(packSources || {}).filter((s) => s in toolSources);
