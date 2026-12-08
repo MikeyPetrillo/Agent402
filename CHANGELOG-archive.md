@@ -1818,7 +1818,7 @@ Payments:
 - A router seller that answers 200 without taking payment and returns no answer
   is treated as a failed upstream: the next seller is tried, and if none
   answers the buyer is not charged on x402 (a Tempo push payment is recorded
-  as owed and refunded).
+  as owed and refunded after review).
 - The proof that an EVM authorization went unused reads chain time, not the
   host clock.
 - Bazaar service names end on a whole word and stay distinct per tier; the

@@ -119,7 +119,7 @@ const worker = await agent402Worker({
 A refused payment signs nothing and the planner is told how to allow it. All
 functions share one client, so the daily ceiling counts every call the worker
 makes. On Agent402's x402 routes a payment settles only on a delivered answer.
-Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded.
+Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review.
 
 ## Verified against the real SDK
 

@@ -319,7 +319,7 @@ const MCP_DRAIN_MS = Number(process.env.AGENT402_MCP_DRAIN_MS) || 5_000;
 // (src/hangup-settlement.js); a handler that had not started never runs.
 // Without a ticket (the budget is spent), or for a close that lands while
 // the settle call itself is in flight, the charge goes through and is
-// recorded as owed and refunded. The connector cannot tell which happened at
+// recorded as owed and refunded after review. The connector cannot tell which happened at
 // the moment it gives up, so "not charged" would not be a promise it can keep.
 export const PAID_CUTOFF_TEXT = "The call may still have completed and been charged. If it was, the charge is recorded as owed in our refund ledger and repaid after review. Check any payment by its settlement transaction, free, at GET /api/refunds/lookup?tx=<hash>: it answers whether a refund is recorded and, once sent, our refund transaction. Do not retry blindly: a retry is a new paid call.";
 export const UNPAID_CUTOFF_TEXT = "No payment was presented, so there was nothing to charge.";

@@ -77,7 +77,7 @@ Index:
 
 Payments:
 - A call paid before it ran that then fails can be retried free with the same
-  payment, or is recorded as owed and refunded; every copy of that sentence
+  payment, or is recorded as owed and refunded after review; every copy of that sentence
   says so.
 - A credits call on the hosted connector that is cut off after its answer
   started is recorded as owed.
@@ -105,7 +105,8 @@ Packages:
   app) without the `claude` command, in Claude Code's own `~/.claude.json`
   when that file exists.
 - agent402-client 0.14.2 says a failed call paid before it ran is owed and
-  refunded; agent402-tollbooth 0.14.2 carries the new lead in its README.
+  refunded after review; agent402-tollbooth 0.14.2 carries the new lead in its
+  README.
 
 Operations:
 - Scheduled checks that install packages hold no token with write access; a
@@ -2142,7 +2143,7 @@ Site:
 Payments:
 - On a server that does not set `GATEWAY_SETTLE_FIRST=off`, some calls are
   paid before they run; a failed one can be retried free with the same
-  payment, or is owed and refunded. This covers model calls and web search and
+  payment, or is owed and refunded after review. This covers model calls and web search and
   answers, image generation, speech, transcription, judgment and code runs.
 - On a server that does not set `GATEWAY_SETTLE_FIRST=off`, a payment whose
   settle-first call failed can be sent again at most twice; a third resend
@@ -2155,7 +2156,7 @@ Payments:
   chain shows it, without waiting for the facilitator's answer.
 - A settlement that does not confirm within its network's limit (60 seconds;
   20 seconds on Celo) is answered as unconfirmed rather than held, and a
-  transfer that lands afterwards is booked as owed and refunded.
+  transfer that lands afterwards is booked as owed and refunded after review.
 - Sending the same payment again for the same call after its transfer lands
   returns the call's answer, and any refund booked for it is canceled.
 - A card payment whose capture Stripe answers from an earlier request's
