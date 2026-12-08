@@ -464,6 +464,28 @@ ok(lowOff.status === 200 && (await cr.balancesForEmail("k@x.com"))[0].lowNotice 
 const refundR = await req("/credits/account/refund", { method: "POST", body: { key: K.keyId }, headers: { ...C, ...SAME } });
 const refundJ = await refundR.json();
 ok(refundR.status === 200 && refundJ.status === "refunded" && refundJ.refundedUsd === 18.5, "the refund button refunds the unspent balance without the key");
+// A refund the server holds and does not send (src/credits.js status
+// "blocked"): a 4xx with a neutral message on both refund routes, never a 500,
+// and no word of why. The balance page's route is driven here; the key route
+// answers through the same shared map (keyRefundAnswer).
+{
+  const real = cr.requestRefundFor;
+  cr.requestRefundFor = async () => ({ status: "blocked", keyId: K.keyId, heldUsd: 18.5, refundedUsd: 0 });
+  const held = await req("/credits/account/refund", { method: "POST", body: { key: K.keyId }, headers: { ...C, ...SAME } });
+  const heldJ = await held.json();
+  cr.requestRefundFor = real;
+  const { REFUND_HELD_SENTENCE, keyRefundAnswer } = await import("../src/credits-sales.js");
+  const neutral = (t) => typeof t === "string" && t.length > 0 && !/sanction|list|ofac|screen|block/i.test(t);
+  ok(held.status === 403 && heldJ.status === "blocked" && heldJ.message === REFUND_HELD_SENTENCE && neutral(heldJ.message), `the balance page's refund route answers a held refund 403 with a neutral message (${held.status} ${heldJ.message})`);
+  const key = keyRefundAnswer({ status: "blocked", keyId: "k", heldUsd: 1, refundedUsd: 0 });
+  ok(key.http === 403 && key.body.message === REFUND_HELD_SENTENCE && neutral(key.body.message), `the key route's answer for a held refund is 403 with the same neutral message (${key.http})`);
+  for (const [st, code] of [["refunded", 200], ["nothing_to_refund", 200], ["pending", 202], ["in_flight", 409], ["disputed", 409], ["unknown", 401], ["malformed", 401]]) ok(keyRefundAnswer({ status: st }).http === code && typeof keyRefundAnswer({ status: st }).body.message === "string", `control: the key route still answers ${st} ${code}`);
+  ok(keyRefundAnswer({ status: "something-new" }).http === 500, "control: an unmapped status is still a 500");
+  const { serverSource } = await import("./lib/server-source.js");
+  const srv = serverSource();
+  ok(/const answer = keyRefundAnswer\(r\);\s*res\.status\(answer\.http\)\.json\(answer\.body\);/.test(srv), "POST /api/credits/refund answers through keyRefundAnswer");
+  ok(!/card refund/.test(readFileSync(new URL("../src/credits-account.js", import.meta.url), "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*)/.test(l)).join("\n")), "the balance page's refund words never say card refund");
+}
 const out = await req("/credits/account/sign-out", { method: "POST", headers: { ...C, ...SAME } });
 ok(out.status === 200 && /Max-Age=0/.test(out.headers.get("set-cookie")) && (await req("/credits/account/session.json", { headers: C })).status === 401, "signing out clears the cookie and ends the session");
 // The low-balance email's own link.

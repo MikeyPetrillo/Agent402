@@ -67,6 +67,27 @@ export const PROMO_CODE_NOTE = "Have a code? Enter it at checkout.";
 // key's hash, as /credits/account and the operator view show it), never the
 // key. Anything that is not such an id is left out of the subject.
 export const CREDITS_HELP_EMAIL = COMPANY_MAILBOXES.operator;
+/** What a refund request that the server holds and does not send answers
+ *  (src/credits.js status "blocked"), on the key route and the balance page:
+ *  nothing was sent and a person takes it from there. It names no reason. */
+export const REFUND_HELD_SENTENCE = `This refund cannot be sent from here, so nothing was sent; the balance is closed. Write to ${COMPANY_MAILBOXES.operator} about it.`;
+/** POST /api/credits/refund's answer for a refund request's outcome (src/credits.js
+ *  requestRefund): its HTTP status and body. Every status the request can
+ *  answer is mapped; anything else is a 500. */
+const KEY_REFUND_HTTP = Object.freeze({ refunded: 200, nothing_to_refund: 200, pending: 202, in_flight: 409, disputed: 409, blocked: 403, unknown: 401, malformed: 401 });
+export function keyRefundAnswer(r) {
+  const said = {
+    refunded: () => `The unspent balance was refunded to the payment method that bought this key ($${Number(r.refundedUsd || 0).toFixed(2)}); the key is disabled.`,
+    nothing_to_refund: () => "This key holds no unspent balance; nothing was refunded.",
+    pending: () => `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the key is disabled, but the refund has not gone through yet. Send this request again to retry; if it still cannot be sent, we refund it by hand.`,
+    in_flight: () => "A call on this key is still running; send the request again when it ends. Nothing moved.",
+    disputed: () => "The payment that bought this key is under a dispute, so the dispute settles what goes back to the card; no refund can be requested with the key while it is open.",
+    blocked: () => REFUND_HELD_SENTENCE,
+    unknown: () => "Unknown credits key.",
+    malformed: () => "Malformed credits key.",
+  }[r?.status];
+  return { http: KEY_REFUND_HTTP[r?.status] || 500, body: { ...r, ...(said ? { message: said() } : {}) } };
+}
 const SHORT_KEY_ID_RE = /^[0-9a-f]{12}$/;
 export const creditsFeedbackSubject = (keyId) => (SHORT_KEY_ID_RE.test(String(keyId ?? "")) ? `Credits feedback, key ${keyId}` : "Credits feedback");
 export const creditsFeedbackHref = (keyId) => `mailto:${CREDITS_HELP_EMAIL}?subject=${encodeURIComponent(creditsFeedbackSubject(keyId))}`;
