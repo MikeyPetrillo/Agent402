@@ -119,7 +119,7 @@ export function ledgerDocsPage(baseUrl, catalog) {
   const main = `
       <section>
       <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-5xl);line-height:.96;margin:0 0 14px;">Docs</h1>
-      <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 30px;">Add ${fmtNum(totalCount)} tools, the cross-seller index and router, and an OpenAI-compatible /v1 gateway to your agent. Start free with proof-of-work, then pay per call over ${creditsSalesEnabled() ? `x402, MPP or <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">card credits</a>` : "x402 or MPP"}.</p>
+      <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 30px;">Add ${fmtNum(totalCount)} tools, the cross-seller index and router, and an OpenAI-compatible /v1 gateway to your agent. Start free with proof-of-work, then pay per call over ${creditsSalesEnabled() ? `x402, MPP or <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">prepaid credits</a>` : "x402 or MPP"}.</p>
 
       <div id="quickstart">${codeBlock(`<span style="color:var(--on-panel-faint);"># one file, no install - pays with COMPUTE (no wallet)
 </span>curl -s https://agent402.tools/demo.js -o demo.js

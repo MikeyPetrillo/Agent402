@@ -263,7 +263,7 @@ ok(allOn.includes(BASE_NO_GAS_PLAIN) && allOff.includes(BASE_NO_GAS_PLAIN) && !a
   ok(!/Nothing here has a signup/.test(a(salesOnly, ACCOUNT_Q)) && /you sign in with your email to buy them and to open your balance\./.test(a(salesOnly, ACCOUNT_Q)) && !/MCP app/.test(a(salesOnly, ACCOUNT_Q)), "credits on sale, connector sign-in off: the account answer names no app");
   // A credits key never pays a wallet-scoped route or one that buys from an
   // outside seller (the credits gate refuses both), on sale or not.
-  const CARD_Q = "Can I pay by card instead of crypto?";
+  const CARD_Q = "Can I pay without a crypto wallet?";
   ok([off, on, salesOnly].every((items) => /pays? any paid tool except the wallet-scoped ones and the routes that buy from an outside seller/.test(a(items, CARD_Q)) && !/pays any tool\b/.test(a(items, CARD_Q))), "the card answer names what a credits key does not pay, in every state");
   // Both states of the facilitator public index disclosure: /privacy scopes its
   // no-sale sentence while the disclosure renders, and the FAQ says the same.

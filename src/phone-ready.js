@@ -22,7 +22,7 @@ import { creditsConnectorOn } from "./credits-sales.js";
 /** What the filter means with no card path (free tools only). */
 export const PHONE_READY_DEFINITION = "Works on phone: free on the hosted connector, with text in and text out (no file or image to send).";
 /** What it means while the connector signs in to card credits. */
-export const PHONE_READY_CARD_DEFINITION = "Works on phone: runs from the Claude app on your phone with no install and no wallet, with text in and text out (no file or image to send). Free tools need nothing more; paid ones are paid from card credits after you sign in to the connector.";
+export const PHONE_READY_CARD_DEFINITION = "Works on phone: runs from the Claude app on your phone with no install and no wallet, with text in and text out (no file or image to send). Free tools need nothing more; paid ones are paid from prepaid credits after you sign in to the connector.";
 /** The sentence the page prints, read from the same switch the set uses. */
 export const phoneReadyDefinition = ({ cardCredits = creditsConnectorOn() } = {}) => (cardCredits ? PHONE_READY_CARD_DEFINITION : PHONE_READY_DEFINITION);
 

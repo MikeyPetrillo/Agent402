@@ -391,7 +391,11 @@ ok((await cr.refundRequestsOwed()).includes(cf.keyId), "...and is listed owed fo
   for (const typed of ["which pays from prepaid credits bought by card after an email sign-in", "<li><strong>Credits by card.</strong>", "buy <a href=\"/credits\">card credits</a>", "No wallet? Pay by card: connect", "credits · pay by card, no wallet", "It can be paid **by card**, through a prepaid credits key", "## 1. Get a credits key (card, two minutes)"]) {
     ok(typedCreditPayLines(typed).length === 1, `control: the rule reads a typed phrase ("${typed.slice(0, 50)}")`);
   }
-  for (const fine of ["prepaid credits bought by ${creditsPayPhrase()} after", "<li><strong>Reports by card.</strong>", "buy a finished report by card", "// card credits in a comment"]) {
+  // The headings and sentences that typed the card where the switch decides.
+  for (const typed of ["<h2 ${H2}>${viaCredits ? `Add Agent402 and pay by card` : \"Add Agent402 to your app\"}</h2>", "<h1>${salesEnabled ? `One card, <em>500+ tools.</em>` : \"x\"}</h1>", "href=\"/credits\" style=\"color:var(--ink);\">card credits</a>", "Free tools need nothing more; paid ones are paid from card credits after you sign in to the connector.", "no customer key or crypto balance is held; prepaid card credits are a held balance, stated plainly", "Prepaid card credits (${creditsSalesEnabled() ? \"sold at /credits\" : \"x\"}) are the one prepaid balance", "description: `Prepaid card credits key (Authorization: Bearer a402_<key>)"]) {
+    ok(typedCreditPayLines(typed).length === 1, `control: the rule reads a typed card phrase ("${typed.slice(0, 60)}")`);
+  }
+  for (const fine of ["prepaid credits bought by ${creditsPayPhrase()} after", "<li><strong>Reports by card.</strong>", "buy a finished report by card", "// card credits in a comment", "<h2 ${H2}>${viaCredits ? `Add Agent402 and pay by ${creditsPayShort()}` : \"x\"}</h2>", "<h1>${salesEnabled ? `One ${creditsCryptoOn() ? \"balance\" : \"card\"}, <em>500+ tools.</em>` : \"x\"}</h1>", "<h2>Reports you pay for by card</h2>"]) {
     ok(typedCreditPayLines(fine).length === 0, `control: the rule passes "${fine.slice(0, 50)}"`);
   }
   // With the switch on, the moved sentences name crypto.

@@ -6,6 +6,7 @@
 export const CREDIT_COPY_MODULES = Object.freeze([
   "src/next-step-copy.js", "src/start-page.js", "src/mcp-flagship.js", "src/og-cards.js", "src/ledger-chrome.js",
   "src/guides.js", "src/integration-pages.js", "src/credits-page.js", "src/mcp-oauth-page.js", "src/seo.js", "src/mcp-http.js",
+  "src/ledger-docs.js", "src/phone-ready.js", "src/company.js", "src/discovery.js", "src/pages.js",
 ]);
 // A typed purchase phrase about credits. Card reports ("Reports by card",
 // "a finished report by card") are a card product of their own and are not read.
@@ -18,6 +19,10 @@ const TYPED = [
   /\bno wallet\? pay by card\b/i,
   /\bpaid \*\*by card\*\*/i,
   /\bget a credits key \(card,/i,
+  // A heading that names the card as the way to pay ("pay by card", "One card"),
+  // where the credits pages and the start page lead with it.
+  /<h[1-6]\b[^>]*>[^<]*\b(?:pay by card|one card)\b/i,
+  /\bprepaid card credits\b/i,
 ];
 /** The lines of `source` that type a credits purchase phrase (comments skipped). */
 export function typedCreditPayLines(source) {
