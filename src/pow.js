@@ -203,7 +203,7 @@ export function powReplayStatus() { return { mode: PG ? "shared" : "local", wind
 export const WALLET_ONLY_SLUGS = new Set([
   "token-brief", "filing-report",  // token-brief-kit.js: keyless Solana egress + Opus synthesis, metered
   "linkedin-article",              // linkedin-article-kit.js: research + Opus + image generation, metered
-  "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip",  // llm-images-fast-kit.js (OpenRouter spend)
+  "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro", "v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip",  // llm-images-fast-kit.js (OpenRouter spend)
   "asset-transfers", "token-balances", "token-allowance", "tx-receipt", "block-receipts", "token-price-history", "wallet-transfers-multichain",  // alchemy-data-kit.js (egress)
   "token-top-traders",  // token-traders-kit.js (egress: the keyed lane)
   "wallet-positions", "wallet-pnl",  // wallet-portfolio-kit.js: chain reads (egress)

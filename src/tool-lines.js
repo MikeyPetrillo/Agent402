@@ -355,6 +355,7 @@ export const TOOL_LINES = Object.freeze({
   "v1-images-fast": "Budget text-to-image on the OpenAI images wire, from an image model.",
   "v1-images-pro": "Higher-fidelity text-to-image on the OpenAI images wire, from an image model.",
   "v1-images-edit": "Edit an image with a prompt (model-backed) on the OpenAI images edit wire.",
+  "v1-images-edit-pro": "Higher-fidelity image edit from up to four references (model-backed), for a series that keeps one character.",
   "v1-videos": "Text-to-video: one 4 to 10 second clip per call, silent or with sound.",
   "image-animate": "Animate a still picture with a motion prompt (model-backed).",
   "v1-videos-clip": "Text-to-video: one silent 4-second clip at a fixed price.",

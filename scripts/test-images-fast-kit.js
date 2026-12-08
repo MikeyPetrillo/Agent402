@@ -52,7 +52,7 @@ const throws = async (fn, frag, m) => { let e = null; try { await runAsRouteCall
 const lastGatewayEvent = () => _testEventsForTest().filter((e) => e.event === "gateway_usage").pop();
 
 // ---- registration / pricing ----
-ok(IMAGES_FAST_TOOLS.length === 7, "seven tools exported");
+ok(IMAGES_FAST_TOOLS.length === 8, "eight tools exported");
 ok(bySlug("v1-images-edit")?.route === `POST ${IMAGES_EDIT_PATH}` && bySlug("v1-images-edit").price === "$0.020" && IMAGES_EDIT_PATH === "/v1/images/edits", "edit route at POST /v1/images/edits (OpenAI's path), $0.020");
 ok(bySlug("v1-images-fast")?.route === `POST ${IMAGES_FAST_PATH}` && bySlug("v1-images-fast").price === "$0.020", "fast tier at POST /v1/images/fast, $0.020");
 ok(bySlug("v1-images-pro")?.route === `POST ${IMAGES_PRO_PATH}` && bySlug("v1-images-pro").price === "$0.050", "pro tier at POST /v1/images/pro, $0.050");
@@ -96,7 +96,7 @@ ok(IMAGE_TIERS["v1-images-edit"].chain[0].params.resolution === "1K" && IMAGE_TI
 const table = mediaMarginTable();
 // Ten rows, the pro tier's failover at the price it serves at, plus each
 // row-gated link the table in use holds a row for (tierLinks).
-ok(table.length === 11 + Object.values(IMAGE_TIERS).flatMap((t) => t.rowGated || []).filter((l) => linkBounds(l)).length, `the margin table lists every link and both video tiers (${table.map((r) => `${r.model}@$${r.price}`).join(", ")})`);
+ok(table.length === 12 + Object.values(IMAGE_TIERS).flatMap((t) => t.rowGated || []).filter((l) => linkBounds(l)).length, `the margin table lists every link and both video tiers (${table.map((r) => `${r.model}@$${r.price}`).join(", ")})`);
 // Rate check: the table's own bounds against the prices. Stand-in bounds are within the margin by construction and prove nothing here.
 COSTS.rate("every link's bound within the margin share of its tier price", () => ok(table.every((r) => withinMargin(r.price, r.worst)), "margin: every link's bound is within the margin share of its tier price"));
 ok(!withinMargin(1, MARGIN + 0.000001) && withinMargin(1, MARGIN), "withinMargin compares in micro-dollars (an exact boundary is equal, not a float near-miss)");
@@ -418,7 +418,7 @@ process.env.OPENROUTER_API_KEY = "test-key";
   for (const t of [...IMAGES_FAST_TOOLS.filter((x) => x.slug.startsWith("v1-images")), LLM_GATEWAY_TOOLS.find((x) => x.slug === "v1-images")]) {
     const p = t.discovery.inputSchema.properties;
     ok(p.failover?.type === "boolean" && JSON.stringify(p.format?.enum) === JSON.stringify(["png", "jpeg"]) && !t.discovery.input.failover && !t.discovery.input.format, `${t.slug}: inputSchema lists failover and format; the published example is unchanged`);
-    ok(/failover:false/.test(t.description) || t.slug === "v1-images-edit", `${t.slug}: the description names failover:false`);
+    ok(/failover:false/.test(t.description) || t.slug === "v1-images-edit" || t.slug === "v1-images-edit-pro", `${t.slug}: the description names failover:false`);
     ok(/format (png|jpeg)/.test(t.description), `${t.slug}: the description names format`);
   }
   ok(Object.keys(imageOutputOptionProperties()).join() === "failover,format,upscale", "one schema copy for the three fields");
@@ -891,6 +891,32 @@ for (const [label, opts] of [["a non-transient poll status", { pollHttp: [401] }
   await throws(() => edit.handler({}, req(mp([{ name: "image", filename: "a.png", value: PNG }, { name: "prompt", value: "green" }, { name: "n", value: "2" }]))), "locked to 1", "multipart n=2 -> 400");
   ok(calls.length === 0, "…refused before any upstream call");
   ok(editInputFromMultipart({ headers: { "content-type": "application/json" }, body: {} }) === null, "a JSON request is not read as multipart");
+
+  // The pro edit: FLUX 3.1 Image at high quality and its 2K setting, up to the
+  // same four references, one link (no failover model mid-series).
+  const { IMAGES_EDIT_PRO_PATH, EDIT_PRO_RESOLUTION } = await import("../src/tools/llm-images-fast-kit.js");
+  const FLUX31 = "black-forest-labs/flux-3-1-image";
+  const pro = bySlug("v1-images-edit-pro"), PT = IMAGE_TIERS["v1-images-edit-pro"];
+  ok(pro?.route === `POST ${IMAGES_EDIT_PRO_PATH}` && IMAGES_EDIT_PRO_PATH === "/v1/pro/images/edits" && pro.price === "$0.060" && PT.price === 0.06 && PT.edit === true, "pro edit at POST /v1/pro/images/edits (base_url /v1/pro for an SDK), $0.060");
+  ok(PT.chain.length === 1 && PT.chain[0].model === FLUX31 && PT.chain[0].params.resolution === EDIT_PRO_RESOLUTION && EDIT_PRO_RESOLUTION === "2K" && PT.chain[0].params.quality === "high" && PT.chain[0].listed.unit === "image" && PT.chain[0].listed.variant === "high_2k", "pro edit: one link, FLUX 3.1 Image at high quality and 2K, checked against its listed high_2k line");
+  ok(/model-backed/.test(pro.description) && /no failover model/.test(pro.description) && /base_url https:\/\/agent402\.tools\/v1\/pro/.test(pro.description) && pro.description.includes("$0.06 per picture"), "pro edit description: model-backed, one model, its SDK base URL and its price");
+  calls = []; perModel = {};
+  const op = await pro.handler({ prompt: "the same fox, now reading under a tree", image: [PNG.toString("base64"), JPG.toString("base64"), PNG.toString("base64")] }, null);
+  const pc0 = calls[0];
+  ok(calls.length === 1 && pc0.body.model === FLUX31 && pc0.body.resolution === "2K" && pc0.body.quality === "high" && pc0.body.output_format === "jpeg" && pc0.body.provider.only[0] === "black-forest-labs" && pc0.body.input_references.length === 3, "pro edit call: FLUX 3.1 Image, 2K, high, JPEG asked by name, three references");
+  ok(op.servedBy === FLUX31 && op.failover === false && op.charge === undefined, "pro edit answer: servedBy names it, no failover");
+  ok(lastGatewayEvent()?.properties.tier === "v1-images-edit-pro" && lastGatewayEvent()?.properties.priceUsd === 0.06, "pro edit telemetry names its tier and price");
+  calls = []; perModel = {};
+  await pro.handler({ prompt: "green", image: PNG.toString("base64"), format: "png" }, null);
+  ok(calls[0].body.output_format === "png", "pro edit + format png: the model is asked for PNG");
+  calls = []; perModel = { [FLUX31]: () => ({ status: 502, json: {} }) };
+  const pe = await throws(() => pro.handler({ prompt: "green", image: PNG.toString("base64") }, null), "Upstream", "pro edit link down -> 5xx (not charged)");
+  ok([502, 503].includes(pe?.statusCode) && calls.length === 1, "…one link, one call, no other model bought");
+  await throws(() => validateImageTierRequest({ prompt: "green", image: Array(IMAGE_EDIT_MAX_REFS + 1).fill(PNG.toString("base64")) }, "v1-images-edit-pro"), `At most ${IMAGE_EDIT_MAX_REFS}`, "pro edit: too many references -> 400");
+  calls = []; perModel = {};
+  const pm = await pro.handler({}, req(mp([{ name: "image", filename: "a.png", value: PNG }, { name: "prompt", value: "make it green" }])));
+  ok(calls.length === 1 && calls[0].body.model === FLUX31 && pm.servedBy === FLUX31, "pro edit: OpenAI's multipart images.edit() wire is served");
+  ok(table.some((r) => r.tier === "v1-images-edit-pro" && r.model === FLUX31 && r.price === 0.06), "the margin table holds the pro edit's bound to its price");
 }
 
 // ---- video job progress (src/job-progress.js) and the poll schedule ----

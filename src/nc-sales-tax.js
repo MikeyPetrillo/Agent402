@@ -58,6 +58,7 @@ export const NC_TAXABLE_SLUGS = Object.freeze({
   "v1-videos-clip": "digital audiovisual work",
   "image-animate-clip": "digital audiovisual work",
   "v1-images-edit": "edit of a buyer's image",
+  "v1-images-edit-pro": "edit of a buyer's image",
   "image-crop": "edit of a buyer's image",
   "image-resize": "edit of a buyer's image",
   "image-convert": "edit of a buyer's image",

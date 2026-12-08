@@ -341,6 +341,11 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   surface lists them. No size input on a route: the edit routes are large-bodied, and a body-priced route reads unpaid
   bodies to quote them (the large-body gate's `bodyQuoted`), so a larger drawn size is a route of its own at its own
   price. Suite: `scripts/test-images-fast-kit.js`.
+- **Pro edit** (`v1-images-edit-pro`, `POST /v1/pro/images/edits`): the edit wire on FLUX 3.1 Image at high quality and
+  its 2K resolution setting (the listing's `resolution`, `quality` and `output_format` parameters; `listed.variant`
+  `high_2k`), one link and no failover so a series keeps one model, its row `media.black-forest-labs/flux-3-1-image`
+  REQUIRED. It joins every list `v1-images-edit` is on (metered, wallet-only, EVM/AVM validity, composite guard,
+  robots gate, input aliases, sales tax, large-body routes and parsers).
 - **Failover price** (`servedLinkPriceUsd`, `servedCharge` in `src/tools/llm-images-fast-kit.js`): a link with
   `priceAsTier` (the pro tier's FLUX 3 Image Klein, sold on its own at the fast tier's price) serves at that tier's
   price when it is below the list price, and the margin table holds its bound to that price too. What the buyer pays

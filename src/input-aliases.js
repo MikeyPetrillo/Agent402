@@ -216,7 +216,7 @@ export const SHAPE_ALIASES = [
     // (src/tools/llm-images-fast-kit.js editReferences). Published as an
     // accepted name for `image`, so a client that checks required fields, or
     // reads a local file into an image field, treats `images` as that field.
-    slugs: ["v1-images-edit"],
+    slugs: ["v1-images-edit", "v1-images-edit-pro"],
     fill: { image: ["images"] },
   },
 ];

@@ -75,6 +75,9 @@ const OPENROUTER_KEY = () => (process.env.OPENROUTER_API_KEY || "").trim();
 export const IMAGES_FAST_PATH = "/v1/images/fast";
 export const IMAGES_PRO_PATH = "/v1/images/pro";
 export const IMAGES_EDIT_PATH = "/v1/images/edits";
+// The pro edit: OpenAI's own edits path under /v1/pro, so an SDK pointed at
+// base_url https://agent402.tools/v1/pro calls it with images.edit() unchanged.
+export const IMAGES_EDIT_PRO_PATH = "/v1/pro/images/edits";
 export const VIDEOS_PATH = "/v1/videos/generations";
 export const ANIMATE_PATH = "/api/image-animate";
 export const IMAGE_MAX_PROMPT_CHARS = 4_000;
@@ -100,6 +103,18 @@ export const editPictureOptions = (label) => ({ label, maxBytes: IMAGE_EDIT_MAX_
 const KLEIN3 = "black-forest-labs/flux-3-image-klein";
 const klein3Link = (params) => ({ model: KLEIN3, provider: "black-forest-labs", params: { resolution: "1K", ...params },
   listed: { unit: "image", variant: "1k" }, output: "jpeg" });
+
+// FLUX 3.1 Image (the pro edit), from the upstream's listing (read
+// 2026-12-07): text-to-image and multi-reference editing with up to ten input
+// pictures, a `resolution` setting (1K to 4K), a `quality` setting (low,
+// high) and `output_format` jpeg or png, billed flat per output picture for
+// each quality and resolution (`output_image` lines by variant). Pinned to
+// high quality at the 2K setting, the one variant its row in the private
+// table bounds; the container is asked for by name, so the output is the one
+// the request names.
+const FLUX31 = "black-forest-labs/flux-3-1-image";
+export const EDIT_PRO_RESOLUTION = "2K";
+const FLUX31_FORMATS = Object.freeze({ png: Object.freeze({ output_format: "png" }), jpeg: Object.freeze({ output_format: "jpeg" }) });
 
 // FLUX.2 Pro makes either container itself, at the same per-megapixel price:
 // the pro tier's request (no output_format) answers JPEG and the
@@ -169,6 +184,19 @@ export const IMAGE_TIERS = {
     price: 0.02,
     edit: true,
     chain: [klein3Link({})],
+  },
+  // The pro edit: the same wire and reference rules as v1-images-edit, on
+  // FLUX 3.1 Image at high quality and its 2K resolution setting. One link, so
+  // every picture of a series comes from the one model (an outage is a 503,
+  // not charged); the answer's upscale option resamples past it.
+  "v1-images-edit-pro": {
+    path: IMAGES_EDIT_PRO_PATH,
+    price: 0.06,
+    edit: true,
+    chain: [
+      { model: FLUX31, provider: "black-forest-labs", params: { resolution: EDIT_PRO_RESOLUTION, quality: "high", output_format: "jpeg" },
+        listed: { unit: "image", variant: `high_${EDIT_PRO_RESOLUTION.toLowerCase()}` }, output: "jpeg", formatParams: FLUX31_FORMATS },
+    ],
   },
   // The flagship /v1/images/generations route (tool def in llm-gateway-kit.js,
   // which hands the call to imageTierHandler here). It rode
@@ -1425,6 +1453,35 @@ export const IMAGES_FAST_TOOLS = [
       output: { example: imageOutputExample(IMAGE_TIERS["v1-images-edit"].chain[0].model) },
     },
     handler: (input, req) => imageTierHandler("v1-images-edit", editInputFromMultipart(req) || input, req),
+  },
+  {
+    route: `POST ${IMAGES_EDIT_PRO_PATH}`,
+    name: "Image edit pro (OpenAI-compatible)",
+    slug: "v1-images-edit-pro", aliases: ["image-edit-pro", "edit-image-pro"],
+    category: "llm",
+    price: "$0.060",
+    modelBacked: true,
+    description:
+      `Higher-fidelity image edit (model-backed) over x402 - OpenAI images.edit wire at ${usdText(IMAGE_TIERS["v1-images-edit-pro"].price)} per picture, for a series that keeps one character or style: send the same reference pictures (a character sheet, earlier pages) with each prompt. One to ${IMAGE_EDIT_MAX_REFS} PNG or JPEG references (${IMAGE_EDIT_MIN_SIDE} px a side or more, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each) as https URLs, base64 or data: URLs in JSON, or one as a multipart "image" file. Served by FLUX 3.1 Image at high quality and its ${EDIT_PRO_RESOLUTION} resolution setting, with no failover model, so every picture comes from the one model; the answer names it in servedBy. Output is one JPEG (format png for a PNG, made by the model) that follows the first reference's aspect ratio. ${IMAGE_UPSCALE_SENTENCE} No mask: describe the change in the prompt. n locked to 1; a failed generation is not charged on x402. ${SETTLE_FIRST_SENTENCE} Point any OpenAI SDK's images.edit() at base_url https://agent402.tools/v1/pro.`,
+    tags: ["image-edit", "edit-image", "images", "image-to-image", "character-consistency", "multi-reference", "print", "flux", ...SHARED_TAGS],
+    discovery: {
+      bodyType: "json",
+      input: { prompt: "Turn the red square into a ripe red apple with a soft shadow", image: EDIT_EXAMPLE_IMAGE },
+      inputSchema: {
+        properties: {
+          prompt: { type: "string", maxLength: 4000, description: `What to draw or change, naming what must stay the same as the references (up to ${IMAGE_MAX_PROMPT_CHARS.toLocaleString()} chars)` },
+          image: {
+            oneOf: [{ type: "string" }, { type: "array", items: { type: "string" }, minItems: 1, maxItems: IMAGE_EDIT_MAX_REFS }],
+            description: `One to ${IMAGE_EDIT_MAX_REFS} reference images, each an https URL, base64 or a data: URL (PNG or JPEG, at least ${IMAGE_EDIT_MIN_SIDE}x${IMAGE_EDIT_MIN_SIDE}, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each). Send the same ones with every picture of a series.`,
+          },
+          ...imageOutputOptionProperties(),
+        },
+        required: ["prompt", "image"],
+      },
+      listingOmitsInputs: IMAGE_LISTING_OMITS,
+      output: { example: imageOutputExample(IMAGE_TIERS["v1-images-edit-pro"].chain[0].model) },
+    },
+    handler: (input, req) => imageTierHandler("v1-images-edit-pro", editInputFromMultipart(req) || input, req),
   },
   {
     route: `POST ${VIDEOS_PATH}`,
