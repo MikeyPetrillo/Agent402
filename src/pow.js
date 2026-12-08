@@ -363,6 +363,8 @@ export const WALLET_ONLY_SLUGS = new Set([
   "licensed-media-search",
   // Launch check: reads the site the caller names.
   "launch-check",
+  // Official website finder: a web search and the candidate sites' pages.
+  "official-site",
   // Web-content kit: arbitrary caller feed URLs (feed-parse) and
   // redirect-chain following against arbitrary caller URLs (unshorten-url),
   // both egress. archive-snapshot builds its Wayback Machine link here with no

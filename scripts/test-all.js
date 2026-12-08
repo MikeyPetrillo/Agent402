@@ -55,6 +55,9 @@ const BRAVE_ROUTES = new Set([
   // structurally (a kit that names the Brave host, or imports the search kit's
   // meter, is Brave-reaching) so this entry cannot be forgotten quietly.
   "/api/llm-context",
+  // official-site searches through search.js (siteSearchResults); its
+  // candidates-only example is driven by the strict sweep, which never searches.
+  "/api/official-site",
 ]);
 const skipBrave = process.env.BRAVE_LIVE_TEST !== "1";
 

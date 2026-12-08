@@ -578,6 +578,14 @@ console.log("\n# cost floor rule: worst case plus a settlement, within the margi
       pinned(slug, priceOf(SEARCH_TOOLS.find((t) => t.slug === slug)), worst);
     }
     fits("search-lite", searchWorstCaseUsd("search-lite"), priceOf(SEARCH_TOOLS.find((t) => t.slug === "search-lite")));
+    // official-site: one web request at most, priced at search's price plus a
+    // page read for each candidate it may read (derived in the kit).
+    {
+      const { OFFICIAL_SITE_TOOLS, OFFICIAL_SITE_LIMITS } = await import("../src/tools/official-site-kit.js");
+      const price = priceOf(OFFICIAL_SITE_TOOLS[0]);
+      ok(same(price, priceOf(SEARCH_TOOLS.find((t) => t.slug === "search")) + OFFICIAL_SITE_LIMITS.maxCandidates * 0.001), "official-site: priced at search's price plus one page read per candidate");
+      fits("official-site", searchWorstCaseUsd("official-site"), price);
+    }
     const answerPrice = priceOf(SEARCH_TOOLS.find((t) => t.slug === "answer"));
     ok(same(answerPrice, ANSWER_HELD_PRICE), "answer: held at its price while the upstream's search context has no bound");
     const bounded = searchWorstCaseUsd("answer") + fee <= MARGIN * answerPrice + 1e-12;
