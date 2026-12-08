@@ -383,6 +383,8 @@ t node scripts/test-vat-report.js
 t node scripts/test-child-safety-events.js
 # A provider refusal that names minors writes its private row whether the paid call is answered in the request or run as a job, with the buyer's own address; another category writes none (paid boot, stub facilitator and image upstream)
 t node scripts/test-child-safety-async.js
+# A skill pack step's provider refusal that names minors writes one row whether the pack is refused or answers in part; an ordinary refusal writes none
+t node scripts/test-pack-child-safety.js
 t node scripts/test-evidence-watch.js
 # Two surfaces that told a consumer something false (paging base, find-miss wish)
 t node scripts/test-index-paging-and-find-bridge.js

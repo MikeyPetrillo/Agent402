@@ -1042,7 +1042,7 @@ import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxReport, NC_TAXABLE_SLUGS, monthBounds } from "./nc-sales-tax.js";
 import { saleLocationOf, billingLocationOf } from "./buyer-location.js";
 import { privacyRepresentativesStatus } from "./privacy-representatives.js";
-import { recordChildSafetyEvent, childSafetyReportStatus, startChildSafetyEvents, refusalNamesMinors, minorsCategoryOf } from "./child-safety-events.js";
+import { recordChildSafetyEvent, recordStepMinorsRefusal, childSafetyReportStatus, startChildSafetyEvents, refusalNamesMinors, minorsCategoryOf } from "./child-safety-events.js";
 import { evidenceWatchList, LOW_VOLUME_USD } from "./evidence-watch.js";
 import { outboundDestinationStore } from "./outbound-destinations.js";
 import { leased, stateStoresReady, stateStoresLoaded, stateDbStatus, stateDbEnabled, stopLeases, releaseHeldLeases, closeStateDb, setUnloadedStoresProbe, unloadedStateStores, stateQueryStats, stateQuery, stateDbSchema, withLease } from "./state-db.js";
@@ -1716,6 +1716,13 @@ const SKILL_INLINE_HANDLERS = {
 const SKILL_TOOLS = buildSkillTools({
   getCatalog: () => CATALOG,
   inlineHandlers: SKILL_INLINE_HANDLERS,
+  // A step's provider refusal that names minors is a child-safety event like
+  // the route's own (the catch in the tool route below), recorded whether the
+  // pack fails or answers in part: the step is the slug, the pack's route the
+  // route, and the step's input the reference.
+  onStepError: (req, { slug, input, err }) => {
+    void recordStepMinorsRefusal(err, { route: req ? `${req.method} ${req.path}` : null, slug, payer: req ? (payerFromRequest(req) || req.creditsKeyId || null) : null, clientIp: req ? clientIp(req) : null, input })?.catch?.(() => {});
+  },
 });
 for (const tool of SKILL_TOOLS) {
   if (CATALOG[tool.route]) throw new Error(`Duplicate route in skill set: ${tool.route}`);

@@ -2291,7 +2291,16 @@ async function runPack(packSlug, args, ctx) {
           prior[keyOf(step)] = result;
           capturePostHogPackStep({ pack: packSlug, slug: step.slug, ok: true, ms: Date.now() - startedAt });
           return { slug: step.slug, ...tag(step), ok: true, result };
-        } catch (err) { lastErr = err; }
+        } catch (err) {
+          lastErr = err;
+          // Every failed attempt is reported to the dispatcher (server.js
+          // records a provider refusal that names minors, src/child-safety-
+          // events.js): the pack's own error and its partial answer keep only
+          // the step's message, so the refusal is read here or nowhere.
+          if (typeof ctx.onStepError === "function") {
+            try { ctx.onStepError({ pack: packSlug, slug: step.slug, input, err }); } catch { /* the step's answer does not depend on it */ }
+          }
+        }
       }
       throw lastErr;
     } catch (err) {
@@ -2404,7 +2413,7 @@ async function runPack(packSlug, args, ctx) {
 // Factory — produces the 42 skill tool definitions to splice into ALL_KIT.
 // getCatalog is a thunk so handler closures see the fully-populated CATALOG
 // at call time (after the ALL_KIT loop has finished populating it).
-export function buildSkillTools({ getCatalog, inlineHandlers = {} }) {
+export function buildSkillTools({ getCatalog, inlineHandlers = {}, onStepError = null }) {
   const packIndex = new Map(SKILL_PACKS.map((p) => [p.slug, p]));
   // The tools registered so far (server.js builds the packs after every kit),
   // so a pack's description ends with the attribution sentences of the
@@ -2478,6 +2487,8 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {} }) {
           catalog: getCatalog(),
           inlineHandlers,
           packIndex,
+          // Each failed step attempt, with the pack's request (payer, address).
+          onStepError: typeof onStepError === "function" ? (fact) => onStepError(req, fact) : null,
         })),
     };
   });
