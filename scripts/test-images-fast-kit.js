@@ -561,6 +561,34 @@ process.env.OPENROUTER_API_KEY = "test-key";
     const u4 = await bySlug("v1-images-pro").handler({ prompt: "page 2", upscale: 4, format: "png" });
     const u4b = Buffer.from(u4.data[0].b64_json, "base64"), u4d = declaredDimensions(u4b);
     ok(u4.upscale?.applied === true && u4d?.width === 4096 && sniffFormat(u4b) === "png" && u4.data[0].media_type === "image/png", `upscale 4 with format png: a 4096 px PNG (${u4d?.width}x${u4d?.height})`);
+    // The main thread's share of an upscale 4 answer: the resampled PNG's
+    // base64, the AI mark on it (src/ai-media-mark.js) and the JSON body. The
+    // resample itself runs in the image pool. A model's picture with photo-like
+    // texture (a flat stub would make a small PNG and prove nothing): its
+    // 4096 px PNG is measured on this thread's clock, best of three.
+    {
+      const { Jimp } = await import("jimp");
+      const { markMediaBase64 } = await import("../src/ai-media-mark.js");
+      const { oursMs, bound } = await import("./lib/ours-clock.js");
+      const HOLD = bound(50, 4);
+      const tex = new Jimp({ width: 1024, height: 1024, color: 0xffffffff });
+      const px = tex.bitmap.data;
+      let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) % 24);
+      for (let y = 0; y < 1024; y++) for (let x = 0; x < 1024; x++) { const i = (y * 1024 + x) * 4, n = rnd(); px[i] = (x / 4 + n) & 255; px[i + 1] = (y / 4 + n) & 255; px[i + 2] = ((x + y) / 8 + n) & 255; px[i + 3] = 255; }
+      const photo = (await tex.getBuffer("image/png")).toString("base64");
+      calls = []; perModel = { [PRO]: () => ({ status: 503, json: {} }), [KLEIN3]: reply(photo, "image/png") };
+      const big = await bySlug("v1-images-pro").handler({ prompt: "page 2", upscale: 4, format: "png" });
+      const bigBytes = Buffer.from(big.data[0].b64_json, "base64");
+      let best = Infinity;
+      for (let i = 0; i < 3; i++) {
+        const t = oursMs();
+        const b64 = bigBytes.toString("base64");
+        const marked = markMediaBase64(b64);
+        JSON.stringify({ ...big, data: [{ ...big.data[0], b64_json: marked }] });
+        best = Math.min(best, oursMs() - t);
+      }
+      ok(big.upscale?.applied === true && declaredDimensions(bigBytes)?.width === 4096 && best < HOLD.ms, `upscale 4: the main thread's encode, mark and JSON of a ${(bigBytes.length / 1048576).toFixed(1)} MB 4096 px PNG take ${best.toFixed(1)} ms (${HOLD.note})`);
+    }
     calls = []; perModel = {};
     const uw = await bySlug("v1-images-fast").handler({ prompt: "page 3", upscale: 2 });
     ok(uw.upscale?.applied === false && uw.data[0].b64_json === JPEG_B64 && /not applied/.test(uw.upscale.note) && uw.reencoded === undefined && calls.length === 1, `a picture the resampler cannot read: 200 with the model's own picture, applied false (${uw.upscale?.note})`);
