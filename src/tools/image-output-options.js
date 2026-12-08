@@ -64,7 +64,7 @@ function readUpscale(input) {
   const v = input.upscale;
   if (v === undefined || v === null || v === "" || v === 1 || v === "1" || v === false) return null;
   const n = typeof v === "number" ? v : typeof v === "string" && /^\s*[234]\s*x?\s*$/i.test(v) ? parseInt(v, 10) : NaN;
-  if (!IMAGE_UPSCALE_FACTORS.includes(n)) throw bad(`"upscale" must be ${IMAGE_UPSCALE_FACTORS.join(", ")} (times the width and height, resampled on our side, the long side at most ${IMAGE_UPSCALE_MAX_SIDE} px), or omitted`);
+  if (!IMAGE_UPSCALE_FACTORS.includes(n)) throw bad(`"upscale" must be 2, 3 or 4 (times the width and height, resampled on our side, the long side at most ${IMAGE_UPSCALE_MAX_SIDE} px), or omitted`);
   return n;
 }
 
