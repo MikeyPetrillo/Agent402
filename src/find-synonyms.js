@@ -22,8 +22,9 @@ export const FIND_SYNONYMS = Object.freeze([
   { when: ["pollen"], add: ["air-quality-forecast"] },
   // base64 and friends decode to "plain text"; the catalog says decode.
   { when: ["plaintext"], add: ["decode"] },
-  // A calculator is the calc tool; its operations name it too.
-  { when: ["calculator"], add: ["calc"] },
+  // The calculator's operations name it. "calculator" itself is its alias: a
+  // rule adding the slug for it outranked the tool a query's other words name
+  // ("mortgage calculator", "subnet calculator", "cagr calculator").
   { when: ["multiply"], add: ["calc"] },
   { when: ["divide"], add: ["calc"] },
   { when: ["subtract"], add: ["calc"] },
@@ -110,6 +111,40 @@ export const FIND_SYNONYMS = Object.freeze([
   // siblings on these two words alone and leaves a query that names the
   // exchange, bank, school or settlement calendar with that tool.
   { when: ["holiday", "calendar"], add: ["public"] },
+  // The search-quality corpus (scripts/fixtures/find-quality-corpus.json,
+  // 2026-12-07): words buyers write for a capability the catalog writes
+  // another way.
+  // Rain, snow and storms are weather; the word alone names no other tool here.
+  { when: ["rain"], add: ["weather", "forecast"] },
+  { when: ["raining"], add: ["weather", "forecast"] },
+  { when: ["rainy"], add: ["weather", "forecast"] },
+  { when: ["snow"], add: ["weather", "forecast"] },
+  { when: ["snowing"], add: ["weather", "forecast"] },
+  { when: ["storm"], add: ["weather", "forecast"] },
+  { when: ["umbrella"], add: ["weather", "forecast"] },
+  // A forecast by the day or the week is the weather's ("7 day forecast"); a
+  // forecast alone is also a time series method.
+  { when: ["day", "forecast"], add: ["weather"] },
+  { when: ["week", "forecast"], add: ["weather"] },
+  { when: ["weekend", "forecast"], add: ["weather"] },
+  // "webpage" is the catalog's "web page".
+  { when: ["webpage"], add: ["web", "page"] },
+  { when: ["webpages"], add: ["web", "pages"] },
+  // Open Graph tags are what the catalog writes as "opengraph".
+  { when: ["open", "graph"], add: ["opengraph"] },
+  { when: ["og", "tags"], add: ["opengraph"] },
+  // Time zone abbreviations name the zone converter.
+  ...["est", "edt", "pst", "pdt", "cst", "cdt", "mst", "mdt", "cet", "cest", "bst", "jst", "aest", "ist"].map((z) => ({ when: [z], add: ["timezone"] })),
+  // Vulnerabilities, in the plural, are CVEs.
+  { when: ["vulnerabilities"], add: ["cve"] },
+  // A coin still pegged is the peg check's question.
+  { when: ["pegged"], add: ["peg"] },
+  // Mail that lands in spam is a deliverability question.
+  { when: ["emails", "spam"], add: ["deliverability"] },
+  { when: ["email", "spam"], add: ["deliverability"] },
+  // A chat log is what the text hygiene pack cleans.
+  { when: ["chat", "log"], add: ["skill-text-hygiene", "hygiene"] },
+  { when: ["chat", "logs"], add: ["skill-text-hygiene", "hygiene"] },
 ].map((r) => Object.freeze({ when: Object.freeze(r.when), add: Object.freeze(r.add) })));
 
 /**

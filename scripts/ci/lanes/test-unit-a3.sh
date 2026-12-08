@@ -15,6 +15,8 @@ t node scripts/test-find-ranking.js
 t node scripts/test-find-direction.js
 # /api/find: past find-misses a catalog tool answers rank it first and read as served (scripts/fixtures/find-misses.json)
 t node scripts/test-find-misses-corpus.js
+# /api/find and catalog.search: top-1 and top-3 hit rates over the search-quality corpus hold their floors, overall and per area (scripts/fixtures/find-quality-corpus.json; booted, free mode)
+t node scripts/test-find-quality.js
 # Tool page text: a page summary fits 120 words with a short first sentence and keeps the description's credits and markings; listings keep the full description (booted, free mode)
 t node scripts/test-description-length.js
 # /api/find and catalog.find: a search with the operator token records no find-miss; Vary and no-store on the header (booted)

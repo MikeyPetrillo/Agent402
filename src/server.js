@@ -58,7 +58,7 @@ import { toolFailureMonitor, setIdenticalAnswerReader } from "./tool-failure-mon
 import { salePathOf, saleRunKeyOf } from "./sale-path.js";
 import { requestIdMiddleware } from "./request-id.js";
 import { answerContractOf, classifyAnswer, observeJsonAnswer } from "./answer-shape.js";
-import { createComputeBudget, shouldShedFree, noteShed, shedStatus, shedResponse, resetShedCounters, shedVerdict } from "./load-shed.js";
+import { createComputeBudget, createTokenBudget, shouldShedFree, noteShed, shedStatus, shedResponse, resetShedCounters, shedVerdict } from "./load-shed.js";
 import { createDiscoverySnapshots } from "./discovery-snapshots.js";
 import { createBoundedMemo, SHED } from "./bounded-memo.js";
 import { createInFlightGauge, raceDeadline } from "./inflight-gauge.js";
@@ -1395,6 +1395,8 @@ const CATALOG = {
   "GET /api/screenshot": {
     name: "Screenshot",
     slug: "screenshot",
+    // A page captured as an image ("capture a png image of a web page").
+    aliases: ["page-capture", "web-page-capture"],
     category: "web",
     price: "$0.002",
     description:
@@ -7461,16 +7463,34 @@ const discoveryCpuBudget = createComputeBudget();
 // bursts of about twenty distinct uncached /api/route searches every fifteen
 // minutes (about 0.5 s of CPU each) stayed under the per-minute limiter above
 // but drained the GLOBAL budget, so everyone else searching during a burst was
-// shed with a 503. A client past its own rolling share now gets a 429 naming
-// its limit, before it can reach the shared budget.
+// shed with a 503. A client past its own share now gets a 429 naming its
+// limit, before it can reach the shared budget.
+//
+// The share refills steadily (DISCOVERY_CLIENT_CPU_MS per 10 s) and holds up
+// to DISCOVERY_CLIENT_BURST_MS (default twice that) unspent (2026-12-07). As a
+// rolling 1.5 s per 10 s window it refused a client asking about one search a
+// second: each answer that reads the seller index costs about 200 ms, so the
+// eighth search inside ten seconds was refused, and 3 of 10 were. With the
+// burst, a client that was quiet may run ten such searches back to back; its
+// rate over any longer stretch is the same as before, the per-minute count
+// above still holds, and the shared budget and the in-flight cap still shed
+// under load from many clients.
 const DISCOVERY_CLIENT_CPU_MS = Number(process.env.DISCOVERY_CLIENT_CPU_MS) || 1500;
 const DISCOVERY_CLIENT_WINDOW_MS = 10_000;
+const DISCOVERY_CLIENT_BURST_MS = (() => { const n = Number(process.env.DISCOVERY_CLIENT_BURST_MS); return Number.isFinite(n) && n > 0 ? n : 2 * DISCOVERY_CLIENT_CPU_MS; })();
 const discoveryClientCpu = new Map();
 function discoveryClientBudget(ip) {
   let b = discoveryClientCpu.get(ip);
   if (!b) {
     if (discoveryClientCpu.size >= 5000) discoveryClientCpu.delete(discoveryClientCpu.keys().next().value);
-    b = createComputeBudget({ budgetMs: DISCOVERY_CLIENT_CPU_MS, windowMs: DISCOVERY_CLIENT_WINDOW_MS });
+    b = createTokenBudget({
+      ratePerSecMs: DISCOVERY_CLIENT_CPU_MS / (DISCOVERY_CLIENT_WINDOW_MS / 1000),
+      burstMs: DISCOVERY_CLIENT_BURST_MS,
+      // At most one window's share of debt, so a refused client is answered
+      // again within the window the 429 names.
+      debtMs: DISCOVERY_CLIENT_CPU_MS,
+      maxRetrySeconds: DISCOVERY_CLIENT_WINDOW_MS / 1000,
+    });
     discoveryClientCpu.set(ip, b);
   }
   return b;
@@ -7559,11 +7579,12 @@ async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlu
     if (clientBudget?.over()) {
       status = 429;
       refused("client-compute");
-      res.set("Retry-After", "10");
+      const retryAfter = clientBudget.retryAfterSeconds();
+      res.set("Retry-After", String(retryAfter));
       return res.status(429).json({
         error: "Too many uncached searches at once",
-        detail: `Each client gets ${DISCOVERY_CLIENT_CPU_MS} ms of uncached search compute per ${DISCOVERY_CLIENT_WINDOW_MS / 1000} s, so one burst cannot slow searches for everyone else. Repeated queries are served from cache and never count. Spread the searches out and retry shortly.`,
-        retryAfterSeconds: 10,
+        detail: `Each client gets ${DISCOVERY_CLIENT_CPU_MS} ms of uncached search compute per ${DISCOVERY_CLIENT_WINDOW_MS / 1000} s, with up to ${DISCOVERY_CLIENT_BURST_MS} ms saved for a burst, so one burst cannot slow searches for everyone else. Repeated queries are served from cache and never count. Spread the searches out and retry after the time given.`,
+        retryAfterSeconds: retryAfter,
         reason: "discovery-client-compute",
         toolCalls: DISCOVERY_LIMIT_SCOPE,
       });
@@ -7696,7 +7717,7 @@ app.get(SEARCH_PATH, (req, res) => {
   };
   if (outside && discoveryComputeLimiter.check(clientIp(req)).limited) return refuse(429, 60, "Too many searches from this address in a short time. Try again in a minute.");
   const clientBudget = outside ? discoveryClientBudget(clientIp(req)) : null;
-  if (clientBudget?.over()) return refuse(429, 10, "Too many searches from this address at once. Try again in a few seconds.");
+  if (clientBudget?.over()) return refuse(429, clientBudget.retryAfterSeconds(), "Too many searches from this address at once. Try again in a few seconds.");
   if (outside && discoveryCpuBudget.over()) { noteShed("discovery-budget"); return refuse(503, 2, "Search is busy right now. Try again in a few seconds."); }
   const started = Date.now();
   const html = searchPage(BASE_URL, { q, catalog: CATALOG, powSlugs: POW_SLUGS, weakScore: FIND_WEAK_SCORE });

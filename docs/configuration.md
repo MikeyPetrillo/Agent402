@@ -383,6 +383,7 @@ holds it.
 
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
+| `DISCOVERY_CLIENT_BURST_MS` | Uncached search compute one client may save up and spend at once, in milliseconds (default twice DISCOVERY_CLIENT_CPU_MS). |  | `src/server.js` |
 | `DISCOVERY_CLIENT_CPU_MS` | Discovery client CPU, in milliseconds. |  | `src/server.js` |
 | `DISCOVERY_COMPUTE_DEADLINE_MS` | Discovery compute deadline, in milliseconds. |  | `src/server.js` |
 | `DISCOVERY_COMPUTE_PER_HOUR` | Discovery compute per hour. |  | `src/server.js` |

@@ -41,6 +41,34 @@ export function createComputeBudget({ budgetMs = Number(process.env.DISCOVERY_CP
   };
 }
 
+/**
+ * A share of compute that refills at a steady rate and holds up to `burstMs`
+ * unspent: a caller that has been quiet may spend the whole burst at once,
+ * and over any longer stretch spends no more than `ratePerSecMs` a second.
+ * What a compute spends is charged after it runs, so the balance may go below
+ * zero; the debt is held to one window's refill (`debtMs`), so a caller is
+ * never shut out longer than that. `over()` reads true while the balance is at
+ * or under zero; `retryAfterSeconds()` is how long until it is above zero.
+ */
+export function createTokenBudget({ ratePerSecMs, burstMs, debtMs = burstMs, maxRetrySeconds = Infinity } = {}) {
+  const rate = Math.max(Number(ratePerSecMs) || 0, 1e-6) / 1000; // per ms
+  const cap = Math.max(Number(burstMs) || 0, 0);
+  const floor = -Math.max(Number(debtMs) || 0, 0);
+  let tokens = cap;
+  let at = null;
+  const refill = (now) => { if (at === null) at = now; tokens = Math.min(cap, tokens + (now - at) * rate); at = now; };
+  return {
+    over(now = Date.now()) { refill(now); return tokens <= 0; },
+    record(ms, now = Date.now()) { if (!(ms > 0)) return; refill(now); tokens = Math.max(floor, tokens - ms); },
+    retryAfterSeconds(now = Date.now()) {
+      refill(now);
+      if (tokens > 0) return 0;
+      return Math.min(maxRetrySeconds, Math.max(1, Math.ceil((-tokens + 1) / rate / 1000)));
+    },
+    budgetMs: cap,
+  };
+}
+
 const LAG_SHED_MS = Number(process.env.SHED_LAG_MS) || 250;
 const INFLIGHT_SHED = Number(process.env.SHED_INFLIGHT) || 400;
 const counters = { shed: 0, shedLag: 0, shedInflight: 0, discoveryBudget: 0, discoveryInflight: 0, discoveryDeadline: 0, chainSellerView: 0, shedOther: 0, since: Date.now() };
