@@ -86,6 +86,37 @@ ok(G.AI_GENERATED_HEADER === AI_VOICE_HEADER && G.AI_GENERATED_HEADER === "X-AI-
     const tool = G.withAiGenerated({ image: b64, model: "m" });
     ok(has(Buffer.from(tool.image, "base64")) && tool.aiGenerated === true, "an image tool's base64 image carries the mark in the file");
     ok(M.markMediaBytes(Buffer.from("not media at all")).toString() === "not media at all" && M.markMediaBase64("short") === "short", "anything else is returned as it is");
+    // A long base64 image whose head already carries XMP or credentials is
+    // left as it is from its head alone (the image tiers mark a re-encoded
+    // picture before encoding it): the same answer as decoding the whole
+    // text, and no decode of the rest. Every other long text is decoded whole.
+    {
+      const fullPass = (t) => { const bytes = Buffer.from(t, "base64"); const out = M.markMediaBytes(bytes); return out === bytes ? t : out.toString("base64"); };
+      const fill = (n, seed) => { const b = Buffer.alloc(n); for (let i = 0; i < n; i++) b[i] = ((i + seed) * 2654435761) >>> 24; return b; };
+      const { crc32 } = await import("node:zlib");
+      const pngChunk = (type, data) => { const h = Buffer.alloc(8); h.writeUInt32BE(data.length); h.write(type, 4, "latin1"); const c = Buffer.alloc(4); c.writeUInt32BE(crc32(Buffer.concat([h.subarray(4), data])) >>> 0); return Buffer.concat([h, data, c]); };
+      const bigPng = Buffer.concat([png.subarray(0, 33), pngChunk("IDAT", fill(300_000, 1)), png.subarray(png.length - 12)]);
+      const bigJpg = Buffer.concat([jpg.subarray(0, jpg.length - 2), fill(300_000, 2).map((x) => (x === 0xff ? 0xfe : x)), jpg.subarray(jpg.length - 2)]);
+      const cases = {
+        "an unmarked PNG": bigPng, "a marked PNG": M.markMediaBytes(bigPng), "an unmarked JPEG": bigJpg, "a marked JPEG": M.markMediaBytes(bigJpg),
+        "a JPEG with credentials": Buffer.concat([bigJpg.subarray(0, 2), Buffer.from([0xff, 0xeb, 0x00, 0x06, 0x4a, 0x50, 0x00, 0x00]), bigJpg.subarray(2)]),
+        "a PNG whose first chunk runs past its end": Buffer.concat([png.subarray(0, 33), pngChunk("IDAT", fill(300_000, 3)).subarray(0, 200_000)]),
+      };
+      for (const [name, file] of Object.entries(cases)) {
+        for (const t of [file.toString("base64"), file.toString("base64").replace(/(.{76})/g, "$1\n")]) ok(M.markMediaBase64(t) === fullPass(t), `${name} (${t.includes("\n") ? "wrapped" : "one line"}): the head-first pass answers what a whole decode does`);
+      }
+      const realFrom = Buffer.from;
+      let longest = 0;
+      Buffer.from = function (v, ...rest) { if (typeof v === "string") longest = Math.max(longest, v.length); return realFrom.call(this, v, ...rest); };
+      let kept, marked;
+      try { const t = cases["a marked PNG"].toString("base64"); kept = M.markMediaBase64(t) === t; const j = cases["a marked JPEG"].toString("base64"); kept &&= M.markMediaBase64(j) === j; } finally { Buffer.from = realFrom; }
+      const headOnly = longest;
+      longest = 0;
+      Buffer.from = function (v, ...rest) { if (typeof v === "string") longest = Math.max(longest, v.length); return realFrom.call(this, v, ...rest); };
+      try { const t = cases["an unmarked PNG"].toString("base64"); marked = M.markMediaBase64(t) !== t; } finally { Buffer.from = realFrom; }
+      ok(kept && headOnly > 0 && headOnly <= 65_536, `a marked 400 KB PNG or JPEG is left as it is with only its head decoded (longest text decoded: ${headOnly} chars)`);
+      ok(marked && longest > 400_000, `control: an unmarked one is decoded whole and marked (${longest} chars)`);
+    }
   }
   const chat = { id: "c", object: "chat.completion", choices: [] };
   ok(G.withAiGenerated(chat, { wire: true }) === chat, "a /v1 wire answer keeps the provider's body as it is (header only)");
