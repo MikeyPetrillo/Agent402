@@ -10,6 +10,8 @@ export const CREDIT_COPY_MODULES = Object.freeze([
   // The credits pages' browser scripts: what a buyer reads after the page loads.
   "assets/credits/account.js", "assets/credits/spend.js", "assets/js/credits.js", "assets/js/credits-thanks.js",
   "src/credits-account-page.js", "src/credits-account.js",
+  // Wiki pages are static: they cannot follow the switch, so they say neither.
+  "wiki/Paying-with-x402.md", "wiki/Sessions-and-Channels.md", "wiki/Getting-Started.md", "wiki/Reports-and-Monitors.md",
 ]);
 // A typed purchase phrase about credits. Card reports ("Reports by card",
 // "a finished report by card") are a card product of their own and are not read.
@@ -31,6 +33,8 @@ const TYPED = [
   /\bthen pay by card\b/i,
   /\bthe card that paid\b/i,
   /\brefund[^.`"\n]{0,60}\bto your card\b/i,
+  /\bsells them by card\b/i,
+  /\bprepaid balance by card\b/i,
 ];
 /** The lines of `source` that type a credits purchase phrase (comments skipped). */
 export function typedCreditPayLines(source) {

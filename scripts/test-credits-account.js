@@ -422,6 +422,7 @@ ok((await req("/credits/account/session.json")).status === 401, "without the coo
   const { creditsFeedbackHref, CREDITS_HELP_EMAIL } = await import("../src/credits-sales.js");
   const { COMPANY_MAILBOXES } = await import("../src/company.js");
   ok(CREDITS_HELP_EMAIL === COMPANY_MAILBOXES.operator, "the feedback address is the company's support mailbox");
+  ok(!/["'`][^"'`\n]*@agent402\.tools/.test(readFileSync(new URL("../src/credits-sales.js", import.meta.url), "utf8")) && /CREDITS_HELP_EMAIL = COMPANY_MAILBOXES\.operator/.test(readFileSync(new URL("../src/credits-sales.js", import.meta.url), "utf8")), "the credits help address is read from the company's mailboxes, never typed");
   ok(creditsFeedbackHref(K.key) === "mailto:help@agent402.tools?subject=Credits%20feedback" && creditsFeedbackHref(hashKey(K.key)) === "mailto:help@agent402.tools?subject=Credits%20feedback", "given a key or a full hash instead of a key id, the subject names neither");
   const { creditsAccountPage } = await import("../src/credits-account-page.js");
   const page = creditsAccountPage("https://agent402.tools");
@@ -547,6 +548,7 @@ ok(/receipt/.test(rc.subject) && /Amount paid: \$20\.00/.test(rc.textbody) && /B
   ok(!href.includes(F.key) && !href.includes("a402_") && !href.includes(hashKey(F.key)), "the key email's mailto never carries the key or its hash");
   ok(String(km.textbody || "").includes(`Questions or feedback? Write to help@agent402.tools with the subject "Credits feedback, key ${F.keyId}".`), "the plain-text key email names the address and the subject");
   ok(String(km.textbody || "").includes("Check your balance any time at https://agent402.tools/credits/account\nQuestions or feedback?") && /<strong>Check your balance any time at <a href="https:\/\/agent402\.tools\/credits\/account">https:\/\/agent402\.tools\/credits\/account<\/a><\/strong><\/p><p[^>]*>Questions or feedback\?/.test(String(km.htmlbody || "")), "the key email says where to check the balance any time, beside the feedback line");
+  ok((String(km.textbody || "").match(/\/credits\/account\b/g) || []).length === 1 && String(km.textbody || "").includes("Your balance, its history, top-ups and a new key if you lose this one: sign in with this email.\nCheck your balance any time at https://agent402.tools/credits/account"), "the plain-text key email names the balance page once");
 }
 ok(!/—/.test(JSON.stringify(sent)) && !/—/.test(buildLowBalanceEmail({ balanceUsd: 1, keyId: "x", accountUrl: "u", unsubscribeUrl: "v" }).text), "no em dash in our emails");
 

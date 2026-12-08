@@ -27,7 +27,7 @@ it is recorded as owed and repaid.) Some calls are paid before they run; a faile
 | Charge up to a ceiling on speech, transcription and embeddings | x402 `upto` (and `batch-settlement`) with the work meter | off by default (`METERED_MEDIA`), below |
 | Pay per call over MPP | MPP `charge` intent (evm, Tempo, card) | on where configured |
 | Recurring monitors over MPP | MPP Tempo `subscription` intent | on where configured |
-| Prepaid balance by card | credits (hold at authorize, debit on a final 200) | sales off |
+| Prepaid balance (card or another checkout method) | credits (hold at authorize, debit on a final 200) | sales off |
 
 ## Channels: x402 `batch-settlement`
 

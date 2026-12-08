@@ -21,7 +21,8 @@ const usd0 = (cents) => `$${(cents / 100).toFixed(0)}`;
 // address on /terms is the one registered for that agent and is kept there. The phone is the business voice line; the postal address
 // is COMPANY_POSTAL_ADDRESS, the same value every outbound email ends with.
 export const COMPANY_PHONE = Object.freeze({ display: "(704) 313-8483", tel: "+17043138483" });
-export const COMPANY_MAILBOXES = Object.freeze({ operator: "help@agent402.tools", security: "security@agent402.tools", company: "hello@havok.holdings" });
+import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
+export { COMPANY_MAILBOXES };
 export { LEGAL_ENTITY_SENTENCE } from "./legal-entity.js";
 
 export function companyPage(baseUrl) {

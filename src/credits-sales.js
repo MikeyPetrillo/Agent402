@@ -1,4 +1,5 @@
 import { creditsGuards, creditsGuardsReady } from "./credits-guards.js";
+import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { windDownOn } from "./wind-down.js";
 import { sanctionedCountries } from "./sanctioned-regions.js";
 
@@ -65,7 +66,7 @@ export const PROMO_CODE_NOTE = "Have a code? Enter it at checkout.";
 // names the balance by its public key id (the first 12 hex characters of the
 // key's hash, as /credits/account and the operator view show it), never the
 // key. Anything that is not such an id is left out of the subject.
-export const CREDITS_HELP_EMAIL = "help@agent402.tools";
+export const CREDITS_HELP_EMAIL = COMPANY_MAILBOXES.operator;
 const SHORT_KEY_ID_RE = /^[0-9a-f]{12}$/;
 export const creditsFeedbackSubject = (keyId) => (SHORT_KEY_ID_RE.test(String(keyId ?? "")) ? `Credits feedback, key ${keyId}` : "Credits feedback");
 export const creditsFeedbackHref = (keyId) => `mailto:${CREDITS_HELP_EMAIL}?subject=${encodeURIComponent(creditsFeedbackSubject(keyId))}`;
@@ -136,7 +137,7 @@ export const mcpOAuthGuards = () => {
   const m = creditsGuards()?.mcpOAuth;
   return m ? { ...m } : null;
 };
-export const PURCHASE_REFUSED = "This purchase can't be completed right now. Try again later or contact help@agent402.tools.";
+export const PURCHASE_REFUSED = `This purchase can't be completed right now. Try again later or contact ${COMPANY_MAILBOXES.operator}.`;
 
 // The most one key's balance may hold (CREDITS_BALANCE_MAX_USD, default $100,
 // the largest pack, never above CREDITS_BALANCE_CEILING_USD), in cents. A purchase issues a new key holding one pack; a
