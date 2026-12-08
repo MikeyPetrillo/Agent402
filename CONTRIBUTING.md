@@ -106,7 +106,7 @@ entry runs through `cmd`:
   "mcpServers": {
     "agent402-dev": {
       "command": "cmd",
-      "args": ["/c", "npx", "-y", "agent402-mcp@0.21.2"],
+      "args": ["/c", "npx", "-y", "agent402-mcp@0.22.0"],
       "env": { "AGENT402_MAX_PER_CALL": "0.10", "AGENT402_BUDGET": "1" }
     }
   }
