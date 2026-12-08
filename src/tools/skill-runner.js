@@ -31,7 +31,7 @@ import { SKILL_PACKS, PACK_PRICES, STOCK_TRIMMED_PACK_SLUGS, packServedInFull } 
 import { STOCK_SLUGS, stockDataEnabled } from "./stock-provider.js";
 import { packAttributions, withAttributions } from "../data-attribution.js";
 import { safeFetch } from "./fetch-guard.js";
-import { photosFor, photoQuestion, roomTypesAnswer } from "./room-rows.js";
+import { photosFor, photoQuestion, rememberPageHtml, roomTypesAnswer } from "./room-rows.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { capturePostHogPackStep } from "../posthog.js";
 import { callerInputError } from "../caller-input-errors.js";
@@ -1483,7 +1483,9 @@ export const PACK_STEPS = {
     steps: [
       // The rows are read from this step's text: without it there is no answer.
       { slug: "page-images", required: true, mapInput: (a) => ({ url: a.url, minWidth: 100, includeText: true }) },
-      { slug: "html-meta", mapInput: async (a) => ({ html: await fetchPageHtml(a.url) }) },
+      // The same HTML gives `finish` the booking box's rate options (form
+      // controls are not in page-images' visible text); no second fetch.
+      { slug: "html-meta", mapInput: async (a) => ({ html: rememberPageHtml(a, await fetchPageHtml(a.url)) }) },
       { slug: "image-describe", when: (a) => !!String(a.question ?? "").trim(), skipReason: "no question was asked of the photos",
         mapInput: (a, p) => {
           const imageUrls = photosFor(p["page-images"]?.images).map((i) => i.url);

@@ -237,7 +237,7 @@
     "src/tools/render.js": "2026-12-04",
     "src/tools/research-deep-kit.js": "2026-12-05",
     "src/tools/robots-gate.js": "2026-12-07",
-    "src/tools/room-rows.js": "2026-12-05",
+    "src/tools/room-rows.js": "2026-12-08",
     "src/tools/route-execute.js": "2026-12-08",
     "src/tools/safe-regex.js": "2026-10-21",
     "src/tools/sanctions-core.js": "2026-11-12",
@@ -864,7 +864,7 @@
     },
     "/skills/room-types": {
       "published": "2026-12-04",
-      "modified": "2026-12-05"
+      "modified": "2026-12-08"
     },
     "/skills/schema-evolution": {
       "published": "2026-06-21",

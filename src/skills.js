@@ -2066,13 +2066,13 @@ const SKILL_PACKS_ALL = [
     slug: "room-types",
     title: "Room types",
     tagline:
-      "One row per room or unit type on a hotel or rental page: sleeps, beds, kitchen, appliances and parking in the page's own words, \"not listed\" where it is silent, and one question answered from its photos (model-backed).",
+      "One row per room or unit type on a hotel or rental page, ready to store: sleeps and bedrooms as numbers, each appliance, balcony, whirlpool and view as yes, no or \"not listed\" with the page's words beside it, the size in square feet, the resort fee, parking and special rates as posted, and one question answered from its photos (model-backed).",
     useCase:
-      "A travel, directory or rental agent needs room-level facts that pages word loosely or show only in photos: which suites have a dishwasher, a washer and dryer or free parking. Send a page that lists room types for the whole table, or one type's own page to ask its photos a question. Nothing is guessed: a value is the page's own words or \"not listed\", and every row names its source page.",
+      "A travel, directory or rental agent needs room-level facts that pages word loosely or show only in photos: which suites have a dishwasher, a balcony or free parking. Send a page that lists room types for the whole table, or one type's own page to ask its photos a question. Each row's features object holds one { value, evidence } per feature (evidence listed, photo_yes, photo_no or not_listed, with the quote or the photo): listed text wins over a photo, and a photo answers only what the text does not list. A photo whose file is also used for another room type is flagged photoShared. Nothing is guessed: \"not listed\" and not_posted where the page is silent, and every row names its source page.",
     searchTags: ["hotel", "rooms", "rental", "amenities", "units"],
     promptArgs: [
       { name: "url", description: "Page with the room or unit types, or one type's own page", required: true, substitute: `${FIXTURE_BASE}/fixtures/sample-rooms.html` },
-      { name: "question", description: "Optional: one question to ask of the page's photos (up to 6); name the place, as in \"Is there a dishwasher in this kitchen?\"", required: false, substitute: "Is there a refrigerator?" },
+      { name: "question", description: "Optional: one question to ask of the page's photos (up to 6); name the place, as in \"Is there a dishwasher in this kitchen?\" A question that names one feature also answers that feature where the text does not list it", required: false, substitute: "Is there a refrigerator?" },
     ],
     toolSlugs: [
       "page-images",
@@ -2084,11 +2084,32 @@ const SKILL_PACKS_ALL = [
     toolUnits: { "image-describe": PHOTOS_MAX },
     answerExample: {
       rows: [{
-        name: "Garden Studio", sleeps: "Sleeps 2.", bedrooms: "Garden Studio", beds: "One queen bed.", bathrooms: "not listed", size: "not listed",
-        kitchen: "Full kitchen with a refrigerator, stove and oven.", refrigerator: "Full kitchen with a refrigerator, stove and oven.", stove: "Full kitchen with a refrigerator, stove and oven.", microwave: "not listed",
-        dishwasher: "not listed", washerDryer: "not listed", parking: "Free parking.", sourcePage: "https://agent402.tools/fixtures/sample-rooms.html",
+        name: "Garden Studio", sleeps: 2, bedrooms: 0, beds: "One queen bed.", bathrooms: "not listed", size: "not listed",
+        kitchen: "Full kitchen with a refrigerator, stove and oven.", parking: "Free parking.", sqFt: "not listed",
+        refrigerator: "yes", stove: "yes", oven: "yes", microwave: "not listed", dishwasher: "not listed", coffeeMaker: "not listed", washerDryer: "not listed",
+        balcony: "not listed", whirlpool: "not listed", view: "not listed", sourcePage: "https://agent402.tools/fixtures/sample-rooms.html",
+        features: {
+          sleeps: { value: 2, evidence: "listed", quote: "Sleeps 2." },
+          bedrooms: { value: 0, evidence: "listed", quote: "Garden Studio" },
+          sqFt: { value: "not listed", evidence: "not_listed" },
+          refrigerator: { value: "yes", evidence: "listed", quote: "Full kitchen with a refrigerator, stove and oven." },
+          stove: { value: "yes", evidence: "listed", quote: "Full kitchen with a refrigerator, stove and oven." },
+          oven: { value: "yes", evidence: "listed", quote: "Full kitchen with a refrigerator, stove and oven." },
+          microwave: { value: "not listed", evidence: "not_listed" },
+          dishwasher: { value: "not listed", evidence: "not_listed" },
+          coffeeMaker: { value: "not listed", evidence: "not_listed" },
+          washerDryer: { value: "not listed", evidence: "not_listed" },
+          balcony: { value: "not listed", evidence: "not_listed" },
+          whirlpool: { value: "not listed", evidence: "not_listed" },
+          view: { value: "not listed", evidence: "not_listed" },
+        },
         photoAnswer: { answer: "yes", confidence: "high", image: "https://agent402.tools/fixtures/sample-kitchen.png" },
+        photoShared: false,
       }],
+      resortFee: { state: "not_posted" },
+      parking: { state: "none", quote: "Free parking." },
+      rateOptions: [],
+      discounts: [],
       structuredRooms: [
         { name: "Garden Studio", type: "HotelRoom", occupancy: "2", beds: "1 Queen", amenities: ["Full kitchen", "Free parking"] },
         { name: "Harbor Suite", type: "Suite", occupancy: "4", beds: "1 King; 1 Sleeper sofa", rooms: "1" },
@@ -2097,9 +2118,10 @@ const SKILL_PACKS_ALL = [
     },
     workflow: [
       "Call page-images with the page's URL and includeText: true for the page's visible text and every photo, galleries included.",
-      "Read one row per room type from the text: each value in the page's own words, \"not listed\" where it states nothing.",
+      "Read one row per room type from the text: sleeps and bedrooms as numbers, the size as { min, max } square feet, each appliance, balcony, whirlpool and view as a value from a fixed set with the page's words in features, \"not listed\" where it states nothing.",
+      "Read the resort fee and parking (none, amount or not_posted; self and valet apart), the booking box's rate options and any discount posted with an amount.",
       "Call html-meta on the page's HTML and list the room types its schema.org data publishes (occupancy, beds, size, amenities), as stated.",
-      "When a question is given, call image-describe with it on up to 6 of the page's photos; the answer is yes, no, can't tell or a short phrase, per photo.",
+      "When a question is given, call image-describe with it on up to 6 of the page's photos; the answer is yes, no, can't tell or a short phrase, per photo, and a photo used for another room type is flagged photoShared.",
     ],
     claudePrompt:
       "List the room types on https://agent402.tools/fixtures/sample-rooms.html with Agent402's room-types skill pack, and ask its photos: Is there a refrigerator? Show a table with each type's sleeps, beds, kitchen and parking, keep \"not listed\" where the page says nothing, and name the source page.",

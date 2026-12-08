@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- Made-up property and host, shaped like a chain resort's overview page:
+     the booking box's special rates are form options (not visible text), and
+     the parking answer sits in a FAQ whose answers are already expanded. No
+     resort fee is posted anywhere. Used by scripts/test-room-rows.js. -->
+<html lang="en"><head><meta charset="utf-8"><title>Grand Dunes Sample Resort and Spa</title></head>
+<body>
+<h1>Grand Dunes Sample Resort and Spa</h1>
+<form class="booking-box">
+<label for="rate">Special rates</label>
+<select id="rate" name="rate">
+<option value="none">Lowest regular rate</option>
+<option value="gov">Government &amp; Military</option>
+<option value="sr">Senior Discount</option>
+<option value="aaa">AAA/CAA</option>
+<option value="corp">Corporate/Promo Code</option>
+</select>
+<button type="submit">Check availability</button>
+</form>
+<h2>Frequently Asked Questions</h2>
+<details open><summary>Is parking available?</summary>
+<p>Self-parking is $18 per day and valet parking is $28 per day.</p></details>
+<details open><summary>What is the minimum check-in age?</summary>
+<p>Guests must be 21 to check in.</p></details>
+<details open><summary>Are pets allowed?</summary>
+<p>Pets are not allowed.</p></details>
+<h2>Offers</h2>
+<p>Teachers: $10 off per night when you show a school ID.</p>
+</body></html>
