@@ -30,6 +30,7 @@ import { TICKER_PACK_TOOLS } from "./tools/ticker-pack-kit.js";
 import { FILING_WATCH_TOOLS } from "./tools/filing-watch-kit.js";
 import { LINKEDIN_TOOLS } from "./tools/linkedin-article-kit.js";
 import { EXPENSIVE_COMPOSITE_SLUGS, OWN_GLOBAL_BOUND_SLUGS } from "./composite-spend-guard.js";
+import { packRouteSlugs, packInherits } from "./pack-step-guards.js";
 
 /** Catalog routes with a real upstream cost, each with its own settle point. */
 export const SETTLE_FIRST_CATALOG_TOOLS = [...SEARCH_TOOLS, ...IMAGE_GEN_TOOLS, ...TTS_TOOLS, ...STT_TOOLS, ...JUDGE_TOOLS, ...SECOND_OPINION_TOOLS];
@@ -46,7 +47,13 @@ export const SETTLE_FIRST_SHARED_TOOLS = [...IMAGES_FAST_TOOLS.filter((t) => !PA
 /** Every /v1 model wire; server.js serves the enabled subset. */
 export const SETTLE_FIRST_GATEWAY_TOOLS = [...LLM_GATEWAY_TOOLS, ...LLM_MESSAGES_TOOLS, ...LLM_GEMINI_TOOLS, ...LLM_RESPONSES_TOOLS];
 
-/** The slugs that may settle first, given the /v1 wires this server serves. */
+/** The slugs that may settle first, given the /v1 wires this server serves,
+ *  and every skill pack that runs one of them as a step (src/pack-step-guards.js):
+ *  a pack runs its steps in process under its own route and payment, so its
+ *  route is armed for a wallet the plan names, and the step's own settle point
+ *  (reached through the armed request's scope) settles it before the upstream call. */
 export function settleFirstSlugs(gatewayToolsEnabled) {
-  return new Set([...gatewayToolsEnabled, ...SETTLE_FIRST_SHARED_TOOLS, ...SETTLE_FIRST_CATALOG_TOOLS, ...SETTLE_FIRST_REPORT_TOOLS].map((t) => t.slug));
+  const slugs = new Set([...gatewayToolsEnabled, ...SETTLE_FIRST_SHARED_TOOLS, ...SETTLE_FIRST_CATALOG_TOOLS, ...SETTLE_FIRST_REPORT_TOOLS].map((t) => t.slug));
+  for (const pack of packRouteSlugs()) if (packInherits(pack, (step) => slugs.has(step))) slugs.add(pack);
+  return slugs;
 }
