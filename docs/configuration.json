@@ -907,7 +907,7 @@
     "RENDER_WORKER_TIMEOUT_MS": "Render worker timeout, in milliseconds.",
     "RENDER_WORKER_TOKEN": "Render worker token (a credential, set on the host).",
     "RENDER_WORKER_URL": "Render worker URL.",
-    "REPLAY_CLAIM_OP_MS": "Bound on each shared-store command of a replay claim the route requires, in milliseconds (5000 when unset, never under SHARED_LIMITS_OP_MS): a store that answers inside it is waited for; past it the call is refused 503 before any payment is taken.",
+    "REPLAY_CLAIM_OP_MS": "Bound on each shared-store command of a replay claim the route requires, in milliseconds (5000 when unset, never under SHARED_LIMITS_OP_MS): a store that answers inside it is waited for; past it the call is refused 503 with Retry-After.",
     "REPORT_GROUNDING_NOTE": "Report grounding note.",
     "REPRICE_MAX_PER_CALL": "Reprice maximum per call.",
     "REPUTATION_RECHECK_GLOBAL_HOUR": "Seller reputation re-check requests accepted per hour across all callers.",

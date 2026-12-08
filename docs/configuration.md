@@ -1867,7 +1867,7 @@ holds it.
 | `RDAP_REGISTRY_DAILY_MAX` | Lookups whois and domain-availability send to one registry's RDAP service per UTC day, per process (default 1000; off lifts it). A lookup past it answers a retryable 503 and is not sent. |  | `src/tools/rdap-registry-limits.js` |
 | `RECONCILE_GRACE_MS` | Reconcile grace, in milliseconds. |  | `src/settlement-reconcile.js` |
 | `REMOVED_ORIGINS_FILE` | Removed origins file path. |  | `src/x402-index.js` |
-| `REPLAY_CLAIM_OP_MS` | Bound on each shared-store command of a replay claim the route requires, in milliseconds (5000 when unset, never under SHARED_LIMITS_OP_MS): a store that answers inside it is waited for; past it the call is refused 503 before any payment is taken. |  | `src/replay-guard.js` |
+| `REPLAY_CLAIM_OP_MS` | Bound on each shared-store command of a replay claim the route requires, in milliseconds (5000 when unset, never under SHARED_LIMITS_OP_MS): a store that answers inside it is waited for; past it the call is refused 503 with Retry-After. |  | `src/replay-guard.js` |
 | `REPORT_GROUNDING_NOTE` | Report grounding note. |  | `src/report-grounding.js` |
 | `REPRICE_MAX_PER_CALL` | Reprice maximum per call. | `120` | `src/x402-index.js` |
 | `REPUTATION_RECHECK_GLOBAL_HOUR` | Seller reputation re-check requests accepted per hour across all callers. | `300` | `src/server.js` |

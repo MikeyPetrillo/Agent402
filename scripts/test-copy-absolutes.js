@@ -1396,6 +1396,11 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     const ceilingKeys = ["WALLET_POSITIONS_KEYED_DAILY_MAX", "STOCK_TOKEN_PRICE_KEYED_DAILY_MAX", "WALLET_PNL_KEYED_DAILY_MAX"];
     const lineOf = (k) => (purposes.match(new RegExp(`"${k}":"((?:[^"\\\\]|\\\\.)*)"`)) || [])[1] || "";
     ok(ceilingKeys.every((k) => /Retry-After at the next UTC day\./.test(lineOf(k)) && !/payment|charge/i.test(lineOf(k))), "the keyed-share ceilings' 503 lines make no payment claim");
+    // No configuration line claims a refusal comes before any payment is
+    // taken or charges nothing: true on x402, false for a Tempo push transfer.
+    const claims = Object.entries(conf.purposes || conf).flatMap(([, v]) => (v && typeof v === "object" ? Object.entries(v) : [])).concat(Object.entries(conf).filter(([, v]) => typeof v === "string"))
+      .filter(([, v]) => typeof v === "string" && /before any payment is taken|nothing (?:is|was) charged|charges? nothing|not charged/i.test(v)).map(([k]) => k);
+    ok(lineOf("REPLAY_CLAIM_OP_MS") !== "" && !/payment is taken|charged/i.test(lineOf("REPLAY_CLAIM_OP_MS")) && claims.length === 0, `no configuration line claims a refusal takes no payment (${claims.join(", ") || "none"})`);
   }
   // The tools that settle first (src/settle-first-tools.js, the lists
   // server.js arms from): a description that says a failure is not charged
