@@ -498,6 +498,7 @@ export const TOOL_LINES = Object.freeze({
   "skill-entity-enrich": "Enrich a company name with public facts, its LEI record and SEC filer record.",
   "skill-feed-watch": "Monitor an RSS or Atom feed, with a diff against your last run.",
   "skill-subtitle-pipeline": "Audio URL to finished subtitles in one call, with model-backed transcription.",
+  "skill-character-sheet": "A character reference sheet and the first page drawn from it, both model-backed, for an illustrated series.",
   "skill-locale-brief": "Country facts, public holidays, working days left this week and local time.",
   "skill-jwt-toolkit": "Decode and verify a JWT in one pass.",
   "skill-text-analyze": "Word and sentence stats, top keyword phrases and a token count for one text.",

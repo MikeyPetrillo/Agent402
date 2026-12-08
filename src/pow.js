@@ -468,6 +468,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "skill-entity-enrich",     // calls wikidata-entity + lei-lookup + edgar-company-lookup + whois + tech-stack + favicon-grab (all wallet-only)
   "skill-feed-watch",        // calls feed-parse + extract (both wallet-only)
   "skill-subtitle-pipeline", // calls transcribe (wallet-only — OpenAI upstream credit)
+  "skill-character-sheet",   // calls v1-images-pro and v1-images-edit-pro (wallet-only, model spend)
   "skill-locale-brief",      // calls public-holidays (wallet-only — Nager.Date egress)
   "skill-document-brief",    // calls pdf-summarize (wallet-only — real upstream LLM cost)
   // LLM proxy kit: every call burns real upstream inference credit (OpenAI).

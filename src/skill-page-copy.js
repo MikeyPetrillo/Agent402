@@ -145,6 +145,15 @@ export const PACK_PAGE_COPY = {
       "Label the counterparty with address-label.",
     ],
   },
+  "character-sheet": {
+    lead: "A character reference sheet and the first page drawn from it, for a picture book or any illustrated series (model-backed).",
+    use: "Illustrating a series that must keep one character: send the sheet as the reference picture with every later page.",
+    steps: [
+      "Draw the sheet with v1-images-pro on its first model only, as a PNG.",
+      "Draw the first page with v1-images-edit-pro, the sheet as its reference.",
+      "Send the same sheet with each later scene, as nextPage shows.",
+    ],
+  },
   "locale-brief": {
     use: "Scheduling across borders: a country's currency and languages, holidays this week, business days left and the current local time.",
     steps: [
