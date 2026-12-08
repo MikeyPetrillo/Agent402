@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1268 variables in 124 groups.
+1270 variables in 124 groups.
 
 ## Contents
 
@@ -1299,6 +1299,7 @@ holds it.
 | Variable | Purpose | Default | Read in |
 | --- | --- | --- | --- |
 | `SELLER_DELIVERY_FILE` | File for the seller delivery outcomes behind seller reputation. | `/data/seller-delivery-outcomes.json` | `src/seller-reputation.js` |
+| `SELLER_LOOKUP_REBUILD_MS` | Seller lookup index rebuild interval, in milliseconds. |  | `src/x402-index.js` |
 | `SELLER_PROBE_DAILY_BUDGET` | Seller probe daily budget. | `200` | `src/seller-load.js` |
 | `SELLER_REGISTRATION_HOST_HOURLY_MAX` | Seller registration host hourly maximum. | `200` | `src/seller-load.js` |
 | `SELLER_REGISTRATION_HOURLY_MAX` | Seller registration hourly maximum. | `20` | `src/seller-load.js` |
