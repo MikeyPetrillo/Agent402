@@ -260,6 +260,23 @@ Loaded when an index, discovery, router or buyer file is read.
   (`paywallShapeRefusalHeld`). The per-path back-off (`CRAWL_BACKOFF_STEPS_MS`, in process
   memory) still applies under it (`scripts/test-route-probe-interval.js`, a week of crawls on a
   fake clock).
+- **A route the seller's manifest takes back:** each manifest-branch derivation stamps `manifestListed`
+  on its rows (true where the manifest names the path, false on a row only the OpenAPI declares, no field
+  on the rest). A complete read of the seller's own manifest (served by this origin, every catalogue within
+  the reader's `MANIFEST_CATALOGUE_READ_MAX` of 1000 entries, no next-page marker, at least one route) that
+  no longer names a path a stamped row held marks the path withdrawn when another source (a registry row,
+  the OpenAPI) still carries it: a `withdrawn` gone mark keyed under the verb `*` that hides every row on the
+  path, never lapses on the gone-mark clock, survives a re-registration (`clearGoneMarks` keeps it) and is
+  lifted only when the manifest names the path again (`manifestWithdrawalSteps`). A row stored before the
+  stamp is withdrawn on evidence only: its `provenance: "manifest"` tag, the previous derivation's manifest
+  paths while the process holds them, or no current document (manifest or OpenAPI) declaring it when the
+  OpenAPI read was the seller's own answer; a row with none of these is kept. A failed, oversized,
+  timed-out or non-200 read never reaches the manifest branch, and the fallback read carries the stamps
+  forward (`carryManifestListedSteps`), so the next whole read still withdraws a path removed meanwhile; a
+  read in part, an empty one or another origin's withdraws nothing and keeps the stamps it held. A route the
+  manifest never named (registry-only, OpenAPI-only, agents.json, llms.txt) is never withdrawn
+  (`scripts/test-manifest-withdrawn-routes.js`; the mark's state-database round trip in
+  `scripts/test-index-side-stores-pg.js`).
 - **Sellers the router lists and never buys from (`src/router-listed-only.js`):** a seller on the list keeps its rows in discovery and reads `listed_only` on every chain (first in `REASON_PRECEDENCE`, `src/dispatch-eligibility.js`; the seller's own page says there is nothing to fix on the listing); only route-and-execute, which buys and hands the answer on, refuses it. The list names no one: each entry is a digest of a lowercased registrable domain (the one `scripts/gen-third-party-hashes.js` writes), a host matches by itself or any parent of two labels or more, and `ROUTER_EXCLUDED_SELLER_HASHES` (a comma list of digests) adds entries at runtime (`scripts/test-router-listed-only.js`). Every public surface (the legend, the refusal bodies, `/sell`, the changelog) says only that the router lists the seller and does not buy from it, and that a buyer can pay it directly: no surface gives a reason, and the same suite fails one that does.
 - **A required extension the router cannot fill:** the quote probe judges each route's live 402 by the
   rule the buyer refuses on before signing (`paymentIdentifierPlan`, `src/payment-identifier-buyer.js`,
