@@ -578,7 +578,7 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
   const pub = new Uint8Array(await webcrypto.subtle.exportKey("raw", pair.publicKey));
   const solBytes = new Uint8Array([...pkcs8.slice(-32), ...pub]);
   const SOL_ADDR = (await createKeyPairSignerFromBytes(solBytes)).address;
-  const sent = [];
+  const sent = [], probed = [];
   const addrQ = { parameters: [{ name: "address", in: "query", required: true, schema: { type: "string" } }, { name: "network", in: "query", schema: { type: "string" } }], "x-agent402-input-aliases": { address: ["addr", "wallet", "account"] } };
   const addrB = (extra = {}) => ({ requestBody: { content: { "application/json": { schema: { type: "object", properties: { address: { type: "string" }, network: { type: "string" }, ...extra }, required: ["address", ...Object.keys(extra)] } } } }, "x-agent402-input-aliases": { address: ["addr", "wallet", "account"] } });
   const stub = createServer((req, res) => {
@@ -598,9 +598,11 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
         "/api/token-balances": { post: addrB({ contracts: { type: "array" } }) }, "/api/addr-probe": { get: addrQ },
       } });
       if (u.pathname === "/api/skill-packs.json") return send(200, { packs: [] });
+      // Every unpaid request too: what a call would have sent before any payment.
+      if (u.pathname.startsWith("/api/") && !req.headers["payment-signature"] && !req.headers["x-payment"] && !req.headers.authorization) probed.push({ path: u.pathname, address: u.searchParams.get("address"), network: u.searchParams.get("network") });
       if (req.headers["payment-signature"] || req.headers["x-payment"] || req.headers.authorization) {
         const address = req.method === "GET" ? u.searchParams.get("address") : JSON.parse(body || "{}").address;
-        sent.push({ path: u.pathname, address });
+        sent.push({ path: u.pathname, address, network: req.method === "GET" ? u.searchParams.get("network") : JSON.parse(body || "{}").network });
         return send(200, { ok: true, address });
       }
       const doc = { x402Version: 2, resource: { url: `http://127.0.0.1${u.pathname}` }, accepts: [{ scheme: "exact", network: "eip155:8453", asset: BASE_USDC, amount: "1000", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] };
@@ -626,6 +628,9 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
         check(!r.isError && sent.length === 1 && sent[0].path === path && sent[0].address === EVM_ADDR && text(r).includes(`own wallet, ${EVM_ADDR}`), `${slug} with no address reads this server's own EVM wallet and says so (${JSON.stringify(sent)})`);
       }
       sent.length = 0;
+      const noNet = await call(c, "wallet-balances", {});
+      check(!noNet.isError && sent[0]?.address === EVM_ADDR && sent[0].network == null, `control: with an EVM wallet, wallet-balances with no network reads the EVM wallet on the server's default network (${JSON.stringify(sent)})`);
+      sent.length = 0;
       const sol = await call(c, "wallet-balances", { network: "solana" });
       check(!sol.isError && sent[0]?.address === SOL_ADDR && text(sol).includes(`own Solana wallet, ${SOL_ADDR}`), `wallet-balances on Solana reads the Solana wallet (${JSON.stringify(sent)})`);
       sent.length = 0;
@@ -647,6 +652,13 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
       sent.length = 0;
       const r = await call(c, "wallet-balance", {});
       check(r.isError && /Refused without paying: "wallet-balance" requires "address"/.test(text(r)) && sent.length === 0, "with no EVM wallet, wallet-balance with no address is refused before anything is signed");
+      // wallet-balances with no network: the server's default is Base, which
+      // a Solana-only package cannot read, so the Solana wallet is sent with
+      // network solana named.
+      probed.length = 0;
+      await call(c, "wallet-balances", {});
+      const wb = probed.find((p) => p.path === "/api/wallet-balances");
+      check(wb?.address === SOL_ADDR && wb.network === "solana", `with only a Solana wallet, wallet-balances with no network reads the Solana wallet and names network solana (${JSON.stringify(probed)})`);
     } finally { await c.close().catch(() => {}); }
     // No wallet at all (a credits key): no default, refused before the key is sent.
     c = await open({ AGENT402_CREDITS_KEY: `a402_${"q".repeat(40)}` });

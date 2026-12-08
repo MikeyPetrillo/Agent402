@@ -684,7 +684,9 @@ function withSpend(out) {
 // The balance tools read this package's own wallet when called with no
 // address ("what's my balance?" is the common first call): the EVM wallet
 // (AGENT_KEY or the stored key), or for wallet-balances on a Solana network
-// the Solana wallet (SOLANA_AGENT_KEY). With no such wallet the call keeps no
+// the Solana wallet (SOLANA_AGENT_KEY), which is also what wallet-balances
+// with no network reads when the Solana wallet is the only one (sent with
+// network "solana": the server's own default is Base). With no such wallet the call keeps no
 // address, and the required-field check refuses it before anything is paid.
 const OWN_ADDRESS_SLUGS = new Set(["wallet-balance", "wallet-balances", "usdc-balance", "token-balances"]);
 const OWN_ADDRESS_NOTE = "Called with no address, agent402-mcp reads its own wallet's address.";
@@ -698,7 +700,12 @@ async function ownAddressDefault(tool, args) {
   const a = servedInputOf(tool.method, args);
   const given = (k) => a[k] !== undefined && a[k] !== null && String(a[k]).trim() !== "";
   if (["address", ...(tool.inputAliases?.address ?? [])].some(given)) return null;
-  const solana = tool.slug === "wallet-balances" && /^solana/i.test(String(a.network ?? "").trim());
+  const net = String(a.network ?? "").trim();
+  // The server reads Base when the call names no network; with only a Solana
+  // wallet configured that default has nothing to read, so the call is sent
+  // for the Solana wallet with its network named.
+  const solanaOnly = tool.slug === "wallet-balances" && !net && !AGENT_KEY && Boolean(SOLANA_AGENT_KEY);
+  const solana = tool.slug === "wallet-balances" && (/^solana/i.test(net) || solanaOnly);
   let address = null;
   try {
     if (solana) address = SOLANA_AGENT_KEY ? (await solanaSigner()).address : null;
@@ -706,7 +713,7 @@ async function ownAddressDefault(tool, args) {
   } catch { address = null; }
   if (!address) return null;
   const base = args && typeof args === "object" && !Array.isArray(args) ? args : {};
-  return { args: { ...base, address }, note: `No address was given, so this call read this server's own ${solana ? "Solana " : ""}wallet, ${address}.` };
+  return { args: { ...base, address, ...(solanaOnly ? { network: "solana" } : {}) }, note: `No address was given, so this call read this server's own ${solana ? "Solana " : ""}wallet, ${address}${solanaOnly ? ", on Solana" : ""}.` };
 }
 const callEndpoint = async (tool, args, opts) => {
   const own = await ownAddressDefault(tool, args);
