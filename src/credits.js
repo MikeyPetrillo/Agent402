@@ -1389,8 +1389,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       return refusedAnswer(`${REFUSAL_KINDS.review}:blocked`);
     }
     let refunded = false;
+    const screenHadAddress = Boolean(screen?.wallet);
     if (screen?.unread) log(`[credits] ${why} refund HELD for session ${sessionId}: the payment could not be read to screen its wallet, so nothing was sent - screen it, refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`);
-    else if (verdict === "unavailable") log(`[credits] ${why} refund HELD for session ${sessionId}: ${screen?.wallet ? "the sanctions list is not loaded" : "the paying address could not be read"}, so the paying wallet could not be screened and nothing was sent - screen it, refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`);
+    else if (verdict === "unavailable") log(`[credits] ${why} refund HELD for session ${sessionId}: ${screenHadAddress ? "the sanctions list is not loaded" : "the paying address could not be read"}, so the paying wallet could not be screened and nothing was sent - screen it, refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`);
     else try { if (paymentIntent) { await stripe.refunds.create({ payment_intent: paymentIntent, metadata: { credits_refused: why } }); refunded = true; } } catch (e) { log(`[credits] ${why} refund FAILED for session ${sessionId}: ${String(e?.message || e).slice(0, 160)} - refund it by hand, then mark it (creditsRefunds on /api/gateway-status)`); }
     await setRefusal(sessionId, refunded ? "refunded" : "failed").catch((e) => log(`[credits] could not record the refund outcome for session ${sessionId} (${String(e?.message || e).slice(0, 80)}); it is listed as owed after ${STUCK_MS / 60_000} minutes`));
     log(`[credits] session ${sessionId} refused (${why}); ${refunded ? "refunded" : "NOT refunded"}, no key issued`);
@@ -2839,7 +2840,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         continue;
       }
       if (verdict === "unavailable") {
-        log(`[credits] key ${keyId}: refund on request WAITING: ${charge.wallet ? "the sanctions list is not loaded, so the paying wallet could not be screened and nothing was sent; asking again once the list loads sends it" : "the paying address could not be read, so the paying wallet could not be screened and nothing was sent; screen it and refund it by hand (creditsRefunds on /api/gateway-status)"}`);
+        const chargeHadAddress = Boolean(charge.wallet);
+        log(`[credits] key ${keyId}: refund on request WAITING: ${chargeHadAddress ? "the sanctions list is not loaded, so the paying wallet could not be screened and nothing was sent; asking again once the list loads sends it" : "the paying address could not be read, so the paying wallet could not be screened and nothing was sent; screen it and refund it by hand (creditsRefunds on /api/gateway-status)"}`);
         continue;
       }
       try {
