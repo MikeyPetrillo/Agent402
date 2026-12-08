@@ -88,7 +88,7 @@ const PAIRS = [
   ok(slot("quillfeather.example")?.origins[0] === QUILL, "the registrable host finds its api host");
   ok(slot("api.quillfeather.example")?.origins[0] === QUILL, "the exact host finds it");
   ok(slot(EVM_A.toUpperCase().replace("0X", "0x"))?.origins.join() === QUILL, "an EVM payTo finds its seller whatever its case, and the skipped seller is not among them");
-  ok(slot(EVM_B)?.count === 2 && slot(EVM_B).origins.includes(ZANT) && slot(EVM_B).origins.includes(EXCL), "a payTo two sellers share finds both");
+  ok(slot(EVM_B)?.count === 2 && [...slot(EVM_B).origins].sort().join(" ") === [ZANT, EXCL].sort().join(" "), "a payTo two sellers share finds both, and only them");
   ok(slot(SOL_A)?.origins[0] === SOLS, "a Solana payTo finds its seller");
   ok(slot(SOL_A.toLowerCase()) === null, "a case-folded base58 address does not");
   ok(slot("dormant merlow")?.origins[0] === DORM, "a seller that is not routable is found too (it is held and ?seller= answers it)");

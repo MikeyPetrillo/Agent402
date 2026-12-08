@@ -53,6 +53,11 @@ function loadSidebarRaw() {
 const WIKI = loadWikiFiles();
 const SIDEBAR_RAW = loadSidebarRaw();
 const VALID_SLUGS = new Set(Object.keys(WIKI));
+// A requested doc name resolved to the wiki table's own key (null when the
+// table does not hold it): what a page or its copy prints is that key, never
+// the request's own string.
+const WIKI_KEYS = new Map(Object.keys(WIKI).map((k) => [k, k]));
+const wikiKeyOf = (slug) => (typeof slug === "string" && WIKI_KEYS.get(slug)) || null;
 
 // Wiki pages the site renders natively at a lowercase route. The capitalised
 // URL 301s there, and every internal link points straight at it.
@@ -418,8 +423,9 @@ export const docMarkdown = (md, aws = awsPresence()) => (aws ? md : String(md).r
 /** A doc page's markdown copy (/docs/<slug>.md, or /docs/<slug> with an Accept
  *  that prefers text/markdown): the wiki text the page renders, its wiki links
  *  made site links and every site-relative link absolute. Null when the page is not shown. */
-export function docMarkdownCopy(baseUrl, slug) {
-  const md = Object.hasOwn(WIKI, slug) && docShown(slug) ? docMarkdown(WIKI[slug]) : null;
+export function docMarkdownCopy(baseUrl, requested) {
+  const slug = wikiKeyOf(requested);
+  const md = slug && docShown(slug) ? docMarkdown(WIKI[slug]) : null;
   if (!md) return null;
   const title = DOC_TITLES[slug] || slug.replace(/-/g, " ");
   const body = absoluteSiteLinks(baseUrl, transformWikilinks(md)).trim();
@@ -428,8 +434,9 @@ export function docMarkdownCopy(baseUrl, slug) {
 /** Markdown link targets that start at the site root, made absolute ("](/x)" -> "](https://host/x)"). */
 export const absoluteSiteLinks = (baseUrl, md) => String(md).replace(/\]\(\/(?!\/)/g, `](${baseUrl}/`);
 
-export function docsPage(baseUrl, slug) {
-  const md = Object.hasOwn(WIKI, slug) && docShown(slug) ? docMarkdown(WIKI[slug]) : null;
+export function docsPage(baseUrl, requested) {
+  const slug = wikiKeyOf(requested);
+  const md = slug && docShown(slug) ? docMarkdown(WIKI[slug]) : null;
   if (!md) return null;
   const title = DOC_TITLES[slug] || slug.replace(/-/g, " ");
   const description = docDescription(md, title, slug);
