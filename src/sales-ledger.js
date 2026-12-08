@@ -1228,6 +1228,14 @@ export function markCardChargeReversed(paymentIds, { refundedUsd = null, fullyRe
 /** A dispute on a card charge closed. Won (or an inquiry closed with the
  *  money kept): the dispute mark is cleared, so the payment counts again.
  *  Lost: the mark stays. Answers the rows changed (database mode: a Promise). */
+/** The card sale rows a reversal can mark (rails card and card-prepaid, with
+ *  a payment id), for the operator backfill (src/card-reversal-backfill.js):
+ *  each row's payment id, kind, price and current marks. Operator only. */
+export function cardSaleReversalRows() {
+  return db.prepare(`SELECT tx, rail, wire, price_usd AS priceUsd, refunded_usd AS refundedUsd, disputed
+    FROM sales /* private-rail */ WHERE rail IN ('card', 'card-prepaid') AND tx IS NOT NULL ORDER BY id`).all()
+    .filter((r) => CARD_PAYMENT_ID_RE.test(String(r.tx)));
+}
 export function markCardDisputeClosed(paymentIds, { won = false } = {}) {
   const ids = cardPaymentIds(paymentIds);
   if (!ids.length || won !== true) return USE_PG ? Promise.resolve(0) : 0;
@@ -2435,10 +2443,14 @@ function* salesSummarySteps({ days = 30, detailed = false } = {}) {
 // (`recent` marks a row at or after the window's start). Grouped, never a
 // row: no tx and no payer is selected, so an "aws" or "referral" row is read
 // only as a count and a sum.
+// A pack sold is read by the card payments rule (cardSales): a pack fully
+// refunded, or held or lost in a dispute, is not a pack sold, and a partly
+// refunded one is valued at what was kept, so this view and the /revenue
+// line agree.
 const qSourcePage = db.prepare(`
   SELECT rail, network, wire, asset, CASE WHEN ts >= ? THEN 1 ELSE 0 END AS recent, COUNT(*) AS n,
-         SUM(CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER)) AS nano
-  ${WINDOW_PAGE} AND internal = 0 AND (rail IN ${COUNTED_RAILS_SQL} OR rail = '${PACK_RAIL}')
+         SUM(CAST(ROUND((CASE WHEN rail = '${PACK_RAIL}' THEN ${CARD_KEPT_USD_SQL} ELSE ${SALE_AMOUNT_SQL} END) * ${NANO_PER_USD}) AS INTEGER)) AS nano
+  ${WINDOW_PAGE} AND internal = 0 AND (rail IN ${COUNTED_RAILS_SQL} OR (rail = '${PACK_RAIL}' AND ${CARD_KEPT_SQL}))
   GROUP BY rail, network, wire, asset, recent`);
 // The token amounts of the external sales paid in a non-dollar token
 // (CASHCAT), summed in BigInt: an 18-decimal amount does not fit a SQL sum.
@@ -2474,6 +2486,9 @@ function* salesBySourceSteps({ days = 30, now = Date.now() } = {}) {
   };
 }
 
+// A credit pack is counted by the card payments rule (cardSales): fully
+// refunded or disputed packs are out, a partly refunded one counts what was
+// kept, so creditPacks and creditPacksUsd agree with the /revenue line.
 // External card sales per named source (operator only): one-off reports,
 // subscription invoices and credit pack purchases (cash received, rail
 // card-prepaid), counted apart. A pack is cash received, not revenue earned
@@ -2481,8 +2496,8 @@ function* salesBySourceSteps({ days = 30, now = Date.now() } = {}) {
 // fields and never in `sales` or `revenueUsd`. A sale that named no source
 // is under `noSource`.
 const qCardBySource = db.prepare(`
-  SELECT source, rail, wire, COUNT(*) AS n, COALESCE(SUM(price_usd), 0) AS usd
-  FROM sales WHERE internal = 0 AND rail IN ('card', 'card-prepaid') AND ts >= ?
+  SELECT source, rail, wire, COUNT(*) AS n, COALESCE(SUM(CASE WHEN rail = 'card-prepaid' THEN ${CARD_KEPT_USD_SQL} ELSE price_usd END), 0) AS usd
+  FROM sales WHERE internal = 0 AND (rail = 'card' OR (rail = 'card-prepaid' AND ${CARD_KEPT_SQL})) AND ts >= ?
   GROUP BY source, rail, wire`);
 /** { days, sources: { [name]: { sales, revenueUsd, reports, subscriptionInvoices, creditPacks, creditPacksUsd } }, noSource: {...} } over the window. */
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.

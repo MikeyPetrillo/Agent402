@@ -407,7 +407,7 @@ t node scripts/test-regex-budget.js
 t node scripts/test-sales-ledger.js
 # Our own credits keys and card emails are booked internal (an unlisted one stays outside); the operator backfill previews, marks only matching rows on confirm and is a no-op the second time; the route refuses without the token (offline)
 t node scripts/test-own-sales.js
-# The /revenue card payments line counts card charges only (reports, invoices, packs) once each; credits calls stay paid calls and never payments; refunds and disputes leave the line; on-chain figures unchanged (offline)
+# The /revenue card payments line counts card charges only (reports, invoices, packs) once each; credits calls stay paid calls and never payments; refunds and disputes leave the line, and the operator pack figures agree; the operator backfill is a dry run by default, idempotent, prints no ids and is refused under CI (stub processor); on-chain figures unchanged (offline)
 t node scripts/test-card-payments-line.js
 # x402 sales split into our own wallets and outside wallets per UTC day: provenance only, counts only, read-only on a seeded ledger, refused when the wallet lists cannot be read; the CLI refused under CI; operator-only route (offline)
 t node scripts/test-sales-by-payer-origin.js

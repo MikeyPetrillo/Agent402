@@ -9,7 +9,10 @@
 // partly refunded one counts what was kept; a won dispute counts again. The
 // marks come from the card processor's webhook (src/stripe-subscriptions.js),
 // which names the subscription invoice a payment paid. Controls: on-chain
-// figures and internal rows are untouched.
+// figures and internal rows are untouched. The operator pack figures
+// (cardSalesBySource, salesBySource) read packs by the same rule, and the
+// operator backfill (src/card-reversal-backfill.js) is driven with a stub
+// processor client only: it never reaches the live API here.
 //
 //   node scripts/test-card-payments-line.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -96,6 +99,14 @@ try {
     ok(sl.markCardChargeReversed([null, "0xnot-a-card-id", "pi_unknown"], { refundedUsd: 1 }) === 0 && sl.markCardChargeReversed(["pi_report"], {}) === 0, "an unknown payment, a non-card id or no reversal changes nothing");
     c = card();
     ok(c.allTimeCount === 3 && near(c.allTimeUsd, 33), "after it all: report $9, invoice $4, the $20 pack");
+    // The operator views read packs by the same rule as the public line.
+    const by = sl.cardSalesBySource({ days: 30 });
+    const packsOp = [by.noSource, ...Object.values(by.sources)].reduce((t, e) => ({ n: t.n + e.creditPacks, usd: t.usd + e.creditPacksUsd }), { n: 0, usd: 0 });
+    ok(packsOp.n === c.creditPacks && packsOp.n === 1 && near(packsOp.usd, 20), `cardBySource counts the one kept pack, $20, as the public line does (${JSON.stringify(packsOp)})`);
+    const src = sl.salesBySource({ days: 30 });
+    const credits = src.allTime.sources.find((x) => x.source === "credits");
+    ok(credits.packsSold.sales === 1 && near(credits.packsSold.usd, 20) && credits.spent.sales === 6 && near(credits.spent.usd, 3), `revenue-by-source shows one pack sold, $20, beside the six calls spent (${JSON.stringify({ packsSold: credits.packsSold, spent: credits.spent })})`);
+    ok(near(src.allTime.usd, +(9 + 4 + 3 + 0.012).toFixed(4)), `revenue-by-source never adds a pack to its total ($${src.allTime.usd})`);
     ok(/>3<\/strong> card payments \(\$33\.00\), not on-chain/.test(lineOf(page(c))) && !/credits payment/.test(page(c)), "the page reads three card payments, $33.00, and never calls a credits call a payment");
     const t = ext();
     ok(t.external.sales === t0.external.sales + 8 && t.byRail["external:credits"] === 6 && near(t.external.revenueUsd, +(t0.external.revenueUsd + 16).toFixed(4)), "a refund or dispute changes no call count or call dollars: the credits calls stay paid calls");
@@ -139,6 +150,70 @@ try {
     // A pack payment is matched by its PaymentIntent directly.
     await send({ id: "evt_r2", type: "charge.refunded", data: { object: { id: "ch_3", payment_intent: "pi_pack", amount: 2000, amount_refunded: 500, refunded: false } } });
     ok(near(card().allTimeUsd, c0.allTimeUsd + 9 - 5) && card().allTimeCount === c0.allTimeCount + 1, "a partial pack refund through the webhook takes off what went back");
+  }
+
+  // ---- after the webhook: a partly refunded pack in the operator views ----
+  {
+    const by = sl.cardSalesBySource({ days: 30 });
+    const credits = sl.salesBySource({ days: 30 }).allTime.sources.find((x) => x.source === "credits");
+    ok(by.noSource.creditPacks === 1 && near(by.noSource.creditPacksUsd, 15) && credits.packsSold.sales === 1 && near(credits.packsSold.usd, 15), "a partly refunded pack reads its kept dollars in both operator views");
+  }
+
+  // ---- the operator backfill of earlier refunds and disputes ----
+  {
+    const { backfillCardReversals, disputeHolds } = await import("../src/card-reversal-backfill.js");
+    // Earlier rows: recorded before any mark existed.
+    sl.recordSale({ slug: "domain-audit", priceUsd: 9, rail: "card", network: "stripe", payer: null, tx: "pi_old_refunded", wire: "stripe-checkout" });
+    sl.recordSale({ slug: "credits:credits-20", priceUsd: 20, rail: "card-prepaid", network: "stripe", payer: "k9", tx: "pi_old_partial", wire: "stripe-checkout" });
+    sl.recordSale({ slug: "credits:credits-10", priceUsd: 10, rail: "card-prepaid", network: "stripe", payer: "k8", tx: "pi_old_lost", wire: "stripe-checkout" });
+    sl.recordSale({ slug: "domain-monitor", priceUsd: 4, rail: "card", network: "stripe", payer: null, tx: "in_old_won", wire: "stripe-subscription" });
+    sl.recordSale({ slug: "domain-audit", priceUsd: 9, rail: "card", network: "stripe", payer: null, tx: "pi_old_clean", wire: "stripe-checkout" });
+    sl.recordSale({ slug: "domain-audit", priceUsd: 9, rail: "card", network: "stripe", payer: null, tx: "pi_old_gone", wire: "stripe-checkout" });
+    // The stub processor: every other payment read is a clean charge.
+    const charges = { pi_old_refunded: { amount: 900, amount_refunded: 900, refunded: true }, pi_old_partial: { amount: 2000, amount_refunded: 800, refunded: false }, pi_old_lost: { amount: 1000, amount_refunded: 0, refunded: false }, pi_inv_won: { amount: 400, amount_refunded: 0, refunded: false } };
+    const disputes = { pi_old_lost: [{ status: "lost" }], pi_inv_won: [{ status: "won" }], pi_packdispute: [{ status: "needs_response" }] };
+    const calls = [];
+    const stub = {
+      invoices: { retrieve: async (id) => { calls.push("invoice"); return id === "in_old_won" ? { id, payments: { data: [{ payment: { payment_intent: "pi_inv_won" } }] } } : { id, payment_intent: `pi_for_${id}` }; } },
+      paymentIntents: { retrieve: async (id, o) => { calls.push("pi"); if (id === "pi_old_gone") throw Object.assign(new Error(`No such payment_intent: '${id}'`), { statusCode: 404 }); ok(o?.expand?.includes("latest_charge"), "the charge is expanded on the read"); return { id, latest_charge: { id: "ch_x", amount: 0, amount_refunded: 0, refunded: false, ...(charges[id] || {}) } }; } },
+      disputes: { list: async ({ payment_intent }) => ({ data: disputes[payment_intent] || [] }) },
+    };
+    ok(disputeHolds("needs_response") && disputeHolds("lost") && disputeHolds("warning_under_review") && !disputeHolds("won") && !disputeHolds("warning_closed"), "an open or lost dispute holds the payment; a won one or a closed inquiry does not");
+    const before = card();
+    const dry = await backfillCardReversals({ stripe: stub });
+    const after = card();
+    ok(dry.write === false && after.allTimeCount === before.allTimeCount && near(after.allTimeUsd, before.allTimeUsd), "a dry run writes nothing");
+    ok(dry.kinds.reports.refundedFully.rows === 1 && near(dry.kinds.reports.refundedFully.priceUsd, 9) && dry.kinds.packs.refundedPartly.rows === 1 && near(dry.kinds.packs.refundedPartly.refundedUsd, 8) && dry.kinds.packs.disputed.rows === 1 && near(dry.kinds.packs.disputed.priceUsd, 10), `the dry run names what it would mark per kind (${JSON.stringify(dry.kinds)})`);
+    ok(dry.kinds.reports.unreadable === 1 && dry.readErrors["404"] === 1, "a payment the processor cannot find is counted unreadable by its status alone");
+    // The webhook-marked rows agree with the stub: the invoice refunded earlier
+    // reads clean here, so the stub's view of a few is "unchanged" or news; the
+    // one disputed pack stays disputed (an open dispute).
+    const out = JSON.stringify(dry);
+    ok(!/pi_|in_|ch_|k9|k8|@|No such/.test(out), "the summary names no payment, charge, key, email or error text");
+    const w = await backfillCardReversals({ stripe: stub, write: true });
+    const c1 = card();
+    ok(w.write === true && c1.allTimeCount === before.allTimeCount - 2 && near(c1.allTimeUsd, +(before.allTimeUsd - 9 - 8 - 10).toFixed(2)), `--write takes the fully refunded report and the lost pack out and $8 off the partly refunded pack (${before.allTimeCount}/${before.allTimeUsd} -> ${c1.allTimeCount}/${c1.allTimeUsd})`);
+    const again = await backfillCardReversals({ stripe: stub, write: true });
+    const c2 = card();
+    const news = (k) => k.refundedPartly.rows + k.refundedFully.rows + k.disputed.rows + k.disputeCleared.rows;
+    ok(Object.values(again.kinds).every((k) => news(k) === 0) && c2.allTimeCount === c1.allTimeCount && near(c2.allTimeUsd, c1.allTimeUsd), "a second run finds nothing to change");
+    // A stored dispute the processor reads as won is cleared.
+    sl.markCardChargeReversed(["in_old_won"], { disputed: true });
+    const c3 = card();
+    const fix = await backfillCardReversals({ stripe: stub, write: true });
+    ok(fix.kinds.invoices.disputeCleared.rows === 1 && card().allTimeCount === c3.allTimeCount + 1, "a stored dispute the processor reads as won is cleared, and the invoice counts again");
+    const by = sl.cardSalesBySource({ days: 30 });
+    const packsOp = [by.noSource, ...Object.values(by.sources)].reduce((t, e) => ({ n: t.n + e.creditPacks, usd: t.usd + e.creditPacksUsd }), { n: 0, usd: 0 });
+    ok(packsOp.n === card().creditPacks && near(packsOp.usd, 15 + 12), `after the backfill the operator pack figures still agree with the line (${JSON.stringify(packsOp)})`);
+    // The command line is refused under CI and without a key, before any read.
+    const { spawnSync } = await import("node:child_process");
+    const cli = (env) => spawnSync(process.execPath, ["scripts/card-reversal-backfill.js"], { env: { ...process.env, ...env }, encoding: "utf8" });
+    const ci = cli({ CI: "true", STRIPE_SECRET_KEY: "sk_test_offline_only" });
+    ok(ci.status === 2 && /refused under CI/.test(ci.stderr), "the command line is refused under CI");
+    const env = { ...process.env }; delete env.CI; delete env.STRIPE_SECRET_KEY;
+    const nokey = spawnSync(process.execPath, ["scripts/card-reversal-backfill.js"], { env, encoding: "utf8" });
+    ok(nokey.status === 2 && /STRIPE_SECRET_KEY is not set/.test(nokey.stderr), "the command line is refused without a key");
+    void calls;
   }
 
   // ---- the public shape stays aggregate ----
