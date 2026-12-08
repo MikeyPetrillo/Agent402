@@ -1266,7 +1266,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (28 scripts, one process each)
+      - name: Offline suites (29 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
       - name: Offline suites (47 scripts, one process each)
@@ -2012,7 +2012,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (40 scripts, one process each)
+      - name: Offline suites (41 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b2 1
 
   test-unit-b4:
@@ -2120,7 +2120,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (59 scripts, one process each)
+      - name: Offline suites (60 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 1
 
       - name: "Redis integration (the REAL client against a REAL server — cap-of-1, refund, cache round trip; the gap that made a redis major bump undecidable)"
@@ -2143,7 +2143,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (170 scripts, one process each)
+      - name: Offline suites (171 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -2228,7 +2228,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (276 scripts, one process each)
+      - name: Offline suites (277 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -3509,7 +3509,7 @@ jobs:
           COINGECKO_API_KEY: ""
         run: npm ci
 
-      - name: Offline suites (109 scripts, one process each)
+      - name: Offline suites (110 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-pricing 1
       - name: Runner kills and memory (on failure)
         if: failure()

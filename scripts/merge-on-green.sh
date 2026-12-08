@@ -258,8 +258,12 @@ review_gate
 #     and a Critical or High finding in any of their bodies or their review
 #     comments ("**Severity:** HIGH") refuses;
 #   - the pinned summary comment (the summary marker), whose
-#     "Review N on this PR · `<sha>`" line must name the head SHA and must list
-#     no Critical or High finding ("**HIGH**"). A clean review posts only this.
+#     "Review N on this PR · `<sha>`" line must name the head SHA and which must
+#     say "No open security findings": ANY item under "To fix before merging"
+#     refuses whatever its severity (a MEDIUM listed there once merged past an
+#     older Critical-or-High rule), the refusal names the count and severities,
+#     and a summary of the head SHA in neither known form refuses as unreadable
+#     (scripts/lib/outside-review-summary.js). A clean review posts only this.
 # A review of the head SHA merges only beside a summary of the same SHA; a
 # summary that is missing or names an older SHA keeps waiting and then refuses.
 # Once the summary names the head SHA, the reviews are read again, so a
@@ -327,22 +331,31 @@ if [ "$OUTSIDE_REVIEW" = "1" ]; then
       OR_WHY="the last read of the outside reviewer's PR comments on PR $PR failed or could not be parsed, so its summary of $SHA cannot be read"
       or_next || break; continue
     fi
-    SUMMARY=$(printf '%s' "$COMMENTS" | jq -r --arg m "$OR_SUMMARY_MARKER" '[.[] | select(.body | contains($m))] | last | .body // empty' 2>/dev/null || true)
-    SUMSHA=$(printf '%s' "$SUMMARY" | grep -Eo 'Review [0-9]+ on this PR · `[0-9a-f]{7,40}`' | tail -1 | grep -Eo '[0-9a-f]{7,40}' || true)
-    if [ -n "$SUMSHA" ] && [ "${SHA#"$SUMSHA"}" != "$SHA" ]; then
-      if printf '%s' "$SUMMARY" | or_high; then echo "the outside review's summary of $SHA lists a Critical or High finding - not merging"; exit 1; fi
+    # The summary's verdict (scripts/lib/outside-review-summary.js): exit 0
+    # passes, 3 is "not yet" (missing, or it names an older commit), anything
+    # else refuses: ANY item under "To fix before merging", whatever its
+    # severity, a Critical or High mark, or a summary of $SHA in neither known form.
+    SUMCODE=0
+    SUMOUT=$(printf '%s' "$COMMENTS" | node "$(dirname "$0")/lib/outside-review-summary.js" "$SHA" "$OR_BOT" "$OR_SUMMARY_MARKER") || SUMCODE=$?
+    if [ "$SUMCODE" != "0" ] && [ "$SUMCODE" != "3" ]; then
+      echo "OUTSIDE REVIEW: ${SUMOUT:-its summary of $SHA could not be read} - not merging."
+      echo "Fix every item it lists and have it review $SHA again;"
+      echo "or merge without it, as by default: scripts/merge-on-green.sh $PR"
+      exit 1
+    fi
+    if [ "$SUMCODE" = "0" ]; then
       # A review can land between the first read and the summary read: read the
       # reviews of $SHA once more, so the merge never outruns a late verdict.
       if ! or_check_reviews; then
         OR_WHY="the re-read of the outside reviewer's $OR_READ_FAIL on PR $PR failed or could not be parsed, so its verdict on $SHA cannot be confirmed"
         or_next || break; continue
       fi
-      if [ -n "$RID" ]; then OR_OK="outside review $RID of $SHA: $RSTATE, and its summary of $SHA: no Critical or High finding"
-      else OR_OK="outside review summary of $SHA: no Critical or High finding"; fi
+      if [ -n "$RID" ]; then OR_OK="outside review $RID of $SHA: $RSTATE, and its summary of $SHA: nothing to fix before merging"
+      else OR_OK="outside review summary of $SHA: nothing to fix before merging"; fi
       break
     fi
     if [ -n "$RID" ]; then
-      OR_WHY="the outside reviewer reviewed $SHA (review $RID), but its pinned summary comment is $([ -n "$SUMSHA" ] && echo "stale (it names $SUMSHA)" || echo "missing"), so its Critical and High check of $SHA cannot be read"
+      OR_WHY="the outside reviewer reviewed $SHA (review $RID), but its pinned summary comment is ${SUMOUT:-missing}, so its verdict on $SHA cannot be read"
     fi
     if [ -n "$OR_BILLING_MARKER" ] && [ -n "$HEAD_DATE" ] && printf '%s' "$COMMENTS" | jq -e --arg since "$HEAD_DATE" --arg m "$OR_BILLING_MARKER" '[.[] | select((.body | contains($m)) and ((.created_at // "") > $since))] | length > 0' >/dev/null 2>&1; then
       OR_WHY="the outside reviewer says it could not review this PR, after $SHA was committed; no review of $SHA exists"; OR_NO_REVIEW=0; break

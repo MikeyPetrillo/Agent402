@@ -130,6 +130,9 @@ Merge only with `scripts/merge-on-green.sh <pr>`: it refuses unless the newest b
 exact SHA it merges, posted by the owner, a member or a collaborator, parses exactly and reads 0
 for every count and "To fix before merging: 0" (`scripts/lib/snare-verdict.js`);
 `--no-snare` is the owner's explicit override.
+With `--outside-review` (on request only), it also refuses while the outside reviewer's pinned
+summary of that SHA lists any item under "To fix before merging", of any severity
+(`scripts/lib/outside-review-summary.js`), so fix each one first.
 
 Result: the PR has no open code-scanning alert from the batch, carries a clean Snare counts
 block for its head, and is merged by the helper, pinned to the tested SHA, every required check

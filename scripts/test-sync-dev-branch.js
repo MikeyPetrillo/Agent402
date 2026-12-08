@@ -219,7 +219,7 @@ echo x >> "$STUB_DIR/sleeps"
     for (const d of [bin, stubs, join(cwd, "scripts")]) mkdirSync(d, { recursive: true });
     copyFileSync(fileURLToPath(new URL("./merge-on-green.sh", import.meta.url)), join(cwd, "scripts", "merge-on-green.sh"));
     mkdirSync(join(cwd, "scripts", "lib"));
-    copyFileSync(fileURLToPath(new URL("./lib/snare-verdict.js", import.meta.url)), join(cwd, "scripts", "lib", "snare-verdict.js"));
+    for (const lib of ["snare-verdict.js", "outside-review-summary.js"]) copyFileSync(fileURLToPath(new URL(`./lib/${lib}`, import.meta.url)), join(cwd, "scripts", "lib", lib));
     writeFileSync(join(cwd, "package.json"), '{"type":"module"}\n');
     writeFileSync(join(cwd, "scripts", "sync-dev-branch.sh"), "echo dev-sync-stub\n");
     for (const [n, body] of [["gh", GH], ["curl", CURL], ["sleep", SLEEP]]) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
@@ -314,6 +314,10 @@ echo x >> "$STUB_DIR/sleeps"
   ok(r.code === 0 && r.merged && /outside review summary of a{40}/.test(r.out), "outside review: a clean summary pinned to the head SHA (no review posted) merges");
   r = orv({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (1)\n\n- 🟠 **HIGH** [x](y)"))] });
   ok(r.code === 1 && !r.merged, "outside review: a summary of the head SHA listing a High finding refuses");
+  r = orv({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (1)\n\n- 🟡 **MEDIUM** [x](y)"))] });
+  ok(r.code === 1 && !r.merged && r.sleeps === 0 && /1 item\(s\) under "To fix before merging" \(1 MEDIUM\)/.test(r.out), "outside review: a summary of the head SHA listing only a Medium item to fix refuses, naming it");
+  r = orv({ "issue-comments.json": [issue(summary(SHA, "**To fix before merging** (2)\n\n- 🟡 **MEDIUM** [x](y)"))] });
+  ok(r.code === 1 && !r.merged && /lists 1/.test(r.out), "outside review: a summary whose count differs from its items refuses as unreadable");
   r = orv({ "issue-comments.json": [issue(`${SUMMARY_MARKER.replace("summary", "other")}\n<sub>Review 2 on this PR · \`${SHA.slice(0, 7)}\`</sub>`)] });
   ok(r.code === 1 && !r.merged && r.sleeps === 3, "outside review: a comment without the configured summary marker is not its summary");
   r = orv({ "issue-comments.json": [issue(`${BILLING_MARKER}\nCould not run.`)] });

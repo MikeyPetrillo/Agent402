@@ -365,7 +365,9 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   anyone (no flag skips it), and on an unknown flag. An outside review runs only on request:
   `--outside-review` waits up to `OUTSIDE_REVIEW_WAIT_SECONDS` (default 1800) for the outside
   reviewer's pinned summary of that SHA (its login and markers are `OUTSIDE_REVIEW_*` settings,
-  never named in the repo) and refuses on a Critical or High finding or no current summary.
+  never named in the repo) and refuses on a Critical or High finding, any item its summary lists
+  under "To fix before merging" whatever its severity, a summary in neither known form
+  (`scripts/lib/outside-review-summary.js`), or no current summary.
 - A merge to `main` is not a package release: check `npm view <pkg> version` against the local
   `package.json`.
 - `[publish]` runs npm (the `publish` job, before the deploy) and then the MCP Registry
