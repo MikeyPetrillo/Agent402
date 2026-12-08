@@ -546,6 +546,16 @@ export const FLAGSHIP_OUTPUT_SCHEMAS = {
       markdown: { type: "string" },
       rendered: { type: "boolean" },
       untrustedContent: { type: "boolean" },
+      expanded: {
+        type: "object",
+        properties: {
+          clicks: { type: "integer" },
+          panels: { type: "integer" },
+          skipped: { type: "integer" },
+          skippedReasons: { type: "object", additionalProperties: { type: "integer" } },
+          truncated: { type: "boolean" },
+        },
+      },
     },
   },
   "stock-quote": {
