@@ -190,5 +190,33 @@ try {
   if (srv) await srv.stop().catch(() => {});
 }
 
+// ---- the report example on /credits is a request its route accepts ---------------
+// /v1/research runs past the sync window: a paid call needs Prefer:
+// respond-async (or a long Prefer: wait), else it is refused 400
+// respond_async_required before any gate (src/slow-sync-window.js). The
+// page's curl line is parsed and run through that rule as the server mounts it.
+{
+  const { slowSyncWindowMiddleware } = await import("../src/slow-sync-window.js");
+  const { asyncProfileOf, ASYNC_STATUS_PATH } = await import("../src/slow-routes.js");
+  const { wantsAsync } = await import("../src/async-jobs.js");
+  const text = creditsPage("https://x.test", true, makeCatalog()).replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/\\\n\s*/g, " ");
+  const line = text.split("\n").find((l) => /^curl -X POST .*\/v1\/research\b/.test(l.trim())) || "";
+  const headers = Object.fromEntries([...line.matchAll(/-H "([^:"]+):\s*([^"]*)"/g)].map((m) => [m[1].toLowerCase(), m[2]]));
+  const profile = asyncProfileOf({ slug: "research" });
+  const judge = (hdrs) => {
+    let status = null, passed = false;
+    const mw = slowSyncWindowMiddleware({ asyncRouteOf: () => ({ slug: "research", asyncProfile: profile }), wantsAsync, carriesPaymentAttempt: (r) => !!r.headers.authorization, followsJobAnswer: () => false, windowSeconds: 20, log: () => {} });
+    const res = { status(c) { status = c; return this; }, set() { return this; }, json() { return this; } };
+    mw({ method: "POST", headers: { ...hdrs } }, res, () => { passed = true; });
+    return { status, passed };
+  };
+  ok(profile?.slow === true && /^Bearer a402_/.test(headers.authorization || ""), `the page shows a paid /v1/research call, a route that runs past the sync window (${line.slice(0, 80)})`);
+  const r = judge(headers);
+  ok(r.passed && r.status === null && /respond-async/.test(headers.prefer || ""), `the page's report example is accepted by the route's own rule (Prefer: ${headers.prefer})`);
+  const { prefer: _p, ...without } = headers;
+  ok(judge(without).status === 400, "control: the same call without Prefer: respond-async is refused 400");
+  ok(text.includes(`https://x.test${ASYNC_STATUS_PATH}`), "the page shows where the job's report is read");
+}
+
 console.log(`\n${fail ? "FAIL" : "PASS"} - ${pass} passed, ${fail} failed (credits coverage)`);
 process.exit(fail ? 1 : 0);

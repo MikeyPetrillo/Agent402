@@ -133,9 +133,11 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
 ${ex ? `${esc(exCall)}
 <span style="color:var(--accent-lit);">HTTP/2 200</span>  X-Credits-Balance: ${esc(ex.after)}   <span style="color:var(--on-panel-faint);"># 20.000 before, less one $${esc(String(ex.price))} call</span>
 ` : ""}
-<span style="color:var(--on-panel-faint);"># a report, the same way</span>
-curl -X POST -H "Authorization: Bearer a402_…" -H "content-type: application/json" \\
+<span style="color:var(--on-panel-faint);"># a report, the same way: it runs as a job (202 with its link)</span>
+curl -X POST -H "Authorization: Bearer a402_…" -H "Prefer: respond-async" -H "content-type: application/json" \\
   -d '{"query":"How do agent payment protocols differ?"}' ${esc(baseUrl)}/v1/research
+<span style="color:var(--on-panel-faint);"># then read the job until its report is ready</span>
+curl ${esc(baseUrl)}/api/jobs/{id}
 
 <span style="color:var(--on-panel-faint);"># balance</span>
 curl -H "Authorization: Bearer a402_…" ${esc(baseUrl)}/api/credits/balance${salesEnabled ? `
