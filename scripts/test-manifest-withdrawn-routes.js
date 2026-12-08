@@ -364,41 +364,52 @@ ok(idx.manifestReadComplete({ resources: [] }) && !idx.manifestReadComplete(null
   ok(idx._goneMarksSize().size === max, `evict: the cap holds (${idx._goneMarksSize().size})`);
   // With only withdrawn marks held, the oldest withdrawn mark is what the cap evicts.
   idx._resetGoneRoutes();
-  const per = idx.GONE_WITHDRAWN_PER_ORIGIN_MAX, total = idx.GONE_WITHDRAWN_TOTAL_MAX;
-  ok(total === Math.floor(max / 2), `withdrawn marks across every origin stop at half the store (${total} of ${max})`);
-  // Two parties: one runs many origins, each flooding its own withdrawn
-  // marks to the per-origin bound; another seller holds 50 expiring 410 marks.
+  const per = idx.GONE_WITHDRAWN_PER_PARTY_MAX, total = idx.GONE_WITHDRAWN_TOTAL_MAX;
+  const { SELLER_TOOL_CAP } = await import("../src/seller-tool-cap.js");
+  ok(total === Math.floor(max / 2) && per >= 1 && per <= SELLER_TOOL_CAP && per <= Math.floor(max / 10), `withdrawn marks stop at half the store (${total} of ${max}), and at ${per} per party (the per-seller tool cap and a tenth of the store)`);
+  // Party = registrable domain: subdomains and ports of one domain are one party.
+  for (let i = 0; i < 3; i++) idx._setGoneMarkForTest(`https://s${i}.one.example:${8000 + i}`, "*", `/p${i}`, t0, "withdrawn");
+  ok(idx._withdrawnPartyCount("https://one.example") === 3 && idx._withdrawnPartyCount("https://other.example") === 0, "origins on one registrable domain (any subdomain or port) are one party");
+  idx._resetGoneRoutes();
+  // One party floods from many origins on its own domain: it keeps its
+  // newest marks at the per-party bound; nothing is refused.
   const V2 = "https://victim2.example";
   for (let i = 0; i < 50; i++) idx._setGoneMarkForTest(V2, "GET", `/v${i}`, t0, "410");
-  const attackers = Math.ceil(max / per) + 2;
-  for (let o = 0; o < attackers; o++) for (let i = 0; i < per; i++) idx._setGoneMarkForTest(`https://a${o}.example`, "*", `/w${i}`, t0, "withdrawn");
-  let held = 0;
-  for (let o = 0; o < attackers; o++) held += idx._withdrawnCount(`https://a${o}.example`);
+  for (let o = 0; o < 10; o++) for (let i = 0; i < per; i++) idx._setGoneMarkForTest(`https://a${o}.flood.example`, "*", `/w${i}`, t0, "withdrawn");
   let alive = 0;
   for (let i = 0; i < 50; i++) if (idx.goneMark(V2, "GET", `/v${i}`, t0 + 1)) alive++;
-  ok(held === total && alive === 50 && idx._goneMarksSize().size === total + 50, `${attackers} origins of one party hold ${held} withdrawn marks at most; the other seller's 50 marks all survive (${alive})`);
+  ok(idx._withdrawnPartyCount("https://flood.example") === per && idx.withdrawnMark("https://a9.flood.example", `/w${per - 1}`) != null && idx.withdrawnMark("https://a0.flood.example", "/w0") == null && alive === 50,
+    `10 origins of one party hold ${idx._withdrawnPartyCount("https://flood.example")} withdrawn marks, its newest; another seller's 410 marks all survive (${alive} of 50)`);
+  // A victim's withdrawal of 3 is still marked, 3 of 3.
+  const VW = "https://honest.example";
+  for (let i = 0; i < 3; i++) idx._setGoneMarkForTest(VW, "*", `/gone${i}`, t0, "withdrawn");
+  ok([0, 1, 2].every((i) => idx.withdrawnMark(VW, `/gone${i}`) != null), "an honest seller's withdrawal of 3 is marked 3 of 3 beside the flood");
+  idx._resetGoneRoutes();
+  // Many parties fill the store's withdrawn half: a new withdrawal still
+  // lands, and the party holding the most gives up its oldest mark.
+  for (let i = 0; i < 50; i++) idx._setGoneMarkForTest(V2, "GET", `/v${i}`, t0, "410");
+  const parties = Math.ceil(total / per) + 2;
+  for (let o = 0; o < parties; o++) for (let i = 0; i < per; i++) idx._setGoneMarkForTest(`https://p${o}.example`, "*", `/w${i}`, t0, "withdrawn");
+  let held = 0;
+  for (let o = 0; o < parties; o++) held += idx._withdrawnPartyCount(`https://p${o}.example`);
+  for (let i = 0; i < 3; i++) idx._setGoneMarkForTest(VW, "*", `/gone${i}`, t0, "withdrawn");
+  let held2 = 0;
+  for (let o = 0; o < parties; o++) held2 += idx._withdrawnPartyCount(`https://p${o}.example`);
+  alive = 0;
+  for (let i = 0; i < 50; i++) if (idx.goneMark(V2, "GET", `/v${i}`, t0 + 1)) alive++;
+  ok(held === total && [0, 1, 2].every((i) => idx.withdrawnMark(VW, `/gone${i}`) != null) && held2 === total - 3 && alive === 50,
+    `${parties} parties fill the withdrawn half (${held}); an honest withdrawal of 3 is still marked 3 of 3, the largest parties giving up their oldest; other sellers' 410 marks survive (${alive} of 50)`);
   // The other half is the expiring marks': filling it evicts expiring marks
   // oldest first, never a withdrawn one.
   for (let i = 0; i < max - total; i++) idx._setGoneMarkForTest("https://busy.example", "GET", `/m${i}`, t0, "410");
-  let kept = 0;
-  for (let o = 0; o < attackers; o++) kept += idx._withdrawnCount(`https://a${o}.example`);
-  ok(idx._goneMarksSize().size === max && kept === total && idx.goneMark(V2, "GET", "/v0", t0 + 1) == null, "evict: with the store full the oldest expiring marks leave first and the withdrawn half stays");
+  ok(idx._goneMarksSize().size === max && idx.withdrawnMark(VW, "/gone0") != null && idx.goneMark(V2, "GET", "/v0", t0 + 1) == null, "evict: with the store full the oldest expiring marks leave first and the withdrawn half stays");
   idx._resetGoneRoutes();
-  // One origin holds at most GONE_WITHDRAWN_PER_ORIGIN_MAX withdrawn marks
-  // (never past its listable rows, and a tenth of the store): its manifest
-  // cannot fill the store and push out other origins' expiring marks.
-  const { SELLER_TOOL_CAP } = await import("../src/seller-tool-cap.js");
-  ok(per >= 1 && per <= SELLER_TOOL_CAP && per <= Math.floor(max / 10), `the per-origin bound is tied to the per-seller tool cap and a tenth of the store (${per})`);
-  const F = "https://flood.example", V = "https://victim.example";
-  for (let i = 0; i < 50; i++) idx._setGoneMarkForTest(V, "GET", `/v${i}`, t0, "410");
-  for (let i = 0; i < max; i++) idx._setGoneMarkForTest(F, "*", `/f${i}`, t0, "withdrawn");
-  let victims = 0;
-  for (let i = 0; i < 50; i++) if (idx.goneMark(V, "GET", `/v${i}`, t0 + 1)) victims++;
-  ok(idx._withdrawnCount(F) === per && victims === 50 && idx.withdrawnMark(F, `/f${per}`) == null && idx.withdrawnMark(F, `/f${per - 1}`) != null, `one origin's withdrawn marks stop at ${per}; another origin's 410 marks all survive (${idx._withdrawnCount(F)}, ${victims} of 50)`);
+  const F = "https://flood2.example";
+  for (let i = 0; i < per; i++) idx._setGoneMarkForTest(F, "*", `/f${i}`, t0, "withdrawn");
   idx._setGoneMarkForTest(F, "*", "/f0", t0 + 5, "withdrawn");
-  ok(idx._withdrawnCount(F) === per && idx.withdrawnMark(F, "/f0")?.at === t0 + 5, "control: a full origin's existing withdrawn mark is still replaced");
+  ok(idx._withdrawnPartyCount(F) === per && idx.withdrawnMark(F, "/f0")?.at === t0 + 5, "control: a full party's existing withdrawn mark is replaced in place");
   idx._setGoneMarkForTest(F, "GET", "/f-410", t0, "410");
-  ok(idx.goneMark(F, "GET", "/f-410", t0 + 1) != null, "control: a full origin still takes an expiring mark");
+  ok(idx.goneMark(F, "GET", "/f-410", t0 + 1) != null, "control: a full party still takes an expiring mark");
   idx._resetGoneRoutes();
 }
 

@@ -1152,24 +1152,27 @@ const SUCCESSIONS_ADAPTER = {
 export const GONE_ROUTES_FILE = "/data/x402-gone-routes.json";
 export const GONE_ROUTE_TTL_MS = 30 * 24 * 3600 * 1000;
 const GONE_ROUTES_MAX = 20_000;
-// The most withdrawn marks one origin holds: never more than the rows it can
-// list (SELLER_TOOL_CAP), and a tenth of the whole store, so one seller's
-// manifest cannot fill the store with marks that never lapse and push out
-// other origins' expiring 410 and miss marks. A path past it is not marked
-// (its row stays listed until a later read marks it).
-export const GONE_WITHDRAWN_PER_ORIGIN_MAX = Math.min(SELLER_TOOL_CAP, Math.floor(GONE_ROUTES_MAX / 10));
-// The most withdrawn marks the store holds across every origin: half of it,
-// so however many origins one party runs, the expiring 410 and miss marks of
-// every other seller always have the other half.
+// The most withdrawn marks one party holds (its origins together, keyed on
+// operatorKey: the registrable domain, so subdomains and ports are one
+// party): never more than the rows one seller can list (SELLER_TOOL_CAP), and
+// a tenth of the whole store. A party past it keeps its newest marks (its
+// oldest leaves); a withdrawal is never refused.
+export const GONE_WITHDRAWN_PER_PARTY_MAX = Math.min(SELLER_TOOL_CAP, Math.floor(GONE_ROUTES_MAX / 10));
+// The most withdrawn marks the store holds across every party: half of it, so
+// the expiring 410 and miss marks of every seller always have the other half.
+// When it is full a new withdrawal still lands: the party holding the most
+// withdrawn marks gives up its oldest one.
 export const GONE_WITHDRAWN_TOTAL_MAX = Math.floor(GONE_ROUTES_MAX / 2);
 // The marks, keyed "origin METHOD /route" -> { at, kind: "410" | "miss" | "pending" | "withdrawn" }.
-// Every add, replace and delete goes through the map, so it also keeps two
+// Every add, replace and delete goes through the map, so it also keeps the
 // side views right: how many withdrawn marks each origin holds (a row of an
-// origin that holds none skips the withdrawn lookup), and the marks that
-// expire, oldest first (the cap evicts those before any withdrawn mark).
+// origin that holds none skips the withdrawn lookup), each party's withdrawn
+// marks oldest first, and the marks that expire, oldest first (the cap evicts
+// those before any withdrawn mark).
 const originOfGoneKey = (k) => { const i = k.indexOf(" "); return i < 0 ? k : k.slice(0, i); };
+const partyOfOrigin = (origin) => { try { return operatorKey(origin); } catch { return String(origin); } };
 class GoneMarks extends Map {
-  constructor() { super(); this.withdrawnByOrigin = new Map(); this.expiring = new Set(); this.withdrawnTotal = 0; }
+  constructor() { super(); this.withdrawnByOrigin = new Map(); this.withdrawnByParty = new Map(); this.expiring = new Set(); this.withdrawnTotal = 0; }
   #count(k, m, d) {
     if (!m) return;
     if (m.kind !== "withdrawn") { if (d > 0) this.expiring.add(k); else this.expiring.delete(k); return; }
@@ -1177,12 +1180,25 @@ class GoneMarks extends Map {
     this.withdrawnTotal += d;
     const n = (this.withdrawnByOrigin.get(o) || 0) + d;
     if (n > 0) this.withdrawnByOrigin.set(o, n); else this.withdrawnByOrigin.delete(o);
+    const p = partyOfOrigin(o);
+    let keys = this.withdrawnByParty.get(p);
+    if (d > 0) { if (!keys) this.withdrawnByParty.set(p, (keys = new Set())); keys.add(k); }
+    else if (keys) { keys.delete(k); if (!keys.size) this.withdrawnByParty.delete(p); }
   }
   set(k, v) { this.#count(k, super.get(k), -1); super.set(k, v); this.#count(k, v, 1); return this; }
   delete(k) { const m = super.get(k); if (!super.delete(k)) return false; this.#count(k, m, -1); return true; }
-  clear() { super.clear(); this.withdrawnByOrigin.clear(); this.expiring.clear(); this.withdrawnTotal = 0; }
+  clear() { super.clear(); this.withdrawnByOrigin.clear(); this.withdrawnByParty.clear(); this.expiring.clear(); this.withdrawnTotal = 0; }
   /** The key the cap evicts next: the oldest mark that expires, else the oldest withdrawn one. */
   evictionKey() { for (const k of this.expiring) return k; return this.keys().next().value; }
+  /** How many withdrawn marks a party holds. */
+  partyCount(p) { return this.withdrawnByParty.get(p)?.size || 0; }
+  /** The oldest withdrawn mark of `p`, or of the party holding the most. */
+  oldestWithdrawnOf(p = null) {
+    let keys = p ? this.withdrawnByParty.get(p) : null;
+    if (!p) { let most = 0; for (const set of this.withdrawnByParty.values()) if (set.size > most) { most = set.size; keys = set; } }
+    if (keys) for (const k of keys) return k;
+    return null;
+  }
 }
 const goneRoutes = new GoneMarks();
 const GONE_KINDS = ["410", "miss", "pending", "withdrawn"];
@@ -1204,7 +1220,7 @@ function applyGoneRoutes(obj) {
     for (const [k, v] of Object.entries(obj || {})) {
       if (goneRoutes.size >= GONE_ROUTES_MAX) break;
       if (typeof k !== "string" || !v || !(Number(v.at) > 0)) continue;
-      if (goneKindOf(v.kind) === "withdrawn" && !goneRoutes.has(k) && withdrawnFull(originOfGoneKey(k))) continue;
+      if (goneKindOf(v.kind) === "withdrawn" && !goneRoutes.has(k)) makeWithdrawnRoom(originOfGoneKey(k));
       goneRoutes.set(k, { at: Number(v.at), kind: goneKindOf(v.kind) });
     }
   } catch { /* absent file / no volume - in-memory only */ }
@@ -1225,13 +1241,20 @@ function persistGoneRoutes() {
   } catch { /* best-effort - no volume in local/dev */ }
 }
 
-const withdrawnFull = (origin) => goneRoutes.withdrawnTotal >= GONE_WITHDRAWN_TOTAL_MAX || (goneRoutes.withdrawnByOrigin.get(`${origin}`) || 0) >= GONE_WITHDRAWN_PER_ORIGIN_MAX;
-/** Set a mark; false (nothing set) for a new withdrawn mark on an origin
- *  that holds GONE_WITHDRAWN_PER_ORIGIN_MAX already, or when the store holds
- *  GONE_WITHDRAWN_TOTAL_MAX. */
+/** Room for one more withdrawn mark of `origin`, never by refusing it: a
+ *  party at GONE_WITHDRAWN_PER_PARTY_MAX gives up its own oldest mark; with
+ *  the store's withdrawn total full, the party holding the most gives up its
+ *  oldest. */
+function makeWithdrawnRoom(origin) {
+  const p = partyOfOrigin(origin);
+  if (goneRoutes.partyCount(p) >= GONE_WITHDRAWN_PER_PARTY_MAX) { const k = goneRoutes.oldestWithdrawnOf(p); if (k) goneRoutes.delete(k); }
+  if (goneRoutes.withdrawnTotal >= GONE_WITHDRAWN_TOTAL_MAX) { const k = goneRoutes.oldestWithdrawnOf(); if (k) goneRoutes.delete(k); }
+}
+/** Set a mark. A new withdrawn mark is always set: room is made by
+ *  makeWithdrawnRoom. Answers true. */
 function setGoneMark(origin, method, route, at, kind) {
   const k = goneKey(origin, method, route);
-  if (goneKindOf(kind) === "withdrawn" && goneRoutes.get(k)?.kind !== "withdrawn" && withdrawnFull(origin)) return false;
+  if (goneKindOf(kind) === "withdrawn" && goneRoutes.get(k)?.kind !== "withdrawn") makeWithdrawnRoom(origin);
   goneRoutes.delete(k);
   while (goneRoutes.size >= GONE_ROUTES_MAX) goneRoutes.delete(goneRoutes.evictionKey());
   goneRoutes.set(k, { at, kind: goneKindOf(kind) });
@@ -1272,6 +1295,8 @@ let withdrawnLookups = 0;
 export function _withdrawnLookups() { return withdrawnLookups; }
 /** Test seam: the count of withdrawn marks an origin holds. */
 export function _withdrawnCount(origin) { return goneRoutes.withdrawnByOrigin.get(`${origin}`) || 0; }
+/** Test seam: the count of withdrawn marks the party of an origin holds. */
+export function _withdrawnPartyCount(origin) { return goneRoutes.partyCount(partyOfOrigin(origin)); }
 /** The withdrawn mark on a route's path, or null. An origin that holds no
  *  withdrawn mark answers null with no lookup. */
 export function withdrawnMark(origin, route) {
