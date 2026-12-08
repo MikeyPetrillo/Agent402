@@ -15,9 +15,16 @@
 //                    re-encoded on our side (src/tools/image-pool.js), and a
 //                    link whose container that encoder cannot read is not used.
 //
-// Both are read before anything is bought, so a bad value is the caller's 400
-// and nothing is charged. Neither changes the price or what the upstream bills:
-// the size stays the one each link's bound was measured at.
+//   upscale          2, 3 or 4: the served picture is resampled on our side
+//                    (bicubic, src/tools/image-ops.js op "upscale") to that
+//                    many times its width and height, the long side stopping
+//                    at 4096 px. Resampling adds pixels, not detail: for a
+//                    print size it is the step after the model's own output.
+//                    Unset: the model's own size, exactly as before.
+//
+// All three are read before anything is bought, so a bad value is the caller's 400
+// and nothing is charged. None changes the price or what the upstream bills:
+// the size the model draws stays the one each link's bound was measured at.
 const bad = (message) => Object.assign(new Error(message), { statusCode: 400 });
 
 export const IMAGE_OUTPUT_FORMATS = Object.freeze(["png", "jpeg"]);
@@ -51,23 +58,38 @@ function readFormat(input) {
   return own || openai;
 }
 
-/** `{ failover, format }` of a request body: failover a boolean (true unless
- *  the body says false), format "png", "jpeg" or null (unset). */
+export const IMAGE_UPSCALE_FACTORS = Object.freeze([2, 3, 4]);
+export const IMAGE_UPSCALE_MAX_SIDE = 4096;
+function readUpscale(input) {
+  const v = input.upscale;
+  if (v === undefined || v === null || v === "" || v === 1 || v === "1" || v === false) return null;
+  const n = typeof v === "number" ? v : typeof v === "string" && /^\s*[234]\s*x?\s*$/i.test(v) ? parseInt(v, 10) : NaN;
+  if (!IMAGE_UPSCALE_FACTORS.includes(n)) throw bad(`"upscale" must be ${IMAGE_UPSCALE_FACTORS.join(", ")} (times the width and height, resampled on our side, the long side at most ${IMAGE_UPSCALE_MAX_SIDE} px), or omitted`);
+  return n;
+}
+
+/** `{ failover, format, upscale }` of a request body: failover a boolean (true
+ *  unless the body says false), format "png", "jpeg" or null (unset), upscale
+ *  2, 3, 4 or null (unset). */
 export function imageOutputOptions(input) {
-  if (input == null || typeof input !== "object") return { failover: true, format: null };
-  return { failover: readFailover(input), format: readFormat(input) };
+  if (input == null || typeof input !== "object") return { failover: true, format: null, upscale: null };
+  return { failover: readFailover(input), format: readFormat(input), upscale: readUpscale(input) };
 }
 
 /** The two fields are optional and the image tiers' 402s have no room left
  *  for them beside the prompt's own description and bounds
  *  (scripts/test-bazaar-listing-parity.js): the 402 listing leaves them out
  *  (`listingOmitsInputs`, src/payments.js) and every other surface lists them. */
-export const IMAGE_LISTING_OMITS = Object.freeze(["failover", "format"]);
+export const IMAGE_LISTING_OMITS = Object.freeze(["failover", "format", "upscale"]);
 
 /** The two fields' input schema, one copy for every tier's listing. */
 export function imageOutputOptionProperties() {
   return {
     failover: { type: "boolean", description: "Optional - false serves only the tier's first model and fails the call when it cannot answer, so a series keeps one style; default true walks to the failover model" },
     format: { type: "string", enum: [...IMAGE_OUTPUT_FORMATS], description: "Optional - png or jpeg; unset keeps the model's own format. A picture the model sends in another format is converted on our side at the same size" },
+    upscale: { type: "integer", enum: [...IMAGE_UPSCALE_FACTORS], description: `Optional - 2, 3 or 4 times the width and height, resampled on our side (bicubic: more pixels, no new detail), the long side at most ${IMAGE_UPSCALE_MAX_SIDE} px; same price. Unset keeps the model's own size` },
   };
 }
+
+/** The listing sentence naming the upscale option, one copy for every tier. */
+export const IMAGE_UPSCALE_SENTENCE = `Send upscale 2, 3 or 4 for a picture that many times wider and taller, resampled on our side at the same price (the long side at most ${IMAGE_UPSCALE_MAX_SIDE} px; bicubic resampling adds pixels, not detail).`;

@@ -400,7 +400,7 @@ process.env.OPENROUTER_API_KEY = "test-key";
   const { Jimp } = await import("jimp");
   const PRO = "black-forest-labs/flux.2-pro", K4B = "black-forest-labs/flux.2-klein-4b";
   // validation: every refusal is a 400 before any call
-  ok(JSON.stringify(imageOutputOptions({ prompt: "x" })) === JSON.stringify({ failover: true, format: null }), "no option: failover on, format unset (the default answer)");
+  ok(JSON.stringify(imageOutputOptions({ prompt: "x" })) === JSON.stringify({ failover: true, format: null, upscale: null }), "no option: failover on, format and upscale unset (the default answer)");
   ok(imageOutputOptions({ failover: false }).failover === false && imageOutputOptions({ failover: "false" }).failover === false && imageOutputOptions({ failover: "true" }).failover === true, "failover false (or the multipart string) pins the first model");
   ok(imageOutputOptions({ format: "JPG" }).format === "jpeg" && imageOutputOptions({ format: "png" }).format === "png" && imageOutputOptions({ output_format: "png" }).format === "png", "format png/jpeg (jpg alias, OpenAI's output_format read the same)");
   ok(imageOutputOptions({ output_format: "webp" }).format === null, "control: an output_format value outside png/jpeg is ignored as before, not refused");
@@ -421,7 +421,7 @@ process.env.OPENROUTER_API_KEY = "test-key";
     ok(/failover:false/.test(t.description) || t.slug === "v1-images-edit", `${t.slug}: the description names failover:false`);
     ok(/format (png|jpeg)/.test(t.description), `${t.slug}: the description names format`);
   }
-  ok(Object.keys(imageOutputOptionProperties()).join() === "failover,format", "one schema copy for both fields");
+  ok(Object.keys(imageOutputOptionProperties()).join() === "failover,format,upscale", "one schema copy for the three fields");
   // The 402 has no room for the two options beside the prompt's own bounds
   // (scripts/test-bazaar-listing-parity.js): the listing leaves them out and
   // every other surface reads the full schema.
@@ -429,7 +429,7 @@ process.env.OPENROUTER_API_KEY = "test-key";
     const { withoutListingOmittedInputs } = await import("../src/payments.js");
     for (const t of [...IMAGES_FAST_TOOLS.filter((x) => x.slug.startsWith("v1-images")), LLM_GATEWAY_TOOLS.find((x) => x.slug === "v1-images")]) {
       const d = withoutListingOmittedInputs(t.discovery, t.discovery.listingOmitsInputs);
-      ok(!d.inputSchema.properties.failover && !d.inputSchema.properties.format && d.inputSchema.properties.prompt?.maxLength === 4000 && t.discovery.inputSchema.properties.format, `${t.slug}: the 402 listing leaves out failover and format, the tool's own schema keeps them`);
+      ok(!d.inputSchema.properties.failover && !d.inputSchema.properties.format && !d.inputSchema.properties.upscale && d.inputSchema.properties.prompt?.maxLength === 4000 && t.discovery.inputSchema.properties.format && t.discovery.inputSchema.properties.upscale, `${t.slug}: the 402 listing leaves out failover, format and upscale, the tool's own schema keeps them`);
     }
     const req = { inputSchema: { properties: { a: { type: "string" }, b: { type: "string" } }, required: ["a"] } };
     ok(withoutListingOmittedInputs(req, ["a", "zz"]) === req && withoutListingOmittedInputs(req, undefined) === req, "a required input, or a name the schema lacks, is never left out");
@@ -529,6 +529,40 @@ process.env.OPENROUTER_API_KEY = "test-key";
     calls = []; perModel = { [K4B]: reply(realJpeg, "image/jpeg") };
     const after = await bySlug("v1-images-fast").handler({ prompt: "page 13", format: "png" });
     ok(after.formatApplied === true && sniffFormat(Buffer.from(after.data[0].b64_json, "base64")) === "png", "control: with places free again the same call converts");
+  }
+  // upscale: the served picture resampled on our side, read before anything is bought
+  {
+    const { runImageOp } = await import("../src/tools/image-ops.js");
+    ok(imageOutputOptions({ upscale: 3 }).upscale === 3 && imageOutputOptions({ upscale: "2x" }).upscale === 2 && imageOutputOptions({ upscale: 1 }).upscale === null, "upscale 2, 3 or 4 (a \"2x\" string too); 1 is no upscale");
+    calls = [];
+    for (const v of [5, 1.5, "big", -2, 0]) await throws(() => bySlug("v1-images-fast").handler({ prompt: "a fox", upscale: v }), '"upscale" must be', `upscale ${JSON.stringify(v)} -> 400`);
+    ok(calls.length === 0, "…each refused with nothing fetched (never charged)");
+    await throws(() => validateImagesRequest({ prompt: "a fox", upscale: 9 }), '"upscale" must be', "/v1/images/generations: a bad upscale -> 400");
+    for (const t of [...IMAGES_FAST_TOOLS.filter((x) => x.slug.startsWith("v1-images")), LLM_GATEWAY_TOOLS.find((x) => x.slug === "v1-images")]) {
+      ok(JSON.stringify(t.discovery.inputSchema.properties.upscale?.enum) === "[2,3,4]" && /Send upscale 2, 3 or 4[^.]*resampled on our side[^.]*adds pixels, not detail/.test(t.description), `${t.slug}: the schema and the description name upscale as resampling`);
+    }
+    ok(imageLinksFor(IMAGE_TIERS["v1-images-fast"], { jimpDecodable: true }).every((l) => l.model !== RECRAFT), "an upscale walks only links whose picture the resampler decodes (no WebP link)");
+    calls = []; perModel = { [K4B]: reply(realJpeg, "image/jpeg") };
+    const u2 = await bySlug("v1-images-fast").handler({ prompt: "page 1", upscale: 2 });
+    const u2b = Buffer.from(u2.data[0].b64_json, "base64"), u2d = declaredDimensions(u2b);
+    ok(u2.upscale?.applied === true && u2.upscale.width === 2048 && u2.upscale.height === 2048 && u2d?.width === 2048 && u2d?.height === 2048 && sniffFormat(u2b) === "jpeg" && u2.data[0].media_type === "image/jpeg" && /bicubic resampling/.test(u2.upscale.method) && calls.length === 1, `upscale 2: a 2048x2048 JPEG, said in the answer, one upstream call (${JSON.stringify(u2.upscale)})`);
+    calls = []; perModel = { [PRO]: () => ({ status: 503, json: {} }), [KLEIN3]: reply(realJpeg, "image/jpeg") };
+    const u4 = await bySlug("v1-images-pro").handler({ prompt: "page 2", upscale: 4, format: "png" });
+    const u4b = Buffer.from(u4.data[0].b64_json, "base64"), u4d = declaredDimensions(u4b);
+    ok(u4.upscale?.applied === true && u4d?.width === 4096 && sniffFormat(u4b) === "png" && u4.data[0].media_type === "image/png", `upscale 4 with format png: a 4096 px PNG (${u4d?.width}x${u4d?.height})`);
+    calls = []; perModel = {};
+    const uw = await bySlug("v1-images-fast").handler({ prompt: "page 3", upscale: 2 });
+    ok(uw.upscale?.applied === false && uw.data[0].b64_json === JPEG_B64 && /not applied/.test(uw.upscale.note) && calls.length === 1, `a picture the resampler cannot read: 200 with the model's own picture, applied false (${uw.upscale?.note})`);
+    ok(fj.upscale === undefined && pinned.upscale === undefined, "control: a call with no upscale carries no upscale field and its picture as the model sent it");
+    // the op itself: the long side stops at 4096; a picture already there is a 422
+    const tall = await new Jimp({ width: 1500, height: 3000, color: 0x101010ff }).getBuffer("image/png");
+    const capped = await runImageOp({ op: "upscale", buffer: tall, maxPixels: 40_000_000, params: { factor: 4, format: "jpeg" } });
+    ok(capped.width === 2048 && capped.height === 4096, `the long side stops at 4096 (${capped.width}x${capped.height})`);
+    let atCap = null; try { await runImageOp({ op: "upscale", buffer: await new Jimp({ width: 4096, height: 8, color: 0x101010ff }).getBuffer("image/png"), maxPixels: 40_000_000, params: { factor: 2 } }); } catch (e) { atCap = e; }
+    ok(atCap?.statusCode === 422 && /already 4096x8/.test(atCap.message), `a picture already at the cap: 422 (${atCap?.message})`);
+    calls = []; perModel = { [PRO]: reply(realJpeg, "image/jpeg") };
+    const gu = await gen.handler({ prompt: "a fox", upscale: 2, format: "jpeg" });
+    ok(gu.upscale?.applied === true && declaredDimensions(Buffer.from(gu.data[0].b64_json, "base64"))?.width === 2048, "/v1/images/generations passes upscale to the tier handler");
   }
   calls = []; perModel = { [PRO]: () => ({ status: 502, json: {} }) };
   const gf = await throws(() => gen.handler({ prompt: "a fox", failover: false }), "failover to false", "/v1/images/generations + failover false: first model down -> fails");

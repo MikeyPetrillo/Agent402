@@ -23,12 +23,13 @@ import {
 // Re-exported for the other decoders of buyer images (barcode-kit, frame-diff).
 export { assertPngHeader, pngPicture };
 
-export function bad(message) {
-  return Object.assign(new Error(message), { statusCode: 400 });
+export function bad(message, statusCode = 400) {
+  return Object.assign(new Error(message), { statusCode });
 }
 
 export const MAX_SRC_PIXELS = 40_000_000; // ~6300x6300 source cap
 export const MAX_DIM = 4096; // output dimension cap
+export const UPSCALE_MAX_FACTOR = 4; // op "upscale": the largest factor, before the MAX_DIM cap
 // The same strings JimpMime carries; spelled out so the table exists before jimp loads.
 export const MIME = { png: "image/png", jpeg: "image/jpeg", jpg: "image/jpeg", bmp: "image/bmp" };
 
@@ -242,6 +243,18 @@ export async function runImageOp({ op, buffer, maxPixels = FREE_MAX_SRC_PIXELS, 
   }
   if (op === "convert") {
     return toBuffer(img, params.format, params.quality);
+  }
+  if (op === "upscale") {
+    // Resampling, bicubic: more pixels from the ones the picture has, no
+    // detail drawn in. The long side stops at MAX_DIM; a picture already there
+    // is the caller's 422.
+    const factor = Number(params.factor);
+    if (!(factor > 1 && factor <= UPSCALE_MAX_FACTOR)) throw bad(`upscale factor must be above 1 and at most ${UPSCALE_MAX_FACTOR}`);
+    const scale = Math.min(factor, MAX_DIM / Math.max(img.width, img.height));
+    const w = Math.round(img.width * scale), h = Math.round(img.height * scale);
+    if (!(w > img.width || h > img.height)) throw bad(`the picture is already ${img.width}x${img.height}; an upscale stops at ${MAX_DIM} px on the long side`, 422);
+    img.resize({ w, h, mode: "bicubicInterpolation" });
+    return { ...(await toBuffer(img, params.format, params.quality)), width: w, height: h };
   }
   if (op === "cover") {
     // Crop-to-fill an exact WxH (the LinkedIn sizes): scale so the image
