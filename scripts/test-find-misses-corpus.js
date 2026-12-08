@@ -3,14 +3,18 @@
 // /api/find uses before it records a find-miss wish (no rows, a top score
 // under the weak floor, or a top hit that misses the query's rarest word).
 // A booted free-mode server with the real catalog; port 0, its own stores.
+// The capability gaps that must stay misses are private (scripts/lib/stand-in-find-gaps.js:
+// FIND_MISSES_GAPS_FILE, else made-up stand-in tasks, so every check runs everywhere).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
+import { loadFindGaps } from "./lib/stand-in-find-gaps.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const { cases, gaps = [] } = JSON.parse(readFileSync(join(ROOT, "scripts", "fixtures", "find-misses.json"), "utf8"));
+const { cases, gaps: committedGaps } = JSON.parse(readFileSync(join(ROOT, "scripts", "fixtures", "find-misses.json"), "utf8"));
+const { gaps, source: gapsSource } = loadFindGaps();
 // The weak floor /api/find reads (FIND_WEAK_SCORE in src/server.js), read from
 // the answer's own field when it carries one.
 const FIND_WEAK_SCORE = 3;
@@ -55,7 +59,8 @@ try {
     ok(j.count === 0 && j.usageQuestion?.sample?.slug === "csv-to-json" && live.has("csv-to-json") && !("hint" in j) && !j.weakMatches, `"${q}" answers a worked sample, not a miss (${JSON.stringify(j.usageQuestion?.sample?.slug)}, hint ${j.hint})`);
   }
   // Real gaps stay misses: the nearby tool that ranks first does not do the operation.
-  ok(gaps.length >= 5, `fixture lists gaps (${gaps.length})`);
+  ok(committedGaps === undefined, "the committed fixture names no capability gap (they are private)");
+  ok(gaps.length >= 5, `${gapsSource} gap list (${gaps.length})`);
   for (const q of gaps) {
     const j = await (await fetch(`${srv.url}/api/find?q=${encodeURIComponent(q)}&k=3`)).json();
     const top = j.results?.[0];
