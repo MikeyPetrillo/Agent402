@@ -404,12 +404,12 @@ Loaded when an index, discovery, router or buyer file is read.
   A new family adds `asks`, `covers`, `terms` and a case with controls in
   `scripts/test-capability-gaps.js`.
 - **Seller lookup on the search surfaces (`src/seller-lookup.js`):** `/api/find`, `/.well-known/search`,
-  `catalog.find` and `catalog.search` answer a query that names a seller with a `seller` block (listed or
-  not, `host`, `verdict` = `/api/index?seller=<host>`, `matches` with the partial-answer fields, `submit` =
+  `catalog.find` and `catalog.search` answer a query that names a held seller with a `seller` block (`host`, `verdict` = `/api/index?seller=<host>`, `matches` with the partial-answer fields, `submit` =
   `POST /api/index/register` and `/sell`). A host or an EVM/Solana payTo address is read on every answer; a
   name (1 to 3 words: a host label, the labels joined, or the seller's own display name, matched and never
   echoed) only on a miss, so a tool answer is unchanged. A lookup records no find-miss wish and skips the
-  outside-seller check; an unmatched name has no block and keeps the miss rule. The Maps (host, parent host,
+  outside-seller check; an unmatched name, host or address (a token contract, a mint, a site) has no block
+  and keeps the miss rule (wish recorded, `routeAcross` offered). The Maps (host, parent host,
   name, payTo) are built over every held seller but our own in event-loop slices (`warmSellerLookup`,
   `src/x402-index.js`) at most once per `SELLER_LOOKUP_REBUILD_MS` (60 s) after the cache changes, keys kept
   per entry object; a query reads two Map keys. The block carries nothing `?seller=` does not serve: no

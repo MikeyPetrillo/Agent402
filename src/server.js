@@ -7279,9 +7279,10 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
   }
   const catalogMiss = result.count === 0 || topScore < FIND_WEAK_SCORE || result.rarestTermCovered === false;
   // A seller looking itself up (its name, host or payTo address): the
-  // `seller` block says whether the index holds it, where its verdict is and
-  // how to list one (src/seller-lookup.js). A name is read only on a miss, so
-  // a tool answer is unchanged; a lookup is not demand, so it records no wish.
+  // `seller` block names the held seller, its verdict and how to list one
+  // (src/seller-lookup.js). A name is read only on a miss, so a tool answer is
+  // unchanged; a lookup is not demand, so it records no wish. A host or
+  // address no held seller matches gets no block and takes the miss path.
   try { const block = sellerLookupBlock(q, { baseUrl: BASE_URL, miss: catalogMiss }); if (block) result.seller = block; } catch { /* a lookup is an extra; find answers regardless */ }
   if (catalogMiss) {
     if (result.relatedSellers) {

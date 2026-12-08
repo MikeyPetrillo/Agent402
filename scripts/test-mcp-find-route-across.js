@@ -91,6 +91,32 @@ try {
     const c = await withCheck.find("example of how to use csv-to-json");
     ok(c.results?.[0]?.slug === "csv-to-json" && !("sample" in c), `CONTROL: a usage question that names the tool ranks it (${c.results?.[0]?.slug})`);
   }
+  // A pasted address or host that names no indexed seller (a token contract,
+  // a mint, a site) is a task like any other: the outside check is asked and
+  // the router link offered, with no seller block. One that names an indexed
+  // seller keeps its block and is not handed to the router.
+  {
+    const idx = await import("../src/x402-index.js");
+    const SELLER = "https://api.routeacross-seller.example";
+    const PAYTO = "0x5eA11e7000000000000000000000000000000c33";
+    idx.__testSeedCache([[SELLER, { manifest: { name: "routeacross seller", homepage: SELLER }, fetchedAt: Date.now(), source: "manifest", error: null, history: [1, 1, 1],
+      tools: [{ seller: SELLER, route: "/v1/thing", slug: "thing", name: "Thing", description: "A thing.", method: "GET", price: "$0.01", networks: ["eip155:8453"], payToByNetwork: { "eip155:8453": PAYTO } }] }]]);
+    await idx.warmSellerLookup({ force: true });
+    const TOKEN_CONTRACT = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+    const MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+    const HOST = "unindexed-site.example";
+    for (const q of [TOKEN_CONTRACT, MINT, HOST]) servedBy.add(q);
+    for (const q of [TOKEN_CONTRACT, MINT, HOST]) {
+      asked.length = 0;
+      const r = await withCheck.find(q);
+      ok(!("seller" in r) && asked.includes(q) && r.routeAcross === link(q), `"${q.slice(0, 24)}" names no indexed seller: no seller block, the outside check asked, routeAcross offered (${JSON.stringify(r).slice(0, 200)})`);
+    }
+    for (const q of [PAYTO, "api.routeacross-seller.example"]) {
+      asked.length = 0;
+      const r = await withCheck.find(q);
+      ok(r.seller?.listed === true && r.seller.host === "api.routeacross-seller.example" && !("routeAcross" in r) && asked.length === 0, `CONTROL: "${q.slice(0, 24)}" names an indexed seller and keeps its block (${JSON.stringify(r.seller)?.slice(0, 120)})`);
+    }
+  }
   // A check that throws reads as no seller: the answer is the wish hint, never an error.
   await withCheck.close();
   const throwing = await mount(async () => { throw new Error("index down"); });

@@ -4,8 +4,10 @@
 // A query that names a seller (its host, a name, or a payTo address its routes
 // advertise) and that no tool answers gets a `seller` block on /api/find,
 // /.well-known/search and the connector's catalog.find and catalog.search:
-// listed or not, the verdict link, how to list one. Such a lookup records no
-// find-miss wish. A tool query is answered as before (no block, same body),
+// the verdict link and how to list one. Such a lookup records no find-miss
+// wish. A host or address that names no indexed seller (a token contract, a
+// mint, a site) gets no block: it is answered as any other query, its miss
+// recorded and the outside-route check run. A tool query is answered as before (no block, same body),
 // and the block carries nothing /api/index?seller= does not already serve.
 //
 // Part 1 is offline (the shape rule, the index, the block, a hostile corpus
@@ -178,7 +180,8 @@ const PAIRS = [
   // A seller dropped after the build is not named by the old index.
   idx.__testResetSubmitted();
   const stale = idx.sellerLookupBlock(EVM_A, { baseUrl: "https://b.test" });
-  ok(stale?.listed === false && stale.matches.length === 0, `a seller the cache no longer holds is not named before the next build (${JSON.stringify(stale?.matches)})`);
+  ok(stale === null, `a seller the cache no longer holds is not named before the next build (${JSON.stringify(stale)})`);
+  ok(idx.sellerLookupBlock(UNKNOWN_EVM, { baseUrl: "https://b.test" }) === null && idx.sellerLookupBlock("nobody-here.example", { baseUrl: "https://b.test" }) === null, "an address or host no seller holds gets no block");
   idx.__testResetSubmitted();
 }
 
@@ -231,10 +234,12 @@ const PAIRS = [
 
     const addr = await find(EVM_A);
     ok(addr.seller?.listed === true && addr.seller.lookup === "address" && addr.seller.matches.map((m) => m.origin).join() === QUILL, "a payTo address finds its seller");
+    // An address or host no indexed seller holds (a token contract, a mint, a
+    // site) is answered as any other query: no seller block, the miss hint.
     const unknown = await find(UNKNOWN_EVM);
-    ok(unknown.seller?.listed === false && unknown.seller.submit?.method === "POST", "an unknown address reads not listed, with how to list");
+    ok(!("seller" in unknown) && /POST \/api\/wish|routeAcross/.test(String(unknown.hint || "")), `an unknown address gets no seller block and the miss answer (${unknown.hint})`);
     const nohost = await find("nobody-here.example");
-    ok(nohost.seller?.listed === false && nohost.seller.submit.body.origin === "https://nobody-here.example", `an unknown host reads not listed (${JSON.stringify({ count: nohost.count, top: nohost.results?.[0]?.score, rare: nohost.rarestTermCovered, plan: !!nohost.plan, hint: nohost.hint })})`);
+    ok(!("seller" in nohost) && !/seller lookup|seller\.submit/.test(String(nohost.hint || "")), `an unknown host gets no seller block (${JSON.stringify({ count: nohost.count, top: nohost.results?.[0]?.score, rare: nohost.rarestTermCovered, plan: !!nohost.plan, hint: nohost.hint })})`);
     const dorm = await find("dormant merlow");
     ok(dorm.seller?.listed === true && dorm.seller.host === "dormant-merlow.example", "a held seller that is not routable is found");
     const excl = await find("seller-hushed");
@@ -246,12 +251,16 @@ const PAIRS = [
     const wk = await (await fetch(`${base}/.well-known/search?q=${encodeURIComponent(EVM_A)}`)).json();
     ok(wk.seller?.listed === true && wk.seller.host === "api.quillfeather.example", "/.well-known/search carries the block");
     const md = await (await fetch(`${base}/.well-known/search?q=${encodeURIComponent(UNKNOWN_EVM)}`, { headers: { Accept: "text/markdown" } })).text();
-    ok(/No seller in the index matches this/.test(md) && /List a seller:/.test(md), "its Markdown says so in words");
+    ok(!/No seller in the index matches this/.test(md) && !/List a seller:/.test(md), "its Markdown for an unknown address names no seller and offers no listing");
 
     const cf = await mcp("catalog.find", { task: "Zantoro Pricing" });
     ok(cf.seller?.listed === true && cf.seller.host === "zantoro-labs.example" && /seller lookup/.test(cf.hint || ""), `catalog.find carries the block (${JSON.stringify(cf).slice(0, 160)})`);
     const cs = await mcp("catalog.search", { query: UNKNOWN_EVM });
-    ok(cs.seller?.listed === false && Array.isArray(cs.results), "catalog.search carries the block");
+    ok(!("seller" in cs) && Array.isArray(cs.results), "catalog.search gives an unknown address no seller block");
+    const cs2 = await mcp("catalog.search", { query: EVM_A });
+    ok(cs2.seller?.listed === true && cs2.seller.host === "api.quillfeather.example", "CONTROL: catalog.search carries the block for an indexed seller's address");
+    const cfu = await mcp("catalog.find", { task: UNKNOWN_EVM });
+    ok(!("seller" in cfu), "catalog.find gives an unknown address no seller block");
 
     // Controls: a tool query has no block, and its answer is the one it was.
     for (const q of ["convert miles to kilometers", "base64 encode", "hash a string with sha256", "validate an email address"]) {
@@ -267,7 +276,8 @@ const PAIRS = [
     await mcp("catalog.find", { task: "dormant merlow" });
     const seen = await wishes();
     ok(seen.has(GAP), "a capability miss still records a wish (control)");
-    for (const q of ["Zantoro Pricing", EVM_A, UNKNOWN_EVM, "nobody-here.example", "dormant merlow", "seller-hushed"]) ok(!seen.has(q), `the lookup "${q.slice(0, 24)}" records no wish`);
+    for (const q of ["Zantoro Pricing", EVM_A, "dormant merlow", "seller-hushed"]) ok(!seen.has(q), `the lookup "${q.slice(0, 24)}" records no wish`);
+    ok(seen.has(UNKNOWN_EVM), "an address no seller holds is a miss like any other and records its wish");
   } finally { srv.child.kill("SIGTERM"); }
 }
 

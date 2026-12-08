@@ -11895,8 +11895,9 @@ export function warmSellerLookup({ force = false } = {}) {
   return sellerLookupBuild;
 }
 /**
- * The `seller` block for a lookup-shaped query (src/seller-lookup.js), or null
- * when the query is not one or the lookup has nothing to say. `miss` is
+ * The `seller` block for a lookup-shaped query that names an indexed seller
+ * (src/seller-lookup.js), or null when the query is not one or no seller
+ * matches. `miss` is
  * whether the tool answer missed: a name is read only then. Two Map reads;
  * a due rebuild is started, never awaited.
  */
@@ -11914,7 +11915,10 @@ export function sellerLookupBlock(query, { baseUrl = "", miss = true } = {}) {
   // ORIGINS_PER_KEY reads): the lookup never shows one ?seller= no longer does.
   const held = found ? found.origins.filter((o) => cache.has(o) && !isRemovedOrigin(o)) : [];
   const slot = held.length ? { origins: held, count: Math.max(held.length, found.count - (found.origins.length - held.length)) } : null;
-  if (!slot && !indexReadiness().ready) return null;
+  // A host or address that names no indexed seller (a token contract, a mint,
+  // a site) is answered as any other query: no block, so a miss is recorded
+  // and the outside-route check runs. Only a match is a seller lookup.
+  if (!slot) return null;
   return sellerBlock({ shape, slot, baseUrl });
 }
 /** Test hook: drop the built lookup. */
