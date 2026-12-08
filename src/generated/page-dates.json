@@ -10,7 +10,7 @@
     "src/aws-start-page.js": "2026-12-06",
     "src/base-no-gas.js": "2026-11-23",
     "src/blog.js": "2026-12-07",
-    "src/changelog.js": "2026-12-08",
+    "src/changelog.js": "2026-12-07",
     "src/company.js": "2026-12-03",
     "src/contribute.js": "2026-12-01",
     "src/crawler-page.js": "2026-12-06",
@@ -59,7 +59,7 @@
     "src/skills.js": "2026-12-07",
     "src/speech-page.js": "2026-12-03",
     "src/stable-error-code.js": "2026-11-20",
-    "src/start-page.js": "2026-12-05",
+    "src/start-page.js": "2026-12-07",
     "src/status.js": "2026-12-07",
     "src/tollbooth-landing.js": "2026-11-17",
     "src/tools/a2a-card.js": "2026-12-02",
@@ -156,7 +156,7 @@
     "src/tools/image-child.js": "2026-11-09",
     "src/tools/image-codecs.js": "2026-12-04",
     "src/tools/image-describe-kit.js": "2026-12-05",
-    "src/tools/image-gen-kit.js": "2026-12-04",
+    "src/tools/image-gen-kit.js": "2026-12-07",
     "src/tools/image-headers.js": "2026-12-04",
     "src/tools/image-heif-worker.js": "2026-11-29",
     "src/tools/image-heif.js": "2026-11-29",
@@ -230,7 +230,7 @@
     "src/tools/provenance.js": "2026-12-04",
     "src/tools/rdap-registry-limits.js": "2026-11-23",
     "src/tools/recall-report-kit.js": "2026-12-04",
-    "src/tools/redact-chat-kit.js": "2026-12-05",
+    "src/tools/redact-chat-kit.js": "2026-12-07",
     "src/tools/redact.js": "2026-11-23",
     "src/tools/regex-worker.js": "2026-11-22",
     "src/tools/render-static.js": "2026-11-23",
@@ -452,7 +452,7 @@
     },
     "/guides/openclaw-model-provider": {
       "published": "2026-08-25",
-      "modified": "2026-12-02"
+      "modified": "2026-12-07"
     },
     "/guides/pay-for-an-api-without-signing-up": {
       "published": "2026-12-01",
@@ -568,7 +568,7 @@
     },
     "/integrations/openclaw": {
       "published": "2026-09-24",
-      "modified": "2026-12-02"
+      "modified": "2026-12-07"
     },
     "/integrations/strands": {
       "published": "2026-09-24",
