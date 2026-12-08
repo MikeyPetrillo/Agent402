@@ -764,6 +764,11 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
     // Only when an upscale was asked for: whether it was applied, the size
     // it made and how (resampling), or why the model's own picture is served.
     ...(up ? { upscale: up.field } : {}),
+    // Only when the picture served is not the model's own bytes (a format
+    // conversion or an upscale re-encoded it on our side): any content
+    // credentials the model embedded are not carried over; our own
+    // AI-generated mark is written on the served file (src/ai-generated.js).
+    ...(picture.b64_json !== first.b64_json ? { reencoded: true } : {}),
     // Only when the model that drew it is sold for less than this tier
     // (servedLinkPriceUsd): what this call is charged, and why.
     ...(charge ? { charge: charge.field } : {}),

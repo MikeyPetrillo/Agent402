@@ -16,10 +16,14 @@
 //   - the generated file itself carries the mark where its format has a
 //     place for it (src/ai-media-mark.js: XMP in PNG, JPEG and WebP, an ID3
 //     tag on MP3), on a byte answer and on an image inside a JSON answer
-//     (`data[].b64_json`, `image`): metadata is added, the image or audio
-//     data is never re-encoded, and a file that already carries content
-//     credentials (C2PA) an upstream embedded, or XMP of its own, is passed
-//     through untouched.
+//     (`data[].b64_json`, `image`): the mark adds metadata and never
+//     re-encodes the image or audio data, and a file that already carries
+//     content credentials (C2PA) an upstream embedded, or XMP of its own, is
+//     passed through untouched. A picture the image tiers re-encode on our
+//     side before the mark (the `format` conversion and the `upscale`
+//     resample, src/tools/llm-images-fast-kit.js) is a new file: an
+//     upstream's content credentials are not carried into it, it carries our
+//     mark, and the answer says `reencoded: true`.
 // scripts/test-ai-generated.js holds every model-backed tool to it.
 import { AI_VOICE_HEADER } from "./ai-voice.js";
 import { markMediaBytes, markMediaBase64 } from "./ai-media-mark.js";

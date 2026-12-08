@@ -478,6 +478,7 @@ process.env.OPENROUTER_API_KEY = "test-key";
   const pc = await bySlug("v1-images-pro").handler({ prompt: "a desk", format: "png" });
   const pcBuf = Buffer.from(pc.data[0].b64_json, "base64");
   ok(pc.servedBy === KLEIN3 && calls[1].body.output_format === undefined && sniffFormat(pcBuf) === "png" && pc.data[0].media_type === "image/png" && pc.data[0].converted_from === "jpeg", "pro failover + format png: the JPEG is converted to PNG on our side and says so");
+  ok(pc.reencoded === true && pp.reencoded === undefined, `a picture re-encoded on our side says reencoded true (its upstream's content credentials are not carried over); one served as it came says nothing (${pc.reencoded}, ${pp.reencoded})`);
   const dim = declaredDimensions(pcBuf);
   ok(dim?.width === 1024 && dim?.height === 1024, `…at the same size (${dim?.width}x${dim?.height})`);
   // fast tier + png: both Klein links down, the WebP link is never bought
@@ -555,13 +556,14 @@ process.env.OPENROUTER_API_KEY = "test-key";
     const u2 = await bySlug("v1-images-fast").handler({ prompt: "page 1", upscale: 2 });
     const u2b = Buffer.from(u2.data[0].b64_json, "base64"), u2d = declaredDimensions(u2b);
     ok(u2.upscale?.applied === true && u2.upscale.width === 2048 && u2.upscale.height === 2048 && u2d?.width === 2048 && u2d?.height === 2048 && sniffFormat(u2b) === "jpeg" && u2.data[0].media_type === "image/jpeg" && /bicubic resampling/.test(u2.upscale.method) && calls.length === 1, `upscale 2: a 2048x2048 JPEG, said in the answer, one upstream call (${JSON.stringify(u2.upscale)})`);
+    ok(u2.reencoded === true, "an upscaled picture says reencoded true");
     calls = []; perModel = { [PRO]: () => ({ status: 503, json: {} }), [KLEIN3]: reply(realJpeg, "image/jpeg") };
     const u4 = await bySlug("v1-images-pro").handler({ prompt: "page 2", upscale: 4, format: "png" });
     const u4b = Buffer.from(u4.data[0].b64_json, "base64"), u4d = declaredDimensions(u4b);
     ok(u4.upscale?.applied === true && u4d?.width === 4096 && sniffFormat(u4b) === "png" && u4.data[0].media_type === "image/png", `upscale 4 with format png: a 4096 px PNG (${u4d?.width}x${u4d?.height})`);
     calls = []; perModel = {};
     const uw = await bySlug("v1-images-fast").handler({ prompt: "page 3", upscale: 2 });
-    ok(uw.upscale?.applied === false && uw.data[0].b64_json === JPEG_B64 && /not applied/.test(uw.upscale.note) && calls.length === 1, `a picture the resampler cannot read: 200 with the model's own picture, applied false (${uw.upscale?.note})`);
+    ok(uw.upscale?.applied === false && uw.data[0].b64_json === JPEG_B64 && /not applied/.test(uw.upscale.note) && uw.reencoded === undefined && calls.length === 1, `a picture the resampler cannot read: 200 with the model's own picture, applied false (${uw.upscale?.note})`);
     ok(fj.upscale === undefined && pinned.upscale === undefined, "control: a call with no upscale carries no upscale field and its picture as the model sent it");
     // the op itself: the long side stops at 4096; a picture already there is a 422
     const tall = await new Jimp({ width: 1500, height: 3000, color: 0x101010ff }).getBuffer("image/png");
