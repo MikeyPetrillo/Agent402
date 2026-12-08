@@ -119,6 +119,17 @@ try {
     const toCopy = refusal(() => readLocalImage(join(race, "r.png"), roots, { afterRead: () => { renameSync(race, join(root, "race-old")); mkdirSync(race); writeFileSync(join(race, "r.png"), PNG); } }));
     ok(toCopy && /changed while it was read/.test(toCopy), `a folder swapped for another one holding a different file of the same name is refused (${toCopy})`);
   }
+  // The file itself swapped for a link between the checks and the open: the
+  // open does not follow it (O_NOFOLLOW), so the link's target is never
+  // opened; the refusal is the open's own, before any later check.
+  if (process.platform !== "win32") {
+    const lf = join(root, "nofollow.png"); writeFileSync(lf, PNG);
+    const target = join(outside, "nofollow-target.png"); writeFileSync(target, PNG);
+    ok(readLocalImage(lf, roots, { beforeOpen: () => {} }).contentType === "image/png", "control: a read with nothing swapped before the open passes");
+    const swapped = refusal(() => readLocalImage(lf, roots, { beforeOpen: () => { rmSync(lf); symlinkSync(target, lf); } }));
+    ok(swapped === "the file could not be read" || /could not be read/.test(swapped || ""), `the file swapped for a link just before the open is not opened through the link (${swapped})`);
+    rmSync(lf);
+  }
 
   // ---- what a value names
   ok(localFileRef(join(root, "a.png"), { platform: "linux" }) === join(root, "a.png"), "a plain absolute path names a file");
