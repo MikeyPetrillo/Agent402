@@ -17,7 +17,7 @@
     "src/credits-page.js": "2026-12-08",
     "src/decide-page.js": "2026-12-03",
     "src/glossary.js": "2026-12-03",
-    "src/guides.js": "2026-12-07",
+    "src/guides.js": "2026-12-08",
     "src/help-pages.js": "2026-12-03",
     "src/how-to-pay.js": "2026-12-07",
     "src/human-reports-page.js": "2026-12-03",
@@ -420,7 +420,7 @@
     },
     "/guides/agent-hosts": {
       "published": "2026-08-27",
-      "modified": "2026-12-07"
+      "modified": "2026-12-08"
     },
     "/guides/agent-to-agent-payments": {
       "published": "2026-11-27",
@@ -428,7 +428,7 @@
     },
     "/guides/buying-at-volume": {
       "published": "2026-11-07",
-      "modified": "2026-12-02"
+      "modified": "2026-12-08"
     },
     "/guides/charge-ai-crawlers": {
       "published": "2026-12-01",
@@ -452,7 +452,7 @@
     },
     "/guides/openclaw-model-provider": {
       "published": "2026-08-25",
-      "modified": "2026-12-07"
+      "modified": "2026-12-08"
     },
     "/guides/pay-for-an-api-without-signing-up": {
       "published": "2026-12-01",
