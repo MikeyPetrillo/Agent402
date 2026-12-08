@@ -54,7 +54,11 @@ const INLINE_ENTRY_RE = /"(?:GET|POST|PUT|PATCH|DELETE) \/[^"\n]+":\s*\{[^{}]*?\
 export const CATALOG_FILE = "src/server.js";
 
 const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-const today = () => new Date().toISOString().slice(0, 10);
+// The local calendar day, the same clock git's `%cs` (committer date) reads:
+// a UTC day here would run a day ahead of every commit date west of UTC late
+// in the day, and stamp a page later than the module that carries it.
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const today = () => localDay();
 
 export function isShallow() {
   try { return git("rev-parse", "--is-shallow-repository") === "true"; } catch { return false; }
