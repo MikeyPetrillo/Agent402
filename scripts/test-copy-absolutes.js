@@ -1111,7 +1111,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/tools/llm-gateway-kit.js": "71fef294fd20",
     "src/tools/llm-images-fast-kit.js": "28e50891d34d",
     "src/tools/price-webhook-kit.js": "55e2ba78b2cf",
-    "src/tools/redact-chat-kit.js": "a4315f666a4f",
+    "src/tools/redact-chat-kit.js": "7334c25054dd",
     "src/tools/search.js": "aa3228d46d93",
     "src/tools/weather-kit.js": "0b0bfd77c1f2",
     "src/verify-hint.js": "0bdb69dae5ad",
