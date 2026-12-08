@@ -15,6 +15,7 @@ const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } el
 // budgets (so it moves, then finishes in the other lane); anything else at once.
 const stub = (load) => new URL("data:text/javascript," + encodeURIComponent(`
 import { parentPort } from "node:worker_threads";
+import { childJson } from "./lib/child-json.js";
 const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 nap(${load});
 parentPort.on("message", (job) => {
@@ -60,7 +61,7 @@ if (CASE) {
 }
 const { execFileSync } = await import("node:child_process");
 const { fileURLToPath } = await import("node:url");
-const inChild = (load) => JSON.parse(execFileSync(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, MARKDOWN_SPARES_CASE: String(load) }, encoding: "utf8" }).trim().split("\n").pop());
+const inChild = (load) => childJson(execFileSync(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, MARKDOWN_SPARES_CASE: String(load) }, encoding: "utf8" }));
 ok(sparesWanted(0) === 1 && sparesWanted(ORDINARY_BUDGET_MS - 1) === 1, "one spare while a worker loads inside the budget");
 ok(sparesWanted(ORDINARY_BUDGET_MS) === 2 && sparesWanted(2.5 * ORDINARY_BUDGET_MS) === 3, "one more spare for each budget a load takes");
 ok(sparesWanted(100 * ORDINARY_BUDGET_MS) === SPARES_MAX, "at most " + SPARES_MAX + " spares");
