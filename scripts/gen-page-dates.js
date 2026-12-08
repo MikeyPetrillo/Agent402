@@ -220,7 +220,10 @@ export function scanEntryDates(families = ENTRY_FAMILIES, dirty = dirtyFiles()) 
         for (let i = 0; i < commits.length && versions[i].get(slug) === span; i++) modified = commits[i].day;
       }
       for (let i = commits.length - 1; i >= 0; i--) if (versions[i].has(slug)) { published = commits[i].day; break; }
-      if (!modified) modified = today();
+      // A span no single commit wrote (two branches each changed the entry and
+      // a merge joined them) is dated by the module's newest commit, never by
+      // today: a committed tree dates the same whenever it is read.
+      if (!modified) modified = dirty.has(file) ? today() : (commits[0]?.day || today());
       if (!published || published > modified) published = modified;
       out[`${prefix}${slug}`] = { published, modified };
     }
