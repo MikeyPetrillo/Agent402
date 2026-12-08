@@ -2023,7 +2023,7 @@ Site:
 Payments:
 - On a server that does not set `GATEWAY_SETTLE_FIRST=off`, some calls are
   paid before they run; a failed one can be retried free with the same
-  payment, or is refunded. This covers model calls and web search and
+  payment, or is owed and refunded. This covers model calls and web search and
   answers, image generation, speech, transcription, judgment and code runs.
 - On a server that does not set `GATEWAY_SETTLE_FIRST=off`, a payment whose
   settle-first call failed can be sent again at most twice; a third resend
