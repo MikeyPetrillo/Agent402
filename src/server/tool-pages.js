@@ -10,16 +10,18 @@
 // scripts/lib/server-source.js.
 import { CACHEABLE_ROUTES } from "../cache.js";
 import { toolCardSvg } from "../og-cards.js";
-import { CATEGORIES, categoryPage, relatedTools, toolList, toolPage } from "../pages.js";
+import { CATEGORIES, categoryPage, relatedTools, toolList, toolMarkdownPath, toolPage } from "../pages.js";
 import { POW_DIFFICULTY } from "../pow.js";
 import { retiredEntryForSlug } from "../retired-tools.js";
 import { mppOffered } from "../site-org.js";
 import { skillPackOfToolSlug } from "../skills.js";
 import { withTierCanonical } from "../tier-canonical.js";
 import { rasterizeSvg } from "../tools/render.js";
+import { markHtmlWithMarkdown, prefersMarkdown, sendMarkdown } from "../markdown-negotiation.js";
+import { categoryMarkdown } from "../category-markdown.js";
 
 export function registerToolPages(app, ctx) {
-const { BASE_URL, BRAND, BRAND_DEFS, BRAND_FONT_STYLE, CATALOG, POW_SLUGS, htmlCache, notFoundPage, retiredPage } = ctx;
+const { BASE_URL, BRAND, BRAND_DEFS, BRAND_FONT_STYLE, CATALOG, POW_SLUGS, htmlCache, notFoundPage, retiredPage, serveToolMarkdown } = ctx;
 // @inline-begin
 // The retired tool PAGES carry inbound links + SEO equity — those 301 to the
 // survivor's page (a page visit has no re-POST hazard, unlike the API).
@@ -27,11 +29,25 @@ app.get(/^\/tools\/convert-[a-z0-9-]+-to-[a-z0-9-]+$/, (_req, res) => res.redire
 // The whole "convert" category page retired with its tools — same SEO-equity 301.
 app.get("/tools/category/convert", (_req, res) => res.redirect(301, "/tools/unit-convert"));
 app.get("/tools/category/:cat", (req, res) => {
-  const html = categoryPage(BASE_URL, CATALOG, req.params.cat);
+  // The category's markdown catalog: its own path (/tools/category/<cat>.md),
+  // or the page asked for markdown (private, Vary: Accept).
+  const asFile = /^([a-z0-9-]+)\.md$/.exec(req.params.cat);
+  const cat = asFile ? asFile[1] : req.params.cat;
+  if (asFile || prefersMarkdown(req)) {
+    const md = categoryMarkdown(BASE_URL, CATALOG, cat);
+    if (md) return sendMarkdown(req, res, md, { negotiated: !asFile, mdPath: `/tools/${cat}.md`, canonical: `${BASE_URL}/tools/category/${cat}` });
+    // The 404 names no part of the request: a caller-chosen value is never echoed.
+    if (asFile) return res.status(404).type("text/plain").send(`No such category. The list: ${BASE_URL}/tools.md\n`);
+  }
+  const html = categoryPage(BASE_URL, CATALOG, cat);
   if (!html) return notFoundPage(res, { what: "Category", href: "/tools", label: "All tools" });
+  markHtmlWithMarkdown(res, `/tools/category/${cat}`, `/tools/${cat}.md`);
   htmlCache(res, 300, 900).send(html);
 });
 app.get("/tools/:slug", (req, res) => {
+  // An agent that prefers markdown is answered the page's markdown copy
+  // (/tools/<slug>.md): the same bytes, private, Vary: Accept.
+  if (prefersMarkdown(req) && serveToolMarkdown(req, res, req.params.slug, { negotiated: true })) return;
   const tools = toolList(CATALOG);
   const tool = tools.find((t) => t.slug === req.params.slug);
   if (!tool) {
@@ -45,7 +61,16 @@ app.get("/tools/:slug", (req, res) => {
   // runs only when the catalog has no route of the other method at this path.
   const otherMethodRouted = !!CATALOG[`${tool.method === "GET" ? "POST" : "GET"} ${tool.path}`];
   // A tier variant's page names its base tier's page as canonical (src/tier-canonical.js).
+  markHtmlWithMarkdown(res, `/tools/${tool.slug}`, toolMarkdownPath(tool.slug));
   htmlCache(res, 300, 900).send(withTierCanonical(skillPackCanonical(tool.slug, toolPage(BASE_URL, tool, related, { computePayable: POW_SLUGS.has(tool.slug), powDifficulty: POW_DIFFICULTY, cacheTtl: cachePolicy?.ttl ?? null, otherMethodRouted, mpp: mppOffered() })), BASE_URL, tool.slug, (s) => tools.some((t) => t.slug === s)));
+});
+// Every tool's markdown copy at /tools/<slug>/index.md: the path a tool whose
+// slug is also a category key is linked under (toolMarkdownPath), since its
+// /tools/<slug>.md stays that category's catalog. A retired tool answers 410.
+app.get("/tools/:slug/index.md", (req, res) => {
+  if (serveToolMarkdown(req, res, req.params.slug)) return;
+  // The 404 names no part of the request: a caller-chosen value is never echoed.
+  res.status(404).type("text/plain").send(`No such tool. The list: ${BASE_URL}/tools.md\n`);
 });
 // A skill pack's catalog page points its canonical at the pack page (/skills/<pack>).
 function skillPackCanonical(toolSlug, html) {

@@ -149,11 +149,17 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
   // Read only beside Prefer: respond-async on a paid call with JOB_NOTIFY=on (off on the boots below).
   const jobNotify = await import("../src/job-notify.js");
   const priceWebhooks = await import("../src/price-webhooks.js");
+  // Read on a page that has a markdown copy (src/markdown-negotiation.js), only when Accept names markdown.
+  const markdownNeg = await import("../src/markdown-negotiation.js");
+  const acceptsOf = (await import("accepts")).default;
+  const pageReq = (accept) => ({ headers: { accept }, accepts(types) { return acceptsOf(this).type(types); } });
   // Read only while the load gate sheds (src/discovery-snapshots.js), which the boots below never do.
   const snapshots = (await import("../src/discovery-snapshots.js")).createDiscoverySnapshots();
   snapshots.keep("/llms.txt", Buffer.from("x"), { etag: '"a"' });
   const snapRes = { set() { return this; }, status() { return this; }, end() { return this; } };
   const readers = {
+    "markdown-negotiation prefersMarkdown (accept)": (v) => markdownNeg.prefersMarkdown(pageReq(v)),
+    "markdown-negotiation prefersMarkdown (accept naming markdown)": (v) => markdownNeg.prefersMarkdown(pageReq(`text/markdown;q=0.5,${v}`)),
     "discovery-snapshots serve (if-none-match)": (v) => snapshots.serve({ method: "GET", path: "/llms.txt", originalUrl: "/llms.txt", headers: { "if-none-match": v } }, snapRes),
     "mcp-oauth bearerShape (authorization)": (v) => mcpOAuth.bearerShape(v),
     "credits-account readCookie (cookie)": (v) => creditsAccount.readCookie({ headers: { cookie: v } }, "a402_oauth"),

@@ -4939,10 +4939,16 @@ function notFoundPage(res, { what = "Page", href = "/", label = "Home" } = {}) {
 // The page of a tool or skill pack we retired: 410 with the retirement date and
 // the replacement's page, the same answer its API route gives
 // (src/retired-tools.js). A 404 here read as a broken link, not a retirement.
-function retiredPage(res, gone) {
+function retiredPage(res, gone, { markdown = false, negotiated = false } = {}) {
   const what = gone.kind === "pack" ? "Skill pack" : "Tool";
   const rep = gone.replacement ? Object.values(CATALOG).find((d) => d.slug === gone.replacement) : null;
   const repHref = rep ? `/tools/${rep.slug}` : null;
+  // The markdown copy of the same answer (a tool page's .md path, or the page
+  // asked for markdown): the status, the retirement headers and the replacement.
+  if (markdown) {
+    res.set(retirementHeaders(gone.retiredAt, repHref ? `${BASE_URL}${repHref}` : null)).vary("Accept");
+    return res.status(410).type("text/markdown; charset=utf-8").set("Cache-Control", negotiated ? "private, max-age=300" : "public, max-age=300").send(`# ${what} retired\n\n\`${gone.slug}\` was retired on ${gone.retiredAt}.${rep ? ` ${rep.name} answers the nearest question: ${BASE_URL}${repHref}.md` : gone.note ? ` ${gone.note}` : ""}\n\nThe catalog in markdown: ${BASE_URL}/tools.md\n`);
+  }
   const all = gone.kind === "pack" ? { href: "/skills", label: "All skill packs" } : { href: "/tools", label: "All tools" };
   const body = `<div style="max-width:640px;margin:0 auto;padding:96px 26px 80px;text-align:center;">
       <div style="font-family:var(--font-mono);font-weight:500;font-size:var(--fs-hero);line-height:1;letter-spacing:-.03em;color:var(--ink);margin-bottom:14px;">410</div>
@@ -9685,16 +9691,28 @@ app.get("/openapi.json", (req, res) => {
   if (String(req.headers["if-none-match"] || "").includes(etag)) return res.status(304).end();
   res.type("application/json").send(json);
 });
-app.get("/tools", (req, res) => htmlCache(res, 300, 900).send(ledgerCatalogPage(BASE_URL, CATALOG, SKILL_PACKS, { pay: typeof req.query.pay === "string" ? req.query.pay : undefined, phone: typeof req.query.phone === "string" ? req.query.phone : undefined })));
-// One markdown catalog per category (/tools/<category>.md): each tool's route,
+app.get("/tools", (req, res) => {
+  // An agent that prefers markdown is answered the markdown catalog index (/tools.md).
+  if (prefersMarkdown(req)) return sendMarkdown(req, res, categoriesMarkdownIndex(BASE_URL, CATALOG), { negotiated: true, pagePath: "/tools", canonical: `${BASE_URL}/tools` });
+  markHtmlWithMarkdown(res, "/tools");
+  htmlCache(res, 300, 900).send(ledgerCatalogPage(BASE_URL, CATALOG, SKILL_PACKS, { pay: typeof req.query.pay === "string" ? req.query.pay : undefined, phone: typeof req.query.phone === "string" ? req.query.phone : undefined }));
+});
+// One markdown catalog per category (/tools/<category>.md, also at
+// /tools/category/<category>.md beside the category page): each tool's route,
 // price, description and page, small enough to load whole. /tools.md is the
 // index of them. Registered before /tools/:slug so the .md name is never read
 // as a tool slug.
 app.get("/tools.md", (_req, res) => res.type("text/markdown").set("Cache-Control", "public, max-age=3600").send(categoriesMarkdownIndex(BASE_URL, CATALOG)));
+// /tools/<name>.md is a category's catalog as first published, else a tool
+// page's markdown copy (src/tool-markdown.js), a retired tool's 410 included.
+// A slug that is also a category key (time, llm, research) keeps the
+// category here; its tool's copy is /tools/<slug>/index.md (toolMarkdownPath).
+const serveToolMarkdown = toolMarkdownServer({ BASE_URL, CATALOG, POW_SLUGS, retiredPage });
 app.get(/^\/tools\/([a-z0-9-]+)\.md$/, (req, res) => {
   const md = categoryMarkdown(BASE_URL, CATALOG, req.params[0]);
+  if (!md && serveToolMarkdown(req, res, req.params[0])) return;
   // The 404 names no part of the request: a caller-chosen value is never echoed.
-  if (!md) return res.status(404).type("text/plain").send(`No such category. The list: ${BASE_URL}/tools.md\n`);
+  if (!md) return res.status(404).type("text/plain").send(`No such tool or category. The list: ${BASE_URL}/tools.md\n`);
   res.type("text/markdown").set("Cache-Control", "public, max-age=3600").send(md);
 });
 // The task-indexed shop page retired into the catalog; /api/find answers a task.
@@ -9835,7 +9853,7 @@ const retiredConvertHandler = (req, res) => {
 const RETIRED_CONVERT_API_SLASH_RE = /^\/api\/convert\/[a-z0-9-]+-to-[a-z0-9-]+$/;
 // (mounted after the paywall — see "retired converters mount here")
 // @inline src/server/tool-pages.js
-const toolPages = registerToolPages(app, { BASE_URL, BRAND, BRAND_DEFS, BRAND_FONT_STYLE, CATALOG, POW_SLUGS, htmlCache, notFoundPage, retiredPage });
+const toolPages = registerToolPages(app, { BASE_URL, BRAND, BRAND_DEFS, BRAND_FONT_STYLE, CATALOG, POW_SLUGS, htmlCache, notFoundPage, retiredPage, serveToolMarkdown });
 const { toolCardCache } = toolPages;
 // Free proof-of-work endpoints: agents without a wallet pay with CPU instead.
 app.get("/api/pow", (_req, res) => res.json(powInfo(BASE_URL, [...POW_SLUGS].sort())));
@@ -12548,6 +12566,8 @@ import { registerGuidePages } from "./server/guide-pages.js";
 import { registerTextSurfaces } from "./server/text-surfaces.js";
 import { registerSocialCards } from "./server/social-cards.js";
 import { registerToolPages } from "./server/tool-pages.js";
+import { toolMarkdownServer } from "./tool-markdown.js";
+import { markHtmlWithMarkdown, prefersMarkdown, sendMarkdown } from "./markdown-negotiation.js";
 import { registerRailReports } from "./server/rail-reports.js";
 if (!FREE_MODE) {
   try {

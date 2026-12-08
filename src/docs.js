@@ -355,6 +355,8 @@ function shell(baseUrl, title, description, path, body, currentSlug) {
     extraCss,
     jsonLd: crumbs.ld,
     body: pageBody,
+    // A doc page's markdown copy; the hub (/docs) has none.
+    alternates: path.startsWith("/docs/") && currentSlug && Object.hasOwn(WIKI, currentSlug) ? [{ type: "text/markdown", href: `${baseUrl}${path}.md` }] : [],
   });
 }
 
@@ -413,6 +415,19 @@ const DOC_TITLES = { "API-Reference": "API Reference Guide", "AWS-Bedrock-AgentC
 // without its /aws/start guide never links one.
 const AWS_SECTION = /<!-- aws-presence -->[\s\S]*?<!-- \/aws-presence -->\n*/g;
 export const docMarkdown = (md, aws = awsPresence()) => (aws ? md : String(md).replace(AWS_SECTION, ""));
+/** A doc page's markdown copy (/docs/<slug>.md, or /docs/<slug> with an Accept
+ *  that prefers text/markdown): the wiki text the page renders, its wiki links
+ *  made site links and every site-relative link absolute. Null when the page is not shown. */
+export function docMarkdownCopy(baseUrl, slug) {
+  const md = Object.hasOwn(WIKI, slug) && docShown(slug) ? docMarkdown(WIKI[slug]) : null;
+  if (!md) return null;
+  const title = DOC_TITLES[slug] || slug.replace(/-/g, " ");
+  const body = absoluteSiteLinks(baseUrl, transformWikilinks(md)).trim();
+  return `${/^#\s/.test(body) ? "" : `# ${title}\n\n`}${body}\n\nPage: ${baseUrl}/docs/${slug}\n`;
+}
+/** Markdown link targets that start at the site root, made absolute ("](/x)" -> "](https://host/x)"). */
+export const absoluteSiteLinks = (baseUrl, md) => String(md).replace(/\]\(\/(?!\/)/g, `](${baseUrl}/`);
+
 export function docsPage(baseUrl, slug) {
   const md = Object.hasOwn(WIKI, slug) && docShown(slug) ? docMarkdown(WIKI[slug]) : null;
   if (!md) return null;

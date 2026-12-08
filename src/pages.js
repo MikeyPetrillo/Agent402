@@ -106,6 +106,12 @@ export const CATEGORIES = {
 };
 
 /** Flatten the catalog into renderable tool descriptors. */
+/** The path of a tool page's markdown copy: the page path plus .md, except
+ *  for a slug that is also a category key, whose /tools/<key>.md has always
+ *  been that category's markdown catalog (src/category-markdown.js): that
+ *  tool's copy is /tools/<slug>/index.md (every tool answers there too). */
+export const toolMarkdownPath = (slug) => (Object.hasOwn(CATEGORIES, slug) ? `/tools/${slug}/index.md` : `/tools/${slug}.md`);
+
 export function toolList(catalog) {
   return Object.entries(catalog).map(([route, def]) => {
     const [method, path] = route.split(" ");
@@ -409,7 +415,8 @@ const TOOL_RUN_CSS = `
   .tp-run .ml-code pre.err { color:var(--on-panel-bad); }
   `;
 
-function curlExample(baseUrl, tool) {
+/** The page's curl example (the markdown copy prints the same request: src/tool-markdown.js). */
+export function curlExample(baseUrl, tool) {
   const input = tool.discovery?.input ?? {};
   if (tool.method === "GET") {
     return `curl -i "${baseUrl}${tool.path}${exampleQueryString(tool)}"`;
@@ -933,6 +940,8 @@ ${TOOL_RUN_SCRIPT()}`;
     extraCss: TOOL_PAGE_CSS + PAID_CALL_CSS + TOOL_RUN_CSS,
     body,
     mpp,
+    // The page's markdown copy (src/tool-markdown.js, src/markdown-negotiation.js).
+    alternates: [{ type: "text/markdown", href: `${baseUrl}${toolMarkdownPath(tool.slug)}` }],
   });
 }
 
@@ -1003,6 +1012,8 @@ ${ledgerFooterCompact()}`;
     jsonLd: [jsonLd, crumbs.ld],
     extraCss: CAT_CSS,
     body,
+    // The category's markdown catalog (src/category-markdown.js).
+    alternates: [{ type: "text/markdown", href: `${baseUrl}/tools/${catKey}.md` }],
   });
 }
 

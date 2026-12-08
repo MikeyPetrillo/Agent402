@@ -1357,7 +1357,13 @@ function splitAtFooter(body) {
   const at = html.lastIndexOf("<footer ");
   return at < 0 ? [html, ""] : [html.slice(0, at), html.slice(at)];
 }
-export function ledgerShell({ title: rawTitle, description: rawDescription, canonical, baseUrl, activePath = "", ogImage, jsonLd, extraCss = "", body, robots = "index, follow, max-image-preview:large", mpp = mppOffered(), article = null, minimal = false, credits = true }) {
+// A page's other representations (the markdown copy of a tool, guide or doc
+// page: src/markdown-negotiation.js), one <link rel="alternate"> each.
+function alternateLinks(alternates) {
+  if (!Array.isArray(alternates)) return "";
+  return alternates.filter((a) => a && a.href && a.type).map((a) => `<link rel="alternate" type="${esc(a.type)}" href="${esc(a.href)}">\n`).join("");
+}
+export function ledgerShell({ title: rawTitle, description: rawDescription, canonical, baseUrl, activePath = "", ogImage, jsonLd, extraCss = "", body, robots = "index, follow, max-image-preview:large", mpp = mppOffered(), article = null, minimal = false, credits = true, alternates = [] }) {
   // The snippet is derived here, once, for every page (see seo-meta.js): a
   // page author writes the paragraph, the shell serves what a search result
   // and a link preview can actually show.
@@ -1442,7 +1448,7 @@ export function ledgerShell({ title: rawTitle, description: rawDescription, cano
 <meta name="description" content="${esc(description)}">
 <meta name="robots" content="${esc(robots)}">
 ${process.env.GOOGLE_SITE_VERIFICATION ? `<meta name="google-site-verification" content="${esc(process.env.GOOGLE_SITE_VERIFICATION)}">\n` : ""}
-${canonical ? `<link rel="canonical" href="${esc(canonical)}">\n` : ""}<meta property="og:type" content="${art ? "article" : "website"}">
+${canonical ? `<link rel="canonical" href="${esc(canonical)}">\n` : ""}${alternateLinks(alternates)}<meta property="og:type" content="${art ? "article" : "website"}">
 ${artPublished ? `<meta property="article:published_time" content="${esc(artPublished)}">\n` : ""}${artModified ? `<meta property="article:modified_time" content="${esc(artModified)}">\n` : ""}${canonical ? `<meta property="og:url" content="${esc(canonical)}">` : ""}
 <meta property="og:site_name" content="Agent402">
 <meta property="og:title" content="${esc(title)}">

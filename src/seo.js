@@ -769,6 +769,7 @@ ${flatTiersLine()}
 - [/api/pricing](${baseUrl}/api/pricing): machine-readable catalog (every endpoint, price, category, docs URL)
 - [/api/refunds](${baseUrl}/api/refunds?tx=): free refund status of one transaction's payments, keyed by its own on-chain payment transaction (\`?tx=\`, 0x plus 64 hex on EVM chains, a signature on Solana, a transaction id on Stellar or Algorand): \`found\`, \`status\` (owed, sending, held, remitted, paid, void or none; remitted: unclaimed for three years and paid to the state's unclaimed property program, where the owner claims it), \`priceUsd\`, \`network\`, explorer links, our \`refundTx\` once sent, and \`refunds\` (every refund recorded for that transaction, where more than one payment settled in it). It answers that one transaction only, never a wallet's list, and an unknown transaction answers \`none\` in the same shape (also at /api/refunds/lookup)
 - [/openapi.json](${baseUrl}/openapi.json): full OpenAPI 3.1 spec with input / output schemas for every tool (\`?category=\`, \`?tag=\` or \`?tool=\` for a part; markdown by category: /tools.md)
+- [/tools/{slug}.md](${baseUrl}/tools.md): every tool page as markdown - what the tool does, its catalog price, how to pay, its input fields, the example request and a sample answer, and its JSON forms. Guides and docs too (\`/guides/{slug}.md\`, \`/docs/{slug}.md\`), and each of these pages answers its markdown to \`Accept: text/markdown\`
 - [/api/wishes](${baseUrl}/api/wishes): the demand board, aggregated; request a tool we do not have yet with \`POST /api/wish\` (clustered by demand; repeated asks get built)
 - [/terms](${baseUrl}/terms): terms of service + acceptable-use policy - using the service (including programmatically) constitutes acceptance
 - [/health](${baseUrl}/health): health check
@@ -942,6 +943,7 @@ export function llmsTxt(baseUrl, catalog) {
     [`- [/weather](`, `- [/weather](${baseUrl}/weather): weather tools for agents`],
     [`- [/.well-known/agent-card.json](`, `- [/.well-known/agent-card.json](${baseUrl}/.well-known/agent-card.json): our A2A AgentCard`],
     [`- [/api/wishes](`, `- [/api/wishes](${baseUrl}/api/wishes): the demand board`],
+    [`- [/tools/{slug}.md](`, `- [/tools/{slug}.md](${baseUrl}/tools.md): any tool, guide or doc page as markdown (also \`Accept: text/markdown\` on the page)`],
     // The Form 4 page keeps its model-backed marking; the guide keeps what is paid and how.
     [`- [/insider-trades-api](`, `- [/insider-trades-api](${baseUrl}/insider-trades-api): SEC Form 4 filings by ticker, and the model-backed insider flow report`],
     [`- [/guides/agent-to-agent-payments](`, `- [/guides/agent-to-agent-payments](${baseUrl}/guides/agent-to-agent-payments): one agent paying another's endpoint over x402`],

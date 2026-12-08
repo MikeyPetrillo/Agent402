@@ -113,6 +113,8 @@ t node scripts/test-shortlinks.js
 t node scripts/test-retired-routes.js
 # Who hits us: per-request classes, the crawler rule, repeat-buyer memory, the operator read (boots a free server)
 t node scripts/test-traffic-classifier.js
+# AI agents and crawlers as named traffic classes (src/ai-agents.js): classing, page reads, bounded per-agent rollups, the 30-day operator trend
+t node scripts/test-ai-traffic.js
 # Hourly budget on unpaid price checks per client: 429 past it, never for payments, named indexers, our probes or discovery (boots paid + FREE_MODE servers, offline)
 t node scripts/test-unpaid-quote-budget.js
 # An address that paid is not held to the unpaid-quote limiters for the trust window; free calls, 4xx and unverified headers still count (paid boot, stub facilitator)
