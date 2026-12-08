@@ -1107,7 +1107,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     name: ACCOUNT_MCP_NAMES.credits_balance,
     title: "Credits balance",
     annotations: { title: "Credits balance", ...SAFE },
-    description: "[free] This signed-in account's credits: the balance, what this app spent today (UTC) and its daily cap. Read-only; charges nothing. Use it when the person asks what is left, before a costly call, or after a refusal for the cap.",
+    description: "[free] This signed-in account's credits: the balance, what this app spent today (UTC) and its daily cap. Read-only and free. Use it when the person asks what is left, before a costly call, or after a refusal for the cap.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     outputSchema: {
       type: "object",

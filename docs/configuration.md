@@ -1517,7 +1517,7 @@ holds it.
 | `STOCK_SWAP_READER_KEYED_DAILY_MAX` | The stock token swap reader's daily share of the keyed lane's shared call ceiling (getLogs requests; default three hundredths of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). The reader also stops for the day's rest once that ceiling's count reaches nine tenths of it. |  | `src/upstream-hard-caps.js` |
 | `STOCK_TOKEN_BARS_FILE` | File holding the stock token swap bars without a state database (default /data/stock-token-swap-bars.json, the temp directory without a volume). |  | `src/stock-swap-reader.js` |
 | `STOCK_TOKEN_HISTORY_READER` | on runs the background stock token swap reader (the bars behind stock-token-history and the 24-hour fields of stock-token-price); off stops it. Unset follows the crawl switch rules: on in a production boot, off under CI and elsewhere. It also needs a lane that serves historical logs on Robinhood Chain (the keyed lane or EVM_RPC_4663). |  | `src/stock-swap-reader.js` |
-| `STOCK_TOKEN_PRICE_KEYED_DAILY_MAX` | The stock-token-price tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one twentieth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing. |  | `src/upstream-hard-caps.js` |
+| `STOCK_TOKEN_PRICE_KEYED_DAILY_MAX` | The stock-token-price tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one twentieth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call is refused 503 with Retry-After at the next UTC day, before any payment is taken. |  | `src/upstream-hard-caps.js` |
 
 ## STRIPE
 
@@ -1694,8 +1694,8 @@ holds it.
 | `WALLET_DAILY_LEDGER_FILE` | Wallet daily ledger file path. | `/data/wallet-daily-spend.json` | `src/external-spend-guard.js` |
 | `WALLET_DAILY_LEDGER_LOCK_WAIT_MS` | Without a state database: the longest a chain spend waits for the daily ledger file's lock that another process holds before it is refused (default 250, at least 50); the wait blocks the process while it lasts. |  | `src/external-spend-guard.js` |
 | `WALLET_ENS` | Wallet ENS. | `agent402.base.eth` | `src/server.js` |
-| `WALLET_PNL_KEYED_DAILY_MAX` | The wallet-pnl tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing. |  | `src/upstream-hard-caps.js` |
-| `WALLET_POSITIONS_KEYED_DAILY_MAX` | The wallet-positions tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call answers 503 with Retry-After at the next UTC day and charges nothing. |  | `src/upstream-hard-caps.js` |
+| `WALLET_PNL_KEYED_DAILY_MAX` | The wallet-pnl tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call is refused 503 with Retry-After at the next UTC day, before any payment is taken. |  | `src/upstream-hard-caps.js` |
+| `WALLET_POSITIONS_KEYED_DAILY_MAX` | The wallet-positions tool's daily share of the keyed lane's shared call ceiling (reads to the keyed host; default one tenth of HARDCAP_ALCHEMY_CALLS, a set value held to at most half of it). Past it a call is refused 503 with Retry-After at the next UTC day, before any payment is taken. |  | `src/upstream-hard-caps.js` |
 
 ## WISH
 
