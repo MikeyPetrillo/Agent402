@@ -1355,6 +1355,21 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     && fam.FAILED_CALL_TEXT.includes(fam.SETTLE_FIRST_MARK) && fam.SETTLE_FIRST_TEXT.includes(fam.SETTLE_FIRST_MARK)
     && ![fam.FAILED_CALL_TEXT, fam.SETTLE_FIRST_TEXT].some((x) => /not charged|automatic/i.test(x)),
     "the shared sentences are the approved wording: which calls are paid first, and what a failure gets (the same payment again, or a refund), with no restated promise and no 'automatically'");
+  // Every "owed and refunded" in the changelogs (the page's source, the
+  // markdown and the archive) ends "after review", the wording the refund run
+  // keeps (human-run and capped), so a history line cannot silently revert.
+  {
+    const bare = [];
+    for (const rel of ["src/changelog.js", "CHANGELOG.md", "CHANGELOG-archive.md"]) {
+      const flat = read(rel).replace(/\s*\n\s*/g, " ");
+      let n = 0;
+      for (const m of flat.matchAll(/owed and refunded\b(?! after review)/g)) bare.push(`${rel}: ...${flat.slice(Math.max(0, m.index - 60), m.index + 40)}`);
+      for (const _m of flat.matchAll(/owed and refunded after review/g)) n++;
+      if (rel !== "CHANGELOG-archive.md" && n === 0) bare.push(`${rel}: no occurrence found (the guard reads nothing)`);
+    }
+    ok(bare.length === 0, `every changelog "owed and refunded" ends "after review" (${bare.slice(0, 3).join(" | ") || "all"})`);
+    ok(/owed and refunded\b(?! after review)/.test("is owed and refunded."), "control: a bare ending is read");
+  }
   // The tools that settle first (src/settle-first-tools.js, the lists
   // server.js arms from): a description that says a failure is not charged
   // carries the sentence too.
