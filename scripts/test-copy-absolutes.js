@@ -1369,6 +1369,33 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     }
     ok(bare.length === 0, `every changelog "owed and refunded" ends "after review" (${bare.slice(0, 3).join(" | ") || "all"})`);
     ok(/owed and refunded\b(?! after review)/.test("is owed and refunded."), "control: a bare ending is read");
+    // The newest release's entry: a "charges nothing" or "charged nothing"
+    // claim names its paid-first exception in the same sentence (the
+    // character-sheet pack settles first).
+    const newestEntry = (rel) => {
+      const t = read(rel) || "";
+      if (rel === "src/changelog.js") { const a = t.indexOf("const ENTRIES = ["); const b = t.indexOf("\n  {\n    date:", t.indexOf("\n  {\n    date:", a) + 5); return a >= 0 && b > a ? t.slice(a, b) : ""; }
+      const a = t.indexOf("\n## v"); const b = t.indexOf("\n## v", a + 5); return a >= 0 && b > a ? t.slice(a, b) : "";
+    };
+    const unscoped = [];
+    let seen = 0;
+    for (const rel of ["src/changelog.js", "CHANGELOG.md"]) {
+      const flat = newestEntry(rel).replace(/\s*\n\s*/g, " ");
+      for (const m of flat.matchAll(/\bcharge[sd]? nothing\b/gi)) {
+        seen++;
+        const end = flat.indexOf(".", m.index);
+        const sentence = flat.slice(Math.max(flat.lastIndexOf(". ", m.index), flat.lastIndexOf('"', m.index), 0), end < 0 ? flat.length : end + 1);
+        if (!/paid before it ran/.test(sentence)) unscoped.push(`${rel}: ${sentence.slice(-160)}`);
+      }
+    }
+    ok(seen >= 2 && unscoped.length === 0, `the newest changelog entry scopes every "charges nothing" to its paid-first exception (${seen} read; ${unscoped.join(" | ") || "all scoped"})`);
+    // A ceiling's 503 says when to come back, never that nothing was charged:
+    // a Tempo push transfer is final before the handler runs.
+    const conf = JSON.parse(read("docs/configuration.json") || "{}");
+    const purposes = JSON.stringify(conf);
+    const ceilingKeys = ["WALLET_POSITIONS_KEYED_DAILY_MAX", "STOCK_TOKEN_PRICE_KEYED_DAILY_MAX", "WALLET_PNL_KEYED_DAILY_MAX"];
+    const lineOf = (k) => (purposes.match(new RegExp(`"${k}":"((?:[^"\\\\]|\\\\.)*)"`)) || [])[1] || "";
+    ok(ceilingKeys.every((k) => /Retry-After at the next UTC day\./.test(lineOf(k)) && !/payment|charge/i.test(lineOf(k))), "the keyed-share ceilings' 503 lines make no payment claim");
   }
   // The tools that settle first (src/settle-first-tools.js, the lists
   // server.js arms from): a description that says a failure is not charged
