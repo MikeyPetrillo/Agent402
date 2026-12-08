@@ -2392,6 +2392,7 @@ jobs:
           node scripts/test-proof-card.js
           node scripts/test-api-kit.js
           node scripts/test-free-tool-bounds.js
+          node scripts/test-markdown-spares.js
           node scripts/test-captcha-kit.js
           node scripts/test-chain-logos.js
           node scripts/test-date-time-kit.js

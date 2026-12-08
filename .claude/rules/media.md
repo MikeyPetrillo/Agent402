@@ -122,7 +122,9 @@ Loaded when a media, document or worker-pool tool file is read.
   Retry-After for that lane alone). The estimate is only a first sort: a render that started as
   ordinary gets `ORDINARY_BUDGET_MS` (1 s from the worker's start signal); past it the worker is
   ended and the document moves to the costly lane and starts again there (a 503 with Retry-After
-  when that room is full), and the ordinary lane takes a spare worker kept started for it. The
+  when that room is full), and the ordinary lane takes a spare worker kept started for it (a loaded one first; one spare
+  per budget the slowest of the last four loads took, plus one, at most `SPARES_MAX` (4), since a
+  busy host can take longer than the budget to load a worker; `scripts/test-markdown-spares.js`). The
   ordinary room is fair by caller (`req.ip`, which the handler passes): the next document comes
   from the caller that has used the least worker time, level callers take turns, and one address
   holds at most `ORDINARY_CALLER_MAX` (128) places. A costly render gets 10 s from its start

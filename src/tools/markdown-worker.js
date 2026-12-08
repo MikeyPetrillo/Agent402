@@ -14,5 +14,5 @@ parentPort.on("message", (job) => {
     parentPort.postMessage({ id: job.id, error: String(e?.message || e), statusCode: e?.statusCode || 500 });
   }
 });
-// Loaded: the pool keeps one such worker in hand for the ordinary lane.
+// Loaded: the pool keeps such workers in hand for the ordinary lane.
 parentPort.postMessage({ ready: true });
