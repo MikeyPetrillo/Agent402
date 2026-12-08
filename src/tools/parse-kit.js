@@ -704,9 +704,20 @@ function bitDistance(peq, m, text) {
   return score;
 }
 
+// A name's normalized form (NFKC, then words) may grow past the name: one
+// character can expand 18 times (U+FDFA). A field name or alias whose
+// normalized form is past this is refused, naming it, so a match never
+// compares long expansions; a header past it matches by its exact text only.
+const MAP_NORM_MAX = 4 * MAP_NAME_MAX;
+function mapNormChecked(v, label, what) {
+  const n = mapNorm(v);
+  if (n.length > MAP_NORM_MAX) throw bad(`"${label}" ${what} "${v.slice(0, 40)}..." expands past ${MAP_NORM_MAX} characters once normalized`);
+  return n;
+}
 function mapNameOf(v, label) {
   if (typeof v !== "string" || !v.trim()) throw bad(`"${label}" names a field with an empty or non-text name`);
   if (v.length > MAP_NAME_MAX) throw bad(`"${label}" has a field name over ${MAP_NAME_MAX} characters`);
+  mapNormChecked(v.trim(), label, "has a field name");
   return v.trim();
 }
 
@@ -742,6 +753,7 @@ function mapFieldSpec(name, spec, required, label, ignored) {
   if (al !== undefined) {
     if (!Array.isArray(al) || al.length > MAP_ALIASES_MAX || !al.every((x) => typeof x === "string" && x.length <= MAP_NAME_MAX)) throw bad(`"${label}" field "${name.slice(0, 80)}" has aliases that are not a list of at most ${MAP_ALIASES_MAX} names`);
     out.aliases = al.map((x) => x.trim()).filter(Boolean);
+    for (const a of out.aliases) mapNormChecked(a, label, `field "${name.slice(0, 80)}" has an alias`);
   }
   return out;
 }
@@ -795,7 +807,15 @@ const shownHeader = (h) => (h.length > MAP_NAME_MAX ? `${h.slice(0, MAP_NAME_MAX
 
 // Every header-field pair that matches at all, strongest kind first.
 function mapCandidates(header, fields, minScore) {
-  const hn = header.map((h) => ({ raw: h, norm: mapNorm(h) }));
+  // Each header is normalized once, with its space-free form, before the
+  // field-by-header loop. A header whose normalized form is past MAP_NORM_MAX
+  // can equal no field name, alias or synonym (each is at most that) and is
+  // past the fuzzy length, so it takes part only by its exact text.
+  const hn = header.map((h) => {
+    const n = mapNorm(h);
+    const norm = n.length > MAP_NORM_MAX ? "" : n;
+    return { raw: h, norm, compact: norm.replace(/ /g, "") };
+  });
   const out = [];
   fields.forEach((f, fi) => {
     const fn = mapNorm(f.name);
@@ -810,7 +830,7 @@ function mapCandidates(header, fields, minScore) {
       else if (h.norm && (aliasNorms.has(h.norm) || f.aliases.includes(h.raw))) { match = "alias"; score = MAP_SCORE.alias; }
       else if (h.norm && fSyn !== undefined && MAP_SYNONYM_OF.get(h.norm) === fSyn) { match = "synonym"; score = MAP_SCORE.synonym; }
       else if (h.norm) {
-        const a = h.norm.replace(/ /g, ""), b = fCompact;
+        const a = h.compact, b = fCompact;
         if (a && b && a.length <= MAP_FUZZY_LEN && b.length <= MAP_FUZZY_LEN) {
           const len = Math.max(a.length, b.length);
           const cap = Math.floor((1 - minScore) * len);

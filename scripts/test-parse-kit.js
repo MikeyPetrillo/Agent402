@@ -447,5 +447,30 @@ ok(tool("log-timestamps").description.startsWith("Find each timestamp in the for
   ok(typeof r.markdown === "string" && r.rows === 2, "csv-to-md: its published example is still answered");
 }
 
+// ---- csv-schema-map: names that expand once normalized ----------------------
+// U+FDFA expands 18 times under NFKC. Each header is normalized once, outside
+// the field-by-header loop, so a hundred fields cost about what one does
+// (thread CPU, best of three, against the same headers with one field: no
+// fixed bound that a slower host would break); a field name or alias that
+// expands past the bound is the caller's 400, naming it.
+{
+  const { oursMs } = await import("./lib/ours-clock.js");
+  const fdfa = "\uFDFA".repeat(150);
+  const csv = Array.from({ length: 200 }, () => fdfa).join(",") + "\n" + "1,".repeat(199) + "1\n";
+  const best = async (input) => { let b = Infinity; for (let i = 0; i < 3; i++) { const t = oursMs(); await call("csv-schema-map", input); b = Math.min(b, oursMs() - t); } return b; };
+  const one = await best({ csv, schema: ["f0"] });
+  const hundred = await best({ csv, schema: Array.from({ length: 100 }, (_, i) => `f${i}`) });
+  ok(hundred <= 2 * one + 10, `100 fields against 200 expanding headers cost about what one field does (${hundred.toFixed(1)} ms vs ${one.toFixed(1)} ms)`);
+  const refusal = async (input) => { try { await call("csv-schema-map", input); return null; } catch (e) { return e; } };
+  const byName = await refusal({ csv: "a,b\n1,2\n", schema: [fdfa] });
+  ok(byName?.statusCode === 400 && /expands past 800 characters once normalized/.test(byName.message), `a field name that expands past the bound is a 400 naming it (${byName?.message?.slice(0, 90)})`);
+  const byAlias = await refusal({ csv: "a,b\n1,2\n", schema: [{ name: "a", aliases: [fdfa] }] });
+  ok(byAlias?.statusCode === 400 && /field "a" has an alias/.test(byAlias.message), `an alias that expands past the bound is a 400 naming its field (${byAlias?.message?.slice(0, 90)})`);
+  const short = await call("csv-schema-map", { csv: "\uFDFA,b\n1,2\n", schema: ["\uFDFA", "b"] });
+  ok(JSON.stringify(short).includes('"exact"') && !JSON.stringify(short).includes("expands past"), "control: a short name with the same character still maps");
+  const exactLong = await call("csv-schema-map", { csv: `${fdfa},b\n1,2\n`, schema: { type: "object", properties: { b: { type: "string" } } } });
+  ok(!JSON.stringify(exactLong).includes("expands past"), "a header that expands past the bound is read, and only matches by its exact text");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
