@@ -133,9 +133,10 @@ let duals = 0;
   ok(duals >= 2, `checked ${duals} two-state pack rows`);
   // Every pack the catalog lists has a row, and each section's count is its rows.
   const { SKILL_PACKS } = await import("../src/skills.js");
+  const { PACK_BRAND_FLOOR } = await import("./sync-count.js");
   const rowOf = new Set([...text.matchAll(/^\| \[\*\*([a-z0-9-]+)\*\*\]\(https:\/\/agent402\.tools\/skills\/\1\)/gm)].map((m) => m[1]));
   const absent = SKILL_PACKS.map((p) => p.slug).filter((slug) => !rowOf.has(slug));
-  ok(SKILL_PACKS.length >= 60 && absent.length === 0, `wiki/Skill-Packs.md has a row for every listed pack (${rowOf.size} rows, ${SKILL_PACKS.length} listed${absent.length ? `; missing ${absent.join(", ")}` : ""})`);
+  ok(SKILL_PACKS.length >= PACK_BRAND_FLOOR && absent.length === 0, `wiki/Skill-Packs.md has a row for every listed pack (${rowOf.size} rows, ${SKILL_PACKS.length} listed${absent.length ? `; missing ${absent.join(", ")}` : ""})`);
   const sections = text.split(/^## /m).slice(1).map((sec) => ({ head: sec.split("\n")[0], rows: (sec.match(/^\| \[\*\*[a-z0-9-]+\*\*\]/gm) || []).length }));
   for (const { head, rows: n } of sections.filter((x) => /\((\d+)\)$/.test(x.head))) ok(Number(/\((\d+)\)$/.exec(head)[1]) === n, `wiki/Skill-Packs.md "${head}" counts the ${n} rows under it`);
 }
