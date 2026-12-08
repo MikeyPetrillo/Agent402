@@ -5,11 +5,14 @@
 // /api/revenue and /transparency show only the totals it adds up to.
 //
 // The sources, in the order they are shown:
-//   x402        stablecoin payments over x402 (USDC, and USDG on Robinhood
-//               Chain), split by chain
-//   cashcat     CASHCAT on Robinhood Chain: the token amount the buyers paid
-//               and its dollar value at the time of each sale (the route's
-//               list price on that chain, booked as price_usd)
+//   x402        payments over x402, split by chain. A chain that takes more
+//               than one asset (Robinhood Chain: USDG, and CASHCAT while it is
+//               accepted or has sales) carries per-asset sub-rows (`byAsset`)
+//               that add up to the chain row; a chain with a single asset
+//               carries none. A non-dollar token's sub-row (any entry of
+//               src/non-dollar-assets.js NON_DOLLAR_ASSET_META) shows the
+//               token amount the buyers paid, in whole tokens, and its dollar
+//               value at the time of each sale (price_usd as booked)
 //   mpp         payments over MPP (Tempo and the other MPP methods), by network
 //   card        card checkout reports and paid subscription invoices
 //   credits     prepaid credits: SPENT is counted (rail "credits"); a pack
@@ -40,8 +43,7 @@ export const CARD_SUBSCRIPTION_WIRE = "stripe-subscription";
 
 /** Source keys in display order, with the label the operator view shows for each. */
 export const SALE_SOURCES = Object.freeze([
-  Object.freeze({ key: "x402", label: "x402 stablecoins" }),
-  Object.freeze({ key: "cashcat", label: "CASHCAT on Robinhood Chain" }),
+  Object.freeze({ key: "x402", label: "x402 payments" }),
   Object.freeze({ key: "mpp", label: "MPP" }),
   Object.freeze({ key: "card", label: "Card reports and subscriptions" }),
   Object.freeze({ key: "credits", label: "Prepaid credits" }),
@@ -50,16 +52,25 @@ export const SALE_SOURCES = Object.freeze([
 ]);
 
 export const CREDITS_NOTE = "Prepaid credits count once, when they are spent: a pack sold is shown beside them and is not added to the total.";
-// CASHCAT has a row only while the CASHCAT accept is on or the ledger holds a
-// CASHCAT sale: a breakdown that saw one remembers it (sales are never removed).
-let cashcatSalesSeen = false;
-/** Whether the CASHCAT source is shown: the accept is on, or a CASHCAT sale is on the books. */
-export function cashcatSourceShown({ accept = cashcatAcceptOn(), sales = 0 } = {}) {
-  if (Number(sales) > 0) cashcatSalesSeen = true;
-  return Boolean(accept) || Number(sales) > 0 || cashcatSalesSeen;
+// A non-dollar token (CASHCAT) has a sub-row under its chain only while its
+// accept is on or the ledger holds a sale in it: a breakdown that saw one
+// remembers it (sales are never removed). Keyed by the token's address.
+const nonDollarSalesSeen = new Set();
+/** The accept switch of each non-dollar token, by lowercased address. A new
+ *  token adds its switch here; one with none reads as not accepted. */
+export function nonDollarAcceptDefaults() {
+  const out = {};
+  for (const [addr, m] of Object.entries(NON_DOLLAR_ASSET_META)) out[addr] = m.symbol === "CASHCAT" ? cashcatAcceptOn() : false;
+  return out;
 }
-/** Test hook: forget a CASHCAT sale seen by an earlier breakdown. */
-export function _forgetCashcatSalesForTest() { cashcatSalesSeen = false; }
+/** Whether a non-dollar token's sub-row is shown: its accept is on, or a sale in it is on the books. */
+export function nonDollarAssetShown(address, { accept = false, sales = 0 } = {}) {
+  const a = String(address || "").toLowerCase();
+  if (Number(sales) > 0) nonDollarSalesSeen.add(a);
+  return Boolean(accept) || Number(sales) > 0 || nonDollarSalesSeen.has(a);
+}
+/** Test hook: forget the non-dollar sales seen by an earlier breakdown. */
+export function _forgetNonDollarSalesForTest() { nonDollarSalesSeen.clear(); }
 // AWS Marketplace is named the same way: its row shows only while the AWS gate is offered (src/aws-marketplace-gate.js) or the
 // ledger holds an AWS sale, remembered once seen.
 let awsSalesSeen = false;
@@ -88,16 +99,22 @@ export function chainKeyOfNetwork(network) {
   return bare || "unknown";
 }
 
-/** The non-dollar token a row was paid in ({ symbol, decimals }), else null. */
-export function nonDollarAssetOf(asset) {
+/** The lowercased address of the non-dollar token a row was paid in (read by
+ *  address or by symbol), else null. */
+export function nonDollarAddressOf(asset) {
   const a = String(asset || "").toLowerCase();
   if (!a) return null;
-  if (NON_DOLLAR_ASSET_META[a]) return NON_DOLLAR_ASSET_META[a];
-  return Object.values(NON_DOLLAR_ASSET_META).find((m) => m.symbol.toLowerCase() === a) || null;
+  if (NON_DOLLAR_ASSET_META[a]) return a;
+  return Object.keys(NON_DOLLAR_ASSET_META).find((k) => NON_DOLLAR_ASSET_META[k].symbol.toLowerCase() === a) || null;
+}
+/** The non-dollar token a row was paid in ({ symbol, decimals, network }), else null. */
+export function nonDollarAssetOf(asset) {
+  const a = nonDollarAddressOf(asset);
+  return a ? NON_DOLLAR_ASSET_META[a] : null;
 }
 
 /**
- * The source of one sales row: { source, part?, chain? }, or null for a row
+ * The source of one sales row: { source, part?, chain?, token? }, or null for a row
  * no figure counts (proof of work, a trial, a heartbeat, an unknown rail).
  * A pack sold reads { source: "credits", part: "packs" } and is never counted.
  */
@@ -111,7 +128,8 @@ export function saleSourceOf({ rail, network, wire, asset } = {}) {
   if (r === "card") return { source: "card", part: wire === CARD_SUBSCRIPTION_WIRE ? "subscriptions" : "reports" };
   // rail "usdc": every on-chain or MPP payment.
   if (MPP_WIRES.includes(String(wire || ""))) return { source: "mpp", chain: chainKeyOfNetwork(network) };
-  if (nonDollarAssetOf(asset)) return { source: "cashcat", chain: chainKeyOfNetwork(network) };
+  const token = nonDollarAddressOf(asset);
+  if (token) return { source: "x402", chain: chainKeyOfNetwork(network), token };
   return { source: "x402", chain: chainKeyOfNetwork(network) };
 }
 
@@ -143,11 +161,16 @@ const chainAsset = (key) => RAIL_BY_KEY.get(key)?.asset || null;
 /**
  * One window's breakdown from grouped ledger rows.
  *   groups: [{ rail, network, wire, asset, n, nano }] (external rows only)
- *   tokens: [{ asset, units }] (external CASHCAT rows' token_amount, base units)
+ *   tokens: [{ asset, units }] (external non-dollar rows' token_amount, base units)
  * Returns { sales, usd, sources: [...], note, creditsNote }: `sales` and `usd`
  * add every counted source, never a pack sold.
+ * An x402 chain row carries `byAsset` only when more than one asset is shown
+ * on it: the chain's dollar asset first, then each shown non-dollar token; the
+ * sub-rows add up to the chain row. A chain with one asset carries `asset`
+ * and no sub-rows.
  */
-export function buildSourceBreakdown(groups = [], tokens = [], { cashcatAccept = cashcatAcceptOn(), awsOffered = awsMarketplaceOffered() } = {}) {
+export function buildSourceBreakdown(groups = [], tokens = [], { nonDollarAccept = nonDollarAcceptDefaults(), awsOffered = awsMarketplaceOffered() } = {}) {
+  const blank = () => ({ sales: 0, nano: 0 });
   const acc = new Map(SALE_SOURCES.map((s) => [s.key, { sales: 0, nano: 0, chains: new Map(), parts: new Map() }]));
   let totalSales = 0, totalNano = 0;
   for (const g of Array.isArray(groups) ? groups : []) {
@@ -156,41 +179,72 @@ export function buildSourceBreakdown(groups = [], tokens = [], { cashcatAccept =
     const n = Number(g.n) || 0, nano = Number(g.nano) || 0;
     const a = acc.get(src.source);
     if (src.part) {
-      const p = a.parts.get(src.part) || { sales: 0, nano: 0 };
+      const p = a.parts.get(src.part) || blank();
       p.sales += n; p.nano += nano; a.parts.set(src.part, p);
     }
     if (src.part === "packs") continue; // shown, never counted
     a.sales += n; a.nano += nano;
     totalSales += n; totalNano += nano;
     if (src.chain) {
-      const c = a.chains.get(src.chain) || { sales: 0, nano: 0 };
-      c.sales += n; c.nano += nano; a.chains.set(src.chain, c);
+      const c = a.chains.get(src.chain) || { ...blank(), assets: new Map() };
+      c.sales += n; c.nano += nano;
+      const k = src.token || "";
+      const s = c.assets.get(k) || blank();
+      s.sales += n; s.nano += nano; c.assets.set(k, s);
+      a.chains.set(src.chain, c);
     }
   }
-  const part = (a, k) => { const p = a.parts.get(k) || { sales: 0, nano: 0 }; return { sales: p.sales, usd: nanoToUsd4(p.nano) }; };
-  const chains = (a) => [...a.chains.entries()]
+  // Each non-dollar token's whole-token amount (BigInt: 18 decimals do not fit a float).
+  const units = new Map();
+  for (const t of Array.isArray(tokens) ? tokens : []) {
+    const addr = nonDollarAddressOf(t?.asset);
+    if (!addr || !/^[0-9]{1,78}$/.test(String(t?.units ?? ""))) continue;
+    units.set(addr, (units.get(addr) || 0n) + BigInt(t.units));
+  }
+  // A shown non-dollar token keeps a sub-row on its chain, at zero when it has no sales.
+  const x = acc.get("x402");
+  const accept = nonDollarAccept && typeof nonDollarAccept === "object" ? nonDollarAccept : {};
+  for (const [addr, meta] of Object.entries(NON_DOLLAR_ASSET_META)) {
+    const chain = chainKeyOfNetwork(meta.network);
+    const sold = x.chains.get(chain)?.assets.get(addr)?.sales || 0;
+    if (!nonDollarAssetShown(addr, { accept: accept[addr], sales: sold })) continue;
+    const c = x.chains.get(chain) || { ...blank(), assets: new Map() };
+    if (!c.assets.has(addr)) c.assets.set(addr, blank());
+    x.chains.set(chain, c);
+  }
+  const part = (a, k) => { const p = a.parts.get(k) || blank(); return { sales: p.sales, usd: nanoToUsd4(p.nano) }; };
+  const assetRows = (key, c) => {
+    const dollar = chainAsset(key);
+    const rows = [];
+    if (c.assets.has("")) rows.push({ asset: dollar || "unknown", sales: c.assets.get("").sales, usd: nanoToUsd4(c.assets.get("").nano) });
+    for (const addr of Object.keys(NON_DOLLAR_ASSET_META)) {
+      const s = c.assets.get(addr);
+      if (!s) continue;
+      const meta = NON_DOLLAR_ASSET_META[addr];
+      rows.push({ asset: meta.symbol, sales: s.sales, usd: nanoToUsd4(s.nano), tokenAmount: tokenUnitsToDecimal(units.get(addr) || 0n, meta.decimals), usdBasis: "at sale" });
+    }
+    return rows;
+  };
+  const chains = (a, { split = false } = {}) => [...a.chains.entries()]
     .sort(([ka, x], [kb, y]) => y.nano - x.nano || y.sales - x.sales || (ka < kb ? -1 : ka > kb ? 1 : 0))
-    .map(([key, c]) => ({ chain: key, name: chainName(key), ...(chainAsset(key) ? { asset: chainAsset(key) } : {}), sales: c.sales, usd: nanoToUsd4(c.nano) }));
-  const showCashcat = cashcatSourceShown({ accept: cashcatAccept, sales: acc.get("cashcat").sales });
+    .map(([key, c]) => {
+      const row = { chain: key, name: chainName(key) };
+      const byAsset = split ? assetRows(key, c) : [];
+      if (byAsset.length > 1) { row.sales = c.sales; row.usd = nanoToUsd4(c.nano); row.byAsset = byAsset; return row; }
+      const only = byAsset[0]?.asset || chainAsset(key);
+      if (only) row.asset = only;
+      row.sales = c.sales; row.usd = nanoToUsd4(c.nano);
+      if (byAsset[0]?.tokenAmount !== undefined) { row.tokenAmount = byAsset[0].tokenAmount; row.usdBasis = "at sale"; }
+      return row;
+    });
   const showAws = awsSourceShown({ offered: awsOffered, sales: acc.get("aws").sales });
-  const sources = SALE_SOURCES.filter(({ key }) => (key !== "cashcat" || showCashcat) && (key !== "aws" || showAws)).map(({ key, label }) => {
+  const sources = SALE_SOURCES.filter(({ key }) => key !== "aws" || showAws).map(({ key, label }) => {
     const a = acc.get(key);
     const line = { source: key, label, sales: a.sales, usd: nanoToUsd4(a.nano) };
-    if (key === "x402") line.byChain = chains(a);
+    if (key === "x402") line.byChain = chains(a, { split: true });
     if (key === "mpp") line.byNetwork = chains(a);
     if (key === "card") { line.reports = part(a, "reports"); line.subscriptions = part(a, "subscriptions"); }
     if (key === "credits") { line.spent = part(a, "spent"); line.packsSold = part(a, "packs"); line.counted = "spent"; }
-    if (key === "cashcat") {
-      const meta = Object.values(NON_DOLLAR_ASSET_META)[0];
-      let units = 0n;
-      for (const t of Array.isArray(tokens) ? tokens : []) {
-        if (!nonDollarAssetOf(t?.asset) || !/^[0-9]{1,78}$/.test(String(t?.units ?? ""))) continue;
-        units += BigInt(t.units);
-      }
-      line.token = meta.symbol;
-      line.tokenAmount = tokenUnitsToDecimal(units, meta.decimals);
-      line.usdBasis = "at sale";
-    }
     return line;
   });
   return { sales: totalSales, usd: nanoToUsd4(totalNano), sources, note: SOURCES_NOTE, creditsNote: CREDITS_NOTE };
