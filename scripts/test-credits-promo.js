@@ -342,6 +342,48 @@ delete process.env.CREDITS_PERSONAL_US;
   const e1 = sanctionsEvents.length;
   const solCase = await cr.claim(session("cs_sol_case", { charge: { type: "crypto", crypto: { buyer_address: SOL.toLowerCase(), network: "solana", token_currency: "usdc" } }, email: "solcase@x.com" }));
   ok(solCase.status === "minted" && sanctionsEvents.length === e1, `control: the listed Solana address in another letter case is not matched (base58 is never case-folded) (${solCase.status})`);
+  // A refund is screened again at the send: a wallet that paid while clean
+  // and is listed by the time of the refund is held as blocked property on
+  // every refund path (the holder's request, the wind-down, an approved fraud
+  // review): nothing sent, never listed owed, one blocked-refund event.
+  {
+    const later = async (id) => {
+      const c = await cr.claim(session(id, { charge: crypto(`0x${id.replace(/[^0-9a-f]/g, "").padStart(40, "0").slice(-40)}`), email: `${id}@x.com` }));
+      ok(c.status === "minted", `${id}: an unlisted wallet buys the pack (${c.status})`);
+      // The wallet is on the list now (the charge is read again at the refund).
+      charges[`pi_${id}`].payment_method_details = crypto(LISTED);
+      return c;
+    };
+    const held = async (label, run, keyId, rerun = run) => {
+      const r0 = refunds.length, e0 = sanctionsEvents.length;
+      const r = await run();
+      const ev = sanctionsEvents[e0];
+      ok(r.status === "blocked" && r.heldUsd === CENTS / 100 && refunds.length === r0, `${label}: a wallet listed since the purchase is not refunded; held as blocked property (${r.status})`);
+      ok(sanctionsEvents.length === e0 + 1 && ev?.kind === "blocked-refund" && ev.address === LISTED.toLowerCase() && ev.amountUsd === CENTS / 100 && ev.network === "base", `${label}: one blocked-refund sanctions event names the listed wallet and the amount (${JSON.stringify(ev)})`);
+      ok(!(await cr.refundRequestsOwed()).includes(keyId), `${label}: the held refund is never listed owed`);
+      const again = await rerun();
+      ok(again.status === "blocked" && refunds.length === r0 && sanctionsEvents.length === e0 + 1, `${label}: asking again sends nothing and records no second event (${again.status})`);
+    };
+    const a = await later("cs_ra1");
+    await held("holder's request", () => cr.requestRefund(a.key), a.keyId);
+    const b = await later("cs_rb2");
+    await held("wind-down", () => cr.windDownRefund(b.keyId), b.keyId);
+    const c = await later("cs_rc3");
+    process.env.CREDITS_EFW_AUTO_REFUND = "off";
+    const fw = await cr.fraudWarning("pi_cs_rc3");
+    delete process.env.CREDITS_EFW_AUTO_REFUND;
+    ok(fw.owed === true, `a fraud warning leaves the refund owed for approval (${fw.status})`);
+    await held("approved fraud review", () => cr.approveFraudRefund(c.keyId), c.keyId, () => cr.requestRefund(c.key));
+    ok((await cr.fraudReviews()).find((x) => x.keyId === c.keyId)?.state === "blocked", "the fraud review is closed as blocked");
+    // Control: the same path with an unlisted wallet refunds as before.
+    const d = await cr.claim(session("cs_rd4", { charge: crypto("0x00000000000000000000000000000000000000d4"), email: "rd4@x.com" }));
+    const r0 = refunds.length, e0 = sanctionsEvents.length;
+    const dr = await cr.requestRefund(d.key);
+    ok(dr.status === "refunded" && refunds.length === r0 + 1 && refunds.at(-1).payment_intent === "pi_cs_rd4" && sanctionsEvents.length === e0, `control: an unlisted wallet is refunded as before, with no event (${dr.status})`);
+    const e = await cr.claim(session("cs_re5", { charge: crypto("0x00000000000000000000000000000000000000e5"), email: "re5@x.com" }));
+    const wd = await cr.windDownRefund(e.keyId);
+    ok(wd.status === "refunded" && refunds.at(-1).payment_intent === "pi_cs_re5", `control: the wind-down refunds an unlisted wallet (${wd.status})`);
+  }
   W.__resetRuntimeBlockedWallets();
   S.__resetSanctionsScreenForTests();
   K.__resetSanctionsForTests();

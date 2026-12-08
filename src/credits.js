@@ -2614,6 +2614,36 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if ((Number(rec.heldMicro) || 0) > 0) return { status: "in_flight", keyId: rec.keyId };
     return null;
   }
+  // A refund part held as blocked property (the paying wallet was listed at
+  // the send): what was held, and the answer a request gets once it is.
+  const heldAsBlocked = (rr) => Array.isArray(rr?.parts) && rr.parts.some((p) => p?.blockedProperty === true);
+  function blockedAnswer(keyId, rr) {
+    const parts = Array.isArray(rr?.parts) ? rr.parts : [];
+    const held = parts.filter((p) => p.blockedProperty === true).reduce((a, p) => a + (Number(p.cents) || 0), 0);
+    const sent = parts.filter((p) => p.state === "done" && p.blockedProperty !== true && !p.lostToDispute).reduce((a, p) => a + (Number(p.cents) || 0), 0);
+    return { status: "blocked", keyId, heldUsd: held / 100, refundedUsd: sent / 100 };
+  }
+  async function holdPartAsBlocked(keyId, pi, part, charge) {
+    const hash = (await keysByKeyId(keyId))[0]?.hash;
+    if (!hash) return;
+    const held = await mutate(hash, (rec) => {
+      if (!rec?.refundRequest || rec.keyId !== keyId) return { result: null };
+      const parts = partsOf(rec);
+      const p = parts.find((x) => x.pi === pi && x.state !== "done" && !x.refundId);
+      if (!p) return { result: null };
+      Object.assign(p, { state: "done", blockedProperty: true, doneAt: new Date(now()).toISOString() });
+      rec.refundRequest = withPartsState(rec.refundRequest, parts, now);
+      return { rec, result: true };
+    });
+    if (!held) return;
+    let row = null;
+    try {
+      row = await recordSanctions({ kind: "blocked-refund", address: charge.wallet, rail: "stripe-crypto", network: String(charge.crypto?.network || "") || null, asset: String(charge.crypto?.token_currency || "") || null, amount: ((Number(part.cents) || 0) / 100).toFixed(2), amountUsd: (Number(part.cents) || 0) / 100, route: "credits refund", via: "credits-refund", detail: `credits key ${keyId} refund of payment ${pi}: the paying wallet is on a sanctions list; held as blocked property, nothing sent` });
+    } catch { row = null; }
+    log(row
+      ? `[credits] key ${keyId}: refund of ${pi} held as blocked property (the paying wallet is on a sanctions list); nothing sent, sanctions event recorded`
+      : `[credits] key ${keyId}: refund of ${pi} held as blocked property (the paying wallet is on a sanctions list); nothing sent, but its sanctions event was NOT recorded; record it by hand`);
+  }
   async function requestRefund(keyString) {
     if (typeof keyString !== "string" || !KEY_RE.test(keyString)) return { status: "malformed" };
     return requestRefundOf(hashKey(keyString));
@@ -2623,7 +2653,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     const start = await mutate(hash, (rec) => {
       if (!rec) return { result: { status: "unknown" } };
       const rr = rec.refundRequest;
-      if (rr && rr.state === "done") return { result: { status: "refunded", keyId: rec.keyId, refundedUsd: (Number(rr.cents) || 0) / 100 } };
+      if (rr && rr.state === "done") return { result: heldAsBlocked(rr) ? blockedAnswer(rec.keyId, rr) : { status: "refunded", keyId: rec.keyId, refundedUsd: (Number(rr.cents) || 0) / 100 } };
       // A wind-down request handed back to the balance (windDownReturn) is
       // closed: a later request starts afresh from the balance.
       if (windDown && rr && rr.state === "returned") return { result: { status: "skipped", keyId: rec.keyId, reason: "returned" } };
@@ -2687,12 +2717,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         try { await report(await stripe.refunds.retrieve(part.refundId), pi); } catch { /* decided later */ }
         continue;
       }
-      // What the charge shows now: its amount and how much of it was refunded.
+      // What the charge shows now: its amount, how much of it was refunded,
+      // and the wallet a stablecoin payment came from.
       let charge = null;
       try {
         const p = await stripe.paymentIntents.retrieve(pi, { expand: ["latest_charge"] });
         const c = p?.latest_charge;
-        if (c && Number.isFinite(Number(c.amount))) charge = { amount: Number(c.amount), refunded: Math.max(0, Number(c.amount_refunded) || 0) };
+        if (c && Number.isFinite(Number(c.amount))) charge = { amount: Number(c.amount), refunded: Math.max(0, Number(c.amount_refunded) || 0), wallet: walletOfCharge(c.payment_method_details), crypto: c.payment_method_details?.crypto || null };
       } catch { /* decided below */ }
       // A refund that already landed (a lost reply, a send from another
       // container, or one made by hand) is recorded, never sent again; on a
@@ -2712,7 +2743,18 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
           continue;
         }
       }
-      if (!charge && start.status === "retry") continue;
+      // The wallet is screened again before every send: a stablecoin refund
+      // goes back to the wallet that paid, and a wallet put on the sanctions
+      // list since the purchase is held as blocked property, as the claim
+      // holds a listed wallet's payment (blockListedPayment): the part is
+      // closed with nothing sent (never listed as owed) and a blocked-refund
+      // sanctions event records it. A charge that cannot be read is never
+      // sent unscreened: the part waits for the next request.
+      if (!charge) continue;
+      if (walletListed(charge.wallet)) {
+        await holdPartAsBlocked(keyId, pi, part, charge);
+        continue;
+      }
       try {
         const r = await stripe.refunds.create({ payment_intent: pi, amount: part.cents, metadata: { credits_refund_request: keyId, ...(rr.cause === "winddown" ? { credits_winddown: "1" } : {}) } }, { idempotencyKey: refundIdemKey(keyId, rr, part, i) });
         await report(r, pi);
@@ -2725,6 +2767,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }
     const end = await readRec(hash);
     const now_ = end?.refundRequest;
+    if (heldAsBlocked(now_)) return blockedAnswer(keyId, now_);
     if (now_?.state === "done") {
       log(`[credits] key ${keyId}: unspent balance refunded on request ($${((Number(now_.cents) || 0) / 100).toFixed(2)})`);
       return { status: "refunded", keyId, refundedUsd: (Number(now_.cents) || 0) / 100 };
@@ -3422,6 +3465,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // the dispute, which decides what goes back).
     if (r.status !== "refunded" && r.status !== "pending") {
       await shared.counterAdd("credits-efw-auto", day, -plan.cents, 2 * DAY_MS, { now: now() });
+      // Held as blocked property (a listed wallet): decided, nothing sent.
+      if (r.status === "blocked") { await setReview(hit.hash, { state: "blocked", decidedAt: now() }); return { ...r }; }
       if (r.status === "disputed") await setReview(hit.hash, { state: "disputed" });
       else if (r.status === "nothing_to_refund") await setReview(hit.hash, { state: "nothing", decidedAt: now() });
       log(`[credits] key ${rec.keyId}: fraud-warning refund not sent (${r.status}); ${r.status === "disputed" ? "the dispute decides it" : "owed for approval"}`);
@@ -3440,6 +3485,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // Only a refund actually sent closes the review; an open dispute holds it
     // (the dispute's close makes it owed again), and anything else leaves it owed.
     if (r.status === "refunded" || r.status === "pending") await setReview(hit.hash, { state: "approved", decidedAt: now() });
+    else if (r.status === "blocked") await setReview(hit.hash, { state: "blocked", decidedAt: now() });
     else if (r.status === "disputed") await setReview(hit.hash, { state: "disputed" });
     else if (r.status === "nothing_to_refund") await setReview(hit.hash, { state: "nothing", decidedAt: now() });
     return r;
