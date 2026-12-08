@@ -364,7 +364,12 @@ if (ONLY.includes("1")) {
     await import("../src/tools/skill-runner.js");
     const { settleFirstCountedSlugs } = await import("../src/settle-first-tools.js");
     const counted = settleFirstCountedSlugs([]);
-    const slugOfPath = (p) => (p.startsWith("/api/skill/") ? `skill-${p.slice("/api/skill/".length)}` : null);
+    // The server's reader, over the routes these runs take.
+    const { IMAGES_FAST_TOOLS } = await import("../src/tools/llm-images-fast-kit.js");
+    const { DUB_TOOLS } = await import("../src/tools/dub-kit.js");
+    const { SETTLE_FIRST_GATEWAY_TOOLS: WIRES, settleFirstSlugs: armable } = await import("../src/settle-first-tools.js");
+    const ROUTES = Object.fromEntries([...IMAGES_FAST_TOOLS, ...DUB_TOOLS].map((t) => [t.route, t.slug]));
+    const slugOfPath = (p) => (p.startsWith("/api/skill/") ? `skill-${p.slice("/api/skill/".length)}` : ROUTES[`POST ${p}`] || null);
     b.setSettleFirstRouteReader((req) => counted.has(slugOfPath(req.path)));
     const runs = async (path) => {
       await b._gatewaySettleBreakerReset();
@@ -375,6 +380,15 @@ if (ONLY.includes("1")) {
     };
     const pack = await runs("/api/skill/character-sheet");
     const plain = await runs("/api/skill/locale-brief");
+    // The pack's own step tiers and dub, called directly, count the same way;
+    // the counted set is every settle-first slug but the /v1 model wires (derived).
+    const proRoute = IMAGES_FAST_TOOLS.find((t) => t.slug === "v1-images-pro").route.split(" ")[1];
+    const dubRoute = DUB_TOOLS.find((t) => t.slug === "dub").route.split(" ")[1];
+    const pro = await runs(proRoute), dub = await runs(dubRoute);
+    const wires = new Set(WIRES.map((t) => t.slug));
+    const missing = [...armable([])].filter((x) => !wires.has(x) && !counted.has(x));
+    await ok(pro === "unsettled-runs" && dub === "unsettled-runs" && missing.length === 0 && ["v1-images-fast", "v1-images-edit", "v1-images-edit-pro"].every((x) => counted.has(x)) && ![...wires].some((w) => counted.has(w)),
+      `two unsettled v1-images-pro runs and two dub runs each name the wallet (${pro}, ${dub}); every settle-first slug but the /v1 wires is counted (missing: ${missing.join(", ") || "none"})`);
     b.setSettleFirstRouteReader(null);
     await ok(counted.has("skill-character-sheet") && counted.has("search") && !counted.has("skill-locale-brief") && pack === "unsettled-runs" && plain === null,
       `an unsettled character-sheet run counts toward settle first like a catalog route's (${pack}); a pack with no settle-first step does not (${plain})`);

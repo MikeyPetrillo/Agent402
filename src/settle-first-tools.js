@@ -59,9 +59,10 @@ export function settleFirstSlugs(gatewayToolsEnabled) {
 }
 /** The catalog-consulted routes whose unsettled runs count toward naming a
  *  wallet for settle first and on the budget meter like a /v1 run's
- *  (server.js setSettleFirstRouteReader): the catalog routes, the report
- *  products and every pack on the settle-first list. */
+ *  (server.js setSettleFirstRouteReader): every slug that may settle first
+ *  (settleFirstSlugs) except the /v1 model wires, whose own consult counts
+ *  them. Derived, so a route added to a settle-first list is counted too. */
 export function settleFirstCountedSlugs(gatewayToolsEnabled = []) {
-  const all = settleFirstSlugs(gatewayToolsEnabled);
-  return new Set([...SETTLE_FIRST_CATALOG_TOOLS.map((t) => t.slug), ...SETTLE_FIRST_REPORT_TOOLS.map((t) => t.slug), ...packRouteSlugs().filter((p) => all.has(p))]);
+  const wires = new Set(SETTLE_FIRST_GATEWAY_TOOLS.map((t) => t.slug));
+  return new Set([...settleFirstSlugs(gatewayToolsEnabled)].filter((s) => !wires.has(s)));
 }
