@@ -450,7 +450,7 @@ try {
     const prev = await sl.markOwnSalesInternal({ paymentIds: ["pi_pgown1"] });
     const done = await sl.markOwnSalesInternal({ paymentIds: ["pi_pgown1"], confirm: true });
     const c1 = sl.cardSales({ days: 30 });
-    ok(prev.matched.length === 2 && prev.changed === 0 && done.changed === 2 && c1.allTimeCount === c0.allTimeCount - 2, `preview then confirm marks the older own call and the named checkout (${JSON.stringify({ prev: prev.matched.length, done: done.changed })})`);
+    ok(prev.matched.length === 2 && prev.changed === 0 && done.changed === 2 && c1.allTimeCount === c0.allTimeCount - 1, `preview then confirm marks the older own call and the named checkout (only the checkout is a card payment) (${JSON.stringify({ prev: prev.matched.length, done: done.changed })})`);
     const src = `
       const sl = await import(${JSON.stringify(join(ROOT, "src/sales-ledger.js"))});
       const sdb = await import(${JSON.stringify(join(ROOT, "src/state-db.js"))});
@@ -464,6 +464,32 @@ try {
     ok(r.again === 0 && r.matched === 0 && JSON.stringify(r.rows) === JSON.stringify([[KEY, 1], ["pi_pgown1", 1], [KEY, 1], [OTHER, 0]]), `a fresh process reads the marks from the table, the unlisted key outside, and a re-run is a no-op (${JSON.stringify(r)})`);
     delete process.env.OWN_CREDITS_KEY_IDS;
     own._resetOwnSales();
+  }
+
+  // ---- a refunded or disputed card charge leaves the card payments line (markCardChargeReversed) ----
+  {
+    const c0 = sl.cardSales({ days: 30 });
+    ok((await sl.recordSale({ slug: "credits:credits-20", priceUsd: 20, rail: "card-prepaid", network: "stripe", payer: null, tx: "pi_pgpack", wire: "stripe-checkout" })) === true
+      && (await sl.recordSale({ slug: "monitor", priceUsd: 4, rail: "card", network: "stripe", payer: null, tx: "in_pgsub", wire: "stripe-subscription" })) === true, "a pack and an invoice land");
+    await sl.salesLedgerFlush();
+    const c1 = sl.cardSales({ days: 30 });
+    ok(c1.allTimeCount === c0.allTimeCount + 2 && Math.abs(c1.allTimeUsd - c0.allTimeUsd - 24) < 1e-9, "both are card payments");
+    ok((await sl.markCardChargeReversed(["pi_pgpack"], { refundedUsd: 5 })) === 1, "a partial refund marks the pack row");
+    ok((await sl.markCardChargeReversed(["pi_other", "in_pgsub"], { disputed: true })) === 1, "a dispute marks the invoice row by its invoice id");
+    const c2 = sl.cardSales({ days: 30 });
+    ok(c2.allTimeCount === c0.allTimeCount + 1 && Math.abs(c2.allTimeUsd - c0.allTimeUsd - 15) < 1e-9, `the pack counts what was kept and the disputed invoice leaves (${JSON.stringify(c2)})`);
+    const row = (await q(`SELECT refunded_usd, disputed, price_usd FROM ${S}.sales WHERE tx = ANY($1::text[]) ORDER BY tx`, [["in_pgsub", "pi_pgpack"]]));
+    ok(JSON.stringify(row.map((r) => [Number(r.refunded_usd), Number(r.disputed), Number(r.price_usd)])) === JSON.stringify([[0, 1, 4], [5, 0, 20]]), `the table keeps the marks and the prices (${JSON.stringify(row)})`);
+    ok((await sl.markCardDisputeClosed(["in_pgsub"], { won: true })) === 1 && (await sl.markCardChargeReversed(["pi_pgpack"], { refundedUsd: 20, fullyRefunded: true })) === 1, "a won dispute clears; a full refund marks");
+    const src = `
+      const sl = await import(${JSON.stringify(join(ROOT, "src/sales-ledger.js"))});
+      const sdb = await import(${JSON.stringify(join(ROOT, "src/state-db.js"))});
+      await sl.salesLedgerReady();
+      console.log(JSON.stringify(sl.cardSales({ days: 30 })));
+      await sdb.closeStateDb(); process.exit(0);
+    `;
+    const fresh = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: join(DIR, "absent8", "agent402-sales.db") }, cwd: ROOT, encoding: "utf8" }));
+    ok(fresh.allTimeCount === c0.allTimeCount + 1 && Math.abs(fresh.allTimeUsd - c0.allTimeUsd - 4) < 1e-9, `a fresh process reads the marks from the table: the refunded pack out, the invoice back (${JSON.stringify(fresh)})`);
   }
 
   // ---- the buyer's country and region for tax records (src/buyer-location.js) ----

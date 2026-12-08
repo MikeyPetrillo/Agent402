@@ -147,6 +147,30 @@ const toMap = (j) => (isRec(j) ? new Map(Object.entries(j).map(([k, v]) => [k, w
 const MAX_PAID_IDS = 24;
 const pushId = (list, id) => (id ? [...(Array.isArray(list) ? list : []).filter((x) => x !== id), id].slice(-MAX_PAID_IDS) : (Array.isArray(list) ? list : []));
 const idOf = (v) => (typeof v === "string" ? v : v?.id || null);
+// The invoice each payment paid, kept on the record (the newest MAX_PAID_IDS),
+// so a refund or dispute that names only its PaymentIntent finds the invoice
+// the sale ledger booked (src/sales-ledger.js markCardChargeReversed).
+const pushInvoiceOf = (map, pi, invoiceId) => {
+  const cur = map && typeof map === "object" && !Array.isArray(map) ? map : {};
+  if (!pi || !invoiceId) return cur;
+  const entries = Object.entries(cur).filter(([k]) => k !== pi);
+  entries.push([pi, invoiceId]);
+  return Object.fromEntries(entries.slice(-MAX_PAID_IDS));
+};
+// The subscription invoices a payment paid, read from the records: the map
+// above, else a record whose newest payment it was (a record written before
+// the map existed).
+function invoicesPaidBy(records, pi) {
+  const out = new Set();
+  if (!pi) return [];
+  for (const rec of records) {
+    if (!isRec(rec)) continue;
+    const m = rec.invoiceOfPayment;
+    if (m && typeof m === "object" && typeof m[pi] === "string") out.add(m[pi]);
+    else if (rec.lastPaymentIntent === pi && typeof rec.lastInvoiceId === "string") out.add(rec.lastInvoiceId);
+  }
+  return [...out];
+}
 // Whether a record was paid with this charge, payment or invoice.
 function paidWith(rec, { pi, charge, invoiceId }) {
   if (!isRec(rec)) return false;
@@ -688,6 +712,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
               return {
                 lastInvoiceId: inv.id, lastPaymentIntent: pi || cur?.lastPaymentIntent || null, lastPaidAt: paidAt,
                 paidInvoiceIds: pushId(cur?.paidInvoiceIds, inv.id), paidPaymentIntents: pushId(cur?.paidPaymentIntents, pi),
+                ...(pi && inv.id ? { invoiceOfPayment: pushInvoiceOf(cur?.invoiceOfPayment, pi, inv.id) } : {}),
                 ...(charge ? { lastCharge: charge, paidCharges: pushId(cur?.paidCharges, charge) } : {}),
                 ...periodReceiptPatch(cur, inv, subId, paidAt),
               };
@@ -712,6 +737,13 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
           const reversal = event.type === "charge.refunded"
             ? { amountRefundedCents: Number.isFinite(Number(obj?.amount_refunded)) ? Number(obj.amount_refunded) : null, fullyRefunded: obj?.refunded === true }
             : { amountRefundedCents: null, fullyRefunded: true, disputeId: typeof obj?.id === "string" ? obj.id : null };
+          // The subscription invoices this payment paid (the charge's own
+          // invoice when it names one), so the sale ledger finds an invoice sale.
+          if (pi) {
+            await reload().catch(() => 0);
+            const inv = idOf(obj?.invoice);
+            reversal.invoiceIds = [...new Set([...(inv ? [inv] : []), ...invoicesPaidBy(store.values(), pi)])];
+          }
           if (pi && typeof onChargeReversed === "function") { try { await onChargeReversed(pi, event.type, reversal); } catch { /* never fail the webhook on a hook */ } }
           // A disputed subscription payment stops its fulfillment: the record
           // is marked (its status still follows Stripe) and listActive drops it.
@@ -783,9 +815,10 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
           const outcome = typeof obj?.status === "string" ? obj.status.slice(0, 40) : "unknown";
           const won = outcome === "won" || outcome === "warning_closed";
           const amountCents = Number.isFinite(Number(obj?.amount)) ? Number(obj.amount) : null;
-          if (pi && typeof onDisputeClosed === "function") { try { await onDisputeClosed(pi, { won, status: outcome, amountCents, disputeId: typeof obj?.id === "string" ? obj.id : null }); } catch { /* never fail the webhook on a hook */ } }
           const ids = { pi, charge: idOf(obj?.charge), invoiceId: idOf(obj?.invoice) };
           await reload().catch(() => 0);
+          const invoiceIds = pi ? [...new Set([...(ids.invoiceId ? [ids.invoiceId] : []), ...invoicesPaidBy(store.values(), pi)])] : [];
+          if (pi && typeof onDisputeClosed === "function") { try { await onDisputeClosed(pi, { won, status: outcome, amountCents, disputeId: typeof obj?.id === "string" ? obj.id : null, invoiceIds }); } catch { /* never fail the webhook on a hook */ } }
           for (const [subId, rec] of [...store]) {
             if (!rec?.disputed || !paidWith(rec, ids)) continue;
             stored = stored && await upsert(subId, (cur) => (!cur?.disputed || !paidWith(cur, ids) ? null
