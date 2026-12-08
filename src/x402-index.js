@@ -1152,6 +1152,12 @@ const SUCCESSIONS_ADAPTER = {
 export const GONE_ROUTES_FILE = "/data/x402-gone-routes.json";
 export const GONE_ROUTE_TTL_MS = 30 * 24 * 3600 * 1000;
 const GONE_ROUTES_MAX = 20_000;
+// The most withdrawn marks one origin holds: never more than the rows it can
+// list (SELLER_TOOL_CAP), and a tenth of the whole store, so one seller's
+// manifest cannot fill the store with marks that never lapse and push out
+// other origins' expiring 410 and miss marks. A path past it is not marked
+// (its row stays listed until a later read marks it).
+export const GONE_WITHDRAWN_PER_ORIGIN_MAX = Math.min(SELLER_TOOL_CAP, Math.floor(GONE_ROUTES_MAX / 10));
 // The marks, keyed "origin METHOD /route" -> { at, kind: "410" | "miss" | "pending" | "withdrawn" }.
 // Every add, replace and delete goes through the map, so it also keeps two
 // side views right: how many withdrawn marks each origin holds (a row of an
@@ -1192,7 +1198,9 @@ function applyGoneRoutes(obj) {
   try {
     for (const [k, v] of Object.entries(obj || {})) {
       if (goneRoutes.size >= GONE_ROUTES_MAX) break;
-      if (typeof k === "string" && v && Number(v.at) > 0) goneRoutes.set(k, { at: Number(v.at), kind: goneKindOf(v.kind) });
+      if (typeof k !== "string" || !v || !(Number(v.at) > 0)) continue;
+      if (goneKindOf(v.kind) === "withdrawn" && !goneRoutes.has(k) && withdrawnFull(originOfGoneKey(k))) continue;
+      goneRoutes.set(k, { at: Number(v.at), kind: goneKindOf(v.kind) });
     }
   } catch { /* absent file / no volume - in-memory only */ }
 }
@@ -1212,11 +1220,16 @@ function persistGoneRoutes() {
   } catch { /* best-effort - no volume in local/dev */ }
 }
 
+const withdrawnFull = (origin) => (goneRoutes.withdrawnByOrigin.get(`${origin}`) || 0) >= GONE_WITHDRAWN_PER_ORIGIN_MAX;
+/** Set a mark; false (nothing set) for a new withdrawn mark on an origin
+ *  that holds GONE_WITHDRAWN_PER_ORIGIN_MAX already. */
 function setGoneMark(origin, method, route, at, kind) {
   const k = goneKey(origin, method, route);
+  if (goneKindOf(kind) === "withdrawn" && goneRoutes.get(k)?.kind !== "withdrawn" && withdrawnFull(origin)) return false;
   goneRoutes.delete(k);
   while (goneRoutes.size >= GONE_ROUTES_MAX) goneRoutes.delete(goneRoutes.evictionKey());
   goneRoutes.set(k, { at, kind: goneKindOf(kind) });
+  return true;
 }
 export function markRouteGone(origin, method, route, { at = Date.now(), kind = "410" } = {}) {
   setGoneMark(origin, method, route, at, kind);
@@ -1450,9 +1463,10 @@ export function* manifestWithdrawalSteps(originUrl, prev, manifestRows, declared
     for (const p of candidates) if (!held.has(p)) candidates.delete(p);
   }
   const now = Date.now();
-  for (const p of candidates) { setGoneMark(originUrl, WITHDRAWN_VERB, p, now, "withdrawn"); withdrawn++; }
+  let capped = 0;
+  for (const p of candidates) { if (setGoneMark(originUrl, WITHDRAWN_VERB, p, now, "withdrawn")) withdrawn++; else capped++; }
   if (lifted || withdrawn) persistGoneRoutes();
-  return { withdrawn, lifted };
+  return { withdrawn, lifted, ...(capped ? { capped } : {}) };
 }
 /** Removes, in place, every row whose path is withdrawn; steps for the lane.
  *  `named` (the manifest's matcher, when this read's manifest names routes)

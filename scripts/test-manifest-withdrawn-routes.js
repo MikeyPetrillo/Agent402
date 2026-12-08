@@ -364,9 +364,27 @@ ok(idx.manifestReadComplete({ resources: [] }) && !idx.manifestReadComplete(null
   ok(idx._goneMarksSize().size === max, `evict: the cap holds (${idx._goneMarksSize().size})`);
   // With only withdrawn marks held, the oldest withdrawn mark is what the cap evicts.
   idx._resetGoneRoutes();
-  for (let i = 0; i < max; i++) idx._setGoneMarkForTest(C, "*", `/w${i}`, t0, "withdrawn");
-  idx._setGoneMarkForTest(C, "*", "/wlast", t0, "withdrawn");
-  ok(idx.withdrawnMark(C, "/w0") == null && idx.withdrawnMark(C, "/w1") != null && idx._withdrawnCount(C) === max && idx._goneMarksSize().size === max, "evict: with only withdrawn marks held, the oldest one leaves and the count stays right");
+  const per = idx.GONE_WITHDRAWN_PER_ORIGIN_MAX;
+  const originsToFill = Math.ceil(max / per);
+  for (let o = 0; o < originsToFill; o++) for (let i = 0; i < per && idx._goneMarksSize().size < max; i++) idx._setGoneMarkForTest(`https://w${o}.example`, "*", `/w${i}`, t0, "withdrawn");
+  idx._setGoneMarkForTest("https://wlast.example", "*", "/wlast", t0, "withdrawn");
+  ok(idx.withdrawnMark("https://w0.example", "/w0") == null && idx.withdrawnMark("https://w0.example", "/w1") != null && idx.withdrawnMark("https://wlast.example", "/wlast") != null && idx._withdrawnCount("https://w0.example") === per - 1 && idx._goneMarksSize().size === max, "evict: with only withdrawn marks held, the oldest one leaves and the counts stay right");
+  idx._resetGoneRoutes();
+  // One origin holds at most GONE_WITHDRAWN_PER_ORIGIN_MAX withdrawn marks
+  // (never past its listable rows, and a tenth of the store): its manifest
+  // cannot fill the store and push out other origins' expiring marks.
+  const { SELLER_TOOL_CAP } = await import("../src/seller-tool-cap.js");
+  ok(per >= 1 && per <= SELLER_TOOL_CAP && per <= Math.floor(max / 10), `the per-origin bound is tied to the per-seller tool cap and a tenth of the store (${per})`);
+  const F = "https://flood.example", V = "https://victim.example";
+  for (let i = 0; i < 50; i++) idx._setGoneMarkForTest(V, "GET", `/v${i}`, t0, "410");
+  for (let i = 0; i < max; i++) idx._setGoneMarkForTest(F, "*", `/f${i}`, t0, "withdrawn");
+  let victims = 0;
+  for (let i = 0; i < 50; i++) if (idx.goneMark(V, "GET", `/v${i}`, t0 + 1)) victims++;
+  ok(idx._withdrawnCount(F) === per && victims === 50 && idx.withdrawnMark(F, `/f${per}`) == null && idx.withdrawnMark(F, `/f${per - 1}`) != null, `one origin's withdrawn marks stop at ${per}; another origin's 410 marks all survive (${idx._withdrawnCount(F)}, ${victims} of 50)`);
+  idx._setGoneMarkForTest(F, "*", "/f0", t0 + 5, "withdrawn");
+  ok(idx._withdrawnCount(F) === per && idx.withdrawnMark(F, "/f0")?.at === t0 + 5, "control: a full origin's existing withdrawn mark is still replaced");
+  idx._setGoneMarkForTest(F, "GET", "/f-410", t0, "410");
+  ok(idx.goneMark(F, "GET", "/f-410", t0 + 1) != null, "control: a full origin still takes an expiring mark");
   idx._resetGoneRoutes();
 }
 
