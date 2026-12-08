@@ -85,6 +85,8 @@ if (process.env.RENDER_EGRESS_PROXY_URL) {
 <div id="modal" role="dialog" aria-modal="true" style="display:none"><p>MODAL-ROOM: whirlpool tub and private balcony, sleeps 3.</p><button type="button" aria-label="Close" id="mclose">x</button></div>
 <button id="am" type="button">Amenities</button>
 <dialog id="dlg"><p>DIALOG-AMEN: outdoor pool and fitness room.</p></dialog>
+<button id="fq" type="button">FAQs</button>
+<div id="esc" role="dialog" style="display:none"><p>ESCAPE-FAQ: the pool opens at 9.</p></div>
 <button id="pv" type="button">Preview more</button><div id="pvout"></div>
 <button id="sm" type="button">Show more</button><div id="smout"></div>
 <button id="sa" type="button">See all</button>
@@ -103,6 +105,8 @@ $('vm').addEventListener('click', async () => { const r = await fetch('/more'); 
 $('rd').addEventListener('click', () => { $('modal').style.display = 'block'; });
 $('mclose').addEventListener('click', () => { $('modal').style.display = 'none'; });
 $('am').addEventListener('click', () => $('dlg').showModal());
+$('fq').addEventListener('click', () => { $('esc').style.display = 'block'; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('esc').style.display = 'none'; });
 $('pv').addEventListener('click', () => { $('pvout').textContent = 'WRONG-MATCH: clicked a control whose name only contains the words'; });
 $('sm').addEventListener('click', async () => { try { const r = await fetch('${INTERNAL}/secret'); $('smout').textContent = await r.text(); } catch { $('smout').textContent = 'fetch refused'; } });
 $('sa').addEventListener('click', () => { location.href = '${AWAY}/scripted'; });
@@ -148,6 +152,7 @@ ${Array.from({ length: n }, (_, i) => `<button type="button" id="b${i}">Show mor
     ok(under("View more", "VIEWMORE-LOADED"), "a View more button's script-loaded text is read under its label");
     ok(under("Room details", "MODAL-ROOM"), "a room modal is read under the button that opened it");
     ok(under("Amenities", "DIALOG-AMEN"), "a native dialog is read under the button that opened it");
+    ok(under("FAQs", "ESCAPE-FAQ"), "a dialog with no close control is read under its button");
     ok(!/WRONG-MATCH/.test(md), "a control whose name only contains the words is not clicked (whole words)");
     ok(r.rendered === true && r.untrustedContent === true, "the answer keeps rendered and untrustedContent");
     const x = r.expanded || {};
@@ -169,6 +174,17 @@ ${Array.from({ length: n }, (_, i) => `<button type="button" id="b${i}">Show mor
     ok(!/INTERNAL-SECRET/.test(md), "the internal answer is nowhere in the text");
     ok(mainHits.includes("GET /more"), "(control) a click's fetch to the page's own origin is made");
     ok(!mainHits.includes("GET /other-page"), "the same-origin link to another page is not followed");
+
+    // Dialogs are read as dialogs and closed again, one at a time.
+    const direct = await __test.withPage(`${PUB}/page`, async (p, { cdp }) => {
+      const e = await expandPage(p, { cdp, budgetMs: 20_000 });
+      const after = await p.evaluate(() => ({ modal: getComputedStyle(document.getElementById("modal")).display, dialog: document.getElementById("dlg").open, escapeOnly: getComputedStyle(document.getElementById("esc")).display }));
+      return { e, after };
+    });
+    const dialogs = direct.e.panels.filter((q) => q.kind === "dialog").map((q) => q.label);
+    ok(dialogs.includes("Room details") && dialogs.includes("Amenities") && dialogs.includes("FAQs"), `both dialogs are read as dialogs (${JSON.stringify(dialogs)})`);
+    ok(direct.after.modal === "none" && direct.after.dialog === false && direct.after.escapeOnly === "none", `each dialog is closed after it is read: Escape, then its close control (${JSON.stringify(direct.after)})`);
+    ok(!direct.e.skippedReasons["dialog-left-open"], "no dialog is left open");
 
     // 5. bounds, through the pool directly with smaller limits
     const capped = await __test.withPage(`${PUB}/many`, (p, { cdp }) => expandPage(p, { cdp, budgetMs: 20_000, limits: { maxClicks: 5 } }));
