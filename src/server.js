@@ -618,6 +618,7 @@ import { statusPage, statusSnapshot } from "./status.js";
 import { recordProbes, statusStoreFlush } from "./status-store.js";
 import { tollboothLandingPage } from "./tollbooth-landing.js";
 import { operatorWishesPage } from "./operator-wishes.js";
+import { operatorRevenueSourcesPage } from "./operator-revenue-sources.js";
 import { initLeadsDb } from "./leads-db.js";
 import { cacheEnabled, cacheGetAnswer, cacheSetAnswer, cacheKeyFor, cacheTtlFor, CACHEABLE_ROUTES, noteCacheOutcome, cacheCounters } from "./cache.js";
 import { fullAnswerMiddleware } from "./full-answer.js";
@@ -5874,23 +5875,32 @@ if (speechListWanted()) startSpeechListRefresh();
 // the balances ride the background snapshot (every 4 hours). Wallet balances and their
 // combined total are operator-only: /api/revenue serializes through
 // publicRevenueSnapshot, /__operator/revenue.json carries the full reading.
+// Revenue by payment source: one walk across turns, kept a minute; operator only.
+const revenueBySourceMemo = () => memoSurfaceAsync("revenue:bySource", 60_000, () => salesBySourceAsync({ days: 30 }));
 const revenueApi = revenueApiHandlers({
   snapshot: async () => withFreshRecent(await revenueSnapshot(revenueWallets()), ledgerRecent, ledgerNewestOwn),
   ledger: async () => { const { mpp: _mpp, ...rest } = await revenueAllTime(); return rest; },
-  // Revenue by payment source: one walk across turns, kept a minute; operator only.
-  bySource: () => memoSurfaceAsync("revenue:bySource", 60_000, () => salesBySourceAsync({ days: 30 })),
+  bySource: () => revenueBySourceMemo(),
   authed: (req) => operatorAuthed(req),
   refuse: (req, res) => operatorNotFound(req, res),
 });
 app.get("/api/revenue", revenueApi.publicHandler);
 app.get("/__operator/revenue.json", revenueApi.operatorHandler);
-// Revenue by payment source (src/revenue-sources.js): x402 by chain, CASHCAT,
-// MPP, card, prepaid credits, AWS Marketplace and marketplace listings, the
-// all-time and 30-day windows. Operator only: no public surface carries it
-// (publicRevenueBody drops the field).
+// Revenue by payment source (src/revenue-sources.js): x402 by chain (a chain
+// with more than one asset, Robinhood Chain's USDG and CASHCAT, split into
+// per-asset sub-rows), MPP, card, prepaid credits, AWS Marketplace and
+// marketplace listings, the all-time and 30-day windows. Operator only: no
+// public surface carries it (publicRevenueBody drops the field). The HTML
+// view expands a split chain with details/summary.
 app.get("/__operator/revenue-by-source.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   return revenueApi.bySourceHandler(req, res);
+});
+app.get("/__operator/revenue-by-source", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  try {
+    res.type("html").send(operatorRevenueSourcesPage(BASE_URL, await revenueBySourceMemo()));
+  } catch { res.status(500).type("text/plain").send("revenue by source unavailable"); }
 });
 // The all-time ledger totals and the MPP sales, shared by /revenue, /api/revenue
 // and the home page count. Each figure is one synchronous pass, so they are
