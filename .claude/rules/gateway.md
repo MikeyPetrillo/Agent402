@@ -326,16 +326,37 @@ Loaded when a gateway, metering, model-catalog or report file is read.
 - **Image links** (`src/tools/llm-images-fast-kit.js`): a tier walks `tierLinks(tier)`: its `chain`, then each
   `rowGated` link whose bounds are in the private table (`media.<id>`; the row is the switch, added after a
   supervised call, and is not a required key); public copy and the wiki name the chain only. Every image call sends `response_format: "b64_json"`. Suite:
-  `scripts/test-images-row-gated-link.js`. Two optional inputs on every image tier (`src/tools/image-output-options.js`,
+  `scripts/test-images-row-gated-link.js`. Three optional inputs on every image tier (`src/tools/image-output-options.js`,
   read with the body, a bad value a 400 before any call): `failover: false` walks only the tier's first link (`imageLinksFor`),
   so its failure is the call's; `format` png or jpeg asks a link with `formatParams` (FLUX.2 Pro) for that body and converts
   any other answer in the image pool after the walk ends (never buying another link for a conversion). A conversion never
   fails the call (a run settled first has paid by then): a busy pool, a wait past `FORMAT_CONVERT_MAX_WAIT_MS` or an
   unreadable picture serves the model's own picture with `formatApplied: false`, its real `media_type` and `formatNote`.
   It leaves out a link whose container the converter cannot read
-  (WebP). Neither changes a default call's upstream body, the size or the price. The 402 listing leaves both out
+  (WebP). `upscale` 2, 3 or 4 resamples the served picture in the image pool (op `upscale`, bicubic, long side capped
+  at `MAX_DIM`; copy says resampling adds pixels, not detail), walks only Jimp-decodable links, and like a conversion
+  never fails the call (`upscale.applied: false` with a note). None changes a default call's upstream body, the drawn
+  size or the price. The 402 listing leaves the three out
   (`listingOmitsInputs`, `withoutListingOmittedInputs` in src/payments.js: no room beside the prompt's bounds); every other
-  surface lists them. No size option: a larger output has no cost row or price. Suite: `scripts/test-images-fast-kit.js`.
+  surface lists them. No size input on a route: the edit routes are large-bodied, and a body-priced route reads unpaid
+  bodies to quote them (the large-body gate's `bodyQuoted`), so a larger drawn size is a route of its own at its own
+  price. Suite: `scripts/test-images-fast-kit.js`.
+- **Pro edit** (`v1-images-edit-pro`, `POST /v1/pro/images/edits`): the edit wire on FLUX 3.1 Image at high quality and
+  its 2K resolution setting (the listing's `resolution`, `quality` and `output_format` parameters; `listed.variant`
+  `high_2k`), one link and no failover so a series keeps one model, its row `media.black-forest-labs/flux-3-1-image`
+  REQUIRED. It joins every list `v1-images-edit` is on (metered, wallet-only, EVM/AVM validity, composite guard,
+  robots gate, input aliases, sales tax, large-body routes and parsers).
+- **Failover price** (`servedLinkPriceUsd`, `servedCharge` in `src/tools/llm-images-fast-kit.js`): a link with
+  `priceAsTier` (the pro tier's FLUX 3 Image Klein, sold on its own at the fast tier's price) serves at that tier's
+  price when it is below the list price, and the margin table holds its bound to that price too. What the buyer pays
+  depends on when the rail fixes the amount. x402 `upto` and prepaid credits settle after the answer: the handler
+  names the lower price with `setActualCharge(answer, usd, req, { credits: true })` (`src/actual-charge.js`), the
+  upto settlement override and the credits final-200 debit (`X-Charged-Usd`, read by `meteredUsdOf`) take it, once.
+  x402 `exact` and the other fixed rails signed the list price before the handler ran, and settle-first settles it
+  before the walk: nothing is lowered and no refund is booked (a refund row per failover would be a new owed class
+  repaid on chain for a few cents); the answer's `charge` field says so and names `failover: false`. The answer carries
+  `charge` only on a lowered-price link (`listPriceUsd`, `servedPriceUsd`, `basis`, `chargedUsd` when lowered, `note`),
+  read from the same rail test the binder applies; a step of another answer (no paying request) names no lower charge.
 - **Live speech list** (`src/speech-live-voices.js`): the upstream's speech model list, read hourly in production
   (`speechListWanted`; `OPENROUTER_SPEECH_MODELS_URL` is a test stub), bounded in bytes, entries and voices. A fresh
   read (under 6 hours old) lets `/v1/audio/speech` and the `/api/tts` backups leave out a link whose model or voice it

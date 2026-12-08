@@ -175,7 +175,7 @@ ok(BROWSER_FETCH_MOBILE_UA.includes("Mobile Safari") && BROWSER_FETCH_MOBILE_UA.
 // ---------------------------------------------------------------------------
 const BLOCKED = "https://robots-blocked.example/page";
 // The model-backed tools whose picture URL is read by src/tools/picture-input.js.
-const PICTURE_GATED = ["v1-images-edit", "image-animate", "image-animate-clip"];
+const PICTURE_GATED = ["v1-images-edit", "v1-images-edit-pro", "image-animate", "image-animate-clip"];
 const OPEN = "https://robots-open.example/page";
 const srv = await bootServer({
   stores: "robots-gate",

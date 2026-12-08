@@ -373,7 +373,39 @@ console.log("model-backed pack derivation checked");
   ok(partial.rows?.length === 1 && partial.steps.some((s) => s.slug === "html-meta" && !s.ok), `room-types control: a failed optional step still answers the rows (${partial.rows?.length} row)`);
   // Only packs that ask for it: every other pack's step definitions carry no required flag by accident.
   const flagged = Object.entries(PACK_STEPS).flatMap(([slug, c]) => (c.steps || []).filter((st) => st.required === true).map((st) => `${slug}/${st.slug}`));
-  ok(JSON.stringify(flagged) === JSON.stringify(["room-types/page-images"]), `the required flag is set where a pack's answer is read from one step (${flagged.join(", ")})`);
+  ok(JSON.stringify(flagged) === JSON.stringify(["room-types/page-images", "character-sheet/v1-images-pro"]), `the required flag is set where a pack's answer is read from one step (${flagged.join(", ")})`);
+}
+
+// ---- character-sheet: the sheet, then the first page drawn from it ----------
+{
+  const { __test: { runPack }, CHARACTER_KEEP } = await import("../src/tools/skill-runner.js");
+  const { ALL_SKILL_PACKS } = await import("../src/skills.js");
+  const packIndex = new Map(ALL_SKILL_PACKS.map((p) => [p.slug, p]));
+  const SHEET = "iVBORw0KGgoSHEET", PAGE = "/9j/PAGE";
+  const seen = {};
+  const inline = {
+    "v1-images-pro": async (i) => { seen.sheet = i; return { servedBy: "black-forest-labs/flux.2-pro", failover: false, data: [{ b64_json: SHEET, media_type: "image/png" }] }; },
+    "v1-images-edit-pro": async (i) => { seen.page = i; return { servedBy: "black-forest-labs/flux-3-1-image", failover: false, data: [{ b64_json: PAGE, media_type: "image/jpeg" }] }; },
+  };
+  const args = { character: "A small red fox with a blue scarf", style: "soft watercolor", scene: "The fox reads under an oak tree" };
+  const out = await runPack("character-sheet", args, { packIndex, catalog: {}, inlineHandlers: inline });
+  ok(seen.sheet?.failover === false && seen.sheet.format === "png" && /^Character reference sheet: A small red fox with a blue scarf\. Style: soft watercolor\./.test(seen.sheet.prompt) && /front view, side view, back view and three-quarter view/.test(seen.sheet.prompt), `the sheet is drawn on the pro tier's first model only, as a PNG, from the character and style (${seen.sheet?.prompt?.slice(0, 90)})`);
+  ok(Array.isArray(seen.page?.image) && seen.page.image.length === 1 && seen.page.image[0] === `data:image/png;base64,${SHEET}` && seen.page.prompt.startsWith("The fox reads under an oak tree. ") && seen.page.prompt.includes(CHARACTER_KEEP), "the first page is drawn on the pro edit with the sheet as its reference and the scene as its prompt");
+  ok(out.reference?.field === "steps[0].result.data[0].b64_json" && out.reference.mediaType === "image/png" && out.steps[0].result.data[0].b64_json === SHEET, "reference names where the sheet is in this answer, and it is there");
+  ok(out.nextPage?.route === "POST /v1/pro/images/edits" && out.nextPage.body.image[0] === "data:image/png;base64,<reference>" && out.nextPage.body.prompt.includes(CHARACTER_KEEP) && out.nextPage.body.prompt.includes("Style: soft watercolor.") && !JSON.stringify(out.nextPage).includes(SHEET), "nextPage is the next page's request, with the sheet named, not copied");
+  ok(out.summary === "2/2 steps succeeded", `both steps served (${out.summary})`);
+  seen.page = undefined;
+  let e = null;
+  try { await runPack("character-sheet", args, { packIndex, catalog: {}, inlineHandlers: { ...inline, "v1-images-pro": async () => { throw Object.assign(new Error("Upstream error"), { statusCode: 502 }); } } }); } catch (x) { e = x; }
+  ok(e?.statusCode === 502 && /v1-images-pro step/.test(e.message) && seen.page === undefined, `no sheet: the pack is refused (uncharged) and the page is never bought (${e?.statusCode})`);
+  const partial = await runPack("character-sheet", args, { packIndex, catalog: {}, inlineHandlers: { ...inline, "v1-images-edit-pro": async () => { throw Object.assign(new Error("Upstream error"), { statusCode: 502 }); } } });
+  ok(partial.summary === "1/2 steps succeeded" && partial.reference?.field && partial.steps[1].ok === false, "control: a failed page leaves the sheet delivered, the page step named as failed");
+  for (const [bad, frag] of [[{ ...args, character: "" }, '"character" is required'], [{ ...args, scene: "x".repeat(1501) }, '"scene" is 1501 characters'], [{ ...args, style: "y".repeat(501) }, '"style" is 501 characters']]) {
+    let r = null;
+    seen.sheet = undefined;
+    try { await runPack("character-sheet", bad, { packIndex, catalog: {}, inlineHandlers: inline }); } catch (x) { r = x; }
+    ok(r?.statusCode === 400 && r.message.includes(frag) && seen.sheet === undefined, `a bad argument is the caller's 400 before any picture is bought (${frag}: ${r?.statusCode})`);
+  }
 }
 
 console.log("finance scenario bounds checked");

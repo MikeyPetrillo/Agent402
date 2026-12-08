@@ -180,7 +180,7 @@ export const EXPENSIVE_COMPOSITE_SLUGS = new Set([
   // settlement, so an unsettled repeat is free to the caller and real to us.
   // Being in this set also marks them longRunning (EVM exact only) - a 40-240 s
   // run outlives an SVM blockhash, the AVM default window and a Tempo credential.
-  "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip",
+  "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro", "v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip",
 ]);
 
 /** Slugs that are long-running for a reason OTHER than composite spend.

@@ -1916,6 +1916,23 @@ export const PACK_STEPS = {
     ],
   },
 
+  // Character sheet: one reference sheet on the pro text-to-image tier's first
+  // model only (no failover mid-series), then the first page drawn from it on
+  // the pro edit tier. The sheet is required: the page is drawn from it and it
+  // is what the buyer reuses, so without it the pack is refused (uncharged) and
+  // the page is never bought. The page is a step like any other (partial
+  // success). `finish` names where the sheet is and the request for the next page.
+  "character-sheet": {
+    mode: "chain",
+    steps: [
+      // Every argument is checked here, before the first picture is bought:
+      // a bad scene is the caller's 400 with nothing drawn.
+      { slug: "v1-images-pro", required: true, mapInput: (a) => { characterPagePrompt(a, a.scene); return { prompt: characterSheetPrompt(a), failover: false, format: "png" }; } },
+      { slug: "v1-images-edit-pro", mapInput: (a, p) => ({ prompt: characterPagePrompt(a, a.scene), image: [sheetDataUrl(p)] }) },
+    ],
+    finish: characterSheetAnswer,
+  },
+
   // "Can I reach this counterparty this week?" — chain mode so the holiday
   // and timezone steps key off the country code / primary timezone resolved
   // by country-info.
@@ -1945,6 +1962,49 @@ export const PACK_STEPS = {
   // End of PACK_STEPS.
   // ──────────────────────────────────────────────────────────────────────
 };
+
+// character-sheet: the prompts and the answer's reuse fields.
+const CHARACTER_MAX_CHARS = 1_500;
+const STYLE_MAX_CHARS = 500;
+const SCENE_MAX_CHARS = 1_500;
+function packText(v, name, max, { required = true } = {}) {
+  const s = typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim();
+  if (!s && required) throw Object.assign(new Error(`"${name}" is required`), { statusCode: 400 });
+  if (s.length > max) throw Object.assign(new Error(`"${name}" is ${s.length} characters; at most ${max}`), { statusCode: 400 });
+  return s;
+}
+const styleClause = (a) => { const s = packText(a.style, "style", STYLE_MAX_CHARS, { required: false }); return s ? ` Style: ${s}.` : ""; };
+export function characterSheetPrompt(a) {
+  const who = packText(a.character, "character", CHARACTER_MAX_CHARS);
+  return `Character reference sheet: ${who}.${styleClause(a)} The same character drawn four times side by side on a plain white background: front view, side view, back view and three-quarter view, full body, with the same proportions, colors and clothes in every view, and a small row of facial expressions below. No text, labels or captions.`;
+}
+export const CHARACTER_KEEP = "Keep the character exactly as shown in the reference sheet: the same face, proportions, colors and clothes.";
+export function characterPagePrompt(a, scene) {
+  const what = packText(scene, "scene", SCENE_MAX_CHARS);
+  return `${what}. ${CHARACTER_KEEP}${styleClause(a)}`;
+}
+function sheetDataUrl(prior) {
+  const pic = prior?.["v1-images-pro"]?.data?.[0];
+  if (!pic || typeof pic.b64_json !== "string" || !pic.b64_json) throw Object.assign(new Error("the reference sheet was not drawn"), { statusCode: 424 });
+  const type = typeof pic.media_type === "string" && /^image\/(png|jpeg)$/.test(pic.media_type) ? pic.media_type : "image/png";
+  return `data:${type};base64,${pic.b64_json}`;
+}
+/** The fields an agent reuses: where the sheet is in this answer, and the
+ *  request that draws the next page from it (the sheet is not copied here:
+ *  it is already in the first step's answer). */
+export function characterSheetAnswer(args, prior) {
+  const type = prior?.["v1-images-pro"]?.data?.[0]?.media_type || "image/png";
+  const style = (() => { try { return styleClause(args); } catch { return ""; } })();
+  return {
+    reference: { step: "v1-images-pro", field: "steps[0].result.data[0].b64_json", mediaType: type,
+      use: "Send this picture as a data: URL in the image field of every later page's request, first in the list; later pages may follow it as extra references (up to four in all)." },
+    nextPage: {
+      route: "POST /v1/pro/images/edits",
+      body: { prompt: `<the next scene>. ${CHARACTER_KEEP}${style}`, image: [`data:${type};base64,<reference>`] },
+      note: "Replace <the next scene> with the page's scene and <reference> with the reference field's base64. Add upscale 2 or 3 for a larger picture (resampled, no new detail).",
+    },
+  };
+}
 
 // Pull the first URL out of a comma/newline-separated list for the
 // content-extraction pack's single-URL chain.

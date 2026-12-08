@@ -4552,7 +4552,7 @@ const MCP_LARGE_BODY_RESERVE_FACTOR = 4;
 const isMcpBodyPath = (path) => { const p = String(path || "").toLowerCase().replace(/(?<!\/)\/+$/, ""); return p === "/mcp" || p.startsWith("/mcp/"); };
 const LARGE_BODY_ROUTES = [
   ["/v1/audio/transcriptions", 26 * MB], ["/v1/pro/audio/transcriptions", 26 * MB],
-  ["/api/html-frames", 12 * MB], ["/v1/images/edits", 34 * MB], ["/api/image-animate", 9 * MB], ["/api/image-animate-clip", 9 * MB],
+  ["/api/html-frames", 12 * MB], ["/v1/images/edits", 34 * MB], ["/v1/pro/images/edits", 34 * MB], ["/api/image-animate", 9 * MB], ["/api/image-animate-clip", 9 * MB],
   // onchain-sql takes SQL to 60,000 characters (SQL_MAX_CHARS), which JSON
   // escaping can double on the wire past the global 100 KB parser.
   ["/api/onchain-sql", 256 * 1024],
@@ -4641,8 +4641,8 @@ app.use(["/api/xlsx-create", "/api/docx-create", "/api/pptx-create"], unlessBody
 app.use("/api/name-records", unlessBodyUnread(express.json({ limit: "6mb", inflate: false })));
 // Image edit: up to four reference images as base64 in JSON, or one as a
 // multipart file (OpenAI's images.edit() wire). The handler checks each image.
-app.use("/v1/images/edits", unlessBodyUnread(express.json({ limit: "34mb", inflate: false })));
-app.use("/v1/images/edits", unlessBodyUnread(express.raw({ type: "multipart/form-data", limit: "7mb", inflate: false })));
+app.use(["/v1/images/edits", "/v1/pro/images/edits"], unlessBodyUnread(express.json({ limit: "34mb", inflate: false })));
+app.use(["/v1/images/edits", "/v1/pro/images/edits"], unlessBodyUnread(express.raw({ type: "multipart/form-data", limit: "7mb", inflate: false })));
 // Image to video: one picture up to 6 MB as base64 in JSON (about 8 MB on the
 // wire); the handler checks its size and header again.
 app.use("/api/image-animate", unlessBodyUnread(express.json({ limit: "9mb", inflate: false })));

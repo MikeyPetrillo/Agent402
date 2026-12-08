@@ -55,7 +55,7 @@
     "src/seo.js": "2026-12-07",
     "src/server.js": "2026-12-07",
     "src/skill-md.js": "2026-12-07",
-    "src/skill-page-copy.js": "2026-12-05",
+    "src/skill-page-copy.js": "2026-12-07",
     "src/skills.js": "2026-12-07",
     "src/speech-page.js": "2026-12-03",
     "src/stable-error-code.js": "2026-11-20",
@@ -162,7 +162,7 @@
     "src/tools/image-heif.js": "2026-11-29",
     "src/tools/image-input-tokens.js": "2026-12-03",
     "src/tools/image-kit.js": "2026-12-04",
-    "src/tools/image-ops.js": "2026-12-04",
+    "src/tools/image-ops.js": "2026-12-07",
     "src/tools/image-output-options.js": "2026-12-07",
     "src/tools/image-pool.js": "2026-11-26",
     "src/tools/image-size.js": "2026-11-23",
@@ -236,7 +236,7 @@
     "src/tools/render-static.js": "2026-11-23",
     "src/tools/render.js": "2026-12-04",
     "src/tools/research-deep-kit.js": "2026-12-05",
-    "src/tools/robots-gate.js": "2026-12-05",
+    "src/tools/robots-gate.js": "2026-12-07",
     "src/tools/room-rows.js": "2026-12-05",
     "src/tools/route-execute.js": "2026-12-04",
     "src/tools/safe-regex.js": "2026-10-21",
@@ -440,7 +440,7 @@
     },
     "/guides/content-pipeline": {
       "published": "2026-11-07",
-      "modified": "2026-12-02"
+      "modified": "2026-12-07"
     },
     "/guides/create-agent-wallet": {
       "published": "2026-07-03",
@@ -629,6 +629,10 @@
     "/skills/brand-protection": {
       "published": "2026-07-04",
       "modified": "2026-11-23"
+    },
+    "/skills/character-sheet": {
+      "published": "2026-12-07",
+      "modified": "2026-12-07"
     },
     "/skills/cheapest-rail": {
       "published": "2026-07-03",
@@ -1484,7 +1488,6 @@
     "v1-images": "src/tools/llm-gateway-kit.js",
     "v1-images-edit": "src/tools/llm-images-fast-kit.js",
     "v1-images-fast": "src/tools/llm-images-fast-kit.js",
-    "v1-images-pro": "src/tools/llm-images-fast-kit.js",
     "v1-rerank": "src/tools/llm-gateway-kit.js",
     "v1-videos": "src/tools/llm-images-fast-kit.js",
     "v1-videos-clip": "src/tools/llm-images-fast-kit.js",
@@ -1546,6 +1549,7 @@
     "api-investigation": "src/skills.js",
     "article-digest": "src/skills.js",
     "brand-protection": "src/skills.js",
+    "character-sheet": "src/skills.js",
     "cheapest-rail": "src/skills.js",
     "company-dossier": "src/skills.js",
     "competitor-scan": "src/skills.js",

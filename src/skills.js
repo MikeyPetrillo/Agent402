@@ -104,6 +104,7 @@ export const PACK_PRICE_TABLE = {
   "entity-enrich": 0.01, // 6 tools, parts $0.011
   "feed-watch": 0.005, // 4 tools, parts $0.005
   "subtitle-pipeline": 0.028, // 3 tools, parts $0.031
+  "character-sheet": 0.099, // 2 tools, parts $0.11
   "locale-brief": 0.004, // 4 tools, parts $0.004
   "jwt-toolkit": 0.003, // 3 tools, parts $0.003
   "text-analyze": 0.004, // 3 tools, parts $0.004
@@ -2417,6 +2418,32 @@ const SKILL_PACKS_ALL = [
     ],
     claudePrompt:
       "Turn the audio at https://agent402.tools/fixtures/sample-speech.wav into subtitles using Agent402's subtitle-pipeline skill pack. (1) Transcribe the audio, (2) convert the transcript to vtt subtitles, (3) get the text statistics. Return the subtitle file content, the detected language and duration, and the word count.",
+  },
+  {
+    slug: "character-sheet",
+    title: "Character sheet",
+    tagline:
+      "A character reference sheet for a picture book or any illustrated series, and its first page drawn from it (both model-backed): the sheet and the page in one call, with the next page's request ready to send.",
+    useCase:
+      "An agent illustrating a book, a comic or a set of product scenes needs the same character on every page. It makes one reference sheet, then sends that sheet as the reference picture with every later page, so each page is drawn from the same picture of the character.",
+    searchTags: ["picture-book", "illustration", "character", "consistency", "series"],
+    promptArgs: [
+      { name: "character", description: "Who to draw: looks, clothes, colors, age, anything that must stay the same on every page (up to 1,500 characters)", required: true, substitute: "A small red fox with a blue scarf and round glasses, curious and kind" },
+      { name: "style", description: "Optional: the art style every page shares (up to 500 characters)", required: false, substitute: "soft watercolor children's book illustration" },
+      { name: "scene", description: "The first page's scene, with the character in it (up to 1,500 characters)", required: true, substitute: "The fox reads a book under an oak tree on a sunny afternoon" },
+    ],
+    toolSlugs: ["v1-images-pro", "v1-images-edit-pro"],
+    answerExample: {
+      reference: { step: "v1-images-pro", field: "steps[0].result.data[0].b64_json", mediaType: "image/png" },
+      nextPage: { route: "POST /v1/pro/images/edits", body: { prompt: "<the next scene>. Keep the character exactly as shown in the reference sheet: the same face, proportions, colors and clothes.", image: ["data:image/png;base64,<reference>"] } },
+    },
+    workflow: [
+      "Draw the reference sheet with v1-images-pro on its first model only (failover false), as a PNG: the character from the front, the side, the back and three-quarters, with a row of expressions, on a plain background.",
+      "Draw the first page with v1-images-edit-pro, sending the sheet as the reference picture and the scene as the prompt.",
+      "For every later page, send the same sheet (the reference field names where it is) with the next scene to v1-images-edit-pro; nextPage holds that request with the prompt to fill in.",
+    ],
+    claudePrompt:
+      "Start a picture book about a small red fox with a blue scarf and round glasses using Agent402's character-sheet skill pack, in a soft watercolor children's book style. (1) Make the character reference sheet, (2) draw the first page: the fox reads a book under an oak tree. Keep the sheet, and draw each later page with v1-images-edit-pro, sending the sheet as the reference picture with that page's scene.",
   },
   {
     slug: "locale-brief",
