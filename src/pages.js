@@ -85,7 +85,7 @@ export const CATEGORIES = {
   identifiers: { label: "Generators & IDs", blurb: "UUIDs, ULIDs, passwords, secure randomness, QR codes." },
   time: { label: "Time & scheduling", blurb: "Timezone-aware clocks, epoch conversion, cron parsing, durations." },
   validation: { label: "Validation & parsing", blurb: "Emails (with MX), URLs, IPs, user agents, colors, semver, IBAN, card numbers." },
-  llm: { label: "LLM gateway", blurb: "OpenAI-compatible pay-per-call inference over x402 - flat quality tiers and a metered tier, plus embeddings and image generation, model-optional auto-routing, streaming, and a default-on prompt cache. See /v1 in the OpenAPI spec for the full wire format." },
+  llm: { label: "LLM gateway", blurb: "An OpenAI-compatible API you pay per call, no account. Model-backed: third-party models answer, on flat quality tiers and a metered tier, plus embeddings and image generation, model-optional auto-routing, streaming, and a default-on prompt cache. See /v1 in the OpenAPI spec for the full wire format." },
   // Every category the catalog actually uses must have an entry here. This map
   // is the source for the /tools category pages, the /api/pricing categories
   // map, /.well-known/x402 capabilities, and llms.txt - so a category missing
