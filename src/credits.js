@@ -1320,7 +1320,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (paymentIntent) {
       try {
         const pi = await stripe.paymentIntents.retrieve(paymentIntent, { expand: ["latest_charge"] });
-        if (!pi?.latest_charge) throw new Error("no charge on the payment");
+        if (!pi?.latest_charge) throw new Error("the payment shows no completed charge yet");
         const details = pi.latest_charge.payment_method_details;
         screen = { wallet: walletOfCharge(details), crypto: details?.crypto || null, cents: Math.max(0, Number(pi.latest_charge.amount) || 0) };
       } catch (e) { screen = { unread: true }; }
