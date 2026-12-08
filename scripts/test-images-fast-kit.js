@@ -557,6 +557,12 @@ process.env.OPENROUTER_API_KEY = "test-key";
     const u2b = Buffer.from(u2.data[0].b64_json, "base64"), u2d = declaredDimensions(u2b);
     ok(u2.upscale?.applied === true && u2.upscale.width === 2048 && u2.upscale.height === 2048 && u2d?.width === 2048 && u2d?.height === 2048 && sniffFormat(u2b) === "jpeg" && u2.data[0].media_type === "image/jpeg" && /bicubic resampling/.test(u2.upscale.method) && calls.length === 1, `upscale 2: a 2048x2048 JPEG, said in the answer, one upstream call (${JSON.stringify(u2.upscale)})`);
     ok(u2.reencoded === true, "an upscaled picture says reencoded true");
+    {
+      const { readFileSync: rf } = await import("node:fs");
+      const md = rf(new URL("../CHANGELOG.md", import.meta.url), "utf8");
+      const line = rf(new URL("../src/changelog.js", import.meta.url), "utf8").split("\n").find((l) => /take `upscale` 2, 3 or 4/.test(l)) || "";
+      ok(/`reencoded: true`/.test(line) && /`reencoded: true`/.test(md.replace(/\n\s+/g, " ")), "the changelog's upscale item names the reencoded field the answer carries");
+    }
     calls = []; perModel = { [PRO]: () => ({ status: 503, json: {} }), [KLEIN3]: reply(realJpeg, "image/jpeg") };
     const u4 = await bySlug("v1-images-pro").handler({ prompt: "page 2", upscale: 4, format: "png" });
     const u4b = Buffer.from(u4.data[0].b64_json, "base64"), u4d = declaredDimensions(u4b);

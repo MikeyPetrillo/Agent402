@@ -44,7 +44,9 @@ Gateway:
 - `v1-images`, `v1-images-fast`, `v1-images-pro`, `v1-images-edit` and
   `v1-images-edit-pro` take `upscale` 2, 3 or 4, which resamples the picture on
   our side, up to 4096 pixels on the long side, at the same price; it adds
-  pixels, not detail.
+  pixels, not detail. A picture converted to a `format` or upscaled on our side
+  is a new file: the answer says `reencoded: true`, and the file carries our
+  AI-generated mark but not content credentials the model embedded.
 - `v1-images-edit-pro` (`POST /v1/pro/images/edits`, model-backed) edits from
   up to four reference images at a higher fidelity and a 2K setting, on one
   model with no failover.
