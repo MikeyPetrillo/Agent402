@@ -2443,7 +2443,7 @@ const SKILL_PACKS_ALL = [
       "For every later page, send the same sheet (the reference field names where it is) with the next scene to v1-images-edit-pro; nextPage holds that request with the prompt to fill in.",
     ],
     claudePrompt:
-      "Start a picture book about a small red fox with a blue scarf and round glasses using Agent402's character-sheet skill pack, in a soft watercolor children's book style. (1) Make the character reference sheet, (2) draw the first page: the fox reads a book under an oak tree. Keep the sheet, and draw each later page with v1-images-edit-pro, sending the sheet as the reference picture with that page's scene.",
+      "Start a picture book using Agent402's character-sheet skill pack. The character: A small red fox with a blue scarf and round glasses, curious and kind. The style: soft watercolor children's book illustration. (1) Make the character reference sheet, (2) draw the first page: The fox reads a book under an oak tree on a sunny afternoon. Keep the sheet, and draw each later page with v1-images-edit-pro, sending the sheet as the reference picture with that page's scene.",
   },
   {
     slug: "locale-brief",
