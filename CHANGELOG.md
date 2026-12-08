@@ -33,8 +33,8 @@ Tools:
   field, strongest match first, and names every mapped cell that would fail
   the import. Pure CPU.
 - `weather-current` keeps a reading for at most 60 seconds, counted from when
-  its data was read, so current conditions are never much more than a minute
-  old; the other weather tools keep their own times.
+  its data was read, so a reading is served at most about a minute after it was
+  read; the other weather tools keep their own times.
 
 Gateway:
 - The image routes take `failover: false`, to serve only the tier's first
@@ -84,8 +84,8 @@ Packages:
   or `AGENT402_INPUT_DIRS`) and sends it inline, refused before any payment
   when the file or the request body would pass its limit; its output schemas
   carry the `seller` field, and its description opens with the new lead.
-- agent402-client and agent402-tollbooth 0.14.2 say a failed call paid before
-  it ran is owed and refunded.
+- agent402-client 0.14.2 says a failed call paid before it ran is owed and
+  refunded; agent402-tollbooth 0.14.2 carries the new lead in its README.
 
 Operations:
 - Scheduled checks that install packages hold no token with write access; a
