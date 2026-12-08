@@ -37,11 +37,12 @@ Gateway:
   `formatNote`.
 - `v1-images-edit` publishes `images` as an accepted name for `image`; when
   both are sent, `image` is read and `images` is named in `ignoredParams`.
-- When the `v1-images-pro` failover model draws the picture, an x402 `upto`
-  payment or prepaid credits are charged the fast tier's price, and the
-  answer's `charge` field says what was charged; an x402 `exact` payment,
-  signed before the model is chosen, pays the list price.
-- Every image route takes `upscale` 2, 3 or 4, which resamples the picture on
+- When the `v1-images-pro` failover model draws the picture, prepaid credits
+  are charged the fast tier's price, and the answer's `charge` field says what
+  was charged; an x402 payment (`exact`, signed before the model is chosen)
+  pays the list price.
+- `v1-images`, `v1-images-fast`, `v1-images-pro`, `v1-images-edit` and
+  `v1-images-edit-pro` take `upscale` 2, 3 or 4, which resamples the picture on
   our side, up to 4096 pixels on the long side, at the same price; it adds
   pixels, not detail.
 - `v1-images-edit-pro` (`POST /v1/pro/images/edits`, model-backed) edits from
@@ -52,6 +53,9 @@ Skill packs:
 - `character-sheet` draws a character reference sheet, then the first page
   from it, and returns the request for each later page; a sheet that fails
   charges nothing.
+- A pack carries the payment guards of the tools it runs, so
+  `character-sheet` is paid with x402 `exact` on EVM chains, like its two
+  image steps, and a hand-built Algorand payment must cover both pictures.
 
 Surfaces:
 - `/api/find`, `/.well-known/search` and the hosted connector's
@@ -99,8 +103,9 @@ Packages:
   is called with no address, saves media to the Downloads folder where the
   system keeps it and says in `payment.info` which folder is in use and why,
   and adds `npx agent402-mcp upgrade`, which moves the Claude config entry to
-  the running version; `init` sets up the Claude desktop app without the
-  `claude` command.
+  the running version; `init` sets up Claude Code (including in the desktop
+  app) without the `claude` command, in Claude Code's own `~/.claude.json`
+  when that file exists.
 - agent402-client 0.14.2 says a failed call paid before it ran is owed and
   refunded; agent402-tollbooth 0.14.2 carries the new lead in its README.
 
@@ -142,8 +147,7 @@ Tools:
 - `time-convert` lists `value` as optional, since a call without one is read
   as now; the other names it accepts for `value` still fill it.
 - A skill pack run as a chain stops at its first failed required step and runs
-  none of the steps after it; `skill-room-types` is the one pack with a
-  required step.
+  none of the steps after it; `skill-room-types` has a required step.
 - `decide-execute` runs a paid request within the price read when it was
   paid; a run whose price could not be read then answers 503, uncharged, with
   Retry-After.

@@ -190,33 +190,42 @@ process.env.OPENROUTER_API_KEY = "test-key";
 }
 
 // The pro tier's failover is charged its own model's price where the rail
-// settles after the answer (x402 upto, prepaid credits); a fixed amount
-// signed before the handler (x402 exact) is unchanged and the answer says so.
+// settles after the answer (prepaid credits); a fixed amount signed before the
+// handler (x402 exact) is unchanged and the answer says so. x402 upto is never
+// offered on the route: it is long-running, and the real 402 (acceptsForItem)
+// keeps upto only on a route that charges its actual spend.
 {
   const { applyActualCharge } = await import("../src/actual-charge.js");
   const { servedLinkPriceUsd } = await import("../src/tools/llm-images-fast-kit.js");
+  const { acceptsForItem } = await import("../src/payments.js");
+  const { isLongRunningSlug } = await import("../src/composite-spend-guard.js");
   const PRO = IMAGE_TIERS["v1-images-pro"], FAST_PRICE = IMAGE_TIERS["v1-images-fast"].price;
   ok(servedLinkPriceUsd(PRO, linkOf("v1-images-pro", KLEIN3)) === FAST_PRICE && FAST_PRICE < PRO.price, "the pro tier's failover serves at the fast tier's price, below the pro list price");
   ok(servedLinkPriceUsd(PRO, PRO.chain[0]) === null && Object.entries(IMAGE_TIERS).filter(([k]) => k !== "v1-images-pro").every(([, t]) => tierLinks(t).every((l) => servedLinkPriceUsd(t, l) === null)), "control: every other link serves at its tier's list price");
   ok(table.some((r) => r.model === KLEIN3 && r.price === FAST_PRICE && r.tier.startsWith("v1-images-pro")), "the margin table holds the failover's bound to the price it serves at");
+  // The route's own 402, with upto live on Base, as server.js serves the definition.
+  const rails402 = { evmCaip2: ["eip155:8453"], svmCaip2: [], stellarCaip2: [], avmCaip2: [], uptoCaip2: ["eip155:8453"], walletAddress: "0x" + "ab".repeat(20), solanaWallet: "", stellarWallet: "", algorandWallet: "" };
+  const servedDef = (d) => ({ ...d, ...(isLongRunningSlug(d.slug) ? { longRunning: true } : {}) });
+  const proAccepts = acceptsForItem(servedDef(bySlug("v1-images-pro")), rails402);
+  ok(proAccepts.length > 0 && proAccepts.every((a) => a.scheme === "exact") && !proAccepts.some((a) => a.scheme === "upto"), `v1-images-pro's 402 offers x402 exact only, never upto (${proAccepts.map((a) => `${a.scheme}@${a.network}`).join(", ")})`);
+  const control = servedDef({ ...bySlug("v1-images-pro"), slug: "plain-fixed-route" });
+  ok(!control.longRunning && acceptsForItem(control, rails402).some((a) => a.scheme === "upto"), "control: the same definition on a route that is not long-running is offered upto on the same rails");
+  const proDescription = bySlug("v1-images-pro").description;
+  ok(!/\bupto\b/.test(proDescription) && /prepaid credits pay/.test(proDescription), "the route's description promises the lower price to prepaid credits only, never to x402 upto");
   const paid = (scheme) => ({ headers: scheme ? { "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme }, payload: {} })).toString("base64") } : {}, get(n) { return this.headers[String(n).toLowerCase()]; }, header(n) { return this.get(n); } });
   const settle = (r, out) => { const set = [], h = {}; applyActualCharge({ result: out, req: r, res: { setHeader: (k, v) => { h[k] = v; } }, setOverrides: (_res, o) => set.push(o.amount) }); return { set, h }; };
   const down = { "black-forest-labs/flux.2-pro": () => ({ status: 502, json: {} }) };
   const call = async (r, body = { prompt: "a desk" }) => { let out; await runAsRouteCall(async () => { out = await bySlug("v1-images-pro").handler(body, r); return out; }); return out; };
   calls = []; perModel = down;
-  const upto = paid("upto"), outU = await call(upto), u = settle(upto, outU);
-  ok(outU.servedBy === KLEIN3 && outU.failover === true && outU.charge?.basis === "served-model-price" && outU.charge.chargedUsd === FAST_PRICE && outU.charge.listPriceUsd === PRO.price, `upto: the answer says the failover's price was charged (${JSON.stringify(outU.charge)})`);
-  ok(u.set.join() === `$${FAST_PRICE.toFixed(6)}` && u.h["X-Charged-Usd"] === FAST_PRICE.toFixed(6), `upto: the settlement names the failover's price (${u.set}, ${JSON.stringify(u.h)})`);
-  ok(!JSON.stringify(outU).includes("__actualCharge"), "the charge figure never serializes into the answer");
-  calls = []; perModel = down;
   const credits = Object.assign(paid(null), { creditsSettled: true, creditsPriceUsd: PRO.price }), outC = await call(credits), c = settle(credits, outC);
   ok(outC.charge?.basis === "served-model-price" && outC.charge.chargedUsd === FAST_PRICE && /prepaid credits call is charged/.test(outC.charge.note), "credits: the answer says the failover's price was charged");
+  ok(!JSON.stringify(outC).includes("__actualCharge"), "the charge figure never serializes into the answer");
   ok(c.h["X-Charged-Usd"] === FAST_PRICE.toFixed(6) && c.set.length === 0, `credits: the debit reads the failover's price, and no x402 override is set (${JSON.stringify(c.h)}, ${c.set})`);
   const { meteredUsdOf } = await import("../src/gateway-meter.js");
   ok(meteredUsdOf(credits, { getHeader: (k) => c.h[k] }) === FAST_PRICE, "credits: the gate's final-200 debit amount (meteredUsdOf) is the failover's price, once");
   calls = []; perModel = down;
   const exact = paid("exact"), outX = await call(exact), x = settle(exact, outX);
-  ok(outX.charge?.basis === "list-price" && outX.charge.chargedUsd === undefined && outX.charge.servedPriceUsd === FAST_PRICE && /signed before the model is chosen/.test(outX.charge.note) && /failover:false/.test(outX.charge.note), `exact: the answer says the signed list price stands and how to avoid the failover (${outX.charge?.note})`);
+  ok(outX.charge?.basis === "list-price" && outX.charge.chargedUsd === undefined && outX.charge.servedPriceUsd === FAST_PRICE && /signed before the model is chosen/.test(outX.charge.note) && /failover:false/.test(outX.charge.note) && !/\bupto\b/.test(outX.charge.note), `exact: the answer says the signed list price stands and how to avoid the failover (${outX.charge?.note})`);
   ok(x.set.length === 0 && !x.h["X-Charged-Usd"], "exact: the signed amount is not changed (no override, no debit figure)");
   calls = []; perModel = { "black-forest-labs/flux.2-pro": () => ({ status: 200, json: { data: [{ b64_json: JPEG_B64, media_type: "image/jpeg" }], usage: { cost: PB.worstCaseUsd } } }) };
   const credits2 = Object.assign(paid(null), { creditsSettled: true, creditsPriceUsd: PRO.price }), outP = await call(credits2), p = settle(credits2, outP);

@@ -349,9 +349,10 @@ Loaded when a gateway, metering, model-catalog or report file is read.
 - **Failover price** (`servedLinkPriceUsd`, `servedCharge` in `src/tools/llm-images-fast-kit.js`): a link with
   `priceAsTier` (the pro tier's FLUX 3 Image Klein, sold on its own at the fast tier's price) serves at that tier's
   price when it is below the list price, and the margin table holds its bound to that price too. What the buyer pays
-  depends on when the rail fixes the amount. x402 `upto` and prepaid credits settle after the answer: the handler
-  names the lower price with `setActualCharge(answer, usd, req, { credits: true })` (`src/actual-charge.js`), the
-  upto settlement override and the credits final-200 debit (`X-Charged-Usd`, read by `meteredUsdOf`) take it, once.
+  depends on when the rail fixes the amount. Prepaid credits settle after the answer: the handler names the lower
+  price with `setActualCharge(answer, usd, req, { credits: true })` (`src/actual-charge.js`) and the credits
+  final-200 debit (`X-Charged-Usd`, read by `meteredUsdOf`) takes it, once. x402 `upto` is never offered here: the
+  image tiers are long-running, and `acceptsForItem` keeps upto only on a route that `chargesActualSpend`.
   x402 `exact` and the other fixed rails signed the list price before the handler ran, and settle-first settles it
   before the walk: nothing is lowered and no refund is booked (a refund row per failover would be a new owed class
   repaid on chain for a few cents); the answer's `charge` field says so and names `failover: false`. The answer carries
