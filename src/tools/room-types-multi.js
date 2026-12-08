@@ -270,6 +270,9 @@ export function roomTypesBatchDef({ perPageUsd, packDef, runOne }) {
     category: "web",
     price: label(perPageUsd),
     modelBacked: true,
+    // An expensive composite (src/composite-spend-guard.js): long-running,
+    // EVM only; said here too, so the definition is whole before the catalog reads it.
+    longRunning: true,
     upstreamHosts: ["openrouter.ai"],
     quote: (body) => usd(pagesQuoted(body)),
     quoteBasis: (body) => ({ pages: pagesQuoted(body) }),
