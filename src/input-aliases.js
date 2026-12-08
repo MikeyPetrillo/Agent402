@@ -210,6 +210,15 @@ export const SHAPE_ALIASES = [
     slugs: SINGLE_URL_TOOLS,
     arrayOfOne: { url: ["urls"] },
   },
+  {
+    // The edit route's reference pictures: OpenAI's wire names them `image`
+    // (one, or a list) and its handler reads `images` the same way
+    // (src/tools/llm-images-fast-kit.js editReferences). Published as an
+    // accepted name for `image`, so a client that checks required fields, or
+    // reads a local file into an image field, treats `images` as that field.
+    slugs: ["v1-images-edit"],
+    fill: { image: ["images"] },
+  },
 ];
 
 // Recognised fields with no equivalent on these tools: accepted, not applied,
@@ -326,6 +335,7 @@ export function requiredFieldAliasesOf(def) {
     for (const entry of SHAPE_ALIASES) {
       if (!entry.slugs.includes(def?.slug)) continue;
       for (const alt of entry.arrayOfOne?.[name] || []) if (!declared.has(alt)) alts.add(alt);
+      for (const alt of entry.fill?.[name] || []) if (!declared.has(alt)) alts.add(alt);
     }
     if (alts.size) out[name] = [...alts];
   }

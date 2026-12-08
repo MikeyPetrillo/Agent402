@@ -770,6 +770,7 @@ for (const [label, opts] of [["a non-transient poll status", { pollHttp: [401] }
   ok(v({ prompt: "green", image: `data:image/png;base64,${JPG.toString("base64")}` }).refs[0].startsWith("data:image/jpeg;base64,"), "a declared type is never trusted: JPEG bytes labeled PNG go up as JPEG");
   ok(v({ prompt: "green", image: [{ image_url: { url: `data:image/png;base64,${PNG.toString("base64")}` } }, JPG.toString("base64")] }).refs.length === 2, "image as an array of strings or {image_url} objects");
   ok(v({ prompt: "green", images: [PNG.toString("base64")] }).refs.length === 1, "\"images\" is read too");
+  ok(v({ prompt: "green", image: JPG.toString("base64"), images: [PNG.toString("base64"), PNG.toString("base64")] }).refs.length === 1, "\"image\" wins when both are sent (\"images\" is then named in ignoredParams, src/input-aliases.js)");
   ok(v(edit.discovery.input).refs[0].startsWith("data:image/png;base64,"), "the published example carries a real image the route accepts");
   await throws(() => v({ prompt: "green" }), '"image" is required', "no reference -> 400");
   await throws(() => v({ prompt: "green", image: Array(IMAGE_EDIT_MAX_REFS + 1).fill(PNG.toString("base64")) }), `At most ${IMAGE_EDIT_MAX_REFS}`, "too many references -> 400");

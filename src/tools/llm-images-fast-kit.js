@@ -508,11 +508,13 @@ function decodeReference(v, label) {
   return referenceDataUrl(Buffer.from(b64, b64.includes("-") || b64.includes("_") ? "base64url" : "base64"), label);
 }
 /** The edit route's references from a JSON body: `image` (one, or an array,
- *  as OpenAI's wire allows) or `images`. Each is a data URL, or `{ url }`
+ *  as OpenAI's wire allows) or, when `image` is absent, `images` (its
+ *  published other name, src/input-aliases.js; sent beside `image` it is
+ *  named in ignoredParams and not read). Each is a data URL, or `{ url }`
  *  for a picture the handler reads from its https URL. */
 function editReferences(input) {
   if (input._editRefs) return input._editRefs;
-  const raw = input.images !== undefined ? input.images : input.image;
+  const raw = input.image !== undefined ? input.image : input.images;
   const list = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
   if (!list.length) throw bad('"image" is required - one to four reference images, each an https URL, base64 or a data: URL (or a multipart "image" file)');
   if (list.length > IMAGE_EDIT_MAX_REFS) throw bad(`At most ${IMAGE_EDIT_MAX_REFS} reference images per edit (got ${list.length})`);

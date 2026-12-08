@@ -130,7 +130,7 @@ try {
   // example is read as a local path (with no folder allowed, a value read as
   // one would be refused).
   const imageFields = (slug) => { const t = tools.get(slug); if (!t) return []; const op = openapi.paths?.[pricing.endpoints.find((e) => (e.slug ?? e.docs?.split("/tools/").pop()) === slug)?.path]?.post; return [...imageFieldsOf({ ...t.tool, inputAliases: inputAliasesOf(op) })].sort(); };
-  ok(JSON.stringify(imageFields("v1-images-edit")) === JSON.stringify(["file", "image", "photo"]), `v1-images-edit: image and its accepted other names take a local file (${imageFields("v1-images-edit")})`);
+  ok(JSON.stringify(imageFields("v1-images-edit")) === JSON.stringify(["file", "image", "images", "photo"]), `v1-images-edit: image and its accepted other names take a local file (${imageFields("v1-images-edit")})`);
   for (const [slug, field] of [["image-animate", "image"], ["barcode-decode", "image"], ["images-to-pdf", "images"], ["image-ocr", "url"], ["image-describe", "image"]]) {
     ok(imageFields(slug).includes(field), `${slug}: ${field} takes a local file (${imageFields(slug)})`);
   }
