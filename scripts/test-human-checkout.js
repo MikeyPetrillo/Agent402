@@ -708,8 +708,18 @@ ok(hc.peek("cs_old") == null && !existsSync(join(DIR, "cs_old.json")) && readFil
   // The dispute-closed hook hands every outcome to the credits store, which
   // lifts a key only on a win and takes a lost payment off the balance
   // (scripts/test-credits-purchase-checks.js drives both through the webhook).
-  ok(/onDisputeClosed: \(paymentIntent, outcome\) => \(_credits \? _credits\.disputeClosed\(paymentIntent, outcome\) : null\)/.test(serverSrc),
-    "server.js wires the webhook's dispute-closed hook to the credits store's dispute close");
+  // The hooks live in src/card-reversal-hooks.js; server.js spreads them with
+  // the live credits store, and the dispute-closed hook hands the outcome on.
+  {
+    const { createCardReversalHooks } = await import("../src/card-reversal-hooks.js");
+    const seen = [];
+    const hooks = createCardReversalHooks({ markCardChargeReversed: async () => {}, markCardDisputeClosed: async () => {}, credits: () => ({ disputeClosed: async (pi, o) => { seen.push([pi, o]); return "closed"; } }) });
+    const outcome = { won: false, status: "lost" };
+    const r = await hooks.onDisputeClosed("pi_dc", outcome);
+    const none = await createCardReversalHooks({ markCardChargeReversed: async () => {}, markCardDisputeClosed: async () => {}, credits: () => null }).onDisputeClosed("pi_dc", outcome);
+    ok(/\.\.\.createCardReversalHooks\(\{ markCardChargeReversed, markCardDisputeClosed, credits: \(\) => _credits \}\)/.test(serverSrc) && r === "closed" && seen.length === 1 && seen[0][0] === "pi_dc" && seen[0][1] === outcome && none === null,
+      "server.js wires the webhook's dispute-closed hook to the credits store's dispute close");
+  }
   // A leased loop that is never started never runs: the server starts the
   // owed card refund read-back (code, not a comment that names the call).
   // Offline here, so a run without Postgres checks it too.
