@@ -7,6 +7,7 @@
 // move runs on a worker that had loaded before the move.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { runMarkdown, markdownPoolEvents, markdownPoolState, sparesWanted, __setMarkdownWorkerForTest, ORDINARY_BUDGET_MS, SPARES_MAX } from "../src/tools/markdown-pool.js";
+import { childJson } from "./lib/child-json.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -15,7 +16,6 @@ const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } el
 // budgets (so it moves, then finishes in the other lane); anything else at once.
 const stub = (load) => new URL("data:text/javascript," + encodeURIComponent(`
 import { parentPort } from "node:worker_threads";
-import { childJson } from "./lib/child-json.js";
 const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 nap(${load});
 parentPort.on("message", (job) => {
