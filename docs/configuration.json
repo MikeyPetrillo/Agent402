@@ -1279,6 +1279,7 @@
     "VIDEOS_MAX_WAIT_MS": "Videos maximum wait, in milliseconds.",
     "VIDEOS_POLL_MS": "Videos poll, in milliseconds.",
     "VIDEO_PARK_MS": "Video park, in milliseconds.",
+    "X402LIST_OWNERSHIP_TOKEN": "The ownership token GET /.well-known/x402list.txt serves as one line of text/plain (no-store) for a listing directory to verify the domain; unset, empty, over 200 characters or holding a line break, the route answers 404. Never logged.",
     "WALLET_ADDRESS": "EVM address that receives payments (payTo on Base and the other EVM rails). Required unless FREE_MODE is true.",
     "WALLET_BLOCKLIST": "Wallet blocklist.",
     "WALLET_CHUNK": "Wallet chunk.",

@@ -737,6 +737,7 @@ import { isPaymentScheme, sanctionedRegionsMiddleware, sanctionedRegionsView, sa
 import { applyActualCharge } from "./actual-charge.js";
 import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from "@x402/core/http";
 import { unsettledWalletRefusal } from "./tools/room-types-multi.js";
+import { X402LIST_PATH, x402ListHandler } from "./x402list-token.js";
 import { startLedgerRetention, ledgerRetentionStatus } from "./ledger-retention.js";
 import { recordSanctionsEvent, recordSanctionsAggregate, flushSanctionsEvents, startSanctionsJournalReplay, sanctionsReportStatus, sanctionsEventsOperatorView, markSanctionsEventsFiled, refreshSanctionsEvents } from "./sanctions-events.js";
 import { relayPayerScreenView } from "./payer-screen-rails.js";
@@ -5164,6 +5165,9 @@ app.get("/.well-known/security.txt", (_req, res) => {
   ].join("\n");
   res.type("text/plain").set("Cache-Control", "public, max-age=3600").send(body);
 });
+// A listing directory's ownership token (src/x402list-token.js): one line,
+// text/plain, no-store; 404 when X402LIST_OWNERSHIP_TOKEN is unset or not one line.
+app.get(X402LIST_PATH, x402ListHandler());
 // Glama connector ownership verification: claims our connector listing there,
 // which is keyed on the repository account namespace (REPO_NAMESPACE), not on
 // the MCP Registry name (MCP_REGISTRY_NAME, the domain's). The maintainer email

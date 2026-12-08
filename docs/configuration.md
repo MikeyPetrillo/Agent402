@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1270 variables in 124 groups.
+1271 variables in 124 groups.
 
 ## Contents
 
@@ -1906,6 +1906,7 @@ holds it.
 | `WEB_BOT_AUTH` | Web Bot Auth signature verification on requests (on). |  | `src/web-bot-auth.js` |
 | `WIND_DOWN_BOOK_FILE` | Where the wind-down refund run records each monitor period it handled, without a state database (else the /data volume, else memory). |  | `src/wind-down.js` |
 | `WIND_DOWN_FILE` | Where the stored wind-down switch lives without a state database (else the /data volume; with neither the switch is SERVICE_WIND_DOWN only). |  | `src/wind-down.js` |
+| `X402LIST_OWNERSHIP_TOKEN` | The ownership token GET /.well-known/x402list.txt serves as one line of text/plain (no-store) for a listing directory to verify the domain; unset, empty, over 200 characters or holding a line break, the route answers 404. Never logged. |  | `src/x402list-token.js` |
 | `ZEPTOMAIL_TOKEN` | Zeptomail token (a credential, set on the host). |  | `src/email.js` |
 | `ZEPTOMAIL_URL` | Zeptomail URL. | `https://api.zeptomail.com/v1.1/email` | `src/email.js` |
 

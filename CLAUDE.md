@@ -629,6 +629,9 @@ outside); ledger rows booked before a listing are marked by `POST /__operator/sa
 no key, so earlier calls stay counted there.
 `FUNDING_RUNWAY_DAYS` (default 3; `src/funding-runway.js`) is how far ahead the operator view's
 `fundingRunway` word looks: `low-soon` when a wallet's fitted spend reaches its low-water line in that time.
+`X402LIST_OWNERSHIP_TOKEN` (Railway; unset = off; `src/x402list-token.js`) is served by `GET /.well-known/x402list.txt`
+as one line of text/plain, no-store, for a listing directory's ownership check: unset, empty, over 200 characters or
+holding a line break answers 404, and the value is never logged.
 `FUNDING_WATCH_ADDRESSES` (Railway; unset = off; `src/funding-watch.js`) adds wallets the server does not
 spend from (the scheduled paid checks' wallets) to that runway, read by public address only: a comma list
 of `label:chain:address:lineUsd` (chain `base` or `tempo`). No key for a watched wallet is ever set on the server.
