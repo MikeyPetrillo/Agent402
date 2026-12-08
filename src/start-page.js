@@ -20,7 +20,7 @@ import { ledgerShell, ledgerFooterCompact, esc, codeBlock, jsSrc, ASSET_VERSION 
 import { siteOrgRef } from "./site-org.js";
 import { mcpInstallHints } from "./mcp-flagship.js";
 import { isComputePayable } from "./pow.js";
-import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsPayPhrase, creditsPayShort } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsPayPhrase, creditsPayShort, creditsCryptoOn } from "./credits-sales.js";
 import { SPEND_PATH } from "./credits-spend.js";
 import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
 import { cardReportPriceRange } from "./report-tiers.js";
@@ -271,7 +271,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
       `Try <a href="/recipes" ${A}>things you can do</a>, or <a href="/tools?phone=1#filter" ${A}>tools that work on a phone</a>. Free tools need nothing more.`,
     ],
     after: [
-      credits ? `For paid tools, buy <a href="/credits" ${A}>credits</a> by ${creditsPayShort()}${viaCredits ? " and sign in to the connector with the same email" : ""}.` : `Paid tools are paid per call: <a href="#fund" ${A}>how to pay</a>.`,
+      credits ? `For paid tools, buy <a href="/credits" ${A}>credits</a>${creditsCryptoOn() ? "" : " by card"}${viaCredits ? " and sign in to the connector with the same email" : ""}.` : `Paid tools are paid per call: <a href="#fund" ${A}>how to pay</a>.`,
       `Questions? Read the <a href="/faq" ${A}>answers</a>.`,
     ],
   };
