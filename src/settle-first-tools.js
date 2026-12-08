@@ -57,3 +57,11 @@ export function settleFirstSlugs(gatewayToolsEnabled) {
   for (const pack of packRouteSlugs()) if (packInherits(pack, (step) => slugs.has(step))) slugs.add(pack);
   return slugs;
 }
+/** The catalog-consulted routes whose unsettled runs count toward naming a
+ *  wallet for settle first and on the budget meter like a /v1 run's
+ *  (server.js setSettleFirstRouteReader): the catalog routes, the report
+ *  products and every pack on the settle-first list. */
+export function settleFirstCountedSlugs(gatewayToolsEnabled = []) {
+  const all = settleFirstSlugs(gatewayToolsEnabled);
+  return new Set([...SETTLE_FIRST_CATALOG_TOOLS.map((t) => t.slug), ...SETTLE_FIRST_REPORT_TOOLS.map((t) => t.slug), ...packRouteSlugs().filter((p) => all.has(p))]);
+}

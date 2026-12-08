@@ -949,7 +949,7 @@ const SOLANA_INTEL_TOOLS = solanaIntelToolsEnabled();
 const TOKEN_BRIEF_TOOLS = rugcheckEnabled() ? TOKEN_BRIEF_TOOLS_ALL : [];
 import { SANCTIONS_TOOLS, startSanctionsRefresh, startSanctionsPayoutStore, sanctionsStatus, sanctionsHealth } from "./tools/sanctions-kit.js";
 import { IMAGES_FAST_TOOLS } from "./tools/llm-images-fast-kit.js";
-import { SETTLE_FIRST_CATALOG_TOOLS, SETTLE_FIRST_REPORT_TOOLS, settleFirstSlugs } from "./settle-first-tools.js";
+import { settleFirstSlugs, settleFirstCountedSlugs } from "./settle-first-tools.js";
 import { ALCHEMY_DATA_TOOLS } from "./tools/alchemy-data-kit.js";
 import { TOKEN_TRADERS_TOOLS } from "./tools/token-traders-kit.js";
 import { WALLET_PORTFOLIO_TOOLS } from "./tools/wallet-portfolio-kit.js";
@@ -12971,10 +12971,12 @@ async function admitPaidRun(req, res, def) {
 // rotated through the reports meets the same budget meter as one rotated
 // through /v1.
 // The lists live in src/settle-first-tools.js, which the copy guard reads too.
-const SETTLE_FIRST_CATALOG_SLUGS = new Set(SETTLE_FIRST_CATALOG_TOOLS.map((t) => t.slug));
-const SETTLE_FIRST_REPORT_SLUGS = new Set(SETTLE_FIRST_REPORT_TOOLS.map((t) => t.slug));
 const SETTLE_FIRST_SLUGS = settleFirstSlugs(GATEWAY_TOOLS_ENABLED);
-setSettleFirstRouteReader((req) => { const slug = CATALOG[`${req.method} ${req.path}`]?.slug; return SETTLE_FIRST_CATALOG_SLUGS.has(slug) || SETTLE_FIRST_REPORT_SLUGS.has(slug); });
+// The routes whose unsettled runs count: the catalog routes, the report
+// products and every skill pack on the settle-first list (a pack's step runs
+// in process under the pack's route, so the pack's run is the one that counts).
+const SETTLE_FIRST_COUNTED_SLUGS = settleFirstCountedSlugs(GATEWAY_TOOLS_ENABLED);
+setSettleFirstRouteReader((req) => SETTLE_FIRST_COUNTED_SLUGS.has(CATALOG[`${req.method} ${req.path}`]?.slug));
 /**
  * Arm this run to settle its payment before its upstream work, or null (it
  * settles after the handler, as every run does in normal operation). Armed

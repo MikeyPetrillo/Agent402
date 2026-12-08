@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Settle first beyond the /v1 model routes (src/settle-first.js; server.js
-// SETTLE_FIRST_CATALOG_SLUGS): web search and answer, image generation,
+// settleFirstCountedSlugs): web search and answer, image generation,
 // speech, transcription and judgment. One PAID-mode server
 // (scripts/lib/paid-wires-rig.js) whose stub facilitators record every settle
 // call and whose stub upstreams (Brave, the images, speech and transcription

@@ -355,6 +355,32 @@ if (ONLY.includes("1")) {
   for (let i = 0; i < 3; i++) { const r = reqOf(PAYER); try { await b.gatewaySettleBreakerCheck(r, { global: false }); } catch { /* refused at its count */ } failed(r, "timeout"); }
   loud();
   await ok((await b.gatewaySettleFirstDue(reqOf(PAYER))) === null, "a failure recorded by the catalog consult alone (not a /v1 run) is not counted toward settle first");
+  // ... except on a route whose unsettled runs count (server.js reads
+  // settleFirstCountedSlugs): the catalog routes, the report products and
+  // every pack on the settle-first list. A pack's step runs under the pack's
+  // route, so an unsettled character-sheet run counts toward naming its wallet;
+  // a pack with no settle-first step does not.
+  {
+    await import("../src/tools/skill-runner.js");
+    const { settleFirstCountedSlugs } = await import("../src/settle-first-tools.js");
+    const counted = settleFirstCountedSlugs([]);
+    const slugOfPath = (p) => (p.startsWith("/api/skill/") ? `skill-${p.slice("/api/skill/".length)}` : null);
+    b.setSettleFirstRouteReader((req) => counted.has(slugOfPath(req.path)));
+    const runs = async (path) => {
+      await b._gatewaySettleBreakerReset();
+      quiet();
+      for (let i = 0; i < 2; i++) { const r = Object.assign(reqOf(PAYER), { path }); try { await b.gatewaySettleBreakerCheck(r, { global: false }); } catch { /* refused at its count */ } failed(r, "timeout"); }
+      loud();
+      return (await b.gatewaySettleFirstDue(reqOf(PAYER)))?.reason || null;
+    };
+    const pack = await runs("/api/skill/character-sheet");
+    const plain = await runs("/api/skill/locale-brief");
+    b.setSettleFirstRouteReader(null);
+    await ok(counted.has("skill-character-sheet") && counted.has("search") && !counted.has("skill-locale-brief") && pack === "unsettled-runs" && plain === null,
+      `an unsettled character-sheet run counts toward settle first like a catalog route's (${pack}); a pack with no settle-first step does not (${plain})`);
+    await ok(/const SETTLE_FIRST_COUNTED_SLUGS = settleFirstCountedSlugs\(GATEWAY_TOOLS_ENABLED\);\s*setSettleFirstRouteReader\(\(req\) => SETTLE_FIRST_COUNTED_SLUGS\.has\(/.test(serverSource()), "server.js counts the runs of exactly those routes");
+    await b._gatewaySettleBreakerReset();
+  }
 
   // ---- THE RESEND BOUND: a resend of a payment settled first that is not served ----
   // It runs with no new payment: counted toward settling the wallet's next
