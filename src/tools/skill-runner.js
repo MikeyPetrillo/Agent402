@@ -2455,7 +2455,7 @@ export function buildSkillTools({ getCatalog, inlineHandlers = {}, onStepError =
         // A pack whose every step is required answers all of them or is
         // refused, uncharged; any other answers each step's own outcome.
         ((PACK_STEPS[slug]?.steps || []).length && PACK_STEPS[slug].steps.every((st) => st.required === true)
-          ? `every step must succeed: a step that fails refuses the pack, and nothing is charged.`
+          ? `every step must succeed: a step that fails refuses the whole pack.`
           : `partial-success per step.`),
         packAttributions(pack.toolSlugs, (s) => toolBySlug.get(s)),
       ),

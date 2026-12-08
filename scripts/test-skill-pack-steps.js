@@ -410,7 +410,7 @@ console.log("model-backed pack derivation checked");
     const { buildSkillTools } = await import("../src/tools/skill-runner.js");
     const def = buildSkillTools({ getCatalog: () => ({}) }).find((t) => t.slug === "skill-character-sheet");
     const other = buildSkillTools({ getCatalog: () => ({}) }).find((t) => t.slug === "skill-room-types");
-    ok(/every step must succeed: a step that fails refuses the pack, and nothing is charged\./.test(def?.description || "") && !/partial-success/.test(def?.description || "") && /partial-success per step/.test(other?.description || ""), "the pack's description says every step must succeed; a pack with an optional step still says partial-success");
+    ok(/every step must succeed: a step that fails refuses the whole pack\./.test(def?.description || "") && !/partial-success/.test(def?.description || "") && /partial-success per step/.test(other?.description || ""), "the pack's description says every step must succeed; a pack with an optional step still says partial-success");
   }
   for (const [bad, frag] of [[{ ...args, character: "" }, '"character" is required'], [{ ...args, scene: "x".repeat(1501) }, '"scene" is 1501 characters'], [{ ...args, style: "y".repeat(501) }, '"style" is 501 characters']]) {
     let r = null;
