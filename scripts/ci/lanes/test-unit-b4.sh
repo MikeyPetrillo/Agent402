@@ -308,7 +308,7 @@ t node scripts/test-no-em-dash-shipped.js
 t node scripts/test-public-issue-figures.js
 # No scheduled job prints a sales or payer count, a balance, a spend figure or a strategy sentence in its public log or issue (offline)
 t node scripts/test-public-log-figures.js
-# Dev-branch sync moves the branch only when merging it would change nothing on main (throwaway git repos - offline)
+# Dev-branch sync moves the branch only when merging it would change nothing on main (throwaway git repos - offline); merge-on-green.sh refuses on changes requested on the head SHA and waits for an outside review only with --outside-review (stubbed gh - offline)
 t node scripts/test-sync-dev-branch.js
 # merge-on-green.sh merges only on a clean Snare block posted by the owner, a member or a collaborator for the exact SHA it merges (stubbed gh - offline)
 t node scripts/test-snare-verdict.js

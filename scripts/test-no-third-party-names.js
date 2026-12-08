@@ -23,7 +23,13 @@ import { OWN_NAMES } from "./lib/own-names.js";
 const ROOT = new URL("..", import.meta.url);
 const data = JSON.parse(readFileSync(new URL("./data/third-party-hashes.json", import.meta.url), "utf8"));
 const h = (s) => createHash("sha256").update(s).digest("hex").slice(0, 20);
-const HOSTS = new Set(data.hosts), NAMES = new Set(data.names);
+// Outside services we no longer use, by owner decision, whose names must not
+// return to any tracked file. Kept here as hashes rather than in the generated
+// file, so regenerating scripts/data/third-party-hashes.json cannot drop them.
+// The first is the outside pull request reviewer retired on 2026-12-07 (its
+// login, comment markers and flag are now OUTSIDE_REVIEW_* settings).
+export const RETIRED_NAME_HASHES = ["18c293d7235eede43984"];
+const HOSTS = new Set(data.hosts), NAMES = new Set([...data.names, ...RETIRED_NAME_HASHES]);
 const HOST_RE = /[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
 const WORD_RE = /[a-z0-9][a-z0-9-]{2,}/gi;
 
@@ -66,6 +72,15 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - 
     ok(findHits("x.md", `Read the guide at https://www.${own}.ai/x402 or ${own}.tools`).length === 0, `a line naming our own site ${own} passes`);
   }
   ok(/filter\(\(s\) => s && !OWN_NAMES\.includes\(s\)\)/.test(readFileSync(new URL("./gen-third-party-hashes.js", import.meta.url), "utf8")), "the generator drops our own names from a names file");
+  // A retired name is caught in every form it took: a bare word, a possessive,
+  // a hyphenated bot login and an environment variable. The word is rebuilt
+  // from its letters, so this file does not name it.
+  const retired = String.fromCharCode(115, 116, 114, 105, 120);
+  ok(RETIRED_NAME_HASHES.every((x) => NAMES.has(x)) && NAMES.has(h(retired)), "the retired names are on the scanned list");
+  for (const line of [`waits for ${retired[0].toUpperCase()}${retired.slice(1)}'s summary`, `login ${retired}-security[bot]`, `${retired.toUpperCase()}_WAIT_SECONDS=1800`, `scripts/merge-on-green.sh 1 --no-${retired}`]) {
+    ok(findHits("scripts/x.sh", line).length === 1, `a retired name is caught: ${JSON.stringify(line.replace(new RegExp(retired, "gi"), "<retired>"))}`);
+  }
+  ok(findHits("scripts/x.sh", "scripts/merge-on-green.sh 1 --outside-review # OUTSIDE_REVIEW_BOT").length === 0, "control: the neutral outside-review flag and settings pass");
   ok(data.hosts.length > 100 && data.names.length > 10, `the hash list is populated (${data.hosts.length} hosts, ${data.names.length} names)`);
 }
 

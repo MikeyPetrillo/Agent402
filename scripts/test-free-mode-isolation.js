@@ -85,7 +85,7 @@ const common = { X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDU
 const boot = (env, label) => bootServer({ stores: label, timeoutMs: 100_000, env: { ...common, ...env } })
   .then((srv) => { procs.push(srv); return srv; }, (e) => ({ error: e.message }));
 
-// The strix PoC header: base64 JSON naming a wallet, no signature.
+// The outside review's proof-of-concept header: base64 JSON naming a wallet, no signature.
 const forged = (wallet) => Buffer.from(JSON.stringify({ payload: { authorization: { from: wallet } } })).toString("base64");
 const call = async (base, method, path, headers = {}, body) => {
   const r = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json", ...headers }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });

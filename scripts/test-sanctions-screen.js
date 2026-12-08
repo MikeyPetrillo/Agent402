@@ -185,11 +185,11 @@ function header({ source = CLEAN, signature = "0x76" + "00".repeat(60), type = "
   const settle = () => new Promise((r) => setTimeout(r, 30));
   const TXB = { chainId: 4217, calls: [{ to: PATH_USD, data: "0xdeadbeef" }], nonce: 0n, nonceKey: 0n, gas: 100000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 1n };
   const attackerKey = "0x" + "22".repeat(32);
-  // Strix vector: a keychain v2 envelope naming a listed userAddress, signed by the attacker's own key.
+  // A reported vector: a keychain v2 envelope naming a listed userAddress, signed by the attacker's own key.
   const base = TxEnvelopeTempo.from(TXB);
   const kInner = SignatureEnvelope.from(Secp256k1.sign({ payload: TxEnvelopeTempo.getSignPayload(base, { from: LISTED_1 }), privateKey: attackerKey }));
   const keychainV2 = TxEnvelopeTempo.serialize(base, { signature: SignatureEnvelope.from({ type: "keychain", userAddress: LISTED_1, inner: kInner, version: "v2" }) });
-  // Strix vector: a configurable account envelope naming a listed account, approved by attacker-held owners.
+  // A reported vector: a configurable account envelope naming a listed account, approved by attacker-held owners.
   const owners = ["0x" + "31".repeat(32), "0x" + "32".repeat(32)].map((k) => ({ k, a: Address.fromPublicKey(Secp256k1.getPublicKey({ privateKey: k })).toLowerCase() }));
   const config = { version: 0n, threshold: 2, owners: owners.map((o) => ({ owner: o.a, weight: 1 })) };
   const digest = AccountConfig.getSignPayload({ account: LISTED_2, config, payload: TxEnvelopeTempo.getSignPayload(base) });
