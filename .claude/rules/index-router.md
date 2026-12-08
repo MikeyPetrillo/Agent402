@@ -13,6 +13,7 @@ paths:
   - "src/discovery*.js"
   - "src/tool-reliability.js"
   - "src/find.js"
+  - "src/seller-lookup.js"
   - "src/listing-screen.js"
   - "src/dispatch-eligibility.js"
   - "src/own-wallets.js"
@@ -402,6 +403,17 @@ Loaded when an index, discovery, router or buyer file is read.
   pay one too (`notCoveredReason`: the index's listings at the URL, else its path and its own 402's text).
   A new family adds `asks`, `covers`, `terms` and a case with controls in
   `scripts/test-capability-gaps.js`.
+- **Seller lookup on the search surfaces (`src/seller-lookup.js`):** `/api/find`, `/.well-known/search`,
+  `catalog.find` and `catalog.search` answer a query that names a seller with a `seller` block (listed or
+  not, `host`, `verdict` = `/api/index?seller=<host>`, `matches` with the partial-answer fields, `submit` =
+  `POST /api/index/register` and `/sell`). A host or an EVM/Solana payTo address is read on every answer; a
+  name (1 to 3 words: a host label, the labels joined, or the seller's own display name, matched and never
+  echoed) only on a miss, so a tool answer is unchanged. A lookup records no find-miss wish and skips the
+  outside-seller check; an unmatched name has no block and keeps the miss rule. The Maps (host, parent host,
+  name, payTo) are built over every held seller but our own in event-loop slices (`warmSellerLookup`,
+  `src/x402-index.js`) at most once per `SELLER_LOOKUP_REBUILD_MS` (60 s) after the cache changes, keys kept
+  per entry object; a query reads two Map keys. The block carries nothing `?seller=` does not serve: no
+  dispatch word, reason, reputation, settlement or payer figure (`scripts/test-seller-lookup.js`).
 - **People data at buy time:** route-execute reads `peopleDataVerdict` on every outside candidate
   before any booking or signature. The personal-data rule (`src/route-category.js`) decides first and
   alone refuses. It reads products (people search, a background check, a skip trace ...; a channel
