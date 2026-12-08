@@ -279,7 +279,7 @@ if (POSIX) {
   ok(!readdirSync(h2).some((f) => f.endsWith(".tmp")), "the write goes through a temp file that is renamed into place");
   const warm = nr.calls.find((c) => c.includes("--version"));
   ok(warm && warm[0] === "npx" && warm.includes(PIN) && warm[warm.length - 1] >= 60_000 && /Ready: agent402-mcp/.test(up.out), `the new version runs once with --version to fill the npx cache (${JSON.stringify(warm)})`);
-  ok(/restart the Claude app/.test(up.out), "upgrade says to restart the app");
+  ok(/restart Claude Code/.test(up.out) && !/Claude desktop app/.test(up.out), "upgrade says to restart Claude Code");
   const same = await upgrade(h2, ["--yes"]);
   ok(same.code === 0 && /nothing to change/.test(same.out) && backups(h2).length === 1, "upgrade again: nothing to change, nothing written");
 
@@ -308,6 +308,34 @@ if (POSIX) {
   ok(http.code === 1 && /left as it is/.test(http.out) && readJson(claudeJson(h6)).mcpServers.agent402.url && backups(h6).length === 0, "a hosted entry is left as it is");
   const h7 = home(); writeFileSync(claudeJson(h7), "{ not json");
   ok(/not plain JSON/.test((await upgrade(h7, ["--yes"])).out) && readFileSync(claudeJson(h7), "utf8") === "{ not json", "a file that is not plain JSON is never touched");
+  // A change Claude Code makes to ~/.claude.json during the warm-up (it writes
+  // the file while it runs) survives: the file is read again just before the
+  // write, and only the agent402 entry is set.
+  const h8 = home();
+  seed(h8, { numStartups: 1, mcpServers: { agent402: { ...old } } });
+  const midRun = (cmd, args, opts) => {
+    const r = npxRun().run(cmd, args, opts);
+    if (args.includes("--version")) { const now = readJson(claudeJson(h8)); seed(h8, { ...now, numStartups: 2, tipsHistory: { a: 1 }, mcpServers: { ...now.mcpServers, other: { command: "y" } } }); }
+    return r;
+  };
+  const up8 = await upgrade(h8, ["--yes"], { run: midRun });
+  const j8 = readJson(claudeJson(h8));
+  ok(up8.code === 0 && j8.numStartups === 2 && j8.tipsHistory?.a === 1 && j8.mcpServers.other?.command === "y" && j8.mcpServers.agent402.args[1] === PIN && JSON.stringify(j8.mcpServers.agent402.env) === JSON.stringify(old.env), `a change made to the file during the warm-up survives the upgrade, and the entry still moves (${up8.out.slice(-200)})`);
+  ok(backups(h8).length === 1 && readJson(join(h8, backups(h8)[0])).numStartups === 2, "the backup is of the file as it was just before the write");
+  // Our own entry changed meanwhile: nothing is written, and it says so.
+  const h9 = home();
+  seed(h9, { mcpServers: { agent402: { ...old } } });
+  const moved = (cmd, args, opts) => { const r = npxRun().run(cmd, args, opts); if (args.includes("--version")) seed(h9, { mcpServers: { agent402: { ...old, args: ["-y", oldPin("0.22.0")] } } }); return r; };
+  const up9 = await upgrade(h9, ["--yes"], { run: moved });
+  ok(up9.code === 1 && /changed since it was read/.test(up9.out) && readJson(claudeJson(h9)).mcpServers.agent402.args[1] === oldPin("0.22.0") && backups(h9).length === 0, "an agent402 entry another program changed during the warm-up is left as it is (exit 1)");
+  // init's add: a change made between the plan and the write survives too.
+  const h10 = home();
+  seed(h10, { numStartups: 1, mcpServers: {} });
+  const planned = await import("./init.js").then((m) => m.planClient("claude-code", { home: h10, env: envFor(h10), run: stubRun({ claude: false }).run, platform: "linux" }));
+  seed(h10, { numStartups: 5, mcpServers: { other: { command: "z" } } });
+  planned.apply();
+  const j10 = readJson(claudeJson(h10));
+  ok(planned.state === "add" && j10.numStartups === 5 && j10.mcpServers.other?.command === "z" && j10.mcpServers.agent402?.args?.includes(PIN), "init's write keeps a change made to ~/.claude.json after it was planned");
   // The entry point dispatches it: upgrade --help prints its usage and changes nothing.
   const helpRun = spawnSync(process.execPath, [join(HERE, "index.js"), "upgrade", "--help"], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: home() } });
   ok(helpRun.status === 0 && /Usage: npx -y agent402-mcp@.* upgrade/.test(helpRun.stdout), "npx agent402-mcp upgrade --help prints its usage");

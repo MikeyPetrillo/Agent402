@@ -7,7 +7,8 @@
 //      is shown. Without a wallet the free proof-of-work tools still run.
 //   2. Clients: adds this package, pinned to its own version, to Claude Code
 //      (through `claude mcp add`, or, with no `claude` command on the PATH as
-//      in the desktop app, the user-level entry in ~/.claude.json), Codex (~/.codex/config.toml), Cursor
+//      for Claude Code in the desktop app, the user-level entry in ~/.claude.json
+//      when that file exists), Codex (~/.codex/config.toml), Cursor
 //      (~/.cursor/mcp.json) and OpenCode (~/.config/opencode/opencode.json).
 //      Each change is shown exactly before it is made and needs a yes (or
 //      --yes); a file it edits is backed up beside itself first. An agent402
@@ -20,7 +21,8 @@
 //
 // `npx agent402-mcp upgrade` (runUpgrade) moves an agent402 entry init would
 // not rewrite to the running version: the user-level entry in ~/.claude.json
-// (the one the Claude desktop app and Claude Code read), its pin only. Its
+// (Claude Code's own file, including Claude Code in the desktop app; Claude
+// Desktop's chat reads claude_desktop_config.json, never edited here), its pin only. Its
 // env (wallet key, caps) and every other setting are kept and never printed,
 // the file is backed up and replaced atomically, and the new version is run
 // once with --version so the first launch after the upgrade has nothing to
@@ -163,8 +165,7 @@ export function planClient(client, { home = homedir(), env = process.env, run = 
         const got = obj.mcpServers[SERVER_NAME];
         return { client, kind: "file", where: path, show, state: got && got.command === entry.command && same(got.args, entry.args) ? "same" : "conflict", upgrade: true };
       }
-      const next = { ...obj, mcpServers: { ...(obj.mcpServers || {}), [SERVER_NAME]: entry } };
-      return { client, kind: "file", where: path, show, state: "add", apply: () => writeConfig(path, `${JSON.stringify(next, null, 2)}\n`, true) };
+      return { client, kind: "file", where: path, show, state: "add", apply: () => setJsonEntry(path, "mcpServers", entry) };
     }
     const got = run("claude", ["mcp", "get", SERVER_NAME]);
     if (got.status === 0) {
@@ -182,8 +183,13 @@ export function planClient(client, { home = homedir(), env = process.env, run = 
     const block = codexBlock(version);
     const existing = text == null ? null : codexTable(text);
     if (existing != null) return { client, kind: "file", where: path, show: block.trimEnd(), state: existing === block ? "same" : "conflict" };
-    const next = text == null || !text.trim() ? block : `${text}${text.endsWith("\n") ? "" : "\n"}\n${block}`;
-    return { client, kind: "file", where: path, show: block.trimEnd(), state: "add", apply: () => writeConfig(path, next, text != null) };
+    // Read again at the write, so a change made to the file since is kept.
+    return { client, kind: "file", where: path, show: block.trimEnd(), state: "add", apply: () => {
+      const now = readText(path);
+      if (now != null && codexTable(now) != null) throw new Error(`an "${SERVER_NAME}" table was added to ${path} since it was read`);
+      const next = now == null || !now.trim() ? block : `${now}${now.endsWith("\n") ? "" : "\n"}\n${block}`;
+      return writeConfig(path, next, now != null);
+    } };
   }
   if (client === "cursor" || client === "opencode") {
     const isCursor = client === "cursor";
@@ -195,10 +201,8 @@ export function planClient(client, { home = homedir(), env = process.env, run = 
     const show = JSON.stringify({ [key]: { [SERVER_NAME]: entry } }, null, 2);
     const obj = readJsonObject(path);
     if (obj == null || (obj[key] != null && (typeof obj[key] !== "object" || Array.isArray(obj[key])))) return { client, kind: "file", where: path, show, state: "unreadable" };
-    const had = existsSync(path);
     if (obj[key] && Object.prototype.hasOwnProperty.call(obj[key], SERVER_NAME)) return { client, kind: "file", where: path, show, state: same(obj[key][SERVER_NAME], entry) ? "same" : "conflict" };
-    const next = { ...(!isCursor && !had ? { $schema: "https://opencode.ai/config.json" } : {}), ...obj, [key]: { ...(obj[key] || {}), [SERVER_NAME]: entry } };
-    return { client, kind: "file", where: path, show, state: "add", apply: () => writeConfig(path, `${JSON.stringify(next, null, 2)}\n`, had) };
+    return { client, kind: "file", where: path, show, state: "add", apply: () => setJsonEntry(path, key, entry, { base: isCursor ? {} : { $schema: "https://opencode.ai/config.json" } }) };
   }
   throw new Error(`unknown client ${client}`);
 }
@@ -223,6 +227,24 @@ function writeConfig(path, text, existed) {
   writeFileSync(tmp, text, { mode, flag: "wx" });
   renameSync(tmp, path);
   return backup;
+}
+
+/**
+ * Set `key`.agent402 to `entry` in the JSON file at `path` as it is NOW. The
+ * file is read again just before the write, so whatever another program wrote
+ * to it since it was planned (Claude Code rewrites ~/.claude.json while it
+ * runs) is kept: only our one entry is set. `expect(entryNow)` false refuses,
+ * with nothing written, when our own entry changed in the meantime. Atomic,
+ * with a backup of the file it replaces.
+ */
+function setJsonEntry(path, key, entry, { expect = (cur) => cur === undefined, base = {} } = {}) {
+  const had = existsSync(path);
+  const obj = readJsonObject(path);
+  if (obj == null || (obj[key] != null && (typeof obj[key] !== "object" || Array.isArray(obj[key])))) throw new Error(`${path} changed and is no longer plain JSON this command can edit`);
+  const now = obj[key] && Object.prototype.hasOwnProperty.call(obj[key], SERVER_NAME) ? obj[key][SERVER_NAME] : undefined;
+  if (!expect(now)) throw new Error(`the "${SERVER_NAME}" entry in ${path} changed since it was read`);
+  const next = { ...(had ? {} : base), ...obj, [key]: { ...(obj[key] || {}), [SERVER_NAME]: entry } };
+  return writeConfig(path, `${JSON.stringify(next, null, 2)}\n`, had);
 }
 
 // --- the proof call ---------------------------------------------------------
@@ -388,8 +410,9 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
 
 export const UPGRADE_USAGE = `Usage: npx -y agent402-mcp@${VERSION} upgrade [options]
 
-Moves the agent402 entry in ~/.claude.json (the one the Claude desktop app and
-Claude Code read at user level) to agent402-mcp ${VERSION}. Its other settings,
+Moves the agent402 entry in ~/.claude.json (Claude Code's user-level file,
+including Claude Code in the desktop app) to agent402-mcp ${VERSION}.
+Claude Desktop's chat reads claude_desktop_config.json, which this never edits. Its other settings,
 the wallet key and spend caps in its env among them, are kept and never shown.
 
   --yes, -y      make the change shown without asking
@@ -478,12 +501,13 @@ export async function runUpgrade({ argv = [], input = process.stdin, output = pr
       return 1;
     }
     try {
-      const next = { ...obj, mcpServers: { ...servers, [SERVER_NAME]: r.entry } };
-      const backup = writeConfig(path, `${JSON.stringify(next, null, 2)}\n`, true);
+      // Read again now, after the warm-up and the question: Claude Code may
+      // have written the file meanwhile, and only our entry is ours to set.
+      const backup = setJsonEntry(path, "mcpServers", r.entry, { expect: (now) => same(now, current) });
       say(`Done.${backup ? ` Backup: ${backup}` : ""}`);
     } catch (e) { say(`The change failed (${String(e?.code || e?.message || e).slice(0, 160)}); ${path} was left as it is.`); return 1; }
   }
   if (shadows) say(`${shadows} project entr${shadows === 1 ? "y" : "ies"} named "${SERVER_NAME}" in ${path} ${shadows === 1 ? "was" : "were"} left as ${shadows === 1 ? "it is; it takes" : "they are; each takes"} precedence in its project.`);
-  say("Quit and restart the Claude app (or Claude Code) to load it.");
+  say("Quit and restart Claude Code (or the desktop app it runs in) to load it.");
   return failed ? 1 : 0;
 }
