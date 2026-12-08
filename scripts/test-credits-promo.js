@@ -440,6 +440,15 @@ delete process.env.CREDITS_PERSONAL_US;
       const owedControl = await crB.refusalsToRefund();
       Date.now = realNow2;
       ok(owedControl.includes("cs_rs7"), "control: a pending refusal with no sanctions event is listed owed after its grace");
+      // Fail closed: when the events cannot be read the list answers nothing
+      // (an error), never a list made from this process's holds alone.
+      const crC = createCredits({ stripe, baseUrl: B, storeDir: join(TMP, "credits"), log: () => {}, onLoad: () => {}, onDebit: () => {}, heldRefusalRefs: async () => { throw new Error("injected read failure"); } });
+      let listed = null, err = null;
+      Date.now = () => realNow2() + 24 * 3600 * 1000;
+      try { listed = await crC.refusalsToRefund(); } catch (e) { err = e; }
+      const word = await crC.refundsOwedWord(0).catch(() => "unread");
+      Date.now = realNow2;
+      ok(listed === null && err?.statusCode === 503 && err.incomplete === true && word === "unread", `with the held-refusal events unreadable the owed list answers an error, never a partial list (${err?.statusCode}, ${listed === null ? "no list" : listed.length})`);
       delete process.env.SANCTIONS_EVENTS_FILE;
       SE.__resetSanctionsEventsForTests();
     }

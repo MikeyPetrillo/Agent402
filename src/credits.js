@@ -1165,8 +1165,14 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // when its "blocked" outcome could not be written: its sanctions event
     // (written either way, read from the events' own store) keeps it off this
     // list after a restart, and this process's own set while it runs.
-    let heldByEvent = new Set();
-    try { heldByEvent = await heldRefusalRefs(); } catch (e) { log(`[credits] the held-refusal sanctions events could not be read (${String(e?.message || e).slice(0, 80)}); only this process's holds are applied`); }
+    // Fail closed: when those events cannot be read the list cannot say which
+    // rows are held, so it answers no list at all (an error), and nothing
+    // reads a row from it to pay.
+    let heldByEvent;
+    try { heldByEvent = await heldRefusalRefs(); } catch (e) {
+      log(`[credits] the held-refusal sanctions events could not be read (${String(e?.message || e).slice(0, 80)}); the refusals-to-refund list is not answered until they can be`);
+      throw Object.assign(new Error("The refused-purchase refund list cannot be read right now (its sanctions holds are unreadable); no row may be refunded from it."), { statusCode: 503, incomplete: true });
+    }
     return Object.entries(idx).filter(([sessionId, v]) => !heldRefusals.has(sessionId) && !heldByEvent.has(sessionId) && (refusalOutcome(v) === "failed" || (refusalOutcome(v) === "pending" && t - pendingSince(v) > STUCK_MS))).map(([sessionId]) => sessionId);
   }
   /** After a by-hand refund of a refused session. */
