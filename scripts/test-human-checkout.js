@@ -88,6 +88,7 @@ ok(sess.url && sess.id === "cs_new", "createSession returns a Stripe Checkout ur
 await hc.createSession("research", "Q".repeat(1200));
 ok(stripe._last.metadata.input.length === 500 && stripe._last.metadata.input3.length === 200, "createSession chunks a 1200-char input across metadata keys");
 ok(stripe._last.allow_promotion_codes === true, "one-shot Checkout accepts promotion codes (dashboard-created first-report / partner codes)");
+ok(JSON.stringify(stripe._last.excluded_payment_method_types) === JSON.stringify(["crypto"]), "the card report checkout takes cards only: the stablecoin method is excluded");
 // Tax fields (src/checkout-tax.js): billing address, tax ID, a saved Customer,
 // a digital-service tax code and a tax-included price; the computed tax only
 // while STRIPE_AUTOMATIC_TAX=true.
