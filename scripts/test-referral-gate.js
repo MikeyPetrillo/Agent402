@@ -542,6 +542,32 @@ if (ONLY_PART !== "2") {
     ok(/can be had for less than the listed price \(free by proof-of-work/.test(cheaper || "") && grand === null && routes.refused.length === 1 && routes.refused[0].slug === "probe-d" && routes.defs.size === 1 && routes.noted.length === 1 && routes.noted[0].slug === "probe-e" && /named in REFERRAL_PARITY_GRANDFATHERED/.test(routes.noted[0].note) && referralRoutes({ slugs: ["probe-d"], deadlineMs: 60_000 }, { a: { ...base, slug: "probe-d" } }, () => ({ compute: true })).noted.length === 0, `a tool the public route gives for less by a path /ref lacks is refused at boot (${cheaper}); a slug the operator names in REFERRAL_PARITY_GRANDFATHERED is served and named at every boot (${routes.noted[0]?.slug})`);
   }
   {
+    // The refused list (src/resale-terms.js RESALE_REFUSED_SLUGS): the
+    // model-backed image routes and every pack that runs one are refused at
+    // boot with the reason whatever REFERRAL_SLUGS, a clearance mark, the
+    // compute reading or the test seam says; a cleared control still lists.
+    const R = await import("../src/resale-terms.js");
+    const base = { handler: async () => ({}), price: "$0.05" };
+    const refusedSlugs = ["v1-images-edit-pro", "skill-character-sheet", "v1-images-pro", "image-gen"];
+    const catalog = Object.fromEntries([...refusedSlugs, "probe-cleared"].map((slug, i) => [`POST /r${i}`, { ...base, slug, resaleCleared: true, resaleClearedBy: "a stand-in source" }]));
+    const prevSeam = process.env.RESALE_CLEARED_FOR_TEST;
+    process.env.RESALE_CLEARED_FOR_TEST = [...refusedSlugs, prevSeam || ""].filter(Boolean).join(",");
+    const routes = referralRoutes({ ...referralConfig({ ...ENV, REFERRAL_SLUGS: [...refusedSlugs, "probe-cleared"].join(",") }), deadlineMs: 60_000 }, catalog, () => ({ compute: true }));
+    if (prevSeam === undefined) delete process.env.RESALE_CLEARED_FOR_TEST; else process.env.RESALE_CLEARED_FOR_TEST = prevSeam;
+    ok(routes.refused.length === refusedSlugs.length && routes.refused.every((r) => refusedSlugs.includes(r.slug) && r.reason === R.RESALE_REFUSED_REASON) && routes.defs.size === 1 && routes.defs.has("probe-cleared"), `a refused slug in REFERRAL_SLUGS is refused at boot with the reason even when marked cleared (${routes.refused.map((r) => r.slug).join(", ")}: ${routes.refused[0]?.reason}); the cleared control lists`);
+    let threw = null;
+    try { R.markResaleCleared([{ slug: "v1-images-edit-pro" }], ["v1-images-edit-pro"], "a stand-in source"); } catch (e) { threw = e.message; }
+    ok(/never sold through a third party/.test(threw || ""), "a clearance mark on a refused slug throws");
+    const { awsIneligibility } = await import("../src/aws-marketplace-gate.js");
+    ok(awsIneligibility({ ...base, route: "POST /api/skill/character-sheet", slug: "skill-character-sheet", resaleCleared: true }, { compute: true }) === R.RESALE_REFUSED_REASON && awsIneligibility({ ...base, route: "POST /x", slug: "probe-cleared", resaleCleared: true }, { compute: true }) === null, "the AWS front door refuses it with the same reason; the cleared control passes");
+    // Every model-backed image route in the catalog and every pack that runs one is on the list.
+    const { SKILL_PACKS } = await import("../src/skills.js");
+    const imageSlugs = new Set(["v1-images", "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro", "image-gen", "image-gen-hd", "image-gen-premium"]);
+    const packsRunningOne = SKILL_PACKS.filter((p) => (p.toolSlugs || []).some((t) => imageSlugs.has(t))).map((p) => `skill-${p.slug}`);
+    const missing = [...imageSlugs, ...packsRunningOne].filter((x) => !R.RESALE_REFUSED_SLUGS.includes(x));
+    ok(packsRunningOne.includes("skill-character-sheet") && missing.length === 0, `every image route and every pack that runs one is on the refused list (missing: ${missing.join(", ") || "none"})`);
+  }
+  {
     // Resale terms (src/resale-terms.js): a raw pass-through of a source whose
     // terms bar resale through a third party is refused at boot with its
     // reason; a tool that computes its answer from such a source is not.

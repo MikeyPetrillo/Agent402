@@ -68,6 +68,24 @@ export function markResaleBarred(tools, slugs, reason) {
   return mark(tools, slugs, { resale: RESALE_BARRED, resaleReason: why });
 }
 
+/** Never sold through a third party, whatever a setting or a clearance mark
+ *  says: the model-backed image routes, whose model aggregator's terms were
+ *  read as not cleared for resale, and every skill pack that runs one of them
+ *  (scripts/test-referral-gate.js holds each such pack on this list). Read
+ *  by the referral copies (REFERRAL_SLUGS) and the AWS front door, which
+ *  refuse them at boot with RESALE_REFUSED_REASON, and
+ *  markResaleCleared throws on one. Read by resaleRefusedReason, which each
+ *  front door's boot check calls after its own checks (so a slug that fails
+ *  one of those keeps that reason), and no mark or seam overrides. */
+export const RESALE_REFUSED_SLUGS = Object.freeze([
+  "v1-images", "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro",
+  "image-gen", "image-gen-hd", "image-gen-premium",
+  "skill-character-sheet",
+]);
+export const RESALE_REFUSED_REASON = "a model-backed image route whose model terms are not cleared for resale through a third party (never listed)";
+/** RESALE_REFUSED_REASON when `def` is on the refused list, else null. */
+export const resaleRefusedReason = (def) => (def && typeof def === "object" && RESALE_REFUSED_SLUGS.includes(def.slug) ? RESALE_REFUSED_REASON : null);
+
 /** Why a tool is not sold through a third party when it declares no clearance. */
 export const RESALE_NOT_CLEARED_REASON = "its upstream terms are not cleared for resale through a third party";
 
@@ -78,6 +96,7 @@ export function markResaleCleared(tools, slugs, source) {
   const by = String(source || "").trim();
   if (by.length < 3) throw new Error("resale terms: a clearance names its source");
   for (const t of tools || []) if (slugs.includes(t?.slug) && t.resale === RESALE_BARRED) throw new Error(`resale terms: "${t.slug}" is barred and cannot be cleared`);
+  for (const slug of slugs || []) if (RESALE_REFUSED_SLUGS.includes(slug)) throw new Error(`resale terms: "${slug}" is never sold through a third party and cannot be cleared`);
   return mark(tools, slugs, { resaleCleared: true, resaleClearedBy: by.slice(0, 120) });
 }
 

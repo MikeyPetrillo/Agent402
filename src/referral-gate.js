@@ -101,7 +101,7 @@ import { IDEM_TTL_MS } from "./idempotency-store.js";
 import { DEFAULT_KEY_BUDGET_USD, DEFAULT_GLOBAL_BUDGET_USD } from "./hangup-forgiveness.js";
 import { SWEEP_CHAIN_BUDGET_MS, SWEEP_UNCONFIRMED_BUDGET_SHARE } from "./referral-book.js";
 import { cdnSyncLeftMs } from "./cdn-sync-window.js";
-import { resaleClearanceRefusal, refAnswerOf } from "./resale-terms.js";
+import { resaleClearanceRefusal, resaleRefusedReason, refAnswerOf } from "./resale-terms.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { responseOnce } from "./response-events.js";
 
@@ -780,7 +780,8 @@ export function referralIneligibility(def, { identityBound = false, lastingEffec
     try { const usd = Number(priceFnOf(def)(structuredClone(startingInputOf(def)))); quoted = Number.isFinite(usd) && usd > 0 ? baseUnitsOf(priceForNetwork(usdText(usd), REFERRAL_NETWORK)) : null; } catch { quoted = null; }
     if (quoted === null || quoted !== listed) return "its starting input is not quoted at its list price";
   }
-  return null;
+  // Never listed, whatever a setting or a mark says (src/resale-terms.js).
+  return resaleRefusedReason(def);
 }
 
 /** The allowlisted definitions that pass the boot checks, by slug, and the
