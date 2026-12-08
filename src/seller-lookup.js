@@ -164,8 +164,11 @@ export function* sellerLookupBuildSteps(pairs, { skip = () => false, sellersPerS
     // so a seller searching its registrable name finds its api host.
     const labels = bare.split(".");
     for (let i = 1; i <= labels.length - 2; i++) put(parents, labels.slice(i).join("."), origin);
-    for (const k of kept.keys.names) put(names, k, origin);
-    for (const a of kept.keys.addresses) put(addresses, a, origin);
+    // One seller's keys are added in steps too: a seller that advertises tens
+    // of thousands of payTo addresses never holds the loop for its whole list.
+    let added = 0;
+    for (const k of kept.keys.names) { put(names, k, origin); if (++added % ROW_STEP === 0) yield; }
+    for (const a of kept.keys.addresses) { put(addresses, a, origin); if (++added % ROW_STEP === 0) yield; }
   }
   return { hosts, parents, names, addresses, sellers };
 }

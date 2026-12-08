@@ -103,6 +103,28 @@ const PAIRS = [
   const { value: big, steps } = run(sellerLookupBuildSteps([entry("https://bulky-ostrander.example", { tools: many })]));
   ok(steps >= 4, `a 10,000-row seller is walked in steps (${steps})`);
   ok(sellerLookupSlot(big, sellerLookupShape(`0x${String(9999).padStart(40, "0")}`))?.count === 1, "its last row's payTo is held");
+  // A seller with 60,000 payTo addresses: its keys are added to the index in
+  // steps as well, on a rebuild that reuses the kept keys (no tool walk) too.
+  {
+    const O = "https://wide-payto.example";
+    const rows = Array.from({ length: 60_000 }, (_, i) => tool(O, { "eip155:8453": `0x${(i + 1).toString(16).padStart(40, "0")}` }));
+    const wide = entry(O, { tools: rows });
+    run(sellerLookupBuildSteps([wide])); // the first build walks the tools and keeps the keys
+    const keysBefore = _entryKeyBuildsForTest();
+    const gen = sellerLookupBuildSteps([wide]);
+    let r, steps = 0, longest = 0;
+    for (;;) {
+      const t0 = performance.now();
+      r = gen.next();
+      longest = Math.max(longest, performance.now() - t0);
+      if (r.done) break;
+      steps++;
+    }
+    ok(_entryKeyBuildsForTest() === keysBefore, "the rebuild reuses the kept keys (no tool walk)");
+    ok(steps >= 60_000 / 2000 - 1, `the 60,000 addresses are added in steps of 2,000 (${steps} steps)`);
+    ok(longest < 25, `no single step holds the loop 25 ms or more (longest ${longest.toFixed(1)} ms)`);
+    ok(sellerLookupSlot(r.value, sellerLookupShape(`0x${(60_000).toString(16).padStart(40, "0")}`))?.count === 1, "the last address is held");
+  }
 
   // ------------------------------------------------------------ 3. the block
   const B = "https://agent402.test";
