@@ -848,6 +848,27 @@ console.log("\n# image-describe - worst-case upstream vs its price, per model");
 }
 
 // ---------------------------------------------------------------------------
+// character-sheet: two pictures for one pack price, the sheet on the pro
+// tier's first link only (failover false) and the page on the pro edit tier's
+// one link; both steps are required, so a paid pack is both pictures. Their
+// worst-case bounds plus one settlement sit inside the margin share of the
+// pack's price. Booleans only: no figure is printed.
+console.log("\n# character-sheet - both pictures vs the pack's price");
+{
+  const { IMAGE_TIERS, linkBounds } = await import("../src/tools/llm-images-fast-kit.js");
+  const { PACK_PRICES } = await import("../src/skills.js");
+  const { PACK_STEPS } = await import("../src/tools/skill-runner.js");
+  const fee = upstreamCosts().fees.settlementPerCall;
+  const steps = PACK_STEPS["character-sheet"].steps;
+  ok(steps.map((st) => st.slug).join(",") === "v1-images-pro,v1-images-edit-pro" && steps.every((st) => st.required === true), "character-sheet: the sheet and the page, both required (a paid pack is both pictures)");
+  const sheet = linkBounds(IMAGE_TIERS["v1-images-pro"].chain[0]), page = linkBounds(IMAGE_TIERS["v1-images-edit-pro"].chain[0]);
+  ok(IMAGE_TIERS["v1-images-edit-pro"].chain.length === 1 && !!sheet && !!page, "character-sheet: the table bounds the sheet's first link and the page's one link");
+  const worst = (sheet?.worstCaseUsd ?? Infinity) + (page?.worstCaseUsd ?? Infinity);
+  ok(worst + fee < PACK_PRICES["character-sheet"] * MARGIN, "character-sheet: both pictures plus one settlement are inside the margin share of the pack's price");
+  ok(worst + fee < PACK_PRICES["character-sheet"], "character-sheet: both pictures plus one settlement are under the pack's price");
+}
+
+// ---------------------------------------------------------------------------
 // Second opinion: every model asked once plus the combining call, at the caps
 // the kit sends, inside the margin share of its price with one settlement.
 console.log("\n# second-opinion - worst-case upstream vs its price");
