@@ -18,6 +18,14 @@ Requires Node.js 22 or later.
 
 It finds the clients on your computer, shows the exact change for each (a `claude mcp add` command, or the entry it adds to `~/.codex/config.toml`, `~/.cursor/mcp.json` or `~/.config/opencode/opencode.json`), and makes it only when you say yes. It backs up a file before editing it, and an `agent402` entry already there is left as it is. Then it makes one free proof-of-work call through the server to prove the setup. Options: `--yes` makes every change shown without asking, `--clients=codex,cursor` picks the clients, `--no-check` skips the call.
 
+**Claude desktop app (no `claude` command on the PATH).** `init` writes the user-level `agent402` entry in `~/.claude.json` itself (on Windows it runs `npx` through `cmd /c`). Run the `init` line above, then quit and restart the app. To move an existing entry to a new version, keeping its settings (the wallet key and spend caps in its `env` are kept and never printed):
+
+```
+npx -y agent402-mcp@0.22.0 upgrade
+```
+
+It shows the change, backs up `~/.claude.json`, replaces it in one step, and runs the new version once with `--version` so the first launch after the upgrade has nothing to download (the app waits on that download otherwise; to do it by hand, run `npx -y agent402-mcp@0.22.0 --version` once before restarting). Then quit and restart the app. `--yes` makes the change without asking.
+
 With `--wallet` it also makes a new spending wallet on this computer, stored like `wallet new` below, and prints its address (not its key) and how to fund it with a small USDC balance on Base. It never asks for a key you already have, never replaces one already stored, and gives no funding address for a key it did not make. A key file in a config folder other users can write, or one open to other users, is never read. Without a wallet, the free tools run. The spend caps stay as the package sets them.
 
 Or pick one setup by hand. Both run locally through `npx`.

@@ -96,6 +96,7 @@ With no command, runs the Agent402 MCP server over stdio for an MCP client.
 
 Commands:
   init           set the server up for Claude Code, Codex, Cursor and OpenCode (init --help)
+  upgrade        move the Claude config entry to this version, keeping its settings (upgrade --help)
   setup          store a wallet key and print the client config
   wallet new     make a new wallet key on this computer and store it (wallet --help)
   --help, -h     print this and exit
@@ -133,6 +134,12 @@ if (process.argv[2] === "setup") {
 if (process.argv[2] === "init") {
   const { runInit } = await import("./init.js");
   process.exit(await runInit({ argv: process.argv.slice(3) }));
+}
+// `npx agent402-mcp upgrade` moves the user-level agent402 entry in
+// ~/.claude.json to this version, keeping its env (./init.js runUpgrade).
+if (process.argv[2] === "upgrade") {
+  const { runUpgrade } = await import("./init.js");
+  process.exit(await runUpgrade({ argv: process.argv.slice(3) }));
 }
 // `npx agent402-mcp wallet new` makes a fresh wallet key here, stores it the
 // same way and prints the address and config (./wallet-new.js); the key is
