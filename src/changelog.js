@@ -100,6 +100,7 @@ const ENTRIES = [
       "Packages: The Codex plugin reads its MCP server from `mcp.json` at the plugin root, in the portable MCP format, with only `plugin.json` inside `.codex-plugin/`.",
       "Packages: The repository's own `.mcp.json` names its server `agent402-dev`, with low spending caps, so in a clone it runs beside a user's own `agent402` server instead of in its place; CONTRIBUTING.md gives its Windows form.",
       "Site: /status shows a Lightning row while the Lightning rail is on, and rows for the MPP wire on Base and on Celo and for MPP sessions while each is offered, each proven by the paid canary.",
+      "Site: The transactions page counts card payments once each: card reports, monitor invoices and credit pack purchases, leaving out a charge that was refunded or is disputed and counting what was kept of a partial refund. A call paid from credits is a paid call, never a second payment, and the public sales totals count those calls, never the pack.",
     ],
   },
   {

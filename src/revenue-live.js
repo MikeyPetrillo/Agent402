@@ -2352,7 +2352,7 @@ const MPP_RAIL_META = {
   tempo: { label: "Tempo", get asset() { const l = (tempoDiscoveryInfo()?.currencies || []).map(tempoTokenLabel).filter(Boolean); return l.length ? l.join(" / ") : "USDC.e / PathUSD"; }, how: "native tempo/charge", explorer: "https://explore.tempo.xyz/address/", tx: "https://explore.tempo.xyz/tx/" },
   lightning: { label: "Lightning", asset: "BTC", how: "a Lightning invoice, paid before the run", paymentHash: true },
   // Card payments over MPP settle in US dollars, not a stablecoin.
-  stripe: { label: "Card (MPP wire)", asset: "USD", how: "a card credential on an MPP call; card and credits payments are counted separately in the headline" },
+  stripe: { label: "Card (MPP wire)", asset: "USD", how: "a card credential on an MPP call; card payments are counted separately under the headline" },
 };
 const mppRailLabel = (n) => MPP_RAIL_META[n]?.label || netName(n) || n;
 
@@ -2786,7 +2786,10 @@ export function revenuePage(baseUrl, snap) {
   const awsUsd = Number(at.awsMarketplace?.externalCount) > 0 ? Number(at.awsMarketplace.externalUsd || 0) : 0;
   const awsSold = awsUsd > 0;
   const extSub = `${gwBatched ? "settled on-chain (x402 rails + Tempo MPP), plus Circle Gateway batched off chain" : "settled on-chain (x402 rails + Tempo MPP)"}${lnSold ? ", plus Lightning paid in sats" : ""}${awsSold ? `, plus ${esc(usdCell(awsUsd))} through AWS Marketplace` : ""}${syncNote}`;
-  const card = snap.card?.allTimeCount ? `<strong style="color:var(--ink);">${Number(snap.card.allTimeCount).toLocaleString()}</strong> card and credits payment${snap.card.allTimeCount === 1 ? "" : "s"} ($${Number(snap.card.allTimeUsd).toFixed(2)}), not on-chain` : "";
+  // Card payments: each card charge kept (a report, a monitor invoice or a
+  // credit pack), counted once (cardSales). A call paid from credits spends a
+  // pack already counted here, so it is not a payment on this line.
+  const card = snap.card?.allTimeCount ? `<strong style="color:var(--ink);">${Number(snap.card.allTimeCount).toLocaleString()}</strong> card payment${snap.card.allTimeCount === 1 ? "" : "s"} ($${Number(snap.card.allTimeUsd).toFixed(2)}), not on-chain` : "";
   const throughputLine = throughput ? `<strong style="color:var(--ink);">${throughput.toLocaleString()}</strong> settled transaction${throughput === 1 ? "" : "s"} through our rails (x402 + MPP${Number(at.lightning?.byWire?.l402?.count || 0) > 0 ? " + L402" : ""}), our own test purchases included` : "";
   const secondary = [throughputLine, card].filter(Boolean).join(" · ");
   const hero = throughput || extCount ? `
@@ -2803,7 +2806,7 @@ export function revenuePage(baseUrl, snap) {
     <h1 style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-4xl);line-height:1.05;margin:0 0 8px;color:var(--ink);">Transactions.</h1>
     ${hero}
     <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);letter-spacing:-.01em;margin:22px 0 6px;">How these are counted</h2>
-    <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 6px;">Every payment through our rails on both wires (<strong>x402</strong> and <strong>MPP</strong>), read from the chain, plus card checkouts from our card processor's records and credits calls from our credits ledger; revenue counts only money from others, throughput our own canary and volume runs too.${lnSold ? " Lightning payments, which no chain we read carries, are counted once each from our sale records." : ""}${awsSold ? " AWS Marketplace sales, paid on the buyer's AWS bill, are counted once each from our sale records." : ""}</p>
+    <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 6px;">Every payment through our rails on both wires (<strong>x402</strong> and <strong>MPP</strong>), read from the chain, plus card payments (reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed) from our card processor's records; revenue counts only money from others, throughput our own canary and volume runs too.${lnSold ? " Lightning payments, which no chain we read carries, are counted once each from our sale records." : ""}${awsSold ? " AWS Marketplace sales, paid on the buyer's AWS bill, are counted once each from our sale records." : ""}</p>
     ${agents ? `<p style="font-size:var(--fs-sm);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 6px;">The wallet count reads on-chain transfers plus Tempo MPP settlements${snap.agents?.scope?.since ? ` from ${esc(snap.agents.scope.since)}` : ""}, one wallet once across rails: it is a floor, not a lifetime total, and it cannot see card or prepaid-credits buyers${gwBatched ? ", Circle Gateway batched buyers" : ""}, or a settlement whose payer is not exposed.</p>` : ""}
     <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0 0 10px;"><a href="/transparency#revenue-figures">How each figure is derived</a>, published so these rails can be checked against the chain.</p>
     <p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);margin:0 0 28px;">${ledgerAsOf ? `payments read from the chains as of ${esc(ledgerAsOf)}, refreshed ${revenueLedgerCadence()}&nbsp;· rail status as of ${esc(snap.asOf)}, refreshed ${revenueSnapshotCadence()}` : `rails read as of ${esc(snap.asOf)}, refreshed ${revenueSnapshotCadence()}`}&nbsp;· <a href="/api/revenue">/api/revenue</a>&nbsp;· <a href="/api/revenue/mpp">/api/revenue/mpp</a>&nbsp;· <a href="/api/revenue/daily">/api/revenue/daily</a></p>

@@ -239,6 +239,14 @@ for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUM
 for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN credits_key TEXT"); } catch { /* exists */ } }
 /** A credits key id safe to store (12 lower-case hex), else null. */
 export const cleanCreditsKey = (v) => (typeof v === "string" && /^[0-9a-f]{12}$/.test(v) ? v : null);
+// Additive columns: what came back of a card charge (rails card and
+// card-prepaid only). `refunded_usd` is the charge's running refunded total
+// (the charge.refunded webhook), at most the price; `disputed` is 1 while a
+// dispute holds the payment and stays 1 when it is lost (a won dispute clears
+// it). The row and its amount never change: a reversed charge leaves the
+// card payments figure (cardSales), nothing else. NULL on every other row.
+for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN refunded_usd REAL"); } catch { /* exists */ } }
+for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN disputed INTEGER"); } catch { /* exists */ } }
 // "collected": the tax was computed and collected at sale (Stripe Tax, a
 // credits key bought while CREDITS_PERSONAL_ALL is on), so no report taxes the row again.
 const TAX_STATUSES = new Set(["consumer", "consumer-unverified", "reverse-charge", "collected"]);
@@ -301,7 +309,7 @@ const IMPORT_NAME = basename(DB_PATH);
 // in-memory mirror and the write-through file only in database mode, so file
 // mode's file is untouched.
 if (USE_PG) for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN sale_uid TEXT"); } catch { /* exists */ } }
-const SALE_COLS = ["id", "ts", "slug", "price_usd", "rail", "network", "payer", "tx", "internal", "wire", "quote_usd", "response_sha256", "attest_uid", "attest_tx", "via", "run_key", "source", "asset", "token_amount", "buyer_country", "buyer_region", "tax_status", "credits_key", ...(USE_PG ? ["sale_uid"] : [])];
+const SALE_COLS = ["id", "ts", "slug", "price_usd", "rail", "network", "payer", "tx", "internal", "wire", "quote_usd", "response_sha256", "attest_uid", "attest_tx", "via", "run_key", "source", "asset", "token_amount", "buyer_country", "buyer_region", "tax_status", "credits_key", "refunded_usd", "disputed", ...(USE_PG ? ["sale_uid"] : [])];
 const FEEDBACK_COLS = ["tx", "sale_id", "slug", "payer", "verdict", "reason", "ts"];
 const PG_DDL = () => `
   CREATE TABLE IF NOT EXISTS ${T("sales")} (
@@ -334,6 +342,8 @@ const PG_DDL = () => `
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS buyer_region TEXT;
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS tax_status TEXT;
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS credits_key TEXT;
+  ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS refunded_usd DOUBLE PRECISION;
+  ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS disputed INTEGER;
   CREATE TABLE IF NOT EXISTS ${T("sale_feedback")} (
     tx          TEXT PRIMARY KEY,
     sale_id     BIGINT NOT NULL,
@@ -366,6 +376,8 @@ const saleRowOf = (r) => cleanRow({
   buyer_region: cleanBuyerRegion(r.buyer_region ?? null),
   tax_status: cleanTaxStatus(r.tax_status ?? null),
   credits_key: cleanCreditsKey(r.credits_key ?? null),
+  refunded_usd: num(r.refunded_usd),
+  disputed: r.disputed == null ? null : (Number(r.disputed) ? 1 : 0),
   ...(USE_PG ? { sale_uid: r.sale_uid ?? null } : {}),
 });
 const feedbackRowOf = (r) => cleanRow({ tx: r.tx, sale_id: Number(r.sale_id), slug: r.slug, payer: r.payer, verdict: r.verdict, reason: r.reason ?? null, ts: Number(r.ts) });
@@ -1172,6 +1184,64 @@ export function relabelCreditsTax(paymentIntents, status = "reverse-charge") {
   catch { return 0; }
 }
 
+// The ids a card sale row carries in tx: a PaymentIntent (a checkout or a
+// credit pack) or an invoice (a subscription invoice).
+const CARD_PAYMENT_ID_RE = /^(pi|in)_[A-Za-z0-9_]{1,200}$/;
+const cardPaymentIds = (ids) => [...new Set((Array.isArray(ids) ? ids : [ids]).filter((x) => typeof x === "string" && CARD_PAYMENT_ID_RE.test(x)))].slice(0, 20);
+/**
+ * A card charge was refunded (in part or whole) or disputed: the card sale
+ * rows it paid for (rails card and card-prepaid, matched by the PaymentIntent
+ * or invoice id in tx) are marked. `refundedUsd` is the charge's running
+ * refunded total (it only ever grows on a row, and is held to the row's
+ * price); `fullyRefunded` sets it to the price; `disputed` marks the dispute.
+ * Nothing else on the row changes. Answers the rows changed (database mode:
+ * a Promise of it).
+ */
+export function markCardChargeReversed(paymentIds, { refundedUsd = null, fullyRefunded = false, disputed = false } = {}) {
+  const ids = cardPaymentIds(paymentIds);
+  const amt = refundedUsd == null ? null : Number(refundedUsd);
+  const refund = fullyRefunded === true || (amt !== null && Number.isFinite(amt) && amt > 0);
+  if (!ids.length || (!refund && disputed !== true)) return USE_PG ? Promise.resolve(0) : 0;
+  // The refunded total: the price when full, else the larger of the stored and
+  // the new running total, never above the price. -1 means "no refund news".
+  const full = fullyRefunded === true ? 1 : 0;
+  const total = refund && amt !== null && Number.isFinite(amt) ? Math.max(0, amt) : -1;
+  const dis = disputed === true ? 1 : 0;
+  if (USE_PG) {
+    return pgWrite("mark-card-reversed", async () => {
+      const r = await stateQuery(`UPDATE ${T("sales")} SET
+          refunded_usd = CASE WHEN $2::int = 1 THEN price_usd WHEN $3::double precision >= 0 THEN LEAST(price_usd, GREATEST(COALESCE(refunded_usd, 0), $3::double precision)) ELSE refunded_usd END,
+          disputed = CASE WHEN $4::int = 1 THEN 1 ELSE disputed END,
+          updated_at = ${PG_NOW_MS}
+        WHERE tx = ANY($1::text[]) AND rail IN ('card', 'card-prepaid') RETURNING *`, [ids, full, total, dis]);
+      for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
+      return r.rows.length;
+    }, 0);
+  }
+  try {
+    return db.prepare(`UPDATE sales SET
+        refunded_usd = CASE WHEN ? = 1 THEN price_usd WHEN ? >= 0 THEN MIN(price_usd, MAX(COALESCE(refunded_usd, 0), ?)) ELSE refunded_usd END,
+        disputed = CASE WHEN ? = 1 THEN 1 ELSE disputed END
+      WHERE tx IN (${ids.map(() => "?").join(",")}) AND rail IN ('card', 'card-prepaid')`).run(full, total, total, dis, ...ids).changes;
+  } catch { return 0; }
+}
+/** A dispute on a card charge closed. Won (or an inquiry closed with the
+ *  money kept): the dispute mark is cleared, so the payment counts again.
+ *  Lost: the mark stays. Answers the rows changed (database mode: a Promise). */
+export function markCardDisputeClosed(paymentIds, { won = false } = {}) {
+  const ids = cardPaymentIds(paymentIds);
+  if (!ids.length || won !== true) return USE_PG ? Promise.resolve(0) : 0;
+  if (USE_PG) {
+    return pgWrite("mark-card-dispute-won", async () => {
+      const r = await stateQuery(`UPDATE ${T("sales")} SET disputed = 0, updated_at = ${PG_NOW_MS} WHERE tx = ANY($1::text[]) AND rail IN ('card', 'card-prepaid') AND disputed = 1 RETURNING *`, [ids]);
+      for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
+      return r.rows.length;
+    }, 0);
+  }
+  try { return db.prepare(`UPDATE sales SET disputed = 0 WHERE tx IN (${ids.map(() => "?").join(",")}) AND rail IN ('card', 'card-prepaid') AND disputed = 1`).run(...ids).changes; }
+  catch { return 0; }
+}
+
 export function setAttestation(id, { uid, attestTx }) {
   if (USE_PG) {
     return pgWrite("set-attestation", async () => {
@@ -1347,9 +1417,13 @@ const qExtBuyersBySlug = db.prepare(`
 // JS land a different last bit than one pass would, and a total sitting on a
 // rounding boundary moved by $0.0001. Integers add exactly in any order.
 const NANO_PER_USD = 1e9;
+// The totals count served calls. A credit pack purchase (rail card-prepaid)
+// is not a call: the calls it pays for are counted (rail credits) when they
+// are made, so the pack itself is left out of the counts and the dollars
+// alike (the /revenue card payments line, cardSales, counts it as money).
 const qTotalsPage = db.prepare(`
   SELECT internal, rail, COUNT(*) AS n, SUM(CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER)) AS nano
-  ${WINDOW_PAGE} AND (${PUBLIC_RAIL_SQL} OR rail IN ${COUNTED_RAILS_SQL}) GROUP BY internal, rail`);
+  ${WINDOW_PAGE} AND (${PUBLIC_RAIL_SQL} OR rail IN ${COUNTED_RAILS_SQL}) AND rail <> 'card-prepaid' GROUP BY internal, rail`);
 // Exact nano-dollars to dollars at 4 decimals, half up, in integers (no float
 // rounding of the total itself). Exact while |nano| < 2^53 ($9M).
 function nanoToUsd4(nano) {
@@ -2148,16 +2222,25 @@ export function mppSales({ limit = 30, detailed = false } = {}) {
  *  - detailed:true (OPERATOR ONLY): the itemized rows. Never wire this to a
  *    public route; it lives behind the operator token at /__operator/sales.json.
  */
-// Card revenue (Stripe checkout, subscription invoices, prepaid credits spend):
-// external only, counts and dollars, for the /revenue page. The page rendered
-// only the on-chain wires until 2026-08-28, so a $2 card sale in the ledger
-// never appeared on it. Last-sale time is truncated to the hour (no per-buyer
-// timing), like the metered proof feed.
+// Card payments (the /revenue page's "card payments" line): every Stripe
+// charge an outside buyer paid, counted once and in dollars: one-off card
+// reports (rail card, wire stripe-checkout), monitor subscription invoices
+// (rail card, wire stripe-subscription) and credit pack purchases (rail
+// card-prepaid). A credits call (rail credits) is a call paid from a pack
+// already counted here, so it is never a payment on this line: it stays a
+// paid call wherever paid calls are counted (/api/sales, /api/stats). A
+// charge fully refunded, or held or lost in a dispute, leaves the line; a
+// partly refunded one counts what was kept. External only, counts and
+// dollars; last-payment time is truncated to the hour (no per-buyer timing),
+// like the metered proof feed. Until 2026-12 this line counted card rows plus
+// credits calls and left pack purchases out.
+const CARD_KEPT_SQL = "COALESCE(disputed, 0) = 0 AND COALESCE(refunded_usd, 0) < price_usd";
+const CARD_KEPT_USD_SQL = "(price_usd - MIN(price_usd, COALESCE(refunded_usd, 0)))";
 const qCard = db.prepare(`
-  SELECT COUNT(*) AS n, COALESCE(SUM(price_usd), 0) AS usd, MAX(ts) AS last_ts
-  FROM sales WHERE internal = 0 AND rail IN ('card', 'credits') AND ts >= ?`);
-const qCardSubs = db.prepare(`
-  SELECT COUNT(*) AS n FROM sales WHERE internal = 0 AND rail = 'card' AND wire = 'stripe-subscription' AND ts >= ?`);
+  SELECT COUNT(*) AS n, COALESCE(SUM(${CARD_KEPT_USD_SQL}), 0) AS usd, MAX(ts) AS last_ts,
+         COALESCE(SUM(rail = 'card' AND wire = 'stripe-subscription'), 0) AS subs,
+         COALESCE(SUM(rail = 'card-prepaid'), 0) AS packs
+  FROM sales WHERE internal = 0 AND rail IN ('card', 'card-prepaid') AND ${CARD_KEPT_SQL} AND ts >= ?`);
 // Decide (the paid planner) and its execute route, for the /revenue monitor.
 // Counts, dollars and DISTINCT payers only, per slug x internal: never a
 // per-call row (the mppSales lesson). Paying rails only, so a proof-of-work
@@ -2220,9 +2303,12 @@ export function decideSales({ days = 30 } = {}) {
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
 export function cardSales({ days = 30 } = {}) {
   const since = Date.now() - days * 86_400_000;
-  const w = qCard.get(since), all = qCard.get(0), subs = qCardSubs.get(0);
+  const w = qCard.get(since), all = qCard.get(0);
   const lastAt = all?.last_ts ? new Date(Math.floor(all.last_ts / 3_600_000) * 3_600_000).toISOString() : null;
-  return { days, count: Number(w?.n || 0), usd: +Number(w?.usd || 0).toFixed(2), allTimeCount: Number(all?.n || 0), allTimeUsd: +Number(all?.usd || 0).toFixed(2), subscriptionInvoices: Number(subs?.n || 0), lastAt };
+  // count/usd (window) and allTimeCount/allTimeUsd are the Stripe charges kept;
+  // subscriptionInvoices and creditPacks say how many of the all-time count
+  // they are (the rest are card reports). Read by the page's one line only.
+  return { days, count: Number(w?.n || 0), usd: +Number(w?.usd || 0).toFixed(2), allTimeCount: Number(all?.n || 0), allTimeUsd: +Number(all?.usd || 0).toFixed(2), subscriptionInvoices: Number(all?.subs || 0), creditPacks: Number(all?.packs || 0), lastAt };
 }
 
 /**
