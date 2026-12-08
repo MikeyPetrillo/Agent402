@@ -97,7 +97,7 @@ const ENTRIES = [
       "Skill packs: A pack carries the payment guards of the tools it runs, so `character-sheet` is paid with x402 `exact` on EVM chains, like its two image steps, and a hand-built Algorand payment must cover both pictures.",
       "Surfaces: `/api/find`, `/.well-known/search` and the hosted connector's `catalog.search` and `catalog.find` answer a seller looking itself up (by host, payTo address, or name on a weak match) with a `seller` block, and record no demand for it.",
       "Surfaces: Search ranks the words buyers commonly write for a capability (a shortened link, a Word document, a mortgage calculator) to the tool that does it, and `/api/find` answers a question about how to call a tool with a worked example.",
-      "Surfaces: The discovery endpoints give each caller a share of compute that refills steadily and allows a short burst, so a quiet caller is answered at once and a busy one waits at most one window.",
+      "Surfaces: The discovery endpoints apply fair per-caller limits.",
       "Surfaces: A host or address that matches no indexed seller is answered like any other query, with the miss recorded and `routeAcross` when an outside seller serves it.",
       "Index: A route the seller's own manifest takes back leaves the index and the router, and stays out until the manifest lists it again.",
       "Payments: A call paid before it ran that then fails can be retried free with the same payment, or is recorded as owed and refunded; every copy of that sentence says so.",

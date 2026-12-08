@@ -66,9 +66,7 @@ Surfaces:
   link, a Word document, a mortgage calculator) to the tool that does it, and
   `/api/find` answers a question about how to call a tool with a worked
   example.
-- The discovery endpoints give each caller a share of compute that refills
-  steadily and allows a short burst, so a quiet caller is answered at once
-  and a busy one waits at most one window.
+- The discovery endpoints apply fair per-caller limits.
 - A host or address that matches no indexed seller is answered like any other
   query, with the miss recorded and `routeAcross` when an outside seller
   serves it.
