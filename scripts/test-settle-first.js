@@ -39,6 +39,10 @@ import "./lib/file-mode.js";
 import { EventEmitter } from "node:events";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
 import { serverSource } from "./lib/server-source.js";
+import { costsOrStandInFromCatalog } from "./lib/stand-in-costs.js";
+// The character-sheet step is a tier gated on its own cost row: without the
+// private table the suite runs on stand-in costs, so a fork PR runs that path too.
+await costsOrStandInFromCatalog("test-settle-first");
 
 let pass = 0, rig = null;
 const fail = async (m) => { console.error(`FAIL - ${m}`); for (const l of (rig?.log() || "").split("\n").filter(Boolean).slice(-25)) console.error("  server:", l.slice(0, 300)); await rig?.stop().catch(() => {}); process.exit(1); };
