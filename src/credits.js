@@ -1133,7 +1133,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return claimSessionFile(sessionId, pending);
   }
   // The refund outcome ("refunded" or "failed") on a refused session, keeping its kind.
+  // Test seam: the next `n` refusal outcome writes fail (an injected store error).
+  let refusalWriteFailures = 0;
+  // Sessions held as blocked property whose "blocked" outcome could not be
+  // written: never listed as owed from this process, whatever the store reads.
+  const heldRefusals = new Set();
   async function setRefusal(sessionId, outcome) {
+    if (refusalWriteFailures > 0) { refusalWriteFailures--; throw new Error("injected refusal write failure"); }
     if (usePg) {
       await stateQuery(
         `UPDATE ${RT()} SET body = body || jsonb_build_object($2::text, regexp_replace(body->>$2::text, ':[a-z]+(@[0-9]+)?$', ':' || $3::text)), updated_at = now() WHERE collection = $1 AND id = '_sessions' AND body->>$2::text LIKE 'refused%'`,
@@ -1152,7 +1158,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (usePg) await readyP();
     const idx = usePg ? (await pgGet("_sessions")) || {} : sessionsIdx();
     const t = now();
-    return Object.entries(idx).filter(([, v]) => refusalOutcome(v) === "failed" || (refusalOutcome(v) === "pending" && t - pendingSince(v) > STUCK_MS)).map(([sessionId]) => sessionId);
+    return Object.entries(idx).filter(([sessionId, v]) => !heldRefusals.has(sessionId) && (refusalOutcome(v) === "failed" || (refusalOutcome(v) === "pending" && t - pendingSince(v) > STUCK_MS))).map(([sessionId]) => sessionId);
   }
   /** After a by-hand refund of a refused session. */
   async function markRefusalRefunded(sessionId) { await setRefusal(String(sessionId), "refunded"); }
@@ -1326,7 +1332,13 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       } catch (e) { screen = { unread: true }; }
     }
     if (screen?.wallet && walletListed(screen.wallet)) {
-      await setRefusal(sessionId, "blocked").catch(() => {});
+      // Fail closed: the "blocked" outcome is what keeps this row off the
+      // owed list. It is tried three times; if it still cannot be written the
+      // session is held here (never listed owed from this process) and the
+      // log says to record it by hand. Nothing is ever sent.
+      let written = false;
+      for (let i = 0; i < 3 && !written; i++) { try { await setRefusal(sessionId, "blocked"); written = true; } catch { /* tried again */ } }
+      if (!written) { heldRefusals.add(sessionId); log(`[credits] session ${sessionId}: held as blocked property, but its outcome could NOT be written; it is held from the owed list in this process - record it as blocked by hand and send nothing`); }
       let row = null;
       try {
         row = await recordSanctions({ kind: "blocked-payment", address: screen.wallet, rail: "stripe-crypto", network: String(screen.crypto?.network || "") || null, asset: String(screen.crypto?.token_currency || "") || null, amount: (screen.cents / 100).toFixed(2), amountUsd: screen.cents / 100, route: "credits refusal", via: "credits-claim", detail: `credits session ${sessionId}, payment ${paymentIntent} refused (${why}): the paying wallet is on a sanctions list; held as blocked property, nothing sent` });
@@ -3750,5 +3762,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     return { due, reduced, removed };
   }
 
-  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, historyFor, spendView, requestRefundFor, issueNewKey, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, _internals: { boughtInDayCents, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); } }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

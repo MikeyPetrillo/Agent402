@@ -398,6 +398,19 @@ delete process.env.CREDITS_PERSONAL_US;
     ok(rl.status === "not_completed" && rl.refunded === false && refunds.length === r0 && sanctionsEvents.length === e0 + 1 && sanctionsEvents.at(-1).kind === "blocked-payment" && sanctionsEvents.at(-1).address === LISTED.toLowerCase(),
       `a claim refusal screens the wallet at the refund: a listed one is held, nothing sent, one event (${rl.status}, ${refunds.length - r0} sent)`);
     ok(!(await cr.refusalsToRefund()).some((x) => JSON.stringify(x).includes("cs_rs1")), "...and it is never listed as a refund owed");
+    // Fail closed: the "blocked" outcome cannot be written (an injected store
+    // error on every try). Nothing is sent, and the row is never listed owed,
+    // even after a pending row would be (a day later).
+    session("cs_rs5", { charge: crypto(LISTED), email: "rs5@x.com" });
+    cr._internals.failNextRefusalWrites(3);
+    const r5 = refunds.length;
+    const held5 = await refuse("cs_rs5");
+    cr._internals.failNextRefusalWrites(0);
+    const realNow = Date.now;
+    Date.now = () => realNow() + 24 * 3600 * 1000;
+    const owedLater = await cr.refusalsToRefund();
+    Date.now = realNow;
+    ok(held5.refunded === false && refunds.length === r5 && !owedLater.includes("cs_rs5"), `a held refusal whose blocked outcome cannot be written sends nothing and is never listed owed, even a day later (${owedLater.includes("cs_rs5")})`);
     session("cs_rs2", { charge: crypto("0x00000000000000000000000000000000000000f2"), email: "ru2@x.com" });
     readFails.pi_cs_rs2 = 5;
     const r1 = refunds.length;
