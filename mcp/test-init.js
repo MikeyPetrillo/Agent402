@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { privateKeyToAccount } from "viem/accounts";
-import { runInit, parseInitArgs, VERSION, codexBlock, cursorEntry, opencodeEntry, claudeCodeArgs } from "./init.js";
+import { runInit, runUpgrade, repinClaudeEntry, claudeJsonEntry, parseInitArgs, VERSION, codexBlock, cursorEntry, opencodeEntry, claudeCodeArgs } from "./init.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 let pass = 0;
@@ -229,6 +229,88 @@ if (POSIX) {
   const r5 = await init(home(), ["--no-wallet", "--yes", "--clients=claude-code", "--no-check"], { run: stubRun({ claude: false }).run });
   ok(r5.code === 0 && /claude command was not found/.test(r5.out) && r5.out.includes(claudeCodeArgs().join(" ")), "Claude Code not installed: the command to run is printed");
   void r;
+}
+
+// 9) The desktop app (no claude command on the PATH): init writes the
+// user-level entry in ~/.claude.json; `upgrade` moves an existing one to this
+// version, keeping its env, never printing it, with a backup and a warm-up run.
+{
+  const KEY = `0x${HEX}`;
+  // An older pin, built so the install-pin scan does not read it as an install line.
+  const oldPin = (v) => ["agent402-mcp", v].join("@");
+  const claudeJson = (h) => join(h, ".claude.json");
+  const seed = (h, obj) => writeFileSync(claudeJson(h), `${JSON.stringify(obj, null, 2)}\n`, { mode: 0o600 });
+  // A runner with no claude command whose npx answers --version.
+  const npxRun = ({ answers = VERSION } = {}) => {
+    const calls = [];
+    const run = (cmd, args, opts) => { calls.push([cmd, ...args, opts?.timeoutMs]); if (cmd === "claude") return { status: null, stdout: "", missing: true }; if ((cmd === "npx" || cmd === "cmd") && args.includes("--version")) return answers ? { status: 0, stdout: `${answers}\n`, missing: false } : { status: 1, stdout: "", missing: false }; return { status: null, stdout: "", missing: true }; };
+    return { run, calls };
+  };
+  const upgrade = (h, argv, { run = npxRun().run, platform = "linux", input } = {}) => {
+    const output = sink();
+    return runUpgrade({ argv, input: input || Object.assign(new PassThrough(), { isTTY: false }), output, env: envFor(h), home: h, run, platform }).then((code) => ({ code, out: output.text }));
+  };
+
+  // init with no claude command and a ~/.claude.json: the entry is added there, others kept.
+  const h = home();
+  seed(h, { numStartups: 3, mcpServers: { other: { command: "x" } } });
+  const r = await init(h, ["--no-wallet", "--yes", "--no-check"], { run: stubRun({ claude: false }).run });
+  const j = readJson(claudeJson(h));
+  ok(r.code === 0 && JSON.stringify(j.mcpServers.agent402) === JSON.stringify(claudeJsonEntry(VERSION, "linux")) && j.numStartups === 3 && j.mcpServers.other.command === "x" && backups(h).length === 1, `no claude command: init adds the user-level entry to ~/.claude.json, keeps the rest and backs it up (${r.out.slice(0, 300)})`);
+  ok(JSON.stringify(claudeJsonEntry(VERSION, "win32").args) === JSON.stringify(["/c", "npx", "-y", PIN]) && claudeJsonEntry(VERSION, "win32").command === "cmd", "on Windows the entry runs npx through cmd /c");
+  const again = await init(h, ["--no-wallet", "--yes", "--no-check"], { run: stubRun({ claude: false }).run });
+  ok(/already set/.test(again.out) && backups(h).length === 1, "init again: the entry is already set, nothing is written");
+  // An older entry is never rewritten by init; it names upgrade.
+  const h2 = home();
+  const old = { type: "stdio", command: "npx", args: ["-y", oldPin("0.21.1")], env: { AGENT_KEY: KEY, AGENT402_MAX_PER_CALL: "0.5" } };
+  seed(h2, { mcpServers: { agent402: old }, projects: { "/p": { mcpServers: { agent402: { command: "npx", args: [oldPin("0.1.0")] } } } } });
+  const conflict = await init(h2, ["--no-wallet", "--yes", "--no-check", "--clients=claude-code"], { run: stubRun({ claude: false }).run });
+  ok(/differs/.test(conflict.out) && conflict.out.includes(`agent402-mcp@${VERSION} upgrade`) && readJson(claudeJson(h2)).mcpServers.agent402.args[1] === oldPin("0.21.1") && noKeyText(conflict.out, KEY), "init leaves an older entry as it is and names upgrade");
+
+  // upgrade on Linux: the pin moves, env and every other setting are kept, the key is never printed.
+  const nr = npxRun();
+  const up = await upgrade(h2, ["--yes"], { run: nr.run });
+  const after = readJson(claudeJson(h2));
+  ok(up.code === 0 && JSON.stringify(after.mcpServers.agent402) === JSON.stringify({ ...old, args: ["-y", PIN] }), `upgrade pins the entry to ${VERSION} and keeps its env (${up.out})`);
+  ok(noKeyText(up.out, KEY) && up.out.includes("AGENT_KEY, AGENT402_MAX_PER_CALL") && !up.out.includes("0.5"), "upgrade names the env it keeps, never a value");
+  ok(after.projects["/p"].mcpServers.agent402.args[0] === oldPin("0.1.0") && /1 project entry named "agent402"/.test(up.out), "a project entry is left as it is and named");
+  const bk = backups(h2);
+  ok(bk.length === 1 && readJson(join(h2, bk[0])).mcpServers.agent402.args[1] === oldPin("0.21.1") && (!POSIX || (statSync(join(h2, bk[0])).mode & 0o777) === 0o600) && (!POSIX || (statSync(claudeJson(h2)).mode & 0o777) === 0o600), "the file is backed up first; the backup and the new file keep mode 0600");
+  ok(!readdirSync(h2).some((f) => f.endsWith(".tmp")), "the write goes through a temp file that is renamed into place");
+  const warm = nr.calls.find((c) => c.includes("--version"));
+  ok(warm && warm[0] === "npx" && warm.includes(PIN) && warm[warm.length - 1] >= 60_000 && /Ready: agent402-mcp/.test(up.out), `the new version runs once with --version to fill the npx cache (${JSON.stringify(warm)})`);
+  ok(/restart the Claude app/.test(up.out), "upgrade says to restart the app");
+  const same = await upgrade(h2, ["--yes"]);
+  ok(same.code === 0 && /nothing to change/.test(same.out) && backups(h2).length === 1, "upgrade again: nothing to change, nothing written");
+
+  // Windows: a bare npx entry is wrapped in cmd /c, the warm-up runs through cmd /c.
+  const h3 = home();
+  seed(h3, { mcpServers: { agent402: { command: "npx", args: [oldPin("0.20.0")], env: { AGENT402_BUDGET: "2" } } } });
+  const wr = npxRun();
+  const upw = await upgrade(h3, ["--yes"], { run: wr.run, platform: "win32" });
+  const e3 = readJson(claudeJson(h3)).mcpServers.agent402;
+  ok(upw.code === 0 && e3.command === "cmd" && JSON.stringify(e3.args) === JSON.stringify(["/c", "npx", "-y", PIN]) && e3.env.AGENT402_BUDGET === "2", `Windows: the entry runs cmd /c npx -y ${PIN} and keeps its env (${JSON.stringify(e3)})`);
+  ok(wr.calls.some((c) => c[0] === "cmd" && c[1] === "/c" && c.includes(PIN) && c.includes("--version")), "Windows: the warm-up runs through cmd /c");
+  ok(JSON.stringify(repinClaudeEntry({ command: "cmd", args: ["/c", "npx", "-y", oldPin("0.1.0")] }, { platform: "win32" }).entry.args) === JSON.stringify(["/c", "npx", "-y", PIN]), "Windows: an entry already wrapped stays wrapped once");
+
+  // Refusals: no terminal and no --yes, no file, no entry, an entry that is not npx.
+  const h4 = home();
+  seed(h4, { mcpServers: { agent402: { ...old } } });
+  const noYes = await upgrade(h4, []);
+  ok(noYes.code === 1 && /run again with --yes/.test(noYes.out) && readJson(claudeJson(h4)).mcpServers.agent402.args[1] === oldPin("0.21.1") && backups(h4).length === 0, "without a terminal or --yes the change is shown and not made");
+  const failWarm = await upgrade(h4, ["--yes"], { run: npxRun({ answers: null }).run });
+  ok(failWarm.code === 1 && readJson(claudeJson(h4)).mcpServers.agent402.args[1] === PIN && /Run it yourself/.test(failWarm.out), "a warm-up that fails is reported (exit 1) and the entry is still moved");
+  ok(/No Claude config/.test((await upgrade(home(), ["--yes"])).out), "no ~/.claude.json: upgrade points at init");
+  const h5 = home(); seed(h5, { mcpServers: {} });
+  ok(/no user-level "agent402" entry/.test((await upgrade(h5, ["--yes"])).out), "no entry: upgrade points at init");
+  const h6 = home(); seed(h6, { mcpServers: { agent402: { type: "http", url: "https://agent402.tools/mcp" } } });
+  const http = await upgrade(h6, ["--yes"]);
+  ok(http.code === 1 && /left as it is/.test(http.out) && readJson(claudeJson(h6)).mcpServers.agent402.url && backups(h6).length === 0, "a hosted entry is left as it is");
+  const h7 = home(); writeFileSync(claudeJson(h7), "{ not json");
+  ok(/not plain JSON/.test((await upgrade(h7, ["--yes"])).out) && readFileSync(claudeJson(h7), "utf8") === "{ not json", "a file that is not plain JSON is never touched");
+  // The entry point dispatches it: upgrade --help prints its usage and changes nothing.
+  const helpRun = spawnSync(process.execPath, [join(HERE, "index.js"), "upgrade", "--help"], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: home() } });
+  ok(helpRun.status === 0 && /Usage: npx -y agent402-mcp@.* upgrade/.test(helpRun.stdout), "npx agent402-mcp upgrade --help prints its usage");
 }
 
 console.log(`init: wallet only when asked, never replaced, key never printed; Codex/Cursor/OpenCode/Claude Code written once, shown first, backed up, idempotent (${pass} checks) ✓`);

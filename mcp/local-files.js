@@ -160,8 +160,10 @@ const within = (roots, p, key) => roots.some((r) => landsInside(r[key], p, sep))
 /**
  * Read the image at absolute path `p` when it lies inside `roots`: returns
  * { dataUrl, bytes, contentType }. Throws a LocalFileRefusal otherwise.
+ * `afterRead` (tests only) runs after the bytes are read, before the path is
+ * judged again.
  */
-export function readLocalImage(p, roots, { maxBytes = DEFAULT_MAX_FILE_BYTES, overText = null } = {}) {
+export function readLocalImage(p, roots, { maxBytes = DEFAULT_MAX_FILE_BYTES, overText = null, afterRead = null } = {}) {
   if (!roots.length) refuse("no folder is allowed for local files (server.describe says why under localFiles)");
   // Judged as written first, so a path outside every folder is refused before
   // anything is read from the disk (not even whether it exists).
@@ -194,6 +196,8 @@ export function readLocalImage(p, roots, { maxBytes = DEFAULT_MAX_FILE_BYTES, ov
       if (n > cap) refuse(over(n));
       if (n === buf.length) break;
     }
+    // A test's hook: what changes on the disk between the read and the check below.
+    if (afterRead) afterRead();
     // Judged again after the read: the path still resolves inside a folder,
     // to the file that was read (a folder on the way swapped for a link
     // while it was read is refused).

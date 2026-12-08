@@ -10,7 +10,7 @@
 import { createServer } from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join, sep } from "node:path";
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, realpathSync, rmSync, renameSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { Client } from "@modelcontextprotocol/client";
@@ -106,6 +106,19 @@ try {
     ok(z && /not a regular file/.test(z), `/dev/zero inside a named folder is still refused: a device is not a regular file (${z})`);
   }
   ok(/no folder is allowed/.test(refusal(() => readLocalImage(join(root, "a.png"), [])) || ""), "with no folder allowed nothing is read");
+  // A folder on the way swapped while the file is read (after the open, before
+  // the check that follows the read): for a link that leads out of the folders,
+  // or for another file in its place, the read is refused.
+  if (process.platform !== "win32") {
+    const race = join(root, "race"); mkdirSync(race); writeFileSync(join(race, "r.png"), PNG);
+    mkdirSync(join(outside, "race"), { recursive: true }); writeFileSync(join(outside, "race", "r.png"), PNG);
+    ok(readLocalImage(join(race, "r.png"), roots, { afterRead: () => {} }).contentType === "image/png", "control: a read with nothing swapped passes the check after the read");
+    const toLink = refusal(() => readLocalImage(join(race, "r.png"), roots, { afterRead: () => { renameSync(race, join(root, "race-was")); symlinkSync(join(outside, "race"), race); } }));
+    ok(toLink && /changed while it was read/.test(toLink) && !toLink.includes(outside), `a folder swapped for a link out of the folders after the open is refused (${toLink})`);
+    rmSync(race); renameSync(join(root, "race-was"), race);
+    const toCopy = refusal(() => readLocalImage(join(race, "r.png"), roots, { afterRead: () => { renameSync(race, join(root, "race-old")); mkdirSync(race); writeFileSync(join(race, "r.png"), PNG); } }));
+    ok(toCopy && /changed while it was read/.test(toCopy), `a folder swapped for another one holding a different file of the same name is refused (${toCopy})`);
+  }
 
   // ---- what a value names
   ok(localFileRef(join(root, "a.png"), { platform: "linux" }) === join(root, "a.png"), "a plain absolute path names a file");

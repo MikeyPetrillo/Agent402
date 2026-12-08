@@ -4,9 +4,9 @@
 // absolute path, the size and the content type instead of carrying the bytes
 // inline, where they would fill the model's context.
 //
-//   AGENT402_OUTPUT_DIR    the folder, used as set (default ~/Downloads/agent402
-//                          when ~/Downloads exists and that folder is this
-//                          user's, else agent402 in the OS temp folder when it
+//   AGENT402_OUTPUT_DIR    the folder, used as set (default agent402 in the
+//                          user's Downloads folder when it exists and that
+//                          folder is this user's, else agent402 in the OS temp folder when it
 //                          is a private folder of this user, else a new
 //                          private agent402-<random> folder made there)
 //   AGENT402_MEDIA_INLINE  "1" (or true/on) returns media inline as before
@@ -20,8 +20,9 @@
 // table), bounded in length, and checked to land inside the folder, so
 // nothing a seller sends can choose where a file is written.
 import { homedir, tmpdir } from "node:os";
-import { join, resolve, sep, dirname } from "node:path";
-import { mkdirSync, mkdtempSync, accessSync, existsSync, writeFileSync, lstatSync, statSync, constants } from "node:fs";
+import { join, resolve, sep, dirname, isAbsolute } from "node:path";
+import { mkdirSync, mkdtempSync, accessSync, existsSync, writeFileSync, lstatSync, statSync, readFileSync, constants } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 
 export const OUTPUT_DIR_ENV = "AGENT402_OUTPUT_DIR";
@@ -88,12 +89,69 @@ export function sniffType(buf) {
   return null;
 }
 
+// The user's Downloads folder is not always <home>/Downloads: Windows keeps
+// its place as a known folder (FOLDERID_Downloads), which the user or a sync
+// client can move to another drive or a synced folder, and on Linux the XDG
+// user dirs name it (often in the desktop's language).
+export const WINDOWS_DOWNLOADS_KNOWN_FOLDER = "{374DE290-123F-4565-9164-39C4925E467B}";
+const USER_SHELL_FOLDERS = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
+let knownFolderRead;
+/** The Downloads known folder's registry value as stored (it may hold
+ *  %VARIABLES%), or null. Read once per process with the system's own reg.exe. */
+export function readWindowsDownloadsValue(env = process.env) {
+  if (knownFolderRead !== undefined) return knownFolderRead;
+  knownFolderRead = null;
+  try {
+    const reg = join(String(env.SystemRoot || env.windir || "C:\\Windows"), "System32", "reg.exe");
+    const out = execFileSync(reg, ["query", USER_SHELL_FOLDERS, "/v", WINDOWS_DOWNLOADS_KNOWN_FOLDER], { encoding: "utf8", timeout: 3000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    const line = out.split(/\r?\n/).find((l) => l.includes(WINDOWS_DOWNLOADS_KNOWN_FOLDER));
+    const m = line && /\sREG_(?:EXPAND_)?SZ\s+(.+?)\s*$/.exec(line);
+    if (m) knownFolderRead = m[1];
+  } catch { /* no reg.exe or no value: the home folder's Downloads */ }
+  return knownFolderRead;
+}
+/** `value` with each %NAME% replaced from `env` (names read without regard to case), or null when one is unset. */
+function expandWindowsVars(value, env) {
+  const names = new Map(Object.keys(env).map((k) => [k.toUpperCase(), k]));
+  let missing = false;
+  const out = String(value).replace(/%([^%]+)%/g, (_, n) => { const k = names.get(n.toUpperCase()); if (k == null || env[k] == null) { missing = true; return ""; } return env[k]; });
+  return missing ? null : out;
+}
+/** XDG_DOWNLOAD_DIR from <config>/user-dirs.dirs, or null. */
+function xdgDownloadsDir(env, home) {
+  const cfg = String(env.XDG_CONFIG_HOME || "").trim() || join(home, ".config");
+  let text;
+  try { text = readFileSync(join(cfg, "user-dirs.dirs"), "utf8"); } catch { return null; }
+  const m = /^\s*XDG_DOWNLOAD_DIR\s*=\s*"([^"]*)"\s*$/m.exec(text);
+  if (!m) return null;
+  const v = m[1].replace(/^\$HOME(?=\/|$)/, home);
+  return isAbsolute(v) && resolve(v) !== resolve(home) ? v : null;
+}
+/**
+ * The user's Downloads folder and how it was found: { dir, how }. On Windows
+ * the Downloads known folder (moved or not), on Linux XDG_DOWNLOAD_DIR, when
+ * either names an absolute folder that exists; otherwise <home>/Downloads.
+ * `knownFolder` reads the Windows registry value (injected by tests).
+ */
+export function downloadsFolder({ env = process.env, home = homedir(), platform = process.platform, knownFolder = readWindowsDownloadsValue } = {}) {
+  if (platform === "win32") {
+    const raw = knownFolder(env);
+    const dir = raw ? expandWindowsVars(raw, env) : null;
+    if (dir && isAbsolute(dir) && existsSync(dir)) return { dir, how: "the Windows Downloads known folder" };
+  } else if (platform !== "darwin") {
+    const dir = xdgDownloadsDir(env, home);
+    if (dir && existsSync(dir)) return { dir, how: "XDG_DOWNLOAD_DIR" };
+  }
+  return { dir: join(home, "Downloads"), how: "the home folder" };
+}
+
 /** Candidate folders, in order. */
-export function outputDirCandidates({ env = process.env, home = homedir(), tmp = tmpdir() } = {}) {
+export function outputDirCandidates({ env = process.env, home = homedir(), tmp = tmpdir(), platform, knownFolder } = {}) {
   const own = String(env[OUTPUT_DIR_ENV] || "").trim();
   const out = [];
+  const downloads = downloadsFolder({ env, home, ...(platform ? { platform } : {}), ...(knownFolder ? { knownFolder } : {}) }).dir;
   if (own) out.push(resolve(own));
-  else if (existsSync(join(home, "Downloads"))) out.push(join(home, "Downloads", "agent402"));
+  else if (existsSync(downloads)) out.push(join(downloads, "agent402"));
   out.push(join(tmp, "agent402"));
   return out;
 }
@@ -156,12 +214,14 @@ export function writableOutputDir(candidates) {
   return null;
 }
 
-function outputDirChoice({ env, home, tmp, create }) {
+function outputDirChoice({ env, home, tmp, create, platform, knownFolder }) {
   const own = String(env[OUTPUT_DIR_ENV] || "").trim();
-  const downloads = join(home, "Downloads");
+  const found = downloadsFolder({ env, home, ...(platform ? { platform } : {}), ...(knownFolder ? { knownFolder } : {}) });
+  const downloads = found.dir;
+  const named = found.how === "the home folder" ? "the Downloads folder" : `the Downloads folder (${found.how})`;
   const temp = join(tmp, "agent402");
   const first = own ? { dir: resolve(own), source: OUTPUT_DIR_ENV, reason: `${OUTPUT_DIR_ENV} is set`, check: null }
-    : existsSync(downloads) ? { dir: join(downloads, "agent402"), source: "downloads", reason: `the Downloads folder (${downloads}) exists`, check: {} }
+    : existsSync(downloads) ? { dir: join(downloads, "agent402"), source: "downloads", reason: `${named} ${downloads} exists`, check: {} }
     : null;
   let why = first ? null : `no Downloads folder was found at ${downloads}`;
   if (first) {
@@ -188,8 +248,8 @@ function outputDirChoice({ env, home, tmp, create }) {
 
 /**
  * The folder media answers are written to, and why it was chosen, made when
- * missing: AGENT402_OUTPUT_DIR as set, else ~/Downloads/agent402 when
- * ~/Downloads exists and the folder is this user's, else agent402 in the OS
+ * missing: AGENT402_OUTPUT_DIR as set, else agent402 in the user's
+ * Downloads folder (downloadsFolder) when it exists and the folder is this user's, else agent402 in the OS
  * temp folder when it is a private folder of this user, else a new private
  * folder made there (agent402-<random>). `source` is "AGENT402_OUTPUT_DIR",
  * "downloads", "temp" or "none" (no folder could be written, so media is
@@ -197,16 +257,16 @@ function outputDirChoice({ env, home, tmp, create }) {
  * reading the folder was judged by (null for AGENT402_OUTPUT_DIR, used as
  * set), which saveMedia judges it by again before each write.
  */
-export function chooseOutputDir({ env = process.env, home = homedir(), tmp = tmpdir() } = {}) {
-  return outputDirChoice({ env, home, tmp, create: true });
+export function chooseOutputDir({ env = process.env, home = homedir(), tmp = tmpdir(), platform, knownFolder } = {}) {
+  return outputDirChoice({ env, home, tmp, create: true, platform, knownFolder });
 }
 /**
  * The same choice read without writing anything (for a read-only report):
  * which folder would be used and why. `dir` is null with source "temp" when a
  * new private folder would be made, since its name is chosen when it is.
  */
-export function plannedOutputDir({ env = process.env, home = homedir(), tmp = tmpdir() } = {}) {
-  return outputDirChoice({ env, home, tmp, create: false });
+export function plannedOutputDir({ env = process.env, home = homedir(), tmp = tmpdir(), platform, knownFolder } = {}) {
+  return outputDirChoice({ env, home, tmp, create: false, platform, knownFolder });
 }
 
 const part = (s, max) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, max);

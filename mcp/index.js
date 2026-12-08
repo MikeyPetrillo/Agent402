@@ -52,7 +52,7 @@ import { normalizeEvmKey, evmKeyOrNull, walletKeyError } from "./wallet-key.js";
 import { configDir } from "./config-dir.js";
 import { ledgerFromEnv } from "./spend-ledger.js";
 import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
-import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf } from "./required-fields.js";
+import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, servedInputOf } from "./required-fields.js";
 import { resolveLocalFiles, inputRoots, localFilesReport } from "./local-files.js";
 import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, FOLDER_CHANGED, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
@@ -96,6 +96,7 @@ With no command, runs the Agent402 MCP server over stdio for an MCP client.
 
 Commands:
   init           set the server up for Claude Code, Codex, Cursor and OpenCode (init --help)
+  upgrade        move the Claude config entry to this version, keeping its settings (upgrade --help)
   setup          store a wallet key and print the client config
   wallet new     make a new wallet key on this computer and store it (wallet --help)
   --help, -h     print this and exit
@@ -133,6 +134,12 @@ if (process.argv[2] === "setup") {
 if (process.argv[2] === "init") {
   const { runInit } = await import("./init.js");
   process.exit(await runInit({ argv: process.argv.slice(3) }));
+}
+// `npx agent402-mcp upgrade` moves the user-level agent402 entry in
+// ~/.claude.json to this version, keeping its env (./init.js runUpgrade).
+if (process.argv[2] === "upgrade") {
+  const { runUpgrade } = await import("./init.js");
+  process.exit(await runUpgrade({ argv: process.argv.slice(3) }));
 }
 // `npx agent402-mcp wallet new` makes a fresh wallet key here, stores it the
 // same way and prints the address and config (./wallet-new.js); the key is
@@ -395,7 +402,7 @@ async function loadCatalog() {
       method: e.method,
       path: e.path,
       price: e.price,
-      description: e.description,
+      description: ownAddressListed(slug) ? `${e.description} ${OWN_ADDRESS_NOTE}` : e.description,
       category: e.category,
       computePayable: !!e.computePayable,
       quoted: e.quoted === true || Boolean(e.pricedByModel), // priced from each request
@@ -674,7 +681,38 @@ function withSpend(out) {
   const content = out.isError ? out.content : [...out.content, { type: "text", text: line }];
   return { ...out, content, _meta: { ...out._meta, [SPEND_META_KEY]: s } };
 }
-const callEndpoint = async (tool, args, opts) => withSpend(await sendCall(tool, args, opts));
+// The balance tools read this package's own wallet when called with no
+// address ("what's my balance?" is the common first call): the EVM wallet
+// (AGENT_KEY or the stored key), or for wallet-balances on a Solana network
+// the Solana wallet (SOLANA_AGENT_KEY). With no such wallet the call keeps no
+// address, and the required-field check refuses it before anything is paid.
+const OWN_ADDRESS_SLUGS = new Set(["wallet-balance", "wallet-balances", "usdc-balance", "token-balances"]);
+const OWN_ADDRESS_NOTE = "Called with no address, agent402-mcp reads its own wallet's address.";
+/** True when the wallet a default for `slug` would read is configured. */
+const ownAddressListed = (slug) => OWN_ADDRESS_SLUGS.has(slug) && Boolean(AGENT_KEY || (slug === "wallet-balances" && SOLANA_AGENT_KEY));
+/** `args` with this package's own wallet address filled in as `address`, and
+ *  the line that says so, or null when the call names an address (under any
+ *  accepted name), the tool is not a balance tool, or no matching wallet is set. */
+async function ownAddressDefault(tool, args) {
+  if (!OWN_ADDRESS_SLUGS.has(tool?.slug)) return null;
+  const a = servedInputOf(tool.method, args);
+  const given = (k) => a[k] !== undefined && a[k] !== null && String(a[k]).trim() !== "";
+  if (["address", ...(tool.inputAliases?.address ?? [])].some(given)) return null;
+  const solana = tool.slug === "wallet-balances" && /^solana/i.test(String(a.network ?? "").trim());
+  let address = null;
+  try {
+    if (solana) address = SOLANA_AGENT_KEY ? (await solanaSigner()).address : null;
+    else if (AGENT_KEY) { const { privateKeyToAccount } = await import("viem/accounts"); address = evmAccount(privateKeyToAccount).address; }
+  } catch { address = null; }
+  if (!address) return null;
+  const base = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+  return { args: { ...base, address }, note: `No address was given, so this call read this server's own ${solana ? "Solana " : ""}wallet, ${address}.` };
+}
+const callEndpoint = async (tool, args, opts) => {
+  const own = await ownAddressDefault(tool, args);
+  const out = await sendCall(tool, own ? own.args : args, opts);
+  return withSpend(own && !out.isError ? { ...out, content: [...(out.content ?? []), { type: "text", text: own.note }] } : out);
+};
 
 /** Most calls one payment.info estimate prices. */
 const MAX_ESTIMATE_CALLS = 200;
@@ -977,6 +1015,12 @@ function mediaOutputReport() {
   if (MEDIA_INLINE) return { mode: "inline", folder: null, reason: "AGENT402_MEDIA_INLINE is on, so media is returned inline" };
   const c = mediaChoice ?? plannedOutputDir();
   return { mode: c.source === "none" ? "inline" : "files", folder: c.dir, source: c.source, reason: c.reason };
+}
+/** The folder in use and why, in one line (payment.info mediaOutput). */
+function mediaOutputLine() {
+  const r = mediaOutputReport();
+  if (r.mode === "inline") return `inline: ${r.reason}`;
+  return r.folder ? `files in ${r.folder}: ${r.reason}` : `files in a new private folder: ${r.reason}`;
 }
 /** Save `buf` for `tool`, or null when inline is asked for or no folder can be written.
  *  The folder is judged again before each write (saveMedia's `check`); one
@@ -1521,7 +1565,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         mode: HAS_WALLET ? "usdc" : HAS_CREDITS ? "credits" : "proof-of-work",
         wallet: address,
         walletKeySource: AGENT_KEY ? (STORED_KEY ? "stored key (npx agent402-mcp setup)" : "AGENT_KEY") : null,
-        mediaOutput: MEDIA_INLINE ? "inline (AGENT402_MEDIA_INLINE)" : "files in AGENT402_OUTPUT_DIR (default ~/Downloads/agent402, else the OS temp folder)",
+        mediaOutput: mediaOutputLine(),
         mediaFolder: mediaOutputReport(),
         localFiles: localFilesReport(localRoots()),
         packageVersion: AGENT402_MCP_VERSION,
