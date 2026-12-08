@@ -602,7 +602,7 @@ const sourceReadOnce = (url) => { if (!sourceReads.has(url)) sourceReads.set(url
 export async function sourceRefusalGrade(t, r, read = sourceReadOnce, root, readWithin = r?.paired ? pairedReadWithin(r.paired) : undefined, resolveDns) {
   const opts = { read, ...(root ? { root } : {}) };
   const v = (await dnsSourceVerdict({ slug: t.slug, error: r.body?.error, ...(resolveDns ? { resolve: resolveDns } : {}), ...(root ? { root } : {}) }))
-    || (await declaredSourceVerdict({ slug: t.slug, error: r.body?.error, ...(readWithin ? { readWithin } : {}), ...opts })) || (await sourceAllowanceVerdict({ slug: t.slug, error: r.body?.error, ...opts }));
+    || (await declaredSourceVerdict({ slug: t.slug, error: r.body?.error, ...(readWithin ? { readWithin } : {}), ...(r?.paired ? { paired: r.paired } : {}), ...opts })) || (await sourceAllowanceVerdict({ slug: t.slug, error: r.body?.error, ...opts }));
   if (!v) return null;
   if (v.verdict === "upstream") return { skip: `${t.slug}: answered ${r.status} "${errText(r.body, r.threw).slice(0, 80)}", and ${v.evidence} (upstream, not our defect)` };
   return { fail: `${String(t.method).toUpperCase()} ${t.path} (${t.slug}) → ${r.status} ${errText(r.body, r.threw).slice(0, 160)} [not excused: ${v.reason}]` };
@@ -1098,6 +1098,16 @@ export async function runVerdictStubControls() {
     ok(/read beside the call/.test(g?.skip || ""), `control (stub): with no readWithin given, the sweep grades the read recorded beside the call (${g?.skip || g?.fail})`);
     g = await sourceRefusalGrade(ct, { status: 502, body: { error: LATE }, paired: new Map([[CT_URL, { status: 200, text: JSON.stringify([{ name_value: "a.agent402.tools" }]), ms: 4_600 }]]) }, keptReadUsed);
     ok(/not excused: .*crt\.sh HTTP 200 in 4\.6 s, inside the tool's 18 s, read beside the call/.test(g?.fail || ""), `control (stub): the read beside the timed-out call answered inside 18 s: FAILS (${g?.fail || g?.skip})`);
+    // A 404 or 502 is graded by the read beside the call too (CI run
+    // 48138171004: crt.sh refused the tool's reads and answered the run's kept
+    // read made after the call, so a moment's refusal failed the sweep).
+    const rows = JSON.stringify([{ name_value: "a.agent402.tools" }]);
+    for (const error of ["crt.sh returned HTTP 404", "crt.sh returned HTTP 502"]) {
+      g = await sourceRefusalGrade(ct, { status: 502, body: { error }, paired: new Map([[CT_URL, { status: 404, text: "<html>404</html>", ms: 300 }]]) }, crtAnswers);
+      ok(/refuses \(HTTP 404\) the runner's direct read of the same request too, read beside the call/.test(g?.skip || ""), `control (stub): "${error}" while crt.sh refuses the read beside the call is excused, though a kept read answers (${g?.skip || g?.fail})`);
+      g = await sourceRefusalGrade(ct, { status: 502, body: { error }, paired: new Map([[CT_URL, { status: 200, text: rows, ms: 300 }]]) }, crtRefuses);
+      ok(/not excused: .*crt\.sh HTTP 200, read beside the call/.test(g?.fail || ""), `control (stub): "${error}" FAILS while crt.sh answers the read beside the call, though a kept read is refused (${g?.fail || g?.skip})`);
+    }
     const sweepSrc = readFileSync(fileURLToPath(import.meta.url), "utf8");
     // Built from parts, so this check's own text never matches itself.
     const at = (...parts) => sweepSrc.indexOf(parts.join(""));
