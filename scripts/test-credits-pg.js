@@ -678,6 +678,28 @@ try {
     ok(/Index Cond/.test(digestPlan) && digestPlan.includes(CREDITS_INDEXES[2].name) && emailPlan.includes(CREDITS_INDEXES[0].name) && keyPlan.includes(CREDITS_INDEXES[1].name), `the balance page's lookups can use their indexes (${digestPlan.split("\n")[0]} | ${emailPlan.split("\n")[0]} | ${keyPlan.split("\n")[0]})`);
     ok((await L2.balancesForEmail("mixed@example.com")).length === 2 && (await L2.historyFor("aaaaaaaaaaa1", "mixed@example.com"))?.keyId === "aaaaaaaaaaa1", "the lookups answer the same with the indexes in place");
   }
+  // ---- (9) a held refusal stays off the owed list, read from the events' database rows ----
+  // A claim refusal's held refund writes a blocked-payment sanctions event
+  // naming its session; refusalsToRefund reads those rows from the state
+  // database (sanctionsEventPaymentRefs), so a fresh instance (a restart)
+  // never lists the session as owed, whatever its outcome row reads.
+  {
+    const SE = await import("../src/sanctions-events.js");
+    const H = mk(); await H.ready();
+    await H._internals.refuseSession("cs_pgheld", "refused-review");
+    await H._internals.refuseSession("cs_pgctl", "refused-review");
+    const ev = await SE.recordSanctionsEvent({ kind: "blocked-payment", paymentRef: "cs_pgheld", via: "credits-refusal", address: "0x" + "b".repeat(40), rail: "stripe-crypto", amountUsd: 20, route: "credits refusal" });
+    await SE.flushSanctionsEvents();
+    const inDb = (await sdb.stateQuery(`SELECT count(*)::int AS n FROM ${sdb.stateDbSchema()}.records WHERE collection = $1 AND body->>'paymentRef' = 'cs_pgheld' AND body->>'via' = 'credits-refusal'`, [SE.SANCTIONS_EVENTS_COLLECTION])).rows[0].n;
+    SE.__resetSanctionsEventsForTests();
+    const refs = await SE.sanctionsEventPaymentRefs({ kind: "blocked-payment", via: "credits-refusal" });
+    const R = mk(); await R.ready();
+    const realNow = Date.now;
+    Date.now = () => realNow() + 24 * 3600 * 1000;
+    let owed;
+    try { owed = await R.refusalsToRefund(); } finally { Date.now = realNow; }
+    ok(!!ev && inDb === 1 && refs.has("cs_pgheld") && !owed.includes("cs_pgheld") && owed.includes("cs_pgctl"), `on the database, a session its held-refusal event names is never listed owed after a restart, and another pending one is (${inDb} row; ${owed.filter((x) => x.startsWith("cs_pg")).join(", ")})`);
+  }
 } finally {
   await sdb.__dropStateSchema().catch(() => {});
   await sdb.closeStateDb();
