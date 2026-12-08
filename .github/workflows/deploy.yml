@@ -3345,6 +3345,9 @@ jobs:
       - name: A refused redirect of the page's navigation answers 400; one proxy refusal text (real Chromium)
         run: node scripts/test-render-redirect-refusal.js
 
+      - name: render expand opens sections, tabs, View more and dialogs; never leaves the page or reaches a private host (real Chromium)
+        run: node scripts/test-render-expand.js
+
       - name: Browser sessions bound to the payer, guarded egress, bounds and hang-up close (real Chromium)
         run: node scripts/test-browser-session.js
 
