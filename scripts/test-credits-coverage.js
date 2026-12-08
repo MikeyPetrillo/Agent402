@@ -172,7 +172,7 @@ try {
   const named = a.pricing.credits.packs.flatMap((p) => (p.coversCalls || []).map((c) => c.slug));
   ok(named.length > 0 && named.every((s) => listed.has(s)), `every tool a pack line counts is in the listed catalog (${[...new Set(named)].join(", ")})`);
   ok(!named.includes("transcribe") && !/value="speech"/.test(a.page), "with no speech provider key, speech is in no line and no picker job");
-  const stockish = /\bstocks?\b|equit/i;
+  const stockish = /\bstocks?\b|equit|\btickers?\b|\bAAPL\b|\bNASDAQ\b|\bNYSE\b/i;
   ok(!stockish.test(a.page.slice(a.page.indexOf("<main"), a.page.lastIndexOf("<footer"))) && !stockish.test(JSON.stringify(a.info.credits)) && !stockish.test(a.llmsCredits) && !stockish.test(JSON.stringify(a.pricing.credits)), "with the stock provider off, no stock wording on /credits, payment.info, llms-full.txt or the /api/pricing credits block");
   ok(a.pricing.credits.packs.map((p) => p.pack).join() === "credits-2,credits-5,credits-10,credits-15,credits-20,credits-50" && !a.page.includes('data-pack-buy="credits-100"'), "cap 50: the live server neither lists nor sells the $100 pack");
   ok((a.info.credits.packsCover || []).length === a.pricing.credits.packs.length && a.info.credits.packsCover.every((l) => a.llmsCredits.includes(l)), "payment.info and llms-full.txt carry the same pack lines");
