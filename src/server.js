@@ -4247,9 +4247,10 @@ let _creditsAccount = null;
 try {
   _credits = humanCheckoutEnabled() ? createCredits({
     stripe: newStripeClient(process.env.STRIPE_SECRET_KEY), baseUrl: BASE_URL,
-    // A pack PURCHASE is cash received, not revenue earned: booked on the
-    // non-paying rail "card-prepaid" for reconciliation, so /revenue counts
-    // the money once - when it is spent (rail "credits" below).
+    // A pack PURCHASE is booked on rail "card-prepaid": /revenue's card line
+    // counts it as the Stripe charge it is (src/sales-ledger.js qCard), and a
+    // call paid from the pack (rail "credits" below) is a paid call, never a
+    // second card payment.
     // Both carry the key's billing country and region (src/buyer-location.js).
     // taxStatus: consumer-unverified for a VAT number not yet confirmed,
     // reverse-charge once it is (src/credits.js taxStatusOf).

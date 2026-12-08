@@ -540,6 +540,11 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   database; `ownStoreEnv` points it into a test server's own directory),
   `DISCOVERY_REFUSALS_FLUSH_MS` (default 300000, at least 1000). The connector's `catalog.find`
   runs under the MCP limiter, not these rules, and is not counted here.
+- **Per-client search compute:** each client's share of discovery compute (`client-compute`)
+  refills at `DISCOVERY_CLIENT_CPU_MS` (default 1500) per 10 s and holds up to
+  `DISCOVERY_CLIENT_BURST_MS` (default twice `DISCOVERY_CLIENT_CPU_MS`) unspent, so a quiet client
+  may run several searches back to back at the same long-run rate (`src/server.js`,
+  `scripts/test-discovery-compute-limit.js`).
 - **X data ceilings:** `X_DATA_DAILY_MAX_USD` (default 1) is the alarm: past it the X data tools
   keep serving and `xDataSpend` on `/api/gateway-status` reads `over`; `0` refuses every call
   (`off`). `X_DATA_DAILY_HARD_MAX_USD` (default 5 times the alarm ceiling; never under it) is
