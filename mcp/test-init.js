@@ -282,6 +282,31 @@ if (POSIX) {
   ok(/restart Claude Code/.test(up.out) && !/Claude desktop app/.test(up.out), "upgrade says to restart Claude Code");
   const same = await upgrade(h2, ["--yes"]);
   ok(same.code === 0 && /nothing to change/.test(same.out) && backups(h2).length === 1, "upgrade again: nothing to change, nothing written");
+  // One rolling backup: a second edit replaces the first backup, so copies
+  // that may hold the wallet key never pile up beside the file.
+  {
+    const hb = home();
+    seed(hb, { mcpServers: { agent402: { ...old } } });
+    await upgrade(hb, ["--yes"], { run: npxRun().run });
+    seed(hb, { marker: "second", mcpServers: { agent402: { ...old, env: { AGENT_KEY: KEY } } } });
+    await upgrade(hb, ["--yes"], { run: npxRun().run });
+    const kept = backups(hb);
+    ok(kept.length === 1 && kept[0] === ".claude.json.agent402-backup-last" && readJson(join(hb, kept[0])).marker === "second" && !readdirSync(hb).some((f) => f.endsWith(".tmp")) && (!POSIX || (statSync(join(hb, kept[0])).mode & 0o777) === 0o600),
+      `two edits keep one backup, the file as it was before the latest edit, with its mode (${kept.join(", ")})`);
+  }
+  // A ~/.claude.json that is a symbolic link (a dotfile manager's) stays a
+  // link: the file it names is edited and backed up beside itself.
+  if (POSIX) {
+    const hs = home();
+    const { symlinkSync, lstatSync: lst, readlinkSync } = await import("node:fs");
+    mkdirSync(join(hs, "dotfiles"), { recursive: true });
+    const real = join(hs, "dotfiles", "claude.json");
+    writeFileSync(real, `${JSON.stringify({ mcpServers: { agent402: { ...old } } }, null, 2)}\n`, { mode: 0o600 });
+    symlinkSync(real, claudeJson(hs));
+    const ups = await upgrade(hs, ["--yes"], { run: npxRun().run });
+    ok(ups.code === 0 && lst(claudeJson(hs)).isSymbolicLink() && readlinkSync(claudeJson(hs)) === real && readJson(real).mcpServers.agent402.args[1] === PIN && backups(join(hs, "dotfiles")).length === 1 && backups(hs).length === 0,
+      `a symlinked ~/.claude.json stays a link; the file it names is updated and backed up beside itself (${ups.out.slice(0, 160)})`);
+  }
 
   // Windows: a bare npx entry is wrapped in cmd /c, the warm-up runs through cmd /c.
   const h3 = home();

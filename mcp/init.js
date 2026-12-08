@@ -27,7 +27,7 @@
 // the file is backed up and replaced atomically, and the new version is run
 // once with --version so the first launch after the upgrade has nothing to
 // download.
-import { readFileSync, writeFileSync, existsSync, copyFileSync, statSync, mkdirSync, renameSync, chmodSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, copyFileSync, statSync, lstatSync, realpathSync, mkdirSync, renameSync, chmodSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
@@ -207,25 +207,35 @@ export function planClient(client, { home = homedir(), env = process.env, run = 
   throw new Error(`unknown client ${client}`);
 }
 
-/** A copy of `path` beside it, named for this moment; returns its path. */
-export function backupFile(path, now = new Date()) {
-  const stamp = now.toISOString().replace(/[:.]/g, "-");
-  let dest = `${path}.agent402-backup-${stamp}`;
-  if (existsSync(dest)) dest = `${dest}-${randomBytes(3).toString("hex")}`;
-  copyFileSync(path, dest);
-  try { chmodSync(dest, statSync(path).mode & 0o777); } catch { /* the copy keeps the default mode */ }
+/** The one backup this command keeps of a file it edits: beside it, under
+ *  one name, replaced by each later edit, so copies that may hold a wallet
+ *  key never pile up. */
+export const backupPathOf = (path) => `${path}.agent402-backup-last`;
+/** A copy of `path` beside it (backupPathOf), replacing the previous one,
+ *  with the file's own mode; returns its path. */
+export function backupFile(path) {
+  const dest = backupPathOf(path);
+  const tmp = `${dest}.${randomBytes(6).toString("hex")}.tmp`;
+  copyFileSync(path, tmp);
+  try { chmodSync(tmp, statSync(path).mode & 0o777); } catch { /* the copy keeps the default mode */ }
+  renameSync(tmp, dest);
   return dest;
 }
 
-/** Write `text` to `path` through a temp file and a rename; a file that was there is backed up first. */
+/** Write `text` to `path` through a temp file and a rename; a file that was
+ *  there is backed up first. A `path` that is a symbolic link (a dotfile
+ *  manager's) is written through: the temp file goes beside the file it
+ *  names and replaces that file, so the link stays a link. */
 function writeConfig(path, text, existed) {
+  let target = path;
+  try { if (lstatSync(path).isSymbolicLink()) target = realpathSync(path); } catch { target = path; }
   let backup = null;
   let mode = 0o600;
-  if (existed) { backup = backupFile(path); try { mode = statSync(path).mode & 0o777; } catch { /* keep 0600 */ } }
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  if (existed) { backup = backupFile(target); try { mode = statSync(target).mode & 0o777; } catch { /* keep 0600 */ } }
+  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+  const tmp = `${target}.${randomBytes(6).toString("hex")}.tmp`;
   writeFileSync(tmp, text, { mode, flag: "wx" });
-  renameSync(tmp, path);
+  renameSync(tmp, target);
   return backup;
 }
 
