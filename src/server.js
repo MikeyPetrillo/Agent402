@@ -1026,7 +1026,7 @@ import { ledgerPricingPage } from "./ledger-pricing.js";
 import { revenueSnapshot, revenueLiveStatus, revenueWarmupEnabled, withFreshRecent, revenueApiHandlers, revenuePage, railThroughput, stellarRail, stellarActivity, algorandRail, algorandActivity, evmActivity, solanaActivity, solanaActivityView, solanaActivityStatus, robinhoodActivity, baseActivityViaSql, evmActivityStatus, recentWindowStatus, EVM as EVM_CHAINS, rpcCall, getJsonAcross, ALGORAND_INDEXER_BASES, OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS } from "./revenue-live.js";
 import { stellarPage, stellarSellers } from "./stellar-page.js";
 import { algorandPage, algorandSellers } from "./algorand-page.js";
-import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, catalogPayableOn, setChainPageFactsReader } from "./market-page.js";
+import { CHAIN_PAGES, marketSellers, marketOperatorCount, marketPage, marketPageAsync, marketPanelHtml, sellerViewBusyPage, catalogPayableOn, setChainPageFactsReader } from "./market-page.js";
 import { sellPage } from "./sell.js";
 import { recordSellerVerification, sellerVerificationStatus } from "./seller-verification.js";
 import { setPayerDustFloorUsd, externalPaymentEventsForAsync, startRevenueLedger, ledgerRecent, ledgerNewestOwn, ledgerSummary, ledgerSummaryAsync, ledgerBuyerRepeat7, ledgerDailyAsync, ledgerBuyersDaily, ledgerBuyersWeekly, ledgerBuyersMonthly, ledgerBuyerConcentration, ledgerBuyerConcentrationIn, buyerDayCounts, ledgerBuyerRetention, ledgerSyncState } from "./revenue-ledger.js";
@@ -8428,10 +8428,9 @@ for (const chainKey of Object.keys(SNAPSHOT_RAIL_LABEL)) {
       // a thousand requests each paid for work one build covers. The plain
       // page is now one shared build per 60 s; concurrent callers wait on the
       // same build, and a stale page keeps serving while the next one builds.
-      const plainPage = async () => {
-        const html = await memoSurfaceAsync(`market:${chainKey}:${all}`, 60_000, () => buildChainPage(chainKey, null, all));
-        return htmlCache(res, 120, 600).send(html);
-      };
+      const plainKey = `market:${chainKey}:${all}`;
+      const plainHtmlOf = () => memoSurfaceAsync(plainKey, 60_000, () => buildChainPage(chainKey, null, all));
+      const plainPage = async () => htmlCache(res, 120, 600).send(await plainHtmlOf());
       if (!req.query.seller) return plainPage();
       // The seller is resolved first, against the index snapshot (a Map read).
       // A value that names no listed seller resolves to this host's own view,
@@ -8444,8 +8443,24 @@ for (const chainKey of Object.keys(SNAPSHOT_RAIL_LABEL)) {
         const releaseView = chainSellerViewsInFlight.enter({ chain: chainKey });
         try { return await buildChainPage(chainKey, host, all); } finally { releaseView(); }
       }, { admit: () => chainSellerViewsInFlight.live() < CHAIN_SELLER_VIEW_MAX_INFLIGHT });
-      // A miss past the build cap is shed like other free work.
-      if (html === SHED) { noteShed("chain-seller-view"); return shedResponse(res, 5, { reason: "chain-seller-view" }); }
+      // A miss past the build cap gets the plain page with a one-line note and
+      // a retry link, never a 503 (a burst of distinct sellers from hundreds
+      // of clients answered thousands of 503s). A 200 rather than a 303 to
+      // /<chain>: the URL keeps the seller, so a reload is the retry, and it
+      // costs no second round trip. The plain page is read from its memo as
+      // it stands, stale or not, so this starts no build and no scan; only a
+      // page never built yet is built, once, through the same single-flight
+      // memo the plain route uses. Nothing here is keyed per client. Counted
+      // as before in the chain-seller-view shed counter (a free shed, an
+      // informational word): the build was still refused.
+      if (html === SHED) {
+        noteShed("chain-seller-view");
+        const kept = surfaceMemo.get(plainKey);
+        const plainHtml = kept ? kept.value : await plainHtmlOf();
+        const retryHref = `/${chainKey}?seller=${encodeURIComponent(host)}${all ? "&all=1" : ""}`;
+        return res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex").type("html")
+          .send(sellerViewBusyPage(plainHtml, { chainName: CHAIN_PAGES[chainKey].chainName, sellerHost: host, retryHref }));
+      }
       htmlCache(res, 120, 600).send(html);
     } catch (e) {
       res.status(500).type("text/plain").send("temporarily unavailable");
