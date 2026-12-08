@@ -1220,7 +1220,9 @@ function applyGoneRoutes(obj) {
     for (const [k, v] of Object.entries(obj || {})) {
       if (goneRoutes.size >= GONE_ROUTES_MAX) break;
       if (typeof k !== "string" || !v || !(Number(v.at) > 0)) continue;
-      if (goneKindOf(v.kind) === "withdrawn" && !goneRoutes.has(k)) makeWithdrawnRoom(originOfGoneKey(k));
+      // A new withdrawn mark, or a 410 or miss key turned withdrawn by the
+      // merge, takes the same capped path as setGoneMark.
+      if (goneKindOf(v.kind) === "withdrawn" && goneRoutes.get(k)?.kind !== "withdrawn") makeWithdrawnRoom(originOfGoneKey(k));
       goneRoutes.set(k, { at: Number(v.at), kind: goneKindOf(v.kind) });
     }
   } catch { /* absent file / no volume - in-memory only */ }
@@ -1295,6 +1297,8 @@ let withdrawnLookups = 0;
 export function _withdrawnLookups() { return withdrawnLookups; }
 /** Test seam: the count of withdrawn marks an origin holds. */
 export function _withdrawnCount(origin) { return goneRoutes.withdrawnByOrigin.get(`${origin}`) || 0; }
+/** Test seam: apply stored marks as a load or a merge does. */
+export function _applyGoneRoutesForTest(obj) { applyGoneRoutes(obj); }
 /** Test seam: the count of withdrawn marks the party of an origin holds. */
 export function _withdrawnPartyCount(origin) { return goneRoutes.partyCount(partyOfOrigin(origin)); }
 /** The withdrawn mark on a route's path, or null. An origin that holds no

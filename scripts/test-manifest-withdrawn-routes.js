@@ -410,6 +410,11 @@ ok(idx.manifestReadComplete({ resources: [] }) && !idx.manifestReadComplete(null
   ok(idx._withdrawnPartyCount(F) === per && idx.withdrawnMark(F, "/f0")?.at === t0 + 5, "control: a full party's existing withdrawn mark is replaced in place");
   idx._setGoneMarkForTest(F, "GET", "/f-410", t0, "410");
   ok(idx.goneMark(F, "GET", "/f-410", t0 + 1) != null, "control: a full party still takes an expiring mark");
+  // A merge-time load that turns a 410 key into a withdrawn mark takes the
+  // same capped path: the full party gives up its oldest, never grows past.
+  idx._setGoneMarkForTest(F, "*", "/turned", t0, "410");
+  idx._applyGoneRoutesForTest({ [`${F} * /turned`]: { at: t0 + 9, kind: "withdrawn" } });
+  ok(idx._withdrawnPartyCount(F) === per && idx.withdrawnMark(F, "/turned") != null, `a merged 410 key turned withdrawn keeps the party at its bound (${idx._withdrawnPartyCount(F)} of ${per})`);
   idx._resetGoneRoutes();
 }
 
