@@ -1399,7 +1399,8 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     // No configuration line claims a refusal comes before any payment is
     // taken or charges nothing: true on x402, false for a Tempo push transfer.
     const claims = Object.entries(conf.purposes || conf).flatMap(([, v]) => (v && typeof v === "object" ? Object.entries(v) : [])).concat(Object.entries(conf).filter(([, v]) => typeof v === "string"))
-      .filter(([, v]) => typeof v === "string" && /before any payment is taken|nothing (?:is|was) charged|charges? nothing|not charged/i.test(v)).map(([k]) => k);
+      .filter(([, v]) => typeof v === "string" && /before (?:any|the) payment (?:is |was )?(?:taken|settled|charged|made|moves|verified)|before any payment\b|nothing (?:is|was) charged|charges? nothing|not charged/i.test(v)).map(([k]) => k);
+    ok(/before any payment\b/i.test("refused with a 429 before any payment is settled.") && !/before any payment\b/i.test("refused with a 429 that says when to retry."), "control: the configuration claim rule reads the settled spelling");
     ok(lineOf("REPLAY_CLAIM_OP_MS") !== "" && !/payment is taken|charged/i.test(lineOf("REPLAY_CLAIM_OP_MS")) && claims.length === 0, `no configuration line claims a refusal takes no payment (${claims.join(", ") || "none"})`);
   }
   // The tools that settle first (src/settle-first-tools.js, the lists

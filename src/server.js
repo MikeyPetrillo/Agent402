@@ -12972,9 +12972,12 @@ async function admitPaidRun(req, res, def) {
 // through /v1.
 // The lists live in src/settle-first-tools.js, which the copy guard reads too.
 const SETTLE_FIRST_SLUGS = settleFirstSlugs(GATEWAY_TOOLS_ENABLED);
-// The routes whose unsettled runs count: the catalog routes, the report
-// products and every skill pack on the settle-first list (a pack's step runs
-// in process under the pack's route, so the pack's run is the one that counts).
+// The routes whose unsettled runs count (settleFirstCountedSlugs): every slug
+// that may settle first except the /v1 model wires, whose own consult counts
+// them - the catalog routes, the report products, the image tiers, dub and
+// every skill pack on the settle-first list (a pack's step runs in process
+// under the pack's route, so the pack's run is the one that counts). Derived
+// from settleFirstSlugs, so a route added to a list is counted too.
 const SETTLE_FIRST_COUNTED_SLUGS = settleFirstCountedSlugs(GATEWAY_TOOLS_ENABLED);
 setSettleFirstRouteReader((req) => SETTLE_FIRST_COUNTED_SLUGS.has(CATALOG[`${req.method} ${req.path}`]?.slug));
 /**
